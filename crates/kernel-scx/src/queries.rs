@@ -387,9 +387,9 @@ impl HeldCurve for ScxCurve {
     }
 
     fn exact(&self) -> Option<EdgeExact> {
-        let curve = exact::curve(&self.curve).ok()?;
-        // The record's line runs over [0, 1] on the scx line's own parameter (`exact::curve`).
-        Some(EdgeExact { curve, form: None, interval: self.interval })
+        let iv = scx_num::extent1d::Extent1d::new(self.interval[0], self.interval[1])?;
+        let made = exact::curve(&self.curve, iv).ok()?;
+        Some(EdgeExact { curve: made.curve, form: None, interval: made.interval.unwrap_or(self.interval) })
     }
 }
 
@@ -415,14 +415,14 @@ pub(crate) fn store(b: &ScxBody) -> Option<Result<StoredBody, BackendError>> {
 pub(crate) fn face_exact(b: &ScxBody, face: u64) -> Option<Result<FaceExact, BackendError>> {
     let f = face_id(b, face).ok()?;
     let face = b.body.face(f)?;
-    let (surface, _) = exact::surface(face.surface()).ok()?;
+    let surface = exact::surface(face, b.body.resolution().zone().mm()).ok()?.surface;
     Some(Ok(FaceExact { surface, form: None }))
 }
 
 pub(crate) fn face_sense(b: &ScxBody, face: u64) -> Option<Result<bool, BackendError>> {
     let f = face_id(b, face).ok()?;
     let face = b.body.face(f)?;
-    let (_, agrees) = exact::surface(face.surface()).ok()?;
+    let agrees = exact::surface(face, b.body.resolution().zone().mm()).ok()?.agrees;
     let sign = outward(face)?;
     // Out of the material along the exchange surface's natural normal.
     Some(Ok((sign > 0.0) == agrees))

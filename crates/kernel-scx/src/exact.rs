@@ -63,7 +63,6 @@ fn frame(f: &Frame, sign: f64) -> RFrame {
     RFrame { origin: pt(f.origin()), x_axis: arr(x), y_axis: arr(y) }
 }
 
-<<<<<<< HEAD
 /// The longest hyperbola piece one rational quadratic span is given, in its parameter: its
 /// middle weight is `cosh` of half of it.
 const HYPERBOLA_SPAN: f64 = 2.0;
@@ -73,9 +72,9 @@ const OPEN_CONIC_LONGEST: f64 = 64.0;
 /// An edge's curve as the record holds it: the record curve, its interval on it where it is known
 /// (`None`: where the vertices lie), and whether the record curve's parameter is scx's (so scx's
 /// pcurves are on the record edge's parameter).
-struct EdgeCurve {
-    curve: Curve,
-    interval: Option<[f64; 2]>,
+pub(crate) struct EdgeCurve {
+    pub(crate) curve: Curve,
+    pub(crate) interval: Option<[f64; 2]>,
     same_parameter: bool,
 }
 
@@ -131,13 +130,9 @@ fn open_conic(c: &XCurve, [t0, t1]: [f64; 2], hyperbola: bool) -> Result<Curve, 
 }
 
 /// The record curve of an edge's curve over its interval `iv`.
-fn curve(c: &XCurve, iv: Extent1d) -> Result<EdgeCurve, BackendError> {
+pub(crate) fn curve(c: &XCurve, iv: Extent1d) -> Result<EdgeCurve, BackendError> {
     let ends = ends_of(iv);
     let on = |curve: Curve| EdgeCurve { curve, interval: Some(ends), same_parameter: true };
-=======
-/// The record curve of an edge's curve, on the same parameter.
-pub(crate) fn curve(c: &XCurve) -> Result<Curve, BackendError> {
->>>>>>> scx-port-queries
     Ok(match c {
         XCurve::Line(l) => {
             let o = l.origin();
@@ -176,7 +171,6 @@ pub(crate) fn curve(c: &XCurve) -> Result<Curve, BackendError> {
     })
 }
 
-<<<<<<< HEAD
 /// A record pcurve of an scx pcurve over `iv`, on the same parameter, where it has one exactly:
 /// a line (degree 1), a parabola (a quadratic) or a NURBS curve (over `iv`); `None` otherwise.
 fn pcurve(c: &XCurve2, iv: Extent1d) -> Option<Curve2> {
@@ -241,20 +235,15 @@ fn nurbs_surface(n: &scx_nurbs_surface::NurbsSurface<3>) -> Surface {
 
 /// A face's surface as the record holds it: the surface (the set of points), whether its natural
 /// normal is scx's, and whether its (u, v) are scx's (so scx's pcurves are the record's).
-struct FaceSurface {
-    surface: Surface,
-    agrees: bool,
+pub(crate) struct FaceSurface {
+    pub(crate) surface: Surface,
+    pub(crate) agrees: bool,
     same_uv: bool,
 }
 
 /// The record surface of `face`'s surface. A procedural surface is its net, where the net lies
 /// within `zone` of it over the face.
-fn surface(face: Face<'_>, zone: f64) -> Result<FaceSurface, BackendError> {
-=======
-/// The record surface of a face's surface (the set of points), and whether its natural normal is
-/// scx's natural normal.
-pub(crate) fn surface(s: &XSurface) -> Result<(Surface, bool), BackendError> {
->>>>>>> scx-port-queries
+pub(crate) fn surface(face: Face<'_>, zone: f64) -> Result<FaceSurface, BackendError> {
     let forward = |sense: Sense| sense == Sense::Forward;
     let analytic = |surface: Surface, agrees: bool| FaceSurface { surface, agrees, same_uv: false };
     Ok(match face.surface() {
@@ -310,36 +299,8 @@ struct Builder<'b> {
     faces: BTreeMap<FaceId, u32>,
     face_ids: Vec<FaceId>,
     edge_ids: Vec<EdgeId>,
-<<<<<<< HEAD
     /// The body's resolution (mm): a pcurve or net off by more is not given.
     zone: f64,
-=======
-    /// Write a procedural surface as its NURBS net where scx's STEP writer would ([`net`]).
-    nets: bool,
-}
-
-/// A procedural face's surface as scx's own STEP writer writes it (`scx_step::write::topology`,
-/// `face`): its NURBS net at the same `uv`, where the face's `uv` box lies in the net's domain and
-/// the net's gap from the definition there is within the body's resolution. `None` otherwise.
-fn net(face: Face<'_>, resolution: f64) -> Option<XSurface> {
-    let XSurface::Procedural(p) = face.surface() else { return None };
-    let uv = face.uv_box()?;
-    let domain = p.net().domain();
-    let (lo, hi, dl, dh) = (uv.min(), uv.max(), domain.min(), domain.max());
-    let slack = |a: f64, b: f64| 1e-9 * (b - a).abs().max(1.0);
-    let (su, sv) = (slack(dl.x, dh.x), slack(dl.y, dh.y));
-    if lo.x < dl.x - su || lo.y < dl.y - sv || hi.x > dh.x + su || hi.y > dh.y + sv {
-        return None;
-    }
-    let uv = scx_num::extent2d::Extent2d::from_corners(
-        scx_num::vector2d::Point2::new(lo.x.max(dl.x), lo.y.max(dl.y)),
-        scx_num::vector2d::Point2::new(hi.x.min(dh.x), hi.y.min(dh.y)),
-    )?;
-    match p.net_over(&uv) {
-        Some((n, gap)) if gap <= resolution => Some(XSurface::Nurbs(std::sync::Arc::new(n.clone()))),
-        _ => None,
-    }
->>>>>>> scx-port-sweep
 }
 
 impl Builder<'_> {
@@ -377,12 +338,7 @@ impl Builder<'_> {
         if let Some(&i) = self.faces.get(&face.id()) {
             return Ok(i);
         }
-<<<<<<< HEAD
         let FaceSurface { surface, agrees, same_uv } = surface(face, self.zone)?;
-=======
-        let written = if self.nets { net(face, self.b.resolution().zone().mm()) } else { None };
-        let (surface, agrees) = surface(written.as_ref().unwrap_or(face.surface()))?;
->>>>>>> scx-port-sweep
         let outer_first = face.record().is_bounded_region() != Some(false);
         let mut bounds = Vec::with_capacity(face.loops().len());
         let mut outer = None;
@@ -555,16 +511,6 @@ impl Builder<'_> {
 
 /// `b` as an exact body, with the scx id of each face and edge.
 pub(crate) fn exact(b: &Brep) -> Result<Exact, BackendError> {
-    exact_with(b, false)
-}
-
-/// [`exact`], each procedural face written as its NURBS net where scx's STEP writer would
-/// ([`net`]): a screw sweep's walls.
-pub(crate) fn exact_with_nets(b: &Brep) -> Result<Exact, BackendError> {
-    exact_with(b, true)
-}
-
-fn exact_with(b: &Brep, nets: bool) -> Result<Exact, BackendError> {
     let mut budget = scx_num::budget::Budget::new(1 << 24);
     let stop = scx_num::budget::Stop::new();
     let layout = scx_step::write::layout(b, &mut budget, &stop).map_err(|e| match e {
@@ -582,11 +528,7 @@ fn exact_with(b: &Brep, nets: bool) -> Result<Exact, BackendError> {
         faces: BTreeMap::new(),
         face_ids: Vec::new(),
         edge_ids: Vec::new(),
-<<<<<<< HEAD
         zone,
-=======
-        nets,
->>>>>>> scx-port-sweep
     };
     let solids = layout.solids.len();
     let mut voids = 0;

@@ -79,9 +79,9 @@ impl ScxBody {
     }
 
     /// [`ScxBody::hold`], each procedural face's surface written as its NURBS net where scx's
-    /// own STEP writer would write it ([`exact::exact_with_nets`]).
+    /// own STEP writer would write it ([`exact::exact`] always does).
     pub(crate) fn hold_with_nets(body: scx_brep::Brep) -> Result<ScxBody, BackendError> {
-        Self::hold_exact(body, exact::exact_with_nets)
+        Self::hold_exact(body, exact::exact)
     }
 
     fn hold_exact(body: scx_brep::Brep, exact: fn(&scx_brep::Brep) -> Result<exact::Exact, BackendError>) -> Result<ScxBody, BackendError> {

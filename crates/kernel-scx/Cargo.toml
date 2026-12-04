@@ -30,11 +30,9 @@ scx-nurbs = { workspace = true }
 scx-step = { workspace = true }
 scx-import-sc = { workspace = true }
 scx-blend = { workspace = true }
-scx-planar = { workspace = true }
 scx-taper = { workspace = true }
 scx-tess = { workspace = true }
 scx-mass = { workspace = true }
 scx-bodyq = { workspace = true }
 scx-check = { workspace = true }
 scx-record = { workspace = true }
-scx-nurbs = { workspace = true }
