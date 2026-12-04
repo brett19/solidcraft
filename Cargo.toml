@@ -119,6 +119,12 @@ scx-offset = { path = "../scx/crates/scx-offset" }
 scx-local = { path = "../scx/crates/scx-local" }
 scx-planar = { path = "../scx/crates/scx-planar" }
 scx-taper = { path = "../scx/crates/scx-taper" }
+scx-tess = { path = "../scx/crates/scx-tess" }
+scx-mass = { path = "../scx/crates/scx-mass" }
+scx-bodyq = { path = "../scx/crates/scx-bodyq" }
+scx-check = { path = "../scx/crates/scx-check" }
+scx-record = { path = "../scx/crates/scx-record" }
+scx-nurbs = { path = "../scx/crates/scx-nurbs" }
 # CADIR (cadmpeg's neutral CAD model) read into B-rep records, as the STEP reader assembles them.
 solidcore-cadir = { path = "solidcore/crates/solidcore-cadir" }
 # Geometry made drawable (solidcore's layers §3): the one mesher, SolidCraft's, moved into the

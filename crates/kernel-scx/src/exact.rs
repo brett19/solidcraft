@@ -63,6 +63,7 @@ fn frame(f: &Frame, sign: f64) -> RFrame {
     RFrame { origin: pt(f.origin()), x_axis: arr(x), y_axis: arr(y) }
 }
 
+<<<<<<< HEAD
 /// The longest hyperbola piece one rational quadratic span is given, in its parameter: its
 /// middle weight is `cosh` of half of it.
 const HYPERBOLA_SPAN: f64 = 2.0;
@@ -133,6 +134,10 @@ fn open_conic(c: &XCurve, [t0, t1]: [f64; 2], hyperbola: bool) -> Result<Curve, 
 fn curve(c: &XCurve, iv: Extent1d) -> Result<EdgeCurve, BackendError> {
     let ends = ends_of(iv);
     let on = |curve: Curve| EdgeCurve { curve, interval: Some(ends), same_parameter: true };
+=======
+/// The record curve of an edge's curve, on the same parameter.
+pub(crate) fn curve(c: &XCurve) -> Result<Curve, BackendError> {
+>>>>>>> scx-port-queries
     Ok(match c {
         XCurve::Line(l) => {
             let o = l.origin();
@@ -171,6 +176,7 @@ fn curve(c: &XCurve, iv: Extent1d) -> Result<EdgeCurve, BackendError> {
     })
 }
 
+<<<<<<< HEAD
 /// A record pcurve of an scx pcurve over `iv`, on the same parameter, where it has one exactly:
 /// a line (degree 1), a parabola (a quadratic) or a NURBS curve (over `iv`); `None` otherwise.
 fn pcurve(c: &XCurve2, iv: Extent1d) -> Option<Curve2> {
@@ -244,6 +250,11 @@ struct FaceSurface {
 /// The record surface of `face`'s surface. A procedural surface is its net, where the net lies
 /// within `zone` of it over the face.
 fn surface(face: Face<'_>, zone: f64) -> Result<FaceSurface, BackendError> {
+=======
+/// The record surface of a face's surface (the set of points), and whether its natural normal is
+/// scx's natural normal.
+pub(crate) fn surface(s: &XSurface) -> Result<(Surface, bool), BackendError> {
+>>>>>>> scx-port-queries
     let forward = |sense: Sense| sense == Sense::Forward;
     let analytic = |surface: Surface, agrees: bool| FaceSurface { surface, agrees, same_uv: false };
     Ok(match face.surface() {

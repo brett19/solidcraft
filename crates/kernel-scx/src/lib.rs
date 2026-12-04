@@ -147,6 +147,9 @@ impl HeldBody for ScxBody {
         self.history.clone().map(Ok)
     }
 
+    fn bounds(&self) -> Option<[[f64; 3]; 2]> {
+        queries::bounds(self)
+    }
     fn is_sheet(&self) -> Option<bool> {
         queries::is_sheet(self)
     }
