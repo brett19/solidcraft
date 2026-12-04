@@ -75,7 +75,17 @@ pub(crate) fn failed(stage: &str, e: impl std::fmt::Display) -> BackendError {
 impl ScxBody {
     /// The scx body as one SolidCraft holds: its record assembled from its exact body.
     pub(crate) fn hold(body: scx_brep::Brep) -> Result<ScxBody, BackendError> {
-        let ex = exact::exact(&body)?;
+        Self::hold_exact(body, exact::exact)
+    }
+
+    /// [`ScxBody::hold`], each procedural face's surface written as its NURBS net where scx's
+    /// own STEP writer would write it ([`exact::exact_with_nets`]).
+    pub(crate) fn hold_with_nets(body: scx_brep::Brep) -> Result<ScxBody, BackendError> {
+        Self::hold_exact(body, exact::exact_with_nets)
+    }
+
+    fn hold_exact(body: scx_brep::Brep, exact: fn(&scx_brep::Brep) -> Result<exact::Exact, BackendError>) -> Result<ScxBody, BackendError> {
+        let ex = exact(&body)?;
         let (record, from) = solidcraft_kernel::exact::assemble(&ex.body).map_err(|e| failed("record assembly", e))?;
         let face_of_record: Vec<Option<FaceId>> = from.faces.iter().map(|&i| ex.faces.get(i).copied()).collect();
         let edge_of_record: Vec<Option<EdgeId>> = if from.edges.len() == record.edges.len() {

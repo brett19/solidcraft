@@ -310,8 +310,36 @@ struct Builder<'b> {
     faces: BTreeMap<FaceId, u32>,
     face_ids: Vec<FaceId>,
     edge_ids: Vec<EdgeId>,
+<<<<<<< HEAD
     /// The body's resolution (mm): a pcurve or net off by more is not given.
     zone: f64,
+=======
+    /// Write a procedural surface as its NURBS net where scx's STEP writer would ([`net`]).
+    nets: bool,
+}
+
+/// A procedural face's surface as scx's own STEP writer writes it (`scx_step::write::topology`,
+/// `face`): its NURBS net at the same `uv`, where the face's `uv` box lies in the net's domain and
+/// the net's gap from the definition there is within the body's resolution. `None` otherwise.
+fn net(face: Face<'_>, resolution: f64) -> Option<XSurface> {
+    let XSurface::Procedural(p) = face.surface() else { return None };
+    let uv = face.uv_box()?;
+    let domain = p.net().domain();
+    let (lo, hi, dl, dh) = (uv.min(), uv.max(), domain.min(), domain.max());
+    let slack = |a: f64, b: f64| 1e-9 * (b - a).abs().max(1.0);
+    let (su, sv) = (slack(dl.x, dh.x), slack(dl.y, dh.y));
+    if lo.x < dl.x - su || lo.y < dl.y - sv || hi.x > dh.x + su || hi.y > dh.y + sv {
+        return None;
+    }
+    let uv = scx_num::extent2d::Extent2d::from_corners(
+        scx_num::vector2d::Point2::new(lo.x.max(dl.x), lo.y.max(dl.y)),
+        scx_num::vector2d::Point2::new(hi.x.min(dh.x), hi.y.min(dh.y)),
+    )?;
+    match p.net_over(&uv) {
+        Some((n, gap)) if gap <= resolution => Some(XSurface::Nurbs(std::sync::Arc::new(n.clone()))),
+        _ => None,
+    }
+>>>>>>> scx-port-sweep
 }
 
 impl Builder<'_> {
@@ -349,7 +377,12 @@ impl Builder<'_> {
         if let Some(&i) = self.faces.get(&face.id()) {
             return Ok(i);
         }
+<<<<<<< HEAD
         let FaceSurface { surface, agrees, same_uv } = surface(face, self.zone)?;
+=======
+        let written = if self.nets { net(face, self.b.resolution().zone().mm()) } else { None };
+        let (surface, agrees) = surface(written.as_ref().unwrap_or(face.surface()))?;
+>>>>>>> scx-port-sweep
         let outer_first = face.record().is_bounded_region() != Some(false);
         let mut bounds = Vec::with_capacity(face.loops().len());
         let mut outer = None;
@@ -522,6 +555,16 @@ impl Builder<'_> {
 
 /// `b` as an exact body, with the scx id of each face and edge.
 pub(crate) fn exact(b: &Brep) -> Result<Exact, BackendError> {
+    exact_with(b, false)
+}
+
+/// [`exact`], each procedural face written as its NURBS net where scx's STEP writer would
+/// ([`net`]): a screw sweep's walls.
+pub(crate) fn exact_with_nets(b: &Brep) -> Result<Exact, BackendError> {
+    exact_with(b, true)
+}
+
+fn exact_with(b: &Brep, nets: bool) -> Result<Exact, BackendError> {
     let mut budget = scx_num::budget::Budget::new(1 << 24);
     let stop = scx_num::budget::Stop::new();
     let layout = scx_step::write::layout(b, &mut budget, &stop).map_err(|e| match e {
@@ -539,7 +582,11 @@ pub(crate) fn exact(b: &Brep) -> Result<Exact, BackendError> {
         faces: BTreeMap::new(),
         face_ids: Vec::new(),
         edge_ids: Vec::new(),
+<<<<<<< HEAD
         zone,
+=======
+        nets,
+>>>>>>> scx-port-sweep
     };
     let solids = layout.solids.len();
     let mut voids = 0;
