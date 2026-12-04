@@ -5585,6 +5585,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-blend"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-local",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
 name = "scx-bodyq"
 version = "0.1.0"
 dependencies = [
@@ -5687,6 +5706,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-local"
+version = "0.1.0"
+dependencies = [
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-curve",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
 name = "scx-make"
 version = "0.1.0"
 dependencies = [
@@ -5749,6 +5785,27 @@ dependencies = [
  "scx-algo",
  "scx-num",
  "scx-nurbs",
+]
+
+[[package]]
+name = "scx-offset"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-blend",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-local",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-stitch",
+ "scx-surface",
 ]
 
 [[package]]
@@ -7060,9 +7117,11 @@ dependencies = [
  "scx-brep",
  "scx-curve",
  "scx-import-sc",
+ "scx-local",
  "scx-make",
  "scx-num",
  "scx-nurbs-surface",
+ "scx-offset",
  "scx-step",
  "scx-surface",
  "solidcraft-kernel",

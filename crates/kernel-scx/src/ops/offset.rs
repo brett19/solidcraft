@@ -1,40 +1,261 @@
 //! Offsets: shell, thicken, offset faces, move/turn a face, draft.
 //!
 //! Each function answers the `HeldKernel`/`HeldBody` method of its name; `None` falls back to
-//! solidcore (counted).
+//! solidcore (counted). Every refusal of scx falls back too, so a refusal the user sees (a wall
+//! too thick, a draft too steep) is solidcore's, in its words and of the kind SolidCraft
+//! searches on; the text here names the scx gap for the fallback count.
+//!
+//! - **shell**: `scx_offset::shell` with the wall inward (scx's negative thickness), the faces
+//!   at the picks open. Inner walls are `Origin::Offset` of the faces they line.
+//! - **thicken**: `scx_offset::thicken`, the side named by a point off the sheet along the
+//!   normal solidcore reads ([`Thicken::Toward`]), or half each way (`Thicken::Both`, the
+//!   sheet's own faces kept on the skin behind, as solidcore keeps them).
+//! - **offset faces**: `scx_offset::offset_faces` with [`Join::Extend`], each picked face by the
+//!   distance (positive grows the solid, as solidcore's).
+//! - **transform face**: `scx_local::move_faces`, the turn and then the move, their changes
+//!   composed ([`scx_brep::Changes::then`]).
+//! - **draft**: `scx_local::draft_faces` (positive turns the outward normal toward the pull:
+//!   solidcore's "leans in going along the pull").
+//!
+//! Picks resolve as solidcore's offsets resolve them: the face within the exact picking reach
+//! (twice the body's size by 1e-3, plus 1e-6), widened to every face on the same surface joined
+//! to it (a hole's two halves), then mapped to scx's faces.
 
 use std::sync::Arc;
 
-#[allow(unused_imports)]
-use solidcraft_kernel_api::{
-    BackendError, Certainty, ClassifiedPoint, FaceExact, FaceHit, HeldBody, HeldCurve, HeldMass, HeldMesh, HeldPlane, HeldSplitTool, HeldSurface, Rigor,
-    StoredBody, Validity,
-};
+use scx_brep::FaceId;
+use scx_num::units::Length;
+use scx_num::vector3d::UnitVec3;
+use scx_offset::{Join, Thicken};
+use solidcraft_kernel_api::{BackendError, HeldBody, Vec3};
 
-#[allow(unused_imports)]
-use crate::{ScxBody, ScxKernel};
+use crate::{ScxBody, ScxKernel, made, ours, point, vector, with_cx};
 
-pub(crate) fn shell(k: &ScxKernel, body: &dyn HeldBody, open: &[solidcraft_kernel_api::Vec3], thickness: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, open, thickness);
-    None
+/// A refusal of scx, named for the gap list: `Unsupported` for what scx does not build yet,
+/// `Failed` for its refusals of the input (solidcore then gives its own).
+fn scx_refused(op: &str, kind: scx_num::error::ErrorKind, e: impl std::fmt::Display) -> BackendError {
+    use scx_num::error::ErrorKind;
+    match kind {
+        ErrorKind::Unsupported => BackendError::Unsupported(format!("scx: {op}: {e}")),
+        _ => BackendError::Failed(format!("scx {op}: {e} ({kind:?})")),
+    }
 }
 
-pub(crate) fn thicken(k: &ScxKernel, body: &dyn HeldBody, thickness: f64, symmetric: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, thickness, symmetric);
-    None
+/// SolidCraft's body of `b`'s record, as [`crate::picks`] makes it (shared, made once).
+fn solidcraft(b: &ScxBody) -> Result<&solidcraft_kernel::Body, BackendError> {
+    b.solidcraft
+        .get_or_init(|| solidcraft_kernel::Body::from_record(b.record.clone()).ok())
+        .as_ref()
+        .ok_or_else(|| BackendError::Failed("scx picks: the body's record does not open".into()))
 }
 
-pub(crate) fn offset_faces(k: &ScxKernel, body: &dyn HeldBody, at: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, at, distance);
-    None
+/// The scx faces at `points`, picked as solidcore's offsets pick them (module docs): each point
+/// within the exact reach of a face, each face with the faces on its surface joined to it.
+fn picked(b: &ScxBody, points: &[Vec3]) -> Result<Vec<FaceId>, BackendError> {
+    let body = solidcraft(b)?;
+    let reach = 2.0 * (body.size() * 1e-3 + 1e-6);
+    let mut chosen: Vec<usize> = Vec::new();
+    for &p in points {
+        let f = body
+            .face_within(p, reach)
+            .map_err(|e| BackendError::Failed(format!("scx picks: {e}")))?
+            .ok_or_else(|| BackendError::Invalid(format!("no face at ({}, {}, {})", p.x, p.y, p.z)))?;
+        if !chosen.contains(&f) {
+            chosen.push(f);
+        }
+    }
+    let chosen = solidcraft_kernel::with_same_surface(body, &chosen);
+    let mut out: Vec<FaceId> = Vec::new();
+    for i in chosen {
+        let f = b
+            .face_of_record
+            .get(i)
+            .copied()
+            .flatten()
+            .ok_or_else(|| BackendError::Unsupported("scx: a picked record face scx holds no face for".into()))?;
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    Ok(out)
 }
 
-pub(crate) fn transform_face(k: &ScxKernel, body: &dyn HeldBody, at: solidcraft_kernel_api::Vec3, translate: solidcraft_kernel_api::Vec3, origin: solidcraft_kernel_api::Vec3, axis: solidcraft_kernel_api::Vec3, angle: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, at, translate, origin, axis, angle);
-    None
+pub(crate) fn shell(_k: &ScxKernel, body: &dyn HeldBody, open: &[Vec3], thickness: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    // Solidcore's shell takes a positive wall, inward; anything else is its refusal to give.
+    if !(thickness.is_finite() && thickness > 1e-6) {
+        return None;
+    }
+    Some((|| {
+        let b = ours(body)?;
+        let open = picked(b, open)?;
+        let done = with_cx(|cx| scx_offset::shell(&b.body, &open, Length::from_mm(-thickness), Join::Extend, cx))
+            .map_err(|e| scx_refused("shell", e.kind(), &e))?;
+        made(done.body, &done.changes, &[b])
+    })())
 }
 
-pub(crate) fn draft(k: &ScxKernel, body: &dyn HeldBody, faces: &[solidcraft_kernel_api::Vec3], neutral: &solidcraft_kernel_api::Plane, pull: solidcraft_kernel_api::Vec3, angle: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, faces, neutral, pull, angle);
-    None
+/// Whether two faces of the sheet `r` that share an edge face different ways
+/// (`solidcore_ops::record_check::faces_facing_apart`): solidcore refuses to thicken it.
+fn faces_facing_apart(r: &solidcraft_kernel_api::record::brep::Brep) -> bool {
+    use solidcraft_kernel_api::record::brep::Shell;
+    let mut side: Vec<Option<bool>> = vec![None; r.faces.len()];
+    for (i, shell) in r.shells.iter().enumerate() {
+        let Shell::Faces { faces, .. } = shell else { continue };
+        if r.regions.iter().filter(|g| g.shells.iter().any(|&x| x as usize == i)).count() != 1 {
+            continue;
+        }
+        for f in faces {
+            if let Some(slot) = side.get_mut(f.face as usize) {
+                slot.get_or_insert(f.forward);
+            }
+        }
+    }
+    let along = |face: u32, upper: bool| side.get(face as usize).copied().flatten().map(|forward| upper != forward);
+    r.edges.iter().any(|e| match e.uses.as_slice() {
+        [x, y] if x.face != y.face => matches!((along(x.face, x.upper), along(y.face, y.upper)), (Some(a), Some(z)) if a == z),
+        _ => false,
+    })
+}
+
+pub(crate) fn thicken(_k: &ScxKernel, body: &dyn HeldBody, thickness: f64, symmetric: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    if !(thickness.is_finite() && thickness.abs() > 1e-9) {
+        return None;
+    }
+    Some((|| {
+        let b = ours(body)?;
+        if faces_facing_apart(&b.record) {
+            return Err(BackendError::Invalid("a sheet whose faces face different ways: solidcore's refusal".into()));
+        }
+        let how = if symmetric {
+            let half = Length::from_mm(thickness.abs() / 2.0);
+            Thicken::Both { out: half, inside: half }
+        } else {
+            // The side solidcore grows to: its normal of the sheet's first face, at a point of it.
+            let sc = solidcraft(b)?;
+            let near = sc
+                .closest_to_point(&[0], &[], centre(sc)?)
+                .map_err(|e| BackendError::Failed(format!("scx thicken: a point of the sheet: {e}")))?
+                .ok_or_else(|| BackendError::Failed("scx thicken: no point of the sheet's first face".into()))?;
+            let at = Vec3::new(near.to[0], near.to[1], near.to[2]);
+            let n = sc
+                .face_normal_at(0, at)
+                .map_err(|e| BackendError::Failed(format!("scx thicken: the sheet's normal: {e}")))?
+                .ok_or_else(|| BackendError::Failed("scx thicken: no normal on the sheet's first face".into()))?;
+            let len = (n.x * n.x + n.y * n.y + n.z * n.z).sqrt();
+            if !(len.is_finite() && len > 0.0) {
+                return Err(BackendError::Failed("scx thicken: a zero normal on the sheet".into()));
+            }
+            // A step off the sheet small against its curvature, large against the resolution.
+            let step = (sc.size() * 1e-3).max(1e-3) * thickness.signum() / len;
+            let p = [at.x + n.x * step, at.y + n.y * step, at.z + n.z * step];
+            Thicken::Toward { point: point(p), thickness: Length::from_mm(thickness.abs()) }
+        };
+        let done = with_cx(|cx| scx_offset::thicken(&b.body, how, Join::Extend, cx)).map_err(|e| scx_refused("thicken", e.kind(), &e))?;
+        made(done.body, &done.changes, &[b])
+    })())
+}
+
+/// The middle of the body's box.
+fn centre(sc: &solidcraft_kernel::Body) -> Result<[f64; 3], BackendError> {
+    let bb = sc.exact_bounds().map_err(|e| BackendError::Failed(format!("scx: the sheet's box: {e}")))?;
+    Ok([(bb.min.x + bb.max.x) / 2.0, (bb.min.y + bb.max.y) / 2.0, (bb.min.z + bb.max.z) / 2.0])
+}
+
+pub(crate) fn offset_faces(_k: &ScxKernel, body: &dyn HeldBody, at: &[Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    if !distance.is_finite() || distance.abs() > 1e6 {
+        return None;
+    }
+    Some((|| {
+        let b = ours(body)?;
+        let faces = picked(b, at)?;
+        let asks: Vec<(FaceId, Length)> = faces.iter().map(|&f| (f, Length::from_mm(distance))).collect();
+        let done = with_cx(|cx| scx_offset::offset_faces(&b.body, &asks, Join::Extend, cx)).map_err(|e| scx_refused("offset_faces", e.kind(), &e))?;
+        made(done.body, &done.changes, &[b])
+    })())
+}
+
+pub(crate) fn transform_face(
+    _k: &ScxKernel,
+    body: &dyn HeldBody,
+    at: Vec3,
+    translate: Vec3,
+    origin: Vec3,
+    axis: Vec3,
+    angle: f64,
+) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    Some((|| {
+        let b = ours(body)?;
+        let body = solidcraft(b)?;
+        // One face, not widened: solidcore's transform face moves the face picked alone.
+        let reach = 2.0 * (body.size() * 1e-3 + 1e-6);
+        let i = body
+            .face_within(at, reach)
+            .map_err(|e| BackendError::Failed(format!("scx picks: {e}")))?
+            .ok_or_else(|| BackendError::Invalid(format!("no face at ({}, {}, {})", at.x, at.y, at.z)))?;
+        let face = b
+            .face_of_record
+            .get(i)
+            .copied()
+            .flatten()
+            .ok_or_else(|| BackendError::Unsupported("scx: a picked record face scx holds no face for".into()))?;
+        if b.faces.get(&face).is_some_and(|pieces| pieces.len() > 1) {
+            // The record holds the face in pieces solidcore moves one of.
+            return Err(BackendError::Unsupported("scx: transform face: the picked face is one piece of an scx face the record split".into()));
+        }
+        let turn = angle != 0.0;
+        let shift = translate.x != 0.0 || translate.y != 0.0 || translate.z != 0.0;
+        let refused = |e: scx_local::LocalError| scx_refused("transform_face (move_faces)", e.kind(), &e);
+        with_cx(|cx| {
+            let mut now: Option<scx_brep::op::Done<scx_local::Moved>> = None;
+            if turn {
+                let axis = vector([axis.x, axis.y, axis.z])
+                    .normalized()
+                    .ok_or_else(|| BackendError::Invalid("transform face: a zero axis".into()))?;
+                let by = scx_local::Motion::Rotate { point: point([origin.x, origin.y, origin.z]), axis, angle };
+                now = Some(scx_local::move_faces(&b.body, &[face], by, cx).map_err(refused)?);
+            }
+            if shift {
+                let by = scx_local::Motion::Translate(vector([translate.x, translate.y, translate.z]));
+                now = Some(match now {
+                    None => scx_local::move_faces(&b.body, &[face], by, cx).map_err(refused)?,
+                    Some(first) => {
+                        // The face keeps its id through the turn unless scx made it anew.
+                        let moved = if first.body.face(face).is_some() { face } else { return Err(BackendError::Unsupported("scx: transform face: the turned face has a new id".into())) };
+                        let next = scx_local::move_faces(&first.body, &[moved], by, cx).map_err(refused)?;
+                        let changes = first.changes.then(next.changes, &next.body, |o| o);
+                        scx_brep::op::Done::new(next.body, changes, next.report)
+                    }
+                });
+            }
+            let Some(done) = now else {
+                // No motion: solidcore gives the body unchanged.
+                return Err(BackendError::Unsupported("scx: transform face: no motion (solidcore keeps the body)".into()));
+            };
+            made(done.body, &done.changes, &[b])
+        })
+    })())
+}
+
+pub(crate) fn draft(
+    _k: &ScxKernel,
+    body: &dyn HeldBody,
+    faces: &[Vec3],
+    neutral: &solidcraft_kernel_api::Plane,
+    pull: Vec3,
+    angle: f64,
+) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    if !angle.is_finite() || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
+        return None;
+    }
+    Some((|| {
+        let b = ours(body)?;
+        let chosen = picked(b, faces)?;
+        let pull: UnitVec3 = vector([pull.x, pull.y, pull.z]).normalized().ok_or_else(|| BackendError::Invalid("draft: the pull direction".into()))?;
+        let (x, y) = (neutral.x, neutral.y);
+        let frame = scx_num::frame::Frame::new(point([neutral.origin.x, neutral.origin.y, neutral.origin.z]), vector([x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x]), vector([x.x, x.y, x.z]))
+            .ok_or_else(|| BackendError::Invalid("draft: the neutral plane".into()))?;
+        let plane = scx_surface::Plane::new(frame);
+        let done = with_cx(|cx| scx_local::draft_faces(&b.body, &chosen, &plane, pull, angle, cx)).map_err(|e| scx_refused("draft (draft_faces)", e.kind(), &e))?;
+        made(done.body, &done.changes, &[b])
+    })())
 }

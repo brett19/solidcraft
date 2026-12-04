@@ -23,5 +23,7 @@ scx-curve = { workspace = true }
 scx-surface = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 scx-make = { workspace = true }
+scx-offset = { workspace = true }
+scx-local = { workspace = true }
 scx-step = { workspace = true }
 scx-import-sc = { workspace = true }
