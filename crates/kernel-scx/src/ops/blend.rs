@@ -303,6 +303,20 @@ fn nearest_vertex(b: &ScxBody, at: Vec3) -> Result<VertexId, BackendError> {
 
 pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Option<Made> {
     let _ = k;
+    // scx's set-back corner is not SMLib's: on a block's corner (three 4 mm rounds, 8 mm set
+    // back) it leaves 59491.14 mm³ where solidcore leaves 59568.68. Until the corner patches
+    // agree, solidcore builds every set-back corner.
+    if SETBACK_CORNERS_AGREE {
+        setback_on_scx(body, edges, radius, setbacks)
+    } else {
+        None
+    }
+}
+
+/// Whether scx's set-back corners match solidcore's (they do not yet; see [`fillet_setback`]).
+const SETBACK_CORNERS_AGREE: bool = false;
+
+fn setback_on_scx(body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Option<Made> {
     Some((|| {
         inputs_ok(What::Fillet, edges, &[radius])?;
         if setbacks.is_empty() || setbacks.len() > 1000 {

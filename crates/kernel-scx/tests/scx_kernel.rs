@@ -71,12 +71,13 @@ fn solidcore_operands_are_adopted() {
     assert!(held_kernel::adoptions().iter().any(|(from, _)| from == "from solidcore"));
 }
 
-/// An operation scx does not take yet (a fillet) runs on solidcore and is counted.
+/// An operation scx does not take yet (a set-back corner fillet) runs on solidcore and is counted.
 #[test]
 fn what_scx_does_not_take_falls_back_counted() {
     held_kernel::with(Arc::new(ScxKernel), || {
         let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(60.0, 40.0, 25.0)).unwrap();
-        let round = solidcraft_kernel::fillet(&block, &[v(30.0, 0.0, 25.0)], 5.0).unwrap();
+        let picks = [v(30.0, 0.0, 25.0), v(0.0, 20.0, 25.0), v(0.0, 0.0, 12.5)];
+        let round = solidcraft_kernel::fillet_setback(&block, &picks, 4.0, &[(v(0.0, 0.0, 25.0), 8.0)]).unwrap();
         assert!(!on_scx(&round));
     });
     assert!(held_kernel::fallbacks().iter().any(|(what, _)| what.starts_with("fillet") || what.contains("fillet")), "{:?}", held_kernel::fallbacks());

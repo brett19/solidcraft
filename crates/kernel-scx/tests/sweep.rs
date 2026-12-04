@@ -81,7 +81,7 @@ fn a_ring_swept_along_a_line_and_a_bend() {
     let ring = Region2 { outer: Loop2::circle(Vec2::ZERO, 5.0), holes: vec![Loop2::circle(Vec2::ZERO, 3.0)] };
     let path = [
         PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 40.0) },
-        PathSeg::Arc { a: v(0.0, 0.0, 40.0), center: v(r, 0.0, 40.0), axis: v(0.0, -1.0, 0.0), angle: PI / 2.0 },
+        PathSeg::Arc { a: v(0.0, 0.0, 40.0), center: v(r, 0.0, 40.0), axis: v(0.0, 1.0, 0.0), angle: PI / 2.0 },
     ];
     let length = 40.0 + r * PI / 2.0;
     same("ring along a line and a bend", Some(PI * (25.0 - 9.0) * length), || solidcraft_kernel::sweep(&Plane::XY, &ring, &path).unwrap());

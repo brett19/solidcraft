@@ -113,7 +113,8 @@ fn setback_corner_runs_on_scx_or_falls_back() {
     let core = make().map(|b| b.volume_at(1e-9).unwrap());
     let scx = held_kernel::with(Arc::new(ScxKernel), || make().map(|b| (on_scx(&b), b.volume_at(1e-9).unwrap())));
     println!("setback: solidcore {core:?}, scx {scx:?}, fallbacks {:?}", held_kernel::fallbacks());
-    if let (Ok(c), Ok((_, s))) = (core, scx) {
-        assert!(close(s, c, 1e-3));
+    if let (Ok(c), Ok((on, s))) = (core, scx) {
+        assert!(!on, "set-back corners stay on solidcore until scx's corner agrees");
+        assert!(close(s, c, 1e-9));
     }
 }

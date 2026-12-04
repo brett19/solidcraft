@@ -96,7 +96,9 @@ fn meshes_come_from_scx_and_hold_together() {
         let t = MeshTolerance::chord(0.01);
         let before = reads();
         let m = b.mesh(&t).unwrap();
+        let after_mesh = reads();
         let unmeshed = b.unmeshed_faces();
+        eprintln!("READS {name}: mesh {} unmeshed {}", after_mesh - before, reads() - after_mesh);
         let given = b.held_body().unwrap().tessellate(t.chord, t.angle).is_some();
         if given {
             assert_eq!(reads(), before, "{name}: the mesh read no record");
@@ -218,9 +220,9 @@ fn faces_edges_and_vertices_answer_as_the_record_does() {
         let before = reads();
         for f in 0..r.face_count() {
             let (hs, rs) = (solidcraft_kernel::face_surface(&b, f), solidcraft_kernel::face_surface(&r, f));
-            assert_eq!(format!("{hs:.6?}"), format!("{rs:.6?}"), "{name}: face {f}'s surface");
+            assert_eq!(six(&hs), six(&rs), "{name}: face {f}'s surface");
             let (hp, rp) = (b.planar_face(f), r.planar_face(f));
-            assert_eq!(format!("{hp:.6?}"), format!("{rp:.6?}"), "{name}: face {f}'s plane");
+            assert_eq!(six(&hp), six(&rp), "{name}: face {f}'s plane");
             assert_eq!(b.face_sense(f), r.face_sense(f), "{name}: face {f}'s sense");
             let (he, re) = (b.face_exact(f).unwrap(), r.face_exact(f).unwrap());
             println!("{name}: face {f}: {:.4?}\n      record {:.4?}", he.surface, re.surface);
@@ -236,12 +238,21 @@ fn faces_edges_and_vertices_answer_as_the_record_does() {
                     assert!(near3(p, q, 1e-7), "{name}: edge {e} at {s}: {p:?} vs {q:?}");
                 }
                 // A point of the held curve lies on the record's (its parameter may differ).
-                let on = r.edges(1e-4).unwrap()[e].points.iter().map(|x| (*x - p).length()).fold(f64::MAX, f64::min);
+                let pts = r.edges(1e-4).unwrap()[e].points.clone();
+                // Distance to the record edge's polyline, segment by segment (a line's has only its ends).
+                let on = pts
+                    .windows(2)
+                    .map(|w| {
+                        let (a, d) = (w[0], w[1] - w[0]);
+                        let t = if d.dot(d) > 0.0 { ((p - a).dot(d) / d.dot(d)).clamp(0.0, 1.0) } else { 0.0 };
+                        (a + d * t - p).length()
+                    })
+                    .fold(f64::MAX, f64::min);
                 assert!(on < 1e-2, "{name}: edge {e} at {s}: {p:?} off the record's edge by {on}");
             }
             let (ht, rt) = (hc.tangent((hi[0] + hi[1]) / 2.0).unwrap(), rc.tangent((ri[0] + ri[1]) / 2.0).unwrap());
             println!("{name}: edge {e}: {:?} / {:?}, tangents {ht:.4?} {rt:.4?}", hc.kind(), rc.kind());
-            assert_eq!(format!("{:.6?}", hc.kind()), format!("{:.6?}", rc.kind()), "{name}: edge {e}'s kind");
+            assert_eq!(six(&hc.kind()), six(&rc.kind()), "{name}: edge {e}'s kind");
         }
         for vx in 0..r.vertex_count() {
             assert!(near3(b.vertex_point(vx).unwrap(), r.vertex_point(vx).unwrap(), 1e-9), "{name}: vertex {vx}");
@@ -279,4 +290,10 @@ fn bodies_are_checked_stored_restored_and_moved_on_scx() {
             }
         }
     });
+}
+
+/// `x` to six places, a negative zero written as zero (scx and the record may round a zero
+/// either way).
+fn six(x: &impl std::fmt::Debug) -> String {
+    format!("{x:.6?}").replace("-0.000000", "0.000000").replace("-0.0000", "0.0000")
 }

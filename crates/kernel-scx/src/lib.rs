@@ -214,9 +214,14 @@ impl HeldBody for ScxBody {
 }
 
 /// A context for one scx call.
+/// The work one scx call may do, in scx's deterministic units. scx's own default is unlimited, so
+/// a call that does not converge would never return; past this it fails, and the router runs
+/// solidcore.
+pub(crate) const WORK_BUDGET: u64 = 1 << 30;
+
 pub(crate) fn with_cx<T>(f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
     let doc = Document::default();
-    let mut plain = PlainCx::new();
+    let mut plain = PlainCx::with_budget(WORK_BUDGET);
     f(&mut plain.cx(&doc))
 }
 
@@ -424,8 +429,8 @@ impl HeldKernel for ScxKernel {
 pub(crate) fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
     use solidcraft_kernel_api::record::brep::envelope::{Metadata, VERSION};
     use solidcraft_kernel_api::record::native;
-    let saved = native::Saved {
-        solid: sheets_forward(record),
+    let saved = |solid: Record| native::Saved {
+        solid,
         metadata: Metadata {
             version: VERSION,
             color: None,
@@ -437,7 +442,13 @@ pub(crate) fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
         },
         runtime: native::Runtime { size: 0.0, coarse_missing: None },
     };
-    let bytes = native::encode(&saved).map_err(|e| failed("adopt: encode", e))?;
+    // Sheets turned forward (scx's reader builds only a sheet face used forward). Turning a face
+    // can take the record's edges out of canonical order, which the encoder refuses: then the
+    // record goes as it is, and scx's reader says whether it takes it.
+    let bytes = match native::encode(&saved(sheets_forward(record))) {
+        Ok(bytes) => bytes,
+        Err(_) => native::encode(&saved(record.clone())).map_err(|e| failed("adopt: encode", e))?,
+    };
     let read = scx_import_sc::read(&bytes, &scx_import_sc::Limits::FORMAT).map_err(|e| {
         // The kind of the face the reader refused, for the gap list.
         let text = e.to_string();

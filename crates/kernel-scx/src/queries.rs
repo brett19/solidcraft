@@ -122,8 +122,19 @@ fn edge_faces(b: &ScxBody, e: scx_brep::Edge<'_>) -> Option<Vec<u64>> {
 }
 
 pub(crate) fn bounds(b: &ScxBody) -> Option<[[f64; 3]; 2]> {
+    // scx_bodyq::tight_body_box on a procedural face (a twisted or screw sweep's wall) runs for
+    // tens of seconds per million budget units: the record answers those bodies.
+    if b.body.faces().any(|f| matches!(f.surface(), XSurface::Procedural(_))) {
+        return None;
+    }
     let got = with_cx(|cx| scx_bodyq::tight_body_box(&b.body, cx)).ok()?;
-    let (lo, hi) = (pt(got.min()), pt(got.max()));
+    // scx grows the box by each face's accuracy plus the body's resolution (`scx_bodyq::tight`):
+    // the resolution taken off, it still holds the body, and is exact for analytic faces.
+    let zone = b.body.resolution().zone().mm();
+    let (lo, hi) = (pt(got.min()).map(|x| x + zone), pt(got.max()).map(|x| x - zone));
+    if lo.iter().zip(&hi).any(|(l, h)| l > h) {
+        return None;
+    }
     lo.iter().chain(&hi).all(|v| v.is_finite()).then_some([lo, hi])
 }
 
@@ -133,10 +144,9 @@ pub(crate) fn restore(k: &ScxKernel, stored: &StoredBody) -> Option<Result<Arc<d
 }
 
 pub(crate) fn is_sheet(b: &ScxBody) -> Option<bool> {
-    // A sheet: a face with the same shell on both sides, or an edge bounding one face.
-    let sheet_face = b.body.faces().any(|f| f.record().sides[0] == f.record().sides[1]);
-    let open_edge = b.body.edges().any(|e| !e.is_wire() && e.fins().len() == 1);
-    Some(sheet_face || open_edge)
+    // A sheet: a face with the same shell on both sides. (An edge with one fin is no test: a
+    // sphere's pole and a cone's apex edge have one.)
+    Some(b.body.faces().any(|f| f.record().sides[0] == f.record().sides[1]))
 }
 
 pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<Result<HeldMesh, BackendError>> {
@@ -155,12 +165,22 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
         let mut out = HeldMesh::default();
         // One position per (face, scx point), carrying that face's outward normal there.
         let mut at: HashMap<(FaceId, u32), u32> = HashMap::new();
+        // scx winds every triangle counter-clockwise seen from outside, but a face's normals are
+        // its surface's, whichever way that faces: each face's sign is the one that agrees with
+        // its triangles' winding.
+        let mut agree: HashMap<FaceId, f64> = HashMap::new();
+        for ((tri, normals), &f) in m.triangles.iter().zip(&m.normals).zip(&m.face_of) {
+            let corner = |i: usize| tri.get(i).and_then(|&p| m.positions.get(p as usize)).copied();
+            let (Some(a), Some(b2), Some(c)) = (corner(0), corner(1), corner(2)) else { continue };
+            let w = (b2 - a).cross(c - a);
+            *agree.entry(f).or_insert(0.0) += normals.iter().map(|n| n.dot(w)).sum::<f64>();
+        }
         let mut signs: HashMap<FaceId, (f64, u64)> = HashMap::new();
         for ((tri, normals), &f) in m.triangles.iter().zip(&m.normals).zip(&m.face_of) {
             let (sign, face) = match signs.get(&f) {
                 Some(&s) => s,
                 None => {
-                    let sign = outward(face_of(b, f)?).ok_or_else(|| unsupported("a face with no outward side"))?;
+                    let sign = if agree.get(&f).copied().unwrap_or(0.0) < 0.0 { -1.0 } else { 1.0 };
                     let face = record_face(b, f).ok_or_else(|| unsupported("a face the record split"))? as u64;
                     signs.insert(f, (sign, face));
                     (sign, face)
@@ -261,7 +281,7 @@ pub(crate) fn classify(b: &ScxBody, point: [f64; 3]) -> Option<Result<Classified
         scx_bodyq::PointClass::On(Entity::Face(f)) => f,
         scx_bodyq::PointClass::On(Entity::Edge(e)) => b.body.edge(e)?.fins().next()?.face,
         scx_bodyq::PointClass::On(Entity::Vertex(v)) => b.body.vertex(v)?.edges().find_map(|e| e.fins().next())?.face,
-        scx_bodyq::PointClass::On(_) => return None,
+        _ => return None,
     };
     let record = record_face(b, face)?;
     let normal = normal_near(&b.body, face, p).ok()?;
