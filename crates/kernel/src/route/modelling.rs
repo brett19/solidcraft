@@ -37,7 +37,15 @@ fn primitive(p: &Primitive) -> Result<Body> {
         let body = Body::held(held);
         return Ok(match *p {
             Primitive::Box { a, b } => with_box_sources(body, a, b),
-            _ => body,
+            // The other primitives are named as Open CASCADE's are: by solidcore's naming of
+            // the faces it finds, from the record.
+            _ => {
+                let fallback = body.clone();
+                named_primitive(p, body).unwrap_or_else(|e| {
+                    log::warn!("{}: the registered kernel's faces don't name as solidcore's do ({e})", OpKind::of_primitive(p).name());
+                    fallback
+                })
+            }
         });
     }
     #[cfg(feature = "backend-occt")]
@@ -92,7 +100,6 @@ fn with_box_sources(body: Body, a: Vec3, b: Vec3) -> Body {
 /// Another kernel's primitive with the history and construction sources solidcore gives its own:
 /// a cylinder's wall and caps, a sphere's or torus's faces swept from its one profile segment. A
 /// box keeps what came back.
-#[cfg(feature = "backend-occt")]
 fn named_primitive(p: &Primitive, body: Body) -> Result<Body> {
     match *p {
         Primitive::Cylinder { base, axis, radius, height } => {
@@ -364,13 +371,54 @@ fn held_one_with<T>(
         &dyn solidcraft_kernel_api::HeldBody,
     ) -> Option<std::result::Result<(std::sync::Arc<dyn solidcraft_kernel_api::HeldBody>, T), solidcraft_kernel_api::BackendError>>,
 ) -> Option<Result<(Body, T)>> {
-    let held = body.held_body()?;
-    // Only the active kernel's own bodies are its to operate on.
-    if super::held_kernel::active_backend()? != held.backend() {
+    // The active kernel's own bodies are its to operate on, and any body when it adopts them.
+    if !takes(body)? {
         return None;
     }
-    let (made, extra) = super::held_kernel::run(op.name(), |k| ask(k, held))?;
+    let (made, extra) = super::held_kernel::run(op.name(), |k| match form(body, k)? {
+        Ok(f) => ask(k, f.get()),
+        Err(e) => Some(Err(e)),
+    })?;
     Some(made_from(made, body).map(|b| (b, extra)))
+}
+
+/// A body in the active kernel's form for one operation: one it holds, or one it adopted from
+/// the body's record ([`solidcraft_kernel_api::HeldKernel::adopt`]).
+enum Form<'a> {
+    Own(&'a dyn solidcraft_kernel_api::HeldBody),
+    Adopted(std::sync::Arc<dyn solidcraft_kernel_api::HeldBody>),
+}
+
+impl Form<'_> {
+    fn get(&self) -> &dyn solidcraft_kernel_api::HeldBody {
+        match self {
+            Form::Own(h) => *h,
+            Form::Adopted(a) => &**a,
+        }
+    }
+}
+
+/// Whether the active kernel takes an operation on `body`: it holds the body, or adopts bodies.
+/// `None` when no kernel is active.
+fn takes(body: &Body) -> Option<bool> {
+    let kernel = super::held_kernel::active_backend()?;
+    Some(body.held_body().is_some_and(|h| h.backend() == kernel) || super::held_kernel::adopts())
+}
+
+/// `body` in `k`'s form ([`Form`]): its own held body, else its record adopted (counted,
+/// [`super::held_kernel::adopted`]). `None` when `k` neither holds nor adopts it.
+fn form<'a>(
+    body: &'a Body,
+    k: &dyn solidcraft_kernel_api::HeldKernel,
+) -> Option<std::result::Result<Form<'a>, solidcraft_kernel_api::BackendError>> {
+    if let Some(h) = body.held_body().filter(|h| h.backend() == k.backend()) {
+        return Some(Ok(Form::Own(h)));
+    }
+    if !k.adopts() {
+        return None;
+    }
+    super::held_kernel::adopted(body.held_body().map(|h| h.backend()));
+    Some(k.adopt(body.record())?.map(Form::Adopted))
 }
 
 /// A body the registered kernel made from `body`, held, with its history renumbered and
@@ -394,11 +442,13 @@ fn held_parts(
         &dyn solidcraft_kernel_api::HeldBody,
     ) -> Option<std::result::Result<Vec<std::sync::Arc<dyn solidcraft_kernel_api::HeldBody>>, solidcraft_kernel_api::BackendError>>,
 ) -> Option<Result<Vec<Body>>> {
-    let held = body.held_body()?;
-    if super::held_kernel::active_backend()? != held.backend() {
+    if !takes(body)? {
         return None;
     }
-    let made = super::held_kernel::run(op.name(), |k| ask(k, held))?;
+    let made = super::held_kernel::run(op.name(), |k| match form(body, k)? {
+        Ok(f) => ask(k, f.get()),
+        Err(e) => Some(Err(e)),
+    })?;
     Some(made.into_iter().map(|m| made_from(m, body)).collect())
 }
 
@@ -446,14 +496,22 @@ fn split_map(split: &Body) -> Result<Vec<usize>> {
 fn held_boolean(a: &Body, b: &Body, op: BoolOp) -> Option<Result<Option<Body>>> {
     let kernel = super::held_kernel::active_backend()?;
     let ours = |b: &Body| b.held_body().is_some_and(|h| h.backend() == kernel);
-    // Neither operand the kernel's: solidcore's boolean, no fallback.
-    if !ours(a) && !ours(b) {
+    // Neither operand the kernel's, and it adopts none: solidcore's boolean, no fallback.
+    if !ours(a) && !ours(b) && !super::held_kernel::adopts() {
         return None;
     }
-    let made = super::held_kernel::run(OpKind::Boolean.name(), |k| match (a.held_body(), b.held_body()) {
-        // One operand another kernel's (or solidcore's): solidcore runs it, counted as a fallback.
-        (Some(ha), Some(hb)) if ours(a) && ours(b) => k.boolean(ha, hb, op),
-        _ => None,
+    // An operand another kernel's (or solidcore's) is adopted by a kernel that adopts bodies;
+    // otherwise solidcore runs it, counted as a fallback.
+    let made = super::held_kernel::run(OpKind::Boolean.name(), |k| {
+        let fa = match form(a, k)? {
+            Ok(f) => f,
+            Err(e) => return Some(Err(e)),
+        };
+        let fb = match form(b, k)? {
+            Ok(f) => f,
+            Err(e) => return Some(Err(e)),
+        };
+        k.boolean(fa.get(), fb.get(), op)
     })?;
     let Some(made) = made else { return Some(Ok(None)) };
     let body = Body::held(made);

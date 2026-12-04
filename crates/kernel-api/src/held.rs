@@ -865,4 +865,19 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     fn restore(&self, _stored: &StoredBody) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
+
+    /// Whether the kernel takes operands it does not hold ([`HeldKernel::adopt`]): a kernel that
+    /// replaces solidcore rather than sitting beside it. `false`: an operation on a body this
+    /// kernel does not hold runs on solidcore, uncounted.
+    fn adopts(&self) -> bool {
+        false
+    }
+
+    /// A body this kernel does not hold (solidcore's, or another kernel's), from its record, held
+    /// by this kernel for one operation, so the operation runs here and not on solidcore. The
+    /// origins the operation's history gives on such an operand name the record's indices, as
+    /// for a solidcore operand. `None`: the kernel does not adopt bodies.
+    fn adopt(&self, _record: &solidcore_record::brep::Brep) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
+        None
+    }
 }

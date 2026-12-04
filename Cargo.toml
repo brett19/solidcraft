@@ -43,6 +43,7 @@ solidcraft-kernel-services = { path = "crates/kernel/services" }
 solidcraft-kernel-api = { path = "crates/kernel-api" }
 # A kernel of its own built against the kernel interface alone (tests of the seam)
 solidcraft-kernel-probe = { path = "crates/kernel-probe" }
+solidcraft-kernel-scx = { path = "crates/kernel-scx" }
 solidcraft-render = { path = "crates/render" }
 solidcraft-dynamics = { path = "crates/dynamics" }
 solidcraft-gpu = { path = "crates/gpu" }
@@ -102,6 +103,17 @@ solidcore-ops = { path = "solidcore/crates/solidcore-ops" }
 solidcore-convert = { path = "solidcore/crates/solidcore-convert" }
 # STEP import and export (vendored with solidcore): the Part 21 parser is solidcore-record's.
 solidcore-step = { path = "solidcore/crates/solidcore-step" }
+# scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
+# Only crates/smlib names it, behind its `scx` feature. Not pinned: the prototype tracks scx main.
+scx-num = { path = "../scx/crates/scx-num" }
+scx-brep = { path = "../scx/crates/scx-brep" }
+scx-boolean = { path = "../scx/crates/scx-boolean" }
+scx-step = { path = "../scx/crates/scx-step" }
+scx-import-sc = { path = "../scx/crates/scx-import-sc" }
+scx-curve = { path = "../scx/crates/scx-curve" }
+scx-surface = { path = "../scx/crates/scx-surface" }
+scx-nurbs-surface = { path = "../scx/crates/scx-nurbs-surface" }
+scx-make = { path = "../scx/crates/scx-make" }
 # CADIR (cadmpeg's neutral CAD model) read into B-rep records, as the STEP reader assembles them.
 solidcore-cadir = { path = "solidcore/crates/solidcore-cadir" }
 # Geometry made drawable (solidcore's layers §3): the one mesher, SolidCraft's, moved into the

@@ -1,0 +1,27 @@
+[package]
+name = "solidcraft-kernel-scx"
+description = "The scx kernel behind SolidCraft's kernel interface: bodies held in scx's own form, operations run on scx, solidcore only as the counted fallback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+solidcraft-kernel-api = { workspace = true }
+# For the record assembler (`exact::assemble`) and the record's topology (`topology::of_record`)
+# alone: both belong in a crate an adapter may use (see docs/scx-prototype.md).
+solidcraft-kernel = { workspace = true }
+log = { workspace = true }
+solidcraft-math = { workspace = true }
+scx-num = { workspace = true }
+scx-brep = { workspace = true }
+scx-boolean = { workspace = true }
+scx-curve = { workspace = true }
+scx-surface = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-make = { workspace = true }
+scx-step = { workspace = true }
+scx-import-sc = { workspace = true }

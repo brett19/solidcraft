@@ -242,13 +242,23 @@ pub fn compiled_kernels() -> Vec<std::sync::Arc<dyn solidcraft_engine::kernel::a
     let probe: Option<Kernel> = Some(std::sync::Arc::new(solidcraft_kernel_probe::ProbeKernel));
     #[cfg(not(feature = "kernel-probe"))]
     let probe: Option<Kernel> = None;
-    probe.into_iter().collect()
+    // scx-prototype: scx is compiled into every build, and is the default ([`install_kernel`]).
+    let scx: Kernel = std::sync::Arc::new(solidcraft_kernel_scx::ScxKernel);
+    std::iter::once(scx).chain(probe).collect()
 }
 
 /// Registers the kernel `SOLIDCRAFT_KERNEL` names, of [`compiled_kernels`]: the one place a
 /// binary picks its kernel. Called once at start by the window and the CLI.
+///
+/// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore; `SOLIDCRAFT_KERNEL=solidcore`
+/// runs solidcore alone, for comparison.
 pub fn install_kernel() -> Option<&'static str> {
-    solidcraft_engine::kernel::held_kernel::install(compiled_kernels())
+    use solidcraft_engine::kernel::held_kernel;
+    if std::env::var_os(held_kernel::KERNEL_ENV).is_none() {
+        held_kernel::register(std::sync::Arc::new(solidcraft_kernel_scx::ScxKernel));
+        return Some(solidcraft_kernel_scx::NAME);
+    }
+    held_kernel::install(compiled_kernels())
 }
 
 /// After a run with another kernel registered: every fallback to solidcore it made, and the
@@ -259,6 +269,9 @@ fn report_kernel(kernel: &str) {
     solidcraft_engine::note!("kernel {kernel}: {total} fallback(s) to solidcore");
     for (what, n) in &fallbacks {
         solidcraft_engine::note!("  {n:>6}  {what}");
+    }
+    for (from, n) in solidcraft_engine::kernel::held_kernel::adoptions() {
+        solidcraft_engine::note!("kernel {kernel}: {n:>6} bodies adopted {from}");
     }
     let reads = solidcraft_engine::kernel::record_reads();
     solidcraft_engine::note!("kernel {kernel}: records of held bodies: {} made, {} reads", reads.conversions, reads.reads);

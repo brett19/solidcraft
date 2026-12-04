@@ -86,9 +86,11 @@ pub(crate) use imp::{
 };
 #[cfg(feature = "backend-occt")]
 pub(crate) use imp::{
-    cylinder_circle, extrusion_curves, loft_curves_of, name_cylinder, name_extrusion, name_loft, name_loft_to_point, name_revolution,
-    name_revolved_primitive, revolution_curves, section_curves,
+    cylinder_circle, extrusion_curves, loft_curves_of, name_extrusion, name_loft, name_loft_to_point, name_revolution, revolution_curves,
+    section_curves,
 };
+// Another kernel's primitives are named by these: Open CASCADE's, and a registered kernel's.
+pub(crate) use imp::{name_cylinder, name_revolved_primitive};
 #[cfg(test)]
 pub(crate) use imp::{loft_joined_turns_back, loft_piece_by_piece};
 

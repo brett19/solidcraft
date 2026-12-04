@@ -2788,9 +2788,12 @@ impl Body {
         if self.is_mesh() {
             return Err(KernelError::Invalid("a mesh body has no surfaces to mesh".into()));
         }
-        // A body another kernel holds is drawn from its own triangles ([`Body::mesh`]): the plan
-        // is solidcore's, made of the record.
-        if let Some(h) = self.held_body() {
+        // A body another kernel holds is drawn from its own triangles ([`Body::mesh`]) where the
+        // kernel gives them: the plan is solidcore's, made of the record. A kernel that gives none
+        // (scx, so far) has its record planned, as the held-body contract says of every query.
+        if let Some(h) = self.held_body()
+            && self.held_mesh(t).is_some()
+        {
             return Err(KernelError::Failed(format!("no display plan of a body {} holds: it is drawn from its mesh", h.backend())));
         }
         // A placed copy is planned as its original, moved (as `Body::mesh` shows the original's

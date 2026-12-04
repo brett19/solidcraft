@@ -106,6 +106,26 @@ pub(crate) fn run<T>(what: &str, ask: impl FnOnce(&dyn HeldKernel) -> Option<Res
     }
 }
 
+/// Whether the active kernel adopts bodies it does not hold
+/// ([`solidcraft_kernel_api::HeldKernel::adopts`]).
+pub(crate) fn adopts() -> bool {
+    active().is_some_and(|k| k.adopts())
+}
+
+static ADOPTIONS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Counts one body the active kernel adopted from its record, by who held it (`None`: solidcore):
+/// each is a crossing between kernels, which [`adoptions`] reports.
+pub(crate) fn adopted(from: Option<solidcraft_kernel_api::BackendId>) {
+    let from = from.map_or("solidcore", |b| b.0);
+    *ADOPTIONS.lock().unwrap_or_else(PoisonError::into_inner).entry(format!("from {from}")).or_insert(0) += 1;
+}
+
+/// Every body the active kernel adopted since the program started ([`adopted`]), by who held it.
+pub fn adoptions() -> Vec<(String, u64)> {
+    ADOPTIONS.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(k, &n)| (k.clone(), n)).collect()
+}
+
 static FALLBACKS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Counts one fallback to solidcore, by what it was: an operation the active kernel did not

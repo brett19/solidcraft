@@ -48,6 +48,8 @@ solidcraft-exchange = { workspace = true }
 solidcraft-gpu = { workspace = true }
 solidcraft-mcp = { workspace = true }
 solidcraft-kernel-probe = { workspace = true, optional = true }
+# scx-prototype: scx replaces solidcore (docs/scx-prototype.md).
+solidcraft-kernel-scx = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
