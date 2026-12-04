@@ -58,6 +58,7 @@ impl Roles {
     /// `body` held, with the history of a body made from no operands: each record face's role.
     /// A face scx made that no role names is refused: the body is not the sweep's.
     fn held(self, body: scx_brep::Brep) -> Result<Arc<dyn HeldBody>, BackendError> {
+        procedural_refused(&body)?;
         self.held_as(ScxBody::hold(body)?)
     }
 
@@ -76,6 +77,20 @@ impl Roles {
         b.history = Some(HeldHistory { operands: 0, faces, edges });
         Ok(held(b))
     }
+}
+
+/// A body with procedural walls (a screw's, a twisted or scaled sweep's) is refused: the record
+/// holds such a wall only as its NURBS net, and solidcore's later operations and checks on that
+/// net fail where solidcore's own `Sweep` surface passes (threads, coils, twisted cuts in the
+/// kernel rig). scx exposing the sweep's definition, so the record can hold it as solidcore
+/// does, lifts this.
+fn procedural_refused(body: &scx_brep::Brep) -> Result<(), BackendError> {
+    if body.faces().any(|f| matches!(f.surface(), scx_surface::Surface::Procedural(_))) {
+        return Err(unsupported(
+            "a swept wall scx holds as a procedural surface: the record would hold only its NURBS net (scx does not expose the sweep's definition)",
+        ));
+    }
+    Ok(())
 }
 
 /// An scx constructor's refusal, named for the gap list.
@@ -326,6 +341,7 @@ fn helix_on_scx(plane: &Plane, region: &Region2, helix: &solidcraft_kernel_api::
         }
         // The walls are procedural screw sweeps: the record holds each as its NURBS net, as
         // scx's own STEP writer writes it.
+        procedural_refused(&made.body)?;
         roles.held_as(ScxBody::hold_with_nets(made.body)?)
     })
 }
