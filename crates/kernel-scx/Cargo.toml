@@ -25,3 +25,4 @@ scx-nurbs-surface = { workspace = true }
 scx-make = { workspace = true }
 scx-step = { workspace = true }
 scx-import-sc = { workspace = true }
+scx-blend = { workspace = true }
