@@ -5788,6 +5788,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-offset"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-blend",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-local",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
 name = "scx-p21"
 version = "0.1.0"
 dependencies = [
@@ -7097,9 +7118,11 @@ dependencies = [
  "scx-brep",
  "scx-curve",
  "scx-import-sc",
+ "scx-local",
  "scx-make",
  "scx-num",
  "scx-nurbs-surface",
+ "scx-offset",
  "scx-step",
  "scx-surface",
  "solidcraft-kernel",

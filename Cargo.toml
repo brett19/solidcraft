@@ -115,6 +115,8 @@ scx-surface = { path = "../scx/crates/scx-surface" }
 scx-nurbs-surface = { path = "../scx/crates/scx-nurbs-surface" }
 scx-make = { path = "../scx/crates/scx-make" }
 scx-blend = { path = "../scx/crates/scx-blend" }
+scx-offset = { path = "../scx/crates/scx-offset" }
+scx-local = { path = "../scx/crates/scx-local" }
 # CADIR (cadmpeg's neutral CAD model) read into B-rep records, as the STEP reader assembles them.
 solidcore-cadir = { path = "solidcore/crates/solidcore-cadir" }
 # Geometry made drawable (solidcore's layers §3): the one mesher, SolidCraft's, moved into the
