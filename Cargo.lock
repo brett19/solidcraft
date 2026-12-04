@@ -5850,6 +5850,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-taper"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
 name = "scx-teeth"
 version = "0.1.0"
 dependencies = [
@@ -7063,8 +7078,10 @@ dependencies = [
  "scx-make",
  "scx-num",
  "scx-nurbs-surface",
+ "scx-planar",
  "scx-step",
  "scx-surface",
+ "scx-taper",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",
