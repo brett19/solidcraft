@@ -275,6 +275,11 @@ fn report_kernel(kernel: &str) {
     }
     let reads = solidcraft_engine::kernel::record_reads();
     solidcraft_engine::note!("kernel {kernel}: records of held bodies: {} made, {} reads", reads.conversions, reads.reads);
+    if std::env::var_os("SCX_RECORD_SITES").is_some() {
+        for s in &reads.sites {
+            eprintln!("record-site\t{}:{}\t{}\t{}", s.file, s.line, s.reads, s.conversions);
+        }
+    }
 }
 
 pub fn run() -> ExitCode {

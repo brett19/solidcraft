@@ -49,7 +49,7 @@ fn frame(f: &Frame, sign: f64) -> RFrame {
 }
 
 /// The record curve of an edge's curve, on the same parameter.
-fn curve(c: &XCurve) -> Result<Curve, BackendError> {
+pub(crate) fn curve(c: &XCurve) -> Result<Curve, BackendError> {
     Ok(match c {
         XCurve::Line(l) => {
             let o = l.origin();
@@ -79,7 +79,7 @@ fn curve(c: &XCurve) -> Result<Curve, BackendError> {
 
 /// The record surface of a face's surface (the set of points), and whether its natural normal is
 /// scx's natural normal.
-fn surface(s: &XSurface) -> Result<(Surface, bool), BackendError> {
+pub(crate) fn surface(s: &XSurface) -> Result<(Surface, bool), BackendError> {
     let forward = |sense: Sense| sense == Sense::Forward;
     Ok(match s {
         XSurface::Plane(p) => {
