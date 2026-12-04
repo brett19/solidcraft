@@ -303,6 +303,31 @@ struct Builder<'b> {
     zone: f64,
 }
 
+/// The pieces of a loop cut at `cuts` (positions in `chain` where a seam use was left out),
+/// each running from one cut to the next round the loop. No cut: the loop is one piece.
+fn cut_at(chain: Vec<ExactUse>, walk: Vec<Vec<[f64; 3]>>, cuts: &[usize]) -> Vec<(Vec<ExactUse>, Vec<Vec<[f64; 3]>>)> {
+    let n = chain.len();
+    if cuts.is_empty() || n == 0 {
+        return vec![(chain, walk)];
+    }
+    // A cut at the loop's end is the cut at its start.
+    let mut cuts: Vec<usize> = cuts.iter().map(|c| c % n).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let walked = walk.len() == n;
+    let mut pieces = Vec::with_capacity(cuts.len());
+    for (k, &c) in cuts.iter().enumerate() {
+        let next = cuts[(k + 1) % cuts.len()];
+        // The uses from position `c` up to `next` (round the loop's end where `next <= c`).
+        let len = if next > c { next - c } else { n - c + next };
+        let len = if cuts.len() == 1 { n } else { len };
+        let piece: Vec<usize> = (0..len).map(|t| (c + t) % n).collect();
+        let piece_walk = if walked { piece.iter().map(|&i| walk[i].clone()).collect() } else { Vec::new() };
+        pieces.push((piece.iter().map(|&i| chain[i].clone()).collect(), piece_walk));
+    }
+    pieces
+}
+
 impl Builder<'_> {
     fn vertex(&mut self, v: VertexId) -> Result<u32, BackendError> {
         if let Some(&i) = self.vertices.get(&v) {
@@ -353,8 +378,23 @@ impl Builder<'_> {
             // round its axis.
             let mut walk: Vec<Vec<[f64; 3]>> = Vec::with_capacity(uses.len());
             let mut lone = None;
+            // scx's seam edges on a round face (used twice by this loop, once each way).
+            let round = matches!(surface, Surface::Cylinder { .. } | Surface::Cone { .. });
+            let twice: std::collections::BTreeSet<EdgeId> = if round {
+                let ids: Vec<EdgeId> = uses.iter().map(|u| u.edge().id()).collect();
+                ids.iter().filter(|e| ids.iter().filter(|x| x == e).count() == 2).copied().collect()
+            } else {
+                Default::default()
+            };
+            let mut cuts: Vec<usize> = Vec::new();
             for u in uses {
                 let edge = u.edge();
+                if twice.contains(&edge.id()) {
+                    if cuts.last() != Some(&chain.len()) {
+                        cuts.push(chain.len());
+                    }
+                    continue;
+                }
                 if matches!(u.geom(), UseGeom::Point(_)) || matches!(edge.geometry().shape, EdgeShape::Collapsed) {
                     lone = lone.or_else(|| Some(edge.ends()[0]));
                     continue;
@@ -379,20 +419,36 @@ impl Builder<'_> {
                 }
                 chain.push(ExactUse { edge: e, forward, pcurve: pc });
             }
-            if let Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } = &surface
-                && walk.len() == chain.len()
-            {
-                self.seam_start(&mut chain, &walk, frame);
-            }
-            let bound = match (chain.is_empty(), lone) {
-                (false, _) => ExactBound::Edges { uses: chain },
-                (true, Some(v)) => ExactBound::Vertex { vertex: self.vertex(v)? },
-                (true, None) => continue,
+            let pieces = match &surface {
+                // scx's own seam on a round face need not run the face's whole height (a disc's
+                // seam, merged with a bar's half-round wall below it, stops where the wall
+                // begins), and the record's (u, v) cannot hold such a face. Its seam edges are
+                // left out, the loop falling into the pieces between them; the assembler gives
+                // the face a seam of its own across the whole band (`add_seams`), as it does a
+                // STEP file's.
+                Surface::Cylinder { .. } | Surface::Cone { .. } => cut_at(chain, walk, &cuts),
+                _ => vec![(chain, walk)],
             };
-            if outer_first && lp.index() == 0 {
-                outer = Some(bounds.len());
+            let many = pieces.len() > 1;
+            for (k, (mut chain, walk)) in pieces.into_iter().enumerate() {
+                if many && chain.is_empty() {
+                    continue;
+                }
+                if let Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } = &surface
+                    && walk.len() == chain.len()
+                {
+                    self.seam_start(&mut chain, &walk, frame);
+                }
+                let bound = match (chain.is_empty(), lone) {
+                    (false, _) => ExactBound::Edges { uses: chain },
+                    (true, Some(v)) => ExactBound::Vertex { vertex: self.vertex(v)? },
+                    (true, None) => continue,
+                };
+                if outer_first && lp.index() == 0 && k == 0 {
+                    outer = Some(bounds.len());
+                }
+                bounds.push(bound);
             }
-            bounds.push(bound);
         }
         let i = u32::try_from(self.out.faces.len()).map_err(|_| unsupported("too many faces"))?;
         self.out.faces.push(ExactFace { id: u64::from(face.id().raw()), surface, forward: natural_out == agrees, bounds, outer });
