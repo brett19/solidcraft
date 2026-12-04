@@ -1,55 +1,377 @@
 //! Blends: fillets (constant, per-edge radius, setback, overflow-aware) and chamfers, on edges picked by point.
 //!
 //! Each function answers the `HeldKernel`/`HeldBody` method of its name; `None` falls back to
-//! solidcore (counted).
+//! solidcore (counted). Every blend is one `scx_blend::blend_with` of the picked edges
+//! ([`picks::edges`], each edge once): a round is [`Size::Radius`] with a circular section, a
+//! chamfer [`Size::Chamfer`] with a chord. The result's history is scx's changes ([`made`]): a
+//! blend face comes from the edge it rounds (`Origin::Edge`).
+//!
+//! Refusals keep solidcore's kinds, so that a feature's search for the largest size that builds
+//! (`fillet_max`) reads them alike: a blend too large for its faces is
+//! [`BackendError::TooLarge`] (with scx's largest size that builds where it names one), one whose
+//! bands cross or that breaks through a wall too. What scx does not build yet is
+//! [`BackendError::Unsupported`] naming scx's refusal and its row; every refusal falls back to
+//! solidcore, which gives its own answer.
+//!
+//! Not taken (solidcore runs them, counted): the face carried on past a concave blend's flat face
+//! (`chamfer_carrying_face`, `chamfer_sides_carrying_face`) where scx refuses the plain blend, and
+//! a chamfer by two sides where the edge's faces lean alike along the chooser's direction (SMLib
+//! then takes its own first face, which scx's face order does not tell).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[allow(unused_imports)]
-use solidcraft_kernel_api::{
-    BackendError, Certainty, ClassifiedPoint, FaceExact, FaceHit, HeldBody, HeldCurve, HeldMass, HeldMesh, HeldPlane, HeldSplitTool, HeldSurface, Rigor,
-    StoredBody, Validity,
-};
+use scx_blend::{BlendAsk, BlendOptions, Chamfer, InsertError, SetBack, Size, TurnChoice};
+use scx_brep::{EdgeId, FaceId, VertexId};
+use scx_num::error::ErrorKind;
+use scx_num::units::Length;
+use scx_surface::blend::Section;
+use solidcraft_kernel_api::{BackendError, ChamferSide, FilletTurn, HeldBody, Vec3};
 
-#[allow(unused_imports)]
-use crate::{ScxBody, ScxKernel};
+use crate::{ScxBody, ScxKernel, made, ours, picks, with_cx};
 
-pub(crate) fn fillet(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radius: f64, turn: solidcraft_kernel_api::FilletTurn) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, radius, turn);
-    None
+type Made = Result<Arc<dyn HeldBody>, BackendError>;
+
+/// How far apart two leans along the chooser's direction must be for the face that leans more to
+/// take a two-sided chamfer's first distance (solidcore's `LEANS_APART`).
+const LEANS_APART: f64 = 1e-9;
+
+/// What a blend is, for its words.
+#[derive(Clone, Copy)]
+enum What {
+    Fillet,
+    Chamfer,
+    /// A chamfer by two sides: its largest fit is a scale of its distances.
+    ChamferSides,
 }
 
-pub(crate) fn fillet_removing(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radius: f64, turn: solidcraft_kernel_api::FilletTurn) -> Option<Result<(Arc<dyn HeldBody>, Vec<solidcraft_kernel_api::Vec3>), BackendError>> {
-    let _ = (k, body, edges, radius, turn);
-    None
+impl What {
+    fn word(self) -> &'static str {
+        match self {
+            What::Fillet => "fillet",
+            What::Chamfer | What::ChamferSides => "chamfer",
+        }
+    }
 }
 
-pub(crate) fn fillet_each(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radii: &[f64], turn: solidcraft_kernel_api::FilletTurn) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, radii, turn);
-    None
+fn size_ok(s: f64) -> bool {
+    s.is_finite() && s > 1e-6 && s < 1e6
 }
 
-pub(crate) fn chamfer_sides(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], d1: f64, side: solidcraft_kernel_api::ChamferSide, flip: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, d1, side, flip);
-    None
+/// Solidcore's checks of the inputs (the same refusals, so solidcore's run gives the same).
+fn inputs_ok(what: What, edges: &[Vec3], sizes: &[f64]) -> Result<(), BackendError> {
+    if edges.is_empty() || edges.len() > 1000 {
+        return Err(BackendError::Invalid(format!("{}: select 1…1000 edges", what.word())));
+    }
+    if edges.iter().any(|p| ![p.x, p.y, p.z].into_iter().all(f64::is_finite)) {
+        return Err(BackendError::Invalid("edge picks must be finite points".into()));
+    }
+    if !sizes.iter().copied().all(size_ok) {
+        return Err(BackendError::Invalid(format!("{}: the size must be positive and finite", what.word())));
+    }
+    Ok(())
 }
 
-pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radius: f64, setbacks: &[(solidcraft_kernel_api::Vec3, f64)]) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, radius, setbacks);
-    None
+fn turn_choice(turn: FilletTurn) -> TurnChoice {
+    match turn {
+        FilletTurn::Mitre => TurnChoice::Mitre,
+        FilletTurn::Swept => TurnChoice::Swept,
+        FilletTurn::Auto => TurnChoice::Auto,
+    }
 }
 
-pub(crate) fn chamfer_carrying_face(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, distance);
-    None
+fn mm(v: f64) -> String {
+    let s = format!("{v:.6}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-pub(crate) fn chamfer_sides_carrying_face(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], d1: f64, side: solidcraft_kernel_api::ChamferSide, flip: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, d1, side, flip);
-    None
+/// scx's refusal of a blend as SolidCraft's kind of refusal.
+fn refusal(what: What, e: &InsertError) -> BackendError {
+    let word = what.word();
+    match e {
+        InsertError::TooLarge { fits, .. } => {
+            let note = match what {
+                What::Fillet => format!("the largest radius that fits is {} mm", mm(*fits)),
+                What::Chamfer => format!("the largest distance that fits is {} mm", mm(*fits)),
+                What::ChamferSides => format!("the largest that fits is {} mm on the larger side", mm(*fits)),
+            };
+            BackendError::TooLarge { why: format!("the {word} is larger than the faces beside its edges allow; {note}"), largest: Some(*fits) }
+        }
+        InsertError::BandsCross { .. } => BackendError::TooLarge {
+            why: format!("the {word} is larger than the faces beside its edges allow: the blends of two edges overlap on a face they share ({e})"),
+            largest: None,
+        },
+        InsertError::BreaksThrough(b) => BackendError::TooLarge {
+            why: format!("the {word} is larger than the faces beside its edges allow: it would cut through into a hollow behind its edge ({e})"),
+            largest: b.fit().map(Length::mm),
+        },
+        InsertError::TooSmall { .. } => BackendError::Invalid(format!("the {word} is too small to change the part ({e})")),
+        _ => {
+            let row = e.row().map(|r| format!(", row {r}")).unwrap_or_default();
+            let text = format!("scx: scx_blend::blend_with refuses the {word} ({}{row}): {e}", e.name());
+            match e.kind() {
+                ErrorKind::Unsupported => BackendError::Unsupported(text),
+                ErrorKind::Cancelled => BackendError::Cancelled(word.into()),
+                ErrorKind::Exhausted => BackendError::Numerical(text),
+                _ => BackendError::Failed(text),
+            }
+        }
+    }
 }
 
-pub(crate) fn chamfer(k: &ScxKernel, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    let _ = (k, body, edges, distance);
-    None
+/// The scx edges the picks take, each once, in the order first picked, with each pick's place
+/// among them.
+fn picked(b: &ScxBody, edges: &[Vec3]) -> Result<(Vec<EdgeId>, Vec<usize>), BackendError> {
+    let ids = picks::edges(b, edges)?;
+    let mut once: Vec<EdgeId> = Vec::with_capacity(ids.len());
+    let mut place = Vec::with_capacity(ids.len());
+    for e in ids {
+        let at = once.iter().position(|x| *x == e).unwrap_or_else(|| {
+            once.push(e);
+            once.len() - 1
+        });
+        place.push(at);
+    }
+    Ok((once, place))
+}
+
+/// `asks` blended on `b` under `opts`, held with its history; and the edges given a face.
+fn blended(b: &ScxBody, what: What, asks: &[BlendAsk], opts: &BlendOptions) -> Result<(Arc<dyn HeldBody>, Vec<EdgeId>), BackendError> {
+    let done = with_cx(|cx| scx_blend::blend_with(&b.body, asks, opts, cx)).map_err(|e| refusal(what, &e))?;
+    if done.made.is_empty() {
+        return Err(BackendError::Failed(format!("scx: the {} made no face", what.word())));
+    }
+    let rounded: Vec<EdgeId> = done.made.iter().map(scx_blend::MadeFace::edge).collect();
+    let held = made(done.done.body, &done.done.changes, &[b])?;
+    Ok((held, rounded))
+}
+
+/// Every asked edge has a face of its own: an edge an overflowing round removed whole is
+/// [`HeldKernel::fillet_removing`]'s to report, which scx does not tell apart.
+fn all_rounded(what: What, asked: &[EdgeId], rounded: &[EdgeId]) -> Result<(), BackendError> {
+    match asked.iter().filter(|e| !rounded.contains(e)).count() {
+        0 => Ok(()),
+        n => Err(BackendError::Unsupported(format!(
+            "scx: {n} picked edge(s) got no {} face of their own (`Blended::made` names none): scx does not report edges a larger round removed",
+            what.word()
+        ))),
+    }
+}
+
+/// Constant-radius rounds of `asked`, turning as `turn` says.
+fn rounds(b: &ScxBody, asked: &[EdgeId], radius: f64, turn: FilletTurn) -> Made {
+    let asks = [BlendAsk { edges: asked.to_vec(), size: Size::Radius(Length::from_mm(radius)), section: Section::Circle }];
+    let opts = BlendOptions { turn: turn_choice(turn), ..BlendOptions::default() };
+    let (held, rounded) = blended(b, What::Fillet, &asks, &opts)?;
+    all_rounded(What::Fillet, asked, &rounded)?;
+    Ok(held)
+}
+
+pub(crate) fn fillet(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Option<Made> {
+    let _ = k;
+    Some((|| {
+        inputs_ok(What::Fillet, edges, &[radius])?;
+        let b = ours(body)?;
+        let (asked, _) = picked(b, edges)?;
+        rounds(b, &asked, radius, turn)
+    })())
+}
+
+pub(crate) fn fillet_removing(
+    k: &ScxKernel,
+    body: &dyn HeldBody,
+    edges: &[Vec3],
+    radius: f64,
+    turn: FilletTurn,
+) -> Option<Result<(Arc<dyn HeldBody>, Vec<Vec3>), BackendError>> {
+    // Every picked edge is rounded (or the blend refused): no pick is gone.
+    fillet(k, body, edges, radius, turn).map(|r| r.map(|b| (b, Vec::new())))
+}
+
+pub(crate) fn fillet_each(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], radii: &[f64], turn: FilletTurn) -> Option<Made> {
+    let _ = k;
+    Some((|| {
+        if radii.len() != edges.len() {
+            return Err(BackendError::Invalid("one radius per edge".into()));
+        }
+        inputs_ok(What::Fillet, edges, radii)?;
+        let b = ours(body)?;
+        let (asked, place) = picked(b, edges)?;
+        // Each edge's radius (the last pick of it rules, as SMLib reads its points in order), one
+        // ask per radius.
+        let mut radius_of: Vec<f64> = vec![0.0; asked.len()];
+        for (&at, &r) in place.iter().zip(radii) {
+            if let Some(slot) = radius_of.get_mut(at) {
+                *slot = r;
+            }
+        }
+        let mut by_radius: BTreeMap<u64, Vec<EdgeId>> = BTreeMap::new();
+        for (e, r) in asked.iter().zip(&radius_of) {
+            by_radius.entry(r.to_bits()).or_default().push(*e);
+        }
+        let asks: Vec<BlendAsk> = by_radius
+            .into_iter()
+            .map(|(r, edges)| BlendAsk { edges, size: Size::Radius(Length::from_mm(f64::from_bits(r))), section: Section::Circle })
+            .collect();
+        let opts = BlendOptions { turn: turn_choice(turn), ..BlendOptions::default() };
+        let (held, rounded) = blended(b, What::Fillet, &asks, &opts)?;
+        all_rounded(What::Fillet, &asked, &rounded)?;
+        Ok(held)
+    })())
+}
+
+/// The face of `edge` that takes a two-sided chamfer's first distance: the one leaning most
+/// along up (down with `flip`), as SMLib chooses it.
+fn first_face(b: &ScxBody, edge: EdgeId, flip: bool) -> Result<FaceId, BackendError> {
+    let dir = crate::vector([0.0, 0.0, if flip { -1.0 } else { 1.0 }]);
+    let [(f0, l0), (f1, l1)] = with_cx(|cx| {
+        let mut budget = cx.budget();
+        scx_blend::edge_faces_along(&b.body, edge, dir, &mut budget, cx.stop)
+    })
+    .map_err(|e| BackendError::Failed(format!("scx: scx_blend::edge_faces_along: {e}")))?;
+    if (l1 - l0).abs() <= LEANS_APART {
+        return Err(BackendError::Unsupported(
+            "scx adapter: the chamfer's edge has two faces that lean alike along the chooser's direction; SMLib then gives the first \
+             distance to the first face in its own order, which scx's face order does not reproduce"
+                .into(),
+        ));
+    }
+    Ok(if l1 > l0 { f1 } else { f0 })
+}
+
+fn chamfer_by_sides(b: &ScxBody, edges: &[Vec3], d1: f64, side: ChamferSide, flip: bool) -> Made {
+    let ok = match side {
+        ChamferSide::Distance(d) => size_ok(d),
+        ChamferSide::Angle(a) => a.is_finite() && a > 1e-3 && a < std::f64::consts::PI - 1e-3,
+    };
+    if !ok {
+        return Err(BackendError::Invalid("chamfer sizes must be positive (the angle within 0°…180°)".into()));
+    }
+    inputs_ok(What::ChamferSides, edges, &[d1])?;
+    let (asked, _) = picked(b, edges)?;
+    // One ask per first face: an ask's first face must be one of each of its edges' faces.
+    let mut by_face: Vec<(FaceId, Vec<EdgeId>)> = Vec::new();
+    for &e in &asked {
+        let f = first_face(b, e, flip)?;
+        match by_face.iter_mut().find(|(g, _)| *g == f) {
+            Some((_, list)) => list.push(e),
+            None => by_face.push((f, vec![e])),
+        }
+    }
+    let asks: Vec<BlendAsk> = by_face
+        .into_iter()
+        .map(|(along, edges)| {
+            let chamfer = match side {
+                ChamferSide::Distance(d2) => Chamfer::Distances { first: Length::from_mm(d1), second: Length::from_mm(d2), along },
+                ChamferSide::Angle(angle) => Chamfer::DistanceAngle { distance: Length::from_mm(d1), angle, along },
+            };
+            BlendAsk { edges, size: Size::Chamfer(chamfer), section: Section::Chord }
+        })
+        .collect();
+    let (held, rounded) = blended(b, What::ChamferSides, &asks, &BlendOptions::default())?;
+    all_rounded(What::ChamferSides, &asked, &rounded)?;
+    Ok(held)
+}
+
+pub(crate) fn chamfer_sides(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], d1: f64, side: ChamferSide, flip: bool) -> Option<Made> {
+    let _ = k;
+    Some(ours(body).and_then(|b| chamfer_by_sides(b, edges, d1, side, flip)))
+}
+
+/// The vertex of `b` nearest `at`, within solidcore's pick reach (5% of the body's size).
+fn nearest_vertex(b: &ScxBody, at: Vec3) -> Result<VertexId, BackendError> {
+    let p = crate::point(crate::arr(at));
+    let pts: Vec<(VertexId, scx_num::vector3d::Point3)> = b.body.vertices().map(|v| (v.id(), v.point())).collect();
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for (_, q) in &pts {
+        for (i, c) in [q.x, q.y, q.z].into_iter().enumerate() {
+            if let (Some(l), Some(h)) = (lo.get_mut(i), hi.get_mut(i)) {
+                *l = l.min(c);
+                *h = h.max(c);
+            }
+        }
+    }
+    let size = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt();
+    let reach = if size.is_finite() { size * 0.05 + 1e-3 } else { 1e-3 };
+    pts.iter()
+        .map(|(v, q)| (q.distance(p), *v))
+        .filter(|(d, _)| *d <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, v)| v)
+        .ok_or_else(|| BackendError::Invalid(format!("no corner near the setback point ({:.3}, {:.3}, {:.3})", at.x, at.y, at.z)))
+}
+
+pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Option<Made> {
+    let _ = k;
+    Some((|| {
+        inputs_ok(What::Fillet, edges, &[radius])?;
+        if setbacks.is_empty() || setbacks.len() > 1000 {
+            return Err(BackendError::Invalid("fillet with corner setbacks: give 1…1000 corners".into()));
+        }
+        if setbacks.iter().any(|(p, d)| ![p.x, p.y, p.z].into_iter().all(f64::is_finite) || !size_ok(*d)) {
+            return Err(BackendError::Invalid("fillet with corner setbacks: each corner is a finite point with a positive, finite setback".into()));
+        }
+        let b = ours(body)?;
+        let (asked, _) = picked(b, edges)?;
+        let mut asked_setbacks: Vec<SetBack> = Vec::new();
+        for &(at, distance) in setbacks {
+            let v = nearest_vertex(b, at)?;
+            // Every edge at the corner is rounded: solidcore sets back no other corner.
+            let at_corner: Vec<EdgeId> = b.body.edges().filter(|e| e.ends().contains(&v)).map(|e| e.id()).collect();
+            if at_corner.is_empty() || at_corner.iter().any(|e| !asked.contains(e)) {
+                return Err(BackendError::Unsupported(format!(
+                    "setting back the corner at ({:.3}, {:.3}, {:.3}): not every edge meeting it is rounded",
+                    at.x, at.y, at.z
+                )));
+            }
+            for e in at_corner {
+                asked_setbacks.push(SetBack { edge: e, vertex: Some(v), distance: Length::from_mm(distance) });
+            }
+        }
+        let asks = [BlendAsk { edges: asked.clone(), size: Size::Radius(Length::from_mm(radius)), section: Section::Circle }];
+        let opts = BlendOptions { setbacks: asked_setbacks, turn: TurnChoice::Mitre, ..BlendOptions::default() };
+        let (held, rounded) = blended(b, What::Fillet, &asks, &opts)?;
+        all_rounded(What::Fillet, &asked, &rounded)?;
+        Ok(held)
+    })())
+}
+
+/// Where scx refuses the plain chamfer of one edge, solidcore carries the flat face on: scx has no
+/// carried-face query, so that falls back.
+fn or_carried(made: Made, edges: &[Vec3]) -> Made {
+    match (made, edges) {
+        (Err(e @ (BackendError::TooLarge { .. } | BackendError::Failed(_) | BackendError::Unsupported(_))), [_]) => Err(BackendError::Unsupported(format!(
+            "scx: no carried-face blend (the flat face carried on past a concave blend that runs off it; inventory `CarriedFace`, \
+             ledger PT204), and the plain blend is refused: {e}"
+        ))),
+        (made, _) => made,
+    }
+}
+
+pub(crate) fn chamfer_carrying_face(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], distance: f64) -> Option<Made> {
+    chamfer(k, body, edges, distance).map(|m| or_carried(m, edges))
+}
+
+pub(crate) fn chamfer_sides_carrying_face(
+    k: &ScxKernel,
+    body: &dyn HeldBody,
+    edges: &[Vec3],
+    d1: f64,
+    side: ChamferSide,
+    flip: bool,
+) -> Option<Made> {
+    chamfer_sides(k, body, edges, d1, side, flip).map(|m| or_carried(m, edges))
+}
+
+pub(crate) fn chamfer(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], distance: f64) -> Option<Made> {
+    let _ = k;
+    Some((|| {
+        inputs_ok(What::Chamfer, edges, &[distance])?;
+        let b = ours(body)?;
+        let (asked, _) = picked(b, edges)?;
+        let asks = [BlendAsk { edges: asked.clone(), size: Size::Chamfer(Chamfer::Equal(Length::from_mm(distance))), section: Section::Chord }];
+        let (held, rounded) = blended(b, What::Chamfer, &asks, &BlendOptions::default())?;
+        all_rounded(What::Chamfer, &asked, &rounded)?;
+        Ok(held)
+    })())
 }
