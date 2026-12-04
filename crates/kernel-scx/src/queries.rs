@@ -60,15 +60,6 @@ fn face_id(b: &ScxBody, face: u64) -> Result<FaceId, BackendError> {
         .ok_or_else(|| invalid(format!("record face {face} has no scx face")))
 }
 
-/// The scx face of record face `face` when it is that whole face (the record did not split it).
-fn whole_face(b: &ScxBody, face: u64) -> Result<FaceId, BackendError> {
-    let f = face_id(b, face)?;
-    if b.faces.get(&f).is_some_and(|v| v.len() == 1) {
-        Ok(f)
-    } else {
-        Err(unsupported(format!("record face {face} is a piece of an scx face the record split")))
-    }
-}
 
 /// The record face of scx face `f` when the record holds it whole.
 fn record_face(b: &ScxBody, f: FaceId) -> Option<usize> {
@@ -546,10 +537,10 @@ mod store {
     }
 
     fn read_ids(bytes: &[u8]) -> Result<Vec<Option<u32>>, BackendError> {
-        if bytes.len() % 4 != 0 {
+        if !bytes.len().is_multiple_of(4) {
             return Err(invalid("stored ids"));
         }
-        Ok(bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).map(|i| (i != u32::MAX).then_some(i)).collect())
+        Ok(bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).map(|i| (i != u32::MAX).then_some(i)).collect())
     }
 
     pub(super) fn write(b: &ScxBody) -> Result<StoredBody, BackendError> {

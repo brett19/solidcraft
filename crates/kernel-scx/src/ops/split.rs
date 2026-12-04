@@ -185,7 +185,7 @@ fn body_tool(tool: &HeldSplitTool<'_>) -> Result<Surface, BackendError> {
                 let flipped = Frame::new(fr.origin(), -fr.z().as_vec(), fr.x().as_vec()).ok_or_else(|| failed("split body", "a face's frame"))?;
                 Ok(Surface::Plane(XPlane::new(flipped)))
             } else {
-                Ok(Surface::Plane(p.clone()))
+                Ok(Surface::Plane(*p))
             }
         }
         HeldSplitTool::Curves { plane, curves, along } => {
@@ -213,7 +213,7 @@ pub(crate) fn split_body(k: &ScxKernel, body: &dyn HeldBody, tool: &HeldSplitToo
 }
 
 /// The sheet tool `sheet`'s face `face` names, both checked.
-fn sheet_tool<'a>(sheet: &'a dyn HeldBody, face: u64) -> Result<(&'a ScxBody, FaceId), BackendError> {
+fn sheet_tool(sheet: &dyn HeldBody, face: u64) -> Result<(&ScxBody, FaceId), BackendError> {
     let s = ours(sheet)?;
     let f = scx_face(s, face)?;
     Ok((s, f))

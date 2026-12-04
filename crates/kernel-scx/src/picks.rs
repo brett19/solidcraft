@@ -3,7 +3,7 @@
 //! [`solidcraft_kernel::Body::nearest_face`]), then mapped to scx's ids. Every operation that
 //! takes picks uses these, so a pick names on scx what it named on solidcore.
 
-use scx_brep::{EdgeId, FaceId};
+use scx_brep::{EdgeId};
 use solidcraft_kernel_api::{BackendError, Vec3};
 
 use crate::ScxBody;
@@ -38,19 +38,4 @@ pub(crate) fn edges(b: &ScxBody, points: &[Vec3]) -> Result<Vec<EdgeId>, Backend
         .collect()
 }
 
-/// The record face index nearest each point.
-pub(crate) fn face_indices(b: &ScxBody, points: &[Vec3]) -> Result<Vec<usize>, BackendError> {
-    let body = solidcraft(b)?;
-    points
-        .iter()
-        .map(|&p| body.nearest_face(p).map(|(_, f)| f).ok_or_else(|| BackendError::Invalid(format!("no face near ({}, {}, {})", p.x, p.y, p.z))))
-        .collect()
-}
 
-/// The scx face nearest each point.
-pub(crate) fn faces(b: &ScxBody, points: &[Vec3]) -> Result<Vec<FaceId>, BackendError> {
-    face_indices(b, points)?
-        .into_iter()
-        .map(|i| b.face_of_record.get(i).copied().flatten().ok_or_else(|| BackendError::Failed("a picked face scx has no id for".into())))
-        .collect()
-}

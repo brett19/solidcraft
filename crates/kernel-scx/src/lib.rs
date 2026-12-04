@@ -251,11 +251,6 @@ pub(crate) fn made(body: scx_brep::Brep, changes: &scx_brep::Changes, operands: 
     Ok(held(b))
 }
 
-/// A body scx made from no operands (from profiles), held, with no history of its own: SolidCraft
-/// names such bodies itself.
-pub(crate) fn made_free(body: scx_brep::Brep) -> Result<Arc<dyn HeldBody>, BackendError> {
-    ScxBody::hold(body).map(held)
-}
 
 /// A SolidCraft vector as an array.
 pub(crate) fn arr(v: solidcraft_kernel_api::Vec3) -> [f64; 3] {
