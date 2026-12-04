@@ -106,7 +106,9 @@ impl Into2 {
             Seg2::Cubic { p0, p1, p2, p3 } => Segment::cubic(self.p(p0), self.p(p1), self.p(p2), self.p(p3)),
             Seg2::Conic { a, apex, b, w } => {
                 let e = scx_planar::conic_ellipse(Point2::new(a.x, a.y), Point2::new(apex.x, apex.y), Point2::new(b.x, b.y), w).ok_or_else(|| {
-                    unsupported(format!("a profile conic of weight {w} that is no ellipse arc (scx_planar::Segment has no parabola, hyperbola or rational quadratic)"))
+                    unsupported(format!(
+                        "a profile conic of weight {w} that is no ellipse arc (scx_planar::Segment has no parabola, hyperbola or rational quadratic)"
+                    ))
                 })?;
                 let major = self.v(Vec2::new(e.major.x, e.major.y));
                 let c = self.p(Vec2::new(e.centre.x, e.centre.y));

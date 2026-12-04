@@ -306,11 +306,7 @@ pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3],
     // scx's set-back corner is not SMLib's: on a block's corner (three 4 mm rounds, 8 mm set
     // back) it leaves 59491.14 mm³ where solidcore leaves 59568.68. Until the corner patches
     // agree, solidcore builds every set-back corner.
-    if SETBACK_CORNERS_AGREE {
-        setback_on_scx(body, edges, radius, setbacks)
-    } else {
-        None
-    }
+    if SETBACK_CORNERS_AGREE { setback_on_scx(body, edges, radius, setbacks) } else { None }
 }
 
 /// Whether scx's set-back corners match solidcore's (they do not yet; see [`fillet_setback`]).
@@ -354,10 +350,12 @@ fn setback_on_scx(body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[
 /// carried-face query, so that falls back.
 fn or_carried(made: Made, edges: &[Vec3]) -> Made {
     match (made, edges) {
-        (Err(e @ (BackendError::TooLarge { .. } | BackendError::Failed(_) | BackendError::Unsupported(_))), [_]) => Err(BackendError::Unsupported(format!(
-            "scx: no carried-face blend (the flat face carried on past a concave blend that runs off it; inventory `CarriedFace`, \
+        (Err(e @ (BackendError::TooLarge { .. } | BackendError::Failed(_) | BackendError::Unsupported(_))), [_]) => {
+            Err(BackendError::Unsupported(format!(
+                "scx: no carried-face blend (the flat face carried on past a concave blend that runs off it; inventory `CarriedFace`, \
              ledger PT204), and the plain blend is refused: {e}"
-        ))),
+            )))
+        }
         (made, _) => made,
     }
 }

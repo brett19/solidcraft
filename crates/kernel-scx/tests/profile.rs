@@ -35,7 +35,8 @@ fn signature(b: &Body) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            let src = sources.and_then(|s| s.get(i)).and_then(|s| s.as_ref()).map(|s| format!("{s:?}").split(['{', '(']).next().unwrap_or("").to_string());
+            let src =
+                sources.and_then(|s| s.get(i)).and_then(|s| s.as_ref()).map(|s| format!("{s:?}").split(['{', '(']).next().unwrap_or("").to_string());
             format!("{:?} {:?} {:?}", f.origins, f.change, src)
         })
         .collect();
@@ -89,12 +90,17 @@ fn extrusions_match_solidcore() {
     let tilted = Plane { origin: Vec3::new(1.0, 2.0, 3.0), x: Vec3::new(0.0, 1.0, 0.0), y: Vec3::new(0.0, 0.0, 1.0) };
     compare("slot tilted", || solidcraft_kernel::extrude(&tilted, std::slice::from_ref(&s), -2.0, 5.0).unwrap(), &[slot_area * 7.0]);
     // Two regions apart, the second drawn clockwise.
-    let two = [Region2 { outer: rect(0.0, 0.0, 5.0, 5.0), holes: vec![] }, Region2 { outer: rect(10.0, 0.0, 15.0, 5.0).reversed_loop(), holes: vec![] }];
+    let two =
+        [Region2 { outer: rect(0.0, 0.0, 5.0, 5.0), holes: vec![] }, Region2 { outer: rect(10.0, 0.0, 15.0, 5.0).reversed_loop(), holes: vec![] }];
     compare("two", || solidcraft_kernel::extrude(&plane, &two, 0.0, 2.0).unwrap(), &[50.0, 50.0]);
     // A side drawn in two collinear pieces: one face with Whole, two as drawn.
     let split_side = Region2 { outer: Loop2::polygon(&[p(0.0, 0.0), p(5.0, 0.0), p(10.0, 0.0), p(10.0, 4.0), p(0.0, 4.0)]), holes: vec![] };
     let no = |_: &Seg2, _: &Seg2| false;
-    compare("split side whole", || solidcraft_kernel::extrude_whole_sides(&plane, std::slice::from_ref(&split_side), 0.0, 3.0, &no).unwrap(), &[120.0]);
+    compare(
+        "split side whole",
+        || solidcraft_kernel::extrude_whole_sides(&plane, std::slice::from_ref(&split_side), 0.0, 3.0, &no).unwrap(),
+        &[120.0],
+    );
     compare("split side as drawn", || solidcraft_kernel::extrude(&plane, std::slice::from_ref(&split_side), 0.0, 3.0).unwrap(), &[120.0]);
     // An ellipse drawn as four conic quarters, each its own wall.
     let (a, b) = (6.0, 3.0);
@@ -131,20 +137,42 @@ fn revolutions_match_solidcore() {
     let ring = Region2 { outer: rect(2.0, 0.0, 5.0, 4.0), holes: vec![] };
     let tube = PI * (25.0 - 4.0) * 4.0;
     compare("tube", || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&ring), p(0.0, 0.0), p(0.0, 1.0), TAU).unwrap(), &[tube]);
-    compare("quarter tube", || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&ring), p(0.0, 0.0), p(0.0, 1.0), FRAC_PI_2).unwrap(), &[tube / 4.0]);
-    compare("quarter tube back", || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&ring), p(0.0, 0.0), p(0.0, 1.0), -FRAC_PI_2).unwrap(), &[tube / 4.0]);
+    compare(
+        "quarter tube",
+        || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&ring), p(0.0, 0.0), p(0.0, 1.0), FRAC_PI_2).unwrap(),
+        &[tube / 4.0],
+    );
+    compare(
+        "quarter tube back",
+        || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&ring), p(0.0, 0.0), p(0.0, 1.0), -FRAC_PI_2).unwrap(),
+        &[tube / 4.0],
+    );
     // A profile on the axis: a cone with a flat top.
     let tri = Region2 { outer: Loop2::polygon(&[p(0.0, 0.0), p(3.0, 0.0), p(0.0, 6.0)]), holes: vec![] };
-    compare("cone", || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&tri), p(0.0, 0.0), p(0.0, 1.0), TAU).unwrap(), &[PI * 9.0 * 6.0 / 3.0]);
+    compare(
+        "cone",
+        || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&tri), p(0.0, 0.0), p(0.0, 1.0), TAU).unwrap(),
+        &[PI * 9.0 * 6.0 / 3.0],
+    );
     // The other side of the axis, about the x axis.
     let below = Region2 { outer: rect(0.0, -3.0, 4.0, -1.0), holes: vec![] };
-    compare("about x", || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&below), p(0.0, 0.0), p(1.0, 0.0), PI).unwrap(), &[PI * (9.0 - 1.0) * 4.0 / 2.0]);
+    compare(
+        "about x",
+        || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&below), p(0.0, 0.0), p(1.0, 0.0), PI).unwrap(),
+        &[PI * (9.0 - 1.0) * 4.0 / 2.0],
+    );
     // A half disc on the axis: a sphere.
     let half = Region2 {
-        outer: Loop2 { segs: vec![Seg2::Arc { center: p(0.0, 0.0), radius: 3.0, start: -FRAC_PI_2, sweep: PI }, Seg2::Line { a: p(0.0, 3.0), b: p(0.0, -3.0) }] },
+        outer: Loop2 {
+            segs: vec![Seg2::Arc { center: p(0.0, 0.0), radius: 3.0, start: -FRAC_PI_2, sweep: PI }, Seg2::Line { a: p(0.0, 3.0), b: p(0.0, -3.0) }],
+        },
         holes: vec![],
     };
-    compare("sphere", || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&half), p(0.0, 0.0), p(0.0, 1.0), TAU).unwrap(), &[4.0 / 3.0 * PI * 27.0]);
+    compare(
+        "sphere",
+        || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&half), p(0.0, 0.0), p(0.0, 1.0), TAU).unwrap(),
+        &[4.0 / 3.0 * PI * 27.0],
+    );
     println!("fallbacks: {:?}", held_kernel::fallbacks());
 }
 
@@ -154,7 +182,9 @@ fn tapered_extrusions_match_solidcore() {
     let sq = Region2 { outer: rect(0.0, 0.0, 10.0, 10.0), holes: vec![] };
     let t = 5f64.to_radians();
     let theirs = solidcraft_kernel::extrude_tapered(&plane, &sq, 4.0, 1.0, -t, solidcraft_kernel_api::DraftCorner::PreserveCurvature).unwrap();
-    let ours = held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::extrude_tapered(&plane, &sq, 4.0, 1.0, -t, solidcraft_kernel_api::DraftCorner::PreserveCurvature).unwrap());
+    let ours = held_kernel::with(Arc::new(ScxKernel), || {
+        solidcraft_kernel::extrude_tapered(&plane, &sq, 4.0, 1.0, -t, solidcraft_kernel_api::DraftCorner::PreserveCurvature).unwrap()
+    });
     assert!(on_scx(&ours), "scx made it (fallbacks {:?})", held_kernel::fallbacks());
     let s = 10.0 - 2.0 * 4.0 * t.tan();
     let frustum = 4.0 / 3.0 * (100.0 + s * s + 10.0 * s);

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use solidcraft_kernel::{Body, BoolOp, MeshTolerance, held_kernel};
 use solidcraft_kernel_api::Vec3;
-use solidcraft_math::Vec3Geom;
 use solidcraft_kernel_scx::{NAME, ScxKernel};
+use solidcraft_math::Vec3Geom;
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)

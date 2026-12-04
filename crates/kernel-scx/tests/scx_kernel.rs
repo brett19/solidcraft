@@ -65,7 +65,8 @@ fn solidcore_operands_are_adopted() {
         assert!(on_scx(&made));
         assert!(close(made.volume_at(1e-9).unwrap(), 60.0 * 40.0 * 25.0 - PI * 64.0 * 25.0));
         let h = made.history().expect("history");
-        let kept = h.faces.iter().filter(|f| f.origins.iter().any(|o| matches!(o, solidcraft_kernel::history::FaceOrigin::Face { operand: 0, .. }))).count();
+        let kept =
+            h.faces.iter().filter(|f| f.origins.iter().any(|o| matches!(o, solidcraft_kernel::history::FaceOrigin::Face { operand: 0, .. }))).count();
         assert_eq!(kept, 6, "the six faces of the box come from the box: {:#?}", h.faces);
     });
     assert!(held_kernel::adoptions().iter().any(|(from, _)| from == "from solidcore"));
@@ -95,7 +96,10 @@ fn where_the_time_goes() {
         let a = k.adopt(&record_block).unwrap().unwrap();
         let t_adopt = t.elapsed();
         let t = std::time::Instant::now();
-        let b = k.primitive(&solidcraft_kernel_api::Primitive::Cylinder { base: v(30.0, 20.0, -5.0), axis: v(0.0, 0.0, 1.0), radius: 8.0, height: 35.0 }).unwrap().unwrap();
+        let b = k
+            .primitive(&solidcraft_kernel_api::Primitive::Cylinder { base: v(30.0, 20.0, -5.0), axis: v(0.0, 0.0, 1.0), radius: 8.0, height: 35.0 })
+            .unwrap()
+            .unwrap();
         let t_prim = t.elapsed();
         let t = std::time::Instant::now();
         let (sa, sb) = (solidcraft_kernel_scx::scx_of(&*a).unwrap(), solidcraft_kernel_scx::scx_of(&*b).unwrap());
@@ -148,7 +152,9 @@ fn peg_joined_to_a_cylinder() {
         let disc = Region2 { outer: Loop2::circle(Vec2::new(40.0, 8.0), 8.0), holes: Vec::new() };
         let a = solidcraft_kernel::extrude(&xy(0.0), &[peg], 0.0, 10.0).unwrap().remove(0);
         let b = solidcraft_kernel::extrude(&xy(10.0), &[disc], 0.0, 10.0).unwrap().remove(0);
-        let kinds = |b: &Body| b.record().faces.iter().map(|f| format!("{:?}", f.surface).split([' ', '{']).next().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+        let kinds = |b: &Body| {
+            b.record().faces.iter().map(|f| format!("{:?}", f.surface).split([' ', '{']).next().unwrap_or_default().to_owned()).collect::<Vec<_>>()
+        };
         println!("operands: {:?} / {:?}", kinds(&a), kinds(&b));
         {
             use solidcraft_kernel_api::HeldKernel;

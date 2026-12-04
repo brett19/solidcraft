@@ -35,8 +35,8 @@ use scx_num::units::Length;
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
 use solidcraft_kernel_api::record::brep::Brep as Record;
 use solidcraft_kernel_api::{
-    BackendError, BackendId, BoolOp, Certainty, ClassifiedPoint, Exported, FaceExact, FaceHit, HeldBody, HeldCurve, HeldHistory, HeldKernel, HeldMass, HeldMesh,
-    HeldPlane, HeldSplitTool, HeldSurface, HeldTopology, Primitive, Rigor, StoredBody, Validity,
+    BackendError, BackendId, BoolOp, Certainty, ClassifiedPoint, Exported, FaceExact, FaceHit, HeldBody, HeldCurve, HeldHistory, HeldKernel,
+    HeldMass, HeldMesh, HeldPlane, HeldSplitTool, HeldSurface, HeldTopology, Primitive, Rigor, StoredBody, Validity,
 };
 
 /// Where solidcore starts a primitive's circles, radians from its frame's x axis
@@ -251,7 +251,6 @@ pub(crate) fn made(body: scx_brep::Brep, changes: &scx_brep::Changes, operands: 
     Ok(held(b))
 }
 
-
 /// A SolidCraft vector as an array.
 pub(crate) fn arr(v: solidcraft_kernel_api::Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
@@ -330,25 +329,68 @@ impl HeldKernel for ScxKernel {
         })())
     }
 
-    fn fillet(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radius: f64, turn: solidcraft_kernel_api::FilletTurn) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn fillet(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        radius: f64,
+        turn: solidcraft_kernel_api::FilletTurn,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::blend::fillet(self, body, edges, radius, turn)
     }
-    fn fillet_removing(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radius: f64, turn: solidcraft_kernel_api::FilletTurn) -> Option<Result<(Arc<dyn HeldBody>, Vec<solidcraft_kernel_api::Vec3>), BackendError>> {
+    fn fillet_removing(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        radius: f64,
+        turn: solidcraft_kernel_api::FilletTurn,
+    ) -> Option<Result<(Arc<dyn HeldBody>, Vec<solidcraft_kernel_api::Vec3>), BackendError>> {
         ops::blend::fillet_removing(self, body, edges, radius, turn)
     }
-    fn fillet_each(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radii: &[f64], turn: solidcraft_kernel_api::FilletTurn) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn fillet_each(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        radii: &[f64],
+        turn: solidcraft_kernel_api::FilletTurn,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::blend::fillet_each(self, body, edges, radii, turn)
     }
-    fn chamfer_sides(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], d1: f64, side: solidcraft_kernel_api::ChamferSide, flip: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn chamfer_sides(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        d1: f64,
+        side: solidcraft_kernel_api::ChamferSide,
+        flip: bool,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::blend::chamfer_sides(self, body, edges, d1, side, flip)
     }
-    fn fillet_setback(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], radius: f64, setbacks: &[(solidcraft_kernel_api::Vec3, f64)]) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn fillet_setback(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        radius: f64,
+        setbacks: &[(solidcraft_kernel_api::Vec3, f64)],
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::blend::fillet_setback(self, body, edges, radius, setbacks)
     }
-    fn chamfer_carrying_face(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn chamfer_carrying_face(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        distance: f64,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::blend::chamfer_carrying_face(self, body, edges, distance)
     }
-    fn chamfer_sides_carrying_face(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], d1: f64, side: solidcraft_kernel_api::ChamferSide, flip: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn chamfer_sides_carrying_face(
+        &self,
+        body: &dyn HeldBody,
+        edges: &[solidcraft_kernel_api::Vec3],
+        d1: f64,
+        side: solidcraft_kernel_api::ChamferSide,
+        flip: bool,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::blend::chamfer_sides_carrying_face(self, body, edges, d1, side, flip)
     }
     fn chamfer(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
@@ -360,43 +402,120 @@ impl HeldKernel for ScxKernel {
     fn thicken(&self, body: &dyn HeldBody, thickness: f64, symmetric: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::offset::thicken(self, body, thickness, symmetric)
     }
-    fn offset_faces(&self, body: &dyn HeldBody, at: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn offset_faces(
+        &self,
+        body: &dyn HeldBody,
+        at: &[solidcraft_kernel_api::Vec3],
+        distance: f64,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::offset::offset_faces(self, body, at, distance)
     }
-    fn transform_face(&self, body: &dyn HeldBody, at: solidcraft_kernel_api::Vec3, translate: solidcraft_kernel_api::Vec3, origin: solidcraft_kernel_api::Vec3, axis: solidcraft_kernel_api::Vec3, angle: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn transform_face(
+        &self,
+        body: &dyn HeldBody,
+        at: solidcraft_kernel_api::Vec3,
+        translate: solidcraft_kernel_api::Vec3,
+        origin: solidcraft_kernel_api::Vec3,
+        axis: solidcraft_kernel_api::Vec3,
+        angle: f64,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::offset::transform_face(self, body, at, translate, origin, axis, angle)
     }
-    fn draft(&self, body: &dyn HeldBody, faces: &[solidcraft_kernel_api::Vec3], neutral: &solidcraft_kernel_api::Plane, pull: solidcraft_kernel_api::Vec3, angle: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn draft(
+        &self,
+        body: &dyn HeldBody,
+        faces: &[solidcraft_kernel_api::Vec3],
+        neutral: &solidcraft_kernel_api::Plane,
+        pull: solidcraft_kernel_api::Vec3,
+        angle: f64,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::offset::draft(self, body, faces, neutral, pull, angle)
     }
-    fn sweep(&self, plane: &solidcraft_kernel_api::Plane, region: &solidcraft_kernel_api::Region2, path: &[solidcraft_kernel_api::PathSpan], options: &solidcraft_kernel_api::SweepOptions) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn sweep(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        region: &solidcraft_kernel_api::Region2,
+        path: &[solidcraft_kernel_api::PathSpan],
+        options: &solidcraft_kernel_api::SweepOptions,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::sweep::sweep(self, plane, region, path, options)
     }
-    fn sweep_helix(&self, plane: &solidcraft_kernel_api::Plane, region: &solidcraft_kernel_api::Region2, helix: &solidcraft_kernel_api::Helix<'_>) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn sweep_helix(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        region: &solidcraft_kernel_api::Region2,
+        helix: &solidcraft_kernel_api::Helix<'_>,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::sweep::sweep_helix(self, plane, region, helix)
     }
-    fn loft_regions(&self, sections: &[(solidcraft_kernel_api::Plane, solidcraft_kernel_api::Region2)]) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn loft_regions(
+        &self,
+        sections: &[(solidcraft_kernel_api::Plane, solidcraft_kernel_api::Region2)],
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::sweep::loft_regions(self, sections)
     }
-    fn loft_to_point(&self, plane: &solidcraft_kernel_api::Plane, section: &solidcraft_kernel_api::Loop2, apex: solidcraft_kernel_api::Vec3, rails: &[Vec<solidcraft_kernel_api::Vec3>], fit: solidcraft_kernel_api::RailFit) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn loft_to_point(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        section: &solidcraft_kernel_api::Loop2,
+        apex: solidcraft_kernel_api::Vec3,
+        rails: &[Vec<solidcraft_kernel_api::Vec3>],
+        fit: solidcraft_kernel_api::RailFit,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::sweep::loft_to_point(self, plane, section, apex, rails, fit)
     }
-    fn loft_to_point_tangent(&self, plane: &solidcraft_kernel_api::Plane, section: &solidcraft_kernel_api::Loop2, apex: solidcraft_kernel_api::Vec3) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn loft_to_point_tangent(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        section: &solidcraft_kernel_api::Loop2,
+        apex: solidcraft_kernel_api::Vec3,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::sweep::loft_to_point_tangent(self, plane, section, apex)
     }
-    fn loft(&self, sections: &[(solidcraft_kernel_api::Plane, solidcraft_kernel_api::Loop2)], rails: &[Vec<solidcraft_kernel_api::Vec3>], fit: solidcraft_kernel_api::RailFit) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn loft(
+        &self,
+        sections: &[(solidcraft_kernel_api::Plane, solidcraft_kernel_api::Loop2)],
+        rails: &[Vec<solidcraft_kernel_api::Vec3>],
+        fit: solidcraft_kernel_api::RailFit,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::sweep::loft(self, sections, rails, fit)
     }
-    fn extrude(&self, plane: &solidcraft_kernel_api::Plane, regions: &[solidcraft_kernel_api::Region2], start: f64, end: f64, sides: solidcraft_kernel_api::ExtrudeSides<'_>) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
+    fn extrude(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        regions: &[solidcraft_kernel_api::Region2],
+        start: f64,
+        end: f64,
+        sides: solidcraft_kernel_api::ExtrudeSides<'_>,
+    ) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
         ops::profile::extrude(self, plane, regions, start, end, sides)
     }
-    fn extrude_material(&self, plane: &solidcraft_kernel_api::Plane, regions: &[solidcraft_kernel_api::Region2], start: f64, end: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn extrude_material(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        regions: &[solidcraft_kernel_api::Region2],
+        start: f64,
+        end: f64,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::profile::extrude_material(self, plane, regions, start, end)
     }
-    fn extrude_tapered(&self, plane: &solidcraft_kernel_api::Plane, region: &solidcraft_kernel_api::Region2, taper: &solidcraft_kernel_api::Taper) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn extrude_tapered(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        region: &solidcraft_kernel_api::Region2,
+        taper: &solidcraft_kernel_api::Taper,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::profile::extrude_tapered(self, plane, region, taper)
     }
-    fn revolve(&self, plane: &solidcraft_kernel_api::Plane, regions: &[solidcraft_kernel_api::Region2], axis: solidcraft_kernel_api::Axis2, angle: f64, whole: bool, sides: solidcraft_kernel_api::RevolveSides<'_>) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
+    fn revolve(
+        &self,
+        plane: &solidcraft_kernel_api::Plane,
+        regions: &[solidcraft_kernel_api::Region2],
+        axis: solidcraft_kernel_api::Axis2,
+        angle: f64,
+        whole: bool,
+        sides: solidcraft_kernel_api::RevolveSides<'_>,
+    ) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
         ops::profile::revolve(self, plane, regions, axis, angle, whole, sides)
     }
     fn split_faces(&self, body: &dyn HeldBody, faces: &[u64], tool: &HeldSplitTool<'_>) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
@@ -405,13 +524,29 @@ impl HeldKernel for ScxKernel {
     fn split_body(&self, body: &dyn HeldBody, tool: &HeldSplitTool<'_>) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
         ops::split::split_body(self, body, tool)
     }
-    fn split_body_by_faces(&self, body: &dyn HeldBody, sheet: &dyn HeldBody, face: u64, faces: &[u64]) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
+    fn split_body_by_faces(
+        &self,
+        body: &dyn HeldBody,
+        sheet: &dyn HeldBody,
+        face: u64,
+        faces: &[u64],
+    ) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
         ops::split::split_body_by_faces(self, body, sheet, face, faces)
     }
-    fn split_body_by_sheet_where_it_cuts(&self, body: &dyn HeldBody, sheet: &dyn HeldBody, face: u64) -> Option<Result<Option<Vec<Arc<dyn HeldBody>>>, BackendError>> {
+    fn split_body_by_sheet_where_it_cuts(
+        &self,
+        body: &dyn HeldBody,
+        sheet: &dyn HeldBody,
+        face: u64,
+    ) -> Option<Result<Option<Vec<Arc<dyn HeldBody>>>, BackendError>> {
         ops::split::split_body_by_sheet_where_it_cuts(self, body, sheet, face)
     }
-    fn trim_keep(&self, body: &dyn HeldBody, tool: &HeldSplitTool<'_>, keep: solidcraft_kernel_api::TrimKeep<'_>) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+    fn trim_keep(
+        &self,
+        body: &dyn HeldBody,
+        tool: &HeldSplitTool<'_>,
+        keep: solidcraft_kernel_api::TrimKeep<'_>,
+    ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::split::trim_keep(self, body, tool, keep)
     }
     fn restore(&self, stored: &StoredBody) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
@@ -540,5 +675,7 @@ pub fn hold_timed(body: scx_brep::Brep) -> Result<(), BackendError> {
 /// For measurement: the kind of each face's surface of the scx body a held body is.
 #[doc(hidden)]
 pub fn surface_kinds(body: &dyn HeldBody) -> Vec<String> {
-    scx_of(body).map_or_else(Vec::new, |b| b.faces().map(|f| format!("{:?}", f.surface()).split([' ', '{', '(']).next().unwrap_or_default().to_owned()).collect())
+    scx_of(body).map_or_else(Vec::new, |b| {
+        b.faces().map(|f| format!("{:?}", f.surface()).split([' ', '{', '(']).next().unwrap_or_default().to_owned()).collect()
+    })
 }

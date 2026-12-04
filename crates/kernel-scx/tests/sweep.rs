@@ -60,7 +60,8 @@ fn same(what: &str, truth: Option<f64>, make: impl Fn() -> Body) -> Body {
 #[test]
 fn a_square_swept_along_a_line_is_a_box() {
     let made = same("square along a line", Some(10.0 * 6.0 * 30.0), || {
-        solidcraft_kernel::sweep(&Plane::XY, &region(rect(0.0, 0.0, 10.0, 6.0)), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }]).unwrap()
+        solidcraft_kernel::sweep(&Plane::XY, &region(rect(0.0, 0.0, 10.0, 6.0)), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }])
+            .unwrap()
     });
     assert_eq!(made.face_count(), 6);
     let h = made.history().unwrap();
@@ -71,7 +72,8 @@ fn a_square_swept_along_a_line_is_a_box() {
 #[test]
 fn a_square_swept_down_against_its_normal() {
     same("square along -z", Some(10.0 * 6.0 * 30.0), || {
-        solidcraft_kernel::sweep(&Plane::XY, &region(rect(-5.0, -3.0, 5.0, 3.0)), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, -30.0) }]).unwrap()
+        solidcraft_kernel::sweep(&Plane::XY, &region(rect(-5.0, -3.0, 5.0, 3.0)), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, -30.0) }])
+            .unwrap()
     });
 }
 
@@ -92,15 +94,22 @@ fn a_rectangle_swept_round_a_mitred_corner() {
     let path = [PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }, PathSeg::Line { a: v(0.0, 0.0, 30.0), b: v(40.0, 0.0, 30.0) }];
     // A centred profile: the mitre's two halves trade volume, so the volume is the area times the
     // centreline's length.
-    same("rectangle round a corner", Some(8.0 * 4.0 * 70.0), || solidcraft_kernel::sweep(&Plane::XY, &region(rect(-4.0, -2.0, 4.0, 2.0)), &path).unwrap());
+    same("rectangle round a corner", Some(8.0 * 4.0 * 70.0), || {
+        solidcraft_kernel::sweep(&Plane::XY, &region(rect(-4.0, -2.0, 4.0, 2.0)), &path).unwrap()
+    });
 }
 
 #[test]
 fn a_twisted_square_keeps_its_volume() {
     let ctl = solidcraft_kernel::SweepControl { twist: PI / 2.0, ..Default::default() };
     let made = held_kernel::with(Arc::new(ScxKernel), || {
-        solidcraft_kernel::sweep_with(&Plane::XY, &region(rect(-5.0, -5.0, 5.0, 5.0)), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }], &ctl)
-            .unwrap()
+        solidcraft_kernel::sweep_with(
+            &Plane::XY,
+            &region(rect(-5.0, -5.0, 5.0, 5.0)),
+            &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }],
+            &ctl,
+        )
+        .unwrap()
     });
     println!("twisted: on scx {}, volume {:?}", on_scx(&made), made.volume_at(1e-9));
     assert!((made.volume_at(1e-9).unwrap() - 3000.0).abs() < 3.0);
@@ -111,7 +120,8 @@ fn a_helix_falls_back_or_matches() {
     let xz = Plane::XZ;
     // A square wire 2 x 1 at radius 10..12 (sketch x is world x, sketch y is world -z).
     let wire = region(rect(10.0, -1.0, 12.0, 0.0));
-    let made = held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::sweep_helix(&xz, &wire, v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 3.0, 2.0).unwrap());
+    let made =
+        held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::sweep_helix(&xz, &wire, v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 3.0, 2.0).unwrap());
     // Pappus: the area times the turn of its centroid, per turn.
     let truth = 2.0 * 2.0 * PI * 11.0 * 2.0;
     println!("helix: on scx {}, volume {:?} (truth {truth}), fallbacks {:?}", on_scx(&made), made.volume_at(1e-9), held_kernel::fallbacks());
@@ -126,7 +136,9 @@ fn a_loft_between_two_squares_is_a_frustum() {
 
 #[test]
 fn a_loft_to_a_point_is_a_pyramid() {
-    let made = held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::loft_to_point(&Plane::XY, &rect(-5.0, -5.0, 5.0, 5.0), v(0.0, 0.0, 15.0)).unwrap());
+    let made = held_kernel::with(Arc::new(ScxKernel), || {
+        solidcraft_kernel::loft_to_point(&Plane::XY, &rect(-5.0, -5.0, 5.0, 5.0), v(0.0, 0.0, 15.0)).unwrap()
+    });
     println!("pyramid: on scx {}, volume {:?}", on_scx(&made), made.volume_at(1e-9));
     assert!((made.volume_at(1e-9).unwrap() - 500.0).abs() < 1e-6 * 500.0);
 }

@@ -157,10 +157,9 @@ pub(crate) fn curve(c: &XCurve, iv: Extent1d) -> Result<EdgeCurve, BackendError>
             let knots = n.knots().to_vec();
             on(match n.weights() {
                 None => Curve::Spline { knots, points: n.points().to_vec() },
-                Some(w) => Curve::RationalSpline {
-                    knots,
-                    homogeneous: n.points().iter().zip(w).map(|(p, &w)| [p[0] * w, p[1] * w, p[2] * w, w]).collect(),
-                },
+                Some(w) => {
+                    Curve::RationalSpline { knots, homogeneous: n.points().iter().zip(w).map(|(p, &w)| [p[0] * w, p[1] * w, p[2] * w, w]).collect() }
+                }
             })
         }
         XCurve::Parabola(_) => on(open_conic(c, ends, false)?),
@@ -228,7 +227,11 @@ fn nurbs_surface(n: &scx_nurbs_surface::NurbsSurface<3>) -> Surface {
         Some(w) => Surface::RationalSpline {
             u_knots,
             v_knots,
-            homogeneous: rows.iter().zip(w.rows()).map(|(ps, ws)| ps.iter().zip(ws).map(|(p, &w)| [p[0] * w, p[1] * w, p[2] * w, w]).collect()).collect(),
+            homogeneous: rows
+                .iter()
+                .zip(w.rows())
+                .map(|(ps, ws)| ps.iter().zip(ws).map(|(p, &w)| [p[0] * w, p[1] * w, p[2] * w, w]).collect())
+                .collect(),
         },
     }
 }
@@ -501,9 +504,7 @@ impl Builder<'_> {
         }
         let up = if turns > 0.0 { 1.0 } else { -1.0 };
         let point = |v: u32| self.out.vertices.get(v as usize).copied();
-        let ends = |u: &ExactUse| {
-            self.out.edges.get(u.edge as usize).map(|e| if u.forward { e.vertices } else { [e.vertices[1], e.vertices[0]] })
-        };
+        let ends = |u: &ExactUse| self.out.edges.get(u.edge as usize).map(|e| if u.forward { e.vertices } else { [e.vertices[1], e.vertices[0]] });
         // A ruling edge: a line along the axis.
         let ruling = |u: &ExactUse| {
             self.out.edges.get(u.edge as usize).is_some_and(|e| match e.curve {

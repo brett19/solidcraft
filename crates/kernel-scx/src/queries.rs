@@ -60,7 +60,6 @@ fn face_id(b: &ScxBody, face: u64) -> Result<FaceId, BackendError> {
         .ok_or_else(|| invalid(format!("record face {face} has no scx face")))
 }
 
-
 /// The record face of scx face `f` when the record holds it whole.
 fn record_face(b: &ScxBody, f: FaceId) -> Option<usize> {
     match b.faces.get(&f).map(Vec::as_slice) {
@@ -308,7 +307,9 @@ pub(crate) fn face_surface(b: &ScxBody, face: u64) -> Option<Result<HeldSurface,
                 HeldSurface::Cone { apex: pt(apex), axis: arr(axis), half_angle: c.half_angle().abs() }
             }
             XSurface::Sphere(s) => HeldSurface::Sphere { center: pt(s.frame().origin()), radius: s.radius().mm() },
-            XSurface::Torus(t) => HeldSurface::Torus { center: pt(t.frame().origin()), axis: arr(*t.frame().z()), major: t.major().mm(), minor: t.minor().mm() },
+            XSurface::Torus(t) => {
+                HeldSurface::Torus { center: pt(t.frame().origin()), axis: arr(*t.frame().z()), major: t.major().mm(), minor: t.minor().mm() }
+            }
             XSurface::Nurbs(_) => HeldSurface::Spline,
             #[allow(unreachable_patterns)]
             _ => HeldSurface::Other,
@@ -467,7 +468,10 @@ pub(crate) fn moved(b: &ScxBody, matrix: [[f64; 4]; 4]) -> Option<Result<Arc<dyn
         let (body, _) = draft.finish(&doc).map_err(|e| failed("move", e))?;
         let moved = ScxBody::hold(body)?;
         // Numbered as before, or the move's history would not be the identity.
-        if moved.face_of_record != b.face_of_record || moved.edge_of_record != b.edge_of_record || moved.record.vertices.len() != b.record.vertices.len() {
+        if moved.face_of_record != b.face_of_record
+            || moved.edge_of_record != b.edge_of_record
+            || moved.record.vertices.len() != b.record.vertices.len()
+        {
             return Err(unsupported("the moved body's record is numbered otherwise"));
         }
         Ok(moved)
@@ -549,7 +553,15 @@ mod store {
         let scx = scx_record::encode(&b.body).map_err(|e| failed("store: scx_record", e))?;
         let saved = native::Saved {
             solid: b.record.clone(),
-            metadata: Metadata { version: RECORD, color: None, paint: None, boundaries: None, face_sources: None, history: None, preserve_boundaries: false },
+            metadata: Metadata {
+                version: RECORD,
+                color: None,
+                paint: None,
+                boundaries: None,
+                face_sources: None,
+                history: None,
+                preserve_boundaries: false,
+            },
             runtime: native::Runtime { size: 0.0, coarse_missing: None },
         };
         let record = native::encode(&saved).map_err(|e| failed("store: record", e))?;

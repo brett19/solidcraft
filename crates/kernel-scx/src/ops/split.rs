@@ -69,7 +69,8 @@ fn plane_of(p: &solidcraft_kernel_api::Plane) -> Result<XPlane, BackendError> {
 fn sweep_of(plane: &solidcraft_kernel_api::Plane, along: Option<solidcraft_kernel_api::Vec3>) -> Result<solidcraft_kernel_api::Vec3, BackendError> {
     let n = plane.normal().normalized().ok_or_else(|| BackendError::Invalid("a sketch plane with no normal".into()))?;
     let Some(d) = along else { return Ok(n) };
-    let d = d.normalized().filter(|d| d.is_finite()).ok_or_else(|| BackendError::Invalid("the projection direction must be a nonzero vector".into()))?;
+    let d =
+        d.normalized().filter(|d| d.is_finite()).ok_or_else(|| BackendError::Invalid("the projection direction must be a nonzero vector".into()))?;
     if d.dot(n).abs() < 1e-6 {
         return Err(BackendError::Invalid("the projection direction runs along the sketch plane".into()));
     }
@@ -98,7 +99,9 @@ fn curve_surface(plane: &solidcraft_kernel_api::Plane, chain: &[Seg2], sweep: so
             let sense = if *turn > 0.0 { Sense::Reversed } else { Sense::Forward };
             let f = Frame::new(point(arr(plane.to_world(*center))), vector(arr(n)), vector(arr(plane.x)))
                 .ok_or_else(|| BackendError::Invalid("a sketch plane with no normal".into()))?;
-            Cylinder::new(f, Length::from_mm(*radius), sense).map(|c| Some(Surface::Cylinder(c))).map_err(|e| BackendError::Invalid(format!("a split circle: {e}")))
+            Cylinder::new(f, Length::from_mm(*radius), sense)
+                .map(|c| Some(Surface::Cylinder(c)))
+                .map_err(|e| BackendError::Invalid(format!("a split circle: {e}")))
         }
         _ => Ok(None),
     }
@@ -135,7 +138,12 @@ fn face_tools(tool: &HeldSplitTool<'_>) -> Result<Vec<Surface>, BackendError> {
     }
 }
 
-pub(crate) fn split_faces(k: &ScxKernel, body: &dyn HeldBody, faces: &[u64], tool: &HeldSplitTool<'_>) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+pub(crate) fn split_faces(
+    k: &ScxKernel,
+    body: &dyn HeldBody,
+    faces: &[u64],
+    tool: &HeldSplitTool<'_>,
+) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = k;
     Some((|| {
         let b = ours(body)?;
@@ -219,7 +227,13 @@ fn sheet_tool(sheet: &dyn HeldBody, face: u64) -> Result<(&ScxBody, FaceId), Bac
     Ok((s, f))
 }
 
-pub(crate) fn split_body_by_faces(k: &ScxKernel, body: &dyn HeldBody, sheet: &dyn HeldBody, face: u64, faces: &[u64]) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
+pub(crate) fn split_body_by_faces(
+    k: &ScxKernel,
+    body: &dyn HeldBody,
+    sheet: &dyn HeldBody,
+    face: u64,
+    faces: &[u64],
+) -> Option<Result<Vec<Arc<dyn HeldBody>>, BackendError>> {
     let _ = k;
     Some((|| {
         let b = ours(body)?;
@@ -241,7 +255,12 @@ pub(crate) fn split_body_by_faces(k: &ScxKernel, body: &dyn HeldBody, sheet: &dy
     })())
 }
 
-pub(crate) fn split_body_by_sheet_where_it_cuts(k: &ScxKernel, body: &dyn HeldBody, sheet: &dyn HeldBody, face: u64) -> Option<Result<Option<Vec<Arc<dyn HeldBody>>>, BackendError>> {
+pub(crate) fn split_body_by_sheet_where_it_cuts(
+    k: &ScxKernel,
+    body: &dyn HeldBody,
+    sheet: &dyn HeldBody,
+    face: u64,
+) -> Option<Result<Option<Vec<Arc<dyn HeldBody>>>, BackendError>> {
     let _ = k;
     Some((|| {
         let b = ours(body)?;
@@ -257,7 +276,12 @@ pub(crate) fn split_body_by_sheet_where_it_cuts(k: &ScxKernel, body: &dyn HeldBo
     })())
 }
 
-pub(crate) fn trim_keep(k: &ScxKernel, body: &dyn HeldBody, tool: &HeldSplitTool<'_>, keep: solidcraft_kernel_api::TrimKeep<'_>) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+pub(crate) fn trim_keep(
+    k: &ScxKernel,
+    body: &dyn HeldBody,
+    tool: &HeldSplitTool<'_>,
+    keep: solidcraft_kernel_api::TrimKeep<'_>,
+) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = (k, body, tool, keep);
     Some(Err(unsupported(
         "trim and keep makes a sheet, and the adapter's exporter (exact.rs) writes solids only; scx_boolean::trim also wants the tool as a sheet Brep \
@@ -301,7 +325,8 @@ fn part(body: &Brep, keep: RegionId, doc: &Document) -> Result<Brep, BackendErro
     let gone: BTreeSet<FaceId> = body.faces().filter(|f| !kept_face(*f)).map(|f| f.id()).collect();
     // A void region stays (a cavity of `keep`) when no face of it goes.
     let intact = |r: RegionId| -> bool {
-        body.region(r).is_some_and(|reg| !reg.is_solid() && !reg.is_outside() && reg.shells().all(|s| s.faces().all(|(f, _)| !gone.contains(&f.id()))))
+        body.region(r)
+            .is_some_and(|reg| !reg.is_solid() && !reg.is_outside() && reg.shells().all(|s| s.faces().all(|(f, _)| !gone.contains(&f.id()))))
     };
     // Each kept face side facing a region that goes: to face the outside, in one outside shell
     // per shell of `keep` it pairs with.
@@ -357,8 +382,7 @@ fn part(body: &Brep, keep: RegionId, doc: &Document) -> Result<Brep, BackendErro
     }
     let edges_gone: Vec<EdgeId> = body.edges().filter(|e| e.uses().all(|u| gone.contains(&u.face().id()))).map(|e| e.id()).collect();
     let edges_gone_set: BTreeSet<EdgeId> = edges_gone.iter().copied().collect();
-    let vertices_gone: Vec<VertexId> =
-        body.vertices().filter(|v| v.edges().all(|e| edges_gone_set.contains(&e.id()))).map(|v| v.id()).collect();
+    let vertices_gone: Vec<VertexId> = body.vertices().filter(|v| v.edges().all(|e| edges_gone_set.contains(&e.id()))).map(|v| v.id()).collect();
     for f in &gone {
         d.remove_face(*f);
     }

@@ -208,9 +208,8 @@ pub(crate) fn transform_face(
         with_cx(|cx| {
             let mut now: Option<scx_brep::op::Done<scx_local::Moved>> = None;
             if turn {
-                let axis = vector([axis.x, axis.y, axis.z])
-                    .normalized()
-                    .ok_or_else(|| BackendError::Invalid("transform face: a zero axis".into()))?;
+                let axis =
+                    vector([axis.x, axis.y, axis.z]).normalized().ok_or_else(|| BackendError::Invalid("transform face: a zero axis".into()))?;
                 let by = scx_local::Motion::Rotate { point: point([origin.x, origin.y, origin.z]), axis, angle };
                 now = Some(scx_local::move_faces(&b.body, &[face], by, cx).map_err(refused)?);
             }
@@ -220,7 +219,11 @@ pub(crate) fn transform_face(
                     None => scx_local::move_faces(&b.body, &[face], by, cx).map_err(refused)?,
                     Some(first) => {
                         // The face keeps its id through the turn unless scx made it anew.
-                        let moved = if first.body.face(face).is_some() { face } else { return Err(BackendError::Unsupported("scx: transform face: the turned face has a new id".into())) };
+                        let moved = if first.body.face(face).is_some() {
+                            face
+                        } else {
+                            return Err(BackendError::Unsupported("scx: transform face: the turned face has a new id".into()));
+                        };
                         let next = scx_local::move_faces(&first.body, &[moved], by, cx).map_err(refused)?;
                         let changes = first.changes.then(next.changes, &next.body, |o| o);
                         scx_brep::op::Done::new(next.body, changes, next.report)
@@ -250,12 +253,18 @@ pub(crate) fn draft(
     Some((|| {
         let b = ours(body)?;
         let chosen = picked(b, faces)?;
-        let pull: UnitVec3 = vector([pull.x, pull.y, pull.z]).normalized().ok_or_else(|| BackendError::Invalid("draft: the pull direction".into()))?;
+        let pull: UnitVec3 =
+            vector([pull.x, pull.y, pull.z]).normalized().ok_or_else(|| BackendError::Invalid("draft: the pull direction".into()))?;
         let (x, y) = (neutral.x, neutral.y);
-        let frame = scx_num::frame::Frame::new(point([neutral.origin.x, neutral.origin.y, neutral.origin.z]), vector([x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x]), vector([x.x, x.y, x.z]))
-            .ok_or_else(|| BackendError::Invalid("draft: the neutral plane".into()))?;
+        let frame = scx_num::frame::Frame::new(
+            point([neutral.origin.x, neutral.origin.y, neutral.origin.z]),
+            vector([x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x]),
+            vector([x.x, x.y, x.z]),
+        )
+        .ok_or_else(|| BackendError::Invalid("draft: the neutral plane".into()))?;
         let plane = scx_surface::Plane::new(frame);
-        let done = with_cx(|cx| scx_local::draft_faces(&b.body, &chosen, &plane, pull, angle, cx)).map_err(|e| scx_refused("draft (draft_faces)", e.kind(), &e))?;
+        let done = with_cx(|cx| scx_local::draft_faces(&b.body, &chosen, &plane, pull, angle, cx))
+            .map_err(|e| scx_refused("draft (draft_faces)", e.kind(), &e))?;
         made(done.body, &done.changes, &[b])
     })())
 }

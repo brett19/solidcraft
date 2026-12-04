@@ -100,9 +100,7 @@ fn ellipse(a: [f64; 2], apex: [f64; 2], b: [f64; 2], w: f64) -> Result<Segment, 
         return Err(BackendError::Invalid(format!("a conic of weight {w}")));
     }
     if w >= 1.0 - 1e-9 {
-        return Err(unsupported(format!(
-            "scx_planar::Segment has no parabola or hyperbola arc (a sketch conic of weight {w}; ellipse arcs only)"
-        )));
+        return Err(unsupported(format!("scx_planar::Segment has no parabola or hyperbola arc (a sketch conic of weight {w}; ellipse arcs only)")));
     }
     let w2 = w * w;
     let m = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];

@@ -3,7 +3,7 @@
 //! [`solidcraft_kernel::Body::nearest_face`]), then mapped to scx's ids. Every operation that
 //! takes picks uses these, so a pick names on scx what it named on solidcore.
 
-use scx_brep::{EdgeId};
+use scx_brep::EdgeId;
 use solidcraft_kernel_api::{BackendError, Vec3};
 
 use crate::ScxBody;
@@ -37,5 +37,3 @@ pub(crate) fn edges(b: &ScxBody, points: &[Vec3]) -> Result<Vec<EdgeId>, Backend
         .map(|i| b.edge_of_record.get(i).copied().flatten().ok_or_else(|| BackendError::Unsupported("a pick on a seam the record made".into())))
         .collect()
 }
-
-

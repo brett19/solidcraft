@@ -49,7 +49,8 @@ fn agree(what: &str, op: impl Fn() -> solidcraft_kernel::Result<Body>, truth: Op
         assert!(close(vx, t, 1e-6), "{what}: scx volume {vx} vs closed form {t}");
     }
     let (bs, bx) = (sc.exact_bounds().unwrap(), x.exact_bounds().unwrap());
-    for (a, b) in [(bs.min.x, bx.min.x), (bs.min.y, bx.min.y), (bs.min.z, bx.min.z), (bs.max.x, bx.max.x), (bs.max.y, bx.max.y), (bs.max.z, bx.max.z)] {
+    for (a, b) in [(bs.min.x, bx.min.x), (bs.min.y, bx.min.y), (bs.min.z, bx.min.z), (bs.max.x, bx.max.x), (bs.max.y, bx.max.y), (bs.max.z, bx.max.z)]
+    {
         assert!((a - b).abs() < 1e-6, "{what}: boxes differ: {bs:?} vs {bx:?}");
     }
     assert_eq!(sc.face_count(), x.face_count(), "{what}: face counts");
@@ -58,7 +59,8 @@ fn agree(what: &str, op: impl Fn() -> solidcraft_kernel::Result<Body>, truth: Op
 
 #[test]
 fn shell_open_top_is_scx_with_offset_walls() {
-    let made = agree("shell open top", || solidcraft_kernel::shell(&block(), &[v(30.0, 20.0, 25.0)], 2.0), Some(60.0 * 40.0 * 25.0 - 56.0 * 36.0 * 23.0));
+    let made =
+        agree("shell open top", || solidcraft_kernel::shell(&block(), &[v(30.0, 20.0, 25.0)], 2.0), Some(60.0 * 40.0 * 25.0 - 56.0 * 36.0 * 23.0));
     let h = made.history().expect("history");
     let offsets = h.faces.iter().filter(|f| f.origins.iter().any(|o| matches!(o, FaceOrigin::Offset { .. }))).count();
     assert_eq!(offsets, 5, "the five inner walls are offsets: {:#?}", h.faces);
@@ -141,7 +143,8 @@ fn draft_leans_sides_in_along_the_pull() {
 
 fn square_sheet() -> Body {
     let l = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
-    let outer = Loop2 { segs: vec![l((0.0, 0.0), (10.0, 0.0)), l((10.0, 0.0), (10.0, 10.0)), l((10.0, 10.0), (0.0, 10.0)), l((0.0, 10.0), (0.0, 0.0))] };
+    let outer =
+        Loop2 { segs: vec![l((0.0, 0.0), (10.0, 0.0)), l((10.0, 0.0), (10.0, 10.0)), l((10.0, 10.0), (0.0, 10.0)), l((0.0, 10.0), (0.0, 0.0))] };
     Body::from_record(solidcraft_kernel::planar_face_record(&Plane::XY, &Region2 { outer, holes: Vec::new() }).unwrap()).unwrap()
 }
 

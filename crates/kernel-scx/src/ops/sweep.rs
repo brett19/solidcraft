@@ -187,7 +187,12 @@ pub(crate) fn sweep(
     Some(sweep_on_scx(plane, region, path, options))
 }
 
-fn sweep_on_scx(plane: &Plane, region: &Region2, path: &[PathSpan], options: &solidcraft_kernel_api::SweepOptions) -> Result<Arc<dyn HeldBody>, BackendError> {
+fn sweep_on_scx(
+    plane: &Plane,
+    region: &Region2,
+    path: &[PathSpan],
+    options: &solidcraft_kernel_api::SweepOptions,
+) -> Result<Arc<dyn HeldBody>, BackendError> {
     if path.is_empty() || path.len() > 1000 {
         return Err(BackendError::Invalid("scx: the path needs 1…1000 segments".into()));
     }
@@ -238,7 +243,8 @@ fn sweep_on_scx(plane: &Plane, region: &Region2, path: &[PathSpan], options: &so
         let bases = loop_bases(region.loops());
         for piece in &made.faces.walls {
             for (l, walls) in piece.iter().enumerate() {
-                let base = bases.get(l).copied().ok_or_else(|| BackendError::Failed(format!("scx: sweep wall of loop {l}, which the profile has not")))?;
+                let base =
+                    bases.get(l).copied().ok_or_else(|| BackendError::Failed(format!("scx: sweep wall of loop {l}, which the profile has not")))?;
                 for (s, wall) in walls.iter().enumerate() {
                     match *wall {
                         scx_make::Wall::OnAxis => {}
@@ -268,7 +274,12 @@ fn path_size(pieces: &[scx_make::Piece]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-pub(crate) fn sweep_helix(k: &ScxKernel, plane: &Plane, region: &Region2, helix: &solidcraft_kernel_api::Helix<'_>) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+pub(crate) fn sweep_helix(
+    k: &ScxKernel,
+    plane: &Plane,
+    region: &Region2,
+    helix: &solidcraft_kernel_api::Helix<'_>,
+) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = k;
     Some(helix_on_scx(plane, region, helix))
 }
@@ -365,12 +376,15 @@ pub(crate) fn loft_to_point(
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = (k, fit);
     if !rails.is_empty() {
-        return Some(Err(unsupported("scx_make::loft::loft_rails_to_point takes NURBS rails: a loft to a point along polyline rails (adapter work)")));
+        return Some(Err(unsupported(
+            "scx_make::loft::loft_rails_to_point takes NURBS rails: a loft to a point along polyline rails (adapter work)",
+        )));
     }
     Some((|| {
         let s = loft_section(plane, section)?;
         with_cx(|cx| {
-            let made = scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx).map_err(|e| refused("scx_make::loft::loft_to_point", e))?;
+            let made = scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx)
+                .map_err(|e| refused("scx_make::loft::loft_to_point", e))?;
             let mut roles = Roles::default();
             roles.cap(made.faces.start, false);
             roles.cap(made.faces.end, true);

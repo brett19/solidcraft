@@ -27,7 +27,9 @@ use scx_num::units::Length;
 use scx_planar::{Region, Segment};
 use solidcraft_kernel::numbered::{NumberedLoop, NumberedRegion, number_regions};
 use solidcraft_kernel_api::record::brep::history::{Change, FaceOrigin, FaceProv};
-use solidcraft_kernel_api::{Axis2, BackendError, DraftCorner, ExtrudeSides, HeldBody, HeldHistory, Plane, Region2, RevolveSides, Seg2, Taper, Vec2, Vec3};
+use solidcraft_kernel_api::{
+    Axis2, BackendError, DraftCorner, ExtrudeSides, HeldBody, HeldHistory, Plane, Region2, RevolveSides, Seg2, Taper, Vec2, Vec3,
+};
 use solidcraft_math::prelude::*;
 
 use crate::{ScxBody, ScxKernel, held, point, vector, with_cx};
@@ -122,7 +124,12 @@ fn hold(body: scx_brep::Brep, roles: &HashMap<FaceId, FaceProv>) -> Result<Arc<d
 }
 
 /// The roles of an extrusion's (or tapered extrusion's) faces.
-fn wall_roles(walls: &[Vec<FaceId>], numbers: &[Vec<Vec<usize>>], start: FaceId, end: Option<FaceId>) -> Result<HashMap<FaceId, FaceProv>, BackendError> {
+fn wall_roles(
+    walls: &[Vec<FaceId>],
+    numbers: &[Vec<Vec<usize>>],
+    start: FaceId,
+    end: Option<FaceId>,
+) -> Result<HashMap<FaceId, FaceProv>, BackendError> {
     let mut roles: HashMap<FaceId, FaceProv> = HashMap::new();
     let mut put = |f: FaceId, p: FaceProv| {
         if roles.insert(f, p).is_some() { Err(unsupported("one scx face for two profile roles")) } else { Ok(()) }
@@ -206,7 +213,13 @@ pub(crate) fn extrude(
     })())
 }
 
-fn extrude_region(plane: &Plane, r: &Region2, lo: f64, hi: f64, one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>) -> Result<Arc<dyn HeldBody>, BackendError> {
+fn extrude_region(
+    plane: &Plane,
+    r: &Region2,
+    lo: f64,
+    hi: f64,
+    one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>,
+) -> Result<Arc<dyn HeldBody>, BackendError> {
     region_ok(r)?;
     let mut n = numbered(r)?.oriented();
     if let Some(one_curve) = one_curve {
@@ -235,13 +248,20 @@ fn arr(v: Vec3) -> [f64; 3] {
 /// The material of overlapping regions merged needs a planar union of the regions with the
 /// segments each piece came from; solidcore's own path extrudes the merged regions through the
 /// router (so on scx) and unites them there. Not taken here.
-pub(crate) fn extrude_material(_k: &ScxKernel, _plane: &Plane, _regions: &[Region2], _start: f64, _end: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
+pub(crate) fn extrude_material(
+    _k: &ScxKernel,
+    _plane: &Plane,
+    _regions: &[Region2],
+    _start: f64,
+    _end: f64,
+) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     None
 }
 
 pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, taper: &Taper) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     Some((|| {
-        let (from, to, foot, angle) = (finite(taper.from, "start")?, finite(taper.to, "distance")?, finite(taper.foot, "foot")?, finite(taper.angle, "taper")?);
+        let (from, to, foot, angle) =
+            (finite(taper.from, "start")?, finite(taper.to, "distance")?, finite(taper.foot, "foot")?, finite(taper.angle, "taper")?);
         if !frame_ok(plane) {
             return Err(invalid("extrude frame is not finite and orthonormal"));
         }
@@ -287,7 +307,8 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         };
         // solidcore's taper grows the section; scx's positive angle narrows it.
         let t = scx_taper::Taper::new(-angle, corner);
-        let made = with_cx(|cx| scx_taper::extrude(&planned.region, &frame, span, t, cx)).map_err(|e| unsupported(format!("scx_taper::extrude: {e}")))?;
+        let made =
+            with_cx(|cx| scx_taper::extrude(&planned.region, &frame, span, t, cx)).map_err(|e| unsupported(format!("scx_taper::extrude: {e}")))?;
         if made.faces.end.is_none() {
             return Err(unsupported("scx_taper::extrude closed the walls to an apex or ridge below the end: not compared against solidcore"));
         }
@@ -329,12 +350,20 @@ pub(crate) fn revolve(
     })())
 }
 
-fn revolve_region(plane: &Plane, r: &Region2, axis_origin: Vec2, d: Vec2, angle: f64, sides: RevolveSides<'_>) -> Result<Arc<dyn HeldBody>, BackendError> {
+fn revolve_region(
+    plane: &Plane,
+    r: &Region2,
+    axis_origin: Vec2,
+    d: Vec2,
+    angle: f64,
+    sides: RevolveSides<'_>,
+) -> Result<Arc<dyn HeldBody>, BackendError> {
     region_ok(r)?;
     let o = plane.to_world(axis_origin);
     let axis = plane.dir_to_world(d);
     // Points on the axis go exactly onto it, as solidcore's revolve puts them.
-    let curved_ends: Vec<Vec2> = r.loops().flat_map(|l| &l.segs).filter(|s| !matches!(s, Seg2::Line { .. })).flat_map(|s| [s.start(), s.end()]).collect();
+    let curved_ends: Vec<Vec2> =
+        r.loops().flat_map(|l| &l.segs).filter(|s| !matches!(s, Seg2::Line { .. })).flat_map(|s| [s.start(), s.end()]).collect();
     let snap = |p: Vec2| {
         let along = (p - axis_origin).dot(d);
         let q = axis_origin + d * along;
@@ -412,7 +441,8 @@ fn revolve_region(plane: &Plane, r: &Region2, axis_origin: Vec2, d: Vec2, angle:
     let mut count: HashMap<FaceId, usize> = HashMap::new();
     for (l, ws) in made.faces.walls.iter().enumerate() {
         for (i, w) in ws.iter().enumerate() {
-            let numbers = planned.numbers.get(l).and_then(|l| l.get(i)).ok_or_else(|| BackendError::Failed("scx revolve: more walls than segments".into()))?;
+            let numbers =
+                planned.numbers.get(l).and_then(|l| l.get(i)).ok_or_else(|| BackendError::Failed("scx revolve: more walls than segments".into()))?;
             match *w {
                 scx_make::Wall::OnAxis => {}
                 scx_make::Wall::Face(f) => {
@@ -420,7 +450,9 @@ fn revolve_region(plane: &Plane, r: &Region2, axis_origin: Vec2, d: Vec2, angle:
                     *count.entry(f).or_default() += 1;
                 }
                 scx_make::Wall::Split { .. } => {
-                    return Err(unsupported("scx_make::revolve splits a segment touching the axis inside itself into two walls: not compared against solidcore's one"));
+                    return Err(unsupported(
+                        "scx_make::revolve splits a segment touching the axis inside itself into two walls: not compared against solidcore's one",
+                    ));
                 }
             }
         }
@@ -434,7 +466,9 @@ fn revolve_region(plane: &Plane, r: &Region2, axis_origin: Vec2, d: Vec2, angle:
         n > 1 && (0..n).any(|i| matches!((l.lp.segs.get(i), l.lp.segs.get((i + 1) % n)), (Some(s), Some(t)) if convert::same_circle(s, t)))
     });
     if joined_by_scx && !join_arcs {
-        return Err(unsupported("scx_make::revolve always joins arcs of one circle into one wall: solidcore keeps a face per arc here (needs a no-join option)"));
+        return Err(unsupported(
+            "scx_make::revolve always joins arcs of one circle into one wall: solidcore keeps a face per arc here (needs a no-join option)",
+        ));
     }
     if join_arcs && arc_runs && !joined_by_scx {
         return Err(unsupported("scx_make::revolve did not join arcs of one circle that solidcore joins"));

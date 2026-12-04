@@ -159,7 +159,9 @@ fn a_box_split_by_another_boxs_face() {
     let parts = scx(|| {
         let b = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(20.0, 20.0, 20.0)).unwrap();
         let other = solidcraft_kernel::box_solid(v(30.0, 0.0, 0.0), v(40.0, 10.0, 7.0)).unwrap();
-        let top = (0..other.face_count()).find(|&f| other.planar_face(f).is_some_and(|p| (p.origin.z - 7.0).abs() < 1e-9 && p.normal().z.abs() > 0.5)).unwrap();
+        let top = (0..other.face_count())
+            .find(|&f| other.planar_face(f).is_some_and(|p| (p.origin.z - 7.0).abs() < 1e-9 && p.normal().z.abs() > 0.5))
+            .unwrap();
         let ours = solidcraft_kernel::split_body(&b, &SplitTool::Face { body: &other, face: top }).unwrap();
         assert!(ours.iter().all(on_scx));
         summary(&ours)
@@ -241,4 +243,3 @@ fn a_missed_face_is_refused() {
         assert!(solidcraft_kernel::split_faces_with_map(&b, &[top_face(&b, 20.0)], &tool).is_err());
     });
 }
-

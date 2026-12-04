@@ -40,7 +40,8 @@ fn curve_kinds(b: &Body) -> Vec<String> {
 /// the sheet scx keeps).
 #[test]
 fn sheets_are_adopted_either_way_round() {
-    let chain = vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(30.0, 0.0) }, Seg2::Line { a: Vec2::new(30.0, 0.0), b: Vec2::new(30.0, 20.0) }];
+    let chain =
+        vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(30.0, 0.0) }, Seg2::Line { a: Vec2::new(30.0, 0.0), b: Vec2::new(30.0, 20.0) }];
     let sheet = solidcraft_kernel::surfaces::extrude_sheet(&xy(0.0), &[chain], 0.0, 10.0).unwrap();
     let turned = solidcraft_kernel::surfaces::reverse_faces(&sheet, &[v(15.0, 0.0, 5.0), v(30.0, 10.0, 5.0)]).unwrap();
     for (what, b) in [("as made", &sheet), ("turned", &turned)] {
@@ -134,10 +135,16 @@ fn a_hyperbola_edge_crosses_as_its_spline() {
 fn record_assembly_time() {
     let k = ScxKernel;
     let block = k.primitive(&solidcraft_kernel_api::Primitive::Box { a: v(0.0, 0.0, 0.0), b: v(60.0, 40.0, 25.0) }).unwrap().unwrap();
-    let rod = k.primitive(&solidcraft_kernel_api::Primitive::Cylinder { base: v(30.0, 20.0, -5.0), axis: v(0.0, 0.0, 1.0), radius: 8.0, height: 35.0 }).unwrap().unwrap();
+    let rod = k
+        .primitive(&solidcraft_kernel_api::Primitive::Cylinder { base: v(30.0, 20.0, -5.0), axis: v(0.0, 0.0, 1.0), radius: 8.0, height: 35.0 })
+        .unwrap()
+        .unwrap();
     let ball = k.primitive(&solidcraft_kernel_api::Primitive::Sphere { center: v(60.0, 40.0, 25.0), radius: 12.0 }).unwrap().unwrap();
-    let (sa, sb, sc) =
-        (solidcraft_kernel_scx::scx_of(&*block).unwrap(), solidcraft_kernel_scx::scx_of(&*rod).unwrap(), solidcraft_kernel_scx::scx_of(&*ball).unwrap());
+    let (sa, sb, sc) = (
+        solidcraft_kernel_scx::scx_of(&*block).unwrap(),
+        solidcraft_kernel_scx::scx_of(&*rod).unwrap(),
+        solidcraft_kernel_scx::scx_of(&*ball).unwrap(),
+    );
     for _ in 0..3 {
         for (what, a, b) in [("box - rod", sa, sb), ("box - ball", sa, sc)] {
             let t = std::time::Instant::now();
