@@ -408,11 +408,11 @@ impl HeldKernel for ScxKernel {
 
 /// A record as scx holds it: saved as solidcore saves it and opened by `scx_import_sc`, each
 /// record entity keeping its index.
-fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
+pub(crate) fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
     use solidcraft_kernel_api::record::brep::envelope::{Metadata, VERSION};
     use solidcraft_kernel_api::record::native;
     let saved = native::Saved {
-        solid: record.clone(),
+        solid: sheets_forward(record),
         metadata: Metadata {
             version: VERSION,
             color: None,
@@ -459,6 +459,39 @@ fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
         .take(record.edges.len())
         .collect();
     Ok(ScxBody::indexed(Arc::new(opened.body), record.clone(), face_of_record, edge_of_record))
+}
+
+/// `record` with each open shell's faces used forward. A sheet face has the same region on both
+/// sides, so the side an open shell uses it on says nothing scx keeps (scx's sheet face has its
+/// one shell on both sides), and `scx_import_sc` builds only a forward one (it refuses one used
+/// backward, `BuildCause::BackwardSheetFace`). The held body keeps the record as it was.
+fn sheets_forward(record: &Record) -> Record {
+    use solidcraft_kernel_api::record::brep::{Loop, Shell};
+    let mut out = record.clone();
+    for shell in &mut out.shells {
+        let Shell::Faces { faces, .. } = shell else { continue };
+        if faces.iter().all(|f| f.forward) {
+            continue;
+        }
+        // Closed: every edge its faces use is used at least twice among them.
+        let mut count: HashMap<u32, usize> = HashMap::new();
+        for f in faces.iter() {
+            for l in record.faces.get(f.face as usize).map(|f| f.loops.as_slice()).unwrap_or_default() {
+                if let Loop::Edges { edges } = l {
+                    for e in edges {
+                        *count.entry(e.edge).or_default() += 1;
+                    }
+                }
+            }
+        }
+        if count.values().all(|n| *n >= 2) {
+            continue;
+        }
+        for f in faces.iter_mut() {
+            f.forward = true;
+        }
+    }
+    out
 }
 
 /// For measurement: the scx body a held body is, if scx holds it.
