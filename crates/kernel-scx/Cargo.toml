@@ -28,3 +28,5 @@ scx-local = { workspace = true }
 scx-step = { workspace = true }
 scx-import-sc = { workspace = true }
 scx-blend = { workspace = true }
+scx-planar = { workspace = true }
+scx-taper = { workspace = true }
