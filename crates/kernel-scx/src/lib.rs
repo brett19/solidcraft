@@ -557,6 +557,16 @@ impl HeldKernel for ScxKernel {
 /// A record as scx holds it: saved as solidcore saves it and opened by `scx_import_sc`, each
 /// record entity keeping its index.
 pub(crate) fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
+    // A solidcore screw sweep (a modelled thread or coil): scx reads it but builds the face on
+    // its NURBS net, keeping the definition only as a label, so every later operation works on
+    // the net (booleans on threads ran past five minutes in the kernel rig) and the result
+    // cannot carry the sweep back to the record. Such bodies stay on solidcore until scx builds
+    // the screw from its definition.
+    if record.faces.iter().any(|f| matches!(f.surface, solidcraft_kernel_api::record::brep::Surface::Sweep { .. })) {
+        return Err(BackendError::Unsupported(
+            "scx: scx_import_sc builds solidcore's screw sweep on its net, not as a procedural screw from its definition".into(),
+        ));
+    }
     use solidcraft_kernel_api::record::brep::envelope::{Metadata, VERSION};
     use solidcraft_kernel_api::record::native;
     let saved = |solid: Record| native::Saved {

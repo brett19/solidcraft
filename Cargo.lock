@@ -5589,6 +5589,7 @@ name = "scx-blend"
 version = "0.1.0"
 dependencies = [
  "scx-algo",
+ "scx-bodyq",
  "scx-boolean",
  "scx-brep",
  "scx-check",
@@ -5709,6 +5710,7 @@ dependencies = [
 name = "scx-local"
 version = "0.1.0"
 dependencies = [
+ "scx-algo",
  "scx-bodyq",
  "scx-boolean",
  "scx-brep",
@@ -5761,6 +5763,7 @@ dependencies = [
  "scx-brep",
  "scx-curve",
  "scx-make",
+ "scx-mass",
  "scx-num",
  "scx-planar",
  "scx-surface",
@@ -5823,6 +5826,7 @@ dependencies = [
  "scx-curve",
  "scx-num",
  "scx-nurbs",
+ "scx-surface",
 ]
 
 [[package]]
@@ -5842,6 +5846,7 @@ name = "scx-repair"
 version = "0.1.0"
 dependencies = [
  "scx-brep",
+ "scx-check",
  "scx-curve",
  "scx-make",
  "scx-num",

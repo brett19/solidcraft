@@ -1,134 +1,197 @@
-# scx: API and feature gaps found by the SolidCraft port
+# scx: API and feature gaps for SolidCraft's swap
 
-What SolidCraft needs from scx that scx has no API or feature for yet. **This list has no bugs
-in it.** Defects and wrong results are held back until scx believes it has parity.
+This is rechecked against **scx `133bdf155`** (2026-12-05). The first version was written against
+`9f0b69e29`, 3,237 commits earlier. **Bugs are left out on purpose:** they are reported once scx
+believes it has parity.
 
-The evidence comes from the SolidCraft adapter (branch `scx-prototype`, brett19/solidcraft):
-- every operation family ported onto scx;
-- the kernel rig (1,044 cases).
+The evidence comes from:
+- the SolidCraft adapter (branch `scx-prototype`, brett19/solidcraft), which builds and passes
+  its 59 tests against the new scx;
+- the kernel rig (1,044 cases: 991 pass on both, 24 pass only on solidcore, down from 33);
+- a source review of each item (reports/scx-inventory/recheck-133bdf155/ in the workspace).
 
-Each `scx: ...` refusal the adapter logs names the gap it hit. "Rig" gives calls that fell back to
-solidcore in the first full run (counted before the rerun with today's fixes). The per-family
-detail is in `ports/<family>.md`.
+Statuses:
+- **Open:** scx still lacks it.
+- **Partial:** part of it exists; the rest is described.
+- **Closed:** the API exists. Wiring it in is SolidCraft's work, listed in
+  [What SolidCraft must wire](#what-solidcraft-must-wire).
 
-## 1. Reading SolidCraft's records (`scx-import-sc`)
+Of 47 items, 10 are closed, 18 partial and 19 open (item 8 is closed for lines and arcs, still partial for ellipses and cubics).
 
-1. **`sweep` surfaces.** `record/geom.rs` has no `"sweep"` arm (~l.377). SolidCraft needs the
-   screw-swept wall (profile, axis, pitch, radial law, stations, map) as a procedural surface, or
-   at least its NURBS net as the face surface. *Rig: 64 adoptions in the prototype run (threads,
-   coils); 2 still on modelled threads.*
-2. **Blend supports' `plane` field.** `SupportRecord::read` (`record/blend.rs` ~l.445) accepts
-   `form`, `kind` and `revolution` only. solidcore writes `plane` on NURBS supports as well. *7
-   adoptions.*
-3. **A sheet face used backward.** `build.rs` `sides()` refuses it (`BackwardSheetFace`), though
-   both sides are one shell. *3.*
+## What scx still needs to provide
 
-## 2. Profiles: `scx_planar` and `scx_make` (extrude, revolve)
+This is the list to hand over. It is grouped by area, roughly in the order the rig hits it.
 
-4. **More `Segment` kinds.** SolidCraft needs:
-   - Béziers of degree 4–9;
-   - rational conics of weight ≥ 1 (parabola, hyperbola);
-   - or a general NURBS segment.
+### Reading and holding SolidCraft's geometry
 
-   They are needed in `Region::new`, `extrude`, `revolve`, `screw`, `sweep` and `scx_taper`.
-   *Rig: 6 text and conic profiles, 3 G2 blend curves.*
-5. **One wall over a run of segments.** SolidCraft joins an ellipse's quarters or a spline's spans
-   into one B-spline wall. `ExtrudeFaces`/`RevolveFaces` should also report which input segments
-   each wall covers. *11.*
-6. **Seam angle on `Segment::Circle`.** It is fixed at `centre + (r, 0)`. solidcore seams a circle
-   at its start angle, so several circles with different starts cannot be matched.
-7. **Revolve that keeps one wall per arc.** It always joins arcs of one circle (`arc_runs`). There
-   should also be an option not to split a segment that touches the axis.
-8. **Planar union that keeps each segment's source.** Overlapping regions, with ellipses and cubics
-   (`scx_planar::boolean` PARTIAL, PF860). This is for `extrude_material`.
-9. **`scx_taper::extrude`:**
-   - a section height inside the span (`from ≠ 0`);
-   - a straight foot before the slope;
-   - tapered conics and splines.
+- **1. Solidcore's screw sweep, as a procedural screw (partial).** `scx-import-sc` now reads
+  `sweep` surfaces, but builds them on their NURBS net and keeps the definition only as a label
+  (`build/geom.rs:483`, `Kept::Form(Why::Sweep)`). Two things follow from that:
+  - Every later operation works on the net. On the new scx, booleans on threaded bodies ran past
+    5 minutes in the rig.
+  - A result cannot carry the sweep back into the record.
 
-## 3. Blends (`scx_blend`)
+  Needed: build `Surface::Procedural(Sweep{Screw})` from the definition: profile, axis, pitch,
+  radial law, stations, half angles and map. SolidCraft keeps threaded bodies on solidcore until
+  then. *Rig: about 12 thread and coil cases.*
+- **3. A sheet face used backward (open).** `build.rs:515` / `393` still raise
+  `BuildCause::BackwardSheetFace`.
+- **22. The `SweepMap` of a screw (partial).** `Procedural::definition()` already exposes the
+  generator, the motion (`Screw{origin, axis, pitch, law, stations}`) and the bound. That is
+  enough for SolidCraft to write solidcore's `Surface::Sweep` for screws, except for the
+  (u, v) → (w, t) map, which nothing exposes. Half angles look derivable from the stations.
 
-10. **Carried-face blend** (`CarriedFace`, PT204). This is the flat face carried on past a concave
-    round or chamfer that runs off it. *5.*
-11. **`Blended::removed`.** The asked edges that a larger overflowing round consumed whole, for
-    `fillet_removing`.
-12. **Overflow roll coverage.** `RollWhy` refuses Partway, Chain, Concave, NotPlane, NotLine,
-    NotStrip, Crowded, NoCrossing and Blocked (BL16). The rig's basin, notch and rim fillets need
-    these.
-13. **A turn per edge.** One per edge or ask, in precedence groups (`blend_with_turns`). This is
-    for re-blending earlier rounds at a mitre corner.
-14. **Open set-back corners** (`Corners::Open`). Leave the hole and return its boundary in order,
-    for G2 corners.
-15. **Largest fit of a two-sided chamfer as a scale of both distances.** At present it is in
-    `Size::scale` units.
-16. **A first-face rule for ties in `edge_faces_along`.** For example, a vertical edge chamfered
-    with `flip = false`.
-17. **Blend tolerances in `BlendOptions`.** Tangency is fixed at 10°. This is low priority.
+### Profiles (`scx_planar`, `scx_make`)
 
-## 4. Sweeps and lofts (`scx_make`)
+- **4. More `Segment` kinds (open).** SolidCraft needs Béziers of degree 4–9, rational conics of
+  weight ≥ 1 (parabola, hyperbola), or a NURBS segment. They are needed in `Region`, `extrude`,
+  `revolve`, `screw`, `sweep` and `scx_taper`. `segment.rs:18–86` is still Line, Arc, Circle,
+  Ellipse and Cubic. *Rig: text and conic profiles, G2 blend curves.*
+- **5. One extrude or revolve wall over a run of segments (open),** with each wall reporting which
+  input segments it covers. Only `loft::Section::with_joins` does this today. *Rig: 11 calls
+  (ellipses, multi-span splines).*
+- **6. A seam angle on `Segment::Circle` (open).** The seam is fixed at `centre + (r, 0)`.
+- **7. Revolve options (open):** keep one wall per arc (it always joins, `arc_runs.rs`), and don't
+  split a segment that touches the axis (`Wall::Split`).
+- **9. `scx_taper::extrude` (partial).** These are still open:
+  - a section height inside the span (`from ≠ 0`);
+  - a straight foot before the slope.
 
-18. **Sweep walls beyond the plain and simple-law cases.** These all return `NeedsKind{ProceduralSweep}`:
-    - Parallel or Direction orientation;
-    - rails;
-    - law sweeps with corners;
-    - closed paths;
-    - mitres next to an arc piece.
+  Conics and splines were already taken. The new staged events past walls meeting are a gain.
+- **8. An exact planar union of ellipses and cubics (partial).** `boolean_with_sources` exists, but
+  it handles ellipses and cubics through chords (`basis: CHORDED`): a crossing between two
+  samples is not seen.
 
-    *Rig: 5 + 3.*
-19. **Cubic and ellipse profile segments** in plain sweep walls and in `screw`.
-20. **A free-form path piece.** `Piece` has Line, Arc and Helix only; SolidCraft needs NURBS
-    (PF921).
-21. **Oblique profile.** One not square to the path at its start (`Refusal::Placement`).
-22. **Expose the screw definition,** so the record can hold `Surface::Sweep` rather than a net.
-23. **`loft_to_point` with multi-segment sections** (`ApexUndecided`). This covers every pyramid.
-    *3.*
-24. **Tangent-apex (dome) loft.**
-25. **Loft sections with holes.** `loft::Section` is one loop.
-26. **Which input segments each loft wall spans,** for every section (`LoftFaces.walls`).
+### Blends (`scx_blend`)
 
-## 5. Offsets, shells, local edits (`scx_offset`, `scx_local`)
+- **10. A one-call carried-face blend (partial).** `carried_faces` (`carried.rs:311`) measures the
+  slab. Building it is left to the caller: slab prism, boolean, `blend_with`, then clipping to
+  the face outline. It is unclear whether chamfers are covered.
+- **11. `Blended::removed` (open):** the asked edges that a larger overflowing round consumed.
+- **12. Overflow roll coverage (partial).** Partial rolls, chamfer rolls, NURBS rolls and both
+  sides rolling are new. Partway, Chain, Concave, NotPlane, NotLine, NotStrip, Crowded,
+  NoCrossing and Blocked are still `RollWhy` refusals, and there are new ones: ConeWall,
+  KeepsNothing, OffFace.
+- **13. A turn choice per edge, in precedence groups (open).** `BlendOptions.turn` is still one
+  value.
+- **16. A tie rule for a lone edge (partial).** `sides_kept_along_chains` (`query.rs:96`) settles
+  ties along a chain. A lone edge where both faces lean alike still falls to fin order.
+- **17. Blend tolerances in `BlendOptions` (open).** Tangency is fixed at 10°.
 
-27. **Thicken multi-face sheets:** Crease, Corner, Mixed and Wall (`SheetWhy`).
-28. **Offsets that change topology** (`TopologyChanges`, OF3a). Loops that cross, and gaps closed
-    by a merge. *4.*
-29. **Carrying procedural neighbours through an offset** (sweep, offset, blend; §13.27).
-30. **Blends through an offset:** NotExact, Chain, Size and Standing (`BlendWhy`). *5.*
-31. **Shell rims and hollow bodies:** RimSplits and Shells (`ShellWhy`), and features thinner than
-    the wall.
-32. **Tangent joins** (`JoinWhy::Tangent`, SM6b).
-33. **NURBS offsets** (`OffsetUnsupported::Net`).
-34. **Move faces next to a blend, with reblend** (`MoveRefusal::TouchesBlend`).
-35. **Draft:**
-    - spheres, tori and NURBS;
-    - trimming where it breaks through;
-    - naming the face in `DraftRefusal`.
-36. **Named error causes,** as solidcore names them: WallsTouch, WallsMeetAcross, SeamOpened.
+### Sweeps and lofts (`scx_make`, `scx-paths`)
 
-## 6. Booleans, splits, trims (`scx_boolean`)
+- **18. Sweep walls for every frame (partial).**
+  - `scx_make::sweep` still answers `NeedsKind{ProceduralSweep}` for Parallel and Direction
+    orientation, law sweeps with corners and closed law sweeps (`sweep/mod.rs:870`). A mitre next
+    to an arc is still `CornerOnArc`.
+  - `scx_paths::sweep_point_path` now does closed free-form paths, corners and rails, as a sampled
+    skin. Rails at a corner are still refused.
 
-37. **NURBS intersection.** Currently "not intersected yet" and "meet in no closed form yet".
-    *2–8.*
-38. **Bounded sheet tools built from curves.** `Tool::Curves{chains, sweep}`, or sheet bodies for
-    multi-segment sketches, open arcs and 3D curves. Only `curve_sweep` surfaces exist today.
-39. **`split` by non-plane surfaces:** cylinder, cone, sphere, torus and NURBS, with
-    inside/outside for closed ones.
-40. **`split_faces` by a torus or NURBS tool,** and crossings of two tools on one curved face.
-41. **Extract one region or lump as its own body** (`region_body`), or `Sides` returned as bodies
-    with lineage.
-42. **`trim` that keeps a side.** Today it keeps only the picked pieces; SolidCraft needs "keep every
-    piece on p's side", and a plane taken as the tool without a sheet.
+  *Rig: 45 sweep fallbacks.*
+- **19. Cubic and ellipse profile segments** in plain sweep walls and in `screw` (open).
+- **20. Free-form path pieces in `scx_make::Path` (partial).** These exist only through
+  `scx-paths`, as a sampled skin.
+- **21. An oblique profile (open).** It is a deliberate departure (`path_sweep.rs:78`), but SMLib
+  sweeps it and the rig has cases.
+- **26. Wall-to-segment provenance on `loft::loft` (partial).** It exists on `loft_capped` /
+  `loft_capped_loops` (`SheetFace.sources`), but not on the plain loft.
 
-## 7. Queries (`scx_tess`, `scx_bodyq`, `scx_check`)
+### Offsets, shells, local edits (`scx_offset`, `scx_local`)
 
-43. **Seam-aware mesh and pick ids.** Neither can say which piece of a seam-split face a triangle
-    or hit is in.
-44. **An exact (ungrown) tight box,** or the growth reported.
-45. **Outward per-position normals and G1/G2 edge flags** in `Mesh`.
-46. **An id-preserving transform** that carries the mesh, so a moved copy needs no rebuild.
-47. **Documentation of what `check` `Scope::Full` guarantees,** against solidcore's
-    `CheckLevel::All`.
+- **27. Thicken multi-face sheets (open):** `SheetWhy` Crease, Corner, Mixed and Wall are
+  unchanged.
+- **28. Offsets that change topology on curved faces and under Join::Round (partial).** Many plane
+  cases now build: crossing loops, lenses, consumed and extinct features. *Rig: 4 shell calls
+  before.*
+- **29. Carrying procedural neighbours through an offset (open):**
+  `ReplaceUnsupported::Procedural`.
+- **30. Blends through an offset (partial).** Rounds offset in place are new. NotExact, Chain, Size
+  and Standing remain. *Rig: 5 shells with rounds before.*
+- **31. Shell rims and hollow bodies (open):** RimSplits, Shells, and thin features.
+- **32. Tangent joins on curved faces (partial).** Joins are resolved on planar bodies only.
+- **33. NURBS offsets (partial).** `Net{Uncertified, Apart}` remains, reached less often.
+- **34. Move faces next to a blend, with reblend (open):** `MoveRefusal::TouchesBlend`.
+- **35. Draft spheres and tori (open).** NURBS other than extruded splines are still refused
+  (`NotSweptAlongPull`). Trimming improved and faces are named.
+- **36. `WallsMeetAcross` as a named cause (open).** WallsTouch now exists.
 
-## Not scx's (SolidCraft's own, for reference)
+### Booleans, splits, trims (`scx_boolean`, `scx-ssi`)
+
+- **37. NURBS intersection (partial).** Seams between NURBS faces now build, and scx-ssi grew a
+  lot. Still refused:
+  - `BooleanUnsupported::Nurbs` (`faceface.rs:2766`, `imprint.rs:1280`, `contact.rs:1113`,
+    `classify.rs:974`);
+  - `SsiPair` (Unresolved, Stalled, Singular, Uncertified).
+- **38. Sheet tools built from curves (partial).** There is still no `Tool::Curves{chains, sweep}`.
+  `exact_strip` and `scx_local::project_and_trim` handle one curve.
+- **40. Two curved tools crossing on one face (partial):** `SplitUnsupported::Crossing`
+  (`split_faces.rs:708`). Torus and NURBS tools are now taken.
+- **42. `trim` that keeps a side, with a plane as the tool (partial).** `split_sheet` returns every
+  piece, and SolidCraft can choose the side itself.
+
+### Queries (`scx_tess`, `scx_bodyq`, `scx_check`)
+
+- **43. Seam-aware mesh and pick ids (open).**
+- **44. An ungrown tight box, or the growth reported (open).** `tight.rs` is unchanged.
+- **45. Outward per-position normals and G1/G2 edge flags in `Mesh` (open).** The flags can come
+  from `scx_bodyq::continuity` per edge.
+- **47. What `check` `Scope::Full` guarantees against solidcore's `CheckLevel::All` (partial).**
+  The findings are now well documented, but no mapping is given.
+- **Default work budget (open).** `Settings::new()` is still `u64::MAX`. SolidCraft sets its own.
+
+## Closed in scx since `9f0b69e29`
+
+| # | What | API |
+|---|---|---|
+| 2 | Blend supports' `plane` field (and `blend_offset`) | `scx-import-sc` `record/blend.rs:471` |
+| 8 | Planar union keeping segment sources (exact for lines and arcs) | `scx_planar::boolean_with_sources`, `boolean.rs:214` |
+| 14 | Open set-back corners | `scx_blend::blend_open`, `open_corners.rs:101` |
+| 15 | Two-sided chamfer fit as a scale | already derivable: `fits / max(d1, d2)` |
+| 23 | `loft_to_point` with multi-segment sections | `loft/build.rs:281` (PF1047) |
+| 24 | Dome loft | `scx_make::loft::loft_to_point_tangent`, `loft/dome.rs:94` |
+| 25 | Loft sections with holes | `scx_make::loft::loft_capped_loops`, `loft/sheet.rs:967` |
+| 39 | `split` by cylinder, cone, sphere, torus, NURBS | `scx_boolean::split`, `split.rs:191–192` |
+| 41 | One region as its own body | `scx_brep::Brep::part`, `part.rs:278`; `scx_boolean::split_sheet` |
+| 46 | Id-preserving transform carrying the mesh | `Draft::transform`, `Mesh::transformed` (already present) |
+
+## What SolidCraft must wire
+
+This is adapter work in `crates/kernel-scx`, to use what scx now has. None of it needs anything
+from scx.
+
+- **Lofts:**
+  - `loft_to_point` with multi-segment sections works with no change (item 23).
+  - Wire `loft_to_point_tangent` (24).
+  - Route lofts with holes through `loft_capped_loops` (25), and use `SheetFace.sources` for
+    wall naming (26).
+- **Splits:**
+  - Pass curved faces to `split` as `Tool::Surface`, flipped to face out (39).
+  - Accept torus and NURBS tools in `split_faces` (40).
+  - Replace the hand-written region extraction with `Brep::part` (41).
+  - Use `split_sheet` for trims (42).
+- **Blends:**
+  - Build set-back corners through `blend_open` (14).
+  - Build carried faces from `carried_faces` plus booleans (10).
+  - Chamfer sides from `sides_kept_along_chains` (16).
+  - Report a two-sided chamfer's fit as a scale (15).
+- **Profiles:**
+  - `extrude_material` from `boolean_with_sources` (8).
+  - Use `scx_make::sweep_path` instead of `Path::new`; it smooths near-tangent joints.
+- **Screws:** write solidcore's `Surface::Sweep` from `Procedural::definition()` (22, once the map
+  is known). Then screw sweeps made on scx can stay on scx.
+- **Sweeps:** consider `scx_paths::sweep_point_path` for rails and free-form paths (18, 20).
+- **Queries:**
+  - Use `classify_with_normals` for classify.
+  - Use `scx_bodyq::continuity` for the mesh's smooth and sharp flags.
+  - Cache meshes and move them with `Mesh::transformed`.
+- **Error mapping:**
+  - `OffsetError::WallsTouch` / `SeamOpens` onto solidcore's names (36).
+  - Note the renamed variants: `TubeFolds`, `TaperUnsupported::WallsMeet`, and the removed
+    `BooleanUnsupported::Chain`.
+- **Exporter:** sheets in `ExactBody`. scx now makes many sheets (`split_sheet`, `blend_open`,
+  `iso_sheet`).
+
+## Not scx's (SolidCraft's own)
 
 These are in the SolidCraft adapter or router, not in scx:
 - sheets and wires in `ExactBody`;

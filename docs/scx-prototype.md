@@ -1,7 +1,8 @@
 # scx prototype: SolidCraft on the scx kernel
 
 Branch `scx-prototype` (brett19/solidcraft), started 2026-12-04 from tangency-labs/solidcraft
-`3c0f5c97f2` against brett19/scx `9f0b69e29`. scx itself is unchanged. What it lacks is listed
+`3c0f5c97f2` against brett19/scx `9f0b69e29`, moved to scx `133bdf155` on 2026-12-05. scx
+itself is unchanged. What it lacks is listed
 under [Missing from scx](#missing-from-scx); SolidCraft's own share of the work is under
 [Work on SolidCraft's side](#work-on-solidcrafts-side).
 
@@ -65,42 +66,48 @@ process-global, so the tests run one at a time): 59 tests across `scx_kernel`, `
 `blend`, `sweep`, `offset`, `split`, `queries` and `crossing`, each against solidcore and closed
 forms. All pass.
 
-### The kernel rig, after the ports (2026-12-04)
+### The kernel rig on scx `133bdf155` (2026-12-05)
 
 1,044 cases, once on solidcore and once on scx, one process per case:
 
-| | Cases |
-|---|---|
-| Pass on both | 982 |
-| Pass on scx only | 4 (three sloped-basin fillets, a Y-junction round) |
-| Fail on both, or crash on both | 25 |
-| Pass on solidcore, not on scx | 33 |
+| | Cases | On `9f0b69e29` |
+|---|---|---|
+| Pass on both | 991 | 982 |
+| Pass on scx only | 4 (three sloped-basin fillets, a Y-junction round) | 4 |
+| Fail on both, or crash on both | 25 | 25 |
+| Pass on solidcore, not on scx | 24 | 33 |
 
-Before the ports (primitives and booleans only) scx fell back 1,009 times on extrude, 249 on
-fillet, 94 on chamfer, 72 on sweep, 64 on revolve. After:
+The new scx reads solidcore's thread `Sweep` surfaces, but builds them on their NURBS net. Booleans
+on that net ran past the rig's 5-minute limit in 12 thread and coil cases. The adapter therefore
+leaves any body with a `Sweep` face on solidcore (`adopt`, gap 1). Before the ports (primitives
+and booleans only), scx fell back 1,009 times on extrude, 249 on fillet, 94 on chamfer, 72 on
+sweep and 64 on revolve. Now:
 
 | Calls | Cases | What |
 |---|---|---|
-| 76 | 49 | boolean: scx failed (64 are adoptions of solidcore's thread `Sweep` surfaces) |
-| 52 | 47 | sweep: scx failed (43 procedural walls, refused on purpose) |
+| 81 | 48 | boolean: scx failed (most are threaded bodies kept on solidcore) |
+| 54 | 49 | sweep: scx failed (procedural walls, refused on purpose) |
 | 40 | 20 | extrude: scx failed (tapered conics, free-form runs, conics) |
-| 37 | 37 | fillet: scx failed |
-| 11, 5, 5, 5, 3, 3 | | shell, revolve, chamfer, split, loft, thicken |
+| 34 | 34 | fillet: scx failed |
+| 6, 5, 4, 4, 3, 2 | | shell, split, revolve, chamfer, thicken, offset_faces |
 
-The 33 left (bugs, to report once scx claims parity):
+The new scx fixed nine of the old regressions. They were the `1207` fillets with a boss arc, the
+peg and concave-arc `report-*` rounds at r2, the `1140` hollow lofted tubes, `sweeps/2005` and an
+L-bracket refusal. One fillet case is new: `1207-…-after-boss-arc-round`. These 24 remain (bugs,
+to report once scx claims parity):
 
 | Cases | What |
 |---|---|
-| 13 | Fillets whose result is not SMLib's: a torus where SMLib makes a rolling-ball blend (`cov-fillet-exact-*`), G0 where the case wants G1 at blend seams (`1207-*`, `4174`), a pocket rim, a refusal scx does not make |
-| 7 | `report-*` concave-and-front rounds: scx refuses (`blend_rails_cross`), and solidcore's fallback on the scx-made body then fails |
+| 12 | Fillets whose result is not SMLib's: a torus where SMLib makes a rolling-ball blend (`cov-fillet-exact-*`), G0 at blend seams (`1207`, `4174`), a pocket rim, `1390` refused for another reason |
+| 4 | `report-*` concave-and-front rounds at r5/r7 and the step peg |
 | 2 | `cov-split-face-*`: one face fewer than solidcore |
 | 2 | `cov-patch-*-torus`: torus parameterised differently (adapter) |
-| 1 each | isocurve frame (adapter), `shell/12` split-face piece, `shell/566`, `booleans/3612`, `booleans/1140`, `sweeps/1140`, `crashes/4092`, `1207` scx mass defect, `sweeps/2005` (timeout) |
+| 1 each | isocurve frame (adapter), `shell/12` split-face piece, `shell/566`, `shell/4567` spline vase, `booleans/3612`, `crashes/4092` |
 
 ## Missing from scx
 
 The list of API and feature gaps for the scx team is [`docs/scx-gaps.md`](scx-gaps.md) (47
-items, no bugs: those wait until scx believes it has parity). Per-family evidence was gathered by
+items rechecked against `133bdf155`: 10 closed, 18 partial, 19 open; no bugs: those wait until scx believes it has parity). Per-family evidence was gathered by
 one agent per family; their reports are summarised there.
 
 ## Work on SolidCraft's side

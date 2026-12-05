@@ -309,10 +309,12 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         let t = scx_taper::Taper::new(-angle, corner);
         let made =
             with_cx(|cx| scx_taper::extrude(&planned.region, &frame, span, t, cx)).map_err(|e| unsupported(format!("scx_taper::extrude: {e}")))?;
-        if made.faces.end.is_none() {
-            return Err(unsupported("scx_taper::extrude closed the walls to an apex or ridge below the end: not compared against solidcore"));
-        }
-        let mut roles = wall_roles(&made.faces.walls, &planned.numbers, made.faces.start, made.faces.end)?;
+        let end = match made.faces.ends[..] {
+            [e] => e,
+            [] => return Err(unsupported("scx_taper::extrude closed the walls to an apex or ridge below the end: not compared against solidcore")),
+            _ => return Err(unsupported("scx_taper::extrude split the section into several end caps: not compared against solidcore")),
+        };
+        let mut roles = wall_roles(&made.faces.walls, &planned.numbers, made.faces.start, Some(end))?;
         // A corner rule's wall comes from no profile segment in solidcore's history.
         for (_, f) in &made.faces.corners {
             roles.insert(*f, FaceProv { origins: Vec::new(), change: Change::Generated });
