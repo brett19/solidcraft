@@ -18,6 +18,52 @@ Statuses:
 
 Of 47 items, 10 are closed, 18 partial and 19 open (item 8 is closed for lines and arcs, still partial for ellipses and cubics).
 
+## Reclassified with scx (2026-12-05)
+
+scx's agent reviewed this list. Items are now in three groups.
+
+**Beyond solidcore: no longer asks for the swap.** solidcore lacks these too, or scx ruled them
+by design.
+
+| # | What |
+|---|---|
+| 8 | Exact union of ellipses and cubics. solidcore chords them as well. |
+| 10 | One-call carried-face fillet, and chamfers. The parts are ported. |
+| 17 | Blend tolerances in `BlendOptions`. *Not verified on SolidCraft's side.* |
+| 30 | Size and NotExact. solidcore refuses both. Chain and Standing are "not proved either way". |
+| 35 | Drafting spheres, tori and general splines. solidcore refuses these. |
+| 42 | A trim that keeps a side, or takes a bare plane. |
+| 44 | An ungrown tight box. scx ruled the grown box is by design. |
+| 47 | A map from `Scope::Full` to `CheckLevel::All`. |
+
+**SolidCraft's own work: built in the adapter from existing scx calls.**
+
+| # | What |
+|---|---|
+| 9 | Taper part-way up, and a straight foot: combine existing calls. |
+| 22 | The screw's map, reached through `Sweep::motion()` and the `Screw` accessors. |
+| 36 | `WallsMeetAcross`: map `OffsetError::WallTooThin` (`scx-offset/src/error.rs:539`). |
+| 38 | Curve-built sheet tools. |
+| 43 | Mesh seams and pick ids. |
+| 45 | Mesh normals and edge flags (`scx_bodyq::continuity`). |
+
+**Disputed: solidcore has these, and SolidCraft uses or needs them.**
+
+- **13, a turn choice per edge, in precedence groups.** solidcore has
+  `solidcore_ops::blend::EdgeTurn { turn, group }`, with "chronological precedence group (higher
+  wins where two groups meet at one Turn corner)", through `blend_with_turns` /
+  `blend_ordered_with_turns` (`solidcore-ops/src/blend.rs:235–246`). SolidCraft calls it in
+  `crates/kernel/src/blend_smlib.rs:348`. This is needed when a later fillet re-runs the edges of
+  earlier ones.
+- **34, moving faces next to a fillet, with re-filleting.** solidcore's offset re-fillets the
+  blends it moved (`OffsetFacesExecutive::reblend`,
+  `solidcore-offset/src/offset/offset_faces/holes.rs:433`, WR-212). scx refuses with
+  `MoveRefusal::TouchesBlend`, and its own doc names "move with reblend" as the remedy it does
+  not build (`scx-local/src/motion.rs:19–32`).
+
+The open asks below still list every item for reference. For the swap, what scx still owes is
+everything there except the two groups above, plus 13 and 34.
+
 ## What scx still needs to provide
 
 This is the list to hand over. It is grouped by area, roughly in the order the rig hits it.
