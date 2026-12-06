@@ -73,8 +73,10 @@ This is the list to hand over. It is grouped by area, roughly in the order the r
 - **1. Solidcore's screw sweep, as a procedural screw (partial).** `scx-import-sc` now reads
   `sweep` surfaces, but builds them on their NURBS net and keeps the definition only as a label
   (`build/geom.rs:483`, `Kept::Form(Why::Sweep)`). Two things follow from that:
-  - Every later operation works on the net. On the new scx, booleans on threaded bodies ran past
-    5 minutes in the rig.
+  - On a body carrying the adopted net, `scx_check` `Scope::Full` of a boolean's result did not
+    finish in 15 min (threads/2152). One boolean took 343 s and 23 GB (threads/4726). Adoption
+    and most booleans are fast (2–8 s). An earlier "booleans > 5 min" was an inference, now
+    withdrawn. See `docs/scx-thread-timing.md`.
   - A result cannot carry the sweep back into the record.
 
   Needed: build `Surface::Procedural(Sweep{Screw})` from the definition: profile, axis, pitch,

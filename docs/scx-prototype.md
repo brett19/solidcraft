@@ -77,8 +77,9 @@ forms. All pass.
 | Fail on both, or crash on both | 25 | 25 |
 | Pass on solidcore, not on scx | 24 | 33 |
 
-The new scx reads solidcore's thread `Sweep` surfaces, but builds them on their NURBS net. Booleans
-on that net ran past the rig's 5-minute limit in 12 thread and coil cases. The adapter therefore
+The new scx reads solidcore's thread `Sweep` surfaces, but builds them on their NURBS net. 12
+thread and coil cases then ran past the rig's 5-minute limit. Measured later, the boolean itself
+was fast and the time went to scx's full check of the result (`docs/scx-thread-timing.md`). The adapter therefore
 leaves any body with a `Sweep` face on solidcore (`adopt`, gap 1). Before the ports (primitives
 and booleans only), scx fell back 1,009 times on extrude, 249 on fillet, 94 on chamfer, 72 on
 sweep and 64 on revolve. Now:

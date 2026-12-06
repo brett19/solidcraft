@@ -558,11 +558,14 @@ impl HeldKernel for ScxKernel {
 /// record entity keeping its index.
 pub(crate) fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
     // A solidcore screw sweep (a modelled thread or coil): scx reads it but builds the face on
-    // its NURBS net, keeping the definition only as a label, so every later operation works on
-    // the net (booleans on threads ran past five minutes in the kernel rig) and the result
-    // cannot carry the sweep back to the record. Such bodies stay on solidcore until scx builds
-    // the screw from its definition.
-    if record.faces.iter().any(|f| matches!(f.surface, solidcraft_kernel_api::record::brep::Surface::Sweep { .. })) {
+    // its NURBS net, keeping the definition only as a label, so the result cannot carry the
+    // sweep back to the record. In the rig, cases with such bodies on scx ran past 15 minutes:
+    // the boolean took 2-8 s, then `scx_check` `Scope::Full` of the result did not finish
+    // (threads/2152); in threads/4726 the boolean itself took 343 s. Such bodies stay on
+    // solidcore; `SC_ADOPT_SWEEPS=1` adopts them anyway, to reproduce that.
+    if std::env::var_os("SC_ADOPT_SWEEPS").is_none()
+        && record.faces.iter().any(|f| matches!(f.surface, solidcraft_kernel_api::record::brep::Surface::Sweep { .. }))
+    {
         return Err(BackendError::Unsupported(
             "scx: scx_import_sc builds solidcore's screw sweep on its net, not as a procedural screw from its definition".into(),
         ));
