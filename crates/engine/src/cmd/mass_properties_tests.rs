@@ -8,8 +8,8 @@ use solidcraft_derive::json;
 
 use super::MassBody;
 use crate::Session;
-use solidcore_record::Vec3;
 use solidcraft_geom::inertia::Tensor3 as Tensor;
+use solidcraft_values::Vec3;
 
 fn run(s: &mut Session, cmd: &str, params: Value) -> Value {
     s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd}: {e}"))
@@ -333,7 +333,7 @@ fn nested_repeated_subassembly_reports_canonical_paths_warnings_and_mass() {
 /// Build a closed B-rep body whose portable record decodes cleanly (`is_closed() == true`) but
 /// fails `solidcraft_kernel::measure_mass`, mirroring an invalid imported solid.
 fn unmeasurable_closed_body() -> solidcraft_kernel::Body {
-    let body = crate::cmd::view_pick::tests::body_without_solidcore_form();
+    let body = crate::cmd::view_pick::tests::unreadable_body();
     assert!(!body.is_surface(), "body must still report as topologically closed");
     assert!(solidcraft_kernel::measure_mass(&body).is_err(), "measure_mass must reject this body");
     body

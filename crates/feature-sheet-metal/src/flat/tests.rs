@@ -11,11 +11,11 @@ use super::{
     Refusal, Relief, Rigid2, Rigid3, Rip, RuleRefusal, Sheet, Surface, Tail, Zone, ZoneEnds, develop, flat_hole_masses, fold, hole_masses,
     overlap_across, shared_edge_ways, zone_middle, zones_cross,
 };
-use cad_values::Vec2;
-use cad_values::Vec3;
-use cad_values::{Loop2, Region2, Seg2};
 use solidcraft_math::Box2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
+use solidcraft_values::Vec3;
+use solidcraft_values::{Loop2, Region2, Seg2};
 
 const T: f64 = 2.0;
 const R: f64 = 2.0;
@@ -91,7 +91,7 @@ fn bracket(b: Bend) -> Sheet {
 #[test]
 fn a_rigid_motion_maps_every_kind_of_segment_exactly() {
     let m = Rigid2::onto(Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0), Vec2::new(-5.0, 0.5), Vec2::new(-1.0, 2.0)).unwrap_or(Rigid2::IDENTITY);
-    let mut p = [Vec2::ZERO; cad_values::MAX_BEZIER_CTRL];
+    let mut p = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
     for (i, q) in p.iter_mut().take(5).enumerate() {
         *q = Vec2::new(i as f64, (i * i) as f64 * 0.3);
     }

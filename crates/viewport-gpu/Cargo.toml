@@ -10,9 +10,12 @@ workspace = true
 
 [dependencies]
 log = { workspace = true }
+# scx: the display plans it evaluates (scx-tess), their nets (scx-nurbs-surface) and points (scx-num).
+scx-num = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-tess = { workspace = true }
 serde = { workspace = true }
-cad-values = { workspace = true }
-solidcore-tess = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-color = { workspace = true }
 solidcraft-viewport = { workspace = true }
 thiserror = { workspace = true }
@@ -29,6 +32,8 @@ wgpu = { workspace = true, features = ["metal", "vulkan", "dx12"] }
 wgpu = { workspace = true, features = ["gles"] }
 
 [dev-dependencies]
+scx-brep = { workspace = true }
+scx-nurbs = { workspace = true }
 # The HLSL the D3D12 backend compiles (tests check it suits FXC).
 naga = { workspace = true, features = ["wgsl-in", "hlsl-out"] }
 serde_json = { workspace = true }

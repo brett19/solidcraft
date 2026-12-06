@@ -15,7 +15,10 @@ thiserror = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 solidcraft-math = { workspace = true }
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 serde = { workspace = true }
-solidcore-record = { workspace = true }
+scx-brep = { workspace = true }
+scx-curve = { workspace = true }
+scx-num = { workspace = true }
+scx-surface = { workspace = true }
 solidcraft-feature-holes = { workspace = true }

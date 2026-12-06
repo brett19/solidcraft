@@ -2,7 +2,7 @@
 use serde_json::json;
 use solidcraft_engine::Session;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

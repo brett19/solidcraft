@@ -1,7 +1,7 @@
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 
@@ -171,7 +171,6 @@ fn a_contour_flanges_first_leg_names_its_rims_as_the_others_do() {
 /// of the plane the face lies on, and inside the boundary its edges trace there (each a line,
 /// counted by crossings).
 fn on_planar_face(body: &solidcraft_kernel::Body, face: usize, p: Vec3) {
-    use solidcore_record::brep::{Curve, Loop};
     let rounding = 1e-12 * body.size().max(1.0);
     let surface = solidcraft_kernel::face_surface(body, face).unwrap();
     let on = surface.nearest(p).unwrap();
@@ -181,28 +180,29 @@ fn on_planar_face(body: &solidcraft_kernel::Body, face: usize, p: Vec3) {
     let x = if normal.cross(Vec3::X).len() > 0.5 { normal.cross(Vec3::X).normalized().unwrap() } else { normal.cross(Vec3::Y).normalized().unwrap() };
     let y = normal.cross(x);
     let local = |q: Vec3| ((q - p).dot(x), (q - p).dot(y));
-    let record = body.record();
-    let point = |v: u32| {
-        let q = record.vertices[v as usize].point;
-        Vec3::new(q[0], q[1], q[2])
+    let brep = body.scx().unwrap();
+    let point = |v: scx_brep::VertexId| {
+        let q = brep.vertex(v).unwrap().point();
+        Vec3::new(q.x, q.y, q.z)
     };
     // Crossings of the ray from `p` along +x with the face's boundary.
     let mut crossings = 0;
-    for l in &record.faces[face].loops {
-        let Loop::Edges { edges } = l else { continue };
-        for e in edges {
-            let edge = &record.edges[e.edge as usize];
-            assert!(matches!(edge.parameters(), Curve::Line { .. }), "an edge of face {face} is not a line: {:?}", edge.parameters());
-            let [a, b] = edge.vertices.map(|v| local(point(v)));
-            let distance = {
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let t = (-(a.0 * dx + a.1 * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                (a.0 + t * dx).hypot(a.1 + t * dy)
-            };
-            assert!(distance > rounding, "{p:?} is on the boundary of face {face}");
-            if (a.1 > 0.0) != (b.1 > 0.0) && a.0 + (b.0 - a.0) * (0.0 - a.1) / (b.1 - a.1) > 0.0 {
-                crossings += 1;
-            }
+    for u in brep.face(body.face_id(face).unwrap()).unwrap().uses() {
+        let edge = brep.edge(u.record().edge).unwrap();
+        let shape = edge.shape();
+        assert!(
+            matches!(shape, scx_brep::EdgeShape::Curve { curve: scx_curve::Curve::Line(_), .. }),
+            "an edge of face {face} is not a line: {shape:?}"
+        );
+        let [a, b] = edge.ends().map(|v| local(point(v)));
+        let distance = {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let t = (-(a.0 * dx + a.1 * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (a.0 + t * dx).hypot(a.1 + t * dy)
+        };
+        assert!(distance > rounding, "{p:?} is on the boundary of face {face}");
+        if (a.1 > 0.0) != (b.1 > 0.0) && a.0 + (b.0 - a.0) * (0.0 - a.1) / (b.1 - a.1) > 0.0 {
+            crossings += 1;
         }
     }
     assert_eq!(crossings % 2, 1, "{p:?} is outside face {face}'s boundary");

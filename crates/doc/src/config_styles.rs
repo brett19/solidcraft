@@ -4,9 +4,10 @@ use crate::{DocError, Document, FeatureKind, ModelState, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
-pub(crate) fn shell_plane_family(planes: impl IntoIterator<Item = Option<solidcraft_kernel::api::record::Plane>>) -> bool {
+pub(crate) fn shell_plane_family(planes: impl IntoIterator<Item = Option<solidcraft_values::Plane>>) -> bool {
     let mut planes = planes.into_iter();
     let Some(Some(first)) = planes.next() else { return false };
     first.origin.is_finite() && first.x.is_finite() && first.y.is_finite() && planes.all(|plane| plane == Some(first))
@@ -32,6 +33,7 @@ pub(crate) fn untapered(extent: &crate::Extent) -> bool {
     [&extent.taper, &extent.taper2].into_iter().all(|taper| taper.as_deref().is_none_or(|value| literal_zero(value, crate::expr::Kind::Angle)))
 }
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigFaceTarget {
@@ -39,6 +41,7 @@ pub struct ConfigFaceTarget {
     pub origin_feature: u64,
     pub name: String,
     /// Definition-frame point for diagnostics and rendering; never a resolver fallback.
+    #[serde_as(as = "Arr")]
     pub point: Vec3,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<super::FaceCertificate>,

@@ -1,7 +1,7 @@
 [package]
 include = ["**"]
 name = "solidcraft-kernel"
-description = "SolidCraft B-rep kernel boundary: solids, extrude/revolve/booleans/fillets, meshes, measures and STEP, behind our own API (implemented with solidcore)"
+description = "SolidCraft B-rep kernel boundary: solids, extrude/revolve/booleans/fillets, meshes, measures and STEP, behind our own API (implemented with scx)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,21 +10,61 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# scx: the kernel (docs/scx-value-types.md); crates/kernel calls it directly.
+scx-num = { workspace = true }
+scx-brep = { workspace = true }
+scx-boolean = { workspace = true }
+scx-curve = { workspace = true }
+scx-surface = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-make = { workspace = true }
+scx-offset = { workspace = true }
+scx-local = { workspace = true }
+scx-planar = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-step = { workspace = true }
+scx-import-sc = { workspace = true }
+scx-blend = { workspace = true }
+scx-taper = { workspace = true }
+scx-tess = { workspace = true }
+scx-mass = { workspace = true }
+scx-bodyq = { workspace = true }
+scx-check = { workspace = true }
+scx-record = { workspace = true }
+scx-epoch = { workspace = true }
+scx-algo = { workspace = true }
+scx-cadir = { workspace = true }
+scx-deform = { workspace = true }
+scx-drawing = { workspace = true }
+scx-forms = { workspace = true }
+scx-frames = { workspace = true }
+scx-hlr = { workspace = true }
+scx-iges = { workspace = true }
+scx-interchange = { workspace = true }
+scx-mesh = { workspace = true }
+scx-p21 = { workspace = true }
+scx-paths = { workspace = true }
+scx-profile = { workspace = true }
+scx-repair = { workspace = true }
+scx-sheetmetal = { workspace = true }
+scx-sketch = { workspace = true }
+scx-ssi = { workspace = true }
+scx-stitch = { workspace = true }
+scx-surfacing = { workspace = true }
+scx-teeth = { workspace = true }
+scx-threads = { workspace = true }
+scx-weld = { workspace = true }
+serde_with = { workspace = true }
 solidcraft-kernel-services = { workspace = true }
-solidcore-record = { workspace = true }
-solidcore-ops = { workspace = true }
-solidcraft-smlib = { workspace = true }
-solidcore-tess = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 solidcraft-profile = { workspace = true }
-solidcore-step = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
-spade = { workspace = true }
 web-time = { workspace = true }
 
 # Open CASCADE behind its C ABI module, linked dynamically; only with `backend-occt`
@@ -48,14 +88,7 @@ name = "occt_matrix"
 required-features = ["backend-occt"]
 
 [features]
-# Solidcore's own profiler, written as JSON Lines through `write_kernel_profiles`.
-solidcore-profile = ["solidcraft-smlib/solidcore-profile"]
-# Open CASCADE (OCCT) as a second kernel beside solidcore, for measurement only
-# (docs/kernel-support.md): the operations it takes go to it, the rest stay on solidcore.
+# Open CASCADE (OCCT) as a second kernel beside scx, for measurement only
+# (docs/kernel-support.md). Parked: the adapter is not ported to HeldKernel yet, so this builds nothing.
 # Off by default; no build we ship, no release and no CI job turns it on.
 backend-occt = ["dep:occt-capi"]
-# solidcore held as if it were another kernel, for measurement only (docs/design/kernel-layer.md
-# §12): with SOLIDCRAFT_KERNEL=loopback every solid body solidcore makes is held behind the
-# held-body handle, its record made only when read, and every read counted. Without the
-# variable it changes nothing. Off by default; no build we ship turns it on.
-backend-loopback = []

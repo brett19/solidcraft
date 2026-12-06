@@ -11,7 +11,7 @@
 
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 use crate::model::{ConstraintKind, CurveKind, Sketch};
 use crate::union_find::{find, union};

@@ -21,15 +21,12 @@ fn coderabbit_review_alignment_accepts_circular_edges_without_a_cylindrical_wall
     app.run("component.activate", json!({"component":"root"})).unwrap();
     let state = app.session.model.state();
     let body = state.body("Body3").unwrap();
-    let record = body.body.record();
-    let index = record
-        .edges
-        .iter()
+    let index = (0..body.body.edge_count())
         .position(|edge| {
-            matches!(edge.curve, solidcore_record::brep::Curve::Circle { .. })
-                && edge.uses.iter().all(|u| {
+            matches!(body.body.edge_exact(edge), Some((scx_curve::Curve::Circle(_), _)))
+                && body.body.topology().edge_faces(edge).into_iter().all(|f| {
                     !matches!(
-                        solidcraft_engine::kernel::face_surface(&body.body, u.face as usize),
+                        solidcraft_engine::kernel::face_surface(&body.body, f),
                         Some(solidcraft_engine::kernel::FaceSurface::Cylinder { .. })
                     )
                 })
@@ -98,15 +95,12 @@ fn coderabbit_review_no_cylinder_circle_marker_uses_edge_axis() {
     app.run("component.activate", json!({"component":"root"})).unwrap();
     let state = app.session.model.state();
     let body = state.body("Body3").unwrap();
-    let record = body.body.record();
-    let index = record
-        .edges
-        .iter()
+    let index = (0..body.body.edge_count())
         .position(|edge| {
-            matches!(edge.curve, solidcore_record::brep::Curve::Circle { .. })
-                && edge.uses.iter().all(|u| {
+            matches!(body.body.edge_exact(edge), Some((scx_curve::Curve::Circle(_), _)))
+                && body.body.topology().edge_faces(edge).into_iter().all(|f| {
                     !matches!(
-                        solidcraft_engine::kernel::face_surface(&body.body, u.face as usize),
+                        solidcraft_engine::kernel::face_surface(&body.body, f),
                         Some(solidcraft_engine::kernel::FaceSurface::Cylinder { .. })
                     )
                 })

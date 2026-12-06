@@ -12,7 +12,7 @@
 use solidcraft_viewport::vec::Vec3Ops;
 use std::sync::{Arc, Mutex};
 
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 pub use solidcraft_viewport::MAX_SECTION_PLANES;
 
 use crate::environment::Environment;
@@ -390,11 +390,17 @@ const UNIFORM_SIZE: u64 =
 /// The identity, column-major: a scene drawn where it was built.
 const IDENTITY: [[f32; 4]; 4] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-/// A body drawn from its display plan, evaluated on the GPU: the plan, and a palette index per
-/// face (the plan's face numbering; faces past the end take the last index).
+/// A body drawn from its display plan, evaluated on the GPU: the plan, the body's numbering of
+/// its faces and edges, and a palette index per face (by the body's face index; faces past the
+/// end take the last index).
 #[derive(Clone)]
 pub struct PlannedBody {
-    pub plan: Arc<solidcore_tess::TessPlan>,
+    pub plan: Arc<scx_tess::TessPlan>,
+    /// The body's face index of each scx face id, by `id.index()`; `u32::MAX` for none
+    /// ([`crate::NumberedPlan::faces`]).
+    pub face_numbers: Arc<[u32]>,
+    /// The body's edge index of each scx edge id, by `id.index()`; `u32::MAX` for none.
+    pub edge_numbers: Arc<[u32]>,
     pub face_colors: Vec<PaletteIndex>,
     /// How the whole body is drawn: opaque with the model, or faded or see-through blended
     /// order-independently (only on a renderer that does that: [`GpuTarget::oit`]).
@@ -566,7 +572,7 @@ pub struct SharedTris {
 impl SharedTris {
     /// `mesh`'s triangles with their vertices shared: by position and normal, or by position
     /// alone when every triangle is flat.
-    pub fn new(mesh: &solidcore_tess::Mesh) -> SharedTris {
+    pub fn new(mesh: &solidcraft_values::Mesh) -> SharedTris {
         let corner = |i: u32| Some((mesh.positions.get(i as usize)?.to_f32(), mesh.normals.get(i as usize)?.to_f32()));
         let bits = |v: [f32; 3]| v.map(|x| (x + 0.0).to_bits());
         let flat = mesh.triangles.iter().all(|t| {
@@ -647,14 +653,15 @@ impl SharedTris {
         Some(out)
     }
 
-    /// A simplified copy of a mesh ([`solidcore_tess::simplify::Level`]): its vertices already
-    /// shared, its triangles lit flat (each fragment with its triangle's own normal).
-    pub fn from_level(level: &solidcore_tess::simplify::Level) -> SharedTris {
+    /// A simplified copy of a mesh (a level of detail: `positions`, and `triangles` indexing
+    /// them): its vertices already shared, its triangles lit flat (each fragment with its
+    /// triangle's own normal).
+    pub fn from_level(positions: &[Vec3], triangles: &[[u32; 3]]) -> SharedTris {
         let mut out = SharedTris { flat: true, ..Default::default() };
-        out.vertices.reserve_exact(level.positions.len() * SHARED_SIZE);
+        out.vertices.reserve_exact(positions.len() * SHARED_SIZE);
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
-        for p in &level.positions {
+        for p in positions {
             let p = p.to_f32();
             for k in 0..3 {
                 lo[k] = lo[k].min(p[k]);
@@ -664,8 +671,8 @@ impl SharedTris {
                 out.vertices.extend_from_slice(&v.to_le_bytes());
             }
         }
-        let n = u32::try_from(level.positions.len()).unwrap_or(u32::MAX);
-        out.indices = level.triangles.iter().filter(|t| t.iter().all(|i| *i < n)).flatten().copied().collect();
+        let n = u32::try_from(positions.len()).unwrap_or(u32::MAX);
+        out.indices = triangles.iter().filter(|t| t.iter().all(|i| *i < n)).flatten().copied().collect();
         out.bounds = [lo, hi];
         out
     }
@@ -872,7 +879,7 @@ impl SharedEdges {
     /// The edges of `mesh` (`shown`: which of its `edges` are drawn), each polyline's segments
     /// with the B-rep edge they are on, and `levels` coarser copies: `(tolerance, simplified
     /// polylines)` from a caller that knows how it simplifies.
-    pub fn new(mesh: &solidcore_tess::Mesh, shown: impl Fn(usize) -> bool, levels: Vec<(f32, Vec<Vec<[f32; 3]>>)>) -> SharedEdges {
+    pub fn new(mesh: &solidcraft_values::Mesh, shown: impl Fn(usize) -> bool, levels: Vec<(f32, Vec<Vec<[f32; 3]>>)>) -> SharedEdges {
         let mut full = Vec::new();
         for (i, polyline) in mesh.edges.iter().enumerate().filter(|(i, _)| shown(*i)) {
             for w in polyline.windows(2) {
@@ -965,9 +972,9 @@ pub struct GpuScene {
     /// Whole hovered bodies the model draws from their plans on the GPU: lit again over the
     /// model in the hover colour from the model's own evaluated triangles, so a whole assembly
     /// under the pointer costs a draw per body, not a copy of every triangle on the CPU.
-    pub hover_planned: Vec<Arc<solidcore_tess::TessPlan>>,
+    pub hover_planned: Vec<Arc<scx_tess::TessPlan>>,
     /// Whole selected bodies, as `hover_planned`, in the selection colour.
-    pub selected_planned: Vec<Arc<solidcore_tess::TessPlan>>,
+    pub selected_planned: Vec<Arc<scx_tess::TessPlan>>,
     /// Whole hovered bodies the model builds on the CPU (no display plan): their triangles in
     /// the model scene's own blocks, drawn again tinted.
     pub hover_blocks: Vec<BlockTris>,
@@ -1734,7 +1741,7 @@ pub const ACCESS_SIZE: u32 = 1024;
 impl AccessMap {
     /// The depth map of `meshes` seen along `dir` (`version`: what the GPU uploads it by):
     /// rasterise the triangles seen along `dir` (orthographic), keeping the highest point per pixel.
-    pub fn build(meshes: &[&solidcore_tess::Mesh], dir: Vec3, version: u64) -> Option<AccessMap> {
+    pub fn build(meshes: &[&solidcraft_values::Mesh], dir: Vec3, version: u64) -> Option<AccessMap> {
         let d = dir.normalized()?;
         let u = d.cross(if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y }).normalized()?;
         let v = d.cross(u);
@@ -2633,8 +2640,8 @@ struct Batches {
     lit_shared_edges: Option<edges::Edges>,
     lit_shared_hidden: Option<edges::Edges>,
     /// Whole highlighted bodies redrawn from `planned` (the scene's own plans are not used).
-    hover_planned: Vec<Arc<solidcore_tess::TessPlan>>,
-    selected_planned: Vec<Arc<solidcore_tess::TessPlan>>,
+    hover_planned: Vec<Arc<scx_tess::TessPlan>>,
+    selected_planned: Vec<Arc<scx_tess::TessPlan>>,
     /// Whole highlighted bodies redrawn from the scene's blocks, by block key and vertex range.
     hover_blocks: Vec<BlockTris>,
     selected_blocks: Vec<BlockTris>,
@@ -2650,7 +2657,7 @@ struct Batches {
     instanced_tris: std::collections::HashMap<usize, (Arc<SharedTris>, Arc<SharedGpu>)>,
     /// Evaluated chunks by their plans' addresses, holding the plans so the addresses stay
     /// theirs: a chunk whose plans are unchanged is not evaluated again when the scene is rebuilt.
-    resident: std::collections::HashMap<Vec<usize>, (Vec<Arc<solidcore_tess::TessPlan>>, Arc<crate::GpuMesh>)>,
+    resident: std::collections::HashMap<Vec<usize>, (Vec<Arc<scx_tess::TessPlan>>, Arc<crate::GpuMesh>)>,
     /// Each resident chunk's colour buffer by the same key, with what it was built from (the
     /// chunk's mesh and its bodies' face colours): a scene rebuilt for a change that leaves the
     /// colours alone keeps it, instead of filling a colour for every vertex of every chunk again.
@@ -3329,7 +3336,7 @@ impl Batches {
         let mut filled = 0usize;
         let mut open = false;
         for b in bodies {
-            let n = b.plan.vertex_count();
+            let n = crate::NumberedPlan { plan: &b.plan, faces: &b.face_numbers, edges: &b.edge_numbers }.vertex_count();
             match chunks.last_mut() {
                 Some(c) if open && filled + n <= crate::MAX_BATCH && c.first().is_some_and(|f| (f.class, f.closed) == (b.class, b.closed)) => {
                     c.push(b)
@@ -3362,7 +3369,8 @@ impl Batches {
             let mesh = match self.resident.get(&k) {
                 Some((_, m)) => m.clone(),
                 None => {
-                    let plans: Vec<&solidcore_tess::TessPlan> = chunk.iter().map(|b| &*b.plan).collect();
+                    let plans: Vec<crate::NumberedPlan<'_>> =
+                        chunk.iter().map(|b| crate::NumberedPlan { plan: &b.plan, faces: &b.face_numbers, edges: &b.edge_numbers }).collect();
                     match tess.prepare_many(&plans) {
                         Ok(m) => {
                             self.uploads.evaluated += plans.iter().map(|p| p.vertex_count() as u64).sum::<u64>();
@@ -5834,7 +5842,7 @@ impl Renderer {
             };
         // Whole highlighted bodies: the model's own evaluated plan triangles, drawn again in a
         // highlight colour (the pipeline adds or replaces the vertex colour).
-        let tinted = |pass: &mut wgpu::RenderPass<'static>, p: &wgpu::RenderPipeline, plans: &[Arc<solidcore_tess::TessPlan>]| {
+        let tinted = |pass: &mut wgpu::RenderPass<'static>, p: &wgpu::RenderPipeline, plans: &[Arc<scx_tess::TessPlan>]| {
             for plan in plans {
                 let address = Arc::as_ptr(plan) as usize;
                 for d in &m.planned {
@@ -7280,8 +7288,8 @@ mod tests {
     #[test]
     fn shared_tris_share_each_vertex_once() {
         use super::{SHARED_SIZE, SharedTris};
-        use cad_values::Vec3;
-        use solidcore_tess::Mesh;
+        use solidcraft_values::Mesh;
+        use solidcraft_values::Vec3;
         let p = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
         // Two triangles of a square, each corner its own vertex (as an STL is read).
         let mut flat = Mesh::default();
@@ -8598,7 +8606,7 @@ mod glass_tests {
         };
         let mut renderer = Renderer::new(&device, target, None);
         for flat in [false, true] {
-            let mesh = solidcore_tess::Mesh {
+            let mesh = solidcraft_values::Mesh {
                 positions: vec![Vec3::new(-8.0, -8.0, 0.0), Vec3::new(8.0, -8.0, 0.0), Vec3::new(0.0, 8.0, 0.0)],
                 normals: if flat { vec![Vec3::Z; 3] } else { vec![Vec3::Z, Vec3::new(0.6, 0.0, 0.8), Vec3::new(-0.6, 0.0, 0.8)] },
                 triangles: vec![[0, 1, 2]],
@@ -8745,7 +8753,7 @@ mod glass_tests {
                         {
                             scene.tri(p, [0.0; 3], product_color);
                         }
-                        let mesh = solidcore_tess::Mesh {
+                        let mesh = solidcraft_values::Mesh {
                             positions: vec![Vec3::new(-3.5, -4.0, 0.0), Vec3::new(3.5, -4.0, 0.0), Vec3::new(0.0, 4.0, 0.0)],
                             normals: if flat { vec![Vec3::Z; 3] } else { vec![Vec3::Z, Vec3::new(0.6, 0.0, 0.8), Vec3::new(-0.6, 0.0, 0.8)] },
                             triangles: vec![[0, 1, 2]],
@@ -9260,7 +9268,7 @@ mod glass_tests {
     #[test]
     fn a_frame_drawn_straight_into_the_window_binds_no_depth_pyramid() {
         use super::*;
-        use cad_values::Vec3;
+        use solidcraft_values::Vec3;
         use std::sync::Arc;
         let Ok((_, device, queue)) = crate::open_headless(crate::test_env::policy()) else { return };
         if !gpu_cull::supported(&device) || hiz::Kernel::new(&device, 1).is_none() {
@@ -9270,7 +9278,7 @@ mod glass_tests {
         let target = GpuTarget { format: wgpu::TextureFormat::Rgba8Unorm, depth: Some(depth), samples: 1, tess: false, oit: false, edges: false };
         let mut r = Renderer::new(&device, target, None);
         let scene = || {
-            let mesh = solidcore_tess::Mesh {
+            let mesh = solidcraft_values::Mesh {
                 positions: vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, 0.0, 10.0)],
                 normals: vec![Vec3::Z; 4],
                 triangles: vec![[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]],
@@ -9793,7 +9801,7 @@ mod glass_tests {
     /// it is on, one record per segment of each edge drawn.
     #[test]
     fn an_edge_segment_records_its_ends_and_its_edge() {
-        let mesh = solidcore_tess::Mesh {
+        let mesh = solidcraft_values::Mesh {
             positions: vec![Vec3::ZERO, Vec3::X, Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 0.0, 3.0)],
             normals: vec![Vec3::Z; 4],
             triangles: vec![[0, 1, 2], [0, 3, 1]],
@@ -9822,7 +9830,7 @@ mod glass_tests {
         let mut b = BlockBuilder::default();
         b.triangle([[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [[0.0, 0.0, 1.0]; 3], PaletteIndex(0), TriClass::Opaque);
         b.triangle([[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [[0.0, 0.0, 1.0]; 3], PaletteIndex(0), TriClass::Pbr);
-        let mesh = Arc::new(solidcore_tess::Mesh {
+        let mesh = Arc::new(solidcraft_values::Mesh {
             positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
             normals: vec![Vec3::Z; 3],
             triangles: vec![[0, 1, 2]],
@@ -9847,7 +9855,7 @@ mod glass_tests {
     /// A part with one edge segment (0,0,0)-(1,0,0), placed at x = 0 and x = 10 with edge and
     /// hidden edge indices `a` and `b`.
     fn two_placed_edges(a: u32, b: u32) -> InstancedMesh {
-        let mesh = solidcore_tess::Mesh {
+        let mesh = solidcraft_values::Mesh {
             positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
             normals: vec![Vec3::Z; 3],
             triangles: vec![[0, 1, 2]],

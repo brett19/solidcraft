@@ -2230,8 +2230,8 @@ pub(crate) mod param_rows_tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use serde_json::json;
-    use solidcore_record::Vec3;
     use solidcraft_sketch::{Link, Sketch};
+    use solidcraft_values::Vec3;
 
     use super::{ParamRow, thread_size_references};
     use crate::expr::{self, Expr, Kind};

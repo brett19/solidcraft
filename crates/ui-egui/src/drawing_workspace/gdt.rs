@@ -21,8 +21,8 @@ use solidcraft_engine::geom::gdt::{self, Characteristic, DatumReference, Feature
 use solidcraft_engine::geom::paper::annotate::{ArrowShape, Leader, Terminator};
 use solidcraft_engine::geom::paper::{Group, Item, ObjectKind, Scene};
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2};
-use solidcraft_kernel::hlr::Source;
+use solidcraft_kernel::api::{Seg2, Vec2};
+use solidcraft_engine::drawing_view::Source;
 use solidcraft_theme::Tokens;
 
 use super::close_panel;

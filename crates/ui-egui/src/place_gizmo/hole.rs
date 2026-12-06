@@ -14,7 +14,7 @@
 
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_kernel::api::Vec3;
 
 use super::{Freedom, Place, PlaceSource, Spec, circle, face_pick, len, vec3_of};
 use crate::SolveApp;

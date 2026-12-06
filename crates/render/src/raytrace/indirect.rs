@@ -3,7 +3,7 @@
 use super::{Ray, Result, TraceError};
 use crate::job::RectangleLightOptions;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_viewport::surface::{OpaqueSurface, unit_direction};
 use std::f64::consts::{PI, TAU};
 

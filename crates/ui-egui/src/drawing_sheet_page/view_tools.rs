@@ -3,7 +3,6 @@
 //! so Delete, Escape and Select All work on it through the shared paths.
 use egui::{Align2, PointerButton, Rect, Stroke, pos2};
 use serde_json::json;
-use solidcore_record::Vec2;
 use solidcraft_engine::{
     Sel,
     doc::{drawing::Drawing, ids::encode},
@@ -11,6 +10,7 @@ use solidcraft_engine::{
     geom::{Aabb2, paper::ObjectKind},
 };
 use solidcraft_theme::Tokens;
+use solidcraft_values::Vec2;
 
 use super::{HOVER_BAND, OnScreen};
 use crate::{SolveApp, drawing_workspace};

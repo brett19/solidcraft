@@ -610,8 +610,8 @@ fn a_pin_through_a_d_bore_of_its_size_overlaps_the_flat() {
 fn unchecked_pairs_are_excluded_from_nearest() {
     use std::cell::RefCell;
 
-    use solidcore_record::Vec3;
     use solidcraft_geom::Aabb3;
+    use solidcraft_values::Vec3;
 
     use super::{PairContext, PairResult, collect_pair_results};
 
@@ -1094,9 +1094,9 @@ fn flush_tenon_in_slot_is_contact_and_penetration_is_overlap() {
 /// `overlaps`, `near`, and `nearest` (#21554).
 #[test]
 fn unchecked_pair_carries_non_boolean_distance_while_staying_excluded_from_nearest() {
-    use solidcore_record::Vec3;
     use solidcraft_geom::Aabb3;
     use solidcraft_kernel::BodyDistance;
+    use solidcraft_values::Vec3;
 
     use super::{PairContext, PairResult, collect_pair_results};
 
@@ -1179,11 +1179,9 @@ fn memory_policy_scales_concurrency_chunks_and_refuses_below_headroom_floor() {
 }
 
 /// Placed component occurrences checked by `inspect.clearance` share their definition's display
-/// mesh (never caching deep-cloned moved meshes on each occurrence), keep lazy B-rep records
-/// unmaterialized for bodies pruned before exact checks, and release transient SMLib/ops kernel
-/// forms on completion while preserving forms that were already cached beforehand.
+/// mesh (never caching deep-cloned moved meshes on each occurrence).
 #[test]
-fn placed_occurrences_share_definition_mesh_and_release_transient_kernel_forms() {
+fn placed_occurrences_share_definition_mesh() {
     let mut s = Session::default();
     run(&mut s, "component.create", json!({"name": "Part"}));
     cube(&mut s, "Block", 10.0, [0.0, 0.0, 0.0]);
@@ -1200,14 +1198,9 @@ fn placed_occurrences_share_definition_mesh_and_release_transient_kernel_forms()
     let world_before = s.world_state().unwrap();
     let names: Vec<String> = world_before.bodies.iter().map(|b| b.name.clone()).collect();
     assert_eq!(names.len(), 4, "{names:?}");
-    // Ensure a pre-existing kernel form on the first body is preserved across `inspect.clearance`.
-    let prewarmed_name = names[0].clone();
-    let _ = world_before.bodies[0].body.exact_bounds().unwrap();
-    assert!(world_before.bodies[0].body.holds_kernel_form());
+    let first_name = names[0].clone();
     for b in world_before.bodies.iter().skip(1) {
-        assert!(!b.body.holds_kernel_form(), "{} started cold", b.name);
         assert!(b.cached_mesh().is_none(), "{} started without a moved mesh copy", b.name);
-        assert!(b.body.has_pending_lazy_record(), "{} started with a lazy moved record", b.name);
     }
 
     let r = run(&mut s, "inspect.clearance", json!({"bodies": [names[0], names[3]], "against": [names[1], names[2]], "clearance": 6.0}));
@@ -1220,17 +1213,9 @@ fn placed_occurrences_share_definition_mesh_and_release_transient_kernel_forms()
     assert_eq!(r["unchecked"], json!([]), "{r}");
 
     let world_after = s.world_state().unwrap();
-    for b in &world_after.bodies {
-        if b.name == prewarmed_name {
-            assert!(b.body.holds_kernel_form(), "pre-existing kernel form on {} must be preserved", b.name);
-        } else {
-            assert!(!b.body.holds_kernel_form(), "transient kernel form on {} must be released", b.name);
-            assert!(b.cached_mesh().is_none(), "placed occurrence {} must not cache a moved display mesh copy", b.name);
-        }
+    for b in world_after.bodies.iter().filter(|b| b.name != first_name) {
+        assert!(b.cached_mesh().is_none(), "placed occurrence {} must not cache a moved display mesh copy", b.name);
     }
-    // The far-away occurrence at x = 500 was pruned before exact geometry and kept its lazy record.
-    let far = world_after.bodies.iter().find(|b| b.name == names[3]).unwrap();
-    assert!(far.body.has_pending_lazy_record(), "pruned occurrence must keep its lazy record unmaterialized");
 }
 
 /// Multi-chunk `inspect.clearance` (more than `DEFAULT_CHUNK_PAIRS` close pairs) produces exact
@@ -1428,8 +1413,8 @@ fn nearest_lists_deduplicates_shared_candidates_in_each_round() {
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
 
-    use solidcore_record::Vec3;
     use solidcraft_geom::Aabb3;
+    use solidcraft_values::Vec3;
 
     use super::nearest_lists;
 
@@ -1587,8 +1572,8 @@ fn mirrored_countersunk_nuts_in_rails_are_contact_and_penetration_is_overlap() {
 /// surfaces `unchecked_count` matching `unchecked.len()`.
 #[test]
 fn reframed_intersect_recovers_empty_and_overlap_and_tracks_unchecked_count() {
-    use solidcore_record::Vec3;
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     use super::{ReframedIntersect, retry_reframed_intersect};
 

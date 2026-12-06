@@ -4,9 +4,9 @@
 
 use crate::{Result, guard};
 
-/// The stack of a thread that runs kernel work: solidcore's algorithms recurse (subdivision,
-/// intersection, filleting), and its README asks for 8 MiB, a native main thread's stack, where
-/// Rust starts other threads with 2 MiB.
+/// The stack of a thread that runs kernel work: the kernel's algorithms recurse (subdivision,
+/// intersection, filleting), so it gets 8 MiB, a native main thread's stack, where Rust starts
+/// other threads with 2 MiB.
 pub const KERNEL_STACK: usize = 8 << 20;
 
 /// A thread named `name` with the kernel's stack ([`KERNEL_STACK`]), for a thread that runs
@@ -48,8 +48,7 @@ pub fn map_with_local_pools<T: Sync, R: Send>(items: &[T], max_threads: usize, f
             }
             let pool = cell.get().ok_or_else(|| crate::KernelError::Failed("missing mesh worker".into()))?;
             let scope = crate::validation::current();
-            let stop = solidcraft_smlib::stop::current();
-            let traced = solidcraft_smlib::trace::current();
+            let stop = crate::stop::current();
             let watch = crate::watch::current();
             let held_heal = crate::tolerance_heal::held_current();
             let rigor = crate::rigor::rigor();
@@ -57,9 +56,7 @@ pub fn map_with_local_pools<T: Sync, R: Send>(items: &[T], max_threads: usize, f
                 crate::rigor::with_rigor(rigor, || {
                     crate::tolerance_heal::within_held(held_heal, || {
                         crate::watch::scoped(watch, || {
-                            solidcraft_smlib::trace::scoped(traced, || {
-                                solidcraft_smlib::stop::scoped(stop, || crate::validation::within(scope, || guard("mesh worker", || f(item))))
-                            })
+                            crate::stop::scoped(stop, || crate::validation::within(scope, || guard("mesh worker", || f(item))))
                         })
                     })
                 })
@@ -78,11 +75,9 @@ pub fn map_with_local_pools<T: Sync, R: Send>(items: &[T], max_threads: usize, f
 /// item panicked).
 pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
     // The threads run under the caller's validation mode (`crate::validation`), rigor
-    // (`crate::rigor`), stop token, watch (`crate::watch`), test heal preference and
-    // traced run (`solidcraft_smlib::trace`).
+    // (`crate::rigor`), watch (`crate::watch`), test heal preference and stop token.
     let scope = crate::validation::current();
-    let stop = solidcraft_smlib::stop::current();
-    let traced = solidcraft_smlib::trace::current();
+    let stop = crate::stop::current();
     let watch = crate::watch::current();
     let held_heal = crate::tolerance_heal::held_current();
     let rigor = crate::rigor::rigor();
@@ -90,10 +85,8 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
         crate::rigor::with_rigor(rigor, || {
             crate::tolerance_heal::within_held(held_heal, || {
                 crate::watch::scoped(watch.clone(), || {
-                    solidcraft_smlib::trace::scoped(traced.clone(), || {
-                        solidcraft_smlib::stop::scoped(stop.clone(), || {
-                            crate::validation::within(scope.clone(), || guard("parallel item", || Ok(f(item))).ok())
-                        })
+                    crate::stop::scoped(stop.clone(), || {
+                        crate::validation::within(scope.clone(), || guard("parallel item", || Ok(f(item))).ok())
                     })
                 })
             })
@@ -188,7 +181,7 @@ mod tests {
         if depth == 0 { here } else { here + deep(depth - 1) }
     }
 
-    /// Kernel work recurses as deep as solidcore's algorithms do on every thread the kernel runs
+    /// Kernel work recurses as deep as the kernel's algorithms do on every thread the kernel runs
     /// it on: a kernel thread and the helpers of `map_on_threads`.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

@@ -4,7 +4,7 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::body::Body;
 use crate::build::PathSeg;
@@ -22,7 +22,7 @@ fn sketch_made(b: &Body) -> &History {
     h.check(b, &[]).unwrap();
     assert!(h.faces.iter().all(|f| f.change == Change::Generated && !f.origins.is_empty()));
     assert!(h.edges.iter().all(|e| e.origins.is_empty()));
-    assert_eq!(h.edges.iter().map(|e| e.faces.clone()).collect::<Vec<_>>(), crate::history::edge_faces(b.record()));
+    assert_eq!(h.edges.iter().map(|e| e.faces.clone()).collect::<Vec<_>>(), crate::history::edge_faces(b.scx().unwrap()));
     h
 }
 
@@ -525,7 +525,7 @@ fn thicken_reports_copies_offsets_and_walls() {
     assert_eq!(h.faces[1].origins, [FaceOrigin::Offset { operand: 0, face: 0 }]);
     // A wall along each free edge of the sheet: the side's two rims, not its seam (an edge the
     // one face meets itself along, no boundary).
-    let free: Vec<usize> = (0..half.edge_count()).filter(|e| half.record().edges[*e].uses.len() == 1).collect();
+    let free: Vec<usize> = (0..half.edge_count()).filter(|e| half.topology().edge_faces(*e).len() == 1).collect();
     for (i, f) in h.faces.iter().enumerate().skip(2) {
         let [FaceOrigin::Edge { operand: 0, edge }] = f.origins.as_slice() else { panic!("{f:?}") };
         assert_eq!(*edge, nearest_edge(&t, i, &half, &free));

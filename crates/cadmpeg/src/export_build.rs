@@ -13,7 +13,7 @@
 //! placement that is not a rigid one (a mirror, or a number that is not finite), the bodies are
 //! written where the design shows them, all in that root definition.
 //!
-//! Each body: its exact B-rep (`write_body`, from the body's record), and the
+//! Each body: its exact B-rep (`write_body`, from the body's scx record; refused for now), and the
 //! mesh the design is drawn with at the export's quality ([`crate::ExportBody::mesh`]) as a
 //! tessellation of it, so the writer writes SolidCraft's mesh rather than meshing again. A mesh
 //! body has the mesh alone, as is every body of an export asked for meshes only
@@ -1106,12 +1106,11 @@ impl<'a> Builder<'a> {
 
     /// `b`'s exact shape written as body `name` under `prefix`, once the writer takes it
     /// ([`Writes::admit`]).
-    fn brep(&mut self, b: &ExportBody, prefix: &str, name: &str) -> Result<solidcore_cadir::Written, String> {
+    fn brep(&mut self, b: &ExportBody, prefix: &str, name: &str) -> Result<Written, String> {
         let record = b.record.as_ref().map_err(Clone::clone)?;
-        let tolerance = record.tolerance;
         if let Some(admit) = self.writes.admit {
             let mut alone = CadIr::empty();
-            write_body(&mut alone.model, record, prefix, Some(name))?;
+            let tolerance = write_body(&mut alone.model, record, prefix, Some(name))?.tolerance;
             if let Some(t) = PositiveLength::new(tolerance) {
                 alone.tolerances.linear = t;
             }
@@ -1122,6 +1121,7 @@ impl<'a> Builder<'a> {
             admit(&alone).map_err(|e| format!("cadmpeg's {} writer cannot write it yet ({e})", self.writes.label))?;
         }
         let w = write_body(&mut self.ir.model, record, prefix, Some(name))?;
+        let tolerance = w.tolerance;
         if tolerance.is_finite() && tolerance > 0.0 {
             self.tolerance = Some(self.tolerance.map_or(tolerance, |t| t.max(tolerance)));
         }
@@ -1218,15 +1218,30 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// `record` appended to `model` as one body named `name`, its ids `<id_prefix>:<kind>#<key>`
-/// (`solidcore-cadir`'s writer). A record CADIR cannot hold is refused with solidcore's words.
+/// A body written into CADIR: its body, and each of its faces' CADIR face by the body's face
+/// index (`None` for a face not written).
+pub(crate) struct Written {
+    pub body: BodyId,
+    pub faces: Vec<Option<cadmpeg_ir::ids::FaceId>>,
+    /// The loosest tolerance of what was written (mm).
+    pub tolerance: f64,
+}
+
+/// What [`write_body`] says while an exact shape cannot be written into CADIR.
+pub(crate) const NOT_WRITTEN: &str = "not supported yet: an exact shape written into cadmpeg's model (scx's body restated as \
+     cadmpeg's neutral model, with its pcurves, is not ported)";
+
+/// `body` appended to `model` as one body named `name`, its ids `<id_prefix>:<kind>#<key>`.
+/// Refused for now ([`NOT_WRITTEN`]): scx writes its own neutral model ([`scx_cadir::write`]),
+/// which has no pcurves, and nothing restates it as cadmpeg's yet. The export writes such a body
+/// as its mesh, with a warning naming it.
 pub(crate) fn write_body(
-    model: &mut cadmpeg_ir::document::Model,
-    record: &solidcraft_kernel::api::record::brep::Brep,
-    id_prefix: &str,
-    name: Option<&str>,
-) -> Result<solidcore_cadir::Written, String> {
-    solidcore_cadir::write_body(model, record, id_prefix, name).map_err(|e| e.to_string())
+    _model: &mut cadmpeg_ir::document::Model,
+    _body: &scx_brep::Brep,
+    _id_prefix: &str,
+    _name: Option<&str>,
+) -> Result<Written, String> {
+    Err(NOT_WRITTEN.to_string())
 }
 
 /// `ir` without the pcurves of faces on planes: a writer that makes them from the edges takes no
@@ -1350,7 +1365,7 @@ mod tests {
     fn a_mesh_not_written_is_not_charged() {
         let model = flat("Unwritten", Vec::new());
         let mut b = Builder::new(&model, &ExportOptions::default(), Writes::USD);
-        let mesh = solidcraft_geom::Mesh { positions: vec![solidcraft_kernel::api::record::Vec3::new(0.0, 0.0, 0.0); 3], ..Default::default() };
+        let mesh = solidcraft_geom::Mesh { positions: vec![solidcraft_values::Vec3::new(0.0, 0.0, 0.0); 3], ..Default::default() };
         assert!(b.charge(mesh.positions.len(), mesh.triangles.len()).is_some());
         assert_eq!(b.bytes, 3 * BYTES_PER_POINT);
         assert!(b.tessellation("solidcraft:body-000000000", None, &mesh, &BTreeMap::new(), None).is_err());

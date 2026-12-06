@@ -11,11 +11,15 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+serde_with = { workspace = true }
 solidcraft-math = { workspace = true }
 serde = { workspace = true }
-solidcore-record = { workspace = true }
+scx-curve = { workspace = true }
+scx-num = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-sheetmetal = { workspace = true }
 solidcraft-kernel = { workspace = true }
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

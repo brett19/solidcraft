@@ -15,13 +15,14 @@ pub fn stitch_split(bodies: &[&Body], tolerance: f64) -> Result<Body> {
         let mut edges = 0usize;
         let mut vertices = 0usize;
         for body in bodies {
-            edges = edges.saturating_add(body.edge_count());
-            vertices = vertices.saturating_add(body.record().vertices.len());
+            let brep = body.scx()?;
+            edges = edges.saturating_add(brep.edges().len());
+            vertices = vertices.saturating_add(brep.vertices().len());
             if vertices > 16_384 {
                 return Err(KernelError::TooLarge("sewing vertex budget exceeded".into()));
             }
-            for vertex in &body.record().vertices {
-                if vertex.point.iter().any(|coordinate| !coordinate.is_finite()) {
+            for vertex in brep.vertices() {
+                if !vertex.point().is_finite() {
                     return Err(KernelError::Invalid("a sewing vertex is not finite".into()));
                 }
             }
@@ -29,8 +30,7 @@ pub fn stitch_split(bodies: &[&Body], tolerance: f64) -> Result<Body> {
         if edges > 100_000 || edges.saturating_mul(vertices) > 5_000_000 {
             return Err(KernelError::TooLarge("split sewing work budget exceeded".into()));
         }
-        // The current stitch path splits exact record edges at captured
-        // cross-operand vertices and carries their native history.
+        // The stitch splits edges at the other operands' vertices and carries their history.
         crate::stitch(bodies, tolerance)
     })
 }

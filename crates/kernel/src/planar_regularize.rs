@@ -1,29 +1,25 @@
 //! Exact topological removal of construction-induced planar subdivisions.
-//! Shared edge identity and complete construction lineage select the edges; SMLib joins the
-//! faces either side of them where they are topological (`solidcraft_smlib::Brep::merge_faces`,
-//! every other edge kept by a point at its middle).
+//! Shared edge identity and complete construction lineage select the edges; scx joins the faces
+//! either side of each of them (`Draft::merge_faces_across`), every other edge kept.
 use super::Body;
 use crate::{KernelError, Result, guard};
-use solidcore_record::Vec3;
-use solidcore_record::brep::{self};
-use solidcraft_geom::brep::eval::CurveEval;
+use solidcraft_values::Vec3;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// Points along a record edge (ends and three inside).
-fn edge_points(e: &brep::Edge) -> Vec<Vec3> {
-    let Ok(c) = CurveEval::new(e.parameters()) else { return Vec::new() };
-    let [t0, t1] = e.interval;
-    (0..=4).filter_map(|k| c.point(t0 + (t1 - t0) * k as f64 / 4.0)).collect()
-}
-
-/// The point halfway along a record edge's interval.
-fn edge_middle(e: &brep::Edge) -> Option<Vec3> {
-    let [t0, t1] = e.interval;
-    CurveEval::new(e.parameters()).ok()?.point(0.5 * (t0 + t1))
+/// Points along an edge (ends and three inside).
+fn edge_points(e: scx_brep::Edge<'_>) -> Vec<Vec3> {
+    let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() else { return Vec::new() };
+    let (t0, t1) = (interval.min(), interval.max());
+    (0..=4)
+        .map(|k| curve.point(t0 + (t1 - t0) * k as f64 / 4.0))
+        .map(|p| Vec3::new(p.x, p.y, p.z))
+        .filter(|p| p.is_finite())
+        .collect()
 }
 
 fn failed(e: impl crate::Cause) -> KernelError {
-    KernelError::smlib("SMLib planar regularization", e)
+    KernelError::smlib("planar regularization", e)
 }
 
 impl Body {
@@ -52,26 +48,19 @@ impl Body {
                         .filter(|p| actual.is_some_and(|actual| super::planar_sources::same_support(p, &actual, at)))
                 })
                 .collect();
-            let record = self.kernel_record();
-            let mut shell_of = vec![usize::MAX; record.faces.len()];
-            for (k, shell) in record.shells.iter().enumerate() {
-                if let brep::Shell::Faces { faces, .. } = shell {
-                    for o in faces {
-                        if let Some(slot) = shell_of.get_mut(o.face as usize) {
-                            *slot = k;
-                        }
-                    }
-                }
-            }
+            let held = self.scx_held()?;
+            let brep = held.brep();
             // The edges between two faces of one shell on one certified plane, from one source,
             // off every authored split line.
             let mut eligible = Vec::new();
             let mut identity = 16_000_000usize;
             let mut work = 2_000_000usize;
-            for (k, e) in record.edges.iter().enumerate() {
-                let [ua, ub] = e.uses.as_slice() else { continue };
-                let (a, b) = (ua.face as usize, ub.face as usize);
-                if a == b || shell_of.get(a) != shell_of.get(b) {
+            for e in brep.edges() {
+                let fins: Vec<_> = e.fins().collect();
+                let [fa, fb] = fins.as_slice() else { continue };
+                let (Some(a), Some(b)) = (held.ids().face_index(fa.face), held.ids().face_index(fb.face)) else { continue };
+                let sides = |f: scx_brep::FaceId| brep.face(f).map(|f| f.record().sides);
+                if a == b || sides(fa.face) != sides(fb.face) {
                     continue;
                 }
                 let (Some(Some(pa)), Some(Some(pb))) = (valid.get(a), valid.get(b)) else { continue };
@@ -95,44 +84,31 @@ impl Body {
                 if crate::heal::on_split_line(&edge_points(e), self.split_keep()) {
                     continue;
                 }
-                eligible.push(k);
+                eligible.push(e.id());
             }
             if eligible.is_empty() {
                 return Ok(None);
             }
-            // SMLib removes the topological edges and vertices but those under the points kept:
-            // every edge not chosen (at its middle) stays.
-            let keep: Vec<[f64; 3]> = record
-                .edges
-                .iter()
-                .enumerate()
-                .filter(|(k, _)| eligible.binary_search(k).is_err())
-                .map(|(_, e)| edge_middle(e).map(|p| [p.x, p.y, p.z]))
-                .collect::<Option<_>>()
-                .ok_or_else(|| failed("an edge of the body has no middle point"))?;
-            if keep.len() > solidcraft_smlib::MAX_POINTS {
+            let doc = scx_brep::Document::default();
+            let mut draft = brep.edit();
+            let mut merged = false;
+            for e in eligible {
+                // An edge an earlier merge took with it, or a pair scx leaves apart, stays.
+                if draft.merge_faces_across(e, &BTreeSet::new(), &doc).is_ok() {
+                    merged = true;
+                }
+            }
+            if !merged {
                 return Ok(None);
             }
-            let (sb, ob) = crate::native::smlib_body_ordered(&self)?;
-            let ob = ob.ok_or_else(|| failed("SMLib numbers the body's edges unlike its record"))?;
-            let r = match sb.tagged(0).map_err(failed)?.merge_faces(&keep, (self.size() * 1e-6).max(1e-9)) {
-                // A kept edge's middle is as near to a second edge as to its own: another edge
-                // meets or lies on it there, such as a surface's edge on the split where it
-                // crosses a face of the solid it was joined to (#15570). The points cannot name
-                // the kept edges, so nothing is merged and the body stays as the operation made it.
-                Err(solidcraft_smlib::Error::Ambiguous { .. }) => return Ok(None),
-                r => r.map_err(failed)?,
+            let (out, changes) = draft.finish(&doc).map_err(|e| failed(format!("{e:?}")))?;
+            let made = crate::scx::made(out, &changes, &[held]).map_err(|e| failed(e))?;
+            let body = Body::held(made);
+            let h = match body.kernel_history(Some(&[&self])) {
+                Some(Ok(h)) => h,
+                Some(Err(e)) => return Err(e),
+                None => return Ok(None),
             };
-            if r.counts().map_err(failed)?.first() == Some(&self.face_count()) {
-                return Ok(None);
-            }
-            let check = r.check(solidcraft_smlib::CheckLevel::All).map_err(failed)?;
-            if !check.is_valid() {
-                return Err(failed(format!("SMLib's check refuses the result: {check}")));
-            }
-            let (body, or) = crate::native::body_from_smlib_ordered(&r)?;
-            let or = or.ok_or_else(|| failed("the result's record is numbered unlike SMLib's body"))?;
-            let h = r.history().map_err(failed)?.history(std::slice::from_ref(&ob), &or).map_err(failed)?;
             // Each face keeps the source of the first face it is made of.
             let mut metadata = 2_000_000usize;
             let mut output = Vec::with_capacity(h.faces.len());

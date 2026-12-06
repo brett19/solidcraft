@@ -16,17 +16,49 @@ pub(super) struct BezierPiece {
 /// general B-spline span's controls as a Bezier polygon.
 /// The budget is shared with projection and region classification by the caller.
 pub(super) fn bezier_pieces(curve: &CurveN<4>, remaining: &mut usize) -> Result<Vec<BezierPiece>, &'static str> {
-    solidcraft_kernel::services::form_guide_curves::bezier_pieces(curve.degree, &curve.knots, &curve.ctrl, remaining).map(|pieces| {
-        pieces
-            .into_iter()
-            .map(|piece| BezierPiece {
-                #[cfg(test)]
-                parameter: piece.parameter,
-                controls: piece.controls.into_iter().map(|[x, y, z, w]| HPoint { x, y, z, w }).collect(),
-            })
-            .collect()
-    })
+    let invalid = "invalid exact Form Bezier source structure";
+    let degree = curve.degree;
+    if degree > 32 || curve.ctrl.len() <= degree || curve.ctrl.len() > MAX_CONTROLS || curve.knots.len() != curve.ctrl.len() + degree + 1 {
+        return Err(invalid);
+    }
+    // scx's curves are continuous: a source broken at an interior knot of full multiplicity is
+    // read as one curve per side, each side's pieces kept apart.
+    let mut cuts = vec![0];
+    let mut r = degree + 1;
+    while r < curve.ctrl.len() {
+        let tail = curve.knots.get(r..).unwrap_or_default();
+        let run = tail.iter().take_while(|k| Some(*k) == tail.first()).count();
+        if run > degree {
+            cuts.push(r);
+        }
+        r += run.max(1);
+    }
+    cuts.push(curve.ctrl.len());
+    let mut out = Vec::new();
+    for span in cuts.windows(2) {
+        let [a, b] = [span[0], span[1]];
+        let knots = curve.knots.get(a..b + degree + 1).ok_or(invalid)?.to_vec();
+        let controls = curve.ctrl.get(a..b).ok_or(invalid)?;
+        let knots = scx_nurbs::KnotVector::new(degree, knots).map_err(|_| invalid)?;
+        let weighted = controls.iter().map(|[x, y, z, _]| [*x, *y, *z]).collect();
+        let weights = controls.iter().map(|control| control[3]).collect();
+        let source = scx_nurbs::NurbsCurve::from_homogeneous(knots, weighted, weights)
+            .map_err(|_| "exact Form curve requires finite knots and positive rational weights")?;
+        let mut budget = scx_num::budget::Budget::new(*remaining as u64);
+        let pieces = solidcraft_kernel::services::form_guide_curves::bezier_pieces(&source, &mut budget);
+        *remaining = usize::try_from(budget.remaining()).unwrap_or(usize::MAX).min(*remaining);
+        let pieces = pieces.map_err(|_| "exact Form Bezier extraction refused its source or ran out of work")?;
+        out.extend(pieces.into_iter().map(|piece| BezierPiece {
+            #[cfg(test)]
+            parameter: piece.parameter,
+            controls: piece.controls.into_iter().map(|[x, y, z, w]| HPoint { x, y, z, w }).collect(),
+        }));
+    }
+    Ok(out)
 }
+
+/// The most controls a source may have (scx's guide extraction's limit).
+const MAX_CONTROLS: usize = solidcraft_kernel::services::form_guide_curves::MAX_CONTROLS;
 
 #[cfg(test)]
 mod tests {

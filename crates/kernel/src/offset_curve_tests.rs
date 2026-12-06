@@ -2,26 +2,30 @@
 //! spline extrusion (all developable: the offset unrolled) and a sphere (along its meridians), the
 //! deviation reported on a ruled loft, the cut at a face's boundary, and the refusals.
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3, brep};
-use solidcraft_geom::brep::eval::{CurveEval, SurfaceEval};
+use scx_curve::Curve;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use std::f64::consts::{PI, TAU};
 
 use crate::*;
 
 const TOL: f64 = 1e-4;
 
-fn points(c: &(brep::Curve, [f64; 2]), n: usize) -> Vec<Vec3> {
-    let e = CurveEval::new(&c.0).unwrap();
+fn points(c: &(Curve, [f64; 2]), n: usize) -> Vec<Vec3> {
     let [a, b] = c.1;
-    (0..=n).map(|k| e.point(a + (b - a) * k as f64 / n as f64).unwrap()).collect()
+    (0..=n).map(|k| Vec3::from(c.0.point(a + (b - a) * k as f64 / n as f64).to_array())).collect()
 }
 
-fn length(c: &(brep::Curve, [f64; 2])) -> f64 {
+/// The line from `a` to `b` on [0, 1].
+fn line(a: [f64; 3], b: [f64; 3]) -> (Curve, [f64; 2]) {
+    (Curve::Line(scx_curve::Line::through(crate::scx::point(a), crate::scx::point(b)).unwrap()), [0.0, 1.0])
+}
+
+fn length(c: &(Curve, [f64; 2])) -> f64 {
     points(c, 4000).windows(2).map(|w| w[0].dist(w[1])).sum()
 }
 
-fn ends(c: &(brep::Curve, [f64; 2])) -> (Vec3, Vec3) {
+fn ends(c: &(Curve, [f64; 2])) -> (Vec3, Vec3) {
     let p = points(c, 1);
     (p[0], p[1])
 }
@@ -79,7 +83,7 @@ fn scratch_sheet() -> Body {
 #[test]
 fn offset_on_the_scratch_sheet_is_the_unrolled_offset_not_the_projection() {
     let body = scratch_sheet();
-    assert_eq!(body.record().faces.len(), 1);
+    assert_eq!(body.scx().unwrap().faces().len(), 1);
     let r = offset_on_face(&body, 0, OffsetFrom::Edge(Vec3::new(0.0, 0.0, 15.0)), 10.0, Vec3::new(20.0, 8.0, 15.0), TOL).unwrap();
     // 10 mm along the arc from (0, 0): the angle from the centre turns by 10/29.
     let phi = 21f64.atan2(-20.0) - 10.0 / 29.0;
@@ -101,13 +105,7 @@ fn offset_on_the_scratch_sheet_is_the_unrolled_offset_not_the_projection() {
 #[test]
 fn offset_of_a_cylinders_rim_is_the_circle_up_its_side() {
     let body = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 20.0).unwrap();
-    let (face, _) = body
-        .record()
-        .faces
-        .iter()
-        .enumerate()
-        .find(|(_, f)| !matches!(f.surface, brep::Surface::Plane { .. } | brep::Surface::PlaneThrough { .. }))
-        .unwrap();
+    let (face, _) = body.scx().unwrap().faces().enumerate().find(|(_, f)| !matches!(f.surface(), scx_surface::Surface::Plane(_))).unwrap();
     let rim = Vec3::new(5.0 * 2f64.cos(), 5.0 * 2f64.sin(), 0.0);
     let r = offset_on_face(&body, face, OffsetFrom::Edge(rim), 6.0, Vec3::new(rim.x, rim.y, 10.0), TOL).unwrap();
     let total: f64 = r.curves.iter().map(length).sum();
@@ -192,7 +190,7 @@ fn offset_on_a_ruled_loft_reports_its_deviation() {
     let arc = Seg2::Arc { center: Vec2::new(20.0, -21.0), radius: 29.0, start: 21f64.atan2(20.0), sweep: PI - 2.0 * 21f64.atan2(20.0) };
     let top = Plane { origin: Vec3::new(0.0, 0.0, 30.0), ..Plane::XY };
     let body = loft_sheet(&[(Plane::XY, vec![arc]), (top, vec![Seg2::Line { a: Vec2::new(40.0, 0.0), b: Vec2::new(0.0, 0.0) }])]).unwrap();
-    let s = SurfaceEval::new(body.record().faces[0].parameters()).unwrap();
+    let s = body.scx().unwrap().faces().next().unwrap().surface().clone();
     // The bottom arc, by 8 up the face.
     let r = offset_on_face(&body, 0, OffsetFrom::Edge(Vec3::new(20.0, 8.0, 0.0)), 8.0, Vec3::new(20.0, 4.0, 15.0), 0.01)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -200,8 +198,12 @@ fn offset_on_a_ruled_loft_reports_its_deviation() {
     assert!(r.deviation > 0.0 && r.deviation <= 0.01, "{r:?}");
     for c in &r.curves {
         for p in points(c, 32) {
-            let uv = s.project(p, None, 1.0).unwrap();
-            assert!(s.point(uv).unwrap().dist(p) <= 0.01, "{p:?} is off the face");
+            let q = crate::scx::point(p.into());
+            let uv = crate::scx::with_cx(|cx| {
+                let mut budget = cx.budget();
+                s.invert(q, None, None, &mut budget, cx.stop).unwrap().foot().at
+            });
+            assert!(Vec3::from(s.point(uv).to_array()).dist(p) <= 0.01, "{p:?} is off the face");
             // Along the face it is 8 from the bottom edge; straight up, no more than that.
             assert!(p.z <= 8.0 + 1e-6 && p.z > 4.0, "{p:?}");
         }
@@ -223,7 +225,7 @@ fn offset_of_a_trapezoids_base_is_cut_by_its_slanted_sides() {
 #[test]
 fn offset_of_a_curve_lying_on_the_face_goes_to_the_picked_side() {
     let body = plane_strip();
-    let line = (brep::Curve::Line { start: [20.0, 0.0, 0.0], end: [20.0, 0.0, 30.0] }, [0.0, 1.0]);
+    let line = line([20.0, 0.0, 0.0], [20.0, 0.0, 30.0]);
     for (toward, x) in [(Vec3::new(35.0, 0.0, 15.0), 32.5), (Vec3::new(5.0, 0.0, 15.0), 7.5)] {
         let r = offset_on_face(&body, 0, OffsetFrom::Curves(std::slice::from_ref(&line)), 12.5, toward, TOL).unwrap();
         assert!(points(&r.curves[0], 16).iter().all(|p| (p.x - x).abs() < 1e-9), "{r:?}");
@@ -251,7 +253,7 @@ fn the_edge_picked_is_the_one_the_point_lies_on_not_a_near_vertex() {
 #[test]
 fn a_side_point_near_the_curve_still_picks_its_side() {
     let body = plane_strip();
-    let line = (brep::Curve::Line { start: [20.0, 0.0, 0.0], end: [20.0, 0.0, 30.0] }, [0.0, 1.0]);
+    let line = line([20.0, 0.0, 0.0], [20.0, 0.0, 30.0]);
     for (toward, x) in [(Vec3::new(20.01, 0.0, 15.0), 32.5), (Vec3::new(19.99, 0.0, 15.0), 7.5)] {
         let r = offset_on_face(&body, 0, OffsetFrom::Curves(std::slice::from_ref(&line)), 12.5, toward, TOL).unwrap();
         assert!(points(&r.curves[0], 16).iter().all(|p| (p.x - x).abs() < 1e-9), "{toward:?} {r:?}");
@@ -307,9 +309,9 @@ fn offset_curve_refusals() {
     assert!(msg(offset_on_face(&body, 0, edge, -1.0, inside, TOL)).contains("positive"));
     assert!(msg(offset_on_face(&body, 0, edge, 5.0, inside, 0.0)).contains("tolerance"));
     assert!(msg(offset_on_face(&body, 0, OffsetFrom::Edge(Vec3::new(20.0, 9.0, 15.0)), 5.0, inside, TOL)).contains("not on an edge"));
-    let off = (brep::Curve::Line { start: [20.0, 3.0, 0.0], end: [20.0, 3.0, 30.0] }, [0.0, 1.0]);
+    let off = line([20.0, 3.0, 0.0], [20.0, 3.0, 30.0]);
     assert!(msg(offset_on_face(&body, 0, OffsetFrom::Curves(std::slice::from_ref(&off)), 5.0, inside, TOL)).contains("not on the face"));
-    let on = (brep::Curve::Line { start: [20.0, 0.0, 0.0], end: [20.0, 0.0, 30.0] }, [0.0, 1.0]);
+    let on = line([20.0, 0.0, 0.0], [20.0, 0.0, 30.0]);
     assert!(
         msg(offset_on_face(&body, 0, OffsetFrom::Curves(std::slice::from_ref(&on)), 5.0, Vec3::new(20.0, 0.0, 3.0), TOL))
             .contains("lies on the curve")

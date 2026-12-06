@@ -7,7 +7,6 @@
 
 use std::collections::BTreeSet;
 
-use solidcore_record::Vec2;
 use solidcraft_doc::drawing::SolvedSheetSketch;
 use solidcraft_doc::ids;
 use solidcraft_geom::drawing_view::ViewFrame;
@@ -15,6 +14,7 @@ use solidcraft_geom::paper::{Group, Item, MAX_LINE_MM, MAX_RECORDS, ObjectKind, 
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{EPS, Similarity2};
 use solidcraft_sketch::{Curve, CurveKind, MAX_CONSTRAINTS, MAX_COORD, MAX_CURVES, MAX_POINTS, MAX_SPLINE_POINTS, Sketch};
+use solidcraft_values::Vec2;
 
 use crate::Result;
 use crate::params::bad;

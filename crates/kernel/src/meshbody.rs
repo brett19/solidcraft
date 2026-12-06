@@ -5,8 +5,8 @@ use solidcraft_geom::prelude::*;
 use std::collections::{HashMap, hash_map::Entry};
 use std::hash::{Hash, Hasher};
 
-use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::{KernelError, Result};
@@ -111,32 +111,52 @@ pub fn mesh_body(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<Body> {
     mesh_body_with_normals(positions, triangles, &[])
 }
 
-/// Create a reduced copy using SolidCore's checked connectivity, without import-time welding.
-/// Exact repeated facets are removed before simplification; closed results repaired by duplicate
-/// removal use the outward-winding convention. Returns the mesh and its achieved triangle count;
-/// it may exceed the target.
+/// Work for one mesh reduction: a unit per vertex taken and per triangle pair tested.
+const REDUCE_WORK: u64 = 1 << 36;
+
+/// Create a reduced copy (`scx_mesh::reduce`), without import-time welding. Exact repeated
+/// facets are removed before simplification; closed results repaired by duplicate removal use
+/// the outward-winding convention. Returns the mesh and its achieved triangle count; it may
+/// exceed the target.
 pub fn reduce_mesh(body: &Body, target: usize) -> Result<(Body, usize)> {
+    use scx_num::vector3d::{Point3, Vec3 as XVec3};
     let (positions, triangles) = body.triangle_mesh().ok_or_else(|| KernelError::Invalid("select a mesh body".into()))?;
-    let points: Vec<[f64; 3]> = positions.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let normals: Vec<[f64; 3]> = body.triangle_corner_normals().unwrap_or_default().iter().flatten().map(|n| [n.x, n.y, n.z]).collect();
-    let run = || solidcore_ops::reduce_mesh(&points, triangles.as_flattened(), (!normals.is_empty()).then_some(normals.as_slice()), target);
-    let reduction = match solidcraft_smlib::stop::token() {
-        Some(token) => solidcore_ops::cancel::within(&token, run),
-        None => run(),
-    }
-    .map_err(|e| match e {
-        e @ solidcore_ops::Error::Refused { .. } => KernelError::Invalid(format!("mesh reduction failed: {e}")),
-        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("mesh reduction: {m}")),
+    let point = |i: u32| positions.get(i as usize).map(|p| Point3::new(p.x, p.y, p.z));
+    let soup = triangles
+        .iter()
+        .map(|t| Some([point(t[0])?, point(t[1])?, point(t[2])?]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| KernelError::Invalid("mesh reduction failed: a triangle names no vertex".into()))?;
+    let normals: Vec<[XVec3; 3]> =
+        body.triangle_corner_normals().unwrap_or_default().iter().map(|c| c.map(|n| XVec3::new(n.x, n.y, n.z))).collect();
+    let normals = (!normals.is_empty()).then_some(normals.as_slice());
+    let words = |e: scx_mesh::MeshError| match e {
+        e @ scx_mesh::MeshError::Refused(_) => KernelError::Invalid(format!("mesh reduction failed: {e}")),
+        e @ scx_mesh::MeshError::Defect(_) => KernelError::Internal(format!("mesh reduction: {e}")),
+        scx_mesh::MeshError::Stopped => KernelError::Failed("mesh reduction failed: cancelled".into()),
         e => KernelError::Failed(format!("mesh reduction failed: {e}")),
-    })?;
-    let mesh = TriMesh {
-        positions: reduction.positions.into_iter().map(Vec3::from).collect(),
-        triangles: reduction.indices.as_chunks::<3>().0.to_vec(),
-        corner_normals: reduction.corner_normals.as_deref().unwrap_or_default().as_chunks::<3>().0.iter().map(|n| n.map(Vec3::from)).collect(),
-        // Duplicate cleanup can repair closure; the Ops workflow restores its winding.
-        closed: if reduction.removed_duplicate_triangles > 0 { reduction.closed } else { body.is_closed_mesh() },
     };
-    Ok((Body::of_mesh(mesh).with_color(body.color()), reduction.reduced_triangles))
+    let doc = scx_brep::Document::default();
+    let unrepeated = scx_mesh::weld_without_repeats(&soup, normals, scx_mesh::Weld::Exact, &doc).map_err(words)?;
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(REDUCE_WORK);
+    let reduced =
+        unrepeated.reduce(scx_mesh::Target::Triangles(target), scx_mesh::Report::Nothing, &mut budget, &stop).map_err(words)?;
+    let v3 = |p: &Point3| Vec3::new(p.x, p.y, p.z);
+    let count = reduced.mesh.triangles().len();
+    let mesh = TriMesh {
+        positions: reduced.mesh.positions().iter().map(v3).collect(),
+        triangles: reduced
+            .mesh
+            .triangles()
+            .iter()
+            .map(|t| t.map(|v| u32::try_from(v.index()).unwrap_or(u32::MAX)))
+            .collect(),
+        corner_normals: reduced.normals.unwrap_or_default().iter().map(|c| c.map(|n| Vec3::new(n.x, n.y, n.z))).collect(),
+        // Duplicate cleanup can repair closure; the reduction restores its winding.
+        closed: if unrepeated.removed > 0 { unrepeated.closed } else { body.is_closed_mesh() },
+    };
+    Ok((Body::of_mesh(mesh).with_color(body.color()), count))
 }
 
 /// A mesh with optional independent, finite nonzero shading normals per triangle corner.
@@ -409,18 +429,6 @@ mod reduction_tests {
         let body = mesh_body(&points, &[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]).unwrap();
         let stop = crate::Stop::new();
         stop.stop();
-        let typed = stop.within(|| {
-            let token = solidcraft_smlib::stop::token().unwrap();
-            solidcore_ops::cancel::within(&token, || {
-                solidcore_ops::reduce_mesh(
-                    &[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0], [1.0, 1.0, 0.0]],
-                    &[0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
-                    None,
-                    2,
-                )
-            })
-        });
-        assert!(matches!(typed, Err(solidcore_ops::Error::Cancelled)));
         let error = stop.within(|| reduce_mesh(&body, 2)).unwrap_err();
         assert!(matches!(&error, KernelError::Failed(_)) && error.to_string().to_lowercase().contains("cancel"));
         assert!(reduce_mesh(&body, 2).is_ok_and(|(reduced, count)| count < 4 && !reduced.is_closed_mesh()));
@@ -448,10 +456,35 @@ mod reduction_tests {
             let (reduced, count) = reduce_mesh(&source, 1).unwrap();
             assert_eq!(count, 4);
             assert!(reduced.is_closed_mesh());
-            assert_eq!(reduced.triangle_mesh().unwrap().0, points);
-            assert_eq!(reduced.triangle_mesh().unwrap().1, outward);
+            // scx welds the soup with vertices numbered by first use: compare the triangles by
+            // their corners (point and normal), each turned to start at its least point.
+            let corners = |positions: &[Vec3], facets: &[[u32; 3]], normals: &[[Vec3; 3]]| {
+                let key = |v: Vec3| [v.x, v.y, v.z].map(f64::to_bits);
+                let mut all: Vec<Vec<([u64; 3], [u64; 3])>> = facets
+                    .iter()
+                    .zip(normals)
+                    .map(|(f, n)| {
+                        let mut c: Vec<_> = (0..3).map(|k| (key(positions[f[k] as usize]), key(n[k]))).collect();
+                        let least = (0..3).min_by_key(|&k| c[k].0).unwrap();
+                        c.rotate_left(least);
+                        c
+                    })
+                    .collect();
+                all.sort();
+                all
+            };
+            let (positions, facets) = reduced.triangle_mesh().unwrap();
+            let mut sorted_positions = positions.to_vec();
+            sorted_positions.sort_by(|a, b| [a.x, a.y, a.z].partial_cmp(&[b.x, b.y, b.z]).unwrap());
+            let mut sorted_points = points.to_vec();
+            sorted_points.sort_by(|a, b| [a.x, a.y, a.z].partial_cmp(&[b.x, b.y, b.z]).unwrap());
+            assert_eq!(sorted_positions, sorted_points);
             let expected_normals = outward.map(|facet| facet.map(|i| per_vertex[i as usize]));
-            assert_eq!(reduced.triangle_corner_normals().unwrap(), expected_normals);
+            assert_eq!(
+                corners(positions, facets, reduced.triangle_corner_normals().unwrap()),
+                corners(&points, &outward, &expected_normals),
+                "reversed: {reverse}"
+            );
             assert_eq!(source.triangle_mesh().unwrap().0, original_positions);
             assert_eq!(source.triangle_mesh().unwrap().1, original_facets);
             assert_eq!(source.triangle_corner_normals().unwrap(), original_normals);

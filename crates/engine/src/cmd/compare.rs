@@ -11,7 +11,7 @@ use serde_json::Value;
 use solidcraft_geom::Aabb3;
 use solidcraft_geom::compare::{self, CompareOptions, Side};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::bad;
@@ -307,7 +307,7 @@ fn within_time<R>(_: Duration, f: impl FnOnce() -> R) -> (R, bool) {
 fn cut_pieces(from: &solidcraft_kernel::Body, tool: &solidcraft_kernel::Body, limits: CutLimits) -> std::result::Result<Vec<Measured>, CutFailure> {
     let ((made, spent), late) = within_time(limits.time, || {
         solidcraft_kernel::within_polls(limits.checks, || -> std::result::Result<Vec<Measured>, String> {
-            // SMLib's check of the difference runs here: one it refuses is not measured.
+            // the kernel's check of the difference runs here: one it refuses is not measured.
             let rest = solidcraft_kernel::validating(solidcraft_kernel::Validation::EachStep, || {
                 solidcraft_kernel::boolean(from, tool, solidcraft_kernel::BoolOp::Cut)
             })

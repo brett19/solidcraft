@@ -1403,7 +1403,12 @@ fn dispatch(b: &mut dyn Backend, name: &str, a: &Map<String, Value>) -> Result<V
             let mut result = json!({"body": a.get("body")});
             if let Some(filter) = normal_filter {
                 let normal = xyz(filter).ok_or("face_normal must have three finite coordinates")?;
-                let cosine = solidcraft_engine::kernel::direction_cosine;
+                // The cosine of the angle between two directions; `None` when either has no length.
+                let cosine = |a: [f64; 3], b: [f64; 3]| -> Option<f64> {
+                    let la = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+                    let lb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+                    (la > 0.0 && lb > 0.0 && la.is_finite() && lb.is_finite()).then(|| (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb))
+                };
                 if cosine(normal, normal).is_none() {
                     return Err("normal must be a nonzero vector".into());
                 }

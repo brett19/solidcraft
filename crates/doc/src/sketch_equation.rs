@@ -12,12 +12,12 @@
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeMap;
 
-use solidcore_record::Vec2;
 use solidcraft_geom::catmull_rom;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_sketch::{
     EquationCurve, MAX_COORD, MAX_EQUATION_TEXT, MAX_SPLINE_POINTS, Sketch, VariableUnit, bezier_distance, bezier_distance3, fit_beziers_mode,
 };
+use solidcraft_values::Vec2;
 
 use crate::expr::{self, Defaults, Kind, Value};
 use crate::{DocError, Result};

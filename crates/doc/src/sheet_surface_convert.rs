@@ -51,16 +51,16 @@
 //! sheet at a sharp edge but is not a plane (it is left out).
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use solidcore_record::brep::Loop as Bounds;
-use solidcore_record::brep::history::FaceOrigin;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_kernel::history::FaceOrigin;
 use solidcraft_feature_sheet_metal::{
     Anchor, Bend, Corner, CornerRelief, Cut, Datum, Development, Fold, Joint, JointKind, Lap, Panel, Query, Relief, Rigid2, Rigid3, Rip, Sheet,
     Surface, Tail, ZoneEnds, curve_through, develop, fold, tear_slit,
 };
 use solidcraft_kernel::{Body, FaceSurface, face_surface};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::sheet::FlatWork;
 
@@ -211,7 +211,7 @@ impl Shape {
             (e1, axis.cross(e1))
         };
         let side = || -> Option<(Vec3, Vec3)> {
-            let p = face_point(q, f)?;
+            let p = face_point(b, q, f)?;
             Some((p, q.face_normal(f, q.face_uv(f, p, accept)?)?))
         };
         match face_surface(b, f) {
@@ -323,15 +323,14 @@ impl UseChart {
 /// the axis, and elsewhere a cubic spline through the edge's points read within `sag` mm.
 fn face_chart(b: &Body, q: &Query, shape: &Shape, f: usize, sag: f64, tol: f64) -> std::result::Result<(Region2, Vec<UseChart>), String> {
     let tau = std::f64::consts::TAU;
-    let face = q.record().faces.get(f).ok_or("a face the body does not have")?;
+    let face_loops = b.topology().face_edge_loops(f).ok_or("a face the body does not have")?;
     let mut loops: Vec<(Loop2, Vec<UseChart>)> = Vec::new();
-    for l in &face.loops {
-        let Bounds::Edges { edges } = l else { continue };
+    for edges in &face_loops {
         let (mut segs, mut uses): (Vec<Seg2>, Vec<UseChart>) = (Vec::new(), Vec::new());
-        for oe in edges {
-            let e = oe.edge as usize;
+        for &(e, forward) in edges {
+            let e = e as usize;
             let mut read = q.edge_points(e, sag).ok_or("an edge of the face can't be read")?;
-            if !oe.forward {
+            if !forward {
                 read.reverse();
             }
             let (ts, points): (Vec<f64>, Vec<Vec3>) = read.into_iter().unzip();
@@ -353,7 +352,7 @@ fn face_chart(b: &Body, q: &Query, shape: &Shape, f: usize, sag: f64, tol: f64) 
             let exact = exact_edge(b, shape, e, &chart, tol);
             let start = segs.len();
             segs.extend(if exact.is_empty() { curve_through(&chart) } else { exact });
-            uses.push(UseChart { edge: e, loop_index: 0, segments: (start..segs.len()).collect(), forward: oe.forward, ts, points, chart });
+            uses.push(UseChart { edge: e, loop_index: 0, segments: (start..segs.len()).collect(), forward, ts, points, chart });
         }
         let ends = uses.first().and_then(|u| u.chart.first()).zip(uses.last().and_then(|u| u.chart.last()));
         let Some((first, last)) = ends else { continue };
@@ -505,6 +504,7 @@ fn exact_edge(b: &Body, shape: &Shape, e: usize, path: &[Vec2], tol: f64) -> Vec
     let Shape::Plane { plane, .. } = shape else { return Vec::new() };
     let (Some(first), Some(last)) = (path.first(), path.last()) else { return Vec::new() };
     let Some(Some(pieces)) = b.planar_edges_within(plane, &[e], &mut 0).into_iter().next() else { return Vec::new() };
+    let Some(pieces) = pieces.iter().map(solidcraft_kernel::PlanarPiece::of).collect::<Option<Vec<_>>>() else { return Vec::new() };
     let Some(curve) = segments(&pieces, tol) else { return Vec::new() };
     let Some((p, q)) = curve.first().zip(curve.last()).map(|(p, q)| (p.start(), q.end())) else { return Vec::new() };
     // A closed edge (a whole circle) ends where it starts: it runs the path's way where it
@@ -1267,7 +1267,7 @@ fn read_surfaces(
     let (tol, near) = ((size * 1e-6).max(1e-6), (size * 2e-3).max(1e-3));
     // How far an edge's curve may stray from the chord between two of the points it is read at.
     let sag = (size * 1e-4).max(1e-4);
-    let (count, edge_count) = (q.record().faces.len(), q.record().edges.len());
+    let (count, edge_count) = (b.face_count(), b.edge_count());
     let middle_of = |e: usize| q.edge_interval(e).and_then(|[t0, t1]| q.edge_at(e, 0.5 * (t0 + t1))).map(|d| d.0);
     let on_edge = |p: Vec3, e: usize| q.edge_distance(e, p, sag).is_some_and(|d| d <= near);
     let picked = |picks: &[Vec3], e: usize| picks.iter().any(|p| on_edge(*p, e));
@@ -1629,7 +1629,7 @@ fn read_surfaces(
         SheetFaces::AllBut(_) | SheetFaces::Picked(_) => None,
         SheetFaces::Sheet { face: None, .. } => {
             let facing = |f: usize| {
-                let p = face_point(&q, f).unwrap_or_default();
+                let p = face_point(b, &q, f).unwrap_or_default();
                 let n = probe(f).map_or(Vec3::default(), |s| s.out(p));
                 [n.z, n.y, n.x, p.z, p.y, p.x]
             };
@@ -1749,17 +1749,14 @@ fn read_surfaces(
     // and what they open onto, for a shell's or a plate's faces. Its outer loop is the panel's
     // outline: the faces round it are the sheet's rims or its other panels.
     let loops_of = |f: usize| -> Vec<(Vec<usize>, Opening)> {
-        let (Some(face), Some(Some((region, uses)))) = (q.record().faces.get(f), charts.get(f)) else { return Vec::new() };
+        let (Some(face_loops), Some(Some((region, uses)))) = (b.topology().face_edge_loops(f), charts.get(f)) else { return Vec::new() };
         let outer = |edges: &[usize]| {
             let first = edges.first().and_then(|e| uses.iter().find(|u| u.edge == *e)).and_then(|u| u.chart.first().copied());
             first.is_some_and(|c| region.outer.segs.iter().any(|s| s.point_at(s.closest_param(c).clamp(0.0, 1.0)).dist(c) <= tol * 100.0))
         };
-        face.loops
+        face_loops
             .iter()
-            .filter_map(|l| match l {
-                Bounds::Edges { edges } => Some(edges.iter().map(|oe| oe.edge as usize).collect::<Vec<usize>>()),
-                Bounds::Vertex { .. } => None,
-            })
+            .map(|edges| edges.iter().map(|&(e, _)| e as usize).collect::<Vec<usize>>())
             .filter(|edges| !outer(edges))
             .map(|edges| {
                 let what = opening(f, &edges);
@@ -1982,7 +1979,7 @@ fn read_surfaces(
             let mut faces = BTreeSet::new();
             for &g in set {
                 let Some(h) = on_side(g) else {
-                    return err(format!("the face at {} is not a face of the sheet's side", at(face_point(&q, g).unwrap_or_default())));
+                    return err(format!("the face at {} is not a face of the sheet's side", at(face_point(b, &q, g).unwrap_or_default())));
                 };
                 faces.insert(h);
             }
@@ -2018,7 +2015,7 @@ fn read_surfaces(
         match shape(f) {
             Ok(s) => shaped.insert(f, s),
             Err(why) => {
-                return err(format!("the face at {} can't be a panel: {why}. Skip it to leave it out", at(face_point(&q, f).unwrap_or_default())));
+                return err(format!("the face at {} can't be a panel: {why}. Skip it to leave it out", at(face_point(b, &q, f).unwrap_or_default())));
             }
         };
     }
@@ -2034,11 +2031,10 @@ fn read_surfaces(
     let mut engravings: BTreeMap<usize, Vec<Engraving>> = BTreeMap::new();
     let mut reached: BTreeSet<usize> = BTreeSet::new();
     for (&f, sf) in shaped.iter().filter(|_| !engraved.is_empty()) {
-        let (Some(face), Some(Some((region, uses)))) = (q.record().faces.get(f), charts.get(f)) else { continue };
-        let point = at(face_point(&q, f).unwrap_or_default());
-        for l in &face.loops {
-            let Bounds::Edges { edges } = l else { continue };
-            let edges: Vec<usize> = edges.iter().map(|oe| oe.edge as usize).collect();
+        let (Some(face_loops), Some(Some((region, uses)))) = (b.topology().face_edge_loops(f), charts.get(f)) else { continue };
+        let point = at(face_point(b, &q, f).unwrap_or_default());
+        for edges in &face_loops {
+            let edges: Vec<usize> = edges.iter().map(|&(e, _)| e as usize).collect();
             let beside: Vec<usize> = edges.iter().filter_map(|e| pair(*e)).flat_map(|(x, y)| [x, y]).filter(|g| *g != f).collect();
             if !beside.iter().any(|g| engraved.contains(g)) {
                 continue;
@@ -2064,7 +2060,7 @@ fn read_surfaces(
             let near = tol * 10.0;
             let mut floors = Vec::new();
             for &g in &group {
-                let at_g = at(face_point(&q, g).unwrap_or_default());
+                let at_g = at(face_point(b, &q, g).unwrap_or_default());
                 let unread = |why: String| DocError::Invalid(format!("the engraved face at {at_g} can't be read: {why}"));
                 let sg = shape(g).map_err(|why| unread(why.to_string()))?;
                 match level_of(sf, &sg, tol) {
@@ -2108,7 +2104,7 @@ fn read_surfaces(
         }
     }
     if let Some(g) = engraved.iter().find(|g| !reached.contains(g)) {
-        let at_g = at(face_point(&q, *g).unwrap_or_default());
+        let at_g = at(face_point(b, &q, *g).unwrap_or_default());
         return err(format!("the face at {at_g}, picked to engrave, is no face of a recess in a face of the sheet"));
     }
 
@@ -2183,7 +2179,7 @@ fn read_surfaces(
     // walk started on, whose side is the sheet's surface.
     let Some(rule) = rule.as_ref() else {
         let radii = modelled.iter().map(|m| m.inside).collect();
-        let surface = crate::apply_point(to_world, face_point(&q, start).unwrap_or_default());
+        let surface = crate::apply_point(to_world, face_point(b, &q, start).unwrap_or_default());
         return Ok(Reading::Measured(SheetMeasure { thickness: t, radii, surface }));
     };
 
@@ -2335,7 +2331,7 @@ fn read_surfaces(
     let mut recesses: Vec<crate::Recess> = Vec::new();
     for &f in &order {
         let Some(shape) = shaped.get(&f) else { continue };
-        let point = face_point(&q, f).unwrap_or_default();
+        let point = face_point(b, &q, f).unwrap_or_default();
         let mut place = shape.frame().ok_or_else(|| DocError::Invalid(format!("the face at {} has no frame", at(point))))?;
         if let Some(by) = step_shift.get(&f) {
             place.shift += *by;
@@ -2379,7 +2375,7 @@ fn read_surfaces(
             for (edges, what) in loops {
                 match what {
                     Opening::Raised(g, _) => {
-                        let at_g = face_point(&q, *g).unwrap_or_default();
+                        let at_g = face_point(b, &q, *g).unwrap_or_default();
                         return err(format!("the face at {} is raised at {}: not a plate of even thickness", at(point), at(at_g)));
                     }
                     Opening::Recess(_) => {
@@ -2840,7 +2836,7 @@ fn read_surfaces(
         .iter()
         .enumerate()
         .filter(|(i, flat)| planar(*i) && flat.as_ref().is_some_and(|f| f.region.outer.signed_area() <= 0.0))
-        .map(|(i, _)| format!("the panel from the face at {}", at(order.get(i).and_then(|f| face_point(&q, *f)).unwrap_or_default())))
+        .map(|(i, _)| format!("the panel from the face at {}", at(order.get(i).and_then(|f| face_point(b, &q, *f)).unwrap_or_default())))
         .collect();
     if let [rest @ .., last] = gone.as_slice() {
         let list = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
@@ -2882,7 +2878,7 @@ fn read_surfaces(
         let (shared, unchecked) = conversion.overlap()?;
         let name = |p: Part| match p {
             Part::Panel(i) => {
-                let face = conversion.faces.get(i).and_then(|f| face_point(&q, *f));
+                let face = conversion.faces.get(i).and_then(|f| face_point(b, &q, *f));
                 format!("the panel from the face at {}", at(face.unwrap_or_default()))
             }
             Part::Bend(j) => format!("the bend at {}", at(conversion.edges.get(j).copied().unwrap_or_default())),
@@ -3549,7 +3545,7 @@ pub fn bend_edge_names(st: &crate::ModelState, body: &str, pts: &[Vec3]) -> Vec<
     let q = Query::of(&b.body);
     let size = b.body.size();
     let (near, sag) = ((size * 2e-3).max(1e-3), (size * 1e-4).max(1e-4));
-    let edges = q.record().edges.len();
+    let edges = b.body.edge_count();
     let on = |p: &Vec3| (0..edges).any(|e| q.edge_distance(e, *p, sag).is_some_and(|d| d <= near));
     pts.iter().zip(crate::naming::edge_names_at(b, pts)).map(|(p, name)| if on(p) { name } else { String::new() }).collect()
 }
@@ -3596,13 +3592,9 @@ pub(crate) fn cylinder_chart_in(b: &Body, q: &Query, f: usize, host: usize, tol:
 }
 
 /// A point of face `f`: halfway along the first edge of its outer loop.
-fn face_point(q: &Query, f: usize) -> Option<Vec3> {
-    let face = q.record().faces.get(f)?;
-    let first = face.loops.iter().find_map(|l| match l {
-        Bounds::Edges { edges } => edges.first(),
-        Bounds::Vertex { .. } => None,
-    })?;
-    let e = first.edge as usize;
+fn face_point(b: &Body, q: &Query, f: usize) -> Option<Vec3> {
+    let loops = b.topology().face_edge_loops(f)?;
+    let e = loops.iter().find_map(|l| l.first())?.0 as usize;
     let [t0, t1] = q.edge_interval(e)?;
     q.edge_at(e, 0.5 * (t0 + t1)).map(|d| d.0)
 }
@@ -3926,6 +3918,7 @@ pub struct ConvertedRip {
 /// joints, the master every later feature changes; where each panel lies in space, for the panels
 /// that the body's faces placed; and its flat pattern as last laid out, which
 /// `sheet.flat_pattern` shows. The body itself is the folded sheet, or its flat while unfolded.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SurfaceSheet {
     pub body: String,
@@ -3983,6 +3976,7 @@ pub struct SurfaceSheet {
     /// their flanges' far edges. The cut has no width: the flat's material (`regions`) is the same
     /// either side of it, and the two stretches part along it, as they do folded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(as = "Vec<[Arr; 2]>")]
     pub slits: Vec<[Vec2; 2]>,
     /// The bend ends a tear bend relief parts, as last settled (see [`settle`]): each bend's
     /// joint, the end (0 at its anchors' origin, 1 at their length), and whether its `a` panel is
@@ -4039,6 +4033,7 @@ pub struct SurfaceSheet {
     /// id and its ends in that panel's chart. Any panel a sketch made has its own (a base flange's);
     /// a rim on one is made by that line (see [`RimEdge::Sketch`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(as = "Vec<(_, _, Arr, Arr)>")]
     pub sketch_curves: Vec<(String, String, Vec2, Vec2)>,
     /// Original converted boundaries carried through explicit parent events, by panel key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -4238,11 +4233,14 @@ pub(crate) fn rigid_seg(map: impl Fn(Vec2) -> Vec2) -> impl Fn(&Seg2) -> Seg2 {
 
 /// A line across a roll in a sheet's flat, along its rulings, as a bend has its tangent and
 /// center lines: where the roll starts, where it ends, or its middle; `panel` is the roll's.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RollLine {
     pub panel: usize,
     pub kind: RollEdge,
+    #[serde_as(as = "Arr")]
     pub start: Vec2,
+    #[serde_as(as = "Arr")]
     pub end: Vec2,
 }
 
@@ -4281,10 +4279,13 @@ impl RollEdge {
 
 /// A bend in a sheet's flat: its zone, its center line, how far it turns (radians), its inside
 /// radius, whether it turns toward the material, and the zone's width.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SurfaceBendLine {
     pub zone: Region2,
+    #[serde_as(as = "Arr")]
     pub start: Vec2,
+    #[serde_as(as = "Arr")]
     pub end: Vec2,
     pub angle: f64,
     pub radius: f64,
@@ -5670,8 +5671,8 @@ impl SurfaceSheet {
 mod tests {
     use std::f64::consts::PI;
 
-    use solidcore_record::{Loop2, Region2, Seg2, Vec2};
     use solidcraft_geom::{PlaneGeom, Seg2Geom};
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 
     use super::extent_across;
 
@@ -5685,8 +5686,8 @@ mod tests {
     /// sharp and crosses the flange's tangent line 3 along.
     #[test]
     fn a_side_split_where_its_loop_starts_still_crosses_the_tangent_line() {
-        use solidcore_record::Vec3;
         use solidcraft_feature_sheet_metal::{Anchor, Bend, Datum, Panel, Relief, Sheet, Tail, ZoneEnds};
+        use solidcraft_values::Vec3;
 
         use super::{BendEdge, outline_ends};
         let poly =
@@ -5765,9 +5766,9 @@ mod tests {
     /// solid volume and producing the expected annular-sector flat pattern.
     #[test]
     fn cone_roll_recognizes_and_converts_at_any_sweep_angle() {
-        use solidcore_record::{Plane, Vec3};
         use solidcraft_geom::Region2Geom;
         use solidcraft_kernel::{revolve, revolve_sheet};
+        use solidcraft_values::{Plane, Vec3};
 
         use super::{ConvertRule, ReliefShape, SheetFaces, SurfaceSheet, convert_surfaces};
         use crate::{IDENTITY, ModelBody};
@@ -5838,9 +5839,9 @@ mod tests {
 
     #[test]
     fn multi_cutout_bent_bracket_recognizes_and_converts_with_exact_flat_area() {
-        use solidcore_record::{Plane, Vec3};
         use solidcraft_geom::Region2Geom;
         use solidcraft_kernel::{BoolOp, boolean, extrude};
+        use solidcraft_values::{Plane, Vec3};
 
         use super::{ConvertRule, ReliefShape, SheetFaces, SurfaceSheet, convert_surfaces, measure_sheet_body};
         use crate::{IDENTITY, ModelBody};
@@ -5933,7 +5934,7 @@ mod tests {
         };
         let region =
             Region2 { outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(20.0, 0.0), Vec2::new(20.0, 10.0), Vec2::new(0.0, 10.0)]), holes: Vec::new() };
-        crate::SurfaceSheet::base("Plate", "Rule", &rule, solidcore_record::Plane::XY, region, &[], 1).unwrap().0
+        crate::SurfaceSheet::base("Plate", "Rule", &rule, solidcraft_values::Plane::XY, region, &[], 1).unwrap().0
     }
 
     #[test]

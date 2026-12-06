@@ -86,7 +86,7 @@ impl FlakeMaterial {
             self.size_mm,
             self.spread,
             self.depth,
-            solidcraft_kernel::api::record::Vec3::new(r, g, b),
+            solidcraft_values::Vec3::new(r, g, b),
             self.metallic,
             self.roughness,
         )

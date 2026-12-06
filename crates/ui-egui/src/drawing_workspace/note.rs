@@ -4,7 +4,7 @@ use solidcraft_engine::{
     doc::ids,
     geom::cell::{HAlign, MAX_TEXT_BYTES, Part},
 };
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_kernel::api::Vec2;
 use solidcraft_theme::Tokens;
 
 use super::close_panel;

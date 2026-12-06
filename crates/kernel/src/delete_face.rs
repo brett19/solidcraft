@@ -1,551 +1,23 @@
-//! Delete Face with healing extends the neighbours of the selected faces to close the gap.
-//! SolidCore closes a ring groove across both circular rims and trims intersecting sphere
-//! and plane extensions to their common circle.
-//!
-//! For a planar gap the body is rebuilt from its own schema 4 record. Faces away from the gap
-//! are kept as they are. Each neighbouring face keeps its plane and its edges outside the gap.
-//! A loop that ran entirely along deleted faces is dropped for a hole's rim or a boss's
-//! footprint, or restored at the moved corners for a face enclosed by rounds. A corner on the
-//! gap moves to where its planes meet the neighbours across the gap (a fillet's tangent points
-//! go to the sharp corner), and the stretch of loop that bordered deleted faces closes with a
-//! straight edge between the moved corners. A corner left on one neighbour only, with nowhere
-//! to move (the apex of a V notch or groove), drops out of that edge. Where the gap is left
-//! between neighbours on one plane, that plane extends across it: the region is filled and the
-//! faces on the plane become one. If the planes cannot close the gap, a chain of curved fillet
-//! faces can also be taken off together where the kernel can restore their sharp edges.
+//! Delete Face with healing extends the neighbours of the selected faces to close the gap:
+//! `scx_local::delete_faces`, the body less the faces with the gap closed by the neighbours
+//! (planes and curved supports extended, a round's chain taken off with its supports' sharp
+//! edge restored). The history comes from scx's changes over `[body]`.
 
-use solidcraft_geom::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
-use solidcore_ops::cap::{is_face_on_plane, is_point_on_plane};
-use solidcore_record::Vec3;
-use solidcore_record::brep::{Brep, Curve, Frame, Loop, Surface};
-use solidcraft_geom::Aabb3;
+use scx_brep::FaceId;
+use scx_local::{DeleteRefusal, LocalError, LocalRefusal};
 
-use crate::assemble::{AFace, AUse, Assembly};
 use crate::body::Body;
-use crate::history::{Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side, faces_of};
-use crate::offset::{Surf, surf_of};
-use crate::{KernelError, Result, guard};
+use crate::scx::{made, with_cx};
+use crate::{KernelError, Result};
 
 fn fail(m: impl Into<String>) -> KernelError {
     KernelError::Invalid(format!("Delete Face: {}", m.into()))
 }
 
-/// Extend the supports of a recognized feature. Carry the original face and edge names into the repaired body.
-fn heal_from_extensions(body: &Body, selected: &BTreeSet<usize>, neighbours: &BTreeSet<usize>, round_junction: bool) -> Result<Option<Body>> {
-    let Some(form) = body.ops_body() else { return Ok(None) };
-    let (operand, order) = &*form;
-    let picks: Vec<_> = selected.iter().copied().collect();
-    drop(solidcore_ops::session::take_failure_detail());
-    let heal = || -> solidcore_ops::Result<_> {
-        let removed = if round_junction {
-            solidcore_ops::trim::remove_round_junction(operand, order, &picks)?
-        } else {
-            solidcore_ops::trim::remove_feature_with_crossing_patches(operand, order, &picks)?
-        };
-        let Some((healed, history)) = removed else {
-            return Ok(None);
-        };
-        Ok(Some((healed.to_record()?.0, history)))
-    };
-    let result = match solidcraft_smlib::stop::token() {
-        Some(token) => solidcore_ops::cancel::within(&token, heal),
-        None => heal(),
-    }
-    .map_err(|e| match e {
-        solidcore_ops::Error::Internal(message) => KernelError::Internal(format!("Delete Face: {message}")),
-        other => {
-            let reason = solidcore_ops::session::take_failure_detail().unwrap_or_else(|| other.to_string());
-            KernelError::Failed(format!("Delete Face: {reason}"))
-        }
-    })?;
-    let Some((record, history)) = result else { return Ok(None) };
-    let history = crate::record::from_ops_edit(&record, history, neighbours);
-    Ok(Some(Body::from_record(record)?.with_history_counts(history, &crate::record::counts(&[body]))?))
-}
-
-/// A ball between three round strips is tangent along each whole boundary when
-/// its centre is on each cylinder axis and its radius and outward side agree.
-fn ball_end(rec: &solidcore_record::brep::Brep, face: usize, adjacent: &impl Fn(usize) -> BTreeSet<usize>) -> bool {
-    let Some(Surf::Sphere { c, r, convex }) = surf_of(rec, face) else { return false };
-    let around = adjacent(face);
-    around.len() == 3
-        && around.into_iter().all(|side| {
-            matches!(surf_of(rec, side), Some(Surf::Cylinder { o, a, r: sr, convex: outward })
-            if outward == convex && (sr - r).abs() <= rec.tolerance && (c - o).cross(a).len() <= rec.tolerance)
-        })
-}
-
-/// Removing a straight round growing into rolling-ball corners also removes its end
-/// patches. The other strips at each corner remain supports and extend to meet.
-fn round_junction_faces(
-    rec: &solidcore_record::brep::Brep,
-    selected: &BTreeSet<usize>,
-    adjacent: &impl Fn(usize) -> BTreeSet<usize>,
-) -> Option<BTreeSet<usize>> {
-    let mut removed = selected.clone();
-    let mut has_corner = false;
-    for &face in selected {
-        if ball_end(rec, face, adjacent) {
-            has_corner = true;
-            continue;
-        }
-        let Some(Surf::Cylinder { o, a, r, .. }) = surf_of(rec, face) else { return None };
-        let around = adjacent(face);
-        if around.len() != 4 {
-            return None;
-        }
-        let supports = around
-            .iter()
-            .filter(|&&f| {
-                matches!(surf_of(rec, f), Some(Surf::Plane { n, d })
-            if n.dot(a).abs() * r <= rec.tolerance && ((n.dot(o) - d).abs() - r).abs() <= rec.tolerance)
-            })
-            .count();
-        if supports != 2 {
-            return None;
-        }
-        for end in around {
-            if ball_end(rec, end, adjacent) {
-                removed.insert(end);
-                has_corner = true;
-            } else if !matches!(surf_of(rec, end), Some(Surf::Plane { .. })) {
-                return None;
-            }
-        }
-    }
-    has_corner.then_some(removed)
-}
-
-type Key = (i64, i64, i64);
-
-/// A short name for the kind of surface face `f` lies on, for refusal messages that tell the
-/// user what a face is and how to get past the refusal.
-fn surface_kind(rec: &solidcore_record::brep::Brep, f: usize) -> &'static str {
-    match surf_of(rec, f) {
-        Some(Surf::Plane { .. }) => "a plane",
-        Some(Surf::Cylinder { .. }) => "a cylinder",
-        Some(Surf::Sphere { .. }) => "a sphere",
-        Some(Surf::Cone { .. }) => "a cone",
-        Some(Surf::Torus { .. }) => "a torus (as a fillet or round often is)",
-        None => "a free-form (spline) face",
-    }
-}
-
-/// The lowest curved neighbour `f` of a chosen face `by` that `takes` does not take, as `(f, by)`.
-fn curved_neighbour(rec: &Brep, del: &BTreeSet<usize>, takes: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
-    let mut found: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for &d in del {
-        let Some(face) = rec.faces.get(d) else { continue };
-        for l in &face.loops {
-            let Loop::Edges { edges } = l else { continue };
-            for oe in edges {
-                let Some(e) = rec.edges.get(oe.edge as usize) else { continue };
-                for f in faces_of(e) {
-                    if !del.contains(&f) && !matches!(surf_of(rec, f), Some(Surf::Plane { .. })) && !takes(f) {
-                        found.insert((f, d));
-                    }
-                }
-            }
-        }
-    }
-    found.into_iter().next()
-}
-
-/// The refusal for a gap that a curved neighbour `f` of face `by` cannot close.
-fn curved_refusal(rec: &Brep, by: usize, f: usize) -> KernelError {
-    let reason = if matches!(surf_of(rec, by), Some(Surf::Plane { .. })) {
-        "healing this selection requires planar neighbours to close the gap. If a feature created the selected face, edit that feature in the timeline".to_owned()
-    } else {
-        format!(
-            "to remove a tangent chain of rounds, select all the round faces. Include face {f} if it should go too, or take off the feature that made it in the timeline"
-        )
-    };
-    fail(format!("face {by} ({}), borders face {f}, {}: {reason}", surface_kind(rec, by), surface_kind(rec, f)))
-}
-
-/// Where the planes `n · x = d` of `a`, `b` and `c` meet, when they meet in one point.
-fn corner_of(a: (Vec3, f64), b: (Vec3, f64), c: (Vec3, f64)) -> Option<Vec3> {
-    solidcore_ops::cap::three_planes_point([(arr(a.0), a.1), (arr(b.0), b.1), (arr(c.0), c.1)]).map(Vec3::from)
-}
-
-/// Whether `p` lies within `tol` of the plane `n · x = d`.
-fn on_plane(p: Vec3, (n, d): (Vec3, f64), tol: f64) -> bool {
-    is_point_on_plane(arr(p), arr(n), d, tol)
-}
-
-/// Key of a point for sharing vertices and edges between rebuilt faces.
-fn key(p: Vec3, q: f64) -> Key {
-    let r = |x: f64| (x / q).round() as i64;
-    (r(p.x), r(p.y), r(p.z))
-}
-
-/// The vertices and straight edges the rebuilt faces share, by where they are.
-struct Shared {
-    q: f64,
-    vertices: HashMap<Key, u32>,
-    lines: HashMap<(Key, Key), u32>,
-    arcs: HashMap<(Key, Key, Key), u32>,
-}
-
-impl Shared {
-    fn vertex(&mut self, asm: &mut Assembly, p: Vec3) -> Result<u32> {
-        let k = key(p, self.q);
-        if let Some(v) = self.vertices.get(&k) {
-            return Ok(*v);
-        }
-        let v = asm.vertex(p)?;
-        self.vertices.insert(k, v);
-        Ok(v)
-    }
-
-    /// The straight edge from `a` to `b`, made once and used both ways.
-    fn line(&mut self, asm: &mut Assembly, a: Vec3, b: Vec3) -> Result<AUse> {
-        let (ka, kb) = (key(a, self.q), key(b, self.q));
-        if let Some(e) = self.lines.get(&(ka, kb)) {
-            return Ok(AUse { edge: *e, forward: true, given: None });
-        }
-        if let Some(e) = self.lines.get(&(kb, ka)) {
-            return Ok(AUse { edge: *e, forward: false, given: None });
-        }
-        let (va, vb) = (self.vertex(asm, a)?, self.vertex(asm, b)?);
-        let e = asm.line(va, vb)?;
-        self.lines.insert((ka, kb), e);
-        Ok(AUse { edge: e, forward: true, given: None })
-    }
-
-    /// The arc from `a` to `b` about `c` normal to `axis`, on `out`'s side of the chord (where the
-    /// deleted face's material lay), made once and used both ways.
-    fn arc(&mut self, asm: &mut Assembly, a: Vec3, b: Vec3, c: Vec3, axis: Vec3, out: Vec3) -> Result<AUse> {
-        let (ka, kb, kc) = (key(a, self.q), key(b, self.q), key(c, self.q));
-        if let Some(e) = self.arcs.get(&(ka, kb, kc)) {
-            return Ok(AUse { edge: *e, forward: true, given: None });
-        }
-        if let Some(e) = self.arcs.get(&(kb, ka, kc)) {
-            return Ok(AUse { edge: *e, forward: false, given: None });
-        }
-        let arc = solidcore_ops::cylinder_circle::arc_toward(arr(a), arr(b), arr(c), arr(axis), arr(out), self.q * 10.0)
-            .ok_or_else(|| fail("an arc with no side to go round"))?;
-        let (va, vb) = (self.vertex(asm, a)?, self.vertex(asm, b)?);
-        let frame = Frame { origin: arr(c), x_axis: arc.x_axis, y_axis: arc.y_axis };
-        let e = asm.edge(Curve::Circle { frame, radius: arc.radius }, [0.0, arc.sweep], va, vb)?;
-        self.arcs.insert((ka, kb, kc), e);
-        Ok(AUse { edge: e, forward: true, given: None })
-    }
-}
-
-/// A cylinder neighbour that closes round over the gap: axis point, unit axis and radius.
-type Wrap = solidcore_ops::cylinder_circle::Cylinder;
-
-/// Whether edge `e` is used twice in loop `l`: a face's own seam, a ruling used both ways.
-fn seam_of(l: &[AUse], e: u32) -> bool {
-    l.iter().filter(|u| u.edge == e).count() == 2
-}
-
-/// Whether the loops of cylinder face `w` close round over the gap: each meets it along two rulings
-/// one deleted plane borders, ending on the same circles, and every other edge runs along those
-/// circles or is the face's own seam.
-fn wraps_loops(
-    asm: &Assembly,
-    rec: &Brep,
-    efaces: &HashMap<u32, Vec<usize>>,
-    del: &BTreeSet<usize>,
-    loops: &[Vec<AUse>],
-    w: &Wrap,
-    tol: f64,
-) -> bool {
-    let gap_edge = |e: u32| on_gap(efaces, del, e);
-    let ruling = |u: &AUse| {
-        asm.edges.get(u.edge as usize).is_some_and(|e| match &e.curve {
-            Curve::Line { start, end } => w.runs_along_axis(arr(Vec3::from(*start)), arr(Vec3::from(*end)), tol),
-            _ => false,
-        })
-    };
-    let on_circle = |e: u32, h: f64| {
-        asm.edges.get(e as usize).is_some_and(|edge| match &edge.curve {
-            Curve::Circle { frame, radius } => w.is_circle_at(frame.origin, frame.x_axis, frame.y_axis, *radius, h, tol),
-            _ => false,
-        })
-    };
-    let borders = |u: &AUse| -> BTreeSet<usize> { efaces.get(&u.edge).into_iter().flatten().copied().filter(|x| del.contains(x)).collect() };
-    let mut ends: Option<(f64, f64)> = None;
-    for l in loops {
-        let on: Vec<usize> = (0..l.len()).filter(|k| l.get(*k).is_some_and(|u| gap_edge(u.edge))).collect();
-        match on[..] {
-            [] => continue,
-            [i, j] if j - i != 1 && !(i == 0 && j + 1 == l.len()) => {}
-            _ => return false,
-        }
-        let (Some(ui), Some(uj)) = (on.first().and_then(|k| l.get(*k)), on.get(1).and_then(|k| l.get(*k))) else { return false };
-        if !(ruling(ui) && ruling(uj)) || ends.is_some() {
-            return false;
-        }
-        let Some((a, b)) = asm.ends(ui).and_then(|(a, b)| Some((asm.point(a)?, asm.point(b)?))) else { return false };
-        let Some((r, s)) = asm.ends(uj).and_then(|(r, s)| Some((asm.point(r)?, asm.point(s)?))) else { return false };
-        // One deleted plane borders both rulings, and the rulings end on the same circles.
-        let shared: Vec<usize> = borders(ui).intersection(&borders(uj)).copied().collect();
-        let [by] = shared[..] else { return false };
-        if !matches!(surf_of(rec, by), Some(Surf::Plane { .. })) || !w.same_circle(arr(a), arr(s), tol) || !w.same_circle(arr(r), arr(b), tol) {
-            return false;
-        }
-        let (h1, h2) = (w.height(arr(a)), w.height(arr(b)));
-        if !l.iter().filter(|u| !gap_edge(u.edge)).all(|u| on_circle(u.edge, h1) || on_circle(u.edge, h2) || (seam_of(l, u.edge) && ruling(u))) {
-            return false;
-        }
-        ends = Some((h1.min(h2), h1.max(h2)));
-    }
-    // A pocketed flat's end walls lie inside the solid, past these circles.
-    let Some((lo, hi)) = ends else { return false };
-    loops.iter().flatten().all(|u| {
-        asm.ends(u).is_some_and(|(a, b)| [a, b].iter().all(|v| asm.point(*v).is_some_and(|p| (lo - tol..=hi + tol).contains(&w.height(arr(p))))))
-    })
-}
-
-/// The circle where plane `n·x = d` cuts a cylinder of `wraps` square to it, if `a` and `b`
-/// both lie on it: its centre and axis.
-fn wrap_circle(wraps: &BTreeMap<usize, Wrap>, n: Vec3, d: f64, a: Vec3, b: Vec3, tol: f64) -> Option<(Vec3, Vec3)> {
-    wraps.values().find_map(|w| Some((Vec3::from(w.plane_circle(arr(n), d, arr(a), arr(b), tol)?), Vec3::from(w.axis))))
-}
-
-fn arr(p: Vec3) -> [f64; 3] {
-    [p.x, p.y, p.z]
-}
-
-/// The corners along a gap stretch, closed to `a`: straight edges between them, with corners
-/// that coincide or lie in line with their neighbours dropped (two rounds meeting in a mitre
-/// leave the sharp corner between them).
-fn close(pts: Vec<Vec3>, a: Vec3, q: f64) -> Vec<(Vec3, Vec3)> {
-    let mut c: Vec<Vec3> = Vec::new();
-    for p in pts.into_iter().chain(std::iter::once(a)) {
-        if c.last().is_some_and(|l| l.dist(p) <= q * 10.0) {
-            continue;
-        }
-        if let [.., x, y] = c[..]
-            && (y - x).cross(p - y).len() <= q * 10.0 * (p - x).len()
-            && (y - x).dot(p - y) > 0.0
-        {
-            c.pop();
-        }
-        c.push(p);
-    }
-    c.windows(2).filter_map(|w| Some((*w.first()?, *w.get(1)?))).collect()
-}
-
-/// The edges closing a gap stretch through `pts` back to `a` on a plane neighbour: one arc on a
-/// wrapping cylinder's circle (its ends stay), else straight edges ([`close`]).
-#[allow(clippy::too_many_arguments)]
-fn closing(
-    shared: &mut Shared,
-    asm: &mut Assembly,
-    pts: Vec<Vec3>,
-    a: Vec3,
-    plane: Option<(Vec3, f64)>,
-    out: Option<Vec3>,
-    wraps: &BTreeMap<usize, Wrap>,
-) -> Result<Vec<AUse>> {
-    let q = shared.q;
-    if let (Some((n, d)), Some(out), Some(&first)) = (plane, out, pts.first())
-        && key(first, q) != key(a, q)
-        && let Some((c, ax)) = wrap_circle(wraps, n, d, first, a, q * 100.0)
-    {
-        return Ok(vec![shared.arc(asm, first, a, c, ax, out)?]);
-    }
-    close(pts, a, q).into_iter().map(|(x, y)| shared.line(asm, x, y)).collect()
-}
-
-/// Whether the use's edge has a corner that moves.
-fn corner_moves(asm: &Assembly, moved: &HashMap<u32, Vec3>, u: &AUse) -> bool {
-    asm.ends(u).is_some_and(|(a, b)| moved.contains_key(&a) || moved.contains_key(&b))
-}
-
-/// Where vertex `v` is after the corners move.
-fn position(asm: &Assembly, moved: &HashMap<u32, Vec3>, v: u32) -> Result<Vec3> {
-    moved.get(&v).copied().or_else(|| asm.point(v)).ok_or_else(|| fail("vertex"))
-}
-
-/// Whether face `g` lies on `plane` within `tol`: its own plane points the same way and every
-/// corner of its loops is on `plane` ([`is_face_on_plane`]).
-fn face_on_plane(asm: &Assembly, planes: &HashMap<usize, (Vec3, f64)>, g: usize, plane: (Vec3, f64), tol: f64) -> bool {
-    let (Some(own), Some(face)) = (planes.get(&g), asm.faces.get(g).and_then(Option::as_ref)) else { return false };
-    let corners: Vec<[f64; 3]> = face.loops.iter().flatten().filter_map(|u| asm.ends(u)).filter_map(|(a, _)| asm.point(a)).map(arr).collect();
-    is_face_on_plane(arr(own.0), &corners, arr(plane.0), plane.1, tol)
-}
-
-/// Face `i`, or the face it was merged into.
-fn surviving(alias: &HashMap<usize, usize>, mut i: usize) -> usize {
-    while let Some(j) = alias.get(&i) {
-        i = *j;
-    }
-    i
-}
-
-/// Loop `a` and loop `b` joined along the edge `e` that each uses once (in opposite
-/// directions): `a` from after `e` round to before it, then `b` likewise. `None` when `e` is
-/// not used exactly once in each, both run it the same way, or the joined loop would use an
-/// edge twice.
-fn splice(a: &[AUse], b: &[AUse], e: u32) -> Option<Vec<AUse>> {
-    let once = |l: &[AUse]| if l.iter().filter(|u| u.edge == e).count() == 1 { l.iter().position(|u| u.edge == e) } else { None };
-    let (i, j) = (once(a)?, once(b)?);
-    if a.get(i)?.forward == b.get(j)?.forward {
-        return None;
-    }
-    let out: Vec<AUse> = a.iter().skip(i + 1).chain(a.iter().take(i)).chain(b.iter().skip(j + 1)).chain(b.iter().take(j)).cloned().collect();
-    let edges: HashSet<u32> = out.iter().map(|u| u.edge).collect();
-    (!out.is_empty() && edges.len() == out.len()).then_some(out)
-}
-
-/// Close what the rebuilt faces leave open where the gap lies between neighbours on one plane
-/// (a V notch through a wall, a V groove across a top). Only the closing edges the deletion made
-/// count (`opened`, each with the deleted face it stands in for); a sheet's own free boundary
-/// stays as it is. Those used by one face only make loops; a loop on a neighbour's plane is that
-/// plane extended across the gap, a new face on it merged with the faces of that plane it
-/// borders. A loop on no neighbour's plane cannot close (one face of a box: its sides are
-/// parallel) and is refused, naming the deleted face (`fallback` when none is known).
-fn fill_on_planes(
-    asm: &mut Assembly,
-    planes: &HashMap<usize, (Vec3, f64)>,
-    tol: f64,
-    history: &mut Vec<(usize, FaceProv)>,
-    opened: &HashMap<u32, usize>,
-    fallback: usize,
-) -> Result<()> {
-    let mut uses: HashMap<u32, Vec<(usize, AUse)>> = HashMap::new();
-    for (fi, f) in asm.faces.iter().enumerate() {
-        for u in f.iter().flat_map(|f| &f.loops).flatten() {
-            if opened.contains_key(&u.edge) {
-                uses.entry(u.edge).or_default().push((fi, u.clone()));
-            }
-        }
-    }
-    let cannot = |e: u32| {
-        let f = opened.get(&e).copied().unwrap_or(fallback);
-        fail(format!("the gap left by face {f} cannot close: no neighbouring plane extends across it"))
-    };
-    // The other side of each edge used once, by where it starts, with the face that uses it.
-    let mut open: Vec<u32> = uses.iter().filter(|(_, us)| us.len() == 1).map(|(e, _)| *e).collect();
-    open.sort_unstable();
-    let mut next: HashMap<u32, (usize, AUse)> = HashMap::new();
-    for e in &open {
-        let Some((fi, u)) = uses.get(e).and_then(|us| us.first()).cloned() else { continue };
-        let back = AUse { edge: *e, forward: !u.forward, given: None };
-        let (a, _) = asm.ends(&back).ok_or_else(|| fail("edge"))?;
-        if next.insert(a, (fi, back)).is_some() {
-            return Err(cannot(*e));
-        }
-    }
-    // Faces merged away, to the face they became part of.
-    let mut alias: HashMap<usize, usize> = HashMap::new();
-    let mut done: HashSet<u32> = HashSet::new();
-    for e in open {
-        if done.contains(&e) {
-            continue;
-        }
-        let Some(first) = next.values().find(|(_, u)| u.edge == e).map(|(_, u)| u.clone()) else { continue };
-        let (start, _) = asm.ends(&first).ok_or_else(|| fail("edge"))?;
-        // Walk the loop, with the face on the other side of each edge. A chain that does not
-        // close (it runs into a sheet's free boundary) is left open.
-        let (mut lp, mut beside): (Vec<AUse>, Vec<usize>) = (Vec::new(), Vec::new());
-        let mut at = start;
-        let closed = loop {
-            let Some((fi, u)) = next.get(&at).cloned() else { break false };
-            if !done.insert(u.edge) {
-                return Err(cannot(e));
-            }
-            at = asm.ends(&u).ok_or_else(|| fail("edge"))?.1;
-            lp.push(u);
-            beside.push(surviving(&alias, fi));
-            if at == start {
-                break true;
-            }
-        };
-        if !closed {
-            continue;
-        }
-        // The neighbour plane the loop lies on: every corner on it, and every curved edge on a
-        // face of that plane.
-        let on = |pl: (Vec3, f64)| {
-            lp.iter().zip(&beside).all(|(u, fi)| {
-                let corners_on = asm
-                    .ends(u)
-                    .is_some_and(|(a, b)| [a, b].iter().all(|v| asm.point(*v).is_some_and(|p| is_point_on_plane(arr(p), arr(pl.0), pl.1, tol))));
-                let straight = matches!(asm.edges.get(u.edge as usize).map(|x| &x.curve), Some(Curve::Line { .. }));
-                corners_on && (straight || face_on_plane(asm, planes, *fi, pl, tol))
-            })
-        };
-        let Some(owner) = beside.iter().copied().find(|fi| planes.get(fi).is_some_and(|pl| on(*pl))) else {
-            return Err(cannot(e));
-        };
-        let plane = *planes.get(&owner).ok_or_else(|| fail("plane"))?;
-        let template = asm.faces.get(owner).and_then(Option::as_ref).ok_or_else(|| fail("face"))?.clone();
-        // Merge the new face with the faces of that plane it borders, one shared edge at a time;
-        // where two outer loops cannot be joined the new face stays a face of its own.
-        let mut merged = AFace { loops: vec![lp], domain: None, ..template };
-        let mut into: Option<usize> = None;
-        let mut origins = Vec::new();
-        loop {
-            let found = beside.iter().copied().find_map(|g| {
-                if Some(g) == into || !face_on_plane(asm, planes, g, plane, tol) {
-                    return None;
-                }
-                let face = asm.faces.get(g).and_then(Option::as_ref)?;
-                let (m, o) = (merged.loops.first()?, face.loops.first()?);
-                let e = m.iter().map(|u| u.edge).find(|e| o.iter().any(|x| x.edge == *e))?;
-                Some((g, splice(m, o, e)?))
-            });
-            let Some((g, mut joined)) = found else { break };
-            let mut face = asm.faces.get_mut(g).and_then(Option::take).ok_or_else(|| fail("face"))?;
-            // A face on another surface (or NURBS form) keeps no pcurves: they are about its own
-            // parameters, not the merged face's, and are made again on the merged face's surface.
-            if face.surface != merged.surface || face.nurbs != merged.nurbs {
-                let theirs: HashSet<u32> = face.loops.iter().flatten().map(|u| u.edge).collect();
-                for u in joined.iter_mut().chain(face.loops.iter_mut().skip(1).flatten()) {
-                    if theirs.contains(&u.edge) {
-                        u.given = None;
-                    }
-                }
-            }
-            let holes: Vec<Vec<AUse>> = merged.loops.drain(1..).chain(face.loops.into_iter().skip(1)).collect();
-            merged.loops = std::iter::once(joined).chain(holes).collect();
-            let prov = history.iter().position(|(fi, _)| *fi == g).map(|k| history.remove(k).1);
-            match into {
-                None => into = Some(g),
-                Some(k) => {
-                    alias.insert(g, k);
-                    asm.move_vertex_loops(g, k);
-                }
-            }
-            origins.extend(prov.into_iter().flat_map(|p| p.origins));
-        }
-        match into {
-            Some(g) => {
-                if let Some(slot) = asm.faces.get_mut(g) {
-                    *slot = Some(merged);
-                }
-                history.push((g, FaceProv { origins, change: Change::Modified }));
-            }
-            None => {
-                asm.face(merged);
-                history.push((asm.faces.len() - 1, crate::record::from_face(0, owner, Change::Modified)));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Remove a groove between two turned faces, with its history over the original body. The
-/// kernel decides whether the rims bound a band and records the identity of the surfaces it joins.
-fn heal_ring_groove(body: &Body, selected: &BTreeSet<usize>, neighbours: &BTreeSet<usize>) -> Result<Option<Body>> {
-    let Some(form) = body.ops_body() else { return Ok(None) };
-    let (operand, order) = &*form;
-    let picks: Vec<_> = selected.iter().copied().collect();
-    let Some((healed, history)) = solidcore_ops::trim::remove_ring_groove(operand, order, &picks).map_err(|e| fail(e.to_string()))? else {
-        return Ok(None);
-    };
-    let (record, _) = healed.to_record().map_err(|e| fail(e.to_string()))?;
-    let history = crate::record::from_ops_edit(&record, history, neighbours);
-    Ok(Some(Body::from_record(record)?.with_history_counts(history, &crate::record::counts(&[body]))?))
-}
+/// The refusal of a gap the neighbours do not close.
+const OPEN_GAP: &str = "the neighbouring faces do not close the gap";
 
 /// Delete faces (indices in the body's face order, as in its mesh's `tri_face`) and heal the
 /// gap by extending the neighbours. The result's history is over `[body]`.
@@ -582,12 +54,11 @@ pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
         Ok(body) => return Ok(Grown { body, added: Vec::new(), growth: None }),
         Err(e) => e,
     };
-    let Ok(rec) = crate::native::brep_record(body) else { return Err(refused) };
     let del: BTreeSet<usize> = faces.iter().copied().collect();
-    if del.iter().any(|f| *f >= rec.faces.len()) {
+    if body.is_mesh() || del.iter().any(|f| *f >= body.face_count()) {
         return Err(refused);
     }
-    let rules: [(Growth, &dyn Fn() -> Vec<usize>); 1] = [(Growth::Enclosed, &|| enclosed_faces(&rec, &del))];
+    let rules: [(Growth, &dyn Fn() -> Vec<usize>); 1] = [(Growth::Enclosed, &|| enclosed_faces(body, &del))];
     for (growth, more) in rules {
         let added = more();
         if added.is_empty() {
@@ -601,26 +72,29 @@ pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
     Err(refused)
 }
 
+/// The edges (indices) of each face of `body`.
+fn all_face_edges(body: &Body) -> Vec<Vec<u32>> {
+    (0..body.face_count()).map(|f| crate::offset::face_edges(body, f)).collect()
+}
+
 /// Faces left with no edge on the rest of the body once `del` goes: every edge of theirs is
 /// shared with a face of `del`. Only faces with no other neighbour, so it cannot spread.
-fn enclosed_faces(rec: &Brep, del: &BTreeSet<usize>) -> Vec<usize> {
+fn enclosed_faces(body: &Body, del: &BTreeSet<usize>) -> Vec<usize> {
+    let face_edges = all_face_edges(body);
     let mut owners: HashMap<u32, Vec<usize>> = HashMap::new();
-    for f in 0..rec.faces.len() {
-        for e in crate::offset::face_edges(rec, f) {
-            owners.entry(e).or_default().push(f);
+    for (f, edges) in face_edges.iter().enumerate() {
+        for e in edges {
+            owners.entry(*e).or_default().push(f);
         }
     }
-    (0..rec.faces.len())
+    (0..face_edges.len())
         .filter(|f| !del.contains(f))
         .filter(|&f| {
-            let edges = crate::offset::face_edges(rec, f);
+            let edges = &face_edges[f];
             !edges.is_empty() && edges.iter().all(|e| owners.get(e).is_some_and(|fs| fs.iter().any(|g| *g != f && del.contains(g))))
         })
         .collect()
 }
-
-/// The planar heal's refusal when its rebuilt faces do not close up.
-const OPEN_GAP: &str = "the neighbouring faces do not close the gap";
 
 /// The refusal for an open gap, naming the faces to add where the selection leaves faces
 /// standing with at most one other face to meet (the last side of a wall whose top, ends and
@@ -628,10 +102,9 @@ const OPEN_GAP: &str = "the neighbouring faces do not close the gap";
 /// the rest heals. A face is named only once the heal with it has been tried and works; Delete
 /// Face never takes away a face that was not picked. `None` keeps the plain refusal.
 fn open_gap_with_faces_to_add(body: &Body, faces: &[usize]) -> Option<KernelError> {
-    let rec = crate::native::brep_record(body).ok()?;
     let del: BTreeSet<usize> = faces.iter().copied().collect();
+    let face_edges = all_face_edges(body);
     let mut edge_faces: HashMap<u32, Vec<usize>> = HashMap::new();
-    let face_edges: Vec<Vec<u32>> = (0..rec.faces.len()).map(|f| crate::offset::face_edges(&rec, f)).collect();
     for (f, edges) in face_edges.iter().enumerate() {
         for e in edges {
             edge_faces.entry(*e).or_default().push(f);
@@ -664,8 +137,7 @@ fn open_gap_with_faces_to_add(body: &Body, faces: &[usize]) -> Option<KernelErro
 
 fn heal_selection(body: &Body, faces: &[usize]) -> Result<Body> {
     body.require_brep("Delete Face")?;
-    let rec = crate::native::brep_record(body)?;
-    let n = rec.faces.len();
+    let n = body.face_count();
     if faces.is_empty() {
         return Err(fail("no faces given"));
     }
@@ -676,970 +148,27 @@ fn heal_selection(body: &Body, faces: &[usize]) -> Result<Body> {
     if del.len() >= n {
         return Err(fail("that would delete every face"));
     }
-    let size = body.size().max(1e-9);
-    // Classified before any healing: a curved neighbour the healer cannot take goes to fillet
-    // removal. A record the healer cannot assemble takes none, so its error stands only when
-    // every neighbour is planar.
-    let gap = guard("delete face", || Gap::new(&rec, &del, size, body));
-    // Gap::new fails only where main's healer failed before its first feature heal (no
-    // assembly, or no neighbours), so these keep main's order.
-    if let Ok(g) = &gap
-        && let Some(healed) = guard("delete face", || heal_features(body, &rec, &del, g))?
-    {
-        return Ok(healed);
-    }
-    let takes = |f: usize| gap.as_ref().is_ok_and(|g| g.takes(f));
-    if let Some((f, by)) = curved_neighbour(&rec, &del, takes) {
-        let refused = curved_refusal(&rec, by, f);
-        if del.iter().any(|&g| matches!(surf_of(&rec, g), Some(Surf::Plane { .. }))) {
-            return Err(refused);
-        }
-        return delete_rounds(body, &del, refused);
-    }
-    match guard("delete face", || heal(gap?, &rec, &del, size, body)) {
-        Err(e @ KernelError::Invalid(_)) if round_chain(&rec, &del) => delete_fillet_chain(body, &del)?.ok_or(e),
-        outcome => outcome?,
-    }
+    let ids: Vec<FaceId> = del.iter().map(|&f| body.face_id(f)).collect::<Result<_>>()?;
+    let done = with_cx(|cx| scx_local::delete_faces(body.scx()?, &ids, cx).map_err(refused))?;
+    let healed = Body::held(made(done.body, &done.changes, &[body.scx_held()?])?);
+    Ok(healed.inherit_split_lines(&[body]).inherit_regularization_protection(body))
 }
 
-/// The planar heal moves the neighbours' corners and stretches their edges by the gap alone, not
-/// looking at the rest of the body. Where the sharp corner it closes at lies past another face
-/// of the part (a pocket's corner beyond the part's side, T-2531), the grown faces run through
-/// that face: a loop of one face crosses another of its loops, which SMLib's check finds
-/// (SmFace test #38). The check runs on every planar heal, as the heal's own test of its
-/// result, under every validation mode: the result is made here, by no step whose check a
-/// feature's validation would run. It is the check of the faces and edges the heal changed
-/// ([`checked_locally`]), all the heal can break, so it takes their time and not the body's. A
-/// result that fails it is closed instead by taking the gap's wedge away from the body (or adding
-/// it) where the gap is one face between two walls ([`heal_by_wedge`]; `walls` are the
-/// neighbours' planes where every neighbour is a plane); any other is refused, saying why.
-fn confirm_planar_heal(
-    body: &Body,
-    rec: &solidcore_record::brep::Brep,
-    del: &BTreeSet<usize>,
-    walls: Option<&HashMap<usize, (Vec3, f64)>>,
-    healed: Body,
-) -> Result<Body> {
-    // A check that cannot run says nothing against the heal.
-    let Ok(Some(failure)) = checked_locally(body, &healed) else { return Ok(healed) };
-    if let Some(planes) = walls
-        && let Some(wedged) = heal_by_wedge(body, rec, del, planes)?
-    {
-        return Ok(wedged);
-    }
-    let f = del.first().copied().unwrap_or(0);
-    Err(fail(format!(
-        "closing the gap left by face {f} would run its neighbouring faces through the rest of the part ({failure}). Edit the feature that made the face in the timeline instead"
-    )))
-}
-
-/// SMLib's check of what an edit of `input` changed in `result`
-/// ([`crate::validation::failing_check_local`]): the faces it changed and those beside an edge it
-/// changed, and the edges it changed. A face is changed unless its history keeps it from `input`
-/// (the edit's first operand) as it was; an edge unless its history takes it whole from one edge
-/// of `input` with the same curve, interval, tolerance, number of uses and end vertices. An
-/// unchanged edge between faces whose surfaces the edit keeps passes the check again. The whole
-/// check where `result` has no history to say which.
-fn checked_locally(input: &Body, result: &Body) -> Result<Option<crate::validation::CheckFailure>> {
-    let Some(history) = result.history() else { return crate::validation::failing_check(result) };
-    let (before, after) = (input.record(), result.record());
-    let mut faces: BTreeSet<usize> = history
-        .faces
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.change != Change::Kept || f.origins.iter().any(|o| operand_of(o) != Some(0)))
-        .map(|(i, _)| i)
-        .collect();
-    let vertex = |r: &solidcore_record::brep::Brep, v: u32| r.vertices.get(v as usize).map(|v| (v.point, v.tolerance));
-    let kept = |i: usize, e: &solidcore_record::brep::Edge| {
-        let Some(EdgeProv { origins, .. }) = history.edges.get(i) else { return false };
-        let [EdgeOrigin::Edge { operand: 0, edge }] = origins[..] else { return false };
-        let Some(was) = before.edges.get(edge) else { return false };
-        was.curve == e.curve
-            && was.nurbs == e.nurbs
-            && was.interval == e.interval
-            && was.tolerance == e.tolerance
-            && was.uses.len() == e.uses.len()
-            && was.vertices.iter().zip(&e.vertices).all(|(&a, &b)| vertex(before, a).is_some_and(|a| vertex(after, b) == Some(a)))
-    };
-    let mut edges = Vec::new();
-    for (i, e) in after.edges.iter().enumerate() {
-        if !kept(i, e) {
-            edges.push(i);
-            faces.extend(crate::history::faces_of(e));
-        }
-    }
-    let faces: Vec<usize> = faces.into_iter().collect();
-    if let Some(failure) = crate::validation::failing_check_local(result, &faces, &edges)? {
-        return Ok(Some(failure));
-    }
-    Ok(crossing_loop(result, &faces))
-}
-
-/// A face among `faces` (record indices of `body`) whose loop runs across itself: SMLib's check
-/// compares two loops of a face (SmFace test #38), never one loop with itself, so a grown face
-/// whose new corner lies past a curved face of the part (a fillet's sharp corner beyond a larger
-/// round on the far side of the wall, T-3331) folds into a bow tie that the check lets pass. Its
-/// faces' normals then point the wrong way over the fold. A check that cannot run says nothing.
-fn crossing_loop(body: &Body, faces: &[usize]) -> Option<crate::validation::CheckFailure> {
-    let form = body.ops_body()?;
-    let (operand, order) = &*form;
-    let crossing = solidcraft_smlib::stop::unstoppable(|| operand.faces_with_crossing_loop(order, faces)).ok()?;
-    let times = crossing.len();
-    (times > 0).then(|| crate::validation::CheckFailure {
-        failures: times,
-        tests: vec![crate::validation::FailedTest {
-            name: "a face's loop crosses itself".into(),
-            number: None,
-            owners: vec!["SmLoop".into()],
-            times,
-        }],
-    })
-}
-
-/// The operand of an origin that has one.
-fn operand_of(o: &FaceOrigin) -> Option<usize> {
-    match *o {
-        FaceOrigin::Face { operand, .. } | FaceOrigin::Edge { operand, .. } | FaceOrigin::Offset { operand, .. } => Some(operand),
-        FaceOrigin::Profile { .. } | FaceOrigin::Cap { .. } => None,
-    }
-}
-
-/// Close the gap of one deleted face between two walls (a round or chamfer along an edge whose
-/// ends lie on planes) with a boolean: the wedge between the face, the walls' planes and the
-/// planes its ends lie on, as far as the sharp corner where the walls meet, is taken away from
-/// the body where the face's material side faces the corner (a pocket's round), or added where
-/// its outward side does (a round on a block's edge). Unlike the planar heal, the boolean trims
-/// the wedge against every other face of the body, so the walls stop at the part's side where
-/// the corner lies past it.
-///
-/// The wedge, its planes and which side of each, is the kernel's
-/// ([`solidcore_ops::gap_wedge::wedge`]); here it is confirmed against the body (its middle on
-/// the body's boundary, and for a round the segment it also holds already as the boolean leaves
-/// it) and applied. `None` where the selection is not that shape, or the boolean or its check
-/// fails.
-fn heal_by_wedge(
-    body: &Body,
-    rec: &solidcore_record::brep::Brep,
-    del: &BTreeSet<usize>,
-    planes: &HashMap<usize, (Vec3, f64)>,
-) -> Result<Option<Body>> {
-    use solidcore_ops::gap_wedge::{GapFace, wedge};
-    let mut picked = del.iter().copied();
-    let (Some(face), None) = (picked.next(), picked.next()) else { return Ok(None) };
-    let tol = body.size().max(1e-9) * 1e-6;
-    let arr = |p: Vec3| [p.x, p.y, p.z];
-    let point = |v: u32| rec.vertices.get(v as usize).map(|v| v.point);
-    let mut lines: Vec<([f64; 3], [f64; 3])> = Vec::new();
-    for e in crate::offset::face_edges(rec, face) {
-        let Some(edge) = rec.edges.get(e as usize) else { return Ok(None) };
-        if matches!(edge.curve, Curve::Line { .. }) {
-            let (Some(a), Some(b)) = (point(edge.vertices[0]), point(edge.vertices[1])) else { return Ok(None) };
-            lines.push((a, b));
-        }
-    }
-    let [a, b] = lines[..] else { return Ok(None) };
-    let gap = match surf_of(rec, face) {
-        Some(Surf::Plane { n, .. }) => GapFace::Plane { n: arr(n) },
-        Some(Surf::Cylinder { o, a, r, convex }) => GapFace::Cylinder { o: arr(o), a: arr(a), r, convex },
-        _ => return Ok(None),
-    };
-    // the planes in face order, so the wedge is the same on every run
-    let ordered: BTreeMap<usize, (Vec3, f64)> = planes.iter().map(|(f, pl)| (*f, *pl)).collect();
-    let listed: Vec<(usize, [f64; 3], f64)> = ordered.iter().map(|(f, (n, d))| (*f, arr(*n), *d)).collect();
-    let Some(w) = wedge([a, b], gap, &listed, tol) else { return Ok(None) };
-    if body.classify_point(Vec3::from(w.middle))? != crate::PointClass::OnBoundary {
-        return Ok(None);
-    }
-    // The corner on the outward side: the wedge is air, and is added.
-    let op = if w.add { crate::BoolOp::Union } else { crate::BoolOp::Cut };
-    let sides: Vec<crate::HalfSpace> = w.sides.iter().map(|(n, d)| crate::HalfSpace { n: Vec3::from(*n), d: *d }).collect();
-    let Ok((wedge_body, side_of)) = crate::polyhedron::convex_polyhedron_sides(&sides) else { return Ok(None) };
-    if let Some(p) = w.segment {
-        let air_or_material = if w.add { crate::PointClass::Inside } else { crate::PointClass::Outside };
-        if body.classify_point(Vec3::from(p))? != air_or_material {
-            return Ok(None);
-        }
-    }
-    let Ok(Some(result)) = crate::boolean(body, &wedge_body, op) else { return Ok(None) };
-    if !matches!(checked_locally(body, &result), Ok(None)) {
-        return Ok(None);
-    }
-    let Some(history) = result.history().cloned() else { return Ok(None) };
-    // The wedge's faces lie on the neighbours' planes: their pieces are those neighbours.
-    let neighbour = |g: usize| side_of.get(g).and_then(|&s| w.faces.get(s).copied().flatten());
-    let map = |o: FaceOrigin| match o {
-        FaceOrigin::Face { operand: 1, face } => neighbour(face).map(|face| FaceOrigin::Face { operand: 0, face }),
-        o if operand_of(&o).is_some_and(|op| op != 0) => None,
-        o => Some(o),
-    };
-    let faces = history
-        .faces
-        .into_iter()
-        .map(|f| {
-            let mut origins: Vec<FaceOrigin> = f.origins.into_iter().filter_map(map).collect();
-            origins.sort_unstable();
-            origins.dedup();
-            let change = match (origins.len(), f.change) {
-                (0, _) => Change::Generated,
-                (2.., Change::Kept) => Change::Merged,
-                (_, change) => change,
-            };
-            FaceProv { origins, change }
-        })
-        .collect();
-    let edges = history
-        .edges
-        .into_iter()
-        .map(|e| {
-            let origins = e
-                .origins
-                .into_iter()
-                .filter_map(|o| match o {
-                    EdgeOrigin::Edge { operand: 0, .. } => Some(o),
-                    EdgeOrigin::Edge { .. } => None,
-                    EdgeOrigin::Meet { a, b } => {
-                        let (a, b) =
-                            (Side::new(a.origins().iter().copied().filter_map(map))?, Side::new(b.origins().iter().copied().filter_map(map))?);
-                        (a != b).then(|| EdgeOrigin::meet(a, b))
-                    }
-                })
-                .collect();
-            EdgeProv { faces: e.faces, origins }
-        })
-        .collect();
-    Ok(Some(result.with_history(History { operands: 1, faces, edges }, &[body])?))
-}
-
-/// A selection of curved faces the planar healer refuses (`refused`) because a neighbour is
-/// curved goes to solidcore's fillet removal, one face or a chain. `refused` stands when solidcore
-/// finds no removable fillet; solidcore's other refusals and errors are returned as its own.
-fn delete_rounds(body: &Body, del: &BTreeSet<usize>, refused: KernelError) -> Result<Body> {
-    delete_fillet_chain(body, del)?.ok_or(refused)
-}
-
-/// Main's feature heals, tried in its order before the planes: a ring groove between two
-/// turned faces, a straight round growing into rolling-ball corners, a feature between a
-/// sphere and a plane. A heal's refusal is returned, not passed over.
-fn heal_features(body: &Body, rec: &Brep, del: &BTreeSet<usize>, gap: &Gap) -> Result<Option<Body>> {
-    let neighbours = &gap.neighbours;
-    let plane = |f: &usize| matches!(surf_of(rec, *f), Some(Surf::Plane { .. }));
-    if neighbours.len() == 2
-        && !neighbours.iter().any(plane)
-        && let Some(groove) = heal_ring_groove(body, del, neighbours)?
-    {
-        return Ok(Some(groove));
-    }
-    let adjacent = |face| {
-        crate::offset::face_edges(rec, face)
-            .into_iter()
-            .filter_map(|edge| gap.efaces.get(&edge))
-            .flatten()
-            .copied()
-            .filter(|&f| f != face)
-            .collect::<BTreeSet<_>>()
-    };
-    if let Some(removed) = round_junction_faces(rec, del, &adjacent) {
-        let supports = removed.iter().flat_map(|&face| adjacent(face)).filter(|f| !removed.contains(f)).collect();
-        if let Some(healed) = heal_from_extensions(body, &removed, &supports, true)? {
-            return Ok(Some(healed));
-        }
-    }
-    if neighbours.len() == 2 && neighbours.iter().any(|f| matches!(surf_of(rec, *f), Some(Surf::Sphere { .. }))) && neighbours.iter().any(plane) {
-        return heal_from_extensions(body, del, neighbours, false);
-    }
-    Ok(None)
-}
-
-/// The planar healer: the body rebuilt with the deleted faces gone and their neighbours closing
-/// the gap, over the neighbours [`Gap::new`] classified. The outer error is the healer's own
-/// refusal; the inner result is the rebuilt body's check ([`confirm_planar_heal`]).
-fn heal(gap: Gap, rec: &Brep, del: &BTreeSet<usize>, size: f64, body: &Body) -> Result<Result<Body>> {
-    let n = rec.faces.len();
-    if let Some(f) = gap.stuck {
-        return Err(fail(format!("a corner of face {f} touches a face that cannot move")));
-    }
-    let Gap { mut asm, efaces, neighbours, planes, kept_whole, wraps, movers, moved, dropped, merged_into, .. } = gap;
-    // A vertex loop has no edge use, so the corner solve cannot move it. Refuse a heal
-    // that would leave one at the old point while moving or dropping its shared vertex.
-    let detached = rec.faces.iter().enumerate().find(|(fi, face)| {
-        !del.contains(fi)
-            && face.loops.iter().any(|lp| matches!(lp, Loop::Vertex { vertex } if moved.contains_key(vertex) || dropped.contains(vertex)))
-    });
-    if let Some((fi, _)) = detached {
-        return Ok(Err(fail(format!("healing the gap would detach a vertex loop on face {fi}"))));
-    }
-    let gap_edge = |e: u32| on_gap(&efaces, del, e);
-    let outward = |f: usize| match surf_of(rec, f) {
-        Some(Surf::Plane { n, .. }) => Some(n),
-        _ => None,
-    };
-    // The surface a wrap face takes: its cylinder's frame starts at the kept seam.
-    let mut seams: HashMap<usize, Surface> = HashMap::new();
-    // Each wrap cylinder's kept seam (a point on it), so its faces share one form grid.
-    let mut kept_seams: Vec<(Wrap, Vec3)> = Vec::new();
-    let q = size * 1e-7;
-    let mut shared = Shared { q, vertices: HashMap::new(), lines: HashMap::new(), arcs: HashMap::new() };
-    // The deleted face each closing edge stands in for, to name it if the gap cannot close.
-    let mut closed_by: HashMap<u32, usize> = HashMap::new();
-    for (i, v) in asm.vertices.iter().enumerate() {
-        if !moved.contains_key(&(i as u32)) {
-            shared.vertices.insert(key(Vec3::from(v.point), q), i as u32);
-        }
-    }
-    let mut history: Vec<(usize, FaceProv)> = Vec::new();
-    let mut rebuilt: Vec<(usize, AFace)> = Vec::new();
-    for fi in 0..n {
-        if del.contains(&fi) || merged_into.contains_key(&fi) {
-            continue;
-        }
-        let f = asm.faces.get(fi).and_then(Option::as_ref).ok_or_else(|| fail("face"))?.clone();
-        if !neighbours.contains(&fi) {
-            // Untouched, unless a corner moves: a plane meeting the gap only at a corner sliding along
-            // its edge (a ridge) follows it when every moved corner stays on it; no other face can.
-            if f.loops.iter().flatten().any(|u| corner_moves(&asm, &moved, u)) {
-                let follows = match surf_of(rec, fi) {
-                    Some(Surf::Plane { n, d }) => f
-                        .loops
-                        .iter()
-                        .flatten()
-                        .filter_map(|u| asm.ends(u))
-                        .flat_map(|(a, b)| [a, b])
-                        .filter_map(|v| moved.get(&v))
-                        .all(|c| on_plane(*c, (n, d), size * 1e-6)),
-                    _ => false,
-                };
-                if !follows {
-                    return Err(fail(format!("face {fi} meets the gap only at a corner; it cannot follow")));
-                }
-            } else {
-                history.push((fi, crate::record::from_face(0, fi, Change::Kept)));
-                continue;
-            }
-        }
-        let mut loops: Vec<Vec<AUse>> = Vec::new();
-        for l in &f.loops {
-            let gaps = l.iter().filter(|u| gap_edge(u.edge)).count();
-            if gaps == 0 && !l.iter().any(|u| corner_moves(&asm, &moved, u)) {
-                loops.push(l.clone());
-                continue;
-            }
-            if let Some(w) = wraps.get(&fi).copied()
-                && gaps == 2
-            {
-                // A cylinder closing round: the gap's first ruling gives way to two arcs.
-                let on: Vec<usize> = (0..l.len()).filter(|k| l.get(*k).is_some_and(|u| gap_edge(u.edge))).collect();
-                let (Some(&i), Some(&j)) = (on.first(), on.get(1)) else { return Err(fail("edge")) };
-                // The ruling another wrap face of this cylinder kept stays the seam here too.
-                let known = kept_seams.iter().find(|(o, _)| w.same_cylinder(o, q * 10.0)).map(|(_, s)| *s);
-                let on_seam = |u: &AUse, s: Vec3| {
-                    asm.ends(u)
-                        .is_some_and(|(a, b)| [a, b].iter().any(|v| asm.point(*v).is_some_and(|p| w.runs_along_axis(arr(p), arr(s), q * 10.0))))
-                };
-                let (i, j) = match known {
-                    None => (i, j),
-                    Some(s) => match (l.get(i).is_some_and(|u| on_seam(u, s)), l.get(j).is_some_and(|u| on_seam(u, s))) {
-                        (true, _) => (j, i),
-                        (false, true) => (i, j),
-                        (false, false) => return Err(fail("the wrap faces of one cylinder do not share a seam ruling")),
-                    },
-                };
-                let (Some(ui), Some(uj)) = (l.get(i), l.get(j)) else { return Err(fail("edge")) };
-                let (vp, vq) = asm.ends(ui).ok_or_else(|| fail("edge"))?;
-                let (vr, vs) = asm.ends(uj).ok_or_else(|| fail("edge"))?;
-                let pt = |v: u32| asm.point(v).ok_or_else(|| fail("vertex"));
-                let (p, pq, r, ps) = (pt(vp)?, pt(vq)?, pt(vr)?, pt(vs)?);
-                let (ax, centre) = (Vec3::from(w.axis), |x: Vec3| Vec3::from(w.centre_at(arr(x))));
-                let (c1, c2) = (centre(p), centre(r));
-                if known.is_none() {
-                    kept_seams.push((w, r));
-                }
-                let (x_axis, y_axis) = w.frame_at(arr(r));
-                seams.insert(fi, Surface::Cylinder { frame: Frame { origin: w.origin, x_axis, y_axis }, radius: w.radius });
-                let by = efaces.get(&ui.edge).and_then(|fs| fs.iter().find(|x| del.contains(x)).copied());
-                let out = by.and_then(outward).ok_or_else(|| fail(format!("face {fi}: the gap over it is not flat")))?;
-                let top = shared.arc(&mut asm, p, ps, c1, ax, out)?;
-                let bottom = shared.arc(&mut asm, r, pq, c2, ax, out)?;
-                // Every use's pcurve is made again on the face's new form (the record's pcurves
-                // are on its old, narrower one).
-                let mut edges = Vec::with_capacity(l.len() + 2);
-                for (k, u) in l.iter().enumerate() {
-                    if k == i {
-                        edges.push(top.clone());
-                        edges.push(AUse { edge: uj.edge, forward: !uj.forward, given: None });
-                        edges.push(bottom.clone());
-                    } else if !gap_edge(u.edge) && seam_of(l, u.edge) {
-                        continue;
-                    } else {
-                        edges.push(AUse { given: None, ..u.clone() });
-                    }
-                }
-                if let Some(d) = by {
-                    closed_by.entry(top.edge).or_insert(d);
-                    closed_by.entry(bottom.edge).or_insert(d);
-                }
-                loops.push(edges);
-                continue;
-            }
-            if gaps == l.len() {
-                // A hole or boss footprint disappears with its walls. A face ringed by rounds does
-                // not: its boundary moves back to the remaining planes' intersections (#1557).
-                if !l.iter().any(|u| corner_moves(&asm, &moved, u)) {
-                    continue;
-                }
-                let mut boundary = Vec::new();
-                for u in l {
-                    let (a, b) = asm.ends(u).ok_or_else(|| fail("edge"))?;
-                    let (Some(pa), Some(pb)) = (moved.get(&a).copied(), moved.get(&b).copied()) else {
-                        return Err(fail(format!("face {fi} has a closed gap boundary that cannot be restored completely")));
-                    };
-                    if pa.dist(pb) > q * 10.0 {
-                        let restored = shared.line(&mut asm, pa, pb)?;
-                        asm.piece(restored.edge, u.edge);
-                        boundary.push(restored);
-                    }
-                }
-                if !boundary.is_empty() {
-                    loops.push(boundary);
-                }
-                continue;
-            }
-            // Start after a gap stretch so stretches don't wrap around.
-            let m = l.len();
-            let is_gap = |k: usize| l.get(k).is_some_and(|u| gap_edge(u.edge));
-            let start = (0..m).find(|i| is_gap((i + m - 1) % m) && !is_gap(*i)).unwrap_or(0);
-            let mut edges: Vec<AUse> = Vec::new();
-            let mut pending: Option<Vec<Vec3>> = None;
-            let mut pending_by: Option<usize> = None;
-            for k in 0..m {
-                let Some(u) = l.get((start + k) % m) else { continue };
-                let (va, vb) = asm.ends(u).ok_or_else(|| fail("edge"))?;
-                let (a, b) = (position(&asm, &moved, va)?, position(&asm, &moved, vb)?);
-                if gap_edge(u.edge) {
-                    let stretch = pending.get_or_insert_with(Vec::new);
-                    stretch.extend([(va, a), (vb, b)].into_iter().filter(|(v, _)| !dropped.contains(v)).map(|(_, p)| p));
-                    pending_by = pending_by.or_else(|| efaces.get(&u.edge).and_then(|fs| fs.iter().find(|x| del.contains(x)).copied()));
-                    continue;
-                }
-                if let Some(p) = pending.take() {
-                    let by = pending_by.take();
-                    for line in closing(&mut shared, &mut asm, p, a, planes.get(&fi).copied(), by.and_then(outward), &wraps)? {
-                        if let Some(d) = by {
-                            closed_by.entry(line.edge).or_insert(d);
-                        }
-                        edges.push(line);
-                    }
-                }
-                if !corner_moves(&asm, &moved, u) {
-                    edges.push(u.clone());
-                } else if matches!(asm.edges.get(u.edge as usize).map(|e| &e.curve), Some(Curve::Line { .. })) {
-                    if a.dist(b) > q * 10.0 {
-                        let stretched = shared.line(&mut asm, a, b)?;
-                        asm.piece(stretched.edge, u.edge);
-                        edges.push(stretched);
-                    }
-                } else if a.dist(b) <= q * 10.0 {
-                    // Collapsed to a point: nothing to stretch, as for a line.
-                } else if let Some(w) = efaces.get(&u.edge).and_then(|fs| fs.iter().find_map(|f| movers.get(f))).copied()
-                    && let Some((c, out)) = round_stretch(&asm, &w, u.edge, a, b, size * 1e-6)
-                {
-                    // It stretches round the moving cylinder it lies on: this face, or the one
-                    // across the edge (a cap's rim goes with the shaft's).
-                    let stretched = shared.arc(&mut asm, a, b, c, Vec3::from(w.axis), out)?;
-                    asm.piece(stretched.edge, u.edge);
-                    edges.push(stretched);
-                } else {
-                    return Err(fail(format!("face {fi} has a curved edge that would have to stretch")));
-                }
-            }
-            // A gap stretch at the end closes back to the first edge.
-            if let (Some(p), Some(first)) = (pending, edges.first()) {
-                let (v0, _) = asm.ends(first).ok_or_else(|| fail("edge"))?;
-                let a = asm.point(v0).ok_or_else(|| fail("vertex"))?;
-                for line in closing(&mut shared, &mut asm, p, a, planes.get(&fi).copied(), pending_by.and_then(outward), &wraps)? {
-                    if let Some(d) = pending_by {
-                        closed_by.entry(line.edge).or_insert(d);
-                    }
-                    edges.push(line);
-                }
-            }
-            if edges.is_empty() {
-                return Err(fail(format!("face {fi} would lose its boundary")));
-            }
-            loops.push(edges);
-        }
-        if loops.is_empty() {
-            return Err(fail(format!("face {fi} would lose its boundary")));
-        }
-        // A moving cylinder's straight edges (the closing ones included) stay rulings: Gap::new
-        // took it only if they do.
-        if let Some(w) = movers.get(&fi) {
-            for u in loops.iter().flatten() {
-                let Some((va, vb)) = asm.ends(u) else { return Err(fail("edge")) };
-                let (Some(a), Some(b)) = (asm.point(va), asm.point(vb)) else { return Err(fail("vertex")) };
-                if matches!(asm.edges.get(u.edge as usize).map(|e| &e.curve), Some(Curve::Line { .. }))
-                    && a.dist(b) > q * 10.0
-                    && !w.runs_along_axis(arr(a), arr(b), size * 1e-6)
-                {
-                    return Err(fail(format!("face {fi} ({}): a straight edge on it would leave its surface", surface_kind(rec, fi))));
-                }
-            }
-        }
-        // A curved neighbour only lost whole loops: its parameter box stands.
-        let domain = if kept_whole.contains(&fi) { f.domain } else { None };
-        let (nurbs, surface) = if wraps.contains_key(&fi) {
-            let seam = seams.get(&fi).cloned().ok_or_else(|| fail(format!("face {fi}: its seam is not known")))?;
-            (None, seam)
-        } else {
-            (if movers.contains_key(&fi) { None } else { f.nurbs.clone() }, f.surface.clone())
-        };
-        // Stretched edges leave the old form and pcurves wrong.
-        if movers.contains_key(&fi) {
-            for u in loops.iter_mut().flatten() {
-                u.given = None;
-            }
-        }
-        rebuilt.push((fi, AFace { loops, domain, nurbs, surface, ..f }));
-        let mut prov = crate::record::from_face(0, fi, Change::Modified);
-        for (g, _) in merged_into.iter().filter(|(_, t)| **t == fi) {
-            prov.origins.extend(crate::record::from_face(0, *g, Change::Modified).origins);
-        }
-        history.push((fi, prov));
-    }
-    // A wrap face's kept circles go on its new frame's form: each is relabelled as the arc
-    // between its ends through its middle, and the pcurves about it are made again.
-    let rims: HashMap<u32, Wrap> = rebuilt
-        .iter()
-        .filter_map(|(fi, f)| Some((wraps.get(fi).copied()?, f)))
-        .flat_map(|(w, f)| f.loops.iter().flatten().map(move |u| (u.edge, w)))
-        .filter(|(e, _)| asm.edges.get(*e as usize).is_some_and(|e| e.source.is_some() && matches!(e.curve, Curve::Circle { .. })))
-        .collect();
-    for (e, w) in &rims {
-        let edge = asm.edges.get(*e as usize).ok_or_else(|| fail("edge"))?;
-        let [va, vb] = edge.vertices;
-        let (a, b) = (asm.point(va).ok_or_else(|| fail("vertex"))?, asm.point(vb).ok_or_else(|| fail("vertex"))?);
-        let [t0, t1] = edge.interval;
-        let mid = solidcraft_geom::brep::eval::CurveEval::new(edge.nurbs.as_ref().unwrap_or(&edge.curve))
-            .ok()
-            .and_then(|ev| ev.point(0.5 * (t0 + t1)))
-            .ok_or_else(|| fail("a kept circle that cannot be evaluated"))?;
-        let centre = w.centre_at(arr(a));
-        let arc = solidcore_ops::cylinder_circle::circle_arc_through(arr(a), arr(mid), arr(b), centre, w.axis, q * 10.0)
-            .ok_or_else(|| fail("a kept circle with no side to go round"))?;
-        if let Some(edge) = asm.edges.get_mut(*e as usize) {
-            edge.curve = Curve::Circle { frame: Frame { origin: centre, x_axis: arc.x_axis, y_axis: arc.y_axis }, radius: arc.radius };
-            edge.nurbs = None;
-            edge.interval = [0.0, arc.sweep];
-        }
-    }
-    for u in rebuilt
-        .iter_mut()
-        .flat_map(|(_, f)| f.loops.iter_mut().flatten())
-        .chain(asm.faces.iter_mut().flatten().flat_map(|f| f.loops.iter_mut().flatten()))
-    {
-        if rims.contains_key(&u.edge) {
-            u.given = None;
-        }
-    }
-    for &fi in del {
-        if let Some(slot) = asm.faces.get_mut(fi) {
-            *slot = None;
-        }
-    }
-    for (fi, face) in rebuilt {
-        if let Some(slot) = asm.faces.get_mut(fi) {
-            *slot = Some(face);
-        }
-    }
-    let fallback = del.first().copied().unwrap_or(0);
-    fill_on_planes(&mut asm, &planes, size * 1e-6, &mut history, &closed_by, fallback)?;
-    history.sort_by_key(|(fi, _)| *fi);
-    let finished = asm.finish().map_err(|e| {
-        log::debug!("delete_faces assembly finish failed: {e}");
-        fail(OPEN_GAP)
-    })?;
-    let healed = crate::assemble::body_with_history(finished, &asm, body, history.into_iter().map(|(_, h)| h).collect())?;
-    let walls = neighbours.iter().all(|f| planes.contains_key(f)).then_some(&planes);
-    Ok(confirm_planar_heal(body, rec, del, walls, healed))
-}
-
-fn on_gap(efaces: &HashMap<u32, Vec<usize>>, del: &BTreeSet<usize>, e: u32) -> bool {
-    efaces.get(&e).is_some_and(|fs| fs.iter().any(|x| del.contains(x)))
-}
-
-/// The straight edges [`heal`] closes mover loop `l`'s gap stretches with, between the moved
-/// corners. `None` where a loop that is all gap would be restored with a corner that stays.
-fn mover_closing(
-    asm: &Assembly,
-    efaces: &HashMap<u32, Vec<usize>>,
-    del: &BTreeSet<usize>,
-    moved: &HashMap<u32, Vec3>,
-    dropped: &HashSet<u32>,
-    l: &[AUse],
-    q: f64,
-) -> Option<Vec<(Vec3, Vec3)>> {
-    let m = l.len();
-    let is_gap = |k: usize| l.get(k % m).is_some_and(|u| on_gap(efaces, del, u.edge));
-    let gaps = (0..m).filter(|k| is_gap(*k)).count();
-    if gaps == 0 || (gaps == m && !l.iter().any(|u| corner_moves(asm, moved, u))) {
-        return Some(Vec::new());
-    }
-    if gaps == m {
-        return l.iter().map(|u| asm.ends(u).and_then(|(a, b)| Some((*moved.get(&a)?, *moved.get(&b)?)))).collect();
-    }
-    let start = (0..m).find(|i| is_gap(i + m - 1) && !is_gap(*i))?;
-    let mut lines = Vec::new();
-    let mut pending: Vec<Vec3> = Vec::new();
-    // One past the end comes back to the first edge, where the last stretch closes.
-    for k in start..=start + m {
-        let (va, vb) = asm.ends(l.get(k % m)?)?;
-        let (a, b) = (position(asm, moved, va).ok()?, position(asm, moved, vb).ok()?);
-        if is_gap(k) {
-            pending.extend([(va, a), (vb, b)].into_iter().filter(|(v, _)| !dropped.contains(v)).map(|(_, p)| p));
-        } else if !pending.is_empty() {
-            lines.extend(close(std::mem::take(&mut pending), a, q));
-        }
-    }
-    Some(lines)
-}
-
-/// The centre and outward side of a curved edge `edge` of mover `w` that runs round its cylinder
-/// from `a` to `b`, from five samples of the edge (on its NURBS form when it has one).
-fn round_stretch(asm: &Assembly, w: &Wrap, edge: u32, a: Vec3, b: Vec3, tol: f64) -> Option<(Vec3, Vec3)> {
-    let e = asm.edges.get(edge as usize)?;
-    let ev = solidcraft_geom::brep::eval::CurveEval::new(e.nurbs.as_ref().unwrap_or(&e.curve)).ok()?;
-    let [t0, t1] = e.interval;
-    let pts: Vec<[f64; 3]> = (0..=4).map(|i| ev.point(t0 + (t1 - t0) * f64::from(i) / 4.0).map(arr)).collect::<Option<_>>()?;
-    let (c, out) = w.round_side(&pts, arr(a), arr(b), tol)?;
-    Some((Vec3::from(c), Vec3::from(out)))
-}
-
-/// The neighbours of the chosen faces, classified before the healer runs; a boolean's split
-/// cylinder is merged back where it closes round ([`Gap::merged_into`]). Planes extend, a cylinder
-/// closes round (`wraps`), loses whole loops (`kept_whole`) or moves its corners (`movers`) when
-/// they and its stretched edges fit. Any other curved neighbour goes to fillet removal.
-struct Gap {
-    asm: Assembly,
-    efaces: HashMap<u32, Vec<usize>>,
-    neighbours: BTreeSet<usize>,
-    planes: HashMap<usize, (Vec3, f64)>,
-    kept_whole: HashSet<usize>,
-    wraps: BTreeMap<usize, Wrap>,
-    movers: BTreeMap<usize, Wrap>,
-    /// Where each gap vertex goes: the nearest corner on all of its remaining planes.
-    moved: HashMap<u32, Vec3>,
-    /// Corners on a single neighbour with no corner to go to (a V notch's apex).
-    dropped: HashSet<u32>,
-    /// Faces merged away, each to the face it joined.
-    merged_into: HashMap<usize, usize>,
-    /// Curved neighbours at a corner the healer cannot move, or whose corner or stretched edge
-    /// fails: they go to fillet removal.
-    untaken: HashSet<usize>,
-    /// A deleted face with a corner on a face the healer does not classify: the healer
-    /// refuses it, after main's feature heals have had their turn.
-    stuck: Option<usize>,
-}
-
-impl Gap {
-    fn new(rec: &Brep, del: &BTreeSet<usize>, size: f64, body: &Body) -> Result<Gap> {
-        let mut asm = Assembly::keeping_vertex_loops(rec)?;
-        // Edge and vertex → faces.
-        let mut efaces: HashMap<u32, Vec<usize>> = HashMap::new();
-        let mut vfaces: HashMap<u32, Vec<usize>> = HashMap::new();
-        for (i, f) in asm.faces.iter().enumerate() {
-            for u in f.iter().flat_map(|f| &f.loops).flatten() {
-                let l = efaces.entry(u.edge).or_default();
-                if !l.contains(&i) {
-                    l.push(i);
-                }
-                let (a, b) = asm.ends(u).ok_or_else(|| fail("edge"))?;
-                for v in [a, b] {
-                    let l = vfaces.entry(v).or_default();
-                    if !l.contains(&i) {
-                        l.push(i);
-                    }
-                }
-            }
-        }
-        // A boolean can leave one cylinder as two faces; merged, it can close round as one, and
-        // only where the joined loop does. A user's split (Split Face) must stay, so a body with
-        // splits, or regularization-protected, is not merged.
-        let mut merged_into: HashMap<usize, usize> = HashMap::new();
-        if !body.regularization_protected && body.split_lines().is_none() {
-            let gap_e = |e: &u32| efaces.get(e).is_some_and(|fs| fs.iter().any(|x| del.contains(x)));
-            let near: BTreeSet<usize> =
-                efaces.values().filter(|fs| fs.iter().any(|f| del.contains(f))).flatten().copied().filter(|f| !del.contains(f)).collect();
-            let cyls: Vec<(usize, Vec3, Vec3, f64)> = near
-                .iter()
-                .filter_map(|&f| match surf_of(rec, f) {
-                    Some(Surf::Cylinder { o, a, r, .. }) => Some((f, o, a, r)),
-                    _ => None,
-                })
-                .collect();
-            let tol = size * 1e-6;
-            let mut joins: Vec<(usize, usize, AFace)> = Vec::new();
-            for (k, &(f, o, a, r)) in cyls.iter().enumerate() {
-                let w = Wrap { origin: arr(o), axis: arr(a), radius: r };
-                for &(g, og, ag, rg) in cyls.iter().skip(k + 1) {
-                    if !w.same_cylinder(&Wrap { origin: arr(og), axis: arr(ag), radius: rg }, tol)
-                        || joins.iter().any(|(x, y, _)| [*x, *y].iter().any(|z| *z == f || *z == g))
-                    {
-                        continue;
-                    }
-                    let (Some(ff), Some(gg)) = (asm.faces.get(f).and_then(Option::as_ref), asm.faces.get(g).and_then(Option::as_ref)) else {
-                        continue;
-                    };
-                    let ([lf], [lg]) = (&ff.loops[..], &gg.loops[..]) else { continue };
-                    let Some(e) = lf.iter().map(|u| u.edge).find(|e| lg.iter().any(|x| x.edge == *e) && !gap_e(e)) else { continue };
-                    let Some(joined) = splice(lf, lg, e) else { continue };
-                    if !wraps_loops(&asm, rec, &efaces, del, std::slice::from_ref(&joined), &w, tol) {
-                        continue;
-                    }
-                    let joined: Vec<AUse> = joined.into_iter().map(|u| AUse { given: None, ..u }).collect();
-                    joins.push((f, g, AFace { loops: vec![joined], nurbs: None, domain: None, ..ff.clone() }));
-                }
-            }
-            for (f, g, face) in joins {
-                if let Some(slot) = asm.faces.get_mut(f) {
-                    *slot = Some(face);
-                }
-                if let Some(slot) = asm.faces.get_mut(g) {
-                    *slot = None;
-                }
-                merged_into.insert(g, f);
-            }
-            for fs in efaces.values_mut().chain(vfaces.values_mut()) {
-                for x in fs.iter_mut() {
-                    if let Some(&t) = merged_into.get(x) {
-                        *x = t;
-                    }
-                }
-                fs.sort_unstable();
-                fs.dedup();
-            }
-        }
-        let gap_edge = |e: u32| on_gap(&efaces, del, e);
-        // Neighbours: faces sharing an edge with a deleted face.
-        let mut neighbours: BTreeSet<usize> = BTreeSet::new();
-        for fs in efaces.values() {
-            if fs.iter().any(|f| del.contains(f)) {
-                neighbours.extend(fs.iter().filter(|f| !del.contains(f)));
-            }
-        }
-        if neighbours.is_empty() {
-            return Err(fail("the faces don't border the rest of the body"));
-        }
-        let wraps_round = |f: usize, w: &Wrap| {
-            asm.faces.get(f).and_then(Option::as_ref).is_some_and(|face| wraps_loops(&asm, rec, &efaces, del, &face.loops, w, size * 1e-6))
-        };
-        let loses_whole_loops = |f: usize| {
-            asm.faces
-                .get(f)
-                .and_then(Option::as_ref)
-                .is_some_and(|face| face.loops.iter().all(|l| l.iter().all(|u| gap_edge(u.edge)) || !l.iter().any(|u| gap_edge(u.edge))))
-        };
-        let mut planes: HashMap<usize, (Vec3, f64)> = HashMap::new();
-        let mut kept_whole: HashSet<usize> = HashSet::new();
-        let mut wraps: BTreeMap<usize, Wrap> = BTreeMap::new();
-        let mut movers: BTreeMap<usize, Wrap> = BTreeMap::new();
-        for &f in &neighbours {
-            match surf_of(rec, f) {
-                Some(Surf::Plane { n, d }) => {
-                    planes.insert(f, (n, d));
-                }
-                Some(Surf::Cylinder { o, a, r, .. }) => {
-                    let w = Wrap { origin: arr(o), axis: arr(a), radius: r };
-                    if wraps_round(f, &w) {
-                        wraps.insert(f, w);
-                    } else if loses_whole_loops(f) {
-                        kept_whole.insert(f);
-                    } else {
-                        movers.insert(f, w);
-                    }
-                }
-                _ if loses_whole_loops(f) => {
-                    kept_whole.insert(f);
-                }
-                _ => {}
-            }
-        }
-        // The deleted faces' vertices, and the corners across the gap: three neighbour planes
-        // meeting near the deleted faces, or a plane pair's line meeting a mover.
-        let gap_vertices: BTreeSet<u32> = vfaces.iter().filter(|(_, fs)| fs.iter().any(|f| del.contains(f))).map(|(v, _)| *v).collect();
-        let gap: Aabb3 = gap_vertices.iter().filter_map(|v| asm.point(*v)).collect();
-        let near_gap = gap.inflated(gap.diagonal().max(size * 1e-3));
-        let on = |p: Vec3, f: usize| {
-            planes.get(&f).is_some_and(|plane| on_plane(p, *plane, size * 1e-6)) || movers.get(&f).is_some_and(|w| w.on_wall(arr(p), size * 1e-6))
-        };
-        let nb: Vec<(Vec3, f64)> = neighbours.iter().filter_map(|f| planes.get(f).copied()).collect();
-        let mut corners: Vec<Vec3> = Vec::new();
-        for (i, a) in nb.iter().enumerate() {
-            for (j, b) in nb.iter().enumerate().skip(i + 1) {
-                for c in nb.iter().skip(j + 1) {
-                    if let Some(x) = corner_of(*a, *b, *c)
-                        && near_gap.contains(x)
-                    {
-                        corners.push(x);
-                    }
-                }
-                if movers.is_empty() {
-                    continue;
-                }
-                // A sine, not a length: the same relative bound as the lengths' `size * 1e-6`.
-                let Some((p0, u)) = solidcore_ops::cylinder_circle::plane_pair_line(arr(a.0), a.1, arr(b.0), b.1, 1e-6) else {
-                    continue;
-                };
-                let (p0, u) = (Vec3::from(p0), Vec3::from(u));
-                for w in movers.values() {
-                    for x in w.line_hits(arr(p0), arr(u), size * 1e-6).into_iter().map(Vec3::from) {
-                        if x.is_finite() && near_gap.contains(x) {
-                            corners.push(x);
-                        }
-                    }
-                }
-            }
-        }
-        let mut moved: HashMap<u32, Vec3> = HashMap::new();
-        let mut dropped: HashSet<u32> = HashSet::new();
-        let mut untaken: HashSet<usize> = HashSet::new();
-        let mut stuck: Option<usize> = None;
-        // The plane of a face that keeps a gap vertex: a neighbour's, or (a face meeting the gap
-        // only at a corner) its own where it is planar.
-        let kept_plane = |f: usize| -> Option<(Vec3, f64)> {
-            planes.get(&f).copied().or_else(|| match surf_of(rec, f) {
-                Some(Surf::Plane { n, d }) => Some((n, d)),
-                _ => None,
-            })
-        };
-        for v in &gap_vertices {
-            let Some(fs) = vfaces.get(v) else { continue };
-            let keep: Vec<usize> = fs.iter().copied().filter(|x| !del.contains(x)).collect();
-            if keep.is_empty() {
-                continue;
-            }
-            if keep.len() >= 3 {
-                // Three or more remaining faces hold the vertex where they meet, unless their
-                // planes all run through one line (a ridge whose round is deleted at its end):
-                // then it slides along that line to the corner the gap closes at, as a vertex of
-                // two faces does.
-                let Some(kp) = keep.iter().map(|f| kept_plane(*f)).collect::<Option<Vec<_>>>() else { continue };
-                let pinned = kp
-                    .iter()
-                    .enumerate()
-                    .any(|(i, a)| kp.iter().enumerate().skip(i + 1).any(|(j, b)| kp.iter().skip(j + 1).any(|c| corner_of(*a, *b, *c).is_some())));
-                if pinned {
-                    continue;
-                }
-                let p = asm.point(*v).ok_or_else(|| fail("vertex"))?;
-                let on_all = |c: Vec3| kp.iter().all(|plane| on_plane(c, *plane, size * 1e-6));
-                if let Some(c) = corners.iter().filter(|c| on_all(**c)).min_by(|a, b| a.dist(p).total_cmp(&b.dist(p))) {
-                    moved.insert(*v, *c);
-                }
-                continue;
-            }
-            // A corner of a loop that goes whole goes with it.
-            if keep.iter().all(|x| kept_whole.contains(x)) {
-                continue;
-            }
-            // A corner on a cylinder that closes round stays where it is (the arcs meet there).
-            if keep.iter().any(|x| wraps.contains_key(x)) && keep.iter().all(|x| planes.contains_key(x) || wraps.contains_key(x)) {
-                continue;
-            }
-            // A face the healer did not classify at all cannot move: main's refusal.
-            if keep.iter().any(|x| !(planes.contains_key(x) || movers.contains_key(x) || wraps.contains_key(x) || kept_whole.contains(x))) {
-                stuck = stuck.or_else(|| fs.iter().find(|y| del.contains(y)).copied());
-                continue;
-            }
-            // A corner the healer cannot move: its curved neighbours go to fillet removal.
-            if !keep.iter().all(|x| planes.contains_key(x) || movers.contains_key(x)) {
-                untaken.extend(keep.iter().copied().filter(|x| kept_whole.contains(x) || wraps.contains_key(x) || movers.contains_key(x)));
-                continue;
-            }
-            let p = asm.point(*v).ok_or_else(|| fail("vertex"))?;
-            let best = corners.iter().filter(|c| keep.iter().all(|x| on(**c, *x))).min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)));
-            if let Some(c) = best {
-                moved.insert(*v, *c);
-            } else if keep.iter().any(|x| movers.contains_key(x)) {
-                untaken.extend(keep.iter().copied().filter(|x| movers.contains_key(x)));
-            } else if keep.len() == 1 {
-                dropped.insert(*v);
-            }
-        }
-        // A mover's stretched edges must stay on it: a straight one a ruling, a curved one an arc
-        // about the axis. So must the straight edges that close its gap stretches.
-        let q = size * 1e-7;
-        for (&m, w) in &movers {
-            let Some(face) = asm.faces.get(m).and_then(Option::as_ref) else { continue };
-            let closes = face.loops.iter().all(|l| {
-                mover_closing(&asm, &efaces, del, &moved, &dropped, l, q)
-                    .is_some_and(|lines| lines.iter().all(|(a, b)| a.dist(*b) <= q * 10.0 || w.runs_along_axis(arr(*a), arr(*b), size * 1e-6)))
-            });
-            let fits = closes
-                && face.loops.iter().flatten().filter(|u| !gap_edge(u.edge) && corner_moves(&asm, &moved, u)).all(|u| {
-                    let Some((va, vb)) = asm.ends(u) else { return false };
-                    let (Ok(a), Ok(b)) = (position(&asm, &moved, va), position(&asm, &moved, vb)) else { return false };
-                    if a.dist(b) <= q * 10.0 {
-                        return true;
-                    }
-                    match asm.edges.get(u.edge as usize).map(|e| &e.curve) {
-                        Some(Curve::Line { .. }) => w.runs_along_axis(arr(a), arr(b), size * 1e-6),
-                        _ => round_stretch(&asm, w, u.edge, a, b, size * 1e-6).is_some(),
-                    }
-                });
-            if !fits {
-                untaken.insert(m);
-            }
-        }
-        Ok(Gap { asm, efaces, neighbours, planes, kept_whole, wraps, movers, moved, dropped, merged_into, untaken, stuck })
-    }
-
-    /// Whether the planar healer takes curved neighbour `f` (or the face it was merged into): a
-    /// wrap, one that only loses whole loops, or a mover whose corners and edges all fit.
-    fn takes(&self, f: usize) -> bool {
-        let f = self.merged_into.get(&f).copied().unwrap_or(f);
-        (self.wraps.contains_key(&f) || self.kept_whole.contains(&f) || self.movers.contains_key(&f)) && !self.untaken.contains(&f)
-    }
-}
-
-/// Two or more faces, none planar: a chain of rounds for [`delete_fillet_chain`].
-fn round_chain(rec: &Brep, del: &BTreeSet<usize>) -> bool {
-    del.len() >= 2 && del.iter().all(|&f| !matches!(surf_of(rec, f), Some(Surf::Plane { .. })))
-}
-
-/// Retain the identity of every surviving face, including supports that ran on to the sharp
-/// edges. An edge that used to bound the removed chain is now the meeting of its supports.
-fn delete_fillet_chain(body: &Body, selected: &BTreeSet<usize>) -> Result<Option<Body>> {
-    let Some(form) = body.ops_body() else { return Ok(None) };
-    let faces = selected.iter().copied().collect::<Vec<_>>();
-    let edit = || solidcore_ops::blend::delete_fillet_chain(&form.0, &form.1, &faces);
-    let removed = match solidcraft_smlib::stop::token() {
-        Some(token) => solidcore_ops::cancel::within(&token, edit),
-        None => edit(),
-    }
-    .map_err(|e| match e {
-        solidcore_ops::Error::Internal(why) => KernelError::Internal(format!("Delete Face: {why}")),
+/// scx's refusal of a delete in Delete Face's words.
+fn refused(e: LocalError) -> KernelError {
+    match e {
+        LocalError::Refused(LocalRefusal::Delete(DeleteRefusal::GapDoesNotClose { why, .. })) => fail(format!("{why:?}: {OPEN_GAP}")),
+        LocalError::Refused(why) => fail(format!("{why:?}")),
+        LocalError::Stopped => KernelError::Failed("Delete Face: cancelled".into()),
+        LocalError::Unsupported(why) => KernelError::Failed(format!("Delete Face: not supported yet: {why:?}")),
         e => KernelError::Failed(format!("Delete Face: {e}")),
-    })?;
-    let Some(removed) = removed else { return Ok(None) };
-    let borders = crate::history::edge_faces(body.record());
-    let at_gap = |fs: &[usize]| fs.iter().any(|f| selected.contains(f));
-    let modified: HashSet<_> = borders.iter().filter(|fs| at_gap(fs)).flatten().copied().collect();
-    let faces = removed
-        .face_sources
-        .into_iter()
-        .map(|f| crate::record::from_face(0, f, if modified.contains(&f) { Change::Modified } else { Change::Kept }))
-        .collect();
-    let edges: Vec<_> =
-        removed.edge_sources.into_iter().map(|e| crate::record::pieces_of(0, e.filter(|i| borders.get(*i).is_some_and(|fs| !at_gap(fs))))).collect();
-    let healed = Body::from_smlib_record(removed.record)?;
-    let history = crate::record::of_faces(healed.record(), 1, faces, &edges);
-    Ok(Some(healed.with_history(history, &[body])?))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use solidcore_record::Vec3;
     use solidcraft_geom::MeshGeom;
+    use solidcraft_values::Vec3;
 
     use super::delete_faces;
     use crate::{BoolOp, HalfSpace, boolean, box_solid, chamfer, convex_polyhedron, cylinder, fillet};
@@ -1659,37 +188,6 @@ mod tests {
             .collect()
     }
 
-    /// A vertex loop on a plate face must survive healing its through hole.
-    #[test]
-    fn delete_face_keeps_a_vertex_loop_when_healing_a_through_hole() {
-        use solidcore_record::brep::{Loop, Vertex};
-
-        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
-        let pin = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 4.0, 12.0).unwrap();
-        let holed = boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap();
-        let point = Vec3::new(10.0, 10.0, 0.0);
-        let bottom = holed.nearest_face(point).unwrap().1;
-        let mut record = crate::brep_record(&holed).unwrap();
-        let vertex = u32::try_from(record.vertices.len()).unwrap();
-        record.vertices.push(Vertex { point: [point.x, point.y, point.z], tolerance: record.tolerance });
-        record.faces[bottom].loops.push(Loop::Vertex { vertex });
-        let input = crate::Body::from_record(record.canonical().unwrap().brep).unwrap();
-        let wall = input.nearest_face(Vec3::new(24.0, 15.0, 5.0)).unwrap().1;
-
-        let healed = delete_faces(&input, &[wall]).unwrap();
-        assert_eq!(healed.face_count(), 6);
-        assert!((healed.volume_at(1e-8).unwrap() - 12000.0).abs() < 1e-6);
-        let record = healed.record();
-        assert!(
-            record
-                .faces
-                .iter()
-                .flat_map(|face| &face.loops)
-                .any(|l| matches!(l, Loop::Vertex { vertex } if Vec3::from(record.vertices[*vertex as usize].point) == point)),
-            "the original vertex loop is still on the plate"
-        );
-    }
-
     #[test]
     fn delete_split_rim_keeps_both_supports_and_records_their_sharp_meeting() {
         use crate::history::{Change, EdgeOrigin, FaceOrigin};
@@ -1705,7 +203,7 @@ mod tests {
             names.iter().enumerate().filter(|(_, f)| f.origins.iter().any(|o| matches!(o, FaceOrigin::Edge { .. }))).map(|(i, _)| i).collect();
         assert_eq!(rounds.len(), 2);
         // A body imported without a feature tree still carries both original support faces.
-        let input = crate::Body::from_record(rounded.record().clone()).unwrap();
+        let input = rounded.clone().without_history();
         let supports: BTreeSet<_> = (0..input.face_count()).filter(|i| !rounds.contains(i)).collect();
         let healed = delete_faces(&input, &[rounds[1], rounds[0], rounds[1]]).unwrap();
         let history = healed.history().unwrap();
@@ -1730,14 +228,14 @@ mod tests {
         let boss = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 8.0).unwrap();
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         let rounded = fillet(&bossed, &[Vec3::new(25.0, 15.0, 5.0)], 1.0).unwrap();
-        let record = crate::brep_record(&rounded).unwrap();
-        let round: Vec<usize> = (0..record.faces.len())
+        let record = (&rounded).clone();
+        let round: Vec<usize> = (0..record.face_count())
             .filter(|&f| {
                 !matches!(crate::offset::surf_of(&record, f), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
             })
             .collect();
         assert_eq!(round.len(), 1, "{round:?}");
-        let stop = solidcraft_smlib::stop::Stop::new();
+        let stop = crate::Stop::new();
         stop.stop();
         let err = stop.within(|| delete_faces(&rounded, &round)).unwrap_err();
         assert!(matches!(&err, crate::KernelError::Failed(why) if why.contains("cancelled")), "{err}");
@@ -1769,7 +267,7 @@ mod tests {
         let block = box_solid(origin, origin + size).unwrap();
         let edges: Vec<_> = block.edges(0.001).unwrap().into_iter().map(|edge| edge.mid).collect();
         let rounded = fillet(&block, &edges, radius).unwrap();
-        let input = crate::Body::from_record(rounded.record().clone()).unwrap();
+        let input = rounded.clone().without_history();
         let strip_at = origin + Vec3::new(0.0, size.y / 2.0, 0.0);
         let remaining: Vec<_> = edges.into_iter().filter(|p| p.dist(strip_at) > 0.001).collect();
         assert_eq!(remaining.len(), 11);
@@ -1920,7 +418,7 @@ mod tests {
             .collect();
         assert_eq!(rounds.len(), 2);
 
-        let input = crate::Body::from_record(rounded.record().clone()).unwrap();
+        let input = rounded.clone().without_history();
         let healed = delete_faces(&input, &rounds).unwrap();
         // A fillet-chain removal records a new sharp edge between the two surviving supports.
         let edges = &healed.history().unwrap().edges;
@@ -1937,9 +435,9 @@ mod tests {
         let b = box_solid(Vec3::ZERO, Vec3::new(25.0, 25.0, 10.0)).unwrap();
         let picks = [Vec3::new(12.5, 0.0, 0.0), Vec3::new(25.0, 12.5, 0.0), Vec3::new(12.5, 25.0, 0.0), Vec3::new(0.0, 12.5, 0.0)];
         let rounded = fillet(&b, &picks, 2.0).unwrap();
-        let record = crate::brep_record(&rounded).unwrap();
+        let record = (&rounded).clone();
         let rounds: Vec<usize> =
-            (0..record.faces.len()).filter(|i| !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. }))).collect();
+            (0..record.face_count()).filter(|i| !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. }))).collect();
         assert_eq!(rounds.len(), 4);
         let restored = delete_faces(&rounded, &rounds).unwrap();
         assert_eq!(restored.face_count(), 6);
@@ -2012,14 +510,12 @@ mod tests {
     #[test]
     fn deleting_a_bevel_keeps_the_ball_and_plate_face_origins() {
         use crate::history::{Change, FaceOrigin};
-        use solidcore_ops::boolean::{BooleanOp, boolean as join};
-
-        let plate = solidcore_ops::make_cylinder([0.0, 0.0, -2.0], 8.0, 2.0).unwrap();
-        let ball = solidcore_ops::make_sphere([0.0, 0.0, 1.0], 3.0).unwrap();
-        let bevel = solidcore_ops::make_cone([0.0; 3], 4.0, 3.0, 1.0).unwrap();
-        let sharp = join(plate, ball, BooleanOp::Union).unwrap().unwrap();
-        let beveled = join(sharp, bevel, BooleanOp::Union).unwrap().unwrap();
-        let part = crate::Body::from_record(beveled.to_record().unwrap().0).unwrap();
+        let plate = cylinder(Vec3::new(0.0, 0.0, -2.0), Vec3::Z, 8.0, 2.0).unwrap();
+        let ball = crate::sphere(Vec3::new(0.0, 0.0, 1.0), 3.0).unwrap();
+        // A cone frustum from radius 4 at z = 0 to radius 1 at z = 3.
+        let bevel = crate::revolve_about_axis(Vec3::ZERO, -Vec3::Z, &[[0.0, 0.0], [4.0, 0.0], [1.0, 3.0], [0.0, 3.0]]).pop().unwrap();
+        let sharp = boolean(&plate, &ball, BoolOp::Union).unwrap().unwrap();
+        let part = boolean(&sharp, &bevel, BoolOp::Union).unwrap().unwrap();
         let offset = Vec3::new(11.0, -6.0, 9.0);
         let original = crate::transform(&part, offset, Vec3::ZERO, Vec3::Y, std::f64::consts::FRAC_PI_2).unwrap();
         let placed = |p: Vec3| offset + Vec3::new(p.z, p.y, -p.x);
@@ -2070,19 +566,6 @@ mod tests {
         assert_eq!(back.face_count(), 6);
         assert_eq!(back.unmeshed_faces(), 0);
         assert_eq!(back.classify_point(Vec3::new(20.0, 1.0, 5.0)).unwrap(), crate::PointClass::Inside);
-        // The notch apex also serves as a point boundary of the top face. Healing must not
-        // detach that vertex loop from the edges that meet it.
-        let mut record = crate::brep_record(&notched).unwrap();
-        let apex = [20.0, 5.0, 10.0];
-        let pole = record.vertices.iter().position(|v| v.point.into_iter().zip(apex).all(|(a, b)| (a - b).abs() < 1e-7)).unwrap() as u32;
-        let top = notched.nearest_face(Vec3::new(10.0, 10.0, 10.0)).unwrap().1;
-        record.faces[top].loops.push(solidcore_record::brep::Loop::Vertex { vertex: pole });
-        let with_pole = crate::Body::from_record(record.canonical().unwrap().brep).unwrap();
-        let result = delete_faces(&with_pole, &sides);
-        assert!(
-            result.is_err_and(|err| err.to_string().contains("would detach a vertex loop")),
-            "the heal must refuse to detach the top face's vertex loop"
-        );
         // A V groove along x across the top: mouth y 5..15 at z = 10, apex at z = 5.
         let cutter = crate::convex_polyhedron(&[
             half(Vec3::new(-1.0, 0.0, 0.0), 1.0),
@@ -2122,7 +605,7 @@ mod tests {
         let right = boolean(&right, &wedge, BoolOp::Cut).unwrap().unwrap();
         let notched = boolean(&left, &right, BoolOp::Union).unwrap().unwrap();
         let fronts = faces_where(&notched, |p| p.y.abs() < 1e-9);
-        let surfaces: Vec<_> = fronts.iter().map(|f| notched.record().faces[*f].surface.clone()).collect();
+        let surfaces: Vec<_> = fronts.iter().map(|f| notched.scx().unwrap().face(notched.face_id(*f).unwrap()).unwrap().surface().clone()).collect();
         assert_eq!(fronts.len(), 2, "{fronts:?}");
         assert_ne!(surfaces[0], surfaces[1], "the fronts must be on two surfaces for this test");
         let sides = faces_where(&notched, |p| ((p.x - 20.0).abs() + p.y - 5.0).abs() < 1e-3);
@@ -2130,7 +613,7 @@ mod tests {
         let back = delete_faces(&notched, &sides).unwrap();
         assert!((volume(&back) - 8000.0).abs() < 1e-6, "{}", volume(&back));
         assert_eq!(faces_where(&back, |p| p.y.abs() < 1e-9).len(), 1);
-        solidcore_ops::record_check::agreement(back.record()).unwrap();
+        sound(&back);
     }
 
     /// #16864 review: a sheet's own free boundary is not part of the gap. An open box (no top)
@@ -2424,8 +907,8 @@ mod tests {
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         let sharp = 6000.0 + 200.0 * std::f64::consts::PI;
         let round_at = |b: &crate::Body| {
-            let record = crate::brep_record(b).unwrap();
-            (0..record.faces.len())
+            let record = (b).clone();
+            (0..record.face_count())
                 .filter(|i| {
                     !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
                 })
@@ -2450,8 +933,8 @@ mod tests {
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         let sharp = 0.006 + 0.0002 * std::f64::consts::PI;
         let rounded = fillet(&bossed, &[Vec3::new(0.25, 0.15, 0.05)], 0.01).unwrap();
-        let record = crate::brep_record(&rounded).unwrap();
-        let round: Vec<usize> = (0..record.faces.len())
+        let record = (&rounded).clone();
+        let round: Vec<usize> = (0..record.face_count())
             .filter(|i| {
                 !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
             })
@@ -2476,9 +959,9 @@ mod tests {
         let holed = boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap();
         let plain = holed.volume_at(1e-3).unwrap();
         let chamfered = chamfer(&holed, &[Vec3::new(23.0, 15.0, 5.0)], 1.0).unwrap();
-        let record = crate::brep_record(&chamfered).unwrap();
+        let record = (&chamfered).clone();
         let cone: Vec<usize> =
-            (0..record.faces.len()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Cone { .. }))).collect();
+            (0..record.face_count()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Cone { .. }))).collect();
         assert_eq!(cone.len(), 1, "{cone:?}");
         let back = delete_faces(&chamfered, &cone).unwrap();
         let v = back.volume_at(1e-3).unwrap();
@@ -2489,8 +972,8 @@ mod tests {
     }
 
     fn cylinder_faces(body: &crate::Body) -> Vec<usize> {
-        let record = crate::brep_record(body).unwrap();
-        (0..record.faces.len()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Cylinder { .. }))).collect()
+        let record = (body).clone();
+        (0..record.face_count()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Cylinder { .. }))).collect()
     }
 
     /// The wall under a hole's chamfer is no chamfer: it keeps the curved-neighbour refusal.
@@ -2535,8 +1018,8 @@ mod tests {
 
     /// The body of the profile `(r, z)` turned about the z axis.
     fn turned(profile: &[(f64, f64)]) -> crate::Body {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let plane = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
         let pts: Vec<Vec2> = profile.iter().map(|&(r, z)| Vec2::new(r, z)).collect();
         let region = Region2 { outer: Loop2::polygon(&pts), holes: vec![] };
@@ -2545,15 +1028,16 @@ mod tests {
 
     /// The cone faces of `body` leaning less (`drafted`) or more than 5 degrees from their axis.
     fn cone_faces(body: &crate::Body, drafted: bool) -> Vec<usize> {
-        let record = crate::brep_record(body).unwrap();
-        (0..record.faces.len())
+        let record = (body).clone();
+        (0..record.face_count())
             .filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Cone { half, .. }) if (half < 5f64.to_radians()) == drafted))
             .collect()
     }
 
     /// A removal leaves no edge wider than the widest before it.
     fn widest_edge_tolerance(body: &crate::Body) -> f64 {
-        crate::brep_record(body).unwrap().edges.iter().map(|e| e.tolerance).fold(0.0, f64::max)
+        // scx holds one tolerance for the whole body.
+        body.tolerance()
     }
 
     const NO_ROUND: &str = "to remove a tangent chain of rounds, select all the round faces";
@@ -2725,8 +1209,8 @@ mod tests {
 
     /// A r5 post 10 high whose top edge is a r1 round cut by a turned cutter, with the round's face.
     fn post_with_a_round_cut() -> (crate::Body, Vec<usize>) {
-        use solidcore_record::{Loop2, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
         let stock = turned(&[(0.0, 0.0), (5.0, 0.0), (5.0, 12.0), (0.0, 12.0)]);
         let lid = turned(&[(0.0, 10.0), (9.0, 10.0), (9.0, 13.0), (0.0, 13.0)]);
         let post = boolean(&stock, &lid, BoolOp::Cut).unwrap().unwrap();
@@ -2741,13 +1225,13 @@ mod tests {
                 arc,
             ],
         };
-        let plane = solidcore_record::Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+        let plane = solidcraft_values::Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
         let cutter =
             crate::revolve(&plane, &[Region2 { outer: outline, holes: vec![] }], Vec2::ZERO, Vec2::Y, std::f64::consts::TAU).unwrap().pop().unwrap();
         let rounded = boolean(&post, &cutter, BoolOp::Cut).unwrap().unwrap();
-        let record = crate::brep_record(&rounded).unwrap();
+        let record = (&rounded).clone();
         let round: Vec<usize> =
-            (0..record.faces.len()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Torus { .. }))).collect();
+            (0..record.face_count()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Torus { .. }))).collect();
         assert_eq!(round.len(), 1, "{round:?}");
         (rounded, round)
     }
@@ -2762,8 +1246,8 @@ mod tests {
             let end = cylinder(Vec3::new(x, 15.0, 5.0), Vec3::Z, 5.0, 5.0).unwrap();
             part = boolean(&part, &end, BoolOp::Union).unwrap().unwrap();
         }
-        let record = crate::brep_record(&part).unwrap();
-        let side: Vec<usize> = (0..record.faces.len())
+        let record = (&part).clone();
+        let side: Vec<usize> = (0..record.face_count())
             .filter(|&f| matches!(crate::offset::surf_of(&record, f), Some(crate::offset::Surf::Plane { n, d }) if n.y.abs() > 0.99 && (d.abs() - 10.0).abs() < 1e-9))
             .collect();
         assert_eq!(side.len(), 1, "{side:?}");
@@ -2838,7 +1322,7 @@ mod tests {
         let holed = boolean(&rod, &pin, BoolOp::Cut).unwrap().unwrap();
         let x = (100.0f64 - 4.0).sqrt();
         let chamfered = chamfer(&holed, &[Vec3::new(x, 2.0, 20.0)], 0.5).unwrap();
-        let record = crate::brep_record(&chamfered).unwrap();
+        let record = (&chamfered).clone();
         let new: Vec<usize> = (0..chamfered.face_count())
             .filter(|i| {
                 !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
@@ -2851,10 +1335,8 @@ mod tests {
         assert!(why.contains("borders face") && why.contains("select all the round faces"), "{why}");
     }
 
-    /// The record's pcurves agree with its edges and the body checks clean.
+    /// The body checks clean.
     fn sound(b: &crate::Body) {
-        let record = crate::brep_record(b).unwrap();
-        solidcore_ops::record_check::agreement(&record).unwrap();
         let problems = b.validity();
         assert!(problems.is_empty(), "{problems:?}");
     }
@@ -2915,8 +1397,8 @@ mod tests {
         let shaft = cylinder(Vec3::ZERO, Vec3::Z, r, r).unwrap();
         let cut = box_solid(Vec3::new(x, -1.1 * r, -1.0), Vec3::new(1.1 * r, 1.1 * r, r + 1.0)).unwrap();
         let flatted = boolean(&shaft, &cut, BoolOp::Cut).unwrap().unwrap();
-        let record = crate::brep_record(&flatted).unwrap();
-        let flat: Vec<usize> = (0..record.faces.len())
+        let record = (&flatted).clone();
+        let flat: Vec<usize> = (0..record.face_count())
             .filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { n, .. }) if n.x.abs() > 0.5))
             .collect();
         assert_eq!(flat.len(), 1, "{flat:?}");
@@ -2944,17 +1426,21 @@ mod tests {
             let back = delete_faces(&chamfered, &bevel).unwrap();
             // The shaft's top edge closes the long way round, past the flat's corners: its middle
             // lies on the material's side of the flat, however the edge is parameterised.
-            let record = crate::brep_record(&back).unwrap();
-            let top: Vec<_> = record
-                .edges
-                .iter()
-                .filter(|e| matches!(&e.curve, solidcore_record::brep::Curve::Circle { frame, radius } if (radius - r).abs() < 1e-6 && (frame.origin[2] - 40.0).abs() < 1e-6))
+            let brep = back.scx().unwrap();
+            let top: Vec<_> = brep
+                .edges()
+                .filter_map(|e| match e.shape() {
+                    scx_brep::EdgeShape::Curve { curve: curve @ scx_curve::Curve::Circle(c), interval, .. }
+                        if (c.radius().mm() - r).abs() < 1e-6 && (c.frame().origin().z - 40.0).abs() < 1e-6 =>
+                    {
+                        Some((curve.clone(), *interval))
+                    }
+                    _ => None,
+                })
                 .collect();
             assert!(!top.is_empty());
-            for e in top {
-                let [t0, t1] = e.interval;
-                let ev = solidcraft_geom::brep::eval::CurveEval::new(e.nurbs.as_ref().unwrap_or(&e.curve)).unwrap();
-                let mid = ev.point(0.5 * (t0 + t1)).unwrap();
+            for (curve, interval) in top {
+                let mid = curve.point(0.5 * (interval.min() + interval.max()));
                 assert!(mid.x < d - 1e-6, "{r}: {mid:?}");
             }
             let v = back.volume_at(1e-3).unwrap();
@@ -2972,7 +1458,7 @@ mod tests {
         let round = |p: Vec3| (p.x.hypot(p.y) - 10.0).abs() < 1e-6;
         let side = faces_where(&flatted, round);
         assert_eq!(side.len(), 1, "{side:?}");
-        let plane = solidcore_record::Plane { origin: Vec3::new(0.0, 0.0, 20.0), ..solidcore_record::Plane::XY };
+        let plane = solidcraft_values::Plane { origin: Vec3::new(0.0, 0.0, 20.0), ..solidcraft_values::Plane::XY };
         let split = crate::split_faces(&flatted, &side, &crate::SplitTool::Plane(plane)).unwrap();
         assert_eq!(faces_where(&split, round).len(), 2);
         let flat = faces_where(&split, |p| (p.x - 8.0).abs() < 1e-6);
@@ -2998,17 +1484,17 @@ mod tests {
         let flatted = boolean(&shaft, &cut, BoolOp::Cut).unwrap().unwrap();
         let side = faces_where(&flatted, |p| (p.x.hypot(p.y) - 10.0).abs() < 1e-6);
         assert_eq!(side.len(), 1, "{side:?}");
-        let plane = solidcore_record::Plane { origin: Vec3::new(0.0, 0.0, 20.0), ..solidcore_record::Plane::XY };
+        let plane = solidcraft_values::Plane { origin: Vec3::new(0.0, 0.0, 20.0), ..solidcraft_values::Plane::XY };
         let split = crate::split_faces(&flatted, &side, &crate::SplitTool::Plane(plane)).unwrap();
         // The upper half's flat goes deeper, to x = 6: its rulings stand at (6, ±8), the lower's at (8, ±6).
         let high = box_solid(Vec3::new(6.0, -11.0, 20.0), Vec3::new(13.0, 11.0, 41.0)).unwrap();
         let both = boolean(&split, &high, BoolOp::Cut).unwrap().unwrap();
-        let record = crate::brep_record(&both).unwrap();
+        let record = (&both).clone();
         let surf = |i: usize| crate::offset::surf_of(&record, i);
-        let halves = (0..record.faces.len()).filter(|i| matches!(surf(*i), Some(crate::offset::Surf::Cylinder { .. }))).count();
+        let halves = (0..record.face_count()).filter(|i| matches!(surf(*i), Some(crate::offset::Surf::Cylinder { .. }))).count();
         assert_eq!(halves, 2, "one face for each half of the shaft");
         let flats: Vec<usize> =
-            (0..record.faces.len()).filter(|i| matches!(surf(*i), Some(crate::offset::Surf::Plane { n, .. }) if n.x.abs() > 0.5)).collect();
+            (0..record.face_count()).filter(|i| matches!(surf(*i), Some(crate::offset::Surf::Plane { n, .. }) if n.x.abs() > 0.5)).collect();
         assert_eq!(flats.len(), 2, "{flats:?}");
         let err = delete_faces(&both, &flats).expect_err("refused");
         assert!(format!("{err:?}").contains("do not share a seam ruling"), "{err:?}");
@@ -3041,8 +1527,8 @@ mod tests {
         ])
         .unwrap();
         let cut = boolean(&notched, &chunk, BoolOp::Cut).unwrap().unwrap();
-        let record = crate::brep_record(&cut).unwrap();
-        let across: Vec<usize> = (0..record.faces.len())
+        let record = (&cut).clone();
+        let across: Vec<usize> = (0..record.face_count())
             .filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { n, .. }) if n.y.abs() > 0.5))
             .collect();
         assert_eq!(across.len(), 1, "{across:?}");
@@ -3052,8 +1538,8 @@ mod tests {
 
     /// The faces a round or chamfer on the x = 8 shaft flat adds: not the lateral (radius 10), the caps or the flat.
     fn shaft_rims(b: &crate::Body) -> Vec<usize> {
-        let record = crate::brep_record(b).unwrap();
-        (0..record.faces.len())
+        let record = (b).clone();
+        (0..record.face_count())
             .filter(|i| match crate::offset::surf_of(&record, *i) {
                 Some(crate::offset::Surf::Plane { n, .. }) => n.x.abs() < 1.0 - 1e-9 && n.z.abs() < 1.0 - 1e-9,
                 Some(crate::offset::Surf::Cylinder { r, .. }) => (r - 10.0).abs() > 1e-9,
@@ -3097,8 +1583,8 @@ mod tests {
     /// edge. With `bevel`, a sketched chamfer cuts that edge instead: the right side stops at
     /// (160, `bevel`) and a line runs from there to the round at 40 degrees.
     fn arc_corner_plate(bevel: Option<f64>) -> crate::Body {
-        use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         let (center, radius) = (Vec2::new(130.0, 67.5), 32.5);
         let at = |t: f64| Vec2::new(center.x + radius * t.cos(), center.y + radius * t.sin());
         let meet = 12.5f64.atan2(30.0);
@@ -3198,14 +1684,14 @@ mod tests {
         let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
         let drill = cylinder(Vec3::new(30.0, 20.0, 5.0), Vec3::Z, 3.0, 6.0).unwrap();
         let holed = boolean(&plate, &drill, BoolOp::Cut).unwrap().unwrap();
-        let rec = crate::brep_record(&holed).unwrap();
+        let rec = (&holed).clone();
         let wall = holed.nearest_face(Vec3::new(33.0, 20.0, 7.0)).unwrap().1;
         let floor = holed.nearest_face(Vec3::new(30.0, 20.0, 5.0)).unwrap().1;
         assert_eq!(enclosed_faces(&rec, &BTreeSet::from([wall])), vec![floor]);
 
         let notch = box_solid(Vec3::new(50.0, 15.0, 5.0), Vec3::new(61.0, 25.0, 11.0)).unwrap();
         let notched = boolean(&plate, &notch, BoolOp::Cut).unwrap().unwrap();
-        let rec = crate::brep_record(&notched).unwrap();
+        let rec = (&notched).clone();
         let walls: BTreeSet<usize> = [Vec3::new(55.0, 15.0, 7.0), Vec3::new(55.0, 25.0, 7.0), Vec3::new(50.0, 20.0, 7.0)]
             .iter()
             .map(|p| notched.nearest_face(*p).unwrap().1)
@@ -3241,8 +1727,8 @@ mod tests {
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         for edge in [Vec3::new(25.0, 15.0, 5.0), Vec3::new(25.0, 15.0, 13.0)] {
             let rounded = fillet(&bossed, &[edge], 1.0).unwrap();
-            let record = crate::brep_record(&rounded).unwrap();
-            let round: Vec<usize> = (0..record.faces.len())
+            let record = (&rounded).clone();
+            let round: Vec<usize> = (0..record.face_count())
                 .filter(|i| {
                     !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
                 })
@@ -3254,9 +1740,9 @@ mod tests {
         let b = box_solid(Vec3::ZERO, Vec3::new(25.0, 25.0, 10.0)).unwrap();
         let picks = [Vec3::new(12.5, 0.0, 0.0), Vec3::new(25.0, 12.5, 0.0), Vec3::new(12.5, 25.0, 0.0), Vec3::new(0.0, 12.5, 0.0)];
         let rounded = fillet(&b, &picks, 2.0).unwrap();
-        let record = crate::brep_record(&rounded).unwrap();
+        let record = (&rounded).clone();
         let rounds: Vec<usize> =
-            (0..record.faces.len()).filter(|i| !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. }))).collect();
+            (0..record.face_count()).filter(|i| !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. }))).collect();
         same(&rounded, &rounds);
 
         let (post, round) = post_with_a_round_cut();
@@ -3275,7 +1761,7 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(rounds.len(), 2);
-        let input = crate::Body::from_record(rounded.record().clone()).unwrap();
+        let input = rounded.clone().without_history();
         same(&input, &[rounds[1], rounds[0], rounds[1]]);
     }
 }

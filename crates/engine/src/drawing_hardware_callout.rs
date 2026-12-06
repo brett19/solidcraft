@@ -8,7 +8,7 @@ use solidcraft_doc::drawing::hole_callout::{DEFAULT_DECIMALS, TextStyle};
 use solidcraft_doc::drawing::note::Note;
 use solidcraft_doc::drawing::{Drawing, Units};
 use solidcraft_doc::expr;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::Session;
 

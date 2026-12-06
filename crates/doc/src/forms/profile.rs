@@ -7,13 +7,15 @@ use crate::{DocError, ModelBody, ModelState, Result, kernel};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::subdivision::Cage;
-use solidcraft_geom::tess::{from_kernel, to_kernel};
-use solidcraft_kernel::api::record::Vec3;
+use super::scx_read;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 use std::collections::BTreeSet;
 
 mod partition;
 pub(super) mod quilt;
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
@@ -26,6 +28,7 @@ pub struct Profile {
     /// Position (0) or tangent (1) continuity at the original CAD boundary.
     pub continuity: usize,
     /// Undeformed samples in the Form's local frame. Recompute preserves offsets.
+    #[serde_as(as = "Vec<Arr>")]
     pub rest: Vec<Vec3>,
 }
 /// A logical UV rectangle tied to exact named boundary curves, independent of
@@ -81,8 +84,12 @@ impl Profile {
                 mesh.push_triangle(triangle, if self.partition { id as u32 } else { u32::MAX });
             }
         }
-        mesh.normals = solidcraft_kernel::services::form_subdivision::vertex_normals(&mesh.positions, mesh.triangle_indices())
-            .map_err(|e| invalid(e.to_string()))?;
+        let positions: Vec<_> = mesh.positions.iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect();
+        mesh.normals = solidcraft_kernel::services::form_subdivision::vertex_normals(&positions, mesh.triangle_indices())
+            .map_err(|e| invalid(e.to_string()))?
+            .into_iter()
+            .map(scx_read::v3)
+            .collect();
         let boundaries = cage
             .edges()
             .map_err(|e| invalid(e.to_string()))?
@@ -126,7 +133,7 @@ impl Profile {
             for &point in &cage.points {
                 let point = placement.point(point);
                 let uv = surface.parameters(point, None, tolerance)?;
-                maximum = maximum.max(from_kernel(surface.surface.eval(uv[0], uv[1]).0).dist(point));
+                maximum = maximum.max(scx_read::surface_point(&surface.surface, uv[0], uv[1]).dist(point));
             }
             exact_guides = super::SelectionGuides::Native(guides.exact);
             guides.samples
@@ -153,7 +160,7 @@ impl Profile {
                 .map(|&p| {
                     let point = placement.point(p);
                     let uv = surface.parameters(point, None, tolerance)?;
-                    maximum = maximum.max(from_kernel(surface.surface.eval(uv[0], uv[1]).0).dist(point));
+                    maximum = maximum.max(scx_read::surface_point(&surface.surface, uv[0], uv[1]).dist(point));
                     Ok(uv)
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -166,7 +173,7 @@ impl Profile {
                     let curve = (0..=24)
                         .map(|i| {
                             let t = i as f64 / 24.0;
-                            from_kernel(surface.surface.eval(a[0] * (1.0 - t) + b[0] * t, a[1] * (1.0 - t) + b[1] * t).0)
+                            scx_read::surface_point(&surface.surface, a[0] * (1.0 - t) + b[0] * t, a[1] * (1.0 - t) + b[1] * t)
                         })
                         .collect::<Vec<_>>();
                     if curve.iter().any(|p| !p.is_finite()) {
@@ -294,7 +301,7 @@ impl Profile {
                     let uv = orientation.map(anchor.uv);
                     let a = span[0][0] + (span[0][1] - span[0][0]) * uv[0];
                     let b = span[1][0] + (span[1][1] - span[1][0]) * uv[1];
-                    from_kernel(geometry.surface.eval(a, b).0).dist(*point) <= 1e-7
+                    scx_read::surface_point(&geometry.surface, a, b).dist(*point) <= 1e-7
                 })
             })?;
             let rest = world.into_iter().map(|p| definition.placement.local_point(p)).collect();
@@ -332,7 +339,7 @@ impl Profile {
                     let after = grid_frame(&rest, self.segments, i)?;
                     // Preserve sculpted lengths in millimetres. Stretch and
                     // shear rotate the material frame without scaling details.
-                    solidcraft_kernel::services::form_curves::transport_detail(*new, delta, before, after)
+                    crate::forms::scx_read::fc::transport_detail(*new, delta, before, after)
                 };
             }
         }
@@ -383,7 +390,7 @@ impl Profile {
                 let delta = *point - *old;
                 let before = grid_frame(&self.rest, self.segments, index)?;
                 let after = grid_frame(&rest, self.segments, index)?;
-                solidcraft_kernel::services::form_curves::transport_detail(*new, delta, before, after)
+                crate::forms::scx_read::fc::transport_detail(*new, delta, before, after)
             };
         }
         profile.rest = rest;
@@ -474,10 +481,7 @@ pub(super) fn quilt_guide_edges(
     edges: &[[usize; 2]],
     rim: &QuiltRim,
 ) -> Result<Vec<Vec<Vec3>>> {
-    use solidcraft_geom::tess::uv;
     let surfaces = (0..patch.face_count()).map(|face| kernel::face_geometry(patch, face)).collect::<kernel::Result<Vec<_>>>()?;
-    let domains: Vec<_> = surfaces.iter().map(|face| uv::domain(&face.surface)).collect();
-    let starts: Vec<_> = surfaces.iter().map(|_| uv::Starts::default()).collect();
     edges
         .iter()
         .map(|&edge| {
@@ -497,12 +501,12 @@ pub(super) fn quilt_guide_edges(
                     }
                     let point = a * (1.0 - t) + b * t;
                     let mut nearest: Option<(f64, Vec3)> = None;
-                    for (((face, domain), starts), hint) in surfaces.iter().zip(&domains).zip(&starts).zip(&mut hints) {
-                        let Some(parameters) = uv::project_with(&face.surface, domain, starts, to_kernel(point), *hint, f64::INFINITY) else {
+                    for (face, hint) in surfaces.iter().zip(&mut hints) {
+                        let Some(parameters) = scx_read::project(&face.surface, point, *hint, f64::INFINITY) else {
                             continue;
                         };
                         *hint = Some(parameters);
-                        let candidate = from_kernel(face.surface.eval(parameters[0], parameters[1]).0);
+                        let candidate = scx_read::surface_point(&face.surface, parameters[0], parameters[1]);
                         let distance = candidate.dist(point);
                         if candidate.is_finite() && distance.is_finite() && nearest.is_none_or(|(best, _)| distance < best) {
                             nearest = Some((distance, candidate));
@@ -630,7 +634,7 @@ fn sample(body: &kernel::Body, face: usize, [u, v]: [usize; 2]) -> Result<Vec<Ve
         for i in 0..=u {
             let a = span[0][0] + (span[0][1] - span[0][0]) * i as f64 / u as f64;
             let b = span[1][0] + (span[1][1] - span[1][0]) * j as f64 / v as f64;
-            let p = from_kernel(geometry.surface.eval(a, b).0);
+            let p = scx_read::surface_point(&geometry.surface, a, b);
             if !p.is_finite() || p.len() > 100_000.0 {
                 return Err(invalid("the source face has no finite bounded guide grid"));
             }
@@ -702,7 +706,7 @@ fn chart_samples(body: &kernel::Body, face: usize, segments: [usize; 2]) -> Resu
                         let uv = orientation.map([i as f64 / u as f64, j as f64 / v as f64]);
                         let a = span[0][0] + (span[0][1] - span[0][0]) * uv[0];
                         let b = span[1][0] + (span[1][1] - span[1][0]) * uv[1];
-                        let p = from_kernel(geometry.surface.eval(a, b).0);
+                        let p = scx_read::surface_point(&geometry.surface, a, b);
                         if !p.is_finite() || p.len() > 100_000.0 {
                             return Err(invalid("the source face has no finite bounded guide grid"));
                         }
@@ -725,7 +729,7 @@ fn grid_frame(points: &[Vec3], [u, v]: [usize; 2], index: usize) -> Result<[Vec3
     let at = |id| points.get(id).copied().ok_or_else(|| invalid("missing Form Surface tangent sample"));
     let tangent = at(index + 1)? - at(index - 1)?;
     let across = at(index + u + 1)? - at(index - u - 1)?;
-    solidcraft_kernel::services::form_curves::guide_frame(tangent, across).ok_or_else(|| invalid("singular Form Surface guide frame"))
+    crate::forms::scx_read::fc::guide_frame(tangent, across).ok_or_else(|| invalid("singular Form Surface guide frame"))
 }
 impl crate::walk::Walk for Profile {
     fn walk_refs<'a>(&'a self, f: &mut dyn FnMut(crate::walk::RefItem<'a>)) {

@@ -10,7 +10,7 @@
 
 use solidcraft_geom::paper::{GridPath, GridPoint, Invalid, Piece};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 type Result<T> = std::result::Result<T, Invalid>;
 

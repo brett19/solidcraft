@@ -7,8 +7,8 @@
 
 use std::f64::consts::PI;
 
-use solidcore_record::Vec3;
 use solidcraft_geom::MeshGeom;
+use solidcraft_values::Vec3;
 
 use crate::*;
 
@@ -38,7 +38,7 @@ fn a_barrel_between_the_sides_of_a_leaf_joins_exactly() {
         let want = 5500. + PI * r * r * (x1 - x0 - inside);
         let v = joined.mesh(&crate::MeshTolerance::chord(1e-4)).unwrap().measure().volume;
         assert!((v - want).abs() < want * 1e-5, "{what}: volume {v} vs {want}");
-        for p in joined.record().vertices.iter().map(|v| Vec3::from(v.point)) {
+        for p in joined.scx().unwrap().vertices().map(|v| v.point()).map(|p| Vec3::new(p.x, p.y, p.z)) {
             assert!([0., 10., 24., 40., x0, x1].iter().any(|x| (p.x - x).abs() < 1e-9), "{what}: a vertex at {p:?}");
         }
     }

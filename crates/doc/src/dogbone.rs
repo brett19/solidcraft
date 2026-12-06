@@ -6,12 +6,13 @@
 //! (`solidcraft_feature_fabrication::dogbone_body`); this module picks the body and the edges, cuts the cylinders
 //! and keeps what was relieved and skipped.
 
+use solidcraft_values::wire::Arr;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
 use solidcraft_feature_fabrication::dogbone_body as db;
 use solidcraft_kernel as kernel;
+use solidcraft_values::Vec3;
 
 use crate::expr::{Kind, Value};
 use crate::{DocError, Document, Feature, FeatureKind, ModelState, Operation, Result};
@@ -101,11 +102,14 @@ pub const DEFAULT_GAP_SHARE: f64 = 0.05;
 pub const MAX_LENGTH: f64 = 100_000.0;
 
 /// What a dogbone feature relieved and skipped in its last evaluation.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DogboneReport {
     /// The relieved corner edges, by a point at the middle of each.
+    #[serde_as(as = "Vec<Arr>")]
     pub relieved: Vec<Vec3>,
     /// The edges (or picked faces) skipped: a point on each and why, as a reason id.
+    #[serde_as(as = "Vec<(Arr, _)>")]
     pub skipped: Vec<(Vec3, &'static str)>,
 }
 

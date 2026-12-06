@@ -12,7 +12,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcore_record::Vec2;
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::drawing::image::{ImageFile, SheetImage};
 use solidcraft_doc::ids;
@@ -21,6 +20,7 @@ use solidcraft_geom::paper::{Group, Item, MAX_IMAGE_PIXELS, ObjectKind, Picture,
 use solidcraft_geom::pixel_grid::{GridWindow, PixelGrid};
 use solidcraft_geom::title_block::CellKind;
 use solidcraft_render::sheet_image;
+use solidcraft_values::Vec2;
 
 use crate::Session;
 use crate::drawing_picture::ViewPictures;

@@ -7,8 +7,8 @@
 //! model dropped onto its lowest level, as a small grey mask in a private PNG chunk. Other
 //! readers skip the chunk, and a picture without one simply casts no shadow.
 use crate::Session;
-use solidcore_record::Vec3;
 use solidcraft_geom::{Mesh, Vec3Geom};
+use solidcraft_values::Vec3;
 use solidcraft_viewport::{Camera, Footprint, Rgb, Scene, SceneLine, SceneMesh, StandardView};
 use std::sync::Arc;
 use web_time::{Duration, Instant};

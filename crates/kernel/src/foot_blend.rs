@@ -1,47 +1,62 @@
 //! The foot blend as a body ([`foot_blend_body`]): a blend along one edge set by its two legs,
-//! not a rolling ball, built as a solid of its own beside the body (solidcore's,
-//! [`solidcore_ops::foot_blend_body`]). The body is only read.
+//! not a rolling ball, built as a solid of its own beside the body (`scx_weld::bead`). The body
+//! is only read.
 
-use solidcore_record::Vec3;
+use scx_num::error::ErrorKind;
+use scx_num::units::Length;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
+use crate::scx::gaps::{Gap, unported};
 use crate::{KernelError, Result, guard};
 
 const WHAT: &str = "foot blend";
 
-fn kernel_error(e: solidcore_ops::Error) -> KernelError {
-    match e {
-        solidcore_ops::Error::Argument => KernelError::Invalid(format!("{WHAT}: a leg that is not a positive number or a sagitta that is no number")),
-        e @ (solidcore_ops::Error::Refused { .. } | solidcore_ops::Error::Unsupported(_)) => KernelError::Invalid(format!("{WHAT}: {e}")),
-        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("{WHAT}: {m}")),
-        e => KernelError::Failed(format!("{WHAT}: {e}")),
+fn kernel_error(e: &scx_weld::BeadError) -> KernelError {
+    match e.kind() {
+        ErrorKind::Refused => KernelError::Invalid(format!("{WHAT}: {e}")),
+        ErrorKind::Unsupported => KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {e}"))),
+        ErrorKind::Cancelled => crate::watch::cancelled_error(WHAT),
+        ErrorKind::Defect => KernelError::Internal(format!("{WHAT}: {e}")),
+        _ => KernelError::Failed(format!("{WHAT}: {e}")),
     }
 }
 
 /// The foot blend along the edge of `body` nearest `edge`, as a closed solid of its own: on each
 /// of the edge's two faces a foot at that face's leg from the edge (`legs`, the first on the
-/// face the kernel reads first at the edge), measured straight from it in the plane square to
-/// the edge; between the feet the chord or, for a sagitta that is not zero, the arc that far off
-/// it at its middle (positive: rising out of the corner); square ends. `body` is not changed.
+/// face of the edge's first fin), measured straight from it in the plane square to the edge;
+/// between the feet the chord or, for a sagitta that is not zero, the arc that far off it at its
+/// middle (positive: rising out of the corner); square ends. `body` is not changed.
 ///
 /// # Errors
 /// [`KernelError::Invalid`] for a mesh body, a pick that takes no edge, a leg that is not a
 /// positive number, a sagitta that is no number, an edge not between two faces meeting in an
-/// inside corner, or legs that do not build there (the kernel names a size that does where it
-/// can); [`KernelError::Failed`] for a body the kernel cannot take.
+/// inside corner, or legs that do not build there; [`KernelError::Failed`] for a body scx cannot
+/// take.
 pub fn foot_blend_body(body: &Body, edge: Vec3, legs: [f64; 2], sagitta: f64) -> Result<Body> {
     if body.is_mesh() {
         return Err(KernelError::Invalid(format!("{WHAT}: a mesh body has no edges to blend")));
+    }
+    if !legs.iter().all(|l| l.is_finite() && *l > 0.0) || !sagitta.is_finite() {
+        return Err(KernelError::Invalid(format!("{WHAT}: a leg that is not a positive number or a sagitta that is no number")));
     }
     let (picked, _) = crate::blend_smlib::picked_edges(body, &[edge])?;
     let [e] = picked.as_slice() else {
         return Err(KernelError::Invalid(format!("{WHAT}: the pick takes no edge")));
     };
-    let form = body.ops_body().ok_or_else(|| KernelError::Failed(format!("{WHAT}: the kernel could not take the body")))?;
-    let (ops, order) = &*form;
-    let made = guard(WHAT, || solidcore_ops::foot_blend_body(ops, order, *e, legs, sagitta).map_err(kernel_error))?;
-    let (record, _) = made.to_record().map_err(kernel_error)?;
-    Body::from_record(record)
+    let id = body.edge_id(*e)?;
+    let brep = body.scx()?;
+    let joint = scx_weld::Joint { edge: id, legs: scx_weld::Legs::Distances(legs.map(Length::from_mm)), along: None, across: None };
+    let crown = if sagitta > 0.0 {
+        scx_weld::Crown::Convex(Length::from_mm(sagitta))
+    } else if sagitta < 0.0 {
+        scx_weld::Crown::Concave(Length::from_mm(-sagitta))
+    } else {
+        scx_weld::Crown::Flat
+    };
+    let run = scx_weld::BeadRun::whole();
+    let made = guard(WHAT, || crate::scx::with_cx(|cx| scx_weld::bead(brep, joint, crown, &run, cx)).map_err(|e| kernel_error(&e)))?;
+    Ok(Body::of_scx(crate::scx::ScxBody::hold(made.done.body)))
 }
 
 #[cfg(test)]

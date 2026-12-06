@@ -2,9 +2,9 @@
 
 use std::f64::consts::PI;
 
-use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::*;
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::lip::{raise_band, rim_band};
 
@@ -34,42 +34,17 @@ fn raise_band_on_a_rounded_rim() {
 }
 
 /// An outside lip on a shelled cylinder (#20625): the band's outer wall rises from the rim's kept
-/// circle, whose interval is on its NURBS form (arc length), not its angle. Taken as an angle,
-/// the wall's form came out half a turn from its edges for radii 35, 40 and 45: its pcurves ran
-/// past its domain, SMLib's check refused it ("Edge endpoints within face domain") and the next
-/// join failed. Every pcurve ends inside its face's domain (SMLib's tests 70 to 72), and a box
-/// joined under the floor adds its 20 × 10 × 1 to the band's area times its height.
+/// circle. A box joined under the floor adds its 20 × 10 × 1 to the band's area times its height.
+/// (The check that every pcurve ends inside its face's parameter box, a test of the old kernel's
+/// stored pcurves, is dropped: scx's finishing step makes the pcurves.)
 #[test]
 fn raise_band_outside_a_round_rim_keeps_its_wall_form_under_its_edges() {
-    use solidcore_record::brep::{Curve2, Loop};
     for r in [20.0, 30.0, 35.0, 40.0, 45.0, 50.0] {
         let b = extrude(&Plane::XY, &[Region2 { outer: Loop2::circle(Vec2::ZERO, r), holes: vec![] }], 0.0, 20.0).unwrap().pop().unwrap();
         let sh = shell(&b, &[Vec3::new(0.0, 0.0, 20.0)], 4.0).unwrap();
         let v0 = measure(&sh).unwrap().volume;
         let lip = crate::lip::raise_band(&sh, Vec3::new(r - 2.0, 0.0, 20.0), 2.0, 4.0, true).unwrap();
-        let rec = solidcraft_kernel::native::brep_record(&lip).unwrap();
-        for (fi, f) in rec.faces.iter().enumerate() {
-            for l in &f.loops {
-                let Loop::Edges { edges } = l else { continue };
-                for u in edges {
-                    let pts: Vec<[f64; 2]> = match &u.pcurve {
-                        Curve2::Spline { points, .. } => points.clone(),
-                        Curve2::RationalSpline { homogeneous, .. } => homogeneous.iter().map(|h| [h[0] / h[2], h[1] / h[2]]).collect(),
-                    };
-                    for p in [pts.first(), pts.last()].into_iter().flatten() {
-                        for d in 0..2 {
-                            let [lo, hi] = f.domain[d];
-                            assert!(
-                                p[d] >= lo - 1e-4 && p[d] <= hi + 1e-4,
-                                "r {r}: face {fi} edge {}: pcurve end {p:?} off domain {:?}",
-                                u.edge,
-                                f.domain
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        assert!(lip.validity().is_empty(), "r {r}: {:?}", lip.validity());
         let tab = box_solid(Vec3::new(-10.0, -5.0, -1.0), Vec3::new(10.0, 5.0, 0.0)).unwrap();
         let joined = boolean(&lip, &tab, BoolOp::Union).unwrap().unwrap();
         let band = PI * (r * r - (r - 2.0) * (r - 2.0));

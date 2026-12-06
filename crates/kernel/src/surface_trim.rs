@@ -3,11 +3,15 @@
 //! of a point or the regions points pick; and Mutual Trim: two surfaces cut by each other, each
 //! keeping its picked side, extended to meet first when one stops short of the other.
 
-use solidcore_record::{Plane, Seg2, Vec3};
-use solidcraft_geom::brep::eval::CurveEval;
+use scx_boolean::stop::{Reach, Start, Stop, StopCause, StopError};
+use scx_boolean::{BooleanError, BooleanRefusal, Cut, DroppedRefusal, TrimRefusal};
+use scx_brep::{EdgeId, EdgeShape, FaceId};
+use scx_num::vector3d::{Point3, Vec3 as XVec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Seg2, Vec3};
 
 use crate::body::Body;
+use crate::scx::{made, with_cx};
 use crate::splitface::{SplitTool, ToolSide};
 use crate::surface_extend::{ExtendLimit, ExtendMode, ExtendOptions};
 use crate::{KernelError, Result};
@@ -32,6 +36,22 @@ fn check_keep(keep: &TrimKeep<'_>) -> Result<()> {
     Ok(())
 }
 
+fn xp(v: Vec3) -> Point3 {
+    Point3::new(v.x, v.y, v.z)
+}
+
+fn v3(p: Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
+/// An scx result held with its history over `[body]`, marked as an authored boundary.
+fn held(body: &Body, done: scx_brep::op::Done<scx_boolean::NoItems>) -> Result<Body> {
+    let mut out = Body::held(made(done.body, &done.changes, &[body.scx_held()?])?).with_color(body.color());
+    // An authored boundary: later rebuilds keep it.
+    out.regularization_protected = true;
+    Ok(out)
+}
+
 /// A surface body trimmed by a tool: its faces are cut where the tool meets them and the
 /// pieces on the side of `keep` are kept. The result's history is over `[body]`.
 pub fn trim(body: &Body, tool: &SplitTool, keep: Vec3) -> Result<Body> {
@@ -39,8 +59,9 @@ pub fn trim(body: &Body, tool: &SplitTool, keep: Vec3) -> Result<Body> {
 }
 
 /// Trim by the complete bounded cutting sheet, keeping the connected regions picked by
-/// `keep`. A multi-face sheet has no single global side: `Side` picks its connected region,
-/// as it does for a tool of several sketch curves. The result's history is over `[body]`.
+/// `keep` (`scx_boolean::trim`). A multi-face sheet has no single global side: `Side` picks its
+/// connected region, as it does for a tool of several sketch curves. The result's history is
+/// over `[body]`.
 pub fn trim_sheet_keep(body: &Body, sheet: &Body, keep: TrimKeep) -> Result<Body> {
     body.require_brep("trim")?;
     sheet.require_brep("a trim tool")?;
@@ -51,26 +72,33 @@ pub fn trim_sheet_keep(body: &Body, sheet: &Body, keep: TrimKeep) -> Result<Body
     if !body.is_surface() || !sheet.is_surface() {
         return Err(KernelError::Invalid("a whole-sheet trim takes two surface bodies".into()));
     }
-    crate::guard("trim sheet", || {
-        let (target, order) = crate::splitface::tagged("trim sheet", body)?;
-        let tool = crate::native::smlib_body(sheet)?;
-        let points: Vec<[f64; 3]> = keep.points().iter().map(|p| [p.x, p.y, p.z]).collect();
-        let result = target.trim_sheet(&tool, &points).map_err(|e| KernelError::smlib("trim sheet", e))?;
-        let (mut out, history) = crate::splitface::brought_back("trim sheet", body, &order, &result)?;
-        out.regularization_protected = true;
-        Ok(out.with_checked_history(Some(history), &crate::record::counts(&[body])))
-    })
+    let points: Vec<Point3> = keep.points().iter().map(|p| xp(*p)).collect();
+    let (target, tool) = (body.scx()?, sheet.scx()?);
+    let done = with_cx(|cx| scx_boolean::trim(target, tool, &points, cx)).map_err(|e| trim_error("trim sheet", &e))?;
+    held(body, done)
+}
+
+/// A trim's refusal in the user's words; anything else as scx's failure.
+fn trim_error(stage: &str, e: &BooleanError) -> KernelError {
+    match e {
+        BooleanError::Refused(BooleanRefusal::Trim(TrimRefusal::DoesNotCut)) => {
+            KernelError::Invalid("the tool does not cut the surface".into())
+        }
+        BooleanError::Refused(BooleanRefusal::Trim(TrimRefusal::AmbiguousPick(_))) => {
+            KernelError::Invalid("a point to keep lies on a cut: pick inside the part to keep".into())
+        }
+        e => crate::smlib_boolean::boolean_error(stage, e),
+    }
 }
 
 /// A surface body split by the complete bounded surface body `sheet` into its connected regions,
-/// each region its own body: the faces are cut where the sheet's faces meet them, as they are
-/// and never extended, as [`trim_sheet_keep`] cuts them. Every region is kept, so together the
-/// parts are the whole of `body`. `None` when the sheet separates no region of `body` (it
-/// misses it, only touches it, or ends inside a face): one of several tools may cross only some
-/// of the pieces the others leave. Each part's history is over `[body]`, each face the face of
-/// `body` it is a piece of. `body` may be closed: a closed sheet (a full turn of a surface, which
-/// [`Body::is_surface`] cannot tell from a solid) splits into open regions the same way, so the
-/// caller decides that `body` is a surface.
+/// each region its own body (`scx_boolean::split_sheet`): the faces are cut where the sheet's
+/// faces meet them, as they are and never extended, as [`trim_sheet_keep`] cuts them. Every
+/// region is kept, so together the parts are the whole of `body`. `None` when the sheet
+/// separates no region of `body` (it misses it, only touches it, or ends inside a face). Each
+/// part's history is over `[body]`, each face the face of `body` it is a piece of. `body` may be
+/// closed: a closed sheet splits into open regions the same way, so the caller decides that
+/// `body` is a surface.
 pub fn split_sheet_where_it_cuts(body: &Body, sheet: &Body) -> Result<Option<Vec<Body>>> {
     let _span = solidcraft_profile::span("kernel", "split_sheet_where_it_cuts");
     body.require_brep("split")?;
@@ -81,33 +109,21 @@ pub fn split_sheet_where_it_cuts(body: &Body, sheet: &Body) -> Result<Option<Vec
     if !sheet.is_surface() {
         return Err(KernelError::Invalid("a surface body splits only along other surface bodies".into()));
     }
-    crate::guard("split sheet", || {
-        let (target, order) = crate::splitface::tagged("split sheet", body)?;
-        let tool = crate::native::smlib_body(sheet)?;
-        let parts = match target.split_sheet(&tool) {
-            Ok(parts) => parts,
-            Err(solidcraft_smlib::Error::Refused(solidcore_ops::Error::CurveDoesNotCut)) => return Ok(None),
-            Err(e) => return Err(KernelError::smlib("split sheet", e)),
-        };
-        let counts = crate::record::counts(&[body]);
-        parts
-            .iter()
-            .map(|part| {
-                let (mut out, history) = crate::splitface::brought_back("split sheet", body, &order, part)?;
-                out.regularization_protected = true;
-                Ok(out.with_checked_history(Some(history), &counts))
-            })
-            .collect::<Result<Vec<_>>>()
-            .map(Some)
-    })
+    let (target, tool) = (body.scx()?, sheet.scx()?);
+    let parts = match with_cx(|cx| scx_boolean::split_sheet(target, tool, cx)) {
+        Ok(parts) => parts,
+        Err(BooleanError::Refused(BooleanRefusal::Trim(TrimRefusal::DoesNotCut))) => return Ok(None),
+        Err(e) => return Err(trim_error("split sheet", &e)),
+    };
+    parts.into_iter().map(|done| held(body, done)).collect::<Result<Vec<_>>>().map(Some)
 }
 
 /// A surface body trimmed by a tool, keeping what `keep` says. Each kept face is the face it is
 /// a piece of (its history is over `[body]`).
 ///
 /// The body is split where the tool meets it ([`crate::splitface::split_any`]), each piece's side
-/// read at a point inside it ([`face_sides`]), and the pieces not kept are taken away ([`crate::remove_faces`]); both carry their history, so the kept
-/// faces are the body's own, cut.
+/// read at a point inside it ([`face_sides`]), and the pieces not kept are taken away
+/// ([`crate::remove_faces`]); both carry their history, so the kept faces are the body's own, cut.
 pub fn trim_keep(body: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> {
     body.require_brep("trim")?;
     check_keep(&keep)?;
@@ -138,22 +154,55 @@ pub fn trim_keep(body: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> 
         return Err(KernelError::Invalid("nothing is left on that side of the tool".into()));
     }
     let dropped: Vec<usize> = kept.iter().enumerate().filter(|(_, k)| !**k).map(|(i, _)| i).collect();
-    let trimmed = if dropped.is_empty() { split.clone() } else { crate::remove_faces(&split, &dropped)? };
+    if dropped.is_empty() {
+        return Ok(split);
+    }
+    let trimmed = crate::remove_faces(&split, &dropped)?;
     // The kept pieces are the split's own; its history carries them back to `body`.
-    Ok(crate::record::after(trimmed, &split, &crate::record::counts(&[body])))
+    let composed = match (trimmed.history(), split.history()) {
+        (Some(outer), Some(inner)) => outer.clone().substituted(0, inner).ok(),
+        _ => None,
+    };
+    Ok(match composed {
+        Some(h) => trimmed.with_history(h, &[body])?,
+        None => trimmed.without_history(),
+    })
+}
+
+/// A stop's failure as the kernel's.
+fn stop_error(name: &str, e: StopError) -> KernelError {
+    match &e.cause {
+        StopCause::Cancelled => KernelError::Failed(format!("{name}: cancelled")),
+        StopCause::Imprint { cause, .. } => crate::smlib_boolean::boolean_error(name, cause),
+        StopCause::PartialShadow(_) | StopCause::SideUndecided(_) | StopCause::CutsOriginal { .. } | StopCause::NoFoot(_) => {
+            KernelError::Invalid(format!("{name}: {e}"))
+        }
+        StopCause::Direction | StopCause::NoStart | StopCause::NotAStartEdge(_) | StopCause::StartNotBehind(_) | StopCause::NotOfExtension => {
+            KernelError::Invalid(format!("{name}: {e}"))
+        }
+        _ => KernelError::Failed(format!("{name}: {e}")),
+    }
+}
+
+/// The boundary edges of `b` (used by one face).
+fn boundary_edges(b: &scx_brep::Brep) -> impl Iterator<Item = scx_brep::Edge<'_>> {
+    b.edges().filter(|e| e.uses().len() == 1)
+}
+
+/// The middle of edge `e`, half-way along its interval.
+fn edge_middle(e: scx_brep::Edge<'_>) -> Option<Vec3> {
+    match e.shape() {
+        EdgeShape::Curve { curve, interval } => Some(v3(curve.point(0.5 * (interval.min() + interval.max())))),
+        EdgeShape::Collapsed => None,
+    }
 }
 
 /// The walls of a surface extrude (`walls`, swept along `along`) cut where they first run into
-/// `bodies`, as solidcore-ops does it ([`solidcore_ops::stop::stop_at_bodies`]): each body's
-/// faces exactly as they are, bounded where they end and never extended, imprinted on the walls
-/// in turn. The pieces kept are those joined to the walls' start, without crossing an edge a
-/// body cut: `starts` are corners of the walls at their start, one on each chain. Mesh bodies
-/// and bodies apart from the walls cut nothing.
-///
-/// Each kept piece must lie on the start side of every cut edge that bounds it, so it stops
-/// where it first meets a body all along. A piece that runs on past a body beside it (a body
-/// covering only part of a wall, the wall running past its side) is refused: keeping it would
-/// keep wall above that body.
+/// `bodies` (`scx_boolean::stop::stop_at_bodies`): each body's faces exactly as they are, bounded
+/// where they end and never extended, imprinted on the walls in turn. The pieces kept are those
+/// joined to the walls' start, without crossing an edge a body cut: `starts` are corners of the
+/// walls at their start, one on each chain; the start edges are the walls' boundary edges at the
+/// starts' level along `along`. Mesh bodies and bodies apart from the walls cut nothing.
 ///
 /// The second value is whether any body cut the walls; where none did they come back whole.
 /// Each kept face is the face of `walls` it is a piece of: the history is over `[walls]`, as
@@ -163,33 +212,41 @@ pub fn stop_at_bodies(walls: &Body, bodies: &[&Body], starts: &[Vec3], along: Ve
     let _span = solidcraft_profile::span("kernel", "stop_at_bodies");
     walls.require_brep("trim")?;
     check_keep(&TrimKeep::Regions(starts))?;
-    let no_form = || KernelError::Failed(format!("{NAME}: a body has no solidcore form"));
-    let form = walls.ops_body().ok_or_else(no_form)?;
-    let (ops, order) = (&form.0, &form.1);
-    let mut forms = Vec::new();
+    let mut tools = Vec::new();
     for b in bodies {
         if b.is_mesh() || crate::apart(walls, b)? {
             continue;
         }
-        forms.push(b.ops_body().ok_or_else(no_form)?);
+        tools.push(b.scx()?);
     }
-    let tools: Vec<&solidcore_ops::Body> = forms.iter().map(|f| &f.0).collect();
     if tools.is_empty() {
         return Ok((walls.clone(), false));
     }
-    let starts: Vec<[f64; 3]> = starts.iter().map(|s| [s.x, s.y, s.z]).collect();
-    let stopped = stopped(NAME, || solidcore_ops::stop::stop_at_bodies(ops, order, &tools, &starts, [along.x, along.y, along.z]))?;
-    match stopped {
-        Some(stopped) => Ok((pieces(stopped, walls)?, true)),
-        None => Ok((walls.clone(), false)),
+    let unit = along.normalized().ok_or_else(|| KernelError::Invalid("the walls' direction must be a nonzero vector".into()))?;
+    let w = walls.scx()?;
+    // The start edges: boundary edges at the starts' level along the walls.
+    let level = starts.iter().map(|s| s.dot(unit)).fold(f64::INFINITY, f64::min);
+    let tol = (walls.size() * 1e-6).max(walls.tolerance());
+    let at_level = |p: Vec3| (p.dot(unit) - level).abs() <= tol;
+    let edges: Vec<EdgeId> = boundary_edges(w)
+        .filter(|e| {
+            let ends = [e.start(), e.end()].map(|v| v3(v.point()));
+            ends.iter().all(|p| at_level(*p)) && edge_middle(*e).is_some_and(at_level)
+        })
+        .map(|e| e.id())
+        .collect();
+    let start = Start { edges: &edges, along: XVec3::new(along.x, along.y, along.z) };
+    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(w, start, Reach::Walls, &tools, cx)).map_err(|e| stop_error(NAME, e))? {
+        Stop::Clear { .. } => Ok((walls.clone(), false)),
+        Stop::Stopped(done) => Ok((held(walls, *done)?, true)),
     }
 }
 
 /// `long`, the surface body `original` extended past some of its edges, cut where it first runs
-/// into `target`, as solidcore-ops does it ([`solidcore_ops::stop::stop_extension`]): the target's
-/// faces exactly as they are, never extended. The pieces kept are those joined to `inside`, points
-/// inside the original's faces. An extension part of which never meets the target, or that runs on
-/// past a side of it, is refused. The history is over `[long]`, as [`stop_at_bodies`]'s.
+/// into `target` (`scx_boolean::stop::stop_extension`): the target's faces exactly as they are,
+/// never extended. The pieces kept are those joined to `inside`, points inside the original's
+/// faces. An extension part of which never meets the target, or that runs on past a side of it,
+/// is refused. The history is over `[long]`, as [`stop_at_bodies`]'s.
 pub(crate) fn stop_extension(long: &Body, original: &Body, inside: &[Vec3], target: &Body) -> Result<Body> {
     const NAME: &str = "the imprint of the body the surface extends up to";
     let _span = solidcraft_profile::span("kernel", "stop_extension");
@@ -200,46 +257,49 @@ pub(crate) fn stop_extension(long: &Body, original: &Body, inside: &[Vec3], targ
     if crate::apart(long, target)? {
         return Err(missed());
     }
-    let no_form = || KernelError::Failed(format!("{NAME}: a body has no solidcore form"));
-    let (form, before, tool) =
-        (long.ops_body().ok_or_else(no_form)?, original.ops_body().ok_or_else(no_form)?, target.ops_body().ok_or_else(no_form)?);
-    let inside: Vec<[f64; 3]> = inside.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let stopped = stopped(NAME, || solidcore_ops::stop::stop_extension(&form.0, &form.1, &before.0, &inside, &tool.0))?;
-    pieces(stopped.ok_or_else(missed)?, long)
-}
-
-/// A solidcore-ops stop run under this call's cancellation, its errors as this crate's.
-fn stopped<T>(name: &str, stop: impl FnOnce() -> solidcore_ops::Result<T>) -> Result<T> {
-    match solidcraft_smlib::stop::token() {
-        Some(token) => solidcore_ops::cancel::within(&token, stop),
-        None => stop(),
+    let tol = (long.size() * 1e-6).max(long.tolerance());
+    // The seeds: the faces of `long` the inside points lie on.
+    let mut seeds: Vec<FaceId> = Vec::new();
+    for p in inside {
+        for f in 0..long.face_count() {
+            if long.point_lies_on_face(f, *p, tol)?.is_some() {
+                let id = long.face_id(f)?;
+                if !seeds.contains(&id) {
+                    seeds.push(id);
+                }
+            }
+        }
     }
-    .map_err(|e| match e {
-        solidcore_ops::Error::Unsupported(_) | solidcore_ops::Error::Argument => KernelError::Invalid(e.to_string()),
-        // a panic the session caught stays the kernel's internal error, as SMLib's do
-        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("{name}: {m}")),
-        e => KernelError::Failed(format!("{name}: {e}")),
-    })
-}
-
-/// What a stop kept of `walls`: each face the face of `walls` it is a piece of.
-fn pieces(stopped: solidcore_ops::stop::Stopped, walls: &Body) -> Result<Body> {
-    let kept = Body::from_record(stopped.record)?.with_color(walls.color());
-    let faces = stopped.from.iter().map(|f| crate::record::from_face(0, *f, crate::history::Change::Kept)).collect();
-    Ok(crate::record::attach(kept, &crate::record::counts(&[walls]), Some(faces), &[]))
+    // The far edges: the boundary edges of `long` that lie on no face of the original.
+    let l = long.scx()?;
+    let mut far = Vec::new();
+    for e in boundary_edges(l) {
+        let Some(mid) = edge_middle(e) else { continue };
+        let mut on = false;
+        for f in 0..original.face_count() {
+            if original.point_lies_on_face(f, mid, tol)?.is_some() {
+                on = true;
+                break;
+            }
+        }
+        if !on {
+            far.push(e.id());
+        }
+    }
+    let (o, t) = (original.scx()?, target.scx()?);
+    match with_cx(|cx| scx_boolean::stop::stop_extension(l, o, &seeds, &far, None, t, cx)).map_err(|e| stop_error(NAME, e))? {
+        Stop::Clear { .. } => Err(missed()),
+        Stop::Stopped(done) => held(long, *done),
+    }
 }
 
 /// A surface body trimmed along sketch curves (chains of segments in `plane`) dropped square
-/// onto it: each point of a curve goes to its foot on a face's surface (the nearest point of
-/// that surface, along its normal there), wherever the sketch lies, and each chain cuts the
-/// faces it bounds a region on (solidcore's `trim::trim_by_dropped_curves`); a chain that bounds
-/// no region on any face is refused, never left out. Dropped
-/// curves have no one side, so every point of `keep` picks the region of the face nearest it,
-/// as it does for a tool of several sketch curves. Each kept face is the face it is a piece of
-/// (the result's history is over `[body]`).
-///
-/// The curves are dropped within a millionth of the body's size of their true feet (the
-/// tolerance of every curve SMLib makes on a body's faces).
+/// onto it (`scx_boolean::trim_by_dropped_curves`): each point of a curve goes to its foot on a
+/// face's surface, wherever the sketch lies, and each chain cuts the faces it bounds a region
+/// on; a chain that bounds no region on any face is refused, never left out. Dropped curves have
+/// no one side, so every point of `keep` picks the region of the face nearest it, as it does for
+/// a tool of several sketch curves. Each kept face is the face it is a piece of (the result's
+/// history is over `[body]`).
 pub fn trim_dropped_keep(body: &Body, plane: &Plane, curves: &[Vec<Seg2>], keep: TrimKeep) -> Result<Body> {
     const NAME: &str = "trim";
     body.require_brep(NAME)?;
@@ -251,38 +311,37 @@ pub fn trim_dropped_keep(body: &Body, plane: &Plane, curves: &[Vec<Seg2>], keep:
     if segments > crate::splitface::MAX_SEGMENTS {
         return Err(KernelError::Invalid("too many trim curves".into()));
     }
-    let dropped: Vec<Vec<_>> =
-        curves.iter().map(|chain| chain.iter().map(|s| crate::smlib_sweeps::curve(plane, s)).collect::<Result<_>>()).collect::<Result<_>>()?;
-    let points: Vec<[f64; 3]> = keep.points().iter().map(|p| [p.x, p.y, p.z]).collect();
-    crate::guard(NAME, || {
-        let (target, order) = crate::splitface::tagged(NAME, body)?;
-        let result = target.trim_by_dropped_curves(&dropped, &points, crate::smlib_sweeps::curve_tolerance(body)).map_err(dropped_refusal)?;
-        let (mut out, history) = crate::splitface::brought_back(NAME, body, &order, &result)?;
-        // An authored boundary: later rebuilds keep it.
-        out.regularization_protected = true;
-        Ok(out.with_checked_history(Some(history), &crate::record::counts(&[body])))
-    })
+    let chains: Vec<Vec<Cut>> = curves
+        .iter()
+        .map(|chain| {
+            chain
+                .iter()
+                .map(|s| crate::splitface::seg_piece(plane, s).map(|p| Cut::over(p.curve, p.span)))
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<_>>()?;
+    let points: Vec<Point3> = keep.points().iter().map(|p| xp(*p)).collect();
+    let target = body.scx()?;
+    let done = with_cx(|cx| scx_boolean::trim_by_dropped_curves(target, &chains, &points, cx)).map_err(dropped_refusal)?;
+    held(body, done)
 }
 
-/// A dropped-curve trim's refusal in the user's words: curves that divide no face, and what
-/// solidcore refuses with a reason of its own (a curve that lands on no face, a point to keep
-/// on a cut line); anything else as SMLib's failure.
-fn dropped_refusal(e: solidcraft_smlib::Error) -> KernelError {
-    use solidcore_ops::Error as Ops;
-    match e {
-        solidcraft_smlib::Error::Refused(Ops::CurveDoesNotCut) => KernelError::Invalid(
+/// A dropped-curve trim's refusal in the user's words: curves that divide no face, and what scx
+/// refuses with a reason of its own; anything else as scx's failure.
+fn dropped_refusal(e: BooleanError) -> KernelError {
+    match &e {
+        BooleanError::Refused(BooleanRefusal::Dropped(DroppedRefusal::DoesNotCut(_))) => KernelError::Invalid(
             "a sketch curve, projected along the surface's normal, doesn't divide the surface: each curve must close, reach the surface's edges or end on another curve"
                 .into(),
         ),
-        solidcraft_smlib::Error::Refused(Ops::Unsupported(why)) => KernelError::Invalid(why.to_string()),
-        e => KernelError::smlib("SMLib trim", e),
+        BooleanError::Refused(BooleanRefusal::Dropped(_)) => KernelError::Invalid(e.to_string()),
+        _ => trim_error("trim", &e),
     }
 }
 
 /// The side of the tool each face of `body` (in its face order) lies on: the tool's field at a
-/// point inside the face, on its surface and inside its trims (SMLib's
-/// `CalculateAnInternalPoint`). Once the tool has cut the body each piece lies on one side, so
-/// one such point says which.
+/// point inside the face. Once the tool has cut the body each piece lies on one side, so one
+/// such point says which.
 fn face_sides(body: &Body, side: &ToolSide) -> Result<Vec<f64>> {
     let points = crate::splitface::inner_points(body)?;
     let sides: Vec<f64> = points.iter().map(|p| p.map_or(f64::NAN, |p| side.at(p))).collect();
@@ -367,7 +426,7 @@ fn cut_by(x: &Body, tool: &SplitTool, keep: TrimKeep, extend: bool, name: &str) 
         return trim_keep(x, tool, keep);
     }
     if near <= touch {
-        return Ok(crate::boolean_record::operand(x, 0, &crate::record::counts(&[x])));
+        return Ok(x.unchanged_step());
     }
     if !extend {
         return Err(KernelError::Invalid(format!("the {name} surface does not reach the other one: extend it to meet")));
@@ -377,14 +436,12 @@ fn cut_by(x: &Body, tool: &SplitTool, keep: TrimKeep, extend: bool, name: &str) 
     crate::extend_surface(x, &[edge], &opts)
 }
 
-/// A point in the middle of the boundary edge of `x` nearest the tool: of the record's edges
-/// that one face uses once, the one whose middle (half-way along its interval) is nearest.
+/// A point in the middle of the boundary edge of `x` nearest the tool: of the edges that one
+/// face uses once, the one whose middle (half-way along its interval) is nearest.
 fn nearest_boundary_edge(x: &Body, side: &ToolSide) -> Result<Vec3> {
-    let record = crate::native::brep_record(x)?;
     let mut best: Option<(f64, Vec3)> = None;
-    for e in record.edges.iter().filter(|e| e.uses.len() == 1) {
-        let curve = CurveEval::new(e.parameters()).map_err(|err| KernelError::Failed(format!("trim: an edge's curve: {err}")))?;
-        let Some(mid) = curve.point(0.5 * (e.interval[0] + e.interval[1])) else { continue };
+    for e in boundary_edges(x.scx()?) {
+        let Some(mid) = edge_middle(e) else { continue };
         let d = side.at(mid).abs();
         if d.is_finite() && best.is_none_or(|(b, _)| d < b) {
             best = Some((d, mid));
@@ -399,7 +456,7 @@ mod tests {
     use crate::PointClass::{OnBoundary, Outside};
     use crate::history::{Change, FaceOrigin};
     use crate::{extrude_sheet, measure, patch_region, stitch};
-    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
     fn rel(a: f64, b: f64) -> f64 {
@@ -520,9 +577,9 @@ mod tests {
             let points = [Vec3::new(x, y, -2.0), Vec3::new(x, y, 0.0), Vec3::new(x, y, 2.0), Vec3::new(x, y, 5.0)];
             assert_eq!(top.classify_points(&points).unwrap(), [Outside, OnBoundary, OnBoundary, OnBoundary]);
         }
-        let (lo, hi) = top.ops_body().unwrap().0.bounds().unwrap();
+        let b = top.exact_bounds().unwrap();
         let tolerance = top.tolerance();
-        assert!(lo[2].abs() <= tolerance && (hi[2] - 5.0).abs() <= tolerance, "{lo:?}..{hi:?}");
+        assert!(b.min.z.abs() <= tolerance && (b.max.z - 5.0).abs() <= tolerance, "{b:?}");
     }
 
     /// A spline tool face (an extruded cubic: its surface ends where the face does, so there is

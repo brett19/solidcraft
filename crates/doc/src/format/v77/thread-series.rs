@@ -266,7 +266,7 @@ fn renewed_custom(old: &str) -> Option<String> {
     let parts: Vec<&str> = body.split('X').collect();
     let [d, p, a] = parts.as_slice() else { return None };
     let (Some(major), Some(pitch), Some(angle)) = (plain(d), plain(p), plain(a)) else { return None };
-    Some(custom_designation(CustomProfile::V(angle), major, pitch).unwrap_or_else(|_| format!("Custom {d}x{p}x{a}")))
+    Some(CustomProfile::v(angle).ok().and_then(|profile| custom_designation(profile, major, pitch).ok()).unwrap_or_else(|| format!("Custom {d}x{p}x{a}")))
 }
 
 /// The text parameters a custom Thread of an older design names as its whole designation (`Size`,

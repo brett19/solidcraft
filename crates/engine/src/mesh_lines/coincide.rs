@@ -3,8 +3,8 @@
 //! once as the body's line and once as the sketch's. A cutting service reads the second copy as
 //! another kind of line (#19507), so the body's line draws that stretch and the sketch's is
 //! left out.
-use solidcore_record::Vec2;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec2;
 
 use super::projection::{Line, Path};
 

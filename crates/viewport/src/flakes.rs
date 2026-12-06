@@ -7,7 +7,7 @@
 //! preview model, not a simulation of pigment layers. See docs/render-flakes.md.
 use crate::surface::{MIN_ROUGHNESS, SurfaceError, unit_direction};
 use crate::vec::Vec3Ops;
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 use std::f64::consts::{FRAC_PI_4, TAU};
 
 /// Smallest and largest admitted flake size (mm).

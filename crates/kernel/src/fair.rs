@@ -43,13 +43,13 @@
 //! control point that does not change the geometry at all — is reported as an error and the
 //! geometry is left alone.
 
-use solidcore_record::Vec3;
-use solidcore_record::brep as b;
+use scx_num::error::ErrorKind;
 use solidcraft_geom::Grid;
 use solidcraft_geom::bspline::{HPoint, MAX_SPLINE_DEGREE, NurbsSurface, Side, SplineError, check_knots, local_basis};
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
-use crate::history::Change;
+use crate::scx::gaps::{Gap, unported};
 use crate::{KernelError, Result};
 
 /// Most steps one fairing run takes (see [`FairOptions::iterations`]).
@@ -59,7 +59,7 @@ pub const MAX_FAIR_ITERATIONS: usize = 1000;
 /// sweep over every control point (`(2p_u + 1)(2p_v + 1)` neighbours each, three terms) and the
 /// copies of the net: for a bicubic net a few million multiply-adds and under a megabyte. It is
 /// set above the band's own limit for square bicubic nets (about 90 × 90), so a face's net is
-/// refused for the system it needs rather than for its size: SMLib's thickenings make faces of
+/// refused for the system it needs rather than for its size: thickenings make faces of
 /// 72 × 78 control points, which the band takes at about 1.1 M entries.
 pub const MAX_FAIR_POINTS: usize = 1 << 14;
 /// Most entries of the banded system (2²¹ doubles, 16 MB). The factorisation's work is at most
@@ -411,23 +411,6 @@ impl<'a, const N: usize> Net<'a, N> {
         band.factorised()
     }
 
-    /// Whether holding `keep` layers at each end of each direction holds every control point: a
-    /// direction of more than one control point and no more than `2 · keep` of them.
-    fn all_held(&self, keep: usize) -> bool {
-        self.count().iter().any(|&c| c > 1 && c <= 2 * keep)
-    }
-
-    /// The report of a run that moved nothing: the net's energy before and after, no steps.
-    fn unmoved(&self) -> Result<FairReport> {
-        let mut grad = vec![[0.0; N]; self.total()];
-        let energy = self.energy_gradient(self.ctrl.cells(), &mut grad);
-        if !energy.is_finite() {
-            return Err(KernelError::Invalid("the fairness energy of this net is not a finite number".into()));
-        }
-        let energy = energy.max(0.0);
-        Ok(FairReport { energy_before: energy, energy_after: energy, steps: 0, movement: 0.0, energy_trace: Vec::new() })
-    }
-
     /// Fair the net with checked `opts`: see the module docs. The result is the input with the
     /// interior control points moved; the held ones are bit-identical.
     fn fair(&self, opts: &FairOptions) -> Result<(Grid<[f64; N]>, FairReport)> {
@@ -756,69 +739,6 @@ pub fn fair_net<const N: usize>(degree: [usize; 2], knots: [&[f64]; 2], ctrl: &G
     Ok(FairNet { degree, knots: [knots[0].to_vec(), knots[1].to_vec()], ctrl: faired, report })
 }
 
-/// The degree of a spline record of `count` control points on `knots`.
-fn degree_of(knots: &[f64], count: usize) -> Result<usize> {
-    knots.len().checked_sub(count + 1).ok_or_else(|| KernelError::Invalid(format!("{} knots are too few for {count} control points", knots.len())))
-}
-
-/// Fair a B-spline curve record's control points (a `Curve::Spline`): [`fair_curve`] on its
-/// points, the same knots.
-pub fn fair_bspline_curve(curve: &b::Curve, opts: &FairOptions) -> Result<(b::Curve, FairReport)> {
-    let b::Curve::Spline { knots, points } = curve else { return Err(KernelError::Invalid("not a B-spline curve".into())) };
-    let faired = fair_curve(degree_of(knots, points.len())?, knots, points, opts)?;
-    Ok((b::Curve::Spline { knots: faired.knots, points: faired.ctrl }, faired.report))
-}
-
-/// Fair a rational curve record's control points (a `Curve::RationalSpline`): its Cartesian
-/// control points are faired like any other curve and its weights are kept, so the result is the
-/// same rational curve with moved control points. The convex-hull bound that keeps the geometry
-/// within the tolerance still holds, because with the weights unchanged the rational basis
-/// functions are non-negative and sum to one.
-pub fn fair_nurbs_curve(curve: &b::Curve, opts: &FairOptions) -> Result<(b::Curve, FairReport)> {
-    let b::Curve::RationalSpline { knots, homogeneous } = curve else { return Err(KernelError::Invalid("not a rational B-spline curve".into())) };
-    let hpoints: Vec<HPoint> = homogeneous.iter().map(|h| HPoint { x: h[0], y: h[1], z: h[2], w: h[3] }).collect();
-    let ctrl = positions(&Grid::row(hpoints.clone()))?;
-    let faired = fair_curve(degree_of(knots, homogeneous.len())?, knots, ctrl.cells(), opts)?;
-    let net = reweighted(Grid::row(hpoints), &Grid::row(faired.ctrl));
-    let homogeneous = net.into_cells().into_iter().map(|h| [h.x, h.y, h.z, h.w]).collect();
-    Ok((b::Curve::RationalSpline { knots: faired.knots, homogeneous }, faired.report))
-}
-
-/// Fair a B-spline surface record's control net (a `Surface::Spline`): [`fair_net`] on its
-/// points, the same knots, the boundary rows held.
-pub fn fair_bspline_surface(surface: &b::Surface, opts: &FairOptions) -> Result<(b::Surface, FairReport)> {
-    let b::Surface::Spline { u_knots, v_knots, points } = surface else { return Err(KernelError::Invalid("not a B-spline surface".into())) };
-    let net = record_net(points)?;
-    let [cu, cv] = net.count();
-    let degree = [degree_of(u_knots, cu)?, degree_of(v_knots, cv)?];
-    let faired = fair_net(degree, [u_knots, v_knots], &net, opts)?;
-    Ok((b::Surface::Spline { u_knots: u_knots.clone(), v_knots: v_knots.clone(), points: faired.ctrl.into_u_rows() }, faired.report))
-}
-
-/// Fair a rational surface record's control net (a `Surface::RationalSpline`), like
-/// [`fair_surface`]: the Cartesian control points are faired, the weights kept.
-pub fn fair_nurbs_surface(surface: &b::Surface, opts: &FairOptions) -> Result<(b::Surface, FairReport)> {
-    let b::Surface::RationalSpline { u_knots, v_knots, homogeneous } = surface else {
-        return Err(KernelError::Invalid("not a rational B-spline surface".into()));
-    };
-    let net = record_net(homogeneous)?.map(|h| HPoint { x: h[0], y: h[1], z: h[2], w: h[3] });
-    let [cu, cv] = net.count();
-    let degree = [degree_of(u_knots, cu)?, degree_of(v_knots, cv)?];
-    let faired = fair_net(degree, [u_knots, v_knots], &positions(&net)?, opts)?;
-    let homogeneous = reweighted(net, &faired.ctrl).map(|h| [h.x, h.y, h.z, h.w]).into_u_rows();
-    Ok((b::Surface::RationalSpline { u_knots: u_knots.clone(), v_knots: v_knots.clone(), homogeneous }, faired.report))
-}
-
-/// A surface record's control net (`rows[i][j]`, i along u) as a grid: refused when it is empty
-/// or not rectangular.
-fn record_net<P: Clone>(rows: &[Vec<P>]) -> Result<Grid<P>> {
-    let net = Grid::from_u_rows(rows).ok_or_else(|| KernelError::Invalid("the surface's control net is not rectangular".into()))?;
-    if net.is_empty() {
-        return Err(KernelError::Invalid("the surface has no control points".into()));
-    }
-    Ok(net)
-}
-
 /// A homogeneous control net's Cartesian points; refused when a weight is zero (the point has no
 /// position).
 fn positions(net: &Grid<HPoint>) -> Result<Grid<[f64; 3]>> {
@@ -851,26 +771,21 @@ pub fn fair_surface(surface: &NurbsSurface, opts: &FairOptions) -> Result<(Nurbs
     Ok((out, faired.report))
 }
 
-/// Fair the B-spline faces at `faces` (indices in `body`'s face order) of `body`: each face's
-/// interior control vertices move to flatten the thin-plate energy of the face while its boundary
-/// rows stay put, so the face keeps meeting its neighbours as it did.
+/// Fair the NURBS faces at `faces` (indices in `body`'s face order) of `body`
+/// (`scx_surfacing::fair::fair_faces`): each face's interior control vertices move to flatten
+/// the thin-plate energy of the face while its boundary rows stay put, so the face keeps meeting
+/// its neighbours as it did.
 ///
-/// Every picked face keeps the very loops, edges and vertices it had and the way it pointed: only
-/// its surface changes in the body's record, so the body is as closed (or as open) as it was,
-/// holes and all, and SMLib builds it from that record. A face that is not a B-spline (a plane,
-/// cylinder, cone, sphere, torus or revolution) has no control points to fair and is refused by
-/// name; a mesh body has no faces to fair at all. A face whose held layers are its whole net (see
-/// [`held_face`]) has no interior control vertex to move and is left exactly as it is, its energy
-/// reported unchanged.
+/// Every picked face keeps its loops, edges and vertices and the way it pointed: only its
+/// surface changes. A face that is not a NURBS face (a plane, cylinder, cone, sphere, torus or
+/// revolution) has no control points to fair and is refused; a mesh body has no faces to fair.
 ///
-/// The report is over the picked faces together: the energies summed, the largest movement of any
-/// control point, and the energy trace as the sum at each step (a face that stops early keeps its
-/// last energy for the steps the others still take).
+/// The report is over the picked faces together: the energies summed, the largest movement of
+/// any control point, and the energy trace as the sum at each step.
 pub fn fair_faces(body: &Body, faces: &[usize], opts: &FairOptions) -> Result<(Body, FairReport)> {
     let opts = opts.checked()?;
     body.require_brep("fair")?;
-    let mut record = crate::native::brep_record(body)?;
-    let count = record.faces.len();
+    let count = body.face_count();
     if count == 0 {
         return Err(KernelError::Invalid("the body has no faces".into()));
     }
@@ -886,91 +801,30 @@ pub fn fair_faces(body: &Body, faces: &[usize], opts: &FairOptions) -> Result<(B
     if picked.is_empty() {
         return Err(KernelError::Invalid("pick the faces to fair".into()));
     }
-    let mut reports: Vec<FairReport> = Vec::with_capacity(picked.len());
-    let mut changed: Vec<usize> = Vec::with_capacity(picked.len());
-    for &i in &picked {
-        let Some(face) = record.faces.get_mut(i) else { continue };
-        // A screw-swept wall is faired as its net: once faired it is no longer that wall, so it
-        // goes on as a plain B-spline face, as such a wall was recorded before it kept its
-        // definition.
-        if matches!(face.surface, b::Surface::Sweep { .. })
-            && let Some(net) = face.nurbs.take()
-        {
-            face.surface = net;
+    let ids = picked.iter().map(|&i| body.face_id(i)).collect::<Result<Vec<_>>>()?;
+    let hold = if opts.keep_edges { scx_nurbs_surface::fair::Hold::Tangent } else { scx_nurbs_surface::fair::Hold::Boundary };
+    let scx_opts = scx_nurbs_surface::fair::FairOptions::new(opts.strength, opts.iterations, hold, opts.tolerance)
+        .map_err(|e| KernelError::Invalid(format!("fair: {e}")))?;
+    let brep = body.scx()?;
+    let done = crate::scx::with_cx(|cx| scx_surfacing::fair::fair_faces(brep, &ids, &scx_opts, cx)).map_err(|e| {
+        let text = format!("fair: {e}");
+        match e.kind() {
+            ErrorKind::Refused => KernelError::Invalid(text),
+            ErrorKind::Unsupported => KernelError::from(unported(Gap::ScxRefuses, text)),
+            ErrorKind::Cancelled => crate::watch::cancelled_error("fair"),
+            _ => KernelError::Failed(text),
         }
-        if let Some(report) = held_face(&face.surface, &opts)? {
-            reports.push(report);
-            continue;
-        }
-        let (surface, report) = match &face.surface {
-            b::Surface::Spline { .. } => fair_bspline_surface(&face.surface, &opts)?,
-            b::Surface::RationalSpline { .. } => fair_nurbs_surface(&face.surface, &opts)?,
-            _ => {
-                return Err(KernelError::Invalid(format!(
-                    "face {i} is not a B-spline face: a plane, cylinder, cone, sphere, torus or revolution has no control points to fair"
-                )));
-            }
-        };
-        face.surface = surface;
-        reports.push(report);
-        changed.push(i);
-    }
-    let report = FairReport {
-        energy_before: reports.iter().map(|r| r.energy_before).sum(),
-        energy_after: reports.iter().map(|r| r.energy_after).sum(),
-        steps: reports.iter().map(|r| r.steps).max().unwrap_or(0),
-        movement: reports.iter().fold(0.0f64, |m, r| m.max(r.movement)),
-        energy_trace: {
-            let longest = reports.iter().map(|r| r.energy_trace.len()).max().unwrap_or(0);
-            (0..longest).map(|k| reports.iter().map(|r| r.energy_trace.get(k).copied().unwrap_or(r.energy_after)).sum()).collect()
-        },
-    };
-    if changed.is_empty() {
-        return Ok((body.clone(), report));
-    }
-    let smlib = solidcraft_smlib::Brep::from_record(&record, true).map_err(|e| KernelError::smlib("fair: SMLib", e))?;
-    let (result, order) = crate::native::body_from_smlib_ordered(&smlib)?;
-    // The topology is the body's own, so SMLib's order is the body's: each face kept or
-    // modified, each edge kept. Where SMLib's order is not the record's the history is not known.
-    let kept = order.is_some_and(|o| o.faces.iter().enumerate().all(|(i, f)| i == *f) && o.edges.iter().enumerate().all(|(i, e)| i == *e));
-    if !kept || result.face_count() != body.face_count() || result.edge_count() != body.edge_count() {
-        return Ok((result, report));
-    }
-    let mut history = <crate::history::History as crate::history::BodyHistory>::identity(body);
-    for &i in &changed {
-        if let Some(f) = history.faces.get_mut(i) {
-            f.change = Change::Modified;
-        }
-    }
-    Ok((result.with_history(history, &[body])?, report))
-}
-
-/// The report for a B-spline face whose every control point `opts` holds, which the run leaves
-/// exactly as it is: a direction of no more control points than the held layers (a single-span
-/// cubic with its edges kept, an extruded curve's two rows) holds the whole net, since every row
-/// is a boundary row or one next to it. `None` when some control point is free to move, and for a
-/// face that is not a B-spline.
-fn held_face(surface: &b::Surface, opts: &FairOptions) -> Result<Option<FairReport>> {
-    let (u_knots, v_knots, ctrl) = match surface {
-        b::Surface::Spline { u_knots, v_knots, points } => (u_knots, v_knots, record_net(points)?),
-        b::Surface::RationalSpline { u_knots, v_knots, homogeneous } => {
-            (u_knots, v_knots, positions(&record_net(homogeneous)?.map(|h| HPoint { x: h[0], y: h[1], z: h[2], w: h[3] }))?)
-        }
-        _ => return Ok(None),
-    };
-    let [cu, cv] = ctrl.count();
-    let degree = [degree_of(u_knots, cu)?, degree_of(v_knots, cv)?];
-    let net = Net::new(degree, [u_knots.clone(), v_knots.clone()], &ctrl, &SURFACE_ENERGY)?;
-    if !net.all_held(if opts.keep_edges { 2 } else { 1 }) {
-        return Ok(None);
-    }
-    net.unmoved().map(Some)
+    })?;
+    let r = done.fairing;
+    let report = FairReport { energy_before: r.energy_before, energy_after: r.energy_after, steps: r.steps, movement: r.movement, energy_trace: r.energy_trace };
+    let changes = done.featured.changes;
+    let made = done.featured.body.into_body();
+    Ok((crate::blend_smlib::held_result(body, made, &changes)?, report))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_geom::brep::eval::CurveEval;
     use solidcraft_geom::prelude::*;
 
     /// A clamped uniform knot vector over `[0, spans]` of degree `degree`: `spans + degree`
@@ -1021,11 +875,6 @@ mod tests {
             }
         }
         out
-    }
-
-    /// The greatest distance between two points of space, in mm.
-    fn apart(a: Vec3, b: Vec3) -> f64 {
-        a.dist(b)
     }
 
     /// A geom point as a coordinate triple.
@@ -1258,94 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn the_record_wrappers_fair_a_spline_curve_and_surface_with_their_ends_held() {
-        let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 3.0, 5.0, 9.0, 9.0, 9.0, 9.0];
-        let smooth = affine_curve(&knots, 3, [-20.0, 5.0, 1.5], [4.0, -2.5, 3.0]);
-        let mut rough = smooth.clone();
-        rough[2][2] += 3.0;
-        rough[4][1] -= 2.0;
-        let curve = b::Curve::Spline { knots: knots.to_vec(), points: rough.clone() };
-        let tolerance = 5.0;
-        let opts = FairOptions::new(1.0, 8, false, tolerance).unwrap();
-        let (faired, report) = fair_bspline_curve(&curve, &opts).unwrap();
-        let (fe, ce) = (CurveEval::new(&faired).unwrap(), CurveEval::new(&curve).unwrap());
-        let mut off = 0.0f64;
-        for k in 0..=64 {
-            let t = 9.0 * f64::from(k) / 64.0;
-            off = off.max(apart(fe.point(t).unwrap(), ce.point(t).unwrap()));
-        }
-        eprintln!(
-            "record curve: energy {:e} → {:e} in {} steps, moved {off:e} mm ({:e} mm of control points)",
-            report.energy_before, report.energy_after, report.steps, report.movement
-        );
-        let b::Curve::Spline { points: moved, .. } = &faired else { panic!("a B-spline curve") };
-        assert_eq!(moved.first(), rough.first());
-        assert_eq!(moved.last(), rough.last());
-        assert!(off <= tolerance * (1.0 + 1e-9), "{off:e}");
-        assert!(report.energy_after < 1e-9 * report.energy_before);
-
-        // The same on a B-spline surface: boundary rows bit-identical, the bump in the middle
-        // comes down, the energy falls.
-        let (ku, kv) = (clamped(3, 3), clamped(3, 3));
-        let degree = [3, 3];
-        let (cu, cv) = (ku.len() - 4, kv.len() - 4);
-        let smooth = planar_net(&ku, &kv, degree, [0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 15.0, 0.0]);
-        let mut rough = smooth.clone();
-        rough[2 * cu + 2][2] += 5.0;
-        let rows: Vec<Vec<[f64; 3]>> = (0..cu).map(|i| (0..cv).map(|j| rough[j * cu + i]).collect()).collect();
-        let surface = b::Surface::Spline { u_knots: ku.clone(), v_knots: kv.clone(), points: rows.clone() };
-        let (faired, report) = fair_bspline_surface(&surface, &FairOptions::new(1.0, 6, true, 8.0).unwrap()).unwrap();
-        let b::Surface::Spline { points: moved, .. } = &faired else { panic!("a B-spline surface") };
-        eprintln!("record surface: energy {:e} → {:e}, {} steps", report.energy_before, report.energy_after, report.steps);
-        for i in 0..cu {
-            for j in 0..cv {
-                if i < 2 || i + 2 >= cu || j < 2 || j + 2 >= cv {
-                    assert_eq!(moved[i][j], rows[i][j], "({i}, {j}) is a boundary layer and moved");
-                }
-            }
-        }
-        assert!(report.energy_after < report.energy_before);
-        assert!(moved[2][2][2] < rows[2][2][2], "the bump should come down");
-    }
-
-    #[test]
-    fn a_rational_surface_fairs_with_its_boundary_and_tolerance_intact() {
-        // The rational record wrapper, on weights away from one: fairing moves the Cartesian control
-        // points and keeps the weights, so the surface still cannot move more than the tolerance.
-        let (ku, kv) = (clamped(3, 3), clamped(3, 3));
-        let degree = [3, 3];
-        let (cu, cv) = (ku.len() - 4, kv.len() - 4);
-        let smooth = planar_net(&ku, &kv, degree, [0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 15.0, 0.0]);
-        let mut rough = smooth.clone();
-        rough[2 * cu + 3][2] += 6.0;
-        let weights: Vec<f64> = (0..cu * cv).map(|k| 0.75 + (k % 3) as f64 * 0.5).collect();
-        let rows: Vec<Vec<[f64; 4]>> = (0..cu)
-            .map(|i| {
-                (0..cv)
-                    .map(|j| {
-                        let (c, w) = (rough[j * cu + i], weights[j * cu + i]);
-                        [c[0] * w, c[1] * w, c[2] * w, w]
-                    })
-                    .collect()
-            })
-            .collect();
-        let surface = b::Surface::RationalSpline { u_knots: ku.clone(), v_knots: kv.clone(), homogeneous: rows.clone() };
-        let (faired, report) = fair_nurbs_surface(&surface, &FairOptions::new(1.0, 6, false, 0.5).unwrap()).unwrap();
-        eprintln!("rational surface: energy {:e} → {:e}, movement {:e} mm", report.energy_before, report.energy_after, report.movement);
-        assert!(report.movement <= 0.5 && report.energy_after < report.energy_before);
-        let b::Surface::RationalSpline { homogeneous: moved, .. } = &faired else { panic!("a rational surface") };
-        for i in 0..cu {
-            for j in 0..cv {
-                let (before, after) = (rows[i][j], moved[i][j]);
-                assert_eq!(after[3], before[3], "the weight of ({i}, {j}) changed");
-                if i == 0 || i + 1 == cu || j == 0 || j + 1 == cv {
-                    assert_eq!(after, before, "({i}, {j}) is on the boundary and moved");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn hostile_fairing_inputs_are_refused() {
         let knots = clamped(3, 3);
         let ctrl = affine_curve(&knots, 3, [0.0, 0.0, 0.0], [10.0, 4.0, 2.0]);
@@ -1474,10 +1235,38 @@ mod tests {
     }
 
     #[test]
+    fn faces_with_no_control_points_or_past_the_body_are_refused() {
+        let cube = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let opts = FairOptions::new(1.0, 1, false, 1.0).unwrap();
+        assert!(fair_faces(&cube, &[0], &opts).is_err(), "a plane has no control points");
+        assert!(fair_faces(&cube, &[7], &opts).is_err(), "no such face");
+        assert!(fair_faces(&cube, &[], &opts).is_err(), "no face picked");
+    }
+
+    /// A one-face sheet body of the bicubic surface `net` (u fastest) over the clamped knots `ku`
+    /// and `kv`.
+    fn sheet(ku: &[f64], kv: &[f64], net: &[[f64; 3]]) -> Body {
+        let points: Vec<Vec3> = net.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+        let surface = NurbsSurface::new([3, 3], [ku.to_vec(), kv.to_vec()], &points, &vec![1.0; points.len()]).unwrap();
+        crate::surfaces::tensor_sheet(&surface).unwrap()
+    }
+
+    /// Each edge of the body: its shape and its ends' points, as text.
+    fn edge_states(body: &Body) -> Vec<String> {
+        let brep = body.scx().unwrap();
+        brep.edges().map(|e| format!("{:?} {:?}", e.shape(), e.ends().map(|v| brep.vertex(v).map(|v| v.point())))).collect()
+    }
+
+    /// The surface of face `i` of the body.
+    fn face_surface(body: &Body, i: usize) -> scx_surface::Surface {
+        body.scx().unwrap().face(body.face_id(i).unwrap()).unwrap().surface().clone()
+    }
+
+    #[test]
     fn a_face_whose_edges_hold_its_whole_net_is_left_as_it_is() {
         // A single-span bicubic with its edges kept: every row is a boundary row or the one next
-        // to it, so there is nothing to move. The run succeeds, the body is the one it was and
-        // the report says no step was taken.
+        // to it, so there is nothing to move. The body is the one it was and the report says no
+        // step was taken.
         let (ku, kv) = (clamped(1, 3), clamped(1, 3));
         let mut net = planar_net(&ku, &kv, [3, 3], [0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 15.0, 0.0]);
         net[5][2] += 2.0;
@@ -1485,59 +1274,15 @@ mod tests {
         let (faired, report) = fair_faces(&body, &[0], &FairOptions::new(1.0, 10, true, 1.0).unwrap()).unwrap();
         eprintln!("held face: energy {:e} → {:e}, {} steps", report.energy_before, report.energy_after, report.steps);
         assert_eq!(face_surface(&faired, 0), face_surface(&body, 0));
-        assert_eq!(edge_records(&faired), edge_records(&body));
+        assert_eq!(edge_states(&faired), edge_states(&body));
         assert_eq!((report.steps, report.movement), (0, 0.0));
         assert!(report.energy_before > 0.0 && report.energy_after == report.energy_before);
     }
 
-    /// A one-face sheet body of the bicubic surface `net` (u fastest) over the clamped knots `ku`
-    /// and `kv`, its sides the straight lines between the surface's corners — true while the
-    /// net's boundary rows describe lines, which is how a plane's control net is built here.
-    fn sheet(ku: &[f64], kv: &[f64], net: &[[f64; 3]]) -> Body {
-        use crate::sew::{PartEdge, PartFace, PartUse, Parts, assemble};
-        let (cu, cv) = (ku.len() - 4, kv.len() - 4);
-        assert_eq!(net.len(), cu * cv, "the net does not fit the knots");
-        let points: Vec<Vec<[f64; 3]>> = (0..cu).map(|i| (0..cv).map(|j| net[j * cu + i]).collect()).collect();
-        let surface = b::Surface::Spline { u_knots: ku.to_vec(), v_knots: kv.to_vec(), points };
-        let corners = [(0, 0), (cu - 1, 0), (cu - 1, cv - 1), (0, cv - 1)];
-        let (u, v) = ([ku[3], ku[cu]], [kv[3], kv[cv]]);
-        let uv = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
-        let vertices: Vec<[f64; 3]> = corners.iter().map(|&(i, j)| net[j * cu + i]).collect();
-        let edges = (0..4)
-            .map(|k| PartEdge {
-                nurbs: None,
-                curve: b::Curve::Line { start: vertices[k], end: vertices[(k + 1) % 4] },
-                interval: [0.0, 1.0],
-                vertices: [k as u32, ((k + 1) % 4) as u32],
-            })
-            .collect();
-        let loops = vec![
-            (0..4)
-                .map(|k| PartUse {
-                    edge: k as u32,
-                    forward: true,
-                    given: Some(b::Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![uv[k], uv[(k + 1) % 4]] }),
-                })
-                .collect(),
-        ];
-        let made = assemble(Parts { vertices, edges, faces: vec![PartFace { surface, forward: true, loops }], tolerance: 1e-6 }, false).unwrap();
-        crate::native::body_from_smlib(&solidcraft_smlib::Brep::from_record(&made.brep, true).unwrap()).unwrap()
-    }
-
-    /// Each edge of the body's record: its curve, interval and vertices.
-    fn edge_records(body: &Body) -> Vec<(b::Curve, [f64; 2], [u32; 2])> {
-        crate::native::brep_record(body).unwrap().edges.into_iter().map(|e| (e.curve, e.interval, e.vertices)).collect()
-    }
-
-    /// The surface of face `i` of the body's record.
-    fn face_surface(body: &Body, i: usize) -> b::Surface {
-        crate::native::brep_record(body).unwrap().faces[i].surface.clone()
-    }
-
     #[test]
     fn a_body_face_is_faired_with_its_edges_untouched_and_its_history_kept() {
-        // A sheet whose middle is bumped: fairing the face must smooth it without moving a single
-        // edge, vertex or neighbouring face of the body, and must leave a history saying so.
+        // A sheet whose middle is bumped: fairing the face smooths it without moving an edge or
+        // vertex of the body, and leaves a history saying so.
         let (ku, kv) = (clamped(3, 3), clamped(3, 3));
         let (cu, cv) = (ku.len() - 4, kv.len() - 4);
         let smooth = planar_net(&ku, &kv, [3, 3], [0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 15.0, 0.0]);
@@ -1546,52 +1291,37 @@ mod tests {
             rough[j * cu + i][2] += d;
         }
         let body = sheet(&ku, &kv, &rough);
-        let before = edge_records(&body);
+        let before = edge_states(&body);
         assert!(!before.is_empty());
         let (faired, report) = fair_faces(&body, &[0], &FairOptions::new(1.0, 6, false, 50.0).unwrap()).unwrap();
-        let after = edge_records(&faired);
         eprintln!(
-            "face: energy {:e} → {:e} in {} steps, movement {:e} mm, {} faces, history {}",
-            report.energy_before,
-            report.energy_after,
-            report.steps,
-            report.movement,
-            faired.face_count(),
-            faired.history().is_some()
+            "face: energy {:e} → {:e} in {} steps, movement {:e} mm",
+            report.energy_before, report.energy_after, report.steps, report.movement
         );
-        assert_eq!(before, after, "the body's edges must be the very ones it had");
+        assert_eq!(edge_states(&faired), before, "the body's edges must be the very ones it had");
         assert_eq!(faired.face_count(), 1);
         assert!(faired.history().is_some(), "the face came from the one it was faired from");
         assert!(report.energy_after < 1e-9 * report.energy_before);
-        // The face's own surface is back on the plane, boundary rows bit for bit as they were.
-        let b::Surface::Spline { points, .. } = face_surface(&faired, 0) else { panic!("a B-spline face") };
+        // The face's own surface is back on the plane, boundary rows as they were.
+        let scx_surface::Surface::Nurbs(n) = face_surface(&faired, 0) else { panic!("a NURBS face") };
         for j in 0..cv {
             for i in 0..cu {
-                let p = points[i][j];
+                let p = *n.points().get(i, j).unwrap();
                 let want = if i == 0 || i + 1 == cu || j == 0 || j + 1 == cv { rough[j * cu + i] } else { smooth[j * cu + i] };
                 assert!(dist(&p, &want) < 1e-6, "({i}, {j})");
             }
         }
         // A solid keeps its shells, its faces and its edges: thickening the sheet gives a closed
-        // body whose top face is still the B-spline one, and fairing that face leaves the body a
-        // solid of the same shape.
+        // body whose top face is still the NURBS one, and fairing that face leaves it a solid.
         let solid = crate::thicken(&body, 2.0, false).unwrap();
         assert!(!solid.is_surface());
-        let top = (0..solid.face_count()).find(|&i| matches!(face_surface(&solid, i), b::Surface::Spline { .. }));
-        let Some(top) = top else { panic!("the thickened sheet keeps its B-spline face") };
-        let edges = edge_records(&solid);
+        let top = (0..solid.face_count()).find(|&i| matches!(face_surface(&solid, i), scx_surface::Surface::Nurbs(_)));
+        let Some(top) = top else { panic!("the thickened sheet keeps its NURBS face") };
+        let edges = edge_states(&solid);
         let (faired, report) = fair_faces(&solid, &[top], &FairOptions::new(1.0, 6, false, 0.5).unwrap()).unwrap();
-        eprintln!("thickened solid: energy {:e} → {:e}, movement {:e} mm", report.energy_before, report.energy_after, report.movement);
         assert!(!faired.is_surface() && faired.face_count() == solid.face_count() && faired.shell_count() == solid.shell_count());
-        assert_eq!(edge_records(&faired), edges);
+        assert_eq!(edge_states(&faired), edges);
         assert!(report.energy_after < report.energy_before);
-        // A face with no control points to fair is refused, by name.
-        let cube = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-        let refused = fair_faces(&cube, &[0], &FairOptions::new(1.0, 1, false, 1.0).unwrap()).unwrap_err();
-        eprintln!("cube face: {refused}");
-        assert!(refused.to_string().contains("not a B-spline face"), "{refused}");
-        assert!(fair_faces(&body, &[7], &FairOptions::new(1.0, 1, false, 1.0).unwrap()).is_err(), "no such face");
-        assert!(fair_faces(&body, &[], &FairOptions::new(1.0, 1, false, 1.0).unwrap()).is_err(), "no face picked");
     }
 
     #[test]

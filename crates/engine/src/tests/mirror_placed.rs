@@ -4,8 +4,7 @@
 
 use serde_json::Value;
 use solidcraft_derive::json;
-use solidcraft_geom::tess::EvaluateMesh as _;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::run;
 use crate::*;
@@ -280,7 +279,7 @@ fn assert_as_evaluated_afresh(s: &Session) {
         assert!(x.edges.iter().flatten().zip(y.edges.iter().flatten()).all(|(p, q)| p.dist(*q) < 1e-7), "{}: edges", a.name);
         assert_same_surface(&x, &y, &a.name);
         // A plan's ties fall by the pose it was made at.
-        let (x, y) = (a.display_plan().unwrap().evaluate_mesh(), b.display_plan().unwrap().evaluate_mesh());
+        let (x, y) = (a.plan_mesh().unwrap(), b.plan_mesh().unwrap());
         assert_eq!(x.triangles.len(), y.triangles.len(), "{}: plan", a.name);
         assert_same_surface(&x, &y, &a.name);
     }

@@ -8,8 +8,8 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::{PathSeg, sweep};
 
@@ -140,9 +140,7 @@ fn a_sweep_round_a_sharp_closed_path_whose_sides_meet_comes_out_filled() {
 fn a_sweep_clear_of_its_bends_is_swept_whole() {
     // 2 mm in from 3 mm corners: one sweep, with no parts to join.
     let (plane, bar) = bar_across(40.0, 2.0);
-    crate::smlib_sweeps::UNION_LOAD.with(|l| l.set(0));
     let b = sweep(&plane, &bar, &rounded_square(40.0, 3.0)).unwrap();
-    assert_eq!(crate::smlib_sweeps::UNION_LOAD.with(std::cell::Cell::get), 0, "a sweep clear of its bends takes no unions");
     close(volume(&b), 2.0 * (rounded_square_area(42.0, 4.0) - rounded_square_area(36.0, 1.0)), "frame");
 }
 
@@ -155,7 +153,7 @@ fn a_profile_reaching_far_from_where_it_starts_is_swept_whole_round_a_bend() {
     let (cx, r, a) = (12.0, 12.5, 1.5);
     let circle = Region2 {
         outer: Loop2 {
-            segs: vec![solidcore_record::Seg2::Arc {
+            segs: vec![solidcraft_values::Seg2::Arc {
                 center: Vec2::new(cx, 0.0),
                 radius: r,
                 start: std::f64::consts::PI,
@@ -191,8 +189,6 @@ fn a_profile_reaching_far_from_where_it_starts_is_swept_whole_round_a_bend() {
 fn a_profile_touching_the_centre_of_a_bend_is_swept_whole() {
     // The square reaches 2 mm towards a 2 mm bend's centre: it touches the axis, crosses nothing,
     // and SMLib sweeps it in one piece as before (the reference case 50-sweep-tight-bend).
-    crate::smlib_sweeps::UNION_LOAD.with(|l| l.set(0));
     let b = sweep(&across_start(), &square(4.0), &line_then_bend(2.0)).unwrap();
-    assert_eq!(crate::smlib_sweeps::UNION_LOAD.with(std::cell::Cell::get), 0, "a profile touching the axis takes no unions");
     close(volume(&b), 320.0 + FRAC_PI_2 / 2.0 * 4.0 * 4.0 * 4.0, "line then bend as tight as the profile");
 }

@@ -27,7 +27,7 @@
 //! not finite or out of range; nothing here panics on input.
 
 use crate::{Refused, Result};
-use solidcore_record::brep::Surface;
+use scx_surface::Surface;
 use solidcraft_math::prelude::*;
 use solidcraft_math::{UNIT_ZERO_SQ, Vec3};
 
@@ -333,24 +333,19 @@ impl Edge {
     }
 }
 
-/// The outward unit normal of a planar face: its plane's natural normal (`S_u × S_v`), reversed
-/// where the solid's shell uses the face against it (`forward` false). `None` where `surface` is
-/// not a plane, or its axes are not finite or lie in line.
+/// The outward unit normal of a planar face: its plane's natural normal (its frame's z,
+/// `S_u × S_v`), reversed where the solid's shell uses the face against it (`forward` false).
+/// `None` where `surface` is not a plane.
 #[must_use]
 pub fn outward(surface: &Surface, forward: bool) -> Option<Vec3> {
-    let (du, dv) = match surface {
-        Surface::Plane { u_axis, v_axis, .. } => (Vec3::from(*u_axis), Vec3::from(*v_axis)),
-        Surface::PlaneThrough { origin, u_point, v_point } => {
-            let o = Vec3::from(*origin);
-            (Vec3::from(*u_point) - o, Vec3::from(*v_point) - o)
-        }
-        _ => return None,
+    let Surface::Plane(plane) = surface else {
+        return None;
     };
-    let natural = du.cross(dv);
-    if !natural.is_finite() {
+    let z = *plane.frame().z();
+    let n = Vec3::new(z.x, z.y, z.z);
+    if !n.is_finite() {
         return None;
     }
-    let n = natural.unitized()?;
     Some(if forward { n } else { -n })
 }
 

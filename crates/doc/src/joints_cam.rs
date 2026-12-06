@@ -13,11 +13,12 @@
 //! touches the profile: the follower stays in contact, as a spring would hold it.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::f64::consts::TAU;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::{Aabb2, Aabb3, Ring};
+use solidcraft_values::{Vec2, Vec3};
 
 use super::{JointKind, JointOrigin, MotionLink, Size, component_bodies, component_of, flip_of, occurrence_world, size_of};
 use crate::{DocError, Document, IDENTITY, Mat, ModelState, Result, apply_point, apply_vector, mat_inverse, mat_mul};
@@ -30,6 +31,7 @@ pub const MAX_PROFILE_POINTS: usize = 20_000;
 pub const MAX_PROFILE_EDGES: usize = 64;
 
 /// Where a cam's profile comes from.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CamProfile {
@@ -45,6 +47,7 @@ pub enum CamProfile {
     /// coordinates and the edges' persistent names (found first).
     Edges {
         occurrence: u64,
+        #[serde_as(as = "Vec<Arr>")]
         picks: Vec<Vec3>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         names: Vec<String>,
@@ -623,7 +626,7 @@ pub fn sketch_profile<'a>(sk: &'a crate::SolvedSketch, curves: &[String]) -> Opt
 }
 
 /// A loop's polyline within `tol`, segment by segment: `None` past `MAX_PROFILE_POINTS` points.
-fn sampled(lp: &solidcore_record::Loop2, tol: f64) -> Option<Vec<Vec2>> {
+fn sampled(lp: &solidcraft_values::Loop2, tol: f64) -> Option<Vec<Vec2>> {
     let mut out = Vec::new();
     for seg in &lp.segs {
         let p = seg.polyline(tol);

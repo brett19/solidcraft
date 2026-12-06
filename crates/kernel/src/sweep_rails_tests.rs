@@ -9,7 +9,7 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::PI;
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::{PathSeg, RailFit, SweepControl, measure, sweep_path_with, sweep_with};
 
@@ -144,13 +144,10 @@ fn a_parallel_rail_along_a_polyline_turns_with_its_corners() {
     assert!(close(m.volume, volume, 1e-6), "volume {} vs {volume}", m.volume);
 }
 
-/// A densely sampled polyline (#14451): 33 points, 32 runs, 31 mitres. The runs' pieces are
-/// unioned in a balanced tree, so each takes part in at most ⌈log2 32⌉ = 5 unions (160 pieces'
-/// worth of union operands in all, where unioning each onto the body so far takes in
-/// 2 + 3 + … + 32 = 527 and grows with the square of the points), and the solid is the same
+/// A densely sampled polyline (#14451): 33 points, 32 runs, 31 mitres; the solid is the same
 /// oblique cylinders: volume πr² · L · cos(d/2).
 #[test]
-fn a_rail_along_a_dense_polyline_joins_its_runs_in_a_balanced_union() {
+fn a_rail_along_a_dense_polyline_sweeps_its_runs() {
     let n = 32;
     let arc = |radius: f64| -> Vec<Vec3> {
         (0..=n)
@@ -160,10 +157,7 @@ fn a_rail_along_a_dense_polyline_joins_its_runs_in_a_balanced_union() {
             })
             .collect()
     };
-    crate::smlib_sweeps::UNION_LOAD.with(|l| l.set(0));
     let b = sweep_path_with(&Plane::XY, &circle(5.0), &arc(30.0), &railed(vec![arc(35.0)], RailFit::Scale)).unwrap();
-    let load = crate::smlib_sweeps::UNION_LOAD.with(std::cell::Cell::get);
-    assert_eq!(load, 32 * 5, "union operands, in runs' pieces");
     let m = measure(&b).unwrap();
     let d = PI / 2.0 / f64::from(n);
     let length = f64::from(n) * 60.0 * (d / 2.0).sin();

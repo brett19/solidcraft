@@ -10,9 +10,9 @@
 //! without moved components).
 
 use serde_json::{Map, Value};
-use solidcore_record::Vec3;
 use solidcraft_doc::{Mat, apply_point, apply_vector, is_identity, map_dir_expr, map_point_expr, map_vector_expr, mat_inverse};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 
@@ -601,7 +601,7 @@ impl Mapper<'_> {
             }
             // Not a plane: the command refuses it.
             Some(_) => return None,
-            None => match solidcore_record::Plane::named(&name) {
+            None => match solidcraft_values::Plane::named(&name) {
                 Some(p) => {
                     if alike(&self.f.active, &target) {
                         return None;

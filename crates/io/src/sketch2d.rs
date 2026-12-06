@@ -2,7 +2,7 @@
 //! plain 2D geometry in millimetres; the engine turns it into sketch curves.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 /// One imported 2D entity (millimetres, y up).
 #[derive(Clone, Debug, PartialEq)]

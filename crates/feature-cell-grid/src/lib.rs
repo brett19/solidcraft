@@ -70,9 +70,9 @@ pub(crate) mod voronoi;
 #[cfg(test)]
 mod tests;
 
-use cad_values::Vec2;
-use cad_values::{Loop2, MAX_BEZIER_DEGREE, Region2, Seg2};
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
+use solidcraft_values::{Loop2, MAX_BEZIER_DEGREE, Region2, Seg2};
 
 use free::Cell as FreeCell;
 use lattice::Lattice;
@@ -641,7 +641,6 @@ fn flatten_conic(a: Vec2, apex: Vec2, b: Vec2, w: f64, tol: f64) -> Option<Vec<V
     Some(out)
 }
 pub mod api;
-pub mod backend;
 pub mod data;
 pub mod ops;
 pub mod route;

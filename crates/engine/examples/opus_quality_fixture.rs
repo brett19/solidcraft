@@ -6,7 +6,7 @@ use solidcraft_engine::{
     doc::{Document, FeatureKind, MeshData, render_settings::RenderSetup},
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::{error::Error, fs, path::PathBuf, sync::Arc};
 
 fn require(condition: bool, message: &str) -> Result<(), Box<dyn Error>> {

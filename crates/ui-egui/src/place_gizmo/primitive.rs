@@ -27,7 +27,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_kernel::api::Vec3;
 
 use solidcraft_engine::Sel;
 

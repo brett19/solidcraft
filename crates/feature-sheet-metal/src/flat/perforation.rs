@@ -34,10 +34,10 @@ use super::fold::Bent;
 use super::holes::Circle;
 use super::layout::loop_box;
 use super::{Rigid2, Rigid3, Zone};
-use cad_values::{Loop2, Region2, Seg2};
-use cad_values::{Vec2, Vec3};
 use solidcraft_math::Box2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Region2, Seg2};
+use solidcraft_values::{Vec2, Vec3};
 
 /// A 3 × 3 tensor, row by row.
 type Tensor3 = [[f64; 3]; 3];
@@ -612,7 +612,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
-    use cad_values::Seg2;
+    use solidcraft_values::Seg2;
 
     /// A zone's box answers sooner only for a hole that keeps clear of the zone's region: on a
     /// stadium, whose arcs reach past their ends, no disk the box clears overlaps the region, and a

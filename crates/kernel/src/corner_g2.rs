@@ -20,7 +20,6 @@
 //! within 15% of each side from the corner (`solidcraft_geom::fill_matched::FADE_SHARE`) and
 //! is G2 along the rest of every seam.
 
-use solidcraft_geom::fill_matched::MatchedFill;
 
 use crate::body::Body;
 use crate::{KernelError, Result};
@@ -39,7 +38,7 @@ pub const CURVATURE_SHARE: f64 = 5e-3;
 /// [`crate::blend_smlib::fillet_setback_open`]): `hole` its edges in order, each with whether the
 /// face beside it runs it forwards; `radius` the corner's round's radius, which sets the
 /// curvature tolerance. The patch is a one-face sheet on the sheet's own edges.
-pub(crate) fn corner_patch(sheet: &Body, hole: &[(usize, bool)], radius: f64) -> Result<(Body, MatchedFill)> {
+pub(crate) fn corner_patch(sheet: &Body, hole: &[(usize, bool)], radius: f64) -> Result<(Body, crate::fill::PatchReport)> {
     if !(radius.is_finite() && radius > 0.0) {
         return Err(KernelError::Invalid("a G2 corner's radius must be finite and positive".into()));
     }

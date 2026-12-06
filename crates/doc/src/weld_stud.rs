@@ -31,11 +31,12 @@
 
 use std::f64::consts::TAU;
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::{Curve as RecordCurve, Surface};
+use scx_curve::Curve as ExactCurve;
+use scx_surface::Surface;
 use solidcraft_kernel::curves as curve;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_kernel::{Body, KernelError, affine};
+use solidcraft_values::Vec3;
 
 use crate::weld::WeldSettings;
 use crate::weld_seam::{add, scale};
@@ -199,7 +200,10 @@ pub fn stud_weld(weld: &StudWeld) -> Result<Body> {
     };
     let arc = curve::arc_through([p(ro, 0.0), p(mid.0, mid.1), p(r, h)])?;
     let mut profile = vec![line(p(r, 0.0), p(ro, 0.0))];
-    profile.extend(profiles::curve_pieces(&arc, [0.0, 1.0])?);
+    let Some(end) = crate::scx_values::arc_end(&arc, p(r, h)) else {
+        return bad("a collar whose arc has no end");
+    };
+    profile.extend(profiles::curve_pieces(&arc, [0.0, end])?);
     profile.push(line(p(r, h), p(r, 0.0)));
     Ok(profiles::revolve_curves(&profile, weld.at, a, TAU, true, None)?)
 }
@@ -225,11 +229,10 @@ pub fn stud_site_from_edge(
     settings: &WeldSettings,
     level: Level,
 ) -> Result<Stud> {
-    let Some(RecordCurve::Circle { frame, radius }) = stud.record().edges.get(edge).map(|e| &e.curve) else {
+    let Some((centre, axis, radius)) = circle_of(stud, edge) else {
         return Err(StudRefusal::NotRound("edge"));
     };
-    let axis = cross(frame.x_axis, frame.y_axis);
-    on_face(base, face, frame.origin, axis, 2.0 * radius, process, collar, settings, level)
+    on_face(base, face, centre, axis, 2.0 * radius, process, collar, settings, level)
 }
 
 /// The stud weld on the stud whose round side is record face `side` of `stud`, standing on record
@@ -248,27 +251,37 @@ pub fn stud_site_from_side(
     settings: &WeldSettings,
     level: Level,
 ) -> Result<Stud> {
-    let Some(Surface::Cylinder { frame, radius }) = stud.record().faces.get(side).map(|f| &f.surface) else {
+    let Some(Surface::Cylinder(cylinder)) = stud.face_exact(side) else {
         return Err(StudRefusal::NotRound("side face"));
     };
-    let axis = cross(frame.x_axis, frame.y_axis);
+    let radius = cylinder.radius().mm();
+    let z = cylinder.frame().z().as_vec();
+    let axis = [z.x, z.y, z.z];
     // the foot: the side face's round end nearest the face, where the stud really ends
     let mut foot: Option<(f64, [f64; 3])> = None;
     for e in stud.rim_edges(&[side])? {
-        let Some(RecordCurve::Circle { frame: end, .. }) = stud.record().edges.get(e).map(|e| &e.curve) else {
+        let Some((end, _, _)) = circle_of(stud, e) else {
             continue;
         };
-        let Some(meet) = base.face_square_level(face, vec3(axis), vec3(end.origin))? else {
+        let Some(meet) = base.face_square_level(face, vec3(axis), vec3(end))? else {
             return Err(StudRefusal::NotSquare);
         };
         if foot.is_none_or(|(level, _)| meet.level.abs() < level) {
-            foot = Some((meet.level.abs(), end.origin));
+            foot = Some((meet.level.abs(), end));
         }
     }
     let Some((_, foot)) = foot else {
         return Err(StudRefusal::NotRound("side face"));
     };
     on_face(base, face, foot, axis, 2.0 * radius, process, collar, settings, level)
+}
+
+/// Edge `edge` of `body` as a circle: its centre, its axis (the way it turns about) and its radius;
+/// `None` for an edge that is not a circle.
+fn circle_of(body: &Body, edge: usize) -> Option<([f64; 3], [f64; 3], f64)> {
+    let (ExactCurve::Circle(c), _) = body.edge_exact(edge)? else { return None };
+    let (o, z) = (c.frame().origin(), c.frame().z().as_vec() * c.sense().sign());
+    Some(([o.x, o.y, o.z], [z.x, z.y, z.z], c.radius().mm()))
 }
 
 /// The stud weld of a stud of `diameter` at `point` on record face `face` of `base`, with no stud
@@ -356,12 +369,6 @@ fn on_face(
     }
     let body = stud_weld(&StudWeld { at: foot, axis: a, diameter, collar })?;
     Ok(Stud { body, notices })
-}
-
-/// `a × b`. shortcut: plain arithmetic in the app, as the seam's `len` is; the record frame's
-/// normal, not a kernel call. Move to the kernel if a reviewer asks.
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn vec3(p: [f64; 3]) -> Vec3 {

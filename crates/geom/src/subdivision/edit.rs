@@ -2,7 +2,7 @@
 use super::{Cage, Result, bad, key};
 #[cfg(test)]
 use crate::prelude::*;
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Cage {
@@ -67,7 +67,7 @@ impl Cage {
     pub fn extrude_faces(&self, selected: &[usize], delta: Vec3) -> Result<Self> {
         self.validate()?;
         let selected = self.selected_faces(selected)?;
-        if !solidcraft_kernel_services::form_subdivision::extrusion_delta(delta) {
+        if !solidcraft_kernel_services::form_subdivision::extrusion_delta(crate::scx_values::vector(delta)) {
             return Err(bad("extrusion needs a finite nonzero displacement"));
         }
         let mut out = self.clone();
@@ -78,7 +78,7 @@ impl Cage {
             for &v in face {
                 if let std::collections::btree_map::Entry::Vacant(entry) = duplicates.entry(v) {
                     entry.insert(out.points.len());
-                    out.points.push(solidcraft_kernel_services::form_cage::displaced(self.point(v)?, delta).map_err(|e| bad(&e.to_string()))?);
+                    out.points.push(solidcraft_kernel_services::form_cage::extrusion::displaced(crate::scx_values::point(self.point(v)?), crate::scx_values::vector(delta)).map(crate::scx_values::from_point).map_err(|e| bad(&e.to_string()))?);
                 }
             }
             for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)).take(face.len()) {
@@ -96,7 +96,7 @@ impl Cage {
     }
     pub fn extrude_edges(&self, selected: &[[usize; 2]], delta: Vec3) -> Result<Self> {
         let topology = self.topology()?;
-        if selected.is_empty() || selected.len() > self.points.len() || !solidcraft_kernel_services::form_subdivision::extrusion_delta(delta) {
+        if selected.is_empty() || selected.len() > self.points.len() || !solidcraft_kernel_services::form_subdivision::extrusion_delta(crate::scx_values::vector(delta)) {
             return Err(bad("select boundary edges and a nonzero extrusion"));
         }
         let mut out = self.clone();
@@ -114,7 +114,7 @@ impl Cage {
             for v in [a, b] {
                 if let std::collections::btree_map::Entry::Vacant(entry) = duplicates.entry(v) {
                     entry.insert(out.points.len());
-                    out.points.push(solidcraft_kernel_services::form_cage::displaced(self.point(v)?, delta).map_err(|e| bad(&e.to_string()))?);
+                    out.points.push(solidcraft_kernel_services::form_cage::extrusion::displaced(crate::scx_values::point(self.point(v)?), crate::scx_values::vector(delta)).map(crate::scx_values::from_point).map_err(|e| bad(&e.to_string()))?);
                 }
             }
             let face = &self.faces[edge.faces[0]];
@@ -225,7 +225,7 @@ impl Cage {
         }
         let first = *set.first().ok_or_else(|| bad("empty weld"))?;
         let controls = set.iter().map(|&id| self.point(id)).collect::<Result<Vec<_>>>()?;
-        let center = solidcraft_kernel_services::form_subdivision::centroid(controls.into_iter()).map_err(|e| bad(&e.to_string()))?;
+        let center = solidcraft_kernel_services::form_subdivision::centroid(controls.into_iter().map(crate::scx_values::point)).map(crate::scx_values::from_point).map_err(|e| bad(&e.to_string()))?;
         let mut out = self.clone();
         out.points[first] = center;
         for f in &mut out.faces {
@@ -300,7 +300,7 @@ impl Cage {
             return Err(bad("thickened cage exceeds the editing budget"));
         }
         let moved =
-            solidcraft_kernel_services::form_cage::offset_controls(&self.points, &self.faces, distance).map_err(|error| bad(&error.to_string()))?;
+            solidcraft_kernel_services::form_cage::offset_controls(&crate::scx_values::points(&self.points), &self.faces, distance).map(|p| crate::scx_values::from_points(&p)).map_err(|error| bad(&error.to_string()))?;
         let mut out = self.clone();
         let n = self.points.len();
         out.vertex_creases.extend(self.vertex_creases.iter().map(|c| super::VertexCrease { vertex: c.vertex + n, sharpness: c.sharpness }));
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn hierarchical_face_extrusion_replays_after_serialization_and_refinement() {
         use super::super::hierarchy::Hierarchy;
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let plane = Parameters { kind: "face".into(), dimensions: [20.0, 20.0, 1.0], segments: [4, 4, 1], ..Default::default() }.build().unwrap();
         let roots = plane.faces.len();
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn hierarchical_free_edge_extrusion_owns_each_wall_and_rejects_hidden_stencil_edges() {
         use super::super::{fitting::RootBasis, hierarchy::Hierarchy, key};
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let plane = Parameters { kind: "face".into(), dimensions: [20.0, 20.0, 1.0], segments: [4, 4, 1], ..Default::default() }.build().unwrap();
         let hierarchy = Hierarchy::new(plane).unwrap().subdivide(&[5], [2, 2]).unwrap();
@@ -463,12 +463,12 @@ mod tests {
 
         let far = source.faces.iter().position(|f| f.iter().all(|&v| source.points[v].x > 7.0)).unwrap();
         let basis = RootBasis { level: 2, indices: (0..=4).collect() };
-        let before = crate::tess::nurbs_surface(&basis.fit(&source).unwrap()[far]);
-        let after = crate::tess::nurbs_surface(&basis.fit(&result).unwrap()[far]);
+        let before = &basis.fit(&source).unwrap()[far];
+        let after = &basis.fit(&result).unwrap()[far];
         for u in [0.0, 0.5, 1.0] {
             for v in [0.0, 0.5, 1.0] {
-                let a = crate::tess::SurfaceJet::from_kernel(before.jet(u, v).unwrap());
-                let b = crate::tess::SurfaceJet::from_kernel(after.jet(u, v).unwrap());
+                let a = before.jet([u, v]).unwrap();
+                let b = after.jet([u, v]).unwrap();
                 for (p, q) in [a.point, a.du, a.dv, a.duu, a.duv, a.dvv].into_iter().zip([b.point, b.du, b.dv, b.duu, b.duv, b.dvv]) {
                     assert!(p.dist(q) < 1e-10);
                 }
@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn hierarchical_face_extrusion_reflects_separate_regions_and_keeps_joined_caps_on_the_plane() {
         use super::super::{hierarchy::Hierarchy, symmetry::Symmetry};
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let plane = Parameters { kind: "face".into(), dimensions: [16.0, 12.0, 1.0], segments: [4, 3, 1], ..Default::default() }.build().unwrap();
         let base_symmetry = Symmetry::new(&plane, 0).unwrap();
@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn trimmed_ribbon_uses_the_exact_active_boundary_and_leaves_the_stencil_intact() {
         use super::super::{hierarchy::Hierarchy, key};
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let plane = Parameters { kind: "face".into(), dimensions: [20.0, 20.0, 1.0], segments: [4, 4, 1], ..Default::default() }.build().unwrap();
         let deleted = plane.faces.len();
@@ -691,8 +691,8 @@ mod tests {
         let wall = attachment.ruled_patch(source, delta).unwrap();
         let [[a, b], _] = wall.domain();
         let [begin, end] = attachment.uv;
-        let skin = crate::tess::nurbs_surface(source);
-        let surface = crate::tess::nurbs_surface(&wall);
+        let skin = source;
+        let surface = &wall;
         let vary = usize::from(begin[0] == end[0]);
         let head = source.eval(begin[0], begin[1]).unwrap();
         let tail = source.eval(end[0], end[1]).unwrap();
@@ -702,9 +702,9 @@ mod tests {
             let fraction = i as f64 / 16.0;
             let u = a + (b - a) * fraction;
             let uv = [end[0] + (begin[0] - end[0]) * fraction, end[1] + (begin[1] - end[1]) * fraction];
-            let parent = crate::tess::SurfaceJet::from_kernel(skin.jet(uv[0], uv[1]).unwrap());
+            let parent = skin.jet([uv[0], uv[1]]).unwrap();
             for v in [0.0, 0.25, 0.5, 1.0] {
-                let child = crate::tess::SurfaceJet::from_kernel(surface.jet(u, v).unwrap());
+                let child = surface.jet([u, v]).unwrap();
                 assert!(child.point.dist(parent.point + delta * v) < 1e-10);
                 assert!(child.dv.dist(delta) < 1e-10);
                 let tangent = if vary == 0 { parent.du } else { parent.dv };
@@ -743,7 +743,7 @@ mod tests {
     fn trimmed_ribbon_retains_rational_weights_through_subranges_and_reversal() {
         use super::super::hierarchy::TrimAttachment;
         use crate::bspline::NurbsSurface;
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let row = [Vec3::X, Vec3::X + Vec3::Y, Vec3::Y];
         let points: Vec<_> = row.into_iter().chain(row.map(|p| p + Vec3::Z)).collect();
         let weights = [1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0].repeat(2);
@@ -764,7 +764,7 @@ mod tests {
     #[test]
     fn persisted_trim_wall_has_editable_preview_rim_without_evaluator_changes() {
         use super::super::hierarchy::Hierarchy;
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let cage = Parameters { kind: "face".into(), dimensions: [20.0, 20.0, 1.0], segments: [4, 4, 1], ..Default::default() }.build().unwrap();
         let deleted = cage.faces.len();
@@ -818,7 +818,7 @@ mod tests {
     #[test]
     fn stable_extrusion_of_refined_cells_preserves_face_slots_and_remote_surface() {
         use super::super::{fitting::RootBasis, hierarchy::Hierarchy, stable_extrusion};
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let plane = Parameters { kind: "face".into(), dimensions: [40.0, 40.0, 1.0], segments: [8, 8, 1], ..Default::default() }.build().unwrap();
         let root_count = plane.faces.len();
@@ -865,12 +865,12 @@ mod tests {
 
         let far = source.faces.iter().position(|f| f.iter().all(|&v| source.points[v].x < -14.0 && source.points[v].y < -14.0)).unwrap();
         let basis = RootBasis { level: 2, indices: (0..=4).collect() };
-        let before = crate::tess::nurbs_surface(&basis.fit(&source).unwrap()[far]);
-        let after = crate::tess::nurbs_surface(&basis.fit(&result.cage).unwrap()[far]);
+        let before = &basis.fit(&source).unwrap()[far];
+        let after = &basis.fit(&result.cage).unwrap()[far];
         for u in [0.0, 0.3, 0.5, 0.7, 1.0] {
             for v in [0.0, 0.3, 0.5, 0.7, 1.0] {
-                let a = crate::tess::SurfaceJet::from_kernel(before.jet(u, v).unwrap());
-                let b = crate::tess::SurfaceJet::from_kernel(after.jet(u, v).unwrap());
+                let a = before.jet([u, v]).unwrap();
+                let b = after.jet([u, v]).unwrap();
                 for (x, y) in [a.point, a.du, a.dv, a.duu, a.duv, a.dvv].into_iter().zip([b.point, b.du, b.dv, b.duu, b.duv, b.dvv]) {
                     assert!(x.dist(y) < 1e-10);
                 }
@@ -933,7 +933,7 @@ mod tests {
     #[test]
     fn stable_extrusion_of_free_edges_preserves_source_points_and_creases() {
         use super::super::{fitting::RootBasis, stable_extrusion};
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
 
         let source = Parameters { kind: "face".into(), segments: [2, 2, 1], ..Default::default() }.build().unwrap();
         let ring = source.boundary_loops().unwrap().remove(0);
@@ -966,7 +966,7 @@ mod tests {
     #[test]
     fn matched_openings_are_checked_between_constraints_and_keep_editable_topology() {
         use super::super::matching::{Config, Target, Tolerances, match_opening, quadratic_extension};
-        use crate::tess::{EvalSurface, SurfaceJet, to_kernel};
+        use crate::surface_jet::SurfaceJet;
         for order in 0..=2 {
             let mut cage = if order == 2 {
                 let box_cage = Parameters { dimensions: [2.0; 3], segments: [3; 3], ..Default::default() }.build().unwrap();
@@ -990,10 +990,10 @@ mod tests {
             cage = cage.with_creases(&[], &corners, 10.0).unwrap();
             let source = cage.clone();
             let z = 2.0;
-            let plane = EvalSurface::Plane {
-                origin: to_kernel(solidcore_record::Vec3::Z * z),
-                du: to_kernel(solidcore_record::Vec3::X),
-                dv: to_kernel(solidcore_record::Vec3::Y),
+            let plane = |x: f64, y: f64| {
+                let zero = solidcraft_values::Vec3::ZERO;
+                let point = solidcraft_values::Vec3::new(x, y, z);
+                SurfaceJet { point, du: solidcraft_values::Vec3::X, dv: solidcraft_values::Vec3::Y, duu: zero, duv: zero, dvv: zero }
             };
             let target = |fraction: f64| {
                 let at = fraction * ring.len() as f64;
@@ -1005,8 +1005,8 @@ mod tests {
                     corner: false,
                     point,
                     tangent: b - a,
-                    normal: solidcore_record::Vec3::Z,
-                    support: SurfaceJet::from_kernel(plane.jet(point.x, point.y).unwrap()),
+                    normal: solidcraft_values::Vec3::Z,
+                    support: plane(point.x, point.y),
                 })
             };
             let config = Config {
@@ -1038,8 +1038,8 @@ mod tests {
     #[test]
     fn smooth_g2_match_uses_a_noneditable_quadratic_ring_and_checks_the_fitted_surface_jets() {
         use super::super::matching::{Config, Target, Tolerances, match_opening, quadratic_extension};
-        use crate::tess::{EvalSurface, SurfaceJet, to_kernel};
-        use solidcore_record::Vec3;
+        use crate::surface_jet::SurfaceJet;
+        use solidcraft_values::Vec3;
         let source = Parameters { kind: "cylinder".into(), dimensions: [2.0; 3], segments: [4, 3, 1], ..Default::default() }.build().unwrap();
         let top: Vec<_> =
             source.faces.iter().enumerate().filter(|(_, f)| f.iter().all(|&i| (source.points[i].z - 1.0).abs() < 1e-10)).map(|(i, _)| i).collect();
@@ -1061,23 +1061,26 @@ mod tests {
                 for j in 0..3 {
                     for i in 0..3 {
                         let z = 1.6 + if i == 2 { 3.2 } else { 0.0 } + if j == 2 { 3.2 } else { 0.0 } - 1.6 * (i + j) as f64;
-                        ctrl.push([2.0 * i as f64 - 2.0, 2.0 * j as f64 - 2.0, z, 1.0]);
+                        ctrl.push(crate::bspline::HPoint { x: 2.0 * i as f64 - 2.0, y: 2.0 * j as f64 - 2.0, z, w: 1.0 });
                     }
                 }
-                EvalSurface::Nurbs {
-                    degree: [2, 2],
-                    knots: [vec![0., 0., 0., 1., 1., 1.], vec![0., 0., 0., 1., 1., 1.]],
-                    count: [3, 3],
-                    ctrl,
-                    closed: [false, false],
-                }
+                let knots = [vec![0., 0., 0., 1., 1., 1.], vec![0., 0., 0., 1., 1., 1.]];
+                Some(crate::bspline::NurbsSurface::from_homogeneous([2, 2], knots, ctrl).unwrap())
             } else {
-                EvalSurface::Plane { origin: to_kernel(Vec3::Z * 2.0), du: to_kernel(Vec3::X), dv: to_kernel(Vec3::Y) }
+                None
+            };
+            let plane = |x: f64, y: f64| SurfaceJet {
+                point: Vec3::new(x, y, 2.0),
+                du: Vec3::X,
+                dv: Vec3::Y,
+                duu: Vec3::ZERO,
+                duv: Vec3::ZERO,
+                dvv: Vec3::ZERO,
             };
             let target = |fraction: f64| {
                 let (s, c) = (fraction * tau).sin_cos();
                 let point = Vec3::new(c, s, if curved { 0.2 } else { 2.0 });
-                let jet = SurfaceJet::from_kernel(if curved { support.jet((c + 2.0) / 4.0, (s + 2.0) / 4.0) } else { support.jet(c, s) }.unwrap());
+                let jet = match &support { Some(support) => support.jet([(c + 2.0) / 4.0, (s + 2.0) / 4.0]).unwrap(), None => plane(c, s) };
                 Ok(Target { corner: false, point, tangent: Vec3::new(-s, c, 0.0), normal: jet.normal().unwrap(), support: jet })
             };
             let result = match_opening(&cage, &config, target, 0.01).unwrap_or_else(|e| panic!("curved={curved}: {e}"));
@@ -1104,12 +1107,10 @@ mod tests {
             let before = basis.fit(&before).unwrap();
             let after = basis.fit(&after).unwrap();
             for (old, new) in before.iter().zip(&after).take(refined.faces.len()) {
-                let old = crate::tess::nurbs_surface(old);
-                let new = crate::tess::nurbs_surface(new);
                 for u in [0.0, 0.25, 0.5, 0.75, 1.0] {
                     for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                        let old = crate::tess::SurfaceJet::from_kernel(old.jet(u, v).unwrap());
-                        let new = crate::tess::SurfaceJet::from_kernel(new.jet(u, v).unwrap());
+                        let old = old.jet([u, v]).unwrap();
+                        let new = new.jet([u, v]).unwrap();
                         for (a, b) in [old.point, old.du, old.dv, old.duu, old.duv, old.dvv]
                             .into_iter()
                             .zip([new.point, new.du, new.dv, new.duu, new.duv, new.dvv])
@@ -1123,7 +1124,7 @@ mod tests {
     }
     #[test]
     fn separating_unweld_and_boundary_weld_are_topological_inverses() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let cage = Parameters { segments: [1; 3], dimensions: [2.0; 3], ..Default::default() }.build().unwrap();
         let face = &cage.faces[0];
         let seam: Vec<_> = face.iter().copied().zip(face.iter().copied().cycle().skip(1)).take(4).map(|(a, b)| [a, b]).collect();
@@ -1208,7 +1209,7 @@ mod tests {
         let bottom = cube.faces.iter().position(|f| f.iter().all(|&v| cube.points[v].z < -4.9)).unwrap();
         let cage = cube.delete_faces(&[bottom]).unwrap();
         let count = cage.faces.len();
-        let extruded = cage.extrude_faces(&[0], solidcore_record::Vec3::Z * 3.0).unwrap();
+        let extruded = cage.extrude_faces(&[0], solidcraft_values::Vec3::Z * 3.0).unwrap();
         let mut region = vec![0];
         region.extend(count..extruded.faces.len());
         let restored = extruded.erase_and_fill(&region).unwrap();
@@ -1247,7 +1248,7 @@ mod tests {
         for f in &mut cage.faces {
             f.reverse();
         }
-        cage.points.extend(b.points.iter().map(|p| *p + solidcore_record::Vec3::Z * 4.0));
+        cage.points.extend(b.points.iter().map(|p| *p + solidcraft_values::Vec3::Z * 4.0));
         cage.faces.extend(b.faces.iter().map(|f| f.iter().map(|v| v + offset).collect()));
         assert_eq!(cage.boundary_loops().unwrap().iter().map(Vec::len).collect::<Vec<_>>(), vec![4, 8]);
         assert!(cage.bridge([0, offset]).is_err());

@@ -2,18 +2,13 @@
 //! Preparation belongs on the CAD worker; queries share a bounded work budget.
 use super::{curve_pieces, projected_curve};
 use crate::{selection::BoxSel, viewport::Proj};
+use scx_curve::Curve2;
+use scx_nurbs_surface::ParamAxis;
 use solidcraft_engine::{
     doc::kernel::Body,
-    geom::{
-        brep::eval::SurfaceEval,
-        bspline::{CurveN, Dir, HPoint, NurbsSurface, insert_knot},
-        tess::{EvalSurface, from_kernel},
-    },
+    geom::bspline::{CurveN, Dir, HPoint, NurbsSurface, insert_knot},
 };
-use solidcraft_kernel::api::record::{
-    Vec3,
-    brep::{Curve2, Loop, Surface},
-};
+use solidcraft_kernel::api::Vec3;
 
 type Result<T> = std::result::Result<T, String>;
 const MAX_CONTROLS: usize = 16_384;
@@ -52,62 +47,72 @@ impl PreparedFace {
     /// Read canonical native IDs and stored pcurves. FaceGeometry's display
     /// parameterization is deliberately not mixed with these raw record trims.
     pub(super) fn prepare(body: &Body, native_face: usize, remaining: &mut usize) -> Result<Self> {
-        let face = body.record().faces.get(native_face).ok_or("Form face identity is outside its exact body")?;
-        if face.domain.iter().any(|range| !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1]) {
+        let brep = body.scx().map_err(|error| error.to_string())?;
+        let face = body.face_id(native_face).ok().and_then(|id| brep.face(id)).ok_or("Form face identity is outside its exact body")?;
+        let domain = solidcraft_engine::doc::kernel::face_parameter_span(body, native_face).map_err(|error| error.to_string())?;
+        if domain.iter().any(|range| !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1]) {
             return Err("Form face has no finite raw parameter domain".into());
         }
-        if face.loops.is_empty() || face.loops.len() > 4096 {
+        if face.loops().len() == 0 || face.loops().len() > 4096 {
             return Err("Form face exceeds its trim-loop budget".into());
         }
-        spend(remaining, face.loops.len())?;
-        preflight_surface(face.parameters(), remaining)?;
-        let surface = SurfaceEval::new(face.parameters()).map_err(|error| error.to_string())?;
-        let (tiles, spline) = surface_tiles(&surface, face.domain, remaining)?;
+        spend(remaining, face.loops().len())?;
+        let surface = raw_surface(face.surface(), remaining)?;
+        let (tiles, spline) = surface_tiles(&surface, domain, remaining)?;
         let mut trims = Vec::new();
         let mut joins = Vec::new();
         let mut trim_controls = 0_usize;
-        for wire in &face.loops {
-            let Loop::Edges { edges } = wire else { continue };
-            if edges.is_empty() || edges.len() > 4096 {
+        let vertex = |id: scx_brep::VertexId| -> Result<(Vec3, f64)> {
+            let point = brep.vertex(id).ok_or("Form trim lost its shared native vertex")?.point();
+            let tolerance = body.vertex_index(id).and_then(|index| body.vertex_tolerance(index)).ok_or("Form trim vertex has no tolerance")?;
+            Ok((Vec3::new(point.x, point.y, point.z), tolerance))
+        };
+        for wire in face.loops() {
+            if wire.is_empty() || wire.len() > 4096 {
                 return Err("Form face trim loop exceeds its edge budget".into());
             }
             let mut first = None;
             let mut previous = None;
-            for use_ in edges {
-                let edge = body.record().edges.get(use_.edge as usize).ok_or("Form trim lost its native edge")?;
-                let mut pieces = pcurve_pieces(&use_.pcurve, edge.interval, remaining)?;
-                if !use_.forward {
+            for use_ in wire.uses() {
+                let edge = use_.edge();
+                let edge_tolerance =
+                    body.edge_index(edge.id()).and_then(|index| body.edge_tolerance(index)).ok_or("Form trim lost its native edge")?;
+                let forward = use_.sense() == scx_num::frame::Sense::Forward;
+                let (mut pieces, ends) = match use_.geom() {
+                    scx_brep::UseGeom::Pcurve { curve, interval } => {
+                        let pieces = pcurve_pieces(curve, [interval.min(), interval.max()], remaining)?;
+                        let ends = [uv_endpoint(&pieces, true)?, uv_endpoint(&pieces, false)?];
+                        (pieces, ends)
+                    }
+                    // A collapsed edge's use is one point in uv.
+                    scx_brep::UseGeom::Point(p) => (Vec::new(), [[p.x, p.y]; 2]),
+                };
+                let [a, b] = if forward { ends } else { [ends[1], ends[0]] };
+                if !forward {
                     pieces.reverse();
                     for piece in &mut pieces {
                         piece.reverse();
                     }
                 }
-                let a = uv_endpoint(&pieces, true)?;
-                let b = uv_endpoint(&pieces, false)?;
-                let [start, end] = if use_.forward { edge.vertices } else { [edge.vertices[1], edge.vertices[0]] };
-                if let Some((point, vertex, previous_tolerance)) = previous {
-                    if vertex != start {
+                let [start, end] = if forward { edge.ends() } else { [edge.ends()[1], edge.ends()[0]] };
+                if let Some((point, vertex_id, previous_tolerance)) = previous {
+                    if vertex_id != start {
                         return Err("Form trim loop does not retain one native vertex at its join".into());
                     }
-                    let native = body.record().vertices.get(vertex as usize).ok_or("Form trim lost its shared native vertex")?;
+                    let (native_point, vertex_tolerance) = vertex(vertex_id)?;
                     close_native_uv(
                         point,
                         a,
                         &surface,
                         spline.as_ref(),
-                        NativeJoin {
-                            point: Vec3::from(native.point),
-                            vertex_tolerance: native.tolerance,
-                            edge_tolerances: [previous_tolerance, edge.tolerance],
-                            tiles: &tiles,
-                        },
+                        NativeJoin { point: native_point, vertex_tolerance, edge_tolerances: [previous_tolerance, edge_tolerance], tiles: &tiles },
                         JoinOutput { curves: &mut trims, joins: &mut joins },
                         remaining,
                     )?;
                 } else {
-                    first = Some((a, start, edge.tolerance));
+                    first = Some((a, start, edge_tolerance));
                 }
-                previous = Some((b, end, edge.tolerance));
+                previous = Some((b, end, edge_tolerance));
                 trim_controls = trim_controls.checked_add(pieces.iter().map(Vec::len).sum::<usize>()).ok_or("Form trim size overflowed")?;
                 if trim_controls > MAX_CONTROLS || trims.len() > MAX_CONTROLS {
                     return Err("Form face trim extraction exceeds its coefficient budget".into());
@@ -118,18 +123,13 @@ impl PreparedFace {
                 if first_vertex != last_vertex {
                     return Err("Form trim loop is not closed in native topology".into());
                 }
-                let native = body.record().vertices.get(first_vertex as usize).ok_or("Form trim lost its closing native vertex")?;
+                let (native_point, vertex_tolerance) = vertex(first_vertex)?;
                 close_native_uv(
                     b,
                     a,
                     &surface,
                     spline.as_ref(),
-                    NativeJoin {
-                        point: Vec3::from(native.point),
-                        vertex_tolerance: native.tolerance,
-                        edge_tolerances: [last_tolerance, first_tolerance],
-                        tiles: &tiles,
-                    },
+                    NativeJoin { point: native_point, vertex_tolerance, edge_tolerances: [last_tolerance, first_tolerance], tiles: &tiles },
                     JoinOutput { curves: &mut trims, joins: &mut joins },
                     remaining,
                 )?;
@@ -703,52 +703,88 @@ impl FaceVisibilitySearch<'_> {
     }
 }
 
-fn tensor_work<T>(u: &[f64], v: &[f64], rows: &[Vec<T>]) -> Result<usize> {
-    if rows.is_empty() || rows.len() > MAX_CONTROLS || u.len() > MAX_CONTROLS || v.len() > MAX_CONTROLS {
-        return Err("raw Form tensor exceeds its borrowed-size budget".into());
-    }
-    let columns = rows.first().map_or(0, Vec::len);
-    let count = rows.len().checked_mul(columns).ok_or("raw Form tensor size overflowed")?;
-    if columns == 0 || count > MAX_CONTROLS || rows.iter().any(|row| row.len() != columns) {
-        return Err("raw Form tensor has an invalid or excessive coefficient shape".into());
-    }
-    count
-        .checked_mul(4)
-        .and_then(|work| work.checked_add(u.len()))
-        .and_then(|work| work.checked_add(v.len()))
-        .ok_or_else(|| "raw Form tensor work size overflowed".into())
+/// A face's surface in the form the exact queries read: a plane's affine chart, or a NURBS
+/// tensor. Other kinds have no raw chart here.
+pub(super) enum RawSurface {
+    Plane { origin: Vec3, du: Vec3, dv: Vec3 },
+    Nurbs(NurbsSurface),
 }
-fn preflight_surface(surface: &Surface, remaining: &mut usize) -> Result<()> {
-    let work = match surface {
-        Surface::Plane { .. } | Surface::PlaneThrough { .. } => 12,
-        Surface::Spline { u_knots, v_knots, points } => tensor_work(u_knots, v_knots, points)?,
-        Surface::RationalSpline { u_knots, v_knots, homogeneous } => tensor_work(u_knots, v_knots, homogeneous)?,
-        _ => return Err("exact Form region selection requires the raw planar or NURBS skin form".into()),
-    };
-    spend(remaining, work)
+impl RawSurface {
+    fn plane_point(origin: Vec3, du: Vec3, dv: Vec3, uv: [f64; 2]) -> Vec3 {
+        origin + du * uv[0] + dv * uv[1]
+    }
 }
-fn surface_tiles(surface: &SurfaceEval, domain: [[f64; 2]; 2], remaining: &mut usize) -> Result<(Vec<Tile>, Option<NurbsSurface>)> {
+/// `surface` as a [`RawSurface`], its size charged to `remaining`.
+pub(super) fn raw_surface(surface: &scx_surface::Surface, remaining: &mut usize) -> Result<RawSurface> {
     match surface {
-        SurfaceEval::Eval(EvalSurface::Plane { .. }, _) => {
+        scx_surface::Surface::Plane(plane) => {
+            spend(remaining, 12)?;
+            let frame = plane.frame();
+            let (o, x, y) = (frame.origin(), *frame.x(), *frame.y());
+            Ok(RawSurface::Plane { origin: Vec3::new(o.x, o.y, o.z), du: Vec3::new(x.x, x.y, x.z), dv: Vec3::new(y.x, y.y, y.z) })
+        }
+        scx_surface::Surface::Nurbs(nurbs) => {
+            let points = nurbs.points();
+            let (rows, columns) = (points.nrows(), points.ncols());
+            let (u, v) = (nurbs.knots(ParamAxis::U), nurbs.knots(ParamAxis::V));
+            let count = rows.checked_mul(columns).ok_or("raw Form tensor size overflowed")?;
+            if count == 0 || count > MAX_CONTROLS || u.len() > MAX_CONTROLS || v.len() > MAX_CONTROLS {
+                return Err("raw Form tensor exceeds its borrowed-size budget".into());
+            }
+            let work = count
+                .checked_mul(4)
+                .and_then(|work| work.checked_add(u.len()))
+                .and_then(|work| work.checked_add(v.len()))
+                .ok_or("raw Form tensor work size overflowed")?;
+            spend(remaining, work)?;
+            // scx's net is u-major; the tensor here is u fastest.
+            let weighted = nurbs.weighted_points();
+            let weights = nurbs.weights();
+            let mut ctrl = Vec::with_capacity(count);
+            for j in 0..columns {
+                for i in 0..rows {
+                    let control = match (weighted, weights) {
+                        (Some(wp), Some(w)) => {
+                            let (p, w) = (wp.get(i, j), w.get(i, j));
+                            p.zip(w).map(|(p, w)| HPoint { x: p[0], y: p[1], z: p[2], w: *w })
+                        }
+                        _ => points.get(i, j).map(|p| HPoint::weighted(Vec3::new(p[0], p[1], p[2]), 1.0)),
+                    };
+                    ctrl.push(control.ok_or("missing raw Form tensor coefficient")?);
+                }
+            }
+            let degree = [nurbs.degree(ParamAxis::U), nurbs.degree(ParamAxis::V)];
+            if degree.iter().any(|degree| *degree == 0 || *degree > MAX_DEGREE) {
+                return Err("Form face surface exceeds its exact query budget".into());
+            }
+            NurbsSurface::from_homogeneous(degree, [u.to_vec(), v.to_vec()], ctrl).map(RawSurface::Nurbs).map_err(|error| error.to_string())
+        }
+        _ => Err("exact Form region selection requires the raw planar or NURBS skin form".into()),
+    }
+}
+fn surface_tiles(surface: &RawSurface, domain: [[f64; 2]; 2], remaining: &mut usize) -> Result<(Vec<Tile>, Option<NurbsSurface>)> {
+    match surface {
+        RawSurface::Plane { origin, du, dv } => {
             let mut controls = Vec::with_capacity(4);
             for v in domain[1] {
                 for u in domain[0] {
-                    controls.push(HPoint::weighted(surface.point([u, v]).ok_or("raw Form plane does not evaluate")?, 1.0));
+                    let point = RawSurface::plane_point(*origin, *du, *dv, [u, v]);
+                    if !point.is_finite() {
+                        return Err("raw Form plane does not evaluate".into());
+                    }
+                    controls.push(HPoint::weighted(point, 1.0));
                 }
             }
             Ok((vec![Tile { degree: [1, 1], uv: domain, controls }], None))
         }
-        SurfaceEval::Eval(EvalSurface::Nurbs { degree, knots, ctrl, .. }, _) => {
+        RawSurface::Nurbs(raw) => {
+            let degree = &raw.degree();
+            let ctrl = raw.homogeneous();
             if degree.iter().any(|degree| *degree == 0 || *degree > MAX_DEGREE) || ctrl.len() > MAX_CONTROLS {
                 return Err("Form face surface exceeds its exact query budget".into());
             }
             spend(remaining, ctrl.len() * (degree[0] + degree[1] + 2))?;
-            let raw = NurbsSurface::from_homogeneous(
-                *degree,
-                knots.clone(),
-                ctrl.iter().map(|point| HPoint { x: point[0], y: point[1], z: point[2], w: point[3] }).collect(),
-            )
-            .map_err(|error| error.to_string())?;
+            let raw = raw.clone();
             let natural = raw.domain();
             if (0..2).any(|axis| domain[axis][0] < natural[axis][0] || domain[axis][1] > natural[axis][1]) {
                 return Err("Form face trims leave the raw NURBS parameter domain".into());
@@ -801,30 +837,39 @@ fn surface_tiles(surface: &SurfaceEval, domain: [[f64; 2]; 2], remaining: &mut u
             }
             Ok((tiles, Some(raw)))
         }
-        _ => Err("exact Form region selection requires the raw planar or NURBS skin form".into()),
     }
 }
 fn pcurve_pieces(curve: &Curve2, range: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
-    let (borrowed_knots, borrowed_count) = match curve {
-        Curve2::Spline { knots, points } => (knots.as_slice(), points.len()),
-        Curve2::RationalSpline { knots, homogeneous } => (knots.as_slice(), homogeneous.len()),
-    };
-    if borrowed_count > MAX_CONTROLS || borrowed_knots.len() > MAX_CONTROLS {
-        return Err("raw Form pcurve exceeds its borrowed-size budget".into());
-    }
-    let degree = borrowed_count.checked_add(1).and_then(|count| borrowed_knots.len().checked_sub(count)).ok_or("invalid raw Form pcurve degree")?;
-    if degree == 0 || degree > MAX_DEGREE || borrowed_count <= degree {
-        return Err("invalid raw Form pcurve coefficient shape".into());
-    }
-    let work = borrowed_count.checked_mul(4).and_then(|work| work.checked_add(borrowed_knots.len())).ok_or("raw Form pcurve work size overflowed")?;
-    spend(remaining, work)?;
     let (mut knots, mut controls) = match curve {
-        Curve2::Spline { knots, points } => {
-            (knots.clone(), points.iter().map(|point| HPoint::weighted(Vec3::new(point[0], point[1], 0.0), 1.0)).collect::<Vec<_>>())
+        // A line is affine in its parameter: one linear piece over the use's interval.
+        Curve2::Line(_) => {
+            if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
+                return Err("invalid bounded raw Form pcurve".into());
+            }
+            spend(remaining, 12)?;
+            let ends = range.map(|t| curve.point(t)).map(|p| HPoint::weighted(Vec3::new(p.x, p.y, 0.0), 1.0));
+            (vec![range[0], range[0], range[1], range[1]], ends.to_vec())
         }
-        Curve2::RationalSpline { knots, homogeneous } => {
-            (knots.clone(), homogeneous.iter().map(|point| HPoint { x: point[0], y: point[1], z: 0.0, w: point[2] }).collect())
+        Curve2::Nurbs(nurbs) => {
+            let borrowed_knots = nurbs.knots();
+            let borrowed_count = nurbs.points().len();
+            if borrowed_count > MAX_CONTROLS || borrowed_knots.len() > MAX_CONTROLS {
+                return Err("raw Form pcurve exceeds its borrowed-size budget".into());
+            }
+            let degree = nurbs.degree();
+            if degree == 0 || degree > MAX_DEGREE || borrowed_count <= degree {
+                return Err("invalid raw Form pcurve coefficient shape".into());
+            }
+            let work =
+                borrowed_count.checked_mul(4).and_then(|work| work.checked_add(borrowed_knots.len())).ok_or("raw Form pcurve work size overflowed")?;
+            spend(remaining, work)?;
+            let controls = match (nurbs.weighted_points(), nurbs.weights()) {
+                (Some(wp), Some(w)) => wp.iter().zip(w).map(|(p, w)| HPoint { x: p[0], y: p[1], z: 0.0, w: *w }).collect::<Vec<_>>(),
+                _ => nurbs.points().iter().map(|p| HPoint::weighted(Vec3::new(p[0], p[1], 0.0), 1.0)).collect(),
+            };
+            (borrowed_knots.to_vec(), controls)
         }
+        _ => return Err("exact Form region selection requires line or NURBS trim pcurves".into()),
     };
     let degree = knots.len().checked_sub(controls.len() + 1).ok_or("invalid raw Form pcurve degree")?;
     if degree == 0
@@ -960,7 +1005,7 @@ struct NativeJoin<'a> {
 fn close_native_uv(
     a: [f64; 2],
     b: [f64; 2],
-    surface: &SurfaceEval,
+    surface: &RawSurface,
     spline: Option<&NurbsSurface>,
     native: NativeJoin<'_>,
     output: JoinOutput<'_>,
@@ -973,7 +1018,7 @@ fn close_native_uv(
     if a == b {
         return Ok(());
     }
-    if !matches!(surface, SurfaceEval::Eval(EvalSurface::Plane { .. }, _)) && close_uv(a, b, spline, trims, remaining).is_ok() {
+    if !matches!(surface, RawSurface::Plane { .. }) && close_uv(a, b, spline, trims, remaining).is_ok() {
         return Ok(());
     }
     spend(remaining, 128)?;
@@ -988,13 +1033,13 @@ fn close_native_uv(
     if !radius.finite() || radius.lo < 0.0 {
         return Err("invalid native Form join radius".into());
     }
-    let SurfaceEval::Eval(EvalSurface::Plane { origin, du, dv }, _) = surface else {
+    let RawSurface::Plane { origin, du, dv } = surface else {
         let spline = spline.ok_or("raw nonplanar Form join has no retained exact tensor chart")?;
         return close_nurbs_native_uv(a, b, spline, &native, radius, JoinOutput { curves: trims, joins }, remaining);
     };
-    let origin = vector_bounds(from_kernel(*origin));
-    let du = vector_bounds(from_kernel(*du));
-    let dv = vector_bounds(from_kernel(*dv));
+    let origin = vector_bounds(*origin);
+    let du = vector_bounds(*du);
+    let dv = vector_bounds(*dv);
     let point = vector_bounds(native.point);
     let lifted = |uv: [f64; 2]| std::array::from_fn(|axis| origin[axis].add(du[axis].mul(Bound::at(uv[0]))).add(dv[axis].mul(Bound::at(uv[1]))));
     let first: [Bound; 3] = lifted(a);
@@ -1473,6 +1518,19 @@ fn segment_touches_box(a: [f64; 2], b: [f64; 2], rect: [f64; 4]) -> bool {
 mod tests {
     use super::*;
 
+    fn curve2(degree: usize, knots: Vec<f64>, weighted: Vec<[f64; 2]>, weights: Option<Vec<f64>>) -> Curve2 {
+        let knots = scx_nurbs::KnotVector::new(degree, knots).unwrap();
+        let curve = match weights {
+            Some(weights) => scx_nurbs::NurbsCurve::from_homogeneous(knots, weighted, weights).unwrap(),
+            None => scx_nurbs::NurbsCurve::new(knots, weighted, None).unwrap(),
+        };
+        Curve2::Nurbs(std::sync::Arc::new(curve))
+    }
+    fn uv(curve: &Curve2, t: f64) -> [f64; 2] {
+        let p = curve.point(t);
+        [p.x, p.y]
+    }
+
     #[test]
     fn face_visibility_searches_interior_beyond_the_initial_hidden_witnesses() {
         let face = square_with_hole();
@@ -1718,13 +1776,15 @@ mod tests {
     }
     #[test]
     fn rational_pcurves_are_restricted_exactly_and_closed_poles_are_certified() {
-        let curve = Curve2::RationalSpline {
-            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![[1.0, 0.0, 1.0], [1.0, 1.0, 0.5_f64.sqrt()], [0.0, 1.0, 1.0]],
-        };
+        let curve = curve2(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            Some(vec![1.0, 0.5_f64.sqrt(), 1.0]),
+        );
         let pieces = pcurve_pieces(&curve, [0.2, 0.8], &mut 1_000_000).unwrap();
-        let a = solidcraft_kernel::curves::pcurve_eval(&curve, 0.2).unwrap();
-        let b = solidcraft_kernel::curves::pcurve_eval(&curve, 0.8).unwrap();
+        let a = uv(&curve, 0.2);
+        let b = uv(&curve, 0.8);
         let start = uv_endpoint(&pieces, true).unwrap();
         let end = uv_endpoint(&pieces, false).unwrap();
         assert!((start[0] - a[0]).abs() < 1e-12 && (start[1] - a[1]).abs() < 1e-12);
@@ -1748,41 +1808,48 @@ mod tests {
     #[test]
     fn raw_pcurve_reads_canonical_edge_endpoint_interval_rounding_without_moving_the_curve() {
         let drift = 1e-10;
-        let curve = Curve2::Spline { knots: vec![drift, drift, 1.0 + drift, 1.0 + drift], points: vec![[0.0, 0.0], [1.0, 0.0]] };
+        let curve = curve2(1, vec![drift, drift, 1.0 + drift, 1.0 + drift], vec![[0.0, 0.0], [1.0, 0.0]], None);
         let pieces = pcurve_pieces(&curve, [0.0, 1.0], &mut 1_000_000).unwrap();
         let start = uv_endpoint(&pieces, true).unwrap();
         let end = uv_endpoint(&pieces, false).unwrap();
-        assert_eq!(start, solidcraft_kernel::curves::pcurve_eval(&curve, drift).unwrap());
-        assert_eq!(end, solidcraft_kernel::curves::pcurve_eval(&curve, 1.0).unwrap());
+        assert_eq!(start, uv(&curve, drift));
+        assert_eq!(end, uv(&curve, 1.0));
         assert!(end[0] < 1.0, "do not extend a canonical clamped read to a different saved endpoint");
     }
     #[test]
     fn raw_source_size_and_work_are_checked_before_homogeneous_conversion() {
-        let curve = Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, 0.0], [1.0, 0.0]] };
+        let curve = curve2(1, vec![0.0, 0.0, 1.0, 1.0], vec![[0.0, 0.0], [1.0, 0.0]], None);
         assert!(pcurve_pieces(&curve, [0.0, 1.0], &mut 0).is_err());
-        let oversized = Curve2::Spline { knots: vec![0.0; MAX_CONTROLS + 1], points: Vec::new() };
-        assert!(pcurve_pieces(&oversized, [0.0, 1.0], &mut 0).is_err());
-        let plane = Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
-        assert!(preflight_surface(&plane, &mut 0).is_err());
-        let oversized = Surface::Spline { u_knots: vec![0.0; MAX_CONTROLS + 1], v_knots: Vec::new(), points: Vec::new() };
-        assert!(preflight_surface(&oversized, &mut 0).is_err());
-        let ragged =
-            Surface::Spline { u_knots: vec![0.0, 0.0, 1.0, 1.0], v_knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![vec![[0.0; 3]], vec![[0.0; 3]; 2]] };
-        assert!(preflight_surface(&ragged, &mut 1_000_000).is_err());
+        // An oversized or ragged source is not representable in scx's validated curve and
+        // surface types; the size checks before conversion are the budget's.
+        let frame = scx_num::frame::Frame::new(
+            scx_num::vector3d::Point3::new(0.0, 0.0, 0.0),
+            scx_num::vector3d::Vec3::new(0.0, 0.0, 1.0),
+            scx_num::vector3d::Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let plane = scx_surface::Surface::Plane(scx_surface::Plane::new(frame));
+        assert!(raw_surface(&plane, &mut 0).is_err());
+        assert!(raw_surface(&plane, &mut 1_000).is_ok());
     }
     #[test]
     fn rounded_nonplanar_native_joins_keep_full_preimage_and_recorded_world_uncertainty() {
-        let raw = Surface::RationalSpline {
-            u_knots: vec![0.0, 0.0, 1.0, 1.0],
-            v_knots: vec![0.0, 0.0, 1.0, 1.0],
-            // Raw rows advance U, unlike the evaluator's U-fast flat array.
-            // S(u,v) = (u * (1e-10 * (1-v) + v), v, 0.2*u*v).
-            homogeneous: vec![vec![[0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]], vec![[1e-10, 0.0, 0.0, 1.0], [1.0, 1.0, 0.2, 1.0]]],
-        };
-        let eval = SurfaceEval::new(&raw).unwrap();
-        assert_eq!(eval.point([0.0, 0.0]), Some(Vec3::ZERO));
-        assert_eq!(eval.point([1.0, 0.0]), Some(Vec3::new(1e-10, 0.0, 0.0)));
-        assert_eq!(eval.point([0.0, 1.0]), Some(Vec3::new(0.0, 1.0, 0.0)));
+        // S(u,v) = (u * (1e-10 * (1-v) + v), v, 0.2*u*v), its controls u fastest.
+        let raw = NurbsSurface::from_homogeneous(
+            [1, 1],
+            [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+            vec![
+                HPoint::weighted(Vec3::ZERO, 1.0),
+                HPoint::weighted(Vec3::new(1e-10, 0.0, 0.0), 1.0),
+                HPoint::weighted(Vec3::new(0.0, 1.0, 0.0), 1.0),
+                HPoint::weighted(Vec3::new(1.0, 1.0, 0.2), 1.0),
+            ],
+        )
+        .unwrap();
+        assert_eq!(raw.eval(0.0, 0.0).ok(), Some(Vec3::ZERO));
+        assert_eq!(raw.eval(1.0, 0.0).ok(), Some(Vec3::new(1e-10, 0.0, 0.0)));
+        assert_eq!(raw.eval(0.0, 1.0).ok(), Some(Vec3::new(0.0, 1.0, 0.0)));
+        let eval = RawSurface::Nurbs(raw);
         let (tiles, surface) = surface_tiles(&eval, [[0.0, 1.0], [0.0, 1.0]], &mut 1_000_000).unwrap();
         let pole_controls = tile_rectangle_controls(&tiles[0], [[0.0, 1.0], [0.0, 0.0]], &mut 1_000_000).unwrap();
         assert!(pole_controls.iter().all(|control| {
@@ -1969,8 +2036,7 @@ mod tests {
 
     #[test]
     fn rounded_planar_native_joins_use_recorded_tolerance_and_keep_boundary_uncertainty() {
-        let raw = Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
-        let surface = SurfaceEval::new(&raw).unwrap();
+        let surface = RawSurface::Plane { origin: Vec3::ZERO, du: Vec3::new(1.0, 0.0, 0.0), dv: Vec3::new(0.0, 1.0, 0.0) };
         let mut trims = Vec::new();
         let mut joins = Vec::new();
         close_native_uv(
@@ -2006,8 +2072,7 @@ mod tests {
     }
     #[test]
     fn skew_native_join_bounds_enclose_the_dual_ellipse_and_near_singular_axes_refuse() {
-        let raw = Surface::Plane { origin: [0.0; 3], u_axis: [2.0, 0.0, 0.0], v_axis: [1.0, 3.0, 0.0] };
-        let surface = SurfaceEval::new(&raw).unwrap();
+        let surface = RawSurface::Plane { origin: Vec3::ZERO, du: Vec3::new(2.0, 0.0, 0.0), dv: Vec3::new(1.0, 3.0, 0.0) };
         let mut trims = Vec::new();
         let mut joins = Vec::new();
         close_native_uv(
@@ -2026,8 +2091,7 @@ mod tests {
         assert!(joins[0].uv[0][0] <= -u && joins[0].uv[0][1] >= u);
         assert!(joins[0].uv[1][0] <= -v && joins[0].uv[1][1] >= v);
         assert!(joins[0].world[0][0] <= -radius && joins[0].world[0][1] >= radius);
-        let near = Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [1.0, 1e-12, 0.0] };
-        let surface = SurfaceEval::new(&near).unwrap();
+        let surface = RawSurface::Plane { origin: Vec3::ZERO, du: Vec3::new(1.0, 0.0, 0.0), dv: Vec3::new(1.0, 1e-12, 0.0) };
         let before = trims.clone();
         let count = joins.len();
         assert!(

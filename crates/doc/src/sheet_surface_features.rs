@@ -15,7 +15,6 @@
 //!
 //! Not built yet: flanges on a curved edge or a roll's edge.
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_feature_sheet_metal::Cut;
 use solidcraft_feature_sheet_metal::set_back_past;
 use solidcraft_feature_sheet_metal::{
@@ -23,6 +22,7 @@ use solidcraft_feature_sheet_metal::{
 };
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::BoolOp;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::sheet::{HeightFrom, WHOLE_EDGE};
 use crate::sheet_surface::{RegionOrigins, charge_sources, compose_regions, entry, split_sources, union_sources};
@@ -500,9 +500,10 @@ impl SurfaceSheet {
     }
 
     fn bend_for_edge(&self, body: &crate::ModelBody, edge: usize) -> Option<usize> {
-        let [first, second] = body.body.record().edges.get(edge)?.uses.as_slice() else { return None };
-        let first = &self.parts.get(first.face as usize)?.as_ref()?.part;
-        let second = &self.parts.get(second.face as usize)?.as_ref()?.part;
+        let faces: Vec<u32> = body.body.topology().edge_uses(edge)?.map(|u| u.face).collect();
+        let [first, second] = faces.as_slice() else { return None };
+        let first = &self.parts.get(*first as usize)?.as_ref()?.part;
+        let second = &self.parts.get(*second as usize)?.as_ref()?.part;
         let part = match (first, second) {
             (SheetPart::Cap { panel, .. }, SheetPart::Bend { panel: bent, outer: false }) if panel == bent => second,
             (SheetPart::Bend { panel: bent, outer: false }, SheetPart::Cap { panel, .. }) if panel == bent => first,
@@ -5216,10 +5217,10 @@ fn crossed(l: &Loop2) -> bool {
 mod tests {
     use std::f64::consts::PI;
 
-    use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
     use solidcraft_feature_sheet_metal::{
         Anchor, Bend, CornerRelief, Datum, Joint, JointKind, Panel, Relief, Rigid2, Rigid3, Sheet, Tail, ZoneEnds, develop, fold,
     };
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 
     use super::*;
 
@@ -6022,7 +6023,7 @@ mod tests {
                 ],
             };
             let (mut s, _) =
-                crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, Region2 { outer: outline, holes: vec![] }, &[], 1)
+                crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, Region2 { outer: outline, holes: vec![] }, &[], 1)
                     .unwrap_or_else(|e| panic!("{what}: {e}"));
             let t = rule.thickness;
             let (a, b, fixed) = (Vec3::new(0.0, 80.0, t), Vec3::new(200.0, 80.0, t), Vec3::new(100.0, 10.0, t));
@@ -6161,7 +6162,7 @@ mod tests {
         };
         let pts = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 60.0), Vec2::new(0.0, 60.0)];
         let plate = Region2 { outer: Loop2::polygon(&pts).ccw(), holes: Vec::new() };
-        let made = crate::SurfaceSheet::base("Plate", "R", &rule, solidcore_record::Plane::XY, plate, &[], 1);
+        let made = crate::SurfaceSheet::base("Plate", "R", &rule, solidcraft_values::Plane::XY, plate, &[], 1);
         let (mut sheet, _) = made.unwrap_or_else(|e| panic!("the plate: {e}"));
         let before = sheet.clone();
         let edge = super::FreeEdge { panel: 0, a: Vec2::new(0.0, 0.0), b: Vec2::new(100.0, 0.0), far_face: false };
@@ -6270,7 +6271,7 @@ mod tests {
         };
         let pts = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 150.0), Vec2::new(0.0, 150.0)];
         let plate = Region2 { outer: Loop2::polygon(&pts).ccw(), holes: Vec::new() };
-        let (mut sheet, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, plate.clone(), &[], 1).unwrap();
+        let (mut sheet, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, plate.clone(), &[], 1).unwrap();
         let e1 = sheet.free_edge_at(Vec3::new(80.0, 0.0, 2.0)).unwrap().unwrap();
         let e2 = sheet.free_edge_at(Vec3::new(80.0, 150.0, 2.0)).unwrap().unwrap();
         let (j1, sq1) = sheet.flange_on(e1, 60.0, std::f64::consts::FRAC_PI_2, 2.0, "inside", super::HeightFrom::Outer, false).unwrap();
@@ -6331,7 +6332,7 @@ mod tests {
         // extends the panel edge via `move_stretch`): the flange must still stop at y=4..146
         // without extending into or crossing the existing bends.
         for pos in ["material_outside", "outside"] {
-            let (mut s, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, plate.clone(), &[], 1).unwrap();
+            let (mut s, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, plate.clone(), &[], 1).unwrap();
             let e1 = s.free_edge_at(Vec3::new(80.0, 0.0, 2.0)).unwrap().unwrap();
             let e2 = s.free_edge_at(Vec3::new(80.0, 150.0, 2.0)).unwrap().unwrap();
             let (j1, sq1) = s.flange_on(e1, 60.0, std::f64::consts::FRAC_PI_2, 2.0, "inside", super::HeightFrom::Outer, false).unwrap();
@@ -6370,7 +6371,7 @@ mod tests {
         // Reverse order: downward flange on x=100 added first (full 150 mm), then upward walls on
         // y=0 and y=150 added second; each upward wall must stop at x=96 (length 96), clear of
         // the downward bend zone.
-        let (mut rev, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, plate.clone(), &[], 1).unwrap();
+        let (mut rev, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, plate.clone(), &[], 1).unwrap();
         let e3 = rev.free_edge_at(Vec3::new(100.0, 75.0, 2.0)).unwrap().unwrap();
         let (j3, sq3) = rev.flange_on(e3, 45.0, std::f64::consts::FRAC_PI_2, 2.0, "inside", super::HeightFrom::Outer, true).unwrap();
         rev.close_flange_corners(&[j3]).unwrap();
@@ -6395,7 +6396,7 @@ mod tests {
 
         // A partial opposite-side flange ending well clear of the corner (x=0..85 vs x=96..100)
         // must not trim the flange on x=100.
-        let (mut partial, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, plate.clone(), &[], 1).unwrap();
+        let (mut partial, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, plate.clone(), &[], 1).unwrap();
         let e1 = partial.free_edge_at(Vec3::new(50.0, 0.0, 2.0)).unwrap().unwrap();
         let (js, sqs) = partial
             .flanges_on(
@@ -6427,7 +6428,7 @@ mod tests {
             outer: Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 6.0), Vec2::new(0.0, 6.0)]),
             holes: Vec::new(),
         };
-        let (mut narrow, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, narrow_plate, &[], 1).unwrap();
+        let (mut narrow, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, narrow_plate, &[], 1).unwrap();
         let ne1 = narrow.free_edge_at(Vec3::new(50.0, 0.0, 2.0)).unwrap().unwrap();
         let ne2 = narrow.free_edge_at(Vec3::new(50.0, 6.0, 2.0)).unwrap().unwrap();
         let (nj1, nsq1) = narrow.flange_on(ne1, 20.0, std::f64::consts::FRAC_PI_2, 2.0, "inside", super::HeightFrom::Outer, false).unwrap();
@@ -6447,7 +6448,7 @@ mod tests {
         // Multi-run atomicity: if a later run on the same edge is completely consumed by an
         // existing opposite-side bend (0.98..1.0 is only 3 mm < 4 mm setback), the whole call
         // fails without applying the earlier run.
-        let (mut multi, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcore_record::Plane::XY, plate, &[], 1).unwrap();
+        let (mut multi, _) = crate::SurfaceSheet::base("Body1", "R1", &rule, solidcraft_values::Plane::XY, plate, &[], 1).unwrap();
         let me1 = multi.free_edge_at(Vec3::new(80.0, 0.0, 2.0)).unwrap().unwrap();
         let me2 = multi.free_edge_at(Vec3::new(80.0, 150.0, 2.0)).unwrap().unwrap();
         let (mj1, msq1) = multi.flange_on(me1, 60.0, std::f64::consts::FRAC_PI_2, 2.0, "inside", super::HeightFrom::Outer, false).unwrap();
@@ -6490,7 +6491,7 @@ mod tests {
         };
         let region =
             Region2 { outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(20.0, 0.0), Vec2::new(20.0, 10.0), Vec2::new(0.0, 10.0)]), holes: Vec::new() };
-        crate::SurfaceSheet::base("Plate", "Rule", &rule, solidcore_record::Plane::XY, region, &[], 1).unwrap().0
+        crate::SurfaceSheet::base("Plate", "Rule", &rule, solidcraft_values::Plane::XY, region, &[], 1).unwrap().0
     }
 
     #[test]

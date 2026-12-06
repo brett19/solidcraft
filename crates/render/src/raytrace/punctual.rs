@@ -2,7 +2,7 @@
 //! No lumen, lux, watts, measured CCT, IES or glTF photometry is implied.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::{Ray, Result, TraceError, bounded, lighting::MAX_LIGHT_INTENSITY, prepared::SharedHit, unit};
 

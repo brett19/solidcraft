@@ -165,9 +165,10 @@ impl Scene {
         let mut solids = Vec::new();
         let mut records = Vec::new();
         for (i, b) in st.bodies.iter().enumerate() {
-            if !s.doc.parts.contains_key(&s.doc.model_body_component(b)) {
+            // A mesh body has no holes to stack.
+            if !s.doc.parts.contains_key(&s.doc.model_body_component(b)) && !b.body.is_mesh() {
                 solids.push(i);
-                records.push(b.body.record());
+                records.push(b.body.scx().map_err(|e| bad(cmd, format!("body `{}`: {e}", b.name)))?);
             }
         }
         let o = solidcraft_feature_holes::hole_stacks_data::Options {

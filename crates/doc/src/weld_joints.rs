@@ -31,7 +31,9 @@
 //! Curved faces and curved edges are not searched yet (tubes, pipes, bent sheet), and a mesh part
 //! has no joints.
 
-use solidcraft_kernel::{Body, Result, flush_edges};
+use scx_num::units::Length;
+use scx_num::vector3d::{Point3, UnitVec3};
+use solidcraft_kernel::{Body, KernelError, Result, flush_edges};
 
 /// How far apart parts may be for their joint to be found: AWS D1.1's largest fillet root
 /// opening (D1.1:2000 5.22.1, D1.1:2020 7.21.1), the widest gap the weld tolerances build.
@@ -101,21 +103,24 @@ pub fn find_joints(parts: [&Body; 2], reach: f64) -> Result<Vec<FoundJoint>> {
     for x in 0..2 {
         for j in parts[1 - x].edges_on_faces(&sides[x], reach, tol)? {
             // The same two faces already found from the other part's edge: one corner.
-            let (on, rising) = (PartFace { part: 1 - x, face: j.face }, PartFace { part: x, face: j.rising });
+            let (face, rising, edge) = (face_index(parts[1 - x], j.face)?, face_index(parts[x], j.rising)?, edge_index(parts[x], j.edge)?);
+            let (on, rising) = (PartFace { part: 1 - x, face }, PartFace { part: x, face: rising });
             if found.iter().any(|f: &FoundJoint| f.faces == [rising, on]) {
                 continue;
             }
-            found.push(FoundJoint { kind: JointKind::InsideCorner, faces: [on, rising], edge: (x, j.edge), path: j.run, gap: j.gap, air: j.air });
+            found.push(FoundJoint { kind: JointKind::InsideCorner, faces: [on, rising], edge: (x, edge), path: run(j.run), gap: j.gap, air: unit(j.air) });
         }
     }
-    for j in flush_edges(&sides[0], &sides[1], reach, tol) {
+    let flush = flush_edges(&sides[0], &sides[1], Length::from_mm(reach), Length::from_mm(tol))
+        .map_err(|e| KernelError::Failed(format!("flush edges: {e:?}")))?;
+    for j in flush {
         found.push(FoundJoint {
             kind: JointKind::Flush,
-            faces: [PartFace { part: 0, face: j.flush[0] }, PartFace { part: 1, face: j.flush[1] }],
-            edge: (0, j.edges[0]),
-            path: j.run,
+            faces: [PartFace { part: 0, face: face_index(parts[0], j.flush[0])? }, PartFace { part: 1, face: face_index(parts[1], j.flush[1])? }],
+            edge: (0, edge_index(parts[0], j.edges[0])?),
+            path: run(j.run),
             gap: j.gap,
-            air: j.air,
+            air: unit(j.air),
         });
     }
     Ok(found)
@@ -143,7 +148,7 @@ pub fn find_joints_among(parts: &[&Body], reach: f64) -> Result<Vec<PickedJoint>
                     let mut kept = Vec::new();
                     for (path, gap) in pieces {
                         for open in other.open_stretches(path, gap, joint.air, tol)? {
-                            kept.push((open.run, open.gap));
+                            kept.push((run(open.run), open.gap));
                         }
                     }
                     pieces = kept;
@@ -155,6 +160,27 @@ pub fn find_joints_among(parts: &[&Body], reach: f64) -> Result<Vec<PickedJoint>
         }
     }
     Ok(out)
+}
+
+/// The index of scx face `f` in `part`.
+fn face_index(part: &Body, f: scx_brep::FaceId) -> Result<usize> {
+    part.face_index(f).ok_or_else(|| KernelError::Invalid("a joint face the part does not have".into()))
+}
+
+/// The index of scx edge `e` in `part`.
+fn edge_index(part: &Body, e: scx_brep::EdgeId) -> Result<usize> {
+    part.edge_index(e).ok_or_else(|| KernelError::Invalid("a joint edge the part does not have".into()))
+}
+
+/// A run's two ends as plain points.
+fn run(r: [Point3; 2]) -> [[f64; 3]; 2] {
+    r.map(|p| [p.x, p.y, p.z])
+}
+
+/// A unit direction as a plain vector.
+fn unit(u: UnitVec3) -> [f64; 3] {
+    let v = u.as_vec();
+    [v.x, v.y, v.z]
 }
 
 /// The tolerance points are tested at: the coarsest of the parts' own.

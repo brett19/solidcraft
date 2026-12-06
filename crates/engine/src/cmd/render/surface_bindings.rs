@@ -9,7 +9,7 @@ use solidcraft_doc::{
     render_settings::{RenderJob, RenderSetup},
     render_surface::{BuiltinSurfaceSource, RenderBodyTarget, SavedSurface, SurfaceBindings, SurfaceSource},
 };
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_render::{ProductScene, job::textures::PlanarFrame};
 use std::{collections::BTreeMap, sync::Arc};
 

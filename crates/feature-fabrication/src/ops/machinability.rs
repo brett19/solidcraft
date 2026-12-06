@@ -8,9 +8,9 @@
 
 use crate::Result;
 use crate::machinability as k;
-use cad_values::Vec3;
-use solidcore_record::brep::Brep;
+use scx_brep::Brep;
 use solidcraft_kernel::query::Query;
+use solidcraft_values::Vec3;
 
 pub use k::MAX_SETUPS;
 
@@ -106,10 +106,7 @@ pub struct Report {
 
 /// The rounds, sharp corners, undercuts, thin walls and gaps of `record` against `setups`
 /// (directions the cutter comes from, each made a unit vector), with walls thinner than `min_wall`
-/// (mm) and gaps up to `max_gap` (mm) reported. Each face is read as its label says: where a
-/// face's NURBS form turns its normal against its label's, the side its shell uses is turned with
-/// it; a face whose form does not evaluate has no known side (the shell's `forward` is about the
-/// form and may run against the label) and is left out.
+/// (mm) and gaps up to `max_gap` (mm) reported. Each face is read as its label says.
 ///
 /// # Errors
 /// The kernel's refusal ([`crate::machinability::analyse`]): no setups or more than

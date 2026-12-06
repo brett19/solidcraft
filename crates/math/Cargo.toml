@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+serde_with = { workspace = true }
 # The plain values (points, planes, profiles), which belong to no kernel.
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 serde = { workspace = true }

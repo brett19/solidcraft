@@ -4,8 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
+use solidcraft_values::{Plane, Vec2, Vec3};
+use solidcraft_values::wire::Arr;
 
+use crate::exact_curve::ExactCurve;
 use crate::link::{Link, LinkGeom, LinkKind, LinkSource};
 use crate::model::{Result, Sketch, SketchError, in_range3, radius_in_range};
 use crate::wire_solve::{WireConstraintKind, WirePoint};
@@ -42,12 +44,17 @@ impl WireSpace {
 /// An exact circular arc drawn in 3D space: centre, unit normal of its plane, radius, and the
 /// arc from `start` to `end` counter-clockwise about `normal` (through the wire's middle fit
 /// point). All coordinates are in the wire's `space`.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireArc {
+    #[serde_as(as = "Arr")]
     pub center: Vec3,
+    #[serde_as(as = "Arr")]
     pub normal: Vec3,
     pub radius: f64,
+    #[serde_as(as = "Arr")]
     pub start: Vec3,
+    #[serde_as(as = "Arr")]
     pub end: Vec3,
 }
 
@@ -61,10 +68,12 @@ pub struct WireControl {
     pub degree: u8,
 }
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Wire {
     pub id: String,
     /// Polyline in `space` coordinates.
+    #[serde_as(as = "Vec<Arr>")]
     pub pts: Vec<Vec3>,
     #[serde(default)]
     pub space: WireSpace,
@@ -73,6 +82,7 @@ pub struct Wire {
     /// Drawn in a 3D sketch: the points the curve was drawn through (one: a point; two: a
     /// line; more: a smooth spline). `pts` is made from them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(as = "Vec<Arr>")]
     pub fit: Vec<Vec3>,
     /// Brush stroke diameter in millimetres. Absent on ordinary sketch curves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,15 +109,28 @@ pub struct Wire {
 /// One exact piece of a 3D sketch curve ([`Wire::exact`]): a record curve on its interval.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireCurve {
-    pub curve: solidcraft_kernel::api::record::brep::Curve,
+    pub curve: ExactCurve,
     pub interval: [f64; 2],
 }
 
 impl WireCurve {
+    /// The piece of scx's `curve` on `interval`; `None` for a kind with no saved form
+    /// ([`ExactCurve::of_scx`]).
+    #[must_use]
+    pub fn of_scx(curve: &scx_curve::Curve, interval: [f64; 2]) -> Option<WireCurve> {
+        Some(WireCurve { curve: ExactCurve::of_scx(curve)?, interval })
+    }
+
+    /// scx's curve of this piece ([`ExactCurve::to_scx`]), with its interval.
+    #[must_use]
+    pub fn to_scx(&self) -> Option<(scx_curve::Curve, [f64; 2])> {
+        Some((self.curve.to_scx()?, self.interval))
+    }
+
     /// The piece carried by the rigid motion `point` of points and `vector` of directions (a
     /// placement). `None` for an intersection curve, whose surfaces are not carried here.
     pub fn mapped(&self, point: &impl Fn(Vec3) -> Vec3, vector: &impl Fn(Vec3) -> Vec3) -> Option<WireCurve> {
-        use solidcraft_kernel::api::record::brep::{Curve, Frame};
+        use crate::exact_curve::{ExactCurve as Curve, ExactFrame as Frame};
         let a = |q: [f64; 3]| Vec3::new(q[0], q[1], q[2]);
         let b = |v: Vec3| [v.x, v.y, v.z];
         let p = |q: [f64; 3]| b(point(a(q)));
@@ -207,7 +230,7 @@ pub fn control_curve(ctrl: &[Vec3], degree: u8) -> Option<WireCurve> {
     }
     let knots = control_knots(ctrl.len(), control_degree(ctrl.len(), degree));
     let points = ctrl.iter().map(|p| [p.x, p.y, p.z]).collect();
-    Some(WireCurve { curve: solidcraft_kernel::api::record::brep::Curve::Spline { knots, points }, interval: [0.0, 1.0] })
+    Some(WireCurve { curve: ExactCurve::Spline { knots, points }, interval: [0.0, 1.0] })
 }
 
 /// The polyline of the control point spline of `degree` over `ctrl`: each knot span as its
@@ -367,7 +390,7 @@ pub(crate) fn drawn_polyline(fit: &[Vec3]) -> Result<Vec<Vec3>> {
 
 /// Whether a 3D control point spline may have this degree.
 fn control_degree_ok(degree: u8) -> bool {
-    (1..=solidcraft_kernel::api::record::MAX_BEZIER_DEGREE).contains(&usize::from(degree))
+    (1..=solidcraft_values::MAX_BEZIER_DEGREE).contains(&usize::from(degree))
 }
 
 /// The samples of a 3D control point spline of `degree` over `ctrl`, the control points checked
@@ -377,7 +400,7 @@ pub(crate) fn drawn_control(ctrl: &[Vec3], degree: u8) -> Result<Vec<Vec3>> {
         return Err(SketchError::Invalid(format!("a 3D control point spline needs {MIN_CONTROL_POINTS} to {MAX_FIT_POINTS} control points")));
     }
     if !control_degree_ok(degree) {
-        return Err(SketchError::Invalid(format!("a 3D control point spline has degree 1 to {}", solidcraft_kernel::api::record::MAX_BEZIER_DEGREE)));
+        return Err(SketchError::Invalid(format!("a 3D control point spline has degree 1 to {}", solidcraft_values::MAX_BEZIER_DEGREE)));
     }
     if ctrl.iter().any(|p| !in_range3(*p)) {
         return Err(SketchError::Invalid("3D point out of range".into()));
@@ -965,7 +988,7 @@ pub(crate) fn over_plane_arc_point(arc: &WireArc, plane: &Plane, q: Vec2, near: 
 
 #[cfg(test)]
 mod tests {
-    use solidcraft_kernel::api::record::Vec2;
+    use solidcraft_values::Vec2;
 
     use super::*;
 
@@ -1139,7 +1162,7 @@ mod tests {
         assert_eq!((pts.first(), pts.last()), (c.first(), c.last()));
         let joint = (c[1] + c[2] * 2.0 + c[3]) * 0.25;
         assert!(pts[CONTROL_SPAN_SAMPLES].dist(joint) < 1e-12, "{:?} is not {joint:?}", pts[CONTROL_SPAN_SAMPLES]);
-        let Some(WireCurve { curve: solidcraft_kernel::api::record::brep::Curve::Spline { knots, points }, interval }) = control_curve(&c, 3) else {
+        let Some(WireCurve { curve: ExactCurve::Spline { knots, points }, interval }) = control_curve(&c, 3) else {
             panic!("a control spline is a record spline")
         };
         assert_eq!(knots, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]);

@@ -1,10 +1,10 @@
-//! The sweeps through SMLib ([`crate::smlib_sweeps`]): analytic volumes, and the history and
+//! The sweeps of profile pieces ([`crate::smlib_sweeps`]): analytic volumes, and the history and
 //! construction sources the builders' vocabulary gives each face.
 
 use solidcraft_geom::prelude::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::FaceSource;
 use crate::body::Body;
@@ -30,7 +30,7 @@ fn close(got: f64, want: f64, rel: f64, what: &str) {
     assert!((got - want).abs() <= rel * want.abs(), "{what}: {got} vs analytic {want}");
 }
 
-/// Each face's origins, sorted by their debug text (the faces' order is SMLib's).
+/// Each face's origins, sorted by their debug text (the faces' order is scx's).
 fn origins(b: &Body) -> Vec<String> {
     let h: &History = b.history().expect("a history");
     let mut v: Vec<String> = h.faces.iter().map(|f| format!("{:?}", f.origins)).collect();
@@ -141,13 +141,24 @@ fn a_revolution_names_its_walls_by_segment_and_skips_the_axis() {
     assert_eq!(origins(&b), want);
 }
 
+/// The solid loft (`crate::loft_with_rails_joined`) through `sections` of pieces, each piece's
+/// [`Piece::joins_previous`] its join when `joined`, else every piece a curve of its own.
+fn loft_of(sections: &[(Plane, Vec<Piece>)], joined: bool) -> crate::Result<crate::Body> {
+    let loops: Vec<(Plane, Loop2)> = sections.iter().map(|(p, ps)| (*p, Loop2 { segs: ps.iter().map(|x| x.seg).collect() })).collect();
+    if !joined {
+        return crate::loft(&loops);
+    }
+    let joins: Vec<bool> = sections.iter().flat_map(|(_, ps)| ps.iter().map(|x| x.joins_previous)).collect();
+    crate::loft_with_rails_joined(&loops, &joins, &[], crate::RailFit::Scale)
+}
+
 #[test]
 fn a_loft_and_a_screw_sweep_name_their_ends() {
     let square = |z: f64| {
         let r = region(Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)]));
         (Plane::XY.offset(z), pieces_of(&r))
     };
-    let b = smlib_sweeps::loft(&[square(0.0), square(8.0)], 0).unwrap();
+    let b = loft_of(&[square(0.0), square(8.0)], false).unwrap();
     close(volume(&b), 800.0, 1e-6, "loft");
     let o = origins(&b);
     assert!(o.contains(&cap(false)) && o.contains(&cap(true)) && o.iter().filter(|x| x.contains("Profile")).count() == 4, "{o:?}");
@@ -737,8 +748,8 @@ fn an_extrusion_of_one_closed_curve_turning_back_mid_run_passes_the_check_as_it_
     // One wall runs from the leading edge to the trailing edge, the other back: the trailing
     // edge, at (c, 0), is a vertex of the body.
     let edge = Vec3::new(c, 0.0, 0.0);
-    let vertices = crate::native::brep_record(&body).unwrap().vertices;
-    assert!(vertices.iter().any(|v| Vec3::new(v.point[0], v.point[1], v.point[2]).dist(edge) < 1e-9), "the trailing edge is where the walls meet");
+    let vertices = vertex_points(&body);
+    assert!(vertices.iter().any(|v| v.dist(edge) < 1e-9), "the trailing edge is where the walls meet");
 }
 
 #[test]
@@ -762,9 +773,19 @@ fn a_ring_swept_round_a_cylinders_rim_edge_keeps_its_hole_empty() {
     close(volume(&disc), 2.0 * PI * PI * 10.0 * 4.0, 1e-6, "solid ring round the rim");
 }
 
+/// The body's vertices' points.
+fn vertex_points(b: &Body) -> Vec<Vec3> {
+    b.scx().unwrap().vertices().map(|v| v.point()).map(|p| Vec3::new(p.x, p.y, p.z)).collect()
+}
+
+/// Face `i`'s surface.
+fn surface_of(b: &Body, i: usize) -> scx_surface::Surface {
+    b.scx().unwrap().face(b.face_id(i).unwrap()).unwrap().surface().clone()
+}
+
 #[test]
 fn fast_cylinder_matches_extrude_geometry_seam_and_roles() {
-    use solidcore_record::brep::Surface;
+    use scx_surface::Surface;
     let cases = [
         ("positive Z", Vec3::ZERO, Vec3::Z, 5.0, 12.0),
         ("negative Z", Vec3::new(3.0, -4.0, 7.0), Vec3::Z, 6.0, -15.0),
@@ -772,10 +793,11 @@ fn fast_cylinder_matches_extrude_geometry_seam_and_roles() {
         ("tilted negative", Vec3::new(-8.0, 12.0, -5.0), Vec3::new(-2.0, 1.0, 0.5), 3.25, -9.5),
     ];
     let face_key = |body: &Body, plane: &Plane, lo: f64, hi: f64, i: usize| -> &'static str {
-        match &body.record().faces[i].surface {
-            Surface::Cylinder { .. } => "wall",
-            Surface::Plane { origin, .. } | Surface::PlaneThrough { origin, .. } => {
-                let h = plane.height(crate::body::v3(*origin));
+        match surface_of(body, i) {
+            Surface::Cylinder(_) => "wall",
+            Surface::Plane(p) => {
+                let o = p.frame().origin();
+                let h = plane.height(Vec3::new(o.x, o.y, o.z));
                 if (h - lo).abs() < (h - hi).abs() { "low" } else { "high" }
             }
             other => panic!("unexpected cylinder surface: {other:?}"),
@@ -792,7 +814,7 @@ fn fast_cylinder_matches_extrude_geometry_seam_and_roles() {
         assert_eq!(cyl.validity(), Vec::<String>::new(), "{name}: validity");
         assert_eq!(cyl.face_count(), 3, "{name}: 3 faces");
         assert_eq!(cyl.edge_count(), 3, "{name}: 3 edges");
-        assert_eq!(cyl.record().vertices.len(), 2, "{name}: 2 vertices");
+        assert_eq!(vertex_points(&cyl).len(), 2, "{name}: 2 vertices");
 
         let cm = crate::measure(&cyl).unwrap();
         let em = crate::measure(&ext).unwrap();
@@ -802,27 +824,22 @@ fn fast_cylinder_matches_extrude_geometry_seam_and_roles() {
 
         // Seam direction lies at SEAM_ANGLE in `plane` on both the cylindrical surface and its vertices.
         let seam_dir = plane.x * crate::build::SEAM_ANGLE.cos() + plane.y * crate::build::SEAM_ANGLE.sin();
-        let cyl_faces: Vec<_> = cyl
-            .record()
-            .faces
-            .iter()
-            .filter_map(|f| match &f.surface {
-                Surface::Cylinder { frame, radius: sr } => Some((frame, *sr)),
+        let cyl_faces: Vec<_> = (0..cyl.face_count())
+            .filter_map(|i| match surface_of(&cyl, i) {
+                Surface::Cylinder(c) => Some((*c.frame(), c.radius().mm())),
                 _ => None,
             })
             .collect();
         assert_eq!(cyl_faces.len(), 1, "{name}: 1 cylindrical face");
         let (frame, sr) = cyl_faces[0];
         assert!((sr - radius).abs() < 1e-9, "{name}: surface radius {sr} vs {radius}");
-        assert!(crate::body::v3(frame.x_axis).dot(seam_dir) > 1.0 - 1e-9, "{name}: seam x_axis");
+        let x = frame.x();
+        assert!(Vec3::new(x.x, x.y, x.z).dot(seam_dir) > 1.0 - 1e-9, "{name}: seam x_axis");
         let want_v0 = plane.offset(lo).origin + seam_dir * radius;
         let want_v1 = plane.offset(hi).origin + seam_dir * radius;
         for want in [want_v0, want_v1] {
-            assert!(
-                cyl.record().vertices.iter().any(|v| crate::body::v3(v.point).dist(want) < 1e-7),
-                "{name}: seam vertex {want:?} missing from {:?}",
-                cyl.record().vertices
-            );
+            let vertices = vertex_points(&cyl);
+            assert!(vertices.iter().any(|v| v.dist(want) < 1e-7), "{name}: seam vertex {want:?} missing from {vertices:?}");
         }
 
         // Exact history and FaceSource parity with `extrude`.
@@ -938,8 +955,8 @@ fn a_loft_through_joined_spans_is_the_body_its_spans_alone_give() {
         for count in 2..=4 {
             let what = format!("{family}, {count} sections");
             let sections: Vec<(Plane, Vec<Piece>)> = (0..count).map(at).collect();
-            let joined = smlib_sweeps::loft_joined(&sections, 0, [Default::default(); 2], false).unwrap();
-            let alone = smlib_sweeps::loft_piece_by_piece(&sections, 0).unwrap();
+            let joined = loft_of(&sections, true).unwrap();
+            let alone = loft_of(&sections, false).unwrap();
             assert_eq!(joined.face_count(), alone.face_count(), "{what}");
             let (a, b) = (crate::measure(&joined).unwrap(), crate::measure(&alone).unwrap());
             close(a.volume, b.volume, 1e-9, &format!("volume: {what}"));
@@ -973,9 +990,8 @@ fn a_piece_in_halves_stays_in_halves_at_a_matched_tangent_joint() {
         (Plane::XY.offset(10.0 * k as f64), pieces_of(&region(Loop2 { segs })))
     };
     let sections = [section(0, 10.0), section(1, 20.0)];
-    assert!(!smlib_sweeps::loft_joined_turns_back(&sections).unwrap(), "a curve for the skin turns back past 160°");
-    let joined = smlib_sweeps::loft_joined(&sections, 0, [Default::default(); 2], false).unwrap();
-    let alone = smlib_sweeps::loft_piece_by_piece(&sections, 0).unwrap();
+    let joined = loft_of(&sections, true).unwrap();
+    let alone = loft_of(&sections, false).unwrap();
     assert!(joined.validity().is_empty(), "{:?}", joined.validity());
     assert_eq!(joined.face_count(), alone.face_count());
     let (a, b) = (crate::measure(&joined).unwrap(), crate::measure(&alone).unwrap());

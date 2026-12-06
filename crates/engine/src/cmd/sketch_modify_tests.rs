@@ -1,8 +1,8 @@
 use serde_json::Value;
-use solidcore_record::Vec2;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{ConstraintKind, CurveKind, LinkSource};
+use solidcraft_values::Vec2;
 
 use crate::Session;
 
@@ -2858,7 +2858,7 @@ fn a_point_added_to_a_spline_keeps_its_constraints_and_undoes() {
     let fit: Vec<Vec2> = old.iter().map(|i| before.point(*i).unwrap()).collect();
     let curve = before.exact_segs(si).unwrap();
     let off =
-        |segs: &[solidcore_record::Seg2], q: Vec2| segs.iter().map(|seg| seg.point_at(seg.closest_param(q)).dist(q)).fold(f64::INFINITY, f64::min);
+        |segs: &[solidcraft_values::Seg2], q: Vec2| segs.iter().map(|seg| seg.point_at(seg.closest_param(q)).dist(q)).fold(f64::INFINITY, f64::min);
 
     let out = run(&mut s, "sketch.spline.insert_point", json!({"curve": sid, "at": [15, 6]}));
     let after = sketch(&s);
@@ -2964,7 +2964,7 @@ fn a_point_removed_from_a_spline_goes_with_its_dimension_and_undoes() {
 /// of an offset are refused.
 #[test]
 fn a_reversed_spline_runs_the_other_way_along_the_same_path() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let mut s = new_sketch();
     let fit =
         ids(&run(&mut s, "sketch.spline.fit_point", json!({"points": [[0, 0], [10, 8], [25, 2], [30, 6]], "connect": false}))["curves"])[0].clone();
@@ -4031,7 +4031,7 @@ fn periodic_offset_extrusion_survives_post_extrude_span_changes_and_cold_reopen(
         for (distance, material) in [(1.25, true), (0.5, false), (1.75, false)] {
             let point = ellipse + normal * distance;
             assert_eq!(
-                body.classify_point(solidcore_record::Vec3::new(point.x, point.y, 1.5)).unwrap() == solidcraft_kernel::PointClass::Inside,
+                body.classify_point(solidcraft_values::Vec3::new(point.x, point.y, 1.5)).unwrap() == solidcraft_kernel::PointClass::Inside,
                 material
             );
         }
@@ -4040,7 +4040,7 @@ fn periodic_offset_extrusion_survives_post_extrude_span_changes_and_cold_reopen(
             let point = centre + u * (major + distance);
             assert_eq!(ring.region.contains(point), material);
             assert_eq!(
-                body.classify_point(solidcore_record::Vec3::new(point.x, point.y, 1.5)).unwrap() == solidcraft_kernel::PointClass::Inside,
+                body.classify_point(solidcraft_values::Vec3::new(point.x, point.y, 1.5)).unwrap() == solidcraft_kernel::PointClass::Inside,
                 material
             );
         }
@@ -6461,7 +6461,7 @@ fn offset_corners_trim_the_overlap_and_extend_the_gap() {
 
 #[test]
 fn move_copy_drawn_arc_keeps_exact_geometry_and_original() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let mut s = new_sketch();
     run(&mut s, "sketch.options", json!({"sketch_3d":true}));
     let source = ids(&run(&mut s, "sketch.arc3d", json!({"start":[10,0,3],"through":[0,10,3],"end":[-10,0,3]}))["curves"])[0].clone();
@@ -6514,7 +6514,7 @@ fn move_copy_joins_ordinary_drawn_ends_without_joining_ink() {
 
 #[test]
 fn move_copy_drawn_arc_turns_in_the_sketch_plane_without_flattening() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let mut s = Session::default();
     run(&mut s, "sketch.create", json!({"plane":"YZ"}));
     run(&mut s, "sketch.options", json!({"sketch_3d":true}));
@@ -6533,7 +6533,7 @@ fn move_copy_drawn_arc_turns_in_the_sketch_plane_without_flattening() {
 
 #[test]
 fn move_copy_drawn_wires_mix_with_planar_curves_and_deduplicate() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let mut s = new_sketch();
     run(&mut s, "sketch.options", json!({"sketch_3d":true}));
     let curve = ids(&run(&mut s, "sketch.line", json!({"points":[[1,2],[4,2]]}))["curves"])[0].clone();
@@ -7851,7 +7851,7 @@ fn break_splits_a_3d_arc_into_arcs_of_its_circle_and_moves_its_end_constraints()
     for id in &pieces {
         let w = sk.wires.iter().find(|w| &w.id == id).unwrap();
         let a = w.arc.expect("each piece is an exact arc");
-        assert!((a.radius - 50.0).abs() < 1e-9 && a.center.dist(solidcraft_kernel::api::record::Vec3::ZERO) < 1e-9, "{a:?}");
+        assert!((a.radius - 50.0).abs() < 1e-9 && a.center.dist(solidcraft_values::Vec3::ZERO) < 1e-9, "{a:?}");
     }
     let r = |v: f64| (v * 1000.0).round() / 1000.0;
     let cut = r(h);
@@ -8099,20 +8099,20 @@ fn trim_and_extend_3d_previews_match_execution() {
     let _stop = ids(&run(&mut s, "sketch.line3d", json!({"points": [[130, -20, 40], [130, 20, 40]]}))["curves"])[0].clone();
 
     let trim_pv =
-        crate::cmd::trim_wire_piece(&s, sid, &line, solidcraft_sketch::WirePick::World(solidcraft_kernel::api::record::Vec3::new(80.0, 0.0, 40.0)))
+        crate::cmd::trim_wire_piece(&s, sid, &line, solidcraft_sketch::WirePick::World(solidcraft_values::Vec3::new(80.0, 0.0, 40.0)))
             .expect("trim preview for 3D wire");
-    assert_eq!(trim_pv.first().copied(), Some(solidcraft_kernel::api::record::Vec3::new(60.0, 0.0, 40.0)));
-    assert_eq!(trim_pv.last().copied(), Some(solidcraft_kernel::api::record::Vec3::new(100.0, 0.0, 40.0)));
+    assert_eq!(trim_pv.first().copied(), Some(solidcraft_values::Vec3::new(60.0, 0.0, 40.0)));
+    assert_eq!(trim_pv.last().copied(), Some(solidcraft_values::Vec3::new(100.0, 0.0, 40.0)));
 
     let ext_pv = crate::cmd::extend_wire_preview(
         &s,
         sid,
         &line,
-        solidcraft_sketch::WirePick::World(solidcraft_kernel::api::record::Vec3::new(95.0, 0.0, 40.0)),
+        solidcraft_sketch::WirePick::World(solidcraft_values::Vec3::new(95.0, 0.0, 40.0)),
     )
     .expect("extend preview for 3D wire");
-    assert_eq!(ext_pv.first().copied(), Some(solidcraft_kernel::api::record::Vec3::new(100.0, 0.0, 40.0)));
-    assert_eq!(ext_pv.last().copied(), Some(solidcraft_kernel::api::record::Vec3::new(130.0, 0.0, 40.0)));
+    assert_eq!(ext_pv.first().copied(), Some(solidcraft_values::Vec3::new(100.0, 0.0, 40.0)));
+    assert_eq!(ext_pv.last().copied(), Some(solidcraft_values::Vec3::new(130.0, 0.0, 40.0)));
 
     // Out-of-range unobstructed 50 mm fallback is not previewed (matches execution refusal).
     let near_limit = ids(&run(&mut s, "sketch.line3d", json!({"points": [[999_999_980, 0, 0], [999_999_990, 0, 0]]}))["curves"])[0].clone();
@@ -8121,7 +8121,7 @@ fn trim_and_extend_3d_previews_match_execution() {
             &s,
             sid,
             &near_limit,
-            solidcraft_sketch::WirePick::World(solidcraft_kernel::api::record::Vec3::new(999_999_990.0, 0.0, 0.0)),
+            solidcraft_sketch::WirePick::World(solidcraft_values::Vec3::new(999_999_990.0, 0.0, 0.0)),
         )
         .is_none(),
         "preview must not show an extension past MAX_COORD"

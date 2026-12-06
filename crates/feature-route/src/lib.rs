@@ -3,8 +3,8 @@
 
 use std::f64::consts::PI;
 
-use cad_values::Vec3;
 use solidcraft_math::Vec3Geom;
+use solidcraft_values::Vec3;
 
 /// A cable's maximum change of direction at an intermediate anchor, and the size of a bend
 /// there if a radius was given.

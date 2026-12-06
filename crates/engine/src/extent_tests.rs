@@ -773,13 +773,13 @@ fn join_up_to_a_cylinder_from_a_face_it_cuts_adds_the_sliver_between() {
     let topology = |s: &Session| {
         let state = s.model.state();
         let b = &state.body("Body1").unwrap().body;
-        (state.bodies.len(), b.face_count(), b.edge_count(), b.vertex_count(), b.record().shells.len())
+        (state.bodies.len(), b.face_count(), b.edge_count(), b.vertex_count(), b.shell_count())
     };
     // Whether the body has a vertex where the walls touch on the side x of sign `x`.
     let touch = |s: &Session, x: f64| {
         let state = s.model.state();
         let b = &state.body("Body1").unwrap().body;
-        b.record().vertices.iter().any(|v| [v.point[0] - 15. * x, v.point[1] + 75., v.point[2]].iter().all(|d| d.abs() < 1e-6))
+        b.scx().unwrap().vertices().map(|v| v.point()).any(|p| [p.x - 15. * x, p.y + 75., p.z].iter().all(|d| d.abs() < 1e-6))
     };
     // Profile 0 is the crescent on +x, profile 1 the one on -x.
     for (profile, x) in [(0, 1.), (1, -1.)] {
@@ -925,7 +925,7 @@ fn a_to_vertex_saved_with_the_walls_name_still_ends_at_its_height() {
     let f = s.doc.features.last().unwrap().clone();
     let mut kind = f.kind.clone();
     for p in kind.face_points_mut() {
-        *p = solidcore_record::Vec3::new(100.0, 35.0, 630.0);
+        *p = solidcraft_values::Vec3::new(100.0, 35.0, 630.0);
     }
     let wall = solidcraft_doc::face_point_names(&s.doc, &s.model.state(), &kind, f.component).unwrap();
     assert_eq!(wall, ["F1:+x"]);
@@ -2072,7 +2072,7 @@ fn an_edge_pick_reaches_the_bodys_own_tolerance_and_no_farther() {
     let outline = [[0.0, -10.0], [10.0, -10.0], [10.0, 0.0], [2.0, 0.0], [6.0, -4.0], [6.0, -8.0], [0.0, -8.0]];
     let mut probe = Session::default();
     turned(&mut probe, "Part", &outline);
-    let t = probe.model.state().body("Part").map(|b| b.body.record().tolerance.max(1e-7)).unwrap_or(f64::NAN);
+    let t = probe.model.state().body("Part").map(|b| b.body.tolerance().max(1e-7)).unwrap_or(f64::NAN);
     assert!(t.is_finite() && t < 1e-3, "the part's tolerance {t}");
     for (share, want) in [(0.99, Some(on_cone)), (1.01, None)] {
         let d = share * t;

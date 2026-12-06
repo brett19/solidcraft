@@ -221,7 +221,7 @@ fn view_invalidation_keeps_prepared_form_edits_current_across_tab_revision_jumps
         session.accept_commands(prepared).unwrap();
         assert_eq!(session.authoring_revision(), authoring, "adopting a transient Form edit must not invent a document/model change");
         assert_eq!(session.execute("form.prototype.inspect", &json!({})).unwrap()["undo"], 1);
-        assert_eq!(session.forms_prototype.as_ref().unwrap().cage.points[0], solidcraft_kernel::api::record::Vec3::new(-6., -5., 5.));
+        assert_eq!(session.forms_prototype.as_ref().unwrap().cage.points[0], solidcraft_values::Vec3::new(-6., -5., 5.));
     }
 }
 
@@ -275,9 +275,9 @@ fn view_invalidation_does_not_hide_authored_source_context_or_support_changes() 
                 session.pending_moves.insert(
                     41,
                     crate::doc::rigid(
-                        solidcraft_kernel::api::record::Vec3::X,
-                        solidcraft_kernel::api::record::Vec3::ZERO,
-                        solidcraft_kernel::api::record::Vec3::Z,
+                        solidcraft_values::Vec3::X,
+                        solidcraft_values::Vec3::ZERO,
+                        solidcraft_values::Vec3::Z,
                         0.0,
                     ),
                 );

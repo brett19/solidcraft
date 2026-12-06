@@ -24,6 +24,14 @@ solidcraft-feature-weld = { workspace = true }
 solidcraft-color = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel = { workspace = true }
+solidcraft-values = { workspace = true }
+# STEP Part 21 limits named in warnings (src/limits.rs).
+scx-p21 = { workspace = true }
+# DXF geometry in scx's planar types (src/dxf_out).
+scx-num = { workspace = true }
+scx-planar = { workspace = true }
+# The scx results epoch the model cache is keyed by (src/design/native_cache.rs).
+scx-epoch = { workspace = true }
 solidcraft-doc = { workspace = true }
 solidcraft-format = { workspace = true }
 # Signed provenance records in a design container (`src/design/provenance.rs`).

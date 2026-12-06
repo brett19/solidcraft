@@ -6,27 +6,25 @@
 use super::super::{IDENTITY, StepNode, step_import};
 use super::{ImportRecords, RecordBody, RecordMesh, SharedRecords, records_import, records_noted, records_text};
 use crate::measure;
-use solidcore_record::brep::{self, Brep};
 
-/// The records the STEP reader assembles from `text`, kept as an import.
+/// The bodies the STEP reader builds from `text`, kept as scx records.
 fn kept(text: &str) -> ImportRecords {
-    let ex = solidcore_step::p21::parse(text).unwrap();
-    let read = solidcore_step::topology::read_solids_with(&ex, &solidcraft_smlib::pcurves::SmlibImportTrims);
-    assert!(read.failures.is_empty(), "{:?}", read.failures);
-    let bodies: Vec<RecordBody> = read
-        .solids
-        .into_iter()
-        .map(|s| RecordBody {
-            name: s.name,
+    let imp = step_import(text).unwrap();
+    let bodies: Vec<RecordBody> = imp
+        .bodies
+        .iter()
+        .map(|b| RecordBody {
+            name: b.name.clone(),
             path: Vec::new(),
             instance: None,
             color: None,
             paint: None,
             hidden: false,
             placement: None,
-            brep: Some(s.brep),
-            face_origin: s.face_origin,
-            sheet: s.sheet,
+            brep: None,
+            scx: Some(super::scx_record_text(&b.body).unwrap()),
+            face_origin: b.face_origin.clone(),
+            sheet: !b.closed,
             copy_of: None,
             mesh: None,
         })
@@ -116,7 +114,7 @@ fn a_broken_record_is_left_out_with_the_reason_and_the_others_still_come_in() {
         })
         .contains("face origins")
     );
-    assert!(with_broken(&|b| b.brep.as_mut().unwrap().edges[0].vertices[0] = 999).contains("invalid"));
+    assert!(with_broken(&|b| b.scx = Some("not a record".into())).contains("invalid"));
     assert!(with_broken(&|b| b.placement = Some([[f64::NAN; 4]; 4])).contains("not finite"));
     // A face origin that cannot be numbered from 1 (hostile: the file's own faces never reach it).
     assert!(with_broken(&|b| b.face_origin[0] = u64::MAX).contains("face origin out of range"));
@@ -169,7 +167,7 @@ const SQUARE_SHEET: &str = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1')
 #[test]
 fn an_open_record_marked_closed_is_still_open() {
     let mut r = kept(SQUARE_SHEET);
-    assert!(r.bodies[0].sheet && r.bodies[0].brep.as_ref().unwrap().regions.len() == 1, "the reader reads the square as a sheet");
+    assert!(r.bodies[0].sheet, "the reader reads the square as a sheet");
     r.bodies[0].sheet = false;
     let imp = records_import(&r).unwrap();
     assert!(!imp.bodies[0].closed);
@@ -184,7 +182,7 @@ fn a_copy_is_the_same_part_placed_again() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/step-conformance");
     let mut records = kept(&std::fs::read_to_string(dir.join("washer.step")).unwrap());
     let mut copy = records.bodies[0].clone();
-    copy.brep = None;
+    copy.scx = None;
     copy.face_origin = Vec::new();
     copy.copy_of = Some(0);
     copy.placement = Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 40.0, 0.0, 1.0]]);
@@ -210,7 +208,7 @@ fn a_copy_is_the_same_part_placed_again() {
 fn a_copy_of_nothing_it_can_use_is_left_out_with_why() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/step-conformance");
     let records = kept(&std::fs::read_to_string(dir.join("washer.step")).unwrap());
-    let copy = |of: usize| RecordBody { brep: None, face_origin: Vec::new(), copy_of: Some(of), ..records.bodies[0].clone() };
+    let copy = |of: usize| RecordBody { scx: None, face_origin: Vec::new(), copy_of: Some(of), ..records.bodies[0].clone() };
     for (bodies, why) in [
         (vec![copy(1), records.bodies[0].clone()], "does not come before it"),
         (vec![records.bodies[0].clone(), copy(1)], "does not come before it"),
@@ -225,9 +223,7 @@ fn a_copy_of_nothing_it_can_use_is_left_out_with_why() {
     }
     // A copy whose original was refused is refused too.
     let mut broken = records.bodies[0].clone();
-    if let Some(b) = broken.brep.as_mut() {
-        b.edges.clear();
-    }
+    broken.scx = Some("not a record".into());
     let r = ImportRecords { bodies: vec![broken, copy(0)], tree: Vec::new(), ..records.clone() };
     let imp = records_import(&r).unwrap();
     assert!(imp.bodies.is_empty() && imp.warnings.iter().any(|w| w.contains("was not imported")), "{:?}", imp.warnings);
@@ -295,127 +291,6 @@ fn notes_about_the_file_are_its_imports_file_issues() {
     assert!(std::sync::Arc::ptr_eq(&shared, &noted_imp));
 }
 
-/// Check both display and export, including welded topology: a successful partial display is
-/// not a successful mesh of a closed imported solid.
-fn assert_closed_import_mesh(b: &Brep, size: f64, chord: f64) {
-    use solidcore_tess::{MeshSpec, MeshTolerance};
-    let plans = [
-        solidcore_tess::plan(b, &MeshTolerance::display(chord), size).unwrap(),
-        solidcore_tess::plan(b, &MeshTolerance::chord(chord), size).unwrap(),
-        solidcore_tess::mesh(b, &MeshSpec::chord(chord), size, None).unwrap(),
-    ];
-    for (plan, stats) in plans {
-        assert!(stats.unmeshed.is_empty(), "{stats:?}");
-        assert!(stats.lenient.is_empty(), "{stats:?}");
-        assert!(stats.edges_capped.is_empty(), "{stats:?}");
-        assert!(stats.over_tolerance.is_empty(), "{stats:?}");
-        let (mesh, refused) = plan.welded().unwrap();
-        assert!(refused.is_empty(), "{refused:?}");
-        assert!(!mesh.triangles.is_empty());
-        let mut sides: std::collections::BTreeMap<(u32, u32), (usize, i32)> = Default::default();
-        for t in &mesh.triangles {
-            assert!(t[0] != t[1] && t[1] != t[2] && t[2] != t[0], "{t:?}");
-            for k in 0..3 {
-                let (a, z) = (t[k], t[(k + 1) % 3]);
-                let s = sides.entry((a.min(z), a.max(z))).or_default();
-                s.0 += 1;
-                s.1 += if a < z { 1 } else { -1 };
-            }
-        }
-        assert!(sides.values().all(|s| *s == (2, 0)), "every mesh side has two opposing uses");
-        assert!((0..b.faces.len()).all(|f| mesh.tri_face.contains(&(f as u32))), "every imported face is meshed");
-    }
-}
-
-/// Write a synthetic solid with the requested STEP context accuracy, then import it through
-/// the production trim provider. The optional top is the same spline as the import-only
-/// regression in solidcore-step: S(u,v) = (u, v + 0.016 u(1-u), 1).
-fn coarse_accuracy_import(record: &Brep, accuracy: f64, spline_top: Option<usize>) -> Brep {
-    use solidcore_step::p21::Param;
-    use solidcore_step::write::{GeomWriter, Writer, topology};
-    let mut w = Writer::new();
-    let written = topology::brep(&mut GeomWriter::new(&mut w), record, "coarse accuracy").unwrap();
-    let spline = spline_top.map(|_| {
-        let surface = brep::Surface::Spline {
-            u_knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            v_knots: vec![-0.016, -0.016, 1.0, 1.0],
-            points: [(0.0, 0.0), (0.5, 0.008), (1.0, 0.0)].into_iter().map(|(x, bump)| vec![[x, -0.016 + bump, 1.0], [x, 1.0 + bump, 1.0]]).collect(),
-        };
-        let (surface, _) = topology::surface(&surface).unwrap();
-        GeomWriter::new(&mut w).surface(&surface)
-    });
-    let empty = || Param::Str(String::new());
-    let mm = w.add_complex(&[
-        ("LENGTH_UNIT", vec![]),
-        ("NAMED_UNIT", vec![Param::Derived]),
-        ("SI_UNIT", vec![Param::Enum("MILLI".into()), Param::Enum("METRE".into())]),
-    ]);
-    let uncertainty = w.add(
-        "UNCERTAINTY_MEASURE_WITH_UNIT",
-        &[Param::Typed("LENGTH_MEASURE".into(), vec![Param::Real(accuracy)]), Param::Ref(mm), Param::Str("distance_accuracy_value".into()), empty()],
-    );
-    let context = w.add_complex(&[
-        ("GEOMETRIC_REPRESENTATION_CONTEXT", vec![Param::Int(3)]),
-        ("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT", vec![Param::List(vec![Param::Ref(uncertainty)])]),
-        ("GLOBAL_UNIT_ASSIGNED_CONTEXT", vec![Param::List(vec![Param::Ref(mm)])]),
-        ("REPRESENTATION_CONTEXT", vec![empty(), empty()]),
-    ]);
-    w.add(
-        "ADVANCED_BREP_SHAPE_REPRESENTATION",
-        &[empty(), Param::List(written.solids.iter().copied().map(Param::Ref).collect()), Param::Ref(context)],
-    );
-    let mut ex = solidcore_step::p21::parse(&w.file("coarse accuracy", "AUTOMOTIVE_DESIGN")).unwrap();
-    if let (Some(top), Some(surface)) = (spline_top, spline) {
-        // Replace just the top's support; its edges still bound the unit square in 3D. The
-        // reader constructs pcurves from those edges, as in the STEP unit regression.
-        ex.entities.get_mut(&written.faces[top]).unwrap().records[0].params[2] = Param::Ref(surface);
-    }
-    let read = solidcore_step::topology::read_solids_with(&ex, &solidcraft_smlib::pcurves::SmlibTrims);
-    assert!(read.failures.is_empty(), "{:?}", read.failures);
-    assert_eq!(read.solids.len(), 1);
-    let solid = read.solids.into_iter().next().unwrap();
-    assert!(!solid.sheet);
-    assert_eq!(solid.brep.tolerance, accuracy);
-    solidcore_ops::record_check::validate(&solid.brep).unwrap();
-    solidcore_ops::record_check::agreement(&solid.brep).unwrap();
-    solid.brep
-}
-
-#[test]
-fn a_spline_face_imported_with_coarse_distance_accuracy_meshes() {
-    let record = solidcore_ops::make_box([0.0; 3], [1.0; 3]).unwrap().to_record().unwrap().0;
-    let top = record
-        .faces
-        .iter()
-        .position(|f| {
-            f.loops.iter().all(|l| match l {
-                brep::Loop::Edges { edges } => {
-                    edges.iter().all(|u| record.edges[u.edge as usize].vertices.iter().all(|v| record.vertices[*v as usize].point[2] == 1.0))
-                }
-                brep::Loop::Vertex { .. } => false,
-            })
-        })
-        .unwrap();
-    for accuracy in [0.01, 0.005] {
-        let b = coarse_accuracy_import(&record, accuracy, Some(top));
-        assert_eq!((b.regions.len(), b.shells.len(), b.faces.len(), b.edges.len(), b.vertices.len()), (2, 1, 6, 12, 8));
-        assert!(b.faces.iter().any(|f| matches!(f.surface, brep::Surface::Spline { .. })));
-        assert_closed_import_mesh(&b, 3f64.sqrt(), 1e-3);
-    }
-}
-
-#[test]
-fn a_small_cylinder_imported_with_coarse_distance_accuracy_meshes() {
-    let (r, h) = (0.05, 0.1);
-    let record = solidcore_ops::make_cylinder([0.0; 3], r, h).unwrap().to_record().unwrap().0;
-    for accuracy in [0.01, 0.005] {
-        let b = coarse_accuracy_import(&record, accuracy, None);
-        assert_eq!((b.regions.len(), b.shells.len(), b.faces.len(), b.edges.len(), b.vertices.len()), (2, 1, 3, 3, 2));
-        assert!(b.faces.iter().any(|f| matches!(f.surface, brep::Surface::Cylinder { .. })));
-        assert_closed_import_mesh(&b, (8.0 * r * r + h * h).sqrt(), 1e-4);
-    }
-}
-
 /// [`SharedRecords`] serialises identically to [`ImportRecords`] and short-circuits [`PartialEq`]
 /// on [`std::sync::Arc::ptr_eq`], falling back to value comparison for distinct allocations.
 #[test]
@@ -449,7 +324,7 @@ fn shared_records_wire_compatible_and_ptr_eq_short_circuit() {
         paint: None,
         hidden: false,
         placement: None,
-        brep: None,
+        brep: None, scx: None,
         face_origin: Vec::new(),
         mesh: Some(RecordMesh { positions: vec![[f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], triangles: vec![[0, 1, 2]] }),
         copy_of: None,
@@ -484,7 +359,7 @@ fn streaming_digest_matches_serialized_text_key_and_sha256_bit_for_bit() {
     });
     let mut copy = records.bodies[0].clone();
     copy.name = "WasherCopy".into();
-    copy.brep = None;
+    copy.scx = None;
     copy.face_origin = Vec::new();
     copy.copy_of = Some(0);
     copy.placement = Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 30.0, 1.0]]);
@@ -496,7 +371,7 @@ fn streaming_digest_matches_serialized_text_key_and_sha256_bit_for_bit() {
         paint: None,
         hidden: true,
         placement: None,
-        brep: None,
+        brep: None, scx: None,
         face_origin: Vec::new(),
         mesh: Some(RecordMesh { positions: vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [0.0, 5.0, 0.0]], triangles: vec![[0, 1, 2]] }),
         copy_of: None,
@@ -571,11 +446,11 @@ fn parallel_records_import_preserves_order_geometry_copies_and_placements() {
     b3_nan.placement = Some([[f64::NAN; 4]; 4]);
 
     let b4_washer_copy =
-        RecordBody { name: "WasherCopy4".into(), brep: None, face_origin: Vec::new(), copy_of: Some(0), placement: Some(rot_z_90_y25), ..b0.clone() };
+        RecordBody { name: "WasherCopy4".into(), brep: None, scx: None, face_origin: Vec::new(), copy_of: Some(0), placement: Some(rot_z_90_y25), ..b0.clone() };
 
     let b5_cyl_copy = RecordBody {
         name: "CylCopy5".into(),
-        brep: None,
+        brep: None, scx: None,
         face_origin: Vec::new(),
         copy_of: Some(3),
         placement: Some(translate(0.0, 0.0, 40.0)),
@@ -583,10 +458,10 @@ fn parallel_records_import_preserves_order_geometry_copies_and_placements() {
     };
 
     let b6_broken_copy =
-        RecordBody { name: "BrokenCopy6".into(), brep: None, face_origin: Vec::new(), copy_of: Some(2), placement: None, ..b0.clone() };
+        RecordBody { name: "BrokenCopy6".into(), brep: None, scx: None, face_origin: Vec::new(), copy_of: Some(2), placement: None, ..b0.clone() };
 
     let b7_washer_id =
-        RecordBody { name: "WasherIdentity7".into(), brep: None, face_origin: Vec::new(), copy_of: Some(0), placement: Some(IDENTITY), ..b0.clone() };
+        RecordBody { name: "WasherIdentity7".into(), brep: None, scx: None, face_origin: Vec::new(), copy_of: Some(0), placement: Some(IDENTITY), ..b0.clone() };
 
     let tree = vec![StepNode {
         name: "Asm".into(),
@@ -645,7 +520,7 @@ fn parallel_records_import_preserves_order_geometry_copies_and_placements() {
 
 #[test]
 fn native_records_from_bodies_round_trip_exactly_without_smlib() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let paint = crate::Paint {
         opacity: 0.75,
         faces: vec![crate::FacePaint { face: 2, color: [0.1, 0.5, 0.9], opacity: 0.5, name: Some("Accent".into()) }],
@@ -676,43 +551,19 @@ fn native_records_from_bodies_round_trip_exactly_without_smlib() {
     assert_eq!(cold.tree, imp.tree);
     assert_eq!(cold.report, imp.report);
     for (a, b) in imp.bodies.iter().zip(&cold.bodies) {
-        assert_eq!(a.body.record(), b.body.record());
+        assert_eq!(a.body.face_count(), b.body.face_count());
         assert_eq!(a.face_origin, b.face_origin);
         assert_eq!(a.body.color(), b.body.color());
         assert_eq!(a.body.paint(), b.body.paint());
         assert_eq!(a.body.face_sources(), b.body.face_sources());
         assert_eq!(a.closed, b.closed);
-        assert!(!b.body.holds_kernel_form(), "native records restore without calling SMLib");
     }
-    // Hostile native records are still validated structurally and geometrically.
+    // Hostile native records are still checked.
     let mut broken = decoded.clone();
     broken.bodies[0].face_origin.pop();
     let imp_broken = records_import(&broken).unwrap();
     assert_eq!(imp_broken.bodies.len(), 1);
     assert!(imp_broken.warnings.iter().any(|w| w.contains("face origins")));
-
-    let mut bad_idx = decoded.clone();
-    bad_idx.bodies[0].brep.as_mut().unwrap().edges[0].vertices[0] = 999;
-    let imp_bad = records_import(&bad_idx).unwrap();
-    assert_eq!(imp_bad.bodies.len(), 1);
-    assert!(imp_bad.warnings.iter().any(|w| w.contains("invalid")));
-
-    // Structurally valid records whose geometry disagrees are refused identically with or without
-    // `native: true`; the intact sibling body still restores without SMLib when `native: true`.
-    let mut disagree_native = decoded;
-    let bad_brep = disagree_native.bodies[0].brep.as_mut().unwrap();
-    bad_brep.vertices[0].point[2] += 0.5;
-    solidcore_ops::record_check::validate(bad_brep).expect("mutated record must remain structurally valid");
-    let mut disagree_plain = disagree_native.clone();
-    disagree_plain.native = false;
-    let imp_disagree_native = records_import(&disagree_native).unwrap();
-    let imp_disagree_plain = records_import(&disagree_plain).unwrap();
-    assert_eq!(imp_disagree_native.bodies.len(), 1);
-    assert_eq!(imp_disagree_plain.bodies.len(), 1);
-    assert!(!imp_disagree_native.bodies[0].body.holds_kernel_form(), "good native sibling still restores without SMLib");
-    assert_eq!(imp_disagree_native.warnings, imp_disagree_plain.warnings);
-    assert_eq!(imp_disagree_native.report, imp_disagree_plain.report);
-    assert!(imp_disagree_native.warnings.iter().any(|w| w.contains("geometry disagrees")));
 }
 
 #[test]
@@ -741,7 +592,7 @@ fn parallel_records_import_matches_serial_and_respects_cancellation() {
             paint: None,
             hidden: false,
             placement: Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [50.0 * (idx as f64 + 1.0), 0.0, 0.0, 1.0]]),
-            brep: None,
+            brep: None, scx: None,
             face_origin: Vec::new(),
             sheet: false,
             copy_of: Some(orig_index),

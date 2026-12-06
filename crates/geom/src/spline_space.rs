@@ -16,10 +16,10 @@
 //! function here panics.
 
 use crate::bspline::{HPoint, SplineError, SplineResult};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 /// Most basis functions a space used for interpolation may have (its systems are solved densely).
-pub const MAX_SPACE_DIMENSION: usize = solidcraft_kernel_services::spline_space::MAX_SPACE_DIMENSION;
+pub const MAX_SPACE_DIMENSION: usize = 2048;
 
 /// Values a spline can carry: numbers and points (vectors).
 pub trait Linear: Copy {
@@ -29,7 +29,7 @@ pub trait Linear: Copy {
     /// The value as a homogeneous point of weight one (knot insertion works on those).
     fn to_h(self) -> HPoint;
     fn from_h(h: HPoint) -> Self;
-    /// Raw linear components for the kernel; unused scalar/vector slots are zero.
+    /// Raw linear components for scx; unused scalar/vector slots are zero.
     fn raw_components(self) -> [f64; 4] {
         let h = self.to_h();
         [h.x, h.y, h.z, h.w]
@@ -109,20 +109,11 @@ impl Linear for HPoint {
     }
 }
 
-pub(crate) fn failure(error: solidcraft_kernel_services::spline_space::SplineFailure) -> SplineError {
-    use solidcraft_kernel_services::spline_space::SplineFailure;
-    match error {
-        SplineFailure::InvalidInput => SplineError::Invalid("spline-space arguments are invalid".into()),
-        SplineFailure::InvalidKnots => SplineError::Invalid("the knot spaces are invalid or incompatible".into()),
-        SplineFailure::InvalidCount => SplineError::Invalid("control, condition, or matrix dimensions do not match".into()),
-        SplineFailure::InvalidParameter => SplineError::Invalid("an interpolation parameter is invalid".into()),
-        SplineFailure::Singular => SplineError::Invalid("the interpolation conditions do not determine a spline".into()),
-        SplineFailure::NonFinite => SplineError::Invalid("spline-space calculation did not give finite values".into()),
-        SplineFailure::UnsupportedDegree => SplineError::Unsupported("degree is unsupported for the requested spline-space operation".into()),
-        SplineFailure::TooLarge => SplineError::TooLarge("spline-space operation exceeds its dimension bound".into()),
-        SplineFailure::Allocation => SplineError::TooLarge("spline-space storage could not be allocated".into()),
-    }
+/// A refusal of scx's, as a spline error.
+fn refused(error: impl std::fmt::Display) -> SplineError {
+    SplineError::Invalid(format!("spline space: {error}"))
 }
+
 fn raw<T: Linear>(values: &[T]) -> Vec<[f64; 4]> {
     values.iter().map(|v| v.raw_components()).collect()
 }
@@ -130,80 +121,201 @@ fn value<T: Linear>([x, y, z, w]: [f64; 4]) -> T {
     T::from_h(HPoint { x, y, z, w })
 }
 
-/// Opaque clamped space; numerical operators are owned by SolidCore.
+/// The highest derivative order a basis row is read to.
+const ORDERS: usize = crate::bspline::MAX_SPLINE_DEGREE;
+
+/// A clamped B-spline space: scx's knot vector (`scx_nurbs::KnotVector`), its bases scx's.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Space(solidcraft_kernel_services::spline_space::Space);
+pub struct Space(scx_nurbs::KnotVector);
 impl Space {
+    /// A clamped space of `degree` on `knots`, at most [`MAX_SPACE_DIMENSION`] functions.
     pub fn new(degree: usize, knots: Vec<f64>) -> SplineResult<Self> {
-        solidcraft_kernel_services::spline_space::Space::new(degree, knots).map(Self).map_err(failure)
+        if !(1..=crate::bspline::MAX_SPLINE_DEGREE).contains(&degree) {
+            return Err(SplineError::Unsupported("degree is unsupported for the requested spline-space operation".into()));
+        }
+        if knots.len().saturating_sub(degree + 1) > MAX_SPACE_DIMENSION {
+            return Err(SplineError::TooLarge("spline-space operation exceeds its dimension bound".into()));
+        }
+        let space = scx_nurbs::KnotVector::new(degree, knots).map_err(|_| SplineError::Invalid("the knot spaces are invalid or incompatible".into()))?;
+        if !space.is_clamped() {
+            return Err(SplineError::Invalid("the knot spaces are invalid or incompatible".into()));
+        }
+        Ok(Self(space))
     }
+    /// One polynomial piece of `degree` on `[a, b]`.
     pub fn polynomial(degree: usize, a: f64, b: f64) -> SplineResult<Self> {
-        solidcraft_kernel_services::spline_space::Space::polynomial(degree, a, b).map(Self).map_err(failure)
+        if !(1..=crate::bspline::MAX_SPLINE_DEGREE).contains(&degree) {
+            return Err(SplineError::Unsupported("degree is unsupported for the requested spline-space operation".into()));
+        }
+        let mut knots = vec![a; degree + 1];
+        knots.extend(std::iter::repeat_n(b, degree + 1));
+        Self::new(degree, knots)
     }
+    /// Splines of `degree` with a simple knot at every interior break: `breaks` increase
+    /// strictly, the first and last are the domain's ends.
     pub fn with_breaks(degree: usize, breaks: &[f64]) -> SplineResult<Self> {
-        solidcraft_kernel_services::spline_space::Space::with_breaks(degree, breaks).map(Self).map_err(failure)
+        let (Some(&a), Some(&b)) = (breaks.first(), breaks.last()) else {
+            return Err(SplineError::Invalid("spline-space arguments are invalid".into()));
+        };
+        if breaks.len() > MAX_SPACE_DIMENSION {
+            return Err(SplineError::TooLarge("spline-space operation exceeds its dimension bound".into()));
+        }
+        if breaks.windows(2).any(|w| !matches!(w, [a, b] if a < b)) {
+            return Err(SplineError::Invalid("spline-space arguments are invalid".into()));
+        }
+        if !(1..=crate::bspline::MAX_SPLINE_DEGREE).contains(&degree) {
+            return Err(SplineError::Unsupported("degree is unsupported for the requested spline-space operation".into()));
+        }
+        let mut knots = vec![a; degree + 1];
+        knots.extend(breaks.iter().skip(1).take(breaks.len().saturating_sub(2)));
+        knots.extend(std::iter::repeat_n(b, degree + 1));
+        Self::new(degree, knots)
     }
     pub fn degree(&self) -> usize {
         self.0.degree()
+    }
+    /// The space as scx's knot vector.
+    pub fn knot_vector(&self) -> &scx_nurbs::KnotVector {
+        &self.0
     }
     pub fn knots(&self) -> &[f64] {
         self.0.knots()
     }
     pub fn count(&self) -> usize {
-        self.0.count()
+        self.0.point_count()
     }
     pub fn domain(&self) -> [f64; 2] {
-        self.0.domain()
+        let d = self.0.domain();
+        [d.min(), d.max()]
     }
+    /// The `der`-th derivatives at `t` (clamped to the domain) of the basis functions that do
+    /// not vanish there, from the span starting at `t` (the last at the domain's end): the index
+    /// of the first one and their values.
     pub fn basis(&self, t: f64, der: usize) -> SplineResult<(usize, Vec<f64>)> {
-        self.0.basis(t, der).map_err(failure)
+        self.row(t, der, scx_nurbs::Approach::Above)
     }
+    /// [`Space::basis`] from the span ending at `t` (the first at the domain's start).
     pub fn basis_left(&self, t: f64, der: usize) -> SplineResult<(usize, Vec<f64>)> {
-        self.0.basis_left(t, der).map_err(failure)
+        self.row(t, der, scx_nurbs::Approach::Below)
+    }
+    fn row(&self, t: f64, der: usize, side: scx_nurbs::Approach) -> SplineResult<(usize, Vec<f64>)> {
+        if !t.is_finite() {
+            return Err(SplineError::Invalid("an interpolation parameter is invalid".into()));
+        }
+        let [a, b] = self.domain();
+        let t = t.max(a).min(b);
+        let jet = self.0.basis_jet::<ORDERS>(t, side).map_err(refused)?;
+        let p = self.degree();
+        let values = if der > p.min(ORDERS) { vec![0.0; p + 1] } else { jet.row(der).map(<[f64]>::to_vec).ok_or_else(|| refused("no basis row"))? };
+        Ok((jet.first(), values))
     }
     pub fn eval<T: Linear>(&self, ctrl: &[T], t: f64, der: usize) -> SplineResult<T> {
-        self.0.eval(ctrl, t, der, |p| p.raw_components()).map(value).map_err(failure)
+        if ctrl.len() != self.count() {
+            return Err(SplineError::Invalid("control, condition, or matrix dimensions do not match".into()));
+        }
+        let (first, values) = self.basis(t, der)?;
+        let out = values.iter().zip(ctrl.iter().skip(first)).fold(T::zero(), |sum, (n, c)| sum.plus(c.times(*n)));
+        if out.is_finite() { Ok(out) } else { Err(SplineError::Invalid("spline-space calculation did not give finite values".into())) }
     }
+    /// The space with a simple knot added at each break strictly inside the domain that is not a
+    /// knot already.
     pub fn refined(&self, breaks: &[f64]) -> SplineResult<Self> {
-        self.0.refined(breaks).map(Self).map_err(failure)
+        let [a, b] = self.domain();
+        if breaks.len() > MAX_SPACE_DIMENSION {
+            return Err(SplineError::TooLarge("spline-space operation exceeds its dimension bound".into()));
+        }
+        let mut knots = self.knots().to_vec();
+        for &x in breaks {
+            if x > a && x < b && !knots.contains(&x) {
+                knots.push(x);
+            }
+        }
+        knots.sort_by(f64::total_cmp);
+        Self::new(self.degree(), knots)
     }
 }
-pub use solidcraft_kernel_services::spline_space::Cond;
-/// A factored interpolation operator retaining the application's borrowed-space interface.
+
+/// An interpolation condition: the `der`-th derivative at `t`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cond {
+    /// Condition parameter.
+    pub t: f64,
+    /// Derivative order.
+    pub der: usize,
+}
+
+/// Interpolation in a space: the spline whose values and derivatives at the conditions are given
+/// (as many conditions as the space has basis functions). The collocation matrix is the space's
+/// basis rows (scx's) and is factored once by scx (`scx_num::matrix::Matrix::lu_decompose`);
+/// each [`Interpolant::fit`] solves it for new data.
 #[derive(Clone, Debug)]
 pub struct Interpolant {
     space: Space,
-    operator: solidcraft_kernel_services::spline_space::Interpolant,
+    conds: Vec<Cond>,
+    lu: scx_num::matrix::Matrix,
+    index: Vec<usize>,
 }
 impl Interpolant {
     pub fn new(space: Space, conds: Vec<Cond>) -> SplineResult<Self> {
-        let operator = solidcraft_kernel_services::spline_space::Interpolant::new(space.0.clone(), conds).map_err(failure)?;
-        Ok(Self { space, operator })
+        let n = space.count();
+        if conds.len() != n {
+            return Err(SplineError::Invalid("control, condition, or matrix dimensions do not match".into()));
+        }
+        let mut a = scx_num::matrix::Matrix::try_new(n, n).map_err(|_| SplineError::TooLarge("spline-space storage could not be allocated".into()))?;
+        for (r, c) in conds.iter().enumerate() {
+            let (first, values) = space.basis(c.t, c.der)?;
+            for (k, v) in values.iter().enumerate() {
+                a.set_at(r, first + k, *v).map_err(refused)?;
+            }
+        }
+        let lu = a.lu_decompose().map_err(|_| SplineError::Invalid("the interpolation conditions do not determine a spline".into()))?;
+        if lu.near_singular {
+            return Err(SplineError::Invalid("the interpolation conditions do not determine a spline".into()));
+        }
+        Ok(Self { space, conds, lu: a, index: lu.index })
     }
+    /// Interpolation by the lowest polynomial or averaged-knot cubic space that meets `conds`.
+    /// Not available: scx has no confluent interpolation space chooser (a gap), so this refuses.
     pub fn lowest(conds: Vec<Cond>, a: f64, b: f64) -> SplineResult<Self> {
-        let operator = solidcraft_kernel_services::spline_space::Interpolant::lowest(conds, a, b).map_err(failure)?;
-        let space = Space(operator.space());
-        Ok(Self { space, operator })
+        let _ = (conds, a, b);
+        Err(SplineError::Unsupported("the lowest confluent interpolant is not available in scx yet".into()))
     }
     pub fn space(&self) -> &Space {
         &self.space
     }
     pub fn conds(&self) -> &[Cond] {
-        self.operator.conds()
+        &self.conds
     }
     pub fn fit<T: Linear>(&self, data: &[T]) -> SplineResult<Vec<T>> {
-        if data.len() != self.conds().len() {
-            return Err(failure(solidcraft_kernel_services::spline_space::SplineFailure::InvalidCount));
+        if data.len() != self.conds.len() {
+            return Err(SplineError::Invalid("control, condition, or matrix dimensions do not match".into()));
         }
-        self.operator.fit(&raw(data)).map(|v| v.into_iter().map(value).collect()).map_err(failure)
+        let raw = raw(data);
+        let mut out = vec![[0.0; 4]; raw.len()];
+        for k in 0..4 {
+            let rhs: Vec<f64> = raw.iter().map(|v| v[k]).collect();
+            let x = self.lu.solve_with_lu(&self.index, &rhs).map_err(refused)?;
+            for (o, x) in out.iter_mut().zip(x) {
+                o[k] = x;
+            }
+        }
+        let out: Vec<T> = out.into_iter().map(value).collect();
+        if out.iter().all(|v| v.is_finite()) { Ok(out) } else { Err(SplineError::Invalid("spline-space calculation did not give finite values".into())) }
     }
 }
-/// Carry values into an exactly containing spline space through the kernel.
+
+/// Carry values into an exactly containing spline space (scx `NurbsCurve::embed`: degree
+/// elevation and knot insertion).
 pub fn embed<T: Linear>(from: &Space, ctrl: &[T], to: &Space) -> SplineResult<Vec<T>> {
     if ctrl.len() != from.count() {
-        return Err(failure(solidcraft_kernel_services::spline_space::SplineFailure::InvalidCount));
+        return Err(SplineError::Invalid("control, condition, or matrix dimensions do not match".into()));
     }
-    solidcraft_kernel_services::spline_space::embed(&from.0, &raw(ctrl), &to.0).map(|v| v.into_iter().map(value).collect()).map_err(failure)
+    let curve = scx_nurbs::NurbsCurve::<4>::new(from.0.clone(), raw(ctrl), None).map_err(refused)?;
+    let carried = curve.embed(&to.0).map_err(refused)?;
+    if carried.knots() != to.knots() {
+        return Err(SplineError::Invalid("the knot spaces are invalid or incompatible".into()));
+    }
+    Ok(carried.points().iter().copied().map(value).collect())
 }
 
 #[cfg(test)]

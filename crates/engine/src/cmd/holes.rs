@@ -24,7 +24,7 @@ use solidcraft_doc::persistent_name::FaceName;
 use solidcraft_doc::{Document, FeatureKind, ModelBody};
 use solidcraft_feature_holes::hole_stacks_data::Options;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_kernel::{Body, FaceSurface, Members, PointClass, affine};
 
 use super::CommandSpec;
@@ -136,7 +136,7 @@ fn cosine(a: Vec3, b: Vec3) -> f64 {
 
 /// How far `p` lies from the line through `origin` along the unit `dir`.
 fn off_line(origin: Vec3, dir: Vec3, p: Vec3) -> f64 {
-    solidcraft_kernel::distance_to_line(arr(origin), arr(dir), arr(p))
+    solidcraft_geom::measure::distance_to_line(arr(origin), arr(dir), arr(p))
 }
 
 /// Millimetres to a nanometre, with no negative zero: readable output, far finer than any fit.
@@ -226,7 +226,7 @@ fn holes(s: &mut Session, p: &Value) -> Result<Value> {
 /// The holes of one body, in coordinate order; the reason when the kernel can't read it.
 fn body_holes(doc: &Document, b: &ModelBody, tolerance: f64) -> std::result::Result<Vec<Found>, String> {
     let options = Options { touching: 0.05, axis_tolerance: 0.1, slots: false, diameters: Vec::new() };
-    let read = solidcraft_feature_holes::hole_stacks_route::hole_stacks(&[b.body.record()], &options).map_err(|e| e.to_string())?;
+    let read = solidcraft_feature_holes::hole_stacks_route::hole_stacks(&[b.body.scx().map_err(|e| e.to_string())?], &options).map_err(|e| e.to_string())?;
     // One body makes no stack: every bore is a lone one.
     let bores: Vec<Bore> = read.lone.iter().map(|l| Bore { at: l.at, axis: l.axis, d: l.d, depth: l.depth }).collect();
     if bores.is_empty() {
@@ -427,7 +427,7 @@ fn closed(b: &ModelBody, faces: &BodyFaces, end: Vec3, out: Vec3, radius: f64) -
         cosine(c.axis, out).abs() >= PARALLEL
             && off_line(end, out, c.apex) <= COAXIAL_MM
             && apex_out > 0.0
-            && (solidcraft_kernel::cone_radius(apex_out, c.half) - radius).abs() <= 0.02 * radius + 1e-6
+            && (solidcraft_geom::measure::cone_radius(apex_out, c.half) - radius).abs() <= 0.02 * radius + 1e-6
     });
     if drill_point {
         return true;
@@ -452,7 +452,7 @@ fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, rad
         if apex_in <= 0.0 || !(slope > 1e-6) {
             continue;
         }
-        let wide = solidcraft_kernel::cone_radius(apex_in, c.half);
+        let wide = solidcraft_geom::measure::cone_radius(apex_in, c.half);
         if wide <= radius * (1.0 + WIDER) {
             continue;
         }
@@ -483,7 +483,7 @@ fn host_deviation(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, rad
         .filter(|(_, d)| *d <= reach * 2.0)
         .min_by(|(_, a), (_, c)| a.total_cmp(c))?;
     let inward = -face.normal;
-    Some(solidcraft_kernel::angle_between_deg(arr(into), arr(inward)))
+    Some(solidcraft_geom::measure::angle_between_deg(arr(into), arr(inward)))
 }
 
 /// The feature the narrowest bore's wall traces to by its face name, and its thread when that is

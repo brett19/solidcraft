@@ -11,11 +11,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+serde_with = { workspace = true }
 thiserror = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 solidcraft-math = { workspace = true }
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

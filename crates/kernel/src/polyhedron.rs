@@ -1,14 +1,11 @@
 //! Convex polyhedra from planes, and the local operations on a body's faces: shell (hollow out
 //! with open faces), draft (tilt faces about a neutral plane) and offset faces, which are SMLib's
-//! ([`crate::offset_backend`]). A polyhedron is its schema 4 record built directly from its
-//! planes (vertices are triple-plane intersections, edges lines, faces planes, pcurves exact),
-//! taken by SMLib and checked there.
+//! ([`crate::offset_backend`]). A polyhedron is scx's, built from the corners its planes meet
+//! at (vertices are triple-plane intersections) and each plane's ring of them.
 
 use solidcraft_geom::prelude::*;
-use std::collections::HashMap;
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::{self as rec, Curve2, EdgeUseRef, Loop, OrientedEdge, OrientedFace};
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::{KernelError, Result};
@@ -84,115 +81,23 @@ pub fn convex_polyhedron(hs: &[HalfSpace]) -> Result<Body> {
 /// by face in the body's face order: a half-space that bounds no face of it has none.
 pub(crate) fn convex_polyhedron_sides(hs: &[HalfSpace]) -> Result<(Body, Vec<usize>)> {
     let (verts, faces) = combinatorics(hs)?;
-    let body = crate::smlib_sweeps::body_from_record(&polyhedron_record(hs, &verts, &faces)?, "polyhedron")?;
-    if body.record().faces.len() != faces.len() {
+    let corners: Vec<scx_num::vector3d::Point3> = verts.iter().map(|v| crate::scx::point([v.x, v.y, v.z])).collect();
+    let rings: Vec<&[usize]> = faces.iter().map(|(_, ring)| ring.as_slice()).collect();
+    let made = crate::scx::with_cx(|cx| scx_make::polyhedron(&corners, &rings, cx))
+        .map_err(|e| KernelError::Failed(format!("polyhedron: {e}")))?;
+    let held = crate::scx::ScxBody::hold(made.body);
+    // The half-space of each face, in the body's face order.
+    let sides = held
+        .ids()
+        .faces
+        .iter()
+        .map(|id| made.faces.faces.iter().position(|f| f == id).and_then(|k| faces.get(k)).map(|(hi, _)| *hi))
+        .collect::<Option<Vec<usize>>>()
+        .ok_or_else(|| KernelError::Failed("polyhedron: the solid made has other faces than its planes".into()))?;
+    if sides.len() != faces.len() {
         return Err(KernelError::Failed("polyhedron: the solid made has other faces than its planes".into()));
     }
-    Ok((body, faces.iter().map(|(hi, _)| *hi).collect()))
-}
-
-/// The record of the closed polyhedron with corners `verts` whose faces are `faces` (the
-/// half-space each lies on, and its corners counter-clockwise about that half-space's outward
-/// normal): each face on its plane with the outward normal as the natural one, each edge a line
-/// used by its two faces, everything numbered in canonical order (faces as given, edges and
-/// vertices as the faces first meet them).
-fn polyhedron_record(hs: &[HalfSpace], verts: &[Vec3], faces: &[(usize, Vec<usize>)]) -> Result<rec::Brep> {
-    let bad = || KernelError::Failed("polyhedron: the planes do not close a solid".into());
-    let p = |i: usize| verts.get(i).map(|v| [v.x, v.y, v.z]).ok_or_else(bad);
-    let scale = verts.iter().map(|v| v.len()).fold(1.0, f64::max);
-    let tolerance = (scale * 1e-9).max(1e-7);
-    // Each edge by its corners as first met, with its uses in walking order.
-    let mut edge_of: HashMap<(usize, usize), u32> = HashMap::new();
-    let mut ends: Vec<(usize, usize)> = Vec::new();
-    let mut uses: Vec<Vec<EdgeUseRef>> = Vec::new();
-    let mut out = Vec::with_capacity(faces.len());
-    for (fi, (hi, cycle)) in faces.iter().enumerate() {
-        let n = hs.get(*hi).and_then(|h| h.n.normalized()).ok_or_else(bad)?;
-        let first = cycle.first().ok_or_else(bad)?;
-        let o = verts.get(*first).copied().ok_or_else(bad)?;
-        let (u, v) = (n.any_perp(), n.cross(n.any_perp()));
-        let uv = |q: [f64; 3]| {
-            let d = Vec3::new(q[0], q[1], q[2]) - o;
-            [d.dot(u), d.dot(v)]
-        };
-        let (mut lo, mut hi_uv) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        let mut edges = Vec::with_capacity(cycle.len());
-        for k in 0..cycle.len() {
-            let (Some(&a), Some(&b)) = (cycle.get(k), cycle.get((k + 1) % cycle.len())) else { return Err(bad()) };
-            let (e, forward) = match edge_of.get(&(b, a)) {
-                Some(&e) => (e, false),
-                None => {
-                    if edge_of.contains_key(&(a, b)) {
-                        return Err(bad());
-                    }
-                    let e = u32::try_from(ends.len()).map_err(|_| bad())?;
-                    edge_of.insert((a, b), e);
-                    ends.push((a, b));
-                    uses.push(Vec::new());
-                    (e, true)
-                }
-            };
-            let face = u32::try_from(fi).map_err(|_| bad())?;
-            let position = u32::try_from(k).map_err(|_| bad())?;
-            uses.get_mut(e as usize).ok_or_else(bad)?.push(EdgeUseRef { face, r#loop: 0, position, upper: !forward });
-            let &(s, t) = ends.get(e as usize).ok_or_else(bad)?;
-            let (ps, pt) = (uv(p(s)?), uv(p(t)?));
-            for q in [ps, pt] {
-                for i in 0..2 {
-                    lo[i] = lo[i].min(q[i]);
-                    hi_uv[i] = hi_uv[i].max(q[i]);
-                }
-            }
-            // The line in the plane's parameters, on the edge's interval in its direction.
-            edges.push(OrientedEdge { edge: e, forward, pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![ps, pt] } });
-        }
-        let w = |x: Vec3| [x.x, x.y, x.z];
-        out.push(rec::Face {
-            nurbs: None,
-            surface: rec::Surface::Plane { origin: w(o), u_axis: w(u), v_axis: w(v) },
-            domain: [[lo[0], hi_uv[0]], [lo[1], hi_uv[1]]],
-            loops: vec![Loop::Edges { edges }],
-        });
-    }
-    // Vertices as the edges first meet them.
-    let mut vertex_of: HashMap<usize, u32> = HashMap::new();
-    let mut vertices: Vec<rec::Vertex> = Vec::new();
-    let mut edges = Vec::with_capacity(ends.len());
-    for ((s, t), uses) in ends.iter().copied().zip(uses) {
-        if uses.len() != 2 {
-            return Err(bad());
-        }
-        let mut number = |c: usize| -> Result<u32> {
-            if let Some(&i) = vertex_of.get(&c) {
-                return Ok(i);
-            }
-            let i = u32::try_from(vertices.len()).map_err(|_| bad())?;
-            vertices.push(rec::Vertex { point: p(c)?, tolerance });
-            vertex_of.insert(c, i);
-            Ok(i)
-        };
-        let vs = [number(s)?, number(t)?];
-        edges.push(rec::Edge {
-            nurbs: None,
-            curve: rec::Curve::Line { start: p(s)?, end: p(t)? },
-            interval: [0.0, 1.0],
-            vertices: vs,
-            tolerance,
-            uses,
-        });
-    }
-    let count = u32::try_from(out.len()).map_err(|_| bad())?;
-    let brep = rec::Brep {
-        version: rec::VERSION,
-        tolerance,
-        regions: vec![rec::Region { shells: vec![0], void: false }, rec::Region { shells: vec![0], void: false }],
-        shells: vec![rec::Shell::Faces { faces: (0..count).map(|face| OrientedFace { face, forward: true }).collect(), wires: vec![] }],
-        faces: out,
-        edges,
-        vertices,
-    };
-    solidcore_ops::record_check::validate(&brep).map_err(|e| KernelError::Failed(format!("polyhedron: {e}")))?;
-    Ok(brep)
+    Ok((Body::of_scx(held), sides))
 }
 
 /// Hollow a body: walls of `thickness` inside, open at the faces under `open` (SMLib's shell).
@@ -289,7 +194,7 @@ pub fn offset_tool(b: &Body, faces: Option<&[Vec3]>, distance: f64, round: Optio
 
 /// Tilt the faces near `faces` by `angle` about their line on the neutral plane, so that they
 /// lean in (positive angle) going along `pull` (SMLib's draft).
-pub fn draft(b: &Body, faces: &[Vec3], neutral: &solidcore_record::Plane, pull: Vec3, angle: f64) -> Result<Body> {
+pub fn draft(b: &Body, faces: &[Vec3], neutral: &solidcraft_values::Plane, pull: Vec3, angle: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "draft");
     b.require_brep("draft")?;
     crate::offset_backend::draft(b, faces, neutral, pull, angle)

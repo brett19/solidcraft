@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::{LCurve, Layout, curve_points, pair_by_radius, point_roles, radii_apart, same_shape};
 use crate::model::{ConstraintKind, Result, Sketch};

@@ -2,10 +2,10 @@
 //! text keeps the expression, follows the parameters, and a number typed instead replaces it.
 
 use serde_json::Value;
-use solidcore_record::Vec2;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::LinkSource;
+use solidcraft_values::Vec2;
 
 use crate::Session;
 

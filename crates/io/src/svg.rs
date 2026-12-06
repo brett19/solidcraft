@@ -7,7 +7,7 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 use solidcraft_kernel::curves::CubicStanding;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -279,7 +279,7 @@ impl Out {
             }
         };
         for piece in pieces {
-            let q = piece.points.map(|[x, y, _]| Vec2::new(x, y));
+            let q = piece.points.map(|p| Vec2::new(p.x, p.y));
             match piece.standing {
                 CubicStanding::Chord => self.line(Tf::ID, q[0], q[3])?,
                 CubicStanding::Curve => self.push(Geom2::Spline { pts: q.to_vec(), control: true, degree: 3 })?,
@@ -1181,7 +1181,7 @@ mod tests {
     /// curved cubics pass the check and stay one curve each.
     #[test]
     fn imported_cubic_outlines_extrude_to_valid_solids() {
-        use solidcraft_kernel::api::record::{Loop2, Plane, Region2, Seg2};
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2};
         let svg = |path: &str| format!(r#"<svg width="2480px" height="3508px" viewBox="0 0 2480 3508"><path d="{path}"/></svg>"#);
         let splines = |g: &[Geom2]| g.iter().filter(|g| matches!(g, Geom2::Spline { .. })).count();
 
@@ -1223,7 +1223,7 @@ mod tests {
             let measured = solidcraft_kernel::measure_mass(&bodies[0]).unwrap();
             assert!((measured.volume - volume).abs() < 0.005, "{name}: {measured:?}");
             let check = solidcraft_kernel::validity(&bodies[0]);
-            assert!(check.ok() && matches!(check.smlib, Some(solidcraft_kernel::SmlibCheck::Valid)), "{name}: {check:?}");
+            assert!(check.ok(), "{name}: {check:?}");
         }
     }
 

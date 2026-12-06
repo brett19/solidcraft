@@ -1,10 +1,10 @@
-//! The datum adapter: SolidCraft's types in and out of solidcore-ops' datum constructions, the
+//! The datum adapter: SolidCraft's types in and out of scx's datum constructions, the
 //! refusals typed. Each expected value is a closed form.
 #![allow(clippy::unwrap_used, clippy::panic)]
-use solidcore_record::brep::Curve;
-use solidcore_record::{Plane, Vec3};
+use scx_curve::Curve;
 use solidcraft_geom::UnitVec3;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec3};
 
 use crate::datum::{
     DatumRefusal, arc_curve, centroid, curve_circle, edge_circle, edge_line, line_meets_plane, line_through_points, lines_closest,
@@ -97,41 +97,43 @@ fn cylinder_face_axis_and_foot() {
 fn sphere_has_a_centre_and_no_axis() {
     let s = FaceSurface::Sphere { center: v(1.0, 2.0, 3.0), radius: 4.0 };
     assert_near(surface_centre(s).unwrap(), v(1.0, 2.0, 3.0), TOL);
-    assert_eq!(surface_axis(s), Err(KernelError::Datum(DatumRefusal::NoAxis { face: None })));
+    assert_eq!(surface_axis(s), Err(KernelError::Datum(DatumRefusal::NoAxis)));
 }
 
 /// A box edge is a line; a cylinder's rim is a circle, and no line.
 #[test]
 fn box_edge_is_a_line_and_cylinder_rim_a_circle() {
     let b = crate::box_solid(Vec3::ZERO, v(10.0, 20.0, 30.0)).unwrap();
-    let i = (0..b.record().edges.len()).find(|&i| edge_line(&b, i).is_ok()).unwrap();
+    let i = (0..b.edge_count()).find(|&i| edge_line(&b, i).is_ok()).unwrap();
     let (_, dir) = edge_line(&b, i).unwrap();
     assert!((dir.x.abs() + dir.y.abs() + dir.z.abs() - 1.0).abs() <= TOL, "{dir:?}");
 
     let c: Body = crate::cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
-    let j = (0..c.record().edges.len()).find(|&j| matches!(c.record().edges[j].curve, Curve::Circle { .. })).unwrap();
+    let j = (0..c.edge_count()).find(|&j| matches!(c.edge_exact(j), Some((Curve::Circle(_), _)))).unwrap();
     let (centre, axis, radius) = edge_circle(&c, j).unwrap();
     assert!(centre.x.abs() <= TOL && centre.y.abs() <= TOL, "{centre:?}");
     assert!((axis.z.abs() - 1.0).abs() <= TOL, "{axis:?}");
     assert!((radius - 5.0).abs() <= TOL, "{radius}");
-    assert_eq!(edge_line(&c, j), Err(KernelError::Datum(DatumRefusal::NotStraight { edge: Some(j) })));
+    assert_eq!(edge_line(&c, j), Err(KernelError::Datum(DatumRefusal::NotStraight)));
 }
 
 /// Along a line edge the point a quarter of the way is 2.5 from its start vertex.
 #[test]
 fn along_a_line_edge() {
     let b = crate::box_solid(Vec3::ZERO, v(10.0, 20.0, 30.0)).unwrap();
-    let rec = b.record();
-    let i = (0..rec.edges.len())
+    let ends = |i: usize| {
+        let e = b.scx().unwrap().edge(b.edge_id(i).unwrap()).unwrap();
+        let p = |q: scx_num::vector3d::Point3| v(q.x, q.y, q.z);
+        (p(e.start().point()), p(e.end().point()))
+    };
+    let i = (0..b.edge_count())
         .find(|&i| {
-            let [s, e] = rec.edges[i].vertices.map(|k| rec.vertices[k as usize].point);
-            let on_x_axis = |p: [f64; 3]| p[1] == 0.0 && p[2] == 0.0;
-            on_x_axis(s) && on_x_axis(e) && (s[0] - e[0]).abs() == 10.0
+            let (s, e) = ends(i);
+            let on_x_axis = |p: Vec3| p.y == 0.0 && p.z == 0.0;
+            on_x_axis(s) && on_x_axis(e) && (s.x - e.x).abs() == 10.0
         })
         .unwrap();
-    let [s, e] = rec.edges[i].vertices.map(|k| rec.vertices[k as usize].point);
-    let start = v(s[0], s[1], s[2]);
-    let end = v(e[0], e[1], e[2]);
+    let (start, end) = ends(i);
     let (p, _) = point_along_edge(&b, i, 0.25).unwrap();
     assert_near(p, start + (end - start) * 0.25, TOL);
     assert_eq!(point_along_edge(&b, i, 1.5), Err(KernelError::Datum(DatumRefusal::PastEnd { fraction: 1.5 })));

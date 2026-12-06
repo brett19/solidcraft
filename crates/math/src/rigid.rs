@@ -5,8 +5,9 @@
 //! Deviations: none (no upstream counterpart). No recursion.
 
 use crate::{Vec2Geom, Vec3Geom};
-use cad_values::{Loop2, Region2, Seg2};
-use cad_values::{Vec2, Vec3};
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Loop2, Region2, Seg2};
+use solidcraft_values::{Vec2, Vec3};
 
 /// How far from a unit vector, or from square to another, a frame's axis may be.
 const FRAME_TOL: f64 = 1e-9;
@@ -114,15 +115,20 @@ impl Rigid2 {
 
 /// A rigid motion of space: a turn that puts the axes on `x`, `y` and `z` (unit vectors, square
 /// to each other and right-handed), then a shift. It never reflects.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Rigid3 {
     /// Where the x axis goes.
+    #[serde_as(as = "Arr")]
     pub x: Vec3,
     /// Where the y axis goes.
+    #[serde_as(as = "Arr")]
     pub y: Vec3,
     /// Where the z axis goes.
+    #[serde_as(as = "Arr")]
     pub z: Vec3,
     /// The shift after the turn.
+    #[serde_as(as = "Arr")]
     pub shift: Vec3,
 }
 

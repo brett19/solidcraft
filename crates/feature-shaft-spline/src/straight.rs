@@ -36,8 +36,8 @@ use crate::outline::{Outline, Piece, Point, Role, checked_tolerance, rotated};
 use crate::pair::{Motion, Pair, Part};
 use crate::teeth_error::{TeethFailure, Why};
 use crate::{MAX_LENGTH, MAX_TEETH, in_range, zero_up_to};
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
 
 // -------------------------------------------------------------------------------------------------
 // Plane geometry

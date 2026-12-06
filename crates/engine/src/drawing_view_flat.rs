@@ -6,13 +6,13 @@
 //! ([`bend_dashes_mm`]). A flat has no hidden lines, so none are worked out and no model is evaluated.
 
 use serde_json::Value;
-use solidcore_record::{Seg2, Vec2};
 use solidcraft_doc::drawing::view::{FlatOf, QuarterTurn, turn_sin_cos};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::paper::line::{LineGroup, LineKind};
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Seg2, Vec2};
 
 use super::lines::{chain_dashes_mm, chain_line, drawable};
 use crate::params::bad;

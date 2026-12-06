@@ -1,7 +1,7 @@
 use solidcraft_geom::paper::Scene;
 use solidcraft_geom::paper::text::TextRun;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Seg2;
+use solidcraft_values::Seg2;
 
 use super::*;
 

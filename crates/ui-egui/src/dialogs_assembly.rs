@@ -13,13 +13,13 @@ use crate::tool_form::{Control, Field};
 use crate::ui_kit::BackingTooltipExt as _;
 use egui::{Color32, Pos2, Stroke, vec2};
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::joints::{Constraint, Coupling, JointKind, JointOrigin, Size, Snap, XRef};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::geom::{Aabb3, Mesh};
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
@@ -1440,7 +1440,7 @@ pub fn snap_of(s: &Session, sel: &Sel) -> Option<SnapPt> {
             };
             let upper = plane_name.to_ascii_uppercase();
             let (local_origin, local_normal) = if matches!(upper.as_str(), "XY" | "XZ" | "YZ") {
-                let p = solidcore_record::Plane::named(&upper)?;
+                let p = solidcraft_values::Plane::named(&upper)?;
                 (p.origin, p.normal().normalized().unwrap_or(Vec3::Z))
             } else {
                 let selected_component = if occ == 0 { 0 } else { s.doc.occurrences.iter().find(|o| o.id == occ).map(|o| o.component).unwrap_or(0) };
@@ -1819,7 +1819,7 @@ fn snap_hovered(app: &SolveApp, sel: &Sel) -> Option<SnapPt> {
 /// and Y laid onto the plane, with world Z in place of the one the normal is closest to
 /// (solidcore's `query::joint_offset::offset_axes`). `None` for a normal that is no direction.
 pub(crate) fn offset_axes(n: Vec3) -> Option<[Vec3; 2]> {
-    let [u, v] = solidcraft_kernel::joint_offset::joint_offset_axes([n.x, n.y, n.z]).ok()?;
+    let [u, v] = solidcraft_engine::geom::measure::joint_offset_axes([n.x, n.y, n.z]).ok()?;
     Some([Vec3::new(u[0], u[1], u[2]), Vec3::new(v[0], v[1], v[2])])
 }
 
@@ -1828,7 +1828,7 @@ pub(crate) fn offset_axes(n: Vec3) -> Option<[Vec3; 2]> {
 /// depend on the offsets: they only move A's point within its plane); `sign` is -1 when side A
 /// is the dialog's Component 2.
 fn offset_map(a: &[[f64; 4]; 4], sign: f64) -> Result<[[f64; 2]; 2], String> {
-    solidcraft_kernel::joint_offset::joint_offset_map(a, sign).map_err(|e| e.to_string())
+    solidcraft_engine::geom::measure::joint_offset_map(a, sign).map_err(|e| e.to_string())
 }
 
 /// The map's inverse (`shown = m⁻¹ · frame`); `None` when it has none.
@@ -3176,9 +3176,8 @@ fn alignment_pick(s: &Session, sel: &Sel, center: bool) -> Result<Value, String>
                     .ok_or_else(|| "alignment face has no exact persistent name".into())
             };
             let mut value = if matches!(sel, Sel::Edge { .. }) {
-                let record = b.body.record();
-                let edge = record.edges.get(*index).ok_or("alignment edge no longer exists")?;
-                let faces: std::collections::BTreeSet<usize> = edge.uses.iter().map(|u| u.face as usize).collect();
+                let (curve, _) = b.body.edge_exact(*index).ok_or("alignment edge no longer exists")?;
+                let faces: std::collections::BTreeSet<usize> = b.body.topology().edge_faces(*index).into_iter().collect();
                 let edge_name = || -> Result<String, String> {
                     let mut names = faces.iter().map(|i| face_name(*i)).collect::<Result<Vec<_>, _>>()?;
                     names.sort();
@@ -3187,8 +3186,8 @@ fn alignment_pick(s: &Session, sel: &Sel, center: bool) -> Result<Value, String>
                     }
                     Ok(names.join("|"))
                 };
-                match &edge.curve {
-                    solidcore_record::brep::Curve::Circle { .. } => {
+                match &curve {
+                    scx_curve::Curve::Circle(_) => {
                         let cylinders: Vec<_> = faces
                             .iter()
                             .copied()
@@ -3210,7 +3209,7 @@ fn alignment_pick(s: &Session, sel: &Sel, center: bool) -> Result<Value, String>
                             _ => return Err("select a circular rim with one cylindrical wall and one end face".into()),
                         }
                     }
-                    solidcore_record::brep::Curve::Line { .. } => json!({"reference":{"type":"edge","name":edge_name()?}}),
+                    scx_curve::Curve::Line(_) => json!({"reference":{"type":"edge","name":edge_name()?}}),
                     _ => return Err("alignment edge must be an exact line or circle".into()),
                 }
             } else {

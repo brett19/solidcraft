@@ -12,8 +12,8 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
-use solidcraft_kernel::{Contour, PathSeg, SmlibCheck, transform, validity};
+use solidcraft_kernel::{Contour, PathSeg, transform, validity};
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use super::*;
 use crate::weld_spot::{SpotLook, SpotWeld, spot_weld};
@@ -52,7 +52,7 @@ fn volume(b: &Body) -> f64 {
 /// The kernel's check: the record's, and the kernel's own at its strictest level.
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 fn close(got: f64, want: f64, what: &str) {

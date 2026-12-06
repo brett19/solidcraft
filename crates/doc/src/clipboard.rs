@@ -813,7 +813,7 @@ mod clone_tests {
             body: "Box".into(),
             path: vec![2],
             author_path: vec![1],
-            at: solidcore_record::Vec3::ZERO,
+            at: solidcraft_values::Vec3::ZERO,
             name: "e".into(),
         };
         let original = edge.clone();

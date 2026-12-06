@@ -1,8 +1,8 @@
 //! Floating controls reserve drawing space without changing rendering or picking projection.
 use egui::{Pos2, Rect, pos2, vec2};
-use solidcore_record::Vec3;
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_values::Vec3;
 use solidcraft_viewport::Camera;
 
 #[derive(Clone, Debug, PartialEq)]

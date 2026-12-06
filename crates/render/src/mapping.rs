@@ -3,7 +3,7 @@
 
 use solidcraft_geom::Aabb3;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 /// Admission bounds, not a GPU precision or engineering applicability guarantee.
 pub const MAX_LOCAL_MM: f64 = 1e9;

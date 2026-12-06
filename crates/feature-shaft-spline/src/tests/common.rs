@@ -162,12 +162,16 @@ pub fn typed_why<T>(r: &Result<T, TeethFailure>) -> Option<Why> {
 }
 
 /// The plane through `origin` with x along `x` and y along `y`, from plain numbers.
-pub fn plane_of(origin: impl Into<cad_values::Vec3>, x: impl Into<cad_values::Vec3>, y: impl Into<cad_values::Vec3>) -> cad_values::Plane {
-    cad_values::Plane { origin: origin.into(), x: x.into(), y: y.into() }
+pub fn plane_of(
+    origin: impl Into<solidcraft_values::Vec3>,
+    x: impl Into<solidcraft_values::Vec3>,
+    y: impl Into<solidcraft_values::Vec3>,
+) -> solidcraft_values::Plane {
+    solidcraft_values::Plane { origin: origin.into(), x: x.into(), y: y.into() }
 }
 
 /// A point moved by a matrix of rows the images of the world axes, then the translation.
-pub fn apply(m: &[[f64; 4]; 4], p: cad_values::Vec3) -> cad_values::Vec3 {
+pub fn apply(m: &[[f64; 4]; 4], p: solidcraft_values::Vec3) -> solidcraft_values::Vec3 {
     let at = |c: usize| p.x * m[0][c] + p.y * m[1][c] + p.z * m[2][c] + m[3][c];
-    cad_values::Vec3::new(at(0), at(1), at(2))
+    solidcraft_values::Vec3::new(at(0), at(1), at(2))
 }

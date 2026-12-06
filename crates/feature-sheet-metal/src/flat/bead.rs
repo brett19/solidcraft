@@ -26,11 +26,11 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::fold::Fold;
 use super::layout::crossings;
-use cad_values::{Loop2, Region2, Seg2};
-use cad_values::{Vec2, Vec3};
 use solidcraft_kernel::affine::{LoopPlacement, loop_holds, loop_placement};
 use solidcraft_math::Rigid3;
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Region2, Seg2};
+use solidcraft_values::{Vec2, Vec3};
 
 /// The narrowest a bead's crown, and the shortest its crown line, may be (mm).
 const MIN_CROWN: f64 = 1e-3;

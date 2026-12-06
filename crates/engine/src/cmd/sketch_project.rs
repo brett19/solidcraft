@@ -4,11 +4,11 @@
 //! normal geometry.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_doc::project::{resolve, resolve_at};
 use solidcraft_doc::{Document, FeatureKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{ConstraintKind, LinkKind, LinkPlacement, LinkSource, Sketch};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::sketch_store;
 use super::{CommandSpec, in_sketch};
@@ -174,7 +174,7 @@ fn edge_owner(st: &solidcraft_doc::ModelState, at: Vec3) -> Result<String> {
             continue;
         }
         let d =
-            (0..b.body.record().edges.len()).filter_map(|i| super::features::edge_foot(&b.body, i, at).map(|(d, _)| d)).fold(f64::INFINITY, f64::min);
+            (0..b.body.edge_count()).filter_map(|i| super::features::edge_foot(&b.body, i, at).map(|(d, _)| d)).fold(f64::INFINITY, f64::min);
         if d <= reach {
             near.push((d, b.name.as_str()));
         }

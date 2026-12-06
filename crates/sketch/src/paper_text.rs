@@ -47,7 +47,7 @@ use solidcraft_geom::paper::text::{
     Cluster, Embed, Font, FontFlags, FontGlyph, FontMetrics, MAX_FONT_FAMILY, MAX_POSTSCRIPT_NAME, PlacedGlyph, TextRun, is_postscript_char,
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Loop2, Vec2};
+use solidcraft_values::{Loop2, Vec2};
 
 use crate::fonts::fallback::{self, Han, Query};
 use crate::fonts::{

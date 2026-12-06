@@ -36,9 +36,15 @@ wgpu = { workspace = true, features = ["gles"] }
 
 [dev-dependencies]
 image = { workspace = true }
+# Display plans built by hand (scx-tess's forms and nets).
+scx-brep = { workspace = true }
+scx-num = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-tess = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-kernel = { workspace = true }
-# Headless pictures of real designs (capture tests), built by the real kernel, solidcore, as in the
-# apps.
+# Headless pictures of real designs (capture tests), built by the real kernel, as in the apps.
 solidcraft-engine = { workspace = true, features = ["bundled-render-library"] }
 solidcraft-io = { workspace = true }
 serde_json = { workspace = true }

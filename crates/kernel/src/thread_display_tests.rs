@@ -1,23 +1,21 @@
 //! Issue 1289: the display mesh of a modelled screw thread (helical B-spline flanks).
 
-use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
 use solidcraft_geom::prelude::*;
-use solidcraft_geom::tess::EvaluateMesh as _;
-use solidcraft_geom::tess::TessPlan;
+use solidcraft_values::Vec3;
 
 use std::f64::consts::{PI, TAU};
 
 use crate::{Body, DISPLAY_ANGLE};
 
 /// A threaded shaft the way the thread feature makes one: an ISO metric ridge (60° flanks, P/8
-/// crest) of `turns` turns wound on a core of the minor diameter, the ridge SMLib's screw sweep
+/// crest) of `turns` turns wound on a core of the minor diameter, the ridge a screw sweep
 /// of its section (exact helices, the flanks and crest its screw walls, flat ends in the planes
 /// through the axis where it starts and stops) joined to the core cylinder, which the flanks then
 /// trim along helices. The section reaches a tenth of a pitch into the core along its flanks, so
 /// the join cuts it at the core rather than meeting it face to face.
 fn ridge_thread(major: f64, pitch: f64, turns: f64) -> Body {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     let h = pitch * 3f64.sqrt() / 2.0;
     let (rc, rm) = (major / 2.0 - 5.0 * h / 8.0, major / 2.0);
     let (foot, crest) = ((pitch - pitch / 4.0) / 2.0, pitch / 16.0);
@@ -47,11 +45,9 @@ struct Quality {
 }
 
 /// Triangles thinner than 1e-3 of their longest side; triangles whose winding disagrees with
-/// their vertex normals; the largest gap between a triangle's centre and the surface, at the
-/// surface point nearest the centre (a few Newton steps from a corner's parameters: a closed
-/// surface's parameters are kept within one period, so a triangle across its seam has corners
-/// whose parameters lie a period apart, and their mean is nowhere near the triangle).
-fn quality(plan: &TessPlan, mesh: &Mesh) -> Quality {
+/// their vertex normals; the largest gap between a triangle's centre and its face's surface, at
+/// the surface point nearest the centre.
+fn quality(body: &Body, mesh: &Mesh) -> Quality {
     let mut q = Quality { tris: mesh.triangles.len(), slivers: 0, flipped: 0, worst_sag: 0.0, min_angle: 180.0 };
     for t in &mesh.triangles {
         let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
@@ -73,30 +69,16 @@ fn quality(plan: &TessPlan, mesh: &Mesh) -> Quality {
             q.flipped += 1;
         }
     }
-    for f in &plan.faces {
-        let Some(s) = f.surface.and_then(|i| plan.surfaces.get(i as usize)) else { continue };
-        let pos = |k: u32| {
-            f.fixed.get(k as usize).copied().unwrap_or_else(|| solidcraft_geom::tess::from_kernel(s.eval(f.uv[k as usize][0], f.uv[k as usize][1]).0))
-        };
-        for t in &f.triangles {
-            let mid = (pos(t[0]) + pos(t[1]) + pos(t[2])) * (1.0 / 3.0);
-            let mut uv = f.uv[t[0] as usize];
-            for _ in 0..8 {
-                let Some((p, su, sv)) = s.derivs(uv[0], uv[1]).map(solidcraft_geom::tess::from_kernel3) else { break };
-                let d = mid - p;
-                let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
-                let det = a * c - b * b;
-                if det.abs() < 1e-300 {
-                    break;
-                }
-                let (x, y) = (su.dot(d), sv.dot(d));
-                uv = [uv[0] + (c * x - b * y) / det, uv[1] + (a * y - b * x) / det];
-            }
-            let (on, n) = s.eval(uv[0], uv[1]);
-            let (on, n) = (solidcraft_geom::tess::from_kernel(on), solidcraft_geom::tess::from_kernel(n));
-            let sag = (on - mid).dot(n).abs();
-            q.worst_sag = q.worst_sag.max(sag);
-        }
+    let brep = body.scx().unwrap();
+    let ids = body.ids().unwrap();
+    let stop = crate::scx::call_stop();
+    for (t, &f) in mesh.triangles.iter().zip(&mesh.tri_face) {
+        let surface = brep.face(ids.faces[f as usize]).unwrap().surface();
+        let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+        let mid = (a + b + c) * (1.0 / 3.0);
+        let mut budget = scx_num::budget::Budget::new(1 << 24);
+        let Ok(inv) = surface.invert(crate::scx::point([mid.x, mid.y, mid.z]), None, None, &mut budget, &stop) else { continue };
+        q.worst_sag = q.worst_sag.max(inv.into_foot().distance);
     }
     q
 }
@@ -138,8 +120,8 @@ fn thread_display_mesh_stays_on_its_surfaces() {
         let tol = tol(&b);
         let plan =
             b.mesh_plan(&crate::MeshTolerance { chord: tol, angle: Some(DISPLAY_ANGLE) }).unwrap_or_else(|e| panic!("{name}: no display plan: {e}"));
-        let mesh = plan.evaluate_mesh();
-        let q = quality(&plan, &mesh);
+        let mesh = b.mesh_of(&plan).unwrap();
+        let q = quality(&b, &mesh);
         assert!(q.worst_sag <= 1.5 * tol, "{name}: a triangle lies {} mm off its surface (tolerance {tol})", q.worst_sag);
         // Every vertex of the cylinders on its cylinder, every triangle centre within the
         // tolerance inside it.
@@ -180,8 +162,8 @@ fn thread_display_mesh_has_no_degenerate_or_flipped_triangles() {
         let plan = b
             .mesh_plan(&crate::MeshTolerance { chord: tol(&b), angle: Some(DISPLAY_ANGLE) })
             .unwrap_or_else(|e| panic!("{name}: no display plan: {e}"));
-        let mesh = plan.evaluate_mesh();
-        let q = quality(&plan, &mesh);
+        let mesh = b.mesh_of(&plan).unwrap();
+        let q = quality(&b, &mesh);
         assert!(q.tris > 1000, "{name}: {} triangles", q.tris);
         assert_eq!(q.slivers, 0, "{name}: degenerate triangles");
         assert_eq!(q.flipped, 0, "{name}: triangles facing against their normals");

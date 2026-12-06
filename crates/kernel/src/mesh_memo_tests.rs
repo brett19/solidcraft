@@ -1,6 +1,5 @@
 use super::*;
 use crate::{BoolOp, boolean, box_solid, cylinder, measure};
-use solidcraft_geom::tess::EvaluateMesh as _;
 
 /// A plate with a row of holes and a rounded rim along one edge (so that it is no prism the 2D
 /// route would take), as a large body many small regions are cut from.
@@ -16,7 +15,7 @@ fn plate() -> Body {
 }
 
 /// Regions cut from a body that keeps its meshes come out as from the body itself, to the bit.
-/// SMLib's booleans read the exact record and mesh neither operand, so they leave the memo
+/// Booleans read the exact B-rep and mesh neither operand, so they leave the memo
 /// empty; the body's own meshing then fills it once per tolerance and reuses it.
 #[test]
 fn regions_cut_from_a_body_keeping_its_meshes_are_unchanged() {
@@ -59,8 +58,7 @@ fn a_copy_with_another_solid_makes_its_own_meshes() {
     let kept = plate().keeping_meshes();
     let other = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let mut swapped = kept.clone();
-    swapped.record = other.record.clone();
-    swapped.smlib = other.smlib.clone();
+    swapped.held = other.held.clone();
     let _ = kept.mesh(&crate::MeshTolerance::chord(0.5)).unwrap();
     let m = swapped.mesh(&crate::MeshTolerance::chord(0.5)).unwrap();
     assert_eq!(m.triangles.len(), other.mesh(&crate::MeshTolerance::chord(0.5)).unwrap().triangles.len());
@@ -79,7 +77,7 @@ fn a_placed_copy_is_planned_as_its_original_moved() {
     let copies: Vec<Body> =
         (0..2).map(|_| crate::transform(&part, shift, Vec3::ZERO, Vec3::Z, angle).unwrap().with_display_share(&share, t)).collect();
     let tol = crate::MeshTolerance::display_of(part.size());
-    let original = part.mesh_plan(&tol).unwrap().evaluate_mesh();
+    let original = part.mesh_of(&part.mesh_plan(&tol).unwrap()).unwrap();
     for copy in &copies {
         let m = copy.mesh_of(&copy.mesh_plan(&tol).unwrap()).unwrap();
         assert_eq!(m.triangles, original.triangles);
@@ -119,9 +117,9 @@ fn same_mesh(a: &Mesh, b: &Mesh) -> bool {
         && a.edge_faces == b.edge_faces
 }
 
-/// The mesh a body's record gave lately (`mesh_cache`) is the mesh made afresh, to the bit, for
-/// the body and every copy sharing its record; a copy with split lines of its own, or another
-/// record, is never given it.
+/// The mesh a body's B-rep gave lately (`mesh_cache`) is the mesh made afresh, to the bit, for
+/// the body and every copy sharing its B-rep; a copy with split lines of its own, or another
+/// B-rep, is never given it.
 #[test]
 fn a_mesh_kept_by_record_is_the_mesh_made_afresh() {
     let body = plate();

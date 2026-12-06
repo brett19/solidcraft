@@ -8,13 +8,14 @@
 //! rectangle with a hole, and the disc.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::{Aabb2, Ring};
-use solidcraft_kernel::api::record::{Loop2, MAX_BEZIER_DEGREE, Region2, Seg2, Vec2};
+use solidcraft_values::{Loop2, MAX_BEZIER_DEGREE, Region2, Seg2, Vec2};
 
 use crate::model::{CurveKind, Sketch};
 use crate::shape::{Shape, intersections_within};
@@ -57,6 +58,7 @@ fn chord(s: &Seg2) -> f64 {
 const MAX_EDGES: usize = 50_000;
 
 /// A closed region usable by features, with the ids of the curves bounding it.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Profile {
     pub region: Region2,
@@ -70,6 +72,7 @@ pub struct Profile {
     /// Curve ids of each hole loop.
     pub hole_curves: Vec<Vec<String>>,
     pub area: f64,
+    #[serde_as(as = "Arr")]
     pub centroid: Vec2,
     // Computed before exact-segment restoration; never trusted from serialized input.
     #[serde(skip)]
@@ -1599,7 +1602,7 @@ fn seg_boxes(s: &Seg2, cell: f64, out: &mut Vec<solidcraft_geom::Aabb2>) {
         }
         Seg2::Cubic { p0, p1, p2, p3 } => out.push(hull(&[p0, p1, p2, p3])),
         Seg2::Conic { a, apex, b, w } if w.is_finite() && w > 0.0 => out.push(hull(&[a, apex, b])),
-        Seg2::Bezier { n, ref p } if (1..=solidcraft_kernel::api::record::MAX_BEZIER_DEGREE).contains(&(n as usize)) => {
+        Seg2::Bezier { n, ref p } if (1..=solidcraft_values::MAX_BEZIER_DEGREE).contains(&(n as usize)) => {
             out.push(hull(p.get(..=n as usize).unwrap_or(p)));
         }
         // Anything else: the very points the search samples.

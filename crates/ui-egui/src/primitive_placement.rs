@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_kernel::api::Vec3;
 
 use crate::dialogs::tool_body::{ToolBody, render};
 use crate::selection::{EDGES, EXTERNAL_POINTS, FACES, ORIGIN, POINTS, SNAP_POINTS, SelInput, VERTICES};

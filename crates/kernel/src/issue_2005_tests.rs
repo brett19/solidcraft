@@ -5,7 +5,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::{Body, BoolOp, PathSeg, SweepControl, boolean, measure, sweep_with};
 
@@ -33,10 +33,10 @@ fn tube(body: &Body, volume: f64, genus: usize) {
     assert!((m.volume - volume).abs() < volume * 0.01, "{m:?}, expected {volume}");
     // A closed orientable tube of genus g: V - E + F - (L - F) = 2 - 2g (Euler-Poincare, L the
     // loops: an annular face has two). Coincident caps gave 2 - 2g + 2.
-    let loops: usize = body.record().faces.iter().map(|f| f.loops.len()).sum();
+    let loops: usize = body.scx().unwrap().faces().map(|f| f.loops().len()).sum();
     assert_eq!(m.vertices + 2 * m.faces + 2 * genus, m.edges + loops + 2, "{m:?}, {loops} loops");
     // Every shell closed: each edge bounds two faces.
-    assert!(body.record().edges.iter().all(|e| e.uses.len() >= 2));
+    assert!(body.scx().unwrap().edges().all(|e| e.fins().len() >= 2));
     let h = body.history().expect("sweep provenance");
     assert!(h.faces.iter().all(|f| f.origins.iter().all(|o| matches!(o, crate::history::FaceOrigin::Profile { .. }))));
 }

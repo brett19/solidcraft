@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::{AxisRef, FeatureKind, PatternKind, PlaneRef};
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_kernel::api::Vec3;
 
 use crate::dialogs::Kind;
 use crate::scenario::Harness;

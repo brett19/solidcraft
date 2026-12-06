@@ -190,7 +190,7 @@ fn make(mesh: &Mesh, indexed: Option<&Body>) -> Vec<(Arc<SharedTris>, f32)> {
         Some((positions, triangles)) => simplify::levels_from_indexed_facets(positions, triangles, &targets),
         None => simplify::levels(&mesh.positions, &mesh.triangles, &targets),
     };
-    levels.iter().map(|l| (Arc::new(SharedTris::from_level(l)), l.error as f32)).collect()
+    levels.iter().map(|l| (Arc::new(SharedTris::from_level(&l.positions, &l.triangles)), l.error as f32)).collect()
 }
 
 #[cfg(test)]

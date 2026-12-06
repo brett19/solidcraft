@@ -36,12 +36,12 @@
 //! with no notice (Q199 asks for one): shortcut: no check of a piece's length against its
 //! corners' overlap, add one if such a path turns up.
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{
     Body, BoolOp, ChannelFill, FillFailure, FillOptions, KernelError, PathSeg, affine, extrude_planar_regions, fill_channel, planar_regions_boolean,
     profiles, revolve_whole, union_all,
 };
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 /// A floating weld's section, in the plane square to the path at its start (`x` left of the path,
 /// `y` up, as in the module's docs).

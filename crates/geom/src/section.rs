@@ -23,9 +23,10 @@
 
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_math::coordinates;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 /// Aggregate input records/references, and the selected conversion's output items, at most.
 /// Input counts curves, wires, regions, contacts, curve uses and hole references together.
@@ -37,6 +38,7 @@ const FRAME_TOLERANCE: f64 = 1e-8;
 
 /// A section's geometric result, without source identity, freshness or persistence semantics.
 /// Empty, open-wire and contact-only results remain distinct; no material is inferred from them.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SectionGeometry {
@@ -45,6 +47,7 @@ pub struct SectionGeometry {
     pub wires: Vec<SectionWire>,
     pub regions: Vec<SectionRegion>,
     /// Isolated contacts in plane coordinates, not invented closed regions.
+    #[serde_as(as = "Vec<Arr>")]
     pub contacts: Vec<Vec2>,
 }
 
@@ -57,8 +60,24 @@ pub struct SectionCurve {
 }
 
 /// How the producer represents its source: the hidden-line drawing's accuracy, which a section
-/// shares.
-pub use solidcore_record::CurveAccuracy;
+/// shares. How exactly a drawn curve stands for its source.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CurveAccuracy {
+    /// An analytic representation without fitting; not a certificate about the source or
+    /// topology.
+    Analytic,
+    /// A producer-established bound, not merely a requested fitting tolerance.
+    Bounded {
+        /// The bound (mm).
+        max_deviation_mm: f64,
+    },
+    /// A deviation measured at samples only, with no bound between them. Zero remains sampled.
+    Sampled {
+        /// The largest deviation measured (mm).
+        max_sample_deviation_mm: f64,
+    },
+}
 
 /// An ordered connected chain. `closed` is explicit, never inferred or repaired.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

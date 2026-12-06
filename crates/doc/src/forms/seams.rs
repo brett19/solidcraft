@@ -1,7 +1,7 @@
 //! How smoothly the patches of a fitted Form meet (#23996): its seams sorted by kind, each kind
 //! with the largest normal angle (G1) and curvature jump (G2) along its seams.
 //!
-//! The numbers are solidcore's ([`crate::kernel::Body::seam_extremes`]); this module only sorts
+//! The numbers are the kernel's ([`crate::kernel::Body::seam_extremes`]); this module only sorts
 //! the seams. The kinds come from the body's topology and the cage, never from geometry: a star
 //! point is a vertex where other than four seams meet (more than three on an open boundary,
 //! where three is the regular count), and a crease is a seam between two cage faces whose shared
@@ -79,7 +79,7 @@ pub fn seam_continuity(definition: &Definition, body: &crate::kernel::Body, patc
         row.seams += 1;
         row.max_normal_angle_deg = row.max_normal_angle_deg.max(seam.normal_angle_deg);
         row.max_curvature_jump_per_mm = row.max_curvature_jump_per_mm.max(seam.curvature_jump_per_mm);
-        // solidcore's verdicts at the thresholds: a value that is not a number fails them too.
+        // The kernel's verdicts at the thresholds: a value that is not a number fails them too.
         if row.kind != SeamKind::Crease && (!seam.smooth_at_stations || seam.kink_proved) {
             row.over_threshold += 1;
         }
@@ -95,21 +95,24 @@ pub fn seam_continuity(definition: &Definition, body: &crate::kernel::Body, patc
 
 /// Each record edge's kind; `None` for an edge that is not a seam between two faces.
 fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: Option<&[usize]>) -> Result<Vec<Option<SeamKind>>> {
-    let record = body.record();
+    let (record, ids) = super::scx_read::indexed(body)?;
+    let ends: Vec<[u32; 2]> = record
+        .edges()
+        .map(|edge| super::scx_read::edge_vertices(ids, edge).ok_or_else(|| DocError::Invalid("a seam edge has no vertex".into())))
+        .collect::<Result<_>>()?;
     let faces: Vec<Vec<u32>> = record
-        .edges
-        .iter()
+        .edges()
         .map(|edge| {
-            let mut faces: Vec<u32> = edge.uses.iter().map(|u| u.face).collect();
+            let mut faces: Vec<u32> = super::scx_read::edge_faces(ids, edge).into_iter().filter_map(|f| u32::try_from(f).ok()).collect();
             faces.sort_unstable();
             faces.dedup();
             faces
         })
         .collect();
     // Per vertex: the edges that meet there, and whether one of them is on an open boundary.
-    let mut meets = vec![(0_usize, false); record.vertices.len()];
-    for (edge, faces) in record.edges.iter().zip(&faces) {
-        let [start, end] = edge.vertices;
+    let mut meets = vec![(0_usize, false); record.vertices().len()];
+    for (edge, faces) in ends.iter().zip(&faces) {
+        let [start, end] = *edge;
         for vertex in if start == end { vec![start] } else { vec![start, end] } {
             if let Some(meet) = meets.get_mut(vertex as usize) {
                 meet.0 += 1;
@@ -118,9 +121,9 @@ fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: 
         }
     }
     let star = |vertex: u32| meets.get(vertex as usize).is_some_and(|&(edges, boundary)| if boundary { edges > 3 } else { edges != 4 });
-    let mut star_face = vec![false; record.faces.len()];
-    for (edge, faces) in record.edges.iter().zip(&faces) {
-        if edge.vertices.iter().any(|&v| star(v)) {
+    let mut star_face = vec![false; record.faces().len()];
+    for (edge, faces) in ends.iter().zip(&faces) {
+        if edge.iter().any(|&v| star(v)) {
             for &face in faces {
                 if let Some(slot) = star_face.get_mut(face as usize) {
                     *slot = true;
@@ -129,8 +132,7 @@ fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: 
         }
     }
     let creased = creased_face_pairs(definition, patch_roots)?;
-    Ok(record
-        .edges
+    Ok(ends
         .iter()
         .zip(&faces)
         .map(|(edge, faces)| {
@@ -139,7 +141,7 @@ fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: 
             let on_crease = matches!((root(a), root(b)), (Some(ra), Some(rb)) if creased.contains(&(ra.min(rb), ra.max(rb))));
             Some(if on_crease {
                 SeamKind::Crease
-            } else if edge.vertices.iter().any(|&v| star(v)) {
+            } else if edge.iter().any(|&v| star(v)) {
                 SeamKind::EndingAtStarPoint
             } else if [a, b].iter().any(|&f| star_face.get(f as usize).copied().unwrap_or(false)) {
                 SeamKind::BesideStarPoint

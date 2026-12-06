@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::DxfLinetype;
 use crate::{IoError, Result};
@@ -169,7 +169,14 @@ impl DxfTextSource {
     }
 
     pub(super) fn transformed(&self, translation: Vec2, scale: f64) -> Result<Self> {
-        let first_anchor_mm = self.first_anchor_mm.map(|p| solidcraft_kernel::dxf::export::transform_anchor(p, scale, translation));
+        let first_anchor_mm = self.first_anchor_mm.map(|p| {
+            let moved = solidcraft_kernel::dxf::export::transform_anchor(
+                scx_num::vector2d::Point2::new(p.x, p.y),
+                scale,
+                scx_num::vector2d::Vec2::new(translation.x, translation.y),
+            );
+            Vec2::new(moved.x, moved.y)
+        });
         let raw_group1 = self
             .raw_group1
             .as_deref()
@@ -794,7 +801,7 @@ mod tests {
 
     // Round trips exercise the real writer and layered reader, not group-code test parsers.
     use crate::DxfShape;
-    use solidcraft_kernel::api::record::Vec2;
+    use solidcraft_values::Vec2;
 
     fn read_written_file(file: &DxfFile<DxfShape>) -> DxfFile<DxfShape> {
         crate::read_dxf_file(&crate::write_dxf_file(file).unwrap()).unwrap()

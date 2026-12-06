@@ -2,27 +2,22 @@
 //! Native edge intervals are intrinsic; analytic conic angles are mapped through
 //! the public exact form adapter, never used as rational spline parameters.
 use super::curve_pieces;
+use super::native_face::{RawSurface, raw_surface};
+use scx_brep::{EdgeId, EdgeShape, FaceId, UseGeom};
+use scx_curve::Curve;
 use solidcraft_engine::{
     doc::{
-        forms::{NativeGuide, NativeGuides},
-        kernel::{Body, DisplayGuidePoint},
+        forms::{DisplayGuidePoint, NativeGuide, NativeGuides},
+        kernel::Body,
     },
-    geom::{
-        brep::eval::SurfaceEval,
-        bspline::{CurveN, HPoint, NurbsSurface},
-        tess::{EvalSurface, from_kernel},
-    },
+    geom::bspline::{CurveN, HPoint},
 };
-use solidcraft_kernel::api::record::{
-    Vec3,
-    brep::{Curve, Curve2, Loop, Surface},
-};
-use solidcraft_kernel::curves::pcurve_eval;
+#[cfg(test)]
+use solidcraft_kernel::api::Vec3;
 use std::collections::{BTreeMap, btree_map::Entry};
 
 type Result<T> = std::result::Result<T, String>;
 const MAX_CONTROLS: usize = 16_384;
-const MAX_DEGREE: usize = 32;
 const MAX_ROUTES: usize = 65_536;
 
 struct EdgePieces {
@@ -30,10 +25,6 @@ struct EdgePieces {
     /// World homogeneous controls in the logical edge's direction. The local
     /// parameter of a conic piece is rational, not its intrinsic native angle.
     pieces: Vec<Vec<HPoint>>,
-}
-enum GuideSurface {
-    Plane { origin: Vec3, du: Vec3, dv: Vec3 },
-    Nurbs(NurbsSurface),
 }
 fn spend(remaining: &mut usize, work: usize) -> Result<()> {
     *remaining = remaining.checked_sub(work).ok_or("exact native Form guide extraction exceeded its work budget")?;
@@ -69,19 +60,15 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
                 return Err("native Form guide station count exceeds its budget".into());
             }
             spend(remaining, route.points.len())?;
-            let face = native.body.record().faces.get(route.face as usize).ok_or("native Form guide lost its exact face")?;
-            if face.loops.len() > 4096 {
+            let brep = native.body.scx().map_err(|error| error.to_string())?;
+            let face_id = native.body.face_id(route.face as usize).map_err(|_| "native Form guide lost its exact face")?;
+            let face = brep.face(face_id).ok_or("native Form guide lost its exact face")?;
+            if face.loops().len() > 4096 {
                 return Err("native Form guide face exceeds its loop budget".into());
             }
             let face_uses = face
-                .loops
-                .iter()
-                .try_fold(0_usize, |count, wire| {
-                    count.checked_add(match wire {
-                        Loop::Edges { edges } => edges.len(),
-                        _ => 0,
-                    })
-                })
+                .loops()
+                .try_fold(0_usize, |count, wire| count.checked_add(wire.len()))
                 .ok_or("native Form guide face-use size overflowed")?;
             if face_uses > 4096 {
                 return Err("native Form guide face exceeds its edge-use budget".into());
@@ -89,7 +76,7 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
             let scan_work = route
                 .points
                 .len()
-                .checked_mul(face_uses + face.loops.len())
+                .checked_mul(face_uses + face.loops().len())
                 .and_then(|work| work.checked_mul(4))
                 .ok_or("native Form guide scan size overflowed")?;
             spend(remaining, scan_work)?;
@@ -99,18 +86,19 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
                     (DisplayGuidePoint::Edge { edge: a_edge, parameter: a }, DisplayGuidePoint::Edge { edge: b_edge, parameter: b })
                         if a_edge == b_edge =>
                     {
-                        if !face.loops.iter().any(|wire| matches!(wire, Loop::Edges { edges } if edges.iter().any(|use_| use_.edge == *a_edge))) {
+                        let edge_id = native.body.edge_id(*a_edge as usize).map_err(|_| "missing intrinsic Form guide edge")?;
+                        if !face.uses().any(|use_| use_.edge().id() == edge_id) {
                             return Err("native Form rim station does not belong to its routed face".into());
                         }
-                        intrinsic_edge_pieces(&native.body, *a_edge as usize, [*a, *b], remaining)?
+                        intrinsic_edge_pieces(&native.body, edge_id, [*a, *b], remaining)?
                     }
                     _ => {
                         let surface = match surfaces.entry(route.face) {
                             Entry::Occupied(entry) => entry.into_mut(),
-                            Entry::Vacant(entry) => entry.insert(guide_surface(face.parameters(), remaining)?),
+                            Entry::Vacant(entry) => entry.insert(guide_surface(face.surface(), remaining)?),
                         };
-                        let a = station_uv(&native.body, route.face as usize, a, remaining)?;
-                        let b = station_uv(&native.body, route.face as usize, b, remaining)?;
+                        let a = station_uv(&native.body, face_id, a, remaining)?;
+                        let b = station_uv(&native.body, face_id, b, remaining)?;
                         surface_line(surface, a, b, remaining)?
                     }
                 };
@@ -132,111 +120,55 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
     }
     Ok(result)
 }
-fn preflight_tensor<T>(u: &[f64], v: &[f64], rows: &[Vec<T>], remaining: &mut usize) -> Result<()> {
-    if rows.is_empty() || rows.len() > MAX_CONTROLS || u.len() > MAX_CONTROLS || v.len() > MAX_CONTROLS {
-        return Err("native guide surface exceeds its borrowed-size budget".into());
+fn guide_surface(surface: &scx_surface::Surface, remaining: &mut usize) -> Result<RawSurface> {
+    // Only a plane's or a NURBS face's own parameters are the display UV; an analytic
+    // surface's angles must not be mistaken for it.
+    if !matches!(surface, scx_surface::Surface::Plane(_) | scx_surface::Surface::Nurbs(_)) {
+        return Err("native Form UV guide extraction requires a saved raw planar or NURBS form; analytic display UV mapping is not implemented".into());
     }
-    let columns = rows.first().map_or(0, Vec::len);
-    let count = rows.len().checked_mul(columns).ok_or("native guide tensor size overflowed")?;
-    if columns == 0 || count > MAX_CONTROLS || rows.iter().any(|row| row.len() != columns) {
-        return Err("native guide surface has an invalid coefficient shape".into());
-    }
-    let work = count
-        .checked_mul(8)
-        .and_then(|work| work.checked_add(u.len()))
-        .and_then(|work| work.checked_add(v.len()))
-        .ok_or("native guide tensor work size overflowed")?;
-    spend(remaining, work)
+    raw_surface(surface, remaining)
 }
-fn guide_surface(surface: &Surface, remaining: &mut usize) -> Result<GuideSurface> {
-    // tess::surface::Params::Same is used for precisely these raw records.
-    // Analytic labels with a saved NURBS form reach this function through that
-    // form (Face::parameters); raw analytic angles must not be mistaken for UV.
-    match surface {
-        Surface::Plane { .. } | Surface::PlaneThrough { .. } => spend(remaining, 12)?,
-        Surface::Spline { u_knots, v_knots, points } => preflight_tensor(u_knots, v_knots, points, remaining)?,
-        Surface::RationalSpline { u_knots, v_knots, homogeneous } => preflight_tensor(u_knots, v_knots, homogeneous, remaining)?,
-        _ => {
-            return Err(
-                "native Form UV guide extraction requires a saved raw planar or NURBS form; analytic display UV mapping is not implemented".into()
-            );
-        }
-    }
-    match SurfaceEval::new(surface).map_err(|error| error.to_string())? {
-        SurfaceEval::Eval(EvalSurface::Plane { origin, du, dv }, _) => {
-            Ok(GuideSurface::Plane { origin: from_kernel(origin), du: from_kernel(du), dv: from_kernel(dv) })
-        }
-        SurfaceEval::Eval(EvalSurface::Nurbs { degree, knots, ctrl, .. }, _) => {
-            let surface = NurbsSurface::from_homogeneous(
-                degree,
-                knots,
-                ctrl.into_iter().map(|point| HPoint { x: point[0], y: point[1], z: point[2], w: point[3] }).collect(),
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(GuideSurface::Nurbs(surface))
-        }
-        _ => Err("native Form guide does not have the display evaluator's same raw parameters".into()),
-    }
-}
-fn station_uv(body: &Body, face: usize, station: &DisplayGuidePoint, remaining: &mut usize) -> Result<[f64; 2]> {
+fn station_uv(body: &Body, face: FaceId, station: &DisplayGuidePoint, remaining: &mut usize) -> Result<[f64; 2]> {
     match *station {
         DisplayGuidePoint::Surface(point) => {
-            if point.iter().any(|value| !value.is_finite()) {
+            if !point[0].is_finite() || !point[1].is_finite() {
                 return Err("nonfinite native Form surface station".into());
             }
             Ok(point)
         }
         DisplayGuidePoint::Edge { edge, parameter } => {
-            let source = body.record().faces.get(face).ok_or("missing native Form guide face")?;
-            let native_edge = body.record().edges.get(edge as usize).ok_or("missing intrinsic Form guide edge")?;
-            if !parameter.is_finite() || parameter < native_edge.interval[0] || parameter > native_edge.interval[1] {
+            let edge = body.edge_id(edge as usize).map_err(|_| "missing intrinsic Form guide edge")?;
+            let brep = body.scx().map_err(|error| error.to_string())?;
+            let source = brep.face(face).ok_or("missing native Form guide face")?;
+            let native_edge = brep.edge(edge).ok_or("missing intrinsic Form guide edge")?;
+            let EdgeShape::Curve { interval, .. } = native_edge.shape() else { return Err("intrinsic Form guide edge has no curve".into()) };
+            if !parameter.is_finite() || parameter < interval.min() || parameter > interval.max() {
                 return Err("native Form guide station escaped its edge interval".into());
             }
-            let mut uses = source
-                .loops
-                .iter()
-                .filter_map(|wire| match wire {
-                    Loop::Edges { edges } => Some(edges.as_slice()),
-                    _ => None,
-                })
-                .flatten()
-                .filter(|use_| use_.edge == edge);
+            let mut uses = source.uses().filter(|use_| use_.edge().id() == edge);
             let use_ = uses.next().ok_or("native Form edge station does not belong to its face")?;
             if uses.next().is_some() {
                 return Err("native Form edge station has ambiguous seam-side UV provenance".into());
             }
-            let (knots, count) = match &use_.pcurve {
-                Curve2::Spline { knots, points } => (knots.as_slice(), points.len()),
-                Curve2::RationalSpline { knots, homogeneous } => (knots.as_slice(), homogeneous.len()),
+            let UseGeom::Pcurve { curve, interval } = use_.geom() else {
+                return Err("native Form station pcurve has no interval".into());
             };
-            if count > MAX_CONTROLS || knots.len() > MAX_CONTROLS {
-                return Err("native Form station pcurve exceeds its borrowed-size budget".into());
-            }
-            let degree = count.checked_add(1).and_then(|count| knots.len().checked_sub(count)).ok_or("invalid native Form station pcurve degree")?;
-            if degree == 0 || degree > MAX_DEGREE || count <= degree {
-                return Err("invalid native Form station pcurve shape".into());
-            }
-            let work = count
-                .checked_mul(3)
-                .and_then(|work| work.checked_add(knots.len()))
-                .and_then(|work| work.checked_add(3 * (degree + 1) * (degree + 1)))
-                .ok_or("native station work overflowed")?;
-            spend(remaining, work)?;
-            let [a, b] = use_.pcurve.interval().ok_or("native Form station pcurve has no interval")?;
+            spend(remaining, 64)?;
+            let [a, b] = [interval.min(), interval.max()];
             if !a.is_finite() || !b.is_finite() || a >= b {
                 return Err("native Form station pcurve has an invalid interval".into());
             }
-            let uv = pcurve_eval(&use_.pcurve, parameter.clamp(a, b)).ok_or("native Form station pcurve does not evaluate")?;
-            if uv.iter().any(|value| !value.is_finite()) {
+            let uv = curve.point(parameter.clamp(a, b));
+            if !uv.x.is_finite() || !uv.y.is_finite() {
                 return Err("native Form station parameters are nonfinite".into());
             }
-            Ok(uv)
+            Ok([uv.x, uv.y])
         }
     }
 }
-fn surface_line(surface: &GuideSurface, a: [f64; 2], b: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
+fn surface_line(surface: &RawSurface, a: [f64; 2], b: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
     match surface {
-        GuideSurface::Plane { origin, du, dv } => {
+        RawSurface::Plane { origin, du, dv } => {
             spend(remaining, 8)?;
             let points = [a, b].map(|uv| HPoint::weighted(*origin + *du * uv[0] + *dv * uv[1], 1.0));
             if points.iter().any(|point| !point.is_finite()) {
@@ -244,7 +176,7 @@ fn surface_line(surface: &GuideSurface, a: [f64; 2], b: [f64; 2], remaining: &mu
             }
             Ok(vec![points.to_vec()])
         }
-        GuideSurface::Nurbs(surface) => {
+        RawSurface::Nurbs(surface) => {
             let degree = surface.degree();
             let moving = [usize::from(a[0] != b[0]) * degree[0], usize::from(a[1] != b[1]) * degree[1]];
             let work = (surface.knots()[0].len() + surface.knots()[1].len() + 2)
@@ -265,14 +197,16 @@ fn surface_line(surface: &GuideSurface, a: [f64; 2], b: [f64; 2], remaining: &mu
         }
     }
 }
-fn intrinsic_edge_pieces(body: &Body, edge: usize, range: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
-    let edge = body.record().edges.get(edge).ok_or("missing native Form intrinsic curve")?;
-    if range.iter().any(|value| !value.is_finite() || *value < edge.interval[0] || *value > edge.interval[1]) || range[0] == range[1] {
+fn intrinsic_edge_pieces(body: &Body, edge: EdgeId, range: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
+    let brep = body.scx().map_err(|error| error.to_string())?;
+    let edge = brep.edge(edge).ok_or("missing native Form intrinsic curve")?;
+    let EdgeShape::Curve { curve, interval } = edge.shape() else { return Err("native Form intrinsic edge has no curve".into()) };
+    if range.iter().any(|value| !value.is_finite() || *value < interval.min() || *value > interval.max()) || range[0] == range[1] {
         return Err("native Form curve restriction has no valid intrinsic interval".into());
     }
     let reversed = range[1] < range[0];
     let range = [range[0].min(range[1]), range[0].max(range[1])];
-    let mut pieces = source_curve(edge.parameters(), range, remaining)?;
+    let mut pieces = source_curve(curve, range, remaining)?;
     if reversed {
         pieces.reverse();
         for piece in &mut pieces {
@@ -282,8 +216,12 @@ fn intrinsic_edge_pieces(body: &Body, edge: usize, range: [f64; 2], remaining: &
     Ok(pieces)
 }
 fn source_curve(source: &Curve, range: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
-    solidcraft_kernel::services::form_guide_curves::source_curve(source, range, remaining)
+    let mut budget = scx_num::budget::Budget::new(*remaining as u64);
+    let pieces = solidcraft_kernel::services::form_guide_curves::source_curve(source, range, &mut budget);
+    *remaining = usize::try_from(budget.remaining()).unwrap_or(usize::MAX).min(*remaining);
+    pieces
         .map(|pieces| pieces.into_iter().map(|piece| piece.into_iter().map(|[x, y, z, w]| HPoint { x, y, z, w }).collect()).collect())
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -293,14 +231,19 @@ mod tests {
     use solidcraft_engine::{
         doc::{
             forms::NativeGuide,
-            kernel::{self, DisplayGuide},
+            forms::DisplayGuide,
+            kernel,
         },
-        geom::brep::eval::CurveEval,
+        geom::bspline::NurbsSurface,
     };
-    use solidcraft_kernel::api::record::brep::Frame;
+    use scx_num::vector3d::{Point3, Vec3 as ScxVec3};
 
-    fn frame() -> Frame {
-        Frame { origin: [3.0, -2.0, 1.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }
+    fn frame() -> scx_num::frame::Frame {
+        scx_num::frame::Frame::new(Point3::new(3.0, -2.0, 1.0), ScxVec3::new(0.0, 0.0, 1.0), ScxVec3::new(1.0, 0.0, 0.0)).unwrap()
+    }
+    fn point(curve: &Curve, t: f64) -> Vec3 {
+        let p = curve.point(t);
+        Vec3::new(p.x, p.y, p.z)
     }
     fn ends(pieces: &[Vec<HPoint>]) -> [Vec3; 2] {
         [pieces.first().unwrap().first().unwrap().project().unwrap(), pieces.last().unwrap().last().unwrap().project().unwrap()]
@@ -314,17 +257,19 @@ mod tests {
     }
     #[test]
     fn analytic_conic_restrictions_use_the_form_parameter_map_and_cross_the_quarter_seam() {
-        for source in [Curve::Circle { frame: frame(), radius: 4.0 }, Curve::Ellipse { frame: frame(), radii: [4.0, 2.0] }] {
+        let length = scx_num::units::Length::from_mm;
+        let circle = Curve::Circle(scx_curve::Circle::new(frame(), length(4.0), scx_num::frame::Sense::Forward).unwrap());
+        let ellipse = Curve::Ellipse(scx_curve::Ellipse::new(frame(), length(4.0), length(2.0), scx_num::frame::Sense::Forward).unwrap());
+        for source in [circle, ellipse] {
             for range in [[0.17, 1.2], [5.8, 6.5], [-0.3, 0.7]] {
                 let pieces = source_curve(&source, range, &mut 1_000_000).unwrap();
-                let expected = CurveEval::new(&source).unwrap();
                 let [a, b] = ends(&pieces);
-                assert!(a.dist(expected.point(range[0]).unwrap()) < 1e-12);
-                assert!(b.dist(expected.point(range[1]).unwrap()) < 1e-12);
+                assert!(a.dist(point(&source, range[0])) < 1e-12);
+                assert!(b.dist(point(&source, range[1])) < 1e-12);
                 assert!(pieces.iter().flatten().all(|point| point.is_finite() && point.w > 0.0));
                 for piece in pieces {
                     let point = at(&piece, 0.37) - Vec3::new(3.0, -2.0, 1.0);
-                    let ry = if matches!(source, Curve::Circle { .. }) { 4.0 } else { 2.0 };
+                    let ry = if matches!(source, Curve::Circle(_)) { 4.0 } else { 2.0 };
                     assert!((point.x * point.x / 16.0 + point.y * point.y / (ry * ry) - 1.0).abs() < 1e-12);
                 }
             }
@@ -333,11 +278,14 @@ mod tests {
     #[test]
     fn native_rim_routes_preserve_intrinsic_basis_logical_identity_and_reverse_direction() {
         let body = kernel::cylinder(Vec3::ZERO, Vec3::Z, 4.0, 5.0).unwrap();
-        let (id, edge) = body.record().edges.iter().enumerate().find(|(_, edge)| matches!(edge.curve, Curve::Circle { .. })).unwrap();
-        let [a, b] = edge.interval;
+        let brep = body.scx().unwrap();
+        let edge = brep.edges().find(|edge| matches!(edge.shape(), EdgeShape::Curve { curve: Curve::Circle(_), .. })).unwrap();
+        let id = edge.id();
+        let EdgeShape::Curve { curve: expected, interval } = edge.shape() else { unreachable!() };
+        let [a, b] = [interval.min(), interval.max()];
         let range = [a * 0.83 + b * 0.17, a * 0.23 + b * 0.77];
-        let expected = CurveEval::new(edge.parameters()).unwrap();
-        let face = edge.uses.first().unwrap().face;
+        let face = body.face_index(edge.uses().next().unwrap().face().id()).unwrap() as u32;
+        let id = body.edge_index(id).unwrap() as u32;
         for reversed in [false, true] {
             let range = if reversed { [range[1], range[0]] } else { range };
             let source = NativeGuides {
@@ -346,7 +294,7 @@ mod tests {
                     edge: [7, 19],
                     pieces: vec![DisplayGuide {
                         face,
-                        points: range.map(|parameter| DisplayGuidePoint::Edge { edge: id as u32, parameter }).to_vec(),
+                        points: range.map(|parameter| DisplayGuidePoint::Edge { edge: id, parameter }).to_vec(),
                     }],
                 }],
             };
@@ -354,8 +302,8 @@ mod tests {
             assert_eq!(output.len(), 1);
             assert_eq!(output[0].edge, [7, 19]);
             let [a, b] = ends(&output[0].pieces);
-            assert!(a.dist(expected.point(range[0]).unwrap()) < 1e-10);
-            assert!(b.dist(expected.point(range[1]).unwrap()) < 1e-10);
+            assert!(a.dist(point(expected, range[0])) < 1e-10);
+            assert!(b.dist(point(expected, range[1])) < 1e-10);
         }
     }
     #[test]
@@ -372,21 +320,28 @@ mod tests {
         )
         .unwrap();
         let body = kernel::nurbs_sheet(&surface).unwrap();
-        let face = body.record().faces.first().unwrap();
-        let Loop::Edges { edges } = face.loops.first().unwrap() else { panic!("native sheet has a boundary") };
-        let use_ = &edges[0];
-        let native = &body.record().edges[use_.edge as usize];
-        let parameter = native.interval[0] * 0.65 + native.interval[1] * 0.35;
-        let uv = pcurve_eval(&use_.pcurve, parameter).unwrap();
-        let edge_id = use_.edge;
+        let brep = body.scx().unwrap();
+        let face = brep.faces().next().unwrap();
+        let face_id = face.id();
+        let use_ = face.uses().next().expect("native sheet has a boundary");
+        let EdgeShape::Curve { interval, .. } = use_.edge().shape() else { panic!("native sheet edge has a curve") };
+        let parameter = interval.min() * 0.65 + interval.max() * 0.35;
+        let UseGeom::Pcurve { curve: pcurve, .. } = use_.geom() else { panic!("native sheet use has a pcurve") };
+        let uv = pcurve.point(parameter);
+        let uv = [uv.x, uv.y];
+        let edge_index = body.edge_index(use_.edge().id()).unwrap() as u32;
+        let face_index = body.face_index(face_id).unwrap() as u32;
         let target = [0.7, 0.6];
         let source = NativeGuides {
             body,
             edges: vec![NativeGuide {
                 edge: [2, 8],
                 pieces: vec![DisplayGuide {
-                    face: 0,
-                    points: vec![DisplayGuidePoint::Edge { edge: edge_id, parameter }, DisplayGuidePoint::Surface(target)],
+                    face: face_index,
+                    points: vec![
+                        DisplayGuidePoint::Edge { edge: edge_index, parameter },
+                        DisplayGuidePoint::Surface(target),
+                    ],
                 }],
             }],
         };
@@ -399,15 +354,13 @@ mod tests {
     }
     #[test]
     fn exact_native_extraction_refuses_unmapped_analytic_uv_procedural_and_hostile_sources() {
-        let raw = Surface::Cylinder { frame: frame(), radius: 2.0 };
+        let length = scx_num::units::Length::from_mm;
+        let raw = scx_surface::Surface::Cylinder(scx_surface::Cylinder::new(frame(), length(2.0), scx_num::frame::Sense::Forward).unwrap());
         assert!(guide_surface(&raw, &mut 1_000_000).is_err());
-        let curve = Curve::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0; 3], [1.0; 3]] };
+        let knots = scx_nurbs::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let curve = Curve::Nurbs(std::sync::Arc::new(scx_nurbs::NurbsCurve::new(knots, vec![[0.0; 3], [1.0; 3]], None).unwrap()));
         assert!(source_curve(&curve, [0.0, 1.0], &mut 0).is_err());
-        let oversized = Curve::Spline { knots: vec![0.0; MAX_CONTROLS + 1], points: Vec::new() };
-        assert!(source_curve(&oversized, [0.0, 1.0], &mut 0).is_err());
-        let plane = Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
-        let intersection =
-            Curve::SurfaceIntersection { surfaces: [Box::new(plane.clone()), Box::new(plane)], leader: Box::new(curve), tolerance: 0.01 };
-        assert!(source_curve(&intersection, [0.0, 1.0], &mut 1_000_000).is_err());
+        // An oversized spline or a surface-intersection curve is not representable in scx's
+        // validated curve type.
     }
 }

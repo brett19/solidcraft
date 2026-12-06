@@ -3,7 +3,7 @@ use super::{
     Definition,
     support::{BoundaryBinding, BoundaryCoordinate, BoundarySupport},
 };
-use crate::kernel::form_curves::{continued_control, continued_control_within_roundoff, fitted_station, stations_agree};
+use crate::forms::scx_read::fc::{continued_control, continued_control_within_roundoff, fitted_station, stations_agree};
 use crate::{BodyName, DocError, ModelBody, ModelState, Result};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::subdivision::{
@@ -12,7 +12,8 @@ use solidcraft_geom::subdivision::{
     hierarchy::{Hierarchy, Layout, LevelSharpness},
     matching::{self, Config, Domain, Report, Tolerances},
 };
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn invalid(message: impl Into<String>) -> DocError {
@@ -25,17 +26,28 @@ fn name_valid(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4096 && !name.contains('\0')
 }
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NamedEdge {
     pub name: String,
+    #[serde_as(as = "Arr")]
     pub pick: Vec3,
 }
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SupportRef {
-    Face { body: BodyName, name: String, pick: Vec3 },
-    Wire { body: BodyName, edges: Vec<NamedEdge> },
+    Face {
+        body: BodyName,
+        name: String,
+        #[serde_as(as = "Arr")]
+        pick: Vec3,
+    },
+    Wire {
+        body: BodyName,
+        edges: Vec<NamedEdge>,
+    },
 }
 impl SupportRef {
     pub fn face(body: &ModelBody, index: usize) -> Result<Self> {
@@ -724,7 +736,7 @@ fn fitted_rim_targets(
         }
         for (&id, uv) in vertices.iter().zip(uv).filter(|(id, _)| needed.contains(*id)) {
             let patch = fit.patches.get(face).ok_or_else(|| invalid("retained Match rim has no fitted chart"))?;
-            let point = fitted_station(patch.degree(), patch.knots(), patch.count(), patch.homogeneous(), uv, &placement, |p| [p.x, p.y, p.z, p.w])
+            let point = fitted_station(patch, uv, &placement)
                 .ok_or_else(|| invalid("retained Match rim chart station cannot be evaluated"))?;
             if requested.get(&id).is_some_and(|&old| !stations_agree(old, point, 1e-7))
                 || exact.insert(id, point).is_some_and(|old| !stations_agree(old, point, 1e-7))

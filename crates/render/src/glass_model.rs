@@ -12,7 +12,7 @@
 use crate::transmission;
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::Vec3Geom;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_viewport::surface::unit_direction;
 use std::f64::consts::{PI, TAU};
 

@@ -3,7 +3,7 @@
 //! mesh keeps an edge from a point to itself; the face's outline still closes into one profile.
 
 use solidcraft_derive::json;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::*;
 

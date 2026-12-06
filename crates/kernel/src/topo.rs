@@ -1,26 +1,24 @@
 //! Topology counts comparable with kernels that use periodic faces and closed edges.
 //!
 //! A body may hold a surface in several faces (a full cylinder as two half faces, a circle as two
-//! arcs). Each face's surface is the record's own ([`crate::offset::surf_of`]: plane, cylinder,
-//! sphere, cone, torus; free-form faces by their surface record); adjacent faces on one surface
+//! arcs). Each face's surface is its own ([`crate::offset::surf_of`]: plane, cylinder, sphere,
+//! cone, torus; free-form faces by their exact surface); adjacent faces on one surface
 //! are merged, edges between merged faces disappear, and chains of edges through vertices that
 //! only join two pieces of one edge are counted once.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
-use solidcore_record::Vec3;
-use solidcore_record::brep::{Brep, Loop};
 use solidcraft_geom::{Mesh, UnitVec3};
-use solidcraft_kernel_api::{EdgeExact, FaceExact};
+use solidcraft_values::Vec3;
 
 use crate::Result;
 use crate::body::Body;
 use crate::heal::{edge_points, find, on_split_line};
-use crate::history::faces_of;
-use crate::offset::{Surf, surf_from, surf_of};
+use crate::offset::{Surf, surf_of};
 use crate::topology::{BodyTopology, TopoLoop, Topology};
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -42,231 +40,97 @@ fn name(s: Option<&Surf>) -> &'static str {
     }
 }
 
-/// What the queries here read of a body ([`Faces::of`]): the record of a body solidcore holds;
-/// for a body another kernel holds, what its kernel gives (its topology, each face's exact
-/// surface and side, each edge's exact curve, its vertices' points), so no record is made. The
-/// same numbers either way: a kernel's exact surfaces and curves are the ones its record holds.
-enum Shape<'a> {
-    Record(&'a Brep),
-    Held(Held<'a>),
-}
-
-/// A body another kernel holds, as [`Shape`] reads it: each item asked of its kernel once.
-struct Held<'a> {
-    body: &'a Body,
-    topology: &'a Topology,
-    exact: Vec<OnceCell<Option<FaceExact>>>,
-    curves: Vec<OnceCell<Option<EdgeExact>>>,
-    points: Vec<OnceCell<Option<Vec3>>>,
-}
-
-impl Held<'_> {
-    fn exact(&self, f: usize) -> Option<&FaceExact> {
-        self.exact.get(f)?.get_or_init(|| self.body.face_exact(f)).as_ref()
-    }
-
-    fn curve(&self, e: usize) -> Option<&EdgeExact> {
-        self.curves.get(e)?.get_or_init(|| self.body.edge_exact(e)).as_ref()
-    }
-}
-
 /// The faces of a body with their surfaces, for telling which lie on one surface. Each face's
 /// surface is read the first time it is asked for.
 struct Faces<'a> {
-    shape: Shape<'a>,
+    body: &'a Body,
+    brep: Option<&'a scx_brep::Brep>,
+    topology: &'a Topology,
     surfs: Vec<OnceCell<Option<Surf>>>,
+    points: Vec<OnceCell<Option<Vec3>>>,
     tol: f64,
 }
 
 impl<'a> Faces<'a> {
-    fn new(record: &'a Brep, tol: f64) -> Faces<'a> {
-        Faces { shape: Shape::Record(record), surfs: (0..record.faces.len()).map(|_| OnceCell::new()).collect(), tol }
-    }
-
-    /// Body `b`'s faces: its record's for a body solidcore holds (or another kernel's that gives
-    /// no topology: that read is counted), else what its kernel gives.
-    #[track_caller]
+    /// Body `b`'s faces.
     fn of(b: &'a Body, tol: f64) -> Faces<'a> {
-        if b.held_body().is_none() {
-            return Faces::new(b.record(), tol);
-        }
-        match b.topology() {
-            BodyTopology::Record(record) => Faces::new(record, tol),
-            BodyTopology::Held(topology) => {
-                let cells = |n: usize| (0..n).map(|_| OnceCell::new()).collect::<Vec<_>>();
-                let held = Held {
-                    body: b,
-                    topology,
-                    exact: (0..topology.faces.len()).map(|_| OnceCell::new()).collect(),
-                    curves: (0..topology.edges.len()).map(|_| OnceCell::new()).collect(),
-                    points: (0..topology.vertices).map(|_| OnceCell::new()).collect(),
-                };
-                Faces { shape: Shape::Held(held), surfs: cells(topology.faces.len()), tol }
-            }
+        let BodyTopology::Held(topology) = b.topology();
+        Faces {
+            body: b,
+            brep: b.scx().ok(),
+            topology,
+            surfs: (0..topology.faces.len()).map(|_| OnceCell::new()).collect(),
+            points: (0..topology.vertices).map(|_| OnceCell::new()).collect(),
+            tol,
         }
     }
 
     fn face_count(&self) -> usize {
-        match &self.shape {
-            Shape::Record(r) => r.faces.len(),
-            Shape::Held(h) => h.topology.faces.len(),
-        }
+        self.topology.faces.len()
     }
 
     fn edge_count(&self) -> usize {
-        match &self.shape {
-            Shape::Record(r) => r.edges.len(),
-            Shape::Held(h) => h.topology.edges.len(),
-        }
+        self.topology.edges.len()
     }
 
     fn vertex_count(&self) -> usize {
-        match &self.shape {
-            Shape::Record(r) => r.vertices.len(),
-            Shape::Held(h) => h.topology.vertices,
-        }
+        self.topology.vertices
     }
 
     /// Edge `e`'s start and end vertices.
     fn edge_vertices(&self, e: usize) -> Option<[u32; 2]> {
-        match &self.shape {
-            Shape::Record(r) => r.edges.get(e).map(|e| e.vertices),
-            Shape::Held(h) => h.topology.edges.get(e).map(|e| e.vertices),
-        }
+        self.topology.edges.get(e).map(|e| e.vertices)
     }
 
     /// How many times loops use edge `e`.
     fn edge_use_count(&self, e: usize) -> usize {
-        match &self.shape {
-            Shape::Record(r) => r.edges.get(e).map_or(0, |e| e.uses.len()),
-            Shape::Held(h) => h.topology.edges.get(e).map_or(0, |e| e.uses.len()),
-        }
+        self.topology.edges.get(e).map_or(0, |e| e.uses.len())
     }
 
-    /// The faces edge `e` separates ([`faces_of`]).
+    /// The faces edge `e` separates: each once, in the order of its uses.
     fn edge_faces(&self, e: usize) -> Vec<usize> {
-        match &self.shape {
-            Shape::Record(r) => r.edges.get(e).map(faces_of).unwrap_or_default(),
-            Shape::Held(h) => {
-                let mut faces: Vec<usize> = Vec::with_capacity(2);
-                for u in h.topology.edges.get(e).map(|e| e.uses.as_slice()).unwrap_or_default() {
-                    if !faces.contains(&(u.face as usize)) {
-                        faces.push(u.face as usize);
-                    }
-                }
-                faces
-            }
-        }
+        BodyTopology::Held(self.topology).edge_faces(e)
     }
 
     /// Vertex `v`'s point.
     fn point(&self, v: u32) -> Option<Vec3> {
-        match &self.shape {
-            Shape::Record(r) => r.vertices.get(v as usize).map(|v| Vec3::from(v.point)),
-            Shape::Held(h) => *h.points.get(v as usize)?.get_or_init(|| h.body.vertex_point(v as usize)),
-        }
+        *self.points.get(v as usize)?.get_or_init(|| self.body.vertex_point(v as usize))
     }
 
     /// Face `f`'s loops in stored order.
     fn loops(&self, f: usize) -> Vec<TopoLoop> {
-        match &self.shape {
-            Shape::Record(r) => r
-                .faces
-                .get(f)
-                .map(|face| {
-                    face.loops
-                        .iter()
-                        .map(|l| match l {
-                            Loop::Edges { edges } => TopoLoop::Edges(edges.iter().map(|u| (u.edge, u.forward)).collect()),
-                            Loop::Vertex { vertex } => TopoLoop::Vertex(*vertex),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            Shape::Held(h) => h.topology.faces.get(f).cloned().unwrap_or_default(),
-        }
+        self.topology.faces.get(f).cloned().unwrap_or_default()
     }
 
     /// Points along edge `e` ([`edge_points`]).
     fn edge_points(&self, e: usize) -> Vec<Vec3> {
-        match &self.shape {
-            Shape::Record(r) => u32::try_from(e).map(|e| edge_points(r, e)).unwrap_or_default(),
-            Shape::Held(h) => h.curve(e).map(|c| crate::heal::curve_points(c.parameters(), c.interval)).unwrap_or_default(),
+        match (self.brep, self.body.edge_id(e)) {
+            (Some(brep), Ok(id)) => edge_points(brep, id),
+            _ => Vec::new(),
         }
     }
 
     /// The unit direction edge `e` leaves its end vertex `v` in ([`crate::blend::leaving`]).
     fn leaving(&self, e: usize, v: u32) -> Option<Vec3> {
-        match &self.shape {
-            Shape::Record(r) => crate::blend::leaving(r, e, v),
-            Shape::Held(h) => {
-                let c = h.curve(e)?;
-                crate::blend::leaving_on(h.topology.edges.get(e)?.vertices, c.parameters(), c.interval, v)
-            }
-        }
+        crate::blend::leaving(self.brep?, self.body.edge_id(e).ok()?, self.body.vertex_id(v as usize).ok()?)
     }
 
     fn surf(&self, f: usize) -> Option<&Surf> {
-        self.surfs
-            .get(f)?
-            .get_or_init(|| match &self.shape {
-                Shape::Record(r) => surf_of(r, f),
-                Shape::Held(h) => {
-                    // A free-form face is none, whichever way it faces: its side is not asked.
-                    let surface = &h.exact(f)?.surface;
-                    surf_from(surface, true)?;
-                    surf_from(surface, h.body.face_sense(f)?)
-                }
-            })
-            .as_ref()
+        self.surfs.get(f)?.get_or_init(|| surf_of(self.body, f)).as_ref()
     }
 
     fn planar(&self, f: usize) -> bool {
         matches!(self.surf(f), Some(Surf::Plane { .. }))
     }
 
-    /// Do faces `a` and `b` lie on one surface: the same analytic surface, the same surface of
-    /// revolution, or the very same free-form surface record (pieces cut from one surface)?
+    /// Do faces `a` and `b` lie on one surface: the same analytic surface, or the very same
+    /// free-form surface (pieces cut from one surface)?
     fn same(&self, a: usize, b: usize) -> bool {
         match (self.surf(a), self.surf(b)) {
             (Some(x), Some(y)) => x.same(y, self.tol),
-            (None, None) => match &self.shape {
-                Shape::Record(r) => match (r.faces.get(a), r.faces.get(b)) {
-                    (Some(x), Some(y)) => {
-                        x.surface == y.surface
-                            || matches!(
-                                (&x.surface, &y.surface),
-                                (
-                                    solidcore_record::brep::Surface::PlacedRevolution { .. } | solidcore_record::brep::Surface::RationalSpline { .. },
-                                    solidcore_record::brep::Surface::PlacedRevolution { .. } | solidcore_record::brep::Surface::RationalSpline { .. },
-                                )
-                            ) && match (crate::offset::record_face_sense(r, a), crate::offset::record_face_sense(r, b)) {
-                                (Some(sa), Some(sb)) => {
-                                    solidcore_ops::face_surface::same_revolution(&x.surface, sa, &y.surface, sb, self.tol).unwrap_or(false)
-                                }
-                                _ => false,
-                            }
-                    }
-                    _ => false,
-                },
-                Shape::Held(h) => match (h.exact(a), h.exact(b)) {
-                    (Some(x), Some(y)) => {
-                        x.surface == y.surface
-                            || matches!(
-                                (&x.surface, &y.surface),
-                                (
-                                    solidcore_record::brep::Surface::PlacedRevolution { .. } | solidcore_record::brep::Surface::RationalSpline { .. },
-                                    solidcore_record::brep::Surface::PlacedRevolution { .. } | solidcore_record::brep::Surface::RationalSpline { .. },
-                                )
-                            ) && match (h.body.face_sense(a), h.body.face_sense(b)) {
-                                (Some(sa), Some(sb)) => {
-                                    solidcore_ops::face_surface::same_revolution(&x.surface, sa, &y.surface, sb, self.tol).unwrap_or(false)
-                                }
-                                _ => false,
-                            }
-                    }
-                    _ => false,
-                },
+            (None, None) => match (self.body.face_exact(a), self.body.face_exact(b)) {
+                (Some(x), Some(y)) => x == y,
+                _ => false,
             },
             _ => false,
         }
@@ -303,18 +167,18 @@ fn is_seam(faces: &Faces, e: usize, fs: &[usize]) -> bool {
 
 /// Per edge (in `Body::edges` order): is it a seam of a curved surface, between two pieces of it
 /// or where one face of it meets itself (a whole turn of a cylinder, its seam used twice)?
-/// `mesh` is the body's tessellation, whose edges are the record's.
+/// `mesh` is the body's tessellation, whose edges are the body's.
 pub fn seam_flags(b: &Body, _mesh: &Mesh) -> Vec<bool> {
     let faces = Faces::of(b, surface_tol(b));
     (0..faces.edge_count()).map(|e| is_seam(&faces, e, &faces.edge_faces(e))).collect()
 }
 
-/// Most record edges [`whole_edge`] gathers into one edge.
+/// Most edges [`whole_edge`] gathers into one edge.
 const MAX_PIECES: usize = 4096;
 
-/// The record edges (in `Body::edges` order, sorted, `edge` among them) that are one edge to the
+/// The edges (in `Body::edges` order, sorted, `edge` among them) that are one edge to the
 /// user with `edge`: the pieces a seam of a curved surface cuts it into. A sphere cut by a slot
-/// ends its seam on the slot's rim, so that rim's arc is two record edges where its mirror image
+/// ends its seam on the slot's rim, so that rim's arc is two edges where its mirror image
 /// is one (#16122). Two edges are one through a vertex they share when both lie between the same
 /// two faces (or pieces of one curved surface, split only by seams), neither is a seam
 /// ([`seam_flags`]), every other edge at the vertex is a seam (or there is none), and one runs
@@ -322,7 +186,7 @@ const MAX_PIECES: usize = 4096;
 /// of one line. A real corner, two tangent arcs of different radii and an authored split (a
 /// line Split Face made, even across a curved face) leave a non-seam edge or a turn at the
 /// vertex, so they stay apart. Just `edge` for a seam, an index out of range or a mesh body.
-/// Reads exact geometry only (the record, or what the kernel holding the body gives), never a
+/// Reads exact geometry only (scx's), never a
 /// mesh; each step scans the body's edges once.
 pub fn whole_edge(b: &Body, edge: usize) -> Vec<usize> {
     let faces = Faces::of(b, surface_tol(b));
@@ -354,7 +218,7 @@ pub fn whole_edge(b: &Body, edge: usize) -> Vec<usize> {
     out
 }
 
-/// The record vertices, sorted, where one piece of an edge runs on into the next as
+/// The vertices, sorted, where one piece of an edge runs on into the next as
 /// [`whole_edge`] joins them: inside the one edge the user sees, no corner of it, as where a
 /// ball's seam ends on a slot's arc (#18508). Picks, vertex markers and an edge's snap points
 /// leave them out ([`RunningOn`]), so a point is a vertex everywhere or nowhere. Reads exact
@@ -382,9 +246,9 @@ pub fn running_on_vertices(b: &Body) -> Vec<u32> {
     out
 }
 
-/// Per record edge, which of its ends (`[start, end]`, as `Edge::vertices`) are
+/// Per edge, which of its ends (`[start, end]`, as `Edge::vertices`) are
 /// [`running_on_vertices`]: where a pick or a vertex marker finds no vertex, though two pieces
-/// of one edge end there. A display edge is the record's edge of its index, its polyline from
+/// of one edge end there. A display edge is the body's edge of its index, its polyline from
 /// start to end.
 #[derive(Clone, Debug, Default)]
 pub struct RunningOn(Vec<[bool; 2]>);
@@ -439,21 +303,21 @@ fn runs_on(faces: &Faces, keep: &[Vec<Vec3>], a: usize, v: u32, at_v: impl IntoI
         next = Some((i, fo));
     }
     let (b, fb) = next?;
-    // Defensive: in a manifold record the faces round `v` already put both edges between the same
+    // Defensive: in a manifold body the faces round `v` already put both edges between the same
     // two faces when every other edge there is a seam, so no body the kernel builds reaches this;
-    // a damaged or imported record might.
+    // a damaged or imported body might.
     if !same_pair(faces, &fa, &fb) {
         return None;
     }
     // Defensive too: two smooth surfaces crossing each other meet along a smooth curve, so a turn
-    // between two pieces of one face pair needs the surfaces to touch there (or a record whose
+    // between two pieces of one face pair needs the surfaces to touch there (or a body whose
     // curves leave their surfaces); no body the kernel builds reaches it.
     let (da, db) = (faces.leaving(a, v)?, faces.leaving(b, v)?);
     (da.dot(db) <= -crate::smooth_edges::ANGLE.cos()).then_some(b)
 }
 
 /// Do two edges' faces (two each) lie on the same two faces: each the same face, or a piece of
-/// the same curved surface (a surface the record holds in several faces, split only by seams)?
+/// the same curved surface (a surface the body holds in several faces, split only by seams)?
 fn same_pair(faces: &Faces, a: &[usize], b: &[usize]) -> bool {
     let one = |x: usize, y: usize| x == y || (!faces.planar(x) && faces.same(x, y));
     match (a, b) {
@@ -462,10 +326,10 @@ fn same_pair(faces: &Faces, a: &[usize], b: &[usize]) -> bool {
     }
 }
 
-/// The exact area of face `f` (SMLib's integration); infinite when the kernel cannot tell, so
+/// The exact area of face `f` ([`Body::face_area`]); infinite when the kernel cannot tell, so
 /// such a face is counted rather than dropped.
 fn face_area_exact(b: &Body, f: usize) -> f64 {
-    b.ops_body().and_then(|form| form.0.face_area(&form.1, f, 1e-2).ok()).unwrap_or(f64::INFINITY)
+    b.face_area(f).ok().flatten().unwrap_or(f64::INFINITY)
 }
 
 /// The area of the polygon through face `f`'s vertices: cheap, and a face whose corners span
@@ -660,8 +524,10 @@ pub fn merged_topology(b: &Body) -> Result<TopoCounts> {
 /// A cylindrical face of a body near a point: where its axis is, which way, its radius, the
 /// extent of the face along the axis (from the axis point), and whether it is a hole (the
 /// material outside the cylinder).
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct CylinderFace {
+    #[serde_as(as = "Arr")]
     pub axis_point: Vec3,
     pub axis: UnitVec3,
     pub radius: f64,
@@ -677,16 +543,6 @@ fn cylinder_of(faces: &Faces, face: usize) -> Option<(UnitVec3, Vec3, f64, bool)
     let a = a.unit()?;
     let a = if a.x + a.y * 1e-3 + a.z * 1e-6 < 0.0 { -a } else { a };
     Some((a, *o, *r, !*convex))
-}
-
-/// Face `face` of a body another kernel holds as a cylinder, as [`cylinder_of`] reads a record's
-/// (the same axis direction): the cylinder its kernel gives, its extent and side read from
-/// `mesh`. `None` when the face is not a cylinder.
-fn held_cylinder(b: &Body, mesh: &Mesh, face: u32) -> Option<CylinderFace> {
-    let crate::FaceSurface::Cylinder { origin, axis, radius } = crate::face_surface(b, face as usize)? else { return None };
-    let a = axis.vec();
-    let axis = if a.x + a.y * 1e-3 + a.z * 1e-6 < 0.0 { (-a).unit()? } else { axis };
-    Some(cylinder_extent(mesh, face, axis, origin, radius))
 }
 
 /// The cylinder at an indexed face bounded by circular rims normal to its axis.
@@ -719,10 +575,7 @@ pub fn cylinder_face_at(b: &Body, p: Vec3) -> Option<CylinderFace> {
     if nearest > size * 0.05 {
         return None;
     }
-    // A body another kernel holds: each face's cylinder as its kernel gives it, its side read
-    // from the mesh's normals (`cylinder_extent`), reading no record.
-    let held = b.held_body().is_some();
-    let faces = (!held).then(|| Faces::new(b.record(), (size * 1e-4).max(1e-6) * 10.0));
+    let faces = Faces::of(b, (size * 1e-4).max(1e-6) * 10.0);
     // The facets of a curved face lie off it by up to the mesh's tolerance, so the triangle
     // nearest a point on a hole's wall can be one of the face round its rim (they share the
     // rim's points; in a thin plate the wall is a few long facets). Of the faces within that
@@ -734,12 +587,8 @@ pub fn cylinder_face_at(b: &Body, p: Vec3) -> Option<CylinderFace> {
     let eps = (size * 1e-12).max(1e-12);
     let mut best: Option<(f64, Option<CylinderFace>)> = None;
     for (face, d) in candidates {
-        let cylinder = match &faces {
-            Some(faces) => {
-                cylinder_of(faces, face as usize).map(|(axis, o, r, internal)| CylinderFace { internal, ..cylinder_extent(&mesh, face, axis, o, r) })
-            }
-            None => held_cylinder(b, &mesh, face),
-        };
+        let cylinder =
+            cylinder_of(&faces, face as usize).map(|(axis, o, r, internal)| CylinderFace { internal, ..cylinder_extent(&mesh, face, axis, o, r) });
         let (off, cyl) = match cylinder {
             Some(c) => (d.min(c.off(p)), Some(c)),
             None => (d, None),
@@ -768,8 +617,7 @@ pub fn cone_face(b: &Body, face: usize) -> Option<(CylinderFace, f64)> {
     if b.is_mesh() {
         return None;
     }
-    let record = b.record();
-    let Surf::Cone { v: apex, a, half: half_angle, convex } = surf_of(record, face)? else { return None };
+    let Surf::Cone { v: apex, a, half: half_angle, convex } = surf_of(b, face)? else { return None };
     if !(half_angle.is_finite() && half_angle > 1e-6 && half_angle < std::f64::consts::FRAC_PI_2 - 1e-6) {
         return None;
     }
@@ -791,38 +639,19 @@ pub fn cone_face(b: &Body, face: usize) -> Option<(CylinderFace, f64)> {
                 continue;
             }
         }
-        if let Some(e) = record.edges.get(edge)
-            && let Ok(eval) = solidcraft_geom::brep::eval::CurveEval::new(e.parameters())
-        {
-            let [t0, t1] = e.interval;
+        if let Some(curve) = b.edge_curve(edge) {
+            let [t0, t1] = curve.interval();
             for k in 0..=4 {
                 let t = t0 + (t1 - t0) * (f64::from(k) / 4.0);
-                if let Some(p) = eval.point(t) {
+                if let Some(p) = curve.point(t) {
                     note(p.dist(apex) * cos_h);
                 }
             }
         }
     }
-    if let Some(f) = record.faces.get(face) {
-        for lp in &f.loops {
-            match lp {
-                Loop::Vertex { vertex } => {
-                    if let Some(v) = record.vertices.get(*vertex as usize) {
-                        note(Vec3::from(v.point).dist(apex) * cos_h);
-                    }
-                }
-                Loop::Edges { edges } => {
-                    for u in edges {
-                        let Some(e) = record.edges.get(u.edge as usize) else { continue };
-                        for v in e.vertices {
-                            if let Some(v) = record.vertices.get(v as usize) {
-                                note(Vec3::from(v.point).dist(apex) * cos_h);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let faces = Faces::of(b, 0.0);
+    for p in faces.vertices(face) {
+        note(p.dist(apex) * cos_h);
     }
     if !(start.is_finite() && end.is_finite() && end > 1e-9) {
         return None;
@@ -847,7 +676,7 @@ impl CylinderFace {
 /// A thread asks this past a face's end: a free end has nothing there (a cap, a chamfer the
 /// groove runs out through), a shoulder, a head or a blind hole's bottom has.
 pub fn material_in_ring(b: &Body, c: &CylinderFace, r_in: f64, r_out: f64, along: (f64, f64)) -> Result<bool> {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     let (a0, a1) = along;
     if !(r_in >= 0.0 && r_out > r_in && a1 > a0 && r_out.is_finite() && a0.is_finite() && a1.is_finite()) {
         return Err(crate::KernelError::Invalid(format!("ring r {r_in}..{r_out} over {a0}..{a1}")));

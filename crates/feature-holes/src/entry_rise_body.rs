@@ -1,8 +1,8 @@
 //! Entry-face rise and run-on column re-entry queries on a body.
 
 use crate::entry_rise as k;
-use cad_values::Vec3;
 use solidcraft_geom::PlaneGeom;
+use solidcraft_values::Vec3;
 
 use solidcraft_kernel::{Body, FaceLabel, FaceSurface, PointClass, probe};
 
@@ -149,11 +149,12 @@ fn curved_entry_rise(
     }
     let (d0, r_reach) = k::effective_reach(arr(position), arr(foot), arr(normal), reach);
     let max_h = k::max_box_rise(bb, arr(foot), arr(normal), tol);
-    let rise_from_foot = if body.ops_body().is_some() {
-        let spline_rise = body.record().faces.get(face).and_then(|rec| {
-            let eval = probe::surface_eval(&rec.surface)?;
+    let rise_from_foot = if let Ok(brep) = body.scx() {
+        let spline_rise = body.face_exact(face).and_then(|surface| {
+            let eval = probe::surface_eval(&surface)?;
+            let domain = solidcraft_kernel::query::FaceSurface::of(brep, face).ok()?.domain();
             probe::probe(body, "spline_face_entry_rise", |p| {
-                k::spline_face_entry_rise(&eval, p, face, rec.domain, arr(foot), face_n, arr(normal), r_reach, tol)
+                k::spline_face_entry_rise(&eval, p, face, domain, arr(foot), face_n, arr(normal), r_reach, tol)
             })
             .ok()
             .flatten()
@@ -199,7 +200,7 @@ pub fn body_entry_rise(body: &Body, position: Vec3, normal: Vec3, reach: f64, to
                 }
             }
             FaceLabel::Spline => {
-                if !body.record().faces.get(face).is_some_and(|rec| k::spline_hull_contains(&rec.surface, arr(position), tol)) {
+                if !body.face_exact(face).is_some_and(|surface| k::spline_hull_contains(&surface, arr(position), tol)) {
                     continue;
                 }
                 let Ok(Some(foot)) = body.point_lies_on_face(face, position, tol) else { continue };

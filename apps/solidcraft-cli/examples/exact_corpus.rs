@@ -1,6 +1,6 @@
-//! Every body the naming corpus's designs build, through the exact exchange and back
-//! (`solidcraft_kernel::exact`), against the same body through STEP text (solidcore's writer,
-//! then its reader): how many come back with the faces, edges, volume and area they had, how
+//! Every body the naming corpus's designs build, through the exact exchange and back (the
+//! kernel's native encoding, `encode_native_body` / `decode_native_body`), against the same body
+//! through STEP text (the kernel's writer, then its reader): how many come back with the faces, edges, volume and area they had, how
 //! many each way refuses, and the time each takes.
 //!
 //! `cargo run --release -p solidcraft-cli --example exact_corpus` (the corpus of
@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
-use solidcraft_kernel::{Body, exact, measure_mass, step_export, step_import};
+use solidcraft_kernel::{Body, decode_native_body, encode_native_body, measure_mass, step_export, step_import};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -106,11 +106,7 @@ fn main() {
             bodies += 1;
             let what = format!("{name} body {k}");
             let start = Instant::now();
-            let back = exact::exact_exported(body).map(|mut ex| {
-                ex.history = None;
-                ex
-            });
-            let back = back.and_then(|ex| exact::body_from_exact(ex, &[]));
+            let back = encode_native_body(body).and_then(|bytes| decode_native_body(&bytes));
             exact_tally.seconds += start.elapsed().as_secs_f64();
             match back {
                 Ok(back) => match same(body, &back) {

@@ -7,8 +7,8 @@
 
 use std::f64::consts::PI;
 
-use cad_values::Vec3;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 /// How far apart, relative to `1 + radius`, two axes may be and still be one.
 const COAXIAL: f64 = 1.0e-4;

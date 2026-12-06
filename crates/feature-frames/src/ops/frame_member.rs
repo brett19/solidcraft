@@ -3,7 +3,7 @@
 //! [`crate::sweep_member`] computes every geometric quantity on the record's values. This
 //! facade keeps a piece checked ([`Piece`]) and bounds a path's length.
 
-use cad_values::{Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::sweep_member as km;
 

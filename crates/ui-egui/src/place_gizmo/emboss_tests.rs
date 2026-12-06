@@ -4,10 +4,10 @@
 //! builds.
 
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::FeatureKind;
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use super::{angle_of, nearer};
 use crate::dialogs::Kind;

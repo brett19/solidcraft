@@ -6,7 +6,8 @@
 
 use rhai::{Array, Dynamic, Engine, EvalAltResult, FLOAT, INT, Position};
 
-/// The transcendental functions, from the host (SolidCraft passes solidcore's `math::det`).
+/// The transcendental functions, from the host (deterministic ones give the same results on
+/// every platform).
 #[derive(Clone, Copy, Debug)]
 pub struct Maths {
     pub sin: fn(f64) -> f64,

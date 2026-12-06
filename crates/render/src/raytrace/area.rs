@@ -3,7 +3,7 @@
 //! No emitter geometry, indirect bounce or calibrated photometric units are implied.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::lighting::MAX_LINEAR_RADIANCE;
 use super::{MAX_COORDINATE_MM, MAX_DISTANCE_MM, Ray, Result, TraceError};

@@ -13,7 +13,7 @@ use solidcraft_engine::doc::FeatureKind;
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::sketch::{CurveKind, LinkKind, SPoint};
-use solidcraft_kernel::api::record::{Vec2, Vec3};
+use solidcraft_kernel::api::{Vec2, Vec3};
 
 use crate::dialogs::Kind;
 use crate::scenario::Harness;

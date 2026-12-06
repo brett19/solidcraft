@@ -13,8 +13,9 @@
 //! array scans/copies using MAX_DRAWING_BYTES. Neither bound promises peak RAM,
 //! final encoded file size, callback cost or exact floating-point equivalence.
 
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
+use super::super::path::{vp, vv, xp, xv};
 use super::super::{DxfShape, DxfVertex};
 use super::DxfFile;
 use crate::{IoError, Result};
@@ -24,8 +25,9 @@ fn invalid(message: &str) -> IoError {
 }
 
 // The kernel reports geometry refusals; file-format wording belongs to IO.
-pub(super) fn export_error(error: solidcraft_kernel::dxf::export::PathRefusal) -> IoError {
-    let message = match error.reason.as_str() {
+pub(super) fn export_error(error: solidcraft_kernel::dxf::export::BoundsRefusal) -> IoError {
+    let reason = error.cause.to_string();
+    let message = match reason.as_str() {
         "bounds must be finite and ordered" => "DXF bounds must be finite and ordered".to_string(),
         "nonfinite point" => "nonfinite DXF point".to_string(),
         "dimension must be finite and positive" => "DXF dimension must be finite and positive".to_string(),
@@ -54,9 +56,18 @@ impl DxfGeometryBounds {
     }
 
     fn union(self, other: Self) -> Self {
-        let b = solidcraft_kernel::dxf::export::union_bounds(self.min, self.max, other.min, other.max);
-        Self { min: b.min, max: b.max }
+        own(solidcraft_kernel::dxf::export::union_bounds(self.kernel(), other.kernel()))
     }
+
+    /// The kernel's bounds of these.
+    pub(super) fn kernel(self) -> solidcraft_kernel::dxf::export::Bounds {
+        solidcraft_kernel::dxf::export::Bounds { min: xp(self.min), max: xp(self.max) }
+    }
+}
+
+/// The kernel's bounds as these.
+pub(super) fn own(b: solidcraft_kernel::dxf::export::Bounds) -> DxfGeometryBounds {
+    DxfGeometryBounds { min: vp(b.min), max: vp(b.max) }
 }
 
 fn finite_point(point: Vec2) -> Result<Vec2> {
@@ -68,8 +79,7 @@ fn positive(value: f64) -> Result<f64> {
 }
 
 fn supporting_circle(c: Vec2, r: f64) -> Result<DxfGeometryBounds> {
-    let b = solidcraft_kernel::dxf::export::supporting_circle(c, r).map_err(export_error)?;
-    Ok(DxfGeometryBounds { min: b.min, max: b.max })
+    Ok(own(solidcraft_kernel::dxf::export::supporting_circle(xp(c), r).map_err(export_error)?))
 }
 
 fn valid_arc(a0: f64, a1: f64) -> Result<()> {
@@ -85,8 +95,8 @@ fn valid_text(at: Vec2, height: f64, angle_deg: f64) -> Result<()> {
 }
 
 fn point_bounds(points: &[Vec2]) -> Result<DxfGeometryBounds> {
-    let b = solidcraft_kernel::dxf::export::point_bounds(points).map_err(export_error)?;
-    Ok(DxfGeometryBounds { min: b.min, max: b.max })
+    let points: Vec<_> = points.iter().map(|p| xp(*p)).collect();
+    Ok(own(solidcraft_kernel::dxf::export::point_bounds(&points).map_err(export_error)?))
 }
 
 fn valid_polyline(points: &[Vec2]) -> Result<()> {
@@ -100,8 +110,7 @@ fn valid_polyline(points: &[Vec2]) -> Result<()> {
 }
 
 fn ellipse_bounds(c: Vec2, major: Vec2, ratio: f64, t0: f64, t1: f64) -> Result<DxfGeometryBounds> {
-    let b = solidcraft_kernel::dxf::export::ellipse_bounds(c, major, ratio, t0, t1).map_err(export_error)?;
-    Ok(DxfGeometryBounds { min: b.min, max: b.max })
+    Ok(own(solidcraft_kernel::dxf::export::ellipse_bounds(xp(c), xv(major), ratio, t0, t1).map_err(export_error)?))
 }
 
 fn valid_spline(degree: u8, knots: &[f64], ctrl: &[Vec2], weights: Option<&[f64]>) -> Result<()> {
@@ -231,7 +240,7 @@ where
 }
 
 fn transformed_point(point: Vec2, scale: f64, translation: Vec2) -> Result<Vec2> {
-    solidcraft_kernel::dxf::export::transformed_point(point, scale, translation).map_err(export_error)
+    solidcraft_kernel::dxf::export::transformed_point(xp(point), scale, xv(translation)).map(vp).map_err(export_error)
 }
 
 fn transformed_shape(shape: &DxfShape, scale: f64, translation: Vec2) -> Result<DxfShape> {
@@ -294,7 +303,7 @@ fn transformed_shape(shape: &DxfShape, scale: f64, translation: Vec2) -> Result<
         DxfShape::Ellipse { c, major, ratio, t0, t1 } => {
             ellipse_bounds(*c, *major, *ratio, *t0, *t1)?;
             let c = transformed_point(*c, scale, translation)?;
-            let major = solidcraft_kernel::dxf::export::scaled_axis(*major, scale).map_err(export_error)?;
+            let major = solidcraft_kernel::dxf::export::scaled_axis(xv(*major), scale).map(vv).map_err(export_error)?;
             ellipse_bounds(c, major, *ratio, *t0, *t1)?;
             Ok(DxfShape::Ellipse { c, major, ratio: *ratio, t0: *t0, t1: *t1 })
         }
@@ -1091,7 +1100,7 @@ mod tests {
             DxfEntityWeight as Weight, DxfLinetype as LineType, DxfShape as Shape, DxfStandardWeight as Standard, DxfTextHorizontalAlignment as H,
             DxfTextVerticalAlignment as V, DxfVertex as Vertex, read_dxf_file,
         };
-        use solidcraft_kernel::api::record::Vec2;
+        use solidcraft_values::Vec2;
 
         let modes = [
             (0, 0, H::Left, V::Baseline),
@@ -1180,7 +1189,7 @@ mod tests {
             DxfStandardWeight as Standard, DxfTextHorizontalAlignment as H, DxfTextVerticalAlignment as V, DxfVertex as Vertex, write_dxf_file,
             write_dxf_file_with_text_bounds,
         };
-        use solidcraft_kernel::api::record::Vec2;
+        use solidcraft_values::Vec2;
 
         fn records<'a>(pairs: &'a [(i32, &'a str)], kind: &str) -> Vec<&'a [(i32, &'a str)]> {
             pairs
@@ -1338,7 +1347,7 @@ mod tests {
             DxfEntityWeight as Weight, DxfLinetype as LineType, DxfShape as Shape, DxfStandardWeight as Standard, DxfTextHorizontalAlignment as H,
             DxfTextVerticalAlignment as V, DxfVertex as Vertex,
         };
-        use solidcraft_kernel::api::record::Vec2;
+        use solidcraft_values::Vec2;
 
         let modes = [
             (0, 0, H::Left, V::Baseline),

@@ -2,7 +2,7 @@
 //! the cut unwrapped as a 1:1 template. Every quantity is [`crate::tube_cope`]'s, on the
 //! record's values; only the end of a swept path is taken here from its section plane.
 
-use cad_values::Plane;
+use solidcraft_values::Plane;
 
 use crate::Result;
 use crate::tube_cope as k;

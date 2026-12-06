@@ -183,13 +183,13 @@ pub(super) fn apply(object: View<'_, '_>, modifier: View<'_, '_>, mut cage: Cage
             continue;
         }
         if flags & (256 << axis) != 0 {
-            let snap_limit = mesh_edit::plane_snap_limit(&frame, axis, threshold).ok_or_else(|| bad("invalid Mirror bisect frame scale"))?;
+            let snap_limit = mesh_edit::plane_snap_limit(&kernel_map(&frame)?, axis, threshold).ok_or_else(|| bad("invalid Mirror bisect frame scale"))?;
             cage = clip(cage, axis, flags & (2048 << axis) != 0, snap_limit)?;
         }
         // A reflected pair differs by twice its signed plane coordinate. Map
         // that axis into object space, where the merge threshold is measured.
         let seam_limit = if flags & 128 == 0 {
-            mesh_edit::mirror_seam_limit(&back, axis, tolerance).ok_or_else(|| bad("invalid Mirror frame scale"))?
+            mesh_edit::mirror_seam_limit(&kernel_map(&back)?, axis, tolerance).ok_or_else(|| bad("invalid Mirror frame scale"))?
         } else {
             0.0
         };
@@ -291,7 +291,7 @@ mod tests {
         for p in &mut cage.points {
             *p = point(&frame, *p).unwrap();
         }
-        let limit = mesh_edit::plane_snap_limit(&frame, 0, 0.001).unwrap();
+        let limit = mesh_edit::plane_snap_limit(&kernel_map(&frame).unwrap(), 0, 0.001).unwrap();
         let mut clipped = clip(cage, 0, false, limit).unwrap();
         for p in &mut clipped.points {
             *p = point(&back, *p).unwrap();

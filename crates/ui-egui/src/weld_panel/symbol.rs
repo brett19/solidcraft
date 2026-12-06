@@ -106,8 +106,8 @@ pub(super) fn drawing(ui: &Ui, record: &weld::Weld, state: &WeldPanelState, t: &
 
 /// The arrow leader at the left end of the reference line, pointing down-left at the joint.
 fn add_arrow(drawing: &mut weld::Drawing, h: f64, width: f64) {
-    use solidcore_record::{Loop2, Region2, Seg2, Vec2};
     use solidcraft_engine::geom::paper::Item;
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
     let tip = Vec2::new(-1.4 * h, -2.0 * h);
     let along = Vec2::new(-0.57, -0.82);
     let side = Vec2::new(0.82, -0.57);

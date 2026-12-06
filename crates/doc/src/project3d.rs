@@ -1,10 +1,10 @@
 //! 3D sketch curves from the model: curves projected onto faces (on their display meshes), the
 //! sides an intersection curve is taken on (bodies, faces and other sketches' curves), and spun profiles.
 
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::Mesh;
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{LinkSource, WireCurve};
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::eval::ModelState;
 
@@ -29,19 +29,15 @@ fn part_of<'a>(st: &'a ModelState, src: &LinkSource) -> Option<(&'a crate::Model
 /// plane, a fillet or any other analytic face is the face alone, as are faces whose seams cannot
 /// be measured.
 fn smooth_patch(body: &crate::kernel::Body, face: usize) -> Vec<usize> {
-    use solidcore_record::brep::Surface;
-    let r = body.record();
-    let freeform = |f: usize| r.faces.get(f).is_some_and(|f| matches!(f.surface, Surface::Spline { .. } | Surface::RationalSpline { .. }));
+    let freeform = |f: usize| body.face_exact(f).is_some_and(|s| matches!(s, scx_surface::Surface::Nurbs(_)));
     if !freeform(face) {
         return vec![face];
     }
     // The two-sided edges between freeform faces, the only seams worth measuring.
-    let between: Vec<(usize, [usize; 2])> = r
-        .edges
-        .iter()
-        .enumerate()
-        .filter_map(|(ei, e)| {
-            let mut fs: Vec<usize> = e.uses.iter().map(|u| u.face as usize).collect();
+    let topology = body.topology();
+    let between: Vec<(usize, [usize; 2])> = (0..topology.edge_count())
+        .filter_map(|ei| {
+            let mut fs: Vec<usize> = topology.edge_faces(ei);
             fs.sort_unstable();
             fs.dedup();
             match fs[..] {
@@ -156,7 +152,7 @@ pub(crate) fn meeting(st: &ModelState, a: &LinkSource, b: &LinkSource) -> crate:
     // The pieces end at the imprint's shared vertices, which the kernel places within its
     // intersection tolerance; ten times that, as when it sews sheets, joins them and nothing else.
     let tol = 10.0 * ba.tolerance().max(bb.tolerance()).max(1e-9);
-    Ok(join_meeting(crate::kernel::meeting_edges(ba, fa, bb, fb, chord)?, tol))
+    join_meeting(crate::kernel::meeting_edges(ba, fa, bb, fb, chord)?, tol)
 }
 
 /// The kernel body a side is intersected as: its model body (and face patch), or the curve's `sheet`.
@@ -171,9 +167,14 @@ fn body_of<'b>(side: &'b Side<'b>, sheet: Option<&'b crate::kernel::Body>) -> Op
 /// curve its points and its exact pieces in order along them. The imprint splits a crossing at
 /// every face boundary of either side, so one crossing of two spline walls comes as one edge per
 /// span; it is one curve.
-fn join_meeting(edges: Vec<crate::kernel::MeetingEdge>, tol: f64) -> Vec<(Vec<Vec3>, Vec<WireCurve>)> {
-    let mut left: Vec<(Vec<Vec3>, Vec<WireCurve>)> =
-        edges.into_iter().filter(|e| !e.points.is_empty()).map(|e| (e.points, vec![WireCurve { curve: e.curve, interval: e.interval }])).collect();
+/// Refused when a piece's curve has no saved form (a parabola or a hyperbola).
+fn join_meeting(edges: Vec<crate::kernel::MeetingEdge>, tol: f64) -> crate::Result<Vec<(Vec<Vec3>, Vec<WireCurve>)>> {
+    let mut left: Vec<(Vec<Vec3>, Vec<WireCurve>)> = Vec::with_capacity(edges.len());
+    for e in edges.into_iter().filter(|e| !e.points.is_empty()) {
+        let curve = solidcraft_sketch::ExactCurve::of_scx(&e.curve)
+            .ok_or_else(|| crate::DocError::Invalid("the sides meet in a curve a sketch cannot hold (a parabola or a hyperbola)".into()))?;
+        left.push((e.points, vec![WireCurve { curve, interval: e.interval }]));
+    }
     let flip = |(mut p, c): (Vec<Vec3>, Vec<WireCurve>)| {
         p.reverse();
         (p, c.iter().rev().map(reversed).collect::<Vec<_>>())
@@ -206,13 +207,13 @@ fn join_meeting(edges: Vec<crate::kernel::MeetingEdge>, tol: f64) -> Vec<(Vec<Ve
         }
         out.push(cur);
     }
-    out
+    Ok(out)
 }
 
-/// `w` run the other way: the same points, its parameter reversed (record curves have no
+/// `w` run the other way: the same points, its parameter reversed (saved curves have no
 /// direction flag, so the curve itself is rewritten).
 fn reversed(w: &WireCurve) -> WireCurve {
-    use solidcore_record::brep::Curve;
+    use solidcraft_sketch::ExactCurve as Curve;
     let [t0, t1] = w.interval;
     let mirror = |knots: &[f64]| {
         let (a, b) = (knots.first().copied().unwrap_or(0.0), knots.last().copied().unwrap_or(0.0));
@@ -243,9 +244,9 @@ fn reversed(w: &WireCurve) -> WireCurve {
 }
 
 /// `f` with its y axis turned over, so a circle or ellipse on it runs the other way.
-fn flipped(f: &solidcore_record::brep::Frame) -> solidcore_record::brep::Frame {
+fn flipped(f: &solidcraft_sketch::ExactFrame) -> solidcraft_sketch::ExactFrame {
     let [x, y, z] = f.y_axis;
-    solidcore_record::brep::Frame { origin: f.origin, x_axis: f.x_axis, y_axis: [-x, -y, -z] }
+    solidcraft_sketch::ExactFrame { origin: f.origin, x_axis: f.x_axis, y_axis: [-x, -y, -z] }
 }
 
 fn dist_to(m: &Mesh, p: Vec3) -> f64 {

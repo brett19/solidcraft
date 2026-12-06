@@ -1018,12 +1018,12 @@ fn sketched(doc: &mut Document, component: u64, extrude_suppressed: Option<bool>
     let mut sketch = solidcraft_sketch::Sketch::new();
     let corners: Vec<_> = [(0., 0.), (5., 0.), (5., 5.), (0., 5.)]
         .into_iter()
-        .map(|(x, y)| sketch.add_point(solidcore_record::Vec2::new(x, y), None).unwrap())
+        .map(|(x, y)| sketch.add_point(solidcraft_values::Vec2::new(x, y), None).unwrap())
         .collect();
     for i in 0..4 {
         sketch.add_line_pts(corners[i], corners[(i + 1) % 4], None).unwrap();
     }
-    let plane = crate::PlaneRef::Custom { plane: solidcore_record::Plane::XY };
+    let plane = crate::PlaneRef::Custom { plane: solidcraft_values::Plane::XY };
     let sk = doc.add_feature(crate::FeatureKind::Sketch { plane, sketch }, None).unwrap();
     doc.feature_mut(sk).unwrap().component = component;
     if let Some(suppressed) = extrude_suppressed {

@@ -3,7 +3,9 @@ use super::{Definition, FittedSource, convert_source, stitched_roots};
 use crate::{DocError, Result, kernel};
 use solidcraft_geom::Vec3Geom;
 use solidcraft_geom::subdivision::hierarchy::BoundaryCollapse;
-use solidcraft_kernel::api::record::{Vec3, brep::Surface};
+use super::scx_read;
+use scx_surface::Surface;
+use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Exact native preview and stable target/neighbor identities.
@@ -57,7 +59,7 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
     }
     let operand = owners.iter().position(|&face| face == site.face).ok_or_else(|| invalid("missing exact Collapse sheet owner"))?;
     let old = source.sheets.get(operand).ok_or_else(|| invalid("missing exact Collapse sheet"))?;
-    if old.record().faces.iter().any(|face| !matches!(face.surface, Surface::Plane { .. })) {
+    if old.scx()?.faces().any(|face| !matches!(face.surface(), Surface::Plane(_))) {
         return Err(invalid("refined Collapse currently requires an exact planar leaf"));
     }
     if old.face_count() != 1 {
@@ -65,8 +67,9 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
     }
     let support = source.fit.patches.get(site.root).ok_or_else(|| invalid("missing original Collapse support"))?;
     let triangle = kernel::nurbs_region_sheet_with_planar_support(support, &[site.parameters.to_vec()])?;
-    let [new] = triangle.record().faces.as_slice() else { return Err(invalid("refined Collapse did not create one native triangle")) };
-    if !matches!(new.surface, Surface::Plane { .. }) {
+    let new = triangle.scx()?.faces().collect::<Vec<_>>();
+    let [new] = new.as_slice() else { return Err(invalid("refined Collapse did not create one native triangle")) };
+    if !matches!(new.surface(), Surface::Plane(_)) {
         return Err(invalid("refined Collapse could not retain exact planar support"));
     }
     let original = kernel::stitch(&source.sheets.iter().collect::<Vec<_>>(), 1e-7)?;
@@ -96,16 +99,12 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
         return Err(invalid("refined Collapse did not retain the original opposite seam"));
     }
     let local = apex(source, site)?;
+    let (record, ids) = scx_read::indexed(&body)?;
     let apex_uses = boundary
         .iter()
         .filter(|edge| {
-            body.record().edges.get(edge.edge).is_some_and(|record| {
-                record.vertices.iter().any(|&id| {
-                    body.record().vertices.get(id as usize).is_some_and(|vertex| {
-                        let [x, y, z] = vertex.point;
-                        local.dist(Vec3::new(x, y, z)) <= 1e-7
-                    })
-                })
+            scx_read::edge(record, ids, edge.edge).is_some_and(|edge| {
+                [edge.start().point(), edge.end().point()].into_iter().any(|p| local.dist(scx_read::p3(p)) <= 1e-7)
             })
         })
         .count();
@@ -123,12 +122,13 @@ fn apex(source: &FittedSource, site: BoundaryCollapse) -> Result<Vec3> {
 
 fn connections(body: &kernel::Body, owners: &[usize]) -> Result<BTreeMap<[usize; 2], usize>> {
     let mut result = BTreeMap::new();
-    for edge in &body.record().edges {
-        match edge.uses.as_slice() {
+    let (record, ids) = scx_read::indexed(body)?;
+    for edge in record.edges() {
+        match scx_read::edge_faces(ids, edge)[..] {
             [_] => {}
             [a, b] => {
-                let owner = |id| owners.get(id as usize).copied().ok_or_else(|| invalid("missing Collapse edge face owner"));
-                let (a, b) = (owner(a.face)?, owner(b.face)?);
+                let owner = |id: usize| owners.get(id).copied().ok_or_else(|| invalid("missing Collapse edge face owner"));
+                let (a, b) = (owner(a)?, owner(b)?);
                 *result.entry([a.min(b), a.max(b)]).or_default() += 1;
             }
             _ => return Err(invalid("refined Collapse found a nonmanifold native edge")),

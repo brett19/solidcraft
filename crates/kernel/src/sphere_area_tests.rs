@@ -1,8 +1,8 @@
-//! The exact area of a cut sphere's faces (#22556): solidcore's per-face area ([`Body::face_area`]).
+//! The exact area of a cut sphere's faces (#22556): the per-face area ([`Body::face_area`]).
 
 use std::f64::consts::PI;
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{Body, BoolOp, FaceSurface, face_surface};
 
@@ -32,7 +32,7 @@ fn block(a: [f64; 3], b: [f64; 3]) -> Body {
 
 /// The summed exact area of the body's faces on a sphere; every one must have an exact area.
 fn sphere_area(b: &Body) -> f64 {
-    let faces: Vec<usize> = (0..b.record().faces.len()).filter(|&f| matches!(face_surface(b, f), Some(FaceSurface::Sphere { .. }))).collect();
+    let faces: Vec<usize> = (0..b.face_count()).filter(|&f| matches!(face_surface(b, f), Some(FaceSurface::Sphere { .. }))).collect();
     assert!(!faces.is_empty(), "no face on a sphere");
     faces.iter().map(|&f| ok(b.face_area(f)).unwrap_or_else(|| panic!("face {f} has no exact area"))).sum()
 }
@@ -95,7 +95,7 @@ fn a_face_has_the_same_area_on_a_ball_and_on_a_cavity() {
 fn a_face_area_is_kept_for_the_body_its_clones_and_moved_copies() {
     let notched = || cut(&block([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]), &ball());
     let body = notched();
-    let face = (0..body.record().faces.len())
+    let face = (0..body.face_count())
         .find(|&f| matches!(face_surface(&body, f), Some(FaceSurface::Sphere { .. })))
         .unwrap_or_else(|| panic!("no face on the ball"));
     assert!(!body.has_kept_face_area(face), "kept before it was measured");

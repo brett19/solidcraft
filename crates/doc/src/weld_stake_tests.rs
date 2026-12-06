@@ -11,7 +11,7 @@
 use std::f64::consts::{PI, TAU};
 
 use solidcraft_kernel::profiles::ProfileCurve;
-use solidcraft_kernel::{SmlibCheck, box_solid, validity};
+use solidcraft_kernel::{box_solid, validity};
 
 use super::*;
 use crate::weld_seam::Turn;
@@ -59,7 +59,7 @@ fn close(got: f64, want: f64) -> bool {
 
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 fn volume(b: &Body) -> f64 {

@@ -1,12 +1,13 @@
 //! Clean-up after operations: faces on one surface that meet along an edge become one face, and
-//! two edges on one curve meeting at a vertex nothing else uses become one edge. SMLib does it
-//! (`Brep::merge_faces`, its `SmBrep::RemoveTopologicalEdgesAndVertices`; its booleans do the
-//! same at their end), keeping apart the faces split on purpose along the body's split lines.
+//! two edges on one curve meeting at a vertex nothing else uses become one edge
+//! (`scx_stitch::merge_faces`), keeping apart the faces split on purpose along the body's split
+//! lines.
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::Brep;
-use solidcraft_geom::brep::eval::CurveEval;
+use std::collections::BTreeSet;
+
+use scx_brep::{EdgeId, FaceId};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::Result;
 use crate::body::Body;
@@ -52,124 +53,117 @@ pub(crate) fn on_split_line(pts: &[Vec3], keep: &[Vec<Vec3>]) -> bool {
     pts.iter().skip(1).all(|&q| point_on_line(q, first_line, first_tol) || keep.iter().any(|line| point_on_line(q, line, line_tol(line))))
 }
 
-/// Points along edge `e` of the record `b`: its ends and three inside, evenly in its parameter
-/// (the middle one at the middle of its interval).
-pub(crate) fn edge_points(b: &Brep, e: u32) -> Vec<Vec3> {
-    let Some(edge) = b.edges.get(e as usize) else { return Vec::new() };
-    curve_points(edge.parameters(), edge.interval)
+/// Points along edge `e` of `b`: its ends and three inside, evenly in its parameter (the
+/// middle one at the middle of its interval). A collapsed edge gives its one point.
+pub(crate) fn edge_points(b: &scx_brep::Brep, e: EdgeId) -> Vec<Vec3> {
+    let Some(edge) = b.edge(e) else { return Vec::new() };
+    match edge.shape() {
+        scx_brep::EdgeShape::Curve { curve, interval } => curve_points(curve, [interval.min(), interval.max()]),
+        _ => vec![v3(edge.start().point())],
+    }
 }
 
 /// [`edge_points`] of an edge on `curve` over `interval`.
-pub(crate) fn curve_points(curve: &solidcore_record::brep::Curve, interval: [f64; 2]) -> Vec<Vec3> {
-    let Ok(c) = CurveEval::new(curve) else { return Vec::new() };
+pub(crate) fn curve_points(curve: &scx_curve::Curve, interval: [f64; 2]) -> Vec<Vec3> {
     let [t0, t1] = interval;
-    (0..=4).filter_map(|k| c.point(t0 + (t1 - t0) * k as f64 / 4.0)).collect()
+    if !(t0.is_finite() && t1.is_finite()) {
+        return Vec::new();
+    }
+    (0..=4).map(|k| v3(curve.point(t0 + (t1 - t0) * k as f64 / 4.0))).filter(|p| p.is_finite()).collect()
 }
 
-/// Maps kept record edge indices into SMLib's edge order using `order`.
-/// Identity (`order.edges` and `order.pieces` empty) returns the record indices directly;
-/// otherwise every SMLib edge whose mapped canonical edge or split piece is kept is returned,
-/// sorted and deduplicated.
-pub(crate) fn smlib_edges_for_record(keep_record: &[usize], record_edge_count: usize, order: &solidcraft_smlib::history::Order) -> Vec<usize> {
-    if order.edges.is_empty() && order.pieces.is_empty() {
-        return keep_record.to_vec();
-    }
-    let mut wanted = vec![false; record_edge_count];
-    for &e in keep_record {
-        if let Some(slot) = wanted.get_mut(e) {
-            *slot = true;
-        }
-    }
-    let mut out = Vec::new();
-    for (smlib_edge, &rec_edge) in order.edges.iter().enumerate() {
-        if wanted.get(rec_edge).copied().unwrap_or(false) {
-            out.push(smlib_edge);
-        }
-    }
-    for piece in &order.pieces {
-        if wanted.get(piece.canonical).copied().unwrap_or(false) {
-            out.push(piece.edge);
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
+fn v3(p: scx_num::vector3d::Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
 }
 
 /// `body` with its faces on one surface merged and its edges on one curve joined, except along
 /// the lines in `keep` (its split lines, as Split Face made them): each face and edge of the
-/// result comes from those of `body` as SMLib's history says (a merged face from every face
+/// result comes from those of `body` as scx's changes say (a merged face from every face
 /// merged into it), over `[body]`.
+///
+/// `merge_faces` leaves alone an edge with a fin on a face not asked for, so the faces are
+/// merged in classes: faces joined across edges off the split lines are one group, and groups
+/// that meet along a split line are put in different classes, so no class holds both sides of
+/// a split edge. A split line inside one group (one that does not cut its face apart) is not
+/// kept.
 pub(crate) fn heal(body: &Body, keep: &[Vec<Vec3>]) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "heal");
-    // SMLib's heal, on solidcore's own form of the body.
-    let record = crate::native::shared_brep_record(body)?;
-    // Each edge along a split line, by its record edge index.
-    let mut kept_edges: Vec<usize> = Vec::new();
-    if !keep.is_empty() {
-        for e in 0..record.edges.len() {
-            let pts = edge_points(&record, e as u32);
-            if on_split_line(&pts, keep) {
-                kept_edges.push(e);
+    let held = body.scx_held()?;
+    let brep = held.brep();
+    let faces: Vec<FaceId> = brep.faces().map(|f| f.id()).collect();
+    let index = |f: FaceId| faces.binary_search(&f).ok();
+    // Each edge along a split line, with its two faces.
+    let mut kept: Vec<(usize, usize)> = Vec::new();
+    let mut parent: Vec<usize> = (0..faces.len()).collect();
+    for e in brep.edges() {
+        let fins: Vec<usize> = e.fins().filter_map(|f| index(f.face)).collect();
+        let [a, b] = fins.as_slice() else { continue };
+        if a == b {
+            continue;
+        }
+        if !keep.is_empty() && on_split_line(&edge_points(brep, e.id()), keep) {
+            kept.push((*a, *b));
+        } else {
+            let (ra, rb) = (find(&mut parent, *a), find(&mut parent, *b));
+            if let Some(slot) = parent.get_mut(ra.max(rb)) {
+                *slot = ra.min(rb);
             }
         }
     }
-    let tolerance = record.tolerance * 10.0;
-    let (healed, history) = crate::offset_backend::run_ordered("healing", body, None, |b, order| {
-        if let Some(order) = order {
-            let smlib_kept = smlib_edges_for_record(&kept_edges, record.edges.len(), order);
-            b.merge_faces_keeping_edges(&smlib_kept)
-        } else {
-            let mut kept_pts = Vec::with_capacity(kept_edges.len());
-            for &e in &kept_edges {
-                let pts = edge_points(&record, e as u32);
-                let Some(mid) = pts.get(2) else {
-                    return Err(solidcraft_smlib::Error::Argument);
-                };
-                kept_pts.push([mid.x, mid.y, mid.z]);
-            }
-            b.merge_faces(&kept_pts, tolerance)
+    let group: Vec<usize> = (0..faces.len()).map(|f| find(&mut parent, f)).collect();
+    // Groups that meet along a split line, then a colour per group with no two such alike.
+    let mut apart: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for (a, b) in kept {
+        let (Some(&ga), Some(&gb)) = (group.get(a), group.get(b)) else { continue };
+        if ga != gb {
+            apart.insert((ga, gb));
+            apart.insert((gb, ga));
         }
-    })?;
-    Ok(healed.with_checked_history(history, &crate::record::counts(&[body])).with_split_lines(body.splits.clone()))
+    }
+    let roots: BTreeSet<usize> = group.iter().copied().collect();
+    let mut colour: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for &g in &roots {
+        let taken: BTreeSet<usize> = apart.range((g, 0)..=(g, usize::MAX)).filter_map(|&(_, n)| colour.get(&n).copied()).collect();
+        let c = (0..).find(|c| !taken.contains(c)).unwrap_or(0);
+        colour.insert(g, c);
+    }
+    let classes = colour.values().copied().max().map_or(0, |m| m + 1);
+    let mut current: Option<(scx_brep::Brep, scx_brep::Changes)> = None;
+    for c in 0..classes {
+        let set: Vec<FaceId> = faces.iter().zip(&group).filter(|(_, g)| colour.get(*g) == Some(&c)).map(|(f, _)| *f).collect();
+        if set.len() < 2 {
+            continue;
+        }
+        let on = current.as_ref().map_or(brep, |(b, _)| b);
+        // Faces absorbed by an earlier class are gone; the survivors keep their ids.
+        let set: Vec<FaceId> = set.into_iter().filter(|f| on.face(*f).is_some()).collect();
+        let merged = crate::scx::with_cx(|cx| scx_stitch::merge_faces(on, &set, cx)).map_err(|e| crate::scx::failed("healing", e))?;
+        let done = merged.done;
+        current = Some(match current {
+            None => (done.body, done.changes),
+            Some((_, before)) => {
+                let changes = before.then(done.changes, &done.body, |o| o);
+                (done.body, changes)
+            }
+        });
+    }
+    let Some((healed, changes)) = current else {
+        return Ok(body.clone());
+    };
+    Ok(Body::held(crate::scx::made(healed, &changes, &[held])?).with_split_lines(body.splits.clone()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_smlib::history::{Order, Piece};
 
+    /// Regression test for #21834: `heal` and `offset_faces` succeed on a body with many
+    /// edges lying along split lines.
     #[test]
-    fn smlib_edges_for_record_handles_identity_permuted_and_split_pieces() {
-        // Identity order keeps record indices unchanged.
-        assert_eq!(smlib_edges_for_record(&[1, 4, 9], 12, &Order::default()), vec![1, 4, 9]);
-
-        // Permuted `order.edges` maps SMLib edge -> canonical record edge.
-        let permuted = Order { faces: Vec::new(), edges: vec![3, 0, 2, 1], pieces: Vec::new() };
-        assert_eq!(smlib_edges_for_record(&[0, 2], 4, &permuted), vec![1, 2]);
-
-        // Non-manifold split pieces map back to their shared SMLib edge once.
-        let with_pieces = Order {
-            faces: Vec::new(),
-            edges: vec![0, 1, 2],
-            pieces: vec![Piece { edge: 2, canonical: 2, faces: vec![0, 1] }, Piece { edge: 2, canonical: 3, faces: vec![2, 3] }],
-        };
-        assert_eq!(smlib_edges_for_record(&[3], 4, &with_pieces), vec![2]);
-        assert_eq!(smlib_edges_for_record(&[2, 3], 4, &with_pieces), vec![2]);
-    }
-
-    /// Regression test for #21834: `heal` and `offset_faces` succeed on a body with more than
-    /// `solidcraft_smlib::MAX_POINTS` (4096) edges lying along split lines instead of failing
-    /// with `SMLib healing: operation: invalid argument for SMLib`.
-    #[test]
-    fn heal_and_offset_face_handle_more_than_max_points_split_edges() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    fn heal_and_offset_face_handle_many_split_edges() {
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         use std::sync::Arc;
 
-        // Extrude a rectangle whose y=0 and y=10 sides are each broken into 1,025 collinear
-        // segments: 4 * 1,025 = 4,100 horizontal edges (> MAX_POINTS = 4,096) lie on just four
-        // 2-point straight lines, so `on_split_line` and `offset_faces` stay fast while exercising
-        // a > 4,096 kept-edge list through both `heal` and `offset_faces`.
         let segs = 1_025usize;
         let len = segs as f64;
         let w = 10.0_f64;
@@ -184,9 +178,6 @@ mod tests {
         let bar = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&ring2), holes: vec![] }], 0.0, h).unwrap().remove(0);
         assert_eq!(bar.edge_count(), (segs * 2 + 2) * 3);
 
-        // Four straight split lines covering all 4,100 horizontal edges along y=0 and y=w, plus
-        // one vertical seam at x=500 on y=0 (4,101 kept edges > MAX_POINTS = 4,096) so the test
-        // verifies both that > 4,096 kept edges succeed and that a kept coplanar seam stays split.
         let keep = vec![
             vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(len, 0.0, 0.0)],
             vec![Vec3::new(0.0, 0.0, h), Vec3::new(len, 0.0, h)],
@@ -194,15 +185,12 @@ mod tests {
             vec![Vec3::new(0.0, w, h), Vec3::new(len, w, h)],
             vec![Vec3::new(500.0, 0.0, 0.0), Vec3::new(500.0, 0.0, h)],
         ];
-        assert!(segs * 4 + 1 > solidcraft_smlib::MAX_POINTS);
 
-        // Direct heal with 4,101 kept split-line edges succeeds: unkept vertical coplanar seams
-        // merge (2054 -> 7 faces), while the kept vertical split at x=500 on y=0 stays apart.
+        // Unkept vertical coplanar seams merge, while the kept vertical split at x=500 on y=0
+        // stays apart.
         let healed = heal(&bar, &keep).unwrap();
         assert_eq!(healed.face_count(), 7);
 
-        // Offset Face on the x=0 end face triggers `boolean_record::healed` with `body.split_keep()`:
-        // moving x=0 outward by +2 mm succeeds and increases volume from len*w*h to (len+2)*w*h.
         let with_splits = bar.with_split_lines(Some(Arc::new(keep)));
         let raised = crate::offset_faces(&with_splits, &[Vec3::new(0.0, w * 0.5, h * 0.5)], 2.0).unwrap();
         assert_eq!(raised.face_count(), 7);

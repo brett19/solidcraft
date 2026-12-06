@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use solidcore_record::brep::{Loop, OrientedEdge};
 use solidcraft_doc::drawing::{self, Drawing};
 use solidcraft_doc::{Document, Feature, FeatureKind, Operation};
 
@@ -2609,22 +2608,17 @@ fn select_edge_loop(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let state = s.world_state()?;
     let body = state.body(&name).ok_or_else(|| bad(CMD, format!("no body `{name}`")))?;
-    let record = body.body.record();
-    if record.faces.is_empty() {
+    let topo = body.body.topology();
+    if topo.face_count() == 0 {
         return Err(bad(CMD, format!("`{name}` is a mesh body: it has no edge loops")));
     }
-    let wanted = u32::try_from(edge).ok().filter(|_| edge < record.edges.len()).ok_or_else(|| bad(CMD, format!("no edge {edge} of `{name}`")))?;
+    let wanted = u32::try_from(edge).ok().filter(|_| edge < topo.edge_count()).ok_or_else(|| bad(CMD, format!("no edge {edge} of `{name}`")))?;
     // Each face's loop that runs along the edge (a face holds an edge in one loop; a seam twice in it).
-    let loops: Vec<(usize, &[OrientedEdge])> = record
-        .faces
+    let face_loops: Vec<Vec<Vec<(u32, bool)>>> = (0..topo.face_count()).map(|f| topo.face_edge_loops(f).unwrap_or_default()).collect();
+    let loops: Vec<(usize, &[(u32, bool)])> = face_loops
         .iter()
         .enumerate()
-        .filter_map(|(f, face)| {
-            face.loops.iter().find_map(|l| match l {
-                Loop::Edges { edges } if edges.iter().any(|u| u.edge == wanted) => Some((f, edges.as_slice())),
-                _ => None,
-            })
-        })
+        .filter_map(|(f, face)| face.iter().find(|edges| edges.iter().any(|u| u.0 == wanted)).map(|edges| (f, edges.as_slice())))
         .collect();
     let chosen = match request.face {
         Some(face) => {
@@ -2633,7 +2627,7 @@ fn select_edge_loop(s: &mut Session, p: &Value) -> Result<Value> {
         None => loops
             .iter()
             .max_by_key(|(f, _)| {
-                let several_loops = record.faces.get(*f).is_some_and(|face| face.loops.len() > 1);
+                let several_loops = topo.face_loops(*f).is_some_and(|l| l.len() > 1);
                 (body.body.planar_face(*f).is_some(), several_loops, std::cmp::Reverse(*f))
             })
             .ok_or_else(|| bad(CMD, format!("edge {edge} of `{name}` bounds no face")))?,
@@ -2641,7 +2635,7 @@ fn select_edge_loop(s: &mut Session, p: &Value) -> Result<Value> {
     let (face, used) = *chosen;
     let mut edges: Vec<usize> = Vec::new();
     for u in used {
-        let e = u.edge as usize;
+        let e = u.0 as usize;
         if !edges.contains(&e) {
             edges.push(e);
         }
@@ -2758,15 +2752,15 @@ fn select_parallel_edges(s: &mut Session, p: &Value) -> Result<Value> {
     if body.body.is_mesh() {
         return Err(bad(CMD, format!("`{name}` is a mesh body: parallel edges are found on solid bodies")));
     }
-    let rec = body.body.record();
-    if rec.edges.len() > 100_000 {
+    let rec = &body.body;
+    if rec.edge_count() > 100_000 {
         return Err(bad(CMD, "the body has more than 100,000 edges"));
     }
-    if index >= rec.edges.len() {
+    if index >= rec.edge_count() {
         return Err(bad(CMD, format!("`{name}` has no edge {index}")));
     }
     let line = crate::kernel::edge_line(rec, index).ok_or_else(|| bad(CMD, format!("edge {index} of `{name}` is not straight")))?;
-    let items: Vec<Sel> = (0..rec.edges.len())
+    let items: Vec<Sel> = (0..rec.edge_count())
         .filter_map(|i| {
             let edge = crate::kernel::edge_line(rec, i)?;
             crate::kernel::directions_parallel(edge.direction, line.direction, crate::kernel::PARALLEL_ANGLE).then(|| Sel::Edge {
@@ -2898,37 +2892,47 @@ fn select_boundary(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let state = s.world_state()?;
     let body = state.body(&name).ok_or_else(|| bad(CMD, format!("no body `{name}`")))?;
-    let record = body.body.record();
-    if record.faces.is_empty() {
+    let topo = body.body.topology();
+    if topo.face_count() == 0 {
         return Err(bad(CMD, format!("`{name}` is a mesh body: it has no edge topology")));
     }
     let face_set = faces.is_some();
     let set: BTreeSet<usize> = match faces {
         Some(f) if f.is_empty() => return Err(bad(CMD, "faces is empty")),
-        Some(f) => match f.iter().find(|i| **i >= record.faces.len()) {
+        Some(f) => match f.iter().find(|i| **i >= topo.face_count()) {
             Some(i) => return Err(bad(CMD, format!("no face {i} of `{name}`"))),
             None => f,
         },
-        None => (0..record.faces.len()).collect(),
+        None => (0..topo.face_count()).collect(),
     };
+    // Each face's loops as stored, a loop of one vertex kept empty so loop numbers stay the body's.
+    let face_loops: Vec<Vec<Vec<u32>>> = (0..topo.face_count())
+        .map(|f| {
+            topo.face_loops(f)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|l| match l {
+                    solidcraft_kernel::topology::TopoLoop::Edges(edges) => edges.into_iter().map(|(e, _)| e).collect(),
+                    solidcraft_kernel::topology::TopoLoop::Vertex(_) => Vec::new(),
+                })
+                .collect()
+        })
+        .collect();
     // Every use of an edge in the set's loops: (face, loop, place in the loop). One use is the
     // boundary; two are an edge between two faces of the set, or a seam of one face.
     let mut uses: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
     for f in &set {
-        for (l, lp) in record.faces.get(*f).map(|face| face.loops.as_slice()).unwrap_or_default().iter().enumerate() {
-            if let Loop::Edges { edges } = lp {
-                for (i, u) in edges.iter().enumerate() {
-                    uses.entry(u.edge as usize).or_default().push((*f, l, i));
-                }
+        for (l, edges) in face_loops.get(*f).map(Vec::as_slice).unwrap_or_default().iter().enumerate() {
+            for (i, e) in edges.iter().enumerate() {
+                uses.entry(*e as usize).or_default().push((*f, l, i));
             }
         }
     }
-    let loops = boundary_walks(record, &uses);
+    let loops = boundary_walks(&face_loops, &uses);
     if loops.is_empty() {
         return Err(bad(CMD, if face_set { format!("the faces of `{name}` have no boundary") } else { format!("`{name}` has no free edges") }));
     }
-    // A face's first loop is its outer loop (SMLib's form, which every B-rep body is imported
-    // into); a walk made only of inner loops' edges goes round a hole or an island of the set.
+    // A face's first loop is its outer loop (scx keeps the outer loop first); a walk made only of inner loops' edges goes round a hole or an island of the set.
     let is_hole = |walk: &Vec<usize>| walk.iter().all(|e| uses.get(e).and_then(|u| u.first()).is_some_and(|(_, l, _)| *l > 0));
     let keep_holes = !face_set || request.holes.unwrap_or(false);
     let (kept, left): (Vec<Vec<usize>>, Vec<Vec<usize>>) = loops.into_iter().partition(|walk| keep_holes || !is_hole(walk));
@@ -2959,12 +2963,9 @@ fn select_boundary(s: &mut Session, p: &Value) -> Result<Value> {
 /// followed by the next use round its face's loop; where that edge is inside the set, the walk
 /// crosses to the edge's other use and goes on round that face's loop. So two loops that only
 /// meet at a vertex are two walks. `uses` holds every use of an edge in the set's loops.
-fn boundary_walks(record: &solidcore_record::brep::Brep, uses: &BTreeMap<usize, Vec<(usize, usize, usize)>>) -> Vec<Vec<usize>> {
-    let loop_of = |f: usize, l: usize| match record.faces.get(f).and_then(|face| face.loops.get(l)) {
-        Some(Loop::Edges { edges }) => edges.as_slice(),
-        _ => &[],
-    };
-    let edge_at = |(f, l, i): (usize, usize, usize)| loop_of(f, l).get(i).map(|u| u.edge as usize);
+fn boundary_walks(face_loops: &[Vec<Vec<u32>>], uses: &BTreeMap<usize, Vec<(usize, usize, usize)>>) -> Vec<Vec<usize>> {
+    let loop_of = |f: usize, l: usize| face_loops.get(f).and_then(|face| face.get(l)).map(Vec::as_slice).unwrap_or_default();
+    let edge_at = |(f, l, i): (usize, usize, usize)| loop_of(f, l).get(i).map(|e| *e as usize);
     let next = |(f, l, i): (usize, usize, usize)| (f, l, (i + 1) % loop_of(f, l).len().max(1));
     // Every step moves to another use, so a walk takes at most this many.
     let limit = uses.values().map(Vec::len).sum::<usize>() + 1;
@@ -3313,7 +3314,7 @@ fn reorder_features(
 /// without parsing the name; or, for an edge with no name, its pick point exactly, the only key
 /// such a reference has (docs/design/persistent-naming-proposal.md, change 1). Two picks are the
 /// same edge when they name the same edge, never by how near their points are.
-fn edge_token(names: &[String], k: usize, point: solidcore_record::Vec3) -> String {
+fn edge_token(names: &[String], k: usize, point: solidcraft_values::Vec3) -> String {
     match names.get(k).filter(|n| !n.is_empty()) {
         Some(name) => format!("name{}:{name}", name.len()),
         None => format!("point:{},{},{}", point.x.to_bits(), point.y.to_bits(), point.z.to_bits()),

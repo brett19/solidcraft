@@ -1,32 +1,24 @@
-//! A body held in its own kernel's form ([`HeldBody`]), the record made from it only when
-//! something asks for the record.
+//! A body held in its own kernel's form ([`HeldBody`]).
 //!
-//! A kernel's result can stay in that kernel: the router keeps it behind the body handle, and
-//! the record (`solidcore_record::brep::Brep`) is made from it ([`HeldBody::export`]) the first
-//! time a caller reads the record. Every such read is counted by the router, by where it was
-//! asked from, so a measurement shows which callers still need the record of a body that
-//! another kernel holds.
+//! A kernel's result stays in that kernel: the router keeps it behind the body handle and asks
+//! the kernel for whatever a caller needs of it.
 //!
 //! What a viewport needs of a body, the kernel answers itself on its own form: its box, its
 //! triangles ([`HeldBody::tessellate`]), the faces a ray meets and which side of the body a
 //! point is ([`HeldBody::ray`], [`HeldBody::classify`]). Each answer is optional: a kernel
-//! that gives `None` has the router read the record and answer as for a solidcore body. A
-//! kernel that gives its topology names faces by its own ids in the rays and points it answers,
-//! and the router numbers them into the record's order; the triangles' faces and edges are
-//! numbered as in the record the body exports, so a pick names the face the record has, should
-//! the record be made later (to store the pick, say).
+//! that gives `None` leaves the query unanswered. A kernel that gives its topology names faces
+//! by its own ids in the rays and points it answers, and the router numbers them into its
+//! canonical order.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::brep::history::{EdgeOrigin, FaceProv};
-use solidcore_record::brep::{Curve, Surface};
 
-use crate::{BackendError, BackendId, ClassifiedPoint, Exported, FaceHit};
+use crate::history::{EdgeOrigin, FaceProv};
+use crate::{BackendError, BackendId, ClassifiedPoint, FaceHit};
 
 /// A held body's triangles ([`HeldBody::tessellate`]): what a viewport draws and picks. A
 /// kernel that gives its topology ([`HeldBody::topology`]) names faces by its own ids and gives
-/// each edge polyline's id ([`HeldMesh::edge_ids`]), and the router numbers them into the
-/// record's order; one that gives no topology numbers faces and lists edges as the record it
-/// exports does.
+/// each edge polyline's id ([`HeldMesh::edge_ids`]), and the router numbers them into its
+/// canonical order; one that gives no topology numbers faces and lists edges in that order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeldMesh {
     /// Vertex positions.
@@ -42,7 +34,7 @@ pub struct HeldMesh {
     /// Per edge, the faces it bounds (one or two).
     pub edge_faces: Vec<Vec<u64>>,
     /// Per edge, its id in the kernel's topology, for a kernel that gives one (every edge of
-    /// the body, each once, in any order). Empty: the edges are in the record's order.
+    /// the body, each once, in any order). Empty: the edges are in canonical order.
     pub edge_ids: Vec<u64>,
     /// Per edge: a seam between two pieces of one smooth surface, not drawn. Empty: none is.
     pub seams: Vec<bool>,
@@ -54,7 +46,7 @@ pub struct HeldMesh {
 
 /// A held body's topology in its kernel's own ids ([`HeldBody::topology`]): which faces, edges
 /// and vertices it has and how they bound each other, with no geometry. The router numbers it
-/// into the record's canonical order (`docs/native-brep.md`, "Canonical order") by walking it,
+/// into canonical order (`docs/native-brep.md`, "Canonical order") by walking it,
 /// so a kernel's ids and the order of these lists never reach a name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldTopology {
@@ -110,7 +102,7 @@ pub struct HeldEdge {
 /// The history of the operation that made a held body, in kernel ids ([`HeldBody::history`]):
 /// each face and edge of the body by its id in [`HeldBody::topology`], with what it came from.
 /// Origins name the operands' faces and edges by the operands' own ids: a held operand's ids in
-/// its kernel's topology, a solidcore operand's its record indices. The router renumbers it all
+/// its kernel's topology, any other operand's its canonical indices. The router renumbers it all
 /// into canonical indices through the walk of each body's topology, so no kernel's ids reach a
 /// name. An origin's id must fit a `usize`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -180,47 +172,6 @@ pub trait HeldCurve: Send + Sync + std::fmt::Debug {
     fn kind(&self) -> HeldCurveKind {
         HeldCurveKind::Other
     }
-
-    /// The curve's exact definition over the edge, in the exchange form a body crosses kernels
-    /// in ([`crate::ExactEdge`]'s curves): what projecting the edge exactly onto a sketch plane
-    /// reads. The default, `None`, has the router read the record for it.
-    fn exact(&self) -> Option<EdgeExact> {
-        None
-    }
-}
-
-/// An edge's curve, exactly, in the exchange form ([`HeldCurve::exact`], and the router's
-/// `Body::edge_exact` for any body).
-#[derive(Clone, Debug, PartialEq)]
-pub struct EdgeExact {
-    /// What the curve is: a line, circle, ellipse, B-spline or NURBS curve, by its own numbers.
-    pub curve: Curve,
-    /// The B-spline or NURBS curve the kernel takes the edge's parameter on, when that is not
-    /// `curve`'s own (a circle held as a rational B-spline): `interval` is in its parameter then.
-    /// `None`: `interval` is in `curve`'s own parameter.
-    pub form: Option<Curve>,
-    /// The edge's interval, min < max, from its start vertex (at min) to its end vertex.
-    pub interval: [f64; 2],
-}
-
-impl EdgeExact {
-    /// The curve `interval` is in the parameter of: `form` when given, else `curve`.
-    pub fn parameters(&self) -> &Curve {
-        self.form.as_ref().unwrap_or(&self.curve)
-    }
-}
-
-/// A face's surface, exactly, in the exchange form ([`HeldBody::face_exact`], and the router's
-/// `Body::face_exact` for any body): what comparing a free-form face with another reads.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FaceExact {
-    /// What the surface is: a plane, cylinder, B-spline or NURBS surface, a blend, by its own
-    /// numbers.
-    pub surface: Surface,
-    /// The B-spline or NURBS surface the kernel takes the face's parameters on, when that is not
-    /// `surface`'s own (a cylinder held as a rational B-spline, a blend's own net). `None`: the
-    /// face is parameterised on `surface`.
-    pub form: Option<Surface>,
 }
 
 /// A held body's volume, area and centre, as its kernel integrates them on its exact faces
@@ -240,8 +191,12 @@ pub struct HeldMass {
 pub enum Validity {
     /// The body passes: every face, edge and vertex holds together within its tolerances.
     Valid,
-    /// The body fails, and why, in the check's own words (the tests that failed).
+    /// The body fails, and why, in the check's own words (the tests that failed): one line per
+    /// finding, `Kind: detail`, so a caller can compare the kinds with an operand's.
     Invalid(String),
+    /// The body passes, with a warning: what the check could not decide (its budget ran out, a
+    /// test it left open), or a finding that does not fail a body. The warning names them.
+    Warned(String),
 }
 
 /// What splits a body a kernel holds ([`HeldKernel::split_faces`], [`HeldKernel::split_body`],
@@ -336,68 +291,81 @@ pub enum HeldCurveKind {
     Other,
 }
 
+/// Another kernel's body handed to scx ([`HeldBody::to_scx`]).
+#[cfg(feature = "scx")]
+#[derive(Debug)]
+pub struct ScxTakeover {
+    /// The body as scx holds it.
+    pub body: scx_brep::Brep,
+    /// Each face of the original body, by its id there, with the scx face it became.
+    pub faces: Vec<(u64, scx_brep::FaceId)>,
+    /// Each edge of the original body, by its id there, with the scx edge it became.
+    pub edges: Vec<(u64, scx_brep::EdgeId)>,
+}
+
 /// A body a kernel holds in its own form, object-safe so the router can keep any kernel's body
 /// behind one handle.
 pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
     /// The kernel holding the body.
     fn backend(&self) -> BackendId;
 
-    /// The body as a record in canonical order, with the history that made it. Called once per
-    /// body at most: the router keeps what it gives.
-    fn export(&self) -> Result<Exported, BackendError>;
-
     /// The body's own form, for the kernel's adapter to find its own type again.
     fn as_any(&self) -> &dyn std::any::Any;
 
+    /// The body handed to scx, for an operation this body's kernel does not take: scx's body,
+    /// with each of this body's face and edge ids paired with the scx id it became, so the
+    /// operation's history names this body's faces as they were. `None`: the kernel cannot hand
+    /// its bodies to scx, and the router refuses the operation as unsupported. scx's own bodies
+    /// give `None` (there is nothing to hand over). Only with the `scx` feature.
+    #[cfg(feature = "scx")]
+    fn to_scx(&self) -> Option<Result<ScxTakeover, BackendError>> {
+        None
+    }
+
     /// The body's tight box, `[min, max]`: the exact box of its faces, edges and vertices, as
     /// an exact measure of the body gives it (a box worked out from control points is not
-    /// tight). `None`: the router measures the record's.
+    /// tight). `None`: not answered.
     fn bounds(&self) -> Option<[[f64; 3]; 2]> {
         None
     }
 
     /// The body's tolerance (mm): how far apart two of its points may be and still be one, as
-    /// the record it exports holds it. `None`: the router reads the record's.
+    /// the kernel holds it. `None`: not answered.
     fn tolerance(&self) -> Option<f64> {
         None
     }
 
-    /// How many faces and edges the body has, numbered as in its record. `None`: the router
-    /// counts the record's.
+    /// How many faces and edges the body has. `None`: not answered.
     fn counts(&self) -> Option<(usize, usize)> {
         None
     }
 
-    /// Whether the body is a sheet: an edge of it bounds one face only. `None`: the router reads
-    /// the record's edges.
+    /// Whether the body is a sheet: an edge of it bounds one face only. `None`: not answered.
     fn is_sheet(&self) -> Option<bool> {
         None
     }
 
     /// The body's triangles, no facet standing off its surface by more than `chord` (mm), nor
-    /// turning more than `angle` (radians) where one is given. `None`: the router meshes the
-    /// record.
+    /// turning more than `angle` (radians) where one is given. `None`: not answered.
     fn tessellate(&self, _chord: f64, _angle: Option<f64>) -> Option<Result<HeldMesh, BackendError>> {
         None
     }
 
     /// The faces the ray from `origin` along `direction` meets, nearest first. A kernel that
     /// gives its topology ([`HeldBody::topology`]) names each face by its id there, which the
-    /// router numbers; one that gives none, by its index in the record it exports. `None`: the
-    /// router asks the record.
+    /// router numbers; one that gives none, by its canonical index. `None`: not answered.
     fn ray(&self, _origin: [f64; 3], _direction: [f64; 3]) -> Option<Result<Vec<FaceHit>, BackendError>> {
         None
     }
 
     /// Where `point` is: in the material, outside it, or on a face within the body's
-    /// tolerance, the face named as [`HeldBody::ray`] names it. `None`: the router asks the
-    /// record.
+    /// tolerance, the face named as [`HeldBody::ray`] names it. `None`: not answered.
     fn classify(&self, _point: [f64; 3]) -> Option<Result<ClassifiedPoint, BackendError>> {
         None
     }
 
     /// The body's topology in the kernel's own ids, which the router numbers into canonical
-    /// order with no record. `None`: the router reads the record's.
+    /// order. `None`: not answered.
     fn topology(&self) -> Option<Result<HeldTopology, BackendError>> {
         None
     }
@@ -408,60 +376,51 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
         None
     }
 
-    /// The surface face `face` (its id in [`HeldBody::topology`]) lies on. `None`: the router
-    /// reads the record's.
+    /// The surface face `face` (its id in [`HeldBody::topology`]) lies on. `None`: not answered.
     fn face_surface(&self, _face: u64) -> Option<Result<HeldSurface, BackendError>> {
         None
     }
 
-    /// Where vertex `vertex` (its id in [`HeldBody::topology`]) is. `None`: the router reads the
-    /// record's.
+    /// Where vertex `vertex` (its id in [`HeldBody::topology`]) is. `None`: not answered.
     fn vertex_point(&self, _vertex: u64) -> Option<Result<[f64; 3], BackendError>> {
         None
     }
 
     /// The plane face `face` (its id in [`HeldBody::topology`]) lies on, with its frame, when the
     /// face is flat: a plane, or a B-spline face the kernel finds flat. `Some(Ok(None))`: the face
-    /// is not flat. `None`: the router reads the record's.
+    /// is not flat. `None`: not answered.
     fn face_plane(&self, _face: u64) -> Option<Result<Option<HeldPlane>, BackendError>> {
         None
     }
 
-    /// The curve edge `edge` (its id in [`HeldBody::topology`]) runs on, over the edge. `None`:
-    /// the router reads the record's.
+    /// The curve edge `edge` (its id in [`HeldBody::topology`]) runs on, over the edge. `None`: not answered.
     fn edge_curve(&self, _edge: u64) -> Option<Result<Box<dyn HeldCurve>, BackendError>> {
         None
     }
 
     /// The body in the kernel's own serialised form, for the model cache: what the same version
     /// of the kernel reads back as this body exactly, its faces, edges and vertices numbered as
-    /// they are. `None`: the router stores the body's record.
+    /// they are. `None`: not stored.
     fn store(&self) -> Option<Result<StoredBody, BackendError>> {
-        None
-    }
-
-    /// The surface face `face` (its id in [`HeldBody::topology`]) lies on, exactly, in the
-    /// exchange form. `None`: the router reads the record's.
-    fn face_exact(&self, _face: u64) -> Option<Result<FaceExact, BackendError>> {
         None
     }
 
     /// Which way face `face` (its id in [`HeldBody::topology`]) faces: `true` when its normal
     /// out of the material, as the body uses the face, is the normal of the surface
-    /// [`HeldBody::face_exact`] gives (`FaceExact::surface`, by its own parameters), `false`
-    /// when it is the reverse. `None`: the router reads the record's.
+    /// the kernel's own surface of the face gives, by its own parameters, `false`
+    /// when it is the reverse. `None`: not answered.
     fn face_sense(&self, _face: u64) -> Option<Result<bool, BackendError>> {
         None
     }
 
     /// Edge `edge`'s tolerance (mm): how far its curve may stand off the faces it bounds and its
-    /// vertices, as the record it exports holds it. `None`: the router reads the record's.
+    /// vertices, as the kernel holds it. `None`: not answered.
     fn edge_tolerance(&self, _edge: u64) -> Option<Result<f64, BackendError>> {
         None
     }
 
     /// Vertex `vertex`'s tolerance (mm): how far the edges that meet there may end from its point,
-    /// as the record it exports holds it. `None`: the router reads the record's.
+    /// as the kernel holds it. `None`: not answered.
     fn vertex_tolerance(&self, _vertex: u64) -> Option<Result<f64, BackendError>> {
         None
     }
@@ -469,15 +428,13 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
     /// The body moved by the rigid motion `matrix` (4x4, by columns: rotation, then translation),
     /// held by the kernel: every face, edge and vertex where the move took it, numbered as they
     /// are here, so the move's history is the identity. A kernel gives it only when it moves the
-    /// body exactly (a placed copy of a part reads as the part read, moved). `None`: the router
-    /// moves the record.
+    /// body exactly (a placed copy of a part reads as the part read, moved). `None`: not moved.
     fn moved(&self, _matrix: [[f64; 4]; 4]) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// The body's volume, area and centre, integrated by its kernel on its exact faces: what
-    /// measuring the body reads. `None`: the router integrates the record's (a fallback for a
-    /// kernel outside solidcore).
+    /// measuring the body reads. `None`: not answered.
     fn mass(&self) -> Option<Result<HeldMass, BackendError>> {
         None
     }
@@ -487,7 +444,7 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
     /// [`HeldTopology`] id (`None`: the whole body; a kernel may check the whole body anyway).
     /// `rigor`: the rigor the work runs at (the session's), as the kernel builds at it; the full
     /// check runs either way, and nothing is refused for want of a proof ([`HeldBody::prove`]).
-    /// `None`: the router checks the record.
+    /// `None`: not checked.
     fn check(&self, _faces: Option<&[u64]>, _rigor: Rigor) -> Option<Result<Validity, BackendError>> {
         None
     }
@@ -505,21 +462,27 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
 
 /// A kernel whose bodies the router holds in their own form ([`HeldBody`]), object-safe, so the
 /// composition root can hand the router a kernel whose types the router never names: the way a
-/// kernel built outside this tree makes bodies. Each operation is optional: `None` has the router
-/// run solidcore's, as for a kernel that does not take it.
+/// kernel built outside this tree makes bodies. Each operation is optional: `None` means the
+/// kernel does not take it.
 pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// The kernel's name, as the bodies it holds give it ([`HeldBody::backend`]).
     fn backend(&self) -> BackendId;
 
-    /// A primitive solid, held by the kernel. `None`: the router builds solidcore's.
+    /// A body scx holds, taken over by this kernel, for an operation routed to it. `None`: the
+    /// kernel cannot take scx's bodies. Only with the `scx` feature.
+    #[cfg(feature = "scx")]
+    fn from_scx(&self, _body: &scx_brep::Brep) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
+        None
+    }
+
+    /// A primitive solid, held by the kernel. `None`: the kernel does not take it.
     fn primitive(&self, _p: &crate::Primitive) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// `a` with `b` by `op`, both bodies this kernel holds, held by it; `Ok(None)` when nothing
     /// is left. The result gives its history over `[a, b]` ([`HeldBody::history`], origins in
-    /// the operands' own ids), which the router renumbers and checks. `None`: the router runs
-    /// solidcore's boolean on the operands' records.
+    /// the operands' own ids), which the router renumbers and checks. `None`: the kernel does not take it.
     fn boolean(
         &self,
         _a: &dyn HeldBody,
@@ -531,7 +494,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// Constant-radius rounds of the edges of `body` (a body this kernel holds) nearest `edges`,
     /// turning at side edges as `turn` says, held by this kernel, with its history over `[body]`.
-    /// `None`: the router runs solidcore's.
+    /// `None`: the kernel does not take it.
     fn fillet(
         &self,
         _body: &dyn HeldBody,
@@ -544,7 +507,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// [`HeldKernel::fillet`], with the picks whose edges are gone: where some rounds overflow
     /// their faces those are built first, and a picked edge one of them removes whole is not
-    /// rounded; those picks come back with the body. `None`: the router runs solidcore's.
+    /// rounded; those picks come back with the body. `None`: the kernel does not take it.
     fn fillet_removing(
         &self,
         _body: &dyn HeldBody,
@@ -556,7 +519,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// Each edge of `body` nearest `edges` rounded at its own radius (`radii` in `edges`'
-    /// order), in one blend, held by this kernel. `None`: the router runs solidcore's.
+    /// order), in one blend, held by this kernel. `None`: the kernel does not take it.
     fn fillet_each(
         &self,
         _body: &dyn HeldBody,
@@ -569,7 +532,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// A chamfer of the edges of `body` nearest `edges` with different setbacks on their two
     /// faces: `d1` along the first face (the one facing up most, the other with `flip`), the
-    /// second as `side` says. `None`: the router runs solidcore's.
+    /// second as `side` says. `None`: the kernel does not take it.
     fn chamfer_sides(
         &self,
         _body: &dyn HeldBody,
@@ -583,7 +546,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// Constant-radius rounds of the edges of `body` nearest `edges`, set back from the corners at
     /// the vertices nearest each point of `setbacks` by its distance, with a patch between the
-    /// rounds there; held by this kernel. `None`: the router runs solidcore's.
+    /// rounds there; held by this kernel. `None`: the kernel does not take it.
     fn fillet_setback(
         &self,
         _body: &dyn HeldBody,
@@ -595,7 +558,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// [`HeldKernel::chamfer`], and where a single concave chamfer runs off the flat face it rolls
-    /// on, that face carried on. `None`: the router runs solidcore's.
+    /// on, that face carried on. `None`: the kernel does not take it.
     fn chamfer_carrying_face(
         &self,
         _body: &dyn HeldBody,
@@ -606,7 +569,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// [`HeldKernel::chamfer_sides`], carrying a flat face on as
-    /// [`HeldKernel::chamfer_carrying_face`]. `None`: the router runs solidcore's.
+    /// [`HeldKernel::chamfer_carrying_face`]. `None`: the kernel does not take it.
     fn chamfer_sides_carrying_face(
         &self,
         _body: &dyn HeldBody,
@@ -619,35 +582,32 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// An equal chamfer of the edges of `body` (a body this kernel holds) nearest `edges`, held by
-    /// this kernel, with its history over `[body]`. `None`: the router runs solidcore's.
+    /// this kernel, with its history over `[body]`. `None`: the kernel does not take it.
     fn chamfer(&self, _body: &dyn HeldBody, _edges: &[crate::Vec3], _distance: f64) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// `body` (a body this kernel holds) hollowed to `thickness`, open at the faces nearest
-    /// `open`, held by this kernel, with its history over `[body]`. `None`: the router runs
-    /// solidcore's.
+    /// `open`, held by this kernel, with its history over `[body]`. `None`: the kernel does not take it.
     fn shell(&self, _body: &dyn HeldBody, _open: &[crate::Vec3], _thickness: f64) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// A sheet `body` (a body this kernel holds) thickened to `thickness`, to one side or both
-    /// (`symmetric`), held by this kernel with its history over `[body]`. `None`: the router runs
-    /// solidcore's.
+    /// (`symmetric`), held by this kernel with its history over `[body]`. `None`: the kernel does not take it.
     fn thicken(&self, _body: &dyn HeldBody, _thickness: f64, _symmetric: bool) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// The faces of `body` nearest `at` moved `distance` along their normals, held by this kernel
-    /// with its history over `[body]`. `None`: the router runs solidcore's.
+    /// with its history over `[body]`. `None`: the kernel does not take it.
     fn offset_faces(&self, _body: &dyn HeldBody, _at: &[crate::Vec3], _distance: f64) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// The face of `body` nearest `at` with its support turned by `angle` (radians) about the
     /// axis through `origin` along `axis`, then moved by `translate`; the faces round it stay on
-    /// their own supports. Held by this kernel with its history over `[body]`. `None`: the
-    /// router runs solidcore's.
+    /// their own supports. Held by this kernel with its history over `[body]`. `None`: the kernel does not take it.
     #[allow(clippy::too_many_arguments)]
     fn transform_face(
         &self,
@@ -663,7 +623,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// The faces of `body` nearest `faces` tilted by `angle` (radians) about their line on the
     /// `neutral` plane, leaning in going along `pull`. Held by this kernel with its history over
-    /// `[body]`. `None`: the router runs solidcore's.
+    /// `[body]`. `None`: the kernel does not take it.
     fn draft(
         &self,
         _body: &dyn HeldBody,
@@ -677,7 +637,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// `region` on `plane` swept along `path` as `options` say, held by this kernel, with its
     /// history over no operands (the faces swept from the profile's segments, the caps).
-    /// `None`: the router runs solidcore's.
+    /// `None`: the kernel does not take it.
     fn sweep(
         &self,
         _plane: &crate::Plane,
@@ -689,7 +649,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// `region` on `plane` swept along `helix`, held by this kernel, with its history over no
-    /// operands. `None`: the router runs solidcore's.
+    /// operands. `None`: the kernel does not take it.
     fn sweep_helix(
         &self,
         _plane: &crate::Plane,
@@ -700,14 +660,13 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// A loft through closed planar `sections` with holes (each a region on its plane), held by
-    /// this kernel, with its history over no operands. `None`: the router runs solidcore's.
+    /// this kernel, with its history over no operands. `None`: the kernel does not take it.
     fn loft_regions(&self, _sections: &[(crate::Plane, crate::Region2)]) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
     /// A loft from the loop `section` on `plane` to `apex` off it, guided by `rails` fitted as
-    /// `fit`, held by this kernel, with its history over no operands. `None`: the router runs
-    /// solidcore's.
+    /// `fit`, held by this kernel, with its history over no operands. `None`: the kernel does not take it.
     fn loft_to_point(
         &self,
         _plane: &crate::Plane,
@@ -720,7 +679,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// [`HeldKernel::loft_to_point`] closing in a dome: the walls reach `apex` tangent to the
-    /// plane through it parallel to the section's. `None`: the router runs solidcore's.
+    /// plane through it parallel to the section's. `None`: the kernel does not take it.
     fn loft_to_point_tangent(
         &self,
         _plane: &crate::Plane,
@@ -731,8 +690,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// A loft through `sections` (each a loop on its plane), guided by `rails` fitted as `fit`
-    /// says, held by this kernel, with its history over no operands. `None`: the router runs
-    /// solidcore's.
+    /// says, held by this kernel, with its history over no operands. `None`: the kernel does not take it.
     fn loft(
         &self,
         _sections: &[(crate::Plane, crate::Loop2)],
@@ -746,7 +704,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// `sides` says: one body per region that stays apart, in the regions' order, each held by
     /// this kernel with its history over no operands (the side faces swept from the profile's
     /// segments, numbered outer loop then holes, the caps), which the router names the faces'
-    /// construction sources by. `None`: the router runs solidcore's.
+    /// construction sources by. `None`: the kernel does not take it.
     fn extrude(
         &self,
         _plane: &crate::Plane,
@@ -760,7 +718,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// The material of `regions` on `plane` (overlapping ones merged) extruded from `start` to
     /// `end` along its normal, as one body held by this kernel, with its history over no
-    /// operands. `None`: the router runs solidcore's.
+    /// operands. `None`: the kernel does not take it.
     fn extrude_material(
         &self,
         _plane: &crate::Plane,
@@ -772,7 +730,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     }
 
     /// One region on `plane` extruded with sloping sides as `taper` says, held by this kernel,
-    /// with its history over no operands. `None`: the router runs solidcore's.
+    /// with its history over no operands. `None`: the kernel does not take it.
     fn extrude_tapered(
         &self,
         _plane: &crate::Plane,
@@ -785,7 +743,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// `regions` on `plane` turned by `angle` (radians) about `axis` (plane coordinates), faces
     /// as `sides` says; `whole` asks for the whole revolution's form where the angle is a full
     /// turn. One body per region that stays apart, in the regions' order, each held by this
-    /// kernel with its history over no operands. `None`: the router runs solidcore's.
+    /// kernel with its history over no operands. `None`: the kernel does not take it.
     #[allow(clippy::too_many_arguments)]
     fn revolve(
         &self,
@@ -802,8 +760,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// The faces `faces` (ids in `body`'s [`HeldBody::topology`]) of `body` (a body this kernel
     /// holds) split where `tool` meets them; the solid is unchanged. Held by this kernel, with
     /// its history over `[body]`: each piece of a split face Split from it, every other face
-    /// Kept (the router reads which face each piece came from there). `None`: the router runs
-    /// solidcore's.
+    /// Kept (the router reads which face each piece came from there). `None`: the kernel does not take it.
     fn split_faces(
         &self,
         _body: &dyn HeldBody,
@@ -816,7 +773,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// `body` (a body this kernel holds) split into the closed parts on either side of `tool`,
     /// those on its back first, each held by this kernel with its history over `[body]` (its
     /// faces the body's or pieces of them, the section new); a body the tool misses or only nicks
-    /// comes back whole. `None`: the router runs solidcore's.
+    /// comes back whole. `None`: the kernel does not take it.
     fn split_body(&self, _body: &dyn HeldBody, _tool: &HeldSplitTool<'_>) -> Option<Result<Vec<std::sync::Arc<dyn HeldBody>>, BackendError>> {
         None
     }
@@ -824,7 +781,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// `body` split by the faces `faces` of `sheet` exactly as they are, never extended, `face`
     /// giving the sides (ids in `sheet`'s topology; both bodies this kernel holds): the parts,
     /// those on `face`'s back first, each with its history over `[body]`. Refused unless they cut
-    /// it into closed solids. `None`: the router runs solidcore's.
+    /// it into closed solids. `None`: the kernel does not take it.
     fn split_body_by_faces(
         &self,
         _body: &dyn HeldBody,
@@ -837,7 +794,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// `body` split by every face of the surface body `sheet` as it is, where that cuts it into
     /// closed solids (`Ok(None)` where it does not), `face` (an id in `sheet`'s topology) giving
-    /// the sides. `None`: the router runs solidcore's.
+    /// the sides. `None`: the kernel does not take it.
     fn split_body_by_sheet_where_it_cuts(
         &self,
         _body: &dyn HeldBody,
@@ -849,7 +806,7 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// The surface body `body` (a body this kernel holds) trimmed by `tool`, keeping what `keep`
     /// says, held by this kernel with its history over `[body]` (each kept face the face it is a
-    /// piece of). `None`: the router runs solidcore's.
+    /// piece of). `None`: the kernel does not take it.
     fn trim_keep(
         &self,
         _body: &dyn HeldBody,

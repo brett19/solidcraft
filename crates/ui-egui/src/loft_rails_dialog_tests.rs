@@ -102,7 +102,7 @@ fn curves_that_share_an_id_are_picked_from_their_own_sketches() {
         sketch,
         id: id.into(),
         straight: false,
-        point: solidcraft_kernel::api::record::Vec3::ZERO,
+        point: solidcraft_kernel::api::Vec3::ZERO,
         ink_frame: None,
     };
     h.step(&json!({"call":"ui.start","params":{"command":"solid.loft"}})).unwrap();

@@ -1,23 +1,35 @@
-//! The mesh reconstruction operation at the record boundary. The kernel fits and certifies
-//! the geometry. This call converts positions on the way in and the resulting solid on the way out.
+//! The mesh reconstruction and repair operations at the crate boundary: positions in, the
+//! reconstructed solid (an scx body) or the repaired mesh out.
 
 pub use crate::mesh_reconstruction::{FACE_ORDER_VERSION, ReconstructionKind};
-use crate::mesh_reconstruction::{MAX_TRIANGLES, ReconstructionError, reconstruct_with_diagnostics};
-use solidcore_convert::vec3;
-use solidcore_record::{Vec3, brep::Brep};
+use crate::mesh_reconstruction::{MAX_TRIANGLES, ReconstructionError, reconstruct};
+use scx_interchange::RepairRefusal;
+pub use scx_interchange::repair::RepairReport;
+use scx_num::vector3d::Point3;
+use solidcraft_values::Vec3;
 
-use solidcore::SolidError;
-use solidcore_ops::body::Body;
-pub use solidcore_ops::faceted_exchange::repair::RepairReport;
-use solidcore_ops::faceted_exchange::repair::{self, RepairError};
-use solidcore_ops::session::run;
-use solidcore_ops::{Error, Result};
+/// Why a mesh operation gave no result.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum Error {
+    /// The mesh (or the tolerance) is refused, in words for the user.
+    #[error("{0}")]
+    Mesh(String),
+    /// The caller stopped the work.
+    #[error("cancelled")]
+    Cancelled,
+    /// The kernel failed while building the result.
+    #[error("{0}")]
+    Kernel(String),
+}
 
-/// A converted source mesh at the record boundary.
+/// A mesh operation's answer.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A converted source mesh.
 #[derive(Clone, Debug)]
 pub struct MeshReconstruction {
-    /// The reconstructed solid as a geometry record.
-    pub body: Brep,
+    /// The reconstructed solid.
+    pub body: scx_brep::Brep,
     /// The representation certified by the kernel.
     pub kind: ReconstructionKind,
 }
@@ -26,34 +38,27 @@ pub struct MeshReconstruction {
 /// analytic reconstruction is inapplicable. Source normals and display settings are unused.
 ///
 /// # Errors
-/// Malformed source meshes, invalid tolerances and failures during construction or record export.
+/// Malformed source meshes, invalid tolerances, cancellation and failures during construction.
 pub fn reconstruct_mesh(positions: &[Vec3], triangles: &[[u32; 3]], tolerance: f64) -> Result<MeshReconstruction> {
     if triangles.len() > MAX_TRIANGLES {
-        return Err(Error::Mesh(
-            format!(
-                "the mesh has {} triangles, more than the {MAX_TRIANGLES} conversion can take; reduce the mesh to {MAX_TRIANGLES} triangles or fewer before converting",
-                triangles.len()
-            )
-            .into(),
-        ));
+        return Err(Error::Mesh(format!(
+            "the mesh has {} triangles, more than the {MAX_TRIANGLES} conversion can take; reduce the mesh to {MAX_TRIANGLES} triangles or fewer before converting",
+            triangles.len()
+        )));
     }
     let max_vertices = MAX_TRIANGLES * 3;
     if positions.len() > max_vertices {
-        return Err(Error::Mesh(format!("the mesh has {} vertices, more than the {max_vertices} conversion can take", positions.len()).into()));
+        return Err(Error::Mesh(format!("the mesh has {} vertices, more than the {max_vertices} conversion can take", positions.len())));
     }
-    let native = positions.iter().copied().map(vec3).collect::<Vec<_>>();
-    let body = run("reconstruct mesh", |k| match reconstruct_with_diagnostics(k, &native, triangles, tolerance) {
-        Err(ReconstructionError::FacetedValidity { check, detail }) => {
-            let reason = detail.map_or_else(|| check.into(), |detail| format!("{check}: {detail}").into());
-            Ok(Err(Error::Mesh(reason)))
-        }
-        Err(ReconstructionError::Kernel(SolidError::InvalidInput { operation: "reconstruct mesh", reason })) => Ok(Err(Error::Mesh(reason.into()))),
-        Err(ReconstructionError::Kernel(error)) => Err(error),
-        Ok(body) => Ok(Ok(body)),
-    })??;
-    let kind = body.kind;
-    let (body, _) = Body::new(body.body).to_record()?;
-    Ok(MeshReconstruction { body, kind })
+    let made = solidcraft_kernel::guard("reconstruct mesh", || Ok(reconstruct(positions, triangles, tolerance)))
+        .map_err(|e| Error::Kernel(e.to_string()))?;
+    match made {
+        Ok(made) => Ok(MeshReconstruction { body: made.body, kind: made.kind }),
+        Err(ReconstructionError::Invalid(reason)) => Err(Error::Mesh(reason)),
+        Err(ReconstructionError::Cancelled) => Err(Error::Cancelled),
+        Err(error @ ReconstructionError::MeshTopology { .. }) => Err(Error::Mesh(error.to_string())),
+        Err(error @ ReconstructionError::Kernel(_)) => Err(Error::Kernel(error.to_string())),
+    }
 }
 
 /// A source mesh repaired toward the closed boundary of a solid, with what was done to it.
@@ -69,22 +74,23 @@ pub struct MeshRepair {
 
 /// Repair a damaged source mesh (holes, flipped, doubled and stray facets, corners a hair apart,
 /// edges of more than two facets, slivers, folds) keeping its shape (no triangle uses a corner
-/// more than 10 µm from where its own was), under the current cooperative
-/// cancellation context and the stop of the work it runs under (Cancel in the app):
-/// `solidcore_ops::faceted_exchange::repair`. A mesh it cannot close comes back as far as it got;
-/// its report counts what is still open.
+/// more than 10 µm from where its own was), under the stop of the kernel work it runs under
+/// (Cancel in the app): `scx_interchange::repair`. A mesh it cannot close comes back as far as
+/// it got; its report counts what is still open.
 ///
 /// # Errors
 /// A malformed or too large mesh, and cancellation.
 pub fn repair_mesh(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<MeshRepair> {
-    let points: Vec<[f64; 3]> = positions.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let stopped = || solidcore_ops::cancel::is_cancelled() || solidcraft_kernel::stop_token().is_some_and(|token| token.is_cancelled());
-    let repaired = repair::repair(&points, triangles, &stopped).map_err(|error| match error {
-        RepairError::Cancelled => Error::Cancelled,
-        other => Error::Mesh(other.to_string().into()),
+    let points: Vec<Point3> = positions.iter().map(|p| Point3::new(p.x, p.y, p.z)).collect();
+    let token = solidcraft_kernel::stop_token();
+    let own = scx_num::budget::Stop::new();
+    let stop = token.as_ref().map_or(&own, solidcraft_kernel::runtime::CancelToken::scx_stop);
+    let repaired = scx_interchange::repair::repair(&points, triangles, stop).map_err(|error| match error {
+        RepairRefusal::Cancelled => Error::Cancelled,
+        other => Error::Mesh(other.to_string()),
     })?;
     let (points, triangles) = repaired.mesh.into_parts();
-    Ok(MeshRepair { positions: points.into_iter().map(|[x, y, z]| Vec3::new(x, y, z)).collect(), triangles, report: repaired.report })
+    Ok(MeshRepair { positions: points.into_iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect(), triangles, report: repaired.report })
 }
 
 #[cfg(test)]
@@ -99,19 +105,19 @@ mod tests {
             [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
         let analytic = reconstruct_mesh(&positions, &triangles, 0.05).unwrap();
         assert_eq!(analytic.kind, ReconstructionKind::Analytic);
-        assert_eq!(analytic.body.faces.len(), 6);
-        analytic.body.validate_built().unwrap();
-        let (body, _) = Body::from_record(&analytic.body, true).unwrap();
-        assert!((body.mass_properties(1e-7).unwrap().volume - 24.).abs() < 1e-7);
+        assert_eq!(analytic.body.faces().len(), 6);
+        let body = solidcraft_kernel::Body::of_brep(analytic.body);
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        assert!((solidcraft_kernel::measure_mass(&body).unwrap().volume - 24.).abs() < 1e-7);
         let points = [[1., 0., 0.], [0., 1., 0.], [-1., 0., 0.], [0., -1., 0.], [0., 0., 1.], [0., 0., -1.]].map(|[x, y, z]| Vec3::new(x, y, z));
         let triangles = [[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0], [5, 1, 0], [5, 2, 1], [5, 3, 2], [5, 0, 3]];
         let faceted = reconstruct_mesh(&points, &triangles, 0.05).unwrap();
         assert_eq!(faceted.kind, ReconstructionKind::Faceted);
-        assert_eq!(faceted.body.faces.len(), 8);
-        faceted.body.validate_built().unwrap();
-        assert!((solidcore_ops::faceted::faceted_volume(&faceted.body).unwrap().unwrap() - 4. / 3.).abs() < 1e-10);
-        let (body, _) = Body::from_record(&faceted.body, true).unwrap();
-        assert!((body.mass_properties(1e-7).unwrap().volume - 4. / 3.).abs() < 1e-7);
+        assert_eq!(faceted.body.faces().len(), 8);
+        assert!((scx_mass::faceted_volume(&faceted.body).unwrap() - 4. / 3.).abs() < 1e-10);
+        let body = solidcraft_kernel::Body::of_brep(faceted.body);
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        assert!((solidcraft_kernel::measure_mass(&body).unwrap().volume - 4. / 3.).abs() < 1e-7);
     }
 
     #[test]
@@ -127,11 +133,10 @@ mod tests {
         let positions = [[0., 0., 0.], [5., 8., 0.], [10., 0., 0.], [5., 1e-5, 0.], [5., 4., 6.]].map(|[x, y, z]| Vec3::new(x, y, z));
         let triangles = [[0, 2, 3], [0, 1, 2], [1, 0, 4], [2, 1, 4], [3, 2, 4], [0, 3, 4]];
         let Err(Error::Mesh(reason)) = reconstruct_mesh(&positions, &triangles, 0.05) else {
-            panic!("the sliver must be refused by the faceted validity check");
+            panic!("the sliver must be refused");
         };
-        assert!(reason.starts_with("faceted solid failed geometry validation: "), "{reason}");
-        assert!(reason.contains("Open surface has partially coincident boundaries"), "{reason}");
-        assert!(!reason.contains("rebuilt face"), "{reason}");
+        // The words are scx's own now (the old ones named solidcore's validity check).
+        assert!(!reason.is_empty() && !reason.contains("rebuilt face"), "{reason}");
     }
 
     #[test]

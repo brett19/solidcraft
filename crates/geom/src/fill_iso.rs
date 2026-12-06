@@ -116,7 +116,7 @@ use crate::fill_solve::Normal;
 use crate::linkage::MAX_CONTINUITY;
 use crate::prelude::*;
 use crate::spline_space::{Cond, Interpolant, Space};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 /// Most spans of the fill's space.
 pub const MAX_ISO_SPANS: usize = 64;
@@ -186,23 +186,16 @@ pub fn quad_cap_support(sides: [&[QuadCapPiece]; 4]) -> SplineResult<CapSupport<
     {
         return invalid("quad cap needs four complete bounded sides");
     }
-    let sides = sides.map(|side| {
-        side.iter()
-            .map(|(range, curve)| solidcraft_kernel_services::form_fill::quad_cap::Piece {
-                range: *range,
-                degree: curve.degree,
-                knots: &curve.knots,
-                controls: &curve.ctrl,
-            })
-            .collect::<Vec<_>>()
-    });
-    let [bottom, right, top, left] = &sides;
-    let support = solidcraft_kernel_services::form_fill::quad_cap::support([bottom, right, top, left])
+    let curves = sides.map(|side| side.iter().map(|(range, curve)| Ok((*range, curve.to_scx()?))).collect::<SplineResult<Vec<_>>>());
+    let [bottom, right, top, left] = curves;
+    let (bottom, right, top, left) = (bottom?, right?, top?, left?);
+    fn pieces(side: &[([f64; 2], scx_nurbs::NurbsCurve<3>)]) -> Vec<solidcraft_kernel_services::form_fill::quad_cap::Piece<'_>> {
+        side.iter().map(|(range, curve)| solidcraft_kernel_services::form_fill::quad_cap::Piece { range: *range, curve }).collect()
+    }
+    let (bottom, right, top, left) = (pieces(&bottom), pieces(&right), pieces(&top), pieces(&left));
+    let support = solidcraft_kernel_services::form_fill::quad_cap::support([&bottom, &right, &top, &left])
         .map_err(|error| SplineError::Invalid(error.to_string()))?;
-    let surface = |tensor: solidcraft_kernel_services::form_fill::Tensor| {
-        let controls = tensor.controls.into_iter().map(|[x, y, z, w]| HPoint { x, y, z, w }).collect();
-        NurbsSurface::from_homogeneous(tensor.degree, tensor.knots, controls)
-    };
+    let surface = |tensor: scx_nurbs_surface::NurbsSurface<3>| NurbsSurface::from_scx(&tensor);
     match support {
         CapSupport::Tensor(tensor) => Ok(CapSupport::Tensor(surface(tensor)?)),
         CapSupport::PlanarRim(tensor) => Ok(CapSupport::PlanarRim(surface(tensor)?)),
@@ -601,7 +594,7 @@ fn on_side(side: &[SidePiece], g: f64) -> Option<(usize, f64)> {
 struct Patch {
     spaces: [Space; 2],
     net: Vec<Vec3>,
-    basis: solidcraft_kernel_services::form_fill::TensorBasis,
+    basis: solidcraft_kernel_services::form_fill::basis::TensorBasis,
     rational: bool,
     /// The patch collapses along `u = 0` (a three-sided patch).
     pole: bool,
@@ -638,11 +631,27 @@ impl Patch {
         self.basis.row([u, v], [du, dv], left).map_err(|e| SplineError::Invalid(e.to_string()))
     }
     fn eval(&self, u: f64, v: f64, du: usize, dv: usize) -> SplineResult<Vec3> {
-        self.basis.apply(&self.net, &self.row(u, v, du, dv)?).map_err(|e| SplineError::Invalid(e.to_string()))
+        self.apply(&self.row(u, v, du, dv)?)
+    }
+
+    /// `Σ c·P` over a row's terms (scx's rows name controls `(i, j)`; the net here is u
+    /// fastest).
+    fn apply(&self, row: &[(usize, usize, f64)]) -> SplineResult<Vec3> {
+        let [cu, cv] = self.counts();
+        let mut sum = Vec3::ZERO;
+        for &(i, j, c) in row {
+            if i >= cu || j >= cv || !c.is_finite() {
+                return invalid("invalid tensor row identity");
+            }
+            sum += self.at(i, j) * c;
+        }
+        if sum.is_finite() { Ok(sum) } else { invalid("nonfinite tensor row application") }
     }
 
     fn normal(&self, u: f64, v: f64) -> Option<Vec3> {
-        self.basis.normal(&self.net, [u, v])
+        let du = self.apply(&self.row(u, v, 1, 0).ok()?).ok()?;
+        let dv = self.apply(&self.row(u, v, 0, 1).ok()?).ok()?;
+        du.cross(dv).normalized()
     }
     fn surface(&self) -> SplineResult<NurbsSurface> {
         let [cu, cv] = self.counts();
@@ -1144,19 +1153,25 @@ impl Quilt {
 fn coons(spaces: [Space; 2], c0: &[HPoint], c1: &[HPoint], d0: &[HPoint], d1: &[HPoint], pole: bool) -> SplineResult<Patch> {
     let sides = [c0, c1, d0, d1].map(|row| row.iter().map(|p| [p.x, p.y, p.z, p.w]).collect::<Vec<_>>());
     let [c0, c1, d0, d1] = &sides;
-    let net = solidcraft_kernel_services::form_fill::coons(
-        [spaces[0].degree(), spaces[1].degree()],
-        [spaces[0].knots(), spaces[1].knots()],
-        [c0, c1, d0, d1],
-    )
-    .map_err(|e| SplineError::Unsupported(e.to_string()))?;
-    let basis = solidcraft_kernel_services::form_fill::TensorBasis::new(
-        [spaces[0].degree(), spaces[1].degree()],
-        [spaces[0].knots().to_vec(), spaces[1].knots().to_vec()],
-        net.weights,
-    )
-    .map_err(|e| SplineError::Invalid(e.to_string()))?;
-    Ok(Patch { spaces, net: net.points, basis, rational: net.rational, pole })
+    let rows = scx_nurbs_surface::coons::Rows { bottom: c0, top: c1, left: d0, right: d1 };
+    let surface = solidcraft_kernel_services::form_fill::coons(spaces[0].knot_vector().clone(), spaces[1].knot_vector().clone(), rows)
+        .map_err(|e| SplineError::Unsupported(e.to_string()))?;
+    // scx's net is u outer (`i·nv + j`); the patch's is u fastest (`i + nu·j`).
+    let [nu, nv] = [spaces[0].count(), spaces[1].count()];
+    let homogeneous = scx_nurbs_surface::parameter_line::homogeneous_net(&surface);
+    let mut net = Vec::with_capacity(nu * nv);
+    for j in 0..nv {
+        for i in 0..nu {
+            let [x, y, z, w] = *homogeneous.get(i * nv + j).ok_or_else(|| SplineError::Invalid("a Coons net of the wrong size".into()))?;
+            net.push(Vec3::new(x / w, y / w, z / w));
+        }
+    }
+    let weights = homogeneous.iter().map(|h| h[3]).collect::<Vec<_>>();
+    let rational = weights.iter().any(|&w| w != 1.0);
+    let weights = scx_nurbs_surface::Net::new(nu, nv, weights).map_err(|e| SplineError::Invalid(e.to_string()))?;
+    let basis = solidcraft_kernel_services::form_fill::basis::TensorBasis::new(spaces[0].knot_vector().clone(), spaces[1].knot_vector().clone(), weights)
+        .map_err(|e| SplineError::Invalid(e.to_string()))?;
+    Ok(Patch { spaces, net, basis, rational, pole })
 }
 /// One condition row: `Σ along·P = value` over its terms' control points, and its weight.
 #[derive(Clone)]
@@ -1676,8 +1691,9 @@ fn solve(mut quilt: Quilt, stations: &[Station], spec: &IsoSpec) -> SplineResult
     // The fairing term resolves the conditions' null space. Its bias must be
     // smaller than the requested guide accuracy, including on large parts or at
     // tighter tolerances; refining the same biased problem cannot fix that bias.
-    let controls = quilt.patches.iter().flat_map(|patch| patch.net.iter().copied());
-    let regularization = solidcraft_kernel_services::form_fill::guide_regularization(controls, spec.points, spec.tol);
+    let controls = quilt.patches.iter().flat_map(|patch| patch.net.iter().copied().map(crate::scx_values::point));
+    let guides = spec.points.iter().copied().map(crate::scx_values::point);
+    let regularization = solidcraft_kernel_services::form_fill::guide_regularization(controls, guides, spec.tol);
     for round in 0..rounds {
         let mut rows: Vec<Row> = smooth.clone();
         for s in stations {

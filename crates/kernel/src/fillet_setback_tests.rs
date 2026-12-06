@@ -1,5 +1,5 @@
-use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::*;
 

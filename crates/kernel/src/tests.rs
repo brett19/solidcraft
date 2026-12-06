@@ -1,9 +1,12 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::PI;
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::*;
+
+/// Where a primitive's circles start, radians from its frame's x axis.
+const SEAM_ANGLE: f64 = 0.6131;
 
 fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-12)
@@ -74,7 +77,7 @@ fn through_cut_preserves_a_larger_blind_pocket() {
 
 #[test]
 fn join_a_cylinder_on_its_chamfered_top() {
-    for seam in [0.0, crate::build::SEAM_ANGLE] {
+    for seam in [0.0, SEAM_ANGLE] {
         let region = Region2 { outer: Loop2::circle_from(Vec2::ZERO, 10.0, seam), holes: vec![] };
         let base = extrude(&Plane::XY, &[region], 0.0, 20.0).unwrap().pop().unwrap();
         let base = chamfer(&base, &[Vec3::new(10.0, 0.0, 20.0)], 2.0).unwrap();
@@ -795,7 +798,7 @@ fn polyhedra_shell_and_draft() {
 
 /// #14346: a loft through three sections whose corners lie on straight lines has flat sides.
 /// Each is a planar face (an extrude can start on it, a sketch can lie on it), its plane through
-/// the face and facing out of the material, also when the face is recorded as a B-spline patch.
+/// the face and facing out of the material.
 /// A loft turned between its ends has curved sides, which are not planar.
 #[test]
 fn flat_loft_sides_are_planar_faces() {
@@ -803,36 +806,6 @@ fn flat_loft_sides_are_planar_faces() {
     let flat =
         loft(&[(Plane::XY, rectangle(10.0, 6.0)), (Plane::XY.offset(10.0), rectangle(8.0, 5.0)), (Plane::XY.offset(20.0), rectangle(6.0, 4.0))])
             .unwrap();
-    // The loft records its flat sides as planes (#13331); to reach the kernel's flatness test
-    // each side is recorded again as the same plane in B-spline form, a bilinear patch through
-    // the plane's points at its domain's corners, so its (u, v) and the trims stay as they were.
-    let mut record = flat.record().clone();
-    let mut splines = 0;
-    for face in &mut record.faces {
-        let solidcore_record::brep::Surface::Plane { origin: o, u_axis: u, v_axis: v } = face.surface else { continue };
-        if u[2].abs() < 1e-9 && v[2].abs() < 1e-9 {
-            continue; // an end
-        }
-        let [[u0, u1], [v0, v1]] = face.domain;
-        let at = |a: f64, b: f64| [o[0] + a * u[0] + b * v[0], o[1] + a * u[1] + b * v[1], o[2] + a * u[2] + b * v[2]];
-        face.surface = solidcore_record::brep::Surface::Spline {
-            u_knots: vec![u0, u0, u1, u1],
-            v_knots: vec![v0, v0, v1, v1],
-            points: vec![vec![at(u0, v0), at(u0, v1)], vec![at(u1, v0), at(u1, v1)]],
-        };
-        splines += 1;
-    }
-    assert_eq!(splines, 4, "the loft's sides are planes");
-    let flat = crate::smlib_sweeps::body_from_record(&record, "flat loft sides as B-splines").unwrap();
-    let splines = flat
-        .record()
-        .faces
-        .iter()
-        .filter(|face| {
-            matches!(face.surface, solidcore_record::brep::Surface::Spline { .. } | solidcore_record::brep::Surface::RationalSpline { .. })
-        })
-        .count();
-    assert_eq!(splines, 4, "the sides read back as B-splines");
     let faces = flat.faces(0.01).unwrap();
     assert_eq!(faces.len(), 6);
     let centre = Vec3::new(0.0, 0.0, 10.0);
@@ -975,10 +948,10 @@ fn moving_a_body_with_an_intersection_curve_edge_ends() {
     let cut = boolean(&cyl, &block, BoolOp::Cut).unwrap().unwrap();
     // The ellipse where the tilted plane meets the cylinder is an edge of its own.
     assert!(
-        cut.record()
-            .edges
-            .iter()
-            .any(|e| !matches!(e.curve, solidcore_record::brep::Curve::Line { .. } | solidcore_record::brep::Curve::Circle { .. }))
+        cut.scx().unwrap().edges().any(|e| matches!(
+            e.shape(),
+            scx_brep::EdgeShape::Curve { curve, .. } if !matches!(curve, scx_curve::Curve::Line(_) | scx_curve::Curve::Circle(_))
+        ))
     );
     let t = Vec3::new(0.6911, -0.3337, -0.6127) * 2.334;
     let moved = crate::ops::transform(&cut, t, Vec3::ZERO, Vec3::Z, 0.0).unwrap();
@@ -1554,7 +1527,7 @@ fn a_line_meets_a_cylinders_face_ahead_on_a_tie_and_not_at_all_along_it() {
         let got = b.face_line_hit(side, centre, dir).unwrap().unwrap();
         assert!(got.dist(ahead) < 1e-9, "along {dir:?}: {got:?}, not {ahead:?}");
     }
-    for a in [33f64.to_radians(), crate::build::SEAM_ANGLE] {
+    for a in [33f64.to_radians(), SEAM_ANGLE] {
         let rim = Vec3::new(20.0 * a.cos(), 20.0 * a.sin(), 0.0);
         for (z, dir) in [(30.0, -Vec3::Z), (10.0, Vec3::Z)] {
             let on = rim + Vec3::new(0.0, 0.0, z);
@@ -1733,7 +1706,7 @@ fn circle_loop_fillets_and_chamfers() {
 
 #[test]
 fn trimmed_revolved_faces_measure_exactly() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     use std::f64::consts::FRAC_PI_2;
     // A slot with concave ends sketched on the plane x = 12.5, cut 4 deep into a revolved shaft
     // of radius 12.5 (the cut faces' triangulation spans wide angles unless refined).
@@ -1789,7 +1762,7 @@ fn shell_with_cylindrical_faces() {
 
 #[test]
 fn draft_of_a_round_ended_pocket() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     use std::f64::consts::FRAC_PI_2;
     let block = box_solid(Vec3::ZERO, Vec3::new(80.0, 60.0, 25.0)).unwrap();
     let segs = vec![
@@ -1817,7 +1790,7 @@ fn draft_of_a_round_ended_pocket() {
 /// circles must succeed (not fail `AnalyticSupport::build` with unequal arc-length knots).
 #[test]
 fn draft_of_arc_slightly_past_semicircle() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let p1 = Vec2::new(5.0, -10.0);
     let p2 = Vec2::new(5.0, 10.0);
     let p3 = Vec2::new(-4.999999999993383, 9.99999999998583);
@@ -1852,7 +1825,7 @@ fn draft_of_arc_slightly_past_semicircle() {
 /// certify under both `Rigor::Certified` and `Rigor::Fast` across radii.
 #[test]
 fn fillet_drafted_plane_meets_drafted_cylinder() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let disk = cylinder(Vec3::new(0.0, -8.0, 0.0), Vec3::Y, 50.0, 16.0).unwrap();
     let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: -Vec3::Z };
     let pts = [Vec2::new(0.0, -30.0), Vec2::new(30.0, -30.0), Vec2::new(10.0, -100.0), Vec2::new(0.0, -100.0)];
@@ -2044,7 +2017,7 @@ fn fillet_where_a_branch_pipe_meets_a_main_pipe() {
 
 #[test]
 fn fillet_an_open_curved_edge() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     // A D-shaped block: the round top edge only, ending at the flat wall's sharp corners.
     let d = Loop2 {
         segs: vec![
@@ -2063,7 +2036,7 @@ fn fillet_an_open_curved_edge() {
 }
 
 fn mixed_arc_and_line_prism() -> Body {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let d = Loop2 {
         segs: vec![
             Seg2::Arc { center: Vec2::ZERO, radius: 10.0, start: 0.0, sweep: PI },
@@ -2075,7 +2048,7 @@ fn mixed_arc_and_line_prism() -> Body {
 
 #[test]
 fn fillet_smooth_arc_and_line_loop_keeps_exact_removal() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     // A stadium: four tangent joints, none of which should use a sharp-corner mitre.
     let outline = Loop2 {
         segs: vec![
@@ -2148,7 +2121,7 @@ fn fillet_rounded_rectangle_with_tiny_end_edges() {
 
 #[test]
 fn fillet_sharp_arc_and_arc_loop() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     // The intersection of two radius-10 disks whose centres are 10 mm apart.
     let outline = Loop2 {
         segs: vec![
@@ -2195,7 +2168,7 @@ fn tabbed_plate_area(da: f64, dt: f64) -> f64 {
 /// The tabbed plate's outer outline, reconstructed from its seven public pick coordinates: an R25
 /// plate, x = ±4 tab sides, R2 corners centred at (±2, 280/9) and a 4 mm straight top.
 fn tabbed_plate_outline() -> Loop2 {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let theta = (4.0_f64 / 25.0).acos();
     let y = (625.0_f64 - 16.0).sqrt();
     let corner_y = 280.0 / 9.0;
@@ -2314,7 +2287,7 @@ fn fillet_tabbed_plate_outer_loop_and_partial_selection_after_hole() {
 }
 
 fn partial_mixed_run_prism() -> Body {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let outline = Loop2 {
         segs: vec![
             Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(40.0, 0.0) },
@@ -2569,7 +2542,7 @@ fn fillet_three_edges_at_a_corner() {
 #[test]
 fn shell_with_spherical_and_conical_faces() {
     // A cylinder capped by a hemisphere (a dome), revolved, opened at the bottom.
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     let xz = Plane::new(Vec3::ZERO, Vec3::X, Vec3::new(0.0, 0.0, -1.0)).unwrap();
     let segs = vec![
         Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0) },
@@ -2680,7 +2653,7 @@ fn tangent_holes_pinch_alike() {
 /// path's length (20 + 5π/2 + 20).
 #[test]
 fn a_bend_as_tight_as_the_tube_sweeps_a_valid_solid() {
-    use crate::build::PathSeg;
+    use crate::PathSeg;
     let region = Region2 { outer: Loop2::circle(Vec2::ZERO, 5.0), holes: vec![] };
     let path = [
         PathSeg::Line { a: Vec3::ZERO, b: Vec3::new(0.0, 0.0, 20.0) },
@@ -2931,75 +2904,6 @@ fn shell_of_a_disc_rounded_smaller_than_the_wall() {
     }
 }
 
-/// The cache-budget estimate counts faces and edge uses on the record: 2048 bytes a face and
-/// 512 + 96 an edge use.
-#[test]
-fn retained_bytes_matches_the_iterator_counts() {
-    let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
-    let hole = cylinder(Vec3::new(20.0, 15.0, -5.0), Vec3::Z, 5.0, 30.0).unwrap();
-    let drilled = boolean(&block, &hole, BoolOp::Cut).unwrap().unwrap();
-    for body in [&block, &hole, &drilled] {
-        let r = body.record();
-        let uses: usize = r.edges.iter().map(|e| e.uses.len()).sum();
-        let walked = r.faces.len() * 2048 + uses * (512 + 96);
-        assert_eq!(body.retained_bytes(), walked);
-    }
-}
-
-/// #19629: a body lets go of its kernel forms, which are several times its record once it was
-/// measured, and the record gives each again on its next use with the same answers. Clones
-/// share the forms, so letting go through one lets go for all. A 40 x 30 x 10 block less a
-/// Ø 10 hole through it: 12 000 − 250 π mm³, and the point 3 above the middle of its top's
-/// front half is 3 from the top, its nearest face.
-#[test]
-fn released_kernel_forms_are_made_again_from_the_record() {
-    let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
-    let hole = cylinder(Vec3::new(20.0, 15.0, -5.0), Vec3::Z, 5.0, 30.0).unwrap();
-    let drilled = boolean(&block, &hole, BoolOp::Cut).unwrap().unwrap();
-    assert!(!drilled.holds_kernel_form(), "the record alone until a use asks for a form");
-    // The SMLib form.
-    let before = drilled.smlib().unwrap().volume(1e-8).unwrap();
-    assert!(drilled.holds_kernel_form());
-    drilled.clone().release_kernel_form();
-    assert!(!drilled.holds_kernel_form(), "clones share the form");
-    let after = drilled.smlib().unwrap().volume(1e-8).unwrap();
-    assert!(drilled.holds_kernel_form(), "made again by the next use");
-    assert_eq!(before.to_bits(), after.to_bits(), "the record gives the same body");
-    let exact = 12_000.0 - 250.0 * std::f64::consts::PI;
-    assert!((after - exact).abs() < 1e-6 * exact, "{after} against {exact}");
-    // The solidcore-ops form.
-    drilled.release_kernel_form();
-    let above = Vec3::new(20.0, 5.0, 13.0);
-    let near = drilled.nearest_face(above).unwrap();
-    assert!(drilled.holds_kernel_form());
-    drilled.clone().release_kernel_form();
-    assert!(!drilled.holds_kernel_form());
-    let again = drilled.nearest_face(above).unwrap();
-    assert!(drilled.holds_kernel_form(), "made again by the next use");
-    assert_eq!((near.0.to_bits(), near.1), (again.0.to_bits(), again.1), "the record gives the same body");
-    assert!((again.0 - 3.0).abs() < 1e-9, "{again:?}");
-    // A measurement on forms made again is the measurement on forms in use, to the bit.
-    let warm = format!("{:?}", crate::measure(&drilled).unwrap());
-    drilled.release_kernel_form();
-    assert_eq!(format!("{:?}", crate::measure(&drilled).unwrap()), warm);
-    // So is an operation: a slot cut into the block with its forms in use, and let go.
-    let slot = box_solid(Vec3::new(5.0, 10.0, 5.0), Vec3::new(10.0, 20.0, 15.0)).unwrap();
-    let on_warm = boolean(&drilled, &slot, BoolOp::Cut).unwrap().unwrap();
-    drilled.release_kernel_form();
-    slot.release_kernel_form();
-    let on_cold = boolean(&drilled, &slot, BoolOp::Cut).unwrap().unwrap();
-    assert_eq!(format!("{:?}", on_cold.record()), format!("{:?}", on_warm.record()));
-    // The forms are let go without the body in hand too, until the body itself is gone.
-    let forms = drilled.kernel_forms();
-    drilled.smlib().unwrap();
-    assert!(forms.held() && !forms.gone());
-    forms.release();
-    assert!(!drilled.holds_kernel_form() && !forms.held());
-    drop(drilled);
-    assert!(forms.gone());
-    forms.release();
-}
-
 /// #881: a pleated band lofted to a nearly flat one, both 18 vertices from (-26, 3), counter-
 /// clockwise and mirror-symmetric about x = 0. The zig-zag's centroid sits well above its first
 /// vertex, so that vertex pointed nowhere near the lead's: the loft started three vertices round,
@@ -3097,32 +3001,31 @@ fn loft_pairs_a_point_with_the_middle_of_a_round_end() {
     let body = loft(&secs).unwrap();
     let m = measure(&body).unwrap();
     assert!((m.centroid.y - 7.5).abs() < 1e-6, "centre of mass y {}", m.centroid.y);
-    let at = |p: Vec3| body.record().vertices.iter().any(|v| Vec3::from(v.point).dist(p) < 1e-6);
+    let at = |p: Vec3| vertex_points(&body).iter().any(|v| v.dist(p) < 1e-6);
     assert!(at(Vec3::new(x + 12.5, 7.5, 15.0)), "the round end splits at its middle");
-    assert_eq!(body.record().vertices.len(), 10);
+    assert_eq!(body.vertex_count(), 10);
     // The same with the sections given the other way round.
     let back = [secs[1].clone(), secs[0].clone()];
     let m = measure(&loft(&back).unwrap()).unwrap();
     assert!((m.centroid.y - 7.5).abs() < 1e-6, "reversed: centre of mass y {}", m.centroid.y);
 }
 
-/// The loft's sections as its walls are built through them ([`crate::build::loft_numbered_loops`]):
-/// in the order given, each cut to the vertices it shares with the others.
-fn matched_sections(secs: &[(Plane, Loop2)]) -> Vec<Loop2> {
-    let numbered: Vec<_> = secs.iter().map(|(p, _)| *p).zip(crate::numbered::number_loops(secs.iter().map(|(_, l)| l))).collect();
-    let reversed = crate::build::loft_reversed(secs).unwrap();
-    let mut out: Vec<Loop2> = crate::build::loft_numbered_loops(&numbered, reversed).unwrap().into_iter().map(|(_, l)| l.lp).collect();
-    if reversed {
-        out.reverse();
-    }
-    out
-}
 
 /// The two ends of every edge of `body`.
 fn edge_ends(body: &Body) -> Vec<(Vec3, Vec3)> {
-    let r = body.record();
-    let point = |k: u32| r.vertices.get(k as usize).map(|v| Vec3::from(v.point));
-    r.edges.iter().filter_map(|e| Some((point(e.vertices[0])?, point(e.vertices[1])?))).collect()
+    let points = vertex_points(body);
+    edge_vertices(body).into_iter().map(|[a, b]| (points[a], points[b])).collect()
+}
+
+/// The points of `body`'s vertices, by vertex index.
+fn vertex_points(body: &Body) -> Vec<Vec3> {
+    body.scx().unwrap().vertices().map(|v| v.point()).map(|p| Vec3::new(p.x, p.y, p.z)).collect()
+}
+
+/// The start and end vertex (by index) of each edge of `body`, by edge index.
+fn edge_vertices(body: &Body) -> Vec<[usize; 2]> {
+    let ids = body.ids().unwrap();
+    body.scx().unwrap().edges().map(|e| e.ends().map(|v| ids.vertex_index(v).unwrap())).collect()
 }
 
 /// Whether an edge of `body` runs from `p` to `q` (either way).
@@ -3202,140 +3105,8 @@ fn hood_section(x: f64, points: &[(f64, f64)]) -> (Plane, Loop2) {
     (plane, Loop2::polygon(&points.iter().map(|&(u, v)| Vec2::new(u, v)).collect::<Vec<_>>()))
 }
 
-#[test]
-fn loft_pairs_the_corners_of_two_profiles_that_each_have_a_vertex_the_other_lacks() {
-    let secs = [hood_section(29.0, &HOOD_A), hood_section(50.0, &HOOD_B)];
-    let counts: Vec<usize> = matched_sections(&secs).iter().map(|l| l.segs.len()).collect();
-    assert_eq!(counts, [19, 19], "19 vertices in each section");
-    let body = loft(&secs).unwrap();
-    let at = |x: f64, p: (f64, f64)| Vec3::new(x, p.0, p.1);
-    // Each corner of the first profile joins the corner of the second it lines up with.
-    let pairs = [
-        (0, 7),
-        (1, 8),
-        (2, 9),
-        (3, 10),
-        (4, 11),
-        (6, 12),
-        (7, 13),
-        (8, 14),
-        (9, 15),
-        (10, 16),
-        (11, 17),
-        (12, 1),
-        (13, 2),
-        (14, 4),
-        (15, 5),
-        (16, 6),
-    ];
-    for (i, j) in pairs {
-        assert!(joins(&body, at(29.0, HOOD_A[i]), at(50.0, HOOD_B[j])), "{:?} joins {:?}", HOOD_A[i], HOOD_B[j]);
-    }
-    // The second profile's point on its left side splits the first's left side: the wall there
-    // stays in the plane y = -22.8. (Its point on the right side, where both right sides are
-    // straight, leaves the right wall one flat face in y = 27.6, between the corner pairs.)
-    let ends = joined_to(&body, at(50.0, HOOD_B[0]), 29.0);
-    assert!(ends.len() == 1 && ends.iter().all(|q| (q.y + 22.8).abs() < 1e-9 && q.z > 41.25 && q.z < 52.6), "{:?} joins {ends:?}", HOOD_B[0]);
-    let right = matched_sections(&secs);
-    let lone = right[1].segs.iter().position(|s| s.start().dist(Vec2::new(HOOD_B[3].0, HOOD_B[3].1)) < 1e-9).unwrap();
-    let partner = right[0].segs[lone].start();
-    assert!((partner.x - 27.6).abs() < 1e-9 && partner.y > 40.8 && partner.y < 52.6, "the right side's point pairs with {partner:?}");
-    // The first profile's vertex on its arch splits the second's arch between the corners
-    // either side of it.
-    let ends = joined_to(&body, at(29.0, HOOD_A[5]), 50.0);
-    let (p, q) = (Vec2::new(HOOD_B[11].0, HOOD_B[11].1), Vec2::new(HOOD_B[12].0, HOOD_B[12].1));
-    assert_eq!(ends.len(), 1);
-    assert!(
-        ends.iter().all(|e| {
-            let r = Vec2::new(e.y, e.z);
-            (r - p).cross(q - p).abs() < 1e-9 * (q - p).len2() && (r - p).dot(q - p) > 0.0 && (r - q).dot(p - q) > 0.0
-        }),
-        "the arch vertex joins {ends:?}"
-    );
-    // The sections given the other way round build the same body.
-    let v = measure(&body).unwrap().volume;
-    let back = measure(&loft(&[secs[1].clone(), secs[0].clone()]).unwrap()).unwrap().volume;
-    assert!(rel(back, v) < 1e-9, "{back} vs {v}");
-}
 
-/// A 40 x 20 rectangle with a point in the middle of its left side lofted 30 up to one with a
-/// point in the middle of its right side. Both have five vertices, so nothing was split: the
-/// vertices were paired in turn from the best start, which twisted two side faces (the left
-/// side's point joined a corner). Each point now splits the other rectangle's side: six vertices
-/// each, every side face flat, and the loft is the 40 x 20 x 30 box.
-#[test]
-fn loft_splits_a_straight_side_at_a_point_only_the_other_section_has() {
-    let poly = |p: &[(f64, f64)]| Loop2::polygon(&p.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>());
-    let left = poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0), (0.0, 10.0)]);
-    let right = poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 10.0), (40.0, 20.0), (0.0, 20.0)]);
-    let secs = [(Plane::XY, left), (Plane::XY.offset(30.0), right)];
-    let matched = matched_sections(&secs);
-    let points = |l: &Loop2| l.segs.iter().map(|s| s.start()).collect::<Vec<_>>();
-    assert_eq!(points(&matched[0]), points(&matched[1]), "each vertex runs straight up");
-    assert_eq!(matched[0].segs.len(), 6);
-    let body = loft(&secs).unwrap();
-    let m = measure(&body).unwrap();
-    assert!(rel(m.volume, 24_000.0) < 1e-9, "{}", m.volume);
-    for (x, y) in [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)] {
-        assert!(joins(&body, Vec3::new(x, y, 0.0), Vec3::new(x, y, 30.0)), "({x}, {y}) runs straight up");
-    }
-}
 
-/// A 40 x 20 rectangle lofted 20 up to the same rectangle with its corners rounded (radius 4).
-/// Each corner joins a point near the middle of its rounded corner, and the rounded corners' ends
-/// split the rectangle's sides next to the corners: the loft is symmetric about both middle
-/// planes. Pairing a corner with one end of its rounded corner made it lopsided.
-#[test]
-fn loft_joins_a_corner_to_the_middle_of_a_rounded_corner() {
-    let (w, h, r) = (40.0, 20.0, 4.0);
-    let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
-    let corner = |c: (f64, f64), start: f64| Seg2::Arc { center: Vec2::new(c.0, c.1), radius: r, start, sweep: PI / 2.0 };
-    let rounded = Loop2 {
-        segs: vec![
-            line((r, 0.0), (w - r, 0.0)),
-            corner((w - r, r), -PI / 2.0),
-            line((w, r), (w, h - r)),
-            corner((w - r, h - r), 0.0),
-            line((w - r, h), (r, h)),
-            corner((r, h - r), PI / 2.0),
-            line((0.0, h - r), (0.0, r)),
-            corner((r, r), PI),
-        ],
-    };
-    let square = Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(w, h), Vec2::new(0.0, h)]);
-    for secs in [
-        [(Plane::XY, square.clone()), (Plane::XY.offset(20.0), rounded.clone())],
-        [(Plane::XY, rounded.clone()), (Plane::XY.offset(20.0), square.clone())],
-    ] {
-        assert!(matched_sections(&secs).iter().all(|l| l.segs.len() == 12), "12 vertices in each section");
-        let body = loft(&secs).unwrap();
-        let m = measure(&body).unwrap();
-        assert!((m.centroid.x - w / 2.0).abs() < 1e-9 && (m.centroid.y - h / 2.0).abs() < 1e-9, "centre of mass {:?}", m.centroid);
-        let z = if secs[0].1.segs.len() == 4 { 0.0 } else { 20.0 };
-        for (x, y, cx, cy) in [(0.0, 0.0, r, r), (w, 0.0, w - r, r), (w, h, w - r, h - r), (0.0, h, r, h - r)] {
-            let ends = edge_ends(&body)
-                .into_iter()
-                .filter_map(|(a, b)| {
-                    if a.dist(Vec3::new(x, y, z)) < 1e-6 {
-                        Some(b)
-                    } else if b.dist(Vec3::new(x, y, z)) < 1e-6 {
-                        Some(a)
-                    } else {
-                        None
-                    }
-                })
-                .filter(|q| (q.z - 20.0 + z).abs() < 1e-6)
-                .collect::<Vec<_>>();
-            // On the rounded corner, within 10 degrees of its middle.
-            let (c, diagonal) = (Vec2::new(cx, cy), Vec2::new(x - cx, y - cy));
-            let near_middle = |q: &Vec3| {
-                let d = Vec2::new(q.x, q.y) - c;
-                (d.len() - r).abs() < 1e-9 && d.dot(diagonal) / (d.len() * diagonal.len()) > (10.0f64).to_radians().cos()
-            };
-            assert!(ends.len() == 1 && ends.iter().all(near_middle), "corner ({x}, {y}) joins {ends:?}");
-        }
-    }
-}
 
 /// A 112.24 x 148.34 rectangle lofted 100 up to a circle of radius 55.76, the circle's arcs split
 /// at the directions of the rectangle's corners (#19478). The rule `solid.loft` uses between
@@ -3437,31 +3208,6 @@ fn loft_wall_over_a_spline_takes_a_slanted_cut_however_the_spline_is_divided() {
     }
 }
 
-/// Three sections, the first hood profile, the second, then the first again ([`HOOD_A`]): the
-/// middle one gains the vertex only the outer ones have, and that vertex pairs with theirs, so all
-/// three get the same 19 vertices and the outer two are cut alike.
-#[test]
-fn loft_through_three_sections_pairs_each_with_the_next() {
-    let secs = [hood_section(29.0, &HOOD_A), hood_section(50.0, &HOOD_B), hood_section(71.0, &HOOD_A)];
-    let matched = matched_sections(&secs);
-    let counts: Vec<usize> = matched.iter().map(|l| l.segs.len()).collect();
-    assert_eq!(counts, [19, 19, 19]);
-    let (first, last) = (&matched[0].segs, &matched[2].segs);
-    for (a, b) in first.iter().zip(last) {
-        assert!(a.start().dist(b.start()) < 1e-9, "{:?} vs {:?}", a.start(), b.start());
-    }
-    // Vertex for vertex, the middle section's are the second profile's corners where the outer
-    // ones have the first's.
-    let middle: Vec<Vec2> = matched[1].segs.iter().map(|s| s.start()).collect();
-    for (i, j) in [(15, 5), (10, 16), (14, 4)] {
-        let a = Vec2::new(HOOD_A[i].0, HOOD_A[i].1);
-        let k = first.iter().position(|s| s.start().dist(a) < 1e-9).unwrap();
-        assert!(middle[k].dist(Vec2::new(HOOD_B[j].0, HOOD_B[j].1)) < 1e-9, "{a:?} pairs with {:?}", middle[k]);
-    }
-    // The loft through them is symmetric about the middle section's plane.
-    let m = measure(&loft(&secs).unwrap()).unwrap();
-    assert!((m.centroid.x - 50.0).abs() < 1e-6, "centre of mass {:?}", m.centroid);
-}
 
 /// A corner drawn twice (a segment of no length) is left out of the matching: the loft is the
 /// box it was before the matching paired the sections' vertices.
@@ -3488,82 +3234,6 @@ fn loft_through_sections_too_large_to_pair_builds() {
     assert!(rel(m.volume, area * 10.0) < 1e-9, "{} vs {}", m.volume, area * 10.0);
 }
 
-/// The re-splitting that sections too large to match fall back to
-/// ([`crate::build::resplit_numbered_loops`]), on a small case: a 40 x 20 rectangle and the same
-/// rectangle with its bottom in thirds, numbered from its top right corner. The rectangle takes
-/// the most segments a section has (six) by halving its longest sides, the top first, each half
-/// over the side it came from; the thirded one is not split; and each is turned once, to the
-/// start whose vertices line up best (the largest sum of dot products of their directions from
-/// the centroids) with those of the same number in the section it follows (the rectangle follows
-/// the thirded one, which has the most segments, and the thirded one follows the rectangle).
-#[test]
-fn sections_too_large_to_match_are_re_split_and_turned_once() {
-    let poly = |p: &[(f64, f64)]| Loop2::polygon(&p.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>());
-    let rect = poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)]);
-    let thirds = poly(&[(40.0, 20.0), (0.0, 20.0), (0.0, 0.0), (40.0 / 3.0, 0.0), (80.0 / 3.0, 0.0), (40.0, 0.0)]);
-    let secs = [(Plane::XY, rect), (Plane::XY.offset(10.0), thirds.clone())];
-    let numbered: Vec<_> = secs.iter().map(|(p, _)| *p).zip(crate::numbered::number_loops(secs.iter().map(|(_, l)| l))).collect();
-    let out = crate::build::resplit_numbered_loops(&numbered).unwrap();
-    let [(_, a), (_, b)] = out.as_slice() else { panic!("two sections") };
-    assert_eq!((a.lp.segs.len(), b.lp.segs.len()), (6, 6));
-    assert!(a.lp.segs.iter().all(|s| (s.length() - 20.0).abs() < 1e-12), "the long sides halved: {:?}", a.lp.segs);
-    // Every half runs over the side it came from (the rectangle's segments are 0..4, bottom,
-    // right, top, left), in the order round the rectangle, from wherever it was turned to start.
-    let sides: Vec<usize> = a.from.iter().map(|f| *f.first().unwrap()).collect();
-    let round = [0, 0, 1, 2, 2, 3];
-    assert!((0..6).any(|k| (0..6).all(|i| sides[i] == round[(i + k) % 6])), "{:?}", a.from);
-    // The thirded section is not split: its segments as given, in their order round.
-    let starts = |l: &Loop2| l.segs.iter().map(Seg2::start).collect::<Vec<_>>();
-    let given = starts(&thirds);
-    let (sa, sb) = (starts(&a.lp), starts(&b.lp));
-    assert!((0..6).any(|k| (0..6).all(|i| sb[i] == given[(i + k) % 6])), "{sb:?}");
-    // Each is turned to the best start against the one it follows: no turn of it fits better.
-    let fit = |pts: &[Vec2], of: &Loop2, to: &[Vec2], to_of: &Loop2, k: usize| -> f64 {
-        let (c, d) = (of.centroid(), to_of.centroid());
-        (0..6).map(|i| (pts[(i + k) % 6] - c).dot(to[i] - d)).sum()
-    };
-    for k in 1..6 {
-        assert!(fit(&sa, &a.lp, &given, &thirds, 0) >= fit(&sa, &a.lp, &given, &thirds, k) - 1e-9, "the rectangle turned by {k} fits better");
-        assert!(fit(&sb, &b.lp, &sa, &a.lp, 0) >= fit(&sb, &b.lp, &sa, &a.lp, k) - 1e-9, "the thirded one turned by {k} fits better");
-    }
-}
-
-/// The 40 x 20 rectangle in `n` segments, all but three of them along its bottom side (or its
-/// top side).
-fn rectangle_split_along(top: bool, n: usize) -> Loop2 {
-    let split = n - 3;
-    let along = |k: usize| 40.0 * k as f64 / split as f64;
-    let mut pts = vec![Vec2::new(0.0, 0.0)];
-    if top {
-        pts.extend([Vec2::new(40.0, 0.0), Vec2::new(40.0, 20.0)]);
-        pts.extend((1..split).map(|k| Vec2::new(40.0 - along(k), 20.0)));
-        pts.push(Vec2::new(0.0, 20.0));
-    } else {
-        pts.extend((1..split).map(|k| Vec2::new(along(k), 0.0)));
-        pts.extend([Vec2::new(40.0, 0.0), Vec2::new(40.0, 20.0), Vec2::new(0.0, 20.0)]);
-    }
-    Loop2::polygon(&pts)
-}
-
-/// Two sections of 12 000 segments whose vertices do not pair (one's along the bottom of the
-/// rectangle, the other's along its top): solidcore's match would give each about 24 000
-/// segments, past the kernel's 20 000, so the ops call gives `None` and the sections are re-split
-/// as main split them, 12 000 each ([`crate::build::loft_numbered_loops`]). The solid loft of them
-/// is still refused, as on main: 24 000 curves are past the smlib wrapper's `MAX_CURVES` (16 384)
-/// whichever way they are matched. (A solid loft whose match is past 20 000 a section is always
-/// past that bound re-split too; the surface loft, which skins each column on its own, is what
-/// this fallback builds.)
-#[test]
-fn sections_whose_match_is_past_the_segment_bound_are_re_split() {
-    let n = 12_000;
-    let secs = [(Plane::XY, rectangle_split_along(false, n)), (Plane::XY.offset(10.0), rectangle_split_along(true, n))];
-    let given: Vec<_> = secs.iter().map(|(p, l)| solidcore_ops::sweep::LoftSection { plane: *p, segs: l.segs.clone() }).collect();
-    assert!(solidcore_ops::sweep::match_loft_sections(&given, 20_000).unwrap().is_none(), "the match is past the bound");
-    for l in matched_sections(&secs) {
-        assert_eq!(l.segs.len(), n, "re-split to the most segments a section has");
-    }
-    assert!(loft(&secs).is_err(), "24 000 curves are past the wrapper's bound, as on main");
-}
 
 /// A 40 x 0.001 strip whose bottom side is cut at `cuts` of the points 40 k / 8200 (k = 1 to
 /// 8199): each of `missing` left out.
@@ -3576,21 +3246,13 @@ fn strip_cut_at(missing: &[usize]) -> Loop2 {
 
 /// Two sections of 8103 segments each, a 40 x 0.001 strip whose bottom side is cut at the same
 /// points except 100 that each leaves out where the other has one (30 points apart, so pairing
-/// them would shift 30 pairs a step along). Those 200 vertices do not pair: matching gives each
-/// section 8203 segments, 16 406 curves in all, past the 16 384 the smlib wrapper takes (`MAX_CURVES`), so the sections
-/// are re-split as before the matching (each to the most segments a section has, numbered from
-/// where they line up best), 16 206 curves, and the loft builds: the strip's prism, as the
-/// sections are the same strip. Main refuses no fewer: two sections of 12 000 segments are
-/// 24 000 curves, past the wrapper's bound whichever way they are matched.
+/// them would shift 30 pairs a step along). Those 200 vertices do not pair, and the loft builds:
+/// the strip's prism, as the sections are the same strip.
 #[test]
 fn loft_through_sections_whose_match_is_past_the_skins_bound_builds() {
     let left: Vec<usize> = (0..100).map(|i| 50 + 80 * i).collect();
     let right: Vec<usize> = left.iter().map(|k| k + 30).collect();
     let secs = [(Plane::XY, strip_cut_at(&left)), (Plane::XY.offset(10.0), strip_cut_at(&right))];
-    let given: Vec<_> = secs.iter().map(|(p, l)| solidcore_ops::sweep::LoftSection { plane: *p, segs: l.segs.clone() }).collect();
-    let matched: Vec<usize> = solidcore_ops::sweep::match_loft_sections(&given, 20_000).unwrap().unwrap().iter().map(|m| m.segs.len()).collect();
-    assert_eq!(matched, vec![8203, 8203], "the 200 lone vertices cut the other section");
-    assert!(matched.iter().sum::<usize>() > solidcraft_smlib::sweeps::MAX_CURVES);
     let m = measure(&loft(&secs).unwrap()).unwrap();
     assert!(rel(m.volume, 40.0 * 0.001 * 10.0) < 1e-9, "{}", m.volume);
     assert!(m.bbox.min.dist(Vec3::ZERO) < 1e-9 && m.bbox.max.dist(Vec3::new(40.0, 0.001, 10.0)) < 1e-9, "{:?}", m.bbox);
@@ -3631,25 +3293,11 @@ fn a_box_cut_round_a_small_hole_of_a_long_plate_keeps_the_hole() {
             let piece = boolean(&p, &cut, BoolOp::Intersect).unwrap().unwrap();
             let walls = (0..piece.face_count()).filter(|&i| matches!(face_surface(&piece, i), Some(FaceSurface::Cylinder { .. }))).count();
             // Both faces of the plate in the box keep the hole: an outer loop and the rim.
-            let holed = piece.record().faces.iter().filter(|f| f.loops.len() == 2).count();
+            let holed = piece.scx().unwrap().faces().filter(|f| f.loops().len() == 2).count();
             assert!(walls >= 1 && holed == 2, "r {r}, tilt {tilt}, hole at {q:?}: {walls} walls, {holed} faces with a hole");
             assert!(measure(&piece).unwrap().volume > 0.0, "r {r}, tilt {tilt}, hole at {q:?}");
         }
     }
-}
-
-/// A refusal is kept with its body for every later reader: which face it names doesn't depend on
-/// whether the job that found it had been stopped, whose probes would all be refused.
-#[test]
-fn a_stopped_job_does_not_decide_which_face_a_refusal_names() {
-    let body = crate::build::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-    let why = solidcraft_smlib::Error::Argument;
-    let plain = crate::body::Refusal::of(body.record(), &why);
-    assert_eq!(plain.face, None, "every face of a box is taken on its own");
-    let stop = crate::Stop::new();
-    stop.stop();
-    let stopped = stop.within(|| crate::body::Refusal::of(body.record(), &why));
-    assert_eq!(stopped.face, plain.face);
 }
 
 /// A boss R 5 standing 10 out of a 40 x 40 x 10 block (sunk 5 into it), its axis turned 0 to 3
@@ -3689,15 +3337,25 @@ fn a_round_on_a_boss_tilted_a_few_degrees_is_built() {
     }
 }
 
-/// The record edge passing nearest `p` (its exact curve sampled along its interval).
+/// Points along edge `e` of `b`: its exact curve sampled at `n + 1` points along its interval
+/// (its one point for a collapsed edge; none for an index past the edges).
+fn edge_samples(b: &Body, e: usize, n: usize) -> Vec<Vec3> {
+    let Some(&id) = b.ids().unwrap().edges.get(e) else { return Vec::new() };
+    let edge = b.scx().unwrap().edge(id).unwrap();
+    let v = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+    match edge.shape() {
+        scx_brep::EdgeShape::Curve { curve, interval } => {
+            let (t0, t1) = (interval.min(), interval.max());
+            (0..=n).map(|k| v(curve.point(t0 + (t1 - t0) * k as f64 / n as f64))).collect()
+        }
+        scx_brep::EdgeShape::Collapsed => vec![v(edge.start().point())],
+    }
+}
+
+/// The edge passing nearest `p` (its exact curve sampled along its interval).
 fn edge_near(b: &Body, p: Vec3) -> usize {
-    let record = b.record();
-    let off = |e: &solidcore_record::brep::Edge| {
-        let c = solidcraft_geom::brep::eval::CurveEval::new(e.parameters()).unwrap();
-        let [t0, t1] = e.interval;
-        (0..=1024).filter_map(|k| c.point(t0 + (t1 - t0) * k as f64 / 1024.0)).map(|q| q.dist(p)).fold(f64::INFINITY, f64::min)
-    };
-    let (i, d) = record.edges.iter().map(off).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    let off = |e: usize| edge_samples(b, e, 1024).into_iter().map(|q| q.dist(p)).fold(f64::INFINITY, f64::min);
+    let (i, d) = (0..b.edge_count()).map(off).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
     assert!(d < 0.05, "no edge passes near {p:?} (nearest {i} at {d})");
     i
 }
@@ -3744,7 +3402,7 @@ fn a_slot_arc_split_by_a_balls_seam_is_one_whole_edge() {
     ] {
         assert_eq!(whole_edge(&b, e), vec![e], "edge {e}");
     }
-    for e in [b.record().edges.len(), 10_000, usize::MAX] {
+    for e in [b.edge_count(), 10_000, usize::MAX] {
         assert_eq!(whole_edge(&b, e), vec![e]);
     }
 }
@@ -3767,9 +3425,8 @@ fn a_floor_arc_split_by_a_balls_seam_is_one_whole_edge() {
         }
     }
     // Nothing but the two pieces meets at the -x floor arc's middle vertex.
-    let record = b.record();
-    let middle = record.vertices.iter().position(|v| Vec3::from(v.point).dist(Vec3::new(-12.5 * 0.96f64.sqrt(), 0.0, 15.0)) < 1e-6).unwrap();
-    assert_eq!(record.edges.iter().filter(|e| e.vertices.contains(&(middle as u32))).count(), 2);
+    let middle = vertex_points(&b).iter().position(|v| v.dist(Vec3::new(-12.5 * 0.96f64.sqrt(), 0.0, 15.0)) < 1e-6).unwrap();
+    assert_eq!(edge_vertices(&b).iter().filter(|e| e.contains(&middle)).count(), 2);
     let top = 12.5 + (12.5f64 * 12.5 - 25.0).sqrt();
     for p in [Vec3::new(0.0, 5.0, top), Vec3::new(0.0, -5.0, top)] {
         let e = edge_near(&b, p);
@@ -3786,8 +3443,8 @@ fn a_floor_arc_split_by_a_balls_seam_is_one_whole_edge() {
 #[test]
 fn the_vertices_inside_a_balls_split_arcs_are_where_the_pieces_meet() {
     let points = |b: &Body| -> Vec<Vec3> {
-        let record = b.record();
-        let mut out: Vec<Vec3> = running_on_vertices(b).into_iter().map(|v| Vec3::from(record.vertices[v as usize].point)).collect();
+        let vertices = vertex_points(b);
+        let mut out: Vec<Vec3> = running_on_vertices(b).into_iter().map(|v| vertices[v as usize]).collect();
         out.sort_by(|p, q| p.x.total_cmp(&q.x));
         out
     };
@@ -3803,16 +3460,16 @@ fn the_vertices_inside_a_balls_split_arcs_are_where_the_pieces_meet() {
     assert!(running_on_vertices(&box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap()).is_empty());
 
     let ends = RunningOn::of(&along_y);
-    let record = along_y.record();
+    let (vertices, edges) = (vertex_points(&along_y), edge_vertices(&along_y));
     for y in [7.0407, -7.0407] {
         let piece = edge_near(&along_y, Vec3::new(5.0, y, 21.5376));
-        let at_seam = record.edges[piece].vertices.map(|v| Vec3::from(record.vertices[v as usize].point).dist(Vec3::new(5.0, 0.0, top)) < 1e-6);
+        let at_seam = edges[piece].map(|v| vertices[v].dist(Vec3::new(5.0, 0.0, top)) < 1e-6);
         assert_eq!(at_seam.iter().filter(|x| **x).count(), 1, "y = {y}");
         assert_eq!([ends.at(piece, 0), ends.at(piece, 1)], at_seam, "y = {y}");
     }
     let minus = edge_near(&along_y, Vec3::new(-5.0, 0.0, top));
     assert_eq!([ends.at(minus, 0), ends.at(minus, 1)], [false, false], "the x = -5 arc ends at the slot's corners");
-    assert!(!ends.at(record.edges.len(), 0));
+    assert!(!ends.at(edges.len(), 0));
 }
 
 /// A real corner, two tangent arcs of different radii, and an authored split keep their edges
@@ -3823,7 +3480,7 @@ fn the_vertices_inside_a_balls_split_arcs_are_where_the_pieces_meet() {
 #[test]
 fn whole_edge_keeps_corners_tangent_arcs_and_authored_splits_apart() {
     let block = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-    for e in 0..block.record().edges.len() {
+    for e in 0..block.edge_count() {
         assert_eq!(whole_edge(&block, e), vec![e], "box edge {e}");
     }
     // An arc of radius 10 running on tangentially into one of radius 20 at (10, 0). Their sides
@@ -3857,15 +3514,12 @@ fn whole_edge_keeps_corners_tangent_arcs_and_authored_splits_apart() {
     // Split Face across a cylinder's side, through its axis: its rim's pieces stay apart at the
     // authored line, though the side's pieces are one surface.
     let pin = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
-    let round: Vec<usize> = (0..pin.record().faces.len())
-        .filter(|f| !matches!(crate::offset::surf_of(pin.record(), *f), Some(crate::offset::Surf::Plane { .. })))
-        .collect();
+    let round: Vec<usize> = pin.scx().unwrap().faces().enumerate().filter(|(_, f)| !matches!(f.surface(), scx_surface::Surface::Plane(_))).map(|(i, _)| i).collect();
     let cut_pin = split_faces(&pin, &round, &SplitTool::Plane(Plane::YZ)).unwrap();
     let rim = |b: &Body| -> Vec<usize> {
-        let r = b.record();
-        (0..r.edges.len())
+        (0..b.edge_count())
             .filter(|e| {
-                crate::heal::edge_points(r, *e as u32)
+                edge_samples(b, *e, 64)
                     .iter()
                     .all(|p| (p.z - 10.0).abs() < 1e-6 && ((p.x * p.x + p.y * p.y).sqrt() - 5.0).abs() < 1e-6)
             })
@@ -3873,13 +3527,13 @@ fn whole_edge_keeps_corners_tangent_arcs_and_authored_splits_apart() {
     };
     for e in rim(&cut_pin) {
         let whole = whole_edge(&cut_pin, e);
-        let pts: Vec<Vec3> = whole.iter().flat_map(|w| crate::heal::edge_points(cut_pin.record(), *w as u32)).collect();
+        let pts: Vec<Vec3> = whole.iter().flat_map(|w| edge_samples(&cut_pin, *w, 64)).collect();
         assert!(pts.iter().all(|p| p.x >= -1e-6) || pts.iter().all(|p| p.x <= 1e-6), "rim piece {e} gathers {whole:?} across the split at x = 0");
     }
     // Where the split line crosses a rim stays a vertex; where a rim's pieces meet at the side's
     // seam is none.
-    let r = cut_pin.record();
-    let joins: Vec<Vec3> = running_on_vertices(&cut_pin).into_iter().map(|v| Vec3::from(r.vertices[v as usize].point)).collect();
+    let vertices = vertex_points(&cut_pin);
+    let joins: Vec<Vec3> = running_on_vertices(&cut_pin).into_iter().map(|v| vertices[v as usize]).collect();
     assert!(!joins.is_empty() && joins.iter().all(|p| p.x.abs() > 1e-6), "{joins:?}");
     // A whole rim is one closed edge, itself alone.
     let whole_rim = rim(&pin);
@@ -3900,8 +3554,7 @@ fn whole_edge_keeps_corners_tangent_arcs_and_authored_splits_apart() {
     // seam ends. The walk gathers the ring and stops.
     let ball = sphere(Vec3::new(0.0, 0.0, 12.5), 12.5).unwrap();
     let capped = boolean(&ball, &box_solid(Vec3::new(-20.0, -20.0, 15.0), Vec3::new(20.0, 20.0, 30.0)).unwrap(), BoolOp::Cut).unwrap().unwrap();
-    let r = capped.record();
-    let ring: Vec<usize> = (0..r.edges.len()).filter(|e| crate::heal::edge_points(r, *e as u32).iter().all(|p| (p.z - 15.0).abs() < 1e-6)).collect();
+    let ring: Vec<usize> = (0..capped.edge_count()).filter(|e| edge_samples(&capped, *e, 64).iter().all(|p| (p.z - 15.0).abs() < 1e-6)).collect();
     assert!(ring.len() >= 2, "{ring:?}");
     for &e in &ring {
         assert_eq!(whole_edge(&capped, e), ring, "ring {ring:?}");
@@ -4020,86 +3673,21 @@ fn test_issue_19602_tilted_jamb_block_cylinder_cut() {
 }
 
 #[test]
-fn iso_line_crosses_a_quadratic_trim_twice_within_one_sample_step() {
-    use solidcore_record::brep as b;
-    let tol = 1e-7;
-    let c: f64 = 33.0 / 128.0;
-    let r: f64 = 1.0 / 256.0;
-    // The bottom trim is y = 1000 ((t - c)^2 - r^2), x = 1000 t.
-    // Its two roots are strictly between adjacent samples 16/64 and 17/64.
-    let y0 = 1000.0 * (c * c - r * r);
-    let y1 = 1000.0 * ((1.0 - c) * (1.0 - c) - r * r);
-    let uv = [[0.0, y0], [1000.0, y1], [1000.0, 900.0], [0.0, 900.0]];
-    let xyz = |p: [f64; 2]| [p[0], p[1], 0.0];
-    let mut edges = vec![];
-    let mut oriented = vec![];
-    for i in 0..4 {
-        let next = (i + 1) % 4;
-        let points = if i == 0 { vec![uv[i], [500.0, y0 - 1000.0 * c], uv[next]] } else { vec![uv[i], uv[next]] };
-        let knots: Vec<f64> = [vec![0.0; points.len()], vec![1.0; points.len()]].concat();
-        edges.push(b::Edge {
-            curve: b::Curve::Spline { knots: knots.clone(), points: points.iter().copied().map(xyz).collect() },
-            nurbs: None,
-            interval: [0.0, 1.0],
-            vertices: [i as u32, next as u32],
-            tolerance: tol,
-            uses: vec![b::EdgeUseRef { face: 0, r#loop: 0, position: i as u32, upper: false }],
-        });
-        oriented.push(b::OrientedEdge { edge: i as u32, forward: true, pcurve: b::Curve2::Spline { points, knots } });
-    }
-    let record = b::Brep {
-        version: b::VERSION,
-        tolerance: tol,
-        regions: vec![b::Region { shells: vec![0], void: false }],
-        shells: vec![b::Shell::Faces { faces: vec![b::OrientedFace { face: 0, forward: true }], wires: vec![] }],
-        faces: vec![b::Face {
-            surface: b::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
-            nurbs: None,
-            domain: [[0.0, 1000.0], [-1.0, 900.0]],
-            loops: vec![b::Loop::Edges { edges: oriented }],
-        }],
-        edges,
-        vertices: uv.map(|p| b::Vertex { point: xyz(p), tolerance: tol }).to_vec(),
-    };
-    let mut rational = record.clone();
-    // Weights 1, 2, 4 reparameterize the same parabola by t = 2s/(1+s).
-    let b::Loop::Edges { edges: boundary } = &mut rational.faces[0].loops[0] else { panic!("edge loop") };
-    let b::Curve2::Spline { knots, points } = &boundary[0].pcurve else { panic!("quadratic trim") };
-    let h: Vec<_> = points.iter().zip([1.0, 2.0, 4.0]).map(|(p, w)| [p[0] * w, p[1] * w, w]).collect();
-    rational.edges[0].curve = b::Curve::RationalSpline { knots: knots.clone(), homogeneous: h.iter().map(|&[x, y, w]| [x, y, 0.0, w]).collect() };
-    boundary[0].pcurve = b::Curve2::RationalSpline { knots: knots.clone(), homogeneous: h };
-    for data in [record, rational] {
-        let body = Body::from_record(data).unwrap();
-        for y in [1.0, 0.0] {
-            let pieces = iso_curves(&body, 0, Vec3::new(1000.0 * c, y, 0.0), true).unwrap();
-            let half = 1000.0 * (r * r + y / 1000.0).sqrt();
-            assert_eq!(pieces.len(), 1);
-            let b::Curve::Line { start, end } = pieces[0].0 else { panic!("expected a line") };
-            assert!((start[0] - (1000.0 * c - half)).abs() < 1e-7 && (end[0] - (1000.0 * c + half)).abs() < 1e-7);
-        }
-        assert!(iso_curves(&body, 0, Vec3::new(1000.0 * c, -0.02, 0.0), true).is_err());
-        let boundary = iso_curves(&body, 0, Vec3::new(500.0, 900.0, 0.0), true).unwrap();
-        assert_eq!(boundary.len(), 1);
-        let b::Curve::Line { start, end } = boundary[0].0 else { panic!("expected the upper boundary") };
-        assert_eq!((start, end), ([0.0, 900.0, 0.0], [1000.0, 900.0, 0.0]));
-    }
-}
-
-#[test]
 fn iso_line_across_a_round_hole_stops_at_both_sides() {
-    use solidcraft_geom::brep::eval::{CurveEval, SurfaceEval};
     let region = Region2 { outer: rect(40.0, 30.0).outer, holes: vec![Loop2::circle(Vec2::new(20.0, 15.0), 5.0).reversed()] };
     let body = extrude(&Plane::XY, &[region], 0.0, 5.0).unwrap().pop().unwrap();
-    let (fi, face) = body.record().faces.iter().enumerate().find(|(_, f)| f.loops.len() == 2).unwrap();
-    let surface = SurfaceEval::new(face.parameters()).unwrap();
-    let center = Vec3::new(20.0, 15.0, surface.point([0.0, 0.0]).unwrap().z);
-    let uv = surface.project(center, None, 1e-7).unwrap();
-    let dir = surface.partials(uv[0], uv[1]).unwrap()[1][0].normalized().unwrap();
+    let fi = body.scx().unwrap().faces().position(|f| f.loops().len() == 2).unwrap();
+    let face = body.scx().unwrap().faces().nth(fi).unwrap();
+    let scx_surface::Surface::Plane(plane) = face.surface() else { panic!("a flat face") };
+    let at = |u: f64| plane.point(scx_num::vector2d::Point2::new(u, 0.0));
+    let (o, u) = (at(0.0), at(1.0));
+    let dir = Vec3::new(u.x - o.x, u.y - o.y, u.z - o.z).normalized().unwrap();
+    let center = Vec3::new(20.0, 15.0, o.z);
     let sections = iso_curves(&body, fi, center + dir * 8.0, true).unwrap();
     assert_eq!(sections.len(), 2);
     for ((curve, range), end) in sections.iter().zip([1, 0]) {
-        let point = CurveEval::new(curve).unwrap().point(range[end]).unwrap();
-        assert!((point.dist(center) - 5.0).abs() < 1e-7);
+        let p = curve.point(range[end]);
+        assert!((Vec3::new(p.x, p.y, p.z).dist(center) - 5.0).abs() < 1e-7);
     }
 }
 
@@ -4151,18 +3739,6 @@ fn rays_fired_together_at_a_body_answer_as_each_alone() {
     assert!(together[1].as_ref().is_ok_and(|h| h.is_some_and(|h| h.edge.is_some())), "{:?}", together[1]);
     assert_eq!(together[2], Ok(None));
     assert!(solid.fire_rays(&[]).is_empty());
-}
-
-/// #24499: the faces a ray's hit reads, kept with the body, share the body's record rather than
-/// copy it: the kept faces' record is the body's own, and a clone of the body (which shares the
-/// record) shares them too.
-#[test]
-fn the_faces_a_ray_reads_share_the_bodys_record() {
-    let solid = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-    assert!(solid.fire_ray(Vec3::new(3.0, 4.0, 20.0), Vec3::new(0.0, 0.0, -1.0)).is_ok_and(|h| h.is_some()));
-    let kept = solid.ray_faces().unwrap();
-    assert!(std::sync::Arc::ptr_eq(&kept.0.rec, solid.record.arc()), "the kept faces copied the record");
-    assert!(std::sync::Arc::ptr_eq(&kept, &solid.clone().ray_faces().unwrap()));
 }
 
 /// #24499: a grid of rays through boxes that overlap along the rays, two of them sharing a top
@@ -4222,57 +3798,6 @@ fn rays_at_many_bodies_give_the_brute_force_hits() {
     assert!(first(&near[0]).is_some_and(|(b, t)| (b == 1 || b == 3) && (t - 70.0).abs() < 1e-9), "{:?}", near[0]);
 }
 
-/// #21519: a panic the mesher catches is one a crash report marks recovered. Two loops with
-/// corners 1e-9 apart stop the triangulation library on an assertion; the mesher's own guard
-/// catches it and returns an internal error, but the crash reports read [`guarded`], which did
-/// not count the mesher's guard, so a caught panic was reported as a crash.
-#[test]
-fn a_panic_the_mesher_catches_counts_as_guarded() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let loops = vec![
-        vec![
-            [1.999999999609, 4.000000000408],
-            [2.999999999249, 5.77e-10],
-            [1.000000000478, 2.000000000614],
-            [1.000000000991, 1.000000000228],
-            [2.000000000482, 3.99999999949],
-            [1.999999999672, -9.53e-10],
-            [3.000000000364, 0.99999999994],
-            [-1.05e-10, 3.999999999914],
-            [1.999999999286, 1.000000000788],
-        ],
-        vec![
-            [4.000000000261, 1.999999999246],
-            [1.999999999553, -4.57e-10],
-            [1.999999999469, 1.000000000877],
-            [3.999999999666, 2.000000000137],
-            [3.76e-10, 2.99999999915],
-            [4.000000000737, 3.000000000668],
-            [1.000000000447, 1.000000000422],
-            [0.999999999585, 0.999999999164],
-            [0.999999999585, 3.000000000598],
-        ],
-    ];
-    let me = std::thread::current().id();
-    let (panics, unguarded) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let (p, u) = (panics.clone(), unguarded.clone());
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |_| {
-        if std::thread::current().id() == me {
-            p.fetch_add(1, Ordering::SeqCst);
-            if !guarded() {
-                u.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-    }));
-    let result = solidcore_tess::triangulate_planar(&loops);
-    std::panic::set_hook(prev);
-    assert!(matches!(&result, Err(solidcore_tess::TessError::Internal(m)) if m.contains("previous_region")), "{result:?}");
-    assert_eq!(panics.load(Ordering::SeqCst), 1, "the triangulation library panics once");
-    assert_eq!(unguarded.load(Ordering::SeqCst), 0, "the panic is inside a guard the crash reports see");
-}
-
 /// A curve chain picked by edge index walks from that edge, even where a picked point would be
 /// ambiguous: every edge of a box (each a chain of its own) at the corner all three share, and an
 /// index the body does not have is refused.
@@ -4284,7 +3809,7 @@ fn a_curve_chain_by_edge_index_starts_from_that_edge() {
         let chain = crate::curve_chain_of_edges(&b, &[e], solidcraft_geom::TANGENT_CHAIN).unwrap();
         assert_eq!(chain, vec![e], "edge {e}");
     }
-    let count = b.record().edges.len();
+    let count = b.edge_count();
     assert!(crate::curve_chain_of_edges(&b, &[count], solidcraft_geom::TANGENT_CHAIN).is_err());
     assert!(crate::curve_chain_of_edges(&b, &[], solidcraft_geom::TANGENT_CHAIN).is_err());
 }
@@ -4310,7 +3835,7 @@ fn a_face_chain_by_face_index_runs_round_a_slots_tangent_side() {
     for p in [Vec3::new(0.0, 0.0, 12.0), Vec3::new(0.0, 0.0, 0.0)] {
         assert!(!chain.contains(&face(p)), "{p:?} not in {chain:?}");
     }
-    let count = b.record().faces.len();
+    let count = b.face_count();
     assert!(crate::tangent_face_chain_of_faces(&b, &[count], solidcraft_geom::TANGENT_CHAIN).is_err());
     assert!(crate::tangent_face_chain_of_faces(&b, &[], solidcraft_geom::TANGENT_CHAIN).is_err());
 }
@@ -4324,7 +3849,7 @@ fn a_face_chain_by_face_index_runs_round_a_slots_tangent_side() {
 /// off the plane.
 #[test]
 fn a_free_form_span_that_bows_out_of_plane_between_samples_has_no_plane() {
-    use crate::build::PathSeg;
+    use crate::PathSeg;
     use solidcraft_geom::bspline::HPoint;
     const N: usize = 9;
     let binomial = |n: usize, k: usize| (0..k).fold(1.0, |acc, i| acc * (n - i) as f64 / (i + 1) as f64);

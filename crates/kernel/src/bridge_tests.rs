@@ -6,13 +6,13 @@ use crate::{box_solid, cylinder};
 
 #[test]
 fn nearest_distance_uses_a_point_on_the_curve_not_its_chord() {
-    let curve = solidcore_record::brep::Curve::Circle {
-        frame: solidcore_record::brep::Frame { origin: [0.0, 0.0, 0.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] },
-        radius: 1.0,
-    };
+    let frame = scx_num::frame::Frame::new(crate::scx::point([0.0; 3]), crate::scx::vector([0.0, 0.0, 1.0]), crate::scx::vector([1.0, 0.0, 0.0])).unwrap();
+    let curve = Curve::Circle(
+        scx_curve::Circle::new(frame, scx_num::units::Length::from_mm(1.0), scx_num::frame::Sense::Forward).unwrap(),
+    );
     let end = std::f64::consts::FRAC_PI_2;
     let line = ChainLine {
-        curves: vec![(CurveEval::new(&curve).unwrap(), [0.0, end])],
+        curves: vec![(curve, [0.0, end])],
         samples: vec![
             Sample { p: Vec3::new(1.0, 0.0, 0.0), s: 0.0, edge: 0, t: 0.0 },
             Sample { p: Vec3::new(0.0, 1.0, 0.0), s: 2.0_f64.sqrt(), edge: 0, t: end },
@@ -98,15 +98,15 @@ fn valley_between_cylinders(count: usize, r: f64) -> (Vec<Frame>, Vec<Frame>) {
 
 /// The edges of `body`'s face `face` chained into one loop (its outer loop, as it runs).
 fn loop_of(body: &Body, face: usize) -> Chain {
-    let r = body.record();
-    let solidcore_record::brep::Loop::Edges { edges } = &r.faces[face].loops[0] else { panic!("a vertex loop") };
-    edges.iter().map(|u| (u.edge as usize, u.forward)).collect()
+    let ids = body.ids().unwrap();
+    let f = body.scx().unwrap().face(body.face_id(face).unwrap()).unwrap();
+    let outer = f.loops().next().unwrap();
+    outer.uses().map(|u| (ids.edge_index(u.edge().id()).unwrap(), u.sense() == scx_num::frame::Sense::Forward)).collect()
 }
 
 /// The face of `body` (its index) whose surface contains `at`.
 fn face_at(body: &Body, at: Vec3) -> usize {
-    let r = body.record();
-    r.faces.iter().position(|f| SurfaceEval::new(&f.surface).unwrap().project(at, None, 1e-6).is_some()).unwrap()
+    body.scx().unwrap().faces().position(|f| SurfaceEval::new(f.surface()).project(at, None, 1e-6).is_some()).unwrap()
 }
 
 /// A 600 by 150 mm sheet with crown in both directions. Its height is

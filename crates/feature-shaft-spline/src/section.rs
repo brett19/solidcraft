@@ -22,8 +22,8 @@ use crate::seat::normal;
 pub use crate::shaft_spline_data::{ChamferRefusal, ChamferSection, CutterSection, EndChamfer, LoopPiece, OutlineLoop, SpaceRegion};
 use crate::teeth_error::{PlanRefusal, ProfileWhy, TeethFailure, Why};
 use crate::{MAX_LENGTH, MAX_TEETH, fit};
-use cad_values::{MAX_BEZIER_CTRL, Plane, Seg2, Vec2};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{MAX_BEZIER_CTRL, Plane, Seg2, Vec2};
 
 /// The widest tooth space (radians, 170 degrees) one cutter's section reaches round: the
 /// section's walls stand on the space's two corners along its middle line, which a space near

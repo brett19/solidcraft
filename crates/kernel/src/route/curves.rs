@@ -1,188 +1,418 @@
-//! The router's curves and fitting ([`solidcraft_kernel_api::Curves`]), as
-//! `solidcraft_kernel::curves`: free curves queried, fit and control splines checked and fitted,
-//! pcurves evaluated, point lists matched.
+//! The router's curves and fitting, as `solidcraft_kernel::curves`: free curves queried, fit and
+//! control splines checked and fitted, pcurves evaluated, point lists matched. Each calls scx
+//! (`scx_curve`, `scx_nurbs`, `scx_planar`) directly.
 
-use solidcore_record::brep::{Curve, Curve2};
-use solidcore_record::projection::PlanarSpline;
-use solidcore_record::{Plane, Seg2, Vec2};
-use solidcraft_kernel_api::{Curves, OpKind};
+use std::sync::Arc;
 
-pub use solidcore_record::curve_query::{
-    Crossing, CubicPiece, CubicStanding, CurvePoint, CurveRayPoint, FitSplineBounds, PlanarBsplineClosest, PlanePart, PlaneSection,
-};
+use scx_curve::{Curve, Curve2, Property, Zero};
+use scx_num::budget::Budget;
+use scx_num::domain::ParamDomain;
+use scx_num::extent1d::Extent1d;
+use scx_num::frame::{Frame, Sense};
+use scx_num::units::{Length, Resolution};
+use scx_num::vector2d::Point2;
+use scx_num::vector3d::{Point3, UnitVec3, Vec3 as XVec3};
+use scx_nurbs::{Approach, KnotVector, NurbsCurve};
+use scx_planar::spline::Closure;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
+
+pub use scx_curve::cubic::{CubicPiece, CubicStanding};
+pub use scx_curve::planar_closest::PlanarClosest;
+pub use scx_curve::{Foot, RayNearest};
+pub use scx_nurbs::fit::FitSplineBounds;
 pub use solidcraft_kernel_api::curves::{CurveRefused, CurveSample};
 
-use super::{Which, which};
-use crate::backend::Solidcore;
 
-/// Where each piece (a curve over its interval) crosses `plane`, in the plane's coordinates.
-pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Result<Vec<Vec2>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.piece_plane_crossings(pieces, plane),
+/// Where two free curves cross ([`crossings`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    /// The first curve's parameter there.
+    pub a: f64,
+    /// The second curve's parameter there.
+    pub b: f64,
+    /// The first curve's point there.
+    pub on_a: [f64; 3],
+    /// The second curve's point there.
+    pub on_b: [f64; 3],
+}
+
+/// Where a curve meets a plane ([`plane_section`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlaneSection {
+    /// The curve lies in the plane over the whole interval.
+    InPlane,
+    /// The curve meets the plane at isolated points and over parts of its interval, or misses it.
+    Meets {
+        /// The isolated intersections, in curve order and in the plane's coordinates.
+        points: Vec<Vec2>,
+        /// The parts of the curve lying in the plane, in curve order.
+        in_plane: Vec<PlanePart>,
+    },
+}
+
+/// A part of a curve lying in a plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlanePart {
+    /// The part's interval in the curve's parameter.
+    pub interval: [f64; 2],
+    /// The curve's points at the two ends of `interval`.
+    pub ends: [Vec3; 2],
+}
+
+/// A planar B-spline (unweighted, in a plane), for repeated calls.
+pub type Spline = NurbsCurve<2>;
+
+/// scx's refusal, in its words.
+fn refused(e: impl std::fmt::Display) -> CurveRefused {
+    CurveRefused(e.to_string())
+}
+
+/// The work budget and stop of one scx call.
+fn work() -> (crate::scx::WorkBudget, crate::scx::CallStop) {
+    (crate::scx::budget(), crate::scx::call_stop())
+}
+
+/// How near two points are one point for a free curve's queries (mm): scx's default zone.
+const ZONE: f64 = scx_num::consts::ZONE_DEFAULT;
+
+fn p3(v: Vec3) -> Point3 {
+    Point3::new(v.x, v.y, v.z)
+}
+
+fn x3(v: Vec3) -> XVec3 {
+    XVec3::new(v.x, v.y, v.z)
+}
+
+fn v3(p: Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
+fn arr(p: Point3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
+
+fn p2(v: Vec2) -> Point2 {
+    Point2::new(v.x, v.y)
+}
+
+/// `[a, b]` as an extent, refused unless finite and in order.
+fn extent(i: [f64; 2]) -> Result<Extent1d, CurveRefused> {
+    Extent1d::new(i[0], i[1]).ok_or_else(|| refused(format!("the interval [{}, {}] is not finite and in order", i[0], i[1])))
+}
+
+/// The curve's own range: a bounded domain, or one period of a closed one. `None` for an
+/// unbounded curve (a line).
+fn own_range(curve: &Curve) -> Option<Extent1d> {
+    match curve.domain() {
+        ParamDomain::Bounded(e) => Some(e),
+        ParamDomain::Periodic { period, base, .. } => Extent1d::new(base, base + period),
+        _ => None,
     }
+}
+
+/// `interval`, or the curve's own range.
+fn range_of(curve: &Curve, interval: Option<[f64; 2]>) -> Result<Extent1d, CurveRefused> {
+    match interval {
+        Some(i) => extent(i),
+        None => own_range(curve).ok_or_else(|| refused("a curve with no ends needs an interval")),
+    }
+}
+
+/// The plane's normal.
+fn normal(plane: &Plane) -> Result<UnitVec3, CurveRefused> {
+    UnitVec3::checked(x3(plane.x).cross(x3(plane.y))).ok_or_else(|| refused("the plane has no normal"))
+}
+
+/// `q` in the plane's coordinates.
+fn in_plane(plane: &Plane, q: Point3) -> Vec2 {
+    let d = q - p3(plane.origin);
+    Vec2::new(d.dot(x3(plane.x)), d.dot(x3(plane.y)))
+}
+
+/// Where `curve` over `over` lies in or crosses `plane`.
+fn plane_zeros(curve: &Curve, over: Extent1d, plane: &Plane) -> Result<Vec<Zero>, CurveRefused> {
+    let prop = Property::Plane { origin: p3(plane.origin), normal: normal(plane)? };
+    let (mut budget, stop) = work();
+    curve.property_zeros(over, prop, ZONE, &mut budget, &stop).map_err(refused)
+}
+
+/// Where each piece (a curve over its interval) crosses `plane`, in the plane's coordinates; a
+/// point two pieces share is given once.
+pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Result<Vec<Vec2>, CurveRefused> {
+    let mut out: Vec<Vec2> = Vec::new();
+    for (curve, interval) in pieces {
+        for p in plane_crossings(curve, *interval, plane)? {
+            let seen = out.last().is_some_and(|q: &Vec2| (q.x - p.x).hypot(q.y - p.y) <= ZONE);
+            if !seen {
+                out.push(p);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Where `curve` over `interval` meets `plane`: lying in it, or its isolated points and parts.
 pub fn plane_section(curve: &Curve, interval: [f64; 2], plane: &Plane) -> Result<PlaneSection, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.plane_section(curve, interval, plane),
+    let over = extent(interval)?;
+    let zeros = plane_zeros(curve, over, plane)?;
+    if let [Zero::Along(e)] = zeros[..]
+        && e.min() <= over.min()
+        && e.max() >= over.max()
+    {
+        return Ok(PlaneSection::InPlane);
+    }
+    let mut points = Vec::new();
+    let mut parts = Vec::new();
+    for z in zeros {
+        match z {
+            Zero::At(t) | Zero::Near(t) => points.push(in_plane(plane, curve.point(t))),
+            Zero::Along(e) => parts.push(PlanePart { interval: [e.min(), e.max()], ends: [v3(curve.point(e.min())), v3(curve.point(e.max()))] }),
+        }
+    }
+    Ok(PlaneSection::Meets { points, in_plane: parts })
+}
+
+/// The point of `curve` nearest `p` over its own range; `None` where the solve finds none.
+/// `_tolerance` is scx's own: the foot is its solve's.
+pub fn closest_point(curve: &Curve, p: [f64; 3], _tolerance: f64) -> Result<Option<Foot>, CurveRefused> {
+    let (mut budget, stop) = work();
+    let range = own_range(curve);
+    let q = Point3::new(p[0], p[1], p[2]);
+    match curve.invert_within(q, range.as_ref(), &mut budget, &stop) {
+        Ok(inv) => Ok(Some(*inv.foot())),
+        Err(e) => Err(refused(e)),
     }
 }
 
-/// The point of `curve` nearest `p`, within `tolerance`; `None` where the solve finds none.
-pub fn closest_point(curve: &Curve, p: [f64; 3], tolerance: f64) -> Result<Option<CurvePoint>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.closest_point(curve, p, tolerance),
-    }
-}
-
-/// The isolated points where `curve` over `interval` crosses `plane`.
+/// The isolated points where `curve` over `interval` crosses `plane`, in the plane's
+/// coordinates.
 pub fn plane_crossings(curve: &Curve, interval: [f64; 2], plane: &Plane) -> Result<Vec<Vec2>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.plane_crossings(curve, interval, plane),
-    }
+    let zeros = plane_zeros(curve, extent(interval)?, plane)?;
+    Ok(zeros
+        .into_iter()
+        .filter_map(|z| match z {
+            Zero::At(t) | Zero::Near(t) => Some(in_plane(plane, curve.point(t))),
+            Zero::Along(_) => None,
+        })
+        .collect())
 }
 
-/// Where `a` and `b` cross within `tolerance`, in space or as seen `along` a direction.
+/// Where `a` and `b`, each over its own range, cross within `tolerance`: in space, or as seen
+/// along the direction `along` (a meet reported at the middle of the parameters that hold it).
 pub fn crossings(a: &Curve, b: &Curve, along: Option<[f64; 3]>, tolerance: f64) -> Result<Vec<Crossing>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.crossings(a, b, along, tolerance),
+    let ra = own_range(a).ok_or_else(|| refused("a curve with no ends"))?;
+    let rb = own_range(b).ok_or_else(|| refused("a curve with no ends"))?;
+    if let Some(d) = along {
+        let d = XVec3::new(d[0], d[1], d[2]).normalized().ok_or_else(|| refused("a view direction that is not one"))?;
+        let res = Resolution::new(Length::from_mm(tolerance)).ok_or_else(|| refused("a tolerance that is not above 0"))?;
+        let seen = crate::scx::with_cx(|cx| scx_hlr::crossings_along(a, ra, b, rb, d, res, cx)).map_err(refused)?;
+        let middle = |t: [f64; 2]| 0.5 * (t[0] + t[1]);
+        return Ok(seen
+            .meets
+            .into_iter()
+            .map(|m| Crossing { a: middle(m.a), b: middle(m.b), on_a: arr(m.on_a), on_b: arr(m.on_b) })
+            .collect());
     }
+    let (mut budget, stop) = work();
+    let met = a.meetings(ra, b, rb, tolerance, &mut budget, &stop).map_err(refused)?;
+    Ok(met
+        .meets
+        .into_iter()
+        .filter_map(|m| match m {
+            scx_curve::Meeting::Point { t: [s, t], .. } => Some(Crossing { a: s, b: t, on_a: arr(a.point(s)), on_b: arr(b.point(t)) }),
+            scx_curve::Meeting::Overlap { .. } => None,
+        })
+        .collect())
 }
 
-/// `a` followed by `b` as one curve, their meeting ends within `tolerance`.
+/// `a` followed by `b` as one NURBS curve, their meeting ends within `tolerance`.
 pub fn join_curves(a: &Curve, b: &Curve, tolerance: f64) -> Result<Curve, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.join_curves(a, b, tolerance),
-    }
+    let form = |c: &Curve| -> Result<NurbsCurve<3>, CurveRefused> {
+        let range = own_range(c).ok_or_else(|| refused("a curve with no ends"))?;
+        c.nurbs_over(range).map_err(refused)
+    };
+    let joined = form(a)?.joined(&form(b)?, tolerance).map_err(refused)?;
+    Ok(Curve::Nurbs(Arc::new(joined)))
 }
 
 /// The cubic Bézier through `points` as pieces a model keeps, each with its standing.
 pub fn cubic_pieces(points: [[f64; 3]; 4]) -> Result<Vec<CubicPiece>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.cubic_pieces(points),
-    }
+    let (mut budget, stop) = work();
+    let pts = points.map(|p| Point3::new(p[0], p[1], p[2]));
+    scx_curve::cubic_pieces(pts, Resolution::DEFAULT, &mut budget, &stop).map_err(refused)
 }
 
-/// The arc from `points[0]` through `points[1]` to `points[2]`.
+/// The circle from `points[0]` through `points[1]` to `points[2]`, its frame's x towards
+/// `points[0]` and turning towards `points[1]`.
 pub fn arc_through(points: [[f64; 3]; 3]) -> Result<Curve, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.arc_through(points),
+    let [s, t, e] = points.map(|p| Point3::new(p[0], p[1], p[2]));
+    let (centre, radius) = scx_sketch::wire::arc_through(s, t, e).ok_or_else(|| refused("the three points lie on a line"))?;
+    let z = (t - s).cross(e - s);
+    let frame = Frame::new(centre, z, s - centre).ok_or_else(|| refused("the arc has no plane"))?;
+    let circle = scx_curve::Circle::new(frame, Length::from_mm(radius), Sense::Forward).map_err(refused)?;
+    Ok(Curve::Circle(circle))
+}
+
+/// The point of `curve` nearest the ray from `origin` along `direction`, within `tolerance`;
+/// `None` for a curve with no ends.
+pub fn closest_to_ray(curve: &Curve, origin: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<Option<RayNearest>, CurveRefused> {
+    let Some(range) = own_range(curve) else { return Ok(None) };
+    let ray = scx_curve::Line::new(Point3::new(origin[0], origin[1], origin[2]), XVec3::new(direction[0], direction[1], direction[2])).map_err(refused)?;
+    let tol = if tolerance.is_finite() && tolerance > 0.0 { tolerance } else { ZONE };
+    let (mut budget, stop) = work();
+    curve.nearest_to_ray(range, &ray, tol, &mut budget, &stop).map(Some).map_err(refused)
+}
+
+/// The interval of an edge on its own curve. An scx curve has one parameter, so the interval
+/// is the one given; `_nurbs` is not read. `None` for an interval that is not finite and in
+/// order.
+pub fn curve_interval(_curve: &Curve, _nurbs: Option<&Curve>, interval: [f64; 2]) -> Option<[f64; 2]> {
+    Extent1d::new(interval[0], interval[1]).map(|e| [e.min(), e.max()])
+}
+
+/// The interval of `edge` of `body` on its curve; `None` for a collapsed or missing edge.
+pub fn edge_curve_interval(body: &scx_brep::Brep, edge: scx_brep::EdgeId) -> Option<[f64; 2]> {
+    match body.edge(edge)?.shape() {
+        scx_brep::EdgeShape::Curve { interval, .. } => Some([interval.min(), interval.max()]),
+        scx_brep::EdgeShape::Collapsed => None,
     }
 }
 
-/// The point of `curve` nearest the ray from `origin` along `direction`, within `tolerance`.
-pub fn closest_to_ray(curve: &Curve, origin: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<Option<CurveRayPoint>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.closest_to_ray(curve, origin, direction, tolerance),
+/// The point of `curve` at parameter `t`. `None` where `t` is not finite or the curve does not
+/// evaluate there.
+pub fn curve_point(curve: &Curve, t: f64) -> Option<Vec3> {
+    if !t.is_finite() {
+        return None;
     }
+    let p = curve.point(t);
+    (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then(|| v3(p))
 }
 
-/// The interval of an edge on its own curve, from its interval on its NURBS form `nurbs`: the
-/// same span in `curve`'s own parameter. `None` where the two forms cannot be matched.
-pub fn curve_interval(curve: &Curve, nurbs: Option<&Curve>, interval: [f64; 2]) -> Option<[f64; 2]> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.curve_interval(curve, nurbs, interval),
-    }
-}
+/// How closely an arc length is bracketed (mm).
+const LENGTH_WIDTH: f64 = 1e-9;
 
-/// The interval of `edge` on its own curve ([`curve_interval`] of its curve, NURBS form and
-/// interval).
-pub fn edge_curve_interval(edge: &solidcore_record::brep::Edge) -> Option<[f64; 2]> {
-    curve_interval(&edge.curve, edge.nurbs.as_ref(), edge.interval)
-}
-
-/// The point of `curve` at parameter `t` in its own parameter, for every kind of curve (a traced
-/// intersection curve too). `None` where `t` is not finite or the curve does not evaluate there.
-pub fn curve_point(curve: &Curve, t: f64) -> Option<solidcore_record::Vec3> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.curve_points(curve, &[t])?.pop()?.map(solidcore_record::Vec3::from),
-    }
-}
-
-/// Exact arc length of `curve` over `interval` (or its natural range when `None`).
+/// Arc length of `curve` over `interval` (or its own range when `None`): the middle of scx's
+/// certified bracket.
 pub fn arc_length(curve: &Curve, interval: Option<[f64; 2]>) -> Result<f64, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.arc_length(curve, interval),
-    }
+    let b = curve.length_bracket(range_of(curve, interval)?, LENGTH_WIDTH).map_err(refused)?;
+    Ok(0.5 * (b.lower + b.upper))
 }
 
-/// Sample `curve` over `interval` (or its natural range when `None`) at `distance` arc length from
+/// Sample `curve` over `interval` (or its own range when `None`) at `distance` arc length from
 /// its start (or from its end when `from_end` is `true`).
 pub fn point_at_arc_length(curve: &Curve, interval: Option<[f64; 2]>, from_end: bool, distance: f64) -> Result<CurveSample, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.point_at_arc_length(curve, interval, from_end, distance),
-    }
+    use scx_nurbs::arc_length::AtLength;
+    let over = range_of(curve, interval)?;
+    let (start, length) = if from_end { (over.max(), -distance) } else { (over.min(), distance) };
+    let (parameter, past_end) = match curve.parameter_at_length(over, start, length, LENGTH_WIDTH).map_err(refused)? {
+        AtLength::Reached { param, .. } => (param, false),
+        AtLength::PastEnd { param, .. } => (param, true),
+    };
+    let side = if from_end { Approach::Below } else { Approach::Above };
+    let tangent = curve.tangent_dir(parameter, side).map(|u| [u.x, u.y, u.z]);
+    Ok(CurveSample { parameter, point: arr(curve.point(parameter)), tangent, past_end })
 }
 
 /// What a fit spline of cubic `pieces` certifies against the points `near` its fit points.
 pub fn fit_spline_bounds(pieces: &[[[f64; 3]; 4]], near: &[(usize, [f64; 3])]) -> Result<FitSplineBounds, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.fit_spline_bounds(pieces, near),
-    }
+    scx_nurbs::fit::fit_spline_bounds(pieces, near).map_err(refused)
+}
+
+fn closure(periodic: bool) -> Closure {
+    if periodic { Closure::Closed } else { Closure::Open }
+}
+
+fn points2(p: &[Vec2]) -> Vec<Point2> {
+    p.iter().map(|&q| p2(q)).collect()
 }
 
 /// Splines through `p` (closed when `periodic`), each at most `limit` points.
-pub fn fit_splines(p: &[Vec2], periodic: bool, limit: usize) -> Result<Vec<PlanarSpline>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.fit_splines(p, periodic, limit),
+pub fn fit_splines(p: &[Vec2], periodic: bool, limit: usize) -> Result<Vec<Spline>, CurveRefused> {
+    scx_planar::control_spline::fit_splines(&points2(p), closure(periodic), limit).map_err(refused)
+}
+
+/// The control spline of `points` with `degree`, `knots` (empty: clamped uniform) and
+/// `weights` (empty: all one).
+fn control_spline(points: &[Vec2], degree: usize, knots: &[f64], weights: &[f64]) -> Result<Spline, CurveRefused> {
+    if knots.is_empty() {
+        return scx_planar::control_spline::uniform_spline(&points2(points), degree).map_err(refused);
     }
+    let kv = KnotVector::new(degree, knots.to_vec()).map_err(refused)?;
+    let weights = (!weights.is_empty()).then(|| weights.to_vec());
+    NurbsCurve::new(kv, points.iter().map(|q| [q.x, q.y]).collect(), weights).map_err(refused)
 }
 
 /// Whether `n` control points of `degree` with explicit clamped `knots` and positive `weights`
 /// make a spline, at most `limit` points.
 pub fn check_control(n: usize, degree: usize, knots: &[f64], weights: &[f64], limit: usize) -> Result<(), CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.check_control(n, degree, knots, weights, limit),
-    }
+    let spline = control_spline(&vec![Vec2::new(0.0, 0.0); n], degree, knots, weights)?;
+    scx_planar::control_spline::check_control(&spline, limit).map_err(refused)
 }
 
-/// Control points with their weights as homogeneous points, normalised by the largest weight
-/// without changing the curve.
+/// Control points with their weights as homogeneous points `[x w, y w, 0, w]`, normalised by the
+/// largest weight without changing the curve.
 pub fn homogeneous_controls(p: &[Vec2], weights: &[f64]) -> Result<Vec<[f64; 4]>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.homogeneous_controls(p, weights),
+    if (!weights.is_empty() && weights.len() != p.len())
+        || p.iter().any(|q| !(q.x.is_finite() && q.y.is_finite()))
+        || weights.iter().any(|w| !w.is_finite() || *w <= 0.0)
+    {
+        return Err(refused("invalid points or weights"));
     }
+    let max = weights.iter().copied().reduce(f64::max).unwrap_or(1.0);
+    Ok(p.iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let w = weights.get(i).copied().unwrap_or(1.0) / max;
+            [q.x * w, q.y * w, 0.0, w]
+        })
+        .collect())
 }
 
 /// A spline's knots and weights for its reversed curve, its knot spacings kept exactly.
 pub fn reversed_metadata(knots: &[f64], weights: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.reversed_metadata(knots, weights),
-    }
+    (knots.iter().rev().map(|k| -k).collect(), weights.iter().rev().copied().collect())
 }
 
 /// The point or certified complete line a control spline's image is, to `roundoff`; `None`
 /// for a planar curve.
 pub fn linear_image(p: &[Vec2], degree: usize, knots: &[f64], weights: &[f64], roundoff: f64) -> Result<Option<[Vec2; 2]>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.linear_image(p, degree, knots, weights, roundoff),
-    }
+    let spline = control_spline(p, degree, knots, weights)?;
+    let image = scx_planar::control_spline::linear_image(&spline, roundoff).map_err(refused)?;
+    Ok(image.map(|[a, b]| [Vec2::new(a.x, a.y), Vec2::new(b.x, b.y)]))
 }
 
-/// Whether `p` closes, with distinct samples and regular chords, as a cyclic fit needs.
+/// Whether `p` closes, with distinct samples and regular chords, as a cyclic fit needs: scx's
+/// closed fit (`scx_planar::spline::fit_beziers`), which checks this first, run and its pieces
+/// dropped. It also refuses a closed fit whose system is ill-conditioned.
 pub fn check_periodic(p: &[Vec2]) -> Result<(), CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.check_periodic(p),
-    }
+    scx_planar::spline::fit_beziers(&points2(p), Closure::Closed).map(|_| ()).map_err(refused)
 }
 
 /// The cubic Bézier pieces of the spline through `p` (closed when `periodic`).
 pub fn fit_beziers(p: &[Vec2], periodic: bool) -> Result<Vec<[Vec2; 4]>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.fit_beziers(p, periodic),
-    }
+    let pieces = scx_planar::spline::fit_beziers(&points2(p), closure(periodic)).map_err(refused)?;
+    Ok(pieces.into_iter().map(|piece| piece.map(|q| Vec2::new(q.x, q.y))).collect())
 }
 
-/// The natural fit's Hermite pieces through `p`, keeping its chord-length parameters.
+/// The natural fit's Hermite pieces through `p`: per span its start, end, and the derivatives
+/// there in span-parameter units. Read off scx's open fit (`scx_planar::spline::fit_beziers`),
+/// whose Bézier pieces are `[a, a + t0 / 3, b - t1 / 3, b]`: the derivatives come back to within
+/// a rounding of scx's own.
 pub fn natural_spans(p: &[Vec2]) -> Result<Vec<(Vec2, Vec2, Vec2, Vec2)>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.natural_spans(p),
-    }
+    let pieces = scx_planar::spline::fit_beziers(&points2(p), Closure::Open).map_err(refused)?;
+    let v = |q: Point2| Vec2::new(q.x, q.y);
+    Ok(pieces
+        .into_iter()
+        .map(|[a, c1, c2, b]| {
+            let t0 = Vec2::new(3.0 * (c1.x - a.x), 3.0 * (c1.y - a.y));
+            let t1 = Vec2::new(3.0 * (b.x - c2.x), 3.0 * (b.y - c2.y));
+            (v(a), v(b), t0, t1)
+        })
+        .collect())
 }
 
-/// Exact closest point on a non-rational planar B-spline, including active basis weights and unit
-/// left normal; `None` for rational splines or invalid inputs.
+/// Exact closest point on a non-rational planar B-spline, with its active basis and unit left
+/// normal; `None` for rational splines or invalid inputs.
 #[must_use]
 pub fn bspline_closest(
     ctrl: &[Vec2],
@@ -191,162 +421,257 @@ pub fn bspline_closest(
     knots: Option<&[f64]>,
     weights: Option<&[f64]>,
     q: Vec2,
-) -> Option<PlanarBsplineClosest> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.bspline_closest(ctrl, degree, periodic, knots, weights, q),
-    }
+) -> Option<PlanarClosest> {
+    use scx_curve::planar_closest::SplineKnots;
+    let knots = match (knots, periodic) {
+        (Some(k), _) => SplineKnots::Given(k),
+        (None, true) => SplineKnots::ClosedUniform,
+        (None, false) => SplineKnots::OpenUniform,
+    };
+    let pts: Vec<[f64; 2]> = ctrl.iter().map(|c| [c.x, c.y]).collect();
+    let (mut budget, stop) = work();
+    scx_curve::planar_closest::bspline_closest(&pts, usize::from(degree), knots, weights, [q.x, q.y], &mut budget, &stop).ok()
 }
 
-/// Exact squared distance from `q` to the axis-aligned bounding box of `seg`'s control points
-/// (a guaranteed lower bound on `min_t |q - seg(t)|^2` for convex-hull segments).
+/// Sketch segment `seg` as scx's planar segment, in its own coordinates; `None` for a segment
+/// scx does not read (a zero or non-finite arc, a conic weight it refuses).
+pub(crate) fn planar_segment(seg: &Seg2) -> Option<scx_planar::Segment> {
+    use scx_planar::Segment;
+    let sense = |ccw: bool| if ccw { Sense::Forward } else { Sense::Reversed };
+    Some(match *seg {
+        Seg2::Line { a, b } => Segment::line(p2(a), p2(b)),
+        Seg2::Arc { center, radius, start, sweep } => {
+            if !(radius.is_finite() && radius > 0.0 && start.is_finite() && sweep.is_finite() && sweep != 0.0) {
+                return None;
+            }
+            let at = |a: f64| Point2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+            if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-9 {
+                let seam = scx_num::vector2d::Vec2::new(start.cos(), start.sin()).normalized()?;
+                Segment::circle_from(p2(center), radius, seam, sense(sweep > 0.0))
+            } else {
+                Segment::arc(p2(center), at(start), at(start + sweep), sense(sweep > 0.0))
+            }
+        }
+        Seg2::Cubic { p0, p1, p2: c2, p3: c3 } => Segment::cubic(p2(p0), p2(p1), p2(c2), p2(c3)),
+        Seg2::Conic { a, apex, b, w } => Segment::conic(p2(a), p2(apex), p2(b), w)?,
+        Seg2::Bezier { n, p } => crate::scx::ops::bezier(n, &p, p2).ok()?,
+    })
+}
+
+/// Exact squared distance from `q` to the axis-aligned box of `seg`'s control points (a lower
+/// bound on its squared distance from `seg`); 0 for a segment scx does not read.
 #[must_use]
 pub fn seg_ctrl_aabb_dist2(seg: &Seg2, q: Vec2) -> f64 {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.seg_ctrl_aabb_dist2(seg, q),
-    }
+    planar_segment(seg).map_or(0.0, |s| scx_planar::segment_control_box_dist2(&s, p2(q)))
 }
 
 /// Whether `new` are `old` in order, each within `within`, spending at most `work` steps. False
 /// includes an ambiguous match and exhausted work; it never means the two are equal.
 pub fn ordered_nearby_points(old: &[Vec2], new: &[Vec2], within: f64, work: usize) -> Result<bool, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.ordered_nearby_points(old, new, within, work),
+    use scx_planar::point_identity::{Identity, PointIdentityError};
+    let mut budget = Budget::new(u64::try_from(work).unwrap_or(u64::MAX));
+    match scx_planar::point_identity::ordered_nearby_points(&points2(old), &points2(new), within, &mut budget) {
+        Ok(found) => Ok(found == Identity::Same),
+        Err(PointIdentityError::Exhausted { .. }) => Ok(false),
+        Err(e) => Err(refused(e)),
     }
 }
 
-/// The point of pcurve `c` at `t`; `None` outside its interval or for a malformed record.
+/// The point of pcurve `c` at `t`; `None` outside its domain or not finite.
 pub fn pcurve_eval(c: &Curve2, t: f64) -> Option<[f64; 2]> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.pcurve_eval(c, t),
+    if !t.is_finite() {
+        return None;
     }
+    if let ParamDomain::Bounded(e) = c.domain()
+        && !(e.min() <= t && t <= e.max())
+    {
+        return None;
+    }
+    let p = c.point(t);
+    (p.x.is_finite() && p.y.is_finite()).then_some([p.x, p.y])
 }
 
-/// Sketch segment `seg` placed in space on `plane` (sketch x, y and zero) as the record's curve;
-/// `None` for a zero-sweep arc, a conic whose weight is not finite and positive, or a Bézier of a
-/// degree the record does not hold.
+/// Sketch segment `seg` placed in space on `plane` (sketch x, y and zero) as an scx curve, a
+/// line or free-form piece over `[0, 1]`, an arc as its circle; `None` for a zero-sweep arc, a
+/// conic whose weight is not finite and positive, or a Bézier of a degree scx does not hold.
 ///
 /// # Errors
-/// The kernel's refusal of the placed curve, in its words.
+/// scx's refusal of the placed curve, in its words.
 pub fn seg_curve(seg: &Seg2, plane: &Plane) -> Result<Option<Curve>, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.seg_curve(seg, plane),
+    let at = |q: Vec2| plane.origin + plane.x * q.x + plane.y * q.y;
+    let place = |q: Vec2| {
+        let w = at(q);
+        [w.x, w.y, w.z]
+    };
+    let bezier = |pts: Vec<[f64; 3]>, weights: Option<Vec<f64>>| -> Result<Option<Curve>, CurveRefused> {
+        let d = pts.len().saturating_sub(1);
+        let mut knots = vec![0.0; d + 1];
+        knots.extend(std::iter::repeat_n(1.0, d + 1));
+        let kv = KnotVector::new(d, knots).map_err(refused)?;
+        Ok(Some(Curve::Nurbs(Arc::new(NurbsCurve::new(kv, pts, weights).map_err(refused)?))))
+    };
+    match *seg {
+        Seg2::Line { a, b } => Ok(Some(Curve::Line(scx_curve::Line::through(p3(at(a)), p3(at(b))).map_err(refused)?))),
+        Seg2::Arc { center, radius, start, sweep } => {
+            if sweep == 0.0 || !sweep.is_finite() {
+                return Ok(None);
+            }
+            let z = x3(plane.x).cross(x3(plane.y));
+            let z = if sweep > 0.0 { z } else { -z };
+            let x = plane.x * start.cos() + plane.y * start.sin();
+            let frame = Frame::new(p3(at(center)), z, x3(x)).ok_or_else(|| refused("the arc's plane has no frame"))?;
+            Ok(Some(Curve::Circle(scx_curve::Circle::new(frame, Length::from_mm(radius), Sense::Forward).map_err(refused)?)))
+        }
+        Seg2::Cubic { p0, p1, p2: c2, p3: c3 } => bezier(vec![place(p0), place(p1), place(c2), place(c3)], None),
+        Seg2::Conic { a, apex, b, w } => {
+            if !(w.is_finite() && w > 0.0) {
+                return Ok(None);
+            }
+            bezier(vec![place(a), place(apex), place(b)], Some(vec![1.0, w, 1.0]))
+        }
+        Seg2::Bezier { n, p } => {
+            if n == 0 || usize::from(n) >= p.len() {
+                return Ok(None);
+            }
+            bezier(p.iter().take(usize::from(n) + 1).map(|&q| place(q)).collect(), None)
+        }
     }
 }
 
-/// A planar B-spline (unweighted, in a plane) in the form of the kernel that holds it, for
-/// repeated calls.
-#[derive(Clone, Debug)]
-pub struct Spline(<Solidcore as Curves>::Spline);
-
-/// The highest degree the kernel holds a spline of.
+/// The highest degree scx holds a spline of.
 #[must_use]
 pub fn spline_max_degree() -> usize {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.spline_max_degree(),
-    }
+    scx_nurbs::MAX_DEGREE
 }
 
-/// The planar spline of `degree`, `knots` and `control` points; the kernel's own checks only.
+/// The planar spline of `degree`, `knots` and `control` points; scx's own checks only.
 ///
 /// # Errors
-/// The kernel's refusal of the degree, knots or points.
+/// scx's refusal of the degree, knots or points.
 pub fn spline(degree: usize, knots: &[f64], control: &[[f64; 2]]) -> Result<Spline, CurveRefused> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.spline(degree, knots, control).map(Spline),
-    }
+    let kv = KnotVector::new(degree, knots.to_vec()).map_err(refused)?;
+    NurbsCurve::new(kv, control.to_vec(), None).map_err(refused)
 }
 
 /// The spline's degree.
 #[must_use]
 pub fn spline_degree(s: &Spline) -> usize {
-    Solidcore.spline_degree(&s.0)
+    s.degree()
 }
 
 /// The spline's knots.
 #[must_use]
 pub fn spline_knots(s: &Spline) -> Vec<f64> {
-    Solidcore.spline_knots(&s.0)
+    s.knots().to_vec()
 }
 
 /// The spline's control points.
 #[must_use]
 pub fn spline_control(s: &Spline) -> Vec<[f64; 2]> {
-    Solidcore.spline_control(&s.0)
+    s.points().to_vec()
+}
+
+fn side(from_left: bool) -> Approach {
+    if from_left { Approach::Above } else { Approach::Below }
 }
 
 /// The spline's point at `u` (`from_left`: at a knot, the span that starts there rather than the
 /// one that ends there).
 ///
 /// # Errors
-/// The kernel's refusal: `u` outside the knot range.
+/// scx's refusal: `u` not finite.
 pub fn spline_point(s: &Spline, u: f64, from_left: bool) -> Result<[f64; 2], CurveRefused> {
-    Solidcore.spline_point(&s.0, u, from_left)
+    s.point(u, side(from_left)).map_err(refused)
 }
 
 /// The derivatives of the spline at `u`, orders 0 (the point) to `order`.
 ///
 /// # Errors
-/// The kernel's refusal: `u` outside the knot range, or an order past its largest.
+/// scx's refusal: `u` not finite, or an order past its largest.
 pub fn spline_derivatives(s: &Spline, u: f64, order: usize, from_left: bool) -> Result<Vec<[f64; 2]>, CurveRefused> {
-    Solidcore.spline_derivatives(&s.0, u, order, from_left)
+    let a = side(from_left);
+    let all: Vec<[f64; 2]> = match order {
+        0 => s.derivs::<1>(u, a).map(|d| d.to_vec()),
+        1 => s.derivs::<2>(u, a).map(|d| d.to_vec()),
+        2 => s.derivs::<3>(u, a).map(|d| d.to_vec()),
+        3 => s.derivs::<4>(u, a).map(|d| d.to_vec()),
+        4 => s.derivs::<5>(u, a).map(|d| d.to_vec()),
+        _ => s.derivs::<{ scx_nurbs::MAX_ORDER + 1 }>(u, a).map(|d| d.to_vec()),
+    }
+    .map_err(refused)?;
+    if order >= all.len() {
+        return Err(refused(format!("a derivative of order {order} is past the largest, {}", all.len() - 1)));
+    }
+    Ok(all.into_iter().take(order + 1).collect())
 }
 
 /// The knot span of `degree` that `knots` hold `u` in (the end spans for a parameter at or past an
 /// end); `None` where the knots are not a knot vector or too few for the degree.
 #[must_use]
 pub fn knot_span(degree: usize, knots: &[f64], u: f64, from_left: bool) -> Option<usize> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.knot_span(degree, knots, u, from_left),
-    }
+    KnotVector::new(degree, knots.to_vec()).ok()?.span(u, side(from_left)).ok()
 }
 
-/// The knot span of `u` and the `degree + 1` basis functions not zero on it; `None` where the
-/// kernel refuses.
+/// The knot span of `u` and the `degree + 1` basis functions not zero on it; `None` where scx
+/// refuses.
 #[must_use]
 pub fn basis_functions(degree: usize, knots: &[f64], u: f64, from_left: bool) -> Option<(usize, Vec<f64>)> {
-    match which(OpKind::Curves) {
-        Which::Solidcore => Solidcore.basis_functions(degree, knots, u, from_left),
-    }
+    let b = KnotVector::new(degree, knots.to_vec()).ok()?.basis(u, side(from_left)).ok()?;
+    Some((b.span(), b.values().to_vec()))
 }
 
 /// How far apart two splines of the same domain are at the same parameter, at most: a certified
 /// bound, every rounding counted.
 ///
 /// # Errors
-/// The kernel's refusal: knots not clamped, different domains, a bound past the floating range.
+/// scx's refusal: different domains, a bound past the floating range.
 pub fn spline_distance_bound(a: &Spline, b: &Spline) -> Result<f64, CurveRefused> {
-    Solidcore.spline_distance_bound(&a.0, &b.0)
+    scx_nurbs::deviation::distance(a, b).map_err(refused)
 }
 
 /// The spline's polynomial pieces between knots, each a Bezier spline, in order.
 ///
 /// # Errors
-/// The kernel's refusal of the decomposition.
+/// scx's refusal of a split.
 pub fn spline_bezier_pieces(s: &Spline) -> Result<Vec<Spline>, CurveRefused> {
-    Ok(Solidcore.spline_bezier_pieces(&s.0)?.into_iter().map(Spline).collect())
+    let d = s.domain();
+    let cuts: Vec<f64> = s.knots().iter().copied().filter(|&k| k > d.min() && k < d.max()).fold(Vec::new(), |mut v, k| {
+        if v.last() != Some(&k) {
+            v.push(k);
+        }
+        v
+    });
+    let mut rest = s.clamped().map_err(refused)?;
+    let mut out = Vec::with_capacity(cuts.len() + 1);
+    for u in cuts {
+        let (a, b) = rest.split(u).map_err(refused)?;
+        out.push(a);
+        rest = b;
+    }
+    out.push(rest);
+    Ok(out)
 }
 
 /// The spline over `range` only, each end held `degree + 1` times by the knots.
 ///
 /// # Errors
-/// The kernel's refusal of the bounds.
+/// scx's refusal of the bounds.
 pub fn spline_clamped(s: &Spline, range: [f64; 2]) -> Result<Spline, CurveRefused> {
-    Solidcore.spline_clamped(&s.0, range).map(Spline)
+    s.trimmed(extent(range)?).map_err(refused)
 }
 
 /// The spline cut at `u` into the part before and the part after.
 ///
 /// # Errors
-/// The kernel's refusal of `u`.
+/// scx's refusal of `u`.
 pub fn spline_split(s: &Spline, u: f64) -> Result<(Spline, Spline), CurveRefused> {
-    let (a, b) = Solidcore.spline_split(&s.0, u)?;
-    Ok((Spline(a), Spline(b)))
+    s.split(u).map_err(refused)
 }
 
-/// The spline reduced by one degree, whatever it moves; `None` where the kernel gives none.
+/// The spline reduced by one degree, whatever it moves; `None` where scx gives none.
 #[must_use]
 pub fn spline_degree_reduced(s: &Spline) -> Option<Spline> {
-    Solidcore.spline_degree_reduced(&s.0).map(Spline)
+    s.reduce_degree_once(f64::MAX).ok().flatten().map(|r| r.curve)
 }
 
 #[cfg(test)]
@@ -354,62 +679,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_routed_seg_curve_is_solidcores() {
-        use solidcore_ops::sweep::Curve as Placed;
-        let p = Vec2::new;
-        let segs = [
-            Seg2::Line { a: p(0.0, 0.0), b: p(3.0, 4.0) },
-            Seg2::Arc { center: p(0.0, 0.0), radius: 2.0, start: 0.0, sweep: 1.0 },
-            Seg2::Arc { center: p(0.0, 0.0), radius: 2.0, start: 0.0, sweep: 0.0 },
-        ];
-        for seg in &segs {
-            let direct = Placed::from_seg2(seg, &Plane::XY).map(|c| c.to_record().map(|r| r.curve).map_err(|e| CurveRefused(e.to_string())));
-            assert_eq!(seg_curve(seg, &Plane::XY), direct.transpose());
-        }
-    }
-    use solidcore_ops::{curve, fit_projection};
-
-    #[test]
-    fn routed_curves_are_solidcores() {
-        let arc = arc_through([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]).unwrap();
-        assert_eq!(arc, curve::arc_through([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]).unwrap());
-        let near = closest_point(&arc, [0.0, 2.0, 0.0], 1e-9).unwrap();
-        assert_eq!(near, curve::closest_point(&arc, [0.0, 2.0, 0.0], 1e-9).unwrap());
-        let len = arc_length(&arc, None).unwrap();
-        assert_eq!(len, curve::arc_length(&arc, None).unwrap());
-        let sample = point_at_arc_length(&arc, None, false, len * 0.5).unwrap();
-        assert_eq!(sample.point, curve::point_at_arc_length(&arc, None, false, len * 0.5).unwrap().point);
-        let cubic = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [3.0, 2.0, 0.0], [4.0, 0.0, 0.0]];
-        assert_eq!(cubic_pieces(cubic).unwrap(), curve::cubic_pieces(cubic).unwrap());
-        let pts = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(2.0, 0.0), Vec2::new(3.0, 1.0)];
-        assert_eq!(fit_beziers(&pts, false).unwrap(), fit_projection::fit_beziers(&pts, false).unwrap());
-        assert_eq!(fit_splines(&pts, false, 100).unwrap(), fit_projection::fit_splines(&pts, false, 100).unwrap());
-        // a refusal carries solidcore's words whole
-        let words = curve::arc_through([[0.0; 3], [0.0; 3], [0.0; 3]]).unwrap_err().to_string();
-        assert_eq!(arc_through([[0.0; 3], [0.0; 3], [0.0; 3]]), Err(CurveRefused(words)));
+    fn a_placed_line_runs_between_its_ends() {
+        let seg = Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(3.0, 4.0) };
+        let c = seg_curve(&seg, &Plane::XY).unwrap().unwrap();
+        let end = curve_point(&c, 1.0).unwrap();
+        assert!((end.x - 3.0).abs() < 1e-12 && (end.y - 4.0).abs() < 1e-12);
+        let zero = Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 2.0, start: 0.0, sweep: 0.0 };
+        assert_eq!(seg_curve(&zero, &Plane::XY), Ok(None));
     }
 
     #[test]
-    fn routed_splines_are_solidcores() {
-        use solidcore_ops::spline as direct;
+    fn a_cubic_spline_evaluates_and_splits() {
         let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
         let control = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
         let s = spline(3, &knots, &control).unwrap();
-        let d = direct::spline(3, &knots, &control).unwrap();
-        assert_eq!(spline_derivatives(&s, 0.5, 1, true).unwrap(), direct::derivatives(&d, 0.5, 1, true).unwrap());
         assert_eq!(spline_derivatives(&s, 0.5, 1, true).unwrap(), vec![[2.0, 1.5], [4.5, 0.0]]);
         assert_eq!((spline_degree(&s), spline_knots(&s), spline_control(&s)), (3, knots.to_vec(), control.to_vec()));
-        assert_eq!(spline_max_degree(), direct::MAX_DEGREE);
         let uniform: Vec<f64> = (0..10).map(f64::from).collect();
         assert_eq!(knot_span(3, &uniform, 4.0, true), Some(4));
         assert_eq!(knot_span(3, &uniform, 4.0, false), Some(3));
-        assert_eq!(basis_functions(3, &uniform, 4.0, true), direct::basis_functions(3, &uniform, 4.0, true));
         let (a, b) = spline_split(&s, 0.5).unwrap();
         assert_eq!(spline_bezier_pieces(&a).unwrap().len(), 1);
         assert_eq!(spline_point(&b, 0.75, true).unwrap(), spline_point(&s, 0.75, true).unwrap());
         assert!(spline_distance_bound(&s, &s).unwrap() < 1e-9);
         assert_eq!(spline_degree(&spline_degree_reduced(&s).unwrap()), 2);
-        assert_eq!(spline_degree(&spline_clamped(&s, [0.0, 1.0]).unwrap()), 3);
-        assert_eq!(spline(3, &knots, &[]).unwrap_err().0, direct::spline(3, &knots, &[]).unwrap_err().to_string());
+    }
+
+    #[test]
+    fn an_arc_through_three_points_has_their_length() {
+        let arc = arc_through([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]).unwrap();
+        let len = arc_length(&arc, Some([0.0, std::f64::consts::PI])).unwrap();
+        assert!((len - std::f64::consts::PI).abs() < 1e-9, "{len}");
+        let near = closest_point(&arc, [0.0, 2.0, 0.0], 1e-9).unwrap().unwrap();
+        assert!((near.distance - 1.0).abs() < 1e-9);
     }
 }

@@ -2,8 +2,9 @@
 //! kernel makes of them (`solidcraft_feature_shaft_spline`), and the numbers the outlines come to. Plain data:
 //! the meaning of each number, every check and every outline are the kernel's.
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use cad_values::{Plane, Seg2, Vec2, Vec3};
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 /// The kind of teeth of a shaft spline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -839,11 +840,14 @@ pub struct ChamferSize {
 
 /// A round face of a part as numbers: a point on its axis, the axis (a unit vector), its radius,
 /// and where the face starts and ends along the axis, measured from the axis point.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoundFace {
     /// A point on its axis.
+    #[serde_as(as = "Arr")]
     pub axis_point: Vec3,
     /// The axis, a unit vector.
+    #[serde_as(as = "Arr")]
     pub axis: Vec3,
     /// Its radius.
     pub radius: f64,
@@ -854,6 +858,7 @@ pub struct RoundFace {
 }
 
 /// Where a spline sits on a round face.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeatFrame {
     /// The plane square to the axis at the free end: its x is angle 0, its normal (x cross y) the
@@ -864,6 +869,7 @@ pub struct SeatFrame {
     /// The length of the face along its axis (`end - start`).
     pub room: f64,
     /// The pick, brought onto the face's cylinder along its radius.
+    #[serde_as(as = "Arr")]
     pub at: Vec3,
 }
 
@@ -916,17 +922,20 @@ pub struct LoopPiece {
 }
 
 /// A whole outline as one closed loop of profile segments.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OutlineLoop {
     /// The segments, counter-clockwise.
     pub segs: Vec<Seg2>,
     /// Where two segments of one curve meet.
+    #[serde_as(as = "Vec<Arr>")]
     pub joints: Vec<Vec2>,
     /// The pieces of the outline, in the loop's order.
     pub pieces: Vec<LoopPiece>,
 }
 
 /// The section a cutter takes out of one tooth space where it leaves the shaft.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CutterSection {
     /// The floor's spans in the floor's order, then three lines: the wall above the tooth before
@@ -942,10 +951,13 @@ pub struct CutterSection {
     /// The corner of the tooth after the space, as it lies with the middle line on angle 0.
     pub to: [f64; 2],
     /// Where two spans of one curve meet.
+    #[serde_as(as = "Vec<Arr>")]
     pub joints: Vec<Vec2>,
     /// A point of the cutter's axis in the section's plane.
+    #[serde_as(as = "Arr")]
     pub axis_at: Vec2,
     /// The direction of the cutter's axis in the section's plane.
+    #[serde_as(as = "Arr")]
     pub axis_dir: Vec2,
 }
 
@@ -968,9 +980,11 @@ pub struct EndChamfer {
 
 /// The section of a chamfer's tool in a plane through the axis, counter-clockwise, and which of
 /// its sides is the slope.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChamferSection {
     /// The corners of the section.
+    #[serde_as(as = "Vec<Arr>")]
     pub points: Vec<Vec2>,
     /// The side from `points[slope]` to the next corner is the slope.
     pub slope: usize,
@@ -993,6 +1007,7 @@ pub enum ChamferRefusal {
 
 /// The whole cross-section of one tooth space out to a circle about the axis, counter-clockwise:
 /// what a space that ends square takes out of the shaft.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpaceRegion {
     /// The floor's spans in the floor's order, then three: the line out from the corner of the
@@ -1003,6 +1018,7 @@ pub struct SpaceRegion {
     /// piece too short to draw).
     pub spans: Vec<usize>,
     /// Where two spans of one curve meet.
+    #[serde_as(as = "Vec<Arr>")]
     pub joints: Vec<Vec2>,
 }
 

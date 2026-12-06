@@ -6,9 +6,9 @@ use super::{
     symmetry::Symmetry,
 };
 use crate::prelude::*;
-use crate::tess::SurfaceJet;
+use crate::surface_jet::SurfaceJet;
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 use std::collections::BTreeSet;
 
 mod continuation;
@@ -234,8 +234,13 @@ pub fn quadratic_extension(cage: &Cage) -> Result<Cage> {
     let start = out.points.len();
     for ((&v, &a), &b) in ring.iter().zip(&inner).zip(&second) {
         out.points.push(
-            solidcraft_kernel_services::form_match::quadratic_extension(cage.point(v)?, cage.point(a)?, cage.point(b)?)
-                .map_err(|e| bad(&e.to_string()))?,
+            solidcraft_kernel_services::form_match::quadratic_extension(
+                crate::scx_values::point(cage.point(v)?),
+                crate::scx_values::point(cage.point(a)?),
+                crate::scx_values::point(cage.point(b)?),
+            )
+            .map(crate::scx_values::from_point)
+            .map_err(|e| bad(&e.to_string()))?,
         );
     }
     for i in 0..ring.len() {
@@ -307,14 +312,12 @@ fn jets(cage: &Cage, order: usize, basis: &RootBasis, stations: &[Station]) -> R
     jets_in_patches(&basis.fit(&eval)?, stations)
 }
 fn jets_in_patches(patches: &[crate::bspline::NurbsSurface], stations: &[Station]) -> Result<Vec<SurfaceJet>> {
-    let surfaces: Vec<_> = patches.iter().map(crate::tess::nurbs_surface).collect();
     stations
         .iter()
         .map(|s| {
-            surfaces
+            patches
                 .get(s.root)
-                .and_then(|surface| surface.jet(s.uv[0], s.uv[1]))
-                .map(SurfaceJet::from_kernel)
+                .and_then(|surface| surface.jet(s.uv))
                 .ok_or_else(|| bad("Match has no analytic boundary jet"))
         })
         .collect()
@@ -360,7 +363,7 @@ fn score(r: &Report, c: &Config) -> f64 {
     score.sqrt()
 }
 fn closest(point: Vec3, station: &Station, at: impl Fn(f64) -> Result<Target>) -> Result<Target> {
-    solidcraft_kernel_services::form_match::closest(point, station.interval, at, |target| target.point)
+    solidcraft_kernel_services::form_match::closest(crate::scx_values::point(point), station.interval, at, |target| crate::scx_values::point(target.point))
 }
 struct CheckContext<'a, F> {
     stations: &'a [Station],
@@ -375,23 +378,25 @@ fn measure<F: Fn(f64) -> Result<Target>>(jets: &[SurfaceJet], check: &CheckConte
     let mut out = Report { position_mm: 0.0, tangent_deg: 0.0, curvature_relative: 0.0, iterations, controls: check.controls };
     for ((jet, original_target), station) in jets.iter().zip(check.targets).zip(check.stations) {
         let target = if station.vertex
-            || solidcraft_kernel_services::form_match::retain_station(jet.point, original_target.point, config.tolerances.position_mm)
+            || solidcraft_kernel_services::form_match::retain_station(
+                crate::scx_values::point(jet.point),
+                crate::scx_values::point(original_target.point),
+                config.tolerances.position_mm,
+            )
         {
             *original_target
         } else {
             closest(jet.point, station, check.at)?
         };
-        let convert =
-            |j: &SurfaceJet| solidcraft_kernel_services::form_match::Jet { point: j.point, du: j.du, dv: j.dv, duu: j.duu, duv: j.duv, dvv: j.dvv };
         let target = solidcraft_kernel_services::form_match::Target {
             corner: target.corner,
-            point: target.point,
-            tangent: target.tangent,
-            normal: target.normal,
-            support: convert(&target.support),
+            point: crate::scx_values::point(target.point),
+            tangent: crate::scx_values::vector(target.tangent),
+            normal: crate::scx_values::vector(target.normal),
+            support: target.support.to_scx(),
         };
         let [position, tangent, curvature] =
-            solidcraft_kernel_services::form_match::residual(convert(jet), target, config.order, check.diagonal).map_err(|e| bad(&e.to_string()))?;
+            solidcraft_kernel_services::form_match::residual(&jet.to_scx(), &target, config.order, check.diagonal).map_err(|e| bad(&e.to_string()))?;
         out.position_mm = out.position_mm.max(position);
         out.tangent_deg = out.tangent_deg.max(tangent);
         out.curvature_relative = out.curvature_relative.max(curvature);

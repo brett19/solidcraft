@@ -5,8 +5,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore_record::brep::Brep;
-use solidcraft_kernel::{SmlibCheck, box_solid, validity};
+use solidcraft_kernel::{box_solid, validity};
 
 use super::*;
 
@@ -14,9 +13,9 @@ use super::*;
 const T: f64 = 8.0;
 const UP: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// What a body is: its record.
-fn record(b: &Body) -> Brep {
-    b.record().clone()
+/// What a body is: its saved bytes.
+fn record(b: &Body) -> Vec<u8> {
+    solidcraft_kernel::encode_native_body(&b).unwrap()
 }
 
 /// A box from corner `a` to corner `b`.
@@ -81,7 +80,7 @@ fn weld(top: &Body, below: &Body, at: [f64; 3], dir: [f64; 3], style: PlugStyle)
 /// The weld's volume, once the kernel's full check passes on it (brett19 on #22646: every weld).
 fn volume(p: &Plug) -> f64 {
     let v = validity(&p.body);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "the weld fails the kernel's check: {v:?}");
+    assert!(v.check.is_ok(), "the weld fails the kernel's check: {v:?}");
     p.body.volume_at(1e-9).unwrap()
 }
 

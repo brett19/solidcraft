@@ -667,9 +667,9 @@ const SIDE_TOL: f64 = 1e-9;
 /// each way) is [`CurveSide::Both`]. `None` when a curve is not a line, an arc or a circle, or
 /// a piece lies on no curve of the loop or on several.
 fn curve_sides(sketch: &solidcraft_sketch::Sketch, profile: &solidcraft_sketch::Profile) -> Option<std::collections::BTreeMap<String, CurveSide>> {
-    use solidcore_record::Seg2;
     use solidcraft_kernel::planar;
     use solidcraft_sketch::CurveKind;
+    use solidcraft_values::Seg2;
     enum Carrier {
         Line([f64; 2], [f64; 2]),
         Circle([f64; 2], f64),
@@ -1093,8 +1093,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use serde_json::json;
-    use solidcore_record::{Plane, Vec2};
     use solidcraft_sketch::{Sketch, find_profiles, solve};
+    use solidcraft_values::{Plane, Vec2};
 
     fn rounded_source(sketch: &mut Sketch, radius: f64) -> Vec<(String, bool)> {
         let endpoints = [

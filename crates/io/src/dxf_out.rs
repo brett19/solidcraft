@@ -18,7 +18,7 @@ use solidcraft_geom::prelude::*;
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
 
-use solidcraft_kernel::api::record::{Loop2, MAX_BEZIER_DEGREE, Seg2, Vec2};
+use solidcraft_values::{Loop2, MAX_BEZIER_DEGREE, Seg2, Vec2};
 
 use crate::{IoError, Result};
 
@@ -522,7 +522,8 @@ pub(super) fn admit_bulged(vertices: &[DxfVertex], closed: bool) -> Result<()> {
     }
     let check = |from: DxfVertex, to: Vec2| -> Result<()> {
         if from.bulge != 0.0
-            && solidcraft_kernel::dxf::export::bulge_arc(solidcraft_kernel::dxf::export::Vertex { at: from.at, bulge: from.bulge }, to).is_none()
+            && solidcraft_kernel::dxf::export::bulge_arc(solidcraft_kernel::dxf::export::Vertex { at: path::xp(from.at), bulge: from.bulge }, path::xp(to))
+                .is_err()
         {
             return Err(IoError::Invalid("bulged polyline arc has collapsed or non-finite geometry".into()));
         }
@@ -561,10 +562,11 @@ fn sample_bulged(vertices: &[DxfVertex], closed: bool, out: &mut Vec<Vec2>) -> R
 }
 
 fn sample_bulged_edge(from: DxfVertex, to: Vec2, out: &mut Vec<Vec2>) -> Result<()> {
-    let points = solidcraft_kernel::dxf::export::bulged_edge_points(solidcraft_kernel::dxf::export::Vertex { at: from.at, bulge: from.bulge }, to)
-        .map_err(|error| IoError::Invalid(error.reason))?;
+    let points =
+        solidcraft_kernel::dxf::export::bulged_edge_points(solidcraft_kernel::dxf::export::Vertex { at: path::xp(from.at), bulge: from.bulge }, path::xp(to))
+            .map_err(|error| IoError::Invalid(error.cause.to_string()))?;
     out.try_reserve(points.len()).map_err(|_| IoError::Invalid("cannot allocate bulged polyline bounds".into()))?;
-    out.extend(points);
+    out.extend(points.into_iter().map(path::vp));
     Ok(())
 }
 
@@ -1056,7 +1058,7 @@ fn shape_preflight(shape: &DxfShape) -> Result<()> {
         DxfShape::Arc { c, r, a0, a1 } => c.is_finite() && r.is_finite() && *r > 0.0 && solidcraft_kernel::dxf::export::arc_fields_finite(*a0, *a1),
         DxfShape::Ellipse { c, major, ratio, t0, t1 } => {
             c.is_finite()
-                && solidcraft_kernel::dxf::export::axis_nonzero(*major)
+                && solidcraft_kernel::dxf::export::axis_nonzero(path::xv(*major))
                 && ratio.is_finite()
                 && *ratio > 0.0
                 && *ratio <= 1.0
@@ -1284,8 +1286,9 @@ fn shape_emission_preflight(shape: &DxfShape) -> Result<()> {
 
 fn extend_extents(extents: Option<(Vec2, Vec2)>, point: Vec2) -> (Vec2, Vec2) {
     extents.map_or((point, point), |(lo, hi)| {
-        let b = solidcraft_kernel::dxf::export::union_bounds(lo, hi, point, point);
-        (b.min, b.max)
+        let x = |a: Vec2, b: Vec2| solidcraft_kernel::dxf::export::Bounds { min: path::xp(a), max: path::xp(b) };
+        let b = solidcraft_kernel::dxf::export::union_bounds(x(lo, hi), x(point, point));
+        (path::vp(b.min), path::vp(b.max))
     })
 }
 
@@ -1803,7 +1806,7 @@ mod tests {
 
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
-    use solidcraft_kernel::api::record::{Loop2, Seg2};
+    use solidcraft_values::{Loop2, Seg2};
 
     use super::*;
     use crate::dxf::{test_wire_entities as entities, test_wire_pairs as pairs, test_wire_table_records as table_records};
@@ -2316,7 +2319,7 @@ mod tests {
         assert!(degree_2(&conic(2.0), Some(vec![1.0, 2.0, 1.0])));
         assert!(degree_2(&conic(1.0 - 1e-9), Some(vec![1.0, 1.0 - 1e-9, 1.0])));
         // A quintic piece: six control points and twelve knots.
-        let mut q = [Vec2::ZERO; solidcraft_kernel::api::record::MAX_BEZIER_CTRL];
+        let mut q = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
         for (i, s) in q.iter_mut().enumerate() {
             *s = Vec2::new(i as f64, (i * i) as f64);
         }
@@ -2327,13 +2330,13 @@ mod tests {
 
     #[test]
     fn a_bezier_is_a_spline_of_its_own_degree_over_all_its_control_points() {
-        let mut q = [Vec2::ZERO; solidcraft_kernel::api::record::MAX_BEZIER_CTRL];
+        let mut q = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
         for (i, s) in q.iter_mut().enumerate() {
             *s = Vec2::new(i as f64, (i * i) as f64);
         }
         // Every degree a Bézier piece can have, up to a G4 blend's 9: n + 1 control points, all of
         // them, and 2(n + 1) clamped knots.
-        for n in 4..=solidcraft_kernel::api::record::MAX_BEZIER_DEGREE as u8 {
+        for n in 4..=solidcraft_values::MAX_BEZIER_DEGREE as u8 {
             let k = usize::from(n) + 1;
             let DxfShape::Spline { degree, knots, ctrl, weights } = seg_shape(&Seg2::Bezier { n, p: q }) else { panic!("degree {n}") };
             assert_eq!((degree, knots.len(), weights), (n, 2 * k, None), "degree {n}");
@@ -2485,7 +2488,7 @@ mod tests {
         let Geom2::Spline { pts, control: true, degree: 3 } = &back[5] else { panic!("{:?}", back[5]) };
         assert!(pts.iter().zip(&cubic).all(|(a, b)| a.dist(*b) < 1e-9) && pts.len() == 4);
         // A degree-9 Bézier (a G4 blend) comes back at its own degree over all ten points.
-        let mut q = [Vec2::ZERO; solidcraft_kernel::api::record::MAX_BEZIER_CTRL];
+        let mut q = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
         for (i, s) in q.iter_mut().enumerate() {
             *s = Vec2::new(i as f64, (i % 3) as f64);
         }

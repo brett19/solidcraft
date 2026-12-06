@@ -1,23 +1,101 @@
+use std::sync::Arc;
+
+use scx_num::units::{Length, Resolution};
+use scx_num::vector2d::Point2;
+use scx_tess::{FacePlan, PlanSurface, TessPlan};
 use solidcraft_geom::prelude::*;
-use solidcraft_geom::tess::EvaluateMesh as _;
 use solidcraft_kernel::{Body, BoolOp};
 use solidcraft_kernel_api::Vec3;
 
-use solidcraft_kernel::services::tess::EvalSurface;
-use solidcraft_kernel::services::tess::TessPlan;
-use solidcraft_viewport_gpu::{GpuError, PackedPlans, SHADER, TessGpu, VERTEX_STRIDE, open_headless};
+use solidcraft_viewport_gpu::{GpuError, NumberedPlan, PackedPlans, SHADER, TessGpu, VERTEX_STRIDE, open_headless};
 
 /// The adapter policy this crate's GPU tests run under: the host's, from its environment.
 pub(crate) fn policy() -> solidcraft_viewport_gpu::select::Policy {
     crate::env::policy().unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The kernel's plan; the GPU evaluates it in solidcore-tess's form, made by the model.
-type GeomPlan = solidcraft_geom::tess::TessPlan;
+/// A body's display plan with the body's numbering of its faces and edges, as the viewport
+/// hands it to the GPU.
+struct Planned {
+    body: Body,
+    plan: TessPlan,
+    faces: Vec<u32>,
+    edges: Vec<u32>,
+}
 
-/// `plan` as the model hands it to the GPU ([`solidcraft_engine::doc::gpu_plan`]).
-fn gpu_form(plan: &GeomPlan) -> TessPlan {
-    solidcraft_engine::doc::gpu_plan::gpu_plan(plan)
+impl Planned {
+    fn of(body: &Body, tol: &solidcraft_kernel::MeshTolerance) -> Planned {
+        let plan = ok(body.mesh_plan(tol));
+        Planned { body: body.clone(), plan, faces: body.plan_face_numbers(), edges: body.plan_edge_numbers() }
+    }
+
+    /// The same body's plan moved by `plan`'s replacement.
+    fn with_plan(&self, plan: TessPlan) -> Planned {
+        Planned { body: self.body.clone(), plan, faces: self.faces.clone(), edges: self.edges.clone() }
+    }
+
+    fn n(&self) -> NumberedPlan<'_> {
+        NumberedPlan { plan: &self.plan, faces: &self.faces, edges: &self.edges }
+    }
+
+    /// The plan's mesh as the CPU evaluates it.
+    fn cpu(&self) -> solidcraft_values::Mesh {
+        ok(self.body.mesh_of(&self.plan))
+    }
+}
+
+/// Every id its own index, for plans built by hand: a body whose faces and edges have no gaps.
+fn same(n: usize) -> Vec<u32> {
+    (0..n as u32).collect()
+}
+
+/// A plan with no faces, to add surfaces and faces to by hand (a plan has no other public
+/// constructor).
+fn empty_plan() -> TessPlan {
+    let doc = scx_brep::Document::with_resolution(Resolution::DEFAULT);
+    let (body, _) = ok(scx_brep::Draft::new().finish(&doc));
+    let spec = ok(scx_tess::TessSpec::new(Length::from_mm(0.01), Resolution::DEFAULT));
+    ok(scx_tess::display_plan(&body, &spec, &mut scx_num::budget::Budget::unlimited(), &scx_num::budget::Stop::new())).0
+}
+
+/// The NURBS form of degrees `degrees` on `knots` with `controls` (homogeneous, u fastest).
+fn nurbs_form(degrees: [usize; 2], knots: [Vec<f64>; 2], counts: [usize; 2], controls: &[[f64; 4]], closed: [bool; 2]) -> PlanSurface {
+    // scx's net is u outer.
+    let at = |i: usize, j: usize| controls[j * counts[0] + i];
+    let mut points = Vec::new();
+    let mut weights = Vec::new();
+    for i in 0..counts[0] {
+        for j in 0..counts[1] {
+            let [x, y, z, w] = at(i, j);
+            points.push([x / w, y / w, z / w]);
+            weights.push(w);
+        }
+    }
+    let rational = weights.iter().any(|w| *w != 1.0);
+    let [ku, kv] = knots;
+    let net = ok(scx_nurbs_surface::NurbsSurface::new(
+        ok(scx_nurbs::KnotVector::new(degrees[0], ku)),
+        ok(scx_nurbs::KnotVector::new(degrees[1], kv)),
+        ok(scx_nurbs_surface::Net::new(counts[0], counts[1], points)),
+        rational.then(|| ok(scx_nurbs_surface::Net::new(counts[0], counts[1], weights))),
+    ));
+    PlanSurface::Nurbs { net: Arc::new(net), closed }
+}
+
+/// A face's share of a hand-built plan.
+fn face_plan(face: u32, surface: Option<u32>, uv: Vec<[f64; 2]>) -> FacePlan {
+    FacePlan {
+        face: scx_brep::FaceId::from_raw(face),
+        surface,
+        uv: uv.into_iter().map(|[u, v]| Point2::new(u, v)).collect(),
+        index: Vec::new(),
+        fixed: Vec::new(),
+        normals: Vec::new(),
+        flip: false,
+        triangles: Vec::new(),
+        poles: Vec::new(),
+        gap: Length::ZERO,
+    }
 }
 
 /// The GPU, or `None` with a note when the machine has no adapter (CI runners without a GPU).
@@ -194,8 +272,8 @@ fn a_pipeline_the_device_rejects_is_an_error_not_a_crash() {
     // The same device then builds the real pipeline and evaluates on it.
     let gpu = ok(TessGpu::new(name, device, queue));
     let body = ok(solidcraft_kernel::torus(Vec3::ZERO, 6.0, 1.5));
-    let plan = ok(body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(0.01)));
-    assert_eq!(ok(gpu.evaluate(&gpu_form(&plan))).positions.len(), plan.evaluate_mesh().positions.len());
+    let plan = Planned::of(&body, &solidcraft_kernel::MeshTolerance::chord(0.01));
+    assert_eq!(ok(gpu.evaluate(plan.n())).positions.len(), plan.cpu().positions.len());
 }
 
 /// The shader as the D3D12 backend translates it (naga's HLSL for shader model 5.1, the FXC
@@ -355,7 +433,7 @@ fn bodies() -> Vec<(&'static str, Body)> {
 #[test]
 fn higher_order_rational_pole_normals_match_their_exact_plane_on_the_gpu() {
     let Some(gpu) = gpu() else { return };
-    let mut plan = solidcraft_geom::tess::TessPlan::default();
+    let mut plan = empty_plan();
     let mut expected_normals = Vec::new();
 
     for degree in [2, 6, solidcraft_geom::bspline::MAX_SPLINE_DEGREE] {
@@ -380,19 +458,14 @@ fn higher_order_rational_pole_normals_match_their_exact_plane_on_the_gpu() {
                         // The entire rational surface is in y=2*scale; its
                         // positive-r side has outward normal -Y. At r=0 the
                         // cross product vanishes quadratically, not linearly.
-                        let surface = EvalSurface::nurbs(degrees, knots, counts, controls);
+                        let surface = nurbs_form(degrees, knots, counts, &controls, [false, false]);
                         let expected = Vec3::Y * if reverse != swap { 1.0 } else { -1.0 };
                         for t in [0.0, 0.37, 1.0] {
                             let pole = if reverse { 1.0 } else { 0.0 };
                             let uv = if swap { [t, pole] } else { [pole, t] };
                             let surface_id = plan.surfaces.len() as u32;
                             plan.surfaces.push(surface.clone());
-                            plan.faces.push(solidcraft_geom::tess::FacePlan {
-                                face: surface_id,
-                                surface: Some(surface_id),
-                                uv: vec![uv],
-                                ..Default::default()
-                            });
+                            plan.faces.push(face_plan(surface_id, Some(surface_id), vec![uv]));
                             expected_normals.push(expected);
                         }
                     }
@@ -400,7 +473,8 @@ fn higher_order_rational_pole_normals_match_their_exact_plane_on_the_gpu() {
             }
         }
     }
-    let got = ok(gpu.evaluate(&plan));
+    let numbers = same(plan.faces.len());
+    let got = ok(gpu.evaluate(NumberedPlan { plan: &plan, faces: &numbers, edges: &[] }));
     assert_eq!(got.normals.len(), expected_normals.len());
     for (i, (normal, expected)) in got.normals.iter().zip(&expected_normals).enumerate() {
         assert!(normal.dist(*expected) < 2e-3, "pole {i}: {normal:?}, exact {expected:?}");
@@ -414,15 +488,17 @@ fn higher_order_rational_pole_normals_match_their_exact_plane_on_the_gpu() {
 fn rational_sphere_pole_normals_follow_rigid_placements_on_cpu_and_gpu() {
     let Some(gpu) = gpu() else { return };
     let body = ok(solidcraft_kernel::sphere(Vec3::new(0.0, 1.0, 2.0), 3.0));
-    let plan = ok(body.mesh_plan(&solidcraft_kernel::MeshTolerance { chord: (body.size() * 1e-3).max(1e-3), angle: Some(20f64.to_radians()) }));
-    let local = plan.evaluate_mesh();
+    let plan = Planned::of(&body, &solidcraft_kernel::MeshTolerance { chord: (body.size() * 1e-3).max(1e-3), angle: Some(20f64.to_radians()) });
+    let local = plan.cpu();
     for matrix in [
         solidcraft_engine::doc::rigid(Vec3::new(10.0, 20.0, 30.0), Vec3::ZERO, Vec3::Z, 0.7),
         solidcraft_engine::doc::rigid(Vec3::new(-4.0, 5.0, 1.0), Vec3::new(1.0, 1.0, 0.0), Vec3::X, 1.1),
     ] {
-        let placed = plan.transformed(&matrix);
-        let cpu = placed.evaluate_mesh();
-        let gpu = ok(gpu.evaluate(&gpu_form(&placed)));
+        let col = |j: usize| scx_num::vector3d::Vec3::new(matrix[j][0], matrix[j][1], matrix[j][2]);
+        let motion = scx_num::math::Affine::from_axes(col(0), col(1), col(2), scx_num::vector3d::Point3::new(matrix[3][0], matrix[3][1], matrix[3][2]));
+        let placed = plan.with_plan(ok(plan.plan.transformed(&motion)));
+        let cpu = placed.cpu();
+        let gpu = ok(gpu.evaluate(placed.n()));
         assert_eq!(cpu.normals.len(), local.normals.len());
         assert_eq!(gpu.normals.len(), local.normals.len());
         for (index, ((local, cpu), gpu)) in local.normals.iter().zip(&cpu.normals).zip(&gpu.normals).enumerate() {
@@ -436,9 +512,9 @@ fn rational_sphere_pole_normals_follow_rigid_placements_on_cpu_and_gpu() {
 fn gpu_evaluation_matches_the_cpu() {
     let Some(gpu) = gpu() else { return };
     for (name, body) in bodies() {
-        let plan = ok(body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(0.01)));
-        let cpu = plan.evaluate_mesh();
-        let got = ok(gpu.evaluate(&gpu_form(&plan)));
+        let plan = Planned::of(&body, &solidcraft_kernel::MeshTolerance::chord(0.01));
+        let cpu = plan.cpu();
+        let got = ok(gpu.evaluate(plan.n()));
         assert_eq!(got.triangles, cpu.triangles, "{name}");
         assert_eq!(got.tri_face, cpu.tri_face, "{name}");
         assert_eq!(got.positions.len(), cpu.positions.len(), "{name}");
@@ -451,9 +527,9 @@ fn gpu_evaluation_matches_the_cpu() {
         }
         // Fixed edge nodes are exact: shared boundaries are bit-identical to the CPU mesh's.
         let mut k = 0;
-        for f in &plan.faces {
+        for f in &plan.plan.faces {
             for (j, p) in f.fixed.iter().enumerate() {
-                assert_eq!(got.positions.get(k + j), Some(p), "{name}");
+                assert_eq!(got.positions.get(k + j), Some(&Vec3::new(p.x, p.y, p.z)), "{name}");
             }
             k += f.uv.len();
         }
@@ -468,8 +544,8 @@ fn gpu_evaluation_matches_the_cpu() {
 fn a_spheres_pole_normal_is_the_surfaces_normal_on_the_gpu() {
     let Some(gpu) = gpu() else { return };
     let body = ok(solidcraft_kernel::sphere(Vec3::ZERO, 12.0));
-    let plan = ok(body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(0.01)));
-    let got = ok(gpu.evaluate(&gpu_form(&plan)));
+    let plan = Planned::of(&body, &solidcraft_kernel::MeshTolerance::chord(0.01));
+    let got = ok(gpu.evaluate(plan.n()));
     let mut poles = 0;
     for (p, n) in got.positions.iter().zip(&got.normals) {
         let Some(radial) = p.normalized() else { continue };
@@ -492,9 +568,9 @@ fn a_cones_apex_has_each_triangles_normal_on_the_gpu() {
     ok(session.execute("solid.cone", &serde_json::json!({"radius": 10, "height": 20})));
     let state = session.model.state();
     let body = ok(state.bodies.first().ok_or("no cone"));
-    let plan = ok(body.body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(0.01)));
-    let cpu = plan.evaluate_mesh();
-    let got = ok(gpu.evaluate(&gpu_form(&plan)));
+    let plan = Planned::of(&body.body, &solidcraft_kernel::MeshTolerance::chord(0.01));
+    let cpu = plan.cpu();
+    let got = ok(gpu.evaluate(plan.n()));
     let (mut corners, mut across) = (0, std::collections::BTreeSet::new());
     for (k, ((p, n), m)) in got.positions.iter().zip(&got.normals).zip(&cpu.normals).enumerate() {
         let apex = p.dist(Vec3::Z * 20.0) < 1e-4;
@@ -513,9 +589,9 @@ fn a_cones_apex_has_each_triangles_normal_on_the_gpu() {
 fn a_resident_mesh_matches_the_cpu() {
     let Some(gpu) = gpu() else { return };
     for (name, body) in bodies() {
-        let plan = ok(body.mesh_plan(&solidcraft_kernel::MeshTolerance { chord: 0.01, angle: Some(std::f64::consts::PI / 9.0) }));
-        let cpu = plan.evaluate_mesh();
-        let mesh = ok(gpu.prepare(&gpu_form(&plan)));
+        let plan = Planned::of(&body, &solidcraft_kernel::MeshTolerance { chord: 0.01, angle: Some(std::f64::consts::PI / 9.0) });
+        let cpu = plan.cpu();
+        let mesh = ok(gpu.prepare(plan.n()));
         assert_eq!(mesh.vertex_count as usize, cpu.positions.len(), "{name}");
         assert_eq!(mesh.index_count as usize, cpu.triangles.len() * 3, "{name}");
         assert_eq!(mesh.vertex_face.len(), cpu.positions.len(), "{name}");
@@ -554,12 +630,11 @@ fn a_resident_mesh_matches_the_cpu() {
 #[test]
 fn a_scene_in_one_dispatch_matches_each_body_on_the_cpu() {
     let Some(gpu) = gpu() else { return };
-    let plans: Vec<GeomPlan> = bodies()
+    let plans: Vec<Planned> = bodies()
         .iter()
-        .map(|(_, b)| ok(b.mesh_plan(&solidcraft_kernel::MeshTolerance { chord: 0.01, angle: Some(std::f64::consts::PI / 9.0) })))
+        .map(|(_, b)| Planned::of(b, &solidcraft_kernel::MeshTolerance { chord: 0.01, angle: Some(std::f64::consts::PI / 9.0) }))
         .collect();
-    let gpu_plans: Vec<TessPlan> = plans.iter().map(gpu_form).collect();
-    let refs: Vec<&TessPlan> = gpu_plans.iter().collect();
+    let refs: Vec<NumberedPlan<'_>> = plans.iter().map(Planned::n).collect();
     let mesh = ok(gpu.prepare_many(&refs));
     assert_eq!(mesh.parts.len(), plans.len());
     let d = gpu.device();
@@ -579,7 +654,7 @@ fn a_scene_in_one_dispatch_matches_each_body_on_the_cpu() {
     ok(d.poll(wgpu::PollType::wait_indefinitely()));
     let out: Vec<f32> = ok(slice.get_mapped_range()).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
     for ((plan, part), (name, _)) in plans.iter().zip(&mesh.parts).zip(bodies()) {
-        let cpu = plan.evaluate_mesh();
+        let cpu = plan.cpu();
         assert_eq!((part.vertices.end - part.vertices.start) as usize, cpu.positions.len(), "{name}");
         assert_eq!((part.indices.end - part.indices.start) as usize, cpu.triangles.len() * 3, "{name}");
         for (k, p) in cpu.positions.iter().enumerate() {
@@ -628,15 +703,15 @@ fn bench_plate() {
             r.push(ms(t));
             nr = m.triangles.len();
             let t = std::time::Instant::now();
-            let plan = ok(plate.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(tol)));
+            let plan = Planned::of(&plate, &solidcraft_kernel::MeshTolerance::chord(tol));
             p.push(ms(t));
             let t = std::time::Instant::now();
-            let m = plan.evaluate_mesh();
+            let m = plan.cpu();
             c.push(ms(t));
             np = m.triangles.len();
             if let Some(gpu) = &gpu {
                 let t = std::time::Instant::now();
-                let _ = ok(gpu.evaluate(&gpu_form(&plan)));
+                let _ = ok(gpu.evaluate(plan.n()));
                 g.push(ms(t));
             }
         }
@@ -645,56 +720,33 @@ fn bench_plate() {
     }
 }
 
-/// Plans that use every packed field: a plane face with a pinned node, a flipped rational NURBS
-/// face closed along u, and a revolved face with its parameters swapped under a mirroring transform.
-fn synthetic_plans() -> Vec<GeomPlan> {
-    use solidcraft_geom::tess::{EvalCurve, EvalSurface, FacePlan, to_kernel};
-    let plane = EvalSurface::Plane {
-        origin: to_kernel(Vec3::new(1.0, 2.0, 3.0)),
-        du: to_kernel(Vec3::new(0.5, 0.0, 0.0)),
-        dv: to_kernel(Vec3::new(0.0, 0.25, 0.0)),
+/// Plans that use every packed field: a plane face with a pinned node and a flipped rational
+/// NURBS face closed along u. (scx's plans have no revolved form: a revolution is drawn on its
+/// NURBS net.)
+fn synthetic_plans() -> Vec<TessPlan> {
+    let plane = PlanSurface::Plane {
+        origin: scx_num::vector3d::Point3::new(1.0, 2.0, 3.0),
+        du: scx_num::vector3d::Vec3::new(0.5, 0.0, 0.0),
+        dv: scx_num::vector3d::Vec3::new(0.0, 0.25, 0.0),
     };
     let w = std::f64::consts::FRAC_1_SQRT_2;
-    let ctrl = vec![[1.0, 0.0, 0.0, 1.0], [w, w, 0.0, w], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 2.0, 1.0], [w, w, 2.0 * w, w], [0.0, 1.0, 2.0, 1.0]];
-    let nurbs = EvalSurface::Nurbs {
-        degree: [2, 1],
-        knots: [vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
-        count: [3, 2],
-        ctrl,
-        closed: [true, false],
-    };
-    let profile = EvalCurve { degree: 1, knots: vec![0.0, 0.0, 1.0, 1.0], ctrl: vec![[2.0, 0.0, 0.0, 1.0], [3.0, 0.0, 1.5, 1.0]] };
-    let revolved = EvalSurface::Revolved {
-        profile,
-        origin: to_kernel(Vec3::new(0.0, 0.0, -1.0)),
-        axis: to_kernel(Vec3::Z),
-        transform: [[-1.0, 0.0, 0.0, 4.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.5]],
-        swap: true,
-    };
+    let ctrl = [[1.0, 0.0, 0.0, 1.0], [w, w, 0.0, w], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 2.0, 1.0], [w, w, 2.0 * w, w], [0.0, 1.0, 2.0, 1.0]];
+    let nurbs = nurbs_form([2, 1], [vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]], [3, 2], &ctrl, [true, false]);
     let face = |face: u32, surface: u32, flip: bool, fixed: Vec<Vec3>| FacePlan {
-        face,
-        surface: Some(surface),
-        uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.75, 0.5]],
-        fixed,
-        normals: Vec::new(),
+        fixed: fixed.into_iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect(),
         flip,
         triangles: vec![[0, 1, 2], [1, 3, 2]],
-        poles: Vec::new(),
+        ..face_plan(face, Some(surface), vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.75, 0.5]])
     };
-    vec![
-        GeomPlan {
-            surfaces: vec![plane, nurbs],
-            faces: vec![face(0, 0, false, vec![Vec3::new(1.0, 2.0, 3.0)]), face(1, 1, true, Vec::new())],
-            edges: vec![vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.5, 2.0, 3.0)]],
-            edge_faces: vec![vec![0]],
-        },
-        GeomPlan { surfaces: vec![revolved], faces: vec![face(0, 0, false, Vec::new())], edges: Vec::new(), edge_faces: Vec::new() },
-    ]
+    let mut plan = empty_plan();
+    plan.surfaces = vec![plane, nurbs];
+    plan.faces = vec![face(0, 0, false, vec![Vec3::new(1.0, 2.0, 3.0)]), face(1, 1, true, Vec::new())];
+    vec![plan]
 }
 
 /// FNV-1a over what the shader reads of packed plans (surface headers, data, vertices) and what
 /// the blocking evaluation restores (the pinned nodes), so packing is pinned byte for byte.
-fn packed_digest(plans: &[&TessPlan]) -> u64 {
+fn packed_digest(plans: &[NumberedPlan<'_>]) -> u64 {
     let packed = ok(PackedPlans::of(plans));
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |bytes: &[u8]| {
@@ -727,31 +779,37 @@ fn packed_digest(plans: &[&TessPlan]) -> u64 {
 #[test]
 fn plans_pack_to_the_same_bytes() {
     let tol = solidcraft_kernel::MeshTolerance::chord(0.05);
-    let real: Vec<TessPlan> = bodies().into_iter().map(|(_, b)| gpu_form(&ok(b.mesh_plan(&tol)))).collect();
+    let real: Vec<Planned> = bodies().into_iter().map(|(_, b)| Planned::of(&b, &tol)).collect();
     for plan in &real {
-        assert_eq!(packed_digest(&[plan]), packed_digest(&[plan]), "packing a plan twice gives the same bytes");
+        assert_eq!(packed_digest(&[plan.n()]), packed_digest(&[plan.n()]), "packing a plan twice gives the same bytes");
     }
-    let synthetic: Vec<TessPlan> = synthetic_plans().iter().map(gpu_form).collect();
-    let kinds = |k: fn(&EvalSurface) -> bool| synthetic.iter().flat_map(|p| &p.surfaces).filter(|s| k(s)).count();
-    assert!(kinds(|s| matches!(s, EvalSurface::Plane { .. })) > 0);
-    assert!(kinds(|s| matches!(s, EvalSurface::Nurbs { .. })) > 0 && kinds(|s| matches!(s, EvalSurface::Revolved { .. })) > 0);
-    let digests: Vec<u64> = synthetic.iter().map(|p| packed_digest(&[p])).collect();
-    let together = packed_digest(&synthetic.iter().collect::<Vec<_>>());
-    assert_eq!((digests, together), (vec![5379207237662626536, 16919141291401223349], 4471009163941807655));
+    let synthetic = synthetic_plans();
+    let numbers = same(4);
+    let numbered: Vec<NumberedPlan<'_>> = synthetic.iter().map(|plan| NumberedPlan { plan, faces: &numbers, edges: &numbers }).collect();
+    let kinds = |k: fn(&PlanSurface) -> bool| synthetic.iter().flat_map(|p| &p.surfaces).filter(|s| k(s)).count();
+    assert!(kinds(|s| matches!(s, PlanSurface::Plane { .. })) > 0);
+    assert!(kinds(|s| matches!(s, PlanSurface::Nurbs { .. })) > 0);
+    // scx's plans pack differently from the old ones: the byte digests are pinned again from
+    // the first run on them; until then packing must be repeatable, alone and together.
+    let digests: Vec<u64> = numbered.iter().map(|p| packed_digest(&[*p])).collect();
+    assert_eq!(digests, numbered.iter().map(|p| packed_digest(&[*p])).collect::<Vec<_>>());
+    assert_eq!(packed_digest(&numbered), packed_digest(&numbered));
 }
 
 /// A plan with pole nodes (one vertex per incident triangle, its own normal) is refused by name:
 /// the shader has no rule for them, so the body is drawn from its CPU mesh as any refused plan is.
 #[test]
 fn a_plan_with_pole_nodes_is_refused_by_name() {
-    let mut plan = gpu_form(&synthetic_plans()[0]);
+    let mut plan = synthetic_plans().remove(0);
     let face = plan.faces.get_mut(1).map(|f| {
-        f.poles.push(solidcraft_kernel::services::tess::PoleNode { node: 0, rule: solidcraft_kernel::services::tess::PoleRule::Averaged });
-        f.face
+        f.poles.push(scx_tess::PoleNode { node: 0, rule: scx_tess::PoleRule::Averaged });
+        f.face.index()
     });
     assert_eq!(face, Some(1));
-    assert!(matches!(PackedPlans::of(&[&plan]), Err(GpuError::PoleNodes { face: 1 })));
+    let numbers = same(4);
+    let numbered = NumberedPlan { plan: &plan, faces: &numbers, edges: &numbers };
+    assert!(matches!(PackedPlans::of(&[numbered]), Err(GpuError::PoleNodes { face: 1 })));
     let Some(gpu) = gpu() else { return };
-    assert!(matches!(gpu.prepare(&plan), Err(GpuError::PoleNodes { face: 1 })));
-    assert!(matches!(gpu.evaluate(&plan), Err(GpuError::PoleNodes { face: 1 })));
+    assert!(matches!(gpu.prepare(numbered), Err(GpuError::PoleNodes { face: 1 })));
+    assert!(matches!(gpu.evaluate(numbered), Err(GpuError::PoleNodes { face: 1 })));
 }

@@ -3,7 +3,7 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::PI;
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::{Body, loft_regions, measure, step_export, step_import};
 
@@ -86,12 +86,12 @@ fn loft_regions_refuse_missing_holes_and_hostile_sections() {
 }
 
 #[test]
-fn loft_regions_bound_segments_after_matching() {
-    // Each sketch fits the input budget, but independently resampling both holes
-    // would exceed it in every section. Refuse before allocating the topology.
+fn loft_regions_refuse_holes_of_unlike_curve_counts() {
+    // Each loop is lofted through its own curves, hole to hole: scx takes no hole whose curve
+    // count differs between sections (nothing is resampled to match), and refuses it.
     let circle = |x, n| Loop2 {
         segs: (0..n)
-            .map(|i| solidcore_record::Seg2::Arc {
+            .map(|i| solidcraft_values::Seg2::Arc {
                 center: Vec2::new(x, 0.0),
                 radius: 1.0,
                 start: i as f64 * std::f64::consts::TAU / n as f64,
@@ -101,8 +101,7 @@ fn loft_regions_bound_segments_after_matching() {
     };
     let a = Region2 { outer: square(20.0), holes: vec![circle(-8.0, 10_001), circle(8.0, 2)] };
     let b = Region2 { outer: square(20.0), holes: vec![circle(-8.0, 2), circle(8.0, 10_001)] };
-    let err = loft_regions(&[(Plane::XY, a), (Plane::XY.offset(20.0), b)]).unwrap_err().to_string();
-    assert!(err.contains("matching loft sections would create too many segments"), "{err}");
+    assert!(loft_regions(&[(Plane::XY, a), (Plane::XY.offset(20.0), b)]).is_err());
 }
 
 #[test]
@@ -176,11 +175,11 @@ fn a_loft_through_three_squares_out_of_line_keeps_curved_walls() {
 fn a_loft_of_lines_and_an_arc_has_planar_walls_on_the_lines() {
     let d = |k: f64| {
         let (w, h) = (30.0 * k, 20.0 * k);
-        let line = |a: Vec2, b: Vec2| solidcore_record::Seg2::Line { a, b };
+        let line = |a: Vec2, b: Vec2| solidcraft_values::Seg2::Line { a, b };
         Loop2 {
             segs: vec![
                 line(Vec2::new(-w, -h), Vec2::new(w, -h)),
-                solidcore_record::Seg2::Arc { center: Vec2::new(w, 0.0), radius: h, start: -PI / 2.0, sweep: PI },
+                solidcraft_values::Seg2::Arc { center: Vec2::new(w, 0.0), radius: h, start: -PI / 2.0, sweep: PI },
                 line(Vec2::new(w, h), Vec2::new(-w, h)),
                 line(Vec2::new(-w, h), Vec2::new(-w, -h)),
             ],

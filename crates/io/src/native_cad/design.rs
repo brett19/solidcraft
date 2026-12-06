@@ -20,7 +20,7 @@ use solidcraft_doc::{
     SketchId,
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 /// Features read at most (a design with more is imported as solids).
 const MAX_FEATURES: usize = 2000;

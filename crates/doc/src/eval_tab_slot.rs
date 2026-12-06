@@ -714,8 +714,8 @@ mod tests {
     /// E1 laser (count 3, W 20, e 10, c 0.1) through the eval: Wall 45 360 and Bottom 93 745.68 mm³.
     #[test]
     fn tab_slot_apply_cuts_one_pair_on_fixture_f() {
-        use solidcore_record::Vec3;
         use solidcraft_kernel as kernel;
+        use solidcraft_values::Vec3;
         let mut st = ModelState::default();
         let bottom = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(160.0, 100.0, 6.0)).unwrap();
         let wall = kernel::box_solid(Vec3::new(20.0, 30.0, 6.0), Vec3::new(140.0, 36.0, 66.0)).unwrap();
@@ -770,8 +770,8 @@ mod tests {
     /// both plates, in pick order (tab plate first).
     #[test]
     fn tab_slot_apply_reports_the_joint_and_tool_faces_on_fixture_f() {
-        use solidcore_record::Vec3;
         use solidcraft_kernel as kernel;
+        use solidcraft_values::Vec3;
         let mut st = ModelState::default();
         let bottom = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(160.0, 100.0, 6.0)).unwrap();
         let wall = kernel::box_solid(Vec3::new(20.0, 30.0, 6.0), Vec3::new(140.0, 36.0, 66.0)).unwrap();
@@ -827,8 +827,8 @@ mod tests {
     /// loses 2 × 18.2 × 6.2 × 6 + 2 × 30.2 × 10.2 × 6.
     #[test]
     fn tab_slot_apply_lays_out_each_pair_by_its_own_thickness() {
-        use solidcore_record::Vec3;
         use solidcraft_kernel as kernel;
+        use solidcraft_values::Vec3;
         let mut st = ModelState::default();
         let bottom = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(160.0, 100.0, 6.0)).unwrap();
         let thin = kernel::box_solid(Vec3::new(20.0, 30.0, 6.0), Vec3::new(140.0, 36.0, 66.0)).unwrap();
@@ -894,8 +894,8 @@ mod tests {
     /// stretch is too short, the joint made no tab, and the feature's failure says so.
     #[test]
     fn tab_slot_joint_with_every_tab_dropped_is_named() {
-        use solidcore_record::Vec3;
         use solidcraft_kernel as kernel;
+        use solidcraft_values::Vec3;
         let mut st = ModelState::default();
         let bottom = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(160.0, 100.0, 6.0)).unwrap();
         let thick = kernel::box_solid(Vec3::new(20.0, 60.0, 6.0), Vec3::new(140.0, 70.0, 66.0)).unwrap();
@@ -920,9 +920,9 @@ mod tests {
 
     #[test]
     fn tab_slot_skips_every_pair_with_a_sheet_metal_plate() {
-        use solidcore_record::{Loop2, Region2, Vec2, Vec3};
         use solidcraft_geom::prelude::*;
         use solidcraft_kernel as kernel;
+        use solidcraft_values::{Loop2, Region2, Vec2, Vec3};
         let mut st = ModelState::default();
         let bottom = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(160.0, 100.0, 6.0)).unwrap();
         let wall = kernel::box_solid(Vec3::new(20.0, 60.0, 6.0), Vec3::new(140.0, 66.0, 66.0)).unwrap();
@@ -941,7 +941,7 @@ mod tests {
         };
         let outline = [Vec2::new(0.0, 0.0), Vec2::new(160.0, 0.0), Vec2::new(160.0, 100.0), Vec2::new(0.0, 100.0)];
         let region = Region2 { outer: Loop2::polygon(&outline).ccw(), holes: Vec::new() };
-        let (sheet, _) = crate::SurfaceSheet::base("Bottom", "Steel (mm)", &rule, solidcore_record::Plane::XY, region, &[], 1).unwrap();
+        let (sheet, _) = crate::SurfaceSheet::base("Bottom", "Steel (mm)", &rule, solidcraft_values::Plane::XY, region, &[], 1).unwrap();
         st.surface_sheets.push(sheet);
         let mut warning = None;
         let err = apply(&BTreeMap::new(), &kind(serde_json::json!({"clearance": "0.1"})), &mut st, &mut warning).unwrap_err().to_string();
@@ -980,8 +980,8 @@ mod tests {
 
     /// Fixture F's Bottom and Wall, and `more` (name, min, max) boxes, in the state.
     fn fixture_f_with(more: &[(&str, [f64; 3], [f64; 3])]) -> ModelState {
-        use solidcore_record::Vec3;
         use solidcraft_kernel as kernel;
+        use solidcraft_values::Vec3;
         let mut st = ModelState::default();
         let mut add = |n: &str, a: [f64; 3], b: [f64; 3]| {
             let body = kernel::box_solid(Vec3::new(a[0], a[1], a[2]), Vec3::new(b[0], b[1], b[2])).unwrap();

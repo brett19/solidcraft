@@ -4,7 +4,7 @@
 //! reorders faces finds the same face again, or says it is gone.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::config::ConfigFaceTarget;
 use crate::{DocError, Document, ModelBody, ModelState, Result};

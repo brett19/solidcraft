@@ -1,10 +1,10 @@
 //! Commands for retained tube copes and their fabrication templates.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec2;
 use solidcraft_doc::frame_cope::{End, MAX_CUTTERS, MAX_TEMPLATE_SEGMENTS};
 use solidcraft_doc::{BodyName, FeatureKind};
 use solidcraft_io::{DxfEntity, DxfLayer, DxfShape};
+use solidcraft_values::Vec2;
 
 use crate::params::{bad, expr, str_, string_list};
 use crate::schema::frame::CopeDxfResult;
@@ -81,8 +81,8 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
         line("SCALE_CHECK", Vec2::new(0.0, -14.0), Vec2::new(0.0, -10.0)),
         line("SCALE_CHECK", Vec2::new(100.0, -14.0), Vec2::new(100.0, -10.0)),
     ]);
-    let vector = |p: solidcore_record::Vec3| [p.x, p.y, p.z];
-    let coordinates = |p: solidcore_record::Vec3| format!("({:.6}, {:.6}, {:.6})", p.x, p.y, p.z);
+    let vector = |p: solidcraft_values::Vec3| [p.x, p.y, p.z];
+    let coordinates = |p: solidcraft_values::Vec3| format!("({:.6}, {:.6}, {:.6})", p.x, p.y, p.z);
     let seam_direction = unwrapped.seam_direction;
     let labels = [
         format!(

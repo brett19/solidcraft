@@ -154,7 +154,7 @@ fn shallow_ellipse_boss_round_builds_at_and_below_its_height() {
         assert_eq!(body.shell_count(), 1, "{radius} mm");
         assert!(body.validity().is_empty(), "{radius} mm: {:?}", body.validity());
         let measured = solidcraft_kernel::measure_mass(body).unwrap();
-        assert_eq!(measured.measured_by, "smlib");
+        assert_eq!(measured.measured_by, "scx");
         // The ellipse perimeter is 16 E(sqrt(3)/2). At height z above the base, the fillet
         // adds a parallel band of width w = r - sqrt(r² - (r - z)²) and area Lw + πw².
         let perimeter = 19.376_896_441_095_35;

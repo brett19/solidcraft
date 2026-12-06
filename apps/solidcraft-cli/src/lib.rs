@@ -21,7 +21,7 @@
 //! solidcraft-cli commands [FILTER] [--schemas]              the command registry as JSON, with --schemas each command's JSON Schemas
 //! solidcraft-cli recipe <recipe.json>                         translate an oracle recipe to a script
 //! solidcraft-cli oracle <case-dir>...                         replay recipes and compare with expected.json
-//! solidcraft-cli kernel-cases [--json] [--dumps=DIR] [--validation=MODE] <case-dir>... the kernel regression rig (tests/kernel-cases)
+//! solidcraft-cli kernel-cases [--json] [--validation=MODE] <case-dir>... the kernel regression rig (tests/kernel-cases)
 //! solidcraft-cli mcp [--headless] [--in design|script] [--connect HOST:PORT [--token T]] [--allow-path DIR]... [--allow-any-path] [--require-allow-path]
 //!                    [--param-check off|warn|strict] [--render-gpu] [--compact] [--structured] [--all-tools]
 //!                    [--http 127.0.0.1:PORT [--http-token-file FILE] [--http-info-file FILE]]
@@ -47,7 +47,6 @@ mod check;
 mod crashes;
 mod fuzz;
 mod kernel_cases;
-mod kernel_cases_export;
 mod logger;
 mod oracle;
 mod plugin;
@@ -107,7 +106,7 @@ const USAGE_RECIPE: &str = "  solidcraft-cli recipe <recipe.json>\n";
 /// `oracle`'s lines in the usage.
 const USAGE_ORACLE: &str = "  solidcraft-cli oracle <case-dir>... [--json]\n";
 /// `kernel-cases`'s lines in the usage.
-const USAGE_KERNEL_CASES: &str = "  solidcraft-cli kernel-cases <case-dir>... [--json] [--dumps=DIR] [--export=DIR] [--validation=each_step|each_feature|off] [--certify=on|off]\n      (the kernel regression rig, tests/kernel-cases, on SMLib; --dumps: each case's\n       failing SMLib calls leave their inputs for replay in DIR/<area>-<case>; --export: each case's\n       kernel operations, input records and expected values for solidcore's rig, in DIR/<area>/<case>.json; --validation: when SMLib's\n       full check runs (diagnostics.validation), default each_feature;\n       --certify=off: the cases built as designs with Certify Geometry off are, for comparison; default on)\n";
+const USAGE_KERNEL_CASES: &str = "  solidcraft-cli kernel-cases <case-dir>... [--json] [--validation=each_step|each_feature|off] [--certify=on|off]\n      (the kernel regression rig, tests/kernel-cases, on scx; --validation: when the kernel's\n       full check runs (diagnostics.validation), default each_feature;\n       --certify=off: the cases built as designs with Certify Geometry off are, for comparison; default on)\n";
 /// `fuzz`'s lines in the usage.
 const USAGE_FUZZ: &str =
     "  solidcraft-cli fuzz [--from N] [--count N] [--jobs J] [--timeout S] [--steps N] [--minimise] [--out DIR] [--report FILE]\n";
@@ -242,26 +241,33 @@ pub fn compiled_kernels() -> Vec<std::sync::Arc<dyn solidcraft_engine::kernel::a
     let probe: Option<Kernel> = Some(std::sync::Arc::new(solidcraft_kernel_probe::ProbeKernel));
     #[cfg(not(feature = "kernel-probe"))]
     let probe: Option<Kernel> = None;
-    probe.into_iter().collect()
+    // scx-prototype: scx is compiled into every build, and is the default ([`install_kernel`]).
+    let scx: Kernel = std::sync::Arc::new(solidcraft_engine::kernel::scx::ScxKernel);
+    std::iter::once(scx).chain(probe).collect()
 }
 
 /// Registers the kernel `SOLIDCRAFT_KERNEL` names, of [`compiled_kernels`]: the one place a
 /// binary picks its kernel. Called once at start by the window and the CLI.
+///
+/// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore; `SOLIDCRAFT_KERNEL=solidcore`
+/// runs solidcore alone, for comparison.
 pub fn install_kernel() -> Option<&'static str> {
-    solidcraft_engine::kernel::held_kernel::install(compiled_kernels())
+    use solidcraft_engine::kernel::held_kernel;
+    if std::env::var_os(held_kernel::KERNEL_ENV).is_none() {
+        held_kernel::register(std::sync::Arc::new(solidcraft_engine::kernel::scx::ScxKernel));
+        return Some(solidcraft_engine::kernel::scx::NAME);
+    }
+    held_kernel::install(compiled_kernels())
 }
 
-/// After a run with another kernel registered: every fallback to solidcore it made, and the
-/// records of held bodies read, so no operation ran on solidcore unseen.
+/// After a run with another kernel registered: every step it did not make (unported).
 fn report_kernel(kernel: &str) {
-    let fallbacks = solidcraft_engine::kernel::held_kernel::fallbacks();
-    let total: u64 = fallbacks.iter().map(|(_, n)| n).sum();
-    solidcraft_engine::note!("kernel {kernel}: {total} fallback(s) to solidcore");
-    for (what, n) in &fallbacks {
+    let unported = solidcraft_engine::kernel::held_kernel::unported_counts();
+    let total: u64 = unported.iter().map(|(_, n)| n).sum();
+    solidcraft_engine::note!("kernel {kernel}: {total} unported step(s)");
+    for (what, n) in &unported {
         solidcraft_engine::note!("  {n:>6}  {what}");
     }
-    let reads = solidcraft_engine::kernel::record_reads();
-    solidcraft_engine::note!("kernel {kernel}: records of held bodies: {} made, {} reads", reads.conversions, reads.reads);
 }
 
 pub fn run() -> ExitCode {
@@ -272,8 +278,6 @@ pub fn run() -> ExitCode {
         args.remove(0);
     }
     logger::init(&mut args);
-    // The kernel's fix set, named to solidcore-ops before any call runs on it.
-    solidcraft_engine::kernel::start();
     // Each design's work runs with its own "Certify geometry", as in the app; the kernel rig's
     // cases always certify unless `--certify=off` asks (`kernel_cases::run`).
     if args.first().map(String::as_str) != Some("kernel-cases") {
@@ -312,43 +316,12 @@ pub fn run() -> ExitCode {
     }
     // Compiled plugins are kept in the per-user cache folder, as the desktop app keeps them.
     solidcraft_engine::plugin::configure_compile_cache();
-    // The command, wrapped in solidcore-ops' per-call kernel profiler when a kernel profile
-    // file is named (feature `solidcore-profile`).
-    #[cfg(feature = "solidcore-profile")]
-    let (r, ops_call_profiles) = if std::env::var_os("SOLIDCRAFT_KERNEL_PROFILE").is_some() {
-        let (r, profiles) = solidcraft_engine::kernel::profiled(|| run_command(&args));
-        (r, Some(profiles))
-    } else {
-        (run_command(&args), None)
-    };
-    #[cfg(not(feature = "solidcore-profile"))]
     let r = run_command(&args);
     // The table also when the command failed: where it spent its time before failing.
     let r = match (r, profiling.map(profiling::Profiling::finish)) {
         (Ok(()), Some(Err(e))) => Err(e),
         (r, _) => r,
     };
-    // Solidcore's own profiler too (feature `solidcore-profile`), when a file is named: the
-    // kernel's scopes and counted work of this run, as JSON Lines, failing runs included.
-    #[cfg(feature = "solidcore-profile")]
-    if let Ok(path) = std::env::var("SOLIDCRAFT_KERNEL_PROFILE") {
-        match std::fs::File::create(&path) {
-            Ok(mut file) => {
-                use std::io::Write as _;
-                let _ = solidcraft_engine::kernel::write_kernel_profiles(&mut file);
-                if let Some(calls) = ops_call_profiles {
-                    for call in calls {
-                        let marker = serde_json::json!({"type": "ops_call", "name": call.call});
-                        let _ = writeln!(file, "{marker}");
-                        let _ = call.profile.write_jsonl(&mut file);
-                    }
-                }
-            }
-            Err(e) => {
-                solidcraft_engine::note!("warning: SOLIDCRAFT_KERNEL_PROFILE {path}: not written: {e}");
-            }
-        }
-    }
     if let Some(kernel) = kernel {
         report_kernel(kernel);
     }

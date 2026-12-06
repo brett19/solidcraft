@@ -1,6 +1,7 @@
 //! Assemble swept chains and shared junctions into one editable cage.
 use super::*;
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -41,12 +42,14 @@ impl PipeSettings {
         Ok(())
     }
 }
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SegmentGeometry {
     pub key: String,
     pub diameter: f64,
     pub samples: usize,
+    #[serde_as(as = "Vec<Arr>")]
     pub path: Vec<Vec3>,
     pub faces: Vec<usize>,
 }
@@ -81,7 +84,10 @@ impl Network {
         }
         let clearance = chords
             .iter()
-            .map(|branches| solidcraft_kernel_services::form_pipe::clearance(branches).map_err(|error| bad(&error.to_string())))
+            .map(|branches| solidcraft_kernel_services::form_pipe::clearance(
+                    &branches.iter().map(|(chord, diameter)| (chord.map(crate::scx_values::point), *diameter)).collect::<Vec<_>>(),
+                )
+                .map_err(|error| bad(&error.to_string())))
             .collect::<Result<Vec<_>>>()?;
         let mut cage = Cage::default();
         let mut ports = BTreeMap::<usize, Vec<junction::Port>>::new();
@@ -91,7 +97,8 @@ impl Network {
             let path = if chain.closed {
                 source_path.clone()
             } else {
-                solidcraft_kernel_services::form_pipe::trim(source_path, clearance[chain.nodes[0]], clearance[chain.nodes[1]])
+                solidcraft_kernel_services::form_pipe::trim(&crate::scx_values::points(source_path), clearance[chain.nodes[0]], clearance[chain.nodes[1]])
+                    .map(|p| crate::scx_values::from_points(&p))
                     .map_err(|error| bad(&error.to_string()))?
             };
             let caps = chain.nodes.map(|node| self.degree[node] == 1);
@@ -106,7 +113,8 @@ impl Network {
                     let node = chain.nodes[end];
                     if self.degree[node] > 2 {
                         ports.entry(node).or_default().push(junction::Port {
-                            direction: solidcraft_kernel_services::form_pipe::outward_port(sweep.tangents[end], end)
+                            direction: solidcraft_kernel_services::form_pipe::outward_port(crate::scx_values::vector(sweep.tangents[end]), end)
+                                .map(crate::scx_values::from_vector)
                                 .map_err(|error| bad(&error.to_string()))?,
                             ring: sweep.ends[end].iter().map(|v| v + offset).collect(),
                             radius,

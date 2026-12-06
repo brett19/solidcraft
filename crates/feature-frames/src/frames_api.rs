@@ -5,9 +5,7 @@
 //! without holding a kernel's types.
 
 use crate::frame_data::{Axis, Cut, Dimensions, End, Extent, MemberData, PieceData, Placement, Prepared, Side, SupportData, SupportFrames};
-use cad_values::{Plane, Region2, Seg2, Vec2, Vec3};
-
-use solidcraft_kernel_api::Backend;
+use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 /// Why a frame-stock path or its section can't be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -150,7 +148,9 @@ pub enum GussetFailure<E> {
 }
 
 /// The frame geometry of one kernel ([`crate::OpKind::Frames`]).
-pub trait Frames: Backend {
+pub trait Frames {
+    /// The kernel's own error.
+    type Error;
     /// The most a stock member may lean from vertical and still have its section follow world up.
     const VERTICAL_TOLERANCE: f64;
     /// The farthest (mm) a member's end may move from its line's start.

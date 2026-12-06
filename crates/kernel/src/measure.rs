@@ -1,17 +1,20 @@
 use serde::Serialize;
-use solidcore_record::Vec3;
 use solidcraft_geom::Aabb3;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
 use crate::Result;
 use crate::body::Body;
 use crate::topo::{TopoCounts, merged_topology};
 
 /// Measured properties of a body.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Serialize)]
 pub struct BodyMeasure {
     pub volume: f64,
     pub area: f64,
+    #[serde_as(as = "Arr")]
     pub centroid: Vec3,
     pub bbox: Aabb3,
     /// Raw kernel topology counts (closed curves and surfaces may be split in pieces).
@@ -22,7 +25,7 @@ pub struct BodyMeasure {
     /// Counts after merging split pieces of the same analytic surface/curve (comparable with
     /// systems that use periodic faces and edges).
     pub merged: TopoCounts,
-    /// What volume, area and centre come from: `smlib` (exact, integrated on the surfaces),
+    /// What volume, area and centre come from: `scx` (exact, integrated on the surfaces),
     /// `mesh` (a mesh body's own triangles), or the name of the kernel holding the body.
     pub measured_by: &'static str,
     /// Anything the measurement says about itself.
@@ -32,10 +35,12 @@ pub struct BodyMeasure {
 
 /// Volume, area, centre and box of a body, as [`measure`] works them out, without the topology
 /// counts.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Serialize)]
 pub struct MassMeasure {
     pub volume: f64,
     pub area: f64,
+    #[serde_as(as = "Arr")]
     pub centroid: Vec3,
     pub bbox: Aabb3,
     /// As [`BodyMeasure::measured_by`].
@@ -45,15 +50,15 @@ pub struct MassMeasure {
     pub notes: Vec<String>,
 }
 
-/// The relative accuracy SMLib integrates at: the finest the C API takes
-/// ([`solidcraft_smlib::MEASURE_ACCURACY`], 1e-8). `smlib_brep_mass_properties` calls the
-/// kernel's integration directly because SmApiBrepComputeMassProperties clamps to [1e-4, 1e-1],
-/// which leaves curved faces off by 1e-5 to 1e-3; asking 1e-4 here threw that away.
-const ACCURACY: f64 = solidcraft_smlib::MEASURE_ACCURACY;
+/// The relative accuracy scx integrates at (`scx_mass::mass`).
+const ACCURACY: f64 = 1e-9;
+/// The work one mass integration may do (scx's budget units).
+const MASS_WORK: u64 = 1 << 32;
 
-/// Measure a body. A B-rep body's volume, area and centre are SMLib's, integrated on its exact
-/// surfaces over its material regions (a sheet's: its faces' area and their centre, volume 0),
-/// and its box is SMLib's exact box; a body SMLib cannot measure is an error. A mesh body is
+/// Measure a body. A B-rep body's volume, area and centre are scx's (`scx_mass::mass`),
+/// integrated on its exact surfaces over its material regions (a sheet's: its faces' area and
+/// their centre, volume 0), and its box is the body's exact box; a body scx cannot measure is
+/// an error. A mesh body is
 /// measured from its triangles, exactly.
 pub fn measure(b: &Body) -> Result<BodyMeasure> {
     let _span = solidcraft_profile::span("kernel", "measure");
@@ -106,46 +111,33 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
         let (mm, bbox) = mb.measure();
         return Ok(MassMeasure { volume: mm.volume, area: mm.area, centroid: mm.centroid, bbox, measured_by: "mesh", notes: Vec::new() });
     }
-    // A body another kernel holds (not solidcore's own form behind the loopback): its kernel's
-    // integration, when it gives one.
-    if b.own().is_none()
-        && let Some(held) = b.held_body()
-        && let Some(m) = held.mass()
-    {
-        let m = m.map_err(crate::KernelError::from)?;
-        let measured_by = held.backend().0;
-        return Ok(MassMeasure {
-            volume: m.volume,
-            area: m.area,
-            centroid: Vec3::from(m.centroid),
-            bbox: b.exact_bounds()?,
-            measured_by,
-            notes: Vec::new(),
-        });
-    }
     let (volume, area, centroid) = {
         // Held while integrating so callers on other threads wait for this measurement instead of
-        // duplicating SMLib work on clones of the same body.
+        // integrating clones of the same body again.
         let mut slot = b.mass.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = *slot {
             cached
         } else {
-            let m = crate::guard("SMLib mass properties", || {
-                b.smlib()?.mass_properties(ACCURACY).map_err(|e| crate::KernelError::smlib("SMLib mass properties", e))
-            })?;
-            let [x, y, z] = m.centroid;
-            let computed = (m.volume, m.area, Vec3::new(x, y, z));
+            let brep = b.scx()?;
+            let failed = |e: &dyn std::fmt::Display| crate::KernelError::Failed(format!("mass properties: {e}"));
+            let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(ACCURACY).map_err(|e| failed(&e))?);
+            let stop = crate::scx::call_stop();
+            let mut budget = scx_num::budget::Budget::new(MASS_WORK);
+            let mut scratch = scx_brep::op::Scratch::new();
+            let m = scx_mass::mass(brep, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
+            let c = if m.volume.abs() > 0.0 { m.centroid() } else { m.area_centroid() }
+                .ok_or_else(|| crate::KernelError::Failed("mass properties: a body with no volume or area".into()))?;
+            let computed = (m.volume, m.area, Vec3::new(c.x, c.y, c.z));
             *slot = Some(computed);
             computed
         }
     };
-    if let Some(cell) = &b.volume
-        && let Ok(mut vslot) = cell.lock()
+    if let Ok(mut vslot) = b.volume.lock()
         && vslot.is_none()
     {
-        *vslot = Some((0, volume));
+        *vslot = Some(volume);
     }
-    Ok(MassMeasure { volume, area, centroid, bbox: b.exact_bounds()?, measured_by: "smlib", notes: Vec::new() })
+    Ok(MassMeasure { volume, area, centroid, bbox: b.exact_bounds()?, measured_by: "scx", notes: Vec::new() })
 }
 
 /// Measure every body in `bodies` in parallel on desktop (serially in the browser build or for a
@@ -205,11 +197,11 @@ pub fn measure_mass_many(bodies: &[&Body]) -> Vec<Result<MassMeasure>> {
 }
 
 /// How far `b` reaches along `plane`'s normal, measured from the plane: the least and greatest
-/// level of its points, `[low, high]`, as solidcore-ops measures it
-/// ([`solidcore_ops::Body::levels_along`]: the body moved rigidly into the plane's own frame and
-/// its exact box read there), so the span is the body's own, not the shadow of its world box.
-/// A mesh body has no solidcore form and is refused.
-pub fn levels_along(b: &Body, plane: &solidcore_record::Plane) -> Result<[f64; 2]> {
+/// level of its points, `[low, high]`, as scx measures it
+/// (`scx_bodyq::levels_along`: the body moved rigidly into the plane's own frame and
+/// its tight box read there), so the span is the body's own, not the shadow of its world box.
+/// A mesh body is refused.
+pub fn levels_along(b: &Body, plane: &solidcraft_values::Plane) -> Result<[f64; 2]> {
     let _span = solidcraft_profile::span("kernel", "levels_along");
     // Along an axis the body's own exact box gives the span: no copy turned into the plane's frame.
     let n = plane.normal();
@@ -222,7 +214,7 @@ pub fn levels_along(b: &Body, plane: &solidcore_record::Plane) -> Result<[f64; 2
         if let Some(axis) = axis.filter(|&k| axes.iter().enumerate().all(|(j, c)| j == k || c.abs() <= 1e-12)) {
             let sign = axes.get(axis).copied().unwrap_or(1.0).signum();
             let bb = b.exact_bounds()?;
-            let pick = |v: solidcore_record::Vec3| [v.x, v.y, v.z].get(axis).copied().unwrap_or(f64::NAN);
+            let pick = |v: solidcraft_values::Vec3| [v.x, v.y, v.z].get(axis).copied().unwrap_or(f64::NAN);
             let at = pick(plane.origin);
             let (lo, hi) = ((pick(bb.min) - at) * sign, (pick(bb.max) - at) * sign);
             let span = if sign > 0.0 { [lo, hi] } else { [hi, lo] };
@@ -231,27 +223,26 @@ pub fn levels_along(b: &Body, plane: &solidcore_record::Plane) -> Result<[f64; 2
             }
         }
     }
-    let form = b.ops_body_result("the body's reach along the plane's normal", || {
-        crate::KernelError::Failed("the body's reach along the plane's normal: the body has no solidcore form".into())
-    })?;
-    let (ops, _) = &*form;
+    let brep = b.scx()?;
     let (o, x, y) = (plane.origin, plane.x, plane.y);
-    ops.levels_along([o.x, o.y, o.z], [x.x, x.y, x.z], [y.x, y.y, y.z])
-        .map_err(|e| crate::KernelError::Invalid(format!("the body's reach along the plane's normal can't be measured: {e}")))
+    crate::scx::with_cx(|cx| {
+        scx_bodyq::levels_along(brep, crate::scx::point([o.x, o.y, o.z]), crate::scx::vector([x.x, x.y, x.z]), crate::scx::vector([y.x, y.y, y.z]), cx)
+    })
+    .map_err(|e| crate::KernelError::Invalid(format!("the body's reach along the plane's normal can't be measured: {e}")))
 }
 
 /// [`levels_along`] the plane through `at` square to `dir`: how far `b` reaches along `dir`, measured
 /// from `at`. Refused when `dir` is not a direction.
 pub fn levels_along_direction(b: &Body, at: Vec3, dir: Vec3) -> Result<[f64; 2]> {
     use solidcraft_geom::PlaneGeom;
-    let plane = solidcore_record::Plane::from_normal(at, dir)
+    let plane = solidcraft_values::Plane::from_normal(at, dir)
         .ok_or_else(|| crate::KernelError::Invalid("the reach along a direction needs a direction that is not zero".into()))?;
     levels_along(b, &plane)
 }
 
 /// How far `b`'s exact box reaches along `plane`'s normal from it, `[low, high]`: never less than the body's own
 /// reach ([`levels_along`]), and only the box's corners to read.
-pub fn box_levels(b: &Body, plane: &solidcore_record::Plane) -> Result<[f64; 2]> {
+pub fn box_levels(b: &Body, plane: &solidcraft_values::Plane) -> Result<[f64; 2]> {
     let bb = b.exact_bounds()?;
     let mut span = [f64::INFINITY, f64::NEG_INFINITY];
     for k in 0..8 {
@@ -269,20 +260,23 @@ pub fn box_levels(b: &Body, plane: &solidcore_record::Plane) -> Result<[f64; 2]>
 /// Whether some of `b` lies more than `tol` past `plane` (along its normal), when its box or its vertices tell:
 /// `Some(false)` when its box lies within `tol` of the plane or behind it, `Some(true)` when a vertex lies past it,
 /// `None` when neither does (a curve or a face may still bulge past). A mesh body is `None`.
-pub fn past_plane_by_box_or_vertex(b: &Body, plane: &solidcore_record::Plane, tol: f64) -> Result<Option<bool>> {
+pub fn past_plane_by_box_or_vertex(b: &Body, plane: &solidcraft_values::Plane, tol: f64) -> Result<Option<bool>> {
     if b.is_mesh() {
         return Ok(None);
     }
     if box_levels(b, plane)?[1] <= tol {
         return Ok(Some(false));
     }
-    let past = b.record().vertices.iter().any(|v| plane.height(Vec3::new(v.point[0], v.point[1], v.point[2])) > tol);
+    let past = b.scx()?.vertices().any(|v| {
+        let p = v.point();
+        plane.height(Vec3::new(p.x, p.y, p.z)) > tol
+    });
     Ok(past.then_some(true))
 }
 
 /// Whether some of `b` lies more than `tol` past `plane` (along its normal): its box or its vertices tell
 /// ([`past_plane_by_box_or_vertex`]), and only else is its reach measured ([`levels_along`], which turns a copy).
-pub fn reaches_past_plane(b: &Body, plane: &solidcore_record::Plane, tol: f64) -> Result<bool> {
+pub fn reaches_past_plane(b: &Body, plane: &solidcraft_values::Plane, tol: f64) -> Result<bool> {
     let _span = solidcraft_profile::span("kernel", "reaches_past_plane");
     match past_plane_by_box_or_vertex(b, plane, tol)? {
         Some(past) => Ok(past),
@@ -293,24 +287,23 @@ pub fn reaches_past_plane(b: &Body, plane: &solidcore_record::Plane, tol: f64) -
 /// Whether the endless line through `o` along `d` meets the box `b`, its sides included (never an
 /// empty box, never a zero direction or a coordinate that is not finite). Each side counts a
 /// millionth of the box's size beyond it, so a line read back from a body's own face still meets
-/// its box (solidcore-ops' `measure::line_meets_box`).
+/// its box (`scx_num::extent3d::Extent3d::intersect_line`).
 pub fn line_meets_box(b: &Aabb3, o: Vec3, d: Vec3) -> bool {
-    let k = |v: Vec3| [v.x, v.y, v.z];
-    !b.is_empty() && solidcore_ops::measure::line_meets_box(k(b.min), k(b.max), k(o), k(d), 1e-6).unwrap_or(false)
+    if b.is_empty() {
+        return false;
+    }
+    let p = |v: Vec3| scx_num::vector3d::Point3::new(v.x, v.y, v.z);
+    let Some(e) = scx_num::extent3d::Extent3d::from_corners(p(b.min), p(b.max)).and_then(|e| e.expanded_relative(1e-6)) else { return false };
+    e.intersect_line(p(o), scx_num::vector3d::Vec3::new(d.x, d.y, d.z)).is_ok_and(|hit| !matches!(hit, scx_num::extent3d::LineHit::Miss))
 }
 
 /// How far `b` runs past `end` along `toward` (mm), its greatest level above the plane through
-/// `end` square to `toward`, as solidcore-ops measures it
-/// ([`solidcore_ops::section_corners::reach_past`]); 0 when none of it lies past. A mesh body has
-/// no solidcore form and is refused.
-pub fn reach_past(b: &Body, end: solidcore_record::Vec3, toward: solidcore_record::Vec3) -> Result<f64> {
+/// `end` square to `toward` ([`levels_along_direction`]); 0 when none of it lies past. A mesh
+/// body is refused.
+pub fn reach_past(b: &Body, end: solidcraft_values::Vec3, toward: solidcraft_values::Vec3) -> Result<f64> {
     let _span = solidcraft_profile::span("kernel", "reach_past");
-    let Some(form) = b.ops_body() else {
-        return Err(crate::KernelError::Failed("how far the body runs past its end: the body has no solidcore form".into()));
-    };
-    let (ops, _) = &*form;
-    solidcore_ops::section_corners::reach_past(ops, end, toward)
-        .map_err(|e| crate::KernelError::Invalid(format!("how far the body runs past its end can't be measured: {e}")))
+    let [_, hi] = levels_along_direction(b, end, toward)?;
+    Ok(hi.max(0.0))
 }
 
 #[cfg(test)]
@@ -333,25 +326,6 @@ mod tests {
         assert!(!super::line_meets_box(&b, Vec3::new(10.0, 10.0, 0.0), Vec3::ZERO) && !super::line_meets_box(&Aabb3::EMPTY, Vec3::ZERO, Vec3::Z));
     }
 
-    #[test]
-    fn selected_faces_skip_exact_conversion_for_either_mesh_operand() {
-        let mesh = crate::mesh_body(&[Vec3::ZERO, Vec3::X, Vec3::Y], &[[0, 1, 2]]).unwrap();
-        let exact = crate::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
-        let mut unavailable = exact.clone();
-        // A cached refusal is how ops_body represents a B-rep it could not convert.
-        unavailable.ops =
-            std::sync::Arc::new(crate::form_cell::FormCell::refused_for(crate::body::OpsRefusal { why: "test refusal".into(), internal: false }));
-        assert!(mesh.is_mesh() && !unavailable.is_mesh());
-        for (a, b) in [(&mesh, &unavailable), (&unavailable, &mesh)] {
-            assert_eq!(crate::faces_closest(a, &[0], b, &[0]).unwrap(), None);
-        }
-        for (a, b) in [(&exact, &unavailable), (&unavailable, &exact)] {
-            assert!(
-                matches!(crate::faces_closest(a, &[0], b, &[0]), Err(crate::KernelError::Failed(message)) if message.contains("exact measurement is unavailable"))
-            );
-        }
-    }
-
     /// The selected sides of nested cylinders are their radii apart; whole-body distance
     /// would instead see coincident caps. Both witnesses belong to the selected surfaces.
     #[test]
@@ -359,7 +333,7 @@ mod tests {
         let a = cylinder(Vec3::ZERO, Vec3::Z, 20.0, 5.0).unwrap();
         let b = cylinder(Vec3::ZERO, Vec3::Z, 35.0, 5.0).unwrap();
         let side = |b: &Body| {
-            (0..b.record().faces.len())
+            (0..b.face_count())
                 .filter(|&f| matches!(crate::face_surface(b, f), Some(crate::FaceSurface::Cylinder { .. })))
                 .collect::<Vec<_>>()
         };
@@ -395,16 +369,18 @@ mod tests {
     #[test]
     fn levels_along_a_plane_are_the_bodys_own() {
         let block = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0)).unwrap();
-        let raised = solidcore_record::Plane { origin: Vec3::new(3.0, 4.0, 5.0), ..solidcore_record::Plane::XY };
+        let raised = solidcraft_values::Plane { origin: Vec3::new(3.0, 4.0, 5.0), ..solidcraft_values::Plane::XY };
         let [lo, hi] = levels_along(&block, &raised).unwrap();
         assert!((lo + 5.0).abs() < 1e-9 && (hi - 5.0).abs() < 1e-9, "{lo} {hi}");
         // A plane through the origin whose normal is (1, 1, 0)/sqrt 2: the box's corners reach
         // from 0 to 20/sqrt 2 along it.
         let s = std::f64::consts::FRAC_1_SQRT_2;
-        let tilted = solidcore_record::Plane { origin: Vec3::ZERO, x: Vec3::new(0.0, 0.0, 1.0), y: Vec3::new(s, -s, 0.0) };
+        let tilted = solidcraft_values::Plane { origin: Vec3::ZERO, x: Vec3::new(0.0, 0.0, 1.0), y: Vec3::new(s, -s, 0.0) };
         assert!((tilted.normal() - Vec3::new(s, s, 0.0)).len() < 1e-12, "{:?}", tilted.normal());
         let [lo, hi] = levels_along(&block, &tilted).unwrap();
-        assert!(lo.abs() < 1e-9 && (hi - 20.0 * s).abs() < 1e-9, "{lo} {hi}");
+        // Off the axes scx encloses the reach within the body's coincidence (1e-5 mm), not exactly.
+        let enclosed = |got: f64, want: f64, outward: f64| (got - want) * outward >= 0.0 && (got - want).abs() <= 1.1e-5;
+        assert!(enclosed(lo, 0.0, -1.0) && enclosed(hi, 20.0 * s, 1.0), "{lo} {hi}");
     }
 
     /// A body's exact box is measured once and its clones share it; a moved copy is a new body
@@ -493,7 +469,7 @@ mod tests {
     // A body's measured volume does not depend on where it sits: the same revolved ring of cones
     // and cylinders, moved far from the origin, measures what it measures at the origin.
     use crate::{revolve, transform};
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     use std::f64::consts::{PI, TAU};
 
     /// Ring cross-section in (radius, height): cones top and bottom, cylinders inside and out.
@@ -750,13 +726,8 @@ mod tests {
         assert_eq!(one_seq.area.to_bits(), one_par.area.to_bits());
 
         let mesh = crate::mesh_body(&[Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)], &[[0, 1, 2]]).unwrap();
-        let mut broken = crate::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
-        broken.smlib = std::sync::Arc::new(crate::form_cell::FormCell::refused_for(crate::Refusal {
-            face: None,
-            surface: None,
-            why: "simulated refusal".into(),
-            internal: false,
-        }));
+        // A body with no B-rep and no mesh: scx has nothing to measure.
+        let broken = Body::bare(None, None);
         let ok_a = crate::box_solid(Vec3::ZERO, Vec3::new(5.0, 6.0, 7.0)).unwrap();
         let ok_b = cylinder(Vec3::new(10.0, 0.0, 0.0), Vec3::Z, 2.5, 9.0).unwrap();
         let refs = [&ok_a, &broken, &mesh, &ok_b];

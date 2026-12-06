@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_viewport::hatch::Hatch;
 use solidcraft_viewport::surface::OpaqueSurface;
 use solidcraft_viewport::{AnalysisMode, Camera, Rgb, SECTION_CAP, Scene, SceneMesh, UpAxis};
@@ -1009,7 +1009,7 @@ fn background_pipeline(device: &wgpu::Device, samples: u32, depth: wgpu::Texture
 mod tests {
     use super::*;
     use crate::view::{TRI_COLOR_AT, TRI_SIZE};
-    use solidcore_tess::Mesh;
+    use solidcraft_values::Mesh;
     use std::sync::Arc;
 
     /// One triangle facing the camera.

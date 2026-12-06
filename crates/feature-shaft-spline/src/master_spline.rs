@@ -44,8 +44,8 @@ use crate::mesh::Material;
 use crate::outline::{Outline, Piece, Role, rotated};
 use crate::pair::{Motion, Pair};
 use crate::teeth_error::{TeethFailure, Why};
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
 
 /// Which part gives up a tooth for the master spline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

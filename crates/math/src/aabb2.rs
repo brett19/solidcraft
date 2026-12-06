@@ -1,15 +1,19 @@
 //! A box in the plane, the 2D [`crate::Aabb3`].
 
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
 use crate::prelude::*;
-use cad_values::Vec2;
+use solidcraft_values::Vec2;
 
 /// Axis-aligned box in the plane; [`Aabb2::EMPTY`] (low +∞, high −∞) holds nothing.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Aabb2 {
+    #[serde_as(as = "Arr")]
     pub min: Vec2,
+    #[serde_as(as = "Arr")]
     pub max: Vec2,
 }
 

@@ -1,23 +1,26 @@
 //! SolidCraft native, versioned binary geometry. No STEP conversion or display meshes.
-//! Exact: a decoded body is the encoded one, number for number, for the same producer.
+//! Exact: a decoded body is the encoded one, as the kernel that holds it stored it.
 use crate::{Body, KernelError, Result, guard};
-use solidcore_record::native::{self as file, Runtime, Saved};
 
 mod metadata;
 mod preview;
+mod wire;
 pub use preview::native_preview_mesh;
+
+/// The most bytes a stored body may have.
+pub const MAX_BYTES: usize = 256 << 20;
+/// The most faces or edges in one stored body.
+pub const MAX_ITEMS: usize = 1_000_000;
+/// The most bytes of a stored body's header (its kernel, size and metadata).
+const MAX_HEADER: usize = 64 << 20;
 
 fn invalid(detail: impl std::fmt::Display) -> KernelError {
     KernelError::Invalid(format!("native B-rep: {detail}"))
 }
-/// A refusal of the native file (its own message, "native B-rep: ...").
-fn refused(e: file::Error) -> KernelError {
-    KernelError::Invalid(e.to_string())
-}
 
 /// Explicit topology, spatial geometry, construction certificates and history, exactly: the
-/// body's own record and what it carries. Failure is a cache miss at the IO boundary, never a
-/// failed document save.
+/// body as its kernel stores it, and what it carries. Failure is a cache miss at the IO
+/// boundary, never a failed document save.
 pub fn encode_native_body(body: &Body) -> Result<Vec<u8>> {
     let _span = solidcraft_profile::span("kernel", "encode_native_body");
     guard("encode native B-rep", || {
@@ -35,41 +38,32 @@ pub fn encode_native_body(body: &Body) -> Result<Vec<u8>> {
         if body.mesh.is_some() {
             return Err(invalid("mesh bodies are source blobs, not B-rep"));
         }
-        if body.face_count() > file::MAX_ITEMS || body.edge_count() > file::MAX_ITEMS {
+        if body.face_count() > MAX_ITEMS || body.edge_count() > MAX_ITEMS {
             return Err(invalid("native geometry budget"));
         }
-        if let Some(stored) = held_store(body) {
-            return encode_held(body, &stored);
-        }
-        let runtime = Runtime { size: body.size, coarse_missing: None };
-        let saved = Saved { solid: body.record().clone(), metadata: metadata::encode(body)?, runtime };
-        // The record's own checks: no geometric reconstruction.
-        check(&saved)?;
-        file::encode(&saved).map_err(refused)
+        let stored = held_store(body)?;
+        encode_held(body, &stored)
     })
 }
 
-/// The first eight bytes of a body another kernel holds, stored in that kernel's own form
-/// ([`encode_held`]).
-pub(crate) const HELD_MAGIC: &[u8; 8] = b"SCHELD01";
+/// The first eight bytes of a stored body ([`encode_held`]).
+pub(crate) const HELD_MAGIC: &[u8; 8] = b"SCHELD02";
 
 /// What the kernel holding `body` stores it as ([`solidcraft_kernel_api::HeldBody::store`]),
-/// with its name; `None` for a body solidcore holds, or a kernel that stores none (the record
-/// is stored then). A kernel's failure to store is logged and the record stored.
-fn held_store(body: &Body) -> Option<(&'static str, solidcraft_kernel_api::StoredBody)> {
-    let held = body.held_body()?;
-    match held.store()? {
-        Ok(stored) => Some((held.backend().0, stored)),
-        Err(e) => {
-            log::warn!("{}: the body could not be stored in its kernel's form ({e}); its record is stored", held.backend());
-            None
-        }
+/// with its name. A kernel that fails to store its body, or stores none, is a cache miss: the
+/// body is left out and replayed.
+fn held_store(body: &Body) -> Result<(&'static str, solidcraft_kernel_api::StoredBody)> {
+    let held = body.held_body().ok_or_else(|| invalid("a body no kernel holds"))?;
+    match held.store() {
+        None => Err(invalid(format!("{}: the kernel does not store its bodies", held.backend()))),
+        Some(Ok(stored)) => Ok((held.backend().0, stored)),
+        Some(Err(e)) => Err(invalid(format!("{}: the body could not be stored in its kernel's form ({e})", held.backend()))),
     }
 }
 
-/// A body another kernel holds as the model cache keeps it: [`HELD_MAGIC`], then one tagged value
-/// (the kernel's name and version, the body's measured size and its metadata, as a solidcore
-/// body's file holds them), then the kernel's own bytes to the end. No record is made.
+/// A body as the model cache keeps it: [`HELD_MAGIC`], the header's length (four bytes, little
+/// endian), the header as JSON (the kernel's name and version, the body's measured size and its
+/// metadata), then the kernel's own bytes to the end.
 fn encode_held(body: &Body, (kernel, stored): &(&'static str, solidcraft_kernel_api::StoredBody)) -> Result<Vec<u8>> {
     let header = serde_json::json!({
         "kernel": kernel,
@@ -77,10 +71,16 @@ fn encode_held(body: &Body, (kernel, stored): &(&'static str, solidcraft_kernel_
         "size": body.size,
         "metadata": serde_json::to_value(metadata::encode(body)?).map_err(invalid)?,
     });
+    let text = serde_json::to_vec(&header).map_err(invalid)?;
+    if text.len() > MAX_HEADER {
+        return Err(invalid("header size"));
+    }
+    let length = u32::try_from(text.len()).map_err(|_| invalid("header size"))?;
     let mut out = HELD_MAGIC.to_vec();
-    file::write_value(&header, &mut out).map_err(refused)?;
+    out.extend_from_slice(&length.to_le_bytes());
+    out.extend_from_slice(&text);
     out.extend_from_slice(&stored.bytes);
-    if out.len() > file::MAX_BYTES {
+    if out.len() > MAX_BYTES {
         return Err(invalid("version or size"));
     }
     Ok(out)
@@ -90,17 +90,22 @@ fn encode_held(body: &Body, (kernel, stored): &(&'static str, solidcraft_kernel_
 /// the design replays) when this build has no such kernel, another version of it wrote the body,
 /// or the kernel or its metadata refuses it.
 fn decode_held(bytes: &[u8]) -> Result<Body> {
-    if bytes.len() > file::MAX_BYTES {
+    if bytes.len() > MAX_BYTES {
         return Err(invalid("version or size"));
     }
-    let mut input = bytes.get(HELD_MAGIC.len()..).ok_or_else(|| invalid("header"))?;
-    let mut budget = file::MAX_VALUES;
-    let header = file::read_value(&mut input, &mut budget).map_err(refused)?;
+    let rest = bytes.get(HELD_MAGIC.len()..).ok_or_else(|| invalid("header"))?;
+    let (length, rest) = rest.split_first_chunk::<4>().ok_or_else(|| invalid("header"))?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).map_err(|_| invalid("header"))?;
+    if length > MAX_HEADER {
+        return Err(invalid("header size"));
+    }
+    let (text, input) = rest.split_at_checked(length).ok_or_else(|| invalid("header"))?;
+    let header: serde_json::Value = serde_json::from_slice(text).map_err(invalid)?;
     let text = |key: &str| header.get(key).and_then(serde_json::Value::as_str).ok_or_else(|| invalid(format!("held body {key}")));
     let (kernel, version) = (text("kernel")?, text("version")?);
     let size =
         header.get("size").and_then(serde_json::Value::as_f64).filter(|s| s.is_finite() && *s >= 0.0).ok_or_else(|| invalid("runtime values"))?;
-    let saved: solidcore_record::brep::envelope::Metadata =
+    let saved: wire::Metadata =
         serde_json::from_value(header.get("metadata").cloned().ok_or_else(|| invalid("held body metadata"))?).map_err(invalid)?;
     let stored = solidcraft_kernel_api::StoredBody { version: version.to_owned(), bytes: input.to_vec() };
     let mut body = restore(kernel, &stored)?;
@@ -115,27 +120,34 @@ fn decode_held(bytes: &[u8]) -> Result<Body> {
 /// The body `kernel` stored as `stored`, held by that kernel again: `Err` when this build has
 /// no such kernel or the kernel refuses it (another version of it wrote it, say).
 fn restore(kernel: &str, stored: &solidcraft_kernel_api::StoredBody) -> Result<Body> {
-    #[cfg(feature = "backend-loopback")]
-    if kernel == crate::loopback::NAME {
-        return crate::loopback::restore(stored);
+    use solidcraft_kernel_api::HeldKernel;
+    if kernel == crate::scx::NAME {
+        let held = crate::scx::ScxKernel.restore(stored).ok_or_else(|| invalid("the scx kernel stores no bodies"))?;
+        return Ok(Body::held(held.map_err(KernelError::from)?));
     }
     // A kernel the composition root registered reads back what it stored.
-    if let Some(held) = crate::route::held_kernel::run("restore a stored body", |k| if k.backend().0 == kernel { k.restore(stored) } else { None }) {
-        return Ok(Body::held(held));
+    let active = crate::route::held_kernel::active_kernel();
+    if let Some(held) =
+        crate::route::held_kernel::run_with(&*active, "restore a stored body", |k| if k.backend().0 == kernel { k.restore(stored) } else { None })
+    {
+        return Ok(Body::held(held?));
     }
     Err(invalid(format!("a body of the kernel `{kernel}`, which this build does not have")))
 }
 
 /// The metadata's references into the body: every face source, history entry and painted face
-/// names a face (and edge) the restored body has, as [`file::check`] holds them to the record.
-fn check_held_metadata(saved: &solidcore_record::brep::envelope::Metadata, faces: usize, edges: usize) -> Result<()> {
+/// names a face (and edge) the restored body has.
+fn check_held_metadata(saved: &wire::Metadata, faces: usize, edges: usize) -> Result<()> {
+    if saved.version != wire::VERSION {
+        return Err(invalid("metadata version"));
+    }
     if saved.face_sources.as_ref().is_some_and(|s| s.len() != faces) {
         return Err(invalid("face source count"));
     }
     if let Some(history) = &saved.history
         && (history.faces.len() != faces
             || history.edges.len() != edges
-            || history.operands as usize > file::MAX_ITEMS
+            || history.operands as usize > MAX_ITEMS
             || history.edges.iter().flat_map(|e| &e.faces).any(|&f| f as usize >= faces))
     {
         return Err(invalid("history topology"));
@@ -148,351 +160,52 @@ fn check_held_metadata(saved: &solidcore_record::brep::envelope::Metadata, faces
     Ok(())
 }
 
-/// The schema 4 record of a solid body, in canonical order with its pcurves: the body itself.
-/// Mesh bodies have none. A body another kernel holds makes its record (counted where this is
-/// asked from).
+/// The scx body of a solid body, as an owned copy. Mesh bodies have none.
 #[track_caller]
-pub fn brep_record(body: &Body) -> Result<solidcore_record::brep::Brep> {
+pub fn brep_record(body: &Body) -> Result<scx_brep::Brep> {
     let _span = solidcraft_profile::span("kernel", "brep_record");
     if body.mesh.is_some() {
         return Err(invalid("mesh bodies are source blobs, not B-rep"));
     }
-    Ok(body.record().clone())
+    Ok(body.scx()?.clone())
 }
 
-/// [`brep_record`] shared with the body rather than copied: the record the body holds.
-pub fn shared_brep_record(body: &Body) -> Result<std::sync::Arc<solidcore_record::brep::Brep>> {
+/// [`brep_record`] shared with the body rather than copied: the scx body it holds.
+pub fn shared_brep_record(body: &Body) -> Result<std::sync::Arc<scx_brep::Brep>> {
     let _span = solidcraft_profile::span("kernel", "brep_record");
     if body.mesh.is_some() {
         return Err(invalid("mesh bodies are source blobs, not B-rep"));
     }
-    Ok(body.kernel_record().clone())
+    Ok(body.scx_held()?.shared().clone())
 }
 
-/// The body in SMLib (see [`Body::smlib`]), as an owned copy.
-pub fn smlib_body(body: &Body) -> Result<solidcraft_smlib::Brep> {
-    let _span = solidcraft_profile::span("kernel", "smlib_body");
-    body.smlib()?.try_clone().map_err(|e| KernelError::smlib("SMLib", e))
-}
+/// The first eight bytes of a body SolidCraft saved before scx (solidcore's form).
+const SAVED_BEFORE_SCX: &[u8; 8] = b"SCBREP05";
 
 /// Decode bounded untrusted data. Validate indices before topology extraction.
 /// Only a caller that has checked who produced the data may treat it as evaluated geometry.
+///
+/// A body saved before scx is opened by `scx_import_sc` ([`crate::scx::read_saved`]); its
+/// metadata (face sources, history, paint) is in the old body's face order, so it is not kept.
 pub fn decode_native_body(bytes: &[u8]) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "decode_native_body");
     if bytes.starts_with(HELD_MAGIC) {
         return guard("decode native B-rep", || decode_held(bytes));
     }
-    // A body stored as solidcore's is read back as solidcore's, as it was written: a body
-    // another kernel held was stored in that kernel's form.
-    decode_record_body(bytes, Body::from_record_unheld)
-}
-
-/// [`decode_native_body`] of a solidcore body's file, the body made of its record by `make`.
-pub(crate) fn decode_record_body(bytes: &[u8], make: fn(solidcore_record::brep::Brep) -> Result<Body>) -> Result<Body> {
-    guard("decode native B-rep", || {
-        let saved = file::decode(bytes).map_err(refused)?;
-        check(&saved)?;
-        let size = saved.runtime.size;
-        let mut body = make(saved.solid)?;
-        if size > 0.0 {
-            body.size = size;
+    if bytes.starts_with(SAVED_BEFORE_SCX) {
+        if bytes.len() > MAX_BYTES {
+            return Err(invalid("version or size"));
         }
-        metadata::apply(&mut body, saved.metadata)?;
-        Ok(body)
-    })
-}
-
-/// An SMLib body as a kernel body: SMLib's export mapped by `solidcraft_smlib` (canonical order,
-/// radians, pcurves) is the body's record ([`Body::from_smlib_record`]).
-pub fn body_from_smlib(brep: &solidcraft_smlib::Brep) -> Result<Body> {
-    let _span = solidcraft_profile::span("kernel", "body_from_smlib");
-    body_from_smlib_ordered(brep).map(|(body, _)| body)
-}
-
-/// [`body_from_smlib`], with where each of SMLib's faces and edges is in the body's face and
-/// edge order ([`crate::history`]).
-pub(crate) fn body_from_smlib_ordered(brep: &solidcraft_smlib::Brep) -> Result<(Body, Option<solidcraft_smlib::history::Order>)> {
-    let _span = solidcraft_profile::span("kernel", "body_from_smlib_ordered");
-    let (record, order) = brep.to_native_ordered().map_err(|e| KernelError::Failed(e.to_string()))?;
-    // The faces built fast, or carried from an operand built fast, as the kernel reports them.
-    let fast =
-        if crate::rigor::results_may_be_unchecked() { brep.unchecked_faces(&order).map_err(|e| KernelError::smlib("SMLib", e))? } else { Vec::new() };
-    Ok((Body::from_smlib_record_unchecked(record, fast)?, Some(order)))
-}
-
-/// With healing off, a complete trusted import (or its copy) keeps the record's
-/// face and edge order. A form that re-shares touching edges is numbered separately.
-fn complete_record_import(record: &solidcore_record::brep::Brep, brep: &solidcraft_smlib::Brep) -> bool {
-    brep.counts().ok() == Some([record.faces.len(), record.edges.len(), record.vertices.len()])
-}
-
-/// A copy of the body's trusted record import, with its face and edge numbering.
-/// The import writes faces and edges in record order. MakeTopologyFromData appends them in
-/// that order with the healer off, and SmApiBrepCopy walks and appends those same lists.
-/// A complete copy therefore has identity numbering, including when a canonical *export*
-/// would visit edges in another order. Exporting just to number it builds missing UV trims.
-pub(crate) fn smlib_body_ordered(body: &Body) -> Result<(solidcraft_smlib::Brep, Option<solidcraft_smlib::history::Order>)> {
-    let brep = smlib_body(body)?;
-    let record = body.kernel_record();
-    if complete_record_import(record, &brep) {
-        return Ok((brep, Some(solidcraft_smlib::history::Order::default())));
+        return guard("decode native B-rep", || Ok(Body::of_scx(crate::scx::read_saved(bytes)?)));
     }
-    // Keep the operand separate from the export that checks an unexpected copy's numbering:
-    // filling in its trims can raise local tolerances.
-    Ok((brep.try_clone().map_err(|e| KernelError::smlib("SMLib", e))?, numbering(record, &brep)))
+    Err(invalid("version or size"))
 }
-
-/// The shared trusted import for an ordinary boolean, with its record numbering.
-/// [`solidcraft_smlib::Brep::boolean_tagged`] reads the operand to make the tagged copy it
-/// consumes (solidcore#3359). An export or a failed-boolean check can edit its argument:
-/// run either on a disposable copy, including the numbering fallback for an incomplete import.
-pub(crate) fn smlib_operand_ordered(body: &Body) -> Result<(std::sync::Arc<solidcraft_smlib::Brep>, Option<solidcraft_smlib::history::Order>)> {
-    operand_ordered(body, body.smlib()?)
-}
-
-/// [`smlib_operand_ordered`] for a boolean that consumes its operands: where the body keeps no
-/// SMLib form yet, the one made for the operation is not kept, so the boolean takes it over
-/// rather than copying it ([`Body::smlib_to_consume`]).
-pub(crate) fn smlib_operand_to_consume(body: &Body) -> Result<(std::sync::Arc<solidcraft_smlib::Brep>, Option<solidcraft_smlib::history::Order>)> {
-    operand_ordered(body, body.smlib_to_consume()?)
-}
-
-fn operand_ordered(
-    body: &Body,
-    brep: std::sync::Arc<solidcraft_smlib::Brep>,
-) -> Result<(std::sync::Arc<solidcraft_smlib::Brep>, Option<solidcraft_smlib::history::Order>)> {
-    let _span = solidcraft_profile::span("kernel", "smlib_body");
-    let record = body.kernel_record();
-    if complete_record_import(record, &brep) {
-        return Ok((brep, Some(solidcraft_smlib::history::Order::default())));
-    }
-    let probe = brep.try_clone().map_err(|e| KernelError::smlib("SMLib", e))?;
-    let order = numbering(record, &probe);
-    Ok((brep, order))
-}
-
-/// `body` in SMLib as a boolean's operand with the solids it keeps apart where they touch along
-/// an edge sharing that edge again. Its numbering comes from the export, which maps each shared
-/// edge to its record pieces. The record keeps one copy of such an edge and its vertices per
-/// solid; SMLib gets them shared, as its own boolean made them (`solidcraft_smlib::Brep::from_record_touching`). As copies, a third
-/// body's one edge or vertex there could not be related to both, and the boolean failed
-/// (#14419). `None` where the record has no such copies, or SMLib refuses them shared (logged):
-/// [`smlib_body_ordered`] is then the operand.
-pub(crate) fn smlib_shared_operand_ordered(body: &Body) -> Result<Option<(solidcraft_smlib::Brep, Option<solidcraft_smlib::history::Order>)>> {
-    body.require_brep("a boolean")?;
-    match solidcraft_smlib::Brep::from_record_touching(body.kernel_record(), true) {
-        Ok(Some(brep)) => {
-            let order = numbering(body.kernel_record(), &brep);
-            Ok(Some((brep, order)))
-        }
-        Ok(None) => Ok(None),
-        Err(e) => {
-            log::debug!(target: "smlib", "touching solids not shared for a boolean: {e}");
-            Ok(None)
-        }
-    }
-}
-
-/// `record` in SMLib, imported as given (SMLib's own form; a record it refuses is an error that
-/// names why), with where each of SMLib's faces and edges is in the record's order.
-pub(crate) fn smlib_record_ordered(
-    record: &solidcore_record::brep::Brep,
-) -> Result<(solidcraft_smlib::Brep, Option<solidcraft_smlib::history::Order>)> {
-    smlib_record_ordered_with(record, false)
-}
-
-/// [`smlib_record_ordered`], keeping the record's shell order as proven where `enclosing_first`
-/// ([`solidcraft_smlib::Brep::from_record_enclosing_first`]).
-pub(crate) fn smlib_record_ordered_with(
-    record: &solidcore_record::brep::Brep,
-    enclosing_first: bool,
-) -> Result<(solidcraft_smlib::Brep, Option<solidcraft_smlib::history::Order>)> {
-    let _span = solidcraft_profile::span("kernel", "smlib_record_ordered");
-    let brep = if enclosing_first {
-        solidcraft_smlib::Brep::from_record_enclosing_first(record, true)
-    } else {
-        solidcraft_smlib::Brep::from_record(record, true)
-    }
-    .map_err(|e| KernelError::smlib("SMLib", e))?;
-    let order = numbering(record, &brep);
-    Ok((brep, order))
-}
-
-/// Where SMLib's faces and edges of `brep` (imported from `record`) are in the record's order:
-/// `None` where SMLib's export does not number them as the record does.
-///
-/// SMLib's export is in canonical order, and `order` says where SMLib's own face and edge `i`
-/// went in it. Where the canonical record numbers them as `record` does, `order` maps SMLib's
-/// to the record's. Otherwise SMLib may still keep the record's own order (an import lists
-/// SMLib's faces and edges in the record's order, and canonical order can list them otherwise,
-/// a tube's seam edges among them): the export put back in SMLib's order then numbers them as
-/// `record` does, and SMLib's face and edge `i` are the record's `i`.
-fn numbering(record: &solidcore_record::brep::Brep, brep: &solidcraft_smlib::Brep) -> Option<solidcraft_smlib::history::Order> {
-    match brep.to_native_ordered() {
-        Ok((back, order)) => {
-            if same_numbering(record, &back) {
-                return Some(order);
-            }
-            let in_smlib_order = in_smlib_order(&back, &order)?;
-            same_numbering(record, &in_smlib_order).then(solidcraft_smlib::history::Order::default)
-        }
-        Err(e) => {
-            log::debug!(target: "smlib", "no order for an operand: {e}");
-            None
-        }
-    }
-}
-
-/// The canonical record `back` with its faces and edges in SMLib's own order (`order`: where
-/// SMLib's face and edge `i` are in `back`), each loop naming its edges by SMLib's numbers.
-/// `None` where `order` is not a renumbering of `back`'s faces and edges (an edge split into
-/// pieces where solids touch along it is more than one record edge).
-fn in_smlib_order(back: &solidcore_record::brep::Brep, order: &solidcraft_smlib::history::Order) -> Option<solidcore_record::brep::Brep> {
-    use solidcore_record::brep::Loop;
-    let permutation = |to: &[usize], n: usize| -> Option<Vec<usize>> {
-        if to.is_empty() {
-            return Some((0..n).collect());
-        }
-        let mut from = vec![usize::MAX; n];
-        for (i, &k) in to.iter().enumerate() {
-            let slot = from.get_mut(k)?;
-            if *slot != usize::MAX {
-                return None;
-            }
-            *slot = i;
-        }
-        (to.len() == n).then_some(from)
-    };
-    if !order.pieces.is_empty() {
-        return None;
-    }
-    // `faces_from[k]`: SMLib's number of `back`'s face k; likewise for edges.
-    let faces_from = permutation(&order.faces, back.faces.len())?;
-    let edges_from = permutation(&order.edges, back.edges.len())?;
-    let mut out = back.clone();
-    for (k, face) in back.faces.iter().enumerate() {
-        let mut face = face.clone();
-        for l in &mut face.loops {
-            if let Loop::Edges { edges } = l {
-                for e in edges.iter_mut() {
-                    e.edge = u32::try_from(*edges_from.get(usize::try_from(e.edge).ok()?)?).ok()?;
-                }
-            }
-        }
-        *out.faces.get_mut(*faces_from.get(k)?)? = face;
-    }
-    for (k, edge) in back.edges.iter().enumerate() {
-        *out.edges.get_mut(*edges_from.get(k)?)? = edge.clone();
-    }
-    Some(out)
-}
-
-/// Whether two records number faces and edges alike: the same loops and a
-/// consistent vertex bijection, with each corresponding vertex in place.
-fn same_numbering(a: &solidcore_record::brep::Brep, b: &solidcore_record::brep::Brep) -> bool {
-    use solidcore_record::brep::Loop;
-    if a.faces.len() != b.faces.len() || a.edges.len() != b.edges.len() || a.vertices.len() != b.vertices.len() {
-        return false;
-    }
-    // Face/edge history does not number vertices. Canonical export may visit
-    // their ends in a different order even when the native face/edge order is
-    // unchanged. Infer a vertex bijection solely from the paired topology;
-    // positions verify that correspondence, never choose it.
-    let mut vertices = vec![None; a.vertices.len()];
-    let mut reverse = vec![None; b.vertices.len()];
-    let mut bind = |x: u32, y: u32| {
-        let (Some(to), Some(from)) = (vertices.get_mut(x as usize), reverse.get_mut(y as usize)) else { return false };
-        if to.is_some_and(|v| v != y) || from.is_some_and(|v| v != x) {
-            return false;
-        }
-        *to = Some(y);
-        *from = Some(x);
-        true
-    };
-    if !a.edges.iter().zip(&b.edges).all(|(x, y)| x.vertices.into_iter().zip(y.vertices).all(|(x, y)| bind(x, y))) {
-        return false;
-    }
-    let loops_alike = a.faces.iter().zip(&b.faces).all(|(fa, fb)| {
-        fa.loops.len() == fb.loops.len()
-            && fa.loops.iter().zip(&fb.loops).all(|pair| match pair {
-                (Loop::Edges { edges: x }, Loop::Edges { edges: y }) => same_cycle(x, y),
-                (Loop::Vertex { vertex: x }, Loop::Vertex { vertex: y }) => bind(*x, *y),
-                _ => false,
-            })
-    });
-    let at_same_place = a.vertices.iter().zip(vertices).all(|(x, y)| {
-        let Some(y) = y.and_then(|i| b.vertices.get(i as usize)) else { return false };
-        let d = (0..3).map(|k| (x.point[k] - y.point[k]).powi(2)).sum::<f64>().sqrt();
-        d <= x.tolerance + y.tolerance + a.tolerance + b.tolerance
-    });
-    loops_alike && at_same_place
-}
-
-/// Whether two loops walk the same edges: in the same order from some edge on, or in the
-/// opposite order with each edge the other way round. SMLib walks a face whose surface it turned
-/// (a hole's wall) the other way, starting where it likes; its faces and edges are numbered
-/// alike all the same.
-fn same_cycle(x: &[solidcore_record::brep::OrientedEdge], y: &[solidcore_record::brep::OrientedEdge]) -> bool {
-    let n = x.len();
-    if n != y.len() {
-        return false;
-    }
-    let Some(first) = x.first() else { return true };
-    let at = |k: usize| y.get(k % n);
-    (0..n).filter(|k| at(*k).is_some_and(|e| e.edge == first.edge)).any(|k| {
-        let ahead = x.iter().enumerate().all(|(i, u)| at(k + i).is_some_and(|w| w.edge == u.edge && w.forward == u.forward));
-        let back = x.iter().enumerate().all(|(i, u)| at(k + n - i).is_some_and(|w| w.edge == u.edge && w.forward != u.forward));
-        ahead || back
-    })
-}
-
-/// The kernel's checks of a saved body's record that the file's own structural checks leave to
-/// it ([`solidcore_ops::record_check::geometry`]: frames, planes, placements).
-fn check(saved: &Saved) -> Result<()> {
-    solidcore_ops::record_check::geometry(&saved.solid).map_err(invalid)
-}
-
-/// How many values `v` is (a collection and each of its items): [`file::MAX_VALUES`] at most.
-#[cfg(test)]
-fn value_nodes(v: &serde_json::Value) -> usize {
-    use serde_json::Value;
-    match v {
-        Value::Array(a) => a.iter().fold(1usize, |n, v| n.saturating_add(value_nodes(v))),
-        Value::Object(o) => o.values().fold(1usize, |n, v| n.saturating_add(value_nodes(v))),
-        _ => 1,
-    }
-}
-#[cfg(test)]
-mod smlib_import_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
-    use solidcore_record::Vec3;
-    use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
     use std::sync::Arc;
-
-    #[test]
-    fn face_edge_numbering_verifies_vertex_permutations_without_geometric_matching() {
-        let body = crate::box_solid(Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0)).unwrap();
-        let original = body.record();
-        let mut permuted = original.clone();
-        let count = permuted.vertices.len();
-        permuted.vertices.rotate_right(1);
-        for edge in &mut permuted.edges {
-            for vertex in &mut edge.vertices {
-                *vertex = ((*vertex as usize + 1) % count) as u32;
-            }
-        }
-        assert!(same_numbering(original, &permuted));
-        // A coordinate match cannot rescue inconsistent endpoint topology.
-        let mut inconsistent = permuted.clone();
-        inconsistent.edges[0].vertices[0] = inconsistent.edges[0].vertices[1];
-        assert!(!same_numbering(original, &inconsistent));
-        permuted.vertices[0].point[0] += 1.0;
-        assert!(!same_numbering(original, &permuted));
-    }
 
     fn equal(a: &Body, b: &Body) {
         assert_eq!(a.face_count(), b.face_count());
@@ -507,6 +220,7 @@ mod tests {
         let bm = crate::measure(b).unwrap();
         assert!((am.volume - bm.volume).abs() < 1e-7);
     }
+
     #[test]
     fn native_solids_keep_geometry_metadata_and_later_modelling() {
         let cube = crate::box_solid(Vec3::ZERO, Vec3::new(40., 30., 10.)).unwrap();
@@ -516,7 +230,7 @@ mod tests {
         for body in [cube, rounded, cut] {
             let body = body.with_color(Some([0.1, 0.5, 0.9]));
             let bytes = encode_native_body(&body).unwrap();
-            assert!(bytes.starts_with(file::MAGIC));
+            assert!(bytes.starts_with(HELD_MAGIC));
             let decoded = decode_native_body(&bytes).unwrap();
             equal(&body, &decoded);
             let a = crate::boolean(&body, &bore, crate::BoolOp::Cut).unwrap().unwrap();
@@ -524,6 +238,7 @@ mod tests {
             assert!((crate::measure(&a).unwrap().volume - crate::measure(&b).unwrap().volume).abs() < 1e-7);
         }
     }
+
     #[test]
     fn native_spheres_tori_and_open_faces_round_trip_without_conversion() {
         let cube = crate::box_solid(Vec3::ZERO, Vec3::new(40., 30., 10.)).unwrap();
@@ -542,126 +257,11 @@ mod tests {
         }
     }
 
-    /// The encoding as it was made before the encoder wrote as it serialized: the whole record as
-    /// a JSON value, checked, then written.
-    fn encoded_through_a_value(body: &Body) -> Result<Vec<u8>> {
-        let runtime = Runtime { size: body.size, coarse_missing: None };
-        let saved = Saved { solid: body.record().clone(), metadata: metadata::encode(body)?, runtime };
-        check(&saved)?;
-        file::check(&saved).map_err(refused)?;
-        let value = serde_json::to_value(saved).map_err(invalid)?;
-        file::check_value(&value).map_err(refused)?;
-        if value_nodes(&value) > file::MAX_VALUES {
-            return Err(invalid("value budget"));
-        }
-        let mut out = file::MAGIC.to_vec();
-        file::write_value(&value, &mut out).map_err(refused)?;
-        Ok(out)
-    }
-
-    /// Written as it serializes, a body's encoding is the bytes its JSON value gave, byte for
-    /// byte: plain, blended, cut (history), extruded (face sources), coloured, painted, split
-    /// along lines, round (spline forms), open, and placed far off.
-    #[test]
-    fn the_encoding_is_the_bytes_of_the_record_as_a_json_value() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
-        let cube = crate::box_solid(Vec3::ZERO, Vec3::new(40., 30., 10.)).unwrap();
-        let rounded = crate::fillet(&cube, &[Vec3::new(20., 0., 10.)], 2.).unwrap();
-        let bore = crate::cylinder(Vec3::new(10., 10., -1.), Vec3::Z, 3., 12.).unwrap();
-        let cut = crate::boolean(&rounded, &bore, crate::BoolOp::Cut).unwrap().unwrap();
-        let region = Region2 {
-            outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(20., 0.), Vec2::new(20., 20.), Vec2::new(0., 20.)]),
-            holes: vec![Loop2::circle(Vec2::new(10., 10.), 4.)],
-        };
-        let extruded = crate::extrude(&Plane::XY, &[region], 0., 5.).unwrap().remove(0);
-        assert!(extruded.face_sources().is_some_and(|s| s.iter().any(Option::is_some)), "an extrusion carries its face sources");
-        assert!(cut.history().is_some(), "a cut carries its history");
-        let paint = crate::Paint {
-            opacity: 0.5,
-            faces: vec![crate::FacePaint { face: 1, color: [0.9, 0.1, 0.2], opacity: 0.75, name: None }],
-            name: None,
-            layer: None,
-        };
-        let painted = cube.clone().with_color(Some([0.1, 0.5, 0.9])).with_paint(Some(paint));
-        let top = (0..cube.face_count()).find(|f| cube.planar_face(*f).is_some_and(|p| p.normal().z > 0.5 && p.origin.z > 9.)).unwrap();
-        let split =
-            crate::split_faces(&cube, &[top], &crate::SplitTool::Plane(Plane::from_normal(Vec3::new(20., 0., 0.), Vec3::X).unwrap())).unwrap();
-        let surface = crate::copy_faces(&cube, &[Vec3::new(20., 15., 10.)]).unwrap();
-        let far = crate::transform(&cut, Vec3::new(1.0e6, -2.5e5, 3.0e4), Vec3::ZERO, Vec3::Z, 0.7).unwrap();
-        let bodies = [
-            cube,
-            rounded,
-            cut,
-            extruded,
-            painted,
-            split,
-            surface,
-            crate::sphere(Vec3::ZERO, 12.).unwrap(),
-            crate::torus(Vec3::ZERO, 20., 4.).unwrap(),
-            far,
-        ];
-        for (i, body) in bodies.iter().enumerate() {
-            assert_eq!(encode_native_body(body).unwrap(), encoded_through_a_value(body).unwrap(), "body {i}");
-        }
-    }
-
-    #[test]
-    fn box_and_fillet_have_stable_wire_records() {
-        let cube = crate::box_solid(Vec3::ZERO, Vec3::new(40., 30., 10.)).unwrap();
-        let rounded = crate::fillet(&cube, &[Vec3::new(20., 0., 10.)], 2.).unwrap();
-        let records: Vec<_> = [cube, rounded]
-            .iter()
-            .map(|body| {
-                let bytes = encode_native_body(body).unwrap();
-                assert_eq!(&bytes[..8], b"SCBREP05");
-                let mut raw = &bytes[8..];
-                let value = file::read_value(&mut raw, &mut 2_000_000).unwrap();
-                assert!(raw.is_empty());
-                value
-            })
-            .collect();
-        let actual = serde_json::json!(records);
-        // An intended change to the wire records rewrites the fixture with NATIVE_BREP_BLESS=1.
-        if std::env::var_os("NATIVE_BREP_BLESS").is_some() {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/native/fixtures/box-fillet-v5.json");
-            std::fs::write(path, serde_json::to_string_pretty(&actual).unwrap() + "\n").unwrap();
-        }
-        let expected: Value = serde_json::from_str(include_str!("native/fixtures/box-fillet-v5.json")).unwrap();
-        // On a mismatch the records made are printed, so a change can be read (and blessed) from
-        // the test's log without a local build.
-        if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compare_wire(&expected, &actual))) {
-            eprintln!("WIRE_RECORDS_BEGIN\n{actual}\nWIRE_RECORDS_END");
-            std::panic::resume_unwind(e);
-        }
-    }
-
-    fn compare_wire(expected: &Value, actual: &Value) {
-        match (expected, actual) {
-            (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
-                let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
-                assert!((a - b).abs() <= 1e-10 * a.abs().max(1.), "wire number changed: {a} vs {b}");
-            }
-            (Value::Array(a), Value::Array(b)) => {
-                assert_eq!(a.len(), b.len());
-                for (a, b) in a.iter().zip(b) {
-                    compare_wire(a, b);
-                }
-            }
-            (Value::Object(a), Value::Object(b)) => {
-                assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
-                for (key, a) in a {
-                    compare_wire(a, &b[key]);
-                }
-            }
-            _ => assert_eq!(expected, actual),
-        }
-    }
-
     #[test]
     fn malformed_native_geometry_is_bounded_and_never_panics() {
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(10., 20., 30.)).unwrap();
         let bytes = encode_native_body(&body).unwrap();
-        for n in [0, 1, 7, 8, 9, bytes.len() - 1] {
+        for n in [0, 1, 7, 8, 9, 12, bytes.len() - 1] {
             assert!(decode_native_body(&bytes[..n]).is_err());
         }
         for i in (0..bytes.len()).step_by((bytes.len() / 256).max(1)) {
@@ -669,40 +269,10 @@ mod tests {
             bad[i] ^= 0xff;
             assert!(std::panic::catch_unwind(|| decode_native_body(&bad)).is_ok());
         }
-        let mut raw = &bytes[8..];
-        let value = file::read_value(&mut raw, &mut 2_000_000).unwrap();
-        for key in ["vertices", "index"] {
-            let mut v = value.clone();
-            if key == "vertices" {
-                v["solid"]["edges"][0]["vertices"] = serde_json::json!([u64::MAX, 0]);
-            } else {
-                v["solid"]["faces"][0]["loops"][0]["edges"][0]["edge"] = serde_json::json!(u64::MAX);
-            }
-            let mut bad = file::MAGIC.to_vec();
-            file::write_value(&v, &mut bad).unwrap();
-            assert!(decode_native_body(&bad).is_err());
-        }
-        let mut huge = file::MAGIC.to_vec();
-        huge.push(7);
+        let mut huge = HELD_MAGIC.to_vec();
         huge.extend(u32::MAX.to_le_bytes());
         assert!(decode_native_body(&huge).is_err());
-    }
-
-    #[test]
-    fn a_kernel_body_past_the_file_item_budget_is_taken_and_a_file_of_it_refused() {
-        // The box with its first edge a polyline of the file item budget's worth of points: a
-        // record the kernel's own operations may make (#3992), and more than a file may carry.
-        let body = crate::box_solid(Vec3::ZERO, Vec3::new(10., 20., 30.)).unwrap();
-        let mut record = body.record().clone();
-        let [t0, t1] = record.edges[0].interval;
-        let n = solidcore_record::brep::MAX_ITEMS;
-        let points = (0..n).map(|i| [i as f64 * 1e-6, 0., 0.]).collect();
-        record.edges[0].curve = solidcore_record::brep::Curve::Polyline { points };
-        assert!(t0 >= 0.0 && t1 <= (n - 1) as f64);
-        Body::from_record(record.clone()).unwrap();
-        let saved = Saved { solid: record, metadata: metadata::encode(&body).unwrap(), runtime: Runtime { size: 0.0, coarse_missing: None } };
-        let refused = file::check(&saved).err().map(|e| e.to_string()).unwrap_or_default();
-        assert!(refused.contains("item budget"), "{refused}");
+        assert!(decode_native_body(b"SCHELD01whatever").is_err());
     }
 
     #[test]

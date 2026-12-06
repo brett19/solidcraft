@@ -3,9 +3,7 @@
 //! or raise. The spec, the plan and the cells are the record's (`crate::data`).
 
 use crate::data::{CellGridPlan, CellGridSpec, GridCell, SketchCell};
-use cad_values::{Loop2, Region2};
-
-use solidcraft_kernel_api::Backend;
+use solidcraft_values::{Loop2, Region2};
 
 /// The ranges a kernel takes a cell grid's spec in ([`CellGrid::LIMITS`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,7 +17,9 @@ pub struct CellGridLimits {
 }
 
 /// The cell grid planning of one kernel ([`crate::OpKind::CellGrid`]).
-pub trait CellGrid: Backend {
+pub trait CellGrid {
+    /// The kernel's refusal.
+    type Error;
     /// The ranges this kernel takes a spec in.
     const LIMITS: CellGridLimits;
     /// The grid a new cell grid starts from.

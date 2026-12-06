@@ -951,7 +951,7 @@ pub(super) fn pointer(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj, input: &cr
                                     .filter_map(|p| {
                                         let a = proj.to_screen(p[0])?;
                                         let b = proj.to_screen(p[1])?;
-                                        Some(solidcraft_kernel::services::forms_view_queries::pixel_segment_distance(pos.into(), a.into(), b.into()))
+                                        Some(crate::forms_prototype::form_queries::view::pixel_segment_distance(pos.into(), a.into(), b.into()))
                                     })
                                     .min_by(f32::total_cmp)?;
                                 (distance < 10.0).then_some((distance, index))
@@ -1227,7 +1227,9 @@ mod tests {
         assert_eq!(state.error.as_deref(), Some(failure.as_str()));
         assert!(!can_apply(state));
     }
-    use solidcraft_engine::geom::tess::from_kernel;
+    fn from_kernel(p: scx_num::vector3d::Point3) -> solidcraft_kernel::api::Vec3 {
+        solidcraft_kernel::api::Vec3::new(p.x, p.y, p.z)
+    }
     #[test]
     fn tool_entry_rechecks_refinement_and_undo_without_mutating_a_refused_edit() {
         let mut app = SolveApp::new(Default::default(), Default::default());
@@ -1436,8 +1438,8 @@ mod tests {
         let native_face = exact.faces.iter().position(|owner| *owner == live_cad::ExactFaceOwner::Face(cap_face)).unwrap();
         assert!(exact.logical.as_ref().unwrap().accepts(&BTreeSet::from([Element::Face(cap_face)]), Pick::Face));
         let geometry = solidcraft_engine::doc::kernel::face_geometry(&exact.body, native_face).unwrap();
-        let [[u0, u1], [v0, v1]] = exact.body.record().faces[native_face].domain;
-        let (center, _, _) = geometry.surface.derivs((u0 + u1) / 2.0, (v0 + v1) / 2.0).unwrap();
+        let [[u0, u1], [v0, v1]] = solidcraft_engine::doc::kernel::face_parameter_span(&exact.body, native_face).unwrap();
+        let center = geometry.surface.point(scx_num::vector2d::Point2::new((u0 + u1) / 2.0, (v0 + v1) / 2.0));
         let pixel = proj.to_screen(from_kernel(center)).unwrap();
         assert!(surface::nearest_with(&accepted, &proj, pixel, Pick::Face).is_none(), "a displayed cap cannot acquire a face owner through a click");
         let offset = egui::vec2(3.0, 3.0);

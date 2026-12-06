@@ -1,5 +1,5 @@
-use solidcore_record::Vec2;
 use solidcraft_derive::json;
+use solidcraft_values::Vec2;
 
 use super::*;
 use crate::schema::tests::conforms;

@@ -1,7 +1,7 @@
 //! Sweep paths through 3D sketch curves ([`PointPath`]): drawn 3D splines, which the kernel gets
 //! as their fit points and so exactly ([`solidcraft_geom::catmull_rom`]); curves it holds
 //! exactly as path segments (sketch curves, body edges: [`edge_path`]); and polylines (curves
-//! that reach it only as points: projected onto a face, intersection and iso curves). SMLib
+//! that reach it only as points: projected onto a face, intersection and iso curves). A sweep
 //! follows the path's segments ([`PointPath::segs`]), each free-form span exactly as a
 //! [`PathSeg::Bezier`] ([`SpaceBezier`]); [`PointPath::points`] is its polyline, for what takes
 //! points (rails, curve networks).
@@ -10,11 +10,11 @@
 //! same segments: an app that selects the edges running parallel to one asks which edge is
 //! straight and which way it runs, and whether two directions run parallel ([`directions_parallel`]).
 
-use solidcore_record::brep;
-use solidcore_record::{MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Plane, Region2, Vec3};
-use solidcraft_geom::bspline::{HPoint, bezier_point, segment};
+use scx_curve::Curve;
+use solidcraft_geom::bspline::{HPoint, bezier_point};
 use solidcraft_geom::catmull_rom;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Plane, Region2, Vec3};
 
 use crate::body::Body;
 use crate::{KernelError, PathSeg, Result, SweepControl};
@@ -51,7 +51,7 @@ pub fn polyline_fraction_at(line: &[Vec3], at: Vec3) -> Option<f64> {
         let (a, d) = (w[0], w[1] - w[0]);
         let l = a.dist(w[1]);
         if l > 0.0 {
-            // How far along the segment the pick's foot is, by solidcore's projection.
+            // How far along the segment the pick's foot is.
             let s = (crate::affine::distance_along(a.into(), d.into(), at.into()) / (l * l)).clamp(0.0, 1.0);
             let gap = (a + d * s).dist(at);
             if best.is_none_or(|(g, _)| gap < g) {
@@ -194,10 +194,10 @@ impl PointPath {
 }
 
 /// Sweep a planar region along a path through 3D sketch curves: its splines exactly, its
-/// polylines as lines (through SMLib).
+/// polylines as lines.
 pub fn sweep_point_path_with(plane: &Plane, region: &Region2, path: &PointPath, ctl: &SweepControl) -> Result<Body> {
     ctl.check()?;
-    crate::sweep_path::smlib_sweep_points(plane, region, path, ctl)
+    crate::sweep_path::sweep_points(plane, region, path, ctl)
 }
 
 /// The point a fraction `t` of the way along `path` (its segments end to end) by arc length, and
@@ -227,138 +227,89 @@ pub fn along_path(path: &[PathSeg], t: f64) -> Result<(Vec3, Vec3)> {
     Err(bad())
 }
 
-/// Most segments one edge's curve may give a path.
-const MAX_EDGE_SEGS: usize = 1000;
+/// A path segment scx gives as the kernel's.
+fn of_scx(s: &scx_paths::PathSeg) -> Result<PathSeg> {
+    let v = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+    Ok(match *s {
+        scx_paths::PathSeg::Line { a, b } => PathSeg::Line { a: v(a), b: v(b) },
+        scx_paths::PathSeg::Arc { a, centre, axis, angle } => PathSeg::Arc { a: v(a), center: v(centre), axis: Vec3::new(axis.x, axis.y, axis.z), angle },
+        scx_paths::PathSeg::Bezier(b) => {
+            let ctrl: Vec<HPoint> = b.ctrl().iter().map(|q| HPoint { x: q[0], y: q[1], z: q[2], w: q[3] }).collect();
+            PathSeg::Bezier(SpaceBezier::new(&ctrl).ok_or_else(|| KernelError::Invalid("a path span scx gave does not evaluate".into()))?)
+        }
+    })
+}
+
+fn path_refused(e: scx_paths::PathCause) -> KernelError {
+    KernelError::Invalid(format!("the curve as a path: {e:?}"))
+}
 
 /// Edge `edge` of `body` (its index in the body's edge order) as the path segments that are its
-/// curve exactly, from its start vertex to its end: a line, an arc, rational quadratic spans of
-/// an ellipse, the lines of a polyline, the Bézier spans of a B-spline between its knots. An
-/// intersection curve, which the record holds only as its surfaces and a leader near it, is
-/// refused.
+/// curve exactly, from its start vertex to its end (`scx_paths::edge_segs`): a line, an arc,
+/// rational quadratic spans of an ellipse, the Bézier spans of a NURBS curve between its knots.
 pub fn edge_path(body: &Body, edge: usize) -> Result<Vec<PathSeg>> {
-    let record = crate::native::brep_record(body)?;
-    let e = record.edges.get(edge).ok_or_else(|| KernelError::Invalid(format!("the body has no edge {edge}")))?;
-    curve_path(e.parameters(), e.interval)
+    let segs = scx_paths::edge_segs(body.scx()?, body.edge_id(edge)?).map_err(path_refused)?;
+    segs.iter().map(of_scx).collect()
 }
 
 /// The sketch segments `segs` on `plane` projected along `direction` (pointing from them toward
-/// the face) onto the face of `body` at `face_at`, as the record curves SMLib's projection makes
-/// (one per piece of the projection that stays on the face), each on its interval.
+/// the face) onto the face of `body` at `face_at` (`scx_paths::project_onto_face`), as the curves
+/// of the pieces of the projection that stay on the face, each on its interval.
 pub fn project_onto_face(
     body: &Body,
     face_at: Vec3,
     plane: &Plane,
-    segs: &[solidcore_record::Seg2],
+    segs: &[solidcraft_values::Seg2],
     direction: Vec3,
-) -> Result<Vec<(brep::Curve, [f64; 2])>> {
+) -> Result<Vec<(Curve, [f64; 2])>> {
     if !(face_at.is_finite() && direction.is_finite() && direction.len() > 1e-12) || segs.is_empty() || segs.len() > 4096 {
         return Err(KernelError::Invalid("curve projection: a point, a direction and 1…4096 curves".into()));
     }
-    crate::smlib_sweeps::project_onto_face(body, face_at, plane, segs, direction)
+    let p = |v: Vec3| scx_num::vector3d::Point3::new(v.x, v.y, v.z);
+    let d = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
+    let n = plane.x.cross(plane.y);
+    let frame = scx_num::frame::Frame::new(p(plane.origin), d(n), d(plane.x)).ok_or_else(|| KernelError::Invalid("curve projection: the sketch plane".into()))?;
+    let segments = segs.iter().map(crate::smlib_sweeps::segment).collect::<Result<Vec<_>>>()?;
+    let brep = body.scx()?;
+    let projection = crate::scx::with_cx(|cx| {
+        let mut budget = cx.budget();
+        let made = scx_paths::project_onto_face(brep, p(face_at), &frame, &segments, d(direction), &mut budget, cx.stop);
+        cx.scratch.note_charged(budget.used());
+        made
+    })
+    .map_err(|e| match e {
+        scx_paths::ProjectCause::Empty => KernelError::Invalid("curve projection: no curve on the face".into()),
+        scx_paths::ProjectCause::NoFace => KernelError::Invalid("curve projection: no face of the body at the point".into()),
+        e => KernelError::Failed(format!("curve projection: {e:?}")),
+    })?;
+    Ok(projection.pieces.into_iter().map(|o| (o.curve, [o.extent.min(), o.extent.max()])).collect())
 }
 
 /// The face `face` of `body` through `at` cut along `along` by the plane through `at` that holds
-/// the face's normal there (its exact normal from the record) and `along`: SMLib's section curves
-/// on that face, as record curves on their intervals.
-pub fn face_section_along(body: &Body, face: usize, at: Vec3, along: Vec3) -> Result<Vec<(brep::Curve, [f64; 2])>> {
-    use solidcraft_geom::brep::eval::SurfaceEval;
-    let f = body.record().faces.get(face).ok_or_else(|| KernelError::Invalid(format!("the body has no face {face}")))?;
-    let eval = SurfaceEval::new(f.parameters()).map_err(|e| KernelError::Failed(format!("face section: {e}")))?;
-    let [[u0, u1], [v0, v1]] = f.domain;
-    let size = body.size().max(1e-9);
-    let uv = eval
-        .project(at, Some([0.5 * (u0 + u1), 0.5 * (v0 + v1)]), size * 1e-3 + 1e-6)
-        .ok_or_else(|| KernelError::Invalid("face section: the point is not on the face".into()))?;
-    let (_, du, dv) = eval.derivs(uv[0], uv[1]).ok_or_else(|| KernelError::Failed("face section: the surface does not evaluate there".into()))?;
-    let normal = du
-        .cross(dv)
-        .cross(along)
-        .normalized()
-        .ok_or_else(|| KernelError::Invalid("face section: the direction runs along the face's normal".into()))?;
-    crate::smlib_sweeps::face_section(body, at, at, normal)
+/// the face's normal there and `along` (`scx_paths::face_section_along`): the section's curves on
+/// that face, each on its interval.
+pub fn face_section_along(body: &Body, face: usize, at: Vec3, along: Vec3) -> Result<Vec<(Curve, [f64; 2])>> {
+    let p = scx_num::vector3d::Point3::new(at.x, at.y, at.z);
+    let d = scx_num::vector3d::Vec3::new(along.x, along.y, along.z);
+    let brep = body.scx()?;
+    let id = body.face_id(face)?;
+    let done = crate::scx::with_cx(|cx| scx_paths::face_section_along(brep, id, p, d, cx)).map_err(|e| KernelError::Invalid(format!("face section: {e:?}")))?;
+    let mut out = Vec::new();
+    for e in done.body.edges() {
+        if let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() {
+            out.push((curve.clone(), [interval.min(), interval.max()]));
+        }
+    }
+    if out.is_empty() {
+        return Err(KernelError::Invalid("face section: no curve on the face".into()));
+    }
+    Ok(out)
 }
 
-/// Most control points a record curve given to [`curve_path`] may have.
-pub(crate) const MAX_CURVE_POINTS: usize = 100_000;
-
-/// The record curve `c` on `[t0, t1]` as path segments ([`edge_path`]); the numbers are checked
-/// first (they may come from a design file).
-pub fn curve_path(c: &brep::Curve, [t0, t1]: [f64; 2]) -> Result<Vec<PathSeg>> {
-    let bad = |what: &str| KernelError::Invalid(format!("the curve's {what} does not evaluate"));
-    if !(t0.is_finite() && t1.is_finite() && t0 < t1 && t0.abs() < 1e9 && t1.abs() < 1e9) {
-        return Err(bad("interval"));
-    }
-    let v = |q: [f64; 3]| Vec3::new(q[0], q[1], q[2]);
-    let frame_ok = |f: &brep::Frame| {
-        let (x, y) = (v(f.x_axis), v(f.y_axis));
-        v(f.origin).is_finite() && (x.len() - 1.0).abs() < 1e-6 && (y.len() - 1.0).abs() < 1e-6 && x.dot(y).abs() < 1e-6
-    };
-    let finite = |pts: &[[f64; 3]]| pts.len() <= MAX_CURVE_POINTS && pts.iter().all(|q| v(*q).is_finite());
-    match c {
-        brep::Curve::Line { start, end } if !finite(&[*start, *end]) => return Err(bad("line")),
-        brep::Curve::Circle { frame, radius } if !(frame_ok(frame) && radius.is_finite() && *radius > 0.0) => return Err(bad("circle")),
-        brep::Curve::Ellipse { frame, radii } if !(frame_ok(frame) && radii.iter().all(|r| r.is_finite() && *r > 0.0)) => return Err(bad("ellipse")),
-        brep::Curve::Polyline { points } | brep::Curve::Spline { points, .. } if !finite(points) => return Err(bad("points")),
-        brep::Curve::RationalSpline { homogeneous, .. } if homogeneous.len() > MAX_CURVE_POINTS => return Err(bad("points")),
-        _ => {}
-    }
-    let out = match c {
-        brep::Curve::Line { start, end } => {
-            let (s, e) = (v(*start), v(*end));
-            vec![PathSeg::Line { a: s + (e - s) * t0, b: s + (e - s) * t1 }]
-        }
-        brep::Curve::Circle { frame, radius } => {
-            let (o, x, y) = (v(frame.origin), v(frame.x_axis), v(frame.y_axis));
-            vec![PathSeg::Arc { a: o + (x * t0.cos() + y * t0.sin()) * *radius, center: o, axis: x.cross(y), angle: t1 - t0 }]
-        }
-        brep::Curve::Ellipse { frame, radii } => {
-            // Each span of at most a quarter turn the affine image of a circular arc's rational
-            // quadratic: ends on the ellipse, the middle point at the tangents' meeting, weight
-            // cos(half the span).
-            let (o, x, y) = (v(frame.origin), v(frame.x_axis) * radii[0], v(frame.y_axis) * radii[1]);
-            let at = |t: f64, r: f64| o + (x * t.cos() + y * t.sin()) * r;
-            let m = ((t1 - t0) / std::f64::consts::FRAC_PI_2 - 1e-9).ceil().max(1.0) as usize;
-            if m > MAX_EDGE_SEGS {
-                return Err(bad("ellipse"));
-            }
-            let d = (t1 - t0) / m as f64;
-            (0..m)
-                .map(|i| {
-                    let a = t0 + d * i as f64;
-                    let w = (d / 2.0).cos();
-                    let ctrl =
-                        [HPoint::weighted(at(a, 1.0), 1.0), HPoint::weighted(at(a + d / 2.0, 1.0 / w), w), HPoint::weighted(at(a + d, 1.0), 1.0)];
-                    SpaceBezier::new(&ctrl).map(PathSeg::Bezier).ok_or_else(|| bad("ellipse"))
-                })
-                .collect::<Result<_>>()?
-        }
-        brep::Curve::Polyline { points } => {
-            let at = |t: f64| -> Option<Vec3> {
-                let i = (t.floor().max(0.0) as usize).min(points.len().saturating_sub(2));
-                let (a, b) = (v(*points.get(i)?), v(*points.get(i + 1)?));
-                Some(a + (b - a) * (t - i as f64))
-            };
-            let mut ts = vec![t0];
-            ts.extend((t0.floor() as i64 + 1..=t1.ceil() as i64 - 1).map(|k| k as f64).filter(|k| *k > t0 && *k < t1));
-            ts.push(t1);
-            if ts.len() > MAX_EDGE_SEGS {
-                return Err(bad("polyline"));
-            }
-            ts.windows(2).map(|w| Some(PathSeg::Line { a: at(w[0])?, b: at(w[1])? })).collect::<Option<_>>().ok_or_else(|| bad("polyline"))?
-        }
-        brep::Curve::Spline { knots, points } => {
-            let ctrl: Vec<HPoint> = points.iter().map(|q| HPoint::weighted(v(*q), 1.0)).collect();
-            spline_spans(knots, &ctrl, t0, t1)?
-        }
-        brep::Curve::RationalSpline { knots, homogeneous } => {
-            let ctrl: Vec<HPoint> = homogeneous.iter().map(|q| HPoint { x: q[0], y: q[1], z: q[2], w: q[3] }).collect();
-            spline_spans(knots, &ctrl, t0, t1)?
-        }
-        brep::Curve::SurfaceIntersection { .. } => {
-            return Err(KernelError::Failed("not supported yet: a path along an intersection curve (the record holds no exact curve for it)".into()));
-        }
-    };
-    Ok(out)
+/// The curve `c` on `[t0, t1]` as path segments ([`edge_path`], `scx_paths::curve_segs`).
+pub fn curve_path(c: &Curve, interval: [f64; 2]) -> Result<Vec<PathSeg>> {
+    let segs = scx_paths::curve_segs(c, interval).map_err(path_refused)?;
+    segs.iter().map(of_scx).collect()
 }
 
 /// Lines within this angle (radians) of each other, either way along, are one direction: a
@@ -378,113 +329,85 @@ pub struct EdgeLine {
     pub direction: Vec3,
 }
 
-/// Edge `edge` of `record` when its curve is one straight line: a line label, or straight pieces
-/// end to end along one line (a polyline). `None` for an edge the record does not have, a curved
-/// or degenerate edge, and a curve that is not given as straight pieces (a B-spline, an
-/// intersection curve). The direction is the kernel's unit direction ([`solidcore_ops::affine`]).
+/// Edge `edge` of `body` when its curve is one straight line: a line, or straight pieces end to
+/// end along one line. `None` for an edge the body does not have, a curved or degenerate edge,
+/// and a curve that is not given as straight pieces (a B-spline).
 ///
 /// An app that selects the edges running parallel to one asks this of every edge and compares the
 /// answers with [`directions_parallel`]; it keeps the selection, not the maths.
 #[must_use]
-pub fn edge_line(record: &brep::Brep, edge: usize) -> Option<EdgeLine> {
-    let e = record.edges.get(edge)?;
-    let path = curve_path(e.parameters(), e.interval).ok()?;
+pub fn edge_line(body: &Body, edge: usize) -> Option<EdgeLine> {
+    let path = edge_path(body, edge).ok()?;
     let ends = |seg: &PathSeg| match seg {
         PathSeg::Line { a, b } => Some((*a, *b)),
         _ => None,
     };
     let (start, _) = ends(path.first()?)?;
     let (_, end) = ends(path.last()?)?;
-    let arr = |v: Vec3| [v.x, v.y, v.z];
-    let unit = |q: [f64; 3]| Vec3::new(q[0], q[1], q[2]);
-    let along = unit(solidcore_ops::affine::directed_unit(arr(end - start))?);
-    // Every piece runs along that line. [`curve_path`] has refused the curve's numbers that are
-    // not finite, so a piece with no direction is one of no length, which says nothing about it.
-    let on_line = |(a, b): (Vec3, Vec3)| match solidcore_ops::affine::directed_unit(arr(b - a)) {
+    let along = (end - start).normalized()?;
+    // Every piece runs along that line; a piece with no direction is one of no length, which says
+    // nothing about it.
+    let on_line = |(a, b): (Vec3, Vec3)| match (b - a).normalized() {
         None => true,
-        Some(p) => directions_parallel(along, unit(p), PARALLEL_ANGLE),
+        Some(p) => directions_parallel(along, p, PARALLEL_ANGLE),
     };
     path.iter().all(|seg| ends(seg).is_some_and(on_line)).then_some(EdgeLine { start, end, direction: along })
 }
 
 /// Whether the directions `a` and `b` run parallel, either way along, within `angle` radians: the
-/// kernel's cosine of the angle between them ([`solidcore_ops::affine::direction_cosine`]),
-/// against the cosine of `angle`. A direction of no length, or one with numbers that are not
-/// finite, is parallel to nothing.
+/// cosine of the angle between them against the cosine of `angle`. A direction of no length, or
+/// one with numbers that are not finite, is parallel to nothing.
 #[must_use]
 pub fn directions_parallel(a: Vec3, b: Vec3, angle: f64) -> bool {
-    let arr = |v: Vec3| [v.x, v.y, v.z];
-    solidcore_ops::affine::direction_cosine(arr(a), arr(b)).is_some_and(|c| c.abs() >= angle.cos())
+    if !(a.is_finite() && b.is_finite()) {
+        return false;
+    }
+    match (a.normalized(), b.normalized()) {
+        (Some(a), Some(b)) => a.dot(b).abs() >= angle.cos(),
+        _ => false,
+    }
 }
 
-/// A sketch segment on `plane` as the record curve that is it, on its interval, running the
-/// segment's way: a line, a circle (an arc's; clockwise ones on the frame turned over), a cubic
-/// or Bézier as a spline of its degree, a conic as a rational quadratic. `None` for a segment
+/// A sketch segment on `plane` as the curve in space that is it, on its interval, running the
+/// segment's way: a line (0 to 1), a circle (an arc's; clockwise ones turned over), a cubic or
+/// Bézier as a NURBS curve of its degree, a conic as a rational quadratic. `None` for a segment
 /// with non-finite numbers.
-pub fn sketch_record_curve(plane: &Plane, s: &solidcore_record::Seg2) -> Option<(brep::Curve, [f64; 2])> {
-    use solidcore_record::Seg2;
-    let w = |p: solidcore_record::Vec2| {
+pub fn sketch_record_curve(plane: &Plane, s: &solidcraft_values::Seg2) -> Option<(Curve, [f64; 2])> {
+    use scx_num::vector3d::{Point3, Vec3 as XVec3};
+    use solidcraft_values::Seg2;
+    let w = |p: solidcraft_values::Vec2| {
         let q = plane.to_world(p);
-        [q.x, q.y, q.z]
+        Point3::new(q.x, q.y, q.z)
     };
-    let d = |v: Vec3| [v.x, v.y, v.z];
-    let bezier = |pts: &[solidcore_record::Vec2]| {
+    let d = |v: Vec3| XVec3::new(v.x, v.y, v.z);
+    let nurbs = |pts: &[(solidcraft_values::Vec2, f64)]| -> Option<Curve> {
         let n = pts.len().checked_sub(1)?;
         let knots = std::iter::repeat_n(0.0, n + 1).chain(std::iter::repeat_n(1.0, n + 1)).collect();
-        Some((brep::Curve::Spline { knots, points: pts.iter().map(|p| w(*p)).collect() }, [0.0, 1.0]))
+        let knots = scx_nurbs::KnotVector::new(n, knots).ok()?;
+        let points = pts.iter().map(|(p, _)| {
+            let q = w(*p);
+            [q.x, q.y, q.z]
+        });
+        let weights = pts.iter().any(|(_, k)| *k != 1.0).then(|| pts.iter().map(|(_, k)| *k).collect());
+        scx_nurbs::NurbsCurve::new(knots, points.collect(), weights).ok().map(|c| Curve::Nurbs(std::sync::Arc::new(c)))
     };
     let out = match *s {
-        Seg2::Line { a, b } => (brep::Curve::Line { start: w(a), end: w(b) }, [0.0, 1.0]),
+        Seg2::Line { a, b } => (Curve::Line(scx_curve::Line::through(w(a), w(b)).ok()?), [0.0, 1.0]),
         Seg2::Arc { center, radius, start, sweep } => {
-            let (y, t0) = if sweep >= 0.0 { (plane.y, start) } else { (plane.y * -1.0, -start) };
-            let frame = brep::Frame { origin: w(center), x_axis: d(plane.x), y_axis: d(y) };
-            (brep::Curve::Circle { frame, radius }, [t0, t0 + sweep.abs()])
+            if !(radius.is_finite() && radius > 0.0 && start.is_finite() && sweep.is_finite()) {
+                return None;
+            }
+            let (sense, t0) = if sweep >= 0.0 { (scx_num::frame::Sense::Forward, start) } else { (scx_num::frame::Sense::Reversed, -start) };
+            let frame = scx_num::frame::Frame::new(w(center), d(plane.x.cross(plane.y)), d(plane.x))?;
+            let circle = scx_curve::Circle::new(frame, scx_num::units::Length::from_mm(radius), sense).ok()?;
+            (Curve::Circle(circle), [t0, t0 + sweep.abs()])
         }
-        Seg2::Cubic { p0, p1, p2, p3 } => bezier(&[p0, p1, p2, p3])?,
-        Seg2::Bezier { n, p } => bezier(p.get(..=usize::from(n))?)?,
-        Seg2::Conic { a, apex, b, w: wt } => {
-            let h = |p: solidcore_record::Vec2, k: f64| {
-                let q = w(p);
-                [q[0] * k, q[1] * k, q[2] * k, k]
-            };
-            (
-                brep::Curve::RationalSpline { knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], homogeneous: vec![h(a, 1.0), h(apex, wt), h(b, 1.0)] },
-                [0.0, 1.0],
-            )
-        }
+        Seg2::Cubic { p0, p1, p2, p3 } => (nurbs(&[(p0, 1.0), (p1, 1.0), (p2, 1.0), (p3, 1.0)])?, [0.0, 1.0]),
+        Seg2::Bezier { n, p } => (nurbs(&p.get(..=usize::from(n))?.iter().map(|q| (*q, 1.0)).collect::<Vec<_>>())?, [0.0, 1.0]),
+        Seg2::Conic { a, apex, b, w: wt } if wt.is_finite() && wt > 0.0 => (nurbs(&[(a, 1.0), (apex, wt), (b, 1.0)])?, [0.0, 1.0]),
+        Seg2::Conic { .. } => return None,
     };
-    let finite = |q: &[f64]| q.iter().all(|x| x.is_finite());
-    let ok = match &out.0 {
-        brep::Curve::Line { start, end } => finite(start) && finite(end),
-        brep::Curve::Circle { frame, radius } => finite(&frame.origin) && radius.is_finite() && *radius > 0.0,
-        brep::Curve::Spline { points, .. } => points.iter().all(|q| finite(q)),
-        brep::Curve::RationalSpline { homogeneous, .. } => homogeneous.iter().all(|q| finite(q) && q[3] > 0.0),
-        _ => false,
-    };
-    (ok && out.1.iter().all(|t| t.is_finite())).then_some(out)
-}
-
-/// The B-spline (homogeneous `ctrl` on `knots`) on `[t0, t1]` as its Bézier spans, one per knot
-/// span: each the piece of the spline between two neighbouring knots ([`segment`]), exactly.
-fn spline_spans(knots: &[f64], ctrl: &[HPoint], t0: f64, t1: f64) -> Result<Vec<PathSeg>> {
-    let bad = || KernelError::Invalid("the edge's B-spline does not evaluate".into());
-    let p = knots.len().checked_sub(ctrl.len() + 1).ok_or_else(bad)?;
-    if !(1..=MAX_BEZIER_DEGREE).contains(&p) {
-        return Err(KernelError::Failed(format!("not supported yet: a path along a B-spline of degree {p}")));
-    }
-    let mut cuts = vec![t0];
-    cuts.extend(knots.iter().copied().filter(|k| *k > t0 && *k < t1));
-    cuts.push(t1);
-    cuts.dedup();
-    if cuts.len() > MAX_EDGE_SEGS {
-        return Err(KernelError::Failed("not supported yet: a path along an edge of more than 1000 spans".into()));
-    }
-    cuts.windows(2)
-        .map(|w| {
-            let (_, piece) = segment(p, knots, ctrl, w[0], w[1]).map_err(|e| KernelError::Invalid(format!("the edge's B-spline: {e}")))?;
-            SpaceBezier::new(&piece).map(PathSeg::Bezier).ok_or_else(bad)
-        })
-        .collect()
+    out.1.iter().all(|t| t.is_finite()).then_some(out)
 }
 
 /// A rational Bézier span in space (a [`PathSeg::Bezier`]): degree 1…[`MAX_BEZIER_DEGREE`],
@@ -574,11 +497,6 @@ impl SpaceBezier {
     pub fn mapped(&self, f: impl Fn(Vec3) -> Vec3) -> Option<SpaceBezier> {
         let ctrl: Vec<HPoint> = self.ctrl().iter().map(|q| q.project().map(|p| HPoint::weighted(f(p), q.w))).collect::<Option<_>>()?;
         SpaceBezier::new(&ctrl)
-    }
-
-    /// The control points as SMLib takes them: (x, y, z, weight).
-    pub(crate) fn weighted_points(&self) -> Option<Vec<[f64; 4]>> {
-        self.ctrl().iter().map(|q| q.project().map(|p| [p.x, p.y, p.z, q.w])).collect()
     }
 
     fn speed(&self, x: f64) -> Option<f64> {

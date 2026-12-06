@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcore_record::Vec2;
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::drawing::auto_marks::{CircularEdge, MAX_GROUP_EDGES, MarkCandidate, circular_edges, group_candidates, resolve_exclusions};
 use solidcraft_doc::drawing::view::ResolvedView;
@@ -11,6 +10,7 @@ use solidcraft_feature_drawing::drawing_centre_mark;
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::paper::{Dashes, Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec2;
 
 use super::CMD;
 use crate::drawing_view::{self, ShownSet, Unmeasured};
@@ -255,7 +255,7 @@ pub(super) fn group(id: u64, centre: Vec2, radius: f64, overshoot: f64) -> Resul
     Ok(Group { object: id, kind: ObjectKind::CentreMark, items })
 }
 
-fn stroke(line: solidcore_record::Seg2) -> Item {
+fn stroke(line: solidcraft_values::Seg2) -> Item {
     let (a, b) = (line.start(), line.end());
     let length = solidcraft_feature_drawing::ops::paper_gaps::straight_length([a.x, a.y], [b.x, b.y]);
     let long = 3.6;
@@ -271,7 +271,7 @@ pub(super) fn cut_gaps(mut group: Group, gaps: &mut drawing_centre_mark::GapCutt
     for item in group.items {
         match item {
             Item::Stroke { path, closed: false, width_mm, pattern: Some(pattern) } if path.len() == 1 => {
-                if let Some(solidcore_record::Seg2::Line { a, b }) = path.first().copied() {
+                if let Some(solidcraft_values::Seg2::Line { a, b }) = path.first().copied() {
                     let pieces = gaps.cut(a, b).map_err(|e| e.to_string())?;
                     let period: f64 = pattern.lengths_mm.iter().sum();
                     for (piece, from) in pieces {

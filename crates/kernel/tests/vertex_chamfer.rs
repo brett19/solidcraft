@@ -6,9 +6,9 @@
 //! the corner's three edges, as an edge chamfer's face is made in place of its edge.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::history::{Change, FaceOrigin};
 use solidcraft_kernel::{Body, BoolOp, PointClass, boolean, box_solid, chamfer_vertices, extrude};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -161,9 +161,8 @@ fn a_concave_corner_and_a_curved_edge_are_refused() {
     assert!(chamfer_vertices(&l, &[v(5.0, 10.0, 30.0)], [1.0; 3]).is_err());
     // A cylinder's vertex is on its circles.
     let c = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
-    let rec = c.record();
-    let p = rec.vertices.first().expect("a cylinder has a vertex on its circles").point;
-    let err = chamfer_vertices(&c, &[v(p[0], p[1], p[2])], [1.0; 3]).expect_err("a vertex on a circle is no corner of three straight edges");
+    let p = c.scx().unwrap().vertices().next().expect("a cylinder has a vertex on its circles").point();
+    let err = chamfer_vertices(&c, &[v(p.x, p.y, p.z)], [1.0; 3]).expect_err("a vertex on a circle is no corner of three straight edges");
     assert!(err.to_string().contains("Vertex Chamfer"), "{err}");
 }
 

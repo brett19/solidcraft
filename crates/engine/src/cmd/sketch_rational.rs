@@ -1,26 +1,64 @@
 //! Sketch intervals of weighted splines that have no exact Bézier or conic representation.
 
+use std::sync::Arc;
+
+use scx_curve::Curve;
+use scx_nurbs::{KnotVector, NurbsCurve};
 use solidcraft_geom::bspline::{HPoint, segment};
-use solidcraft_kernel::api::record::{Vec2, brep::Curve};
 use solidcraft_sketch::{CurveKind, Nurbs, Sketch};
+use solidcraft_values::Vec2;
 
 use crate::Result;
 use crate::params::bad;
 
 /// Use a unit knot domain so a native query and a sketch interval use the same parameter.
+/// A weighted spline with no exact `Seg2` form, as a rational curve on the sketch plane; a
+/// common weight scale keeps the shape and the homogeneous coordinates finite.
 pub(super) fn record(sk: &Sketch, ci: usize) -> Option<Curve> {
     let CurveKind::Spline { pts, control: true, degree, periodic: false, nurbs: Some(nurbs), .. } = &sk.curves.get(ci)?.kind else { return None };
     let points = pts.iter().map(|p| sk.point(*p)).collect::<Option<Vec<_>>>()?;
-    nurbs.rational_record(&points, *degree)
+    if *degree == 2 || !nurbs.weights.windows(2).any(|pair| pair[0] != pair[1]) {
+        return None;
+    }
+    nurbs.check(points.len(), *degree).ok()?;
+    let d = usize::from(*degree);
+    let (lo, hi) = (*nurbs.knots.get(d)?, *nurbs.knots.get(points.len())?);
+    let knots: Vec<f64> = nurbs.knots.iter().map(|t| (t - lo) / (hi - lo)).collect();
+    let scale = nurbs.weights.iter().copied().fold(0.0, f64::max);
+    let homogeneous: Vec<[f64; 4]> = points
+        .iter()
+        .zip(&nurbs.weights)
+        .map(|(p, w)| {
+            let w = w / scale;
+            [p.x * w, p.y * w, 0.0, w]
+        })
+        .collect();
+    of_homogeneous(d, knots, &homogeneous).ok()
+}
+
+/// A rational curve of `degree` on `knots` with homogeneous control points `[wx, wy, wz, w]`.
+fn of_homogeneous(degree: usize, knots: Vec<f64>, homogeneous: &[[f64; 4]]) -> std::result::Result<Curve, String> {
+    let kv = KnotVector::new(degree, knots).map_err(|e| e.to_string())?;
+    let weighted = homogeneous.iter().map(|&[x, y, z, _]| [x, y, z]).collect();
+    let weights = homogeneous.iter().map(|h| h[3]).collect();
+    Ok(Curve::Nurbs(Arc::new(NurbsCurve::from_homogeneous(kv, weighted, weights).map_err(|e| e.to_string())?)))
+}
+
+/// A rational curve's degree, knots and homogeneous control points; `None` for any other curve.
+fn homogeneous_of(curve: &Curve) -> Option<(usize, Vec<f64>, Vec<[f64; 4]>)> {
+    let Curve::Nurbs(n) = curve else { return None };
+    let (weighted, weights) = (n.weighted_points()?, n.weights()?);
+    let h = weighted.iter().zip(weights).map(|(&[x, y, z], &w)| [x, y, z, w]).collect();
+    Some((n.degree(), n.knots().to_vec(), h))
 }
 
 /// Keep the actual boundary parameter, including one very near an interior knot.
 fn subcurve(curve: &Curve, a: f64, b: f64, cmd: &str) -> Result<Curve> {
-    let Curve::RationalSpline { knots, homogeneous } = curve else { return Err(bad(cmd, "expected a rational sketch spline")) };
-    let degree = knots.len().checked_sub(homogeneous.len() + 1).ok_or_else(|| bad(cmd, "invalid spline degree"))?;
+    let Some((degree, knots, homogeneous)) = homogeneous_of(curve) else { return Err(bad(cmd, "expected a rational sketch spline")) };
     let controls: Vec<_> = homogeneous.iter().map(|&[x, y, z, w]| HPoint { x, y, z, w }).collect();
-    let (knots, points) = segment(degree, knots, &controls, a, b).map_err(|e| bad(cmd, e.to_string()))?;
-    Ok(Curve::RationalSpline { knots, homogeneous: points.iter().map(|p| [p.x, p.y, p.z, p.w]).collect() })
+    let (knots, points) = segment(degree, &knots, &controls, a, b).map_err(|e| bad(cmd, e.to_string()))?;
+    let h: Vec<[f64; 4]> = points.iter().map(|p| [p.x, p.y, p.z, p.w]).collect();
+    of_homogeneous(degree, knots, &h).map_err(|e| bad(cmd, e))
 }
 
 /// A wrapped piece of a closed spline consists of the tail joined to the head at the old seam.
@@ -34,9 +72,8 @@ fn interval(curve: &Curve, [a, b]: [f64; 2], cmd: &str) -> Result<(Vec<Vec2>, u8
         let head = subcurve(curve, 0.0, b - 1.0, cmd)?;
         solidcraft_kernel::curves::join_curves(&tail, &head, 1e-7).map_err(|e| bad(cmd, e.to_string()))?
     };
-    let Curve::RationalSpline { knots, homogeneous } = piece else { return Err(bad(cmd, "expected a rational sketch spline interval")) };
-    let degree =
-        knots.len().checked_sub(homogeneous.len() + 1).and_then(|d| u8::try_from(d).ok()).ok_or_else(|| bad(cmd, "invalid spline degree"))?;
+    let Some((degree, knots, homogeneous)) = homogeneous_of(&piece) else { return Err(bad(cmd, "expected a rational sketch spline interval")) };
+    let degree = u8::try_from(degree).map_err(|_| bad(cmd, "invalid spline degree"))?;
     let (points, weights): (Vec<_>, Vec<_>) = homogeneous.into_iter().map(|[x, y, _, w]| (Vec2::new(x / w, y / w), w)).unzip();
     let nurbs = Nurbs { knots, weights };
     nurbs.check(points.len(), degree)?;

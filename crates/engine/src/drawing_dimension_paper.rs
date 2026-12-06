@@ -9,7 +9,6 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-use solidcore_record::{Seg2, Vec2};
 use solidcraft_doc::drawing::dimension::{Dimension, DimensionKind, LabelKind, Resolved, TextPlace};
 use solidcraft_doc::drawing::line_maths::{LineCoords, covers, spread_along};
 use solidcraft_doc::drawing::measure::LinearDirection;
@@ -20,6 +19,7 @@ use solidcraft_geom::paper::text::{Font, TextRun};
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{DimFrame, DimSizes, DimText, Outcome, PaperFonts, TextStyle, dim_layout_sized, encode_text};
+use solidcraft_values::{Seg2, Vec2};
 
 /// A dimension's sizes on paper, with its text above an unbroken line (ISO 129-1).
 const SIZES: DimSizes = DimSizes { arrow: 3.0, gap: 1.0, overshoot: 2.0, offset: 10.0, above: true };

@@ -3,10 +3,12 @@ use super::{Cage, Result, bad};
 #[cfg(test)]
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 #[cfg(test)]
 use std::f64::consts::TAU;
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Parameters {
@@ -15,6 +17,7 @@ pub struct Parameters {
     pub segments: [usize; 3],
     /// Torus major/minor radii, or tube outer/inner radii.
     pub radii: [f64; 2],
+    #[serde_as(as = "Vec<Arr>")]
     pub path: Vec<Vec3>,
 }
 impl Default for Parameters {
@@ -38,16 +41,16 @@ impl Parameters {
         })
     }
     pub fn validate(&self) -> Result<()> {
-        solidcraft_kernel_services::form_cage::validate(self.dimensions, self.segments, self.radii, &self.path)
+        solidcraft_kernel_services::form_cage::validate(self.dimensions, self.segments, self.radii, &crate::scx_values::points(&self.path))
             .map_err(|error| bad(&error.to_string()))?;
         self.family()?;
         Ok(())
     }
     pub fn build(&self) -> Result<Cage> {
         let solidcraft_kernel_services::form_cage::CageGeometry { points, faces } =
-            solidcraft_kernel_services::form_cage::build(self.family()?, self.dimensions, self.segments, self.radii, &self.path)
+            solidcraft_kernel_services::form_cage::build(self.family()?, self.dimensions, self.segments, self.radii, &crate::scx_values::points(&self.path))
                 .map_err(|error| bad(&error.to_string()))?;
-        let cage = Cage { points, faces, ..Default::default() };
+        let cage = Cage { points: crate::scx_values::from_points(&points), faces, ..Default::default() };
         cage.validate()?;
         Ok(cage)
     }

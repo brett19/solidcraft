@@ -10,8 +10,9 @@
 //! corner turns into the offset the offset curves overlap and every rule trims them where they
 //! cross.
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Region2, Seg2, Vec2};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Region2, Seg2, Vec2};
 
 use crate::Result;
 
@@ -50,9 +51,11 @@ pub struct CornerOption {
 }
 
 /// One sharp corner of a profile and what each rule gives there.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CornerReport {
     /// The corner on the profile, in the sketch's coordinates.
+    #[serde_as(as = "Arr")]
     pub at: Vec2,
     /// Whether the offset opens a gap there (the rules differ) or the offset curves overlap
     /// (every rule trims them where they cross).

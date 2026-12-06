@@ -1,7 +1,7 @@
 //! Round-tube copes on the record's values: a tube's straight end cut to fit the outside
 //! cylinders of mating tubes, and the cut unwrapped as a 1:1 template (`crate::tube_cope`).
 
-use cad_values::{Plane, Vec3};
+use solidcraft_values::{Plane, Vec3};
 
 use crate::ops::tube_cope as cope;
 

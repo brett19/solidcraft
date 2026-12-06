@@ -681,7 +681,7 @@ fn exporter_up(import: &solidcraft_kernel::StepImport) -> Option<(&'static str, 
 
 /// A quarter turn about X through the origin: a file's Y up becomes Z up.
 pub(super) fn quarter_turn_x() -> solidcraft_doc::Mat {
-    solidcraft_doc::rigid(solidcore_record::Vec3::ZERO, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::X, std::f64::consts::FRAC_PI_2)
+    solidcraft_doc::rigid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::X, std::f64::consts::FRAC_PI_2)
 }
 
 /// The design state a rebuilt-history insert may change: the document, its evaluated model, and
@@ -722,7 +722,7 @@ impl DesignSnapshot {
 /// after the file (#1386).
 ///
 /// While the profiler records, the reply's `profile` is the import's share of it (reading,
-/// building the solids in SMLib, placing, meshing and evaluating them), as
+/// building the solids in the kernel, placing, meshing and evaluating them), as
 /// `diagnostics.profile` reports it.
 pub(super) fn add_step(s: &mut Session, path: &str, name: Option<&str>, options: &StepOptions, keep_link: bool) -> Result<Value> {
     let profiled = solidcraft_profile::enabled().then(solidcraft_profile::mark);
@@ -1006,7 +1006,7 @@ fn open_step(
     Ok((fresh, with_memory_warning(reply, warning)))
 }
 
-/// Cache an opened import. While SMLib's check of its parts runs on (after the design shows),
+/// Cache an opened import. While the kernel's check of its parts runs on (after the design shows),
 /// the write waits for it on a thread of its own, so the cached import says what the check found
 /// ([`solidcraft_io::ImportCache::write_after`]).
 pub(super) fn write_import_cache(
@@ -1830,8 +1830,12 @@ pub(super) fn replace_kicad(s: &mut Session, comp: u64, board: &str, bytes: Vec<
 /// contents and all: the occurrence takes the shift, so the design's Z = 0 stays the board's top.
 fn at_origin(s: &mut Session, placed: &import::Placed, corner: [f64; 2]) {
     let Some(occurrence) = placed.occurrence else { return };
-    let shift =
-        solidcraft_doc::rigid(solidcore_record::Vec3::new(-corner[0], -corner[1], 0.0), solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 0.0);
+    let shift = solidcraft_doc::rigid(
+        solidcraft_values::Vec3::new(-corner[0], -corner[1], 0.0),
+        solidcraft_values::Vec3::ZERO,
+        solidcraft_values::Vec3::Z,
+        0.0,
+    );
     if let Some(o) = s.doc_mut().occurrences.iter_mut().find(|o| o.id == occurrence) {
         o.transform = shift;
     }
@@ -3680,7 +3684,7 @@ fn rolled_back_feature_needs_body_names(f: &solidcraft_doc::Feature) -> bool {
 
 /// The evaluated model a save keeps, so opening need not rebuild it: only the finished evaluation
 /// of `design`, the document saved (no sketch being edited, no uncaptured moves; valid features
-/// are still kept when another feature has an error, #18815), and none while an import's SMLib
+/// are still kept when another feature has an error, #18815), and none while an import's
 /// check of its parts still runs: the save does not wait for it
 /// ([`solidcraft_doc::Model::saved_if_checked`], #20133).
 fn saved_geometry(s: &Session, design: &Document) -> Option<solidcraft_doc::SavedModel> {
@@ -4601,7 +4605,7 @@ fn urdf_decals(doc: &solidcraft_doc::Document, st: &solidcraft_doc::ModelState, 
         };
         let corners = d.corners.map(|p| {
             let [x, y, z] = solidcraft_kernel::affine::apply_point(&to_component, [p.x, p.y, p.z]);
-            solidcore_record::Vec3::new(x, y, z)
+            solidcraft_values::Vec3::new(x, y, z)
         });
         decals.push(solidcraft_io::urdf::UrdfDecal { name: d.name, component: d.component, corners, image: d.image });
     }
@@ -5556,7 +5560,8 @@ Shape { geometry Box { size 2 2 2 } }",
         let p = &out["profile"];
         let rows = p["rows"].as_array().unwrap();
         let has = |cat: &str| rows.iter().any(|r| r["category"] == cat);
-        assert!(has("import") && has("solidcore"), "{p}");
+        // The old kernel's own calls had a category of their own; scx's are timed as `kernel` work.
+        assert!(has("import"), "{p}");
         assert!(p["by_category"].as_array().is_some_and(|c| !c.is_empty()) && p["wall_ms"].as_f64().is_some_and(|w| w > 0.0), "{p}");
     }
 
@@ -5919,7 +5924,7 @@ Shape { geometry Box { size 2 2 2 } }",
             let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
             for k in 0..8 {
                 let p = [0, 1, 2].map(|a| if k & (1 << a) == 0 { lo[a] } else { hi[a] });
-                let q = solidcraft_doc::apply_point(&m, solidcore_record::Vec3::new(p[0], p[1], p[2]));
+                let q = solidcraft_doc::apply_point(&m, solidcraft_values::Vec3::new(p[0], p[1], p[2]));
                 for (a, v) in [q.x, q.y, q.z].into_iter().enumerate() {
                     min[a] = min[a].min(v);
                     max[a] = max[a].max(v);
@@ -6176,9 +6181,9 @@ Shape { geometry Box { size 2 2 2 } }",
         use solidcraft_geom::prelude::*;
         let (mut area, mut volume) = (0.0f64, 0.0f64);
         for t in solidcraft_io::read_stl(&stl).unwrap() {
-            let p = |k: usize| solidcore_record::Vec3::new(t[k][0] as f64, t[k][1] as f64, t[k][2] as f64);
+            let p = |k: usize| solidcraft_values::Vec3::new(t[k][0] as f64, t[k][1] as f64, t[k][2] as f64);
             let (a, b, c) = (p(0), p(1), p(2));
-            let corner = |a: solidcore_record::Vec3, b: solidcore_record::Vec3, c: solidcore_record::Vec3| {
+            let corner = |a: solidcraft_values::Vec3, b: solidcraft_values::Vec3, c: solidcraft_values::Vec3| {
                 (b - a).cross(c - a).len().atan2((b - a).dot(c - a)).to_degrees()
             };
             let smallest = corner(a, b, c).min(corner(b, c, a)).min(corner(c, a, b));
@@ -6377,7 +6382,7 @@ Shape { geometry Box { size 2 2 2 } }",
             assert_eq!(s.doc.features.len(), 1);
             let id = s.active_sketch.unwrap();
             let sketch = s.doc.sketch(id).unwrap();
-            assert_eq!(s.model.state().sketch(id).unwrap().plane, solidcore_record::Plane::XY);
+            assert_eq!(s.model.state().sketch(id).unwrap().plane, solidcraft_values::Plane::XY);
             assert_eq!(sketch.curves.len(), 3);
             assert_eq!(s.doc.name, "outline");
             assert!(s.path.is_none(), "Save must ask for a design path");
@@ -7101,7 +7106,7 @@ Shape { geometry Box { size 2 2 2 } }",
         assert!(default_notice.contains("the cache could not fit or be encoded within the design file budget"), "{default_notice}");
 
         // Now test that when an unencodable body refusal is recorded, missing_save_cache reports it:
-        let broken = solidcraft_kernel::box_solid(solidcore_record::Vec3::ZERO, solidcore_record::Vec3::new(10., 10., 10.))?.with_paint(Some(
+        let broken = solidcraft_kernel::box_solid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::new(10., 10., 10.))?.with_paint(Some(
             solidcraft_kernel::Paint {
                 opacity: 1.0,
                 faces: vec![solidcraft_kernel::FacePaint { face: usize::MAX, color: [1.0, 0.0, 0.0], opacity: 1.0, name: None }],
@@ -7144,7 +7149,7 @@ Shape { geometry Box { size 2 2 2 } }",
         for _ in 0..3 {
             s.execute("solid.box", &json!({"length":10,"width":20,"height":5}))?;
         }
-        let healthy = solidcraft_kernel::box_solid(solidcore_record::Vec3::ZERO, solidcore_record::Vec3::new(10., 10., 10.))?;
+        let healthy = solidcraft_kernel::box_solid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::new(10., 10., 10.))?;
         let broken = healthy.clone().with_paint(Some(solidcraft_kernel::Paint {
             opacity: 1.0,
             faces: vec![solidcraft_kernel::FacePaint { face: usize::MAX, color: [1.0, 0.0, 0.0], opacity: 1.0, name: None }],

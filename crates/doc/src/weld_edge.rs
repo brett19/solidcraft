@@ -273,22 +273,25 @@ impl Section {
             Part::Left => self.lo >= 0.0,
             Part::Right => self.hi <= 0.0,
         };
+        let Some(end) = crate::scx_values::arc_end(&arc, p(self.hi, 0.0)) else {
+            return bad("an edge weld cap whose arc has no end");
+        };
         if whole {
-            let mut curves = profiles::curve_pieces(&arc, [0.0, 1.0])?;
+            let mut curves = profiles::curve_pieces(&arc, [0.0, end])?;
             curves.push(line(p(self.hi, 0.0), p(self.lo, 0.0)));
             return Ok(Some(curves));
         }
         // the arc cut where the path's line, standing up along n, meets it
-        let Some(cut) = curve::closest_to_ray(&arc, p(0.0, 0.0), self.n, self.tol)?.filter(|c| c.distance <= self.tol) else {
+        let (cut, top, distance) = crate::scx_values::arc_nearest_ray(&arc, end, p(0.0, 0.0), self.n, self.tol).map_err(curve::CurveRefused)?;
+        if distance > self.tol {
             return bad("an edge weld cap not met over its path");
-        };
-        let top = cut.point;
+        }
         let mut curves = Vec::new();
         if part == Part::Right {
-            curves.extend(profiles::curve_pieces(&arc, [0.0, cut.parameter])?);
+            curves.extend(profiles::curve_pieces(&arc, [0.0, cut])?);
             curves.extend([line(top, p(0.0, 0.0)), line(p(0.0, 0.0), p(lo, 0.0))]);
         } else {
-            curves.extend(profiles::curve_pieces(&arc, [cut.parameter, 1.0])?);
+            curves.extend(profiles::curve_pieces(&arc, [cut, end])?);
             curves.extend([line(p(hi, 0.0), p(0.0, 0.0)), line(p(0.0, 0.0), top)]);
         }
         Ok(Some(curves))

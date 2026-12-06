@@ -3,7 +3,8 @@
 //! state; what is kept here is only what a name stands for.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
 /// Longest name a saved section may have (characters).
 pub const MAX_SAVED_SECTION_NAME_CHARS: usize = 128;
@@ -15,13 +16,16 @@ fn yes() -> bool {
 }
 
 /// One cutting plane of a saved section: what lies on the side its normal points to is hidden.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedSectionPlane {
     /// The plane's id in the section (1 to 6); it decides the hatch angle.
     pub id: u64,
     /// A point on the plane (design coordinates, mm).
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
     /// The plane's unit normal.
+    #[serde_as(as = "Arr")]
     pub normal: Vec3,
     /// The plane was hidden with its eye: kept, cutting nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

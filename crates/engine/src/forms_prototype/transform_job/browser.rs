@@ -7,7 +7,8 @@ use crate::geom::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 use std::io::Write;
 
 const VERSION: u32 = 1;
@@ -74,21 +75,26 @@ struct Answer {
     metadata: Value,
 }
 
+#[serde_with::serde_as]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Materialized {
     definition: doc::forms::Definition,
     logical: Cage,
+    #[serde_as(as = "Vec<Arr>")]
     local_vertices: Vec<Vec3>,
     surface: Display,
     levels: usize,
 }
 
+#[serde_with::serde_as]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Display {
     mesh: Mesh,
+    #[serde_as(as = "Vec<Arr>")]
     vertices: Vec<Vec3>,
+    #[serde_as(as = "Vec<(_, Vec<Arr>)>")]
     boundaries: Vec<([usize; 2], Vec<Vec3>)>,
     index: MeshIndexWire,
     // Mesh intentionally omits these presentation fields from its own serde.
@@ -400,7 +406,16 @@ mod tests {
             .iter()
             .map(|&id| {
                 let p =
-                    solidcraft_kernel::services::form_transform::numeric(points[id], center, form.placement.axes, move_by, turn, scale, 1.0).unwrap();
+                    solidcraft_kernel::services::form_transform::numeric(
+                        crate::forms_prototype::xp(points[id]),
+                        crate::forms_prototype::xp(center),
+                        form.placement.axes.map(crate::forms_prototype::xv),
+                        move_by,
+                        turn,
+                        scale,
+                        1.0,
+                    )
+                    .unwrap();
                 [p.x, p.y, p.z]
             })
             .collect();

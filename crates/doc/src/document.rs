@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::Continuity;
 pub use solidcraft_kernel::SharedRecords;
 use solidcraft_sketch::Sketch;
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::construct::{AxisDef, GeoRef, PointDef};
 use crate::expr::{self, Expr, Kind};
@@ -73,6 +74,7 @@ pub enum MorphMapMode {
 }
 
 /// Where a sketch lies.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlaneRef {
@@ -88,7 +90,9 @@ pub enum PlaneRef {
     Placed {
         #[serde(with = "point_expr")]
         origin: PointExpr,
+        #[serde_as(as = "Arr")]
         x_dir: Vec3,
+        #[serde_as(as = "Arr")]
         y_dir: Vec3,
     },
     /// Another plane offset along its normal by an expression.
@@ -113,6 +117,7 @@ pub enum PlaneRef {
         base: Box<PlaneRef>,
         #[serde(with = "point_expr")]
         axis_origin: PointExpr,
+        #[serde_as(as = "Arr")]
         axis_dir: Vec3,
         angle: Expr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,6 +170,7 @@ pub enum PlaneRef {
     /// reference instead, turned by `angle` about the face's axis, on the side of `at` (#8822).
     Tangent {
         face: Box<GeoRef>,
+        #[serde_as(as = "Arr")]
         at: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<Box<GeoRef>>,
@@ -185,6 +191,7 @@ pub enum PlaneRef {
     /// the picked `plane` as their historical fallback.
     Face {
         plane: Plane,
+        #[serde_as(as = "Arr")]
         at: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -227,6 +234,7 @@ impl<'de> Deserialize<'de> for WholeProfileBoundary {
 }
 
 /// Which closed profiles of a sketch a feature uses.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProfileSel {
@@ -253,7 +261,10 @@ pub enum ProfileSel {
     /// Exact whole source coverage, including holes; partial source curves do not match.
     WholeBoundaries { profiles: Vec<WholeProfileBoundary> },
     /// The profile containing each sketch point.
-    Points { points: Vec<Vec2> },
+    Points {
+        #[serde_as(as = "Vec<Arr>")]
+        points: Vec<Vec2>,
+    },
     /// Every letter of these sketch texts (their links), counters left open: found again from the
     /// text on every evaluation, so the pick follows new words (#727). A letter that other curves
     /// of the sketch cut into is an error, never a guess.
@@ -1150,9 +1161,11 @@ impl<'de> Deserialize<'de> for FlangeEdge {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
         /// The object form; a key this build doesn't know is refused, not dropped.
+        #[serde_with::serde_as]
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Own {
+            #[serde_as(as = "Arr")]
             point: Vec3,
             #[serde(default)]
             angle: Option<Expr>,
@@ -2398,7 +2411,7 @@ pub enum FeatureKind {
     /// A cell grid (#14044): the cells of one shape that fill the closed profiles of a sketch (an
     /// outer loop is the field, a loop inside it a keep-out), cut from the targets `depth` deep
     /// (or through all) along the sketch normal, or with `mode: raised` standing `depth` high
-    /// from the sketch plane and joined to the targets. The cells are planned by solidcore
+    /// from the sketch plane and joined to the targets. The cells are planned by the kernel
     /// (`solidcraft_feature_cell_grid::route::plan_cell_grid`) and cut in one boolean.
     CellGrid {
         /// Feature id of the sketch.
@@ -2508,8 +2521,8 @@ pub enum FeatureKind {
         targets: Vec<BodyName>,
     },
     /// Tab and Slot (#17422): tabs on the tab plates' edges where they meet the slot plates, and
-    /// matching slots cut through the slot plates, planned by solidcore
-    /// (`solidcore_ops::tab_slot`). Nothing measured from the model is stored: thicknesses,
+    /// matching slots cut through the slot plates, planned by the kernel
+    /// (`scx_fabrication`). Nothing measured from the model is stored: thicknesses,
     /// contacts and stretches are read again at every rebuild.
     TabSlot {
         /// The plates that get tabs.
@@ -4340,7 +4353,7 @@ impl MeshData {
         let allocation = |_| crate::DocError::Invalid("could not reserve mesh normal generation".into());
         let mut positions = Vec::new();
         positions.try_reserve_exact(self.positions.len() / 3).map_err(allocation)?;
-        positions.extend(self.positions.as_chunks::<3>().0.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])));
+        positions.extend(self.positions.as_chunks::<3>().0.iter().map(|p| solidcraft_values::Vec3::new(p[0], p[1], p[2])));
         let mut triangles = Vec::new();
         triangles.try_reserve_exact(self.triangles.len() / 3).map_err(allocation)?;
         triangles.extend_from_slice(self.triangles.as_chunks::<3>().0);
@@ -6550,11 +6563,13 @@ impl Visibility {
 }
 
 /// A saved orbit camera; roll and up default to the original Z-up view for older designs.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NamedView {
     #[serde(default)]
     pub name: String,
-    pub target: solidcore_record::Vec3,
+    #[serde_as(as = "Arr")]
+    pub target: solidcraft_values::Vec3,
     pub yaw: f64,
     pub pitch: f64,
     pub distance: f64,
@@ -8308,7 +8323,7 @@ impl Document {
                             None => Ok(keep),
                         }
                     };
-                    *at = solidcore_record::Vec3::new(value(x, at.x)?, value(y, at.y)?, value(z, at.z)?);
+                    *at = solidcraft_values::Vec3::new(value(x, at.x)?, value(y, at.y)?, value(z, at.z)?);
                 }
             }
             Ok(())

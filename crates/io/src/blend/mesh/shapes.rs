@@ -86,6 +86,12 @@ fn keys<'a>(key: View<'_, 'a>, vertices: usize, budget: &mut usize) -> Result<(V
     Ok((out, basis.ok_or_else(|| bad("shape-key reference is outside the list"))?))
 }
 
+// The kernel's shape-key blend on this file's points.
+fn deform(p: Vec3, shape: Vec3, reference: Vec3, weight: f64) -> Option<Vec3> {
+    let k = |v: Vec3| scx_num::vector3d::Point3::new(v.x, v.y, v.z);
+    solidcraft_kernel::services::mesh_edit::deform(k(p), k(shape), k(reference), weight).map(|r| Vec3::new(r.x, r.y, r.z))
+}
+
 fn point(numbers: Numbers, key: &Key<'_>, index: usize) -> Result<Vec3> {
     let offset = index * 12;
     let p = Vec3::new(numbers.float(key.data, offset)?, numbers.float(key.data, offset + 4)?, numbers.float(key.data, offset + 8)?);
@@ -254,7 +260,7 @@ pub(super) fn apply(object: View<'_, '_>, mesh: View<'_, '_>, points: &mut [Vec3
                 continue;
             }
             for (i, p) in points.iter_mut().enumerate() {
-                *p = solidcraft_kernel::services::mesh_edit::deform(*p, point(numbers, &keys[key], i)?, Vec3::ZERO, weight)
+                *p = deform(*p, point(numbers, &keys[key], i)?, Vec3::ZERO, weight)
                     .ok_or_else(|| bad("non-finite absolute shape-key result"))?;
             }
         }
@@ -291,7 +297,7 @@ pub(super) fn apply(object: View<'_, '_>, mesh: View<'_, '_>, points: &mut [Vec3
         for (i, p) in points.iter_mut().enumerate() {
             let weight = influence * mask.map_or(1.0, |weights| weights[i]);
             if weight != 0.0 {
-                *p = solidcraft_kernel::services::mesh_edit::deform(*p, point(numbers, key, i)?, point(numbers, reference, i)?, weight)
+                *p = deform(*p, point(numbers, key, i)?, point(numbers, reference, i)?, weight)
                     .ok_or_else(|| bad("non-finite relative shape-key result"))?;
             }
         }

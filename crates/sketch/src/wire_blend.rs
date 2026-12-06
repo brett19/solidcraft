@@ -39,15 +39,22 @@ fn towards(from: Option<&Vec3>, to: Option<&Vec3>) -> Option<Vec3> {
 /// two ends: its tangent there, turned to point away from its other end. `natural` says which
 /// end of the interval `at` is when both are at the same place (a closed curve).
 fn exact_leaving(piece: &WireCurve, at: Vec3, natural: WireEnd) -> Option<Vec3> {
-    let eval = solidcraft_geom::brep::eval::CurveEval::new(&piece.curve).ok()?;
+    let curve = piece.curve.to_scx()?;
+    let point = |t: f64| {
+        let p = curve.point(t);
+        Some(Vec3::new(p.x, p.y, p.z)).filter(|p| p.is_finite())
+    };
     let [t0, t1] = piece.interval;
-    let (d0, d1) = (eval.point(t0)?.dist(at), eval.point(t1)?.dist(at));
+    let (d0, d1) = (point(t0)?.dist(at), point(t1)?.dist(at));
     let at_first = match natural {
         WireEnd::Start => d0 <= d1 + 1e-9,
         WireEnd::End => d0 + 1e-9 < d1,
     };
     let (here, other) = if at_first { (t0, t1) } else { (t1, t0) };
-    let tangent = eval.jet(here)?.tangent;
+    // The derivative from inside the interval, where a spline has a knot at its end.
+    let side = if here <= other { scx_nurbs::Approach::Above } else { scx_nurbs::Approach::Below };
+    let d = curve.jet::<1>(here, side).d[0];
+    let tangent = Vec3::new(d.x, d.y, d.z).normalized().filter(|t| t.is_finite())?;
     Some(if here >= other { tangent } else { tangent * -1.0 })
 }
 

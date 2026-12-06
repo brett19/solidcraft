@@ -1,4 +1,4 @@
-use cad_values::{Plane, Vec2, Vec3};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::Vec3Geom;
 

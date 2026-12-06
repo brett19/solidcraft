@@ -13,7 +13,6 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use serde_json::Value;
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::drawing::coverage::{is_cap, made_by};
 use solidcraft_doc::drawing::dimension::{CornerPick, Dimension, DimensionKind, EdgePick, ModelDimension, ModelFace, Status};
@@ -21,6 +20,7 @@ use solidcraft_doc::drawing::measure::{LinearDirection, Reading};
 use solidcraft_doc::{Feature, FeatureKind, ModelState, SolvedSketch, ids, naming};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{Constraint, ConstraintKind, CurveKind};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::CommandSpec;
 use super::drawing_dimension::{NewDimension, Refused, placed};
@@ -368,9 +368,10 @@ fn round_size(s: &Session, state: &ModelState, f: &Feature, label: &str, diamete
     for body in state.bodies.iter().filter(|b| !b.body.is_mesh()) {
         let names = naming::face_names(body);
         let made = |face: u32| usize::try_from(face).ok().and_then(|i| names.get(i)).is_some_and(|name| made_by(name) == Some(f.id));
-        let record = body.body.record();
-        let found = record.edges.iter().position(|e| {
-            matches!(e.curve, solidcore_record::brep::Curve::Circle { radius: r, .. } if near(r)) && e.uses.iter().any(|u| made(u.face))
+        let topo = body.body.topology();
+        let found = (0..body.body.edge_count()).position(|e| {
+            matches!(body.body.edge_exact(e), Some((scx_curve::Curve::Circle(c), _)) if near(c.radius().mm()))
+                && topo.edge_uses(e).is_some_and(|mut uses| uses.any(|u| made(u.face)))
         });
         if let Some(index) = found {
             let pick = EdgePick::Index { body: body.name.clone(), index };

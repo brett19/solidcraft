@@ -7,7 +7,7 @@
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::Aabb3;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_kernel::{ExportBody, ExportProduct, StepHeader, box_solid, step_export_products};
 
 use super::run;

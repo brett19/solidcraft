@@ -15,7 +15,7 @@
 //! The points come back in Selig order, so the sketch gets one loop whatever the file's layout.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::{IoError, Result};
 

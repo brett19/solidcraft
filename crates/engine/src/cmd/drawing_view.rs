@@ -44,8 +44,6 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use solidcore_record::Plane;
-use solidcore_record::Vec2;
 use solidcraft_doc::config::RowKey;
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::drawing::balloon::Balloon;
@@ -76,9 +74,11 @@ use solidcraft_geom::paper::{MAX_COORDINATE_MM, MAX_SIDE_MM, Picture};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_io::paper::MAX_PICTURE_DPI;
-use solidcraft_kernel::hlr::Visibility;
+use crate::drawing_view::Visibility;
 use solidcraft_kernel::{affine, planar};
 use solidcraft_render::VisualStyle;
+use solidcraft_values::Plane;
+use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::drawing_view::{

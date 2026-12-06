@@ -2,9 +2,9 @@
 //! 40 × 30 × 20 box at the origin, a cylinder, a sphere and a torus.
 
 use serde_json::Value;
-use solidcore_record::{Plane, Vec3};
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec3};
 
 use crate::Session;
 use crate::view::{construction_axes, construction_planes, construction_points};

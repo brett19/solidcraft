@@ -7,7 +7,7 @@
 //! targets in turn, keeps the end each one moves, and refuses two targets that move the same end
 //! or none that meets the member. It computes no geometric quantity.
 
-use cad_values::{Plane, Vec2, Vec3};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::prism_member as km;
 

@@ -1,8 +1,8 @@
 //! Exact face and edge history: for each face and edge of an operation's result, what it came
 //! from among the operation's operands, recorded by the code that built it (never sampled).
 //!
-//! Indices are positions in a body's record (canonical face and edge order, the order of
-//! [`Body::edges`] and of a mesh's edges). Operand numbers are positions in
+//! Indices are positions in scx's live id order (the order of [`Body::edges`] and of a mesh's
+//! edges). Operand numbers are positions in
 //! the operation's own operand list, which each operation documents. A body made by an
 //! operation carries its history (see [`Body::history`]); [`History::substitute`] composes an
 //! operation with one that made one of its operands.
@@ -15,20 +15,22 @@
 //! history here gives its faces attachments with no attachment code of its own. An operation
 //! that can't should leave its result without one (`Body::without_history`), never guess.
 
-pub use solidcore_record::brep::history::{Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side};
+pub use solidcraft_kernel_api::history::{Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side};
+
+use std::collections::HashMap;
 
 use crate::body::{Body, FaceSource};
+use crate::scx::Ids;
 use crate::{KernelError, Result};
-use solidcore_record::brep::{Brep, Edge, part::Part};
 
-impl From<solidcore_record::brep::history::Failed> for KernelError {
-    fn from(e: solidcore_record::brep::history::Failed) -> KernelError {
+impl From<solidcraft_kernel_api::history::Failed> for KernelError {
+    fn from(e: solidcraft_kernel_api::history::Failed) -> KernelError {
         KernelError::Failed(e.to_string())
     }
 }
 
 /// What a [`History`] needs a kernel body for: the history types belong to
-/// `solidcore_record::brep::history`, so a backend can report them without this crate.
+/// `solidcraft_kernel_api::history`, so a kernel can report them without this crate.
 pub trait BodyHistory {
     /// The history of an operation that keeps every face and edge of its one operand in place
     /// (a rigid move, a rebuild that keeps the topology's order).
@@ -84,55 +86,59 @@ impl BodyHistory for History {
     }
 }
 
-/// The faces each edge separates, in the record's edge order: each face it bounds, once, in the
-/// order of the edge's uses.
-pub fn edge_faces(record: &Brep) -> Vec<Vec<usize>> {
-    record.edges.iter().map(faces_of).collect()
+/// The faces each edge of `body` separates, in id order: each face it bounds, once, in the
+/// order of the edge's fins.
+pub fn edge_faces(body: &scx_brep::Brep) -> Vec<Vec<usize>> {
+    let faces: HashMap<scx_brep::FaceId, usize> = body.faces().enumerate().map(|(i, f)| (f.id(), i)).collect();
+    body.edges()
+        .map(|e| {
+            let mut out: Vec<usize> = Vec::with_capacity(2);
+            for fin in e.fins() {
+                if let Some(&f) = faces.get(&fin.face)
+                    && !out.contains(&f)
+                {
+                    out.push(f);
+                }
+            }
+            out
+        })
+        .collect()
 }
 
-/// The faces one edge separates: each face it bounds, once, in the order of its uses.
-pub(crate) fn faces_of(e: &Edge) -> Vec<usize> {
-    let mut faces: Vec<usize> = Vec::with_capacity(e.uses.len());
-    for u in &e.uses {
-        if !faces.contains(&(u.face as usize)) {
-            faces.push(u.face as usize);
+/// The history of `part`, a part cut from operands (`Brep::part`, which keeps ids: no map) or a
+/// compound joined of them (`Brep::compound`, each operand's ids moved by its map): every face
+/// and edge of the part is its operand's own, kept. `operands`: each operand's ids and its map.
+pub(crate) fn of_part(part: &scx_brep::Brep, operands: &[(&Ids, Option<&scx_brep::IdMap>)]) -> History {
+    let mut faces_at: HashMap<scx_brep::FaceId, (usize, usize)> = HashMap::new();
+    let mut edges_at: HashMap<scx_brep::EdgeId, (usize, usize)> = HashMap::new();
+    for (operand, (ids, map)) in operands.iter().enumerate() {
+        for (i, &f) in ids.faces.iter().enumerate() {
+            if let Some(f) = map.map_or(Some(f), |m| m.face(f)) {
+                faces_at.entry(f).or_insert((operand, i));
+            }
+        }
+        for (i, &e) in ids.edges.iter().enumerate() {
+            if let Some(e) = map.map_or(Some(e), |m| m.edge(e)) {
+                edges_at.entry(e).or_insert((operand, i));
+            }
         }
     }
-    faces
-}
-
-/// The history of a part cut from, or a compound joined of, records numbered one after another
-/// (`counts`: each operand's faces and edges, in order): every face and edge of the part is its
-/// operand's own, kept.
-pub(crate) fn of_part(part: &Part, counts: &[(usize, usize)]) -> History {
-    // Operand and local index of an item numbered across the operands one after another.
-    let locate = |mut i: usize, pick: fn(&(usize, usize)) -> usize| {
-        for (operand, c) in counts.iter().enumerate() {
-            if i < pick(c) {
-                return (operand, i);
-            }
-            i -= pick(c);
-        }
-        (counts.len(), i)
-    };
     let faces = part
-        .faces
-        .iter()
-        .map(|&f| {
-            let (operand, face) = locate(f as usize, |c| c.0);
-            FaceProv { origins: vec![FaceOrigin::Face { operand, face }], change: Change::Kept }
+        .faces()
+        .map(|f| FaceProv {
+            origins: faces_at.get(&f.id()).map(|&(operand, face)| vec![FaceOrigin::Face { operand, face }]).unwrap_or_default(),
+            change: Change::Kept,
         })
         .collect();
     let edges = part
-        .edges
-        .iter()
-        .zip(edge_faces(&part.brep))
-        .map(|(&e, faces)| {
-            let (operand, edge) = locate(e as usize, |c| c.1);
-            EdgeProv { faces, origins: vec![EdgeOrigin::Edge { operand, edge }] }
+        .edges()
+        .zip(edge_faces(part))
+        .map(|(e, faces)| EdgeProv {
+            faces,
+            origins: edges_at.get(&e.id()).map(|&(operand, edge)| vec![EdgeOrigin::Edge { operand, edge }]).unwrap_or_default(),
         })
         .collect();
-    History { operands: counts.len(), faces, edges }
+    History { operands: operands.len(), faces, edges }
 }
 
 #[cfg(test)]

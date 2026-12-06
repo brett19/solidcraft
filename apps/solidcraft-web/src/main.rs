@@ -1864,8 +1864,6 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    // The kernel's fix set, named to solidcore-ops before any call runs on it.
-    solidcraft_engine::kernel::start();
     // Each design's work runs with its own "Certify geometry" (tests and the rig, which never
     // ask, always certify).
     solidcraft_engine::kernel::rigor::follow_designs();

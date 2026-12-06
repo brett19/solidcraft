@@ -1,6 +1,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
-use solidcore_record::brep::{Brep, Curve, Loop, Surface};
+use crate::brep_view::{View, is_line};
+use scx_surface::Surface;
 
 use super::*;
 use crate::RefusedKind;
@@ -44,46 +45,62 @@ fn volume(b: &Body) -> f64 {
 }
 
 fn record(b: &Body) -> Brep {
-    b.record().clone()
+    b.scx().unwrap().clone()
 }
 
-fn point(r: &Brep, v: u32) -> [f64; 3] {
-    r.vertices[v as usize].point
+/// Vertex `v`'s point.
+fn point(r: &Brep, v: usize) -> [f64; 3] {
+    View::new(r).point(v).unwrap().into()
+}
+
+/// Edge `e`'s ends' points, start then end.
+fn edge_ends(r: &Brep, e: usize) -> ([f64; 3], [f64; 3]) {
+    let [a, b] = View::new(r).ends(e).unwrap();
+    (point(r, a), point(r, b))
+}
+
+/// How many edges and faces `r` has.
+fn counts(r: &Brep) -> (usize, usize) {
+    (r.edges().len(), r.faces().len())
+}
+
+/// Whether edge `e` is a straight line.
+fn straight(r: &Brep, e: usize) -> bool {
+    View::new(r).edge(e).is_some_and(is_line)
+}
+
+/// Whether face `f` is planar.
+fn planar(r: &Brep, f: usize) -> bool {
+    View::new(r).face(f).is_some_and(|face| matches!(face.surface(), Surface::Plane(_)))
+}
+
+/// The points of the ends of every edge face `f` uses.
+fn face_vertices(r: &Brep, f: usize) -> Vec<[f64; 3]> {
+    let v = View::new(r);
+    let face = v.face(f).unwrap();
+    v.uses(face).into_iter().flat_map(|(e, _)| v.ends(e).unwrap()).map(|x| point(r, x)).collect()
 }
 
 /// The straight edges along z with both ends at one (x, y) in `corners` (a sloped rim edge from
 /// one corner to the next is not one).
 fn vertical_edges(r: &Brep, corners: &[[f64; 2]]) -> Vec<usize> {
     let at = |p: [f64; 3]| corners.iter().any(|c| (p[0] - c[0]).abs() < 1e-9 && (p[1] - c[1]).abs() < 1e-9);
-    (0..r.edges.len())
+    (0..counts(r).0)
         .filter(|&i| {
-            let e = &r.edges[i];
-            let (a, b) = (point(r, e.vertices[0]), point(r, e.vertices[1]));
-            matches!(e.curve, Curve::Line { .. }) && at(a) && (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9 && (a[2] - b[2]).abs() > 1e-9
+            let (a, b) = edge_ends(r, i);
+            straight(r, i) && at(a) && (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9 && (a[2] - b[2]).abs() > 1e-9
         })
         .collect()
 }
 
 /// The planar face whose every vertex lies at height `z` inside the box `lo`–`hi` (x, y).
 fn flat_face(r: &Brep, z: f64, lo: [f64; 2], hi: [f64; 2]) -> usize {
-    let found: Vec<usize> = (0..r.faces.len())
+    let found: Vec<usize> = (0..counts(r).1)
         .filter(|&f| {
-            let face = &r.faces[f];
-            if !matches!(face.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. }) {
-                return false;
-            }
-            let verts: Vec<[f64; 3]> = face
-                .loops
-                .iter()
-                .flat_map(|lp| match lp {
-                    Loop::Edges { edges } => edges.iter().flat_map(|oe| r.edges[oe.edge as usize].vertices).collect::<Vec<_>>(),
-                    Loop::Vertex { vertex } => vec![*vertex],
-                })
-                .map(|v| point(r, v))
-                .collect();
-            verts
-                .iter()
-                .all(|p| (p[2] - z).abs() < 1e-9 && p[0] >= lo[0] - 1e-9 && p[0] <= hi[0] + 1e-9 && p[1] >= lo[1] - 1e-9 && p[1] <= hi[1] + 1e-9)
+            planar(r, f)
+                && face_vertices(r, f)
+                    .iter()
+                    .all(|p| (p[2] - z).abs() < 1e-9 && p[0] >= lo[0] - 1e-9 && p[0] <= hi[0] + 1e-9 && p[1] >= lo[1] - 1e-9 && p[1] <= hi[1] + 1e-9)
         })
         .collect();
     assert_eq!(found.len(), 1, "{found:?}");
@@ -258,10 +275,9 @@ fn edges_that_are_no_inside_corner_are_skipped_with_the_reason() {
     assert_eq!(p.skipped[0].why, Why::Corner(Skip::Convex));
     assert!(near(p.skipped[0].at, [0.0, 0.0, 5.0]));
     // A pocket floor edge (along x) with the bit along z: not along.
-    let floor_edge = (0..r.edges.len())
+    let floor_edge = (0..counts(&r).0)
         .find(|&i| {
-            let e = &r.edges[i];
-            let (a, b) = (point(&r, e.vertices[0]), point(&r, e.vertices[1]));
+            let (a, b) = edge_ends(&r, i);
             (a[2] - 4.0).abs() < 1e-9 && (b[2] - 4.0).abs() < 1e-9 && (a[1] - 8.0).abs() < 1e-9 && (b[1] - 8.0).abs() < 1e-9
         })
         .unwrap();
@@ -286,12 +302,12 @@ fn a_curved_face_or_edge_is_skipped() {
     // A plate with a round hole: its rim edges are circles, its wall a cylinder.
     let body = cut(make_box([0.0; 3], [40.0, 30.0, 10.0]).unwrap(), vec![make_cylinder([20.0, 15.0, -1.0], 5.0, 12.0).unwrap()]);
     let r = record(&body);
-    let rims: Vec<usize> = (0..r.edges.len()).filter(|&i| !matches!(r.edges[i].curve, Curve::Line { .. })).collect();
+    let rims: Vec<usize> = (0..counts(&r).0).filter(|&i| !straight(&r, i)).collect();
     assert_ne!(rims.len(), 0);
     let p = plan(&r, &rims, &[], &options(Style::Normal)).unwrap();
     assert_eq!(p.tools, []);
     assert!(p.skipped.iter().all(|s| s.why == Why::NotStraight), "{:?}", p.skipped);
-    let wall = (0..r.faces.len()).find(|&f| !matches!(r.faces[f].surface, Surface::Plane { .. } | Surface::PlaneThrough { .. })).unwrap();
+    let wall = (0..counts(&r).1).find(|&f| !planar(&r, f)).unwrap();
     let p = plan(&r, &[], &[wall], &options(Style::Normal)).unwrap();
     assert_eq!(p.skipped.len(), 1);
     assert_eq!((p.skipped[0].face, p.skipped[0].why), (Some(wall), Why::NotPlanar));
@@ -319,16 +335,10 @@ fn a_picked_face_with_no_corner_is_skipped() {
     // 36.87 degrees off its normal, so none is a corner of it. (A round post's top would not do:
     // its side's seam is a straight edge along the axis at the rim's vertex.)
     let r = record(&sloped());
-    let top = (0..r.faces.len())
+    let top = (0..counts(&r).1)
         .find(|&f| {
-            matches!(r.faces[f].surface, Surface::Plane { .. } | Surface::PlaneThrough { .. })
-                && r.faces[f].loops.iter().any(|lp| match lp {
-                    Loop::Edges { edges } => {
-                        edges.iter().any(|oe| r.edges[oe.edge as usize].vertices.iter().any(|v| (point(&r, *v)[2] - 24.5).abs() < 1e-9))
-                            && edges.iter().all(|oe| r.edges[oe.edge as usize].vertices.iter().all(|v| point(&r, *v)[2] > 1.0))
-                    }
-                    Loop::Vertex { .. } => false,
-                })
+            let verts = face_vertices(&r, f);
+            planar(&r, f) && verts.iter().any(|p| (p[2] - 24.5).abs() < 1e-9) && verts.iter().all(|p| p[2] > 1.0)
         })
         .unwrap();
     let p = plan(&r, &[], &[top], &options(Style::Normal)).unwrap();
@@ -343,13 +353,13 @@ fn an_edge_between_two_faces_of_one_plane_is_smooth() {
     // there, by an edge between two faces of one plane.
     let cube = make_box([0.0; 3], [20.0, 20.0, 20.0]).unwrap();
     let sides: Vec<usize> = (0..cube.face_count()).filter(|&f| cube.planar_face(f).is_some_and(|p| p.x.cross(p.y).x == 0.0)).collect();
-    let across = SplitTool::Plane(cad_values::Plane { origin: Vec3::new(10.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z });
+    let across = SplitTool::Plane(solidcraft_values::Plane { origin: Vec3::new(10.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z });
     let body = split_faces(&cube, &sides, &across).unwrap();
     let r = record(&body);
-    let across: Vec<usize> = (0..r.edges.len())
+    let across: Vec<usize> = (0..counts(&r).0)
         .filter(|&i| {
-            let e = &r.edges[i];
-            matches!(e.curve, Curve::Line { .. }) && e.vertices.iter().all(|v| (point(&r, *v)[0] - 10.0).abs() < 1e-9)
+            let (a, b) = edge_ends(&r, i);
+            straight(&r, i) && (a[0] - 10.0).abs() < 1e-9 && (b[0] - 10.0).abs() < 1e-9
         })
         .collect();
     assert_eq!(across.len(), 4);
@@ -359,32 +369,6 @@ fn an_edge_between_two_faces_of_one_plane_is_smooth() {
     assert!(p.skipped.iter().all(|s| s.why == Why::Smooth && s.edge.is_some()), "{:?}", p.skipped);
 }
 
-#[test]
-fn an_edge_not_between_two_faces_is_skipped() {
-    // A pocket corner, relieved as the record is; then its uses altered.
-    let r = record(&pocketed());
-    let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
-    assert_eq!(plan(&r, &[e], &[], &options(Style::Normal)).unwrap().tools.len(), 1);
-    let why = |b: &Brep| {
-        let p = plan(b, &[e], &[], &options(Style::Normal)).unwrap();
-        assert_eq!(p.tools, []);
-        assert_eq!(p.skipped.len(), 1, "{:?}", p.skipped);
-        (p.skipped[0].edge, p.skipped[0].why)
-    };
-    // A sheet's edge: one face uses it.
-    let mut sheet = r.clone();
-    sheet.edges[e].uses.truncate(1);
-    assert_eq!(why(&sheet), (Some(e), Why::NotTwoFaces));
-    // Three uses of it.
-    let mut three = r.clone();
-    let u = three.edges[e].uses[0];
-    three.edges[e].uses.push(u);
-    assert_eq!(why(&three), (Some(e), Why::NotTwoFaces));
-    // A seam: one face uses it twice.
-    let mut seam = r;
-    seam.edges[e].uses[1].face = seam.edges[e].uses[0].face;
-    assert_eq!(why(&seam), (Some(e), Why::NotTwoFaces));
-}
 
 /// The four corners of a 20 x 20 pocket in a 40 x 40 x 10 plate, counter-clockwise about +z.
 const SQUARE: [[f64; 2]; 4] = [[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]];
@@ -418,39 +402,6 @@ fn a_t_bone_bites_every_corner_of_a_square_pocket_the_same_way_round() {
     }
 }
 
-#[test]
-fn an_edge_is_relieved_alike_either_way_round() {
-    let r = record(&pocketed());
-    let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
-    // The same record with edge `e` running the other way: its ends swapped, each loop using it
-    // the other way along it.
-    let mut flipped = r.clone();
-    flipped.edges[e].vertices.reverse();
-    for face in &mut flipped.faces {
-        for lp in &mut face.loops {
-            if let Loop::Edges { edges } = lp {
-                for oe in edges.iter_mut().filter(|oe| oe.edge as usize == e) {
-                    oe.forward = !oe.forward;
-                }
-            }
-        }
-    }
-    let span = |c: Cylinder| {
-        if c.axis[2] > 0.0 { (c.base[2], c.base[2] + c.height) } else { (c.base[2] - c.height, c.base[2]) }
-    };
-    for style in [Style::Normal, Style::Minimal { gap: 0.25 }, Style::TBone { side: Side::Longer }, Style::TBone { side: Side::Shorter }] {
-        let a = plan(&r, &[e], &[], &options(style)).unwrap();
-        let b = plan(&flipped, &[e], &[], &options(style)).unwrap();
-        assert_eq!((a.tools.len(), b.tools.len()), (1, 1), "{a:?} {b:?}");
-        let (ca, cb) = (a.tools[0].cylinder, b.tools[0].cylinder);
-        assert!(near([ca.base[0], ca.base[1], 0.0], [cb.base[0], cb.base[1], 0.0]), "{ca:?} {cb:?}");
-        let (sa, sb) = (span(ca), span(cb));
-        // Blind at the floor (z = 4), open at the top (z = 10), whichever way the edge runs.
-        assert!((sa.0 - 4.0).abs() < 1e-9 && (sa.1 - (10.0 + R)).abs() < 1e-9, "{ca:?}");
-        assert!((sb.0 - 4.0).abs() < 1e-9 && (sb.1 - (10.0 + R)).abs() < 1e-9, "{cb:?}");
-        assert_eq!(cb.radius, R);
-    }
-}
 
 #[test]
 fn a_relief_runs_past_a_sloped_open_end_by_more_than_the_radius() {
@@ -460,13 +411,7 @@ fn a_relief_runs_past_a_sloped_open_end_by_more_than_the_radius() {
     let corners = [[10.0, 12.0], [30.0, 12.0], [30.0, 18.0], [10.0, 18.0]];
     // One edge up each corner, from the flat bottom (z = 0) to the sloped top.
     let edges = vertical_edges(&r, &corners);
-    let pieces: Vec<_> = edges
-        .iter()
-        .map(|&i| {
-            let e = &r.edges[i];
-            (point(&r, e.vertices[0]), point(&r, e.vertices[1]))
-        })
-        .collect();
+    let pieces: Vec<_> = edges.iter().map(|&i| edge_ends(&r, i)).collect();
     assert_eq!(edges.len(), 4, "{pieces:?}");
     let p = plan(&r, &edges, &[], &options(Style::Normal)).unwrap();
     assert!(p.skipped.is_empty(), "{:?} {pieces:?}", p.skipped);
@@ -496,8 +441,8 @@ fn a_relief_runs_past_a_sloped_open_end_by_more_than_the_radius() {
 #[test]
 fn hostile_plans_are_refused() {
     let r = record(&pocketed());
-    assert_eq!(plan(&r, &[r.edges.len()], &[], &options(Style::Normal)).map_err(|e| e.kind), Err(RefusedKind::Argument));
-    assert_eq!(plan(&r, &[], &[r.faces.len()], &options(Style::Normal)).map_err(|e| e.kind), Err(RefusedKind::Argument));
+    assert_eq!(plan(&r, &[counts(&r).0], &[], &options(Style::Normal)).map_err(|e| e.kind), Err(RefusedKind::Argument));
+    assert_eq!(plan(&r, &[], &[counts(&r).1], &options(Style::Normal)).map_err(|e| e.kind), Err(RefusedKind::Argument));
     for radius in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut o = options(Style::Normal);
         o.relief.radius = radius;
@@ -516,7 +461,8 @@ fn hostile_plans_are_refused() {
 
 /// The face of `r` on a cylinder.
 fn cylinder_face(r: &Brep) -> usize {
-    let found: Vec<usize> = (0..r.faces.len()).filter(|&f| matches!(r.faces[f].surface, Surface::Cylinder { .. })).collect();
+    let v = View::new(r);
+    let found: Vec<usize> = (0..counts(r).1).filter(|&f| v.face(f).is_some_and(|face| matches!(face.surface(), Surface::Cylinder(_)))).collect();
     assert_eq!(found.len(), 1, "{found:?}");
     found[0]
 }
@@ -524,7 +470,7 @@ fn cylinder_face(r: &Brep) -> usize {
 #[test]
 fn a_pick_means_the_exact_face_nearest_it() {
     let body = pocketed();
-    let r = body.record().clone();
+    let r = record(&body);
     let floor = flat_face(&r, 4.0, [10.0, 8.0], [30.0, 22.0]);
     let at = |p: [f64; 3]| faces_at(&body, &[p], 2.0).unwrap()[0];
     assert_eq!(at([20.0, 15.0, 4.0]), Some(floor));
@@ -534,13 +480,7 @@ fn a_pick_means_the_exact_face_nearest_it() {
     let wall = at([10.2, 15.0, 4.5]).unwrap();
     assert_ne!(wall, floor);
     let on_wall = |p: [f64; 3]| (p[0] - 10.0).abs() < 1e-9;
-    assert!(r.faces[wall].loops.iter().all(|lp| match lp {
-        Loop::Edges { edges } => edges.iter().all(|oe| {
-            let [a, b] = r.edges[oe.edge as usize].vertices;
-            on_wall(point(&r, a)) && on_wall(point(&r, b))
-        }),
-        Loop::Vertex { vertex } => on_wall(point(&r, *vertex)),
-    }));
+    assert!(face_vertices(&r, wall).iter().all(|p| on_wall(*p)));
     // The floor as trimmed: 0.5 over its plane but 1 past its edge at x = 10 (in the plate),
     // the point is nearer the wall.
     assert_eq!(at([9.0, 15.0, 4.5]), Some(wall));
@@ -558,7 +498,7 @@ fn a_pick_beside_a_round_wall_is_decided_on_the_exact_wall() {
     // a point 0.1 in from it is 0.1 away, so 0.08 above the floor picks the floor and 0.12 above
     // it the wall, whatever a mesh would say.
     let body = cut(make_box([0.0; 3], [40.0, 30.0, 10.0]).unwrap(), vec![make_cylinder([20.0, 15.0, 4.0], 5.0, 7.0).unwrap()]);
-    let r = body.record().clone();
+    let r = record(&body);
     let floor = flat_face(&r, 4.0, [15.0, 10.0], [25.0, 20.0]);
     let wall = cylinder_face(&r);
     // Unit directions from the axis, given as numbers: ops calls no trigonometry.

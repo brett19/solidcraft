@@ -32,11 +32,10 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::Curve as RecordCurve;
 use solidcraft_kernel::curves as curve;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_kernel::{Body, BoolOp, KernelError, affine, box_solid, transform_matrix};
+use solidcraft_values::Vec3;
 
 use crate::weld_seam::{SeamPiece, SeamRefusal, seam_site};
 use crate::weld_spot::{
@@ -393,8 +392,11 @@ impl Laid {
                 let ro = self.radii()[3];
                 let arc =
                     curve::arc_through([plane.at(-ro, face + sense * rim), plane.at(0.0, face + sense * middle), plane.at(ro, face + sense * rim)])?;
-                let (ta, za) = where_at(&arc, plane, a, face, sense, self.tol)?;
-                let (tb, zb) = where_at(&arc, plane, b, face, sense, self.tol)?;
+                let Some(end) = crate::scx_values::arc_end(&arc, plane.at(ro, face + sense * rim)) else {
+                    return bad("a dish whose arc has no end");
+                };
+                let (ta, za) = where_at(&arc, end, plane, a, face, sense, self.tol)?;
+                let (tb, zb) = where_at(&arc, end, plane, b, face, sense, self.tol)?;
                 curves.push(line(b, face, b, zb));
                 curves.extend(profiles::curve_pieces(&arc, [ta.min(tb), ta.max(tb)])?);
                 curves.push(line(a, za, a, face));
@@ -411,13 +413,14 @@ fn across(r: [f64; 4], k: usize) -> Vec<(f64, f64)> {
 }
 
 /// The parameter and height (off the faying face, along Z) where the dish arc `arc` crosses the
-/// line at `s` across `plane`, found from the face at `face` out along `sense`.
-fn where_at(arc: &RecordCurve, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
-    let found = curve::closest_to_ray(arc, plane.at(s, face), [0.0, 0.0, sense], tol)?;
-    let Some(p) = found.filter(|p| p.distance <= tol) else {
+/// line at `s` across `plane`, found from the face at `face` out along `sense`; the arc runs from
+/// 0 to `end`.
+fn where_at(arc: &scx_curve::Curve, end: f64, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
+    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), [0.0, 0.0, sense], tol).map_err(curve::CurveRefused)?;
+    if distance > tol {
         return bad("a dish whose height at a zone's edge was not found");
-    };
-    Ok((p.parameter, p.point[2]))
+    }
+    Ok((t, point[2]))
 }
 
 /// Where a projection weld sits: what [`ProjectionWeld`] needs, and the faces it was read from.

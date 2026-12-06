@@ -20,7 +20,7 @@ use solidcraft_doc::{
 };
 use solidcraft_geom::Mesh;
 use solidcraft_geom::inertia::principal;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{IoError, Result, export_mesh_noted, stl_binary, weld, weld_eps};
 

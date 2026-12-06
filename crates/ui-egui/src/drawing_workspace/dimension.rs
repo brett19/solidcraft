@@ -19,8 +19,8 @@ use solidcraft_engine::{
     drawing_scene,
     geom::{Seg2Geom, Vec2Geom},
 };
-use solidcraft_kernel::api::record::{Seg2, Vec2};
-use solidcraft_kernel::hlr::Source;
+use solidcraft_kernel::api::{Seg2, Vec2};
+use solidcraft_engine::drawing_view::Source;
 use solidcraft_theme::Tokens;
 
 use super::close_panel;
@@ -594,7 +594,7 @@ pub(crate) fn picked_shapes(app: &SolveApp) -> Vec<Shape> {
 
 #[cfg(test)]
 mod tests {
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_kernel::api::Vec3;
 
     use super::*;
 

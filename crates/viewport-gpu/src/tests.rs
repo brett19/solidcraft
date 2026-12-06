@@ -1,6 +1,59 @@
-use cad_values::Vec3;
+use std::sync::Arc;
+
+use scx_num::budget::{Budget, Stop};
+use scx_num::units::{Length, Resolution};
+use scx_num::vector2d::Point2;
+use scx_num::vector3d::{Point3, Vec3};
+use scx_nurbs::KnotVector;
+use scx_nurbs_surface::{Net, NurbsSurface};
 
 use super::*;
+
+/// The plan of a body with no faces: one to add surfaces and faces to by hand (a plan has no
+/// other public constructor).
+fn empty_plan() -> TessPlan {
+    let doc = scx_brep::Document::with_resolution(Resolution::DEFAULT);
+    let (body, _) = ok(scx_brep::Draft::new().finish(&doc));
+    let spec = ok(scx_tess::TessSpec::new(Length::from_mm(0.01), Resolution::DEFAULT));
+    ok(scx_tess::display_plan(&body, &spec, &mut Budget::unlimited(), &Stop::new())).0
+}
+
+/// Every id its own index: a body whose faces and edges have no gaps.
+const SAME: [u32; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+/// `plan` numbered as a body with no gaps numbers it.
+fn numbered(plan: &TessPlan) -> NumberedPlan<'_> {
+    NumberedPlan { plan, faces: &SAME, edges: &SAME }
+}
+
+/// Face `id`'s share of a plan on `surface`, at the parameters `uv`.
+fn face_plan(id: u32, surface: Option<u32>, uv: &[[f64; 2]]) -> scx_tess::FacePlan {
+    scx_tess::FacePlan {
+        face: scx_brep::FaceId::from_raw(id),
+        surface,
+        uv: uv.iter().map(|&[u, v]| Point2::new(u, v)).collect(),
+        index: Vec::new(),
+        fixed: Vec::new(),
+        normals: Vec::new(),
+        flip: false,
+        triangles: Vec::new(),
+        poles: Vec::new(),
+        gap: Length::ZERO,
+    }
+}
+
+/// The plane `origin + u x + v y` through the origin.
+fn xy_plane() -> PlanSurface {
+    PlanSurface::Plane { origin: Point3::new(0.0, 0.0, 0.0), du: Vec3::new(1.0, 0.0, 0.0), dv: Vec3::new(0.0, 1.0, 0.0) }
+}
+
+/// The bilinear patch on `[0, 1]²` with corners `c`, u fastest (`c[j·2 + i]` at `(i, j)`).
+fn bilinear(c: [[f64; 3]; 4]) -> PlanSurface {
+    let knots = || ok(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]));
+    // scx's net is u outer.
+    let net = ok(Net::new(2, 2, vec![c[0], c[2], c[1], c[3]]));
+    PlanSurface::Nurbs { net: Arc::new(ok(NurbsSurface::new(knots(), knots(), net, None))), closed: [false, false] }
+}
 
 /// The GPU, or `None` with a note when the machine has no adapter (CI runners without a GPU),
 /// unless a GPU is required ([`test_env`]). A device that cannot build the pipeline fails the
@@ -132,12 +185,12 @@ fn the_hlsl_for_fxc_has_no_arrays_fxc_must_unroll_loops_for() {
 
 fn check_empty_tessellation(gpu: &TessGpu, plan: &TessPlan) {
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let evaluated = ok(gpu.evaluate(plan));
+    let evaluated = ok(gpu.evaluate(numbered(plan)));
     assert!(evaluated.positions.is_empty());
     assert!(evaluated.normals.is_empty());
     assert!(evaluated.triangles.is_empty());
 
-    let mesh = ok(gpu.prepare(plan));
+    let mesh = ok(gpu.prepare(numbered(plan)));
     assert_eq!(mesh.vertex_count, 0);
     assert_eq!(mesh.index_count, 0);
     assert!(mesh._inputs[1].size() >= std::mem::size_of::<[u32; SURFACE_WORDS]>() as u64);
@@ -154,44 +207,28 @@ fn check_empty_tessellation(gpu: &TessGpu, plan: &TessPlan) {
 #[test]
 fn tessellation_without_vertices_does_not_dispatch() {
     let Some(gpu) = gpu() else { return };
-    let plan = TessPlan {
-        surfaces: vec![EvalSurface::Plane {
-            origin: solidcore_tess::vec3(Vec3::ZERO),
-            du: solidcore_tess::vec3(Vec3::X),
-            dv: solidcore_tess::vec3(Vec3::Y),
-        }],
-        faces: vec![solidcore_tess::FacePlan { surface: Some(0), ..Default::default() }],
-        ..Default::default()
-    };
+    let mut plan = empty_plan();
+    plan.surfaces = vec![xy_plane()];
+    plan.faces = vec![face_plan(0, Some(0), &[])];
     check_empty_tessellation(&gpu, &plan);
 }
 
 #[test]
 fn tessellation_without_surfaces_does_not_dispatch() {
     let Some(gpu) = gpu() else { return };
-    check_empty_tessellation(&gpu, &TessPlan::default());
+    check_empty_tessellation(&gpu, &empty_plan());
 }
 
 #[test]
 fn a_regular_nurbs_patch_keeps_its_normal_with_nearly_parallel_tangents() {
     let Some(gpu) = gpu() else { return };
-    let mut plan = TessPlan::default();
+    let mut plan = empty_plan();
     for rise in [5e-7, 1e-24] {
         let surface = plan.surfaces.len() as u32;
-        plan.surfaces.push(EvalSurface::nurbs(
-            [1, 1],
-            [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
-            [2, 2],
-            vec![[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0], [1.0, 0.0, rise, 1.0], [2.0, 0.0, rise, 1.0]],
-        ));
-        plan.faces.push(solidcore_tess::FacePlan {
-            face: surface,
-            surface: Some(surface),
-            uv: vec![[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]],
-            ..Default::default()
-        });
+        plan.surfaces.push(bilinear([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, rise], [2.0, 0.0, rise]]));
+        plan.faces.push(face_plan(surface, Some(surface), &[[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]));
     }
-    let mesh = ok(gpu.evaluate(&plan));
+    let mesh = ok(gpu.evaluate(numbered(&plan)));
     assert_eq!(mesh.normals.len(), 6);
     for normal in mesh.normals {
         assert!(normal.x.abs() < 1e-5 && (normal.y + 1.0).abs() < 1e-5 && normal.z.abs() < 1e-5, "{normal:?}");
@@ -201,47 +238,47 @@ fn a_regular_nurbs_patch_keeps_its_normal_with_nearly_parallel_tangents() {
 #[test]
 fn a_regular_boundary_normal_survives_large_inward_spacing() {
     let Some(gpu) = gpu() else { return };
-    let mut plan = TessPlan::default();
+    let mut plan = empty_plan();
     for offset in [0.0, 1e6] {
         let id = plan.surfaces.len() as u32;
-        plan.surfaces.push(EvalSurface::nurbs(
-            [1, 1],
-            [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
-            [2, 2],
-            vec![[offset, 0.0, 0.0, 1.0], [offset + 1.0, 0.0, 0.0, 1.0], [offset, 1.0, 0.0, 1.0], [offset + 1.0, 1.0, 1e6, 1.0]],
-        ));
-        plan.faces.push(solidcore_tess::FacePlan { face: id, surface: Some(id), uv: vec![[0.0, 0.0]], ..Default::default() });
+        plan.surfaces.push(bilinear([[offset, 0.0, 0.0], [offset + 1.0, 0.0, 0.0], [offset, 1.0, 0.0], [offset + 1.0, 1.0, 1e6]]));
+        plan.faces.push(face_plan(id, Some(id), &[[0.0, 0.0]]));
     }
-    let mesh = ok(gpu.evaluate(&plan));
+    let mesh = ok(gpu.evaluate(numbered(&plan)));
     assert_eq!(mesh.normals.len(), 2);
     for normal in mesh.normals {
         assert!(normal.x.abs() < 1e-6 && normal.y.abs() < 1e-6 && (normal.z - 1.0).abs() < 1e-6, "{normal:?}");
     }
 }
 
+/// A face the body does not number (an id with no live face) is left out of the packing.
+#[test]
+fn a_face_the_body_does_not_number_is_left_out() {
+    let mut plan = empty_plan();
+    plan.surfaces = vec![xy_plane()];
+    plan.faces = vec![face_plan(0, Some(0), &[[0.0, 0.0]]), face_plan(1, Some(0), &[[1.0, 0.0], [0.0, 1.0]])];
+    let faces = [u32::MAX, 0];
+    let packed = ok(PackedPlans::of(&[NumberedPlan { plan: &plan, faces: &faces, edges: &[] }]));
+    assert_eq!(packed.count, 2);
+}
+
 #[test]
 fn plan_validation_matches_the_packing_refusals() {
-    let plan = TessPlan {
-        surfaces: vec![EvalSurface::Plane {
-            origin: solidcore_tess::vec3(Vec3::ZERO),
-            du: solidcore_tess::vec3(Vec3::X),
-            dv: solidcore_tess::vec3(Vec3::Y),
-        }],
-        faces: vec![solidcore_tess::FacePlan { face: 7, surface: Some(0), ..Default::default() }],
-        ..Default::default()
-    };
-    assert!(validate_plan(&plan).is_ok());
-    assert!(PackedPlans::of(&[&plan]).is_ok());
+    let mut plan = empty_plan();
+    plan.surfaces = vec![xy_plane()];
+    plan.faces = vec![face_plan(7, Some(0), &[])];
+    assert!(validate_plan(numbered(&plan)).is_ok());
+    assert!(PackedPlans::of(&[numbered(&plan)]).is_ok());
     for reason in ["pole", "fixed", "missing surface"] {
         let mut refused = plan.clone();
         let face = &mut refused.faces[0];
         match reason {
-            "pole" => face.poles.push(solidcore_tess::PoleNode { node: 0, rule: solidcore_tess::PoleRule::Averaged }),
+            "pole" => face.poles.push(scx_tess::PoleNode { node: 0, rule: scx_tess::PoleRule::Averaged }),
             "fixed" => face.surface = None,
             _ => face.surface = Some(1),
         }
-        let check = validate_plan(&refused).unwrap_err();
-        let packed = PackedPlans::of(&[&refused]).unwrap_err();
+        let check = validate_plan(numbered(&refused)).unwrap_err();
+        let packed = PackedPlans::of(&[numbered(&refused)]).unwrap_err();
         assert_eq!(check.to_string(), packed.to_string(), "{reason}");
         match reason {
             "pole" => assert!(matches!(check, GpuError::PoleNodes { face: 7 })),

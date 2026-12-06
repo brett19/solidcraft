@@ -1,26 +1,29 @@
 //! A dome on a planar face of a body (#19532): the face raised along its outward normal into a
-//! cap. The cap is built and sewn onto the body by solidcore-ops (`solidcore_ops::dome`); here
-//! its refusals become the kernel's own error.
+//! cap, by `scx_local::dome`; its refusals become the kernel's own error.
 
-use std::collections::BTreeSet;
+use scx_num::units::Length;
 
 use crate::body::Body;
+use crate::scx::{made, with_cx};
 use crate::{DomeShape, KernelError, Result};
 
-/// The dome of `height` on face `face` of `b` (a face index of the body's record): `shape` is
-/// the cap's shape, and `reverse` would cut it into the body (refused until it is built).
+/// The dome of `height` on face `face` of `b` (a face index of the body): `shape` is the cap's
+/// way and meridian, and `reverse` turns that way round (inward is refused until scx builds it).
 ///
 /// # Errors
 /// [`KernelError::Dome`] for a face or height the dome cannot take; [`KernelError::Failed`] when
 /// the kernel cannot take the body or the result does not close.
 pub fn dome(b: &Body, face: usize, height: f64, shape: DomeShape, reverse: bool) -> Result<Body> {
     b.require_brep("dome")?;
-    let form = b.ops_body().ok_or_else(|| KernelError::Failed("dome: the kernel could not take the body".into()))?;
-    let (ops, order) = &*form;
-    let (raised, edit) = solidcore_ops::dome::dome_with_history(ops, order, face, height, shape, reverse).map_err(|e| match e {
-        solidcore_ops::Error::Dome(refusal) => KernelError::Dome(refusal),
+    let id = b.face_id(face)?;
+    let how = match (shape, reverse) {
+        (DomeShape::Outward(p), true) => DomeShape::Inward(p),
+        (DomeShape::Inward(p), true) => DomeShape::Outward(p),
+        (shape, false) => shape,
+    };
+    let done = with_cx(|cx| scx_local::dome(b.scx()?, id, Length::from_mm(height), how, cx).map_err(|e| match e {
+        scx_local::LocalError::Refused(scx_local::LocalRefusal::Dome(refusal)) => KernelError::Dome(refusal),
         e => KernelError::Failed(format!("dome: {e}")),
-    })?;
-    let (record, _) = raised.to_record().map_err(|e| KernelError::Failed(format!("dome: {e}")))?;
-    crate::record::body_from_ops_edit(record, edit, &BTreeSet::new(), b)
+    }))?;
+    Ok(Body::held(made(done.body, &done.changes, &[b.scx_held()?])?))
 }

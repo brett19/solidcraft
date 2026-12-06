@@ -5,24 +5,37 @@
 //! one from both sides. The answer itself comes from the exact geometry. Near the nearest mesh
 //! points, each body offers the face there and the edges of that face that pass close by; the
 //! points are moved in turn to the nearest point of one feature from the other (alternating
-//! projection) until they settle, on analytic surfaces in closed form, on other surfaces through
-//! the record's point inversion ([`SurfaceEval::project`]) and on curves by a bracketed search of
-//! the record curve's own points. A point that settles off its face (past the
-//! face's boundary) is dropped: the face's edges, offered too, then carry the minimum.
+//! projection) until they settle, on surfaces by scx's point inversion and on edges by
+//! `scx_bodyq::closest_to_point`. A point that settles off its face (past the face's boundary)
+//! is dropped: the face's edges, offered too, then carry the minimum. The named measurements
+//! ([`edges_closest`] and the rest) are scx_bodyq's contact searches.
 
 use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::Curve;
-use solidcraft_geom::brep::eval::{CurveEval, SurfaceEval};
+use scx_brep::{Brep, EdgeId, EdgeShape, FaceId};
+use scx_num::budget::Budget;
+use scx_num::extent1d::Extent1d;
+use scx_num::vector2d::Point2;
+use scx_num::vector3d::Point3;
 use solidcraft_geom::mesh_distance::{MeshClosest, TriangleSet};
 use solidcraft_geom::{Aabb3, Mesh};
+use solidcraft_values::Vec3;
 
 use crate::body::{Body, PointClass};
-use crate::surface_kind::{FaceSurface, surface_of};
 use crate::{KernelError, Result, guard};
+
+/// Work for one scx query.
+const WORK: u64 = 1 << 28;
+
+fn p3(v: Vec3) -> Point3 {
+    crate::scx::point([v.x, v.y, v.z])
+}
+
+fn v3(p: Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
 
 /// The minimum distance between two bodies and the points where it is reached.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,9 +61,8 @@ pub struct DistanceShape<'a> {
     mesh_transform: Option<[[f64; 4]; 4]>,
     set: TriangleSet,
     chord: f64,
-    faces: OnceLock<Vec<OnceLock<Option<SurfaceEval>>>>,
-    edges: OnceLock<Vec<OnceLock<Option<(CurveEval, [f64; 2])>>>>,
-    surfaces: OnceLock<Vec<OnceLock<Option<FaceSurface>>>>,
+    /// The body's scx ids in its face and edge order, read once an exact query runs.
+    ids: OnceLock<Option<(Vec<FaceId>, Vec<EdgeId>)>>,
 }
 
 /// Most face pairs near the nearest mesh points whose exact distance is worked out.
@@ -75,7 +87,7 @@ impl<'a> DistanceShape<'a> {
 
     /// Creates a [`DistanceShape`] from a prebuilt [`TriangleSet`] (for example one built fallibly
     /// in world coordinates from a shared definition mesh and rigid placement `mesh_transform`).
-    /// Does not touch `body.record()` until an exact face or edge query runs.
+    /// Does not read the body's B-rep until an exact face or edge query runs.
     pub fn with_triangle_set(
         body: &'a Body,
         mesh: &'a Mesh,
@@ -84,7 +96,7 @@ impl<'a> DistanceShape<'a> {
         chord: f64,
     ) -> DistanceShape<'a> {
         let chord = if chord.is_finite() && chord > 0.0 { chord } else { 0.0 };
-        DistanceShape { body, mesh, mesh_transform, set, chord, faces: OnceLock::new(), edges: OnceLock::new(), surfaces: OnceLock::new() }
+        DistanceShape { body, mesh, mesh_transform, set, chord, ids: OnceLock::new() }
     }
 
     /// The box around the body: its mesh's, grown by the chord tolerance.
@@ -97,12 +109,12 @@ impl<'a> DistanceShape<'a> {
         self.set.bounds()
     }
 
-    /// Rough heap footprint of this shape's triangle hierarchy and lazy evaluator tables in bytes.
+    /// Rough heap footprint of this shape's triangle hierarchy and id tables in bytes.
     pub fn estimated_bytes(&self) -> usize {
-        let face_slots = self.faces.get().map_or(0, |v| v.capacity().saturating_mul(std::mem::size_of::<OnceLock<Option<SurfaceEval>>>()));
-        let edge_slots = self.edges.get().map_or(0, |v| v.capacity().saturating_mul(std::mem::size_of::<OnceLock<Option<(CurveEval, [f64; 2])>>>()));
-        let surf_slots = self.surfaces.get().map_or(0, |v| v.capacity().saturating_mul(std::mem::size_of::<OnceLock<Option<FaceSurface>>>()));
-        self.set.estimated_bytes().saturating_add(face_slots).saturating_add(edge_slots).saturating_add(surf_slots)
+        let ids = self.ids.get().and_then(Option::as_ref).map_or(0, |(f, e)| {
+            f.capacity().saturating_mul(std::mem::size_of::<FaceId>()).saturating_add(e.capacity().saturating_mul(std::mem::size_of::<EdgeId>()))
+        });
+        self.set.estimated_bytes().saturating_add(ids)
     }
 
     /// How far the mesh may lie from the faces (mm).
@@ -115,35 +127,31 @@ impl<'a> DistanceShape<'a> {
         self.set.closest(&other.set, limit)
     }
 
-    fn face_eval(&self, face: usize) -> Option<&SurfaceEval> {
-        let slots = self.faces.get_or_init(|| (0..self.body.face_count()).map(|_| OnceLock::new()).collect());
-        slots.get(face)?.get_or_init(|| self.body.record().faces.get(face).and_then(|f| SurfaceEval::new(f.parameters()).ok())).as_ref()
+    fn brep(&self) -> Option<&Brep> {
+        self.body.scx().ok()
     }
 
-    fn edge_eval(&self, edge: usize) -> Option<&(CurveEval, [f64; 2])> {
-        let slots = self.edges.get_or_init(|| (0..self.body.edge_count()).map(|_| OnceLock::new()).collect());
-        slots
-            .get(edge)?
-            .get_or_init(|| self.body.record().edges.get(edge).and_then(|e| CurveEval::new(e.parameters()).ok().map(|c| (c, e.interval))))
-            .as_ref()
+    fn face_id(&self, face: usize) -> Option<FaceId> {
+        self.ids.get_or_init(|| self.body.ids().map(|ids| (ids.faces.clone(), ids.edges.clone()))).as_ref()?.0.get(face).copied()
     }
 
-    fn surface(&self, face: usize) -> Option<FaceSurface> {
-        let slots = self.surfaces.get_or_init(|| (0..self.body.face_count()).map(|_| OnceLock::new()).collect());
-        *slots.get(face)?.get_or_init(|| surface_of(self.body.record(), face))
+    fn edge_id(&self, edge: usize) -> Option<EdgeId> {
+        self.ids.get_or_init(|| self.body.ids().map(|ids| (ids.faces.clone(), ids.edges.clone()))).as_ref()?.1.get(edge).copied()
     }
 
     /// A projected point belongs to a face only when its distance to the trimmed face is
     /// within rounding tolerance. The kernel query respects the outer loop and every hole;
     /// nearby display triangles cannot establish membership at a concave corner.
     fn on_face(&self, face: u32, p: Vec3) -> Result<bool> {
-        let form = self.body.ops_body().ok_or_else(|| crate::KernelError::Failed("body distance: exact face query unavailable".into()))?;
-        let (body, order) = &*form;
-        let distances = body
-            .face_distances(order, face as usize, &[[p.x, p.y, p.z]])
-            .map_err(|e| crate::KernelError::Failed(format!("body distance: trimmed face: {e}")))?;
+        let unavailable = || KernelError::Failed("body distance: exact face query unavailable".into());
+        let brep = self.brep().ok_or_else(unavailable)?;
+        let id = self.face_id(face as usize).ok_or_else(unavailable)?;
+        let stop = crate::scx::call_stop();
+        let mut budget = Budget::new(WORK);
+        let near = scx_bodyq::closest_to_point(brep, &[id], &[], p3(p), &mut budget, &stop)
+            .map_err(|e| KernelError::Failed(format!("body distance: trimmed face: {e}")))?;
         let tiny = (1e-9 * self.body.size().max(1.0)).max(self.body.tolerance());
-        Ok(distances.first().copied().flatten().is_some_and(|d| d <= tiny))
+        Ok(near.is_some_and(|n| n.distance.mm() <= tiny))
     }
 
     /// The features near mesh point `p` on face `face`: the face, and its edges within twice the chord.
@@ -168,54 +176,26 @@ impl<'a> DistanceShape<'a> {
         out
     }
 
-    /// The point of `f` nearest `p`, with the parameter hint for the next call.
+    /// The point of `f` nearest `p`, with the parameter hint for the next call: a face's
+    /// surface's foot (untrimmed), an edge's nearest point over its interval.
     fn project(&self, f: Feature, p: Vec3, hint: &mut Hint) -> Option<Vec3> {
+        let brep = self.brep()?;
+        let stop = crate::scx::call_stop();
+        let mut budget = Budget::new(WORK);
         match f {
             Feature::Face(i) => {
-                if let Some(q) = self.surface(i).and_then(|s| s.nearest(p)) {
-                    return Some(q);
-                }
-                let s = self.face_eval(i)?;
-                let uv = s.project(p, hint.uv, f64::INFINITY).or_else(|| s.project(p, None, f64::INFINITY))?;
-                hint.uv = Some(uv);
-                s.point(uv).filter(|q| q.is_finite())
+                let face = brep.face(self.face_id(i)?)?;
+                let foot = face.surface().invert(p3(p), hint.uv, None, &mut budget, &stop).ok()?.into_foot();
+                hint.uv = Some(foot.at);
+                let q = v3(foot.point);
+                q.is_finite().then_some(q)
             }
-            Feature::Edge(i) => self.edge_nearest(i, p, hint).map(|(q, _)| q),
-        }
-    }
-
-    /// The point of edge `i` nearest `p`, with the edge's direction there: the nearest of evenly
-    /// spaced points along it (or the last call's), narrowed between its neighbours by golden
-    /// section on the record curve's own points.
-    fn edge_nearest(&self, i: usize, p: Vec3, hint: &mut Hint) -> Option<(Vec3, Vec3)> {
-        let (c, [t0, t1]) = self.edge_eval(i)?;
-        let (t0, t1) = (*t0, *t1);
-        let dist = |t: f64| c.point(t).map_or(f64::INFINITY, |q| q.dist(p));
-        let n = 32;
-        let step = (t1 - t0) / f64::from(n);
-        let start = match hint.t {
-            Some(t) if dist(t).is_finite() => t,
-            _ => (0..=n).map(|k| t0 + step * f64::from(k)).min_by(|a, b| dist(*a).total_cmp(&dist(*b)))?,
-        };
-        let (mut lo, mut hi) = ((start - step).max(t0), (start + step).min(t1));
-        let golden = 0.5 * (5f64.sqrt() - 1.0);
-        for _ in 0..80 {
-            let (x, y) = (hi - golden * (hi - lo), lo + golden * (hi - lo));
-            if dist(x) <= dist(y) {
-                hi = y;
-            } else {
-                lo = x;
+            Feature::Edge(i) => {
+                let near = scx_bodyq::closest_to_point(brep, &[], &[self.edge_id(i)?], p3(p), &mut budget, &stop).ok()??;
+                let q = v3(near.point);
+                q.is_finite().then_some(q)
             }
         }
-        let t = [0.5 * (lo + hi), t0, t1].into_iter().min_by(|a, b| dist(*a).total_cmp(&dist(*b)))?;
-        hint.t = Some(t);
-        let q = c.point(t)?;
-        let h = (t1 - t0) * 1e-6;
-        let dir = match c.derivs(t) {
-            Some((_, d)) => d,
-            None => c.point((t + h).min(t1))? - c.point((t - h).max(t0))?,
-        };
-        q.is_finite().then_some((q, dir))
     }
 }
 
@@ -227,8 +207,7 @@ enum Feature {
 
 #[derive(Clone, Copy, Default)]
 struct Hint {
-    uv: Option<[f64; 2]>,
-    t: Option<f64>,
+    uv: Option<Point2>,
 }
 
 /// Settle a pair of points on features `fa` of `a` and `fb` of `b`, starting from `pb` on `b`.
@@ -381,28 +360,25 @@ fn away_from_boundary(p: Vec3, body: &Body) -> Result<bool> {
 
 /// Exact vertices and exact edge curve samples of `shape` that lie inside `region`.
 fn boundary_samples_in(shape: &DistanceShape, region: &Aabb3, cap: usize) -> Vec<Vec3> {
-    let record = shape.body.record();
+    let Some(brep) = shape.brep() else { return Vec::new() };
     let mut out = Vec::new();
-    for v in &record.vertices {
+    for v in brep.vertices() {
         if out.len() >= cap {
             return out;
         }
-        let p = Vec3::from(v.point);
+        let p = v3(v.point());
         if p.is_finite() && region.contains(p) {
             out.push(p);
         }
     }
-    for (i, edge) in record.edges.iter().enumerate() {
+    for edge in brep.edges() {
         if out.len() >= cap {
             break;
         }
-        let Some((curve, [t0, t1])) = shape.edge_eval(i) else {
-            continue;
-        };
-        if matches!(edge.curve, Curve::Line { .. }) {
-            let (Some(p0), Some(p1)) = (curve.point(*t0), curve.point(*t1)) else {
-                continue;
-            };
+        let EdgeShape::Curve { curve, interval } = edge.shape() else { continue };
+        let (t0, t1) = (interval.min(), interval.max());
+        if let scx_curve::Curve::Line(_) = curve {
+            let (p0, p1) = (v3(curve.point(t0)), v3(curve.point(t1)));
             if p0.is_finite()
                 && p1.is_finite()
                 && let Some((u0, u1)) = clip_segment_to_box(p0, p1, region)
@@ -426,11 +402,9 @@ fn boundary_samples_in(shape: &DistanceShape, region: &Aabb3, cap: usize) -> Vec
             if out.len() >= cap {
                 break;
             }
-            let t = *t0 + (*t1 - *t0) * (f64::from(step) / f64::from(CURVE_STEPS));
-            if let Some(p) = curve.point(t)
-                && p.is_finite()
-                && region.contains(p)
-            {
+            let t = t0 + (t1 - t0) * (f64::from(step) / f64::from(CURVE_STEPS));
+            let p = v3(curve.point(t));
+            if p.is_finite() && region.contains(p) {
                 out.push(p);
             }
         }
@@ -525,20 +499,38 @@ pub enum Members<'a> {
 /// [`KernelError::Failed`] for a B-rep body the kernel can't take, and when the kernel finds no
 /// closest points or refuses the solve.
 pub fn edges_closest(a: &Body, edges: &[usize], b: &Body, to: Members) -> Result<Option<BodyDistance>> {
-    let (Some(form_a), Some(form_b)) = (exact_body(a)?, exact_body(b)?) else { return Ok(None) };
-    let ((ops_a, order_a), (ops_b, order_b)) = (&*form_a, &*form_b);
-    let (faces, to_edges) = members(to);
+    let (Some(ra), Some(rb)) = (exact_body(a)?, exact_body(b)?) else { return Ok(None) };
+    let (faces, to_edges) = members(b, to)?;
     let mut best: Option<BodyDistance> = None;
     for &edge in edges {
-        let curve = ops_a.edge_curve(order_a, edge).map_err(|e| failed(&e))?;
-        let c = ops_b.closest_to_curve(order_b, faces, to_edges, &curve).map_err(|e| failed(&e))?;
-        let c = c.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest points".into()))?;
-        let found = BodyDistance { distance: c.distance, from: Vec3::from(c.from), to: Vec3::from(c.to), exact: true };
+        let id = a.edge_id(edge)?;
+        let Some(EdgeShape::Curve { curve, interval }) = ra.edge(id).map(|e| e.shape()) else {
+            return Err(KernelError::Invalid(format!("measure: edge {edge} has no curve")));
+        };
+        let found = curve_closest(curve, *interval, rb, &faces, &to_edges, a.size().max(b.size()))?;
         if best.is_none_or(|bd| found.distance < bd.distance) {
             best = Some(found);
         }
     }
     Ok(best)
+}
+
+/// The closest points of `curve` over `over` and the faces and edges of `body`.
+pub(crate) fn curve_closest(curve: &scx_curve::Curve, over: Extent1d, body: &Brep, faces: &[FaceId], edges: &[EdgeId], size: f64) -> Result<BodyDistance> {
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    let gap = match scx_bodyq::curve_contact(curve, over, body, faces, edges, aim(size), &mut budget, &stop) {
+        Ok(g) | Err(scx_bodyq::ContactError::Short { reached: g, .. }) => g,
+        Err(scx_bodyq::ContactError::Query(e)) => return Err(failed(&e)),
+    };
+    let w = gap.witness.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest points".into()))?;
+    let (from, to) = (v3(w.on_curve), v3(w.on_body.point));
+    Ok(BodyDistance { distance: from.dist(to), from, to, exact: true })
+}
+
+/// How fine a contact search brackets the distance: a millionth of the bodies' size.
+fn aim(size: f64) -> scx_surface::Aim {
+    scx_surface::Aim::Width(1e-9 * size.max(1.0))
 }
 
 /// The closest points between trimmed faces of two B-rep bodies, including their exact
@@ -547,13 +539,18 @@ pub fn edges_closest(a: &Body, edges: &[usize], b: &Body, to: Members) -> Result
 /// # Errors
 /// [`KernelError::Failed`] when the kernel cannot take either body or answer the solve.
 pub fn faces_closest(a: &Body, faces: &[usize], b: &Body, to: &[usize]) -> Result<Option<BodyDistance>> {
-    if a.is_mesh() || b.is_mesh() {
-        return Ok(None);
-    }
-    let (Some(form_a), Some(form_b)) = (exact_body(a)?, exact_body(b)?) else { return Ok(None) };
-    let ((ops_a, order_a), (ops_b, order_b)) = (&*form_a, &*form_b);
-    let c = ops_a.closest_faces(order_a, faces, ops_b, order_b, to).map_err(|e| failed(&e))?;
-    Ok(Some(BodyDistance { distance: c.distance, from: Vec3::from(c.from), to: Vec3::from(c.to), exact: true }))
+    let (Some(ra), Some(rb)) = (exact_body(a)?, exact_body(b)?) else { return Ok(None) };
+    let fa = faces.iter().map(|&f| a.face_id(f)).collect::<Result<Vec<_>>>()?;
+    let fb = to.iter().map(|&f| b.face_id(f)).collect::<Result<Vec<_>>>()?;
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    let gap = match scx_bodyq::faces_contact(ra, &fa, rb, &fb, aim(a.size().max(b.size())), &mut budget, &stop) {
+        Ok(g) | Err(scx_bodyq::ContactError::Short { reached: g, .. }) => g,
+        Err(scx_bodyq::ContactError::Query(e)) => return Err(failed(&e)),
+    };
+    let w = gap.witness.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest points".into()))?;
+    let (from, to) = (v3(w.a.point), v3(w.b.point));
+    Ok(Some(BodyDistance { distance: from.dist(to), from, to, exact: true }))
 }
 
 /// The closest points of `p` and the faces or edges `to` of `b`, as [`edges_closest`] measures
@@ -564,12 +561,13 @@ pub fn faces_closest(a: &Body, faces: &[usize], b: &Body, to: &[usize]) -> Resul
 /// [`KernelError::Failed`] for a B-rep body the kernel can't take, and when the kernel finds no
 /// closest point or refuses the solve.
 pub fn point_closest(p: Vec3, b: &Body, to: Members) -> Result<Option<BodyDistance>> {
-    let Some(form_b) = exact_body(b)? else { return Ok(None) };
-    let (ops_b, order_b) = &*form_b;
-    let (faces, edges) = members(to);
-    let c = ops_b.closest_to_point(order_b, faces, edges, [p.x, p.y, p.z]).map_err(|e| failed(&e))?;
+    let Some(rb) = exact_body(b)? else { return Ok(None) };
+    let (faces, edges) = members(b, to)?;
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    let c = scx_bodyq::closest_to_point(rb, &faces, &edges, p3(p), &mut budget, &stop).map_err(|e| failed(&e))?;
     let c = c.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest point".into()))?;
-    Ok(Some(BodyDistance { distance: c.distance, from: Vec3::from(c.from), to: Vec3::from(c.to), exact: true }))
+    Ok(Some(BodyDistance { distance: c.distance.mm(), from: p, to: v3(c.point), exact: true }))
 }
 
 /// The closest points of a bounded line segment and the selected faces or edges of a body.
@@ -579,48 +577,54 @@ pub fn point_closest(p: Vec3, b: &Body, to: Members) -> Result<Option<BodyDistan
 ///
 /// [`KernelError::Failed`] when the kernel cannot take the body or measure the segment.
 pub fn segment_closest(start: Vec3, end: Vec3, body: &Body, to: Members) -> Result<Option<BodyDistance>> {
-    let Some(form) = exact_body(body)? else { return Ok(None) };
-    let (ops, order) = &*form;
-    let (faces, edges) = members(to);
-    let c = ops.closest_to_segment(order, faces, edges, start.into(), end.into()).map_err(|e| failed(&e))?;
-    let c = c.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest points".into()))?;
-    Ok(Some(BodyDistance { distance: c.distance, from: Vec3::from(c.from), to: Vec3::from(c.to), exact: true }))
+    let Some(rb) = exact_body(body)? else { return Ok(None) };
+    let Ok(line) = scx_curve::Line::new(p3(start), crate::scx::vector([end.x - start.x, end.y - start.y, end.z - start.z])) else {
+        // Too short to have a direction: a point.
+        return point_closest(start, body, to);
+    };
+    let (faces, edges) = members(body, to)?;
+    let over = Extent1d::new(0.0, 1.0).ok_or_else(|| KernelError::Failed("measure: segment range".into()))?;
+    curve_closest(&scx_curve::Curve::Line(line), over, rb, &faces, &edges, body.size()).map(Some)
 }
 
 /// Certified non-boolean test for whether two solid B-rep bodies share no interior volume
 /// (pure contact or disjoint, never penetrating).
 ///
 /// Returns `Some(true)` when certified disjoint or flush contact with no interior overlap,
-/// `Some(false)` when real interior overlap is proved, and `None` for mesh bodies, conversion
-/// errors, or undecided geometry.
+/// `Some(false)` when real interior overlap is proved, and `None` for mesh bodies, bodies the
+/// kernel can't take, or undecided geometry.
 pub fn interiors_disjoint(a: &Body, b: &Body) -> Option<bool> {
-    let (Some(form_a), Some(form_b)) = (exact_body(a).ok()?, exact_body(b).ok()?) else {
+    let (Some(ra), Some(rb)) = (exact_body(a).ok()?, exact_body(b).ok()?) else {
         return None;
     };
-    let ((ops_a, _), (ops_b, _)) = (&*form_a, &*form_b);
-    ops_a.interiors_disjoint(ops_b).ok().flatten()
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    let contact = scx_bodyq::contact(ra, rb, aim(a.size().max(b.size())), &mut budget, &stop).ok()?;
+    match contact.interiors {
+        scx_bodyq::Interiors::Disjoint => Some(true),
+        scx_bodyq::Interiors::Overlap => Some(false),
+        scx_bodyq::Interiors::Undecided => None,
+    }
 }
 
 /// `body`'s exact B-rep for a measurement: `None` for a mesh body, whose triangles are its
 /// geometry, and an error for a B-rep body the kernel can't take, which is never measured on its
 /// display mesh instead.
-fn exact_body(body: &Body) -> Result<Option<crate::body::OpsForm>> {
+fn exact_body(body: &Body) -> Result<Option<&Brep>> {
     if body.is_mesh() {
         return Ok(None);
     }
-    body.ops_body()
-        .map(Some)
-        .ok_or_else(|| KernelError::Failed("measure: exact measurement is unavailable: the kernel could not take the body".into()))
+    body.scx().map(Some)
 }
 
-/// The face and edge lists of `to`.
-fn members<'a>(to: Members<'a>) -> (&'a [usize], &'a [usize]) {
-    match to {
-        Members::Faces(faces) => (faces, &[]),
-        Members::Edges(edges) => (&[], edges),
-    }
+/// The scx face and edge ids of `to`.
+fn members(body: &Body, to: Members) -> Result<(Vec<FaceId>, Vec<EdgeId>)> {
+    Ok(match to {
+        Members::Faces(faces) => (faces.iter().map(|&f| body.face_id(f)).collect::<Result<_>>()?, Vec::new()),
+        Members::Edges(edges) => (Vec::new(), edges.iter().map(|&e| body.edge_id(e)).collect::<Result<_>>()?),
+    })
 }
 
-fn failed(e: &solidcore_ops::Error) -> KernelError {
+fn failed(e: &scx_bodyq::BodyqError) -> KernelError {
     KernelError::Failed(format!("measure: {e}"))
 }

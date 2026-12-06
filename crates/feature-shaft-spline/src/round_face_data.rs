@@ -3,7 +3,7 @@
 //! every number in it is the kernel's.
 use serde::{Deserialize, Serialize};
 
-use cad_values::Plane;
+use solidcraft_values::Plane;
 
 /// How far a body reaches in a seat's frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

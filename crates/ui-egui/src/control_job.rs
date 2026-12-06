@@ -1936,9 +1936,6 @@ fn answered_on(
     job: ControlJob,
     reply: Option<Value>,
 ) {
-    // What the copy evaluated to answer is done with: its bodies let go of their kernel
-    // forms now, not at this session's next command (#19629).
-    session.release_left();
     #[cfg(not(target_arch = "wasm32"))]
     if matches!(job.work, Work::FormValidation { replied: true }) {
         return;

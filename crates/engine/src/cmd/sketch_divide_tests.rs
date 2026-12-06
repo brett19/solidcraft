@@ -4,7 +4,7 @@
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::Vec2Geom as _;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch};
 
 use crate::Session;

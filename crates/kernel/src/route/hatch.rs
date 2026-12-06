@@ -1,53 +1,48 @@
-//! The router's hatching ([`solidcraft_kernel_api::hatch::Hatching`]), as
-//! `solidcraft_kernel::hatch`: line families clipped to a region into marks, and a pen dot.
+//! The router's hatching, as `solidcraft_kernel::hatch`: line families clipped to a region into
+//! marks, and a pen dot (`scx_drawing::line_family`). The families, marks and refusals are
+//! scx's.
 
-use solidcore_record::profile::line_family::{Invalid, LineFamily};
-use solidcore_record::{Region2, Vec2};
-use solidcraft_kernel_api::OpKind;
-use solidcraft_kernel_api::hatch::Hatching;
+use scx_num::budget::Budget;
+use scx_num::units::Resolution;
+use solidcraft_values::{Region2, Vec2};
 
-pub use solidcore_record::profile::line_family::Mark;
-
-use super::{Which, which};
-use crate::backend::Solidcore;
-
-/// The most line families one clip takes: the kernel's. This build holds solidcore only.
-pub const MAX_FAMILIES: usize = <Solidcore as Hatching>::MAX_FAMILIES;
+pub use scx_drawing::line_family::{Dash, HatchError, LineFamily, LineFamilyError, MAX_DASHES, MAX_FAMILIES, Mark};
 
 /// Each family's lines clipped, in turn, to `region` under one work budget, or refused without
 /// partial geometry.
 ///
 /// # Errors
-/// Invalid families, more than [`MAX_FAMILIES`], an unsupported boundary, uncertain arithmetic or
-/// an exhausted budget.
-pub fn clip_line_family(families: &[LineFamily], region: &Region2) -> Result<Vec<Mark>, Invalid> {
-    match which(OpKind::Hatch) {
-        Which::Solidcore => Solidcore.clip_line_family(families, region),
-    }
+/// The kernel's refusal: too many families, a boundary it does not take, arithmetic it cannot
+/// settle, or the work budget spent. A region scx cannot build reads as
+/// [`HatchError::Undecided`].
+pub fn clip_line_family(families: &[LineFamily], region: &Region2) -> Result<Vec<Mark>, HatchError> {
+    let region = super::planar::checked_region(region).map_err(|_| HatchError::Undecided)?;
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(scx_drawing::line_family::PIN_WORK);
+    scx_drawing::line_family::clip(families, &region, &scx_drawing::line_family::Caps::default(), &mut budget, &stop)
 }
 
-/// A dot's filled disk, when its pen diameter `width` is representable at `at`.
+/// The filled disk of a dot drawn by a pen `width` across, centred at `at`; `None` for a width
+/// that makes no disk there.
 #[must_use]
 pub fn dot_region(at: Vec2, width: f64) -> Option<Region2> {
-    match which(OpKind::Hatch) {
-        Which::Solidcore => Solidcore.dot_region(at, width),
-    }
+    let disk = scx_drawing::line_family::dot_region(super::planar::pt(at), width, Resolution::DEFAULT)?;
+    super::planar::region2_of(&disk)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore_ops::profile;
-    use solidcore_record::Loop2;
+    use solidcraft_values::Loop2;
 
     #[test]
-    fn routed_hatching_is_solidcores() {
-        assert_eq!(MAX_FAMILIES, profile::MAX_FAMILIES);
+    fn hatching_clips_and_dots() {
         let p = Vec2::new;
         let square = Region2 { outer: Loop2::polygon(&[p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)]), holes: Vec::new() };
-        let family = LineFamily { angle: 0.5, origin: Vec2::ZERO, delta_x: 0.0, delta_y: 1.5, dashes: Vec::new() };
-        let families = [family];
-        assert_eq!(clip_line_family(&families, &square), profile::clip_line_family(&families, &square));
-        assert_eq!(dot_region(p(1.0, 2.0), 0.5), profile::dot_region(p(1.0, 2.0), 0.5));
+        let family = LineFamily::new(0.5, scx_num::vector2d::Point2::new(0.0, 0.0), 0.0, 1.5, &[]).unwrap();
+        let marks = clip_line_family(&[family], &square).unwrap();
+        assert!(!marks.is_empty());
+        assert!(dot_region(p(1.0, 2.0), 0.5).is_some());
+        assert!(dot_region(p(1.0, 2.0), 0.0).is_none());
     }
 }

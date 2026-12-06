@@ -5,9 +5,9 @@ use super::*;
 use crate::EmbossFace;
 use crate::apply_point;
 use crate::sheet;
-use solidcore_record::{Loop2, Seg2};
 use solidcraft_feature_sheet_metal::Rigid3;
 use solidcraft_geom::{Aabb3, ArcMap, Ring};
+use solidcraft_values::{Loop2, Seg2};
 
 pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut ModelState, warning: &mut Option<String>) -> Result<()> {
     match &f.kind {
@@ -290,11 +290,10 @@ pub(super) fn planar_normal_at(b: &Body, p: Vec3) -> Option<Vec3> {
         for edges in topology.face_edge_loops(i).unwrap_or_default() {
             let mut pts = Vec::new();
             for (e, forward) in edges {
-                let Some(edge) = b.edge_exact(e as usize) else { continue };
-                let Ok(eval) = solidcraft_geom::brep::eval::CurveEval::new(edge.parameters()) else { continue };
-                let [t0, t1] = edge.interval;
-                let n_samples = match &eval {
-                    solidcraft_geom::brep::eval::CurveEval::Line { .. } => 1,
+                let Some((curve, [t0, t1])) = b.edge_exact(e as usize) else { continue };
+                let point = |t: f64| Some(crate::scx_values::sp(curve.point(t))).filter(|q| q.is_finite());
+                let n_samples = match &curve {
+                    scx_curve::Curve::Line(_) => 1,
                     _ => 8,
                 };
                 for k in 0..n_samples {
@@ -302,7 +301,7 @@ pub(super) fn planar_normal_at(b: &Body, p: Vec3) -> Option<Vec3> {
                     let frac1 = (k + 1) as f64 / n_samples as f64;
                     let t_a = if forward { t0 + (t1 - t0) * frac0 } else { t1 - (t1 - t0) * frac0 };
                     let t_b = if forward { t0 + (t1 - t0) * frac1 } else { t1 - (t1 - t0) * frac1 };
-                    if let (Some(a), Some(b)) = (eval.point(t_a), eval.point(t_b)) {
+                    if let (Some(a), Some(b)) = (point(t_a), point(t_b)) {
                         let seg_dist = p.dist_to_segment(a, b);
                         min_edge_dist = min_edge_dist.min(seg_dist);
                         if pts.is_empty() || pts.last().is_some_and(|last: &Vec2| last.dist(plane.to_local(a)) > 1e-9) {

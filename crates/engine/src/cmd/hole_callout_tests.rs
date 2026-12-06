@@ -5,9 +5,9 @@
 //! sheet metal and in a part placed twice.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_kernel::PointClass;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 

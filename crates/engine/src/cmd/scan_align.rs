@@ -7,11 +7,11 @@
 //! `solidcraft_feature_mesh_fit::scan_frame` and is invoked through `solidcraft_feature_mesh_fit::ops::scan_align`.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_doc::joints::AxisRef;
 use solidcraft_doc::{IDENTITY, Mat, mat_inverse, mat_mul};
 use solidcraft_feature_mesh_fit::ops::scan_align::{DEFAULT_TOL, DirectionInput, Frame3D, PlaneInput, compose_column_major, solve_alignment};
 use solidcraft_geom::PlaneGeom;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, direction3, vec3};
@@ -476,9 +476,9 @@ fn align(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use solidcore_record::Vec3;
     use solidcraft_doc::point_cloud::{ColorBy, Colors, Complex, PointCloud, Points};
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     use crate::Session;
 

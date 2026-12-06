@@ -6,7 +6,7 @@ use solidcraft_engine::geom::drawing_break::{Band, BreakMap};
 use solidcraft_engine::geom::drawing_view::Scale;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::schema::drawing_break::{BreakBand, PreviewParams, PreviewResult};
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_kernel::api::Vec2;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_text::tr_label as tr;
 

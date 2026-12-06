@@ -27,7 +27,7 @@ use std::sync::mpsc::Sender;
 use egui::{Pos2, Stroke, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use solidcore_record::{Vec2, Vec3};
+use solidcraft_values::{Vec2, Vec3};
 
 use crate::SolveApp;
 use crate::control::ControlResponse;

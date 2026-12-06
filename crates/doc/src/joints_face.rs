@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use solidcraft_geom::Ring;
 use solidcraft_kernel::CylinderFace;
-use solidcraft_kernel::api::record::{Loop2, Plane, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Vec2, Vec3};
 
 use super::{FacePick, Snap, XRef, component_bodies};
 use crate::history_names::Match;
@@ -181,17 +181,18 @@ pub(super) fn outline_centre(body: &solidcraft_kernel::Body, face: usize, centro
     for edges in &face_loops {
         let mut ring = Vec::new();
         for &(e, forward) in edges {
-            let edge = body.edge_exact(e as usize)?;
-            let eval = solidcraft_geom::brep::eval::CurveEval::new(edge.parameters()).ok()?;
-            let [t0, t1] = edge.interval;
-            let n_samples = match &eval {
-                solidcraft_geom::brep::eval::CurveEval::Line { .. } => 1,
+            let (curve, [t0, t1]) = body.edge_exact(e as usize)?;
+            let n_samples = match &curve {
+                scx_curve::Curve::Line(_) => 1,
                 _ => 16,
             };
             for k in 0..n_samples {
                 let frac = k as f64 / n_samples as f64;
                 let t = if forward { t0 + (t1 - t0) * frac } else { t1 - (t1 - t0) * frac };
-                let p = eval.point(t)?;
+                let p = crate::scx_values::sp(curve.point(t));
+                if !p.is_finite() {
+                    return None;
+                }
                 ring.push(plane.to_local(p));
             }
         }
@@ -379,11 +380,11 @@ fn face_name_match(b: &ModelBody, names: &crate::history_names::Names, f: usize,
 
 /// Faces of `b` sharing a B-rep edge with `face` (other than `face` itself), as `(other_face, edge)`.
 fn adjacent_faces(b: &ModelBody, face: usize) -> Vec<(usize, usize)> {
-    let record = b.body.record();
+    let topology = b.body.topology();
     let mut out = Vec::new();
     for edge in solidcraft_kernel::face_edge_indices(&b.body, face) {
-        let Some(e) = record.edges.get(edge) else { continue };
-        for u in &e.uses {
+        let Some(uses) = topology.edge_uses(edge) else { continue };
+        for u in uses {
             let other = u.face as usize;
             if other != face {
                 out.push((other, edge));
@@ -627,7 +628,7 @@ fn end_named(b: &ModelBody, face: usize, own: &RoundFace, name: &str) -> Option<
 fn alignment_face<'a>(doc: &Document, st: &'a ModelState, component: u64, name: &str) -> Result<(&'a ModelBody, usize)> {
     let mut found = None;
     for body in component_bodies(doc, st, component) {
-        for index in 0..body.body.record().faces.len() {
+        for index in 0..body.body.face_count() {
             if crate::naming::face_has_name(body, index, name) {
                 if !crate::naming::face_name_exact(body, index) {
                     return Err(DocError::Invalid("alignment needs an exact persistent face identity".into()));
@@ -661,8 +662,9 @@ fn alignment_edge<'a>(doc: &Document, st: &'a ModelState, component: u64, name: 
         faces.push(face);
     }
     let body = owning.ok_or_else(|| DocError::Invalid("alignment edge has no incident face".into()))?;
-    let mut found = body.body.record().edges.iter().enumerate().filter(|(_, e)| {
-        let mut uses: Vec<_> = e.uses.iter().map(|u| u.face as usize).collect();
+    let topology = body.body.topology();
+    let mut found = (0..body.body.edge_count()).map(|e| (e, ())).filter(|&(e, _)| {
+        let mut uses: Vec<_> = topology.edge_uses(e).into_iter().flatten().map(|u| u.face as usize).collect();
         uses.sort_unstable();
         uses.dedup();
         uses.len() == faces.len() && faces.iter().all(|f| uses.contains(f))
@@ -696,7 +698,7 @@ pub(super) fn alignment_direction(doc: &Document, st: &ModelState, reference: &s
             let ends = solidcraft_kernel::face_edge_indices(&body.body, end);
             let mut shared = solidcraft_kernel::face_edge_indices(&body.body, face).into_iter().filter(|e| {
                 ends.contains(e)
-                    && body.body.record().edges.get(*e).is_some_and(|e| matches!(e.curve, solidcraft_kernel::api::record::brep::Curve::Circle { .. }))
+                    && body.body.edge_exact(*e).is_some_and(|(c, _)| matches!(c, scx_curve::Curve::Circle(_)))
             });
             let edge = shared.next().ok_or_else(|| bad("alignment circle rim no longer exists"))?;
             if shared.next().is_some() {
@@ -708,9 +710,9 @@ pub(super) fn alignment_direction(doc: &Document, st: &ModelState, reference: &s
         }
         AlignmentRef::Edge { name } => {
             let (body, edge) = alignment_edge(doc, st, component, name)?;
-            let direction = match body.body.record().edges.get(edge).map(|e| &e.curve) {
-                Some(solidcraft_kernel::api::record::brep::Curve::Line { start, end }) => Vec3::from(*end) - Vec3::from(*start),
-                Some(solidcraft_kernel::api::record::brep::Curve::Circle { .. }) => {
+            let direction = match body.body.edge_exact(edge) {
+                Some((c @ scx_curve::Curve::Line(_), [t0, t1])) => crate::scx_values::sp(c.point(t1)) - crate::scx_values::sp(c.point(t0)),
+                Some((scx_curve::Curve::Circle(_), _)) => {
                     let c = solidcraft_kernel::edge_circle(&body.body, edge).ok_or_else(|| bad("alignment circle is unavailable"))?;
                     *c.axis
                 }

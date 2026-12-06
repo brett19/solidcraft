@@ -7,9 +7,9 @@
 
 use std::f64::consts::TAU;
 
-use solidcore_record::Vec3;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_kernel::{Body, BoolOp, Contour, FillOptions, affine, box_solid, transform};
+use solidcraft_values::Vec3;
 
 use crate::weld_fillet::{FilletFace, FilletPick, FilletSize, FilletWeld, fillet_weld};
 use crate::weld_fusion::{FusionShape, FusionWeld, fusion_seam_site, fusion_weld};

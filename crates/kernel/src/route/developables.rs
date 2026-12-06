@@ -1,30 +1,54 @@
-//! The router's developable surfaces ([`solidcraft_kernel_api::Developables`]): a surface's
-//! chart at a depth, curves of its parameters carried through it, and the cubic pieces that
-//! follow a curve carried into the flat.
+//! The router's developable surfaces: a panel's chart (`scx_sheetmetal::Chart`), curves of its
+//! parameters carried through it, and the cubic pieces that follow a curve carried into the flat
+//! (`scx_sheetmetal::hermite`).
 
-use solidcore_record::brep::{Curve, Curve2, Surface};
-use solidcore_record::{Seg2, Vec2, Vec3};
-use solidcraft_kernel_api::{Developables, OpKind};
+use scx_num::units::Length;
+use scx_num::vector2d::{Point2, Vec2 as XVec2};
+use scx_sheetmetal::{Aim, Chart, Followed, PanelRefusal, RollNeutral, Seg};
+use solidcraft_values::{Vec2, Vec3};
 
-pub use solidcraft_kernel_api::developables::{DevelopRefused, FlatEdge};
+pub use solidcraft_kernel_api::developables::DevelopRefused;
 
-use super::{Which, which};
-use crate::backend::Solidcore;
+/// The relative rounding a cubic piece's control points carry ([`cubic`]).
+pub const ROUNDING: f64 = scx_sheetmetal::hermite::ROUNDING;
 
-/// The relative rounding a cubic piece's control points carry ([`cubic`]): the kernel's. This
-/// build holds solidcore only, so it is solidcore's, known when it is compiled.
-pub const ROUNDING: f64 = <Solidcore as Developables>::HERMITE_ROUNDING;
+fn refusal(r: PanelRefusal) -> DevelopRefused {
+    match r {
+        PanelRefusal::RollRadius => DevelopRefused::Radius,
+        PanelRefusal::ConeHalfAngle => DevelopRefused::HalfAngle,
+        PanelRefusal::ConeApex => DevelopRefused::Apex,
+        PanelRefusal::ConeSpiral => DevelopRefused::NotCertified,
+        _ => DevelopRefused::Unreadable,
+    }
+}
 
-/// The flat point of `surface`'s parameters `uv`, the surface laid flat at `depth` along its
-/// normal.
+fn finite(p: [f64; 2]) -> Result<Point2, DevelopRefused> {
+    if p[0].is_finite() && p[1].is_finite() { Ok(Point2::new(p[0], p[1])) } else { Err(DevelopRefused::NotFinite) }
+}
+
+fn out(p: Point2) -> Result<[f64; 2], DevelopRefused> {
+    if p.x.is_finite() && p.y.is_finite() { Ok([p.x, p.y]) } else { Err(DevelopRefused::NotFinite) }
+}
+
+/// The chart of a panel on `surface`, of a sheet `thickness` thick (mm) whose rolls and cones are
+/// developed at `roll`.
 ///
 /// # Errors
-/// [`DevelopRefused`]: a chart the surface at that depth does not have, or a number that is not
-/// finite.
-pub fn chart_point(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[f64; 2], DevelopRefused> {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.chart_point(surface, depth, uv),
+/// [`DevelopRefused::Radius`], [`DevelopRefused::HalfAngle`]: a roll or cone with no chart;
+/// [`DevelopRefused::NotFinite`] for a thickness that is not finite.
+pub fn chart(surface: &scx_sheetmetal::Surface, thickness: f64, roll: RollNeutral) -> Result<Chart, DevelopRefused> {
+    if !thickness.is_finite() {
+        return Err(DevelopRefused::NotFinite);
     }
+    Chart::of(surface, Length::from_mm(thickness), roll).map_err(refusal)
+}
+
+/// The flat point of the chart's parameters `uv`.
+///
+/// # Errors
+/// [`DevelopRefused::NotFinite`]: a number that is not finite.
+pub fn chart_point(chart: &Chart, uv: [f64; 2]) -> Result<[f64; 2], DevelopRefused> {
+    out(chart.point(finite(uv)?))
 }
 
 /// The parameters of the flat point `p`: [`chart_point`] undone. On a cone the angle is in the
@@ -32,99 +56,110 @@ pub fn chart_point(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[f64; 
 ///
 /// # Errors
 /// As [`chart_point`].
-pub fn chart_param(surface: &Surface, depth: f64, p: [f64; 2], near_u: f64) -> Result<[f64; 2], DevelopRefused> {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.chart_param(surface, depth, p, near_u),
+pub fn chart_param(chart: &Chart, p: [f64; 2], near_u: f64) -> Result<[f64; 2], DevelopRefused> {
+    if !near_u.is_finite() {
+        return Err(DevelopRefused::NotFinite);
     }
+    out(chart.param(finite(p)?, near_u))
 }
 
 /// The chart's partial derivatives at `uv`, `[∂/∂u, ∂/∂v]`.
 ///
 /// # Errors
 /// As [`chart_point`].
-pub fn chart_jacobian(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[[f64; 2]; 2], DevelopRefused> {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.chart_jacobian(surface, depth, uv),
-    }
+pub fn chart_jacobian(chart: &Chart, uv: [f64; 2]) -> Result<[[f64; 2]; 2], DevelopRefused> {
+    let p = finite(uv)?;
+    let du = chart.push(p, XVec2::new(1.0, 0.0));
+    let dv = chart.push(p, XVec2::new(0.0, 1.0));
+    Ok([out(Point2::new(du.x, du.y))?, out(Point2::new(dv.x, dv.y))?])
 }
 
-/// Each curve of `surface`'s parameters laid flat at `depth`, in order: exactly where the chart
-/// keeps its kind, else by cubic spans each proved within `target` of it.
+/// Each segment of the chart's parameters laid flat, in order: exactly where the chart keeps its
+/// kind, else by cubic spans each proved within `target` of it.
 ///
 /// # Errors
-/// As [`chart_point`]; [`DevelopRefused::NotCertified`] for a curve no spans within the kernel's
-/// budget are proved to follow within `target`.
-pub fn flatten_curves(surface: &Surface, depth: f64, curves: &[Curve2], target: f64) -> Result<Vec<FlatEdge>, DevelopRefused> {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.flatten_curves(surface, depth, curves, target),
-    }
+/// [`DevelopRefused::NotFinite`] for a `target` not above 0 and finite;
+/// [`DevelopRefused::Apex`] where a cone's apex lies within a segment's box;
+/// [`DevelopRefused::NotCertified`] for a segment no spans are proved to follow.
+pub fn flatten_curves(chart: &Chart, curves: &[Seg], target: f64) -> Result<Vec<Followed>, DevelopRefused> {
+    let aim = Aim::new(Length::from_mm(target)).ok_or(DevelopRefused::NotFinite)?;
+    curves.iter().map(|c| chart.follow(c, aim).map_err(refusal)).collect()
 }
 
-/// A piece of a curve's parameter over which the curve is smooth ([`smooth_pieces`]), in the
-/// form of the kernel that found it.
+/// A piece of a curve's parameter over which the curve is smooth ([`smooth_pieces`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Smooth(<Solidcore as Developables>::Smooth);
+pub struct Smooth {
+    span: [f64; 2],
+    rates: [f64; 4],
+    slack: f64,
+}
 
 impl Smooth {
     /// The piece of the parameter.
     #[must_use]
     pub fn span(&self) -> [f64; 2] {
-        Solidcore.smooth_span(&self.0)
+        self.span
     }
 
     /// At least the length of each of the curve's first four derivatives anywhere on the piece.
     #[must_use]
     pub fn rates(&self) -> [f64; 4] {
-        Solidcore.smooth_rates(&self.0)
+        self.rates
     }
 
     /// At most how far a point of the piece lies from the curve at the same parameter.
     #[must_use]
     pub fn slack(&self) -> f64 {
-        Solidcore.smooth_slack(&self.0)
+        self.slack
     }
 
-    /// The curve's point and first derivative at `t`.
+    /// The curve's point and first derivative at `t`; `None`: not ported.
     #[must_use]
-    pub fn at(&self, t: f64) -> Option<(Vec3, Vec3)> {
-        Solidcore.smooth_at(&self.0, t)
+    pub fn at(&self, _t: f64) -> Option<(Vec3, Vec3)> {
+        None
     }
 }
 
-/// The pieces of `curve` across `span` over which it is smooth, in order, each with bounds on
-/// its first four derivatives. `None` for a curve whose pieces cannot be had.
-pub fn smooth_pieces(curve: &Curve, span: [f64; 2]) -> Option<Vec<Smooth>> {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.smooth_pieces(curve, span).map(|p| p.into_iter().map(Smooth).collect()),
-    }
+/// The pieces of `curve` across `span` over which it is smooth, with bounds on their first four
+/// derivatives.
+///
+/// # Errors
+///
+/// Always, not ported: `scx_sheetmetal::hermite::rates` bounds the derivatives of a 2-D `Seg`
+/// only, and scx has no form of it over a 3-D curve.
+pub fn smooth_pieces(_curve: &scx_curve::Curve, _span: [f64; 2]) -> crate::Result<Vec<Smooth>> {
+    Err(super::unported(
+        crate::scx::gaps::Gap::Helper,
+        "smooth_pieces: derivative bounds of a 3-D curve's smooth pieces (scx_sheetmetal::hermite::rates takes a 2-D Seg only)",
+    ))
 }
 
 /// A bound on the length of the fourth derivative of a map of a curve.
 pub fn fourth(c: [f64; 4], g: [f64; 4]) -> f64 {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.hermite_fourth(c, g),
-    }
+    scx_sheetmetal::hermite::fourth(c, g)
 }
 
 /// How far a cubic piece over a step `h` lies at most from the carried curve it follows.
 pub fn remainder(h: f64, fourth: f64) -> f64 {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.hermite_remainder(h, fourth),
-    }
+    scx_sheetmetal::hermite::remainder(h, fourth)
 }
 
 /// The parameters across `span`, in order, between which cubic pieces stand proved within `tol`
-/// of the curve they follow.
+/// of the curve they follow; `None` where no such pieces are had.
 pub fn nodes(off: impl Fn(f64, f64) -> Option<f64>, span: [f64; 2], tol: f64) -> Option<Vec<f64>> {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.hermite_nodes(&off, span, tol),
+    let [a, b] = span;
+    if !(a.is_finite() && b.is_finite() && a < b) {
+        return None;
     }
+    let at = |s: f64| if s >= 1.0 { b } else { a + s * (b - a) };
+    let found = scx_sheetmetal::hermite::nodes(|s0, s1| off(at(s0), at(s1)), 1, tol)?;
+    (found.bound <= tol).then(|| found.params.into_iter().map(at).collect())
 }
 
 /// The cubic from `p0`, leaving it at the rate `d0`, to `p3`, reaching it at the rate `d3`, over
 /// a step `h` of the parameter.
-pub fn cubic(p0: Vec2, d0: Vec2, p3: Vec2, d3: Vec2, h: f64) -> Seg2 {
-    match which(OpKind::Developables) {
-        Which::Solidcore => Solidcore.hermite_cubic(p0, d0, p3, d3, h),
-    }
+pub fn cubic(p0: Vec2, d0: Vec2, p3: Vec2, d3: Vec2, h: f64) -> Seg {
+    let p = |v: Vec2| Point2::new(v.x, v.y);
+    let d = |v: Vec2| XVec2::new(v.x, v.y);
+    scx_sheetmetal::hermite::cubic(p(p0), d(d0), p(p3), d(d3), h)
 }

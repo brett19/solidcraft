@@ -5,9 +5,9 @@
 //! large, and the largest size that fits is found by searching ([`crate::fillet_max`],
 //! [`crate::chamfer_max`]).
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
-use crate::{Body, BoolOp, ChamferSide, KernelError, build::box_solid, ops::boolean};
+use crate::{Body, BoolOp, ChamferSide, KernelError, boolean, box_solid};
 
 fn cut(a: &Body, lo: [f64; 3], hi: [f64; 3]) -> Body {
     let t = box_solid(Vec3::new(lo[0], lo[1], lo[2]), Vec3::new(hi[0], hi[1], hi[2])).unwrap();

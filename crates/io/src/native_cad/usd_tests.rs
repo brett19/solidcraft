@@ -5,7 +5,7 @@
 use super::*;
 use solidcraft_doc::appearance::Look;
 use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Operation, point_expr};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 /// A 10 × 20 × 30 mm box with its corner at `at`, as a new body in component `component`.
 fn add_box(doc: &mut Document, at: Vec3, component: u64) {
@@ -427,7 +427,7 @@ fn exact_reads_a_box_as_its_brep_once() {
         let (sf, y_up) = exact(&bytes, file);
         assert!(!y_up, "{file}: the layer says Z is up");
         let FeatureKind::Import { records: Some(records), .. } = &sf.kind else { panic!("{file}: not an Import feature with records") };
-        assert!(records.bodies.iter().all(|b| b.brep.is_some() && b.mesh.is_none()), "{file}");
+        assert!(records.bodies.iter().all(|b| b.scx.is_some() && b.mesh.is_none()), "{file}");
         let got = exact_bodies(&sf);
         assert_eq!(got.len(), 1, "{file}: {got:?} {:?}", sf.warnings);
         let (mesh, volume, bbox) = got[0];

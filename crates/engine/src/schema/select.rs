@@ -10,22 +10,25 @@
 //! handler's to check. A call with several problems may get a different one first in strict than
 //! with the check off (the check goes key by key, the handler item by item against the design).
 
+use solidcraft_values::wire::Arr;
 use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::check::whole;
 use crate::Sel;
 
 /// A face or edge picked by an index or a point only, which the handler completes.
+#[serde_with::serde_as]
 #[derive(Debug, Deserialize)]
 pub struct PartialPick {
     pub body: String,
     pub index: Option<usize>,
+    #[serde_as(as = "Option<Arr>")]
     pub point: Option<Vec3>,
 }
 

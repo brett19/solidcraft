@@ -8,7 +8,7 @@ use crate::job::{
     denoise::{Guide, SurfaceGuide},
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 #[derive(Clone, Copy)]
 pub(super) enum GlassCertification<'a> {

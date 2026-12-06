@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::bspline::{self, HPoint};
-use solidcraft_kernel::api::record::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 use crate::model::{Result, SketchError};
 
@@ -80,7 +80,15 @@ impl Nurbs {
             return bad("fit points must be finite and within the spline point limit");
         }
         solidcraft_kernel::curves::fit_splines(points, periodic, crate::MAX_SPLINE_POINTS)
-            .map(|curves| curves.into_iter().map(|s| (s.points, Nurbs { knots: s.knots, weights: s.weights })).collect())
+            .map(|curves| {
+                curves
+                    .into_iter()
+                    .map(|s| {
+                        let points = s.points().iter().map(|p| Vec2::new(p[0], p[1])).collect();
+                        (points, Nurbs { knots: s.knots().to_vec(), weights: s.weights().map(<[f64]>::to_vec).unwrap_or_default() })
+                    })
+                    .collect()
+            })
             .map_err(|e| SketchError::Invalid(e.to_string()))
     }
 
@@ -92,23 +100,26 @@ impl Nurbs {
 
     /// A weighted spline with no exact `Seg2` form, as a rational curve over [0, 1].
     /// A common weight scale preserves the shape and keeps the homogeneous coordinates finite.
-    pub fn rational_record(&self, points: &[Vec2], degree: u8) -> Option<solidcraft_kernel::api::record::brep::Curve> {
+    pub fn rational_record(&self, points: &[Vec2], degree: u8) -> Option<scx_curve::Curve> {
         if degree == 2 || !self.weights.windows(2).any(|pair| pair[0] != pair[1]) {
             return None;
         }
         self.check(points.len(), degree).ok()?;
         let (lo, hi) = self.domain(points.len(), usize::from(degree))?;
-        let knots = self.knots.iter().map(|t| (t - lo) / (hi - lo)).collect();
+        let knots: Vec<f64> = self.knots.iter().map(|t| (t - lo) / (hi - lo)).collect();
         let scale = self.weights.iter().copied().fold(0.0, f64::max);
-        let homogeneous = points
+        let (weighted, weights): (Vec<[f64; 3]>, Vec<f64>) = points
             .iter()
             .zip(&self.weights)
             .map(|(p, w)| {
                 let w = w / scale;
-                [p.x * w, p.y * w, 0.0, w]
+                ([p.x * w, p.y * w, 0.0], w)
             })
-            .collect();
-        Some(solidcraft_kernel::api::record::brep::Curve::RationalSpline { knots, homogeneous })
+            .unzip();
+        let order = knots.len().checked_sub(weighted.len() + 1)?;
+        let knots = scx_nurbs::KnotVector::new(order, knots).ok()?;
+        let curve = scx_nurbs::NurbsCurve::from_homogeneous(knots, weighted, weights).ok()?;
+        Some(scx_curve::Curve::Nurbs(std::sync::Arc::new(curve)))
     }
 
     /// The control points with a common homogeneous weight normalization.

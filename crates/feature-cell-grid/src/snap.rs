@@ -2,8 +2,8 @@
 //! its direction on the solid side, so fields shrink and keep-outs grow, never the other way.
 use std::f64::consts::TAU;
 
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
 
 use super::region::{ring_next, ring_prev};
 

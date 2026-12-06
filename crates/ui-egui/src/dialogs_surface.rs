@@ -7,12 +7,12 @@ use crate::dialogs::tool_body::{ToolBody, render};
 use crate::tool_form::{Field, Numeric};
 
 use serde_json::{Map, Value, json};
-pub(crate) use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::{AxisRef, Direction, ExtendTo, FaceAt, FeatureKind, Mat, PlaneRef, Position, ProfileSel, RuledCorners, RuledMode};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::kernel::{Construction, Continuity};
+pub(crate) use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Kind, OP_LABELS, OPS, op_index};

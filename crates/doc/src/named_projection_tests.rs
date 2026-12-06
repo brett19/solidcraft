@@ -1,14 +1,14 @@
 use crate::{Document, ModelBody, ModelState, PlaneRef};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{LinkGeom, LinkKind, LinkSource, Sketch};
+use solidcraft_values::{Plane, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[test]
 fn tilted_spline_projection_keeps_one_exact_curve() {
-    use solidcore_record::{Seg2, Vec2};
     use solidcraft_sketch::{CurveKind, LinkGeom, Nurbs};
+    use solidcraft_values::{Seg2, Vec2};
 
     let from = Plane::XY.offset(9.);
     let to = Plane::new(Vec3::new(-2., 3., 1.), Vec3::new(0.8, 0., 0.6), Vec3::Y).unwrap();
@@ -823,10 +823,10 @@ fn an_edge_saved_with_faces_named_by_index_in_its_qualifiers_is_found_at_its_pic
     // replaces the edge with two plus one across each end, and splits each end's vertex in two.
     let state = saved.state();
     let after = state.body("Body1").unwrap();
-    let (rb, ra) = (before.body.record(), after.body.record());
+    let (rb, ra) = (&before.body, &after.body);
     assert_eq!(
-        (ra.faces.len(), ra.edges.len(), ra.vertices.len()),
-        (rb.faces.len() + 1, rb.edges.len() + 3, rb.vertices.len() + 2),
+        (ra.face_count(), ra.edge_count(), ra.vertex_count()),
+        (rb.face_count() + 1, rb.edge_count() + 3, rb.vertex_count() + 2),
         "faces, edges and vertices"
     );
     // The chamfer is the one a pick there makes today, with no saved name.
@@ -1269,12 +1269,10 @@ fn lens_body(radius: f64, height: f64) -> ModelBody {
 fn vertex_names_disambiguate_shared_incident_faces_with_tilde() {
     let body = lens_body(12.0, 5.0);
     let names = crate::naming::vertex_names(&body);
-    let record = body.body.record();
     let numbered: Vec<(usize, &str)> = names.iter().enumerate().filter(|(_, n)| n.contains('~')).map(|(i, n)| (i, n.as_str())).collect();
     assert_eq!(numbered.len(), 4, "two top and two bottom vertices share identical face sets: {names:?}");
     for &(i, name) in &numbered {
-        let p = record.vertices[i].point;
-        let pt = Vec3::new(p[0], p[1], p[2]);
+        let pt = body.body.vertex_point(i).unwrap();
         let hit = crate::naming::locate_vertex(&body, name, pt).unwrap();
         assert_eq!(hit.vertex, i);
         assert!(hit.point.dist(pt) < 1e-6);
@@ -1560,7 +1558,7 @@ fn model_plane_resolution_places_both_cached_and_uncached_construction_planes() 
 
 #[test]
 fn a_planar_pick_checks_face_trims_before_testing_plane_ambiguity() {
-    use solidcore_record::{Loop2, Region2, Seg2};
+    use solidcraft_values::{Loop2, Region2, Seg2};
     // An L prism has an X=20 side only for Y>=10. Its supporting plane also
     // crosses the top's interior at (20,5,10), which belongs to the top alone.
     let points = [(0.0, 0.0), (40.0, 0.0), (40.0, 10.0), (20.0, 10.0), (20.0, 20.0), (0.0, 20.0), (0.0, 0.0)];
@@ -1573,6 +1571,6 @@ fn a_planar_pick_checks_face_trims_before_testing_plane_ambiguity() {
     assert_eq!(body, "L");
     assert!((plane.origin.z - 10.0).abs() < 1e-9 && plane.normal().z.abs() > 1.0 - 1e-9);
     let (index, _) = crate::naming::face_on_body(&state.bodies[0], &name, pick).unwrap();
-    assert!(solidcraft_kernel::query::Query::new(state.bodies[0].body.record()).face_contains(index, pick, 1e-6));
+    assert!(solidcraft_kernel::query::Query::of(&state.bodies[0].body).face_contains(index, pick, 1e-6));
     assert!(crate::project::pick_planar_face(&state, Some("L"), Vec3::new(20.0, 15.0, 10.0)).unwrap_err().contains("different planes meet"));
 }

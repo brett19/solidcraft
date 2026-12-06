@@ -1,13 +1,13 @@
 //! Sketch commands: create/edit/finish sketches, draw curves, constraints and dimensions.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_doc::{FeatureKind, PlaneRef, expr::Kind};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{
     Analysis, Budget, ConstraintKind, CurveKind, Hold, PointExprs, Sketch, SolveReport, TwoCircles, axis_supports, line_on_support, mirror_target,
     seed_distance, solve, solve_with,
 };
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::{CommandSpec, in_sketch};
 use crate::params::{bad, bool_, direction2, direction3, expr, move2, num, req_expr, req_vec2, str_, string_list, vec2, vec3};
@@ -773,8 +773,8 @@ pub(super) fn wire_collapse(before: &Sketch, after: &Sketch) -> Option<String> {
     }
     let (lo, hi) = old.values().flat_map(|w| w.fit.iter().copied()).fold(
         (
-            solidcore_record::Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-            solidcore_record::Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            solidcraft_values::Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+            solidcraft_values::Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
         ),
         |(lo, hi), p| (lo.min(p), hi.max(p)),
     );
@@ -5621,7 +5621,7 @@ fn diameter_about(sk: &Sketch, l: usize, ty: &str) -> bool {
 
 fn arc_len(sk: &Sketch, c: usize) -> Option<f64> {
     match sk.segs(c).first()? {
-        solidcore_record::Seg2::Arc { radius, sweep, .. } if matches!(sk.curves.get(c)?.kind, CurveKind::Arc { .. }) => Some(radius * sweep),
+        solidcraft_values::Seg2::Arc { radius, sweep, .. } if matches!(sk.curves.get(c)?.kind, CurveKind::Arc { .. }) => Some(radius * sweep),
         _ => None,
     }
 }
@@ -6026,45 +6026,17 @@ fn find_mirrored_curve(
     })
 }
 
-fn seg2_to_record_curve(seg: &solidcore_record::Seg2) -> Option<(solidcore_record::brep::Curve, Option<[f64; 2]>)> {
-    use solidcore_record::Seg2;
-    use solidcore_record::brep::{Curve as RecordCurve, Frame};
-    match *seg {
-        Seg2::Line { a, b } => Some((RecordCurve::Line { start: [a.x, a.y, 0.0], end: [b.x, b.y, 0.0] }, None)),
-        Seg2::Arc { center, radius, start, sweep } => {
-            if !(radius.is_finite() && radius > 0.0 && start.is_finite() && sweep.is_finite() && sweep.abs() > 1e-12) {
-                return None;
-            }
-            if sweep >= 0.0 {
-                let frame = Frame { origin: [center.x, center.y, 0.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] };
-                Some((RecordCurve::Circle { frame, radius }, Some([start, start + sweep])))
-            } else {
-                let frame = Frame { origin: [center.x, center.y, 0.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, -1.0, 0.0] };
-                Some((RecordCurve::Circle { frame, radius }, Some([-start, -(start + sweep)])))
-            }
-        }
-        Seg2::Cubic { p0, p1, p2, p3 } => Some((
-            RecordCurve::Spline {
-                knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-                points: vec![[p0.x, p0.y, 0.0], [p1.x, p1.y, 0.0], [p2.x, p2.y, 0.0], [p3.x, p3.y, 0.0]],
-            },
-            None,
-        )),
-        Seg2::Conic { a, apex, b, w } => Some((
-            RecordCurve::RationalSpline {
-                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                homogeneous: vec![[a.x, a.y, 0.0, 1.0], [apex.x * w, apex.y * w, 0.0, w], [b.x, b.y, 0.0, 1.0]],
-            },
-            None,
-        )),
-        Seg2::Bezier { n, p } => {
-            let deg = usize::from(n);
-            let mut knots = vec![0.0; deg + 1];
-            knots.extend(std::iter::repeat_n(1.0, deg + 1));
-            let points: Vec<[f64; 3]> = p.get(0..=deg)?.iter().map(|q| [q.x, q.y, 0.0]).collect();
-            Some((RecordCurve::Spline { knots, points }, None))
-        }
-    }
+/// A sketch segment as a curve on the sketch's own plane (z = 0) and the interval it runs over.
+fn seg2_to_record_curve(seg: &solidcraft_values::Seg2) -> Option<(scx_curve::Curve, Option<[f64; 2]>)> {
+    use solidcraft_values::Seg2;
+    let curve = solidcraft_kernel::curves::seg_curve(seg, &solidcraft_values::Plane::XY).ok()??;
+    let interval = match *seg {
+        // The arc's circle starts at its start angle and runs its sweep's way.
+        Seg2::Arc { sweep, .. } => [0.0, sweep.abs()],
+        // A line or free-form piece runs over [0, 1].
+        _ => [0.0, 1.0],
+    };
+    Some((curve, Some(interval)))
 }
 
 /// Compute the model-space detach offset along the exact curve `ci` starting at endpoint `pi`,
@@ -6075,7 +6047,7 @@ fn real_curve_detach_offset(sk: &Sketch, ci: usize, pi: usize, target_mm: f64) -
         return None;
     }
     let pos = sk.point(pi)?;
-    let pieces: Vec<(solidcore_record::brep::Curve, Option<[f64; 2]>)> = if let Some(segs) = sk.exact_segs(ci) {
+    let pieces: Vec<(scx_curve::Curve, Option<[f64; 2]>)> = if let Some(segs) = sk.exact_segs(ci) {
         segs.iter().filter_map(seg2_to_record_curve).collect()
     } else if let Some(record) = super::sketch_rational::record(sk, ci) {
         vec![(record, None)]

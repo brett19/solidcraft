@@ -339,17 +339,17 @@ fn body_of(h: &Hit) -> Option<&str> {
 fn hit_depth(
     st: &solidcraft_engine::doc::ModelState,
     index: &std::collections::HashMap<&str, usize>,
-    o: solidcore_record::Vec3,
-    d: solidcore_record::Vec3,
+    o: solidcraft_values::Vec3,
+    d: solidcraft_values::Vec3,
     h: &Hit,
 ) -> Option<f64> {
-    let along = |p: solidcore_record::Vec3| Some((p - o).dot(d)).filter(|t| t.is_finite());
+    let along = |p: solidcraft_values::Vec3| Some((p - o).dot(d)).filter(|t| t.is_finite());
     match h {
         Hit::Vertex { point, .. } | Hit::Face { point, .. } => along(*point),
         Hit::Edge { body, index: ei, mid, .. } => {
             let under = index.get(body.as_str()).and_then(|i| st.bodies.get(*i)).and_then(|b| {
                 let (m, place) = b.mesh_in_place();
-                let at = |p: solidcore_record::Vec3| solidcraft_engine::doc::apply_point(&place, p);
+                let at = |p: solidcraft_values::Vec3| solidcraft_engine::doc::apply_point(&place, p);
                 let dd = d.dot(d);
                 m.edges
                     .get(*ei)?

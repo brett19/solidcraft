@@ -12,11 +12,12 @@
 //! group by connected group with Levenberg–Marquardt, each constraint's exact Jacobian coming
 //! from the same formula as its residuals ([`dual`]).
 
+use solidcraft_values::wire::Arr;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::linalg::{self, Mat};
 use crate::model::{CEILING_CONSTRAINTS, Result, Sketch, SketchError, in_range3};
@@ -178,7 +179,7 @@ pub struct ModelPlane {
     pub face_name: Option<String>,
     /// Where it is now, in the 3D curves' component coordinates. Not saved.
     #[serde(skip)]
-    pub resolved: Option<solidcraft_kernel::api::record::Plane>,
+    pub resolved: Option<solidcraft_values::Plane>,
     /// Face index in the same current body as `resolved`, for duplicate-target checks. Not saved.
     #[serde(skip)]
     pub resolved_face: Option<usize>,
@@ -253,6 +254,7 @@ impl PlaneOf {
 /// What a 3D constraint asks for. Its points and lines are drawn 3D geometry, which the solve
 /// moves, or fixed geometry it is held to (#10616): a 3D curve included from the model (its
 /// ends, and its line or circle), or a point or curve of the sketch's own 2D geometry.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WireConstraintKind {
@@ -264,6 +266,7 @@ pub enum WireConstraintKind {
     /// parameters (applied before each solve).
     Fix {
         p: WirePoint,
+        #[serde_as(as = "Arr")]
         at: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exprs: Option<Box<PointExprs3>>,
@@ -522,7 +525,7 @@ impl WireConstraintKind {
         match self {
             WireConstraintKind::Coincident { .. } => out.extend((p(0) - p(1)).xyz()),
             WireConstraintKind::PointOnLine { .. } => {
-                out.extend(constraint::point_on_curve(p(0), at.get(1..).unwrap_or(&[])));
+                constraint::point_on_curve(p(0), at.get(1..).unwrap_or(&[]), out);
             }
             WireConstraintKind::Fix { at, .. } => out.extend((p(0) - dual::of(*at)).xyz()),
             WireConstraintKind::AlongAxis { axis, .. } => {
@@ -608,10 +611,10 @@ impl WireConstraintKind {
                 out.push(if *reversed { -d } else { d } - T::num(*value));
             }
             WireConstraintKind::PointOnCurve { .. } => {
-                out.extend(constraint::point_on_curve(p(0), at.get(1..).unwrap_or(&[])));
+                constraint::point_on_curve(p(0), at.get(1..).unwrap_or(&[]), out);
             }
             WireConstraintKind::PlaneAngle { plane, reversed, value, .. } => {
-                out.extend(constraint::plane_angle_residual(p(0), p(1), dual::of(plane_frame(plane).1), *reversed, *value));
+                constraint::plane_angle_residual(p(0), p(1), dual::of(plane_frame(plane).1), *reversed, *value, out);
             }
         }
     }
@@ -979,7 +982,7 @@ impl Sketch {
             };
         }
         if let Some(w) = ids.linked(id) {
-            use solidcraft_kernel::api::record::brep::Curve;
+            use crate::ExactCurve as Curve;
             let v = |q: [f64; 3]| Vec3::new(q[0], q[1], q[2]);
             return match w.exact.as_slice() {
                 [c] => match &c.curve {
@@ -1163,7 +1166,7 @@ impl Sketch {
                 let (o, n) = plane.frame()?;
                 constraint::plane_distance(p(0)?, dual::of(o), dual::of(n)) < -1e-9
             }
-            WireConstraintKind::PlaneAngle { plane, .. } => constraint::plane_reversed(p(0)?, p(1)?, dual::of(plane.frame()?.1)),
+            WireConstraintKind::PlaneAngle { plane, .. } => dual::plane_reversed(p(0)?, p(1)?, dual::of(plane.frame()?.1)),
             _ => false,
         })
     }

@@ -1,16 +1,23 @@
 //! Closed mesh fixtures use explicit input triangles, independent of a display tessellator.
+//!
+//! Dropped with the solidcore pipeline: the tests of its internal steps (the loop fitter,
+//! nesting certificates, shoulder directions, the crossed step's convexity, failure-status and
+//! uncertain-volume handling, and the sweep fixes): scx_mesh::reconstruct does those steps now.
 
-use solidcore::math::det;
+use scx_num::fmath as det;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore::surface::face_surface::{face_surface, record_face};
-use solidcore::surface::surface::{Surface, SurfaceKind};
-use solidcore::topology::face;
+use scx_brep::Brep;
+use scx_surface::Surface;
+use solidcraft_values::Vec2;
 
 use super::*;
 
-fn convert(k: &mut Kernel, mesh: &TriMesh, tolerance: f64) -> Result<Brep> {
-    reconstruct(k, &mesh.positions, &mesh.triangles, tolerance).map(|result| result.body)
+/// The old pipeline's most boundary points on one cap before it kept the facets.
+const MAX_BOUNDARY: usize = 8192;
+
+fn convert(mesh: &TriMesh, tolerance: f64) -> Result<Brep, ReconstructionError> {
+    reconstruct(&mesh.positions, &mesh.triangles, tolerance).map(|result| result.body)
 }
 
 fn cap_at(mesh: &mut TriMesh, outlines: &[&[Vec2]], height: f64) {
@@ -18,7 +25,7 @@ fn cap_at(mesh: &mut TriMesh, outlines: &[&[Vec2]], height: f64) {
     let mut ranges = Vec::new();
     for outline in outlines {
         let start = points.len();
-        points.extend(outline.iter().map(|p| p.to_array()));
+        points.extend(outline.iter().map(|p| [p.x, p.y]));
         ranges.push(start..points.len());
     }
     let offset = u32::try_from(mesh.positions.len()).unwrap();
@@ -74,42 +81,57 @@ fn move_mesh(mesh: &mut TriMesh, angle: f64, offset: Vec3, f32_input: bool) {
 }
 
 fn cylinders(body: &Brep) -> usize {
-    body.face_list()
-        .iter()
-        .filter(|&&id| matches!(face::surface(body, id).unwrap().map(Surface::kind), Some(SurfaceKind::Cone(c)) if c.is_cylinder()))
-        .count()
+    body.faces().filter(|f| matches!(f.surface(), Surface::Cylinder(_))).count()
 }
 
 fn surface_kinds(body: &Brep) -> Vec<&'static str> {
-    body.face_list()
-        .iter()
-        .map(|&id| match face::surface(body, id).unwrap().map(Surface::kind) {
-            Some(SurfaceKind::Cone(c)) if c.is_cylinder() => "cylinder",
-            Some(SurfaceKind::Plane(_)) => "plane",
-            Some(SurfaceKind::SurfOfExtrusion(_)) => "extrusion",
-            Some(SurfaceKind::BSpline(_)) => "spline",
+    body.faces()
+        .map(|f| match f.surface() {
+            Surface::Cylinder(_) => "cylinder",
+            Surface::Plane(_) => "plane",
+            Surface::Procedural(_) => "extrusion",
+            Surface::Nurbs(_) => "spline",
             _ => "other",
         })
         .collect()
 }
 
-fn assert_volume(k: &mut Kernel, body: &mut Brep, expected: f64, tolerance: f64) {
-    assert!(native::is_valid(k, body).unwrap());
-    let volume = native::volume(k, body).unwrap().unwrap();
+fn assert_volume(body: &Brep, expected: f64, tolerance: f64) {
+    let body = solidcraft_kernel::Body::of_brep(body.clone());
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let volume = solidcraft_kernel::measure_mass(&body).unwrap().volume;
     assert!((volume - expected).abs() < tolerance, "{volume} of {expected}");
+}
+
+/// The faceted body of a welded mesh, built directly.
+fn faceted_of(mesh: &TriMesh) -> Brep {
+    let soup: Vec<_> = mesh
+        .triangles
+        .iter()
+        .map(|t| {
+            t.map(|i| {
+                let p = mesh.positions[i as usize];
+                Point3::new(p.x, p.y, p.z)
+            })
+        })
+        .collect();
+    let doc = Document::default();
+    let tri = scx_mesh::weld(&soup, Weld::Exact, &doc).unwrap();
+    let mut plain = PlainCx::new();
+    let mut cx = plain.cx(&doc);
+    scx_mesh::faceted(&tri, Fit { deviation: Length::from_mm(0.05) }, &mut cx).unwrap().made.body
 }
 
 #[test]
 fn reconstructs_planes_holes_and_round_walls_in_arbitrary_orientation() {
-    let outer = [[0., 0.], [40., 0.], [40., 20.], [20., 20.], [20., 30.], [0., 30.]].map(Vec2::from_array);
+    let outer = [[0., 0.], [40., 0.], [40., 20.], [20., 20.], [20., 30.], [0., 30.]].map(|[x, y]| Vec2::new(x, y));
     let hole = circular_points(Vec2::new(10., 10.), 4., 96, 0.);
     let mut mesh = prism(&[&outer, &hole], 15.);
     move_mesh(&mut mesh, 0.73, Vec3::new(31., -17., 9.), false);
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
-    assert_volume(&mut k, &mut body, (1000. - PI * 16.) * 15., 1e-6);
+    let body = convert(&mesh, 0.05).unwrap();
+    assert_volume(&body, (1000. - PI * 16.) * 15., 1e-6);
     assert_eq!(cylinders(&body), 1);
-    assert!(body.face_list().len() < 15);
+    assert!(body.faces().len() < 15);
 }
 
 #[test]
@@ -167,44 +189,30 @@ fn hinted_caps_keep_straight_sides_across_different_subdivisions() {
     };
     bridge(&mut mesh, &lower, &upper);
     bridge(&mut mesh, &lower_circle, &upper_circle);
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Analytic);
-    let mut body = result.body;
-    assert_eq!(body.face_list().len(), 9);
+    let body = result.body;
+    assert_eq!(body.faces().len(), 9);
     assert_eq!(cylinders(&body), 1);
-    assert_volume(&mut k, &mut body, (1000. - 16. * PI) * 15., 1e-6);
+    assert_volume(&body, (1000. - 16. * PI) * 15., 1e-6);
 }
 
 #[test]
 fn planar_boxes_are_exact_and_coarse_polygons_are_not_rounded() {
     let mesh = prism(&[&rectangle(0., 0., 10., 20.)], 30.);
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.01).unwrap();
-    assert_eq!(body.face_list().len(), 6);
-    assert_volume(&mut k, &mut body, 6000., 1e-6);
-    let points = circular_points(Vec2::ZERO, 10., 6, 0.);
-    assert_eq!(fit_loop(&points, 1., 1e-6).segs.len(), 6);
-    let points = circular_points(Vec2::ZERO, 10., 16, 0.);
-    assert_eq!(fit_loop(&points, 0.001, 1e-6).segs.len(), 16);
-    assert_exact_circle(&fit_loop(&points, 0.2, 1e-6), Vec2::ZERO, 10.);
-}
-
-fn assert_exact_circle(fitted: &Loop2, center: Vec2, radius: f64) {
-    let [Seg2::Arc { center: c, radius: r, sweep, .. }] = fitted.segs.as_slice() else { panic!("not one arc: {fitted:?}") };
-    assert!(c.dist(center) < 1e-9 && (r - radius).abs() < 1e-9, "centre {c:?}, radius {r}");
-    assert!((sweep.abs() - TAU).abs() < 1e-9, "sweep {sweep}");
+    let body = convert(&mesh, 0.01).unwrap();
+    assert_eq!(body.faces().len(), 6);
+    assert_volume(&body, 6000., 1e-6);
 }
 
 #[test]
 fn invalid_mesh_reports_edge_counts_and_a_location() {
-    let mut k = Kernel::default();
     let open = [Vec3::ZERO, Vec3::X, Vec3::Y];
-    let error = reconstruct(&mut k, &open, &[[0, 1, 2]], 0.05).unwrap_err();
+    let error = reconstruct(&open, &[[0, 1, 2]], 0.05).unwrap_err();
     assert!(
         matches!(
             error,
-            SolidError::MeshTopology { open: 3, nonmanifold: 0, inconsistent: 0, start, end }
+            ReconstructionError::MeshTopology { open: 3, nonmanifold: 0, inconsistent: 0, start, end }
                 if start == [0., 0., 0.] && end == [1., 0., 0.]
         ),
         "{error}"
@@ -212,31 +220,30 @@ fn invalid_mesh_reports_edge_counts_and_a_location() {
     let mesh = prism(&[&rectangle(0., 0., 10., 10.)], 10.);
     let mut duplicate = mesh.clone();
     duplicate.triangles.push(duplicate.triangles[0]);
-    let error = convert(&mut k, &duplicate, 0.05).unwrap_err();
-    assert!(matches!(error, SolidError::MeshTopology { open: 0, nonmanifold: 3, .. }), "{error}");
+    let error = convert(&duplicate, 0.05).unwrap_err();
+    assert!(matches!(error, ReconstructionError::MeshTopology { open: 0, nonmanifold: 3, .. }), "{error}");
     // Exercise a same-direction pair without depending on the earlier orientation repair.
     let edges = BTreeMap::from([((0, 1), (2, 2)), ((0, 2), (2, 0))]);
     let mesh = TriMesh { positions: open.to_vec(), triangles: vec![] };
     let error = check_edge_uses(&mesh, &edges).unwrap_err();
-    assert!(matches!(error, SolidError::MeshTopology { open: 0, nonmanifold: 0, inconsistent: 1, .. }), "{error}");
+    assert!(matches!(error, ReconstructionError::MeshTopology { open: 0, nonmanifold: 0, inconsistent: 1, .. }), "{error}");
 }
 
 #[test]
 fn refuses_open_and_hostile_inputs() {
-    let mut k = Kernel::default();
     let open = [Vec3::ZERO, Vec3::X, Vec3::Y];
-    assert!(reconstruct(&mut k, &open, &[[0, 1, 2]], 0.05).is_err());
-    assert!(reconstruct(&mut k, &open, &[[0, 1, u32::MAX]], 0.05).is_err());
+    assert!(reconstruct(&open, &[[0, 1, 2]], 0.05).is_err());
+    assert!(reconstruct(&open, &[[0, 1, u32::MAX]], 0.05).is_err());
     let mesh = prism(&[&rectangle(0., 0., 10., 10.)], 10.);
     let mut nonmanifold = mesh.clone();
     nonmanifold.triangles.push(nonmanifold.triangles[0]);
-    assert!(convert(&mut k, &nonmanifold, 0.05).is_err());
+    assert!(convert(&nonmanifold, 0.05).is_err());
     for tolerance in [f64::NAN, f64::INFINITY, -1., 0., 2.] {
-        assert!(convert(&mut k, &mesh, tolerance).is_err());
+        assert!(convert(&mesh, tolerance).is_err());
     }
     for coordinate in [f64::NAN, f64::INFINITY, f64::MAX, 1e9, 1e30] {
         let mesh = TriMesh { positions: vec![Vec3::new(coordinate, 0., 0.)], triangles: vec![] };
-        assert!(convert(&mut k, &mesh, 0.05).is_err());
+        assert!(convert(&mesh, 0.05).is_err());
     }
 }
 
@@ -246,34 +253,22 @@ fn a_zero_area_triangle_is_dropped() {
     let first = u32::try_from(mesh.positions.len()).unwrap();
     mesh.positions.extend([Vec3::ZERO, Vec3::new(10., 0., 0.), Vec3::new(20., 0., 0.)]);
     mesh.triangles.push([first, first + 1, first + 2]);
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.01).unwrap();
-    assert_eq!(body.face_list().len(), 6);
-    assert_volume(&mut k, &mut body, 1000., 1e-6);
+    let body = convert(&mesh, 0.01).unwrap();
+    assert_eq!(body.faces().len(), 6);
+    assert_volume(&body, 1000., 1e-6);
     let sliver = [Vec3::ZERO, Vec3::X, Vec3::new(2., 0., 0.)];
-    let error = reconstruct(&mut k, &sliver, &[[0, 1, 2]], 0.05).unwrap_err().to_string();
+    let error = reconstruct(&sliver, &[[0, 1, 2]], 0.05).unwrap_err().to_string();
     assert!(error.contains("no triangle of any area"), "{error}");
 }
 
 #[test]
 fn mesh_budget_is_checked_before_welding() {
-    let mut k = Kernel::default();
     let triangles = vec![[0, 1, 2]; MAX_TRIANGLES + 1];
-    let error = reconstruct(&mut k, &[], &triangles, 0.05).unwrap_err().to_string();
+    let error = reconstruct(&[], &triangles, 0.05).unwrap_err().to_string();
     assert!(error.contains("50000 triangles"), "{error}");
     let positions = vec![Vec3::ZERO; MAX_TRIANGLES * 3 + 1];
-    let error = reconstruct(&mut k, &positions, &[], 0.05).unwrap_err().to_string();
+    let error = reconstruct(&positions, &[], 0.05).unwrap_err().to_string();
     assert!(error.contains("150000 vertices"), "{error}");
-}
-
-#[test]
-fn fitting_cannot_open_a_hole_through_a_nearby_wall() {
-    let outer = polygon(&rectangle(-1., -1., 2., 2.));
-    let points = circular_points(Vec2::ZERO, 1.02, 12, 0.5);
-    let inner = polygon(&points);
-    let fitted = fit_loop(&points, 0.05, 1e-6);
-    assert_exact_circle(&fitted, Vec2::ZERO, 1.02);
-    assert!(!certify_nesting(&mut Kernel::default(), &[outer.clone(), inner], &[outer, fitted], 1e-6, 3.).unwrap());
 }
 
 fn perforated_plate(rows: usize, cols: usize) -> TriMesh {
@@ -286,15 +281,13 @@ fn perforated_plate(rows: usize, cols: usize) -> TriMesh {
 #[test]
 fn many_holes_keep_the_source_facets_when_analytic_work_is_bounded() {
     let mesh = perforated_plate(20, 20);
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 1606);
-    let mut body = result.body;
-    assert!((native::volume(&mut k, &mut body).unwrap().unwrap() - (82. * 82. - 400. * 4.) * 3.).abs() < 1e-6);
+    assert_eq!(result.body.faces().len(), 1606);
+    assert_volume(&result.body, (82. * 82. - 400. * 4.) * 3., 1e-6);
     let mesh = perforated_plate(7, 7);
-    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
-    assert_volume(&mut k, &mut body, (30. * 30. - 49. * 4.) * 3., 1e-6);
+    let body = convert(&mesh, 0.05).unwrap();
+    assert_volume(&body, (30. * 30. - 49. * 4.) * 3., 1e-6);
 }
 
 fn notch() -> Vec<Vec2> {
@@ -311,25 +304,10 @@ fn notch() -> Vec<Vec2> {
 fn restores_a_partial_circular_notch_without_faceting_its_wall() {
     let profile = notch();
     let mesh = prism(&[&profile], 5.);
-    let fitted = fit_loop(&profile, 0.05, mesh.size() * 1e-7);
-    assert!(fitted.segs.iter().any(|s| matches!(s, Seg2::Arc { .. })), "{fitted:?}");
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
+    let body = convert(&mesh, 0.05).unwrap();
     assert_eq!(cylinders(&body), 1, "{:?}", surface_kinds(&body));
-    assert!(body.face_list().len() < 12, "{}", body.face_list().len());
-    for &id in body.face_list() {
-        let surface = face::surface(&body, id).unwrap().unwrap();
-        if !matches!(surface.kind(), SurfaceKind::Cone(c) if c.is_cylinder()) {
-            continue;
-        }
-        let domain = face::uv_domain(&body, id).unwrap();
-        let record = record_face(&k, surface, &domain).unwrap();
-        assert!(matches!(&record.surface, solidcore::eval::Surface::Cylinder { .. }), "{record:?}");
-        assert!(record.nurbs.is_some());
-        let rebuilt = face_surface(&k, &record.surface, record.nurbs.as_ref(), record.domain, &[]).unwrap();
-        assert_eq!(record_face(&k, &rebuilt.surface, &rebuilt.uv_domain).unwrap(), record);
-    }
-    assert_volume(&mut k, &mut body, (240. - 8. * PI) * 5., 0.01);
+    assert!(body.faces().len() < 12, "{}", body.faces().len());
+    assert_volume(&body, (240. - 8. * PI) * 5., 0.01);
 }
 
 #[test]
@@ -356,11 +334,10 @@ fn reconstructs_a_plate_with_perpendicular_notched_extrusions() {
         if rotated {
             move_mesh(&mut mesh, 0.4, Vec3::new(11., -7., 5.), true);
         }
-        let mut k = Kernel::default();
-        let mut body = convert(&mut k, &mesh, 0.05).unwrap_or_else(|error| panic!("rotated={rotated}: {error:?}"));
+        let body = convert(&mesh, 0.05).unwrap_or_else(|error| panic!("rotated={rotated}: {error:?}"));
         assert!(cylinders(&body) >= 2, "{:?}", surface_kinds(&body));
-        assert!(body.face_list().len() < 50);
-        assert_volume(&mut k, &mut body, 3360. + 8. * (240. - 8. * PI), 0.1);
+        assert!(body.faces().len() < 50);
+        assert_volume(&body, 3360. + 8. * (240. - 8. * PI), 0.1);
     }
 }
 
@@ -395,33 +372,29 @@ fn phase_shifted_stepped_cylinder() -> TriMesh {
 #[test]
 fn reconstructs_a_stepped_cylinder_with_different_tessellation_phases() {
     let mesh = phase_shifted_stepped_cylinder();
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
-    assert!(body.face_list().len() < 16, "{}", body.face_list().len());
+    let body = convert(&mesh, 0.05).unwrap();
+    assert!(body.faces().len() < 16, "{}", body.faces().len());
     assert_eq!(cylinders(&body), 2);
-    assert_volume(&mut k, &mut body, 896. * PI, 0.03);
+    assert_volume(&body, 896. * PI, 0.03);
 }
 
 #[test]
 fn rotated_f32_stepped_cylinder_preserves_the_analytic_shape() {
     let mut mesh = phase_shifted_stepped_cylinder();
     move_mesh(&mut mesh, 0.43, Vec3::new(13., -9., 7.), true);
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
-    assert!(body.face_list().len() < 16);
-    assert_volume(&mut k, &mut body, 896. * PI, 0.03);
+    let body = convert(&mesh, 0.05).unwrap();
+    assert!(body.faces().len() < 16);
+    assert_volume(&body, 896. * PI, 0.03);
 }
 
 #[test]
 fn radial_damage_outside_tolerance_is_not_fitted() {
     let mut mesh = phase_shifted_stepped_cylinder();
     mesh.positions[0].x += 0.4;
-    let mut k = Kernel::default();
     let original = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap().volume();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    let mut body = result.body;
-    assert!((native::volume(&mut k, &mut body).unwrap().unwrap() - original).abs() < 1e-5);
+    assert_volume(&result.body, original, 1e-5);
 }
 
 /// A cap with a square hole keeps its boundary indices, excludes the hole and has area 100 - 16.
@@ -502,13 +475,12 @@ fn octahedron(radius: f64) -> TriMesh {
 #[test]
 fn a_rounded_mesh_keeps_its_facets_and_exact_polygonal_volume() {
     let mesh = octahedron(10.);
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 8);
+    assert_eq!(result.body.faces().len(), 8);
     assert!(surface_kinds(&result.body).iter().all(|&s| s == "plane"));
-    let mut body = result.body;
-    assert_volume(&mut k, &mut body, 4000. / 3., 1e-7);
+    let body = result.body;
+    assert_volume(&body, 4000. / 3., 1e-7);
 }
 
 #[test]
@@ -524,11 +496,10 @@ fn a_chamfered_part_keeps_one_face_per_flat() {
         vec![p(20., 10., 0.), p(10., 20., 0.), p(0., 20., 10.), p(0., 10., 20.), p(10., 0., 20.), p(20., 0., 10.)],
     ];
     let mesh = polyhedron(&faces, p(5., 5., 5.));
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 7);
-    assert_volume(&mut k, &mut { result.body }, 4000., 1e-6);
+    assert_eq!(result.body.faces().len(), 7);
+    assert_volume(&result.body, 4000., 1e-6);
 }
 
 #[test]
@@ -549,12 +520,11 @@ fn subdivided_coplanar_rims_keep_every_shared_edge() {
             mesh.triangles.push([n + 8, n + i, n + (i + 1) % 8]);
         }
     }
-    let mut k = Kernel::default();
     let welded = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap();
-    let mut body = faceted::build(&mut k, &welded).unwrap();
-    assert_eq!(body.face_list().len(), 6);
-    assert_eq!(body.edge_list().len(), 24);
-    assert_volume(&mut k, &mut body, 800., 1e-7);
+    let body = faceted_of(&welded);
+    assert_eq!(body.faces().len(), 6);
+    assert_eq!(body.edges().len(), 24);
+    assert_volume(&body, 800., 1e-7);
 }
 
 #[test]
@@ -574,12 +544,11 @@ fn a_collinear_sliver_is_resolved_without_opening_a_closed_mesh() {
     let k = (0..3).find(|&k| abd[k] == y && abd[(k + 1) % 3] == x).unwrap();
     let r = abd[(k + 2) % 3];
     let mut triangles = vec![abc, oriented([0, 2, 3]), oriented([1, 2, 3]), [y, 4, r], [4, x, r]];
-    let mut kernel = Kernel::default();
-    assert!(reconstruct(&mut kernel, &positions, &triangles, 0.05).is_err());
+    assert!(reconstruct(&positions, &triangles, 0.05).is_err());
     triangles.push([x, 4, y]);
-    let result = reconstruct(&mut kernel, &positions, &triangles, 0.05).unwrap();
+    let result = reconstruct(&positions, &triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_volume(&mut kernel, &mut { result.body }, 1000. / 6., 1e-7);
+    assert_volume(&result.body, 1000. / 6., 1e-7);
 }
 
 /// A tetrahedron whose side `0`-`1` one face runs whole and the other split at two points, the
@@ -593,11 +562,10 @@ fn chained_collinear_slivers_are_resolved_in_either_order() {
     let (outer, inner) = ([0, 1, 5], [0, 5, 4]);
     for slivers in [[outer, inner], [inner, outer]] {
         let triangles: Vec<_> = solid.into_iter().chain(slivers).collect();
-        let mut k = Kernel::default();
-        let result = reconstruct(&mut k, &positions, &triangles, 0.05).unwrap();
+        let result = reconstruct(&positions, &triangles, 0.05).unwrap();
         assert_eq!(result.kind, ReconstructionKind::Faceted);
-        assert_eq!(result.body.face_list().len(), 4);
-        assert_volume(&mut k, &mut { result.body }, 64. / 6., 1e-7);
+        assert_eq!(result.body.faces().len(), 4);
+        assert_volume(&result.body, 64. / 6., 1e-7);
     }
 }
 
@@ -615,16 +583,15 @@ fn a_fin_of_two_opposite_triangles_is_removed() {
         t
     };
     let tetrahedron = vec![oriented([0, 1, 2]), oriented([0, 1, 3]), oriented([0, 2, 3]), oriented([1, 2, 3])];
-    let mut k = Kernel::default();
     let mut fin = tetrahedron.clone();
     fin.extend([[0, 1, 4], [1, 0, 4]]);
-    let result = reconstruct(&mut k, &positions, &fin, 0.05).unwrap();
+    let result = reconstruct(&positions, &fin, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 4);
-    assert_volume(&mut k, &mut { result.body }, 1000. / 6., 1e-7);
+    assert_eq!(result.body.faces().len(), 4);
+    assert_volume(&result.body, 1000. / 6., 1e-7);
     let mut twice = tetrahedron;
     twice.extend([[0, 1, 4], [0, 1, 4]]);
-    let error = reconstruct(&mut k, &positions, &twice, 0.05).unwrap_err();
+    let error = reconstruct(&positions, &twice, 0.05).unwrap_err();
     assert!(error.to_string().contains("closed and consistently oriented"));
 }
 
@@ -635,12 +602,11 @@ fn a_fin_of_two_opposite_triangles_is_removed() {
 fn coplanar_triangles_facing_opposite_ways_stay_separate_faces() {
     let positions = vec![Vec3::ZERO, Vec3::new(5., 8., 0.), Vec3::new(10., 0., 0.), Vec3::new(5., 2., 0.), Vec3::new(5., 4., 6.)];
     let triangles = vec![[0, 2, 3], [0, 1, 2], [1, 0, 4], [2, 1, 4], [3, 2, 4], [0, 3, 4]];
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &positions, &triangles, 0.05).unwrap();
+    let result = reconstruct(&positions, &triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 6);
+    assert_eq!(result.body.faces().len(), 6);
     // The base is the 40 mm2 triangle less the 10 mm2 one inside it; the apex is 6 mm above.
-    assert_volume(&mut k, &mut { result.body }, 30. * 6. / 3., 1e-7);
+    assert_volume(&result.body, 30. * 6. / 3., 1e-7);
 }
 
 #[test]
@@ -656,24 +622,18 @@ fn faceted_cavities_and_disjoint_shells_retain_their_material() {
         }
         source.triangles.extend(part.triangles.iter().map(|t| t.map(|i| i + n)));
     }
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &source.positions, &source.triangles, 0.05).unwrap();
+    let result = reconstruct(&source.positions, &source.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_volume(&mut k, &mut { result.body }, 4. / 3. * (1000. - 8. + 27.), 1e-6);
+    assert_volume(&result.body, 4. / 3. * (1000. - 8. + 27.), 1e-6);
 }
 
 #[test]
-fn partial_cylinders_do_not_depend_on_or_change_sweep_fixes() {
+fn a_partial_cylinder_is_one_cylinder() {
     let mesh = prism(&[&notch()], 5.);
-    for enabled in [false, true] {
-        let mut k = Kernel::default();
-        k.fixes.linear_sweep_arc_is_cylinder = enabled;
-        let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
-        assert_eq!(result.kind, ReconstructionKind::Analytic);
-        assert_eq!(cylinders(&result.body), 1);
-        assert_eq!(k.fixes.linear_sweep_arc_is_cylinder, enabled);
-        assert_volume(&mut k, &mut { result.body }, (240. - 8. * PI) * 5., 0.01);
-    }
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
+    assert_eq!(result.kind, ReconstructionKind::Analytic);
+    assert_eq!(cylinders(&result.body), 1);
+    assert_volume(&result.body, (240. - 8. * PI) * 5., 0.01);
 }
 
 #[test]
@@ -681,8 +641,7 @@ fn an_analytic_cap_budget_keeps_the_original_closed_facets() {
     let outline = circular_points(Vec2::ZERO, 10., MAX_BOUNDARY + 1, 0.);
     let mesh = prism(&[&outline], 3.);
     assert!(mesh.triangles.len() < MAX_TRIANGLES);
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
     assert!(surface_kinds(&result.body).iter().all(|&s| s == "plane"));
 }
@@ -692,12 +651,11 @@ fn a_fitted_hole_that_crosses_a_near_wall_keeps_its_source_facets() {
     let outer = rectangle(-1., -1., 2., 2.);
     let hole = circular_points(Vec2::ZERO, 1.02, 12, 0.5);
     let mesh = prism(&[&outer, &hole], 3.);
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 18);
+    assert_eq!(result.body.faces().len(), 18);
     let expected = (4. - 6. * det::powi(1.02f64, 2) * det::sin(PI / 6.)) * 3.;
-    assert_volume(&mut k, &mut { result.body }, expected, 1e-7);
+    assert_volume(&result.body, expected, 1e-7);
 }
 
 #[test]
@@ -709,46 +667,10 @@ fn many_closed_components_are_not_an_analytic_component_budget_refusal() {
         mesh.positions.extend(part.positions.iter().map(|p| *p + Vec3::new(f64::from(i) * 4., 0., 0.)));
         mesh.triangles.extend(part.triangles.iter().map(|t| t.map(|j| j + offset)));
     }
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.face_list().len(), 33 * 8);
-    assert_volume(&mut k, &mut { result.body }, 44., 1e-6);
-}
-
-#[test]
-fn uncertain_or_invalid_analytic_loops_are_not_source_refusals() {
-    let first = polygon(&rectangle(0., 0., 4., 4.));
-    let touching = polygon(&rectangle(0., 1., 1., 1.));
-    assert!(geometry::contains_loop(&first, &touching).is_none());
-    assert!(!certify_nesting(&mut Kernel::default(), &[first.clone(), touching.clone()], &[first.clone(), touching.clone()], 1e-6, 6.).unwrap());
-    assert!(nest_regions(&[first.clone(), touching.clone()], &[first.clone(), touching]).unwrap().is_none());
-    let other = polygon(&rectangle(6., 0., 2., 2.));
-    let crossing = polygon(&[Vec2::new(0., 0.), Vec2::new(4., 4.), Vec2::new(0., 4.), Vec2::new(4., 0.)]);
-    assert!(!certify_nesting(&mut Kernel::default(), &[first, other.clone()], &[crossing, other], 1e-6, 10.).unwrap());
-}
-
-#[test]
-fn uncertain_analytic_volume_keeps_cancellation_and_internal_errors_distinct() {
-    let mesh = prism(&[&rectangle(0., 0., 10., 10.)], 10.);
-    let mut k = Kernel::default();
-    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
-    let region = solidcore::topology::brep::regions(&body, None).unwrap().into_iter().find(|&r| Some(r) != body.infinite_region()).unwrap();
-    body.region_mut(region).unwrap().is_void = solidcore::error::SM_UNSURE;
-    assert!(native::volume(&mut k, &mut body).unwrap().is_none());
-    assert!(!native::is_valid(&mut k, &mut body).unwrap());
-    let token = solidcore::kernel::CancelToken::new();
-    token.cancel();
-    k.set_cancel_token(token);
-    assert!(native::volume(&mut k, &mut body).unwrap_err().is_cancelled());
-    assert!(native::is_valid(&mut k, &mut body).unwrap_err().is_cancelled());
-    k.clear_cancel_token();
-    let unexpected = SolidError::boolean("boolean::merge::p2::make_faceuse", solidcore::error::boolean::BooleanFailure::NoRadialEdgeUse);
-    let error = native::certificate::<()>(Err(unexpected)).unwrap_err();
-    assert!(matches!(
-        error.failure().map(|failure| &failure.reason),
-        Some(solidcore::error::Reason::Boolean(solidcore::error::boolean::BooleanFailure::NoRadialEdgeUse))
-    ));
+    assert_eq!(result.body.faces().len(), 33 * 8);
+    assert_volume(&result.body, 44., 1e-6);
 }
 
 #[test]
@@ -757,33 +679,11 @@ fn representable_large_offsets_keep_the_source_geometry() {
     for p in &mut mesh.positions {
         p.x += 1_000_000_000.;
     }
-    let mut k = Kernel::default();
     let welded = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(welded.volume(), 1000.);
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
-    assert_eq!(result.body.face_list().len(), 6);
-    assert!(result.body.vertex_list().iter().all(|&v| result.body.vertex(v).unwrap().point.x >= 1_000_000_000.));
-}
-
-/// Repeated F32 shoulder normals are one geometric constraint, not a new X direction
-/// obtained by normalizing the small difference between two Z normals.
-#[test]
-fn nearparallel_shoulders_do_not_promote_normal_noise_to_a_constraint() {
-    for sign in [-1., 1.] {
-        let noisy = normalize(Vec3::Z * sign + Vec3::X * 1e-8).unwrap();
-        for first in [Vec3::Z, -Vec3::Z] {
-            let tangent = parts::shoulder_direction(Vec3::X, &[first, noisy], 10., 1e-6).unwrap();
-            assert!(tangent.distance(Vec3::X) < 1e-14, "{first:?}, {noisy:?}: {tangent:?}");
-            let normal = parts::shoulder_direction(noisy, &[first], 10., 1e-6).unwrap();
-            assert!(normal.distance(Vec3::Z * sign) < 1e-14, "{normal:?}");
-            let same = parts::shoulder_direction(normal, &[first, noisy], 10., 1e-6).unwrap();
-            assert!(same.distance(normal) < 1e-14);
-        }
-    }
-    let oblique = normalize(Vec3::X + Vec3::Z).unwrap();
-    assert!(parts::shoulder_direction(oblique, &[Vec3::Z], 10., 1e-6).unwrap().distance(oblique) < 1e-14);
-    let normal = parts::shoulder_direction(Vec3::Z, &[Vec3::Z], 10., 1e-6).unwrap();
-    assert!(normal.distance(Vec3::Z) < 1e-14);
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
+    assert_eq!(result.body.faces().len(), 6);
+    assert!(result.body.vertices().all(|v| v.point().x >= 1_000_000_000.));
 }
 
 /// Two independently sampled F32 shoulders use their shared cut-direction family
@@ -813,12 +713,11 @@ fn rotated_f32_parallel_shoulders_keep_their_analytic_contacts() {
         mesh.triangles.push([(6 * n + 1) as u32, (5 * n + i) as u32, (5 * n + (i + 1) % n) as u32]);
     }
     move_mesh(&mut mesh, 0.43, Vec3::new(13., -9., 7.), true);
-    let mut k = Kernel::default();
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Analytic);
     assert_eq!(cylinders(&result.body), 3);
-    assert!(result.body.face_list().len() < 24);
-    assert_volume(&mut k, &mut { result.body }, 1068. * PI, 0.04);
+    assert!(result.body.faces().len() < 24);
+    assert_volume(&result.body, 1068. * PI, 0.04);
 }
 
 /// Add the surface patch bounded by `outlines` (an outline and its holes, in the patch's own 2D
@@ -958,25 +857,19 @@ fn f32_circle_bound() -> f64 {
 
 /// Each cylinder of `body` lies on one of `bores` (a point of its axis, the axis direction and
 /// the radius), within `bound` along the 60 mm of the block, and each bore has one.
-fn assert_bores(k: &Kernel, body: &Brep, bores: &[(Vec3, Vec3, f64)], bound: f64, what: &str) {
+fn assert_bores(body: &Brep, bores: &[(Vec3, Vec3, f64)], bound: f64, what: &str) {
     let mut found = vec![false; bores.len()];
-    for &id in body.face_list() {
-        let surface = face::surface(body, id).unwrap().unwrap();
-        if !matches!(surface.kind(), SurfaceKind::Cone(c) if c.is_cylinder()) {
-            continue;
-        }
-        let domain = face::uv_domain(body, id).unwrap();
-        let record = record_face(k, surface, &domain).unwrap();
-        let solidcore::eval::Surface::Cylinder { frame, radius } = &record.surface else {
-            panic!("{what}: {record:?}");
-        };
-        let [o, x, y] = [frame.origin, frame.x_axis, frame.y_axis].map(|v| Vec3::new(v[0], v[1], v[2]));
-        let ends = [o, o + x.cross(y) * 60.];
+    for f in body.faces() {
+        let Surface::Cylinder(c) = f.surface() else { continue };
+        let (o, z, radius) = (c.frame().origin(), *c.frame().z(), c.radius().mm());
+        let o = Vec3::new(o.x, o.y, o.z);
+        let z = Vec3::new(z.x, z.y, z.z);
+        let ends = [o, o + z * 60.];
         let bore = bores
             .iter()
             .position(|&(point, direction, r)| (radius - r).abs() <= bound && ends.iter().all(|&p| (p - point).cross(direction).length() <= bound));
         let Some(bore) = bore else {
-            panic!("{what}: a cylinder off every bore: {:?}", record.surface);
+            panic!("{what}: a cylinder off every bore: {c:?}");
         };
         found[bore] = true;
     }
@@ -985,10 +878,8 @@ fn assert_bores(k: &Kernel, body: &Brep, bores: &[(Vec3, Vec3, f64)], bound: f64
 
 /// The regions and shells of a body: a solid with one connected boundary and no cavity has two
 /// regions (the solid and the space round it) and a shell on each side of its boundary.
-fn regions_and_shells(k: &mut Kernel, body: &Brep) -> (usize, usize) {
-    let regions = solidcore::topology::brep::regions(body, None).unwrap().len();
-    let shells = solidcore::topology::brep::p1::shells(k, body, None).unwrap().len();
-    (regions, shells)
+fn regions_and_shells(body: &Brep) -> (usize, usize) {
+    (body.regions().len(), body.shells().len())
 }
 
 /// The material two perpendicular cylinders of radii `big` and `small` share when their axes
@@ -1037,24 +928,23 @@ fn a_block_bored_on_two_axes_gets_exact_cylinders_and_planes() {
             to_f32(&mut mesh);
         }
         let what = format!("crossing={crossing} f32={f32_input}");
-        let mut k = Kernel::default();
-        let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+        let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
         assert_eq!(result.kind, ReconstructionKind::Analytic, "{what}");
-        let mut body = result.body;
+        let body = result.body;
         let (bore_faces, edges, vertices, expected) =
             if crossing { (3, 21, 14, block - bores + crossing_cylinders_volume(5., 4.)) } else { (2, 12 + 2 * 3, 8 + 2 * 2, block - bores) };
         assert_eq!(planes(&body), 6, "{what}: {:?}", surface_kinds(&body));
         assert_eq!(cylinders(&body), bore_faces, "{what}: {:?}", surface_kinds(&body));
-        assert_eq!(body.face_list().len(), 6 + bore_faces, "{what}");
-        assert_eq!(body.edge_list().len(), edges, "{what}");
-        assert_eq!(body.vertex_list().len(), vertices, "{what}");
-        assert_eq!(regions_and_shells(&mut k, &body), (2, 2), "{what}");
+        assert_eq!(body.faces().len(), 6 + bore_faces, "{what}");
+        assert_eq!(body.edges().len(), edges, "{what}");
+        assert_eq!(body.vertices().len(), vertices, "{what}");
+        assert_eq!(regions_and_shells(&body), (2, 2), "{what}");
         let bound = if f32_input { f32_volume_bound() } else { 1e-6 };
-        assert_volume(&mut k, &mut body, expected, bound);
+        assert_volume(&body, expected, bound);
         let (x_z, y_z) = if crossing { (15., 15.) } else { (8., 22.) };
         let bores = [(Vec3::new(0., 20., x_z), Vec3::X, 5.), (Vec3::new(30., 0., y_z), Vec3::Y, 4.)];
         let bound = if f32_input { f32_circle_bound() } else { 1e-9 };
-        assert_bores(&k, &body, &bores, bound, &what);
+        assert_bores(&body, &bores, bound, &what);
     }
 }
 
@@ -1085,52 +975,32 @@ fn a_block_bored_along_x_and_z_gets_exact_cylinders_and_planes() {
             to_f32(&mut mesh);
         }
         let what = format!("f32={f32_input}");
-        let mut k = Kernel::default();
-        let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+        let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
         assert_eq!(result.kind, ReconstructionKind::Analytic, "{what}");
-        let mut body = result.body;
+        let body = result.body;
         assert_eq!(planes(&body), 6, "{what}: {:?}", surface_kinds(&body));
         assert_eq!(cylinders(&body), 3, "{what}: {:?}", surface_kinds(&body));
-        assert_eq!(body.face_list().len(), 9, "{what}");
-        assert_eq!(body.edge_list().len(), 23, "{what}");
-        assert_eq!(body.vertex_list().len(), 15, "{what}");
-        assert_eq!(regions_and_shells(&mut k, &body), (2, 2), "{what}");
+        assert_eq!(body.faces().len(), 9, "{what}");
+        assert_eq!(body.edges().len(), 23, "{what}");
+        assert_eq!(body.vertices().len(), 15, "{what}");
+        assert_eq!(regions_and_shells(&body), (2, 2), "{what}");
         let expected = block - bores + crossing_cylinders_volume(5., 4.);
         let bound = if f32_input { f32_volume_bound() } else { 1e-6 };
-        assert_volume(&mut k, &mut body, expected, bound);
+        assert_volume(&body, expected, bound);
         let bores = [(Vec3::new(0., 20., 15.), Vec3::X, 5.), (Vec3::new(30., 20., 0.), Vec3::Z, 4.)];
         let bound = if f32_input { f32_circle_bound() } else { 1e-9 };
-        assert_bores(&k, &body, &bores, bound, &what);
+        assert_bores(&body, &bores, bound, &what);
     }
 }
 
-/// A kernel failure status building the intersection keeps the source's facets rather than
-/// refusing a mesh the conversion took before (the B-rep Boolean's `NoRadialEdgeUse`, which the
-/// X and Y bores of the tests met before the tool seams were turned), while an unported call or
-/// a stop the caller asked for stays an error.
+/// A stop the caller asked for stays an error.
 #[test]
-fn a_kernel_failure_building_a_crossed_solid_keeps_the_facets_and_cancellation_stops() {
-    let failure = SolidError::boolean("boolean::merge::p2::make_faceuse", solidcore::error::boolean::BooleanFailure::NoRadialEdgeUse);
-    assert!(matches!(
-        crossed::refusal(Err(failure)),
-        Ok(Err(crossed::Refused::Failed(error))) if matches!(
-            error.failure().map(|failure| &failure.reason),
-            Some(solidcore::error::Reason::Boolean(
-                solidcore::error::boolean::BooleanFailure::NoRadialEdgeUse
-            ))
-        )
-    ));
-    assert!(matches!(crossed::refusal(Ok(None)), Ok(Err(crossed::Refused::NotAnIntersection))));
-    // An unported call stands for no failure status: it stays an error.
-    let unported = SolidError::unported("SmBrep::Unknown", "boolean.merge");
-    assert!(crossed::refusal(Err(unported)).is_err());
+fn a_stopped_reconstruction_is_cancelled() {
     let block = bored_block(true, 40., 30.);
-    let mesh = weld(&block.positions, &block.triangles, 0.05).unwrap();
-    let mut k = Kernel::default();
-    let token = solidcore::kernel::CancelToken::new();
-    token.cancel();
-    k.set_cancel_token(token);
-    assert!(crossed::reconstruct(&mut k, &mesh, 0.05).unwrap_err().is_cancelled());
+    let stop = solidcraft_kernel::Stop::new();
+    stop.stop();
+    let error = stop.within(|| reconstruct(&block.positions, &block.triangles, 0.05)).unwrap_err();
+    assert!(matches!(error, ReconstructionError::Cancelled), "{error}");
 }
 
 /// tangency-labs/solidcore#3405: a 60 x 40 x 30 block bored along Y (diameter 8, axis x = 30,
@@ -1183,66 +1053,11 @@ fn a_groove_across_a_bored_block_keeps_its_facets() {
     for y in [0., 40.] {
         patch(&mut mesh, &[rectangle(0., 0., 60., 30.).to_vec(), rim.clone()], |p| Vec3::new(p.x, y, p.y));
     }
-    let mut k = Kernel::default();
     let welded = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap();
-    // Both extrusions are read, so what refuses the solid is the triangles' certificate.
-    for axis in [Vec3::X, Vec3::Y] {
-        assert!(super::prism(&mut k, &welded, axis, 0.05, Sides::Any).unwrap().is_some());
-    }
-    let refused = crossed::reconstruct(&mut k, &welded, 0.05).unwrap();
-    assert!(matches!(refused, Err(crossed::Refused::NotAnIntersection)), "{refused:?}");
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
     let source = welded.volume();
-    assert_volume(&mut k, &mut { result.body }, source, source * 1e-8);
-}
-
-/// The crossed step takes a first outline that turns one way once round, and holes that are one
-/// circle each: for those its tests that a triangle lies in the built solid are exact.
-#[test]
-fn a_crossed_solid_takes_convex_outlines_and_round_holes_only() {
-    let loop_of = |points: &[(f64, f64)]| Loop2 {
-        segs: points
-            .iter()
-            .zip(points.iter().cycle().skip(1))
-            .map(|(&(ax, ay), &(bx, by))| Seg2::Line { a: Vec2::new(ax, ay), b: Vec2::new(bx, by) })
-            .collect(),
-    };
-    let straight = 1e-9;
-    let square = [(0., 0.), (2., 0.), (2., 2.), (0., 2.)];
-    assert!(crossed::convex(&loop_of(&square), straight));
-    let backwards: Vec<_> = square.iter().rev().copied().collect();
-    assert!(crossed::convex(&loop_of(&backwards), straight));
-    // An L: one corner turns the other way.
-    let l = [(0., 0.), (2., 0.), (2., 1.), (1., 1.), (1., 2.), (0., 2.)];
-    assert!(!crossed::convex(&loop_of(&l), straight));
-    // A spike turns back on itself; a pentagram turns one way twice round.
-    let spike = [(0., 0.), (2., 0.), (3., 0.), (2., 0.), (2., 2.), (0., 2.)];
-    assert!(!crossed::convex(&loop_of(&spike), straight));
-    let star: Vec<_> = (0..5)
-        .map(|i| {
-            let angle = f64::from(i) * 2. * TAU / 5.;
-            (det::cos(angle), det::sin(angle))
-        })
-        .collect();
-    assert!(!crossed::convex(&loop_of(&star), straight));
-    // A slot: two lines and two half circles, bulging out, or turned in at its ends.
-    for (sweep, convex) in [(PI, true), (-PI, false)] {
-        let slot = Loop2 {
-            segs: vec![
-                Seg2::Line { a: Vec2::new(0., 0.), b: Vec2::new(2., 0.) },
-                Seg2::Arc { center: Vec2::new(2., 1.), radius: 1., start: -FRAC_PI_2, sweep },
-                Seg2::Line { a: Vec2::new(2., 2.), b: Vec2::new(0., 2.) },
-                Seg2::Arc { center: Vec2::new(0., 1.), radius: 1., start: FRAC_PI_2, sweep },
-            ],
-        };
-        assert_eq!(crossed::convex(&slot, straight), convex, "{sweep}");
-    }
-    let circle = Seg2::Arc { center: Vec2::new(1., 2.), radius: 3., start: 0., sweep: TAU };
-    assert_eq!(crossed::circle(&Loop2 { segs: vec![circle] }), Some((Vec2::new(1., 2.), 3.)));
-    let halves = [0., PI].map(|start| Seg2::Arc { center: Vec2::new(1., 2.), radius: 3., start, sweep: PI });
-    assert_eq!(crossed::circle(&Loop2 { segs: halves.to_vec() }), None);
-    assert_eq!(crossed::circle(&loop_of(&square)), None);
+    assert_volume(&result.body, source, source * 1e-8);
 }
 
 /// A 60 x 40 x 30 block with two bores along X (diameter 10, axes y = 13 and y = 27 at z = 15)
@@ -1343,7 +1158,6 @@ fn webbed_block() -> TriMesh {
 fn a_web_across_a_bore_between_two_others_keeps_its_facets() {
     let web = 14. * 9. * PI - crossing_cylinders_volume(5., 3.);
     let mesh = webbed_block();
-    let mut k = Kernel::default();
     let welded = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     let area: f64 = welded
         .triangles
@@ -1354,23 +1168,8 @@ fn a_web_across_a_bore_between_two_others_keeps_its_facets() {
         })
         .sum();
     assert!(web > 100. && web < area * 0.05, "{web} of {area}");
-    // Every extrusion is read, so what refuses the solid is the triangles' certificate.
-    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-        assert!(super::prism(&mut k, &welded, axis, 0.05, Sides::Any).unwrap().is_some());
-    }
-    let mut refused = crossed::reconstruct(&mut k, &welded, 0.05).unwrap();
-    let built = match &mut refused {
-        Ok(body) => native::volume(&mut k, body).unwrap(),
-        Err(_) => None,
-    };
-    assert!(
-        matches!(refused, Err(crossed::Refused::NotAnIntersection)),
-        "{:?}, built volume {built:?} of the source's {}",
-        refused.as_ref().err(),
-        welded.volume()
-    );
-    let result = reconstruct(&mut k, &mesh.positions, &mesh.triangles, 0.05).unwrap();
+    let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
     let source = welded.volume();
-    assert_volume(&mut k, &mut { result.body }, source, source * 1e-8);
+    assert_volume(&result.body, source, source * 1e-8);
 }

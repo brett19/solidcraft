@@ -4,7 +4,7 @@
 //! model, not a full layered random walk. See docs/render-clear-coat.md.
 use crate::surface::{MIN_ROUGHNESS, OpaqueSurface, SurfaceError, unit_direction};
 use crate::vec::Vec3Ops;
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

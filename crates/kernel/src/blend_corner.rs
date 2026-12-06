@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::history::{Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History};
@@ -118,13 +118,13 @@ fn compose_rounds(outer: &History, inner: &History) -> Option<History> {
         };
         faces.push(FaceProv { origins, change });
     }
-    crate::record::mark_shared_split(&mut faces);
-    let side = |s: &solidcore_record::brep::history::Side| -> Option<solidcore_record::brep::history::Side> {
+    solidcraft_kernel_api::history::mark_shared_split(&mut faces);
+    let side = |s: &crate::history::Side| -> Option<crate::history::Side> {
         let mut origins = Vec::new();
         for &o in s.origins() {
             origins.extend(map_face(o)?.0);
         }
-        solidcore_record::brep::history::Side::new(origins)
+        crate::history::Side::new(origins)
     };
     let mut edges = Vec::with_capacity(outer.edges.len());
     for e in &outer.edges {
@@ -403,7 +403,7 @@ pub(crate) fn rebase(h: &History, later: &Later, body: &Body) -> Option<History>
             }
         }
     }
-    crate::record::mark_shared_split(&mut faces);
+    solidcraft_kernel_api::history::mark_shared_split(&mut faces);
     // The body's faces under each result face, and the body's edges by the faces they separate.
     let under = |f: usize| -> BTreeSet<usize> {
         faces
@@ -412,7 +412,8 @@ pub(crate) fn rebase(h: &History, later: &Later, body: &Body) -> Option<History>
             .map(|p| p.origins.iter().filter_map(|o| if let FaceOrigin::Face { face, .. } = o { Some(*face) } else { None }).collect())
             .unwrap_or_default()
     };
-    let body_edges = crate::history::edge_faces(body.record());
+    let read = crate::blend::Faces::of(body).ok()?;
+    let body_edges: Vec<Vec<usize>> = (0..read.edge_count()).map(|e| read.faces_of(e).into_iter().map(|f| f as usize).collect()).collect();
     let edges = h
         .edges
         .iter()
@@ -458,7 +459,6 @@ mod tests {
     use super::*;
     use crate::blend::Faces;
     use crate::{box_solid, fillet, measure};
-    use solidcraft_geom::brep::eval::CurveEval;
     use solidcraft_geom::prelude::*;
 
     /// The 20 mm box and the three edges at its corner (20, 0, 20): `a` along y, `b` along x,
@@ -498,16 +498,15 @@ mod tests {
     fn kink(b: &Body) -> f64 {
         let rec = Faces::of(b).unwrap();
         let mut worst: f64 = 0.0;
-        for (i, e) in rec.rec.edges.iter().enumerate() {
+        for i in 0..rec.edge_count() {
             let faces: Vec<usize> = rec.faces_of(i).into_iter().map(|f| f as usize).collect();
             let [f, g] = faces[..] else { continue };
             if rec.plane_normal(f).is_some() || rec.plane_normal(g).is_some() {
                 continue;
             }
-            let c = CurveEval::new(e.parameters()).unwrap();
-            let [t0, t1] = e.interval;
+            let (c, [t0, t1]) = rec.curve(i).unwrap();
             for k in 1..10 {
-                let p = c.point(t0 + (t1 - t0) * k as f64 / 10.0).unwrap();
+                let p = crate::blend::of_point(c.point(t0 + (t1 - t0) * k as f64 / 10.0));
                 let (a, bb) = (rec.normal_at(f, p, 1e-3).unwrap(), rec.normal_at(g, p, 1e-3).unwrap());
                 worst = worst.max(a.dot(bb).abs().min(1.0).acos().to_degrees());
             }
@@ -517,7 +516,7 @@ mod tests {
 
     /// The body's vertex points.
     fn vertices(b: &Body) -> Vec<Vec3> {
-        crate::native::brep_record(b).unwrap().vertices.iter().map(|v| Vec3::new(v.point[0], v.point[1], v.point[2])).collect()
+        b.scx().unwrap().vertices().map(|v| crate::blend::of_point(v.point())).collect()
     }
 
     #[test]
@@ -740,7 +739,7 @@ mod tests {
 
     #[test]
     fn sloped_basin_rim_fillets() {
-        use solidcore_record::{Loop2, Plane, Vec2};
+        use solidcraft_values::{Loop2, Plane, Vec2};
         let rectangle = |x0, y0, x1, y1| Loop2::polygon(&[Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]);
         let slab = box_solid(Vec3::ZERO, Vec3::new(100.0, 60.0, 30.0)).unwrap();
         let pocket =
@@ -777,7 +776,7 @@ mod tests {
     /// each piece: 375.673069 taken from V0 = 140333.333333 (the prismatoid), 139957.660264.
     #[test]
     fn a_rim_loop_chamfer_running_off_its_rim_builds() {
-        use solidcore_record::{Loop2, Plane, Vec2};
+        use solidcraft_values::{Loop2, Plane, Vec2};
         let rectangle = |x0, y0, x1, y1| Loop2::polygon(&[Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]);
         let slab = box_solid(Vec3::ZERO, Vec3::new(100.0, 60.0, 30.0)).unwrap();
         let pocket =
@@ -819,7 +818,7 @@ mod tests {
     ///    `R = 3` vertical) compose and rebase cleanly across sequential later corners.
     #[test]
     fn reblend_preserves_earlier_turn_choice_and_history() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 
         // Clean 90° L-block (height 10): 5 convex 90° corners and 1 reflex 90° corner B at (15, 15).

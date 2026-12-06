@@ -5,9 +5,9 @@
 //! Coordinates are finite within ±100000; margins are finite within 0..=5000 paper units.
 
 use crate::{Refused, Result};
-use cad_values::Vec2;
-use cad_values::Vec3;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
+use solidcraft_values::Vec3;
 
 pub(super) const LIMIT: f64 = 100_000.0;
 pub(super) const MAX_MARGIN: f64 = 5_000.0;

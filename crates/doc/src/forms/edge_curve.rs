@@ -4,7 +4,7 @@ use solidcraft_geom::{
     bspline::NurbsSurface,
     subdivision::fitting::{EdgeChart, PatchChart},
 };
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]

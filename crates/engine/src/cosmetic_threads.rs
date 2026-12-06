@@ -3,9 +3,9 @@
 use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
 
-use solidcore_record::Vec3;
 use solidcraft_doc::{ModelBody, ThreadInfo};
 use solidcraft_geom::Mesh;
+use solidcraft_values::Vec3;
 
 /// Shared upper bound for cosmetic strokes in one viewport/snapshot scene.
 pub const MAX_SCENE_SEGMENTS: usize = 65_536;

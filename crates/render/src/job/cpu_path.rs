@@ -27,7 +27,7 @@ impl CpuPathOptions {
 /// capture, rather than lose radiance or add an inconsistent MIS estimator.
 pub(crate) fn validate_emitters(lights: &[super::RectangleLightOptions]) -> Result<()> {
     use solidcraft_geom::prelude::*;
-    use solidcraft_kernel_api::record::Vec3;
+    use solidcraft_values::Vec3;
     let invalid = || {
         JobError::new(
             ErrorCode::InvalidRequest,

@@ -3,17 +3,20 @@
 //! warnings — saved with the design, not collaboration.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
 /// Longest text a note may hold (characters).
 pub const MAX_NOTE_CHARS: usize = 4000;
 
 /// A note: an anchor point in model space (mm, design coordinates) and the text shown at
 /// its projection. The callout always faces the screen because it is drawn in screen space.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     pub id: u64,
     /// The point the note is anchored to (design coordinates, mm).
+    #[serde_as(as = "Arr")]
     pub anchor: Vec3,
     /// The note's text (may span lines).
     pub text: String,

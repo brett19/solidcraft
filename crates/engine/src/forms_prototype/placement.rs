@@ -113,18 +113,20 @@ impl Form {
         };
         let from = indices.iter().map(|&i| source.get(i).copied()).collect::<Option<Vec<_>>>().ok_or_else(|| error("invalid placed Form control"))?;
         let to: Vec<_> = positions.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
-        match affine::fit_between(&from, &to) {
-            Some(Fit::Rigid(matrix)) => self.transform(&matrix, checkpoint)?,
-            Some(Fit::Affine(matrix)) => self.apply_affine(&matrix, checkpoint)?,
+        match affine::fit_between(from.iter().zip(&to).map(|(a, b)| (xp(*a), xp(*b)))) {
+            Some(Fit::Rigid(matrix)) => self.transform(&mat(&matrix), checkpoint)?,
+            Some(Fit::Affine(matrix)) => self.apply_affine(&mat(&matrix), checkpoint)?,
             None => return Ok(false),
         }
         Ok(true)
     }
     fn apply_affine(&mut self, matrix: &Mat, checkpoint: bool) -> Result<()> {
-        let axes = affine::mapped_axes(matrix, self.placement.axes).ok_or_else(|| error("Form scale collapses an axis or plane"))?;
+        let axes = affine::mapped_axes(&of_mat(matrix), self.placement.axes.map(xv))
+            .map(|axes| axes.map(sv))
+            .ok_or_else(|| error("Form scale collapses an axis or plane"))?;
         let placement = Placement { origin: crate::kernel::affine::apply_point(matrix, self.placement.origin.into()).into(), axes };
         placement.validate()?;
-        let local = |v| placement.local_vector(affine::vector(matrix, self.placement.vector(v)));
+        let local = |v| placement.local_vector(crate::doc::apply_vector(matrix, self.placement.vector(v)));
         let mut definition = self.definition();
         if let Some(h) = &mut definition.hierarchy {
             for p in &mut h.base.points {
@@ -139,7 +141,7 @@ impl Form {
         }
         if let Some(symmetry) = &mut definition.symmetry {
             let axis = [Vec3::X, Vec3::Y, Vec3::Z].get(symmetry.axis).copied().ok_or_else(|| error("invalid symmetry axis"))?;
-            symmetry.origin *= solidcraft_kernel::services::form_curves::component_along(local(axis), axis);
+            symmetry.origin *= local(axis).dot(axis);
             for (i, &j) in symmetry.partners.iter().enumerate() {
                 if symmetry.reflect(definition.cage.point(i).map_err(error)?).dist(definition.cage.point(j).map_err(error)?) > 2e-6 {
                     return Err(error("this scale would skew the mirror plane; disable symmetry before applying it"));
@@ -155,4 +157,17 @@ impl Form {
         definition.placement = placement;
         self.adopt_definition(definition, checkpoint)
     }
+}
+
+/// An scx affine map as a row-vector matrix (rows 0-2 the axes' images, row 3 the move).
+fn mat(a: &affine::Matrix) -> Mat {
+    let (x, y, z, t) = (a.x_axis(), a.y_axis(), a.z_axis(), a.translation_part());
+    [[x.x, x.y, x.z, 0.0], [y.x, y.y, y.z, 0.0], [z.x, z.y, z.z, 0.0], [t.x, t.y, t.z, 1.0]]
+}
+
+/// A row-vector matrix as an scx affine map.
+fn of_mat(m: &Mat) -> affine::Matrix {
+    let row = |r: [f64; 4]| scx_num::vector3d::Vec3::new(r[0], r[1], r[2]);
+    let t = m[3];
+    affine::Matrix::from_axes(row(m[0]), row(m[1]), row(m[2]), scx_num::vector3d::Point3::new(t[0], t[1], t[2]))
 }

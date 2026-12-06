@@ -206,7 +206,7 @@ pub struct ProfileParams {
 /// One category's share of the recorded self time.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ProfileCategory {
-    /// `solidcore` (the kernel's own calls), `kernel`, `feature`, `doc`, `command`, `import`, `io`.
+    /// `kernel`, `feature`, `doc`, `command`, `import`, `io`.
     pub category: String,
     pub self_ms: f64,
     /// Of all recorded self time, 0–1.
@@ -308,7 +308,7 @@ fn validation_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vali
 /// What a `mode` that names no validation mode is told.
 pub(crate) const VALIDATION_MODES: &str = "must be each_step, each_feature or off";
 
-/// When SMLib's full check runs while features are computed.
+/// When the kernel's full check runs while features are computed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ValidationMode {
@@ -338,7 +338,7 @@ impl From<solidcraft_kernel::Validation> for ValidationMode {
     }
 }
 
-/// Read, or set, when SMLib's full check runs on the features computed from now on.
+/// Read, or set, when the kernel's full check runs on the features computed from now on.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ValidationParams {

@@ -6,12 +6,18 @@
 //! [`crate::write_dxf_file`].
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{MAX_BEZIER_DEGREE, Vec2};
-use solidcraft_kernel::dxf::import::{scale_point, scale_value};
+use solidcraft_values::{MAX_BEZIER_DEGREE, Vec2};
+use solidcraft_kernel::dxf::import::scale_value;
 
 use crate::sketch2d::{Geom2, MAX_DRAWING_BYTES, MAX_ENTITIES, bulge_arc};
 // Shared X2 model; the partial reader below consumes the real metadata API.
 use crate::{DxfEntityWeight, DxfFile, DxfLayerId, DxfLinetype, DxfShape, DxfStandardWeight, IoError, Result};
+
+/// A point in source units scaled to millimetres (the kernel's scaling).
+fn scale_point(point: Vec2, scale: f64) -> Vec2 {
+    let p = solidcraft_kernel::dxf::import::scale_point(scx_num::vector2d::Point2::new(point.x, point.y), scale);
+    Vec2::new(p.x, p.y)
+}
 
 mod binary;
 mod source_import;
@@ -827,7 +833,11 @@ fn layered_ellipse(entity: &Ent, k: f64) -> Result<DxfShape> {
     let ratio = layered_required(entity, 40)?;
     let t0 = layered_required(entity, 41)?;
     let t1 = layered_required(entity, 42)?;
-    match solidcraft_kernel::dxf::import::ellipse_support(c, major, ratio) {
+    match solidcraft_kernel::dxf::import::ellipse_support(
+        scx_num::vector2d::Point2::new(c.x, c.y),
+        scx_num::vector2d::Vec2::new(major.x, major.y),
+        ratio,
+    ) {
         solidcraft_kernel::dxf::import::EllipseSupport::Valid => {}
         solidcraft_kernel::dxf::import::EllipseSupport::InvalidMajor => {
             return Err(IoError::Invalid("invalid or degenerate layered DXF ellipse support".into()));
@@ -835,6 +845,7 @@ fn layered_ellipse(entity: &Ent, k: f64) -> Result<DxfShape> {
         solidcraft_kernel::dxf::import::EllipseSupport::CollapsedMinor => {
             return Err(IoError::Invalid("DXF ellipse minor axis collapses in the represented units".into()));
         }
+        _ => return Err(IoError::Invalid("invalid or degenerate layered DXF ellipse support".into())),
     }
     // This partial reader admits one-turn parameters in radians. Existing Out
     // spells TAU as this exact12-decimal value, slightly above stored TAU.

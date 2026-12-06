@@ -3,8 +3,9 @@
 //! reopens without the original. The design holds its bytes, never text.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::PlaneRef;
 
@@ -14,6 +15,7 @@ pub const MAX_CANVAS_BYTES: usize = 16 << 20;
 /// Four corners of a placed canvas or decal (bottom-left, bottom-right, top-right, top-left).
 pub type CanvasCorners = [Vec3; 4];
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Canvas {
     pub id: u64,
@@ -31,6 +33,7 @@ pub struct Canvas {
     pub pixels: [u32; 2],
     pub plane: PlaneRef,
     /// Centre of the image on the plane (plane coordinates, mm).
+    #[serde_as(as = "Arr")]
     pub center: Vec2,
     /// Width on the plane (mm); the height follows the image's aspect.
     pub width: f64,

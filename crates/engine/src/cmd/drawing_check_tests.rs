@@ -1151,8 +1151,8 @@ fn a_note_on_an_exploded_view_is_checked_as_any_views_and_covers_its_feature() {
 #[test]
 fn automatic_mark_findings_name_the_view_and_check_accepted_geometry() {
     use crate::drawing_scene::{AnnotationFailure, SheetObject};
-    use solidcore_record::Seg2;
     use solidcraft_geom::paper::Group;
+    use solidcraft_values::Seg2;
 
     let (mut s, _) = plate();
     let (sheet, view) = drawn(&mut s);

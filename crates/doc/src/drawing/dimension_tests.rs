@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use solidcore_record::Vec2;
 use solidcraft_geom::drawing_sheet::{self, Orientation, PaperSize};
 use solidcraft_geom::drawing_view::NamedView;
+use solidcraft_values::Vec2;
 
 use super::*;
 use crate::drawing::Source;
@@ -866,7 +866,7 @@ fn cone_solid(radius: f64, top: f64, height: f64) -> solidcraft_kernel::Body {
     if top > 0.0 {
         section.push(Vec2::new(0.0, height));
     }
-    let region = solidcore_record::Region2 { outer: solidcore_record::Loop2::polygon(&section), holes: vec![] };
+    let region = solidcraft_values::Region2 { outer: solidcraft_values::Loop2::polygon(&section), holes: vec![] };
     let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
     solidcraft_kernel::revolve(&plane, &[region], Vec2::ZERO, Vec2::Y, TAU).unwrap().pop().unwrap()
 }
@@ -919,7 +919,7 @@ fn silhouette_piece(b: &solidcraft_kernel::Body, apex: Vec3, towards: Vec3) -> O
 /// where the surfaces meet.
 fn rim_tolerance(b: &solidcraft_kernel::Body, which: fn(&Curved) -> bool) -> f64 {
     let (b, _, rim) = rimmed(b, which);
-    rim.iter().filter_map(|e| b.body.record().edges.get(*e)).map(|e| e.tolerance).fold(0.0, f64::max)
+    rim.iter().filter_map(|e| b.body.edge_tolerance(*e)).fold(0.0, f64::max)
 }
 
 fn reads(got: Option<(f64, f64)>, want: (f64, f64), within: f64) -> bool {

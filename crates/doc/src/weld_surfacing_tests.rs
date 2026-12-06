@@ -6,8 +6,8 @@
 use std::f64::consts::PI;
 
 use crate::weld_tolerance::Level;
-use solidcore_record::{Loop2, Vec2};
-use solidcraft_kernel::{SmlibCheck, box_solid, cylinder, validity};
+use solidcraft_kernel::{box_solid, cylinder, validity};
+use solidcraft_values::{Loop2, Vec2};
 
 use super::*;
 use crate::weld::WeldSettings;
@@ -18,7 +18,7 @@ fn volume(b: &Body) -> f64 {
 
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 fn close(a: f64, b: f64, rel: f64, what: &str) {
@@ -46,7 +46,7 @@ fn slab(l: f64, w: f64, r: f64, round: bool) -> f64 {
 #[test]
 fn a_layer_on_a_flat_face_with_each_kind_of_edge() {
     let part = block();
-    let before = part.record().clone();
+    let before = solidcraft_kernel::encode_native_body(&part).unwrap();
     let square = surfacing(&part, &[TOP], None, &style(3.0, 1, LayerEdges::Square), &WeldSettings::default(), Level::C).unwrap();
     check(&square.layers[0], "square");
     close(volume(&square.layers[0]), 40.0 * 25.0 * 3.0, 1e-9, "square");
@@ -58,7 +58,7 @@ fn a_layer_on_a_flat_face_with_each_kind_of_edge() {
         assert!(s.notices.is_empty(), "{:?}", s.notices);
         close(volume(&s.layers[0]), slab(40.0, 25.0, 3.0, round), 1e-9, "edged");
     }
-    assert_eq!(part.record(), &before, "part changed");
+    assert_eq!(&solidcraft_kernel::encode_native_body(&part).unwrap(), &before, "part changed");
 }
 
 #[test]

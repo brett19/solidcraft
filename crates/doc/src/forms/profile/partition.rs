@@ -1,10 +1,9 @@
 //! Optional CAD cells over the same filled surface; no second surface fit.
 use super::*;
-use solidcraft_geom::{
-    bspline::{HPoint, NurbsSurface},
-    tess::{EvalSurface, from_kernel3},
-};
-use solidcraft_kernel::api::record::Vec2;
+use crate::forms::scx_read;
+use crate::forms::selection_guides::{DisplayGuide, DisplayGuidePoint};
+use solidcraft_geom::bspline::NurbsSurface;
+use solidcraft_values::Vec2;
 
 pub(super) struct Partition {
     pub body: kernel::Body,
@@ -48,14 +47,13 @@ pub(super) fn display_mesh(
         return Err(invalid("Surface display lost its canonical native edge order"));
     }
     let native_curves = kernel::edge_geometry(&native, &(0..native.edge_count()).collect::<Vec<_>>())?;
-    let native_owners = native
-        .record()
-        .edges
-        .iter()
+    let (record, ids) = scx_read::indexed(&native)?;
+    let native_owners = record
+        .edges()
         .map(|edge| {
-            edge.uses
-                .iter()
-                .map(|use_| roots.get(use_.face as usize).copied().ok_or_else(|| invalid("Surface display edge lost its cell owner")))
+            scx_read::edge_faces(ids, edge)
+                .into_iter()
+                .map(|face| roots.get(face).copied().ok_or_else(|| invalid("Surface display edge lost its cell owner")))
                 .collect::<Result<BTreeSet<_>>>()
         })
         .collect::<Result<Vec<_>>>()?;
@@ -63,14 +61,14 @@ pub(super) fn display_mesh(
     // Certify those fitted endpoints, rather than using the user's fit tolerance
     // as an identity radius (it may exceed a small cell's entire width).
     let support = kernel::face_geometry(patch, 0)?;
-    let domain = solidcraft_geom::tess::uv::domain(&support.surface);
+    let domain = scx_read::domain(&support.surface);
     let endpoints = cage
         .points
         .iter()
         .map(|&point| {
             let uv = support.parameters(placement.point(point), None, tolerance)?;
             let (point, du, dv) =
-                support.surface.derivs(uv[0], uv[1]).map(from_kernel3).ok_or_else(|| invalid("Surface display lost its fitted guide endpoint"))?;
+                scx_read::surface_derivs(&support.surface, uv[0], uv[1]).ok_or_else(|| invalid("Surface display lost its fitted guide endpoint"))?;
             let parameter_scale = [0, 1].map(|d| domain.range[d].map_or(uv[d].abs(), |(a, b)| a.abs().max(b.abs()).max(b - a)).max(uv[d].abs()));
             let roundoff = 1024.0 * f64::EPSILON * (point.len() + du.len() * parameter_scale[0] + dv.len() * parameter_scale[1]);
             Ok((point, roundoff))
@@ -113,17 +111,19 @@ pub(super) fn display_mesh(
         if *reverse {
             curve.reverse();
         }
-        let record = native.record().edges.get(*id).ok_or_else(|| invalid("missing native guide interval"))?;
-        let face = record.uses.first().ok_or_else(|| invalid("missing native guide face"))?.face;
+        let edge = scx_read::edge(record, ids, *id).ok_or_else(|| invalid("missing native guide interval"))?;
+        let interval = scx_read::edge_curve(edge).ok_or_else(|| invalid("missing native guide interval"))?.1;
+        let face = *scx_read::edge_faces(ids, edge).first().ok_or_else(|| invalid("missing native guide face"))?;
+        let face = u32::try_from(face).map_err(|_| invalid("native guide index overflow"))?;
         let native_edge = u32::try_from(*id).map_err(|_| invalid("native guide index overflow"))?;
-        let [a_parameter, b_parameter] = if *reverse { [record.interval[1], record.interval[0]] } else { record.interval };
+        let [a_parameter, b_parameter] = if *reverse { [interval[1], interval[0]] } else { interval };
         routes.push(super::super::NativeGuide {
             edge: [a, b],
-            pieces: vec![kernel::DisplayGuide {
+            pieces: vec![DisplayGuide {
                 face,
                 points: vec![
-                    kernel::DisplayGuidePoint::Edge { edge: native_edge, parameter: a_parameter },
-                    kernel::DisplayGuidePoint::Edge { edge: native_edge, parameter: b_parameter },
+                    DisplayGuidePoint::Edge { edge: native_edge, parameter: a_parameter },
+                    DisplayGuidePoint::Edge { edge: native_edge, parameter: b_parameter },
                 ],
             }],
         });
@@ -143,12 +143,10 @@ pub(super) fn build(patch: &kernel::Body, profile: &Profile, cage: &Cage, placem
     if face.loops.len() != 1 {
         return Ok(None);
     }
-    let EvalSurface::Nurbs { degree, knots, ctrl, .. } = &face.surface else {
+    let scx_surface::Surface::Nurbs(nurbs) = &face.surface else {
         return Ok(None);
     };
-    let surface =
-        NurbsSurface::from_homogeneous(*degree, knots.clone(), ctrl.iter().map(|h| HPoint { x: h[0], y: h[1], z: h[2], w: h[3] }).collect())
-            .map_err(|e| invalid(e.to_string()))?;
+    let surface = NurbsSurface::from_scx(nurbs).map_err(|e| invalid(e.to_string()))?;
     let span = kernel::face_parameter_span(patch, 0)?;
     let epsilon = span.map(|r| ((r[1] - r[0]) * 1e-6).max(1e-9));
     // Only a rectangular outer trim can be covered by the complete regular grid.

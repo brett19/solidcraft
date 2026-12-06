@@ -1,10 +1,11 @@
 //! Saved render intent, independent of runtime backend availability and GPU resources.
 
+use solidcraft_values::wire::Arr;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
 use solidcraft_render::{BackendId, RenderFormat, RenderLimits, RenderMode};
+use solidcraft_values::Vec3;
 use solidcraft_viewport::{Camera, UpAxis, ViewFrame};
 
 pub use crate::render_job::{CpuJob, GpuJob, RenderJob, SkyEnvironment};
@@ -51,9 +52,11 @@ struct CpuSize {
 // Reuse Camera's representation and defaults, but reject misspelled saved fields. A remote
 // derive constructs Camera itself, so adding a Camera field requires updating this adapter.
 // Navigation/named-view deserialization keeps its existing compatibility policy.
+#[serde_with::serde_as]
 #[derive(Deserialize)]
 #[serde(remote = "Camera", deny_unknown_fields)]
 struct SavedCamera {
+    #[serde_as(as = "Arr")]
     target: Vec3,
     yaw: f64,
     pitch: f64,

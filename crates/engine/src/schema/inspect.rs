@@ -418,16 +418,16 @@ pub enum ThreadHand {
 }
 
 /// A series of the thread catalogue, by its key (`iso_metric_coarse`, `unc`): an item of the
-/// thread service's catalogue (`solidcraft_kernel::threads::ThreadItem`). Its schema is the
+/// thread service's catalogue (`solidcraft_doc::thread_forms::ThreadItem`). Its schema is the
 /// service's own list ([`solidcraft_kernel::threads::items`]): every item's key, in the
 /// catalogue's order, under the catalogue's name for it, the last a custom thread off the
 /// standards' lists.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(transparent)]
-pub struct ThreadSeries(pub solidcraft_kernel::threads::ThreadItem);
+pub struct ThreadSeries(pub solidcraft_doc::thread_forms::ThreadItem);
 
-impl From<solidcraft_kernel::threads::ThreadItem> for ThreadSeries {
-    fn from(item: solidcraft_kernel::threads::ThreadItem) -> Self {
+impl From<solidcraft_doc::thread_forms::ThreadItem> for ThreadSeries {
+    fn from(item: solidcraft_doc::thread_forms::ThreadItem) -> Self {
         ThreadSeries(item)
     }
 }
@@ -438,9 +438,9 @@ impl JsonSchema for ThreadSeries {
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         // Each item as its key, as a design saves it, and the catalogue's name for it.
-        let items: Vec<Value> = solidcraft_kernel::threads::items()
+        let items: Vec<Value> = solidcraft_doc::thread_forms::ThreadItem::ALL
             .into_iter()
-            .filter_map(|i| Some(json!({"type": "string", "const": serde_json::to_value(i.item).ok()?, "description": format!("{}.", i.name)})))
+            .filter_map(|i| Some(json!({"type": "string", "const": serde_json::to_value(i).ok()?, "description": format!("{}.", i.scx().name())})))
             .collect();
         json_schema!({
             "description": "A series of the thread catalogue, by its key: the items of the thread service's catalogue, in its order, each under the catalogue's name for it; the last, custom, a thread off the standards' lists, made from its designation (`Custom 10x1.5x60` for a 60 degree V, `Custom Tr20x2.5`).",
@@ -469,7 +469,7 @@ impl From<&solidcraft_doc::ThreadInfo> for ModelThread {
             },
             starts: t.starts,
             axis_point: t.axis_point.into(),
-            axis: solidcore_record::Vec3::from(t.axis).into(),
+            axis: solidcraft_values::Vec3::from(t.axis).into(),
             start: t.start,
             end: t.end,
         }
@@ -876,7 +876,7 @@ pub struct BodyFigures {
     pub face_types: BTreeMap<String, usize>,
     /// The kernel's own counts, which split closed curves and surfaces.
     pub kernel: KernelCounts,
-    /// What volume, area and centre come from: `smlib` (exact) or `mesh` (a mesh body's own
+    /// What volume, area and centre come from: `scx` (exact) or `mesh` (a mesh body's own
     /// triangles).
     pub measured_by: String,
     /// Anything the measurement says about itself.
@@ -1521,8 +1521,8 @@ pub struct SketchPlaneReply {
     pub y_dir: [f64; 3],
 }
 
-impl From<solidcore_record::Plane> for SketchPlaneReply {
-    fn from(plane: solidcore_record::Plane) -> Self {
+impl From<solidcraft_values::Plane> for SketchPlaneReply {
+    fn from(plane: solidcraft_values::Plane) -> Self {
         Self { origin: plane.origin.into(), x_dir: plane.x.into(), y_dir: plane.y.into() }
     }
 }

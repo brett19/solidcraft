@@ -47,7 +47,7 @@ fn mirrored_bodies_keep_face_appearances_after_rebuild_and_reopen() {
     fn check(s: &Session, body: &str, point: [f64; 3], color: [u8; 3], opacity: f64) {
         let state = s.model.state();
         let body = state.body(body).unwrap();
-        let face = solidcraft_doc::appearance::face_index_at(body, solidcore_record::Vec3::from(point)).unwrap();
+        let face = solidcraft_doc::appearance::face_index_at(body, solidcraft_values::Vec3::from(point)).unwrap();
         let colors = s.doc.authored_face_colors(body);
         let look = colors.iter().find(|(index, _)| *index == face).map(|(_, look)| look);
         assert_eq!(look.map(|l| (l.color, l.opacity)), Some((color, opacity)), "{} at {point:?}", body.name);
@@ -97,7 +97,7 @@ fn a_mirrored_curved_face_keeps_its_appearance() {
     let copy = reply["created_bodies"][0].as_str().unwrap();
     let state = s.model.state();
     let body = state.body(copy).unwrap();
-    let face = solidcraft_doc::appearance::face_index_at(body, solidcore_record::Vec3::new(3., -10., 5.)).unwrap();
+    let face = solidcraft_doc::appearance::face_index_at(body, solidcraft_values::Vec3::new(3., -10., 5.)).unwrap();
     let colors = s.doc.authored_face_colors(body);
     assert_eq!(colors.len(), 1);
     assert_eq!(colors[0].0, face);
@@ -293,9 +293,9 @@ fn rectangular_cut_pattern_counts_only_target_contacts_and_keeps_landing_copies(
     assert_eq!(reply["warning"], "2 of 3 cut copies remove no material");
     let state = s.world_state().unwrap();
     let plate = &state.body("Plate").unwrap().body;
-    assert_eq!(plate.classify_point(solidcore_record::Vec3::new(30., 15., 5.)).unwrap(), solidcraft_kernel::PointClass::Outside);
+    assert_eq!(plate.classify_point(solidcraft_values::Vec3::new(30., 15., 5.)).unwrap(), solidcraft_kernel::PointClass::Outside);
     assert_eq!(
-        state.body("Neighbor").unwrap().body.classify_point(solidcore_record::Vec3::new(50., 15., 5.)).unwrap(),
+        state.body("Neighbor").unwrap().body.classify_point(solidcraft_values::Vec3::new(50., 15., 5.)).unwrap(),
         solidcraft_kernel::PointClass::Inside
     );
     assert!(rel(volume(&mut s), 24000.0 - 2.0 * PI * 4.0 * 10.0) < 1e-3);
@@ -303,7 +303,7 @@ fn rectangular_cut_pattern_counts_only_target_contacts_and_keeps_landing_copies(
 
 #[test]
 fn feature_rectangular_center_flip_and_oblique_direction_keep_source_and_recompute() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     for flipped in [false, true] {
         let mut s = feature_pattern_plate();
         let before = s.doc.to_json();
@@ -343,7 +343,7 @@ fn feature_rectangular_center_flip_and_oblique_direction_keep_source_and_recompu
 
 #[test]
 fn feature_circular_center_flip_uses_partial_arc_endpoints_and_full_circle_spacing() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     for total in [90.0_f64, 360.0] {
         for flipped in [false, true] {
             let mut s = feature_pattern_plate();
@@ -1293,8 +1293,8 @@ fn an_inactive_pattern_does_not_drive_an_active_joints_reported_value() {
     check(&mut s, 0.0);
     let target = solidcraft_doc::joints::Reach {
         occurrence: seed,
-        point: solidcore_record::Vec3::ZERO,
-        to: solidcore_record::Vec3::new(0.0, 0.0, 3.0),
+        point: solidcraft_values::Vec3::ZERO,
+        to: solidcraft_values::Vec3::new(0.0, 0.0, 3.0),
         axis: None,
         joints: None,
         path: Vec::new(),
@@ -2472,7 +2472,7 @@ fn copies_of_a_join_that_merged_its_targets_join_the_merged_body() {
 /// middle; the rib's triangle (8, 5)-(8, 25)-(30, 5) in the XZ plane, 4 thick, is 880 mm³.
 #[test]
 fn patterns_and_mirrors_of_a_rib() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let rib = 0.5 * 22.0 * 20.0 * 4.0;
     let ribbed = || {
         let mut s = Session::default();
@@ -2516,7 +2516,7 @@ fn patterns_and_mirrors_of_a_rib() {
 /// box with a hole `H` at (−15, −10) and `Pat`, two more holes along x at 10 mm steps.
 #[test]
 fn patterns_and_mirrors_of_patterns_and_mirrors() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let hole = PI * 1.5 * 1.5 * 20.0;
     let design = || {
         let mut s = Session::default();
@@ -5030,7 +5030,7 @@ fn a_pattern_of_a_placement_places_that_placement_again() {
 }
 
 /// The box of `body` as the world shows it.
-fn world_bounds(s: &Session, body: &str) -> (solidcore_record::Vec3, solidcore_record::Vec3) {
+fn world_bounds(s: &Session, body: &str) -> (solidcraft_values::Vec3, solidcraft_values::Vec3) {
     let b = s.world_state().unwrap().body(body).unwrap_or_else(|| panic!("no body `{body}`")).mesh().bounds();
     (b.min, b.max)
 }
@@ -5058,11 +5058,11 @@ fn a_pattern_copies_each_placement_of_a_part_where_it_is_shown() {
     let pattern = s.doc.features.last().unwrap().id;
     let copies: Vec<String> = s.model.state().bodies.iter().filter(|b| b.feature == pattern).map(|b| b.name.clone()).collect();
     assert_eq!(copies.len(), 2, "{r}");
-    let shifted = |(lo, hi): (solidcore_record::Vec3, solidcore_record::Vec3)| {
-        let d = solidcore_record::Vec3::new(100.0, 0.0, 0.0);
+    let shifted = |(lo, hi): (solidcraft_values::Vec3, solidcraft_values::Vec3)| {
+        let d = solidcraft_values::Vec3::new(100.0, 0.0, 0.0);
         (lo + d, hi + d)
     };
-    let close = |a: (solidcore_record::Vec3, solidcore_record::Vec3), b: (solidcore_record::Vec3, solidcore_record::Vec3)| {
+    let close = |a: (solidcraft_values::Vec3, solidcraft_values::Vec3), b: (solidcraft_values::Vec3, solidcraft_values::Vec3)| {
         a.0.dist(b.0) < 1e-6 && a.1.dist(b.1) < 1e-6
     };
     let wanted = [shifted(world_bounds(&s, "ArmBody")), shifted(world_bounds(&s, &instance))];
@@ -5141,35 +5141,6 @@ fn a_pattern_keeps_the_names_of_a_left_out_bodys_copies() {
     assert_eq!(copies(&s), b_copies, "B's copies keep their names while A is left out");
     run(&mut s, "timeline.suppress", json!({"feature": a, "suppressed": false}));
     assert_eq!(copies(&s), before, "every copy has its name back");
-}
-
-/// Placing a part many times moves none of its bodies' records: the placed world keeps each
-/// part's record with each placement's motion, and a placement's record is moved only when its
-/// own exact geometry is needed. Every placement of a large assembly placed a hundred times was
-/// moved as it was placed, tens of gigabytes.
-#[test]
-fn placing_a_part_many_times_moves_no_record_until_one_is_needed() {
-    let mut s = Session::default();
-    let c = run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
-    for k in 0..3 {
-        run(&mut s, "solid.cylinder", json!({"base": [12 * k, 0, 0], "radius": 5, "height": 20, "body_name": format!("B{k}")}));
-    }
-    run(&mut s, "component.activate", json!({"component": 0}));
-    for k in 1..=10 {
-        run(&mut s, "occurrence.copy", json!({"component": c["component"], "translate": [0, 40 * k, 0]}));
-    }
-    let world = s.world_state().unwrap();
-    assert_eq!(world.bodies.len(), 3 * 11);
-    // Their shapes are drawn, named and framed from the part's: meshes, face counts, outlines,
-    // whether they are closed (the viewport asks every frame it builds).
-    for b in &world.bodies {
-        let _ = (b.body.face_count(), b.mesh_in_place(), b.outline_bounds(), b.is_closed());
-    }
-    assert!(world.bodies.iter().all(|b| !b.body.lazy_move_made()), "no placement's record moved to place or draw it");
-    // A measure of one placement needs its own geometry: that one is moved, once.
-    let placed = world.bodies.iter().find(|b| b.placed_definition().is_some()).unwrap();
-    let _ = placed.body.record();
-    assert!(placed.body.lazy_move_made());
 }
 
 /// Review of #18732: a per-edge fillet whose picks include a smooth edge (dropped, with a note)
@@ -6566,7 +6537,7 @@ fn body_patterns_without_templates_keep_legacy_names() {
 
 /// The pattern repeats the full cut, including the tapered bore, helical groove, and any lead-in.
 fn check_modelled_tapered_hole_patterns(circular: bool, lead_in: bool) {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     for designation in ["Rc 1/2", "1/2-14 NPT"] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 100, "width": 120, "height": 16, "body_name": "Plate"}));
@@ -6714,7 +6685,7 @@ fn a_rectangular_pattern_spacing_expression_past_the_coordinate_ceiling_is_refus
         let copy = copy_name(&reply);
         let state = s.model.state();
         let body = state.body(&copy).unwrap_or_else(|| panic!("copy {copy} was not stored: {reply}"));
-        let vertices: Vec<[f64; 3]> = body.body.record().vertices.iter().map(|v| v.point).collect();
+        let vertices: Vec<[f64; 3]> = body.body.scx().unwrap().vertices().map(|v| v.point()).map(|p| [p.x, p.y, p.z]).collect();
         assert!(!vertices.is_empty(), "{copy} has no vertices to read");
         // The spacing is applied: some coordinate is far past the shaft, and none crosses 1e12.
         assert!(
@@ -6804,16 +6775,15 @@ fn pattern_coordinate_ceiling_covers_the_rectangular_and_circular_cap_origins() 
     let inside = ceiling - 10.0;
     let outside = ceiling - 8.0;
     let state = s.model.state();
-    let shaft = state.body("Shaft").unwrap().body.record();
+    let shaft = state.body("Shaft").unwrap().body.scx().unwrap();
     // The shaft lies within radius 4 of its axis. The stored cap plane origin can lie
     // outside the cap. Compare both offsets with the source record to prove that the
     // outside case crosses the ceiling at a cap origin while the vertices still fit.
-    assert!(shaft.vertices.iter().all(|v| (v.point[0] + outside).abs() <= ceiling));
+    assert!(shaft.vertices().all(|v| (v.point().x + outside).abs() <= ceiling));
     let cap_x = shaft
-        .faces
-        .iter()
-        .filter_map(|face| match face.surface {
-            solidcore_record::brep::Surface::Plane { origin, .. } | solidcore_record::brep::Surface::PlaneThrough { origin, .. } => Some(origin[0]),
+        .faces()
+        .filter_map(|face| match face.surface() {
+            scx_surface::Surface::Plane(plane) => Some(plane.frame().origin().x),
             _ => None,
         })
         .max_by(f64::total_cmp)
@@ -7048,7 +7018,7 @@ fn planar_pipe_scene(nested: bool) -> (Session, u64) {
     (s, mover)
 }
 
-fn tube_box(m: &solidcraft_doc::Model) -> (solidcore_record::Vec3, solidcore_record::Vec3) {
+fn tube_box(m: &solidcraft_doc::Model) -> (solidcraft_values::Vec3, solidcraft_values::Vec3) {
     let b = solidcraft_kernel::measure(&m.state().body("Tube").unwrap().body).unwrap().bbox;
     (b.min, b.max)
 }

@@ -161,7 +161,7 @@ fn spheres_apart_join_as_two_lumps() {
 }
 
 fn certified_lump_witness() -> Body {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     // The current trimmed lower prism: a rectangular tool with a circular stop
     // removed. Its cap footprint differs materially from the original sketch.
     let region = Region2 {
@@ -176,20 +176,40 @@ fn certified_lump_witness() -> Body {
     let inputs = [&named, &unknown, &lower];
     let sources: Vec<Option<FaceSource>> =
         inputs.iter().flat_map(|b| b.face_sources().map_or_else(|| vec![None; b.face_count()], |s| s.to_vec())).collect();
-    let records: Vec<&solidcore_record::brep::Brep> = inputs.iter().map(|b| b.record()).collect();
-    let part = solidcore_record::brep::part::compound(&records).unwrap();
-    let body = Body::from_record(part.brep).unwrap();
-    let table = part.faces.iter().map(|f| sources.get(*f as usize).cloned().flatten()).collect();
+    let breps: Vec<&scx_brep::Brep> = inputs.iter().map(|b| b.scx().unwrap()).collect();
+    let (joined, maps) = scx_brep::compound(&breps, &scx_brep::Document::default()).unwrap();
+    let body = Body::of_brep(joined);
+    // Each result face's source: its input face's, the inputs' faces numbered one after another.
+    let mut table: Vec<Option<FaceSource>> = vec![None; body.face_count()];
+    let mut first = 0;
+    for (input, map) in inputs.iter().zip(&maps) {
+        for (f, face) in input.scx().unwrap().faces().enumerate() {
+            let to = body.face_index(map.face(face.id()).unwrap()).unwrap();
+            table[to] = sources[first + f].clone();
+        }
+        first += input.face_count();
+    }
     body.with_face_sources(Some(std::sync::Arc::new(table)))
 }
 
 #[test]
 fn grouping_lumps_preserves_only_unchanged_face_certificates_and_trimmed_caps() {
     let body = certified_lump_witness();
-    // A face is known by its surface and parameter box (no two faces here share both).
+    // A face is known by its surface and the ends of its edges (no two faces here share both).
     let key = |b: &Body, i: usize| {
-        let f = &b.record().faces[i];
-        format!("{:?} {:?}", f.surface, f.domain)
+        let brep = b.scx().unwrap();
+        let mut ends: Vec<String> = brep
+            .face(b.face_id(i).unwrap())
+            .unwrap()
+            .uses()
+            .map(|u| {
+                let e = brep.edge(u.record().edge).unwrap();
+                let (a, z) = (e.start().point(), e.end().point());
+                format!("{:.9} {:.9} {:.9} {:.9} {:.9} {:.9}", a.x, a.y, a.z, z.x, z.y, z.z)
+            })
+            .collect();
+        ends.sort();
+        format!("{:?} {ends:?}", b.face_exact(i))
     };
     let expected: std::collections::HashMap<_, _> =
         (0..body.face_count()).zip(body.face_sources().unwrap()).map(|(i, source)| (key(&body, i), (body.face_forward(i), source.clone()))).collect();
@@ -222,7 +242,8 @@ fn grouping_lumps_preserves_only_unchanged_face_certificates_and_trimmed_caps() 
             }
             total_faces += 1;
         }
-        let mesh = lump.mesh(&crate::MeshTolerance::chord(1e-5)).unwrap();
+        // scx refuses a chord at or under the body's resolution (1e-5 mm), which proves nothing.
+        let mesh = lump.mesh(&crate::MeshTolerance::chord(1e-4)).unwrap();
         if mesh.contains(Vec3::new(21., 21., 0.5)) {
             assert!(!mesh.contains(Vec3::new(25., 25., 0.5)), "trimmed stop hole must not refill");
             assert!((mesh.measure().volume - (100. - 4. * std::f64::consts::PI)).abs() < 0.002);
@@ -249,14 +270,16 @@ fn grouping_lumps_does_not_infer_absent_or_misaligned_sources() {
 /// It must still come out outward, or a Cut with it removes the wrong side (#559).
 #[test]
 fn a_long_thin_cylinder_comes_out_outward() {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
     let plane = Plane::from_normal(Vec3::new(0., 24., 30.), Vec3::Z).unwrap();
     for (lo, seam) in [(-181.0, 0.613), (-100.0, 0.613), (-10.0, 0.613), (-181.0, 0.0)] {
         let disc = Region2 { outer: Loop2::circle_from(Vec2::ZERO, 0.5, seam), holes: vec![] };
         let tool = crate::extrude(&plane, &[disc], lo, 0.9).unwrap().pop().unwrap();
         let volume = tool.mesh(&crate::MeshTolerance::chord(0.01)).unwrap().measure().volume;
         let want = std::f64::consts::PI * 0.25 * (0.9 - lo);
-        assert!((volume - want).abs() < want * 0.02, "{lo} {seam}: {volume} vs {want}");
+        // A chord of 0.01 on a radius of 0.5 allows sixteen sides round the disc: their polygon
+        // holds sin(2π/16) / (2π/16) = 97.4% of its area. An inward body would be negative.
+        assert!(volume > 0.0 && (volume - want).abs() < want * 0.03, "{lo} {seam}: {volume} vs {want}");
     }
 }
 
@@ -282,7 +305,7 @@ fn points_classify_exactly_against_the_body() {
     assert!(b.classify_point(Vec3::new(f64::NAN, 0.0, 0.0)).is_err());
 
     let c = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
-    let tol = c.record().tolerance;
+    let tol = c.tolerance();
     let at = |r: f64| Vec3::new(r * std::f64::consts::FRAC_1_SQRT_2, r * std::f64::consts::FRAC_1_SQRT_2, 5.0);
     assert_eq!(c.classify_point(at(5.0 + 0.5 * tol)).unwrap(), OnBoundary);
     assert_eq!(c.classify_point(at(5.0 - 0.5 * tol)).unwrap(), OnBoundary);
@@ -305,7 +328,7 @@ fn points_classify_exactly_against_the_body() {
 #[test]
 fn points_just_inside_a_cylinder_wall_are_inside_at_any_seam() {
     use crate::{PointClass::Inside, build::extrude};
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     for seam in [0.0_f64, 10.0, 20.0, 35.13, 45.0, 60.0, 90.0, 130.0] {
         let region = Region2 { outer: Loop2::circle_from(Vec2::ZERO, 10.0, seam.to_radians()), holes: vec![] };
         let body = extrude(&Plane::XY, &[region], 0.0, 20.0).unwrap().pop().unwrap();
@@ -335,25 +358,23 @@ fn points_classify_against_a_mesh_body() {
 }
 
 #[test]
-fn point_lies_on_face_answers_through_solidcore() {
-    // The query itself is tested in solidcore-ops (`tests/measure.rs`); this is the wrapper.
+fn point_lies_on_face_finds_the_one_face() {
     let body = cube(10.0);
-    let found = (0..body.record().faces.len()).filter_map(|f| body.point_lies_on_face(f, Vec3::new(10.0, 3.0, -4.0), 1e-6).ok().flatten()).count();
+    let found = (0..body.face_count()).filter_map(|f| body.point_lies_on_face(f, Vec3::new(10.0, 3.0, -4.0), 1e-6).ok().flatten()).count();
     assert_eq!(found, 1);
     assert_eq!(body.point_lies_on_face(99, Vec3::ZERO, 1e-6).unwrap(), None);
 }
 
 #[test]
-fn face_normal_at_answers_through_solidcore() {
-    // The query itself is tested in solidcore-ops (`measure.rs`); this is the wrapper. On the
-    // cube's x = +10 face the normal points out of the material, along +X.
+fn face_normal_at_points_out_of_the_material() {
+    // On the cube's x = +10 face the normal points out of the material, along +X.
     let body = cube(10.0);
     let on = Vec3::new(10.0, 3.0, -4.0);
-    let normals: Vec<Vec3> = (0..body.record().faces.len()).filter_map(|f| body.face_normal_at(f, on).unwrap()).collect();
+    let normals: Vec<Vec3> = (0..body.face_count()).filter_map(|f| body.face_normal_at(f, on).unwrap()).collect();
     assert_eq!(normals.len(), 1, "{normals:?}");
     assert!(normals[0].dist(Vec3::X) < 1e-12, "{normals:?}");
     // Off every face, an index past the faces and a point that is not a number: no normal.
-    assert!((0..body.record().faces.len()).all(|f| body.face_normal_at(f, Vec3::new(11.0, 3.0, -4.0)).unwrap().is_none()));
+    assert!((0..body.face_count()).all(|f| body.face_normal_at(f, Vec3::new(11.0, 3.0, -4.0)).unwrap().is_none()));
     assert_eq!(body.face_normal_at(99, on).unwrap(), None);
     assert_eq!(body.face_normal_at(0, Vec3::new(f64::NAN, 0.0, 0.0)).unwrap(), None);
 }
@@ -366,7 +387,7 @@ fn face_normal_at_answers_through_solidcore() {
 fn face_principal_curvatures_are_signed_by_the_outward_normal() {
     let near = |got: Option<[f64; 2]>, want: [f64; 2]| got.is_some_and(|[a, b]| (a - want[0]).abs() < 1e-12 && (b - want[1]).abs() < 1e-12);
     let at = |body: &Body, p: Vec3| -> Vec<[f64; 2]> {
-        (0..body.record().faces.len()).filter_map(|f| body.face_principal_curvatures_at(f, p).unwrap()).collect()
+        (0..body.face_count()).filter_map(|f| body.face_principal_curvatures_at(f, p).unwrap()).collect()
     };
     let rod = crate::cylinder(Vec3::new(0.0, 0.0, -20.0), Vec3::Z, 5.0, 40.0).unwrap();
     let side = at(&rod, Vec3::new(5.0, 0.0, 0.0));
@@ -389,16 +410,16 @@ fn face_principal_curvatures_are_signed_by_the_outward_normal() {
 /// 0) and z, meets that rim where 5 sin t = 3: at asin 0.6 and pi less it, away from the rim's
 /// vertex. A whole ball's faces have no rim, and a mesh body has no exact form.
 #[test]
-fn outline_cuts_answer_through_solidcore() {
-    // The query itself is tested in solidcore-ops (`tests/measure.rs`); this is the wrapper.
+fn outline_cuts_meet_the_rim() {
     use std::f64::consts::{PI, TAU};
     let above = box_solid(Vec3::new(-10.0, -10.0, 3.0), Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let cut = boolean(&sphere(Vec3::ZERO, 5.0).unwrap(), &above, BoolOp::Cut).unwrap().unwrap();
     let on_sphere = |b: &Body| -> Vec<usize> {
-        (0..b.record().faces.len()).filter(|f| matches!(crate::face_surface(b, *f), Some(crate::FaceSurface::Sphere { .. }))).collect()
+        (0..b.face_count()).filter(|f| matches!(crate::face_surface(b, *f), Some(crate::FaceSurface::Sphere { .. }))).collect()
     };
     let (x, y) = (Vec3::new(0.6, 0.8, 0.0), Vec3::Z);
-    let contour = Curve::Circle { frame: brep::Frame { origin: Vec3::ZERO.into(), x_axis: x.into(), y_axis: y.into() }, radius: 5.0 };
+    let frame = scx_num::frame::Frame::new(scx_num::vector3d::Point3::new(0.0, 0.0, 0.0), xv(x.cross(y)), xv(x)).unwrap();
+    let contour = scx_curve::Curve::Circle(scx_curve::Circle::new(frame, Length::from_mm(5.0), scx_num::frame::Sense::Forward).unwrap());
     let normal = x.cross(y);
     let mut cuts = cut.outline_cuts(&on_sphere(&cut), &contour, [0.0, TAU], Vec3::ZERO, normal).unwrap();
     cuts.sort_by(f64::total_cmp);
@@ -411,29 +432,11 @@ fn outline_cuts_answer_through_solidcore() {
     assert!(mesh.outline_cuts(&[0], &contour, [0.0, TAU], Vec3::ZERO, normal).is_err());
 }
 
-/// solidcore-ops' calls on a body run with the kernel's fix set: by the time a body has its
-/// solidcore-ops form, the session has been told the fixes the modelling runs with.
+/// Exact queries on a mesh body are refused as needing an exact body.
 #[test]
-fn a_bodys_solidcore_ops_form_runs_with_the_kernels_fixes() {
-    let body = crate::build::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 3.0)).unwrap();
-    assert!(body.ops_body().is_some());
-    assert_eq!(solidcore_ops::session::fixes(), crate::smlib_trace::fixes());
-}
-
-/// When `solidcore-ops` refuses to import a B-rep body's record, exact queries surface that
-/// refusal reason instead of claiming the exact body is not an exact body (which is reserved
-/// for mesh bodies).
-#[test]
-fn ops_refusal_on_exact_body_surfaces_reason_not_mesh_error() {
+fn exact_queries_on_a_mesh_body_are_refused() {
     let p = [Vec3::ZERO, Vec3::X * 10.0, Vec3::Y * 10.0, Vec3::Z * 10.0];
     let mesh = crate::mesh_body(&p, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]).unwrap();
     let mesh_err = mesh.classify_points_with_normals(&[Vec3::ZERO], None).unwrap_err();
-    assert!(matches!(&mesh_err, KernelError::Invalid(msg) if msg == "point classification needs an exact body"), "{mesh_err:?}");
-
-    let body = crate::build::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-    body.ops.refuse(OpsRefusal { why: "surface derive failed".into(), internal: false });
-    let err = body.classify_points_with_normals(&[Vec3::new(5.0, 5.0, 5.0)], None).unwrap_err();
-    assert!(matches!(&err, KernelError::Failed(msg) if msg.contains("surface derive failed") && !msg.contains("needs an exact body")), "{err:?}");
-    let ray_err = body.fire_ray(Vec3::new(-5.0, 5.0, 5.0), Vec3::X).unwrap_err();
-    assert!(matches!(&ray_err, KernelError::Failed(msg) if msg.contains("surface derive failed")), "{ray_err:?}");
+    assert!(matches!(&mesh_err, KernelError::Invalid(_)), "{mesh_err:?}");
 }

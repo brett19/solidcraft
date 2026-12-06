@@ -16,9 +16,9 @@
 //! their clearance.
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use cad_values::Seg2;
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Seg2;
+use solidcraft_values::Vec2;
 
 use super::gap;
 use super::region::ring_next;

@@ -350,16 +350,15 @@ fn check_result(status: params::CheckStatus, message: Option<String>) -> params:
     params::CheckResult { status, message }
 }
 pub(crate) fn validity_checks(validity: doc::kernel::Validity) -> (params::CheckResult, params::CheckResult) {
-    use params::CheckStatus::{Failed, NotRun, NotSupported, Passed};
-    let record = match validity.record {
+    use params::CheckStatus::{Failed, NotRun, Passed};
+    let record = match validity.check {
         Ok(()) => check_result(Passed, None),
         Err(message) => check_result(Failed, Some(message)),
     };
-    let smlib = match validity.smlib {
-        Some(doc::kernel::SmlibCheck::Valid) => check_result(Passed, None),
-        Some(doc::kernel::SmlibCheck::Invalid(message)) => check_result(Failed, Some(message)),
-        Some(doc::kernel::SmlibCheck::NotSupported(message)) => check_result(NotSupported, Some(message)),
-        None => check_result(NotRun, None),
-    };
-    (record, smlib)
+    // The kernel's own check is the only one: no second kernel checks the body any more.
+    let second = check_result(NotRun, Some(SECOND_CHECK.into()));
+    (record, second)
 }
+
+/// Why the second check (the reply's `smlib`) is not run.
+pub(crate) const SECOND_CHECK: &str = "no second kernel checks Forms in this build: the record check is the kernel's full check";

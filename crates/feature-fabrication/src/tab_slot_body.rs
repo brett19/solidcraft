@@ -10,9 +10,9 @@ pub use crate::ops::plate_contact::{
 use crate::Refused;
 use crate::ops::plate_contact::PlateBody as _;
 
-use cad_values::Vec3;
 use solidcraft_kernel::body::Body;
 use solidcraft_kernel::{KernelError, Result, guard};
+use solidcraft_values::Vec3;
 
 /// What the guard and the messages name.
 const WHAT: &str = "tab and slot";
@@ -124,8 +124,8 @@ pub fn joints_each(
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use cad_values::Vec3;
     use solidcraft_math::prelude::*;
+    use solidcraft_values::Vec3;
 
     const TOL: f64 = 1.0e-3;
 

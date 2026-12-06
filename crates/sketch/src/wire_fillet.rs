@@ -2,14 +2,16 @@
 //! drawn 3D arc, for the bends of a tube or pipe path.
 //!
 //! Two lines that meet lie in one plane, so the round is the arc in that plane tangent to both:
-//! the kernel computes it ([`constraint::corner_round`]).
+//! the kernel computes it ([`round_corner`]).
 //! Each line is shortened to its tangent point and held there by a Tangent with the arc, so the
 //! bend follows the lines when the 3D constraints are solved. What held the sharp corner (a Fix,
 //! a dimension to it, a third curve joined there) goes to a 3D point kept at the corner on both
 //! lines, the way the planar Fillet keeps a virtual corner.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::services::constraint;
+use scx_num::vector3d::Point3;
+use solidcraft_values::Vec3;
+use scx_planar::wire3d::{CornerRefusal, round_corner};
 
 use crate::model::{Result, Sketch, SketchError};
 use crate::wire::{arc_from_3_points, drawn_polyline};
@@ -29,12 +31,12 @@ pub struct DrawnFillet {
 }
 
 /// Why the kernel finds no corner to round, in the sketch's words.
-fn no_corner(why: constraint::NoCorner) -> &'static str {
+fn no_corner(why: CornerRefusal) -> &'static str {
     match why {
-        constraint::NoCorner::NoLength => "a 3D line of no length has no corner to round",
-        constraint::NoCorner::Straight => "the lines continue each other in one straight line: there is no corner to round",
-        constraint::NoCorner::Overlapping => "the lines lie on each other: there is no corner to round",
-        constraint::NoCorner::OutOfRange => "that radius is out of range for the corner",
+        CornerRefusal::NoLength => "a 3D line of no length has no corner to round",
+        CornerRefusal::Straight => "the lines continue each other in one straight line: there is no corner to round",
+        CornerRefusal::OnEachOther => "the lines lie on each other: there is no corner to round",
+        _ => "that radius is out of range for the corner",
     }
 }
 
@@ -126,7 +128,10 @@ impl Sketch {
             }
         }
         // Where the arc leaves each line, its middle point, and the length it takes off each.
-        let ([on_a, middle, on_b], setback) = constraint::corner_round(corner, far_a, far_b, r).map_err(|why| bad(no_corner(why).to_string()))?;
+        let x = |p: Vec3| Point3::new(p.x, p.y, p.z);
+        let round = round_corner(x(corner), x(far_a), x(far_b), r).map_err(|why| bad(no_corner(why).to_string()))?;
+        let back = |p: Point3| Vec3::new(p.x, p.y, p.z);
+        let (on_a, middle, on_b, setback) = (back(round.on_a), back(round.middle), back(round.on_b), round.setback);
         for (id, far) in [(a, far_a), (b, far_b)] {
             let length = corner.dist(far);
             if setback >= length - 1e-7 * (1.0 + length) {
@@ -220,7 +225,7 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
 
     fn v(x: f64, y: f64, z: f64) -> Vec3 {
         Vec3::new(x, y, z)

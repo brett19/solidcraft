@@ -40,10 +40,9 @@
 //! to 3 fuller, down to −0.9 flatter), exactly as a bridge's crown does. It shapes the middle of
 //! each end span and leaves every joint's conditions alone.
 
-use solidcore_record::Vec3;
-use solidcraft_geom::brep::eval::SurfaceEval;
 use solidcraft_geom::bspline::{CurveN, HPoint, MAX_SPLINE_DEGREE, NurbsSurface};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::bridge::{Continuity, Frame};
@@ -99,23 +98,28 @@ pub fn section_frames(body: &Body, edges: &[Vec3], leave: Vec3, stations: usize)
     let chain = crate::bridge::chain(body, edges)?;
     let leave =
         leave.normalized().filter(|l| l.is_finite()).ok_or_else(|| KernelError::Invalid("the leave direction must be a finite vector".into()))?;
-    let r = body.record();
+    let brep = body.scx()?;
     let &(first, _) = chain.first().ok_or_else(|| KernelError::Failed("loft blend: no chain".into()))?;
-    let ends = r.edges.get(first).map(|e| e.vertices).ok_or_else(|| KernelError::Failed("loft blend: an edge reference".into()))?;
-    let point = |v: u32| r.vertices.get(v as usize).map(|x| Vec3::new(x.point[0], x.point[1], x.point[2]));
-    let (Some(a), Some(b)) = (point(ends[0]), point(ends[1])) else { return Err(KernelError::Failed("loft blend: a vertex reference".into())) };
+    let edge = brep.edge(body.edge_id(first)?).ok_or_else(|| KernelError::Failed("loft blend: an edge reference".into()))?;
+    let point = |v: scx_brep::VertexId| brep.vertex(v).map(|x| crate::loft_shape::sp(x.point()));
+    let [ea, eb] = edge.ends();
+    let (Some(a), Some(b)) = (point(ea), point(eb)) else { return Err(KernelError::Failed("loft blend: a vertex reference".into())) };
     let mid = (a + b) * 0.5;
+    let chain_ids = chain.iter().map(|(e, _)| body.edge_id(*e)).collect::<Result<Vec<_>>>()?;
     // The face the chain lies on that the blend leaves through: the one whose tangent plane holds
     // as much of `leave` as possible.
-    let bounds = |f: usize, e: usize| r.edges.get(e).is_some_and(|x| x.uses.iter().any(|u| u.face as usize == f));
     let mut best: Option<(f64, usize)> = None;
-    for (f, face) in r.faces.iter().enumerate() {
-        if !chain.iter().all(|(e, _)| bounds(f, *e)) {
+    let ids = body.ids().ok_or_else(|| KernelError::Failed("loft blend: the body's faces".into()))?;
+    let (mut budget, stop) = (crate::scx::budget(), crate::scx::call_stop());
+    for (f, &fid) in ids.faces.iter().enumerate() {
+        let Some(face) = brep.face(fid) else { continue };
+        let bounds = |e: scx_brep::EdgeId| face.loops().any(|l| l.uses().any(|u| u.record().edge == e));
+        if !chain_ids.iter().all(|e| bounds(*e)) {
             continue;
         }
-        let Ok(surf) = SurfaceEval::new(face.parameters()) else { continue };
-        let Some((_, su, sv)) = surf.project(mid, None, f64::INFINITY).and_then(|uv| surf.derivs(uv[0], uv[1])) else { continue };
-        let n = su.cross(sv).normalized().unwrap_or(Vec3::ZERO);
+        let Ok(foot) = scx_bodyq::face_uv(brep, fid, crate::loft_shape::xp(mid), &mut budget, &stop) else { continue };
+        let Some(n) = face.surface().normal(foot.uv, [scx_nurbs::Approach::Above; 2]) else { continue };
+        let n = crate::loft_shape::sv(*n);
         let score = (leave - n * leave.dot(n)).len();
         if best.is_none_or(|(b, _)| score > b) {
             best = Some((score, f));

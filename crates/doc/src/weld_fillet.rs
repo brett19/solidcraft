@@ -216,7 +216,6 @@ fn face_width(size: Size, angle: f64) -> f64 {
     match size {
         Size::Throat(a) => 2.0 * a * (angle / 2.0).tan(),
         Size::Legs([z1, z2]) => (z1 * z1 + z2 * z2 - 2.0 * z1 * z2 * angle.cos()).max(0.0).sqrt(),
-        _ => 0.0,
     }
 }
 
@@ -280,7 +279,7 @@ mod tests {
     #[test]
     fn a_fillet_weld_is_its_triangle_along_each_joint_and_leaves_the_part() {
         let part = tee();
-        let before = part.record().clone();
+        let before = solidcraft_kernel::encode_native_body(&part).unwrap();
         let leg = 6.0;
         let one = 0.5 * leg * leg * 100.0;
         let left = FilletPick::Edge([45.0, 50.0, 10.0]);
@@ -296,7 +295,7 @@ mod tests {
             close(got.body.volume_at(1e-9).unwrap(), want, &format!("{picks:?} {size:?}"));
             assert!(got.notices.is_empty(), "{:?}", got.notices);
         }
-        assert!(part.record() == &before, "the part changed");
+        assert!(solidcraft_kernel::encode_native_body(&part).unwrap() == before, "the part changed");
     }
 
     /// A convex face within ISO 5817 level C builds silently; one past it builds with the notice

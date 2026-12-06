@@ -4,8 +4,8 @@
 
 use std::f64::consts::PI;
 
-use solidcore_record::Vec3;
-use solidcraft_kernel::{SmlibCheck, box_solid, cylinder, validity};
+use solidcraft_kernel::{box_solid, cylinder, validity};
+use solidcraft_values::Vec3;
 
 use super::*;
 use crate::weld::WeldSettings;
@@ -17,7 +17,7 @@ fn volume(b: &Body) -> f64 {
 
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 fn close(a: f64, b: f64, rel: f64, what: &str) {
@@ -120,7 +120,7 @@ fn side(stud: &Body) -> usize {
 #[test]
 fn the_collar_is_the_same_from_the_foot_edge_the_side_face_and_a_point() {
     let (plate, stud) = scene(0.0);
-    let (rp, rs) = (plate.record().clone(), stud.record().clone());
+    let (rp, rs) = (solidcraft_kernel::encode_native_body(&plate).unwrap(), solidcraft_kernel::encode_native_body(&stud).unwrap());
     let want = collar_volume(10.0, StudCollar { outer: 13.0, height: 4.0 });
     let face = top(&plate);
     let from_edge =
@@ -134,8 +134,8 @@ fn the_collar_is_the_same_from_the_foot_edge_the_side_face_and_a_point() {
         let bb = s.body.exact_bounds().unwrap();
         assert!(bb.min.z.abs() < 1e-9 && (bb.max.z - 4.0).abs() < 1e-9, "{what}: {bb:?}");
     }
-    assert_eq!(plate.record(), &rp, "plate changed");
-    assert_eq!(stud.record(), &rs, "stud changed");
+    assert_eq!(&solidcraft_kernel::encode_native_body(&plate).unwrap(), &rp, "plate changed");
+    assert_eq!(&solidcraft_kernel::encode_native_body(&stud).unwrap(), &rs, "stud changed");
 }
 
 #[test]

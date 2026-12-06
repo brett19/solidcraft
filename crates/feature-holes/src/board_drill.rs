@@ -5,8 +5,8 @@
 //! stadium: the points within its radius of its centre segment. It reaches an outline segment
 //! when the distance between the two segments is at most that radius.
 
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
 
 /// The direction from `from` to `to`, in radians anticlockwise from +X, in `-π..=π`; `0` when
 /// the points coincide or a coordinate is not finite.

@@ -1,85 +1,174 @@
-//! The router's placement maths ([`solidcraft_kernel_api::Affine`]), as `solidcraft_kernel::affine`:
-//! affine maps as row-vector matrices, points, axes and lines through them, reaches along a
-//! direction, parallelograms on a plane, and the planar angle and curve helpers placement reads.
+//! The router's placement maths, as `solidcraft_kernel::affine`: affine maps as row-vector
+//! matrices, points, axes and lines through them, reaches along a direction, parallelograms on a
+//! plane, and the planar angle and curve helpers placement reads (`scx_num`, `scx_algo`,
+//! `scx_planar`, `scx_profile`, `scx_sheetmetal`).
 
-use solidcore_record::{Loop2, Region2, Seg2, Vec2};
-use solidcraft_kernel_api::{Affine, OpKind, Probes};
+use scx_num::certified::Verdict;
+use scx_num::extent3d::Extent3d;
+use scx_num::frame::Frame;
+use scx_num::math::{self, Affine as Map};
+use scx_num::units::Resolution;
+use scx_num::vector2d::{Point2, Vec2 as XVec2};
+use scx_num::vector3d::{Point3, Vec3 as XVec3};
+use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 
 pub use solidcraft_kernel_api::affine::{AffineRefused, AxisRefusal, LoopPlacement, Matrix, OffsetQuad, SignedArea};
 
-use super::{Which, which};
-use crate::backend::Solidcore;
+use super::planar::{checked_segments, loose_loop, loose_seg, pt, v2};
+
+/// How small a map's scale may be against its largest entry before it counts as flat, as a
+/// placement's inverse refuses it.
+const REGULAR_RATIO: f64 = 1e-9;
+
+fn v([x, y, z]: [f64; 3]) -> XVec3 {
+    XVec3::new(x, y, z)
+}
+
+fn p([x, y, z]: [f64; 3]) -> Point3 {
+    Point3::new(x, y, z)
+}
+
+fn a3(v: XVec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+fn pa(p: Point3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
+
+fn q2([x, y]: [f64; 2]) -> Point2 {
+    Point2::new(x, y)
+}
+
+fn a2(p: Point2) -> [f64; 2] {
+    [p.x, p.y]
+}
+
+fn finite(v: &[f64]) -> bool {
+    v.iter().all(|x| x.is_finite())
+}
+
+fn refused(e: impl std::fmt::Display) -> AffineRefused {
+    AffineRefused(e.to_string())
+}
+
+fn not_finite() -> AffineRefused {
+    AffineRefused("a number is not finite".into())
+}
+
+/// `matrix` as scx's affine map, refused for a projective fourth column.
+fn map(matrix: &Matrix) -> Result<Map, AffineRefused> {
+    Map::try_from(*matrix).map_err(refused)
+}
+
+/// The affine part of `matrix`: its first three columns, the fourth ignored.
+fn affine_part(m: &Matrix) -> Map {
+    let row = |r: [f64; 4]| XVec3::new(r[0], r[1], r[2]);
+    Map::from_axes(row(m[0]), row(m[1]), row(m[2]), row(m[3]).to_point())
+}
+
+fn matrix(map: Map) -> Matrix {
+    map.into()
+}
+
+fn axis_refusal(e: math::AxisRefusal) -> AxisRefusal {
+    match e {
+        math::AxisRefusal::ZeroAxis => AxisRefusal::ZeroAxis,
+        math::AxisRefusal::FlatMap => AxisRefusal::FlatMap,
+        math::AxisRefusal::NotFinite => AxisRefusal::NotFinite,
+    }
+}
 
 /// Signed volume scale of the linear part.
 pub fn linear_determinant(matrix: &Matrix) -> f64 {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.linear_determinant(matrix),
-    }
+    math::det3(&[matrix[0], matrix[1], matrix[2]])
 }
 
 /// Unit direction with the input's sense.
 pub fn directed_unit(axis: [f64; 3]) -> Option<[f64; 3]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.directed_unit(axis),
-    }
+    v(axis).length_and_unit().map(|(_, u)| a3(*u))
 }
 
 /// Point carried by a displacement in the same frame.
 pub fn translated_point(point: [f64; 3], by: [f64; 3]) -> [f64; 3] {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.translated_point(point, by),
-    }
+    pa(p(point) + v(by))
 }
 
-/// Apply the first turn and then the world-space turn.
+/// Apply the first turn and then the world-space turn. Collinear turns keep the first axis and
+/// the full signed angle (winding included).
 pub fn compose_turn(first: [f64; 3], radians: f64, world: [f64; 3], turn: f64) -> Option<([f64; 3], f64)> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.compose_turn(first, radians, world, turn),
+    use scx_num::fmath::{atan2, sin_cos};
+    if !radians.is_finite() || !turn.is_finite() {
+        return None;
     }
+    let (_, a) = v(first).length_and_unit()?;
+    let (_, b) = v(world).length_and_unit()?;
+    let (a, b) = (*a, *b);
+    if a == b || a == -b {
+        let sum = radians + if a == b { turn } else { -turn };
+        return sum.is_finite().then_some((a3(a), sum));
+    }
+    if radians == 0.0 {
+        return Some((a3(b), turn));
+    }
+    // The product of the two turns' quaternions, the world turn on the left as it acts last.
+    let (s, c) = sin_cos(radians * 0.5);
+    let (t, d) = sin_cos(turn * 0.5);
+    let (u, w) = (a * s, b * t);
+    let vector = u * d + w * c + w.cross(u);
+    Some(match vector.length_and_unit() {
+        Some((len, axis)) => (a3(*axis), 2.0 * atan2(len, c * d - w.dot(u))),
+        None => (a3(b), 0.0),
+    })
 }
 
 /// The move by `by`.
 pub fn translation(by: [f64; 3]) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.translation(by),
+    if !finite(&by) {
+        return Err(not_finite());
     }
+    Ok(matrix(Map::translation(v(by))))
 }
 
 /// The turn by `angle` radians, right-handed about `axis` (any length but none), about the
 /// line through `point` along it.
 pub fn rotation(point: [f64; 3], axis: [f64; 3], angle: f64) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.rotation(point, axis, angle),
-    }
+    Map::rotation(p(point), v(axis), angle).map(matrix).map_err(refused)
 }
 
 /// The uniform scale by `factor`, keeping `center` in place.
 pub fn scaling(center: [f64; 3], factor: f64) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.scaling(center, factor),
-    }
+    Map::uniform_scaling(p(center), factor).map(matrix).map_err(refused)
 }
 
 /// `first`, then `second`: steps stacked into one map.
 pub fn then(first: &Matrix, second: &Matrix) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.then(first, second),
+    if !finite(first.as_flattened()) || !finite(second.as_flattened()) {
+        return Err(not_finite());
     }
+    let both = matrix(map(second)? * map(first)?);
+    if finite(both.as_flattened()) { Ok(both) } else { Err(not_finite()) }
 }
 
 /// The map that undoes `matrix`.
 pub fn inverse(matrix: &Matrix) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.inverse(matrix),
+    let m = map(matrix)?;
+    if m.is_regular(REGULAR_RATIO) != Verdict::Yes {
+        return Err(AffineRefused("the map is not proved regular".into()));
     }
+    inverted(m)
+}
+
+fn inverted(m: Map) -> Result<Matrix, AffineRefused> {
+    let back = m.inverse().ok_or_else(|| AffineRefused("the map has no inverse".into()))?;
+    let back = matrix(back);
+    if finite(back.as_flattened()) { Ok(back) } else { Err(not_finite()) }
 }
 
 /// The map that undoes `matrix` by the kernel's own inversion, without [`inverse`]'s check that
 /// the map is regular first.
 pub fn inverse_unchecked(matrix: &Matrix) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.inverse_unchecked(matrix),
-    }
+    inverted(map(matrix)?)
 }
 
 /// The solution of `A x = right` for a banded `size` by `size` matrix of half-width `band` (`rows`:
@@ -89,95 +178,92 @@ pub fn inverse_unchecked(matrix: &Matrix) -> Result<Matrix, AffineRefused> {
 /// that disagree, or a matrix not positive definite to within that share.
 #[must_use]
 pub fn solve_banded(size: usize, band: usize, rows: &[f64], right: &[f64], least_pivot: f64) -> Option<Vec<f64>> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.solve_banded(size, band, rows, right, least_pivot),
-    }
+    scx_num::banded::solve_banded(size, band, rows, right, least_pivot).ok()
 }
 
 /// `point` under `matrix`.
 pub fn apply_point(matrix: &Matrix, point: [f64; 3]) -> [f64; 3] {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.apply_point(matrix, point),
-    }
+    pa(affine_part(matrix).apply(p(point)))
 }
 
 /// The translation that brings `from` to `to`.
 pub fn translation_between(from: [f64; 3], to: [f64; 3]) -> Result<Matrix, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.translation_between(from, to),
+    if !finite(&from) || !finite(&to) {
+        return Err(not_finite());
     }
+    translation(a3(p(to) - p(from)))
 }
 
 /// Whether `matrix` is a rotation or reflection and a translation, with the axis and
 /// homogeneous-entry tolerances given. A map not finite, or a tolerance not valid, is not.
 pub fn is_rigid(matrix: &Matrix, axis_tol: f64, affine_tol: f64) -> bool {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.is_rigid(matrix, axis_tol, affine_tol),
-    }
+    let [x, y, z, t] = matrix;
+    affine_tol.is_finite()
+        && affine_tol > 0.0
+        && finite(matrix.as_flattened())
+        && [x, y, z].iter().all(|r| r[3].abs() < affine_tol)
+        && (t[3] - 1.0).abs() < affine_tol
+        && affine_part(matrix).is_rigid(axis_tol)
 }
 
 /// The change from placement `seen` to placement `now` in the orthonormal plane frame
 /// `origin`, `x`, `y`, as an in-plane 2 × 2 map and a move. `None` for an unchanged map, a
 /// singular `seen`, a tilt or an in-plane reflection.
 pub fn projection_motion(seen: &Matrix, now: &Matrix, origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Option<([[f64; 2]; 2], [f64; 2])> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.projection_motion(seen, now, origin, x, y),
-    }
+    let back = map(seen).ok()?.inverse()?;
+    let moved = map(now).ok()? * back;
+    let (a, b) = moved.plane_motion(p(origin), v(x), v(y), 1e-9, 1e-12)?;
+    Some((a, [b.x, b.y]))
 }
 
 /// The orthonormal axes along `x` and in the plane of `x` and `y`, on `y`'s side (a direction
 /// the kernel chooses when `y` runs along `x` or has no length).
 pub fn orthonormal_axes(x: [f64; 3], y: [f64; 3]) -> Result<[[f64; 3]; 2], AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.orthonormal_axes(x, y),
+    if !finite(&x) || !finite(&y) {
+        return Err(not_finite());
     }
+    let [x, y] = math::orthonormal_frame(v(x), v(y)).map_err(refused)?;
+    Ok([a3(x), a3(y)])
 }
 
 /// The axes `x` and `y` of a frame whose normal runs along `d`: `y` along `v`'s part square to
 /// `d` and `x = y × unit(d)`, both unit. Refused for numbers not finite, no length, or a `v` whose part
 /// square to `d` is within its own rounding.
-pub fn frame_axes(d: [f64; 3], v: [f64; 3]) -> Result<[[f64; 3]; 2], AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.frame_axes(d, v),
-    }
+pub fn frame_axes(d: [f64; 3], y_hint: [f64; 3]) -> Result<[[f64; 3]; 2], AffineRefused> {
+    let frame = Frame::toward_y(Point3::ORIGIN, v(d), v(y_hint)).ok_or_else(|| AffineRefused("no frame toward that direction".into()))?;
+    Ok([a3(*frame.x()), a3(*frame.y())])
 }
 
 /// A plane's axes with the coordinates smaller than `noise` dropped, each unit again. `None`
 /// when nothing sound is left; the caller keeps its own axes.
 pub fn axis_squared_axes(x: [f64; 3], y: [f64; 3], noise: f64) -> Option<[[f64; 3]; 2]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.axis_squared_axes(x, y, noise),
-    }
+    let [x, y] = math::axis_squared_frame(v(x), v(y), noise)?;
+    Some([a3(x), a3(y)])
 }
 
 /// The signed angle about unit `normal` from unit `start` to unit `end`, in radians (a half
 /// turn is positive).
 pub fn signed_unit_angle(normal: [f64; 3], start: [f64; 3], end: [f64; 3]) -> Result<f64, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.signed_unit_angle(normal, start, end),
-    }
+    v(normal).signed_unit_angle(v(start), v(end)).map_err(refused)
 }
 
 /// The line through `origin` along `direction`, carried by `frame`.
 pub fn line_in_frame(frame: &Matrix, origin: [f64; 3], direction: [f64; 3]) -> Result<([f64; 3], [f64; 3]), AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.line_in_frame(frame, origin, direction),
-    }
+    let back = map(&inverse(frame)?)?;
+    let (o, d) = back.apply_line(p(origin), v(direction));
+    let (o, d) = (pa(o), a3(d));
+    if finite(&o) && finite(&d) { Ok((o, d)) } else { Err(not_finite()) }
 }
 
 /// An undirected axis oriented by its largest component.
 pub fn canonical_axis_direction(direction: [f64; 3]) -> [f64; 3] {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.canonical_axis_direction(direction),
-    }
+    a3(v(direction).canonical_axis_direction())
 }
 
 /// `direction` as a unit axis direction, oriented by its largest component; `None` shorter
 /// than `min_length` or not finite.
 pub fn unit_axis_direction(direction: [f64; 3], min_length: f64) -> Option<[f64; 3]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.unit_axis_direction(direction, min_length),
-    }
+    v(direction).unit_axis_direction(min_length).map(|u| a3(*u))
 }
 
 /// A definition's axis carried into world coordinates by `definition_to_world`, oriented
@@ -188,59 +274,59 @@ pub fn placed_axis(
     origin: [f64; 3],
     direction: [f64; 3],
 ) -> Result<([f64; 3], [f64; 3]), AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.placed_axis(definition_to_world, world_to_author, origin, direction),
-    }
+    let (o, d) = affine_part(definition_to_world).apply_axis(p(origin), v(direction)).map_err(refused)?;
+    let (o, d) = affine_part(world_to_author).apply_line(o, d);
+    let (o, d) = (pa(o), a3(d));
+    if finite(&o) && finite(&d) { Ok((o, d)) } else { Err(not_finite()) }
 }
 
 /// The dot product of `point - origin` with `direction`: the distance from `origin` along a
 /// unit `direction` (a longer one scales it by its length); negative behind `origin`.
 pub fn distance_along(origin: [f64; 3], direction: [f64; 3], point: [f64; 3]) -> f64 {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.distance_along(origin, direction, point),
-    }
+    p(point).distance_along(p(origin), v(direction))
 }
 
 /// The kernel's zone tolerance, in mm, for a model of size `size`: the distance below which two
 /// points of such a model are one.
 #[must_use]
 pub fn zone_tolerance_for_size(size: f64) -> f64 {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Probes::zone_tolerance_for_size(&Solidcore, size),
-    }
+    scx_num::tol::zone_for_size(size).mm()
 }
 
 /// How far the box from `min` to `max` reaches from `origin` along `direction`, `[low,
 /// high]`.
 pub fn span_along(min: [f64; 3], max: [f64; 3], origin: [f64; 3], direction: [f64; 3]) -> Result<[f64; 2], AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.span_along(min, max, origin, direction),
+    if !finite(&min) || !finite(&max) || !finite(&origin) || !finite(&direction) {
+        return Err(not_finite());
     }
+    let boxed = Extent3d::from_bounds(min[0], min[1], min[2], max[0], max[1], max[2]).ok_or_else(|| AffineRefused("the box is empty".into()))?;
+    let span = boxed.span_along(p(origin), v(direction));
+    if finite(&span) { Ok(span) } else { Err(not_finite()) }
 }
 
 /// How far the turn in `matrix` (a translation in it ignored) moves `pivot`: the move to add
 /// to the turn about the origin to make it the turn about `pivot`.
 pub fn pivot_displacement(matrix: &Matrix, pivot: [f64; 3]) -> Result<[f64; 3], AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.pivot_displacement(matrix, pivot),
+    if !finite(matrix.as_flattened()) || !finite(&pivot) {
+        return Err(not_finite());
     }
+    let d = a3(affine_part(matrix).pivot_displacement(v(pivot)));
+    if finite(&d) { Ok(d) } else { Err(not_finite()) }
 }
 
 /// `direction`, reversed when it points more than a right angle away from `like`. `None`
 /// when either has no length or a number not finite.
 pub fn same_sense(direction: [f64; 3], like: [f64; 3]) -> Option<[f64; 3]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.same_sense(direction, like),
-    }
+    v(direction).with_sense_of(v(like)).map(a3)
 }
 
 /// The corners (bottom-left, bottom-right, top-right, top-left) of a parallelogram on a plane:
 /// its bottom edge from `bl` to `br`, its top-left corner `top_left` when it may stretch, else
 /// `aspect` (height over width) times as high as wide. `None` for no area.
 pub fn rect_of_aspect(bl: [f64; 2], br: [f64; 2], top_left: Option<[f64; 2]>, aspect: f64) -> Option<[[f64; 2]; 4]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.rect_of_aspect(bl, br, top_left, aspect),
-    }
+    let on = |[x, y]: [f64; 2]| Point3::new(x, y, 0.0);
+    let corners = math::rect_of_aspect(on(bl), on(br), top_left.map(on), XVec3::new(0.0, 0.0, 1.0), aspect)?;
+    Some(corners.map(|c| [c.x, c.y]))
 }
 
 /// The plane through `origin` with the unit, square axes `x` and `y` brought onto the line
@@ -249,9 +335,10 @@ pub fn rect_of_aspect(bl: [f64; 2], br: [f64; 2], top_left: Option<[f64; 2]>, as
 /// it comes back unchanged. The new origin and axes; `None` for a number not finite or a line
 /// square to the plane.
 pub fn plane_onto_line(origin: [f64; 3], x: [f64; 3], y: [f64; 3], at: [f64; 3], dir: [f64; 3]) -> Option<([f64; 3], [[f64; 3]; 2])> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.plane_onto_line(origin, x, y, at, dir),
-    }
+    let base = Frame::new(p(origin), v(x).cross(v(y)), v(x))?;
+    let (_, dir) = v(dir).length_and_unit()?;
+    let moved = scx_algo::geom::datum::plane_onto_line(&base, p(at), dir).ok()?;
+    Some((pa(moved.origin()), [a3(*moved.x()), a3(*moved.y())]))
 }
 
 /// The opposite corner of an axis-aligned rectangle from its anchor `a` and cursor `h`.
@@ -260,270 +347,283 @@ pub fn plane_onto_line(origin: [f64; 3], x: [f64; 3], y: [f64; 3], at: [f64; 3],
 /// non-finite or overflowing numbers, or a collapsed square. A normal rectangle may have
 /// a collapsed extent during placement.
 pub fn rectangle_corner(a: [f64; 2], h: [f64; 2], centered: bool, square: bool, width: Option<f64>, height: Option<f64>) -> Option<[f64; 2]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.rectangle_corner(a, h, centered, square, width, height),
-    }
+    math::rectangle_corner(q2(a), q2(h), centered, square, width, height).map(a2)
 }
 
 /// A rectangle's base length and signed perpendicular cursor height. A zero height is valid;
 /// a zero base, non-finite input or overflowing arithmetic returns `None`.
 pub fn rectangle_three_point_dimensions(a: [f64; 2], b: [f64; 2], h: [f64; 2]) -> Option<(f64, f64)> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.rectangle_three_point_dimensions(a, b, h),
-    }
+    math::rectangle_three_point_dimensions(q2(a), q2(b), q2(h))
 }
 
 /// The corners `[a, b, far_from_b, far_from_a]` on an edge and the cursor's side. A square keeps
 /// the first edge's length; otherwise the cursor sets the perpendicular height. A cursor on
 /// the edge chooses its left for a square. `None` for collapsed or bad geometry.
 pub fn rectangle_three_point(a: [f64; 2], b: [f64; 2], h: [f64; 2], square: bool) -> Option<[[f64; 2]; 4]> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.rectangle_three_point(a, b, h, square),
-    }
+    math::rectangle_three_point(q2(a), q2(b), q2(h), square).map(|c| c.map(a2))
 }
 
 /// How a rectangle `aspect` times as high as wide fits a frame pinned at `bl`, `br` and `tl`:
 /// its width, and whether the frame stretches it. `None` for no area.
 pub fn fit_aspect(bl: [f64; 3], br: [f64; 3], tl: [f64; 3], aspect: f64) -> Option<(f64, bool)> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.fit_aspect(bl, br, tl, aspect),
-    }
+    math::fit_aspect(p(bl), p(br), p(tl), aspect)
 }
 
 /// The quad `corners` offset `lift` from its own plane on both sides. `None` for numbers not
 /// finite or no area.
 pub fn offset_quad(corners: [[f64; 3]; 4], lift: f64) -> Option<OffsetQuad> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.offset_quad(corners, lift),
-    }
+    let (normal, up, down) = math::offset_quad(corners.map(p), lift)?;
+    Some((a3(normal), up.map(pa), down.map(pa)))
 }
 
 /// The point `s` along edge `u` and `t` along edge `v` of the parallelogram at `corner`.
-pub fn parallelogram_point(corner: [f64; 3], u: [f64; 3], v: [f64; 3], s: f64, t: f64) -> [f64; 3] {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.parallelogram_point(corner, u, v, s, t),
-    }
+pub fn parallelogram_point(corner: [f64; 3], u: [f64; 3], w: [f64; 3], s: f64, t: f64) -> [f64; 3] {
+    pa(math::parallelogram_point(p(corner), v(u), v(w), s, t))
 }
 
 /// A planar point in units of the axis-aligned chord from `leading_x` to `trailing_x`, its
 /// nose at x = 0.
 pub fn chord_coordinates(point: Vec2, leading_x: f64, trailing_x: f64) -> Result<Vec2, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.chord_coordinates(point, leading_x, trailing_x),
-    }
+    scx_planar::chord_coordinates(pt(point), leading_x, trailing_x).map(v2).map_err(refused)
 }
 
 /// The counter-clockwise angle from ray `start` to ray `end` about `center`, in radians
 /// modulo one turn. `None` for a ray not finite or of no length.
 pub fn counterclockwise_sweep(center: Vec2, start: Vec2, end: Vec2) -> Option<f64> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.counterclockwise_sweep(center, start, end),
+    let (ax, ay) = (start.x - center.x, start.y - center.y);
+    let (bx, by) = (end.x - center.x, end.y - center.y);
+    if !finite(&[ax, ay, bx, by]) || (ax == 0.0 && ay == 0.0) || (bx == 0.0 && by == 0.0) {
+        return None;
     }
+    let atan2 = scx_num::fmath::atan2;
+    Some((atan2(by, bx) - atan2(ay, ax)).rem_euclid(std::f64::consts::TAU))
 }
 
 /// Whether the cubic `piece` is a trimmed interval of the cubic `source`, either way round.
 /// Other segment kinds are not.
-pub fn cubic_contains(source: &Seg2, piece: &Seg2) -> bool {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.cubic_contains(source, piece),
-    }
+///
+/// # Errors
+///
+/// Always, not ported: scx has no test of one cubic lying along another. Its overlap finder,
+/// `scx_planar::crossings`, refuses a pair of Béziers (`Pending::BezierPair`: neither has the
+/// implicit form it needs).
+pub fn cubic_contains(_source: &Seg2, _piece: &Seg2) -> Result<bool, AffineRefused> {
+    Err(refused(super::unported(
+        crate::scx::gaps::Gap::Helper,
+        "cubic_contains: whether one cubic is a trimmed piece of another (scx_planar::crossings refuses a pair of Béziers)",
+    )))
 }
 
 /// The circle of a loop of arcs making one directed turn on one stored support: its centre
 /// and radius.
 pub fn loop_circle(lp: &Loop2) -> Option<(Vec2, f64)> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.loop_circle(lp),
-    }
+    let c = scx_planar::loop_circle(&loose_loop(lp)?)?;
+    Some((v2(c.centre), c.radius))
 }
 
 /// Whether `lp` holds `p` by the even-odd rule, decided exactly: `None` when `p` is on the
 /// loop or within rounding of it.
-pub fn loop_holds(lp: &Loop2, p: Vec2) -> Option<bool> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.loop_holds(lp, p),
+pub fn loop_holds(lp: &Loop2, at: Vec2) -> Option<bool> {
+    let loose = scx_profile::Region2::new(loose_loop(lp)?, Vec::new());
+    let region = scx_planar::Region::from_loose(&loose, Resolution::DEFAULT).ok()?;
+    match region.classify(pt(at)).ok()? {
+        scx_planar::Place::Inside => Some(true),
+        scx_planar::Place::Outside => Some(false),
+        scx_planar::Place::Boundary => None,
     }
 }
 
 /// Where the closed loop `a` lies against `b`, two loops within `tol` of each other counting as
 /// meeting: `None` where the kernel cannot decide.
 pub fn loop_placement(a: &Loop2, b: &Loop2, tol: f64) -> Option<LoopPlacement> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.loop_placement(a, b, tol),
-    }
+    let (a, b) = (checked_segments(a)?, checked_segments(b)?);
+    Some(match scx_planar::placement(&a, &b, tol).ok()? {
+        scx_planar::LoopPlacement::Inside => LoopPlacement::Inside,
+        scx_planar::LoopPlacement::Outside => LoopPlacement::Outside,
+        scx_planar::LoopPlacement::Coincident => LoopPlacement::Coincident,
+        scx_planar::LoopPlacement::Crossing => LoopPlacement::Crossing,
+    })
 }
 
 /// How far `region` reaches along the unit `d`, each end within `eps`: `None` for a malformed
 /// region or direction.
 pub fn region_extent_along(region: &Region2, d: Vec2, eps: f64) -> Option<(f64, f64)> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.region_extent_along(region, d, eps),
-    }
+    let outer = loose_loop(&region.outer)?;
+    let d = XVec2::new(d.x, d.y).normalized()?;
+    outer.extent_along(d, eps).ok()
 }
 
 /// The signed area of the closed loop `lp` with the bound the kernel proves on its rounding. A
 /// malformed segment is refused, in the kernel's words.
 pub fn loop_signed_area(lp: &Loop2) -> Result<SignedArea, AffineRefused> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.loop_signed_area(lp),
-    }
+    let loose = loose_loop(lp).ok_or_else(|| AffineRefused("a Bézier segment scx does not hold".into()))?;
+    let region = scx_planar::Region::from_loose(&scx_profile::Region2::new(loose, Vec::new()), Resolution::DEFAULT).map_err(refused)?;
+    let (value, bound) = region.outer().signed_area_bounded();
+    let value = if region.outer_reversed() { -value } else { value };
+    Ok(SignedArea { value, bound })
 }
 
 /// The point a fraction `t` of the way along `seg`'s parameter (an arc's angle, a Bézier's own
 /// parameter), as the kernel evaluates the segment: a point that is no number for a malformed
 /// segment.
 pub fn segment_point(seg: &Seg2, t: f64) -> Vec2 {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.segment_point(seg, t),
-    }
+    loose_seg(seg)
+        .and_then(|s| scx_planar::Segment::from_loose(&s, Resolution::DEFAULT).ok())
+        .map_or(Vec2::new(f64::NAN, f64::NAN), |s| v2(s.point_at(t)))
 }
 
 /// Whether the closed loop `lp` of lines and arcs crosses or touches itself away from its
 /// joins, pieces within `tol` counting as meeting: `None` where the kernel cannot decide.
+///
+/// The loop is built as a region's outer loop at the resolution `tol`: a crossing or a touch
+/// away from a shared end it refuses is a yes, a loop it builds a no. `None` for a `tol` that is
+/// not above 0, a loop that is open or malformed, or one the certified arithmetic cannot settle.
 pub fn loop_crosses_itself(lp: &Loop2, tol: f64) -> Option<bool> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.loop_crosses_itself(lp, tol),
+    let res = Resolution::new(scx_num::units::Length::from_mm(tol))?;
+    let loose = scx_profile::Region2::new(loose_loop(lp)?, Vec::new());
+    match scx_planar::Region::from_loose(&loose, res) {
+        Ok(_) => Some(false),
+        Err(scx_planar::PlanarError::Crossing { .. } | scx_planar::PlanarError::Touching { .. }) => Some(true),
+        Err(_) => None,
     }
 }
 
 /// The parameters along the segment from `a` to `b` of those of `points` that lie on it within
 /// `tol`, in order along it.
 pub fn points_along_segment(a: Vec2, b: Vec2, points: &[Vec2], tol: f64) -> Vec<f64> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.points_along_segment(a, b, points, tol),
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = scx_num::fmath::hypot(dx, dy);
+    let mut ts: Vec<f64> = Vec::new();
+    if len.is_finite() && tol.is_finite() && len > tol {
+        for q in points {
+            let (vx, vy) = (q.x - a.x, q.y - a.y);
+            let t = (vx * dx + vy * dy) / (len * len);
+            if t * len > tol && (1.0 - t) * len > tol && (vx * dy - vy * dx).abs() <= tol * len {
+                ts.push(t);
+            }
+        }
     }
+    ts.sort_by(f64::total_cmp);
+    ts.dedup_by(|x, y| (*x - *y).abs() * len <= tol);
+    ts
 }
 
 /// How far `p` is from `seg`, exactly, for a line or a circular arc: the foot clamped to a
 /// line's ends; on an arc the radial distance where `p` is within its angles, else the
 /// distance to the nearer end. `None` for a free-form segment or a point that is no number.
-pub fn segment_distance(seg: &Seg2, p: Vec2) -> Option<f64> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.segment_distance(seg, p),
-    }
+pub fn segment_distance(seg: &Seg2, at: Vec2) -> Option<f64> {
+    let s = scx_planar::Segment::from_loose(&loose_seg(seg)?, Resolution::DEFAULT).ok()?;
+    s.distance_to(pt(at))
 }
 
 /// The points where the lines or circles carrying `a` and `b` cross: none for parallel
 /// lines or circles that miss, two for a line through a circle or two circles that meet in
 /// two places.
 pub fn segment_crossings(a: &Seg2, b: &Seg2) -> Vec<Vec2> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.segment_crossings(a, b),
-    }
+    let checked = |s: &Seg2| scx_planar::Segment::from_loose(&loose_seg(s)?, Resolution::DEFAULT).ok();
+    let (Some(a), Some(b)) = (checked(a), checked(b)) else { return Vec::new() };
+    scx_planar::carrier_crossings(&a, &b).unwrap_or_default().into_iter().map(v2).collect()
 }
 
 /// The least distance between the closed loops `a` and `b` (in one frame): zero where they
 /// cross or touch within `tolerance`. `None` for a loop of other than lines and arcs, an
 /// empty or oversized loop, or a `tolerance` that is not positive and finite.
 pub fn loop_distance(a: &Loop2, b: &Loop2, tolerance: f64) -> Option<f64> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.loop_distance(a, b, tolerance),
-    }
+    let (a, b) = (checked_segments(a)?, checked_segments(b)?);
+    scx_planar::loop_nearest(&a, &b, tolerance).ok()
 }
 
 /// Whether the circles `a` and `b` (centre and radius) are one hole: their centres and their
 /// radii each less than `tol` apart.
 pub fn same_circle(a: (Vec2, f64), b: (Vec2, f64), tol: f64) -> bool {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.same_circle(a, b, tol),
-    }
+    let circle = |(c, r): (Vec2, f64)| scx_sheetmetal::Circle { centre: pt(c), radius: r };
+    scx_sheetmetal::same_circle(circle(a), circle(b), tol)
 }
 
 /// Where a note `height` high stands to name the circle `at` (centre and radius), level with
 /// its centre and clear of its rim on the right: its lower left corner.
 pub fn note_beside(at: (Vec2, f64), height: f64) -> Vec2 {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.note_beside(at, height),
-    }
+    Vec2::new(at.0.x + at.1 + height * 0.5, at.0.y - height * 0.5)
 }
 
 /// How far the box from `min` to `max` reaches along `axis` once placed by `placement`.
 pub fn extent_along(min: [f64; 3], max: [f64; 3], placement: &Matrix, axis: [f64; 3]) -> Result<f64, AxisRefusal> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.extent_along(min, max, placement, axis),
-    }
+    let placement = map(placement).map_err(|_| AxisRefusal::NotFinite)?;
+    math::box_extent_along(p(min), p(max), &placement, v(axis)).map_err(axis_refusal)
 }
 
 /// Whether `axis` runs along one of the own axes of a body placed by `placement`.
 pub fn along_own_axes(placement: &Matrix, axis: [f64; 3]) -> Result<bool, AxisRefusal> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.along_own_axes(placement, axis),
-    }
+    let placement = map(placement).map_err(|_| AxisRefusal::NotFinite)?;
+    math::axis_along_own_axes(&placement, v(axis)).map_err(axis_refusal)
 }
 
 /// Where a flat face of a body placed by `placement` cuts the unit `axis`, if square to it.
 pub fn square_plane_offset(placement: &Matrix, origin: [f64; 3], normal: [f64; 3], axis: [f64; 3]) -> Result<Option<f64>, AxisRefusal> {
-    match which(OpKind::Affine) {
-        Which::Solidcore => Solidcore.square_plane_offset(placement, origin, normal, axis),
-    }
+    let placement = map(placement).map_err(|_| AxisRefusal::NotFinite)?;
+    math::plane_offset_square_to(&placement, p(origin), v(normal), v(axis)).map_err(axis_refusal)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore_ops::{affine as ops, prism};
 
     #[test]
-    fn routed_placement_maths_is_solidcores() {
+    fn placement_maths_maps_and_undoes() {
         let turn = rotation([1.0, 2.0, 3.0], [0.0, 0.0, 2.0], 0.7).unwrap();
-        assert_eq!(turn, ops::rotation([1.0, 2.0, 3.0], [0.0, 0.0, 2.0], 0.7).unwrap());
         let back = inverse(&turn).unwrap();
-        assert_eq!(back, ops::inverse(&turn).unwrap());
-        assert_eq!(then(&turn, &back).unwrap(), ops::then(&turn, &back).unwrap());
-        assert_eq!(apply_point(&turn, [4.0, 5.0, 6.0]), ops::apply_point(&turn, [4.0, 5.0, 6.0]));
+        let both = then(&turn, &back).unwrap();
+        let q = apply_point(&both, [4.0, 5.0, 6.0]);
+        assert!(q.iter().zip([4.0, 5.0, 6.0]).all(|(a, b)| (a - b).abs() < 1e-12), "{q:?}");
+        // The pivot stays put to rounding (scx builds the turn as a matrix, not about the pivot).
+        let pivot = apply_point(&turn, [1.0, 2.0, 3.0]);
+        assert!(pivot.iter().zip([1.0, 2.0, 3.0]).all(|(a, b)| (a - b).abs() < 1e-12), "{pivot:?}");
         assert!(is_rigid(&turn, 1e-6, 1e-12));
-        assert_eq!(pivot_displacement(&turn, [1.0, 2.0, 3.0]).unwrap(), ops::pivot_displacement(&turn, [1.0, 2.0, 3.0]).unwrap());
+        assert!(!is_rigid(&scaling([0.0; 3], 2.0).unwrap(), 1e-6, 1e-12));
+        let d = pivot_displacement(&turn, [1.0, 2.0, 3.0]).unwrap();
+        let t = apply_point(&turn, [0.0; 3]);
+        assert!((0..3).all(|i| (d[i] - t[i]).abs() < 1e-12), "{d:?} {t:?}");
         assert_eq!(distance_along([0.0; 3], [0.0, 0.0, 2.0], [1.0, 1.0, 3.0]), 6.0);
         assert_eq!(span_along([0.0; 3], [1.0, 2.0, 3.0], [0.0; 3], [0.0, 0.0, 1.0]).unwrap(), [0.0, 3.0]);
         let (c, s, e) = (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
-        assert_eq!(counterclockwise_sweep(c, s, e), prism::counterclockwise_sweep(c, s, e));
-        // a refusal carries solidcore's words whole
-        let words = ops::rotation([0.0; 3], [0.0; 3], 1.0).unwrap_err().to_string();
-        assert_eq!(rotation([0.0; 3], [0.0; 3], 1.0), Err(AffineRefused(words)));
-        let words = ops::chord_coordinates(Vec2::new(0.5, 0.0), 1.0, 1.0).unwrap_err().to_string();
-        assert_eq!(chord_coordinates(Vec2::new(0.5, 0.0), 1.0, 1.0), Err(AffineRefused(words)));
-        // a loop's exact area and a segment's point are solidcore's, its refusal in its words
+        assert!(counterclockwise_sweep(c, s, e).is_some_and(|a| (a - std::f64::consts::FRAC_PI_2).abs() < 1e-15));
+        assert_eq!(counterclockwise_sweep(c, c, e), None);
+        assert!(rotation([0.0; 3], [0.0; 3], 1.0).is_err());
+        assert!(chord_coordinates(Vec2::new(0.5, 0.0), 1.0, 1.0).is_err());
         let square = Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(0.0, 2.0)]);
-        let area = prism::loop_area(&square).unwrap();
-        assert_eq!(loop_signed_area(&square), Ok(SignedArea { value: area.value, bound: area.bound }));
-        assert_eq!(loop_signed_area(&square).unwrap().sign(), Some(true));
-        let bad = Loop2 { segs: vec![Seg2::Arc { center: c, radius: f64::NAN, start: 0.0, sweep: 1.0 }] };
-        let words = prism::loop_area(&bad).unwrap_err().to_string();
-        assert_eq!(loop_signed_area(&bad), Err(AffineRefused(words)));
+        let area = loop_signed_area(&square).unwrap();
+        assert!((area.value - 4.0).abs() <= area.bound + 1e-12);
+        assert_eq!(area.sign(), Some(true));
+        assert_eq!(loop_holds(&square, Vec2::new(1.0, 1.0)), Some(true));
+        assert_eq!(loop_holds(&square, Vec2::new(3.0, 1.0)), Some(false));
         let arc = Seg2::Arc { center: c, radius: 2.0, start: 0.0, sweep: std::f64::consts::PI };
-        assert_eq!(segment_point(&arc, 0.5), prism::segment_point(&arc, 0.5));
-        let cubic = Seg2::Cubic { p0: c, p1: s, p2: e, p3: Vec2::new(1.0, 1.0) };
-        assert_eq!(segment_point(&cubic, 0.25), prism::segment_point(&cubic, 0.25));
-        // the axis queries' refusals keep their kinds
-        let id = ops::translation([0.0; 3]).unwrap();
+        let mid = segment_point(&arc, 0.5);
+        assert!((mid.x).abs() < 1e-12 && (mid.y - 2.0).abs() < 1e-12, "{mid:?}");
+        let id = translation([0.0; 3]).unwrap();
         let flat = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         let (lo, hi) = ([0.0; 3], [1.0, 2.0, 3.0]);
-        assert_eq!(extent_along(lo, hi, &id, [0.0, 0.0, 1.0]), Ok(ops::extent_along(lo, hi, &id, [0.0, 0.0, 1.0]).unwrap()));
+        assert_eq!(extent_along(lo, hi, &id, [0.0, 0.0, 1.0]), Ok(3.0));
         assert_eq!(extent_along(lo, hi, &id, [0.0; 3]), Err(AxisRefusal::ZeroAxis));
         assert_eq!(along_own_axes(&flat, [1.0, 0.0, 0.0]), Err(AxisRefusal::FlatMap));
         assert_eq!(extent_along([f64::NAN, 0.0, 0.0], hi, &id, [1.0, 0.0, 0.0]), Err(AxisRefusal::NotFinite));
-        assert_eq!(
-            square_plane_offset(&id, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
-            Ok(ops::square_plane_offset(&id, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]).unwrap())
-        );
+        assert_eq!(square_plane_offset(&id, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]), Ok(Some(2.0)));
     }
 
     #[test]
-    fn routed_segment_crossings_and_loop_distance_are_solidcores() {
+    fn segment_crossings_and_loop_distance() {
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
-        assert_eq!(segment_crossings(&line((0.0, 0.0), (2.0, 2.0)), &line((0.0, 2.0), (2.0, 0.0))), vec![Vec2::new(1.0, 1.0)]);
+        let x = segment_crossings(&line((0.0, 0.0), (2.0, 2.0)), &line((0.0, 2.0), (2.0, 0.0)));
+        assert!(x.len() == 1 && (x[0].x - 1.0).abs() < 1e-12 && (x[0].y - 1.0).abs() < 1e-12, "{x:?}");
         assert!(segment_crossings(&line((0.0, 0.0), (1.0, 0.0)), &line((0.0, 1.0), (1.0, 1.0))).is_empty());
         let square = |x: f64| Loop2::polygon(&[Vec2::new(x, 0.0), Vec2::new(x + 1.0, 0.0), Vec2::new(x + 1.0, 1.0), Vec2::new(x, 1.0)]);
         let gap = loop_distance(&square(0.0), &square(3.0), 1e-9).unwrap();
         assert!((gap - 2.0).abs() < 1e-9, "{gap}");
-        assert_eq!(loop_distance(&square(0.0), &square(3.0), 1e-9), prism::loop_distance(&square(0.0), &square(3.0), 1e-9));
         assert_eq!(loop_distance(&square(0.0), &square(3.0), 0.0), None);
     }
 
     #[test]
-    fn routed_unchecked_inverse_and_banded_solve_are_solidcores() {
+    fn unchecked_inverse_and_banded_solve() {
         let m = translation([1.0, 2.0, 3.0]).unwrap();
-        assert_eq!(inverse_unchecked(&m).unwrap(), solidcore_ops::affine::inverse_unchecked(&m).unwrap());
         assert_eq!(inverse_unchecked(&m).unwrap(), inverse(&m).unwrap());
         let rows = [0.0, 2.0, -1.0, -1.0, 2.0, -1.0, -1.0, 2.0, 0.0];
         let x = solve_banded(3, 1, &rows, &[1.0, 0.0, 1.0], 1e-14).unwrap();

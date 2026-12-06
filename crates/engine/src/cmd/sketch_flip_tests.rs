@@ -2,10 +2,10 @@
 //! sketch keeps the plane's own side, and older designs open, rebuild and save as before.
 
 use serde_json::Value;
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_derive::json;
 use solidcraft_doc::{FeatureKind, PlaneRef};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::Session;
 

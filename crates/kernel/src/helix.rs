@@ -1,14 +1,14 @@
 //! Helical sweeps (coils, springs) and lofts to a point (pyramids, cones).
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_geom::Mesh;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::body::Body;
 use crate::{KernelError, Result};
 
 /// The most turns a helical sweep takes: the kernel's, as many as its spans hold.
-pub const MAX_HELIX_TURNS: f64 = solidcore_ops::sweep::SCREW_MAX_TURNS;
+pub const MAX_HELIX_TURNS: f64 = scx_make::Screw::MAX_TURNS;
 
 /// Rotate `v` about the unit axis `k` by `ang` (Rodrigues).
 fn rot(v: Vec3, k: Vec3, ang: f64) -> Vec3 {
@@ -30,8 +30,7 @@ fn rot(v: Vec3, k: Vec3, ang: f64) -> Vec3 {
 ///
 /// # Errors
 /// [`KernelError::Invalid`] for a profile that would sweep over itself, or a plane or axis that
-/// is not finite; solidcore's refusal for a profile across the axis on a plane through it. The
-/// speeds are solidcore's `screw_speed_range`.
+/// is not finite; scx's refusal for a profile across the axis on a plane through it.
 pub fn require_unfolded_screw_section(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: Vec3, pitch: f64) -> Result<()> {
     let arr = |v: Vec3| [v.x, v.y, v.z];
     if region_holds_axis(plane, region, axis_origin, axis)? {
@@ -39,8 +38,7 @@ pub fn require_unfolded_screw_section(plane: &Plane, region: &Region2, axis_orig
     }
     let points: Vec<[f64; 3]> =
         region.outer.segs.iter().flat_map(|s| (0..32).map(move |i| s.point_at(i as f64 / 32.0))).map(|q| arr(plane.to_world(q))).collect();
-    let (lo, hi) = solidcore_ops::axial_section::screw_speed_range(arr(plane.x), arr(plane.y), arr(axis_origin), arr(axis), pitch, &points)
-        .ok_or_else(|| KernelError::Invalid("the coil's profile plane or axis".into()))?;
+    let (lo, hi) = screw_speed_range(plane, axis_origin, axis, pitch, &points).ok_or_else(|| KernelError::Invalid("the coil's profile plane or axis".into()))?;
     let scale = hi.abs().max(lo.abs()).max(f64::MIN_POSITIVE);
     if !(lo.is_finite() && hi.is_finite()) || !(lo > 1e-9 * scale || hi < -1e-9 * scale) {
         return Err(KernelError::Invalid(
@@ -51,11 +49,26 @@ pub fn require_unfolded_screw_section(plane: &Plane, region: &Region2, axis_orig
     Ok(())
 }
 
-/// Whether the region's outer loop lies in one half-plane through the axis: solidcore's test on the
-/// curves the sweep is handed, so the kernel's turn check and the sweep's union judge alike.
+/// The least and most speed across `plane` of `points` (world) under the screw motion about `axis`
+/// through `axis_origin`, rising `pitch` per turn: per radian, `n · (k × r) + (pitch / 2π) (n · k)`
+/// with `n` the plane's unit normal, `k` the unit axis and `r` the point less the axis origin.
+fn screw_speed_range(plane: &Plane, axis_origin: Vec3, axis: Vec3, pitch: f64, points: &[[f64; 3]]) -> Option<(f64, f64)> {
+    let n = plane.x.cross(plane.y).normalized()?;
+    let k = axis.normalized()?;
+    if !(axis_origin.is_finite() && pitch.is_finite()) || points.is_empty() {
+        return None;
+    }
+    let rise = pitch / std::f64::consts::TAU * n.dot(k);
+    let speeds = points.iter().map(|q| n.dot(k.cross(Vec3::new(q[0], q[1], q[2]) - axis_origin)) + rise);
+    let (lo, hi) = speeds.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+}
+
+/// Whether the region's outer loop lies in one half-plane through the axis: scx's screw's own test
+/// (`scx_make::screw_holds_axis`), so the kernel's turn check and the sweep judge alike.
 ///
 /// # Errors
-/// [`KernelError::Invalid`] for a profile with no loop, or an axis or plane solidcore refuses.
+/// [`KernelError::Invalid`] for a profile with no loop, or an axis or plane scx refuses.
 fn region_holds_axis(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: Vec3) -> Result<bool> {
     let numbered = crate::numbered::number_regions(std::slice::from_ref(region)).pop().ok_or_else(|| KernelError::Invalid("profile".into()))?;
     let profile = numbered.outer.oriented(false);
@@ -64,7 +77,7 @@ fn region_holds_axis(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: V
 
 /// Sweep a planar region's outer loop along a helix about `axis` through `axis_origin`:
 /// `turns` revolutions (right-handed about `axis`), rising `pitch` per turn. The profile keeps
-/// its attitude relative to the axis, as a screw motion does: SMLib's screw sweep, one wall per
+/// its attitude relative to the axis, as a screw motion does: scx's screw sweep, one wall per
 /// profile segment.
 pub fn sweep_helix(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: Vec3, pitch: f64, turns: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "sweep_helix");
@@ -76,7 +89,7 @@ pub fn sweep_helix(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: Vec
 /// [`sweep_helix`] with the profile moved off the axis as it turns: at turn t it first moves
 /// `offset(t)` mm away from the axis (negative: towards it) in its half-plane, `offset` piecewise
 /// linear through `law`'s (turn, offset) pairs, turns ascending within [0, `turns`]. A thread's
-/// groove fading in or out over a runout: SMLib's radial screw sweep. `continuous_flanks`
+/// groove fading in or out over a runout: scx's screw sweep with a radial law. `continuous_flanks`
 /// joins the spline walls across cylinder seams; false retains the historical faces.
 pub fn sweep_helix_radial(
     plane: &Plane,
@@ -208,13 +221,19 @@ pub fn sweep_helix_mesh(plane: &Plane, polygon: &[Vec2], axis_origin: Vec3, axis
 }
 
 /// Which side of the section's `plane` a loft to a point's `apex` lies on, `true` along its
-/// normal: solidcore's proof, refused within its distance of the plane.
+/// normal; refused within scx's resolution of the plane.
 fn apex_above(plane: &Plane, apex: Vec3) -> Result<bool> {
-    solidcore_ops::sweep::apex_above(plane, apex).map_err(|_| KernelError::Invalid("the apex lies in the section's plane".into()))
+    let n = plane.x.cross(plane.y).normalized().ok_or_else(|| KernelError::Invalid("the section's plane".into()))?;
+    let h = n.dot(apex - plane.origin);
+    let zone = scx_brep::Document::default().resolution().zone().mm();
+    if !h.is_finite() || h.abs() <= zone {
+        return Err(KernelError::Invalid("the apex lies in the section's plane".into()));
+    }
+    Ok(h > 0.0)
 }
 
 /// A solid from a planar loop of straight segments to an apex point off its plane (a pyramid):
-/// SMLib's loft to a point.
+/// scx's loft to a point.
 pub fn loft_to_point(plane: &Plane, lp: &Loop2, apex: Vec3) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "loft_to_point");
     crate::smlib_sweeps::loft_to_point(plane, &loft_to_point_plan(plane, lp, apex)?, apex)
@@ -260,7 +279,7 @@ pub fn loft_to_point_with_rails(plane: &Plane, lp: &Loop2, apex: Vec3, rails: &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
 
     /// A plane across the axis (a circle on XY, axis Z): the speed across the plane is the rise
     /// alone, pitch / 2π, one sign everywhere, so it sweeps (a twisted extrusion). The axial plane
@@ -296,7 +315,7 @@ mod tests {
         let region = Region2 { outer: Loop2::circle(Vec2::new(20.0, 0.0), 2.0), holes: vec![] };
         let b = sweep_helix(&pl, &region, Vec3::ZERO, Vec3::Z, 8.0, 3.0).unwrap();
         let v = crate::measure(&b).unwrap().volume;
-        // SMLib sweeps the circle (one segment) as one smooth wall.
+        // The circle (one segment) sweeps one smooth wall.
         assert_eq!(b.face_count(), 3, "one smooth wall and two caps");
         let want = std::f64::consts::PI * 4.0 * std::f64::consts::TAU * 20.0 * 3.0;
         assert!((v - want).abs() / want < 1e-3, "{v} vs {want}");
@@ -314,9 +333,9 @@ mod tests {
     }
 
     /// A section whose plane sits 5e-7 off the axis, with turns that overlap, is refused: the app
-    /// and solidcore judge the plane's offset by the same bound, so the overlap is not built unrefused.
+    /// and scx judge the plane's offset by the same bound, so the overlap is not built unrefused.
     #[test]
-    fn a_section_plane_5e7_off_the_axis_judged_like_solidcore_refuses_overlapping_turns() {
+    fn a_section_plane_5e7_off_the_axis_judged_like_scx_refuses_overlapping_turns() {
         let off = Plane { origin: Vec3::new(0.0, 5e-7, 0.0), x: Vec3::X, y: Vec3::Z };
         let region = Region2 { outer: Loop2::circle(Vec2::new(20.0, 0.0), 2.0), holes: vec![] };
         let err = sweep_helix(&off, &region, Vec3::ZERO, Vec3::Z, 3.0, 3.0).err();

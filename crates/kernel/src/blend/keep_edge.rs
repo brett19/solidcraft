@@ -20,12 +20,12 @@
 //! normal) that bounds the floor, such as a ring's own cylinders: the prism runs on past that end
 //! and is kept within the floor's outline.
 
-use solidcore_ops::keep_edge as geo;
-use solidcore_record::brep::Surface;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use scx_blend::keep_edge as geo;
+use scx_num::vector3d::UnitVec3;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
-use super::{Faces, closed, over_body_alone, v3};
+use super::{Faces, closed, of_scx, over_body_alone, to_point, to_scx};
 use crate::body::Body;
 use crate::{KernelError, Result};
 
@@ -36,9 +36,9 @@ fn refuse(why: impl std::fmt::Display) -> KernelError {
     KernelError::Failed(format!("keep-edge round: {why}"))
 }
 
-/// A point or direction as the kernel's measuring functions take it.
-fn arr(v: Vec3) -> [f64; 3] {
-    [v.x, v.y, v.z]
+/// A direction as scx's unit vector.
+fn unit(v: Vec3) -> Option<UnitVec3> {
+    to_scx(v).normalized()
 }
 
 /// How the prism ends at one end of the edge.
@@ -117,14 +117,14 @@ fn fill_of(body: &Body, rec: &Faces, e: usize, radius: f64) -> Result<Option<Fil
     if !rec.straight(e) {
         return Ok(None);
     }
-    let Some(along) = geo::unit_between(arr(a), arr(b)).map(|u| Vec3::new(u[0], u[1], u[2])) else { return Ok(None) };
+    let Ok(along) = geo::unit_between(to_point(a), to_point(b)).map(|u| of_scx(u.as_vec())) else { return Ok(None) };
     let mut why = None;
     // Either face may be the wall: the one that is lower than the radius.
     for (wall, floor) in [(*f0, *f1), (*f1, *f0)] {
         match with_wall(body, rec, e, wall, floor, (a, b, along), radius, tol) {
             Ok(Some(fill)) => return Ok(Some(fill)),
             Ok(None) => {}
-            Err(e @ (KernelError::Failed(_) | KernelError::Wrapper { .. })) => why = Some(e),
+            Err(e @ KernelError::Failed(_)) => why = Some(e),
             Err(other) => return Err(other),
         }
     }
@@ -140,10 +140,14 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     let use_in = |f: usize| rec.uses(f).find(|u| u.edge as usize == e).ok_or_else(|| refuse("the edge is not in its face's loop"));
     let (Some(nf), Some(nw)) = (rec.plane_normal(floor), rec.plane_normal(wall)) else { return Ok(None) };
     // Square to the edge, into each face.
-    let f_dir = rec.direction_into_face(floor, use_in(floor)?).ok_or_else(|| refuse("the floor's direction"))?;
-    let w_dir = rec.direction_into_face(wall, use_in(wall)?).ok_or_else(|| refuse("the wall's direction"))?;
+    let f_dir = rec.direction_into_face(floor, &use_in(floor)?).ok_or_else(|| refuse("the floor's direction"))?;
+    let w_dir = rec.direction_into_face(wall, &use_in(wall)?).ok_or_else(|| refuse("the wall's direction"))?;
+    let (Some(uf), Some(uw), Some(unf), Some(unw), Some(ualong)) = (unit(f_dir), unit(w_dir), unit(nf), unit(nw), unit(along)) else {
+        return Ok(None);
+    };
     // Concave: the wall rises from the floor on its outer side, and the floor runs off the wall's.
-    let Some((wx, wy)) = geo::wall_frame(arr(f_dir), arr(w_dir), arr(nf), arr(nw)) else { return Ok(None) };
+    let Ok(lean) = geo::Lean::new(uf, uw, unf, unw) else { return Ok(None) };
+    let (wx, wy) = (lean.wx, lean.wy);
     // The ordinary round (a ball tangent to both faces) touches the wall at a distance
     // R / tan(a / 2) from the edge, a being the angle between the faces (cos a = wx), which is a
     // height R (1 + wx) up the wall (tan(a / 2) = wy / (1 + wx)). Where the wall is at least that
@@ -151,9 +155,9 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     let reach = radius * (1.0 + wx);
     let mut tallest = 0.0_f64;
     for u in rec.uses(wall) {
-        for v in rec.rec.edges.get(u.edge as usize).map(|x| x.vertices).unwrap_or_default() {
+        for v in rec.edge_vertices(u.edge as usize).into_iter().flatten() {
             if let Some(p) = rec.point(v) {
-                tallest = tallest.max(geo::wall_height(arr(a), arr(p), arr(w_dir), wy));
+                tallest = tallest.max(lean.height(to_point(a), to_point(p), uw));
             }
         }
     }
@@ -167,13 +171,13 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     }
     let mut top = Vec::new();
     let mut sides = [None, None];
-    let [va, vb] = rec.rec.edges.get(e).ok_or_else(|| refuse("the edge"))?.vertices;
+    let [va, vb] = rec.edge_vertices(e).ok_or_else(|| refuse("the edge"))?;
     for u in &uses {
         let k = u.edge as usize;
         if k == e {
             continue;
         }
-        let [p, q] = rec.rec.edges.get(k).ok_or_else(|| refuse("the wall's edge"))?.vertices;
+        let [p, q] = rec.edge_vertices(k).ok_or_else(|| refuse("the wall's edge"))?;
         for (slot, v) in [(0usize, va), (1, vb)] {
             if (p == v || q == v)
                 && let Some(s) = sides.get_mut(slot)
@@ -192,7 +196,7 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
         return Err(refuse("the wall must be a quadrilateral with a straight top edge"));
     };
     let (t0, t1) = rec.ends(*t).ok_or_else(|| refuse("the top edge"))?;
-    let top = geo::top_edge(arr(a), arr(t0), arr(t1), arr(w_dir), arr(along)).ok_or_else(|| refuse("the top edge"))?;
+    let top = geo::TopEdge::new(to_point(a), to_point(t0), to_point(t1), uw, ualong).map_err(|_| refuse("the top edge"))?;
     let length = top.length;
     if (length - top.level).abs() > tol || length <= tol || !top.parallel {
         return Err(refuse("the wall's top edge must be straight and parallel to its base"));
@@ -203,13 +207,13 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     }
     // The section: x along the floor away from the wall, y along its normal; the wall's top
     // edge at (tx, h); the circle tangent to the floor through it.
-    let section = geo::round_section(length, wx, wy, r).ok_or_else(|| refuse("the wall is too high for the round"))?;
+    let section = geo::Section::new(length, lean, r).map_err(|_| refuse("the wall is too high for the round"))?;
     let geo::Section { h, tx, cx, theta, .. } = section;
     if cx <= 1e-9 {
         return Err(refuse("the wall leans too far over the floor for the round to leave it"));
     }
     // The arc stays on the air side of the wall's plane.
-    if !geo::arc_clears_wall(&section, wx, wy, r, tol) {
+    if !section.clears_wall(lean, r, tol) {
         return Err(refuse("the round would cross the wall"));
     }
     // The floor reaches under the whole round: the contact line at its middle and quarters.
@@ -225,7 +229,8 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     let margin = |end: End| if end == End::Upright { 4.0 * r } else { 0.0 };
     // The prism, in the section plane at the edge's start, x along the floor, y up from it.
     let plane = Plane { origin: a, x: f_dir, y: nf };
-    let (lo, hi) = geo::prism_span(arr(a), arr(b), arr(f_dir), arr(nf), arr(along), margin(end_a), margin(end_b));
+    let span = geo::prism_span(to_point(a), to_point(b), uf, unf, ualong, margin(end_a), margin(end_b)).map_err(refuse)?;
+    let (lo, hi) = (span.min(), span.max());
     let p0 = Vec2::new(0.0, 0.0);
     let t_pt = Vec2::new(tx, h);
     let start = -std::f64::consts::FRAC_PI_2;
@@ -236,7 +241,7 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     };
     // Kept within the floor's outline, holes and openings included, whatever the ends: the
     // floor's own sheet, thickened both ways past the round's height.
-    let sheet = crate::surfaces::taken(body, &rec.rec, &[(floor, false)])?;
+    let sheet = crate::surfaces::face_sheet(body, floor)?;
     let room = 4.0 * r + body.size() * 1e-3;
     let column = crate::thicken(&sheet, 2.0 * room, true)?;
     let trim =
@@ -282,18 +287,19 @@ fn classify_end(rec: &Faces, wall: usize, floor: usize, side: usize, nf: Vec3, a
     if g == floor {
         return Err(refuse("the wall's end must meet a face beyond the floor"));
     }
-    let face = rec.rec.faces.get(g).ok_or_else(|| refuse("the end face"))?;
-    let upright = match &face.surface {
-        Surface::Plane { .. } | Surface::PlaneThrough { .. } => {
-            let n = rec.plane_normal(g).ok_or_else(|| refuse("the end face"))?;
-            match geo::plane_end(arr(n), arr(nf), arr(along)) {
-                geo::EndKind::Tilted => return Err(refuse("the wall's end must be square to the floor")),
-                geo::EndKind::Square => return Ok(End::Square),
-                geo::EndKind::Upright => true,
+    let face = rec.face_id(g).and_then(|id| rec.brep().face(id)).ok_or_else(|| refuse("the end face"))?;
+    let (Some(unf), Some(ualong)) = (unit(nf), unit(along)) else { return Err(refuse("the floor's normal")) };
+    let upright = match face.surface() {
+        scx_surface::Surface::Plane(_) => {
+            let n = rec.plane_normal(g).and_then(unit).ok_or_else(|| refuse("the end face"))?;
+            match geo::plane_end(n, unf, ualong) {
+                geo::PrismEnd::Square => return Ok(End::Square),
+                geo::PrismEnd::Upright => true,
+                _ => return Err(refuse("the wall's end must be square to the floor")),
             }
         }
-        Surface::Cylinder { frame, .. } => {
-            if !geo::cylinder_is_upright(arr(v3(frame.x_axis)), arr(v3(frame.y_axis)), arr(nf)) {
+        scx_surface::Surface::Cylinder(c) => {
+            if !geo::cylinder_is_upright(c.frame().x(), c.frame().y(), unf) {
                 return Err(refuse("the wall's end must be square to the floor"));
             }
             true

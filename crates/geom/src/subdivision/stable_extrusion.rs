@@ -1,10 +1,10 @@
 //! Quad extrusion without compacting control IDs or changing surviving face slots.
 use super::{Cage, EdgeCrease, Result, VertexCrease, bad, key};
-use solidcore_record::Vec3;
-use solidcraft_kernel_services::form_cage::{self as kernel, ExtrusionSelection};
+use solidcraft_kernel_services::form_cage::extrusion::{self as kernel, Selection as ExtrusionSelection};
+use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use solidcraft_kernel_services::form_cage::ExtrusionWall as Wall;
+pub use solidcraft_kernel_services::form_cage::extrusion::Wall;
 
 pub struct Extrusion {
     pub cage: Cage,
@@ -19,7 +19,7 @@ fn edges(face: &[usize]) -> impl Iterator<Item = [usize; 2]> + '_ {
 }
 
 pub(super) fn displaced(cage: &Cage, vertex: usize, delta: Vec3) -> Result<Vec3> {
-    kernel::displaced(cage.point(vertex)?, delta).map_err(|error| bad(&error.to_string()))
+    kernel::displaced(crate::scx_values::point(cage.point(vertex)?), crate::scx_values::vector(delta)).map(crate::scx_values::from_point).map_err(|error| bad(&error.to_string()))
 }
 
 fn transfer_creases(source: &Cage, cage: &mut Cage, cap: &BTreeMap<usize, usize>) {
@@ -68,9 +68,9 @@ pub(super) fn boundary_influence(source: &Cage, selected: &[[usize; 2]]) -> Resu
 
 fn extrude(source: &Cage, selection: ExtrusionSelection<'_>, delta: Vec3, influence: bool) -> Result<Extrusion> {
     source.validate()?;
-    let result = kernel::extrude(&source.points, &source.faces, selection, delta, influence).map_err(|error| bad(&error.to_string()))?;
+    let result = kernel::extrude(&crate::scx_values::points(&source.points), &source.faces, selection, crate::scx_values::vector(delta), influence).map_err(|error| bad(&error.to_string()))?;
     let mut cage =
-        Cage { points: result.cage.points, faces: result.cage.faces, edge_creases: Vec::new(), vertex_creases: source.vertex_creases.clone() };
+        Cage { points: crate::scx_values::from_points(&result.cage.points), faces: result.cage.faces, edge_creases: Vec::new(), vertex_creases: source.vertex_creases.clone() };
     transfer_creases(source, &mut cage, &result.cap);
     cage.validate()?;
     Ok(Extrusion { cage, cap: result.cap, walls: result.walls })

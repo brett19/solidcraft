@@ -35,7 +35,7 @@
 //! are computed from, so a construction far from the origin behaves like the same one near it.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::group::GroupScale;
 use crate::model::{ConstraintKind, CurveKind, MAX_COORD, Sketch, in_range, radius_in_range};

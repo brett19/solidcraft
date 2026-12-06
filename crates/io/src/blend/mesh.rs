@@ -1,7 +1,7 @@
 use super::dna::{File, View, text};
 use super::{Import, Object, Result, bad};
 use solidcraft_geom::subdivision::{Cage, EdgeCrease, MAX_FACES, MAX_POINTS, VertexCrease};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 mod mirror;
 mod shapes;
@@ -215,6 +215,19 @@ fn to_affine(matrix: Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| matrix[j][i]))
 }
 
+// A row-vector matrix as scx's affine map; a projective column is refused.
+fn kernel_map(matrix: &Matrix) -> Result<scx_num::math::Affine> {
+    scx_num::math::Affine::try_from(*matrix).map_err(|_| bad("non-affine object transform"))
+}
+
+fn kernel_point(p: Vec3) -> scx_num::vector3d::Point3 {
+    scx_num::vector3d::Point3::new(p.x, p.y, p.z)
+}
+
+fn own_point(p: scx_num::vector3d::Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
 fn mul(a: Matrix, b: Matrix) -> Result<Matrix> {
     solidcraft_kernel::affine::then(&to_affine(b), &to_affine(a)).map(to_affine).map_err(|_| bad("invalid object transform composition"))
 }
@@ -258,7 +271,7 @@ fn axis_angle(axis: &[f64], angle: f64) -> Result<Matrix> {
     if !axis.is_finite() {
         return Err(bad("non-finite rotation axis"));
     }
-    let Some(axis) = solidcraft_kernel::services::form_curves::segment_direction(axis) else { return Ok(identity()) };
+    let Some(axis) = solidcraft_kernel::services::form_curves::segment_direction(scx_num::vector3d::Vec3::new(axis.x, axis.y, axis.z)) else { return Ok(identity()) };
     let (sin, cos) = (angle * 0.5).sin_cos();
     quaternion(&[cos, axis.x * sin, axis.y * sin, axis.z * sin])
 }
@@ -412,11 +425,12 @@ pub(super) fn read(f: &File<'_>) -> Result<Import> {
             let m = world(f, object, &mut BTreeSet::from([block.address]), 0)?;
             let source_cage = cage(object, f.view(f.block(object.ptr("data")?)?, "Mesh")?, &mut shape_budget)?;
             let (mut cage, levels) = modifiers(object, source_cage)?;
-            let matrix = to_affine(m);
+            let matrix = kernel_map(&to_affine(m))?;
             let reverse = solidcraft_kernel::services::mesh_edit::reverses_winding(&matrix, 1e-18).ok_or_else(|| bad("singular object transform"))?;
             for point in &mut cage.points {
-                *point =
-                    solidcraft_kernel::services::mesh_edit::placed_point(&matrix, *point, unit).ok_or_else(|| bad("non-finite object transform"))?;
+                *point = solidcraft_kernel::services::mesh_edit::placed_point(&matrix, kernel_point(*point), unit)
+                    .map(own_point)
+                    .ok_or_else(|| bad("non-finite object transform"))?;
             }
             if reverse {
                 for face in &mut cage.faces {

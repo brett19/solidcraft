@@ -72,11 +72,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
 use solidcraft_feature_holes::ops::bore_copies;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::PointClass;
 use solidcraft_kernel::affine;
+use solidcraft_values::Vec3;
 
 use super::dimension::DIAMETER_SIGN;
 use crate::display_units::NumberFormat;
@@ -900,7 +900,7 @@ fn reach_from(bodies: &[&crate::ModelBody], at: Vec3) -> Option<f64> {
         .filter_map(|b| b.body.exact_bounds().ok())
         .filter_map(|bb| {
             let corner = |v: Vec3| [v.x, v.y, v.z];
-            solidcraft_kernel::box_max_distance_to_point(corner(bb.min), corner(bb.max), [at.x, at.y, at.z]).ok()
+            solidcraft_geom::measure::box_max_distance_to_point(corner(bb.min), corner(bb.max), [at.x, at.y, at.z]).ok()
         })
         .filter(|d| d.is_finite())
         .reduce(f64::max)
@@ -1463,7 +1463,7 @@ fn seen_holes(st: &ModelState, id: u64) -> std::result::Result<Vec<Seen>, String
             holes.entry((point.to_string(), copy.to_string())).or_default().push((i, surface, part));
         }
         let bores: BTreeSet<usize> = holes.values().flatten().map(|(i, _, _)| *i).collect();
-        let record = b.body.record();
+        let record = &b.body;
         for ((_, copy), faces) in holes {
             let mut cylinders: Vec<(usize, Vec3, Vec3, f64)> = faces
                 .iter()

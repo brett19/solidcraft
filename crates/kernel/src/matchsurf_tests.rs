@@ -6,7 +6,7 @@ use super::*;
 use crate::bridge::{Continuity, Frame};
 use crate::build::SEAM_ANGLE;
 use crate::{cylinder, stitch};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 /// The radius of the cylinder a sheet is matched to, the radius the sheet starts at, its height,
 /// and how far round the cylinder the sheet runs.
@@ -55,15 +55,16 @@ fn sheet_and_pick() -> (Body, [Vec3; 1]) {
 
 /// The edge of `body`'s first face whose middle is nearest `p`, as a one-edge chain.
 fn edge_at(body: &Body, p: Vec3) -> Chain {
-    let r = body.record();
-    let b::Loop::Edges { edges } = &r.faces[0].loops[0] else { panic!("an edge loop") };
+    let ids = body.ids().unwrap();
+    let f = body.scx().unwrap().face(body.face_id(0).unwrap()).unwrap();
     let mut best: Option<(f64, usize)> = None;
-    for u in edges {
-        let e = &r.edges[u.edge as usize];
-        let m = CurveEval::new(e.parameters()).unwrap().point(0.5 * (e.interval[0] + e.interval[1])).unwrap();
+    for u in f.loops().next().unwrap().uses() {
+        let e = ids.edge_index(u.edge().id()).unwrap();
+        let (c, [t0, t1]) = edge_curve(body, e).unwrap();
+        let m = curve_point(&c, 0.5 * (t0 + t1)).unwrap();
         let d = m.dist(p);
         if best.is_none_or(|(b, _)| d < b) {
-            best = Some((d, u.edge as usize));
+            best = Some((d, e));
         }
     }
     vec![(best.unwrap().1, true)]
@@ -72,9 +73,9 @@ fn edge_at(body: &Body, p: Vec3) -> Chain {
 /// How far the rebuilt face's far boundary lies from the original one, in mm: the far row of the
 /// rebuilt surface sampled at its own stations, against the original boundary edge's own points.
 fn far_drift(made: &Body, sheet: &Body, far_mid: Vec3) -> f64 {
-    let patch = Patch::of(made.record(), 0).unwrap();
+    let patch = Patch::of(made, 0).unwrap();
     let ((u0, u1), (_, v1)) = (patch.ranges[0], patch.ranges[1]);
-    let poly = chain_polyline(sheet.record(), &edge_at(sheet, far_mid)).unwrap();
+    let poly = chain_polyline(sheet, &edge_at(sheet, far_mid)).unwrap();
     let mut worst = 0.0f64;
     for k in 0..=8 {
         let p = patch.surface.point([u0 + (u1 - u0) * k as f64 / 8.0, v1]).unwrap();
@@ -87,7 +88,7 @@ fn far_drift(made: &Body, sheet: &Body, far_mid: Vec3) -> f64 {
 /// point, the unit tangent, the curvature vector and the change of that curvature, read off the
 /// finished surface (never from the construction).
 fn seam_at(body: &Body, t: f64) -> (Vec3, Vec3, Vec3, Vec3) {
-    Patch::of(body.record(), 0).unwrap().seam_shape(Side::V0, t).unwrap()
+    Patch::of(body, 0).unwrap().seam_shape(Side::V0, t).unwrap()
 }
 
 /// The stations a seam is measured at, as fractions of its length.
@@ -122,7 +123,7 @@ fn a_g2_match_meets_a_cylinder_with_its_own_curvature() {
     println!("g2: far boundary drift {drift:e} mm");
     assert!(drift < 1e-9, "the far boundary drifted {drift:e} mm");
     // The interior stays near the original: the crowning that leaves it closest.
-    let stray = deviation(&Patch::of(made.record(), 0).unwrap(), &Patch::of(sheet.record(), 0).unwrap()).unwrap();
+    let stray = deviation(&Patch::of(&made, 0).unwrap(), &Patch::of(&sheet, 0).unwrap()).unwrap();
     println!("g2: interior stray {stray:.6} mm rms");
     // The seam moved 1 mm, so the face cannot be closer than that at the seam itself: over the
     // whole face the root mean square distance is well under half of it.

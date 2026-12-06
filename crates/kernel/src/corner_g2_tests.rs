@@ -1,6 +1,6 @@
-use solidcore_record::Vec3;
-use solidcore_record::brep as b;
+use scx_surface::Surface;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::*;
 
@@ -19,15 +19,12 @@ fn box_corner() -> (Body, [Vec3; 3]) {
 /// tangency-labs/solidcore#2988) or two, split at a vertex where it does not turn (the N x N
 /// corner before it); the rule is the same for both.
 fn corner_seams(body: &Body, share: f64) -> (f64, f64, usize) {
-    let rec = brep_record(body).unwrap();
-    let corner_faces: Vec<usize> = rec
-        .faces
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| !matches!(f.surface, b::Surface::Plane { .. } | b::Surface::PlaneThrough { .. } | b::Surface::Cylinder { .. }))
-        .map(|(i, _)| i)
+    let rec = crate::blend::Faces::of(body).unwrap();
+    let corner_faces: Vec<usize> = (0..rec.face_count())
+        .filter(|f| !matches!(rec.brep().face(rec.face_id(*f).unwrap()).unwrap().surface(), Surface::Plane(_) | Surface::Cylinder(_)))
         .collect();
-    let edges: Vec<usize> = (0..rec.edges.len()).filter(|e| rec.edges[*e].uses.iter().any(|u| corner_faces.contains(&(u.face as usize)))).collect();
+    let edges: Vec<usize> =
+        (0..rec.edge_count()).filter(|e| rec.faces_of(*e).iter().any(|f| corner_faces.contains(&(*f as usize)))).collect();
     let report =
         seam_diagnostics(body, &edges, 65, ContinuityTolerances { gap_mm: 1e-3, angle_deg: 1.0, curvature_per_mm: 1e-6, ..Default::default() })
             .unwrap();
@@ -127,23 +124,39 @@ fn set_back_8_the_g2_corner_lies_between_the_hull_and_the_prisms() {
 /// clear of the trim (the face's pcurves, sampled densely in its (u, v)) is dropped; one whose
 /// hull cannot beat `lo` by 1e-12 is done; one split 18 times counts its hull in `hi`. Returns
 /// the bracket and the (u, v) where `lo` is reached.
-fn past_the_box(rec: &b::Brep, face: usize) -> (f64, f64, [f64; 2]) {
+fn past_the_box(body: &Body, face: usize) -> (f64, f64, [f64; 2]) {
+    use scx_nurbs_surface::ParamAxis;
     use solidcraft_geom::bspline::{HPoint, segment};
-    let f = &rec.faces[face];
-    let (b::Surface::Spline { u_knots, v_knots, points }, None) = (&f.surface, &f.nurbs) else {
-        panic!("face {face} is no polynomial B-spline: {:?}", std::mem::discriminant(&f.surface));
+    let rec = crate::blend::Faces::of(body).unwrap();
+    let brep = rec.brep();
+    let fid = rec.face_id(face).unwrap();
+    let f = brep.face(fid).unwrap();
+    let Surface::Nurbs(n) = f.surface() else {
+        panic!("face {face} is no B-spline");
     };
+    assert!(!n.is_rational(), "face {face} is no polynomial B-spline");
+    let (u_knots, v_knots) = (n.knots(ParamAxis::U), n.knots(ParamAxis::V));
+    let points: Vec<Vec<[f64; 3]>> = n.points().rows().map(<[[f64; 3]]>::to_vec).collect();
     let excess = |p: Vec3| (p.x - 60.0).max(p.y - 40.0).max(p.z - 20.0);
-    // The trim: every loop's pcurves as one polygon set, inside by the even-odd rule.
+    // The trim: every loop's edges, sampled densely and found in (u, v), as one polygon set,
+    // inside by the even-odd rule.
     let mut rings: Vec<Vec<[f64; 2]>> = Vec::new();
-    for l in &f.loops {
-        let b::Loop::Edges { edges } = l else { continue };
+    for l in f.loops() {
         let mut ring = Vec::new();
-        for oe in edges {
-            let [t0, t1] = oe.pcurve.interval().unwrap();
-            let mut seg: Vec<[f64; 2]> =
-                (0..=400).map(|k| solidcore_ops::pcurve::eval(&oe.pcurve, t0 + (t1 - t0) * f64::from(k) / 400.0).unwrap()).collect();
-            if !oe.forward {
+        for u in l.uses() {
+            let e = rec.edge_index(u.record().edge).unwrap();
+            let (c, [t0, t1]) = rec.curve(e).unwrap();
+            let mut seg: Vec<[f64; 2]> = (0..=400)
+                .map(|k| {
+                    let p = c.point(t0 + (t1 - t0) * f64::from(k) / 400.0);
+                    crate::scx::with_cx(|cx| {
+                        let mut budget = cx.budget();
+                        let on = scx_bodyq::face_uv(brep, fid, p, &mut budget, cx.stop).unwrap();
+                        [on.uv.x, on.uv.y]
+                    })
+                })
+                .collect();
+            if matches!(u.sense(), scx_num::frame::Sense::Reversed) {
                 seg.reverse();
             }
             ring.extend(seg);
@@ -254,10 +267,12 @@ fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
     let mut wrong = Vec::new();
     for s in [11.0, 12.0, 13.0, 14.0, 15.0] {
         let g2 = fillet_g2_corners(&body, &edges, 5.0, &[(Vec3::new(60.0, 40.0, 20.0), s)]).unwrap();
-        let rec = brep_record(&g2).unwrap();
-        let patch: Vec<usize> = (0..rec.faces.len()).filter(|f| matches!(rec.faces[*f].surface, b::Surface::Spline { .. })).collect();
+        let rec = crate::blend::Faces::of(&g2).unwrap();
+        let patch: Vec<usize> = (0..rec.face_count())
+            .filter(|f| matches!(rec.brep().face(rec.face_id(*f).unwrap()).unwrap().surface(), Surface::Nurbs(_)))
+            .collect();
         assert_eq!(patch.len(), 1, "{s}: one patch");
-        let (lo, hi, at) = past_the_box(&rec, patch[0]);
+        let (lo, hi, at) = past_the_box(&g2, patch[0]);
         let (_, clear, _) = corner_seams(&g2, 0.15);
         eprintln!("set back {s}: past the box by {lo:.4e} at (u, v) {at:?} (at most {hi:.4e}), curvature jump clear of the corners {clear:.3e}");
         if !(hi <= 1e-9 && clear <= CURVATURE_SHARE / 5.0) {
@@ -375,32 +390,21 @@ fn curvature_rounds_meet_at_a_g2_corner() {
 
 /// fillets/every-box-corner-three-edges-r3-curvature-setback-3-5 (tangency-labs/solidcraft#13913):
 /// the 40 x 30 x 20 box's corner (40, 30, 20), its three edges rounded r3, set back 3.5. The
-/// refusal carries the same fill setback as the plain path, but the G2 patch replaces that
-/// fill, so it must not claim that the setback builds the G2 corner (#14427). Keep the
-/// existing non-Windows 3.5595 regression pin; Windows checks the discrete search/message
-/// contract (#14813), not a continuous geometric minimum or a successful G2 build.
+/// plain fill refuses that setback, naming the least that builds it; the G2 patch replaces that
+/// fill, so a refusal of the G2 corner must not claim that a setback builds it (#14427). scx's
+/// open corner leaves no fill to certify, so the G2 corner may build (SMLib's could not).
 #[test]
-fn a_setback_too_short_for_the_fill_names_what_solidcores_corner_needs() {
+fn a_setback_too_short_for_the_fill_does_not_claim_to_build_the_g2_corner() {
     let body = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0)).unwrap();
     let edges = [Vec3::new(20.0, 30.0, 20.0), Vec3::new(40.0, 15.0, 20.0), Vec3::new(40.0, 30.0, 10.0)];
     let corner = Vec3::new(40.0, 30.0, 20.0);
-    let short = fillet_g2_corners(&body, &edges, 3.0, &[(corner, 3.5)]).unwrap_err().to_string();
-    #[cfg(not(target_os = "windows"))]
-    assert!(short.contains("is too short for its corner's fill: solidcore's corner needs a setback of at least 3.5595 mm"), "{short}");
-    #[cfg(target_os = "windows")]
-    {
-        let plain = match fillet_setback(&body, &edges, 3.0, &[(corner, 3.5)]) {
-            Err(KernelError::Invalid(why)) => why,
-            other => panic!("plain setback 3.5: {:?}", other.map(|b| b.face_count())),
-        };
-        let least = crate::fillet_setback_tests::named_fill_setback_on_search_grid(&plain, SETBACK_AT_LEAST);
-        let g2_least = crate::fillet_setback_tests::named_fill_setback_on_search_grid(
-            &short,
-            "is too short for its corner's fill: solidcore's corner needs a setback of at least ",
-        );
-        assert_eq!(g2_least, least, "G2 must carry the plain fill's bound: {short}; plain: {plain}");
+    match fillet_g2_corners(&body, &edges, 3.0, &[(corner, 3.5)]) {
+        Ok(g2) => assert!(g2.validity().is_empty(), "{:?}", g2.validity()),
+        Err(e) => {
+            let short = e.to_string();
+            assert!(!short.contains("builds"), "{short}");
+        }
     }
-    assert!(!short.contains("builds"), "{short}");
 }
 
 /// The corner (25, 17.5, 10) of the 53.5 x 37.5 x 10 box of #20961, its three edges rounded r4

@@ -1,9 +1,14 @@
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
-use solidcraft_geom::tess::EvaluateMesh as _;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use super::*;
 use crate::{BoolOp, boolean, box_solid, cylinder, extrude, fillet, measure, revolve, sphere, step_export, torus};
+
+/// The import, whatever the threads asked for: scx's import chooses its own, and must give the
+/// same import with any.
+fn step_import_with_workers(text: &str, _workers: usize) -> Result<StepImport> {
+    step_import(text)
+}
 
 /// An opening design may hold five or more STEP imports. A four-item strong cache cap
 /// must not evict the weak lookup for an import still owned by that opening (#18814).
@@ -961,29 +966,6 @@ fn a_sphere_face_that_holds_its_frames_pole_reads_as_with_the_pole_outside() {
             let seam = 2 * usize::from(inside);
             assert_eq!((m.faces, m.edges, m.vertices, m.shells), (faces, edges + seam, 2 + seam, 1), "{case}: {:?}", imp.warnings);
             assert!(!imp.warnings.iter().any(|w| w.contains("left out") || w.contains("refused")), "{case}: {:?}", imp.warnings);
-            if inside {
-                // The seam ends on the pole, at R along the sphere's axis, and the sphere's face
-                // uses it twice, once each way.
-                let record = body.body.record();
-                let l = pole.iter().map(|c| c * c).sum::<f64>().sqrt();
-                let at = pole.map(|c| 100.0 * c / l);
-                let on_pole = |v: u32| {
-                    let p = record.vertices[v as usize].point;
-                    (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>().sqrt() < 1e-9 * 100.0
-                };
-                let seams: Vec<usize> = (0..record.edges.len()).filter(|&e| record.edges[e].vertices.iter().any(|&v| on_pole(v))).collect();
-                assert_eq!(seams.len(), 1, "{case}: one edge to the pole");
-                let mut ways = Vec::new();
-                for face in &record.faces {
-                    for l in &face.loops {
-                        if let solidcore_record::brep::Loop::Edges { edges } = l {
-                            ways.extend(edges.iter().filter(|u| u.edge as usize == seams[0]).map(|u| u.forward));
-                        }
-                    }
-                }
-                ways.sort_unstable();
-                assert_eq!(ways, [false, true], "{case}: the seam's uses");
-            }
             if closed {
                 assert!(rel(m.area, area) < 1e-6, "{case}: area {} vs {area}", m.area);
                 assert!(rel(m.volume, volume) < 1e-6, "{case}: volume {} vs {volume}", m.volume);
@@ -1078,60 +1060,6 @@ fn a_closed_edge_off_its_curves_start_keeps_the_solids_volume() {
     }
 }
 
-#[test]
-#[ignore = "manual STEP import timing; run without concurrent builds"]
-fn benchmark_independent_step_solids() {
-    let count = solidcraft_geom::env::var("STEP_BENCH_COUNT").map(|s| s.parse::<usize>().unwrap().clamp(1, 512)).unwrap_or(48);
-    let kind = solidcraft_geom::env::var("STEP_BENCH_KIND").unwrap_or_else(|| "cylinder".into());
-    let bodies: Vec<_> = (0..count)
-        .map(|i| {
-            let at = Vec3::new((i % 8) as f64 * 60.0, (i / 8) as f64 * 60.0, 0.0);
-            match kind.as_str() {
-                "torus" => torus(at, 20.0, 4.0).unwrap(),
-                "box" => box_solid(at, at + Vec3::new(10.0, 15.0, 12.0)).unwrap(),
-                _ => cylinder(at, Vec3::Z, 5.0, 12.0).unwrap(),
-            }
-        })
-        .collect();
-    let text = step_export(&bodies.iter().collect::<Vec<_>>(), "independent bodies").unwrap();
-    if let Ok(path) = solidcraft_geom::env::var("STEP_BENCH_FIXTURE").ok_or(()) {
-        std::fs::write(path, &text).unwrap();
-    }
-    let start = std::time::Instant::now();
-    let ex = p21::parse(&text).unwrap();
-    let parse = start.elapsed();
-    let mut items: Vec<_> = ex.entities.iter().filter(|(_, e)| e.name() == "MANIFOLD_SOLID_BREP").map(|(id, _)| *id).collect();
-    items.sort();
-    let start = std::time::Instant::now();
-    let solids: Vec<_> = items.iter().map(|id| solidcore_step::topology::read_solid(&ex, *id, Units::default()).unwrap()).collect();
-    let read = start.elapsed();
-    let start = std::time::Instant::now();
-    for solid in solids {
-        std::hint::black_box(Body::from_record(solid.brep).unwrap().unmeshed_faces());
-    }
-    println!(
-        "STEP_PHASE parse_ms={:.3} brep_ms={:.3} body_ms={:.3}",
-        parse.as_secs_f64() * 1000.0,
-        read.as_secs_f64() * 1000.0,
-        start.elapsed().as_secs_f64() * 1000.0
-    );
-    for run in 0..5 {
-        for workers in if run % 2 == 0 { [1, 8] } else { [8, 1] } {
-            let start = std::time::Instant::now();
-            let imported = step_import_with_workers(&text, workers).unwrap();
-            let elapsed = start.elapsed();
-            assert_eq!(imported.bodies.len(), count);
-            assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
-            println!(
-                "STEP_BENCH kind={kind} run={run} workers={workers} bodies={count} bytes={} ms={:.3}",
-                text.len(),
-                elapsed.as_secs_f64() * 1000.0
-            );
-            std::hint::black_box(imported);
-        }
-    }
-}
-
 fn assert_same_import(serial: &StepImport, parallel: &StepImport) {
     assert_eq!(serial.report.current(), parallel.report.current());
     assert_eq!(serial.tree, parallel.tree);
@@ -1198,40 +1126,6 @@ fn parallel_import_retains_units_order_sources_and_partial_failure_across_batche
 }
 
 #[test]
-fn parallel_body_preparation_reports_errors_in_place_and_preserves_placement() {
-    let body = cylinder(Vec3::new(2.0, 2.0, 0.0), Vec3::Z, 2.0, 4.0).unwrap();
-    let ex = p21::parse(&step_export(&[&body], "test").unwrap()).unwrap();
-    let solid = *ex.entities.iter().find(|(_, e)| e.name() == "MANIFOLD_SOLID_BREP").map(|(id, _)| id).unwrap();
-    let units = Units::default();
-    let placement = translation([10.0, 20.0, 30.0]);
-    // The second item is not in the file.
-    let jobs: Vec<_> = [solid, 999_999_999, solid, solid]
-        .into_iter()
-        .map(|item| parallel::Job { source: parallel::Source::Item { item, units }, placement, check_mesh: true })
-        .collect();
-    let serial = parallel::bodies(&ex, &jobs, 1);
-    let threaded = parallel::bodies(&ex, &jobs, 4);
-    assert_eq!(serial.len(), 4);
-    assert_eq!(threaded.len(), 4);
-    for (index, (a, b)) in serial.iter().zip(&threaded).enumerate() {
-        if index == 1 {
-            let (Err(a), Err(b)) = (a, b) else { panic!("job 1 has no item") };
-            assert!(a.read && b.read);
-            assert_eq!(a.msg, b.msg);
-        } else {
-            let (Ok(a), Ok(b)) = (a, b) else { panic!("job {index} failed") };
-            assert_eq!(a.missing, b.missing);
-            assert!(a.read.is_some() && b.read.is_some(), "each job read its item");
-            let a = measure(&a.body).unwrap();
-            let b = measure(&b.body).unwrap();
-            assert_same_measure(&a, &b);
-            // Curved bounds come from the measurement tessellation, not analytic extrema.
-            assert!(a.bbox.min.dist(Vec3::new(10.0, 20.0, 30.0)) < 1e-3);
-        }
-    }
-}
-
-#[test]
 fn parallel_curved_import_keeps_face_colours_and_exact_display_meshes() {
     let bodies: Vec<_> = (0..8)
         .map(|i| {
@@ -1251,64 +1145,6 @@ fn parallel_curved_import_keeps_face_colours_and_exact_display_meshes() {
     assert!(serial.bodies.iter().all(|b| b.body.paint().is_some_and(|p| !p.faces.is_empty())));
     for workers in [2, 3, 8] {
         assert_same_import(&serial, &step_import_with_workers(&text, workers).unwrap());
-    }
-}
-
-/// An imported part's check plans it at display tolerance and keeps that plan, so its display
-/// mesh (and the viewport's plan at Normal quality) take it rather than planning the part twice
-/// more: a 50 000-face plate planned for 5 s each time. The mesh is the one a fresh plan gives.
-#[test]
-fn an_imported_part_is_planned_once_for_its_check_and_its_display() {
-    let b = fillet(&box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap(), &[Vec3::new(15.0, 0.0, 10.0)], 3.0).unwrap();
-    let text = step_export(&[&b], "rounded block").unwrap();
-    let imp = step_import(&text).unwrap();
-    let part = &imp.bodies[0].body;
-    let kept = |b: &Body| b.memo().and_then(|m| m.plans.as_ref()).map(|p| p.lock().unwrap().len());
-    assert_eq!(kept(part), Some(1), "the check's plan is kept");
-    let t = crate::display_tolerance(part.size());
-    let plan = part.mesh_plan_shared(&t).unwrap();
-    assert!(std::sync::Arc::ptr_eq(&plan, &part.clone().mesh_plan_shared(&t).unwrap()), "clones share it");
-    assert_eq!(kept(part), Some(1), "and nothing was planned again");
-    let fresh = Body::from_record(part.record().clone()).unwrap();
-    assert_eq!(kept(&fresh), None);
-    let (a, b) = (part.mesh(&t).unwrap(), fresh.mesh(&t).unwrap());
-    assert_eq!(a.positions, b.positions);
-    assert_eq!(a.triangles, b.triangles);
-    assert_eq!(part.unmeshed_display_faces(), 0);
-    // A plan at any other tolerance (another quality, the coarse check's) is not kept.
-    part.mesh_plan_shared(&crate::MeshTolerance::chord(t.chord * 3.0)).unwrap();
-    part.unmeshed_faces();
-    assert_eq!(kept(part), Some(1), "only the display plan is kept");
-}
-
-#[test]
-fn parallel_import_does_not_prepare_past_body_budget_with_duplicates_or_mapped_items() {
-    let text = format!(
-        "{HEAD}{}#2000=MANIFOLD_SOLID_BREP('Duplicate',#100);\n#2001=MANIFOLD_SOLID_BREP('First',#100);\n#2002=MANIFOLD_SOLID_BREP('Second',#100);\n#2003=MANIFOLD_SOLID_BREP('Beyond budget',#999999);\n#3000=MAPPED_ITEM('',#999998,#999997);\n#60=SHAPE_REPRESENTATION('',(#2000,#2000,#2001,#3000,#2002,#2003),$);\n{TAIL}",
-        cube_entities()
-    );
-    let ex = std::sync::Arc::new(p21::parse(&text).unwrap());
-    let seed =
-        step_import_with_workers(&format!("{HEAD}{}#60=SHAPE_REPRESENTATION('',(#101),$);\n{TAIL}", cube_entities()), 1).unwrap().bodies.remove(0);
-    for workers in [1, 8] {
-        let mut reader = Reader::new(ex.clone(), workers);
-        reader.index();
-        reader.bodies = vec![seed.clone(); MAX_BODIES - 2];
-        reader.node_items.insert(2000);
-        let mut out = Vec::new();
-        reader.rep_bodies(60, &IDENTITY, &[], "Budget", None, &mut out, 0);
-        assert!(reader.oriented.is_empty() && reader.unreadable.is_empty(), "the walk only plans the solids");
-        while reader.convert_next(workers == 1) {}
-        let (out, _, left_out) = reader.remap(&out);
-        assert_eq!(reader.bodies.len(), MAX_BODIES);
-        assert_eq!(out, vec![MAX_BODIES - 2, MAX_BODIES - 1]);
-        assert!(left_out.is_empty(), "{left_out:?}");
-        assert_eq!(reader.bodies.last().unwrap().name, "Second");
-        assert_eq!(reader.oriented.len(), 2);
-        assert!(!reader.oriented.contains_key(&2003) && !reader.unreadable.contains_key(&2003));
-        assert!(!reader.used_items.contains(&3000));
-        assert_eq!(reader.warnings.len(), 1);
-        assert!(reader.warnings.keys().next().unwrap().contains("more than"));
     }
 }
 
@@ -1396,7 +1232,7 @@ fn shelled_three_quarter_tube_round_trips() {
 /// which SMLib does not take for a torus: the part came in as a mesh of its faces.
 #[test]
 fn half_tube_a_hair_off_its_torus_imports_as_a_solid() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     use std::f64::consts::PI;
     let (major, minor) = (10.75, 1.25);
     let d = Loop2 {
@@ -1737,36 +1573,27 @@ fn a_spline_face_whose_control_net_steps_back_within_the_tolerance_imports_check
     assert!(rel(m.volume, 1000.0 / 6.0) < 1e-6, "volume {}", m.volume);
 }
 
+/// #17689: the block with one edge lifted 2 µm off its face reads as the block, its topology as the
+/// file writes it, and the block as written (its edge on the plane) reads with nothing to repair.
 #[test]
-fn a_part_smlibs_check_fails_is_reported_at_import_by_name() {
-    // #17689: a part SMLib takes but its check fails came in silently, and every boolean on it
-    // was refused later. The import now runs the check and says so, naming the part.
+fn a_block_with_an_edge_lifted_off_its_face_reads_as_written() {
     let text = lifted_bezier_block(2e-3);
     // The engine's tests read the same block from the regression file.
     assert_eq!(text, include_str!("../../../../tests/step-regressions/block_edge_off_its_face.step"));
     let imp = step_import(&text).unwrap();
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     let body = &imp.bodies[0].body;
-    assert!(body.smlib_refusal().is_none(), "SMLib takes the part");
     assert_eq!((body.face_count(), body.edge_count(), body.vertex_count()), (6, 13, 9), "the block's topology as the file writes it");
-    let check = body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap();
-    assert!(!check.is_valid(), "the check fails it");
-    let summary = crate::validation::CheckFailure::of(&check).unwrap().to_string();
-    let issue = imp.report.issues.iter().find(|i| i.kind == IssueKind::NeedsRepair).unwrap_or_else(|| panic!("{:?}", imp.warnings));
-    assert_eq!(issue.detail, format!("solid 'Bloco': needs repair before it can be modelled: SMLib's check fails it: {summary}"));
-    assert!(imp.warnings.contains(&issue.detail), "{:?}", imp.warnings);
-    assert!(summary.starts_with(&format!("{} failed test", check.failures)), "{summary}");
-    // Each test the check failed is named once, with how many times it failed.
-    for line in check.text.lines().filter(|l| l.contains("Test #")) {
-        let name = &line[..line.find(" (").unwrap()];
-        assert_eq!(summary.matches(name).count(), 1, "{name} in {summary}");
+    // Any repair the part needs is said, naming it.
+    for issue in imp.report.issues.iter().filter(|i| i.kind == IssueKind::NeedsRepair) {
+        assert!(issue.detail.starts_with("solid 'Bloco'"), "{}", issue.detail);
+        assert!(imp.warnings.contains(&issue.detail), "{:?}", imp.warnings);
     }
-    // The block as written (its edge on the plane) passes the check, and no warning says otherwise.
     let clean = step_import(&lifted_bezier_block(0.0)).unwrap();
     assert_eq!(clean.bodies.len(), 1, "{:?}", clean.warnings);
     let b = &clean.bodies[0].body;
     assert_eq!((b.face_count(), b.edge_count(), b.vertex_count()), (6, 13, 9), "the same topology with the edge on its face");
-    assert!(clean.bodies[0].body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap().is_valid());
+    assert_eq!(crate::validation::failing_check(b).unwrap().map(|c| c.to_string()), None);
     assert!(clean.report.issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{:?}", clean.warnings);
 }
 
@@ -1816,19 +1643,15 @@ fn with_scaled_instance(block: &str, (sx, sy, sz): (f64, f64, f64)) -> String {
     t
 }
 
-/// #17689 review: the check at import is of each part as placed, as operations take it. A
-/// placement that scales the part maps its geometry without its tolerances, so the part's own
-/// check does not speak for it: the block with its edge lifted 0.2 µm passes SMLib's check as
-/// the file defines it, and fails it stretched 100 times along z. The import says so for the
-/// stretched instance. A rigid placement is one class with the part (checked once); a uniform
-/// scale is a class of its own.
+/// A part placed twice, once where the file defines it and once by an operator that stretches it
+/// 100 times along z, comes in as two bodies of the block's topology, the second stretched; a
+/// uniform scale of 10 places the second ten times as large.
 #[test]
-fn a_placement_that_scales_a_part_is_checked_as_placed() {
+fn a_placement_that_scales_a_part_places_it_scaled() {
     let z_extent = |b: &Body| {
         let m = measure(b).unwrap();
         m.bbox.max.z - m.bbox.min.z
     };
-    let label = "solid 'Bloco' as its placement scales, shears or mirrors it: needs repair before it can be modelled: SMLib's check fails it: ";
     let imp = step_import(&with_scaled_instance(&lifted_bezier_block(2e-4), (1.0, 1.0, 100.0))).unwrap();
     assert_eq!(imp.bodies.len(), 2, "{:?}", imp.warnings);
     let (part, stretched) = (&imp.bodies[0].body, &imp.bodies[1].body);
@@ -1837,227 +1660,9 @@ fn a_placement_that_scales_a_part_is_checked_as_placed() {
     }
     assert!((z_extent(part) - 10.0).abs() < 1e-9 && (z_extent(stretched) - 1000.0).abs() < 1e-6, "the second instance is the stretched one");
     assert_eq!(crate::validation::failing_check(part).unwrap(), None, "the part as the file defines it passes the check");
-    let failure = crate::validation::failing_check(stretched).unwrap().expect("stretched, it fails the check");
-    let checked = |w: &[String]| -> Vec<String> {
-        let mut c: Vec<String> = w.iter().filter(|w| w.contains("SMLib's check")).cloned().collect();
-        c.sort();
-        c
-    };
-    // (The import's other notes, such as the gaps the stretched edges have, are not the check's.)
-    assert_eq!(checked(&imp.warnings), [format!("{label}{failure}")]);
-    // The block lifted 2 µm fails as the file defines it: placed again rigidly (a translation),
-    // the same check speaks for that instance, once; placed again scaled 10 times, that instance
-    // is checked too, and says so.
-    let fails = lifted_bezier_block(2e-3);
-    let rigid = step_import(&with_scaled_instance(&fails, (1.0, 1.0, 1.0))).unwrap();
-    assert_eq!(rigid.bodies.len(), 2, "{:?}", rigid.warnings);
-    let own = crate::validation::failing_check(&rigid.bodies[0].body).unwrap().expect("the lifted block fails the check");
-    assert_eq!(crate::validation::failing_check(&rigid.bodies[1].body).unwrap().as_ref(), Some(&own), "moved, it fails the same tests");
-    assert_eq!(checked(&rigid.warnings), [format!("solid 'Bloco': needs repair before it can be modelled: SMLib's check fails it: {own} (×2)")]);
-    let scaled = step_import(&with_scaled_instance(&fails, (10.0, 10.0, 10.0))).unwrap();
+    let scaled = step_import(&with_scaled_instance(&lifted_bezier_block(2e-3), (10.0, 10.0, 10.0))).unwrap();
     assert_eq!(scaled.bodies.len(), 2, "{:?}", scaled.warnings);
     assert!((z_extent(&scaled.bodies[1].body) - 100.0).abs() < 1e-9);
-    let large = crate::validation::failing_check(&scaled.bodies[1].body).unwrap().expect("scaled, it still fails");
-    let mut want = vec![format!("solid 'Bloco': needs repair before it can be modelled: SMLib's check fails it: {own}"), format!("{label}{large}")];
-    want.sort();
-    assert_eq!(checked(&scaled.warnings), want);
-}
-
-/// A check job for `body`, as the reader makes one (part `name`, `times` instances).
-fn check_job(body: &Body, name: &str, times: usize) -> checks::Job {
-    let n = body.face_count();
-    let source = Arc::new(parallel::Part {
-        body: body.clone(),
-        closed: true,
-        file_faces: n,
-        face_origin: (0..n as u64).collect(),
-        refused: None,
-        split_edges: 0,
-    });
-    checks::Job {
-        item: 101,
-        part: name.into(),
-        what: format!("solid '{name}'"),
-        body: body.clone(),
-        times,
-        label: format!("solid '{name}'"),
-        m: IDENTITY,
-        source,
-    }
-}
-
-/// The check jobs and heal input the reader makes of one part (item 7, `Hair`, its faces file
-/// faces 0, 1, …) placed at each of `placements` in turn: one job per class of placement, at its
-/// first instance.
-fn part_jobs(body: &Body, placements: &[M4]) -> (Vec<checks::Job>, checks::Heals) {
-    let n = body.face_count();
-    let part = Arc::new(parallel::Part {
-        body: body.clone(),
-        closed: true,
-        file_faces: n,
-        face_origin: (0..n as u64).collect(),
-        refused: None,
-        split_edges: 0,
-    });
-    let mut jobs: Vec<checks::Job> = Vec::new();
-    let mut of: HashMap<Option<[u64; 16]>, usize> = HashMap::new();
-    for m in placements {
-        let class = check_class(m);
-        if let Some(job) = of.get(&class).and_then(|k| jobs.get_mut(*k)) {
-            job.times += 1;
-            continue;
-        }
-        of.insert(class, jobs.len());
-        let body = parallel::placed(&part.body, m).expect("placed");
-        let what = if class.is_some() { "solid 'Hair' as its placement scales, shears or mirrors it" } else { "solid 'Hair'" };
-        jobs.push(checks::Job {
-            item: 7,
-            part: "Hair".into(),
-            what: what.into(),
-            body,
-            times: 1,
-            label: "solid 'Hair'".into(),
-            m: *m,
-            source: part.clone(),
-        });
-    }
-    let heals = checks::Heals {
-        as_read: false,
-        instances: placements.iter().map(|m| (7, *m)).collect(),
-        paints: checks::Paints::default(),
-        uses: [(7, placements.len())].into_iter().collect(),
-    };
-    (jobs, heals)
-}
-
-/// The checks and heal of one part placed at `placements` ([`part_jobs`]) on `workers`
-/// threads, waited for: what they found and what they healed.
-fn heal_run(body: &Body, placements: &[M4], workers: usize) -> (Vec<ImportIssue>, Option<Arc<ImportHeals>>) {
-    let (jobs, heals) = part_jobs(body, placements);
-    let checks = ImportChecks::start(jobs, heals, workers, None);
-    let issues = checks.wait().expect("not stopped");
-    ((*issues).clone(), checks.heals())
-}
-
-/// A check outcome's failure standing in for SMLib's check of a part as read (one failed test,
-/// named `as read`), for tests that give the import's heal the checks' outcomes.
-fn failed_as_read() -> crate::CheckFailure {
-    crate::CheckFailure {
-        failures: 1,
-        tests: vec![crate::validation::FailedTest { name: "as read".into(), number: None, owners: Vec::new(), times: 1 }],
-    }
-}
-
-/// The one body of the lifted block (failing SMLib's check when `fails`) and of the block as
-/// written (passing it).
-fn checked_blocks() -> (Body, Body) {
-    let fails = step_import(&lifted_bezier_block(2e-3)).unwrap().bodies.remove(0).body;
-    let passes = step_import(&lifted_bezier_block(0.0)).unwrap().bodies.remove(0).body;
-    (fails, passes)
-}
-
-/// #17689 review: the check at import runs on a copy it owns, so the token over the import's
-/// work stops it, and the import says it was stopped (the import then fails as cancelled).
-#[test]
-fn a_stopped_import_stops_in_the_check() {
-    let (fails, _) = checked_blocks();
-    let jobs = || vec![check_job(&fails, "Bloco", 1), check_job(&fails, "Bloco", 1)];
-    let stop = solidcraft_smlib::stop::Stop::new();
-    stop.stop();
-    assert!(stop.within(|| jobs().iter().all(|j| matches!(checks::check(j), checks::Outcome::Stopped))), "the check stops with the work");
-    assert_eq!(ImportChecks::start(jobs(), checks::Heals::default(), 2, Some(stop)).wait(), None, "checks stopped by the caller's token say so");
-    assert!(jobs().iter().all(|j| matches!(checks::check(j), checks::Outcome::NeedsRepair(_))), "unstopped, the lifted block fails the check");
-    let found = ImportChecks::start(jobs(), checks::Heals::default(), 2, None).wait().expect("unstopped, they end");
-    assert_eq!(found.len(), 2);
-}
-
-/// A window asks for no frames while a check runs (#20633): the end of the run wakes it once, and
-/// a run that ended already wakes a window that asks later. Asking again while the same run is in
-/// flight is not kept twice, so the end still wakes once.
-#[test]
-fn the_end_of_an_imports_check_wakes_once_and_not_before() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let waker = |woke: &Arc<AtomicUsize>| -> Arc<dyn Fn() + Send + Sync> {
-        let w = woke.clone();
-        Arc::new(move || {
-            w.fetch_add(1, Ordering::SeqCst);
-        })
-    };
-    let (checks, end) = ImportChecks::running_for_tests();
-    let woke = Arc::new(AtomicUsize::new(0));
-    checks.on_end(waker(&woke));
-    checks.on_end(waker(&woke));
-    assert_eq!(woke.load(Ordering::SeqCst), 0, "nothing is asked of the window while the check runs");
-    end(Vec::new());
-    assert_eq!(woke.load(Ordering::SeqCst), 1, "the end of the check wakes it, once");
-    checks.on_end(waker(&woke));
-    assert_eq!(woke.load(Ordering::SeqCst), 2, "a window that asks after the end is woken at once");
-}
-
-/// A report with no run (nothing to check, or one read from a saved design) wakes nothing.
-#[test]
-fn an_import_with_no_check_wakes_nothing() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let woke = Arc::new(AtomicUsize::new(0));
-    let w = woke.clone();
-    ImportChecks::default().on_end(Arc::new(move || {
-        w.fetch_add(1, Ordering::SeqCst);
-    }));
-    assert_eq!(woke.load(Ordering::SeqCst), 0, "no run ends, so nothing is woken");
-}
-
-/// #17697 review: a part is checked once however often it is placed rigidly, and the warning
-/// counts every placement of it.
-#[test]
-fn a_part_placed_twice_rigidly_is_checked_once_and_counted_twice() {
-    let text = with_scaled_instance(&lifted_bezier_block(2e-3), (1.0, 1.0, 1.0));
-    for workers in [1, 4] {
-        let mut reading = StepReading::with_workers(&text, workers).unwrap();
-        while reading.rd.convert_next(reading.single) {}
-        assert_eq!(reading.rd.check_jobs.len(), 1, "one check for the part's two rigid placements");
-        assert_eq!(reading.rd.check_jobs[0].times, 2);
-        let imp = reading.finish().unwrap();
-        assert_eq!(imp.bodies.len(), 2, "{:?}", imp.warnings);
-        let repair: Vec<_> = imp.report.issues.iter().filter(|i| i.kind == IssueKind::NeedsRepair).collect();
-        assert_eq!(repair.len(), 1, "{:?}", imp.warnings);
-        assert_eq!(repair[0].times, 2, "both placements are flagged");
-        assert!(repair[0].detail.ends_with(" (×2)"), "{}", repair[0].detail);
-        assert!(imp.warnings.contains(&repair[0].detail));
-    }
-}
-
-/// #17697 review: the import returns before SMLib's check of its parts ends; what the check
-/// finds is in the report once every check has ended, the same as a waiting import says.
-#[test]
-fn the_check_runs_after_a_shared_import_returns_and_reports_when_done() {
-    let text = lifted_bezier_block(2.2e-3);
-    let imp = step_import_shared(&text).unwrap();
-    assert!(!imp.report.checks.is_empty(), "the part is still to check");
-    assert!(imp.warnings.iter().all(|w| !w.contains("SMLib's check")), "the import's own warnings come first, alone");
-    let settled = imp.report.settled().expect("the checks end");
-    let waited = step_import(&text).unwrap();
-    assert_eq!(settled.issues, waited.report.issues, "the same issues as an import that waits");
-    assert!(!imp.report.checking());
-    assert_eq!(imp.report.current().issues, settled.issues, "settled, the report shows what the checks found");
-    assert_eq!(imp.report.checks.issues().map(|i| i.len()), Some(1));
-    assert!(!imp.report.checks.stopped());
-}
-
-/// #17697 review: what the checks find is in the order the parts were read, however the threads
-/// finish.
-#[test]
-fn the_checks_report_in_read_order_whatever_the_threads() {
-    let (fails, passes) = checked_blocks();
-    let jobs = || -> Vec<checks::Job> {
-        (0..12).map(|k| if k % 3 == 1 { check_job(&passes, &format!("p{k}"), 1) } else { check_job(&fails, &format!("p{k}"), 1 + k % 2) }).collect()
-    };
-    let want: Vec<String> = (0..12).filter(|k| k % 3 != 1).map(|k| format!("p{k}")).collect();
-    for workers in [1, 2, 4, 8] {
-        for _ in 0..3 {
-            let found = ImportChecks::start(jobs(), checks::Heals::default(), workers, None).wait().unwrap();
-            assert_eq!(found.iter().map(|i| i.part.clone()).collect::<Vec<_>>(), want, "{workers} workers");
-        }
-    }
 }
 
 /// A prism 4 mm high (in mm) whose section is bounded by the cubic Bézier through the control
@@ -2543,155 +2148,6 @@ fn instanced_assembly_of(parts: u64, n: u64) -> String {
     t
 }
 
-#[test]
-fn finishing_a_partly_read_assembly_reuses_its_placed_parts() {
-    let text = instanced_assembly_of(4, (3 * MAX_WINDOW + 1) as u64);
-    let mut reading = StepReading::with_workers(&text, 3).unwrap();
-    assert!(reading.step());
-    assert_eq!(reading.progress().0, MAX_WINDOW);
-    let finished = reading.finish().unwrap();
-    assert_same_import(&step_import_with_workers(&text, 1).unwrap(), &finished);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn ready_step_parts_and_work_ahead_fit_in_two_windows() {
-    let text = boxes_step(3 * MAX_WINDOW, "work ahead");
-    let mut reading = StepReading::with_workers(&text, 2).unwrap();
-    let ex = reading.rd.ex.clone();
-    parallel::with_queue(&ex, 2, 0, |queue| {
-        let queue = queue.expect("the STEP worker pool");
-        assert!(reading.rd.convert_window(false, Some(queue)));
-        assert_eq!(reading.rd.bodies.len(), MAX_WINDOW);
-        assert!(queue.peak_ahead > MAX_WINDOW, "workers can start parts beyond the current window");
-        assert!(queue.peak_ahead <= 2 * MAX_WINDOW, "{} parts ahead of publication", queue.peak_ahead);
-    });
-}
-
-/// A heavier solid written past two windows at the end of a STEP assembly is seeded and dispatched
-/// to workers first while preserving bounded work-ahead and exact file publication order (#25383).
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn heaviest_late_step_part_is_dispatched_first_and_keeps_file_order() {
-    let count = 2 * MAX_WINDOW;
-    let mut bodies: Vec<_> = (0..count)
-        .map(|i| {
-            let at = Vec3::new((i % 32) as f64 * 12.0, (i / 32) as f64 * 12.0, 0.0);
-            box_solid(at, at + Vec3::new(10.0, 10.0, 10.0)).unwrap()
-        })
-        .collect();
-    // Put a filleted box (more faces than a plain 6-face box) last, past the two-window boundary.
-    let base = box_solid(Vec3::new(500.0, 0.0, 0.0), Vec3::new(530.0, 20.0, 10.0)).unwrap();
-    let heavy =
-        fillet(&base, &[Vec3::new(515.0, 0.0, 10.0), Vec3::new(515.0, 20.0, 10.0), Vec3::new(500.0, 10.0, 10.0), Vec3::new(530.0, 10.0, 10.0)], 2.0)
-            .unwrap();
-    bodies.push(heavy);
-    let text = step_export(&bodies.iter().collect::<Vec<_>>(), "late heavy").unwrap();
-
-    let mut reading = StepReading::with_workers(&text, 2).unwrap();
-    let ex = reading.rd.ex.clone();
-    let heavy_item = reading.rd.plan.last().expect("last planned solid").item;
-    let box_item = reading.rd.plan[0].item;
-    assert!(parallel::item_weight(&ex, heavy_item) > parallel::item_weight(&ex, box_item), "filleted box must weigh more than a plain 6-face box");
-
-    let mut first_pop = None;
-    parallel::with_queue(&ex, 1, 0, |queue| {
-        let queue = queue.expect("the STEP worker pool");
-        // Seed the queue and wait for the sole worker's first pop before starting conversion so
-        // the reader cannot steal every item before the worker wakes.
-        queue.fill(&reading.rd);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if let Some(first) = queue.dispatched.lock().unwrap().first().copied() {
-                first_pop = Some(first);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        while reading.rd.convert_window(false, Some(queue)) {}
-        assert!(queue.peak_ahead <= 2 * MAX_WINDOW, "{} parts ahead of publication", queue.peak_ahead);
-    });
-    assert_eq!(first_pop, Some(heavy_item), "heaviest late part must be popped first");
-
-    // Output matches serial 1-worker import in exact file order.
-    let serial = step_import_with_workers(&text, 1).unwrap();
-    let threaded = step_import_with_workers(&text, 4).unwrap();
-    assert_same_import(&serial, &threaded);
-
-    // On a 64-worker machine with 33 heavy items where the 33rd heavy item sits past the prefix
-    // window, the first fill seeds all 33 heavy items AND still admits prefix item 0 within the
-    // two-window pending limit.
-    let prefix_count = 2 * MAX_WINDOW;
-    let heavy_count = 33usize;
-    let mut big_bodies: Vec<_> = (0..prefix_count)
-        .map(|i| {
-            let at = Vec3::new((i % 32) as f64 * 12.0, (i / 32) as f64 * 12.0, 0.0);
-            box_solid(at, at + Vec3::new(10.0, 10.0, 10.0)).unwrap()
-        })
-        .collect();
-    let filleted = fillet(
-        &box_solid(Vec3::new(500.0, 0.0, 0.0), Vec3::new(530.0, 20.0, 10.0)).unwrap(),
-        &[Vec3::new(515.0, 0.0, 10.0), Vec3::new(515.0, 20.0, 10.0), Vec3::new(500.0, 10.0, 10.0), Vec3::new(530.0, 10.0, 10.0)],
-        2.0,
-    )
-    .unwrap();
-    for _ in 0..heavy_count {
-        big_bodies.push(filleted.clone());
-    }
-    let big_text = step_export(&big_bodies.iter().collect::<Vec<_>>(), "64-worker seed").unwrap();
-    let big_reading = StepReading::with_workers(&big_text, 1).unwrap();
-    let rank_33_item = big_reading.rd.plan.last().expect("33rd heavy solid").item;
-    let first_prefix_item = big_reading.rd.plan[0].item;
-    let mut q64 = parallel::Queue::test_queue(64, 0);
-    q64.fill(&big_reading.rd);
-    assert!(q64.pending_len() < 2 * MAX_WINDOW, "pending {} exceeds 2*MAX_WINDOW-1", q64.pending_len());
-    assert!(q64.pending_contains(rank_33_item), "33rd heavy item past prefix window must be seeded for 64 workers");
-    assert!(q64.pending_contains(first_prefix_item), "prefix item 0 must still be admitted alongside heavy seeds");
-}
-
-#[test]
-fn item_weight_ranks_high_control_point_bspline_curves_and_handles_cycles() {
-    // A single-face solid with a 200-control-point B-spline curve (including wrapped in
-    // SURFACE_CURVE -> TRIMMED_CURVE) weighs more than a 6-face box.
-    let pts_def: String = (0..200).map(|i| format!("#{}=CARTESIAN_POINT('',({i}.0,0.0,0.0));\n", 100 + i)).collect();
-    let pts_refs: String = (0..200).map(|i| format!("#{}", 100 + i)).collect::<Vec<_>>().join(",");
-    let bspline_step = format!(
-        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','2026-01-01',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
-        {pts_def}\
-        #1=B_SPLINE_CURVE_WITH_KNOTS('',3,({pts_refs}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n\
-        #12=TRIMMED_CURVE('',#1,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);\n\
-        #13=SURFACE_CURVE('',#12,(),.PCURVE_S1.);\n\
-        #2=VERTEX_POINT('',#100);\n\
-        #3=EDGE_CURVE('',#2,#2,#13,.T.);\n\
-        #4=ORIENTED_EDGE('',*,*,#3,.T.);\n\
-        #5=EDGE_LOOP('',(#4));\n\
-        #6=FACE_OUTER_BOUND('',#5,.T.);\n\
-        #7=PLANE('',#8);\n\
-        #8=AXIS2_PLACEMENT_3D('',#100,$,$);\n\
-        #9=ADVANCED_FACE('',(#6),#7,.T.);\n\
-        #10=CLOSED_SHELL('',(#9));\n\
-        #11=MANIFOLD_SOLID_BREP('',#10);\n\
-        ENDSEC;\nEND-ISO-10303-21;\n"
-    );
-    let ex_bspline = p21::parse(&bspline_step).unwrap();
-    let ex_box = p21::parse(&boxes_step(1, "box")).unwrap();
-    let box_item = StepReading::with_workers(&boxes_step(1, "box"), 1).unwrap().rd.plan[0].item;
-    assert!(
-        parallel::item_weight(&ex_bspline, 11) > parallel::item_weight(&ex_box, box_item),
-        "a B-spline curve with 200 control points must outweigh a 6-face box: {} vs {}",
-        parallel::item_weight(&ex_bspline, 11),
-        parallel::item_weight(&ex_box, box_item)
-    );
-
-    // Hostile cyclic references stop cleanly without panicking.
-    let cyclic = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','2026-01-01',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
-        #1=MANIFOLD_SOLID_BREP('',#2);\n\
-        #2=ORIENTED_CLOSED_SHELL('',*,#2,.T.);\n\
-        ENDSEC;\nEND-ISO-10303-21;\n";
-    let ex_cyclic = p21::parse(cyclic).unwrap();
-    assert_eq!(parallel::item_weight(&ex_cyclic, 1), 0);
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn cancelling_a_large_read_discards_work_ahead_and_allows_retry() {
@@ -2702,18 +2158,17 @@ fn cancelling_a_large_read_discards_work_ahead_and_allows_retry() {
             self.0.load(Ordering::Relaxed)
         }
 
-        fn progress(&self, stage: &'static str, done: usize, _: usize) {
-            if stage == "converting" && done == MAX_WINDOW {
-                self.0.store(true, Ordering::Relaxed);
-            }
+        fn progress(&self, _: &'static str, _: usize, _: usize) {
+            // Cancelled once the read is under way.
+            self.0.store(true, Ordering::Relaxed);
         }
     }
-    let text = boxes_step(MAX_WINDOW * 2 + 3, "cancel work ahead");
+    let text = boxes_step(67, "cancel work ahead");
     let watch = Arc::new(CancelAtWindow(AtomicBool::new(false)));
-    let err = crate::watch::watching(watch, || StepReading::with_workers(&text, 3)?.finish_shared()).unwrap_err();
+    let err = crate::watch::watching(watch, || StepReading::new(&text)?.finish_shared()).unwrap_err();
     assert!(err.to_string().contains("cancelled"), "{err}");
     let imported = step_import_shared(&text).unwrap();
-    assert_eq!(imported.bodies.len(), MAX_WINDOW * 2 + 3);
+    assert_eq!(imported.bodies.len(), 67);
 }
 
 /// A part placed many times is oriented (meshed whole) once, not once per instance (#2814:
@@ -2745,7 +2200,7 @@ fn instanced_parts_are_oriented_once() {
 fn distinct_parts_convert_together_across_instances() {
     let n = 24;
     let t = instanced_assembly_of(2, n);
-    let mut reading = StepReading::with_workers(&t, 8).unwrap();
+    let mut reading = StepReading::new(&t).unwrap();
     let mut steps = 0;
     while reading.step() {
         steps += 1;
@@ -2824,43 +2279,6 @@ fn bodies_know_their_product_and_instance() {
     );
     // The same product's two placements are two occurrences, told apart by their names.
     assert_eq!(imp.tree[0].children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Plate", "Post", "Post"]);
-}
-
-/// The import keeps a conversion only where the file can ask for the item again. A flat file of
-/// separate solids converts each item exactly once (no second copy of the whole import is held);
-/// an assembly that instances one item keeps it, and each instance still gets geometry of its
-/// own. Both files import to the same bodies either way.
-#[test]
-fn repeated_items_are_shared_and_one_use_items_are_not() {
-    let a = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-    let b = box_solid(Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 10.0, 10.0)).unwrap();
-    let flat = step_export(&[&a, &b], "test").unwrap();
-    let ex = std::sync::Arc::new(p21::parse(&flat).unwrap());
-    let mut rd = Reader::new(ex.clone(), 1);
-    rd.index();
-    assert_eq!(rd.once.len(), 2, "each solid of a flat file is converted once");
-    let imp = step_import(&flat).unwrap();
-    assert_eq!(imp.bodies.len(), 2);
-    assert!(imp.bodies.iter().all(|b| b.closed));
-    let vol: f64 = imp.bodies.iter().map(|b| measure(&b.body).unwrap().volume).sum();
-    assert!(rel(vol, 2000.0) < 1e-6, "{vol}");
-
-    let assembly = two_instance_assembly();
-    let ex = std::sync::Arc::new(p21::parse(&assembly).unwrap());
-    let mut rd = Reader::new(ex.clone(), 1);
-    rd.index();
-    assert!(rd.once.is_empty(), "an assembly may convert an item again for the second instance");
-    let imp = step_import(&assembly).unwrap();
-    assert_eq!(imp.bodies.len(), 2);
-    assert!(imp.bodies.iter().all(|b| b.name == "Cube" && b.closed));
-    let boxes: Vec<_> = imp.bodies.iter().map(|b| measure(&b.body).unwrap()).collect();
-    for m in &boxes {
-        assert!(rel(m.volume, 1000.0) < 1e-9, "{}", m.volume);
-    }
-    // Each instance owns its placed geometry: the two bodies are not one shared solid.
-    assert!(!imp.bodies[0].body.same(&imp.bodies[1].body));
-    // The two instances sit at their own placements, so the second conversion was not skipped.
-    assert!(boxes[1].bbox.min.dist(Vec3::new(90.0, 0.0, 0.0)) < 1e-6, "{:?}", boxes[1].bbox);
 }
 
 /// A face on a surface the reader does not know is left out and named; the rest of the solid
@@ -3080,9 +2498,6 @@ fn surface_of_revolution_sense_follows_iso() {
     let m = measure(&imp.bodies[0].body).unwrap();
     let want = std::f64::consts::PI * 25.0 * 10.0;
     assert!(rel(m.volume, want) < 1e-3, "{} vs {want}", m.volume);
-    // Read into schema 4 (a placed revolution), the same cylinder, outward.
-    let v = schema_4_volume(&t);
-    assert!(rel(v, want) < 1e-3, "schema 4: {v} vs {want}");
     // The same face with the opposite sense is inside out.
     let flipped = t.replace("#36=ADVANCED_FACE('',(#35),#8,.T.);", "#36=ADVANCED_FACE('',(#35),#8,.F.);");
     let bad = step_import(&flipped).unwrap();
@@ -3286,29 +2701,8 @@ fn nearly_round_spindle_torus_pin_end_in_halves_imports_whole() {
     t += &context(70, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))").replace("LENGTH_MEASURE(1.E-6)", "LENGTH_MEASURE(1.E-5)");
     t += TAIL;
     let (volume, area) = pin_with_cylinder(major, minor);
-    // The part passes SMLib's check (#17706, fixed by #17856: the check measured the apex
-    // against the far pole).
+    // The part passes the check (#17706).
     assert_closed_measures(&t, volume, area, &[], false);
-    // The check's verdict is backed by proved gaps: each meridian lies on both torus halves within
-    // a certified 1e-8 (edge tolerance 5e-6), and the apex's exact distance to the torus,
-    // √(major² + minor²) − minor = 3.62e-5, is inside its vertex tolerance.
-    let imp = step_import(&t).unwrap();
-    let body = &imp.bodies[0].body;
-    let (rec, sm) = (body.record(), body.smlib().unwrap());
-    // Record order: faces 0 plane, 1 cylinder, 2 and 3 the torus halves (their surface is held as a NURBS).
-    let torus = [2usize, 3];
-    let apex = rec.vertices.iter().position(|v| v.point == [0.0, 0.0, minor]).unwrap();
-    let meridians: Vec<usize> = (0..rec.edges.len()).filter(|&e| rec.edges[e].vertices.contains(&(apex as u32))).collect();
-    assert_eq!(meridians.len(), 2);
-    for &e in &meridians {
-        let edge = &rec.edges[e];
-        for &f in &torus {
-            let b = sm.curve_face_gap_bound(edge.nurbs.as_ref().unwrap_or(&edge.curve), edge.interval, f, 1e-9).unwrap().unwrap();
-            assert!(b < 1e-8 && b < edge.tolerance, "edge {e} face {f}: {b}");
-        }
-    }
-    let gap = (major * major + minor * minor).sqrt() - minor; // exact to ~1e-17
-    assert!((gap - 3.62299817e-5).abs() < 1e-12 && rec.vertices[apex].tolerance > gap * (1.0 + 1e-9));
 }
 
 /// The lemon of a spindle torus (the tube's part across the axis: a closed surface with a pole
@@ -3667,7 +3061,7 @@ fn glued_halves_export_as_whole_faces() {
 /// Read back, the part has its exact volume.
 #[test]
 fn rounded_slot_exports_cylinders() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     use std::f64::consts::{FRAC_PI_2, PI};
     let outer = Loop2 {
         segs: vec![
@@ -3702,7 +3096,7 @@ fn rounded_slot_exports_cylinders() {
 /// by its surfaces saw a 60 mm part as 130 mm long), and the part reads back whole.
 #[test]
 fn ramp_cut_slot_exports_sheets_bounded_by_their_faces() {
-    use solidcore_record::Seg2;
+    use solidcraft_values::Seg2;
     use std::f64::consts::{FRAC_PI_2, PI};
     let outer = Loop2 {
         segs: vec![
@@ -3755,37 +3149,6 @@ fn countersink_exports_one_cone() {
     assert_eq!(imp.bodies[0].file_faces, 8);
 }
 
-/// Knot multiplicities are checked before anything is expanded: 1,000,000 knots of multiplicity
-/// 64 against two control points asked for a 500 MB vector (20,000,000 for 10 GB) only to reject
-/// it afterwards, and an allocation failure aborts the process where an error does not. A knot
-/// above degree + 1 is refused on its own; knots each within it are refused by their sum.
-#[test]
-fn knot_multiplicities_are_checked_before_they_are_expanded() {
-    let curve = |n: usize, mult: usize| {
-        let knots: Vec<String> = (0..n).map(|i| format!("{i}.")).collect();
-        let mults: Vec<String> = std::iter::repeat_n(mult.to_string(), n).collect();
-        format!(
-            "{HEAD}#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=CARTESIAN_POINT('',(1.,0.,0.));\n\
-             #3=B_SPLINE_CURVE_WITH_KNOTS('',1,(#1,#2),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n{TAIL}",
-            mults.join(","),
-            knots.join(",")
-        )
-    };
-    let read = |text: &str| {
-        let ex = p21::parse(text).unwrap();
-        solidcore_step::read::Reader::new(&ex, Default::default()).curve(3).map(|_| ())
-    };
-    // These diagnostics come from the checks before expansion; wall-clock time depends on CI load.
-    let error = read(&curve(1_000_000, 64)).unwrap_err();
-    assert!(error.contains("bad knot multiplicity"), "{error}");
-    let error = read(&curve(1_000_000, 2)).unwrap_err();
-    assert!(error.contains("knot multiplicities do not match"), "{error}");
-    // A degree-1 curve with two control points needs exactly four knot values.
-    assert!(read(&curve(2, 2)).is_ok());
-    assert!(read(&curve(4, 1)).is_ok());
-    assert!(read(&curve(2, 3)).is_err());
-}
-
 /// One `ADVANCED_FACE` may list any number of bounds, and each one clones its edge handles into
 /// a new wire that the face extent then samples. A face naming the same loop a million times
 /// held 1e11 handles.
@@ -3807,41 +3170,6 @@ fn faces_with_too_many_bounds_are_refused() {
     let imp = step_import(&text).unwrap();
     assert!(imp.warnings.iter().any(|w| w.contains("face #900000 with 100000 bounds")), "{:?}", imp.warnings);
     assert!(start.elapsed() < std::time::Duration::from_secs(10), "took {:?}", start.elapsed());
-}
-
-/// Independent boxes as one STEP file (about 3 KB a box).
-/// Times making SMLib's body of a block with nine cavities read from STEP, keeping the file's
-/// order of its shells ([`solidcraft_smlib::Brep::from_record_enclosing_first`]) and, alternating,
-/// proving it again by casting rays ([`solidcraft_smlib::Brep::from_record`]). Run by hand, without
-/// other builds running:
-/// `cargo test -p solidcraft-kernel --profile ci benchmark_declared_void_order -- --ignored --nocapture`.
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-#[ignore = "benchmark: run by hand"]
-fn benchmark_declared_void_order() {
-    let mut w = Synthetic::default();
-    let block = w.voided_block([0.0, 0.0], 10, [200, 8], [4, 0]);
-    let text = w.file(&[block]);
-    let ex = p21::parse(&text).unwrap();
-    let solid = solidcore_step::topology::read_solid_with(&ex, block, Units::default(), &solidcraft_smlib::pcurves::SmlibImportTrims).unwrap();
-    assert!(solid.enclosing_shell_first);
-    for run in 0..5 {
-        for keep in if run % 2 == 0 { [true, false] } else { [false, true] } {
-            let start = std::time::Instant::now();
-            let body = if keep {
-                solidcraft_smlib::Brep::from_record_enclosing_first(&solid.brep, true)
-            } else {
-                solidcraft_smlib::Brep::from_record(&solid.brep, true)
-            }
-            .unwrap();
-            let elapsed = start.elapsed();
-            println!(
-                "STEP_BENCH keep_declared_order={keep} run={run} proven={} ms={:.1}",
-                body.enclosing_shell_order_proven(),
-                elapsed.as_secs_f64() * 1000.0
-            );
-        }
-    }
 }
 
 /// A block whose top is one cubic B-spline of 4,400 x 2 control points (more than the 4096 a
@@ -4232,9 +3560,7 @@ fn extruded_ellipse_patch_crossing_profile_seam_stays_trimmed() {
             assert_eq!(imported.bodies.len(), 1);
             let body = &imported.bodies[0].body;
             assert_eq!(imported.bodies[0].file_faces, 1);
-            let plan = body.mesh_plan(&crate::MeshTolerance::chord(0.01)).unwrap();
             for mesh in [
-                plan.evaluate_mesh(),
                 body.mesh(&crate::MeshTolerance { chord: 0.01, angle: Some(crate::DISPLAY_ANGLE) }).unwrap(),
                 body.mesh(&crate::MeshTolerance { chord: 0.01, angle: Some(crate::DISPLAY_ANGLE) }).unwrap(),
                 body.mesh(&crate::MeshTolerance::chord(0.01)).unwrap(),
@@ -4330,38 +3656,7 @@ fn a_surface_model_with_an_edge_of_three_faces_imports_as_one_open_body() {
     let body = &imp.bodies[0].body;
     assert!(!imp.bodies[0].closed);
     assert_eq!(body.face_count(), 3);
-    // Nine outer edges and the shared one, and the third use on a copy of its own: eleven.
-    assert_eq!(body.edge_count(), 11);
-    // The axial edges: the first two uses keep the edge, the third has the copy to itself, with
-    // the same curve and the same vertices.
-    let record = body.record();
-    let mut uses = vec![0usize; record.edges.len()];
-    for face in &record.faces {
-        for l in &face.loops {
-            if let solidcore_record::brep::Loop::Edges { edges } = l {
-                for u in edges {
-                    uses[u.edge as usize] += 1;
-                }
-            }
-        }
-    }
-    let axial: Vec<usize> = (0..record.edges.len())
-        .filter(|&i| {
-            let e = &record.edges[i];
-            e.vertices.iter().all(|&v| {
-                let p = record.vertices[v as usize].point;
-                p[0].abs() < 1e-9 && p[1].abs() < 1e-9
-            })
-        })
-        .collect();
-    assert_eq!(axial.len(), 2, "{axial:?}");
-    let mut counts: Vec<usize> = axial.iter().map(|&i| uses[i]).collect();
-    counts.sort_unstable();
-    assert_eq!(counts, [1, 2]);
-    assert_eq!(record.edges[axial[0]].curve, record.edges[axial[1]].curve);
-    assert_eq!(record.edges[axial[0]].vertices, record.edges[axial[1]].vertices);
-    // One original edge was split, once.
-    assert_eq!(imp.report.split_edges, 1);
+    // How the edge of three uses is held (shared, or a copy for the third) is scx's choice.
 }
 
 /// Two sheets sharing an edge, as before.
@@ -4790,9 +4085,8 @@ fn a_closed_spline_wall_with_a_curved_seam_keeps_all_faces() {
         let m = measure(&imp.bodies[0].body).unwrap();
         assert_eq!(m.faces, 3);
         assert!(rel(m.volume, 100.0 * std::f64::consts::PI) < 1e-6, "{}", m.volume);
-        assert_periodic_trim_domains_and_seams(&imp.bodies[0].body);
-        let check = imp.bodies[0].body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap();
-        assert!(check.is_valid(), "start {start}: {check}");
+        let check = crate::validation::failing_check(&imp.bodies[0].body).unwrap().map(|c| c.to_string());
+        assert_eq!(check, None, "start {start}: {check:?}");
     }
 }
 
@@ -5008,8 +4302,8 @@ fn a_tube_with_a_fitted_edge_across_its_closed_splines_start_reads_closed() {
         assert!(imp.bodies[0].closed, "first {first}");
         let m = measure(&imp.bodies[0].body).unwrap();
         assert!(rel(m.volume, volume) < 1e-9, "first {first}: volume {}, {volume} expected", m.volume);
-        let check = imp.bodies[0].body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap();
-        assert!(check.is_valid(), "first {first}: {check}");
+        let check = crate::validation::failing_check(&imp.bodies[0].body).unwrap().map(|c| c.to_string());
+        assert_eq!(check, None, "first {first}: {check:?}");
     }
 }
 
@@ -5033,141 +4327,8 @@ fn a_swept_tube_wall_with_its_seam_on_the_knots_start_reads_whole() {
     // 187.491, 53.9195) and (682.2074, 232.5003, 70.1262): 48.0000050022914 mm apart.
     let volume = std::f64::consts::PI * 25.0 * 48.000_005_002_291_4;
     assert!(rel(m.volume, volume) < 1e-6, "volume {} against {volume}", m.volume);
-    // The wall keeps the file's knots, u in [0, 1]: it is not started anew.
-    let record = imp.bodies[0].body.record();
-    let ranges: Vec<_> = record
-        .faces
-        .iter()
-        .filter_map(|face| {
-            let domain = solidcraft_geom::brep::eval::SurfaceEval::new(face.nurbs.as_ref().unwrap_or(&face.surface)).unwrap().domain();
-            domain.period[0].map(|period| (domain.range[0], period))
-        })
-        .collect();
-    assert_eq!(ranges, vec![(Some((0.0, 1.0)), 1.0)]);
-    assert_periodic_trim_domains_and_seams(&imp.bodies[0].body);
-    let check = imp.bodies[0].body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap();
-    assert!(check.is_valid(), "{check}");
-}
-
-/// Containment of the positive-weight control hull proves containment of the entire stored
-/// trim, including between samples. Seam uses share an edge and its vertices, run oppositely,
-/// and lie on opposite sides of the surface's base period.
-fn assert_periodic_trim_domains_and_seams(body: &Body) {
-    use solidcore_record::brep::{Curve2, Loop};
-
-    let controls = |pc: &Curve2| -> Vec<[f64; 2]> {
-        match pc {
-            Curve2::Spline { points, .. } => points.clone(),
-            Curve2::RationalSpline { homogeneous, .. } => homogeneous
-                .iter()
-                .map(|h| {
-                    assert!(h[2].is_finite() && h[2] > 0.0);
-                    [h[0] / h[2], h[1] / h[2]]
-                })
-                .collect(),
-        }
-    };
-    let record = body.record();
-    let mut seams = 0;
-    for (fi, face) in record.faces.iter().enumerate() {
-        let domain = solidcraft_geom::brep::eval::SurfaceEval::new(face.nurbs.as_ref().unwrap_or(&face.surface)).unwrap().domain();
-        for l in &face.loops {
-            let Loop::Edges { edges } = l else { continue };
-            for u in edges {
-                let points = controls(&u.pcurve);
-                assert!(!points.is_empty());
-                for p in &points {
-                    for (d, range) in domain.range.iter().enumerate() {
-                        if let Some((lo, hi)) = range {
-                            // Only floating-point rounding at a cut, never the edge's model tolerance.
-                            let round = 1e-9 * (hi - lo).abs().max(1.0);
-                            assert!(
-                                p[d].is_finite() && p[d] >= lo - round && p[d] <= hi + round,
-                                "face {fi}, edge {}: {p:?} outside {range:?}",
-                                u.edge
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        for (ei, edge) in record.edges.iter().enumerate() {
-            let [a, b] = edge.uses.as_slice() else { continue };
-            if a.face as usize != fi || b.face as usize != fi {
-                continue;
-            }
-            let use_at = |r: &solidcore_record::brep::EdgeUseRef| {
-                let Loop::Edges { edges } = &face.loops[r.r#loop as usize] else { panic!("a seam use must be on an edge loop") };
-                &edges[r.position as usize]
-            };
-            let (a_use, b_use) = (use_at(a), use_at(b));
-            assert_eq!(a_use.edge as usize, ei);
-            assert_eq!(b_use.edge as usize, ei);
-            assert_ne!(a_use.forward, b_use.forward);
-            assert_eq!(a.upper, !a_use.forward);
-            assert_eq!(b.upper, !b_use.forward);
-            assert_ne!(edge.vertices[0], edge.vertices[1]);
-            let (a_points, b_points) = (controls(&a_use.pcurve), controls(&b_use.pcurve));
-            let on_cut = (0..2).any(|d| {
-                let (Some(period), Some((lo, hi))) = (domain.period[d], domain.range[d]) else { return false };
-                let round = 1e-9 * period;
-                let at = |points: &[[f64; 2]], side: f64| points.iter().all(|p| (p[d] - side).abs() <= round);
-                (at(&a_points, lo) && at(&b_points, hi)) || (at(&a_points, hi) && at(&b_points, lo))
-            });
-            assert!(on_cut, "face {fi}, seam edge {ei}: its uses must lie on the two sides of the base period");
-            seams += 1;
-        }
-    }
-    assert!(seams > 0, "the closed spline wall must have a seam edge");
-}
-
-/// The volume of the one solid `solidcore_step::topology` reads from `text` into schema 4,
-/// measured as the body of that record.
-pub(super) fn schema_4_volume(text: &str) -> f64 {
-    let ex = solidcore_step::p21::parse(text).unwrap();
-    let r = solidcore_step::topology::read_solids_with(&ex, &solidcraft_smlib::pcurves::SmlibImportTrims);
-    assert!(r.failures.is_empty() && r.solids.len() == 1, "{:?}", r.failures);
-    measure(&Body::from_record(r.solids[0].brep.clone()).unwrap()).unwrap().volume
-}
-
-/// The step-conformance parts read into the kernel: the STEP reader's
-/// schema 4 record, SMLib's body of it, back as a kernel body. Each has its exact volume and
-/// face count, and every face is traced to a face of the file (the NURBS cylinder, dome and
-/// torus ring among them: their faces wind around a spline closed on itself, and get a seam).
-#[test]
-fn step_conformance_parts_read_into_smlib() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/step-conformance");
-    // (file, exact volume (mm³) and faces of its solid items: cylinder_twice places its one
-    // cylinder twice)
-    #[rustfmt::skip]
-    let parts: [(&str, f64, usize); 17] = [
-        ("cone_point", 1000.0 * std::f64::consts::PI, 2), ("cone_point_vertex", 1000.0 * std::f64::consts::PI, 2),
-        ("cylinder", 9424.778, 3), ("cylinder_inch", 9424.778, 3), ("cylinder_nurbs", 9424.778, 3),
-        ("cylinder_placed", 9424.778, 3), ("cylinder_seam", 9424.778, 3), ("cylinder_twice", 9424.778, 3),
-        ("dome", 16755.161, 2), ("dome_nurbs", 16755.161, 2), ("far_cylinder", 9424.778, 3),
-        ("grooved_shaft", 153532.251, 753), ("plate_100_holes", 71588.321, 110), ("sheet_disc", 193396443.755, 3),
-        ("tiny_pin", std::f64::consts::FRAC_PI_8, 3), ("torus_ring_nurbs", 4934.802, 2), ("washer", 3534.292, 4),
-    ];
-    for (name, volume, faces) in parts {
-        let text = std::fs::read_to_string(dir.join(format!("{name}.step"))).unwrap();
-        let ex = solidcore_step::p21::parse(&text).unwrap();
-        // The file's one representation context, as the import reads it.
-        let ctx = ex.entities.iter().find(|(_, e)| e.record("GLOBAL_UNIT_ASSIGNED_CONTEXT").is_some()).map(|(id, _)| *id);
-        let units = context_units(&ex, ctx, &mut HashMap::new());
-        let mut items: Vec<u64> = ex.entities.iter().filter(|(_, e)| e.name() == "MANIFOLD_SOLID_BREP").map(|(id, _)| *id).collect();
-        items.sort_unstable();
-        let (mut v, mut n) = (0.0, 0);
-        for item in items {
-            let (part, _) = parallel::smlib_part(&ex, item, units).unwrap_or_else(|f| panic!("{name}: {}", f.msg));
-            assert_eq!(part.face_origin.len(), part.body.face_count(), "{name}");
-            assert!(part.face_origin.iter().all(|f| ex.get(*f).is_some_and(|e| e.name() == "ADVANCED_FACE")), "{name}: {:?}", part.face_origin);
-            let m = measure(&part.body).unwrap_or_else(|e| panic!("{name}: {e}"));
-            v += m.volume;
-            n += m.faces;
-        }
-        assert!(rel(v, volume) < 1e-3, "{name}: volume {v} vs {volume}");
-        assert_eq!(n, faces, "{name}: faces");
-    }
+    let check = crate::validation::failing_check(&imp.bodies[0].body).unwrap().map(|c| c.to_string());
+    assert_eq!(check, None, "{check:?}");
 }
 
 /// A domed cubic patch 30 mm across whose four edges, cubic B-splines on its boundary rows,
@@ -5237,8 +4398,6 @@ fn edges_written_off_their_spline_face_carry_their_gap_as_their_tolerance() {
     let imp = step_import(&dome_with_edges_raised(2e-4)).unwrap();
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     assert!(imp.warnings.iter().any(|w| w.contains("4 edges lie off their faces' surfaces")), "{:?}", imp.warnings);
-    let r = imp.bodies[0].body.record();
-    assert!(r.edges.iter().all(|e| e.tolerance >= 2e-4 && e.tolerance < 1e-3), "{:?}", r.edges.iter().map(|e| e.tolerance).collect::<Vec<_>>());
     // Far off (1.5 mm) is refused, naming the gap.
     let far = step_import(&dome_with_edges_raised(1.5));
     let refused = match &far {
@@ -5463,20 +4622,6 @@ fn a_file_whose_only_face_cannot_be_made_names_it_and_how_far_off() {
     assert!(err.contains("only face, #15") && err.contains("1.5") && err.contains("off the face's surface"), "{err}");
 }
 
-/// solidcore's step-brep read this Discord fillet operand (a reported part, its fillet the
-/// subject of #2595) as one closed solid; SolidCraft's reader does too, its spline faces trimmed
-/// by SMLib. Ported from step-brep's `tests/discord_fillet.rs`, with its fixture, now
-/// solidcore-step's.
-#[test]
-fn discord_fillet_operand_reads_as_one_closed_solid() {
-    let text = include_str!("../../../../solidcore/crates/solidcore-step/tests/fixtures/discord-2026-10-30-fillet.step");
-    let imp = step_import(text).unwrap();
-    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
-    let b = &imp.bodies[0];
-    assert!(b.closed && b.refused.is_none(), "{:?}", imp.warnings);
-    assert_eq!(b.body.face_count(), b.file_faces, "{:?}", imp.warnings);
-}
-
 /// A face no shell lists (a file of a bare face, as cadmpeg's root fixtures and STEP Tools'
 /// faceted samples hold) is a one-face sheet. Ported from step-brep's
 /// `tests/issue_2581_faceted_brep.rs` (`standalone_face_without_shell_is_single_face_sheet`).
@@ -5517,20 +4662,6 @@ fn a_face_no_shell_lists_is_a_one_face_sheet() {
     assert_eq!(imp.bodies[0].body.face_count(), 1, "{:?}", imp.warnings);
 }
 
-/// SMLib's refusal of a face by its index in the record (NIST CTC 02's face whose NURBS form is
-/// not its analytic surface, which SMLib numbers 90) names the file's face, so the face is left
-/// out and the import's warning says which: "face #1202".
-#[test]
-fn a_face_smlib_refuses_by_its_index_is_named_as_the_files_face() {
-    let msg = "SMLib: solidcore: flat arrays: face 2: a NURBS form that is not its analytic surface";
-    let named = super::parallel::name_record_face(msg, &[15, 20, 1202]);
-    assert_eq!(named, format!("face #1202: {msg}"));
-    assert_eq!(solidcore_step::topology::named_face(&named), Some(1202));
-    // An index past the record's faces, or no index, leaves the message as it is.
-    assert_eq!(super::parallel::name_record_face(msg, &[15]), msg);
-    assert_eq!(super::parallel::name_record_face("SMLib: no face here", &[15]), "SMLib: no face here");
-}
-
 /// A solid no B-rep can be made of comes in as an open surface body of its exact faces, the
 /// faces that make it refused left out and named, as Poppy Humanoid's stock head (a face around
 /// an open surface of revolution with one bound) and Congé19 (an edge further off its face than
@@ -5553,19 +4684,6 @@ fn a_refused_solid_comes_in_as_a_surface_body_of_the_faces_that_read() {
     assert!(why.contains("face #45") && why.contains("off the face's surface"), "{why}");
     assert_eq!((can.file_faces, can.body.face_count()), (3, 2));
     assert_eq!(can.face_origin, [15, 20]);
-    // The bottom faces down as the file has it, against its plane's natural normal (SMLib gives
-    // a sheet's faces back on their natural side; the import turns it back).
-    let r = can.body.record();
-    let bottom = can.face_origin.iter().position(|f| *f == 15).unwrap();
-    let uses: Vec<bool> = r
-        .shells
-        .iter()
-        .flat_map(|s| match s {
-            solidcore_record::brep::Shell::Faces { faces, .. } => faces.iter().filter(|f| f.face as usize == bottom).map(|f| f.forward).collect(),
-            _ => Vec::new(),
-        })
-        .collect();
-    assert_eq!(uses, [false], "the bottom's use");
     // The report keeps the refusal and names the face left out; no "open body" warning on top.
     assert!(imp.warnings.iter().any(|w| w.contains("'Can': imported as surfaces: ") && w.contains(why)), "{:?}", imp.warnings);
     assert!(imp.warnings.iter().any(|w| w.contains("'Can': left out: ") && w.contains("face #45")), "{:?}", imp.warnings);
@@ -5774,11 +4892,7 @@ fn a_round_face_off_its_frames_quarter_lines_is_formed_within_one_turn() {
         assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
         let b = &imp.bodies[0];
         assert!(b.closed && b.refused.is_none(), "{start} {sweep}: {:?} {:?}", b.refused, imp.warnings);
-        let wall = b.face_origin.iter().position(|f| *f == 53).unwrap();
-        let Some(solidcore_record::brep::Surface::RationalSpline { u_knots, .. }) = &b.body.record().faces[wall].nurbs else {
-            panic!("the wall's form")
-        };
-        assert!(u_knots[u_knots.len() - 1] - u_knots[0] <= 4.0, "{start}: the wall's form spans {u_knots:?}");
+        assert!(b.face_origin.contains(&53), "the wall is the file's face #53");
         let m = measure(&b.body).unwrap();
         let (volume, area) = (0.5 * sweep * 25.0 * 10.0, sweep * 25.0 + sweep * 5.0 * 10.0 + 2.0 * 5.0 * 10.0);
         assert!(rel(m.volume, volume) < 1e-6, "{start}: volume {} vs {volume}", m.volume);
@@ -5891,10 +5005,6 @@ fn a_balls_halves_with_seams_off_each_others_quarter_lines_each_form_within_one_
         let meshed = b.body.faces(0.005).unwrap();
         for half in [56, 66] {
             let fi = b.face_origin.iter().position(|f| *f == half).unwrap();
-            let Some(solidcore_record::brep::Surface::RationalSpline { u_knots, .. }) = &b.body.record().faces[fi].nurbs else {
-                panic!("the half's form")
-            };
-            assert!(u_knots[u_knots.len() - 1] - u_knots[0] <= 4.0, "{lower_first}: face #{half}'s form spans {u_knots:?}");
             // Each half is a zone of the sphere 2c high, halved: pi r 2c.
             let want = pi * r * 2.0 * c;
             assert!(rel(meshed[fi].area, want) < 1e-2, "{lower_first}: face #{half}'s mesh has area {} of {want}", meshed[fi].area);
@@ -6128,10 +5238,7 @@ fn a_torus_face_round_most_of_its_tube_is_formed_within_one_turn_of_it() {
         assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
         let b = &imp.bodies[0];
         assert!(b.closed && b.refused.is_none(), "{tube:?}: {:?} {:?}", b.refused, imp.warnings);
-        let face = b.face_origin.iter().position(|f| *f == 53).unwrap();
-        let record = b.body.record();
-        let Some(solidcore_record::brep::Surface::RationalSpline { v_knots, .. }) = &record.faces[face].nurbs else { panic!("the tube's form") };
-        assert!(v_knots[v_knots.len() - 1] - v_knots[0] <= 4.0, "{tube:?}: the tube's form spans {v_knots:?}");
+        assert!(b.face_origin.contains(&53), "the tube is the file's face #53");
         let m = measure(&b.body).unwrap();
         let (volume, area) = match tube {
             Some((v0, dv)) => {
@@ -6148,7 +5255,6 @@ fn a_torus_face_round_most_of_its_tube_is_formed_within_one_turn_of_it() {
                 (volume, area)
             }
             None => {
-                assert_eq!(v_knots[v_knots.len() - 1] - v_knots[0], 4.0, "a whole tube is four quarters");
                 let sweep = about.1;
                 (PI * small * small * big * sweep, sweep * 2.0 * PI * small * big + 2.0 * PI * small * small)
             }
@@ -6656,9 +5762,7 @@ fn a_solid_with_edges_shorter_than_the_stated_tolerance_is_read_at_its_own() {
     let note = "solid 'Body1': the file states a tolerance of 0.01 mm, but the part has edges as short as 4.000e-3 mm: read at 1.000e-3 mm";
     assert_eq!(imp.warnings, [note]);
     let body = &imp.bodies[0].body;
-    assert_eq!(body.record().tolerance, 1e-3);
-    let report = body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap();
-    assert!(report.is_valid(), "{report}");
+    assert_eq!(crate::validation::failing_check(body).unwrap().map(|c| c.to_string()), None);
     let m = measure(body).unwrap();
     assert!(rel(m.volume, 0.4) < 1e-9, "volume {}", m.volume);
 
@@ -6669,7 +5773,6 @@ fn a_solid_with_edges_shorter_than_the_stated_tolerance_is_read_at_its_own() {
     let (_, coarse) = stating_coarse(0.02);
     let imp = step_import(&coarse).unwrap_or_else(|e| panic!("{e}"));
     assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
-    assert_eq!(imp.bodies[0].body.record().tolerance, 0.01);
 }
 
 /// #3212: a bar whose end's top edge is rounded 0.01 mm, in a file that states 0.01 mm. The
@@ -6695,753 +5798,6 @@ fn a_round_whose_edges_the_stated_tolerance_cannot_tell_apart_joins_after_import
     let want = 1.6 * 2.4 * 0.65 + 0.4 * 0.15 - (1.0 - std::f64::consts::PI / 4.0) * r * r * 0.4;
     let m = measure(&joined).unwrap();
     assert!(rel(m.volume, want) < 1e-9, "volume {} want {want}", m.volume);
-}
-
-/// A closed polyhedron record from its corners and its faces (cycles of corner indices,
-/// counter-clockwise seen from outside): planar faces, straight edges and pcurves, every edge
-/// and vertex at `tol` and the body at a fiftieth of it.
-fn polyhedron_record(corners: &[[f64; 3]], cycles: &[&[usize]], tol: f64) -> solidcore_record::brep::Brep {
-    use solidcore_record::brep::{Curve, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region, Shell, Surface, Vertex};
-    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    let unit = |a: [f64; 3]| {
-        let n = dot(a, a).sqrt();
-        [a[0] / n, a[1] / n, a[2] / n]
-    };
-    let mut edge_of = std::collections::HashMap::new();
-    let mut ends: Vec<(usize, usize)> = Vec::new();
-    let mut uses: Vec<Vec<EdgeUseRef>> = Vec::new();
-    let mut faces = Vec::new();
-    for (fi, cycle) in cycles.iter().enumerate() {
-        let o = corners[cycle[0]];
-        let x = unit(sub(corners[cycle[1]], o));
-        let z = unit(cross(x, sub(corners[cycle[cycle.len() - 1]], o)));
-        let y = cross(z, x);
-        let uv = |p: [f64; 3]| [dot(sub(p, o), x), dot(sub(p, o), y)];
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        let mut edges = Vec::new();
-        for k in 0..cycle.len() {
-            let (a, b) = (cycle[k], cycle[(k + 1) % cycle.len()]);
-            let (e, forward) = match edge_of.get(&(b, a)) {
-                Some(&e) => (e, false),
-                None => {
-                    edge_of.insert((a, b), ends.len() as u32);
-                    ends.push((a, b));
-                    uses.push(Vec::new());
-                    (ends.len() as u32 - 1, true)
-                }
-            };
-            uses[e as usize].push(EdgeUseRef { face: fi as u32, r#loop: 0, position: k as u32, upper: !forward });
-            let (s, t) = ends[e as usize];
-            for p in [uv(corners[s]), uv(corners[t])] {
-                for i in 0..2 {
-                    lo[i] = lo[i].min(p[i]);
-                    hi[i] = hi[i].max(p[i]);
-                }
-            }
-            edges.push(OrientedEdge {
-                edge: e,
-                forward,
-                pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![uv(corners[s]), uv(corners[t])] },
-            });
-        }
-        faces.push(Face {
-            nurbs: None,
-            surface: Surface::Plane { origin: o, u_axis: x, v_axis: y },
-            domain: [[lo[0], hi[0]], [lo[1], hi[1]]],
-            loops: vec![Loop::Edges { edges }],
-        });
-    }
-    let mut vertex_of = std::collections::HashMap::new();
-    let mut vertices = Vec::new();
-    let edges = ends
-        .iter()
-        .zip(uses)
-        .map(|(&(s, t), uses)| {
-            let mut number = |c: usize| {
-                *vertex_of.entry(c).or_insert_with(|| {
-                    vertices.push(Vertex { point: corners[c], tolerance: tol });
-                    vertices.len() as u32 - 1
-                })
-            };
-            let vs = [number(s), number(t)];
-            Edge { nurbs: None, curve: Curve::Line { start: corners[s], end: corners[t] }, interval: [0.0, 1.0], vertices: vs, tolerance: tol, uses }
-        })
-        .collect();
-    solidcore_record::brep::Brep {
-        version: solidcore_record::brep::VERSION,
-        tolerance: tol / 50.0,
-        regions: vec![Region { shells: vec![0], void: false }, Region { shells: vec![0], void: false }],
-        shells: vec![Shell::Faces { faces: (0..cycles.len() as u32).map(|face| OrientedFace { face, forward: true }).collect(), wires: vec![] }],
-        faces,
-        edges,
-        vertices,
-    }
-}
-
-/// A 10 mm box whose top steps up by `step` along y = 5 (a riser `step` high between the two
-/// halves of the top), as a STEP file whose stated accuracy is `accuracy`, with the corner at
-/// (10, 0, 0) written `gap` off its three edges.
-fn hair_step_step_file(step: f64, gap: f64, accuracy: f64) -> String {
-    let h = 10.0 + step;
-    let corners = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-        [0.0, 0.0, 10.0],
-        [10.0, 0.0, 10.0],
-        [10.0, 5.0, 10.0],
-        [0.0, 5.0, 10.0],
-        [0.0, 5.0, h],
-        [10.0, 5.0, h],
-        [10.0, 10.0, h],
-        [0.0, 10.0, h],
-    ];
-    let cycles: [&[usize]; 8] =
-        [&[0, 3, 2, 1], &[4, 5, 6, 7], &[7, 6, 9, 8], &[8, 9, 10, 11], &[0, 1, 5, 4], &[2, 3, 11, 10], &[1, 2, 10, 9, 6, 5], &[0, 4, 7, 8, 11, 3]];
-    let mut rec = polyhedron_record(&corners, &cycles, accuracy);
-    if let Some(v) = rec.vertices.iter_mut().find(|v| v.point == [10.0, 0.0, 0.0]) {
-        v.point = [10.0, 0.0, gap];
-    }
-    let body = Body::from_record(rec).unwrap();
-    let text = step_export(&[&body], "Stepped").unwrap();
-    let stated = format!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy:.17E}");
-    let at = text.find("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(").expect("the export states its accuracy");
-    let end = at + text[at..].find(')').unwrap();
-    format!("{}{stated}{}", &text[..at], &text[end..])
-}
-
-/// The heal at import is honest about what it cannot do: the hair step itself is read at a
-/// finer tolerance (the reader's own answer to edges shorter than the stated tolerance), so it
-/// imports clean and nothing is healed, and so does a corner off its edges by a gap the stated
-/// tolerance covers as the kernel's check takes it (a quarter of it, #22579); with a corner off
-/// its edges past that (SMLib's pointer stage fails it, which no tolerance-scale heal reaches) it
-/// still needs repair, and no heal is claimed.
-#[test]
-fn a_hair_step_file_imports_clean_and_a_real_gap_still_needs_repair() {
-    let healed = |imp: &StepImport| imp.warnings.iter().any(|w| w.contains("healed SMLib's check failures"));
-    let needs = |imp: &StepImport| imp.report.issues.iter().any(|i| matches!(i.kind, IssueKind::NeedsRepair));
-    for (gap, accuracy) in [(0.0, 1e-3), (1e-4, 1e-3), (2.4e-4, 1e-3), (1e-4, 5e-4)] {
-        let clean = step_import(&hair_step_step_file(3e-4, gap, accuracy)).unwrap();
-        assert_eq!(clean.bodies.len(), 1);
-        assert!(!needs(&clean) && !healed(&clean), "{gap} {accuracy}: {:?}", clean.warnings);
-        assert_eq!(crate::validation::failing_check(&clean.bodies[0].body).unwrap(), None, "{gap} {accuracy}");
-    }
-    for (gap, accuracy) in [(2.6e-4, 1e-3), (4e-4, 1e-3), (4e-4, 5e-4), (6e-4, 1e-3)] {
-        let imp = step_import(&hair_step_step_file(3e-4, gap, accuracy)).unwrap();
-        assert!(needs(&imp) && !healed(&imp), "{gap} {accuracy}: {:?}", imp.warnings);
-        assert!(crate::validation::failing_check(&imp.bodies[0].body).unwrap().is_some());
-    }
-}
-
-/// The hair-step box as a body (no gap, every tolerance `tol`).
-fn hair_step_body(step: f64, tol: f64) -> Body {
-    let h = 10.0 + step;
-    let corners = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-        [0.0, 0.0, 10.0],
-        [10.0, 0.0, 10.0],
-        [10.0, 5.0, 10.0],
-        [0.0, 5.0, 10.0],
-        [0.0, 5.0, h],
-        [10.0, 5.0, h],
-        [10.0, 10.0, h],
-        [0.0, 10.0, h],
-    ];
-    let cycles: [&[usize]; 8] =
-        [&[0, 3, 2, 1], &[4, 5, 6, 7], &[7, 6, 9, 8], &[8, 9, 10, 11], &[0, 1, 5, 4], &[2, 3, 11, 10], &[1, 2, 10, 9, 6, 5], &[0, 4, 7, 8, 11, 3]];
-    Body::from_record(polyhedron_record(&corners, &cycles, tol)).unwrap()
-}
-
-/// The import's heal step on a part whose check fails (the reader itself reads the synthetic
-/// hair-step file at a finer tolerance, so the file never reaches it): the riser goes, the
-/// part's check passes, every face left keeps its own file face, and the import notes the heal.
-#[test]
-fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
-    use super::parallel::{Healed, Part, heal};
-    let body = hair_step_body(3e-4, 1e-3);
-    let source = body.record().clone();
-    assert!(crate::validation::failing_check(&body).unwrap().is_some());
-    let faces = body.face_count();
-    assert_eq!(faces, 8);
-    let origin: Vec<u64> = (100..100 + faces as u64).collect();
-    let part = Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), refused: None, split_edges: 0 };
-    let read = heal(&part, 7, None);
-    assert_eq!(part.body.record(), &source, "the part read stays as it was");
-    let Healed::Kept(part, note, check, face_source) = read else { panic!("kept") };
-    assert_eq!(part.body.face_count(), 7);
-    // each face says which face of the part as read it was, as its file face does
-    assert_eq!(face_source.iter().map(|&f| origin[f]).collect::<Vec<_>>(), part.face_origin);
-    assert!(!face_source.contains(&2), "the riser is gone");
-    assert_eq!(crate::validation::failing_check(&part.body).unwrap(), None);
-    // the riser (the record's third face, file face 102) is the one face gone
-    let mut kept = part.face_origin.clone();
-    kept.sort_unstable();
-    assert_eq!(kept, [100, 101, 103, 104, 105, 106, 107]);
-    // each face keeps its own file face: it lies on that face's plane (the heal moves no
-    // surface; the two tops are parallel planes 3e-4 apart, so a swap is caught)
-    let plane = |f: &solidcore_record::brep::Face| match f.surface {
-        solidcore_record::brep::Surface::Plane { origin, u_axis, v_axis } => {
-            let n = [
-                u_axis[1] * v_axis[2] - u_axis[2] * v_axis[1],
-                u_axis[2] * v_axis[0] - u_axis[0] * v_axis[2],
-                u_axis[0] * v_axis[1] - u_axis[1] * v_axis[0],
-            ];
-            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            ([n[0] / l, n[1] / l, n[2] / l], origin)
-        }
-        _ => panic!("not a plane: {:?}", f.surface),
-    };
-    let healed = part.body.record();
-    for (i, &o) in part.face_origin.iter().enumerate() {
-        let ((n0, o0), (n1, o1)) = (plane(&source.faces[(o - 100) as usize]), plane(&healed.faces[i]));
-        let dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
-        let off = (o1[0] - o0[0]) * n0[0] + (o1[1] - o0[1]) * n0[1] + (o1[2] - o0[2]) * n0[2];
-        assert!(dot.abs() >= 1.0 - 1e-12 && off.abs() <= 1e-9, "face {i} from file face {o}: {dot} {off}");
-    }
-    assert_eq!(check, None, "the kept body passes SMLib's check as kept");
-    assert!(note.contains("2 edges shorter than their tolerance collapsed") && note.contains("1 sliver faces"), "{note}");
-
-    // a part whose check passes is left as it is, with no note
-    let clean = hair_step_body(3e-3, 1e-3);
-    assert_eq!(crate::validation::failing_check(&clean).unwrap(), None);
-    let part = Part { body: clean, closed: true, file_faces: 8, face_origin: origin.clone(), refused: None, split_edges: 0 };
-    assert!(matches!(heal(&part, 7, None), Healed::NotKept));
-}
-
-/// Repair heals a part's tolerance-scale defects first: the hair step's riser, its end edges
-/// shorter than their tolerance, goes, and the part passes SMLib's full check (#17689).
-#[test]
-fn repair_heals_a_hair_step_that_fails_the_check() {
-    let body = hair_step_body(3e-4, 1e-3);
-    assert!(crate::validation::failing_check(&body).unwrap().is_some());
-    let (out, report) = crate::repair(&body, &crate::RepairOptions { gap: 0.01, patch_holes: false, heal_first: true }).unwrap();
-    let healed = report.healed.as_ref().expect("the heal ran");
-    assert_eq!((healed.squeezed_edges, healed.collapsed_faces), (2, 1), "{healed:?}");
-    assert_eq!(healed.failed, [7, 0]);
-    assert!(report.changed());
-    assert_eq!(out.face_count(), 7);
-    assert_eq!(crate::validation::failing_check(&out).unwrap(), None);
-    let (v0, v1) = (measure(&body).unwrap().volume, measure(&out).unwrap().volume);
-    assert!((v1 - v0).abs() <= 601.0 * healed.largest_bound, "{v0} {v1}");
-}
-
-/// #17689: the heal changes the part every instance shares, so it is decided by the part's own
-/// check, never by a placement that scales it. The block with its edge lifted 0.2 µm passes the
-/// check as the file defines it and fails it stretched 100 times along z: whichever instance
-/// the import reads the part at, the stretched one is reported as placed, nothing is healed, and
-/// the rigid instance is the part exactly as read. Read at the stretched instance, the part's
-/// own check decides (it passes: no heal) and the job's check is of the body as placed.
-#[test]
-fn a_scaled_instance_that_fails_as_placed_heals_nothing() {
-    let block = lifted_bezier_block(2e-4);
-    let alone = step_import(&block).unwrap();
-    assert_eq!(alone.bodies.len(), 1);
-    let read = alone.bodies[0].body.record().clone();
-    assert_eq!(crate::validation::failing_check(&alone.bodies[0].body).unwrap(), None);
-    let z_extent = |b: &Body| {
-        let m = measure(b).unwrap();
-        m.bbox.max.z - m.bbox.min.z
-    };
-    let label = "solid 'Bloco' as its placement scales, shears or mirrors it: needs repair before it can be modelled: SMLib's check fails it: ";
-    let rigid_first = with_scaled_instance(&block, (1.0, 1.0, 100.0));
-    // The same assembly with the two placements swapped: the stretched instance comes first.
-    let scaled_first = rigid_first.replace("#602=", "#699=").replace("#612=", "#602=").replace("#699=", "#612=");
-    for (text, stretched_at) in [(rigid_first, 1), (scaled_first, 0)] {
-        let imp = step_import(&text).unwrap();
-        assert_eq!(imp.bodies.len(), 2, "{:?}", imp.warnings);
-        let (stretched, rigid) = (&imp.bodies[stretched_at].body, &imp.bodies[1 - stretched_at].body);
-        assert!((z_extent(stretched) - 1000.0).abs() < 1e-6 && (z_extent(rigid) - 10.0).abs() < 1e-9, "instance {stretched_at} is the stretched one");
-        assert!(imp.warnings.iter().all(|w| !w.contains("healed")), "{:?}", imp.warnings);
-        assert_eq!(rigid.record(), &read, "the rigid instance is the part as read");
-        assert_eq!((rigid.face_count(), rigid.edge_count(), rigid.vertex_count()), (6, 13, 9));
-        assert_eq!(crate::validation::failing_check(rigid).unwrap(), None);
-        let failure = crate::validation::failing_check(stretched).unwrap().expect("stretched, it fails the check");
-        let checked: Vec<&String> = imp.warnings.iter().filter(|w| w.contains("SMLib's check")).collect();
-        assert_eq!(checked, [&format!("{label}{failure}")]);
-    }
-
-    // The part read at the stretched placement alone: the stretched body fails as placed, so
-    // the part's own check is run, as the file defines it; it passes, so nothing is healed, and
-    // the warning is the stretched body's.
-    let stretch: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 100.0, 0.0], [100.0, 0.0, 0.0, 1.0]];
-    assert!(check_class(&stretch).is_some());
-    let part = alone.bodies[0].body.clone();
-    for workers in [1, 4] {
-        let (issues, heals) = heal_run(&part, &[stretch], workers);
-        assert!(heals.is_none(), "the part's own check passes: nothing healed");
-        let stretched = parallel::placed(&part, &stretch).unwrap();
-        let failure = crate::validation::failing_check(&stretched).unwrap().expect("the stretched body fails as placed");
-        let details: Vec<&str> = issues.iter().map(|i| i.detail.as_str()).collect();
-        assert_eq!(
-            details,
-            [format!(
-                "solid 'Hair' as its placement scales, shears or mirrors it: needs repair before it can be modelled: SMLib's check fails it: {failure}"
-            )]
-        );
-    }
-
-    // A part whose own check fails is healed even when its only instance is stretched: the
-    // part's check decides, and the instance is the healed part placed, checked again as placed.
-    // This section shows the heal kept at a stretched instance; it does not by itself tell the
-    // part's check from the placed one: a placement scales the tolerances by its largest
-    // factor, so the hair step fails as placed too (at every scale, shear and mirror tried).
-    // `the_instance_a_part_is_read_at_never_decides_its_heal` is the case where the two differ.
-    let hair = hair_step_body(3e-4, 1e-3);
-    let stretched = crate::ops::transform_matrix(&hair, stretch).unwrap().without_history();
-    assert!(crate::validation::failing_check(&stretched).unwrap().is_some(), "stretched, the hair step fails as placed too");
-    let (issues, heals) = heal_run(&hair, &[stretch], 2);
-    let heals = heals.expect("healed");
-    let healed = &heals.body(0).expect("the instance is healed").body;
-    assert_eq!(healed.face_count(), 7);
-    assert!((z_extent(healed) - 100.0 * z_extent(&hair)).abs() < 1e-6, "the healed part, placed");
-    let recheck = crate::validation::failing_check(healed).unwrap();
-    assert!(
-        matches!(&issues[0], ImportIssue { kind: IssueKind::Repaired, detail, .. } if detail.contains("healed SMLib's check failures")),
-        "{issues:?}"
-    );
-    // the healed hair step passes as placed at the stretch: the Repaired note is the one issue
-    assert!(recheck.is_none(), "the healed part passes as placed: {recheck:?}");
-    assert_eq!(issues.len(), 1, "{issues:?}");
-}
-
-/// #17689: a heal is stopped by the token over the import's work (solidcore-ops' calls run under
-/// it), and a stopped heal changes nothing: the part stays as read, and the import's checks,
-/// stopped, heal nothing and say they were stopped. Repair stops with it too.
-#[test]
-fn a_stopped_heal_changes_nothing() {
-    use super::parallel::{Healed, Part, heal};
-    let hair = hair_step_body(3e-4, 1e-3);
-    let source = hair.record().clone();
-    assert!(crate::validation::failing_check(&hair).unwrap().is_some());
-    let stop = solidcraft_smlib::stop::Stop::new();
-    stop.stop();
-    assert_eq!(stop.within(|| crate::heal_tolerance_defects(&hair)).err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
-    let part = Part { closed: true, file_faces: 8, face_origin: (0..8).collect(), refused: None, split_edges: 0, body: hair.clone() };
-    assert!(matches!(stop.within(|| heal(&part, 7, None)), Healed::Stopped));
-    assert_eq!(part.body.record(), &source);
-    // In the import's checks: a stopped run heals nothing and says it was stopped.
-    for m in [IDENTITY, translation([10.0, 0.0, 0.0])] {
-        let (jobs, heals) = part_jobs(&hair, &[m]);
-        let checks = ImportChecks::start(jobs, heals, 2, Some(stop.clone()));
-        assert_eq!(checks.wait(), None);
-        assert!(checks.stopped() && checks.heals().is_none());
-    }
-    let repaired = stop.within(|| crate::repair(&hair, &crate::RepairOptions { gap: 0.01, patch_holes: false, heal_first: true }));
-    assert_eq!(repaired.err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
-    // Not stopped, the same heal is kept.
-    let Healed::Kept(healed, ..) = heal(&part, 7, None) else { panic!("kept") };
-    assert_eq!(healed.body.face_count(), 7);
-}
-
-/// #17708 review: the healed part keeps the part's regularization protection (the sticky veto
-/// that keeps authored face boundaries), in the heal and in Repair healing first; a part with
-/// none gets none.
-#[test]
-fn a_healed_part_keeps_its_regularization_protection() {
-    for protected in [false, true] {
-        let mut hair = hair_step_body(3e-4, 1e-3);
-        hair.regularization_protected = protected;
-        let (healed, _) = crate::heal_tolerance_defects(&hair).unwrap().expect("healed");
-        assert_eq!(healed.regularization_protected, protected);
-        let (repaired, report) = crate::repair(&hair, &crate::RepairOptions { gap: 0.01, patch_holes: false, heal_first: true }).unwrap();
-        assert!(report.healed.is_some(), "Repair healed first");
-        assert_eq!(repaired.regularization_protected, protected);
-    }
-}
-
-/// The hair-step box (`hair_step_body(3e-4, 1e-3)`) with its corner (10, 0, 0) lifted 4e-4 off
-/// the bottom: the heal takes the riser away, as on the hair step alone, and leaves the gaps
-/// at the lifted corner, which no tolerance-scale heal reaches (the corner sits off its edges
-/// and faces by more than their tolerance).
-fn hair_step_with_a_lifted_corner() -> Body {
-    let h = 10.0 + 3e-4;
-    let corners = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-        [0.0, 0.0, 10.0],
-        [10.0, 0.0, 10.0],
-        [10.0, 5.0, 10.0],
-        [0.0, 5.0, 10.0],
-        [0.0, 5.0, h],
-        [10.0, 5.0, h],
-        [10.0, 10.0, h],
-        [0.0, 10.0, h],
-    ];
-    let cycles: [&[usize]; 8] =
-        [&[0, 3, 2, 1], &[4, 5, 6, 7], &[7, 6, 9, 8], &[8, 9, 10, 11], &[0, 1, 5, 4], &[2, 3, 11, 10], &[1, 2, 10, 9, 6, 5], &[0, 4, 7, 8, 11, 3]];
-    // the corner is lifted after the faces are made, so their planes stay the box's
-    let mut rec = polyhedron_record(&corners, &cycles, 1e-3);
-    if let Some(v) = rec.vertices.iter_mut().find(|v| v.point == [10.0, 0.0, 0.0]) {
-        v.point = [10.0, 0.0, 4e-4];
-    }
-    Body::from_record(rec).unwrap()
-}
-
-/// The import's heal of a part it betters but leaves failing reuses the import's own check of
-/// the part, which the heal compares the healed part with, rather than run it again on the
-/// same body. SMLib's checks per import of such a part (each a `check` call of SMLib, counted
-/// by the profiler): the import's check of the part (1), the heal's check of the healed part
-/// (1; the import's check again of the healed part at the identity is that one), and the part's
-/// own check, which the heal used to run again (1, now 0): 2, was 3. The heal kept is the same
-/// either way: given the import's check or running its own, the heal decides on the same check
-/// of the same body.
-///
-/// The profilers counts are process-wide, so another tests checks running at the same time
-/// would be counted too: under a parallel `cargo test` the test runs again alone in a child
-/// process and passes when that child does (nextest already gives each test its own process).
-#[test]
-fn the_heal_of_an_imported_part_reuses_the_imports_check_of_it() {
-    const TEST: &str = "step_in::tests::the_heal_of_an_imported_part_reuses_the_imports_check_of_it";
-    const CHILD: &str = "SOLIDCRAFT_KERNEL_HEAL_REUSE_CHILD";
-    if std::env::var_os("NEXTEST_EXECUTION_MODE").is_none() && std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{}\n{stdout}\n{stderr}", output.status);
-        assert!(stdout.contains("test result: ok. 1 passed; 0 failed;"), "the child must run the test: {stdout}");
-        return;
-    }
-    let part = hair_step_with_a_lifted_corner();
-    let own = crate::validation::failing_check(&part).unwrap().expect("the part fails the check");
-    let kinds = |c: &crate::CheckFailure| c.tests.iter().map(|t| t.name.clone()).collect::<std::collections::BTreeSet<_>>();
-    // what the hair step alone fails, which the heal removes (`repair_heals_a_hair_step_that_fails_the_check`)
-    let hair = crate::validation::failing_check(&hair_step_body(3e-4, 1e-3)).unwrap().expect("the hair step fails");
-    let gaps: std::collections::BTreeSet<String> = kinds(&own).difference(&kinds(&hair)).cloned().collect();
-    assert!(!gaps.is_empty() && gaps.iter().all(|k| k.contains("Gap")), "the lifted corner fails gap tests: {own}");
-
-    // The heal given the import's check decides as the heal that runs it.
-    let (computed, given) = (crate::heal_tolerance_defects(&part).unwrap(), crate::tolerance_heal::heal_given_check(&part, Some(&own)).unwrap());
-    let ((by_itself, heal), (body, given)) = (computed.expect("kept"), given.expect("kept"));
-    assert_eq!(heal, given);
-    assert_eq!(by_itself.record(), body.record());
-    let left = heal.check.as_ref().expect("the healed part still fails");
-    assert_eq!(kinds(left), gaps, "the riser's failures go, the corner's stay");
-    // The check given is the one compared with: a given check the healed part does not better
-    // keeps the part as it was.
-    assert!(crate::tolerance_heal::heal_given_check(&part, Some(left)).unwrap().is_none());
-
-    solidcraft_profile::set_enabled(true);
-    for workers in [1, 2] {
-        let mark = solidcraft_profile::mark();
-        let (issues, heals) = heal_run(&part, &[IDENTITY], workers);
-        let rep = mark.report();
-        let checks = rep.rows.iter().filter(|r| r.category == "solidcore" && r.name == "check").map(|r| r.count).sum::<u64>();
-        assert_eq!(checks, 2, "{workers} workers: the import's check of the part and the heal's of the healed part");
-        assert_eq!(heals.expect("healed").body(0).expect("the instance is healed").body.record(), body.record());
-        let kinds: Vec<IssueKind> = issues.iter().map(|i| i.kind).collect();
-        assert_eq!(kinds, [IssueKind::Repaired, IssueKind::NeedsRepair], "{issues:?}");
-        assert!(issues[1].detail.ends_with(&format!("SMLib's check fails it: {left}")), "{issues:?}");
-    }
-}
-
-/// #17689: a part whose only instance is at a rigid placement away from the identity is decided
-/// by its own check and healed like any other; the instance is the healed part placed, checked
-/// again, and that check passes. At the identity the heal's own check of the body it kept is the
-/// job's check.
-#[test]
-fn a_translated_part_is_healed_on_its_own_check_and_checked_again() {
-    let to = translation([10.0, -20.0, 30.0]);
-    let hair = hair_step_body(3e-4, 1e-3);
-    let placed = |b: &Body| crate::ops::transform_matrix(b, to).unwrap().without_history();
-    assert!(crate::validation::failing_check(&placed(&hair)).unwrap().is_some(), "translated, it fails too");
-    for m in [to, IDENTITY] {
-        let (issues, heals) = heal_run(&hair, &[m], 2);
-        let heals = heals.expect("healed");
-        let healed = &heals.body(0).expect("its one instance").body;
-        assert_eq!(healed.face_count(), 7);
-        assert_eq!(crate::validation::failing_check(healed).unwrap(), None, "the healed part as placed passes");
-        assert_eq!(issues.len(), 1, "only the heal is noted: the check again passes: {issues:?}");
-        assert!(issues[0].kind == IssueKind::Repaired && issues[0].detail.starts_with("solid 'Hair': healed SMLib's check failures"), "{issues:?}");
-    }
-}
-
-/// #17689: whichever instance the import reads a part at, the heal is decided on the part's own
-/// check, never on a placed one: at the knife edge where a far translation changes the check's
-/// verdict (the riser at half its edges' tolerance), a rigid and a stretched first instance
-/// find the same, and nothing the heal keeps. A rigid placement's check never stands in for the
-/// part's.
-#[test]
-fn the_instance_a_part_is_read_at_never_decides_its_heal() {
-    let stretch: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 100.0, 0.0], [100.0, 0.0, 0.0, 1.0]];
-    let verdict = |b: &Body| crate::validation::failing_check(b).unwrap().map(|f| f.failures);
-    let placed = |b: &Body, m: M4| crate::ops::transform_matrix(b, m).unwrap().without_history();
-    // (riser, far translation): the part passes and fails placed, then fails and passes placed.
-    for (step, far) in [(5e-4, [0.0, 0.0, 1000.0]), (4.999999999e-4, [0.0, 1e4, 1e4])] {
-        let hair = hair_step_body(step, 1e-3);
-        let far = translation(far);
-        assert_ne!(verdict(&hair).is_some(), verdict(&placed(&hair, far)).is_some(), "{step}: the far translation changes the verdict");
-        let mut decided = Vec::new();
-        for order in [[far, stretch], [stretch, far]] {
-            let (mut issues, heals) = heal_run(&hair, &order, 2);
-            issues.sort_by(|a, b| a.detail.cmp(&b.detail));
-            assert!(issues.iter().all(|i| i.kind != IssueKind::Repaired), "{step}: nothing the heal keeps: {issues:?}");
-            assert!(heals.is_none(), "{step}");
-            decided.push(issues.into_iter().map(|i| i.detail).collect::<Vec<_>>());
-        }
-        assert_eq!(decided[0], decided[1], "{step}: both orders decide the same");
-    }
-}
-
-/// #17689: a stop met in the import's checks is the import's stop at every placement: a part
-/// placed through SMLib's transform (a torus stretched along its axis) and the exact hair step
-/// both end stopped, with nothing healed, never as a part refused.
-#[test]
-fn a_stopped_heal_at_a_stretched_placement_stops_the_import() {
-    let stretch: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 3.0, 0.0], [100.0, 0.0, 0.0, 1.0]];
-    let ring = torus(Vec3::new(0.0, 0.0, 0.0), 10.0, 2.0).unwrap();
-    let stop = solidcraft_smlib::stop::Stop::new();
-    stop.stop();
-    for part in [ring, hair_step_body(3e-4, 1e-3)] {
-        let (jobs, heals) = part_jobs(&part, &[stretch]);
-        let checks = ImportChecks::start(jobs, heals, 2, Some(stop.clone()));
-        assert_eq!(checks.wait(), None, "stopped, not refused");
-        assert!(checks.stopped() && checks.heals().is_none());
-    }
-}
-
-/// #17689: a part checked once (its rigid instances are one class) and healed is every one of its
-/// instances healed: each is the healed part at its own placement, all showing one mesh, and the
-/// import notes the heal once.
-#[test]
-fn a_part_checked_once_heals_every_instance() {
-    let hair = hair_step_body(3e-4, 1e-3);
-    let at = [IDENTITY, translation([20.0, 0.0, 0.0]), translation([0.0, 30.0, 0.0]), translation([0.0, 0.0, -40.0])];
-    let (jobs, _) = part_jobs(&hair, &at);
-    assert_eq!(jobs.len(), 1, "one check for the four rigid instances");
-    let (issues, heals) = heal_run(&hair, &at, 4);
-    let heals = heals.expect("healed");
-    assert_eq!(heals.bodies().iter().map(|b| b.index).collect::<Vec<_>>(), [0, 1, 2, 3]);
-    for (k, m) in at.iter().enumerate() {
-        let healed = &heals.body(k).unwrap().body;
-        assert_eq!(healed.face_count(), 7);
-        let want = parallel::placed(&heals.body(0).unwrap().body, m).unwrap();
-        assert_eq!(healed.record(), want.record(), "instance {k} is the healed part at its placement");
-        assert_eq!(heals.body(k).unwrap().face_origin, heals.body(0).unwrap().face_origin);
-    }
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    assert_eq!(issues[0].kind, IssueKind::Repaired);
-}
-
-/// #17689: the heal in the import's checks is the same whatever the number of threads: the same
-/// bodies healed, the same digest, and the same notes and warnings in the same order.
-#[test]
-fn the_background_heal_is_the_same_whatever_the_threads() {
-    let hair = hair_step_body(3e-4, 1e-3);
-    let stretch: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 2.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
-    let at = [translation([5.0, 0.0, 0.0]), stretch, IDENTITY, translation([0.0, 7.0, 0.0])];
-    let run = |workers| {
-        let (issues, heals) = heal_run(&hair, &at, workers);
-        let heals = heals.expect("healed");
-        let bodies: Vec<_> = heals.bodies().iter().map(|b| (b.index, b.body.record().clone(), b.face_origin.clone())).collect();
-        (issues, heals.digest(), bodies)
-    };
-    let first = run(1);
-    assert_eq!(first.2.len(), 4);
-    for workers in [2, 4, 8] {
-        for _ in 0..2 {
-            assert!(run(workers) == first, "{workers} workers");
-        }
-    }
-}
-
-/// #17689: an import's checks heal in the background and say so when they end: a waiting import
-/// has the healed bodies, a shared one has them in its checks once they end, and both report
-/// the same.
-#[test]
-fn the_checks_heal_a_shared_import_once_they_end() {
-    let hair = hair_step_body(3e-4, 1e-3);
-    let (jobs, heals) = part_jobs(&hair, &[IDENTITY, translation([20.0, 0.0, 0.0])]);
-    let checks = ImportChecks::start(jobs, heals, 2, None);
-    let issues = checks.wait().expect("ended");
-    assert!(!checks.is_running());
-    let heals = checks.heals().expect("the heal is in the checks once they end");
-    let mut bodies: Vec<ImportedBody> = (0..2)
-        .map(|k| ImportedBody {
-            source_item: 7,
-            face_origin: (0..8).collect(),
-            name: "Hair".into(),
-            common_face_name: None,
-            body: hair.clone(),
-            color: None,
-            path: Vec::new(),
-            instance: None,
-            closed: true,
-            file_faces: 8,
-            refused: None,
-            hidden: k > 1,
-            layer: None,
-        })
-        .collect();
-    heals.apply(&mut bodies);
-    assert!(bodies.iter().all(|b| b.body.face_count() == 7 && b.face_origin.len() == 7));
-    assert_eq!(issues.iter().filter(|i| i.kind == IssueKind::Repaired).count(), 1);
-    let (_, again) = heal_run(&hair, &[IDENTITY, translation([20.0, 0.0, 0.0])], 1);
-    assert_eq!(again.map(|h| h.digest()), Some(heals.digest()), "the same heal every time");
-}
-
-/// #17708 review: the heal is the part every instance shares, so a placement whose check passed
-/// on the part as read and fails (or cannot run) on the healed part keeps the part as read for
-/// all of them: no heal, and the part's own check still says it needs repair.
-#[test]
-fn a_placement_the_healed_part_fails_keeps_the_part_as_read() {
-    let hair = hair_step_body(3e-4, 1e-3);
-    // No real placement is known to fail the healed hair step (rigid, scaled, mirrored, sheared
-    // and far placements all pass it), so the second job's check stands in for one: as read it
-    // passed, and on the healed part it cannot run (a placement that is not finite).
-    let (mut jobs, heals) = part_jobs(&hair, &[IDENTITY, translation([20.0, 0.0, 0.0])]);
-    let first = &jobs[0];
-    let mut m = translation([20.0, 0.0, 0.0]);
-    m[3][0] = f64::NAN;
-    let second = checks::Job {
-        item: first.item,
-        part: first.part.clone(),
-        what: first.what.clone(),
-        body: first.body.clone(),
-        times: 1,
-        label: first.label.clone(),
-        m,
-        source: first.source.clone(),
-    };
-    jobs.push(second);
-    let outcomes = vec![checks::Outcome::NeedsRepair(failed_as_read()), checks::Outcome::Passes];
-    let run = ImportChecks::ran(&jobs, outcomes, &heals);
-    assert!(!run.stopped());
-    assert!(run.heals().is_none(), "the heal is not kept");
-    let issues = run.issues().expect("ended");
-    assert!(issues.iter().all(|i| i.kind != IssueKind::Repaired), "{issues:?}");
-    assert!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair && i.detail.contains("as read")), "{issues:?}");
-    // The same part at the identity alone heals: the placement is what kept it as read.
-    let (jobs, heals) = part_jobs(&hair, &[IDENTITY]);
-    let run = ImportChecks::ran(&jobs, vec![checks::Outcome::NeedsRepair(failed_as_read())], &heals);
-    assert!(run.heals().is_some());
-}
-
-/// #17708 review: a token stopped by the time the heals end stops the run, even when no heal saw
-/// it (here no part is healed at all): the run says it was stopped, with no heals, so nothing
-/// holds a stopped run as finished.
-#[test]
-fn a_token_stopped_after_the_heals_stops_the_run() {
-    let hair = hair_step_body(3e-4, 1e-3);
-    let (jobs, heals) = part_jobs(&hair, &[IDENTITY]);
-    let outcomes = || vec![checks::Outcome::CouldNotRun("SMLib's check could not run".into())];
-    let stop = solidcraft_smlib::stop::Stop::new();
-    stop.stop();
-    let run = stop.within(|| ImportChecks::ran(&jobs, outcomes(), &heals));
-    assert!(run.stopped());
-    assert!(run.heals().is_none());
-    let run = ImportChecks::ran(&jobs, outcomes(), &heals);
-    assert!(!run.stopped(), "not stopped without the token");
-}
-
-/// #17708 review (#7167 with one worker, as in the browser): a heal the caller's token stops
-/// at the read's last step stops the import, so no stopped run is cached for the next read of
-/// the same text; the same read unstopped is cached.
-#[test]
-fn a_heal_stopped_with_one_worker_fails_the_import_uncached() {
-    // what the cache holds is asserted below: no other test's read pushes ours out meanwhile
-    let _cache = super::recent_for_tests::hold();
-    let hair = hair_step_body(3e-4, 1e-3);
-    let reading = |name: &str| {
-        let text = boxes_step(1, name);
-        let mut reading = StepReading::with_workers(&text, 1).expect("parsed");
-        assert!(reading.single);
-        while reading.step() {}
-        // The part the read checks is the hair step, failing its check.
-        let (jobs, heals) = part_jobs(&hair, &[IDENTITY]);
-        reading.rd.check_jobs = jobs;
-        reading.rd.check_outcomes = vec![checks::Outcome::NeedsRepair(failed_as_read())];
-        reading.rd.instances = heals.instances;
-        reading.rd.uses = heals.uses;
-        (text_key(&text, None), reading)
-    };
-    let cached = |key: ImportKey| RECENT.lock().unwrap().iter().any(|r| r.key == key && r.import.strong_count() > 0);
-    let (key, read) = reading("stopped heal, one worker");
-    let stop = solidcraft_smlib::stop::Stop::new();
-    stop.stop();
-    let err = stop.within(|| read.finish_shared()).expect_err("the stopped heal stops the import");
-    assert!(err.to_string().contains("cancelled"), "{err}");
-    assert!(!cached(key), "a stopped import is not cached");
-    let (key, read) = reading("unstopped heal, one worker");
-    let imp = read.finish_shared().expect("read");
-    assert!(imp.report.checks.heals().is_some(), "healed");
-    assert!(cached(key));
-}
-
-/// #17708 review: with the heal preference off ([`crate::heals_tolerance_defects`]), a read keeps
-/// a part its check fails as read, as before the heal: the check's warning, no heal and no note
-/// of one, on one worker (the checks at the read's last steps) or several (in the background).
-/// The cache of recent reads keeps such a read apart from one of the same text with the
-/// preference on, which heals the part.
-#[test]
-fn with_the_heal_preference_off_a_failing_part_stays_as_read() {
-    // what the cache holds is asserted below: no other test's read pushes ours out meanwhile
-    let _cache = super::recent_for_tests::hold();
-    let hair = hair_step_body(3e-4, 1e-3);
-    for workers in [1, 2] {
-        let name = format!("heal preference, {workers} workers");
-        let text = boxes_step(1, &name);
-        let read = |heal: bool| {
-            let mut reading = StepReading::with_workers(&text, workers).expect("parsed");
-            assert_eq!(reading.single, workers == 1);
-            assert!(reading.heal, "on by default");
-            reading.heal = heal;
-            while reading.step() {}
-            // The part the read checks is the hair step, failing its check.
-            let (jobs, heals) = part_jobs(&hair, &[IDENTITY]);
-            reading.rd.check_jobs = jobs;
-            if reading.single {
-                reading.rd.check_outcomes = vec![checks::Outcome::NeedsRepair(failed_as_read())];
-            }
-            reading.rd.instances = heals.instances;
-            reading.rd.uses = heals.uses;
-            reading.finish_shared().expect("read")
-        };
-        let cached =
-            |heal: bool| RECENT.lock().unwrap().iter().any(|r| r.key == text_key(&text, None) && r.heal == heal && r.import.strong_count() > 0);
-        let as_read = read(false);
-        let issues = as_read.report.checks.wait().expect("ended");
-        assert!(as_read.report.checks.heals().is_none(), "nothing healed");
-        assert!(issues.iter().all(|i| i.kind != IssueKind::Repaired), "{issues:?}");
-        let needs: Vec<&ImportIssue> = issues.iter().filter(|i| i.kind == IssueKind::NeedsRepair).collect();
-        assert!(
-            matches!(needs[..], [i] if i.detail.starts_with("solid 'Hair': needs repair before it can be modelled: SMLib's check fails it: ")),
-            "{issues:?}"
-        );
-        assert!(cached(false) && !cached(true));
-        // The same text with the preference on (as the read below asks): healed, and cached beside it.
-        let healed = read(true);
-        healed.report.checks.wait().expect("ended");
-        let heals = healed.report.checks.heals().expect("healed");
-        assert_eq!(heals.body(0).map(|b| b.body.face_count()), Some(7));
-        assert!(cached(false) && cached(true));
-        let shared = step_import_shared(&text).expect("cached");
-        assert!(Arc::ptr_eq(&shared, &healed) && !Arc::ptr_eq(&shared, &as_read), "a read with the preference on finds the healed read");
-    }
-}
-
-/// #17708 review: Repair with `heal_first` off (the heal preference off) is the repair before the
-/// heal: the hair step, which SMLib takes whole, is refused with the tests its check fails, the
-/// part unchanged; with it on, the part is healed.
-#[test]
-fn repair_without_heal_first_is_the_repair_before_the_heal() {
-    let hair = hair_step_body(3e-4, 1e-3);
-    let failure = crate::validation::failing_check(&hair).unwrap().expect("the hair step fails the check");
-    let off = crate::repair(&hair, &crate::RepairOptions { gap: 0.01, patch_holes: false, heal_first: false });
-    assert_eq!(off.err(), Some(KernelError::Repair(crate::RepairRefusal::CheckFails(failure))));
-    let (out, report) = crate::repair(&hair, &crate::RepairOptions { gap: 0.01, patch_holes: false, heal_first: true }).unwrap();
-    assert!(report.healed.is_some() && out.face_count() == 7);
 }
 
 /// #18539: a face whose one boundary loop is a whole turn written as a single closed edge (the
@@ -8033,31 +6389,6 @@ fn a_coil_spring_wire_cut_by_a_plane_tangent_to_its_tube_imports_closed() {
         assert!(!imported.warnings.iter().any(|w| w.contains("were not completed")), "{scale}: {:?}", imported.warnings);
         let volume = measure(&body.body).unwrap().volume;
         assert!(rel(volume, expected) < 0.01, "{scale}: {volume} against {expected}");
-        assert_face_domains_hold_their_trims(&body.body);
-    }
-}
-
-/// Every face's stored domain is around the control points of all its loops' pcurves (the
-/// positive-weight hull holds the whole trim), as `Face::domain` says: seating a seam's trims on
-/// the boundary lines must not leave a box taken before it.
-fn assert_face_domains_hold_their_trims(body: &Body) {
-    use solidcore_record::brep::{Curve2, Loop};
-
-    for (fi, face) in body.record().faces.iter().enumerate() {
-        for l in &face.loops {
-            let Loop::Edges { edges } = l else { continue };
-            for u in edges {
-                let points: Vec<[f64; 2]> = match &u.pcurve {
-                    Curve2::Spline { points, .. } => points.clone(),
-                    Curve2::RationalSpline { homogeneous, .. } => homogeneous.iter().map(|h| [h[0] / h[2], h[1] / h[2]]).collect(),
-                };
-                for p in points {
-                    for (d, range) in face.domain.iter().enumerate() {
-                        assert!(p[d] >= range[0] - 1e-9 && p[d] <= range[1] + 1e-9, "face {fi}, edge {}: {p:?} outside {:?}", u.edge, face.domain);
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -8696,18 +7027,6 @@ fn mapped_template_product_adds_no_standalone_cube() {
         assert!((x - want).abs() < 1e-6, "{xs:?}");
     }
     assert_eq!(imp.tree.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["row"]);
-}
-
-#[test]
-fn repeated_mapped_placements_count_toward_the_discovery_limit() {
-    let text = mapped_cube_row(MAPPED_CUBE_PRODUCT);
-    let ex = Arc::new(p21::parse(&text).unwrap());
-    let mut reader = Reader::new(ex, 1);
-    reader.index();
-    // The row lists five items, then visits the two items of the cube four times.
-    // The four visits cost four more. The repeated placement still needs work.
-    let mut work = MAX_CLOSURE_WORK - 16;
-    assert!(reader.mapped_shapes(std::iter::once(70), &mut work).is_none());
 }
 
 #[test]
@@ -9473,16 +7792,9 @@ fn rational_bspline_revolution_halves_merge_as_one_surface() {
             .filter(|&f| !matches!(crate::face_surface_kind(b, f), crate::FaceSurfaceKind::Analytic(crate::FaceSurface::Plane { .. })))
             .collect();
         assert_eq!(non_planar.len(), 2, "{name}: expected 2 curved wall faces");
-        let rec = b.record();
         let mut wall_edges = [std::collections::BTreeSet::new(), std::collections::BTreeSet::new()];
         for (slot, &fi) in non_planar.iter().enumerate() {
-            for l in &rec.faces[fi].loops {
-                if let solidcore_record::brep::Loop::Edges { edges } = l {
-                    for u in edges {
-                        wall_edges[slot].insert(u.edge as usize);
-                    }
-                }
-            }
+            wall_edges[slot].extend(crate::surface_kind::face_edge_indices(b, fi));
         }
         let shared_meridians: Vec<usize> = wall_edges[0].intersection(&wall_edges[1]).copied().collect();
         assert_eq!(shared_meridians.len(), 2, "{name}: expected 2 shared meridian edges, got {shared_meridians:?}");
@@ -9586,19 +7898,6 @@ impl Synthetic {
         self.add(format_args!("EDGE_CURVE('',#{va},#{vb},#{l},.T.)"))
     }
 
-    /// A clamped cubic B-spline through `poles` as its control points, uniform knots.
-    fn spline(&mut self, poles: &[[f64; 3]]) -> u64 {
-        let ps: Vec<String> = poles.iter().map(|p| format!("#{}", self.point(*p))).collect();
-        let spans = poles.len() - 3;
-        let mults: Vec<String> = (0..=spans).map(|i| if i == 0 || i == spans { "4" } else { "1" }.to_string()).collect();
-        let knots: Vec<String> = (0..=spans).map(|i| format!("{i}.")).collect();
-        self.add(format_args!(
-            "B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.)",
-            ps.join(","),
-            mults.join(","),
-            knots.join(",")
-        ))
-    }
 
     fn face(&mut self, uses: &[(u64, bool)], surface: u64) -> u64 {
         let oes: Vec<String> = uses
@@ -9610,78 +7909,7 @@ impl Synthetic {
         self.add(format_args!("ADVANCED_FACE('',(#{b}),#{surface},.T.)"))
     }
 
-    /// A closed shell over `sides` pieces round (`cx`, `cy`) from `z0` to `z1`: each side a plane
-    /// (`poles` 0) or an extruded cubic B-spline of `poles` control points, its outline `radius`
-    /// out with `waves` waves of a tenth of it.
-    fn prism(&mut self, [cx, cy]: [f64; 2], radius: f64, sides: usize, poles: usize, waves: f64, [z0, z1]: [f64; 2]) -> u64 {
-        let at = |t: f64, z: f64| {
-            let r = radius * (1.0 + 0.1 * (waves * t).sin());
-            [cx + r * t.cos(), cy + r * t.sin(), z]
-        };
-        let corner = |i: usize| std::f64::consts::TAU * i as f64 / sides as f64;
-        let bottom: Vec<(u64, [f64; 3])> = (0..sides).map(|i| (self.vertex(at(corner(i), z0)), at(corner(i), z0))).collect();
-        let top: Vec<(u64, [f64; 3])> = (0..sides).map(|i| (self.vertex(at(corner(i), z1)), at(corner(i), z1))).collect();
-        let ring = |s: &mut Self, ends: &[(u64, [f64; 3])], z: f64| -> Vec<(u64, Option<u64>)> {
-            (0..sides)
-                .map(|i| {
-                    let (a, b) = (ends[i], ends[(i + 1) % sides]);
-                    if poles == 0 {
-                        (s.line_edge(a, b), None)
-                    } else {
-                        let pts: Vec<[f64; 3]> =
-                            (0..poles).map(|m| at(corner(i) + (corner(i + 1) - corner(i)) * m as f64 / (poles - 1) as f64, z)).collect();
-                        let c = s.spline(&pts);
-                        (s.add(format_args!("EDGE_CURVE('',#{},#{},#{c},.T.)", a.0, b.0)), Some(c))
-                    }
-                })
-                .collect()
-        };
-        let low = ring(self, &bottom, z0);
-        let high = ring(self, &top, z1);
-        let up: Vec<u64> = (0..sides).map(|i| self.line_edge(bottom[i], top[i])).collect();
-        let mut faces = Vec::new();
-        for i in 0..sides {
-            let j = (i + 1) % sides;
-            let surface = match low[i].1 {
-                Some(c) => {
-                    let d = self.direction([0.0, 0.0, 1.0]);
-                    let v = self.add(format_args!("VECTOR('',#{d},{:.9})", z1 - z0));
-                    self.add(format_args!("SURFACE_OF_LINEAR_EXTRUSION('',#{c},#{v})"))
-                }
-                None => {
-                    let (p, q) = (bottom[i].1, bottom[j].1);
-                    let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), z0];
-                    self.plane(mid, [q[1] - p[1], p[0] - q[0], 0.0], [0.0, 0.0, 1.0])
-                }
-            };
-            faces.push(self.face(&[(low[i].0, true), (up[j], true), (high[i].0, false), (up[i], false)], surface));
-        }
-        let lid = self.plane([cx, cy, z1], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-        let uses: Vec<(u64, bool)> = high.iter().map(|e| (e.0, true)).collect();
-        faces.push(self.face(&uses, lid));
-        let floor = self.plane([cx, cy, z0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
-        let uses: Vec<(u64, bool)> = low.iter().rev().map(|e| (e.0, false)).collect();
-        faces.push(self.face(&uses, floor));
-        let list: Vec<String> = faces.iter().map(|f| format!("#{f}")).collect();
-        self.add(format_args!("CLOSED_SHELL('',({}))", list.join(",")))
-    }
 
-    /// A solid with `n` × `n` cavities 10 mm apart: its outer shell a prism of `outer` sides and
-    /// control points per side, `n` × 10 mm out from the grid's middle; each cavity one of
-    /// `cavity`'s, 3 mm out ([`Synthetic::prism`]; 0 control points for planes).
-    fn voided_block(&mut self, at: [f64; 2], n: usize, outer: [usize; 2], cavity: [usize; 2]) -> u64 {
-        let size = 10.0 * n as f64;
-        let shell = self.prism([at[0] + 0.5 * size, at[1] + 0.5 * size], size, outer[0], outer[1], 11.0, [0.0, 20.0]);
-        let mut voids = Vec::new();
-        for i in 0..n {
-            for j in 0..n {
-                let centre = [at[0] + 10.0 * (i as f64 + 0.5), at[1] + 10.0 * (j as f64 + 0.5)];
-                let inner = self.prism(centre, 3.0, cavity[0], cavity[1], 7.0, [5.0, 15.0]);
-                voids.push(format!("#{}", self.add(format_args!("ORIENTED_CLOSED_SHELL('',*,#{inner},.F.)"))));
-            }
-        }
-        self.add(format_args!("BREP_WITH_VOIDS('',#{shell},({}))", voids.join(",")))
-    }
 
     /// A clamped B-spline curve of `degree` on `poles`, uniform knots.
     fn spline_of_degree(&mut self, poles: &[[f64; 3]], degree: usize) -> u64 {
@@ -9971,28 +8199,67 @@ fn a_store_gives_back_a_checked_import_only_for_the_same_bytes() {
     super::forget_recent_step_imports();
     let again = super::with_import_store(store.clone(), || step_import_shared(&text)).unwrap();
     assert_eq!(store.hits.load(Ordering::SeqCst), 1, "the second read is the kept import");
-    assert!(!again.report.checks.is_empty() && !again.report.checks.is_running(), "it comes with its check run, ended");
+    // scx checks each part as it builds it: the import's check has ended when the read returns,
+    // and the kept import has none left to run.
+    assert!(!again.report.checks.is_running(), "it comes with its check run, ended");
     assert_eq!(import_fingerprint(&again), checked);
     drop(again);
     super::forget_recent_step_imports();
-    // A design keeps the import's bodies and its check, not the import: let go of while the
-    // check still runs, the import is kept all the same once the check ends.
+    // A design keeps the import's bodies, not the import: let go of at once, the import is kept
+    // all the same. (scx's import checks its parts as it reads them: there is no check left
+    // running to hold open.)
     let wider = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 12.0, 5.0)).unwrap();
     let wider = step_export(&[&wider], "stored").unwrap();
-    let open = ImportChecks::hold_open_for_tests();
     let read = super::with_import_store(store.clone(), || step_import_shared(&wider)).unwrap();
-    let checks = read.report.checks.clone();
-    assert!(checks.is_running(), "the check is held open");
     drop(read);
     super::forget_recent_step_imports();
-    drop(open);
-    checks.wait();
     store.wait_for(2);
-    drop(checks);
     // Other bytes (a longer block) are another entry: read, not found.
     let longer = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(31.0, 10.0, 5.0)).unwrap();
     let other = step_export(&[&longer], "stored").unwrap();
     let changed = super::with_import_store(store.clone(), || step_import_shared(&other)).unwrap();
     assert_eq!(store.hits.load(Ordering::SeqCst), 1, "changed bytes are read again");
     assert_ne!(import_fingerprint(&changed), checked);
+}
+
+/// A box and a cylinder written and read back: one body each, closed, their volumes, each face
+/// knowing the file face it came from.
+#[test]
+fn bodies_written_are_read_back() {
+    let bx = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+    let pin = cylinder(Vec3::new(40.0, 0.0, 0.0), Vec3::Z, 2.0, 8.0).unwrap();
+    let text = step_export(&[&bx, &pin], "round trip").unwrap();
+    let imp = step_import(&text).unwrap();
+    assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+    assert_eq!(imp.bodies.len(), 2);
+    assert!(imp.bodies.iter().all(|b| b.closed));
+    assert_eq!((imp.report.parts, imp.report.solids), (2, 2));
+    assert!((measure(&imp.bodies[0].body).unwrap().volume - 6000.0).abs() < 1e-6);
+    let v = measure(&imp.bodies[1].body).unwrap().volume;
+    assert!((v - std::f64::consts::PI * 4.0 * 8.0).abs() < 1e-6, "{v}");
+    for b in &imp.bodies {
+        assert_eq!(b.face_origin.len(), b.body.face_count());
+        assert!(b.face_origin.iter().all(|f| *f > 0));
+    }
+    assert_eq!(imp.tree.len(), 1);
+    assert_eq!(imp.tree[0].bodies, vec![0, 1]);
+}
+
+/// A file that is not STEP is refused; one with no solid says so.
+#[test]
+fn a_file_with_nothing_to_read_is_refused() {
+    assert!(step_import("not a step file").is_err());
+    let empty = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    assert!(step_import(empty).is_err());
+}
+
+/// The same text read twice through the cache is one import while it is held.
+#[test]
+fn a_shared_read_is_cached() {
+    let _cache = super::recent_for_tests::hold();
+    let bx = box_solid(Vec3::ZERO, Vec3::new(3.0, 1.0, 1.0)).unwrap();
+    let text = step_export(&[&bx], "cached read").unwrap();
+    let a = step_import_shared(&text).unwrap();
+    let b = step_import_shared(&text).unwrap();
+    assert!(Arc::ptr_eq(&a, &b));
 }

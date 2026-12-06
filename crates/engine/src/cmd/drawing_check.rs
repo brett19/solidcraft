@@ -12,7 +12,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value;
-use solidcore_record::Vec2;
 use solidcraft_doc::bom::Tree;
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::drawing::coverage;
@@ -21,6 +20,7 @@ use solidcraft_doc::drawing::fields::Values;
 use solidcraft_doc::{ModelState, ids};
 use solidcraft_geom::paper::{Item, ObjectKind};
 use solidcraft_geom::{Aabb2, EPS};
+use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::drawing_scene::{SheetScene, Status as ViewStatus, ViewState};

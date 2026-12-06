@@ -3,7 +3,7 @@
 use super::{ErrorCode, JobError, RaytraceOptions, RectangleLightOptions, Result};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 /// Illustrative linear RGB choices, not measured LED spectra or calibrated CCT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -18,7 +18,6 @@
 use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 
-use solidcore_record::Vec2;
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::ids;
 use solidcraft_geom::Aabb2;
@@ -29,6 +28,7 @@ use solidcraft_render::job::{
     BodyRole, CancelToken, MAX_PICTURE_PIXEL_TESTS, OrthoFrame, Phase, PicturePoll, PictureRequest, PictureTask, PixelWindow, Projection, Supersample,
 };
 use solidcraft_render::{ProductScene, VisualStyle};
+use solidcraft_values::Vec2;
 
 use crate::drawing_view::{DrawnView, ShownSet, Styles, Unmeasured};
 use crate::params::bad;

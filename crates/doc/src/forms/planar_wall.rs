@@ -1,8 +1,8 @@
 //! Planar Form walls assembled from the exact native sheet and its boundary curves.
 use crate::kernel::history::{BodyHistory, Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History};
 use crate::{DocError, Result, kernel};
-use solidcraft_kernel::api::record::Vec3;
-use solidcraft_kernel::api::record::brep::{Curve, Shell};
+use scx_curve::Curve;
+use solidcraft_values::Vec3;
 use std::collections::BTreeSet;
 
 const MAX_EDGES: usize = 4096;
@@ -12,24 +12,23 @@ fn invalid(why: impl Into<String>) -> DocError {
     DocError::Invalid(why.into())
 }
 
-fn planar_normal(body: &kernel::Body) -> Option<Vec3> {
-    let record = body.record();
-    if !body.is_surface()
-        || body.is_mesh()
-        || record.edges.len() > MAX_EDGES
-        || !matches!(record.shells.as_slice(), [Shell::Faces { wires, .. }] if wires.is_empty())
-    {
+fn planar_normal(body: &kernel::Body) -> Option<scx_num::vector3d::Vec3> {
+    if !body.is_surface() || body.is_mesh() {
+        return None;
+    }
+    let record = body.scx().ok()?;
+    if record.edges().len() > MAX_EDGES || !super::scx_read::one_sheet_shell(record) {
         return None;
     }
     let mut spline_boundary = false;
     let mut free = 0;
-    for edge in &record.edges {
-        match edge.uses.len() {
-            1 if edge.vertices[0] != edge.vertices[1] => {
+    for edge in record.edges() {
+        match edge.fins().len() {
+            1 if edge.ends()[0] != edge.ends()[1] => {
                 free += 1;
-                match edge.parameters() {
-                    Curve::Line { .. } => {}
-                    Curve::Spline { .. } | Curve::RationalSpline { .. } => spline_boundary = true,
+                match super::scx_read::edge_curve(edge)?.0 {
+                    Curve::Line(_) => {}
+                    Curve::Nurbs(_) => spline_boundary = true,
                     _ => return None,
                 }
             }
@@ -40,7 +39,10 @@ fn planar_normal(body: &kernel::Body) -> Option<Vec3> {
     if !spline_boundary || free < 3 {
         return None;
     }
-    let planes = (0..body.face_count()).map(|index| body.planar_face(index)).collect::<Option<Vec<_>>>()?;
+    let x = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
+    let planes = (0..body.face_count())
+        .map(|index| body.planar_face(index).map(|p| (scx_num::vector3d::Point3::new(p.origin.x, p.origin.y, p.origin.z), x(p.x), x(p.y))))
+        .collect::<Option<Vec<_>>>()?;
     kernel::form_curves::coplanar_normal(planes.into_iter())
 }
 
@@ -56,13 +58,14 @@ pub(crate) fn build(body: &kernel::Body, thickness: f64, symmetric: bool) -> Res
     let normal = planar_normal(body).ok_or_else(|| invalid("Thicken requires the saved Form's coplanar spline boundary"))?;
     let (offsets, tolerance) =
         kernel::form_curves::wall_offsets(normal, thickness, symmetric).ok_or_else(|| invalid("Thicken requires a finite nonzero thickness"))?;
+    let offsets = offsets.map(super::scx_read::v3);
     let [start, end] = offsets;
     let first = kernel::transform(body, start, Vec3::ZERO, Vec3::Z, 0.0)?;
     let second = kernel::transform(body, end, Vec3::ZERO, Vec3::Z, 0.0)?;
     let mut remaining = MAX_CONTROLS;
     let mut side_edges = Vec::new();
     let mut sides = Vec::new();
-    for (index, _) in body.record().edges.iter().enumerate().filter(|(_, edge)| edge.uses.len() == 1) {
+    for (index, _) in body.scx()?.edges().enumerate().filter(|(_, edge)| edge.fins().len() == 1) {
         let edge = kernel::edge_geometry(body, &[index])?.into_iter().next().ok_or_else(|| invalid("missing planar Form boundary"))?;
         sides.push(edge.planar_wall_strip(offsets, &mut remaining)?);
         side_edges.push(index);

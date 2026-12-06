@@ -2,7 +2,7 @@ use crate::Session;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::MeshGeom;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 fn run(s: &mut Session, command: &str, p: Value) -> Value {
     s.execute(command, &p).unwrap()

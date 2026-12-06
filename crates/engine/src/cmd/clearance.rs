@@ -13,7 +13,7 @@ use serde_json::Value;
 use solidcraft_geom::mesh_distance::{TriangleSet, box_gap};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb3, Mesh};
-use solidcraft_kernel::{BodyDistance, DistanceShape, KernelFormMask};
+use solidcraft_kernel::{BodyDistance, DistanceShape};
 
 use super::CommandSpec;
 use crate::params::{bad, num, str_, string_list};
@@ -73,21 +73,6 @@ struct PlacedMeshRef<'a> {
     mesh: &'a Mesh,
     transform: Option<solidcraft_doc::Mat>,
     mesh_bounds: Aabb3,
-}
-
-/// Releases transient SMLib / solidcore-ops kernel forms created during `inspect.clearance` when
-/// the command finishes or exits early, preserving any forms that were already cached beforehand.
-struct KernelFormGuard<'a> {
-    bodies: &'a [&'a solidcraft_doc::ModelBody],
-    initial: &'a [KernelFormMask],
-}
-
-impl Drop for KernelFormGuard<'_> {
-    fn drop(&mut self) {
-        for (body, &mask) in self.bodies.iter().zip(self.initial) {
-            body.body.release_kernel_forms_since(mask);
-        }
-    }
 }
 
 /// Worker thread cap for `inspect.clearance`, scaled down when host memory headroom is tight.
@@ -190,7 +175,7 @@ impl PairCache {
 #[derive(Clone, Default)]
 struct PairResult {
     /// Shared volume, area, box and centre.
-    overlap: Option<(f64, f64, Aabb3, solidcore_record::Vec3)>,
+    overlap: Option<(f64, f64, Aabb3, solidcraft_values::Vec3)>,
     distance: Option<BodyDistance>,
     unchecked: Option<String>,
 }
@@ -353,11 +338,6 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
         skip_keeps_pair(skip, path_of(i), path_of(j))
     };
 
-    // Snapshot pre-existing kernel forms so any SMLib / solidcore-ops forms created during this
-    // call are released both between chunks and on normal or error exit.
-    let initial_forms: Vec<KernelFormMask> = solid.iter().map(|b| b.body.kernel_forms_snapshot()).collect();
-    let _form_guard = KernelFormGuard { bodies: &solid, initial: &initial_forms };
-
     // Shared definition meshes + rigid placements (never deep-cloning moved meshes into
     // `ModelBody.mesh` caches), prepared with bounded concurrency.
     let idx: Vec<usize> = (0..n).filter(|&i| flag(&used, i)).collect();
@@ -406,13 +386,10 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         let chord = b.display_tol();
-        let g = solidcore_record::Vec3::new(1.0, 1.0, 1.0) * if chord.is_finite() && chord > 0.0 { chord } else { 0.0 };
+        let g = solidcraft_values::Vec3::new(1.0, 1.0, 1.0) * if chord.is_finite() && chord > 0.0 { chord } else { 0.0 };
         let mesh_box = if bx.is_empty() { bx } else { Aabb3 { min: bx.min - g, max: bx.max + g } };
         if bx.is_empty() || seen_faces.iter().any(|&seen| !seen) {
             let exact = b.body.exact_bounds().ok().unwrap_or_else(|| b.outline_bounds()).inflated(2.0 * b.body.tolerance());
-            if let Some(&mask) = initial_forms.get(i) {
-                b.body.release_kernel_forms_since(mask);
-            }
             (mesh_box.union(&exact), true)
         } else {
             (mesh_box, false)
@@ -436,7 +413,7 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // Pairs whose boxes, grown by half the clearance each, meet.
-    let half = solidcore_record::Vec3::new(1.0, 1.0, 1.0) * (gap / 2.0);
+    let half = solidcraft_values::Vec3::new(1.0, 1.0, 1.0) * (gap / 2.0);
     let grown: Vec<Aabb3> = boxes.iter().map(|b| if b.is_empty() { *b } else { Aabb3 { min: b.min - half, max: b.max + half } }).collect();
     // With `pairs` the listed pairs are tested directly: sweeping every used body against the
     // others first would fill the cap with pairs nobody listed.
@@ -498,9 +475,6 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
             && let Some(old) = slot.take()
         {
             *active_bytes = active_bytes.saturating_sub(old.estimated_bytes());
-        }
-        if let (Some(b), Some(&mask)) = (solid.get(i), initial_forms.get(i)) {
-            b.body.release_kernel_forms_since(mask);
         }
     };
     let trim_shapes = |keep: &HashSet<usize>, budget: usize, shapes: &mut [Option<DistanceShape<'_>>], active_bytes: &mut usize| {
@@ -759,8 +733,8 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
     // A threaded part in a tapped hole of its own thread is told apart (and left out when asked).
     let engaged = super::thread_engagement::ThreadIndex::new(&st.threads);
     let mut thread_engagements = Vec::new();
-    let overlaps = engaged.sift(summary.overlaps, |o| (o.a.as_str(), o.b.as_str()), ignore_engaged, &mut thread_engagements);
-    let near = engaged.sift(summary.near, |n| (n.a.as_str(), n.b.as_str()), ignore_engaged, &mut thread_engagements);
+    let overlaps = engaged.sift(summary.overlaps, |o| (o.a.as_str(), o.b.as_str()), ignore_engaged, &mut thread_engagements)?;
+    let near = engaged.sift(summary.near, |n| (n.a.as_str(), n.b.as_str()), ignore_engaged, &mut thread_engagements)?;
     let unchecked_count = unchecked.len();
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let reply = ClearanceReply {
@@ -991,7 +965,7 @@ fn measure_pair(
 /// reversed operand order, checking certified disjointness (`interiors_disjoint`), retrying in
 /// recentered and rigidly rotated local frames on kernel failure (verifying empty local-frame
 /// results via `overlap_witness`), and falling back to a sanity-checked `Validation::Off`
-/// measurement when SMLib's check alone refused the temporary overlap solid while both operands
+/// measurement when the kernel's check alone refused the temporary overlap solid while both operands
 /// passed; verifies an empty boolean result against exact interior point witnesses so a real
 /// overlap is never silently reported as clear; and attaches a non-boolean fallback distance
 /// when a pair still lands in `unchecked`.
@@ -1075,7 +1049,7 @@ fn intersect_pair(
 
     // A pair whose shared part can't be worked out is reported, not passed as clear. SMLib's
     // check of the shared part runs here: a part it refuses is reported unless a sanity-checked
-    // measurement-only fallback recovers a valid overlap when both operands passed SMLib's check.
+    // measurement-only fallback recovers a valid overlap when both operands passed the kernel's check.
     match run_intersect(ka, kb) {
         Ok(Some(o)) => match measure_near_origin(&o, at) {
             Ok(m) => record_overlap(m, out),
@@ -1172,7 +1146,7 @@ pub(super) enum ReframedIntersect {
 const ROT_Z_180: [[f64; 4]; 4] = [[-1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 const CYCLIC_FWD: [[f64; 4]; 4] = [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 const CYCLIC_INV: [[f64; 4]; 4] = [[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
-const SKEW_AXIS: solidcore_record::Vec3 = solidcore_record::Vec3::new(1.0, 2.0, 3.0);
+const SKEW_AXIS: solidcraft_values::Vec3 = solidcraft_values::Vec3::new(1.0, 2.0, 3.0);
 const SKEW_ANGLE_RAD: f64 = 0.73;
 
 /// Retries a failed intersection in rigid local frames around `at`:
@@ -1188,7 +1162,7 @@ const SKEW_ANGLE_RAD: f64 = 0.73;
 pub(super) fn retry_reframed_intersect(
     ka: &solidcraft_kernel::Body,
     kb: &solidcraft_kernel::Body,
-    at: solidcore_record::Vec3,
+    at: solidcraft_values::Vec3,
     is_cancelled: &impl Fn() -> bool,
 ) -> ReframedIntersect {
     if is_cancelled() {
@@ -1198,12 +1172,12 @@ pub(super) fn retry_reframed_intersect(
         return ReframedIntersect::Failed;
     }
     let far = at.x.abs().max(at.y.abs()).max(at.z.abs()) > 1.0;
-    let shift = if far { at } else { solidcore_record::Vec3::ZERO };
+    let shift = if far { at } else { solidcraft_values::Vec3::ZERO };
     let shifted_pair = if far {
-        let Ok(ta) = solidcraft_kernel::transform(ka, -shift, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 0.0) else {
+        let Ok(ta) = solidcraft_kernel::transform(ka, -shift, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::Z, 0.0) else {
             return ReframedIntersect::Failed;
         };
-        let Ok(tb) = solidcraft_kernel::transform(kb, -shift, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 0.0) else {
+        let Ok(tb) = solidcraft_kernel::transform(kb, -shift, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::Z, 0.0) else {
             return ReframedIntersect::Failed;
         };
         match run_local_pair(&ta, &tb, shift, Ok, is_cancelled) {
@@ -1235,8 +1209,8 @@ pub(super) fn retry_reframed_intersect(
         return ReframedIntersect::Cancelled;
     }
     let (Ok(ra), Ok(rb)) = (
-        solidcraft_kernel::transform(base_a, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::ZERO, SKEW_AXIS, SKEW_ANGLE_RAD),
-        solidcraft_kernel::transform(base_b, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::ZERO, SKEW_AXIS, SKEW_ANGLE_RAD),
+        solidcraft_kernel::transform(base_a, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::ZERO, SKEW_AXIS, SKEW_ANGLE_RAD),
+        solidcraft_kernel::transform(base_b, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::ZERO, SKEW_AXIS, SKEW_ANGLE_RAD),
     ) else {
         return ReframedIntersect::Failed;
     };
@@ -1244,7 +1218,7 @@ pub(super) fn retry_reframed_intersect(
         &ra,
         &rb,
         shift,
-        |o| solidcraft_kernel::transform(&o, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::ZERO, SKEW_AXIS, -SKEW_ANGLE_RAD),
+        |o| solidcraft_kernel::transform(&o, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::ZERO, SKEW_AXIS, -SKEW_ANGLE_RAD),
         is_cancelled,
     )
 }
@@ -1255,7 +1229,7 @@ pub(super) fn retry_reframed_intersect(
 fn run_local_pair(
     a: &solidcraft_kernel::Body,
     b: &solidcraft_kernel::Body,
-    shift: solidcore_record::Vec3,
+    shift: solidcraft_values::Vec3,
     unrotate: impl Fn(solidcraft_kernel::Body) -> solidcraft_kernel::Result<solidcraft_kernel::Body>,
     is_cancelled: &impl Fn() -> bool,
 ) -> ReframedIntersect {
@@ -1293,14 +1267,14 @@ fn run_local_pair(
 fn intersect_shifted_overlap(
     ka: &solidcraft_kernel::Body,
     kb: &solidcraft_kernel::Body,
-    at: solidcore_record::Vec3,
+    at: solidcraft_values::Vec3,
     swap: bool,
 ) -> Option<solidcraft_kernel::MassMeasure> {
     if !at.is_finite() {
         return None;
     }
-    let ta = solidcraft_kernel::transform(ka, -at, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 0.0).ok()?;
-    let tb = solidcraft_kernel::transform(kb, -at, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 0.0).ok()?;
+    let ta = solidcraft_kernel::transform(ka, -at, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::Z, 0.0).ok()?;
+    let tb = solidcraft_kernel::transform(kb, -at, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::Z, 0.0).ok()?;
     let (first, second) = if swap { (&tb, &ta) } else { (&ta, &tb) };
     let overlap = run_intersect(first, second).ok()??;
     let mut m = solidcraft_kernel::measure_mass(&overlap).ok()?;
@@ -1314,7 +1288,7 @@ fn intersect_shifted_overlap(
 
 /// Center of the shared region of `a` and `b`, falling back to their exact bounding boxes when a
 /// display mesh is empty or incomplete.
-fn shared_center(a: &DistanceShape, b: &DistanceShape, ka: &solidcraft_kernel::Body, kb: &solidcraft_kernel::Body) -> solidcore_record::Vec3 {
+fn shared_center(a: &DistanceShape, b: &DistanceShape, ka: &solidcraft_kernel::Body, kb: &solidcraft_kernel::Body) -> solidcraft_values::Vec3 {
     let region = shared_region(a, b);
     if !region.is_empty() {
         return region.center();
@@ -1325,7 +1299,7 @@ fn shared_center(a: &DistanceShape, b: &DistanceShape, ka: &solidcraft_kernel::B
             return exact.center();
         }
     }
-    solidcore_record::Vec3::ZERO
+    solidcraft_values::Vec3::ZERO
 }
 
 /// The box where two bodies may share volume: where their boxes meet, grown by a margin.
@@ -1337,14 +1311,14 @@ fn shared_region(a: &DistanceShape, b: &DistanceShape) -> Aabb3 {
         return Aabb3::EMPTY;
     }
     let grow = 1.0 + 0.05 * min.dist(max);
-    let g = solidcore_record::Vec3::new(grow, grow, grow);
+    let g = solidcraft_values::Vec3::new(grow, grow, grow);
     Aabb3 { min: min - g, max: max + g }
 }
 
 /// [`solidcraft_kernel::measure_mass`] of `body` moved by `-at` and back: far from the origin, the
 /// centre of a thin part loses its precision (its moments are large numbers that nearly cancel).
-fn measure_near_origin(body: &solidcraft_kernel::Body, at: solidcore_record::Vec3) -> solidcraft_kernel::Result<solidcraft_kernel::MassMeasure> {
-    let moved = solidcraft_kernel::transform(body, -at, solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 0.0)?;
+fn measure_near_origin(body: &solidcraft_kernel::Body, at: solidcraft_values::Vec3) -> solidcraft_kernel::Result<solidcraft_kernel::MassMeasure> {
+    let moved = solidcraft_kernel::transform(body, -at, solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::Z, 0.0)?;
     let mut m = solidcraft_kernel::measure_mass(&moved)?;
     m.centroid += at;
     m.bbox = Aabb3 { min: m.bbox.min + at, max: m.bbox.max + at };

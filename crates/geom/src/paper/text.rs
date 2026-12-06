@@ -28,6 +28,7 @@
 //!
 //! Its fonts and its runs' glyphs and clusters count toward the scene's records.
 
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::ops::Range;
@@ -38,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use super::{Budget, Invalid, MAX_COORDINATE_MM, Result, Scene, pieces, require};
 use crate::EPS;
 use crate::prelude::*;
-use solidcore_record::{Loop2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Seg2, Vec2};
 
 /// The most glyphs a run may place: sketch text's 1000 characters, four glyphs each.
 pub const MAX_RUN_GLYPHS: usize = 4000;
@@ -142,6 +143,7 @@ pub struct FontGlyph {
 }
 
 /// One run of text in one font and one direction, laid out: writers place it as it is.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextRun {
@@ -150,6 +152,7 @@ pub struct TextRun {
     /// Millimetres per font unit.
     pub scale: f64,
     /// Where the baseline starts, in sheet millimetres.
+    #[serde_as(as = "Arr")]
     pub origin: Vec2,
     /// The baseline's direction, in radians anticlockwise from +x.
     pub angle: f64,

@@ -5,8 +5,8 @@ use solidcraft_geom::prelude::*;
 use std::f64::consts::PI;
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 
@@ -365,7 +365,7 @@ fn a_unified_thread_with_its_class_is_cut_at_the_middle_of_the_class() {
             let limits = solidcraft_doc::thread_forms::class_limits_mm("1/4-20 UNC", "2A", false).unwrap();
             assert!(((limits.major_min.unwrap() + limits.major_max.unwrap()) / 4.0 - crest).abs() < 1e-4, "{limits:?}");
             let g = solidcraft_doc::read_thread("1/4-20 UNC").unwrap().modelled_groove(false, Some("2A")).unwrap();
-            assert!((g.crest_r - crest).abs() < 1e-9, "{g:?}");
+            assert!((g.crest_r.mm() - crest).abs() < 1e-9, "{g:?}");
             let pitch_diameter = (0.2127 + 0.2164) * 25.4 / 2.0;
             let flat = p / 2.0 - (crest - pitch_diameter / 2.0) * 2.0 * 30f64.to_radians().tan();
             let turn = form_turn(p, flat, crest, 30.0, 30.0, 0.1876 * 25.4 / 2.0, crest, false);
@@ -609,7 +609,7 @@ fn tapped_thread_depth_rejects_invalid_or_excessive_values_atomically() {
 #[test]
 fn faceted_flange_thread_preserves_thin_crest_boundaries() {
     use crate::kernel;
-    use solidcore_record::{Plane, Vec2, Vec3};
+    use solidcraft_values::{Plane, Vec2, Vec3};
 
     let mut s = Session::default();
     let sample = crate::sample::samples().into_iter().find(|s| s.name == "Bolted Flange").unwrap();
@@ -1107,7 +1107,7 @@ fn a_thread_runs_down_to_a_shoulder_and_leaves_it_whole() {
 fn volume_between(s: &Session, b: &str, (z0, z1): (f64, f64), quadrant: Option<(bool, bool)>) -> f64 {
     let st = s.model.state();
     let mut part = st.body(b).unwrap().body.clone();
-    let on = |origin: Vec3, normal: Vec3| solidcore_record::Plane::from_normal(origin, normal.normalized().unwrap()).unwrap();
+    let on = |origin: Vec3, normal: Vec3| solidcraft_values::Plane::from_normal(origin, normal.normalized().unwrap()).unwrap();
     let z = Vec3::new(0.0, 0.0, 1.0);
     let mut cuts = vec![(on(Vec3::new(0.0, 0.0, z0), z), true), (on(Vec3::new(0.0, 0.0, z1), z), false)];
     if let Some((x, y)) = quadrant {
@@ -2338,7 +2338,7 @@ fn a_runout_fades_the_groove_out_before_the_shoulder() {
 
 #[test]
 fn a_saved_segmented_thread_flank_pick_does_not_select_a_different_face() {
-    use solidcore_record::brep::Surface;
+    use scx_surface::Surface;
 
     // Captured from the segmented build before continuous_flanks existed, including the old
     // groove-before-chamfer construction. Picks near both chamfered ends exercise its order.
@@ -2379,10 +2379,7 @@ fn a_saved_segmented_thread_flank_pick_does_not_select_a_different_face() {
                 let (face, point) = solidcraft_doc::naming::face_on_body(shaft, name, *pick).unwrap();
                 assert!(point.dist(*pick) < 0.01, "{tip}: {name} must stay on its original flank: {point:?}");
                 assert!(
-                    matches!(
-                        shaft.body.record().faces[face].surface,
-                        Surface::Spline { .. } | Surface::RationalSpline { .. } | Surface::Sweep { .. }
-                    ),
+                    matches!(shaft.body.face_exact(face), Some(Surface::Nurbs(_) | Surface::Procedural(_))),
                     "{tip}: {name} must not select a cylinder"
                 );
             }
@@ -2407,7 +2404,7 @@ fn a_saved_segmented_thread_flank_pick_does_not_select_a_different_face() {
 /// must not split either flank into separate faces for selection, meshing or STEP export.
 #[test]
 fn a_modelled_thread_keeps_each_flank_as_one_face() {
-    use solidcore_record::brep::Surface;
+    use scx_surface::Surface;
     // Include a partial final turn and a chamfered stock: neither may fragment the flanks.
     for (height, tip) in [(12.0, "none"), (12.345, "none"), (12.345, "both")] {
         let mut s = Session::default();
@@ -2417,17 +2414,8 @@ fn a_modelled_thread_keeps_each_flank_as_one_face() {
         let shaft = st.body("Shaft").unwrap();
         let body = &shaft.body;
         let mesh = body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.01)).unwrap();
-        let record = body.record();
-        let flanks: Vec<usize> = record
-            .faces
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| {
-                matches!(f.surface, Surface::Sweep { .. })
-                    || (f.nurbs.is_none() && matches!(f.surface, Surface::Spline { .. } | Surface::RationalSpline { .. }))
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let flanks: Vec<usize> =
+            (0..body.face_count()).filter(|&i| matches!(body.face_exact(i), Some(Surface::Nurbs(_) | Surface::Procedural(_)))).collect();
         assert_eq!(flanks.len(), 2, "one selectable face per flank, independent of the turn count");
         let names = solidcraft_doc::naming::face_names(shaft);
         let picks: Vec<_> = flanks
@@ -2445,10 +2433,7 @@ fn a_modelled_thread_keeps_each_flank_as_one_face() {
         for (name, point) in picks {
             let (face, found) = solidcraft_doc::naming::face_on_body(shaft, &name, point).unwrap();
             assert!(found.dist(point) < 1e-6, "the saved flank pick must remain on its named face: {name}");
-            assert!(matches!(
-                shaft.body.record().faces[face].surface,
-                Surface::Spline { .. } | Surface::RationalSpline { .. } | Surface::Sweep { .. }
-            ));
+            assert!(matches!(shaft.body.face_exact(face), Some(Surface::Nurbs(_) | Surface::Procedural(_))));
         }
     }
 }
@@ -2748,14 +2733,14 @@ fn a_tapped_hole_of_a_size_only_the_catalogue_lists_drills_the_handbooks_drill()
     use solidcraft_kernel::threads::{DrillClass, DrillTable, TapDrillFrom};
     // The kernel's handbook drill for classes 1B and 2B that leaves nearest 75% of thread (mm).
     let handbook = |designation: &str| -> f64 {
-        let table = TapDrillFrom::Table { table: DrillTable::Handbook };
+        let table = TapDrillFrom::Table(DrillTable::Handbook);
         solidcraft_kernel::threads::tap_drills(designation)
             .unwrap()
             .iter()
             .filter(|d| d.from == table)
             .filter_map(|d| {
                 let drill = d.drill.as_ref().filter(|t| t.class == DrillClass::B1And2B)?;
-                Some(((drill.percent_of_thread? - 75).abs(), d.diameter_mm))
+                Some(((drill.percent_of_thread? - 75).abs(), d.diameter.mm()))
             })
             .min_by_key(|(off, _)| *off)
             .map(|(_, mm)| mm)
@@ -4136,10 +4121,10 @@ fn a_stub_acme_thread_cuts_its_basic_groove() {
     for (got, want, what) in [
         (g.flank_lo, flank, "the -z flank"),
         (g.flank_hi, flank, "the +z flank"),
-        (g.crest_r, d / 2.0, "the crest radius"),
-        (g.crest_flat, flat, "the crest flat"),
-        (g.root_r, root, "the root radius"),
-        (g.basic_depth, h, "the basic depth"),
+        (g.crest_r.mm(), d / 2.0, "the crest radius"),
+        (g.crest_flat.mm(), flat, "the crest flat"),
+        (g.root_r.mm(), root, "the root radius"),
+        (g.basic_depth.mm(), h, "the basic depth"),
     ] {
         assert!((got - want).abs() < 1e-9, "{what}: {got}, the handbook's {want}");
     }

@@ -1,8 +1,8 @@
 use serde_json::Value;
-use solidcore_record::Vec2;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::ConstraintKind;
+use solidcraft_values::Vec2;
 
 use crate::Session;
 
@@ -206,7 +206,7 @@ fn curvature_polygon_arc_length_linear_diameter() {
     let sk = sketch(&s);
     let ai = sk.curve_index(&a).unwrap();
     let len = match sk.segs(ai)[0] {
-        solidcore_record::Seg2::Arc { radius, sweep, .. } => radius * sweep,
+        solidcraft_values::Seg2::Arc { radius, sweep, .. } => radius * sweep,
         _ => 0.0,
     };
     assert!((len - 20.0).abs() < 1e-6, "{len}");
@@ -2394,7 +2394,7 @@ fn an_arc_and_its_end_point_dimension_the_arc_length() {
     let arc_length = |s: &Session, a: &str| {
         let sk = sketch(s);
         match sk.segs(sk.curve_index(a).unwrap())[0] {
-            solidcore_record::Seg2::Arc { radius, sweep, .. } => radius * sweep.abs(),
+            solidcraft_values::Seg2::Arc { radius, sweep, .. } => radius * sweep.abs(),
             _ => f64::NAN,
         }
     };
@@ -3992,7 +3992,7 @@ fn symmetry_takes_two_points_and_an_origin_axis_from_the_selection() {
 #[test]
 fn constraints_project_preselected_external_edges_and_vertices() {
     use crate::Sel;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
 
     // A 40x30x20 box ([0..40] x [0..30] x [0..20]) with a sketch on its top face (z = 20) plus an
     // earlier reference sketch.

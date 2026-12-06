@@ -677,7 +677,7 @@ fn sweep_round_face(s: &mut Sweep) {
     use crate::round_face::{self, BandEdge, BandFace, End, Extent, Met, Round};
     use crate::seat::SeatFrame;
     use crate::tests::common::plane_of;
-    use cad_values::{Plane, Vec3};
+    use solidcraft_values::{Plane, Vec3};
 
     let v = |k: usize| Vec3::new(arg(k), arg(k + 1), arg(k + 2));
     let plain_frame = plane_of([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
@@ -751,7 +751,7 @@ fn sweep_refusals_and_bodies(s: &mut Sweep) {
     use crate::Refused;
     use crate::shaft_spline_data::{PlanRefusal as DataPlanRefusal, SeatFrame, SplineRefusal};
     use crate::tests::common::plane_of;
-    use cad_values::Vec3;
+    use solidcraft_values::Vec3;
 
     let body = solidcraft_kernel::route::cylinder(Vec3::ZERO, Vec3::Z, 10.0, 30.0).ok();
     let v = |k: usize| Vec3::new(arg(k), arg(k + 1), arg(k + 2));
@@ -829,7 +829,7 @@ fn sweep_seat_and_section(s: &mut Sweep) {
     use crate::seat::{self, RoundFace};
     use crate::section::{self, EndChamfer};
     use crate::tests::common::plane_of;
-    use cad_values::Vec3;
+    use solidcraft_values::Vec3;
 
     let v = |k: usize| Vec3::new(arg(k), arg(k + 1), arg(k + 2));
     let plain_frame = plane_of([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);

@@ -2,7 +2,7 @@
 
 use crate::hole_stacks_api::HoleStacksRefused;
 use crate::hole_stacks_data::{Options, Stacks};
-use solidcore_record::brep::Brep;
+use scx_brep::Brep;
 
 /// The hole stacks among `records`: every set of coaxial holes through two or more touching
 /// bodies, and the holes in no stack, shaped by `o`.
@@ -16,13 +16,13 @@ pub fn hole_stacks(records: &[&Brep], o: &Options) -> Result<Stacks, HoleStacksR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cad_values::Vec3;
+    use solidcraft_values::Vec3;
 
     #[test]
-    fn routed_hole_stacks_are_solidcores() {
+    fn routed_hole_stacks_are_the_ops() {
         let a = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 2.0)).unwrap();
         let b = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, 2.0), Vec3::new(10.0, 10.0, 4.0)).unwrap();
-        let records = [a.record(), b.record()];
+        let records = [a.scx().unwrap(), b.scx().unwrap()];
         let o = Options { touching: 0.1, axis_tolerance: 0.01, slots: true, diameters: Vec::new() };
         let routed = hole_stacks(&records, &o).unwrap();
         assert_eq!(routed, crate::ops::hole_stacks::hole_stacks(&records, &o).unwrap());

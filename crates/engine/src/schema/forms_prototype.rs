@@ -520,7 +520,10 @@ pub struct ValidationReply {
     pub shape: Option<CheckedShape>,
     pub fit: Option<SampledFit>,
     pub conversion: CheckResult,
+    /// The kernel's full check of the fitted body.
     pub record: CheckResult,
+    /// A second kernel's check: none runs in this build, so it is always not run (the name is kept
+    /// for the reply's readers).
     pub smlib: CheckResult,
     /// The fitted patches' seams; `None` until the fit converted.
     #[serde(default)]

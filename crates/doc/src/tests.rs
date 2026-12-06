@@ -1,7 +1,7 @@
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::Vec3Geom;
 use solidcraft_kernel::measure;
 use solidcraft_sketch::{ConstraintKind, Sketch};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::*;
 #[cfg(test)]
@@ -4331,8 +4331,8 @@ fn saved_partial_arc_conversion_rebuilds_and_reports_obsolete_wall_references() 
         Vec2::new(-4., 3.),
     ];
     let source = solidcraft_kernel::extrude_planar_regions(
-        &solidcore_record::Plane::XY,
-        &[solidcore_record::Region2 { outer: solidcore_record::Loop2::polygon(&outline), holes: vec![] }],
+        &solidcraft_values::Plane::XY,
+        &[solidcraft_values::Region2 { outer: solidcraft_values::Loop2::polygon(&outline), holes: vec![] }],
         0.,
         5.,
     )
@@ -4381,7 +4381,7 @@ fn saved_partial_arc_conversion_rebuilds_and_reports_obsolete_wall_references() 
         })
         .unwrap();
     let solidcraft_kernel::FaceSurface::Plane { normal, .. } = spot.surface.unwrap() else { panic!("planar wall") };
-    let plane = solidcore_record::Plane::from_normal(spot.point, normal.vec()).unwrap();
+    let plane = solidcraft_values::Plane::from_normal(spot.point, normal.vec()).unwrap();
     let sketch = doc
         .add_feature(
             FeatureKind::Sketch {
@@ -6739,6 +6739,7 @@ fn shared_records_in_feature_import_wire_format_digest_and_ptr_eq() {
         hidden: false,
         placement: None,
         brep: None,
+        scx: None,
         face_origin: Vec::new(),
         mesh: Some(solidcraft_kernel::RecordMesh {
             positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
@@ -7273,8 +7274,7 @@ fn box_vertices(doc: &Document) -> Vec<[f64; 3]> {
     assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results);
     let state = model.state();
     let body = state.bodies.first().expect("a body");
-    let record = solidcraft_kernel::brep_record(&body.body).expect("a B-rep record");
-    let mut v: Vec<[f64; 3]> = record.vertices.iter().map(|v| v.point).collect();
+    let mut v: Vec<[f64; 3]> = (0..body.body.vertex_count()).map(|i| body.body.vertex_point(i).unwrap()).map(|p| [p.x, p.y, p.z]).collect();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v
 }

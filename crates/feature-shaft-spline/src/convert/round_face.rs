@@ -1,63 +1,69 @@
-//! The round-face data of the record and the kernel's (`crate::round_face`), field for
-//! field: a seat goes to the kernel, the readings come back, and a body record's faces and edges go
+//! The round-face data of the body and the kernel's (`crate::round_face`), field for
+//! field: a seat goes to the kernel, the readings come back, and a body's faces and edges go
 //! to the kernel as the numbers its band reading takes.
 
 use crate::round_face as k;
-use cad_values::{Plane, Vec3};
-use solidcore_record::brep::{Brep, Curve, Loop, Surface};
+use scx_brep::{Brep, EdgeShape};
+use scx_curve::Curve;
+use scx_num::frame::{Frame, Sense};
+use scx_num::vector3d::Point3;
+use scx_surface::Surface;
+use solidcraft_kernel::scx::Ids;
+use solidcraft_values::{Plane, Vec3};
 
-/// A record frame as a plane.
-fn frame(f: &solidcore_record::brep::Frame) -> Plane {
-    Plane { origin: Vec3::from(f.origin), x: Vec3::from(f.x_axis), y: Vec3::from(f.y_axis) }
+fn point(p: Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
 }
 
-/// Edge `index` of `record` as the band reading takes it: its circle where its curve is one, a
-/// straight line where it is one, and its two ends where its vertices are found. An edge the
-/// record does not have comes as one with nothing known of it. No points along it: those are
-/// the body's to give.
+/// A frame as a plane, its y negated for a reversed sense (so the plane runs as the circle or
+/// cylinder does).
+fn frame(f: &Frame, sense: Sense) -> Plane {
+    let (x, y) = (*f.x(), *f.y());
+    let s = sense.sign();
+    Plane { origin: point(f.origin()), x: Vec3::new(x.x, x.y, x.z), y: Vec3::new(s * y.x, s * y.y, s * y.z) }
+}
+
+/// Edge `index` of the body (`brep` with its ids `ids`) as the band reading takes it: its circle
+/// where its curve is one, a straight line where it is one, and its two ends where its vertices
+/// are found. An edge the body does not have comes as one with nothing known of it. No points
+/// along it: those are the body's to give.
 #[must_use]
-pub fn band_edge(record: &Brep, index: usize) -> k::BandEdge {
-    let Some(edge) = record.edges.get(index) else {
+pub fn band_edge(brep: &Brep, ids: &Ids, index: usize) -> k::BandEdge {
+    let Some(edge) = ids.edges.get(index).and_then(|&e| brep.edge(e)) else {
         return k::BandEdge { index, ..k::BandEdge::default() };
     };
-    let point = |v: u32| {
-        let v = usize::try_from(v).ok()?;
-        record.vertices.get(v).map(|v| Vec3::from(v.point))
+    let curve = match edge.shape() {
+        EdgeShape::Curve { curve, .. } => Some(curve),
+        _ => None,
     };
-    let [a, b] = edge.vertices;
+    let [a, b] = edge.ends();
+    let end = |v| brep.vertex(v).map(|v| point(v.point()));
     k::BandEdge {
         index,
-        circle: match &edge.curve {
-            Curve::Circle { frame: f, radius } => Some(k::Round { frame: frame(f), radius: *radius }),
+        circle: match curve {
+            Some(Curve::Circle(c)) => Some(k::Round { frame: frame(c.frame(), c.sense()), radius: c.radius().mm() }),
             _ => None,
         },
-        line: matches!(edge.curve, Curve::Line { .. }),
-        ends: point(a).zip(point(b)).map(|(a, b)| [a, b]),
+        line: matches!(curve, Some(Curve::Line(_))),
+        ends: end(a).zip(end(b)).map(|(a, b)| [a, b]),
         points: Vec::new(),
     }
 }
 
-/// Every face of `record` as the band reading takes it: its cylinder where its surface is one,
-/// and every edge of its loops ([`band_edge`]).
+/// Every face of the body (`brep` with its ids `ids`), in the body's face order, as the band
+/// reading takes it: its cylinder where its surface is one, and every edge of its loops
+/// ([`band_edge`]).
 #[must_use]
-pub fn band_faces(record: &Brep) -> Vec<k::BandFace> {
-    record
-        .faces
+pub fn band_faces(brep: &Brep, ids: &Ids) -> Vec<k::BandFace> {
+    ids.faces
         .iter()
+        .filter_map(|&f| brep.face(f))
         .map(|f| k::BandFace {
-            cylinder: match &f.surface {
-                Surface::Cylinder { frame: c, radius } => Some(k::Round { frame: frame(c), radius: *radius }),
+            cylinder: match f.surface() {
+                Surface::Cylinder(c) => Some(k::Round { frame: frame(c.frame(), c.sense()), radius: c.radius().mm() }),
                 _ => None,
             },
-            edges: f
-                .loops
-                .iter()
-                .flat_map(|l| match l {
-                    Loop::Edges { edges } => edges.iter().map(|u| u.edge).collect::<Vec<u32>>(),
-                    Loop::Vertex { .. } => Vec::new(),
-                })
-                .map(|e| band_edge(record, usize::try_from(e).unwrap_or(usize::MAX)))
-                .collect(),
+            edges: f.uses().map(|u| band_edge(brep, ids, ids.edge_index(u.record().edge).unwrap_or(usize::MAX))).collect(),
         })
         .collect()
 }

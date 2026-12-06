@@ -11,7 +11,6 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use solidcore_record::Seg2;
 use solidcraft_doc::drawing::cutting_line::{ArrowSide, SectionKind};
 use solidcraft_doc::drawing::fold::Axonometry;
 use solidcraft_doc::drawing::view::{Beside, Diagonal, QuarterTurn, ViewPlace};
@@ -22,6 +21,7 @@ use solidcraft_geom::paper::line::LineGroup;
 use solidcraft_geom::paper::{MAX_DASH_MM, ObjectKind};
 use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_render::VisualStyle;
+use solidcraft_values::Seg2;
 
 use crate::drawing_view::{CHORD_MM, CHORD_RANGE, Stats};
 
@@ -1565,11 +1565,11 @@ pub enum LineSourceResult {
     Silhouette { face: usize },
 }
 
-impl From<solidcraft_kernel::hlr::Source> for LineSourceResult {
-    fn from(source: solidcraft_kernel::hlr::Source) -> Self {
+impl From<crate::drawing_view::Source> for LineSourceResult {
+    fn from(source: crate::drawing_view::Source) -> Self {
         match source {
-            solidcraft_kernel::hlr::Source::Edge { edge, tangent } => LineSourceResult::Edge { edge, tangent },
-            solidcraft_kernel::hlr::Source::Silhouette { face } => LineSourceResult::Silhouette { face },
+            crate::drawing_view::Source::Edge { edge, tangent } => LineSourceResult::Edge { edge, tangent },
+            crate::drawing_view::Source::Silhouette { face } => LineSourceResult::Silhouette { face },
         }
     }
 }

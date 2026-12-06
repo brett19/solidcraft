@@ -15,8 +15,8 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::{PI, TAU};
 
-use solidcore_record::Vec2;
 use solidcraft_sketch::{Analysis, Budget, ConstraintKind, CurveKind, Hold, Sketch, conic_rho_from_point};
+use solidcraft_values::Vec2;
 
 use super::{Ent, Left, counted_solve};
 

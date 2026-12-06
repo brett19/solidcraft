@@ -7,9 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_doc::Mat;
 use solidcraft_doc::drawing::thread_lines::ThreadStroke;
+/// Whether a piece of a line is seen: the cosmetic threads' type, so a thread pairs with the lines
+/// the view drew of its crest.
+pub use solidcraft_doc::drawing::thread_lines::Visibility;
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::paper::line::{LineGroup, LineKind};
 use solidcraft_geom::paper::{Dashes, Group, Item, MAX_RECORDS, ObjectKind};
@@ -17,7 +19,8 @@ use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_geom::{Aabb2, EPS, Similarity2};
 use solidcraft_kernel::PlanarPiece;
-use solidcraft_kernel::hlr::{self, Source, Visibility};
+use solidcraft_kernel::hlr;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use super::ShownSet;
 use super::exact::{self, Fallback, PreparedBodies};
@@ -33,6 +36,14 @@ pub const CHORD_RANGE: std::ops::RangeInclusive<f64> = 0.001..=1.0;
 /// The finest chord the mesh is asked for, in model millimetres: the view DXF's floor. There is no
 /// coarsest, so a small-scale view (below 1:100) keeps its chord on paper.
 pub const MIN_MODEL_CHORD_MM: f64 = 0.0001;
+
+/// What drew a line of a view: an edge of its body, by its index in the body's edge order, and
+/// whether it is a tangent edge; or the silhouette of a face, by its index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Edge { edge: usize, tangent: bool },
+    Silhouette { face: usize },
+}
 
 /// One source's lines in a view: a placed body's edge or silhouette.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,19 +145,11 @@ const ONE_NAME: &str = "two shown bodies have one name: the view can't tell thei
 /// bodies the exact lines need come from `prepared` when another view of `shown` prepared them, and
 /// stay there for the next.
 pub fn lines(s: &Session, shown: &ShownSet, frame: &ViewFrame, request: &LineRequest, prepared: &mut PreparedBodies, cmd: &str) -> Result<Lines> {
-    lines_with(s, shown, frame, request, &exact::options(), prepared, cmd)
+    lines_with(s, shown, frame, request, exact::WORK_BUDGET, prepared, cmd)
 }
 
-/// [`lines`], with `hlr`'s options `opts`.
-fn lines_with(
-    s: &Session,
-    shown: &ShownSet,
-    frame: &ViewFrame,
-    request: &LineRequest,
-    opts: &hlr::Options,
-    prepared: &mut PreparedBodies,
-    cmd: &str,
-) -> Result<Lines> {
+/// [`lines`], each `hlr` call doing `budget` work at most.
+fn lines_with(s: &Session, shown: &ShownSet, frame: &ViewFrame, request: &LineRequest, budget: u64, prepared: &mut PreparedBodies, cmd: &str) -> Result<Lines> {
     let chord_mm = request.chord_mm;
     let scale = frame.scale();
     let model_chord_mm = chord_mm / scale.factor();
@@ -165,7 +168,7 @@ fn lines_with(
     // The edges a view draws are the display mesh's, the same rule the mesh projection follows.
     let ask = Ask { tangent_edges: request.tangent_edges, sources: true, tangent_joins: true };
     let drawn =
-        exact::lines(&placed, shown, frame, request, opts, &|item| mesh_lines::drawn_edges(&item.body.body, &item.body.mesh(), ask), prepared)
+        exact::lines(&placed, shown, frame, request, budget, &|item| mesh_lines::drawn_edges(&item.body.body, &item.body.mesh(), ask), prepared)
             .ok_or_else(|| bad(cmd, refused(Refused::Cancelled)))?;
     let mut made = Made { uncertain: drawn.uncertain, split_edges: drawn.split.len(), ..Made::default() };
     let split: BTreeSet<(usize, usize)> = drawn.split.into_iter().collect();
@@ -479,7 +482,14 @@ fn exact_arcs(shown: &ShownSet, scene: &Scene, basis: &Plane, runs: &[(Owner, Ve
         let Some(body) = shown.bodies.get(first as usize).and_then(|b| shown.body(b)) else { continue };
         let edges: Vec<usize> = edges.into_iter().collect();
         let exact = body.body.planar_edges(basis, &edges);
-        let arcs = edges.iter().zip(exact).filter_map(|(edge, pieces)| one_arc(pieces.as_deref()?).map(|arc| (*edge, arc))).collect();
+        let arcs = edges
+            .iter()
+            .zip(exact)
+            .filter_map(|(edge, pieces)| {
+                let pieces = pieces?.iter().map(PlanarPiece::of).collect::<Option<Vec<_>>>()?;
+                one_arc(&pieces).map(|arc| (*edge, arc))
+            })
+            .collect();
         found.insert(key, (first, arcs));
     }
     let mut out = HashMap::new();
@@ -977,7 +987,7 @@ mod tests {
         (set, frame, request)
     }
 
-    /// A view past `hlr`'s budget (here a budget of one curve, for a block's twelve edges) draws
+    /// A view past `hlr`'s budget (here one unit of work, for a block's twelve edges) draws
     /// every body from the mesh, as before the exact lines, and says why: never a refusal the mesh
     /// path wouldn't give.
     #[test]
@@ -985,8 +995,7 @@ mod tests {
         let mut s = Session::default();
         run(&mut s, "solid.box", serde_json::json!({"length": 100, "width": 50, "height": 20, "body_name": "Block"}));
         let (set, frame, request) = asked(&s, solidcraft_geom::drawing_view::NamedView::IsoFrontRight, false);
-        let budget = hlr::Options { max_tracks: 1, ..exact::options() };
-        let refused = lines_with(&s, &set, &frame, &request, &budget, &mut PreparedBodies::default(), "test").unwrap();
+        let refused = lines_with(&s, &set, &frame, &request, 1, &mut PreparedBodies::default(), "test").unwrap();
         assert_eq!((refused.made.exact, refused.made.provenance()), (0, "mesh_projection"), "{:?}", refused.made);
         assert_eq!(refused.made.from_mesh, BTreeMap::from([(Fallback::Refused, 1)]));
         let mesh = meshed(&s, &set, &frame, &request, CHORD_MM, &|_| true, &mut PreparedBodies::default(), "test").unwrap();

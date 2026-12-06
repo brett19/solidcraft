@@ -3,7 +3,7 @@
 //! caps. The mutations and the check are `solidcraft_testkit`'s.
 
 use solidcraft_geom::Mesh;
-use solidcraft_kernel::api::record::{Vec2, Vec3};
+use solidcraft_values::{Vec2, Vec3};
 use solidcraft_testkit::{mutations, survives};
 
 fn cube() -> Mesh {
@@ -312,7 +312,7 @@ impl solidcraft_geom::paper::Pictures for Grey {
 fn paper_scenes_survive_mutation_into_svg() {
     use solidcraft_geom::Aabb2;
     use solidcraft_geom::paper::{Dashes, Group, Item, ObjectKind, Picture, Scene};
-    use solidcraft_kernel::api::record::{Loop2, Region2, Seg2, Vec2};
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
     let p = Vec2::new;
     let border = Loop2::polygon(&[p(20.0, 10.0), p(410.0, 10.0), p(410.0, 287.0), p(20.0, 287.0)]);
     let dashes = || Dashes { lengths_mm: vec![4.2, 1.05, 0.5, 1.05], phase_mm: 0.5 };
@@ -344,7 +344,7 @@ fn paper_scenes_survive_mutation_into_svg() {
 fn paper_scenes_with_clips_survive_mutation() {
     use solidcraft_geom::Aabb2;
     use solidcraft_geom::paper::{Clip, Group, Item, ObjectKind, Picture, Scene};
-    use solidcraft_kernel::api::record::{Seg2, Vec2};
+    use solidcraft_values::{Seg2, Vec2};
     let p = Vec2::new;
     let clips = [(0x5a5, Clip::Rect { min: p(180.0, 90.0), max: p(220.0, 130.0) }), (0x5a6, Clip::Circle { center: p(200.0, 110.0), radius: 25.0 })];
     for (seed, clip) in clips {
@@ -374,7 +374,7 @@ fn paper_scenes_with_clips_survive_mutation() {
 fn paper_scenes_survive_mutation_into_png() {
     use solidcraft_geom::Aabb2;
     use solidcraft_geom::paper::{Dashes, Group, Item, ObjectKind, Picture, Scene};
-    use solidcraft_kernel::api::record::{Loop2, Region2, Seg2, Vec2};
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
     let p = Vec2::new;
     let border = Loop2::polygon(&[p(20.0, 10.0), p(410.0, 10.0), p(410.0, 287.0), p(20.0, 287.0)]);
     let dashes = || Dashes { lengths_mm: vec![4.2, 1.05, 0.5, 1.05], phase_mm: 0.5 };
@@ -409,7 +409,7 @@ fn paper_scenes_survive_mutation_into_png() {
 fn paper_scenes_survive_mutation_into_pdf() {
     use solidcraft_geom::Aabb2;
     use solidcraft_geom::paper::{Dashes, Group, Item, ObjectKind, Picture, Scene};
-    use solidcraft_kernel::api::record::{Loop2, Region2, Seg2, Vec2};
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
     let p = Vec2::new;
     let border = Loop2::polygon(&[p(20.0, 10.0), p(410.0, 10.0), p(410.0, 287.0), p(20.0, 287.0)]);
     let dashes = Dashes { lengths_mm: vec![4.2, 1.05, 0.5, 1.05], phase_mm: 0.5 };

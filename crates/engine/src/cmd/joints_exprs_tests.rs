@@ -2,7 +2,7 @@
 
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::tests::{occ, place, run};
 use crate::Session;

@@ -5,7 +5,7 @@
 //! evenly (every n-th point). The points are kept relative to the first one, in single precision.
 
 use solidcraft_doc::point_cloud::{MAX_COORD, MAX_POINTS};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{IoError, Result};
 

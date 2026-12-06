@@ -15,12 +15,13 @@
 //! those that still disagree are reported.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Plane, Vec3};
 use solidcraft_geom::Aabb3;
+use solidcraft_values::{Plane, Vec3};
 
 use solidcraft_sketch::linalg;
 
@@ -87,27 +88,34 @@ impl AxisRef {
 
 /// One face of a between-faces pair: its persistent name and a pick in component coordinates
 /// to distinguish copies of the same face.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FacePick {
+    #[serde_as(as = "Arr")]
     pub pick: Vec3,
     pub face: String,
 }
 
 /// Where a joint origin sits on a component's geometry (component coordinates).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Snap {
     /// An explicit frame (origin, z axis, x axis).
     Frame {
+        #[serde_as(as = "Arr")]
         origin: Vec3,
+        #[serde_as(as = "Arr")]
         z: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde_as(as = "Option<Arr>")]
         x: Option<Vec3>,
     },
     /// The centre of the planar face nearest `pick`, z along its outward normal. `face` is the
     /// face's persistent name: when it names a planar face, that face's own plane and centre are
     /// taken (the pick only tells the pieces of a split face apart).
     FaceCenter {
+        #[serde_as(as = "Arr")]
         pick: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<String>,
@@ -122,6 +130,7 @@ pub enum Snap {
     /// end stays the same when the design changes; without it (or when neither end has that
     /// face any more), the end nearer `pick` along the axis.
     CircleCenter {
+        #[serde_as(as = "Arr")]
         pick: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<String>,
@@ -135,6 +144,7 @@ pub enum Snap {
     /// edge `corner` names (`joints_edge.rs`). `edge` and `face` are the persistent names of the
     /// edge and the face (found first); `pick` is a point on the edge as it was picked.
     Edge {
+        #[serde_as(as = "Arr")]
         pick: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edge: Option<String>,
@@ -150,10 +160,13 @@ pub enum Snap {
     /// A point, z along `z` (default +Z) and x toward `x` laid square to z (default: one chosen
     /// from z alone).
     Point {
+        #[serde_as(as = "Arr")]
         point: Vec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde_as(as = "Option<Arr>")]
         z: Option<Vec3>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde_as(as = "Option<Arr>")]
         x: Option<Vec3>,
     },
     /// A plane (the root's origin planes, a construction plane feature, or a placement's origin
@@ -162,6 +175,7 @@ pub enum Snap {
     Plane {
         plane: Box<PlaneRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde_as(as = "Option<Arr>")]
         pick: Option<Vec3>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<XRef>,
@@ -185,6 +199,7 @@ pub enum Snap {
     Axis {
         axis: Box<AxisRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde_as(as = "Option<Arr>")]
         pick: Option<Vec3>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<XRef>,
@@ -203,13 +218,14 @@ pub enum Snap {
 
 /// The z of an edge origin that isn't its face's normal (component coordinates); its x follows
 /// from z alone, as a point origin's does.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EdgeAxis {
     /// Along a straight edge, the way this points: a hinge on the edge turns about it as it moves.
-    Along(Vec3),
+    Along(#[serde_as(as = "Arr")] Vec3),
     /// This direction.
-    Fixed(Vec3),
+    Fixed(#[serde_as(as = "Arr")] Vec3),
 }
 
 impl EdgeAxis {
@@ -222,11 +238,12 @@ impl EdgeAxis {
 
 /// What sets a joint origin's x axis (its turn about z): a direction, or a face found by its
 /// persistent name, so a round origin keeps its turn when the design changes.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum XRef {
     /// A direction (component coordinates); its part square to z is taken.
-    Dir(Vec3),
+    Dir(#[serde_as(as = "Arr")] Vec3),
     Reference {
         reference: AlignmentRef,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -245,6 +262,7 @@ pub enum XRef {
     Face {
         face: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde_as(as = "Option<Arr>")]
         pick: Option<Vec3>,
     },
 }
@@ -280,13 +298,15 @@ impl<'de> Deserialize<'de> for XRef {
             let p: Planar = serde_json::from_value(value).map_err(D::Error::custom)?;
             return Ok(Self::Planar { planar_face: p.planar_face, reverse: p.reverse });
         }
+        #[serde_with::serde_as]
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Legacy {
-            Dir(Vec3),
+            Dir(#[serde_as(as = "Arr")] Vec3),
             Face {
                 face: String,
                 #[serde(default)]
+                #[serde_as(as = "Option<Arr>")]
                 pick: Option<Vec3>,
             },
         }

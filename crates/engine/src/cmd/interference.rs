@@ -265,7 +265,7 @@ pub(super) fn interference(s: &mut Session, p: &Value) -> Result<Value> {
         |h| (h.overlap.a.as_str(), h.overlap.b.as_str()),
         ignore_engaged,
         &mut thread_engagements,
-    );
+    )?;
     let reply = InterferenceResult {
         count: hits.len(),
         thread_engagements,
@@ -419,9 +419,9 @@ pub(crate) fn measure_overlap(
     let at = match (a.exact_bounds(), b.exact_bounds()) {
         (Ok(ea), Ok(eb)) => {
             let exact = ea.intersection(&eb);
-            if exact.is_empty() { solidcore_record::Vec3::ZERO } else { exact.center() }
+            if exact.is_empty() { solidcraft_values::Vec3::ZERO } else { exact.center() }
         }
-        _ => solidcore_record::Vec3::ZERO,
+        _ => solidcraft_values::Vec3::ZERO,
     };
     let is_cancelled = || should_stop() || solidcraft_kernel::watch::current().is_some_and(|w| w.cancelled());
     resolve_overlap_with_reframed(
@@ -660,7 +660,7 @@ fn unchecked_overlap_invalid(m: &solidcraft_kernel::MassMeasure, a: &Body, b: &B
 fn whole_body_overlap_contradicted(
     volume: f64,
     bbox: &Aabb3,
-    centroid: solidcore_record::Vec3,
+    centroid: solidcraft_values::Vec3,
     (va, vb): (f64, f64),
     a: &Body,
     b: &Body,
@@ -678,7 +678,7 @@ fn whole_body_overlap_contradicted(
         return None;
     }
     let inner_classes = inner.classify_points(&candidates).ok()?;
-    let interior: Vec<solidcore_record::Vec3> =
+    let interior: Vec<solidcraft_values::Vec3> =
         candidates.into_iter().zip(inner_classes).filter_map(|(p, c)| (c == solidcraft_kernel::PointClass::Inside).then_some(p)).collect();
     if interior.is_empty() {
         return None;
@@ -697,9 +697,9 @@ fn whole_body_overlap_contradicted(
 
 /// Candidate interior probe points for [`whole_body_overlap_contradicted`]: the overlap centroid,
 /// the bounding-box center, and axial/diagonal quarter-offsets inside `bbox`.
-fn whole_body_sample_points(bbox: &Aabb3, centroid: solidcore_record::Vec3) -> Vec<solidcore_record::Vec3> {
+fn whole_body_sample_points(bbox: &Aabb3, centroid: solidcraft_values::Vec3) -> Vec<solidcraft_values::Vec3> {
     let mut out = Vec::with_capacity(16);
-    let push = |out: &mut Vec<solidcore_record::Vec3>, p: solidcore_record::Vec3| {
+    let push = |out: &mut Vec<solidcraft_values::Vec3>, p: solidcraft_values::Vec3| {
         if p.is_finite()
             && !out.iter().any(|q| {
                 let d = *q - p;
@@ -717,19 +717,19 @@ fn whole_body_sample_points(bbox: &Aabb3, centroid: solidcore_record::Vec3) -> V
         let q = bbox.size() * 0.25;
         push(&mut out, center);
         for d in [
-            solidcore_record::Vec3::new(q.x, 0.0, 0.0),
-            solidcore_record::Vec3::new(-q.x, 0.0, 0.0),
-            solidcore_record::Vec3::new(0.0, q.y, 0.0),
-            solidcore_record::Vec3::new(0.0, -q.y, 0.0),
-            solidcore_record::Vec3::new(0.0, 0.0, q.z),
-            solidcore_record::Vec3::new(0.0, 0.0, -q.z),
+            solidcraft_values::Vec3::new(q.x, 0.0, 0.0),
+            solidcraft_values::Vec3::new(-q.x, 0.0, 0.0),
+            solidcraft_values::Vec3::new(0.0, q.y, 0.0),
+            solidcraft_values::Vec3::new(0.0, -q.y, 0.0),
+            solidcraft_values::Vec3::new(0.0, 0.0, q.z),
+            solidcraft_values::Vec3::new(0.0, 0.0, -q.z),
         ] {
             push(&mut out, center + d);
         }
         for sx in [-1.0, 1.0] {
             for sy in [-1.0, 1.0] {
                 for sz in [-1.0, 1.0] {
-                    push(&mut out, solidcore_record::Vec3::new(center.x + sx * q.x, center.y + sy * q.y, center.z + sz * q.z));
+                    push(&mut out, solidcraft_values::Vec3::new(center.x + sx * q.x, center.y + sy * q.y, center.z + sz * q.z));
                 }
             }
         }

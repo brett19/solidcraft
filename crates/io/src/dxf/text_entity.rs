@@ -1,7 +1,7 @@
 //! TEXT and MTEXT adapter over the real parsed Ent. No parser or glyph layout.
 //! Registration and the production call remain with the parent dxf module owner.
 
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::text_value::{decode_mtext_values, decode_text_value};
 use super::{Ent, MAX_WORK, layered_array_budget, layered_number, layered_required, layered_text};
@@ -148,7 +148,7 @@ pub(super) fn read_text_entity(
     }
     let Placement { source, horizontal, vertical, angle_deg } = if mtext { mtext_placement(entity)? } else { text_placement(entity)? };
     let at = super::scale_point(source, k);
-    if !at.is_finite() || solidcraft_kernel::dxf::import::collapsed_coordinate(source, at) {
+    if !at.is_finite() || ((source.x != 0.0 && at.x == 0.0) || (source.y != 0.0 && at.y == 0.0)) {
         return Err(invalid("nonfinite or collapsed scaled insertion point"));
     }
     let raw_height = required(entity, 40)?;

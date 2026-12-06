@@ -7,7 +7,7 @@ use solidcraft_doc::pbr_appearance::PbrParameters;
 use solidcraft_doc::render_optics::OpticalMaterial;
 use solidcraft_doc::{FeatureKind, Model, Operation, point_expr};
 use solidcraft_geom::Vec3Geom;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 fn model(body_count: usize) -> (Document, Model) {
     let mut doc = Document::new("GLB box");

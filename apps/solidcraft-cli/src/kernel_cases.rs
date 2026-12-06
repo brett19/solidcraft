@@ -10,9 +10,9 @@ use solidcraft_engine::geom::prelude::*;
 use crate::oracle::{ABS_FRAC, Checks, REL_TOL, totals, v3};
 use crate::{read_json, recipe};
 
-/// The kernel the cases run on: solidcore, the only one.
+/// The kernel the cases run on: scx, the only one.
 fn kernel() -> String {
-    "solidcore".into()
+    solidcraft_engine::kernel::scx::NAME.into()
 }
 
 /// How many cases a chain of `base` recipes may go through (a ladder case builds on the one
@@ -63,10 +63,10 @@ const MESH_TOL: f64 = 0.01;
 /// A mesh's edges used by one triangle only (open) and by more than two (over-shared). Vertices
 /// closer than `weld` (mm) are one vertex: a mesh repeats a vertex for each face, and faces
 /// meeting at an edge may place it a rounding error apart.
-fn open_edges(positions: &[solidcraft_engine::kernel::api::record::Vec3], triangles: &[[u32; 3]], weld: f64) -> (usize, usize) {
+fn open_edges(positions: &[solidcraft_engine::kernel::api::Vec3], triangles: &[[u32; 3]], weld: f64) -> (usize, usize) {
     use std::collections::HashMap;
     let weld = if weld.is_finite() && weld > 0.0 { weld } else { 1e-4 };
-    let cell = |p: &solidcraft_engine::kernel::api::record::Vec3| [p.x, p.y, p.z].map(|x| (x / weld).floor() as i64);
+    let cell = |p: &solidcraft_engine::kernel::api::Vec3| [p.x, p.y, p.z].map(|x| (x / weld).floor() as i64);
     // Union-find over positions, joining each vertex with any within `weld` in the 27 cells round it.
     let mut parent: Vec<usize> = (0..positions.len()).collect();
     fn find(parent: &mut [usize], mut i: usize) -> usize {
@@ -126,7 +126,7 @@ const SEAM_ANGLE_DEG: f64 = 1.0;
 /// the patch's boundary, where its neighbours' own G1 seams end and no surface is G2 to both),
 /// with how many seams and stations clear there were. An error where the seams can't be measured.
 fn curvature_jumps(body: &solidcraft_engine::kernel::Body, near: [f64; 3], within: f64, clear: f64) -> Result<Value, String> {
-    use solidcraft_engine::kernel::api::record::Vec3;
+    use solidcraft_engine::kernel::api::Vec3;
     let tol =
         solidcraft_engine::kernel::ContinuityTolerances { gap_mm: 1e-3, angle_deg: SEAM_ANGLE_DEG, curvature_per_mm: 0.0, ..Default::default() };
     let report = solidcraft_engine::kernel::seam_diagnostics(body, &[], SEAM_SAMPLES, tol).map_err(|e| e.to_string())?;
@@ -183,7 +183,7 @@ fn continuity_seams(b: &solidcraft_engine::doc::ModelBody, edges: &Value) -> Res
     if let Some(points) = edges.as_array() {
         let picks = points
             .iter()
-            .map(|p| v3(p).map(|[x, y, z]| solidcraft_engine::kernel::EdgePick::Point(solidcraft_engine::kernel::api::record::Vec3::new(x, y, z))))
+            .map(|p| v3(p).map(|[x, y, z]| solidcraft_engine::kernel::EdgePick::Point(solidcraft_engine::kernel::api::Vec3::new(x, y, z))))
             .collect::<Option<Vec<_>>>()
             .ok_or("continuity `edges` points must each be [x,y,z]")?;
         let picked = solidcraft_engine::kernel::pick_edges(&b.body, &picks).map_err(|e| e.to_string())?;
@@ -478,44 +478,57 @@ fn output_checks(c: &mut Checks, want: &Value, out: &str, results: &[Value], rel
     }
 }
 
-/// The word a `surface_types` check names a face's surface by, as the record holds it: an
-/// analytic kind, `ball_patch` (a corner's patch on a sphere), `bspline` (a B-spline or NURBS
-/// surface), `revolution` (a revolved curve) or `blend` (a round by its definition, on its net).
-fn surface_word(s: &solidcraft_engine::kernel::api::record::brep::Surface) -> &'static str {
-    use solidcraft_engine::kernel::api::record::brep::Surface as S;
+/// The word a `surface_types` check names a face's surface by: an analytic kind, `bspline` (a
+/// B-spline or NURBS surface), `revolution`, `extrusion`, `sweep`, `blend` or `offset` (a
+/// procedural surface by its definition, on its net).
+fn surface_word(s: &scx_surface::Surface) -> &'static str {
+    use scx_surface::Surface as S;
+    use scx_surface::Definition as D;
     match s {
-        S::Plane { .. } | S::PlaneThrough { .. } => "plane",
-        S::Cylinder { .. } => "cylinder",
-        S::Cone { .. } => "cone",
-        S::Sphere { .. } => "sphere",
-        S::BallPatch { .. } => "ball_patch",
-        S::Torus { .. } => "torus",
-        S::Spline { .. } | S::RationalSpline { .. } => "bspline",
-        S::PlacedRevolution { .. } => "revolution",
-        S::Blend { .. } => "blend",
-        S::Sweep { .. } => "sweep",
+        S::Plane(_) => "plane",
+        S::Cylinder(_) => "cylinder",
+        S::Cone(_) => "cone",
+        S::Sphere(_) => "sphere",
+        S::Torus(_) => "torus",
+        S::Nurbs(_) => "bspline",
+        S::Procedural(p) => match p.definition() {
+            D::Revolution(_) => "revolution",
+            D::Extrusion(_) => "extrusion",
+            D::Sweep(_) => "sweep",
+            D::Blend(_) => "blend",
+            D::Offset(_) => "offset",
+            _ => "procedural",
+        },
+        _ => "other",
     }
 }
 
-/// A B-spline face's two directions as `[degree, spans]` (spans: the distinct knot intervals of
+/// A B-spline net's two directions as `[degree, spans]` (spans: the distinct knot intervals of
 /// the modelled range), the lower first, so a surface parameterised the other way round reads the
-/// same. `None` for a surface that is not a B-spline. A blend face is read on its net, its NURBS
-/// form.
-fn spline_shape(s: &solidcraft_engine::kernel::api::record::brep::Surface) -> Option<[[u64; 2]; 2]> {
-    use solidcraft_engine::kernel::api::record::brep::Surface as S;
-    let (u, v, nu, nv) = match s {
-        S::Spline { u_knots, v_knots, points } => (u_knots, v_knots, points.len(), points.first().map_or(0, Vec::len)),
-        S::RationalSpline { u_knots, v_knots, homogeneous } => (u_knots, v_knots, homogeneous.len(), homogeneous.first().map_or(0, Vec::len)),
-        _ => return None,
-    };
-    let dir = |k: &[f64], n: usize| -> Option<[u64; 2]> {
-        let p = k.len().checked_sub(n + 1)?;
+/// same.
+fn net_shape(net: &scx_nurbs_surface::NurbsSurface<3>) -> Option<[[u64; 2]; 2]> {
+    use scx_nurbs_surface::ParamAxis;
+    let dir = |axis: ParamAxis| -> Option<[u64; 2]> {
+        let k = net.knots(axis);
+        let p = net.degree(axis);
+        let n = k.len().checked_sub(p + 1)?;
         let inner = k.get(p..=n)?;
         let spans = inner.windows(2).filter(|w| w[1] > w[0]).count();
         Some([p as u64, spans as u64])
     };
-    let (a, b) = (dir(u, nu)?, dir(v, nv)?);
+    let (a, b) = (dir(ParamAxis::U)?, dir(ParamAxis::V)?);
     Some(if a <= b { [a, b] } else { [b, a] })
+}
+
+/// [`net_shape`] of a face's surface: a NURBS surface's own net, and a blend's or a sweep's net,
+/// its NURBS form. `None` for any other surface.
+fn spline_shape(s: &scx_surface::Surface) -> Option<[[u64; 2]; 2]> {
+    use scx_surface::Definition as D;
+    match s {
+        scx_surface::Surface::Nurbs(net) => net_shape(net),
+        scx_surface::Surface::Procedural(p) if matches!(p.definition(), D::Blend(_) | D::Sweep(_)) => p.exact_net().and_then(net_shape),
+        _ => None,
+    }
 }
 
 /// The `splines` check: every B-spline face of the bodies matches one entry of `want` and every
@@ -557,7 +570,7 @@ const CONSTRUCT_DIR_TOL: f64 = 1e-6;
 /// parallel to `normal` (either way) and which passes within `tol` of `through`. An axis or plane
 /// is graded as the line or plane it is, never by the origin it happens to keep.
 fn check_construction(s: &solidcraft_engine::Session, want: &Value, tol: f64, c: &mut Checks) {
-    use solidcraft_engine::kernel::api::record::Vec3;
+    use solidcraft_engine::kernel::api::Vec3;
     use solidcraft_engine::view::{construction_axes, construction_planes, construction_points};
     let Some(named) = want.as_object() else {
         c.push("construction", json!("`construction` must map names to {point} | {axis} | {plane}"), json!("an object"), false);
@@ -661,34 +674,8 @@ fn flat_pattern_checks(c: &mut Checks, want: &Value, results: &[Value], rel: f64
     }
 }
 
-/// [`check_case_in`], and with `export` the case's corpus entry written under it
-/// ([`crate::kernel_cases_export`]).
-fn check_case(
-    dir: &str,
-    dumps: Option<&std::path::Path>,
-    validation: solidcraft_engine::kernel::Validation,
-    export: Option<&std::path::Path>,
-) -> Value {
-    let mut capture = export.map(|_| crate::kernel_cases_export::Capture::default());
-    let out = check_case_in(dir, dumps, validation, capture.as_mut());
-    if let (Some(root), Some(capture)) = (export, capture)
-        && let Err(e) = crate::kernel_cases_export::write(root, dir, &out, capture)
-    {
-        let mut out = out;
-        out["export_error"] = json!(e);
-        return out;
-    }
-    out
-}
-
-/// One case run and graded. With `capture`, the kernel operations its commands make are traced
-/// and kept there with the bodies the case ends with.
-fn check_case_in(
-    dir: &str,
-    dumps: Option<&std::path::Path>,
-    validation: solidcraft_engine::kernel::Validation,
-    mut capture: Option<&mut crate::kernel_cases_export::Capture>,
-) -> Value {
+/// One case run and graded.
+fn check_case(dir: &str, validation: solidcraft_engine::kernel::Validation) -> Value {
     let (area, name) = case_name(dir);
     let mut out = json!({"case": name, "area": area, "kernel": kernel()});
     let want = match read_json(&format!("{dir}/expected.json")) {
@@ -729,31 +716,10 @@ fn check_case_in(
     let outcome = want["outcome"].as_str().unwrap_or("solid");
     let refused = outcome == "refused";
     let may_refuse = refused || outcome == "solid_or_refused";
-    // The kernel calls that fail in this case leave their inputs in its own folder.
-    if let Some(root) = dumps {
-        let folder = root.join(format!("{area}-{name}"));
-        if let Err(e) = std::fs::create_dir_all(&folder) {
-            out["status"] = json!("fail");
-            out["error"] = json!(format!("--dumps: {}: {e}", folder.display()));
-            return out;
-        }
-        solidcraft_engine::kernel::smlib_dump_dir(Some(&folder));
-    }
     let mut s = solidcraft_engine::Session::default();
     s.set_validation(validation);
     let clock = std::time::Instant::now();
-    if capture.is_some() {
-        solidcraft_engine::kernel::smlib_trace::start();
-    }
     let ran = s.run_script(&commands);
-    // The trace ends with the commands: grading reads the bodies through the kernel too.
-    if let Some(c) = &mut capture {
-        c.events = solidcraft_engine::kernel::smlib_trace::finish();
-        c.ran = Some(match &ran {
-            Ok(_) => s.world_state().map(|w| w.bodies.iter().map(|b| (b.name.clone(), b.body.record().clone())).collect()).map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
-        });
-    }
     // The commands' own time, without process start or grading: the ladder's timing golden.
     out["seconds"] = json!(clock.elapsed().as_secs_f64());
     let answers = match (ran, may_refuse) {
@@ -815,18 +781,13 @@ fn check_case_in(
     // hold them: for `surface_types`, `splines` and `boundary_edges`.
     let (mut kinds, mut spline_faces, mut boundary) = (std::collections::BTreeSet::new(), Vec::new(), 0u64);
     for b in &world.bodies {
-        let record = b.body.record();
-        for f in &record.faces {
-            kinds.insert(surface_word(&f.surface));
-            // A blend's or a sweep's net is its NURBS form: the spline check reads its degrees there.
-            let net = match &f.surface {
-                solidcraft_engine::kernel::api::record::brep::Surface::Blend { .. }
-                | solidcraft_engine::kernel::api::record::brep::Surface::Sweep { .. } => f.nurbs.as_ref(),
-                _ => None,
-            };
-            spline_faces.extend(spline_shape(net.unwrap_or(&f.surface)));
+        for f in 0..b.body.face_count() {
+            let Some(surface) = b.body.face_exact(f) else { continue };
+            kinds.insert(surface_word(&surface));
+            spline_faces.extend(spline_shape(&surface));
         }
-        boundary += record.edges.iter().filter(|e| e.uses.len() == 1).count() as u64;
+        let topology = b.body.topology();
+        boundary += (0..b.body.edge_count()).filter(|&e| topology.edge_faces(e).len() == 1).count() as u64;
     }
     for b in &world.bodies {
         let m = match solidcraft_engine::kernel::measure(&b.body) {
@@ -896,16 +857,7 @@ fn check_case_in(
                 c.push("shells", json!(format!("{}: {}", b.name, m.shells)), json!(1), m.shells == 1);
             }
             let v = solidcraft_engine::kernel::validity(&b.body);
-            c.push("record_valid", json!(v.record.clone().err().unwrap_or_else(|| "ok".into())), json!("ok"), v.record.is_ok());
-            match &v.smlib {
-                Some(solidcraft_engine::kernel::SmlibCheck::Valid) => c.push("smlib_check", json!("ok"), json!("ok"), true),
-                Some(solidcraft_engine::kernel::SmlibCheck::Invalid(e)) => c.push("smlib_check", json!(e), json!("ok"), false),
-                // No verdict: the record can't be built in SMLib yet. Shown, not graded.
-                Some(solidcraft_engine::kernel::SmlibCheck::NotSupported(e)) => {
-                    c.push("smlib_check", json!(format!("no verdict: {e}")), json!("ok"), true)
-                }
-                None => {}
-            }
+            c.push("scx_check", json!(v.check.clone().err().unwrap_or_else(|| "ok".into())), json!("ok"), v.check.is_ok());
         }
     }
     let got = totals(&json!({"bodies": bodies}));
@@ -1032,10 +984,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if dirs.is_empty() {
         return Err("kernel-cases: give one or more case directories (each with recipe.json and expected.json)".into());
     }
-    // `--dumps=DIR`: each case's failing SMLib calls leave their inputs in DIR/<area>-<case>.
-    let dumps = args.iter().find_map(|a| a.strip_prefix("--dumps=")).map(std::path::PathBuf::from);
-    if dumps.as_ref().is_some_and(|d| d.as_os_str().is_empty()) {
-        return Err("kernel-cases: --dumps= needs a folder".into());
+    // `--dumps=DIR` (failing kernel calls' inputs) and `--export=DIR` (each case's traced kernel
+    // operations and input records) were solidcore's: scx neither dumps nor traces its calls.
+    if args.iter().any(|a| a.starts_with("--dumps=")) {
+        return Err("kernel-cases: --dumps is not available: the scx kernel leaves no dumps of failing calls".into());
+    }
+    if args.iter().any(|a| a.starts_with("--export=")) {
+        return Err("kernel-cases: --export is not available: the scx kernel does not trace its operations".into());
     }
     // `--validation=MODE`: the cases' features are checked under MODE (each_step, each_feature,
     // off; default each_feature, the app's default).
@@ -1051,16 +1006,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("off") => solidcraft_engine::kernel::rigor::follow_designs(),
         Some(m) => return Err(format!("kernel-cases: --certify= must be on or off, not `{m}`")),
     }
-    // `--export=DIR`: each case's kernel operations, their input records and its expected values
-    // go to DIR/<area>/<case>.json, the corpus for solidcore's rig.
-    let export = args.iter().find_map(|a| a.strip_prefix("--export=")).map(std::path::PathBuf::from);
-    if export.as_ref().is_some_and(|d| d.as_os_str().is_empty()) {
-        return Err("kernel-cases: --export= needs a folder".into());
-    }
-    let results: Vec<Value> = dirs.iter().map(|d| check_case(d, dumps.as_deref(), validation, export.as_deref())).collect();
-    if dumps.is_some() {
-        solidcraft_engine::kernel::smlib_dump_dir(None);
-    }
+    let results: Vec<Value> = dirs.iter().map(|d| check_case(d, validation)).collect();
     report(args, &results);
     failures(&results).map_or(Ok(()), Err)
 }
@@ -1107,17 +1053,18 @@ mod tests {
     /// either order of directions, spans only where given, and every face must be accounted for.
     #[test]
     fn splines_match_degrees_and_spans_in_either_order() {
-        use solidcraft_engine::kernel::api::record::brep::Surface;
-        let knots = |p: usize, spans: usize| -> Vec<f64> {
+        use scx_surface::Surface;
+        let knots = |p: usize, spans: usize| -> scx_nurbs::KnotVector {
             let mut k = vec![0.0; p + 1];
             k.extend((1..spans).map(|i| i as f64));
             k.extend(vec![spans as f64; p + 1]);
-            k
+            scx_nurbs::KnotVector::new(p, k).unwrap()
         };
-        let face = |pu: usize, su: usize, pv: usize, sv: usize| Surface::Spline {
-            u_knots: knots(pu, su),
-            v_knots: knots(pv, sv),
-            points: vec![vec![[0.0; 3]; pv + sv]; pu + su],
+        let face = |pu: usize, su: usize, pv: usize, sv: usize| {
+            let (nu, nv) = (pu + su, pv + sv);
+            let points = (0..nu * nv).map(|i| [(i / nv) as f64, (i % nv) as f64, 0.0]).collect();
+            let net = scx_nurbs_surface::Net::new(nu, nv, points).unwrap();
+            Surface::Nurbs(std::sync::Arc::new(scx_nurbs_surface::NurbsSurface::new(knots(pu, su), knots(pv, sv), net, None).unwrap()))
         };
         let faces: Vec<_> = [face(3, 4, 3, 3), face(1, 1, 1, 1)].iter().filter_map(spline_shape).collect();
         assert_eq!(faces[0], [[3, 3], [3, 4]]);
@@ -1128,7 +1075,7 @@ mod tests {
         assert!(!ok(json!([{"degree": [3, 3]}])), "a face left over");
         assert!(!ok(json!([{"degree": [3, 3]}, {"degree": [1, 1]}, {"degree": [1, 1]}])), "an entry with no face");
         assert!(splines_match(&faces, &json!([{"spans": [1, 1]}])).is_err());
-        assert_eq!(spline_shape(&Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] }), None);
+        assert_eq!(spline_shape(&Surface::Plane(scx_surface::Plane::new(scx_num::frame::Frame::WORLD))), None);
         assert_eq!(surface_word(&face(1, 1, 1, 1)), "bspline");
     }
 

@@ -1,6 +1,7 @@
 use crate::vec::{Bounds, Vec3Ops};
-use cad_values::Vec3;
 use serde::{Deserialize, Serialize};
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
 /// Column-major 4×4 matrix.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -342,9 +343,12 @@ impl SignedAxis {
 }
 
 /// The saved form of a [`ViewFrame`]: its two vectors.
+#[serde_with::serde_as]
 #[derive(Serialize, Deserialize)]
 struct WireFrame {
+    #[serde_as(as = "Arr")]
     front: Vec3,
+    #[serde_as(as = "Arr")]
     top: Vec3,
 }
 
@@ -367,9 +371,12 @@ pub fn frame_or_none<'de, D>(d: D) -> Result<Option<ViewFrame>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
+    #[serde_with::serde_as]
     #[derive(Deserialize)]
     struct Saved {
+        #[serde_as(as = "Arr")]
         front: Vec3,
+        #[serde_as(as = "Arr")]
         top: Vec3,
     }
     let exact = |v: Vec3| nearest_axis(v) == Some(v);
@@ -462,8 +469,10 @@ impl ViewFrame {
 /// Orbit camera around `target`. Yaw and pitch are about the up axis (Z, or Y for a Y-up
 /// world): with Y up, the front view looks along −Z and the top view down −Y. A design's own
 /// [`ViewFrame`] takes the place of the up axis.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
+    #[serde_as(as = "Arr")]
     pub target: Vec3,
     /// Rotation about Z; 0 = looking along +Y (from the front).
     pub yaw: f64,

@@ -1,7 +1,9 @@
 //! What the model cache is keyed by. `SOLIDCRAFT_EVALUATION_SOURCE`: the digest of the source a
 //! design's model is computed from: the `doc` crate and every workspace crate it is built from,
-//! the vendored kernel, the patched dependencies, the locked versions of all others, the
-//! workspace's build settings and the cache's own reader. A cache is only the result of evaluating
+//! the patched dependencies, the locked versions of all others, the workspace's build settings
+//! and the cache's own reader. The scx kernel lives outside this repository (path dependencies at
+//! `../scx`), so its source is not hashed here: the cache identity carries `scx_epoch::KEY`, the
+//! digest scx keeps of its own kernel source (src/design/native_cache.rs). A cache is only the result of evaluating
 //! its design when that source computed it, and an update that changed none of it (only the
 //! interface, the commands or the other file formats, or the version number) computes the same
 //! model. Without `.git` (Docker, Nix or a source archive), the same inputs are hashed from disk;
@@ -36,8 +38,8 @@ pub(crate) const EVALUATION_CRATES: &[&str] = &[
     "geom",
     "math",
     "profile",
-    "smlib",
     "sketch",
+    "values",
     "kernel",
     "kernel/services",
     "kernel-api",
@@ -58,24 +60,14 @@ pub(crate) const EVALUATION_CRATES: &[&str] = &[
 ];
 /// The other files the saved model depends on, relative to the workspace root.
 pub(crate) const EVALUATION_FILES: &[&str] = &["crates/io/build.rs", "crates/io/src/design/native_cache.rs", ".cargo/config.toml"];
-/// The committed trees whose every file computes models, hashed as one tree id each: the vendored
-/// kernel, so any change under `solidcore/` invalidates the models the old kernel computed.
-pub(crate) const EVALUATION_TREES: &[&str] = &["solidcore"];
-/// What under `vendor/` does not compute models: notes, and the interface's renderer. The kernel is
-/// not under `vendor/`; it is `solidcore/`, in [`EVALUATION_TREES`].
+/// What under `vendor/` does not compute models: notes, and the interface's renderer.
 pub(crate) const VENDOR_OUTSIDE: &[&str] = &["README.md", "egui-wgpu"];
-/// What under `solidcore/` is not compiled into the kernel: the site, its plans and reports, its
-/// fixtures and the tests and goldens that read them, and the rest of its repository's own files.
-/// A commit there computes the same model, so it does not invalidate a cache. Matched against the
-/// path's first segment, or as a directory anywhere in it ([`DIRECTORY_OUTSIDE`]).
-const SOLIDCORE_OUTSIDE: &[&str] = &["docs", "plan", "fixtures", "harness", "scripts", "site", "reports", "bench", ".github", "assets"];
-/// Test-only directories under a crate: `tests/`, `benches/`, `examples/` and the goldens' own
-/// crate. They are never built into a design's model.
+/// Test-only directories under a crate: `tests/`, `benches/`, `examples/` and `goldens/`. They
+/// are never built into a design's model, so the working tree's changes to them are not watched.
 const DIRECTORY_OUTSIDE: &[&str] = &["tests", "benches", "examples", "goldens"];
 
 fn evaluation_paths() -> Vec<String> {
     let mut paths: Vec<String> = EVALUATION_CRATES.iter().map(|c| format!("crates/{c}")).collect();
-    paths.extend(EVALUATION_TREES.iter().map(|t| (*t).to_string()));
     paths.extend(EVALUATION_FILES.iter().map(|f| (*f).to_string()));
     paths
 }
@@ -290,19 +282,6 @@ fn workspace_settings(manifest: &str) -> String {
     kept.join("\n")
 }
 
-/// Whether `path` — after `solidcore/` — is compiled into the kernel: the tests, the goldens'
-/// fixtures and the repository's own files are not.
-fn solidcore_evaluated(path: &str) -> bool {
-    let first = path.split('/').next().unwrap_or(path);
-    if SOLIDCORE_OUTSIDE.contains(&first) {
-        return false;
-    }
-    let mut dirs = path.split('/');
-    dirs.next();
-    dirs.next_back();
-    !dirs.any(|d| DIRECTORY_OUTSIDE.contains(&d))
-}
-
 /// What in the working tree computes models, relative to the workspace root: the build script
 /// reruns when any of it changes, and its uncommitted changes are part of the git digest.
 pub(crate) fn watched(root: &Path) -> Vec<String> {
@@ -325,31 +304,7 @@ pub(crate) fn watched(root: &Path) -> Vec<String> {
         }
     }
     paths.extend(EVALUATION_FILES.iter().map(|f| (*f).to_string()));
-
-    let solidcore_crates = root.join("solidcore/crates");
-    if let Some(crates) = sorted_dir(&solidcore_crates) {
-        let mut added = false;
-        for (krate, krate_path) in crates {
-            if krate.starts_with('.') || DIRECTORY_OUTSIDE.contains(&krate.as_str()) {
-                continue;
-            }
-            if let Some(sub_entries) = sorted_dir(&krate_path) {
-                for (name, _) in sub_entries {
-                    if !name.starts_with('.') && !DIRECTORY_OUTSIDE.contains(&name.as_str()) {
-                        paths.push(format!("solidcore/crates/{krate}/{name}"));
-                        added = true;
-                    }
-                }
-            }
-        }
-        if !added {
-            paths.push("solidcore/crates".into());
-        }
-    } else {
-        paths.push("solidcore/crates".into());
-    }
-
-    paths.extend(["solidcore/Cargo.toml", "solidcore/Cargo.lock", "vendor", "Cargo.lock", "Cargo.toml"].map(String::from));
+    paths.extend(["vendor", "Cargo.lock", "Cargo.toml"].map(String::from));
     paths.sort();
     paths.dedup();
     paths
@@ -438,11 +393,9 @@ pub(crate) fn evaluation_source(root: &Path) -> Option<String> {
             let (kind, id) = (meta.nth(1)?, meta.next()?);
             Some((id.to_string(), if kind == "blob" { file.to_string() } else { format!("{file} {kind}") }))
         });
-        // The vendored kernel's tree: every file that computes models, not the repository's own;
         // `vendor/`: every entry but the notes and the interface's renderer.
         let outside = parsed.as_ref().is_some_and(|(_, file)| {
-            EVALUATION_TREES.iter().any(|t| file.strip_prefix(&format!("{t}/")).is_some_and(|rest| !solidcore_evaluated(rest)))
-                || file.strip_prefix("vendor/").is_some_and(|rest| VENDOR_OUTSIDE.contains(&rest.split('/').next().unwrap_or(rest)))
+            file.strip_prefix("vendor/").is_some_and(|rest| VENDOR_OUTSIDE.contains(&rest.split('/').next().unwrap_or(rest)))
         });
         if !outside {
             files.push((record, parsed));

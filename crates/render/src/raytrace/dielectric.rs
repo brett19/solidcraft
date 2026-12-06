@@ -3,7 +3,7 @@
 use super::{Bounds, Result, TraceError, Triangle, unit};
 use crate::{ProductScene, job::DielectricOptions};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 pub const MAX_OVERRIDES: usize = 8;
 pub const MAX_BOUNDARIES: u8 = 8;

@@ -5,7 +5,7 @@ use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::MeshGeom;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 use solidcraft_sketch::{CurveKind, Sketch};
 
 use crate::{EngineError, Session};
@@ -162,7 +162,7 @@ fn a_quarter_circle_as_a_rational_quadratic_is_the_analytic_circle() {
     }
     assert!(poly[0].dist(Vec2::new(2.0, 0.0)) < 1e-12 && poly[poly.len() - 1].dist(Vec2::new(0.0, 2.0)) < 1e-12);
     let pieces = sk.exact_pieces(ci);
-    assert!(matches!(pieces[..], [solidcraft_kernel::api::record::Seg2::Conic { .. }]), "{pieces:?}");
+    assert!(matches!(pieces[..], [solidcraft_values::Seg2::Conic { .. }]), "{pieces:?}");
 }
 
 #[test]

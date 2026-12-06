@@ -7,7 +7,7 @@ use solidcraft_engine::Sel;
 use solidcraft_engine::doc::face_anchor::plane_face_anchor;
 use solidcraft_engine::doc::{EmbossFace, FaceAttachmentStatus, FeatureKind, PlaneRef, mat_inverse};
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_kernel::api::record::{Plane, Vec3};
+use solidcraft_kernel::api::{Plane, Vec3};
 
 use crate::SolveApp;
 use crate::ui_kit;

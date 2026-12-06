@@ -4,9 +4,9 @@
 
 use std::cell::Cell;
 
-use cad_values::{Seg2, Vec2, Vec3};
 use solidcraft_geom::{Aabb3, Bvh};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Seg2, Vec2, Vec3};
 
 use crate::paper_gaps;
 use solidcraft_geom::paper::{MAX_COORDINATE_MM, MAX_SIDE_MM};

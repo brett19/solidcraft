@@ -8,8 +8,9 @@
 //! here computes.
 
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use cad_values::{Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Region2, Seg2, Vec2, Vec3};
 
 pub use solidcraft_math::{Rigid2, Rigid3};
 
@@ -95,10 +96,13 @@ pub enum Surface {
 /// Where a joint lies on one of its panels: a straight line in the panel's parameters, through
 /// `origin` along the unit `dir`. The two anchors of a joint are the same line on the sheet,
 /// with the same origin and direction, and the `a` panel's material lies on the left of it.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
     pub panel: usize,
+    #[serde_as(as = "Arr")]
     pub origin: Vec2,
+    #[serde_as(as = "Arr")]
     pub dir: Vec2,
 }
 
@@ -127,10 +131,12 @@ pub enum JointKind {
 /// panels' surfaces. At every point of the edge each panel is cut back from it, square to it on
 /// its own surface, by as much as its lap asks there: so a rip between two planes, round a
 /// roll's rim or along a curve across a cone is the one operation.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rip {
     /// The edge on each panel `(a, b)`, in its parameters: the same points of it, in order from
     /// the joint's start (its anchors' origin) to its end. Two make a straight edge.
+    #[serde_as(as = "(Vec<Arr>, Vec<Arr>)")]
     pub edges: (Vec<Vec2>, Vec<Vec2>),
     /// The edge on each panel `(a, b)` exactly, where its source knows it: lines, circular arcs
     /// and free-form spans in the panel's parameters, end to end from the joint's start to its
@@ -184,6 +190,7 @@ pub struct Bend {
 
 /// What is cut at one end of a bend's zone, from both its panels alike. Reliefs are the bend's,
 /// never drawn on its panels: they move with its radius, its thickness and its ends.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Relief {
     /// Nothing: past the end each panel keeps or trims its material as its tail says, so a kept
@@ -215,7 +222,11 @@ pub enum Relief {
     /// in the bend's frame at its `a` anchor (`x` along the joint, `y` toward the material, `z`
     /// toward the `b` panel), `normal` toward the bend's side; a lap or a free-form rip will
     /// part the panels along other surfaces.
-    Tear { normal: Vec3, offset: f64 },
+    Tear {
+        #[serde_as(as = "Arr")]
+        normal: Vec3,
+        offset: f64,
+    },
 }
 
 /// The line the anchors mark.

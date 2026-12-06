@@ -1,8 +1,7 @@
 //! Imports kept as B-rep records instead of STEP text: what a file read through cadmpeg's neutral
-//! model (CADIR, `solidcore_cadir`) becomes. Each body is the record the reader assembled, with
-//! the faces of the file it came from and where it goes; the bodies are made from the records as
-//! a STEP import makes them from the records its reader assembles (SMLib takes each one as given,
-//! [`super::parallel`]), so both kinds of import give the same bodies for the same solid.
+//! model (CADIR) becomes. Each body is scx's record of the body the reader made (or, in designs
+//! saved before scx, solidcore's JSON record, opened by `scx_import_sc`), with the faces of the
+//! file it came from and where it goes.
 //!
 //! The records are saved in the design: it reopens without the original file, as a STEP import
 //! does. They come back from a file, so they are checked as hostile input before any is used.
@@ -11,9 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::brep::Brep;
-
-use super::parallel::{Part, placed, record_part, workers};
+use super::part::{Part, legacy_part, placed, scx_part, workers};
 use super::{ImportIssue, ImportReport, ImportedBody, IssueKind, LeftOut, M4, StepImport, StepNode};
 use crate::{Body, KernelError, Result};
 
@@ -45,9 +42,8 @@ pub struct ImportRecords {
     /// The program that wrote the file, when it says.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub system: String,
-    /// Records already canonicalised by SolidCraft's own kernel (such as a linked design's
-    /// evaluated bodies): validated structurally and geometrically and restored directly with
-    /// [`crate::Body::from_record`] without an SMLib round-trip, keeping exact face numbering.
+    /// Records of SolidCraft's own bodies (such as a linked design's evaluated bodies), kept with
+    /// their face numbering.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native: bool,
     /// Lazily computed hash, byte length and SHA-256 of the serialised JSON form.
@@ -178,9 +174,15 @@ pub struct RecordBody {
     /// Where the record goes (column-major 4 × 4, millimetres), when not where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<M4>,
-    /// The record, in its own coordinates; none for a copy ([`RecordBody::copy_of`]).
+    /// A body solidcore saved, as its JSON record, in its own coordinates: read by
+    /// `scx_import_sc`. Only designs saved before scx hold one; none for a copy
+    /// ([`RecordBody::copy_of`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brep: Option<Brep>,
+    pub brep: Option<serde_json::Value>,
+    /// The body as scx's text record ([`scx_record::write_text`], [`scx_record_text`]), in its
+    /// own coordinates; none for a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scx: Option<String>,
     /// The file's face of each of the record's faces (an index the file's reader names it by);
     /// none for a copy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -242,11 +244,9 @@ const MAX_MESH_VERTICES: usize = 1_000_000;
 /// Most triangles of a mesh kept as a record.
 const MAX_MESH_TRIANGLES: usize = 2_000_000;
 
-/// The pcurves an importer gives the shared assembly stage for edge uses with no closed form:
-/// SMLib's own, as a STEP import's are. Readers outside the kernel (cadmpeg's neutral model, in
-/// `solidcraft-io`) pass this, so only the kernel uses SMLib.
-pub fn import_trims() -> &'static (dyn solidcore_ops::pcurve::Trims + Sync) {
-    &solidcraft_smlib::pcurves::SmlibImportTrims
+/// A body's scx text record, for [`RecordBody::scx`].
+pub fn scx_record_text(body: &crate::Body) -> Result<String> {
+    super::part::scx_text(body)
 }
 
 /// The bodies an import kept as records makes, with its tree and warnings: what a STEP import
@@ -287,8 +287,7 @@ pub(crate) fn records_import_with_workers(records: &ImportRecords, workers: usiz
         });
     }
     // Pass 1: build every distinct original body (`copy_of.is_none()`) in parallel.
-    let native = records.native;
-    let build_part = |r: &RecordBody| if native { native_part_of(r) } else { part_of(r) };
+    let build_part = |r: &RecordBody| part_of(r);
     let original_jobs: Vec<(usize, &RecordBody)> = records.bodies.iter().enumerate().filter(|(_, r)| r.copy_of.is_none()).collect();
     let built_originals: Vec<std::result::Result<Part, String>> = if original_jobs.len() > 1 && workers > 1 {
         let made = crate::par::map_on_threads(&original_jobs, workers.min(original_jobs.len()), |(_, r)| {
@@ -371,7 +370,7 @@ pub(crate) fn records_import_with_workers(records: &ImportRecords, workers: usiz
         placed_bodies[k] = Some(res);
     }
 
-    // A body SMLib refuses is left out, as a STEP import leaves out a solid it cannot make, and
+    // A body the kernel refuses is left out, as a STEP import leaves out a solid it cannot make, and
     // the others still come in: `kept[k]` is where record body `k` is among the bodies made.
     let mut kept = vec![None; records.bodies.len()];
     // The parts counted among the import's solids.
@@ -528,7 +527,7 @@ pub fn records_import_shared_with_workers(records: &ImportRecords, workers: usiz
 
 /// Build [`SharedRecords`] and its ready [`StepImport`] directly from SolidCraft's own evaluated
 /// B-rep bodies (e.g. a linked design), registering the import in the recent-reads cache so the
-/// timeline evaluates it without re-parsing or re-importing through SMLib.
+/// timeline evaluates it without re-parsing or re-importing it.
 ///
 /// The records' streaming digest (hash, byte length, SHA-256) is populated eagerly without
 /// allocating a full serialised JSON string.
@@ -544,16 +543,16 @@ pub fn records_from_bodies(root_name: &str, bodies: &[NativeRecordBody<'_>]) -> 
     let mut solids = 0usize;
     for (k, entry) in bodies.iter().enumerate() {
         entry.body.require_brep("linked design body")?;
-        let brep = entry.body.record().clone();
-        let face_count = brep.faces.len();
+        let text = super::part::scx_text(entry.body)?;
+        let face_count = entry.body.face_count();
         let face_origin: Vec<u64> = (0..face_count as u64).collect();
-        let sheet = brep.regions.len() <= 1 || entry.body.is_surface();
+        let sheet = !super::part::closed(entry.body.scx()?);
         let color = entry.body.color().map(|c| c.map(unit));
         let paint = entry.body.paint().cloned();
         let item = k as u64 + 1;
         let sources: Vec<_> =
             face_origin.iter().map(|f| Some(crate::FaceSource::Imported { item, face: f + 1, payload_sha256: None, producer: None })).collect();
-        let body = crate::Body::from_record(brep.clone())?.with_color(color).with_face_sources(Some(Arc::new(sources)));
+        let body = entry.body.clone().without_history().with_color(color).with_face_sources(Some(Arc::new(sources)));
         let body = match &paint {
             Some(paint) => body.with_paint(Some(body_paint(paint, &face_origin))),
             None => body,
@@ -569,7 +568,8 @@ pub fn records_from_bodies(root_name: &str, bodies: &[NativeRecordBody<'_>]) -> 
             paint,
             hidden: false,
             placement: None,
-            brep: Some(brep),
+            brep: None,
+            scx: Some(text),
             face_origin: face_origin.clone(),
             mesh: None,
             copy_of: None,
@@ -724,40 +724,15 @@ fn unit(x: f32) -> f32 {
     if x.is_finite() { x.clamp(0.0, 1.0) } else { 1.0 }
 }
 
-/// Validate a record body from a file before turning it into a [`Part`]: structural checks and
-/// geometric agreement run identically whether or not `native` is set.
-fn checked_record_brep(r: &RecordBody) -> std::result::Result<&Brep, String> {
-    let brep = r.brep.as_ref().ok_or("no record")?;
-    if r.face_origin.len() != brep.faces.len() {
-        return Err(format!("{} face origins for {} faces", r.face_origin.len(), brep.faces.len()));
-    }
-    solidcore_ops::record_check::validate(brep).map_err(|e| format!("the record is invalid: {e}"))?;
-    solidcore_ops::record_check::agreement(brep).map_err(|e| format!("the record's geometry disagrees: {e}"))?;
-    Ok(brep)
-}
-
-/// A native SolidCraft record restored directly without an SMLib round-trip, keeping exact face
-/// numbering. Records from a file are still hostile input and pass structural and geometric checks.
-fn native_part_of(r: &RecordBody) -> std::result::Result<Part, String> {
-    if let (None, Some(mesh)) = (&r.brep, &r.mesh) {
-        return mesh_part(mesh);
-    }
-    let brep = checked_record_brep(r)?;
-    let body = crate::Body::from_record(brep.clone()).map_err(|e| e.to_string())?;
-    let sheet = r.sheet || brep.regions.len() <= 1 || body.is_surface();
-    Ok(Part { body, closed: !sheet, file_faces: r.face_origin.len(), face_origin: r.face_origin.clone(), refused: None, split_edges: 0 })
-}
-
-/// The body SMLib makes of one record, checked first: a record from a file is hostile input.
+/// The body made of one record: a record from a file is hostile input, checked before use.
 fn part_of(r: &RecordBody) -> std::result::Result<Part, String> {
-    if let (None, Some(mesh)) = (&r.brep, &r.mesh) {
-        return mesh_part(mesh);
+    // A sheet is what its record is, whatever the file says.
+    match (&r.scx, &r.brep, &r.mesh) {
+        (Some(text), _, _) => scx_part(text, &r.face_origin, r.sheet),
+        (None, Some(record), _) => legacy_part(record, &r.face_origin, r.sheet),
+        (None, None, Some(mesh)) => mesh_part(mesh),
+        (None, None, None) => Err("no record".into()),
     }
-    let brep = checked_record_brep(r)?;
-    // A sheet is what its record is, whatever the file says: no bounded region but the
-    // infinite one's.
-    let sheet = r.sheet || brep.regions.len() <= 1;
-    record_part(brep, &r.face_origin, sheet).map_err(|f| f.msg)
 }
 
 /// The mesh body of a body kept as triangles, checked first: no more vertices and triangles than
@@ -773,14 +748,14 @@ fn mesh_part(mesh: &RecordMesh) -> std::result::Result<Part, String> {
         if p.iter().any(|x| !(x.abs() < 1e9)) {
             return Err("a mesh vertex that is not finite or is too far out".into());
         }
-        positions.push(solidcore_record::Vec3::new(p[0], p[1], p[2]));
+        positions.push(solidcraft_values::Vec3::new(p[0], p[1], p[2]));
     }
     if mesh.triangles.iter().flatten().any(|&i| usize::try_from(i).map_or(true, |i| i >= nv)) {
         return Err("a mesh triangle that names a vertex the mesh does not have".into());
     }
     let body = crate::mesh_body(&positions, &mesh.triangles).map_err(|e| e.to_string())?;
     let closed = body.is_closed_mesh();
-    Ok(Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None, split_edges: 0 })
+    Ok(Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None })
 }
 
 /// The part of body `k`, a copy of body `j`: `j`'s, which must be an earlier original that

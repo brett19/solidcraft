@@ -2,9 +2,9 @@
 //! 40 mm wide with an 8 mm rise, radius 29 mm, extruded 30 mm) and on a box's top, each piece's
 //! area against its closed form.
 use crate::*;
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::bspline::HPoint;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const R: f64 = 29.0;
@@ -31,10 +31,9 @@ fn sheet() -> Body {
     s
 }
 
-/// Each face's area by SMLib's integration, smallest first.
+/// Each face's exact area, smallest first.
 fn areas(b: &Body) -> Vec<f64> {
-    let form = b.ops_body().unwrap();
-    let mut a: Vec<f64> = (0..b.face_count()).map(|f| form.0.face_area(&form.1, f, 1e-9).unwrap()).collect();
+    let mut a: Vec<f64> = (0..b.face_count()).map(|f| b.face_area(f).unwrap().unwrap()).collect();
     a.sort_by(f64::total_cmp);
     a
 }
@@ -126,8 +125,7 @@ fn a_closed_circle_cuts_a_disc_out_of_a_top() {
     assert_eq!(split.face_count(), 7);
     let pieces: Vec<usize> = (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).collect();
     assert_eq!(pieces.len(), 2);
-    let form = split.ops_body().unwrap();
-    let mut a: Vec<(f64, usize)> = pieces.iter().map(|f| (form.0.face_area(&form.1, *f, 1e-9).unwrap(), *f)).collect();
+    let mut a: Vec<(f64, usize)> = pieces.iter().map(|f| (split.face_area(*f).unwrap().unwrap(), *f)).collect();
     a.sort_by(|x, y| x.0.total_cmp(&y.0));
     assert!(rel(a[0].0, 25.0 * PI) < 1e-6 && rel(a[1].0, 1200.0 - 25.0 * PI) < 1e-6, "{a:?}");
     let sides = split_piece_sides(&split, &[a[0].1, a[1].1], &tool).unwrap();
@@ -147,8 +145,7 @@ fn a_small_closed_circle_is_inside_either_way_round() {
         let tool = curves3d_tool(&b, &[top], vec![circle], None).unwrap();
         let (split, from) = split_faces_with_map(&b, &[top], &tool).unwrap();
         let pieces: Vec<usize> = (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).collect();
-        let form = split.ops_body().unwrap();
-        let mut a: Vec<(f64, usize)> = pieces.iter().map(|f| (form.0.face_area(&form.1, *f, 1e-12).unwrap(), *f)).collect();
+        let mut a: Vec<(f64, usize)> = pieces.iter().map(|f| (split.face_area(*f).unwrap().unwrap(), *f)).collect();
         a.sort_by(|x, y| x.0.total_cmp(&y.0));
         assert_eq!(a.len(), 2, "{angle}: {a:?}");
         assert!(rel(a[0].0, 0.005 * 0.005 * PI) < 1e-6, "{angle}: {a:?}");
@@ -171,8 +168,7 @@ fn a_loop_crossing_itself_along_the_sweep_names_no_inside() {
     let tool = curves3d_tool(&b, &[top], vec![bow], Some(Vec3::Z)).unwrap();
     let (split, from) = split_faces_with_map(&b, &[top], &tool).unwrap();
     let pieces: Vec<usize> = (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).collect();
-    let form = split.ops_body().unwrap();
-    let mut a: Vec<(f64, usize)> = pieces.iter().map(|f| (form.0.face_area(&form.1, *f, 1e-9).unwrap(), *f)).collect();
+    let mut a: Vec<(f64, usize)> = pieces.iter().map(|f| (split.face_area(*f).unwrap().unwrap(), *f)).collect();
     a.sort_by(|x, y| x.0.total_cmp(&y.0));
     assert_eq!(a.len(), 3, "{a:?}");
     assert!(rel(a[0].0, 100.0) < 1e-6 && rel(a[1].0, 100.0) < 1e-6 && rel(a[2].0, 1000.0) < 1e-6, "{a:?}");
@@ -193,8 +189,7 @@ fn a_steep_line_runs_on_across_the_sweep() {
     let tool = curves3d_tool(&b, &[top], vec![steep], Some(Vec3::Z)).unwrap();
     let (split, from) = split_faces_with_map(&b, &[top], &tool).unwrap();
     assert_eq!(split.face_count(), 7);
-    let form = split.ops_body().unwrap();
-    let a: Vec<f64> = (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).map(|f| form.0.face_area(&form.1, f, 1e-9).unwrap()).collect();
+    let a: Vec<f64> = (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).map(|f| split.face_area(f).unwrap().unwrap()).collect();
     assert_eq!(a.len(), 2, "{a:?}");
     assert!(a.iter().all(|x| rel(*x, 600.0) < 1e-6), "{a:?}");
 }
@@ -212,9 +207,8 @@ fn a_clockwise_open_arc_runs_on_along_its_travel() {
     let tool = curves3d_tool(&b, &[top], vec![arc], None).unwrap();
     let (split, from) = split_faces_with_map(&b, &[top], &tool).unwrap();
     assert_eq!(split.face_count(), 7);
-    let form = split.ops_body().unwrap();
     let mut a: Vec<f64> =
-        (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).map(|f| form.0.face_area(&form.1, f, 1e-9).unwrap()).collect();
+        (0..split.face_count()).filter(|f| from.get(*f) == Some(&top)).map(|f| split.face_area(f).unwrap().unwrap()).collect();
     a.sort_by(f64::total_cmp);
     let corner = 475.0 + 25.0 * PI / 4.0;
     assert_eq!(a.len(), 2, "{a:?}");

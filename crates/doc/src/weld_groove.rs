@@ -61,13 +61,13 @@
 //! plate's end comes later. A J or U face reads its arc from an end square to the joint: one whose
 //! ends are both cut at an angle gives no section.
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::affine;
 use solidcraft_kernel::api::UnitNormal;
 use solidcraft_kernel::{
-    Body, BoolOp, ChannelFill, FillFailure, FillNote, FillOptions, FillSide, KernelError, PlanarPiece, Straight, boolean, extrude_planar_regions,
+    Body, BoolOp, ChannelFill, FillFailure, FillNote, FillOptions, FillSide, KernelError, Straight, boolean, extrude_planar_regions,
     fill_channel, fill_margin, loft_regions, profiles, straight_direction,
 };
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 /// Which of the two parts of a joint something is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -285,7 +285,7 @@ fn picked(pick: &GroovePick<'_>, part: JointPart) -> Result<Vec<usize>> {
     if faces.is_empty() {
         return Err(GrooveRefusal::Invalid("no groove face picked"));
     }
-    if faces.iter().chain([&pick.outer]).any(|&f| f >= pick.part.record().faces.len()) {
+    if faces.iter().chain([&pick.outer]).any(|&f| f >= pick.part.face_count()) {
         return Err(GrooveRefusal::Invalid("a groove or outer face the part does not have"));
     }
     if faces.contains(&pick.outer) {
@@ -418,7 +418,8 @@ fn direction(faces: &[(JointPart, &GroovePick<'_>, usize)]) -> Result<[f64; 3]> 
     for aside in singles.iter().chain(&pairs) {
         let kept: Vec<usize> = all.iter().copied().filter(|i| !aside.contains(i)).collect();
         if let Straight::Along { direction, .. } = search(faces, &kept)? {
-            return Ok(direction);
+            let d = direction.as_vec();
+            return Ok([d.x, d.y, d.z]);
         }
     }
     found(faces, &all, first)
@@ -436,7 +437,10 @@ fn found(faces: &[(JointPart, &GroovePick<'_>, usize)], kept: &[usize], straight
         kept.get(i).and_then(|&k| faces.get(k)).map(|&(part, _, f)| (part, f)).ok_or(GrooveRefusal::Invalid("a face index the kernel does not have"))
     };
     match straight {
-        Straight::Along { direction, .. } => Ok(direction),
+        Straight::Along { direction, .. } => {
+            let d = direction.as_vec();
+            Ok([d.x, d.y, d.z])
+        }
         Straight::Undetermined => Err(GrooveRefusal::DirectionUndetermined),
         Straight::Undecided => Err(GrooveRefusal::DirectionUndecided),
         Straight::NotStraight { face } => {
@@ -681,7 +685,7 @@ pub fn groove_weld_on_backing(picks: [&GroovePick<'_>; 2], options: &FillOptions
     if options.depth.is_some() || options.second_face.is_some() {
         return Err(GrooveRefusal::Invalid("a groove on a backing strip is filled whole from the strip: no depth or second face"));
     }
-    if backing.face >= backing.part.record().faces.len() {
+    if backing.face >= backing.part.face_count() {
         return Err(GrooveRefusal::Invalid("a backing face the strip does not have"));
     }
     let (picks, parts, through) = stem_first(picks)?;
@@ -790,7 +794,7 @@ impl Joint {
 /// groove faces, and only where it runs alongside the stem.
 fn cut(picks: [&GroovePick<'_>; 2], parts: [JointPart; 2], through: bool, zone: f64) -> Result<Joint> {
     let second = if through {
-        if picks[1].outer >= picks[1].part.record().faces.len() {
+        if picks[1].outer >= picks[1].part.face_count() {
             return Err(GrooveRefusal::Invalid("a groove or outer face the part does not have"));
         }
         vec![picks[1].outer]
@@ -1808,17 +1812,17 @@ fn face_read(pick: &GroovePick<'_>, part: JointPart, face: usize, frame: &Plane,
     let tol = zone * ALLOWANCE;
     let o = point(frame.origin);
     let edges = pick.part.rim_edges(&[face])?;
-    let record = pick.part.record();
-    if !through && record.faces.get(face).is_some_and(|f| f.loops.len() > 1) {
+    let topo = pick.part.topology();
+    if !through && topo.face_loops(face).is_some_and(|l| l.len() > 1) {
         return Err(GrooveRefusal::GrooveFaceInterrupted { part, face });
     }
     let at = |p: [f64; 3]| Vec2::new(affine::distance_along(o, point(frame.x), p), affine::distance_along(o, point(frame.y), p));
     // each edge's two ends, in order along d
     let mut lines: Vec<(usize, [End; 2])> = Vec::new();
     for &e in &edges {
-        let Some(&[a, b]) = record.edges.get(e).map(|edge| &edge.vertices) else { continue };
-        let (Some(p), Some(q)) = (record.vertices.get(a as usize), record.vertices.get(b as usize)) else { continue };
-        let (p, q) = (p.point, q.point);
+        let Some([a, b]) = topo.edge_vertices(e) else { continue };
+        let (Some(p), Some(q)) = (pick.part.vertex_point(a as usize), pick.part.vertex_point(b as usize)) else { continue };
+        let (p, q) = (point(p), point(q));
         let (p, q) = ((affine::distance_along(o, d, p), at(p)), (affine::distance_along(o, d, q), at(q)));
         lines.push((e, if p.0 <= q.0 { [p, q] } else { [q, p] }));
     }
@@ -1901,14 +1905,11 @@ fn wall_of(reads: &[FaceRead], chain: &Chain, toe: Vec2, along: f64, zone: f64) 
 /// through its two vertices there (a toe drifting across the joint, T203). `None` for an edge
 /// with no two vertices.
 fn edge_at(part: &Body, edge: usize, piece: &Piece<'_>, along: f64) -> Result<Option<Vec2>> {
-    let record = part.record();
-    let Some(&[a, b]) = record.edges.get(edge).map(|e| &e.vertices) else { return Ok(None) };
-    let (Some(p), Some(q)) = (record.vertices.get(a as usize), record.vertices.get(b as usize)) else { return Ok(None) };
+    let Some([a, b]) = part.topology().edge_vertices(edge) else { return Ok(None) };
+    let (Some(p), Some(q)) = (part.vertex_point(a as usize), part.vertex_point(b as usize)) else { return Ok(None) };
+    let (p, q) = (point(p), point(q));
     let o = point(piece.frame.origin);
-    let (p, q) = (
-        (affine::distance_along(o, piece.d, p.point), piece.in_frame(p.point)),
-        (affine::distance_along(o, piece.d, q.point), piece.in_frame(q.point)),
-    );
+    let (p, q) = ((affine::distance_along(o, piece.d, p), piece.in_frame(p)), (affine::distance_along(o, piece.d, q), piece.in_frame(q)));
     if near(p.1, q.1, piece.zone * ALLOWANCE) || (q.0 - p.0).abs() <= piece.zone * ALLOWANCE {
         return Ok(Some(piece.in_frame(edge_middle(part, edge)?)));
     }
@@ -1916,9 +1917,14 @@ fn edge_at(part: &Body, edge: usize, piece: &Piece<'_>, along: f64) -> Result<Op
 }
 
 /// The piece of one edge's read when it is a single line or arc.
-fn one_seg(pieces: &[PlanarPiece]) -> Option<Seg2> {
+fn one_seg(pieces: &[scx_planar::SketchPiece]) -> Option<Seg2> {
+    use scx_planar::{Seg2 as XSeg2, SketchPiece};
+    let v = |p: scx_num::vector2d::Point2| Vec2::new(p.x, p.y);
     match pieces {
-        [PlanarPiece::Seg(s @ (Seg2::Line { .. } | Seg2::Arc { .. }))] => Some(*s),
+        [SketchPiece::Seg(XSeg2::Line { a, b })] => Some(Seg2::Line { a: v(*a), b: v(*b) }),
+        [SketchPiece::Seg(XSeg2::Arc { centre, radius, start, sweep })] => {
+            Some(Seg2::Arc { center: v(*centre), radius: *radius, start: *start, sweep: *sweep })
+        }
         _ => None,
     }
 }

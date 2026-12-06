@@ -1,6 +1,6 @@
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::geom::MeshGeom as _;
+use solidcraft_values::Vec3;
 
 use super::*;
 use crate::dialogs::{Kind, apply_commands, edge_sel};
@@ -356,7 +356,7 @@ fn the_command_error_is_what_the_dialog_shows() {
 #[test]
 fn the_series_lists_are_the_catalogues_under_its_groups() {
     crate::i18n::install();
-    let catalogue = solidcraft_kernel::threads::items();
+    let catalogue = catalogue().to_vec();
     assert_eq!(catalogue.len(), 30);
     assert_eq!(catalogue.last().map(|c| (c.item, c.group)), Some((ThreadItem::Custom, ThreadGroup::Custom)));
     for c in &catalogue {
@@ -1446,7 +1446,7 @@ fn tapped_hole() -> Harness {
 /// external threads alone.
 #[test]
 fn the_hole_dialog_offers_exactly_the_series_with_internal_threads() {
-    let catalogue = solidcraft_kernel::threads::items();
+    let catalogue = catalogue().to_vec();
     let internal: Vec<ThreadItem> = catalogue.iter().filter(|c| c.sides.internal).map(|c| c.item).collect();
     assert_eq!(hole_series().to_vec(), internal);
     assert!(internal.contains(&ThreadItem::Custom), "a custom thread has an internal side too");
@@ -1552,7 +1552,7 @@ fn a_custom_thread_is_made_from_its_profile_diameter_and_pitch() {
     // the rows and refuses OK; the command refuses the designation typed for the same reason.
     choose(&mut h, "thread.profile", "thread.profile.v_angle");
     type_in(&mut h, "thread.angle", "95 deg");
-    let why = threads::custom_designation(CustomProfile::V(95.0), 8.0, 1.0).unwrap_err();
+    let why = threads::custom_designation(CustomProfile::V(95_000_000), 8.0, 1.0).unwrap_err();
     assert!(scenario::rect_of(&format!("dialog:status:{why}")).is_some(), "`{why}` under the rows");
     let not_ok = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_err();
     assert!(not_ok.contains(&why), "{not_ok}");

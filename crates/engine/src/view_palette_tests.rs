@@ -2,9 +2,9 @@
 //! while `solidcraft-cli snapshot`, MCP screenshots and thumbnails keep [`Palette::DEFAULT`].
 
 use super::*;
-use solidcore_record::Vec2;
 use solidcraft_derive::json;
 use solidcraft_sketch::{LinkGeom, LinkKind, LinkSource};
+use solidcraft_values::Vec2;
 
 /// #4214: the grid's fade is at full strength in the middle of the view, and gone before the
 /// grid's own edge and before the picture's far plane cuts the ground, so that neither of them

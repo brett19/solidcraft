@@ -10,7 +10,7 @@ use crate::{
     union_find::{find, union},
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 const MAX_VARIABLES: usize = 400;
 const MAX_STEPS: usize = 96;

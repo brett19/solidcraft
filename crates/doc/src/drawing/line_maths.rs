@@ -5,8 +5,8 @@
 //! [`measure`]'s.
 
 use super::measure::{self, LinearDirection};
-use solidcore_record::Vec2;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec2;
 
 use super::dimension::MAX_SET_TARGETS;
 use crate::{DocError, Result};

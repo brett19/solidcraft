@@ -10,27 +10,34 @@
 //! (`frame_member::Piece::from_data`, `frame_trim::Member::from_data`,
 //! `frame_gusset::Support::from_data`).
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use cad_values::{Plane, Region2, Vec2, Vec3};
+use solidcraft_values::{Plane, Region2, Vec2, Vec3};
 
 /// One exact segment of a stock path, as the sweep takes it.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Segment {
     /// A straight run between its two ends.
     Line {
         /// Start.
+        #[serde_as(as = "Arr")]
         a: Vec3,
         /// End.
+        #[serde_as(as = "Arr")]
         b: Vec3,
     },
     /// An open circular arc.
     Arc {
         /// Start.
+        #[serde_as(as = "Arr")]
         a: Vec3,
         /// Centre.
+        #[serde_as(as = "Arr")]
         center: Vec3,
         /// Unit normal of the positive turn.
+        #[serde_as(as = "Arr")]
         axis: Vec3,
         /// Positive turn, radians.
         angle: f64,
@@ -38,15 +45,20 @@ pub enum Segment {
 }
 
 /// One validated piece of a stock path: its ends, its unit tangents there and its exact segment.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PieceData {
     /// Start.
+    #[serde_as(as = "Arr")]
     pub a: Vec3,
     /// End.
+    #[serde_as(as = "Arr")]
     pub b: Vec3,
     /// Unit start tangent.
+    #[serde_as(as = "Arr")]
     pub t0: Vec3,
     /// Unit end tangent.
+    #[serde_as(as = "Arr")]
     pub t1: Vec3,
     /// Its exact sweep segment.
     pub segment: Segment,
@@ -55,17 +67,21 @@ pub struct PieceData {
 /// A straight member laid out: its section's plane at the line's start (the profile's own
 /// origin at the plane's origin, `x × y` along the line), the line's unit direction and length,
 /// and the section's box in the plane's coordinates.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MemberData {
     /// The section's plane at the line's start.
     pub frame: Plane,
     /// The line's unit direction.
+    #[serde_as(as = "Arr")]
     pub dir: Vec3,
     /// The line's length.
     pub length: f64,
     /// The section box's low corner, in the plane's coordinates.
+    #[serde_as(as = "Arr")]
     pub lo: Vec2,
     /// Its high corner.
+    #[serde_as(as = "Arr")]
     pub hi: Vec2,
 }
 
@@ -97,9 +113,11 @@ pub enum Side {
 
 /// A member's middle line (through the middle of its section box): its point at the line's
 /// start, how far along the line from there each end crosses it, and the length between them.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Axis {
     /// The middle line's point at the line's start.
+    #[serde_as(as = "Arr")]
     pub centre: Vec3,
     /// Where the start crosses it, along the line from `centre`.
     pub t0: f64,
@@ -111,11 +129,14 @@ pub struct Axis {
 
 /// Where an end is cut: a point on its plane and the plane's unit normal, out of the member. The
 /// plane's in-plane axes are the application's to choose.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cut {
     /// A point on the plane.
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
     /// The unit normal, out of the member.
+    #[serde_as(as = "Arr")]
     pub normal: Vec3,
 }
 

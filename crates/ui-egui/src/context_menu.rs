@@ -2581,7 +2581,7 @@ fn legacy_constraint_order(l: usize, r: usize, p: usize, curves: usize, n: usize
 }
 
 /// Where on the active sketch's plane the viewport menu was opened (sketch coordinates).
-fn menu_sketch_point(app: &SolveApp, plane: &solidcore_record::Plane) -> Option<solidcore_record::Vec2> {
+fn menu_sketch_point(app: &SolveApp, plane: &solidcraft_values::Plane) -> Option<solidcraft_values::Vec2> {
     let (at, _) = app.menu.opened?;
     let proj = crate::viewport::projection(app, app.viewport.rect?);
     let (o, d) = proj.ray(at);
@@ -4802,8 +4802,8 @@ mod tests {
 
     #[test]
     fn line_offset_context_menu_breaks_association_and_allows_trim() {
-        use solidcore_record::Vec2;
         use solidcraft_engine::sketch::Shape;
+        use solidcraft_values::Vec2;
 
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -4851,7 +4851,7 @@ mod tests {
     /// sketch geometry that Trim then cuts. A line drawn in the sketch is offered no Break Link.
     #[test]
     fn projected_geometry_context_menu_breaks_its_link_and_allows_trim() {
-        use solidcore_record::Vec2;
+        use solidcraft_values::Vec2;
 
         for enhanced in [false, true] {
             let mut h = crate::scenario::Harness::new();
@@ -4979,7 +4979,7 @@ mod tests {
         assert!(item.enabled);
         let p = item.params.clone().unwrap();
         assert_eq!(p["curve"], json!(fit));
-        let clicked = solidcore_record::Vec2::new(p["at"][0].as_f64().unwrap(), p["at"][1].as_f64().unwrap());
+        let clicked = solidcraft_values::Vec2::new(p["at"][0].as_f64().unwrap(), p["at"][1].as_f64().unwrap());
         assert!(clicked.dist(at) < 0.5, "the item carries the clicked spot: {clicked:?} for {at:?}");
         h.step(&json!({"click":{"handle":"menu:sketch.spline.insert_point"}})).unwrap();
         assert_eq!(count(&h, &fit), 5);
@@ -5395,7 +5395,7 @@ mod tests {
     fn a_member_face_has_remove_tube() {
         let mut h = framed();
         let (rail, bodies) = made_by(&h, "Rail");
-        let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: solidcore_record::Vec3::new(0.0, 0.0, 0.0) };
+        let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: solidcraft_values::Vec3::new(0.0, 0.0, 0.0) };
         h.app.session.selection = vec![face(&bodies[1]), face(&bodies[1]), face(&bodies[2])];
         let item = remove_tube(&items(&h.app, &Target::Viewport)).cloned().expect("the face menu offers Remove Tube");
         assert_eq!(item.label, "Remove 2 Tubes");
@@ -5496,7 +5496,7 @@ mod tests {
         let c_bodies = h.app.session.occurrence_bodies(&[occ_c], true).unwrap();
         assert_eq!((a_bodies.len(), b_bodies.len(), c_bodies.len()), (2, 2, 1));
 
-        let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: solidcore_record::Vec3::new(0.0, 0.0, 0.0) };
+        let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: solidcraft_values::Vec3::new(0.0, 0.0, 0.0) };
         h.app.session.selection = vec![face(&a_bodies[0]), face(&b_bodies[0])];
 
         let menu = items(&h.app, &Target::Viewport);
@@ -5519,8 +5519,8 @@ mod tests {
     #[test]
     fn viewport_face_and_edge_isolate_uses_bodies_for_root_selection() {
         let mut h = three_root_boxes();
-        let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: solidcore_record::Vec3::new(0.0, 0.0, 0.0) };
-        let edge = |body: &str| Sel::Edge { body: body.into(), index: 0, point: solidcore_record::Vec3::new(0.0, 0.0, 0.0) };
+        let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: solidcraft_values::Vec3::new(0.0, 0.0, 0.0) };
+        let edge = |body: &str| Sel::Edge { body: body.into(), index: 0, point: solidcraft_values::Vec3::new(0.0, 0.0, 0.0) };
 
         h.app.session.selection = vec![face("BoxA"), face("BoxB")];
         let menu = items(&h.app, &Target::Viewport);
@@ -5957,7 +5957,7 @@ mod workspace_menu_tests {
 
         let st = h.app.session.model.state();
         let bloco = st.body("Bloco").expect("imported body");
-        assert!(bloco.body.smlib_refused().is_none());
+        assert!(crate::refused_part::kernel_refused(&bloco.body).is_none());
         assert!(crate::browser_defects::body_tip(&h.app.session.model, bloco).is_some());
         assert!(crate::refused_part::needs_repair(&h.app.session.model, bloco));
         assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Bloco"]), Some("Bloco".to_string()));

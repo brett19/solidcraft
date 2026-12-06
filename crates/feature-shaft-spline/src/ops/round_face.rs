@@ -17,7 +17,7 @@ use crate::convert::round_face as convert;
 use crate::round_face as kernel;
 use crate::round_face_data::{End, Extent, GrowBlock, RoundFaceRefusal};
 use crate::shaft_spline_data::SeatFrame;
-use cad_values::{Loop2, Region2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Region2, Vec2, Vec3};
 
 use solidcraft_kernel::{Body, BoolOp, Result, boolean, extrude_planar_regions, transform_matrix};
 
@@ -143,7 +143,8 @@ pub fn beside_clear(body: &Body, seat: &SeatFrame, radius: f64, within: f64) -> 
 /// [`RoundFaceRefusal::Number`] and [`RoundFaceRefusal::Seat`] for a radius or a seat the kernel
 /// refuses.
 pub fn whole_band(body: &Body, seat: &SeatFrame, radius: f64) -> std::result::Result<bool, RoundFaceRefusal> {
-    let mut faces = convert::band_faces(body.record());
+    let held = body.scx_held().map_err(|_| RoundFaceRefusal::Faces)?;
+    let mut faces = convert::band_faces(held.brep(), held.ids());
     for face in faces.iter_mut().filter(|f| f.cylinder.is_some()) {
         for edge in face.edges.iter_mut().filter(|e| e.circle.is_none() && !e.line) {
             edge.points = edge_points(body, edge.index, BAND_EDGE_POINTS).ok_or(RoundFaceRefusal::Faces)?;
@@ -223,8 +224,8 @@ pub fn end_carried(end: &End, from: f64, to: f64) -> f64 {
 #[allow(clippy::unwrap_used, clippy::float_arithmetic)]
 mod tests {
     use super::*;
-    use cad_values::Plane;
     use solidcraft_kernel::revolve;
+    use solidcraft_values::Plane;
 
     /// A cylinder of radius `radius` standing on the axis from `z` up `height`.
     fn make_cylinder(z: f64, radius: f64, height: f64) -> Body {

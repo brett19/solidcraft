@@ -5,9 +5,9 @@
 //! contact's volume blocks the socket. Nothing is added to the design.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::affine;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, num, string_list};

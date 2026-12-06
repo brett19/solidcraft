@@ -2222,7 +2222,7 @@ fn design_bodies_reusing(
 /// follows them; one those points stretch keeps its image's own shape, and is named in the
 /// warnings. Hidden ones come in hidden.
 fn design_images(part: &Session, shown: &str) -> LinkedImages {
-    use solidcore_record::{Plane, Vec2};
+    use solidcraft_values::{Plane, Vec2};
     let (vals, _) = part.doc.param_values();
     let state = part.model.state();
     let (mut images, mut warnings) = (Vec::new(), Vec::new());
@@ -2236,7 +2236,7 @@ fn design_images(part: &Session, shown: &str) -> LinkedImages {
                 let (bl, br, tl) = if c.flip { (k[1], k[0], k[2]) } else { (k[0], k[1], k[3]) };
                 let [w, h] = c.pixels;
                 let aspect = if w == 0 { 1.0 } else { f64::from(h) / f64::from(w) };
-                let at = |p: solidcore_record::Vec3| [p.x, p.y, p.z];
+                let at = |p: solidcraft_values::Vec3| [p.x, p.y, p.z];
                 let (Some(plane), Some((width, stretched))) =
                     (Plane::new(bl, br - bl, tl - bl), solidcraft_kernel::affine::fit_aspect(at(bl), at(br), at(tl), aspect))
                 else {
@@ -3034,16 +3034,16 @@ fn placement_transform(s: &Session, p: &Value, cmd: &str) -> Result<(solidcraft_
     }
 
     let translate = match p.get("translate") {
-        None => solidcore_record::Vec3::ZERO,
+        None => solidcraft_values::Vec3::ZERO,
         Some(v) => move3(v).filter(|t| t.is_finite() && t.len() < 1e9).ok_or_else(|| bad(cmd, "`translate` must be [x, y, z] in mm"))?,
     };
-    let axis = super::component::move_vector(p, "axis", solidcore_record::Vec3::Z, false, cmd)?;
+    let axis = super::component::move_vector(p, "axis", solidcraft_values::Vec3::Z, false, cmd)?;
     let angle = match p.get("angle") {
         Some(Value::String(e)) => s.doc.eval(e, solidcraft_doc::expr::Kind::Angle).map_err(|e| bad(cmd, e.to_string()))?,
         None => 0.0,
         Some(value) => value.as_f64().ok_or_else(|| bad(cmd, "angle must be a number or angle expression"))?,
     };
-    let origin = super::component::move_vector(p, "origin", solidcore_record::Vec3::ZERO, true, cmd)?;
+    let origin = super::component::move_vector(p, "origin", solidcraft_values::Vec3::ZERO, true, cmd)?;
     if !(translate.is_finite() && axis.is_finite() && angle.is_finite() && origin.is_finite()) {
         return Err(bad(cmd, "non-finite placement"));
     }
@@ -5134,12 +5134,12 @@ fn snapshot_occurrence_poses(s: &Session) -> Vec<(u64, String, solidcraft_doc::M
 
 /// How far two resolved origin frames differ: (origin shift mm, Z-axis angle deg).
 fn frame_deviation(before: &solidcraft_doc::Mat, after: &solidcraft_doc::Mat) -> (f64, f64) {
-    solidcraft_kernel::frame_z_deviation(before, after)
+    solidcraft_geom::measure::frame_z_deviation(before, after)
 }
 
 /// How far two rigid world transforms differ: (translation mm, rotation deg).
 fn pose_delta(a: &solidcraft_doc::Mat, b: &solidcraft_doc::Mat) -> (f64, f64) {
-    solidcraft_kernel::rigid_pose_delta(a, b)
+    solidcraft_geom::measure::rigid_pose_delta(a, b)
 }
 
 /// Per-joint frame deviations after `component.relink`: records every snapshotted joint side that
@@ -6413,7 +6413,7 @@ mod tests {
         source.doc_mut().name = "Repaired part".into();
         let mut sketch = Sketch::new();
         for n in 1..=15 {
-            sketch.add_point(solidcore_record::Vec2::new(n as f64, (n * n) as f64), None).unwrap();
+            sketch.add_point(solidcraft_values::Vec2::new(n as f64, (n * n) as f64), None).unwrap();
         }
         sketch
             .add_curve(
@@ -8694,7 +8694,6 @@ mod tests {
         assert_eq!(reopened.doc.body_material("Chassis"), "Aluminum");
 
         let mut cold = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
-        assert!(cold.model.state().bodies.iter().all(|b| !b.body.holds_kernel_form()), "cold native records restore without SMLib");
         assert!((volume(&mut cold) - expected_volume).abs() < 1e-6);
         assert_eq!(cold.doc.body_material("Chassis"), "Aluminum");
 
@@ -8713,82 +8712,6 @@ mod tests {
         assert_eq!(run(&mut s, "component.update_links", json!({}))["updated"], json!(["part"]));
         assert!((volume(&mut s) - edited_volume).abs() < 1e-6);
         assert_eq!(s.doc.links[&comp].feature, feat_id);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Opening a `.sc` design whose stored import records set `native: true` on a structurally
-    /// valid B-rep with disagreeing geometry refuses the body the exact same way as without the
-    /// `native` flag: a file cannot bypass `record_check::agreement` by setting `native: true`.
-    #[test]
-    fn opening_sc_with_native_true_refuses_disagreeing_geometry_same_as_without_flag() {
-        let dir = std::env::temp_dir().join(format!("solidcraft-link-native-agreement-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let part_file = dir.join("part.sc");
-        let native_sc = dir.join("disagree_native.sc");
-        let plain_sc = dir.join("disagree_plain.sc");
-
-        save_box(&part_file, 10.0);
-        let mut asm = Session::default();
-        let inserted = run(&mut asm, "component.insert_design", json!({"path": &part_file}));
-        let feat_id = inserted["feature"].as_u64().unwrap();
-
-        let mut records = match &asm.doc.feature(feat_id).unwrap().kind {
-            FeatureKind::Import { records: Some(r), .. } => (**r).clone(),
-            other => panic!("expected Import with records, got {other:?}"),
-        };
-        // Move a vertex off its incident edge curves so the B-rep stays structurally valid
-        // (`record_check::validate`) while failing geometric agreement (`record_check::agreement`).
-        records.bodies[0].brep.as_mut().unwrap().vertices[0].point[2] += 0.5;
-
-        let mut doc_native = (*asm.doc).clone();
-        let mut native_records = records.clone();
-        native_records.native = true;
-        if let Some(FeatureKind::Import { records: slot, .. }) = doc_native.feature_mut(feat_id).map(|f| &mut f.kind) {
-            *slot = Some(solidcraft_kernel::SharedRecords::new(native_records));
-        }
-
-        let mut doc_plain = (*asm.doc).clone();
-        let mut plain_records = records;
-        plain_records.native = false;
-        if let Some(FeatureKind::Import { records: slot, .. }) = doc_plain.feature_mut(feat_id).map(|f| &mut f.kind) {
-            *slot = Some(solidcraft_kernel::SharedRecords::new(plain_records));
-        }
-
-        std::fs::write(&native_sc, solidcraft_io::write_design_container(&doc_native).unwrap()).unwrap();
-        std::fs::write(&plain_sc, solidcraft_io::write_design_container(&doc_plain).unwrap()).unwrap();
-
-        let mut opened_native = Session::default();
-        run(&mut opened_native, "doc.open", json!({"path": &native_sc}));
-        let mut opened_plain = Session::default();
-        run(&mut opened_plain, "doc.open", json!({"path": &plain_sc}));
-
-        assert!(
-            matches!(&opened_native.doc.feature(feat_id).unwrap().kind, FeatureKind::Import { records: Some(r), .. } if r.native),
-            "reopened .sc must carry native: true from disk"
-        );
-        assert!(
-            matches!(&opened_plain.doc.feature(feat_id).unwrap().kind, FeatureKind::Import { records: Some(r), .. } if !r.native),
-            "reopened .sc must carry native: false from disk"
-        );
-        assert!(opened_native.model.state().bodies.is_empty(), "native: true must refuse disagreeing geometry");
-        assert!(opened_plain.model.state().bodies.is_empty(), "native: false must refuse disagreeing geometry");
-
-        let res_native = opened_native.model.results.iter().find(|r| r.id == feat_id).unwrap();
-        let res_plain = opened_plain.model.results.iter().find(|r| r.id == feat_id).unwrap();
-        let warn_native = res_native.warning.as_deref().expect("warning on refused native record");
-        let warn_plain = res_plain.warning.as_deref().expect("warning on refused non-native record");
-        assert!(warn_native.contains("geometry disagrees"), "expected geometry disagreement warning, got: {warn_native}");
-        assert_eq!(warn_native, warn_plain, "native: true must refuse disagreeing geometry the same as native: false");
-        assert_eq!(res_native.import_report, res_plain.import_report);
-        let report = res_native.import_report.as_ref().expect("import report on refused record");
-        assert_eq!(report.solids, 0);
-        assert!(
-            report.issues.iter().any(|i| i.kind == solidcraft_kernel::IssueKind::NotImported && i.detail.contains("geometry disagrees")),
-            "{:?}",
-            report.issues
-        );
-
         let _ = std::fs::remove_dir_all(&dir);
     }
 

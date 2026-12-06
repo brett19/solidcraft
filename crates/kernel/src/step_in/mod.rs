@@ -1,24 +1,22 @@
 //! STEP import (ISO 10303-21 files, AP203/AP214/AP242 geometry).
 //!
-//! Our own reader, written from the public standards: [`p21`] parses the exchange structure,
-//! [`solidcore_step::topology`] reads each solid into its schema 4 record, which SMLib takes
-//! as the body ([`parallel`]), and this module walks the product structure (products, shape
-//! representations, assemblies with their placements, units, colours). STEP files are
-//! untrusted: every count and nesting depth is capped, and what cannot be read becomes a
-//! warning rather than a failure wherever the rest of the file is still usable.
+//! scx reads the file: [`p21`] parses the exchange structure (`scx_p21`), and `scx_step` reads
+//! its product structure and units and builds each body once ([`scx_step::import`]), checking
+//! and, where asked, healing it. This module places each body where the assembly puts it, names
+//! and colours it as the file says, and words what could not be read. STEP files are untrusted:
+//! every count and nesting depth is capped, and what cannot be read becomes a warning rather
+//! than a failure wherever the rest of the file is still usable.
 
 mod checks;
 pub mod p21;
-mod parallel;
+mod part;
 pub mod records;
 mod store;
-mod tessellated;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use solidcore_step::read::R;
 
 use crate::body::Body;
 use crate::{KernelError, Result};
@@ -27,31 +25,9 @@ pub use checks::ImportCheckProgress;
 pub use checks::ImportCheckStage;
 pub use checks::ImportChecks;
 pub use checks::ImportHeals;
-use p21::{Entity, Exchange, Param};
+use p21::{Exchange, Param};
 pub use store::{ImportStore, set_import_store, wait_for_kept_imports, with_import_store};
 
-/// The representation the file's unlisted topology is read as, under an id the reader keeps for
-/// it (it is used only when the file's representations hold nothing to read).
-const UNLISTED: u64 = u64::MAX;
-/// Whether an item of representation `rep` is read as a body: a solid or surface model, a
-/// tessellated one (AP242 triangles, read as a mesh body or named in a warning), and in the file's
-/// unlisted topology ([`UNLISTED`]) a shell or face on its own too.
-fn body_item(rep: u64, name: &str) -> bool {
-    solidcore_step::topology::is_solid_item(name) || tessellated::is_name(name) || (rep == UNLISTED && solidcore_step::topology::is_body_item(name))
-}
-
-/// Deepest assembly nesting followed.
-pub const MAX_ASSEMBLY_DEPTH: usize = 32;
-/// Most body instances in one import.
-pub const MAX_BODIES: usize = 10_000;
-/// Most product occurrences and mapped representations visited (a shared sub-assembly used
-/// twice at every level would otherwise grow exponentially).
-pub const MAX_VISITS: usize = 100_000;
-/// Most planned solids converted in one go (bounds the geometry held at once).
-const MAX_WINDOW: usize = 64;
-/// Work limit for the extra representation walks used to find template products and
-/// items that are converted exactly once. On reaching it, use the ordinary import walk.
-const MAX_CLOSURE_WORK: usize = 1 << 16;
 
 /// A body read from a STEP file.
 #[derive(Clone, Debug)]
@@ -139,21 +115,6 @@ pub struct StepImport {
     pub description: String,
 }
 
-impl StepImport {
-    /// The import once SMLib's check of its parts has ended (waiting for it): what it found is in
-    /// `warnings` and `report.issues`, after the read's own, and no check is left running. A
-    /// token that stopped a check stops the import ("STEP import cancelled").
-    fn settled(mut self) -> Result<StepImport> {
-        let report = self.report.settled().ok_or_else(|| crate::watch::cancelled_error("STEP import"))?;
-        if let Some(heals) = self.report.checks.wait_heals() {
-            heals.apply(&mut self.bodies);
-        }
-        self.warnings.extend(report.issues.iter().skip(self.report.issues.len()).map(|i| i.detail.clone()));
-        self.report = report;
-        Ok(self)
-    }
-}
-
 /// What an import warning is about, so a window can word a summary of them (the warning's
 /// text is the detail).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -172,7 +133,7 @@ pub enum IssueKind {
     OpenBody,
     /// Faces of the part could not be meshed and are not shown.
     FacesNotShown,
-    /// SMLib refuses the part, or takes it but its check fails it: modelling operations on it
+    /// The kernel's check of the part faults it: modelling operations on it
     /// fail until it is repaired.
     NeedsRepair,
     /// Something was repaired on the way (edges split at a pole, faces turned, gaps covered).
@@ -218,11 +179,11 @@ pub struct ImportReport {
     /// [`ImportIssue::paths`] entry is that root. Otherwise each root is a product below it.
     #[serde(default)]
     pub single_root: bool,
-    /// Edges that more than two faces of a surface model use, each counted once: the first two
-    /// uses keep it and every further use has a copy of its own, so the model is one open body.
+    /// Edges the import's stitch cut where another face's vertex lay on them (closing the
+    /// file's gaps), each counted once.
     #[serde(default)]
     pub split_edges: usize,
-    /// SMLib's check of the parts, which may still be running after the import
+    /// The check of the parts, which may still be running after the import
     /// ([`step_import_shared`]): what it finds follows `issues` ([`Self::current`]). Not saved:
     /// a saved report holds what the checks found in `issues` ([`Self::settled`]).
     #[serde(skip)]
@@ -265,57 +226,16 @@ impl ImportReport {
     }
 }
 
-/// A warning kept by [`Reader::note`]: what it is about and how often it came.
-struct Noted {
-    kind: IssueKind,
-    item: Option<u64>,
-    faces: usize,
-    times: usize,
-}
-
-/// A solid the walk found, converted later.
-struct Planned {
-    item: u64,
-    units: Units,
-    batch: usize,
-}
-
-/// Where the solids of a batch go: their placement and names.
-struct Batch {
-    m: M4,
-    path: Vec<String>,
-    product: String,
-    instance: Option<String>,
-}
-
-/// The units of a representation context (GLOBAL_UNIT_ASSIGNED_CONTEXT) and its distance
-/// uncertainty (mm) as the file states it.
-type Units = solidcore_step::units::Context;
-
-/// Units of a representation context, read by [`solidcore_step::units::context`] (millimetres
-/// and radians when the file names none).
-fn context_units(ex: &Exchange, ctx: Option<u64>, cache: &mut HashMap<u64, Units>) -> Units {
-    let Some(id) = ctx else { return Units::default() };
-    *cache.entry(id).or_insert_with(|| solidcore_step::units::context(ex, id))
-}
-
-/// Items and context of a representation entity.
-fn representation(e: &Entity) -> Option<(Vec<u64>, Option<u64>)> {
-    let p = if e.is_complex() {
-        e.record("REPRESENTATION")
-            .or_else(|| e.records.iter().find(|r| r.name.ends_with("REPRESENTATION") && r.params.len() >= 3).map(|r| r.params.as_slice()))?
-    } else if e.name().ends_with("REPRESENTATION") {
-        e.params()
-    } else {
-        return None;
-    };
-    let items = p.get(1)?.as_list()?.iter().filter_map(Param::as_ref_id).collect();
-    Some((items, p.get(2).and_then(Param::as_ref_id)))
-}
-
 /// A placement: a column-major 4×4 matrix (columns 0–2 the images of x, y and z, column 3 the
 /// translation), millimetres.
 type M4 = [[f64; 4]; 4];
+
+/// Deepest assembly nesting followed.
+pub const MAX_ASSEMBLY_DEPTH: usize = 32;
+/// Most body instances in one import.
+pub const MAX_BODIES: usize = 10_000;
+/// Most product occurrences visited.
+pub const MAX_VISITS: usize = 100_000;
 
 const IDENTITY: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
@@ -358,38 +278,20 @@ fn placement_inverse(m: &M4) -> M4 {
     out
 }
 
-#[cfg(test)]
-fn translation(t: [f64; 3]) -> M4 {
-    let mut m = IDENTITY;
-    m[3] = [t[0], t[1], t[2], 1.0];
-    m
+
+
+/// A warning kept by [`Reading::note`]: what it is about and how often it came.
+struct Noted {
+    kind: IssueKind,
+    item: Option<u64>,
+    faces: usize,
+    times: usize,
 }
 
-/// The matrix of an AXIS2_PLACEMENT: its frame's axes and origin.
-/// The class of placements under which a part is sent into SMLib, and checked there, once
-/// (`Reader::modelling_checked`): every rigid motion is one class (`None`), any other placement
-/// (a transformation operator's scale, shear or mirror) its own, by the matrix's exact bits.
-///
-/// A rigid placement is applied by [`crate::placement::moved`], which moves
-/// every point and direction of the part by the same rotation and translation and keeps every
-/// tolerance; SMLib's check compares distances, lengths and orientations with those tolerances,
-/// which the motion keeps but for the rounding of the coordinates it moves. Any other placement
-/// is mapped without its tolerances, so the check can differ: such a placement is checked as it
-/// is.
-fn check_class(m: &M4) -> Option<[u64; 16]> {
-    if crate::placement::Rigid::of_matrix(m).is_some() {
-        return None;
-    }
-    let mut bits = [0u64; 16];
-    for (b, x) in bits.iter_mut().zip(m.iter().flatten()) {
-        *b = x.to_bits();
-    }
-    Some(bits)
-}
-
-fn frame_matrix(p: &solidcore_step::geom::Placement) -> M4 {
-    let (x, y, z, o) = (p.ref_direction, p.y(), p.axis, p.origin);
-    [[x[0], x[1], x[2], 0.0], [y[0], y[1], y[2], 0.0], [z[0], z[1], z[2], 0.0], [o[0], o[1], o[2], 1.0]]
+/// The matrix of an affine map: its axes' images and its translation.
+fn matrix_of(a: &scx_num::math::Affine) -> M4 {
+    let (x, y, z, t) = (a.x_axis(), a.y_axis(), a.z_axis(), a.translation_part());
+    [[x.x, x.y, x.z, 0.0], [y.x, y.y, y.z, 0.0], [z.x, z.y, z.z, 0.0], [t.x, t.y, t.z, 1.0]]
 }
 
 /// A part's body as the import shows it: in the colours the file gives the item and its faces
@@ -420,1273 +322,718 @@ fn dress_with(
         layer: None,
     };
     let body = body.with_color(color).with_paint(Some(paint));
+    if face_origin.is_empty() {
+        return body;
+    }
     let identities =
         face_origin.iter().map(|face| Some(crate::FaceSource::Imported { item, face: *face, payload_sha256: None, producer: None })).collect();
     body.with_face_sources(Some(std::sync::Arc::new(identities)))
 }
 
-/// [`dress_with`] the file's colours `paints`.
-fn dress(paints: &checks::Paints, body: Body, item: u64, face_origin: &[u64]) -> Body {
-    dress_with(&paints.colors, &paints.color_names, &paints.opacity, body, item, face_origin)
+/// One body slot of the file: a placed use of a body (or a body no product places), in the
+/// order a selection counts them.
+struct Slot {
+    /// The body or tessellated item.
+    item: u64,
+    /// The product instance it is a body of (`None`: outside every product).
+    instance: Option<usize>,
+    /// Where it goes.
+    m: M4,
 }
 
-struct MappedItem {
-    rep: u64,
-    origin: u64,
-    target: u64,
-}
-
-struct Reader {
+/// The file read: the exchange and scx's import of it, with its looks.
+struct Reading {
     ex: Arc<Exchange>,
-    units: HashMap<u64, Units>,
-    warnings: BTreeMap<String, Noted>,
-    /// Representation → its items and context.
-    reps: HashMap<u64, (Vec<u64>, Option<u64>)>,
-    /// Plain representation relationships (same product, no placement).
-    rep_links: HashMap<u64, Vec<u64>>,
-    /// Product definition → its shape representations.
-    pd_reps: HashMap<u64, Vec<u64>>,
-    /// Product definition → child occurrences (NAUO ids).
-    children: HashMap<u64, Vec<u64>>,
-    /// NAUO → placement relationship entity.
-    placements: HashMap<u64, u64>,
-    /// Styled item → colour.
+    /// What the parse passed over.
+    parse_warnings: Vec<scx_p21::Warning>,
+    imp: Option<scx_step::Import>,
+    /// The tessellated items, by item.
+    meshes: BTreeMap<u64, std::result::Result<Body, String>>,
     colors: HashMap<u64, [f32; 3]>,
-    /// Styled item → its colour's name in the file (`COLOUR_RGB`'s name, or a pre-defined
-    /// colour's), when the file names it.
     color_names: HashMap<u64, String>,
-    /// Opacity of styled items with a transparency (1 = opaque).
     opacity: HashMap<u64, f32>,
-    /// Styled item → the item it styles.
-    styled_items: HashMap<u64, u64>,
-    /// Items, styled items and representations an `INVISIBILITY` record lists.
-    invisible_targets: HashSet<u64>,
-    /// Items whose bodies the file marks invisible, after resolving the targets above.
-    invisible: HashSet<u64>,
-    /// Layers (`PRESENTATION_LAYER_ASSIGNMENT`) by name, with the items, styled items and
-    /// representations each assigns, in file order.
-    layer_targets: Vec<(String, Vec<u64>)>,
-    /// Item → the layer its body is on (the first layer that names it), after resolving the
-    /// targets above.
     layers: HashMap<u64, String>,
-    /// Items that gave no part: reported once when the file could not be read, else (the
-    /// body could not be made) at every instance, as the message says.
-    unreadable: HashMap<u64, Option<String>>,
-    /// Items the file converts exactly once (see `index`): keeping their parts would hold a
-    /// second copy of the whole import for nothing.
-    once: HashSet<u64>,
-    /// An item placed more than once: its first instance's display, shared by every instance
-    /// (with the placement that first instance had), so the part is meshed once.
-    shown: HashMap<u64, (Arc<crate::body::SharedDisplay>, M4)>,
-    /// How many planned solids place each item.
-    uses: HashMap<u64, usize>,
-    /// An item placed more than once: read and oriented where the file defines it, so each
-    /// later instance is only placed (orienting meshes the whole part).
-    oriented: HashMap<u64, Arc<parallel::Part>>,
-    used_items: HashSet<u64>,
-    /// Items already instanced for the product being read.
-    node_items: HashSet<u64>,
-    /// Items already instanced for the product being read, each with the placement it got: one
-    /// solid mapped several times at different places is one body per place.
-    node_placed: HashSet<(u64, [u64; 16])>,
-    /// Occurrences and mapped representations visited so far.
-    visits: usize,
-    /// Items whose meshing was checked.
-    unmeshed_checked: HashSet<u64>,
-    /// Edges split for sheet faces ([`ImportReport::split_edges`]), over the parts read.
-    split_edges: usize,
-    /// Items sent into SMLib as an operation would send them, to say which need repair: each
-    /// once per class of the placements of its instances ([`check_class`]).
-    modelling_checked: HashSet<(u64, Option<[u64; 16]>)>,
-    /// Run SMLib's check on the parts read ([`step_import_unchecked`] does not).
-    check_parts: bool,
-    /// The bodies SMLib's check is to run on ([`checks`]), one per part and class of its
-    /// placements, in read order, and which of them each such pair is.
-    check_jobs: Vec<checks::Job>,
-    check_of: HashMap<(u64, Option<[u64; 16]>), usize>,
-    /// What the checks of `check_jobs` found so far, when the read runs them itself in its
-    /// steps (no worker threads: [`StepReading::step`]).
-    check_outcomes: Vec<checks::Outcome>,
-    bodies: Vec<ImportedBody>,
-    /// Each of `bodies`: its item and placement (where a healed part goes: [`checks::Heals`]).
-    instances: Vec<(u64, M4)>,
-    /// Solids the walk found, in file order, to be converted into bodies afterwards (so the
-    /// conversion, the long part, can be done a piece at a time: [`StepReading`]).
-    plan: Vec<Planned>,
-    /// What the solids of one batch (consecutive solids of one representation) share.
-    batches: Vec<Batch>,
-    /// Planned solids converted so far.
-    converted: usize,
-    /// The body each converted planned solid became (`None`: it failed).
-    made: Vec<Option<usize>>,
-    workers: usize,
-    /// Whoever waits for the import (progress, Cancel).
-    watch: Option<Arc<dyn crate::watch::Watch>>,
-    /// Solid items in the file, the measure of the conversion's progress.
-    solid_items: usize,
-    /// The watch cancelled the import: the walk stops and the import fails.
-    cancelled: bool,
-    /// The figures the file states for its parts (its geometric validation properties), checked
-    /// against the bodies read ([`Reader::check_stated`]).
-    stated: Vec<solidcore_step::validation::Stated>,
-    /// Where the file states figures: each product the walk read, at each place it read it, with
-    /// its definition, whether it places products of its own, its world placement and its solids
-    /// (planned-solid indices).
-    read_parts: Vec<(u64, bool, M4, Vec<usize>)>,
-    /// The walk stopped at [`MAX_BODIES`]: some solids were left out without a trace in the tree.
-    bodies_cut: bool,
+    invisible: HashSet<u64>,
+    /// The warnings by their words, each with how often.
+    warnings: BTreeMap<String, Noted>,
 }
 
-impl Reader {
-    fn new(ex: Arc<Exchange>, workers: usize) -> Self {
-        Self {
+impl Reading {
+    fn new(text: &str) -> Result<Reading> {
+        let parsed = solidcraft_profile::scope("import", "step.parse", || p21::parse(text));
+        let parsed = match parsed {
+            Ok(p) => p,
+            Err(_) if crate::watch::cancelled() => return Err(crate::watch::cancelled_error("STEP import")),
+            Err(e) => return Err(KernelError::Invalid(e)),
+        };
+        let ex = Arc::new(parsed.exchange);
+        let pres = scx_step::presentation::presentation(&ex);
+        let (mut colors, mut color_names, mut opacity) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let unit = |x: f64| if x.is_finite() { x.clamp(0.0, 1.0) as f32 } else { 1.0 };
+        for (item, style) in &pres.styles {
+            colors.insert(*item, style.colour.map(unit));
+            if let Some(name) = style.name.as_deref().and_then(crate::body::colour_name) {
+                color_names.insert(*item, name);
+            }
+            if let Some(o) = style.opacity {
+                opacity.insert(*item, unit(o));
+            }
+        }
+        let mut layers = HashMap::new();
+        for layer in &pres.layers {
+            let name = layer.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            for item in &layer.items {
+                layers.entry(*item).or_insert_with(|| name.to_string());
+            }
+        }
+        Ok(Reading {
             ex,
-            units: HashMap::new(),
+            parse_warnings: parsed.warnings,
+            imp: None,
+            meshes: BTreeMap::new(),
+            colors,
+            color_names,
+            opacity,
+            layers,
+            invisible: pres.invisible.into_iter().collect(),
             warnings: BTreeMap::new(),
-            reps: HashMap::new(),
-            rep_links: HashMap::new(),
-            pd_reps: HashMap::new(),
-            children: HashMap::new(),
-            placements: HashMap::new(),
-            colors: HashMap::new(),
-            color_names: HashMap::new(),
-            opacity: HashMap::new(),
-            styled_items: HashMap::new(),
-            invisible_targets: HashSet::new(),
-            invisible: HashSet::new(),
-            layer_targets: Vec::new(),
-            layers: HashMap::new(),
-            unreadable: HashMap::new(),
-            once: HashSet::new(),
-            shown: HashMap::new(),
-            uses: HashMap::new(),
-            oriented: HashMap::new(),
-            used_items: HashSet::new(),
-            node_items: HashSet::new(),
-            node_placed: HashSet::new(),
-            visits: 0,
-            unmeshed_checked: HashSet::new(),
-            split_edges: 0,
-            modelling_checked: HashSet::new(),
-            check_parts: true,
-            check_jobs: Vec::new(),
-            check_of: HashMap::new(),
-            check_outcomes: Vec::new(),
-            bodies: Vec::new(),
-            instances: Vec::new(),
-            plan: Vec::new(),
-            batches: Vec::new(),
-            converted: 0,
-            made: Vec::new(),
-            workers,
-            watch: None,
-            solid_items: 0,
-            cancelled: false,
-            stated: Vec::new(),
-            read_parts: Vec::new(),
-            bodies_cut: false,
-        }
-    }
-
-    /// Report progress; true once the import is cancelled (the walk then unwinds).
-    fn stop(&mut self) -> bool {
-        if self.cancelled {
-            return true;
-        }
-        if let Some(w) = &self.watch {
-            if w.cancelled() {
-                self.cancelled = true;
-                return true;
-            }
-            w.progress("converting", self.converted.min(self.solid_items), self.solid_items);
-        }
-        false
-    }
-
-    /// `item`'s part is not in the design: the kernel refuses its B-rep, for `why`.
-    fn refused(&mut self, item: u64, why: &str) {
-        let label = self.label(item);
-        self.note(IssueKind::Refused, Some(item), 0, format!("{label}: not imported: {why}"));
-    }
-
-    /// A warning about the file as a whole.
-    fn warn(&mut self, msg: impl Into<String>) {
-        self.note(IssueKind::File, None, 0, msg);
-    }
-
-    /// A warning of `kind` about `item`'s part (`faces`: the faces it concerns), counted when it
-    /// comes again.
-    fn note(&mut self, kind: IssueKind, item: Option<u64>, faces: usize, msg: impl Into<String>) {
-        self.warnings.entry(msg.into()).or_insert(Noted { kind, item, faces, times: 0 }).times += 1;
-    }
-
-    /// The part's own name in the file (empty: it has none).
-    fn part_name(&self, item: u64) -> String {
-        self.ex.get(item).and_then(|e| e.params().first()).and_then(Param::as_str).unwrap_or("").trim().to_string()
-    }
-
-    fn index(&mut self) {
-        let ex = self.ex.clone();
-        let ex = &*ex;
-        let mut pds: HashMap<u64, u64> = HashMap::new(); // PDS → definition
-        let mut sdrs: Vec<(u64, u64)> = Vec::new(); // (PDS, rep)
-        let mut cdsrs: Vec<(u64, u64)> = Vec::new(); // (relationship, PDS)
-        let mut nauos: Vec<(u64, u64, u64)> = Vec::new(); // (id, parent, child)
-        // Item → how many shape representations list it, and the one representation the item
-        // comes from, to tell items the file converts exactly once (see `once`).
-        let mut item_reps: HashMap<u64, usize> = HashMap::new();
-        let mut item_rep: HashMap<u64, u64> = HashMap::new();
-        // True as soon as the file can walk a product definition twice: every occurrence of a
-        // component makes the reader convert the component's items again.
-        let mut repeated = false;
-        let mut ids: Vec<&u64> = ex.entities.keys().collect();
-        ids.sort();
-        for &id in ids {
-            let Some(e) = ex.get(id) else { continue };
-            if let Some(r) = representation(e) {
-                for item in &r.0 {
-                    *item_reps.entry(*item).or_default() += 1;
-                    item_rep.entry(*item).or_insert(id);
-                }
-                self.reps.insert(id, r);
-            }
-            let p = e.params();
-            let rf = |i: usize| p.get(i).and_then(Param::as_ref_id);
-            match e.name() {
-                "PRODUCT_DEFINITION_SHAPE" | "PROPERTY_DEFINITION" => {
-                    if let Some(d) = rf(2) {
-                        pds.insert(id, d);
-                    }
-                }
-                "SHAPE_DEFINITION_REPRESENTATION" => {
-                    if let (Some(d), Some(r)) = (rf(0), rf(1)) {
-                        sdrs.push((d, r));
-                    }
-                }
-                "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" => {
-                    repeated = true;
-                    if let (Some(r), Some(d)) = (rf(0), rf(1)) {
-                        cdsrs.push((r, d));
-                    }
-                }
-                "NEXT_ASSEMBLY_USAGE_OCCURRENCE" | "ASSEMBLY_COMPONENT_USAGE" | "SPECIFIED_HIGHER_USAGE_OCCURRENCE" => {
-                    repeated = true;
-                    if let (Some(a), Some(b)) = (rf(3), rf(4)) {
-                        nauos.push((id, a, b));
-                    }
-                }
-                "SHAPE_REPRESENTATION_RELATIONSHIP" | "REPRESENTATION_RELATIONSHIP" if !e.is_complex() => {
-                    if let (Some(a), Some(b)) = (rf(2), rf(3)) {
-                        self.rep_links.entry(a).or_default().push(b);
-                        self.rep_links.entry(b).or_default().push(a);
-                    }
-                }
-                "STYLED_ITEM" | "OVER_RIDING_STYLED_ITEM" => {
-                    if let Some(item) = rf(2) {
-                        self.styled_items.insert(id, item);
-                    }
-                    if let Some(item) = rf(2)
-                        && let Some((c, name)) = self.find_colour(p.get(1))
-                    {
-                        if !self.colors.contains_key(&item)
-                            && let Some(name) = name
-                        {
-                            self.color_names.insert(item, name);
-                        }
-                        self.colors.entry(item).or_insert(c);
-                        if let Some(t) = self.find_transparency(p.get(1)) {
-                            self.opacity.entry(item).or_insert((1.0 - t).clamp(0.0, 1.0));
-                        }
-                    }
-                }
-                "INVISIBILITY" => {
-                    if let Some(items) = p.first().and_then(Param::as_list) {
-                        self.invisible_targets.extend(items.iter().filter_map(Param::as_ref_id));
-                    }
-                }
-                "PRESENTATION_LAYER_ASSIGNMENT" => {
-                    let name = p.first().and_then(Param::as_str).map(str::trim).unwrap_or_default();
-                    if let (false, Some(items)) = (name.is_empty(), p.get(2).and_then(Param::as_list)) {
-                        self.layer_targets.push((name.to_string(), items.iter().filter_map(Param::as_ref_id).collect()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        // An INVISIBILITY record names styled items, representations or layers; a representation
-        // hides every item it lists, including the representations it is linked to, and a layer
-        // (PRESENTATION_LAYER_ASSIGNMENT) every item assigned to it.
-        let mut invisible = HashSet::new();
-        for target in std::mem::take(&mut self.invisible_targets) {
-            let mut queue = vec![self.styled_items.get(&target).copied().unwrap_or(target)];
-            let mut seen = HashSet::new();
-            while let Some(target) = queue.pop() {
-                if !seen.insert(target) {
-                    continue;
-                }
-                if let Some(layer) = self.ex.get(target).filter(|e| e.name() == "PRESENTATION_LAYER_ASSIGNMENT") {
-                    let assigned = layer.params().get(2).and_then(Param::as_list).unwrap_or(&[]);
-                    queue.extend(assigned.iter().filter_map(Param::as_ref_id).map(|i| self.styled_items.get(&i).copied().unwrap_or(i)));
-                    continue;
-                }
-                if let Some((items, _)) = self.reps.get(&target) {
-                    invisible.extend(items.iter().copied());
-                    if let Some(links) = self.rep_links.get(&target) {
-                        queue.extend(links.iter().copied());
-                    }
-                } else {
-                    invisible.insert(target);
-                }
-            }
-        }
-        self.invisible = invisible;
-        // A layer assigns an item, the item a styled item styles, or every item of a
-        // representation and of the representations linked to it; an item on two layers is on
-        // the first.
-        for (name, targets) in std::mem::take(&mut self.layer_targets) {
-            let mut queue: Vec<u64> = targets.iter().map(|t| self.styled_items.get(t).copied().unwrap_or(*t)).collect();
-            let mut seen = HashSet::new();
-            while let Some(target) = queue.pop() {
-                if !seen.insert(target) {
-                    continue;
-                }
-                if let Some((items, _)) = self.reps.get(&target) {
-                    for item in items {
-                        self.layers.entry(*item).or_insert_with(|| name.clone());
-                    }
-                    if let Some(links) = self.rep_links.get(&target) {
-                        queue.extend(links.iter().copied());
-                    }
-                } else {
-                    self.layers.entry(target).or_insert_with(|| name.clone());
-                }
-            }
-        }
-        for (d, r) in sdrs {
-            if let Some(&pd) = pds.get(&d) {
-                self.pd_reps.entry(pd).or_default().push(r);
-            }
-        }
-        for (r, d) in cdsrs {
-            if let Some(&nauo) = pds.get(&d) {
-                self.placements.insert(nauo, r);
-            }
-        }
-        for (id, parent, child) in nauos {
-            if parent != child {
-                self.children.entry(parent).or_default().push(id);
-            }
-        }
-        // A file without component occurrences walks each product definition once, so a
-        // representation reached from exactly one of them is walked once too. The walk follows
-        // MAPPED_ITEM targets as the reader does: a mapping in one product can walk a
-        // representation a second time from another product's node. An item that only one such
-        // walk lists is converted exactly once and needs no cache entry; anything else keeps
-        // every conversion, as before. A file too large to walk cheaply keeps every conversion
-        // as well.
-        if !repeated {
-            let mut entries: HashMap<u64, usize> = HashMap::new();
-            let mut seen: HashSet<u64> = HashSet::new();
-            let mut queue: Vec<u64> = Vec::new();
-            let mut work = 0usize;
-            let mut within_budget = true;
-            'pds: for reps in self.pd_reps.values() {
-                seen.clear();
-                queue.clear();
-                queue.extend(self.rep_closure(reps));
-                while let Some(r) = queue.pop() {
-                    if !seen.insert(r) {
-                        continue;
-                    }
-                    work += 1;
-                    if work > MAX_CLOSURE_WORK {
-                        within_budget = false;
-                        break 'pds;
-                    }
-                    *entries.entry(r).or_default() += 1;
-                    for item in self.reps.get(&r).map(|x| &x.0).into_iter().flatten() {
-                        queue.extend(self.mapped_targets(*item));
-                    }
-                }
-            }
-            if within_budget {
-                let mut once = HashSet::new();
-                for (&item, &n) in &item_reps {
-                    if n != 1 {
-                        continue;
-                    }
-                    let Some(rep) = item_rep.get(&item) else { continue };
-                    if entries.get(rep).copied() == Some(1) {
-                        once.insert(item);
-                    }
-                }
-                self.once = once;
-            }
-        }
-    }
-
-    /// First colour reachable from a style list (bounded search).
-    /// SURFACE_STYLE_TRANSPARENT under a style list (0 = opaque, 1 = invisible).
-    fn find_transparency(&self, styles: Option<&Param>) -> Option<f32> {
-        let mut queue: Vec<u64> = styles?.as_list()?.iter().filter_map(Param::as_ref_id).collect();
-        let mut seen = HashSet::new();
-        while let Some(id) = queue.pop() {
-            if seen.len() > 64 || !seen.insert(id) {
-                continue;
-            }
-            let e = self.ex.get(id)?;
-            if e.name() == "SURFACE_STYLE_TRANSPARENT" {
-                return e.params().first().and_then(Param::as_f64).filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0) as f32);
-            }
-            if e.name() == "COLOUR_RGB" {
-                continue;
-            }
-            for r in &e.records {
-                for p in &r.params {
-                    match p {
-                        Param::Ref(x) => queue.push(*x),
-                        Param::List(v) => queue.extend(v.iter().filter_map(Param::as_ref_id)),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    /// The surface colour a style list gives, with its name in the file when it has one.
-    fn find_colour(&self, styles: Option<&Param>) -> Option<([f32; 3], Option<String>)> {
-        let mut queue: Vec<u64> = styles?.as_list()?.iter().filter_map(Param::as_ref_id).collect();
-        let mut seen = HashSet::new();
-        while let Some(id) = queue.pop() {
-            if seen.len() > 64 || !seen.insert(id) {
-                continue;
-            }
-            let e = self.ex.get(id)?;
-            // A curve or point style colours the edges or points of the item, not its surface, and
-            // a surface style's boundary, silhouette or grid lines are curves drawn on it: their
-            // colour must not become the solid's (#12291).
-            if matches!(
-                e.name(),
-                "CURVE_STYLE"
-                    | "CURVE_STYLE_RENDERING"
-                    | "POINT_STYLE"
-                    | "SYMBOL_STYLE"
-                    | "TEXT_STYLE"
-                    | "NULL_STYLE"
-                    | "SURFACE_STYLE_BOUNDARY"
-                    | "SURFACE_STYLE_SILHOUETTE"
-                    | "SURFACE_STYLE_SEGMENTATION_CURVE"
-                    | "SURFACE_STYLE_CONTROL_GRID"
-                    | "SURFACE_STYLE_PARAMETER_LINE"
-            ) {
-                continue;
-            }
-            if e.name() == "COLOUR_RGB" {
-                let p = e.params();
-                let c = |i: usize| p.get(i).and_then(Param::as_f64).map(|x| x.clamp(0.0, 1.0) as f32);
-                let name = p.first().and_then(Param::as_str).and_then(crate::body::colour_name);
-                return Some(([c(1)?, c(2)?, c(3)?], name));
-            }
-            if e.name() == "DRAUGHTING_PRE_DEFINED_COLOUR" {
-                let named = e.params().first().and_then(Param::as_str).unwrap_or("");
-                let name = crate::body::colour_name(named);
-                return Some((
-                    match named {
-                        "red" => [1.0, 0.0, 0.0],
-                        "green" => [0.0, 1.0, 0.0],
-                        "blue" => [0.0, 0.0, 1.0],
-                        "yellow" => [1.0, 1.0, 0.0],
-                        "magenta" => [1.0, 0.0, 1.0],
-                        "cyan" => [0.0, 1.0, 1.0],
-                        "black" => [0.0, 0.0, 0.0],
-                        _ => [1.0, 1.0, 1.0],
-                    },
-                    name,
-                ));
-            }
-            fn walk(p: &Param, out: &mut Vec<u64>, depth: usize) {
-                match p {
-                    Param::Ref(r) => out.push(*r),
-                    Param::List(v) | Param::Typed(_, v) if depth < 4 => v.iter().for_each(|x| walk(x, out, depth + 1)),
-                    _ => {}
-                }
-            }
-            for r in &e.records {
-                for p in &r.params {
-                    walk(p, &mut queue, 0);
-                }
-            }
-        }
-        None
-    }
-
-    fn units_of(&mut self, rep: u64) -> Units {
-        let ctx = self.reps.get(&rep).and_then(|r| r.1);
-        context_units(&self.ex, ctx, &mut self.units)
-    }
-
-    /// The placement an item states: an AXIS2_PLACEMENT's frame, or a
-    /// CARTESIAN_TRANSFORMATION_OPERATOR_3D, uniform or not: its axes (derived as the STEP reader
-    /// derives them, `solidcore_step::read::operator_axes`), scales and origin (an omitted scale 1,
-    /// an omitted second or third scale the first).
-    fn placement_matrix(&mut self, item: u64, u: Units) -> R<M4> {
-        let reader = solidcore_step::read::Reader::new(&self.ex, u.units);
-        let e = self.ex.get(item).ok_or_else(|| format!("missing entity #{item}"))?;
-        if matches!(e.name(), "CARTESIAN_TRANSFORMATION_OPERATOR_3D" | "CARTESIAN_TRANSFORMATION_OPERATOR_3D_NON_UNIFORM") {
-            let p = solidcore_record::step::product::operator_attributes(e);
-            let o = reader.point(p.get(2).and_then(Param::as_ref_id).ok_or("transformation without origin")?)?;
-            let direction = |i: usize| -> R<Option<[f64; 3]>> {
-                match p.get(i) {
-                    None | Some(Param::Null) => Ok(None),
-                    Some(Param::Ref(id)) => reader.direction(*id).map(Some),
-                    _ => Err("invalid transformation direction".into()),
-                }
-            };
-            let scale = |i: usize, default: f64| -> R<f64> {
-                match p.get(i) {
-                    None | Some(Param::Null) => Ok(default),
-                    Some(v) => v.as_f64().filter(|x| x.is_finite() && *x != 0.0).ok_or_else(|| "invalid transformation scale".into()),
-                }
-            };
-            let sx = scale(3, 1.0)?;
-            let (sy, sz) = (scale(5, sx)?, scale(6, sx)?);
-            let [x, y, z] = solidcore_step::read::operator_axes(direction(0)?, direction(1)?, direction(4)?, "transformation axes")?;
-            let col = |d: [f64; 3], s: f64| [d[0] * s, d[1] * s, d[2] * s, 0.0];
-            let m = [col(x, sx), col(y, sy), col(z, sz), [o[0], o[1], o[2], 1.0]];
-            if !m.iter().flatten().all(|x| x.is_finite()) {
-                return Err("invalid transformation scale".into());
-            }
-            let det = linear_det(&m);
-            if !det.is_finite() || det == 0.0 {
-                return Err("singular transformation".into());
-            }
-            return Ok(m);
-        }
-        Ok(frame_matrix(&reader.frame(item)?))
-    }
-
-    /// Representations of a product (its own shape representations and those linked to them).
-    fn rep_closure(&self, roots: &[u64]) -> Vec<u64> {
-        let mut seen: Vec<u64> = Vec::new();
-        let mut stack: Vec<u64> = roots.to_vec();
-        while let Some(r) = stack.pop() {
-            if seen.contains(&r) || seen.len() > 1024 {
-                continue;
-            }
-            seen.push(r);
-            if let Some(l) = self.rep_links.get(&r) {
-                stack.extend(l.iter().copied());
-            }
-        }
-        seen
-    }
-
-    fn mapped_item(&self, item: u64) -> Option<MappedItem> {
-        let e = self.ex.get(item).filter(|e| e.name() == "MAPPED_ITEM")?;
-        let map = self.ex.get(e.params().get(1)?.as_ref_id()?)?;
-        Some(MappedItem {
-            rep: map.params().get(1)?.as_ref_id()?,
-            origin: map.params().first()?.as_ref_id()?,
-            target: e.params().get(2)?.as_ref_id()?,
         })
     }
 
-    /// Representations a MAPPED_ITEM walks (empty for any other item).
-    fn mapped_targets(&self, item: u64) -> Vec<u64> {
-        self.mapped_item(item).map(|map| self.rep_closure(&[map.rep])).unwrap_or_default()
+    /// The read options: millimetres and radians where a context names none, gaps closed, and
+    /// the import's check healing a part it faults when `heal`.
+    fn options(heal: bool) -> scx_step::ReadOptions {
+        let opts = scx_step::ReadOptions::default().assuming_units(scx_p21::units::Units::default()).closing_gaps();
+        if heal { opts.healing() } else { opts }
     }
 
-    fn mapped_placement(&mut self, map: &MappedItem, units: Units, world: &M4) -> R<M4> {
-        let source_units = self.units_of(map.rep);
-        let target = self.placement_matrix(map.target, units);
-        let origin = self.placement_matrix(map.origin, source_units);
-        let placement = mat_mul(world, &mat_mul(&target?, &placement_inverse(&origin?)));
-        if placement.iter().flatten().any(|v| !v.is_finite()) {
-            return Err("non-finite composed placement".into());
+    /// Build every body of the file with scx, and read its tessellated items.
+    fn build(&mut self, heal: bool) -> Result<()> {
+        let _span = solidcraft_profile::span("import", "step.convert");
+        let opts = Self::options(heal);
+        let ex = self.ex.clone();
+        let imp = crate::scx::with_cx(|cx| scx_step::import(&ex, &opts, cx));
+        if crate::watch::cancelled() {
+            return Err(crate::watch::cancelled_error("STEP import"));
         }
-        Ok(placement)
+        let imp = imp.map_err(|e| KernelError::Invalid(format!("STEP import: {}", e.one_line())))?;
+        let doc = scx_brep::Document::default();
+        for t in scx_step::tessellated::tessellated(&ex, &opts, &doc) {
+            let made = t.mesh.map_err(|e| e.to_string()).and_then(|mesh| {
+                let positions: Vec<solidcraft_values::Vec3> =
+                    mesh.positions().iter().map(|p| solidcraft_values::Vec3::new(p.x, p.y, p.z)).collect();
+                let triangles: Vec<[u32; 3]> = mesh
+                    .triangles()
+                    .iter()
+                    .map(|t| t.map(|v| u32::try_from(v.index()).map_err(|_| "too many tessellated vertices".to_string())))
+                    .map(|[a, b, c]| Ok([a?, b?, c?]))
+                    .collect::<std::result::Result<_, String>>()?;
+                crate::mesh_body(&positions, &triangles).map_err(|e| e.to_string())
+            });
+            self.meshes.insert(t.entity, made);
+        }
+        self.imp = Some(imp);
+        Ok(())
     }
 
-    /// Shapes reached by a usable mapping, starting from product-owned representations.
-    /// Count every visit as the import walk does, even if two mappings place the same
-    /// shape at the same position. The scan may decline to omit a source if the
-    /// remaining walk can reach a visit or body limit.
-    fn mapped_shapes(&mut self, reps: impl Iterator<Item = u64>, work: &mut usize) -> Option<HashSet<u64>> {
-        let mut frontier: Vec<_> = reps.map(|rep| (rep, IDENTITY)).collect();
-        let mut mapped = HashSet::new();
-        let mut closures = HashMap::new();
-        let mut bodies = 0usize;
-        let limit = MAX_CLOSURE_WORK.min(MAX_VISITS);
-        for depth in 0..=MAX_ASSEMBLY_DEPTH {
-            let mut next = Vec::new();
-            for (rep, world) in frontier {
-                let Some((items, _)) = self.reps.get(&rep) else { continue };
-                *work += items.len();
-                if *work > limit {
-                    return None;
+    fn note(&mut self, kind: IssueKind, item: Option<u64>, faces: usize, detail: String) {
+        self.warnings.entry(detail).or_insert(Noted { kind, item, faces, times: 0 }).times += 1;
+    }
+
+    /// The name the file gives entity `id` (its first parameter), trimmed.
+    fn own_name(&self, id: u64) -> String {
+        self.ex.get(id).and_then(|e| e.params().first()).and_then(Param::as_str).unwrap_or("").trim().to_string()
+    }
+
+    /// How warnings name item `id`.
+    fn label(&self, id: u64) -> String {
+        match self.own_name(id) {
+            n if n.is_empty() => format!("item #{id}"),
+            n => format!("solid '{n}'"),
+        }
+    }
+
+    /// The import, every body placed, selecting the slot `body_index` when given.
+    fn finish(mut self, body_index: Option<usize>) -> Result<StepImport> {
+        let _span = solidcraft_profile::span("import", "step.finish");
+        let Some(imp) = self.imp.take() else { return Err(KernelError::Failed("STEP import: the file was not read".into())) };
+        let products = &imp.read.products;
+        let built: HashMap<u64, &scx_step::Built> = imp.built.iter().map(|b| (b.entity, b)).collect();
+        let mut why_not: HashMap<u64, String> = HashMap::new();
+        for u in &imp.unbuilt {
+            why_not.insert(u.entity, u.why.to_string());
+        }
+        for s in &imp.read.skipped {
+            let why = match &s.why {
+                scx_step::SkipReason::BodyKind(kind) => format!("{kind} bodies are not read"),
+                scx_step::SkipReason::Malformed(e) => e.to_string(),
+                other => format!("{other:?}"),
+            };
+            why_not.insert(s.entity, why);
+        }
+        // Each instance's place in the world; an unplaced one at the world's origin, said once.
+        let mut world: Vec<M4> = Vec::with_capacity(products.instances.len());
+        for (i, inst) in products.instances.iter().enumerate() {
+            match inst.world.placed() {
+                Some(a) => world.push(matrix_of(a)),
+                None => {
+                    world.push(IDENTITY);
+                    let name = products.parts.get(inst.part).map(|p| p.name.clone()).unwrap_or_default();
+                    self.note(IssueKind::File, None, 0, format!("product '{name}' (instance {}): its placement is not known; placed at the origin", i + 1));
                 }
-                let mut maps = Vec::new();
-                for &item in items {
-                    let Some(entity) = self.ex.get(item) else { continue };
-                    match entity.name() {
-                        name if body_item(rep, name) => {
-                            bodies += solidcore_step::topology::items(&self.ex, item).len();
-                            if bodies > MAX_BODIES {
-                                return None;
-                            }
-                        }
-                        "MAPPED_ITEM" if depth < MAX_ASSEMBLY_DEPTH => maps.extend(self.mapped_item(item)),
-                        _ => {}
+            }
+        }
+        // The slots: each placed body in the tree's order, then the tessellated items and the
+        // bodies no product places.
+        let mut slots: Vec<Slot> = Vec::new();
+        let mut placed_items: HashSet<u64> = HashSet::new();
+        let mut rep_instance: HashMap<u64, (usize, M4)> = HashMap::new();
+        // A root part that is only the template mapped items of another part copy (every body
+        // of it also reached through a mapped item elsewhere) is not a part of its own.
+        let template = |i: usize| {
+            products.instances.get(i).is_some_and(|inst| inst.parent.is_none())
+                && !products.instances.iter().any(|c| c.parent == Some(i))
+                && products.bodies_of(i).next().is_some()
+                && products
+                    .bodies_of(i)
+                    .all(|p| products.placed.iter().any(|q| q.instance != i && q.body == p.body && !q.mapped_by.is_empty()))
+        };
+        let mut seen_placements: HashSet<(usize, u64, [[u64; 4]; 4])> = HashSet::new();
+        for p in &products.placed {
+            if template(p.instance) {
+                continue;
+            }
+            let m = p.world.placed().map_or(IDENTITY, matrix_of);
+            // One body placed twice at the same place in one part (two mapped items alike) is
+            // one body there.
+            if !seen_placements.insert((p.instance, p.body, m.map(|c| c.map(f64::to_bits)))) {
+                continue;
+            }
+            rep_instance.entry(p.representation).or_insert((p.instance, m));
+            placed_items.insert(p.body);
+            slots.push(Slot { item: p.body, instance: Some(p.instance), m });
+        }
+        let tess_reps: Vec<(u64, u64)> = scx_step::tessellated::tessellated(&self.ex, &Self::options(false), &scx_brep::Document::default())
+            .iter()
+            .map(|t| (t.entity, t.representation))
+            .collect();
+        // A tessellated representation no placed body shares is a part's shape of its own: it
+        // goes at each instance of the part whose definition gives it that representation.
+        let rep_definitions: HashMap<u64, Vec<u64>> = if tess_reps.iter().any(|(_, rep)| !rep_instance.contains_key(rep)) {
+            let mut out: HashMap<u64, Vec<u64>> = HashMap::new();
+            if let Ok(ps) = scx_p21::product::read_assuming(&self.ex, Some(scx_p21::units::Units::default())) {
+                for d in &ps.definitions {
+                    for r in d.shapes.iter().filter_map(|r| ps.representations.get(*r)) {
+                        out.entry(r.entity).or_default().push(d.entity);
                     }
                 }
-                if maps.is_empty() {
+            }
+            out
+        } else {
+            HashMap::new()
+        };
+        let mut rep_of: HashMap<u64, u64> = imp.read.bodies.iter().map(|b| (b.entity, b.representation)).collect();
+        rep_of.extend(tess_reps.iter().copied());
+        for (item, rep) in tess_reps {
+            if !placed_items.insert(item) {
+                continue;
+            }
+            if let Some(&(instance, m)) = rep_instance.get(&rep) {
+                slots.push(Slot { item, instance: Some(instance), m });
+                continue;
+            }
+            let definitions = rep_definitions.get(&rep).map(Vec::as_slice).unwrap_or_default();
+            let mut placed = false;
+            for (i, inst) in products.instances.iter().enumerate() {
+                if products.parts.get(inst.part).is_some_and(|p| definitions.contains(&p.definition)) {
+                    let m = world.get(i).copied().unwrap_or(IDENTITY);
+                    slots.push(Slot { item, instance: Some(i), m });
+                    placed = true;
+                }
+            }
+            if !placed {
+                slots.push(Slot { item, instance: None, m: IDENTITY });
+            }
+        }
+        for b in &imp.read.bodies {
+            if placed_items.insert(b.entity) {
+                slots.push(Slot { item: b.entity, instance: None, m: IDENTITY });
+            }
+        }
+        for s in &imp.read.skipped {
+            if placed_items.insert(s.entity) {
+                slots.push(Slot { item: s.entity, instance: None, m: IDENTITY });
+            }
+        }
+        let source_single_root = products.instances.iter().filter(|i| i.parent.is_none()).count()
+            + usize::from(slots.iter().any(|s| s.instance.is_none()))
+            == 1;
+        if let Some(index) = body_index {
+            let count = slots.len();
+            let Some(selected) = slots.into_iter().nth(index) else {
+                return Err(KernelError::Invalid(format!("STEP body_index {index} is out of range: the file has {count} body slots")));
+            };
+            slots = vec![selected];
+        }
+        // How many slots use each item (one placed more than once shares its display).
+        let mut uses: HashMap<u64, usize> = HashMap::new();
+        for s in &slots {
+            *uses.entry(s.item).or_default() += 1;
+        }
+        // The product names from the root to each instance, and each instance's occurrence name.
+        let path_of = |mut i: usize| -> Vec<String> {
+            let mut names = Vec::new();
+            let mut guard = 0;
+            while let Some(inst) = products.instances.get(i) {
+                names.push(products.parts.get(inst.part).map(|p| part_name(p)).unwrap_or_default());
+                guard += 1;
+                match inst.parent {
+                    Some(p) if guard <= MAX_ASSEMBLY_DEPTH * 4 => i = p,
+                    _ => break,
+                }
+            }
+            names.reverse();
+            names
+        };
+        let mut bodies: Vec<ImportedBody> = Vec::new();
+        // Where each slot's body went, or why it did not.
+        let mut made: Vec<Option<usize>> = Vec::with_capacity(slots.len());
+        let mut parts: Vec<(u64, Arc<part::Part>)> = Vec::new();
+        let mut shown: HashMap<u64, (Arc<crate::body::SharedDisplay>, M4)> = HashMap::new();
+        let mut reported: HashSet<u64> = HashSet::new();
+        for slot in &slots {
+            if crate::watch::cancelled() {
+                return Err(crate::watch::cancelled_error("STEP import"));
+            }
+            let item = slot.item;
+            let path = slot.instance.map(path_of).unwrap_or_default();
+            let product = path.last().cloned().unwrap_or_else(|| "Import".to_string());
+            let instance = slot.instance.and_then(|i| products.instances.get(i)).and_then(|i| i.by.as_ref()).and_then(|u| {
+                let n = if u.name.trim().is_empty() { u.id.trim() } else { u.name.trim() };
+                (!n.is_empty()).then(|| n.to_string())
+            });
+            let first = reported.insert(item);
+            let part = match parts.iter().find(|(i, _)| *i == item) {
+                Some((_, p)) => Ok(p.clone()),
+                None => match self.part(item, &built, first) {
+                    Ok(p) => {
+                        let p = Arc::new(p);
+                        parts.push((item, p.clone()));
+                        Ok(p)
+                    }
+                    Err(e) => Err(e),
+                },
+            };
+            let part = match part {
+                Ok(p) => p,
+                Err(why) => {
+                    let why = why_not.get(&item).cloned().unwrap_or(why);
+                    let label = if self.meshes.contains_key(&item) { format!("product '{product}', tessellated item #{item}") } else { self.label(item) };
+                    self.note(IssueKind::NotImported, Some(item), 0, format!("{label}: not imported: {why}"));
+                    made.push(None);
                     continue;
                 }
-                let units = self.units_of(rep);
-                for map in maps {
-                    let Ok(placement) = self.mapped_placement(&map, units, &world) else { continue };
-                    // Only a regular placement covers a shape. A nested operator may
-                    // still undo an ill-conditioned scale, so keep walking the map.
-                    let regular = solidcore_ops::affine::inverse(&placement).is_ok();
-                    let shapes = closures.entry(map.rep).or_insert_with(|| self.rep_closure(&[map.rep]));
-                    *work += shapes.len();
-                    if *work > limit {
-                        return None;
-                    }
-                    for &shape in shapes.iter() {
-                        if regular {
-                            mapped.insert(shape);
-                        }
-                        next.push((shape, placement));
-                    }
+            };
+            let body = match part::placed(&part.body, &slot.m) {
+                Ok(b) => b,
+                Err(e) => {
+                    self.note(IssueKind::Refused, Some(item), 0, format!("{}: not imported: {e}", self.label(item)));
+                    made.push(None);
+                    continue;
                 }
-            }
-            if next.is_empty() {
-                break;
-            }
-            frontier = next;
+            };
+            let own = self.own_name(item);
+            let name = if own.is_empty() { product.clone() } else { own };
+            let common_face_name = self.ex.common_face_name(&part.face_origin).map(str::to_owned);
+            let color = self.colors.get(&item).copied();
+            let body = dress_with(&self.colors, &self.color_names, &self.opacity, body, item, &part.face_origin);
+            // Every instance of a part placed more than once shows its first instance's mesh,
+            // placed (the first one too: meshing its own would mesh the part twice).
+            let body = match shown.get(&item) {
+                Some((shared, first)) => body.with_display_of(shared.clone(), mat_mul(&slot.m, &placement_inverse(first))),
+                None if uses.get(&item).is_some_and(|n| *n > 1) => {
+                    let shared = Arc::new(crate::body::SharedDisplay::new(body.clone()));
+                    shown.insert(item, (shared.clone(), slot.m));
+                    body.with_display_of(shared, IDENTITY)
+                }
+                None => body,
+            };
+            made.push(Some(bodies.len()));
+            bodies.push(ImportedBody {
+                source_item: item,
+                face_origin: part.face_origin.clone(),
+                name,
+                common_face_name,
+                body,
+                color,
+                path,
+                instance,
+                closed: part.closed,
+                file_faces: part.file_faces,
+                refused: part.refused.clone(),
+                hidden: self.invisible.contains(&item),
+                // On the layer that lists it, else the one that lists its representation.
+                layer: self.layers.get(&item).or_else(|| rep_of.get(&item).and_then(|r| self.layers.get(r))).cloned(),
+            });
         }
-        Some(mapped)
-    }
-
-    /// A flat file can define its parts as mapped shapes. Omit a template when all of
-    /// its shapes are reached from a root that will be kept. A cycle alone cannot
-    /// hide all its products.
-    fn mapped_template_products(&mut self, roots: &[u64]) -> HashSet<u64> {
-        let limit = MAX_CLOSURE_WORK.min(MAX_VISITS);
-        if !(2..=limit).contains(&roots.len()) || !self.children.is_empty() {
-            return HashSet::new();
-        }
-        let mut products = Vec::new();
-        let mut work = roots.len();
-        for &pd in roots {
-            let Some(reps) = self.pd_reps.get(&pd).filter(|reps| !reps.is_empty()) else { continue };
-            let shapes = self.rep_closure(reps);
-            work += shapes.len();
-            if work > limit {
-                return HashSet::new();
-            }
-            products.push((pd, shapes));
-        }
-        let Some(sources) = self.mapped_shapes(products.iter().flat_map(|(_, shapes)| shapes.iter().copied()), &mut work) else {
-            return HashSet::new();
+        // The tree: each instance a node, its bodies the slots of its own.
+        let mut nodes: Vec<StepNode> = products
+            .instances
+            .iter()
+            .enumerate()
+            .map(|(i, inst)| {
+                let parent = inst.parent.and_then(|p| world.get(p)).copied().unwrap_or(IDENTITY);
+                let own = world.get(i).copied().unwrap_or(IDENTITY);
+                StepNode {
+                    name: products.parts.get(inst.part).map(part_name).unwrap_or_else(|| "Import".into()),
+                    transform: mat_mul(&placement_inverse(&parent), &own),
+                    bodies: Vec::new(),
+                    items: Vec::new(),
+                    left_out: Vec::new(),
+                    children: Vec::new(),
+                }
+            })
+            .collect();
+        let mut loose = StepNode {
+            name: "Import".into(),
+            transform: IDENTITY,
+            bodies: Vec::new(),
+            items: Vec::new(),
+            left_out: Vec::new(),
+            children: Vec::new(),
         };
-        let (templates, kept): (Vec<_>, Vec<_>) = products.into_iter().partition(|(_, shapes)| shapes.iter().all(|rep| sources.contains(rep)));
-        if templates.is_empty() || kept.is_empty() {
-            return HashSet::new();
-        }
-        let Some(placed) = self.mapped_shapes(kept.iter().flat_map(|(_, shapes)| shapes.iter().copied()), &mut work) else { return HashSet::new() };
-        templates.into_iter().filter(|(_, shapes)| shapes.iter().all(|rep| placed.contains(rep))).map(|(pd, _)| pd).collect()
-    }
-
-    fn label(&self, item: u64) -> String {
-        let name = self.part_name(item);
-        if name.is_empty() { format!("solid #{item}") } else { format!("solid '{name}'") }
-    }
-
-    fn failure_label(&self, item: u64, batch: usize) -> String {
-        if self.ex.get(item).is_some_and(tessellated::is_item) {
-            let product = self.batches.get(batch).map_or("Import", |b| b.product.as_str());
-            format!("product '{product}', tessellated item #{item}")
-        } else {
-            self.label(item)
-        }
-    }
-
-    /// Bodies of a representation's items (following mapped items), placed by `m`.
-    fn rep_bodies(&mut self, rep: u64, m: &M4, path: &[String], product: &str, instance: Option<&str>, out: &mut Vec<usize>, depth: usize) {
-        if depth > MAX_ASSEMBLY_DEPTH {
-            self.warn("mapped items nested too deeply");
-            return;
-        }
-        self.visits += 1;
-        if self.visits > MAX_VISITS {
-            self.warn(format!("more than {MAX_VISITS} component instances: the rest are left out"));
-            return;
-        }
-        let u = self.units_of(rep);
-        let mut items = self.reps.get(&rep).map(|r| r.0.clone()).unwrap_or_default().into_iter().peekable();
-        while let Some(item) = items.next() {
-            if self.stop() {
-                return;
-            }
-            let Some(e) = self.ex.get(item) else { continue };
-            match e.name() {
-                name if body_item(rep, name) => {
-                    // Only batch consecutive solids: mapped items must retain traversal and
-                    // first-use unit/cache order. Bound temporary geometry independently of file size.
-                    let mut batch = vec![item];
-                    let capacity = MAX_BODIES.saturating_sub(self.bodies_so_far()).min(64);
-                    while batch.len() < capacity && items.peek().is_some_and(|id| self.ex.get(*id).is_some_and(|e| body_item(rep, e.name()))) {
-                        if let Some(next) = items.next() {
-                            batch.push(next);
-                        }
-                    }
-                    let id = self.batches.len();
-                    self.batches.push(Batch { m: *m, path: path.to_vec(), product: product.to_string(), instance: instance.map(str::to_string) });
-                    for item in batch {
-                        self.used_items.insert(item);
-                        if self.node_items.contains(&item) {
-                            continue;
-                        }
-                        let mut key = [0u64; 16];
-                        for (k, x) in key.iter_mut().zip(m.iter().flatten()) {
-                            *k = (*x + 0.0).to_bits();
-                        }
-                        if !self.node_placed.insert((item, key)) {
-                            continue;
-                        }
-                        if self.bodies_so_far() >= MAX_BODIES {
-                            self.bodies_cut = true;
-                            self.warn(format!("more than {MAX_BODIES} bodies: the rest are left out"));
-                            return;
-                        }
-                        // The node lists the planned solids (a surface model's closed shells
-                        // beside its sheet are solids of their own, in the model's colour); each
-                        // becomes a body index once converted.
-                        for piece in solidcore_step::topology::items(&self.ex, item) {
-                            if piece != item {
-                                if let Some(c) = self.colors.get(&item).copied() {
-                                    if !self.colors.contains_key(&piece)
-                                        && let Some(name) = self.color_names.get(&item).cloned()
-                                    {
-                                        self.color_names.insert(piece, name);
-                                    }
-                                    self.colors.entry(piece).or_insert(c);
-                                }
-                                if let Some(o) = self.opacity.get(&item).copied() {
-                                    self.opacity.entry(piece).or_insert(o);
-                                }
-                            }
-                            out.push(self.plan.len());
-                            self.plan.push(Planned { item: piece, units: u, batch: id });
-                            *self.uses.entry(piece).or_default() += 1;
-                        }
-                    }
-                }
-                "MAPPED_ITEM" => {
-                    let Some(map) = self.mapped_item(item) else { continue };
-                    match self.mapped_placement(&map, u, m) {
-                        Ok(mm) => {
-                            for r in self.rep_closure(&[map.rep]) {
-                                self.rep_bodies(r, &mm, path, product, instance, out, depth + 1);
-                            }
-                        }
-                        Err(e) => self.warn(format!("mapped item #{item}: {e}")),
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// Bodies made, and planned ones still to convert (the most a failure can leave out).
-    fn bodies_so_far(&self) -> usize {
-        self.bodies.len() + self.plan.len() - self.converted
-    }
-
-    /// Convert the next batch of planned solids into bodies; false once every one is done.
-    /// `single`: one solid at a time (the caller wants short steps and has no worker threads).
-    fn convert_next(&mut self, single: bool) -> bool {
-        self.convert_window(single, None)
-    }
-
-    fn convert_window(&mut self, single: bool, mut queue: Option<&mut parallel::Queue>) -> bool {
-        if self.converted >= self.plan.len() {
-            return false;
-        }
-        if self.stop() {
-            return false;
-        }
-        let first = self.converted;
-        // The next solids, across instances and parts, converted together: parts still to
-        // orient are shared out between the workers. A part that comes back within the window
-        // is placed once its first instance is read, from the orientation that instance found.
-        let last = if single { first + 1 } else { (first + MAX_WINDOW).min(self.plan.len()) };
-        self.converted = last;
-        let ex = self.ex.clone();
-        // Each planned solid of the window, with its job (`None`: a later instance of a part an
-        // earlier job of the window reads, placed after it).
-        let mut sources = Vec::new();
-        let mut jobs = Vec::new();
-        let mut reading = HashSet::new();
-        for i in first..last {
-            self.made.push(None);
-            let Some(p) = self.plan.get(i) else { continue };
-            let (item, units) = (p.item, p.units);
-            let placement = self.batches.get(p.batch).map_or(IDENTITY, |b| b.m);
-            if reading.contains(&item) {
-                sources.push((i, item, placement, None));
-                continue;
-            }
-            if let Some(again) = self.unreadable.get(&item) {
-                if let Some(msg) = again.clone() {
-                    let label = self.failure_label(item, p.batch);
-                    self.note(IssueKind::Refused, Some(item), 0, format!("{label}: not imported: {msg}"));
-                }
-                continue;
-            }
-            let source = match self.oriented.get(&item) {
-                Some(part) => parallel::Source::Oriented(part.clone()),
-                None => {
-                    reading.insert(item);
-                    parallel::Source::Item { item, units }
-                }
+        for (slot, made) in slots.iter().zip(&made) {
+            let node = match slot.instance.and_then(|i| nodes.get_mut(i)) {
+                Some(n) => n,
+                None => &mut loose,
             };
-            sources.push((i, item, placement, Some(jobs.len())));
-            jobs.push(parallel::Job { source, placement, check_mesh: !self.unmeshed_checked.contains(&item) });
-        }
-        // A persistent queue can supply each result just as it is published. Without one,
-        // prepare this window together so its independent parts still share the workers.
-        let mut prepared: Vec<Option<_>> =
-            if queue.is_none() { parallel::bodies(&ex, &jobs, self.workers).into_iter().map(Some).collect() } else { Vec::new() };
-        for (i, item, placement, job) in sources {
-            let made = match job {
-                Some(j) => {
-                    if let Some(queue) = queue.as_deref_mut() {
-                        let Some(job) = jobs.get(j) else { continue };
-                        queue.fill(self);
-                        queue.take(&ex, job)
-                    } else {
-                        let Some(made) = prepared.get_mut(j).and_then(Option::take) else { continue };
-                        made
-                    }
-                }
-                // A later instance of a part read in this window: as it would be in the next
-                // window, after its first instance.
-                None => {
-                    if let Some(again) = self.unreadable.get(&item) {
-                        if let Some(msg) = again.clone() {
-                            self.refused(item, &msg);
-                        }
-                        continue;
-                    }
-                    let source = match self.oriented.get(&item) {
-                        Some(part) => parallel::Source::Oriented(part.clone()),
-                        None => match self.plan.get(i) {
-                            Some(p) => parallel::Source::Item { item, units: p.units },
-                            None => continue,
-                        },
-                    };
-                    parallel::prepare(&ex, &parallel::Job { source, placement, check_mesh: !self.unmeshed_checked.contains(&item) })
-                }
-            };
-            let Some(e) = ex.get(item) else { continue };
-            let Some(batch) = self.plan.get(i).and_then(|p| self.batches.get(p.batch)) else { continue };
-            let (m, path, product, instance) = (batch.m, batch.path.clone(), batch.product.clone(), batch.instance.clone());
             match made {
-                Ok(parallel::Made { body, missing, part, read }) => {
-                    // What the read of the item found, reported once.
-                    if let Some(failed) = read {
-                        self.split_edges += part.split_edges;
-                        let label = self.label(item);
-                        if let Some(why) = &part.refused {
-                            self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {why}"));
-                        }
-                        for f in &failed {
-                            let (kind, faces, f) = match f {
-                                parallel::Note::LeftOut(f) => (IssueKind::FaceLeftOut, 1, f),
-                                parallel::Note::Repaired(f) => (IssueKind::Repaired, 0, f),
-                            };
-                            self.note(kind, Some(item), faces, format!("{label}: {f}"));
-                        }
-                        if !part.closed && part.refused.is_none() {
-                            self.note(IssueKind::OpenBody, Some(item), 0, format!("{label}: imported as an open body (the shell is not closed)"));
-                        }
-                    }
-                    // A solid one walk maps at several placements is planned more than once although
-                    // its representation is walked once: keep it oriented for its later instances too.
-                    if !self.once.contains(&item) || self.uses.get(&item).is_some_and(|n| *n > 1) {
-                        self.oriented.entry(item).or_insert_with(|| part.clone());
-                    }
-                    let (closed, file_faces, face_origin) = (part.closed, part.file_faces, part.face_origin.clone());
-                    let own = e.params().first().and_then(Param::as_str).unwrap_or("").trim().to_string();
-                    let name = if own.is_empty() { product.clone() } else { own };
-                    let common_face_name = ex.common_face_name(&face_origin).map(str::to_owned);
-                    // Faces the mesher gives up on (or that the budget cut short) are reported.
-                    if self.unmeshed_checked.insert(item) && missing > 0 {
-                        self.note(
-                            IssueKind::FacesNotShown,
-                            Some(item),
-                            missing,
-                            format!("solid '{name}': {missing} face(s) could not be meshed and are not shown"),
-                        );
-                    }
-                    if let Some(slot) = self.made.get_mut(i) {
-                        *slot = Some(self.bodies.len());
-                    }
-                    let color = self.colors.get(&item).copied();
-                    let body = dress_with(&self.colors, &self.color_names, &self.opacity, body, item, &face_origin);
-                    // Every instance of a part placed more than once shows its first instance's
-                    // mesh, placed (the first one too: meshing its own would mesh the part twice).
-                    let body = match self.shown.get(&item) {
-                        Some((shared, first)) => body.with_display_of(shared.clone(), mat_mul(&m, &placement_inverse(first))),
-                        None if self.uses.get(&item).is_some_and(|n| *n > 1) => {
-                            let shared = Arc::new(crate::body::SharedDisplay::new(body.clone()));
-                            self.shown.insert(item, (shared.clone(), m));
-                            body.with_display_of(shared, IDENTITY)
-                        }
-                        None => body,
-                    };
-                    // A part SMLib refuses cannot be modelled on: found now, not at the first
-                    // operation. So is a part SMLib takes but whose check fails (or cannot run):
-                    // every operation that checks its result (booleans, sweeps, blends) refuses it
-                    // until then. Both are of the body placed, as an operation sends it, at the
-                    // first instance of each class of its placements ([`check_class`]: one for
-                    // every rigid motion, one for each other placement, whose mapping can change
-                    // the check's verdict). The refusal is said now; the check, the long part,
-                    // runs once the parts are read ([`checks`]), and its warning counts every
-                    // instance of the class.
-                    let class = (item, check_class(&m));
-                    if let Some(job) = self.check_of.get(&class).and_then(|j| self.check_jobs.get_mut(*j)) {
-                        job.times += 1;
-                    } else if self.modelling_checked.insert(class) {
-                        let what = if class.1.is_some() {
-                            format!("solid '{name}' as its placement scales, shears or mirrors it")
-                        } else {
-                            format!("solid '{name}'")
-                        };
-                        if let Some(refused) = body.smlib_refusal() {
-                            let at = refused.face.map(|f| format!(" (face {})", f + 1)).unwrap_or_default();
-                            let msg = format!("{what}: needs repair before it can be modelled: {}{at}", refused.why);
-                            self.note(IssueKind::NeedsRepair, Some(item), usize::from(refused.face.is_some()), msg);
-                        } else if self.check_parts && part.refused.is_none() && !body.is_mesh() {
-                            self.check_of.insert(class, self.check_jobs.len());
-                            let (part_name, label) = (self.part_name(item), self.label(item));
-                            self.check_jobs.push(checks::Job {
-                                item,
-                                part: part_name,
-                                what,
-                                body: body.clone(),
-                                times: 1,
-                                label,
-                                m,
-                                source: part.clone(),
-                            });
-                        }
-                    }
-                    self.instances.push((item, m));
-                    self.bodies.push(ImportedBody {
-                        name,
-                        common_face_name,
-                        body,
-                        color,
-                        path: path.clone(),
-                        instance: instance.clone(),
-                        closed,
-                        file_faces,
-                        source_item: item,
-                        face_origin,
-                        refused: part.refused.clone(),
-                        hidden: self.invisible.contains(&item),
-                        layer: self.layers.get(&item).cloned(),
-                    });
+                Some(b) => {
+                    node.bodies.push(if body_index.is_some() { 0 } else { *b });
+                    node.items.push(slot.item);
                 }
-                Err(parallel::Failure { read, msg }) => {
-                    let label = if tessellated::is_item(e) { format!("product '{product}', tessellated item #{item}") } else { self.label(item) };
-                    let kind = if read { IssueKind::NotImported } else { IssueKind::Refused };
-                    self.note(kind, Some(item), 0, format!("{label}: not imported: {msg}"));
-                    // Later instances don't read the item again.
-                    if !self.oriented.contains_key(&item) {
-                        self.unreadable.insert(item, (!read || tessellated::is_item(e)).then_some(msg));
-                    }
+                None => {
+                    let at = node.bodies.len() + node.left_out.len();
+                    node.left_out.push(LeftOut { at, item: slot.item });
                 }
             }
         }
-        true
+        // Children into their parents, deepest first (a child always comes after its parent).
+        let parents: Vec<Option<usize>> = products.instances.iter().map(|i| i.parent).collect();
+        let mut slots_of: Vec<Option<StepNode>> = nodes.into_iter().map(Some).collect();
+        for i in (0..slots_of.len()).rev() {
+            let Some(parent) = parents.get(i).copied().flatten() else { continue };
+            if parent >= i {
+                continue;
+            }
+            if let Some(node) = slots_of.get_mut(i).and_then(Option::take) {
+                if let Some(Some(p)) = slots_of.get_mut(parent) {
+                    p.children.insert(0, node);
+                }
+            }
+        }
+        let mut tree: Vec<StepNode> =
+            slots_of.into_iter().zip(&parents).filter(|(_, p)| p.is_none()).filter_map(|(n, _)| n).collect();
+        tree.push(loose);
+        tree.retain_mut(|n| prune(n));
+        // What the file as a whole says.
+        let duplicates: Vec<u64> =
+            self.parse_warnings.iter().filter_map(|w| if let scx_p21::Warning::DuplicateId { id } = w { Some(*id) } else { None }).collect();
+        if let Some(first) = duplicates.first() {
+            self.note(IssueKind::File, None, 0, format!("{} entity ids are defined twice (first #{first}); the first definitions were used", duplicates.len()));
+        }
+        for w in &imp.read.report.warnings {
+            match w {
+                scx_step::ImportWarning::NoBodies => {}
+                scx_step::ImportWarning::Protocol(doubt) => self.note(IssueKind::File, None, 0, doubt.to_string()),
+                scx_step::ImportWarning::SeveralUncertainties { representation } => self.note(
+                    IssueKind::File,
+                    None,
+                    0,
+                    format!("representation #{representation}: its context states several uncertainties; the largest was taken"),
+                ),
+                other => self.note(IssueKind::File, None, 0, format!("{other:?}")),
+            }
+        }
+        if body_index.is_none() {
+            self.check_stated(products, &world, &slots, &made, &bodies);
+        }
+        let warnings: Vec<String> = self.warnings.iter().map(|(m, n)| if n.times > 1 { format!("{m} (×{})", n.times) } else { m.clone() }).collect();
+        let single_root = if body_index.is_some() { source_single_root } else { tree.len() == 1 };
+        let mut report = self.report(&warnings, single_root, &slots, &bodies, &path_of);
+        report.split_edges = split_edges(&built, &slots);
+        if bodies.is_empty() {
+            let why = warnings.first().cloned().unwrap_or_else(|| "the file has no solids".into());
+            return Err(KernelError::Failed(match body_index {
+                Some(index) => format!("STEP body_index {index} could not be imported ({why})"),
+                None => format!("STEP import: no bodies ({why})"),
+            }));
+        }
+        let header = &self.ex.header;
+        let file_name = header.file_name().unwrap_or_default();
+        let description = header.file_description().map(|d| d.description.join(" ")).unwrap_or_default();
+        Ok(StepImport {
+            bodies,
+            tree,
+            warnings,
+            report,
+            schema: header.schemas().join(", "),
+            system: file_name.originating_system,
+            preprocessor: file_name.preprocessor_version,
+            description,
+        })
+    }
+
+    /// The figures the file states for its parts (its geometric validation properties) checked
+    /// against the bodies read, each part at its first instance: a warning about the file for
+    /// each part that measures otherwise, or whose figures could not be checked
+    /// (`scx_step::validation::check`). Bodies the file hides are not counted. Each body measured
+    /// is taken back into its part's coordinates by the inverse of its instance's placement (so
+    /// a placement that scales is undone too).
+    fn check_stated(
+        &mut self,
+        products: &scx_step::ProductTree,
+        world: &[M4],
+        slots: &[Slot],
+        made: &[Option<usize>],
+        bodies: &[ImportedBody],
+    ) {
+        use scx_step::validation::{Measured, PartBodies, PartItem, check, covered, read};
+        let stated = read(&self.ex);
+        if stated.is_empty() {
+            return;
+        }
+        let mut parts: Vec<PartBodies> = Vec::new();
+        let mut world_of: HashMap<usize, M4> = HashMap::new();
+        for (i, inst) in products.instances.iter().enumerate() {
+            let Some(part) = products.parts.get(inst.part) else { continue };
+            let assembly = products.instances.iter().any(|c| c.parent == Some(i));
+            let items: Vec<PartItem> = slots
+                .iter()
+                .zip(made)
+                .filter(|(s, _)| s.instance == Some(i) && !self.invisible.contains(&s.item))
+                .map(|(s, b)| PartItem { item: s.item, body: *b })
+                .collect();
+            let m = world.get(i).copied().unwrap_or(IDENTITY);
+            for k in items.iter().filter_map(|it| it.body) {
+                world_of.entry(k).or_insert(m);
+            }
+            let name = if part.name.trim().is_empty() { part.id.trim() } else { part.name.trim() };
+            parts.push(PartBodies { definition: part.definition, name: name.to_string(), assembly, items });
+        }
+        let wanted = covered(&stated, &parts);
+        let own: Vec<(usize, Body)> = wanted
+            .iter()
+            .filter_map(|k| {
+                let b = bodies.get(*k)?;
+                let m = world_of.get(k).copied().unwrap_or(IDENTITY);
+                let body = if m == IDENTITY { b.body.clone() } else { crate::transform_matrix(&b.body, placement_inverse(&m)).ok()? };
+                Some((*k, body))
+            })
+            .collect();
+        let masses = crate::measure_mass_many(&own.iter().map(|(_, b)| b).collect::<Vec<_>>());
+        let measured: BTreeMap<usize, Measured> = own
+            .iter()
+            .zip(masses)
+            .filter_map(|((k, b), m)| {
+                let m = m.ok()?;
+                let closed = bodies.get(*k).is_some_and(|i| i.closed);
+                let centroid = [m.centroid.x, m.centroid.y, m.centroid.z];
+                Some((*k, Measured { volume: m.volume, area: m.area, shells: b.shell_count(), centroid, closed }))
+            })
+            .collect();
+        for note in check(&self.ex, &stated, &parts, &measured) {
+            self.note(IssueKind::File, None, 0, note.to_string());
+        }
+    }
+
+    /// The part of `item`: its built body (or its mesh), with what its build noted said once
+    /// (`first`), or why there is none.
+    fn part(&mut self, item: u64, built: &HashMap<u64, &scx_step::Built>, first: bool) -> std::result::Result<part::Part, String> {
+        if let Some(mesh) = self.meshes.get(&item) {
+            let body = mesh.clone()?;
+            let closed = body.is_closed_mesh();
+            return Ok(part::Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None });
+        }
+        let b = built.get(&item).ok_or_else(|| "the body could not be built".to_string())?;
+        let face_origin = part::origins(&b.body, b.faces.iter().map(|&(entity, f)| (f, entity)));
+        let closed = b.kind == scx_step::SolidOrSheet::Solid && part::closed(&b.body);
+        if first {
+            let label = self.label(item);
+            for said in notes_said(b) {
+                self.note(IssueKind::Repaired, Some(item), 0, format!("{label}: {said}"));
+            }
+            if !closed {
+                self.note(IssueKind::OpenBody, Some(item), 0, format!("{label}: imported as an open body (the shell is not closed)"));
+            }
+            if let Some(f) = b.findings.list.first() {
+                let n = b.findings.list.len();
+                self.note(IssueKind::NeedsRepair, Some(item), 0, format!("{label}: needs repair before it can be modelled: the check finds {n} fault(s), first {f:?}"));
+            }
+        }
+        let body = Body::of_scx(crate::scx::ScxBody::hold(b.body.clone()));
+        Ok(part::Part { body, closed, file_faces: b.faces.len(), face_origin, refused: None })
     }
 
     /// The warnings (worded as `warnings`, in their order) by kind and part, and how many of the
     /// file's parts came in as closed solids.
-    fn report(&self, warnings: &[String], single_root: bool) -> ImportReport {
-        let parts = self.plan.iter().map(|p| p.item).collect::<HashSet<_>>().len();
-        let solids = self.bodies.iter().filter(|b| b.closed && b.refused.is_none()).map(|b| b.source_item).collect::<HashSet<_>>().len();
-        // The products holding each part, at every place the file puts it (each once, in order).
-        let mut paths: HashMap<u64, Vec<&[String]>> = HashMap::new();
-        for p in &self.plan {
-            if let Some(batch) = self.batches.get(p.batch) {
-                let at = paths.entry(p.item).or_default();
-                if !at.contains(&batch.path.as_slice()) {
-                    at.push(&batch.path);
-                }
+    fn report(
+        &self,
+        warnings: &[String],
+        single_root: bool,
+        slots: &[Slot],
+        bodies: &[ImportedBody],
+        path_of: &dyn Fn(usize) -> Vec<String>,
+    ) -> ImportReport {
+        let parts = slots.iter().map(|s| s.item).collect::<HashSet<_>>().len();
+        let solids = bodies.iter().filter(|b| b.closed && b.refused.is_none()).map(|b| b.source_item).collect::<HashSet<_>>().len();
+        let mut paths: HashMap<u64, Vec<Vec<String>>> = HashMap::new();
+        for s in slots {
+            let path = s.instance.map(path_of).unwrap_or_default();
+            let at = paths.entry(s.item).or_default();
+            if !path.is_empty() && !at.contains(&path) {
+                at.push(path);
             }
         }
         let issues = self
             .warnings
-            .values()
+            .iter()
             .zip(warnings)
-            .map(|(n, detail)| ImportIssue {
+            .map(|((_, n), detail)| ImportIssue {
                 kind: n.kind,
                 item: n.item,
-                part: n.item.map(|i| self.part_name(i)).unwrap_or_default(),
-                paths: n
-                    .item
-                    .and_then(|i| paths.get(&i))
-                    .map(|p| p.iter().filter(|p| !p.is_empty()).map(|p| p.to_vec()).collect())
-                    .unwrap_or_default(),
+                part: n.item.map(|i| self.own_name(i)).unwrap_or_default(),
+                paths: n.item.and_then(|i| paths.get(&i)).cloned().unwrap_or_default(),
                 faces: n.faces,
                 times: n.times,
                 detail: detail.clone(),
             })
             .collect();
-        ImportReport { parts, solids, issues, single_root, split_edges: self.split_edges, checks: ImportChecks::default() }
-    }
-
-    /// Planned-solid indices (a node's `bodies` after the walk) as body indices and the STEP
-    /// item of each, and the planned solids that failed, at their place among `planned`.
-    fn remap(&self, planned: &[usize]) -> (Vec<usize>, Vec<u64>, Vec<LeftOut>) {
-        let (mut bodies, mut items, mut left_out) = (Vec::new(), Vec::new(), Vec::new());
-        for (at, i) in planned.iter().enumerate() {
-            let Some(p) = self.plan.get(*i) else { continue };
-            match self.made.get(*i).copied().flatten() {
-                Some(b) => {
-                    bodies.push(b);
-                    items.push(self.bodies.get(b).map_or(p.item, |b| b.source_item));
-                }
-                None => left_out.push(LeftOut { at, item: p.item }),
-            }
-        }
-        (bodies, items, left_out)
-    }
-
-    fn remap_node(&self, n: &mut StepNode) {
-        (n.bodies, n.items, n.left_out) = self.remap(&n.bodies);
-        for c in &mut n.children {
-            self.remap_node(c);
-        }
-    }
-
-    /// The name of an assembly occurrence: the usage's name, else its id.
-    fn occurrence_name(&self, nauo: u64) -> Option<String> {
-        let p = self.ex.get(nauo)?.params();
-        let name = p.get(1).and_then(Param::as_str).filter(|s| !s.trim().is_empty()).or_else(|| p.first().and_then(Param::as_str))?;
-        Some(name.trim().to_string()).filter(|n| !n.is_empty())
-    }
-
-    fn product_name(&self, pd: u64) -> String {
-        self.given_product_name(pd).unwrap_or_else(|| "Import".into())
-    }
-
-    /// The name (else the id) the file gives the product of definition `pd`; `None` when it
-    /// gives neither.
-    fn given_product_name(&self, pd: u64) -> Option<String> {
-        let pdf = self.ex.get(self.ex.get(pd)?.params().get(2)?.as_ref_id()?)?;
-        let prod = self.ex.get(pdf.params().get(2)?.as_ref_id()?)?;
-        let p = prod.params();
-        let n = p.get(1).and_then(Param::as_str).filter(|s| !s.trim().is_empty()).or_else(|| p.first().and_then(Param::as_str))?;
-        Some(n.trim().to_string()).filter(|n| !n.is_empty())
-    }
-
-    /// The figures the file states for its parts (its geometric validation properties) checked
-    /// against the bodies read, each part at the first place the walk read it: a warning about
-    /// the file for each part that measures otherwise, or whose figures could not be checked
-    /// ([`solidcore_step::validation::check`]). Bodies the file hides are not counted. Only the
-    /// bodies a figure covers are measured, each taken back into its part's coordinates by the
-    /// inverse of the place's world placement (so a placement that scales is undone too). A
-    /// file cut short at [`MAX_BODIES`] is not checked: its parts may be missing bodies unsaid.
-    fn check_stated(&mut self) {
-        use solidcore_step::validation::{Measured, Part, PartItem, check, covered};
-        if self.stated.is_empty() {
-            return;
-        }
-        if self.bodies_cut {
-            self.warn("the volume, area and centre the file states for its parts were not checked: not all of its bodies were read");
-            return;
-        }
-        let mut worlds: HashMap<u64, M4> = HashMap::new();
-        let parts: Vec<Part> = self
-            .read_parts
-            .iter()
-            .map(|(pd, assembly, world, planned)| {
-                worlds.entry(*pd).or_insert(*world);
-                let (bodies, items, left_out) = self.remap(planned);
-                let shown = bodies
-                    .iter()
-                    .zip(items)
-                    .filter(|(b, _)| !self.bodies.get(**b).is_some_and(|b| b.hidden))
-                    .map(|(b, item)| PartItem { item, body: Some(*b) });
-                let items = shown.chain(left_out.iter().map(|l| PartItem { item: l.item, body: None })).collect();
-                Part { definition: *pd, name: self.given_product_name(*pd).unwrap_or_default(), assembly: *assembly, items }
-            })
-            .collect();
-        // Each covered body in its part's coordinates (its part's first place is the one checked).
-        let mut world_of: HashMap<usize, M4> = HashMap::new();
-        for part in &parts {
-            let Some(world) = worlds.get(&part.definition) else { continue };
-            for k in part.items.iter().filter_map(|i| i.body) {
-                world_of.entry(k).or_insert(*world);
-            }
-        }
-        let wanted = covered(&self.stated, &parts);
-        let back: Vec<(usize, Option<Body>)> = wanted
-            .iter()
-            .filter_map(|k| Some((*k, self.bodies.get(*k)?)))
-            .map(|(k, b)| {
-                let world = world_of.get(&k).copied().unwrap_or(IDENTITY);
-                let own = if world == IDENTITY { Some(b.body.clone()) } else { crate::transform_matrix(&b.body, placement_inverse(&world)).ok() };
-                (k, own)
-            })
-            .collect();
-        let shown: Vec<(usize, &Body)> = back.iter().filter_map(|(k, b)| Some((*k, b.as_ref()?))).collect();
-        let masses = crate::measure_mass_many(&shown.iter().map(|(_, b)| *b).collect::<Vec<_>>());
-        let measured: BTreeMap<usize, Measured> = shown
-            .iter()
-            .zip(masses)
-            .filter_map(|((k, b), m)| {
-                let m = m.ok()?;
-                let closed = self.bodies.get(*k).is_some_and(|i| i.closed);
-                Some((
-                    *k,
-                    Measured {
-                        volume: m.volume,
-                        area: m.area,
-                        shells: b.shell_count(),
-                        centroid: [m.centroid.x, m.centroid.y, m.centroid.z],
-                        closed,
-                    },
-                ))
-            })
-            .collect();
-        let notes = check(&self.ex, &self.stated, &parts, &measured);
-        for note in notes {
-            self.warn(note);
-        }
-    }
-
-    /// Placement of a child occurrence in its parent.
-    fn occurrence_matrix(&mut self, nauo: u64, child_reps: &[u64]) -> M4 {
-        let Some(&rel) = self.placements.get(&nauo) else { return IDENTITY };
-        let ex = self.ex.clone();
-        let r = (|| -> R<M4> {
-            let e = ex.get(rel).ok_or("missing placement")?;
-            let rr = e.record("REPRESENTATION_RELATIONSHIP").ok_or("placement without representations")?;
-            let (r1, r2) =
-                (rr.get(2).and_then(Param::as_ref_id).ok_or("bad placement")?, rr.get(3).and_then(Param::as_ref_id).ok_or("bad placement")?);
-            let op = e
-                .record("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
-                .and_then(|x| x.first())
-                .and_then(Param::as_ref_id)
-                .ok_or("placement without transformation")?;
-            let ope = ex.get(op).ok_or("missing transformation")?;
-            let (u1, u2) = (self.units_of(r1), self.units_of(r2));
-            if ope.name() == "ITEM_DEFINED_TRANSFORMATION" {
-                let p = ope.params();
-                let (mut i1, mut i2) = (
-                    p.get(2).and_then(Param::as_ref_id).ok_or("bad transformation")?,
-                    p.get(3).and_then(Param::as_ref_id).ok_or("bad transformation")?,
-                );
-                // item_1 normally goes with rep_1 and item_2 with rep_2, but some writers
-                // cross them (rep_1 the component, item_1 the assembly's placement). Where an
-                // item is listed says whose it is: swap only when the lists say so plainly
-                // (both items listed in the assembly is the usual order).
-                let (side1, side2) = (self.rep_closure(&[r1]), self.rep_closure(&[r2]));
-                let lists = |side: &[u64], item: u64| side.iter().any(|r| self.reps.get(r).is_some_and(|rep| rep.0.contains(&item)));
-                let (i1_in_1, i1_in_2, i2_in_1, i2_in_2) = (lists(&side1, i1), lists(&side2, i1), lists(&side1, i2), lists(&side2, i2));
-                if (i1_in_2 && !i1_in_1 && !i2_in_2) || (i2_in_1 && !i2_in_2 && !i1_in_1) {
-                    std::mem::swap(&mut i1, &mut i2);
-                }
-                let m1 = self.placement_matrix(i1, u1)?;
-                let m2 = self.placement_matrix(i2, u2)?;
-                // rep_1 is normally the component: map its item onto the assembly's item.
-                let child_is_1 = child_reps.contains(&r1) || !child_reps.contains(&r2);
-                Ok(if child_is_1 { mat_mul(&m2, &placement_inverse(&m1)) } else { mat_mul(&m1, &placement_inverse(&m2)) })
-            } else {
-                self.placement_matrix(op, u2)
-            }
-        })();
-        match r {
-            Ok(m) => m,
-            Err(e) => {
-                self.warn(format!("component placement #{rel}: {e} (placed at the origin)"));
-                IDENTITY
-            }
-        }
-    }
-
-    fn node(&mut self, pd: u64, local: M4, world: M4, path: &[String], instance: Option<&str>, depth: usize, stack: &mut Vec<u64>) -> StepNode {
-        let name = self.product_name(pd);
-        let mut node =
-            StepNode { name: name.clone(), transform: local, bodies: Vec::new(), items: Vec::new(), left_out: Vec::new(), children: Vec::new() };
-        if self.stop() {
-            return node;
-        }
-        if depth > MAX_ASSEMBLY_DEPTH || stack.contains(&pd) {
-            self.warn("assembly nested too deeply or recursive: some components were left out");
-            return node;
-        }
-        self.visits += 1;
-        if self.visits > MAX_VISITS {
-            self.warn(format!("more than {MAX_VISITS} component instances: the rest are left out"));
-            return node;
-        }
-        stack.push(pd);
-        let mut path = path.to_vec();
-        path.push(name.clone());
-        let own = self.pd_reps.get(&pd).cloned().unwrap_or_default();
-        let reps = self.rep_closure(&own);
-        let mut bodies = Vec::new();
-        self.node_items.clear();
-        self.node_placed.clear();
-        for r in &reps {
-            self.rep_bodies(*r, &world, &path, &name, instance, &mut bodies, 0);
-        }
-        let children = self.children.get(&pd).cloned().unwrap_or_default();
-        if !self.stated.is_empty() {
-            self.read_parts.push((pd, !children.is_empty(), world, bodies.clone()));
-        }
-        node.bodies = bodies;
-        for nauo in children {
-            let Some(child) = self.ex.get(nauo).and_then(|e| e.params().get(4)).and_then(Param::as_ref_id) else { continue };
-            let child_own = self.pd_reps.get(&child).cloned().unwrap_or_default();
-            let child_reps = self.rep_closure(&child_own);
-            let m = self.occurrence_matrix(nauo, &child_reps);
-            let w = mat_mul(&world, &m);
-            let instance = self.occurrence_name(nauo);
-            let c = self.node(child, m, w, &path, instance.as_deref(), depth + 1, stack);
-            node.children.push(c);
-        }
-        stack.pop();
-        node
+        ImportReport { parts, solids, issues, single_root, split_edges: 0, checks: ImportChecks::default() }
     }
 }
 
+/// What the build of `b` changed in the file's data, in words, each kind once with its count.
+/// Left unsaid: what reads the file as written (a surface recognized as the quadric it is, a
+/// spline patch continued to its edges, a pcurve fitted within the edge's accuracy, a shell
+/// whose faces all pointed in turned by its certified volume sign: a void's shell written with
+/// either flag reads the same).
+fn notes_said(b: &scx_step::Built) -> Vec<String> {
+    use scx_step::Note;
+    let (mut faces, mut edges, mut loops, mut joined, mut collapsed, mut slivers, mut coarse, mut unproven) = (0, 0, 0, 0, 0, 0, 0, 0);
+    let mut healed = None;
+    for n in &b.notes {
+        match n {
+            Note::TurnedFace { .. } => faces += 1,
+            Note::TurnedEdge { .. } => edges += 1,
+            Note::LoopsJoined { .. } => loops += 1,
+            Note::EndsJoined { .. } => joined += 1,
+            Note::EdgeCollapsed { .. } => collapsed += 1,
+            Note::SliverDropped { .. } => slivers += 1,
+            Note::PastRatio { .. } => coarse += 1,
+            Note::Fitted { proved: false, .. } => unproven += 1,
+            Note::Healed { before, after } => healed = Some((*before, *after)),
+            _ => {}
+        }
+    }
+    // A face turned and its shell turned back: a closed face (a whole torus bounded by its
+    // seams alone) whose loops say no way round; the body is as the file wrote it.
+    let turned_back = b.notes.iter().any(|n| matches!(n, Note::TurnedShell { .. }))
+        && faces == b.faces.len()
+        && faces > 0;
+    if turned_back {
+        faces = 0;
+    }
+    let raised = |gap: scx_step::GapKind| {
+        let mut seen: Vec<u64> = Vec::new();
+        let mut most = 0.0_f64;
+        for r in b.raised.iter().filter(|r| r.gap == gap) {
+            if !seen.contains(&r.entity) {
+                seen.push(r.entity);
+            }
+            most = most.max(r.after);
+        }
+        (seen.len(), most)
+    };
+    let mut out = Vec::new();
+    let mut say = |n: usize, what: &str| {
+        if n > 0 {
+            out.push(format!("{n} {what}"));
+        }
+    };
+    say(faces, "faces turned over: their loops disagree with their same_sense");
+    say(edges, "edges turned: their vertices disagree with their same_sense");
+    say(loops, "faces whose loops touch at a vertex joined into one loop");
+    say(joined, "edges whose two vertices are written at one point read as closed");
+    say(collapsed, "edges no longer than the accuracy dropped, their vertices made one");
+    say(slivers, "faces narrower than the accuracy dropped");
+    say(coarse, "edges or vertices read coarser than the kernel's accuracy policy keeps");
+    say(unproven, "pcurves fitted to their edges without a proof of the fit");
+    let (n, most) = raised(scx_step::GapKind::EdgeToFace);
+    say(n, &format!("edges lie off their faces' surfaces, by up to {most:.3e} mm: read with that as their tolerance"));
+    let (n, most) = raised(scx_step::GapKind::VertexToEdge);
+    say(n, &format!("vertices lie off their edges' ends, by up to {most:.3e} mm: read with that as their tolerance"));
+    if let Some((before, after)) = healed {
+        out.push(format!("healed: the check found {before} fault(s), {after} after"));
+    }
+    out
+}
+
+/// The edges the import's stitch cut where another face's vertex lay on them
+/// ([`scx_stitch::StitchReport::split`]), each counted once, over the parts placed.
+fn split_edges(built: &HashMap<u64, &scx_step::Built>, slots: &[Slot]) -> usize {
+    let items: HashSet<u64> = slots.iter().map(|s| s.item).collect();
+    items
+        .iter()
+        .filter_map(|i| built.get(i).and_then(|b| b.stitch.as_ref()))
+        .map(|r| {
+            let mut cut = Vec::new();
+            for s in &r.split {
+                if !cut.contains(&s.from) {
+                    cut.push(s.from);
+                }
+            }
+            cut.len()
+        })
+        .sum()
+}
+
+/// A product's name: its name, else its id, else `Import`.
+fn part_name(p: &scx_step::Part) -> String {
+    let n = if p.name.trim().is_empty() { p.id.trim() } else { p.name.trim() };
+    if n.is_empty() { "Import".into() } else { n.to_string() }
+}
+
+/// Keep a node that holds anything: a body, a solid left out, or a child that does.
+fn prune(n: &mut StepNode) -> bool {
+    n.children.retain_mut(prune);
+    !n.bodies.is_empty() || !n.left_out.is_empty() || !n.children.is_empty()
+}
+
 /// Faces whose boundary runs the wrong way round their normal, as a strict reader sees them:
-/// each face's normal is its surface's own parametric normal (∂S/∂u × ∂S/∂v, ISO 10303-42),
-/// reversed when `same_sense` is false, and the outer loop must run counter-clockwise seen from
-/// that side. These are the faces the STEP reader turns over ([`solidcore_step::topology`]),
-/// numbered as the solid's body numbers them. Returns one message per bad face; an error when
-/// the file does not parse or has no solid the reader can read.
+/// each face's normal is its surface's own parametric normal, reversed when `same_sense` is
+/// false, and the outer loop must run counter-clockwise seen from that side. These are the faces
+/// scx's STEP build turns over, numbered as the solid's faces are in the file. Returns one
+/// message per bad face; an error when the file does not parse or has no solid that builds.
 pub fn step_orientation_errors(text: &str) -> std::result::Result<Vec<String>, String> {
-    let ex = p21::parse(text)?;
-    let read = solidcore_step::topology::read_solids_with(&ex, &solidcraft_smlib::pcurves::SmlibImportTrims);
-    if read.solids.is_empty() {
-        return Err(read.failures.first().map_or_else(|| "the file has no solids".into(), |f| format!("solid #{}: {}", f.item, f.message)));
+    let parsed = p21::parse(text)?;
+    let opts = Reading::options(false);
+    let imp = crate::scx::with_cx(|cx| scx_step::import(&parsed.exchange, &opts, cx)).map_err(|e| e.one_line().to_string())?;
+    if imp.built.is_empty() {
+        return Err(imp.unbuilt.first().map_or_else(|| "the file has no solids".into(), |u| format!("solid #{}: {}", u.entity, u.why)));
     }
     let mut out = Vec::new();
-    for solid in &read.solids {
-        let name = if solid.name.trim().is_empty() { format!("solid #{}", solid.item) } else { solid.name.trim().to_string() };
-        out.extend(solid.turned.iter().map(|f| format!("{name}: face {f} runs clockwise around its normal")));
+    for b in &imp.built {
+        let name = if b.name.trim().is_empty() { format!("solid #{}", b.entity) } else { b.name.trim().to_string() };
+        for n in &b.notes {
+            if let scx_step::Note::TurnedFace { face } = n {
+                let f = b.faces.iter().position(|(e, _)| e == face).unwrap_or(0);
+                out.push(format!("{name}: face {f} runs clockwise around its normal"));
+            }
+        }
     }
     Ok(out)
 }
@@ -1695,36 +1042,34 @@ pub fn step_orientation_errors(text: &str) -> std::result::Result<Vec<String>, S
 /// names a defined entity, nothing but root entities (relationships, definitions,
 /// presentation) is left unreferenced, and ids are dense (`#1`…`#n`). Returns the entity count.
 pub fn step_validate(text: &str) -> std::result::Result<usize, String> {
-    let ex = p21::parse(text)?;
-    if let Some(d) = ex.duplicates.first() {
-        return Err(format!("{} duplicate entity ids (first #{d})", ex.duplicates.len()));
+    let parsed = p21::parse(text)?;
+    let duplicates: Vec<u64> =
+        parsed.warnings.iter().filter_map(|w| if let scx_p21::Warning::DuplicateId { id } = w { Some(*id) } else { None }).collect();
+    if let Some(d) = duplicates.first() {
+        return Err(format!("{} duplicate entity ids (first #{d})", duplicates.len()));
     }
+    let ex = &parsed.exchange;
     fn refs(p: &Param, out: &mut Vec<u64>) {
         match p {
             Param::Ref(r) => out.push(*r),
-            Param::List(v) | Param::Typed(_, v) => v.iter().for_each(|x| refs(x, out)),
+            Param::List(v) => v.iter().for_each(|x| refs(x, out)),
+            Param::Typed { value, .. } => refs(value, out),
             _ => {}
         }
     }
-    let mut ids: Vec<&u64> = ex.entities.keys().collect();
-    ids.sort();
-    for id in &ids {
+    let mut ids: Vec<u64> = ex.instances().map(|(id, _)| id).collect();
+    ids.sort_unstable();
+    let mut used = HashSet::new();
+    for (id, e) in ex.instances() {
         let mut out = Vec::new();
-        if let Some(e) = ex.get(**id) {
-            e.records.iter().flat_map(|r| &r.params).for_each(|p| refs(p, &mut out));
-        }
+        e.records().iter().flat_map(|r| &r.params).for_each(|p| refs(p, &mut out));
         if let Some(r) = out.iter().find(|r| ex.get(**r).is_none()) {
             return Err(format!("#{id} refers to undefined #{r}"));
         }
+        used.extend(out);
     }
     // Unreferenced entities must be roots of the exchange (relationships, definitions,
     // presentation); anything else is dead data.
-    let mut used = std::collections::HashSet::new();
-    for e in ex.entities.values() {
-        let mut out = Vec::new();
-        e.records.iter().flat_map(|r| &r.params).for_each(|p| refs(p, &mut out));
-        used.extend(out);
-    }
     const ROOTS: &[&str] = &[
         "SHAPE_DEFINITION_REPRESENTATION",
         "APPLICATION_PROTOCOL_DEFINITION",
@@ -1739,17 +1084,17 @@ pub fn step_validate(text: &str) -> std::result::Result<usize, String> {
         "PRESENTATION_LAYER_ASSIGNMENT",
     ];
     for id in &ids {
-        if used.contains(*id) {
+        if used.contains(id) {
             continue;
         }
-        let Some(e) = ex.get(**id) else { continue };
-        if !e.records.iter().any(|r| ROOTS.contains(&r.name.as_str()) || r.name.starts_with("APPLIED_")) {
+        let Some(e) = ex.get(*id) else { continue };
+        if !e.records().iter().any(|r| ROOTS.contains(&r.name.as_str()) || r.name.starts_with("APPLIED_")) {
             return Err(format!("#{id} ({}) is not referenced by anything", e.name()));
         }
     }
-    let n = ex.entities.len();
-    if ids.last().is_some_and(|m| **m != n as u64) || ids.first().is_some_and(|m| **m != 1) {
-        return Err(format!("entity ids are not dense: {n} entities, #{}…#{}", ids.first().map_or(0, |x| **x), ids.last().map_or(0, |x| **x)));
+    let n = ids.len();
+    if ids.last().is_some_and(|m| *m != n as u64) || ids.first().is_some_and(|m| *m != 1) {
+        return Err(format!("entity ids are not dense: {n} entities, #{}…#{}", ids.first().copied().unwrap_or(0), ids.last().copied().unwrap_or(0)));
     }
     Ok(n)
 }
@@ -1779,12 +1124,8 @@ const KEEP_SMALL_BYTES: usize = 1 << 20;
 
 /// [`step_import`] through a small cache of recent results (keyed by the text). Keep the result
 /// while the same text is still to be read elsewhere (in the timeline): that read reuses it.
-///
-/// It returns once the parts are read: SMLib's check of them runs on after it, on worker
-/// threads, and what it finds is in [`ImportReport::current`] once every check has ended
-/// ([`ImportReport::checks`]). [`step_import`] waits for them instead.
 pub fn step_import_shared(text: &str) -> Result<std::sync::Arc<StepImport>> {
-    step_import_shared_with_workers(text, parallel::workers())
+    step_import_shared_with_workers(text, part::workers())
 }
 
 /// [`step_import_shared`] reading only the body occurrence `body_index` names, when one is given.
@@ -1792,7 +1133,7 @@ pub fn step_import_shared(text: &str) -> Result<std::sync::Arc<StepImport>> {
 /// slot, and each placement of a repeated part has its own. The file is parsed and walked once and
 /// only the selected occurrence is converted. A selected read is cached apart from a whole one.
 pub fn step_import_selection_shared(text: &str, body_index: Option<usize>) -> Result<std::sync::Arc<StepImport>> {
-    step_import_selection_with_workers(text, parallel::workers(), body_index)
+    step_import_selection_with_workers(text, part::workers(), body_index)
 }
 
 /// [`step_import_shared`] with at most `workers` inner worker threads for solid conversion and
@@ -1818,7 +1159,8 @@ fn step_import_selection_with_workers(text: &str, workers: usize, body_index: Op
         remember(key, heal, &imp, text.len() <= KEEP_SMALL_BYTES);
         return Ok(imp);
     }
-    let imp = StepReading::with_selection_mode(text, workers.max(1), cfg!(target_arch = "wasm32"), body_index)?.finish_shared()?;
+    let _ = workers;
+    let imp = StepReading::new_selection(text, body_index)?.finish_shared()?;
     if let Some((store, stored_key)) = stored {
         store::keep_when_checked(store, stored_key, &imp);
     }
@@ -1924,319 +1266,101 @@ pub fn step_cache_alive() -> (usize, usize) {
     RECENT.lock().map(|c| c.iter().filter(|r| r.import.strong_count() > 0).fold((0, 0), |(n, b), r| (n + 1, b + r.key.1))).unwrap_or((0, 0))
 }
 
-/// Read a STEP file: its solids (as bodies, placed by the assembly structure) and the tree, with
-/// SMLib's check of its parts done (a part the check fails is a `NeedsRepair` warning, after the
-/// read's own warnings).
+
+/// Read a STEP file: its solids (as bodies, placed by the assembly structure) and the tree. scx
+/// checks each part as it builds it, healing a part its check faults when the preference says
+/// ([`crate::heals_tolerance_defects`]): what the check found is in the warnings.
 pub fn step_import(text: &str) -> Result<StepImport> {
-    step_import_with_workers(text, parallel::workers())
-}
-
-fn step_import_with_workers(text: &str, workers: usize) -> Result<StepImport> {
     let _span = solidcraft_profile::span("import", "step.import");
-    StepReading::with_workers(text, workers)?.finish()
+    StepReading::new(text)?.finish()
 }
 
-/// [`step_import`] without SMLib's check of the parts, so without the heal of those it fails:
-/// the bodies as read, for a caller that only meshes them and models on none (an IFC item read
-/// as the exact shape it is). A part SMLib refuses outright still says so.
+/// [`step_import`] without healing the parts: the bodies as built, for a caller that only meshes
+/// them and models on none (an IFC item read as the exact shape it is).
 pub fn step_import_unchecked(text: &str) -> Result<StepImport> {
     let _span = solidcraft_profile::span("import", "step.import");
-    let mut reading = StepReading::with_workers(text, parallel::workers())?;
-    reading.rd.check_parts = false;
+    let mut reading = StepReading::new(text)?;
+    reading.heal = false;
     reading.finish()
 }
 
 /// A STEP file being read a piece at a time, for a caller that can't wait for the whole read
 /// in one go (the web app, which has one thread and must keep drawing): [`StepReading::new`]
-/// parses the file and walks its structure, each [`StepReading::step`] converts the next few
-/// solids into bodies, and [`StepReading::finish_shared`] gives the import, cached as
-/// [`step_import_shared`] would, so a command reading the same text next finds it read.
+/// parses the file, [`StepReading::step`] builds its bodies, and [`StepReading::finish_shared`]
+/// gives the import, cached as [`step_import_shared`] would, so a command reading the same text
+/// next finds it read.
 pub struct StepReading {
-    rd: Reader,
-    tree: Vec<StepNode>,
-    /// Whether the file had one root product before a body was selected.
-    source_single_root: bool,
-    /// The one body occurrence this reading converts, when a selection was asked for.
+    reading: Reading,
+    /// The bodies are built.
+    built: bool,
+    /// The one body occurrence this reading keeps, when a selection was asked for.
     body_index: Option<usize>,
     key: ImportKey,
     small: bool,
-    /// One solid per step (no worker threads to share a batch between).
-    single: bool,
-    /// Heal the parts the checks fail ([`crate::heals_tolerance_defects`] when the read began).
+    /// Heal the parts the checks fault ([`crate::heals_tolerance_defects`] when the read began).
     heal: bool,
 }
 
 impl StepReading {
-    /// Parse `text` and walk it; the solids are converted by [`Self::step`].
+    /// Parse `text`; its bodies are built by [`Self::step`].
     pub fn new(text: &str) -> Result<StepReading> {
-        Self::with_workers(text, parallel::workers())
+        Self::new_selection(text, None)
     }
 
-    fn with_workers(text: &str, workers: usize) -> Result<StepReading> {
-        Self::with_workers_mode(text, workers, workers <= 1)
-    }
-
-    /// As [`Self::new`], converting only the body occurrence `body_index` names when one is given
+    /// As [`Self::new`], keeping only the body occurrence `body_index` names when one is given
     /// (see [`step_import_selection_shared`]).
     pub fn new_selection(text: &str, body_index: Option<usize>) -> Result<StepReading> {
-        let workers = parallel::workers();
-        Self::with_selection_mode(text, workers, workers <= 1, body_index)
-    }
-
-    fn with_workers_mode(text: &str, workers: usize, single: bool) -> Result<StepReading> {
-        Self::with_selection_mode(text, workers, single, None)
-    }
-
-    fn with_selection_mode(text: &str, workers: usize, single: bool, body_index: Option<usize>) -> Result<StepReading> {
         let _span = solidcraft_profile::span("import", "step.read_structure");
-        let key = text_key(text, body_index);
-        let watch = crate::watch::current();
-        let cancelled = || watch.as_ref().is_some_and(|w| w.cancelled());
-        let parsed = solidcraft_profile::scope("import", "step.parse", || p21::parse(text));
-        let ex = match parsed {
-            Ok(ex) => Arc::new(ex),
-            Err(_) if cancelled() => return Err(crate::watch::cancelled_error("STEP import")),
-            Err(e) => return Err(KernelError::Invalid(e)),
-        };
-        let mut rd = Reader::new(ex.clone(), workers);
-        rd.solid_items = ex.entities.values().filter(|e| solidcore_step::topology::is_solid_item(e.name()) || tessellated::is_item(e)).count();
-        rd.watch = watch.clone();
-        solidcraft_profile::scope("import", "step.index", || rd.index());
-        // The figures the file states for its parts are about whole parts: a read of one body
-        // occurrence does not check them.
-        if body_index.is_none() {
-            rd.stated = solidcore_step::validation::read(&ex);
-        }
-        // Roots: product definitions that are nobody's component.
-        let child_pds: HashSet<u64> =
-            rd.children.values().flatten().filter_map(|n| ex.get(*n).and_then(|e| e.params().get(4)).and_then(Param::as_ref_id)).collect();
-        let mut roots: Vec<u64> =
-            ex.entities.iter().filter(|(id, e)| e.name() == "PRODUCT_DEFINITION" && !child_pds.contains(id)).map(|(id, _)| *id).collect();
-        roots.sort();
-        let templates = rd.mapped_template_products(&roots);
-        let identity = IDENTITY;
-        let mut tree = Vec::new();
-        for pd in roots.into_iter().filter(|pd| !templates.contains(pd)) {
-            tree.push(rd.node(pd, identity, identity, &[], None, 0, &mut Vec::new()));
-        }
-        // Solids outside any product structure (bare geometry files).
-        let mut loose: Vec<u64> = rd
-            .reps
-            .iter()
-            .flat_map(|(r, (items, _))| items.iter().map(move |i| (*r, *i)))
-            .filter(|(_, i)| !rd.used_items.contains(i))
-            .filter(|(_, i)| ex.get(*i).is_some_and(|e| solidcore_step::topology::is_solid_item(e.name()) || tessellated::is_item(e)))
-            .map(|(r, _)| r)
-            .collect();
-        loose.sort();
-        loose.dedup();
-        if !loose.is_empty() {
-            let mut bodies = Vec::new();
-            rd.node_items = rd.used_items.clone();
-            rd.visits = 0;
-            for r in loose {
-                rd.rep_bodies(r, &identity, &[], "Import", None, &mut bodies, 0);
-            }
-            tree.push(StepNode { name: "Import".into(), transform: identity, bodies, items: Vec::new(), left_out: Vec::new(), children: Vec::new() });
-        }
-        // Topology outside every representation (bare geometry files, or ones whose topology no
-        // representation lists): its unlisted solids, shells and faces, read in the file's one
-        // representation context where it has exactly one.
-        if rd.plan.is_empty() {
-            let roots = solidcore_step::topology::roots(&ex);
-            if !roots.is_empty() {
-                let mut contexts = ex.entities.iter().filter(|(_, e)| e.has("GEOMETRIC_REPRESENTATION_CONTEXT")).map(|(id, _)| *id);
-                let context = match (contexts.next(), contexts.next()) {
-                    (Some(c), None) => Some(c),
-                    _ => None,
-                };
-                rd.reps.insert(UNLISTED, (roots, context));
-                let mut bodies = Vec::new();
-                rd.node_items = rd.used_items.clone();
-                rd.visits = 0;
-                rd.rep_bodies(UNLISTED, &identity, &[], "Import", None, &mut bodies, 0);
-                tree.push(StepNode {
-                    name: "Import".into(),
-                    transform: identity,
-                    bodies,
-                    items: Vec::new(),
-                    left_out: Vec::new(),
-                    children: Vec::new(),
-                });
-            }
-        }
-        let source_single_root = tree.len() == 1;
-        if let Some(index) = body_index {
-            if rd.cancelled || cancelled() {
-                return Err(crate::watch::cancelled_error("STEP import"));
-            }
-            let count = rd.plan.len();
-            let Some(selected) = std::mem::take(&mut rd.plan).into_iter().nth(index) else {
-                return Err(KernelError::Invalid(format!("STEP body_index {index} is out of range: the file has {count} body slots")));
-            };
-            rd.uses.clear();
-            rd.uses.insert(selected.item, 1);
-            rd.plan.push(selected);
-            rd.solid_items = 1;
-            tree.retain_mut(|node| retain_step_body(node, index));
-        }
         Ok(StepReading {
-            rd,
-            tree,
-            source_single_root,
+            reading: Reading::new(text)?,
+            built: false,
             body_index,
-            key,
+            key: text_key(text, body_index),
             small: text.len() <= KEEP_SMALL_BYTES,
-            single,
             heal: crate::heals_tolerance_defects(),
         })
     }
 
-    /// Convert the next solid (or batch of solids); false once all are converted (or the
-    /// watch cancelled the import).
-    ///
-    /// With no worker threads, the steps after the last conversion check the parts in SMLib, one
-    /// part a step ([`checks`]); with them, [`Self::finish_shared`] leaves the checks running.
+    /// Build the file's bodies; false once they are built (or the build failed, which
+    /// [`Self::finish`] reports).
     pub fn step(&mut self) -> bool {
-        let _span = solidcraft_profile::span("import", "step.convert_batch");
-        if self.rd.convert_next(self.single) {
-            return true;
-        }
-        if !self.single || self.rd.cancelled || self.rd.watch.as_ref().is_some_and(|w| w.cancelled()) {
+        if self.built {
             return false;
         }
-        let Some(job) = self.rd.check_jobs.get(self.rd.check_outcomes.len()) else { return false };
-        let outcome = checks::check(job);
-        self.rd.check_outcomes.push(outcome);
+        self.built = true;
+        // A failure is found again, and reported, by `finish`.
+        if self.reading.build(self.heal).is_err() {
+            self.reading.imp = None;
+        }
         true
     }
 
-    /// Solids converted, of the solids to convert.
+    /// Steps done, of the steps to do.
     pub fn progress(&self) -> (usize, usize) {
-        (self.rd.converted, self.rd.plan.len())
+        (usize::from(self.built), 1)
     }
 
-    /// The import, once [`Self::step`] has converted every solid, with SMLib's check of its parts
-    /// done: what the check found is in its warnings, after the read's own.
-    pub fn finish(self) -> Result<StepImport> {
-        let over = solidcraft_smlib::stop::current();
-        self.finish_checking(over)?.settled()
-    }
-
-    /// The import, once [`Self::step`] has converted every solid, with SMLib's check of its parts
-    /// started (under `over` too, when given): [`ImportReport::checks`].
-    fn finish_checking(mut self, over: Option<solidcraft_smlib::stop::Stop>) -> Result<StepImport> {
-        // Explicit frame-by-frame reads keep their original step size. A desktop caller
-        // finishing the whole read can start independent parts across the next window boundary.
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.single && self.rd.plan.len() - self.rd.converted > MAX_WINDOW {
-            let parent = solidcraft_smlib::stop::current();
-            parallel::with_queue(&self.rd.ex.clone(), self.rd.workers, self.rd.converted, |mut queue| {
-                loop {
-                    if parent.as_ref().is_some_and(|token| token.is_stopped()) {
-                        self.rd.cancelled = true;
-                        break;
-                    }
-                    if !solidcraft_profile::scope("import", "step.convert_batch", || self.rd.convert_window(false, queue.as_deref_mut())) {
-                        break;
-                    }
-                }
-            });
+    /// The import, its bodies built.
+    pub fn finish(mut self) -> Result<StepImport> {
+        if !self.built || self.reading.imp.is_none() {
+            self.built = true;
+            self.reading.build(self.heal)?;
         }
-        while self.step() {}
-        let _span = solidcraft_profile::span("import", "step.finish");
-        let rd = &mut self.rd;
-        // Cancelled: what was read so far is dropped here, not cached.
-        if rd.cancelled || rd.watch.as_ref().is_some_and(|w| w.cancelled()) {
+        if crate::watch::cancelled() {
             return Err(crate::watch::cancelled_error("STEP import"));
         }
-        let mut tree = std::mem::take(&mut self.tree);
-        for n in &mut tree {
-            rd.remap_node(n);
-        }
-        rd.check_stated();
-        // A product whose only solid failed stays, so the tree still says where that solid was.
-        tree.retain(|n| !n.bodies.is_empty() || !n.left_out.is_empty() || !n.children.is_empty());
-        let ex = rd.ex.clone();
-        if let Some(first) = ex.duplicates.first() {
-            rd.warn(format!("{} entity ids are defined twice (first #{first}); the first definitions were used", ex.duplicates.len()));
-        }
-        if let Some(warning) = solidcore_record::step::protocol::declared(&ex.schemas).warning {
-            rd.warn(warning);
-        }
-        let warnings: Vec<String> = rd.warnings.iter().map(|(m, n)| if n.times > 1 { format!("{m} (×{})", n.times) } else { m.clone() }).collect();
-        let single_root = if self.body_index.is_some() { self.source_single_root } else { tree.len() == 1 };
-        let mut report = rd.report(&warnings, single_root);
-        let jobs = std::mem::take(&mut rd.check_jobs);
-        // A check the caller's token stopped stops the import, as a stopped read does.
-        if self.single && rd.check_outcomes.iter().any(|o| matches!(o, checks::Outcome::Stopped)) {
-            return Err(crate::watch::cancelled_error("STEP import"));
-        }
-        // What healing the parts the checks fail needs (nothing to copy when there is no check).
-        let heals = if jobs.is_empty() || !self.heal {
-            // The preference off: the parts stay as read, with what their checks found.
-            checks::Heals { as_read: !self.heal, ..checks::Heals::default() }
-        } else {
-            checks::Heals {
-                as_read: false,
-                instances: std::mem::take(&mut rd.instances),
-                paints: checks::Paints { colors: rd.colors.clone(), color_names: rd.color_names.clone(), opacity: rd.opacity.clone() },
-                uses: rd.uses.clone(),
-            }
-        };
-        report.checks = if self.single {
-            let checks = checks::ImportChecks::ran(&jobs, std::mem::take(&mut rd.check_outcomes), &heals);
-            // The heal runs here, under the caller's token: a heal it stopped stops the import
-            // too, so no stopped run is kept for the next read of the same text (#7167).
-            if checks.stopped() {
-                return Err(crate::watch::cancelled_error("STEP import"));
-            }
-            checks
-        } else {
-            checks::ImportChecks::start(jobs, heals, rd.workers, over)
-        };
-        if rd.bodies.is_empty() {
-            let why = warnings.first().cloned().unwrap_or_else(|| "the file has no solids".into());
-            return Err(KernelError::Failed(match self.body_index {
-                Some(index) => format!("STEP body_index {index} could not be imported ({why})"),
-                None => format!("STEP import: no bodies ({why})"),
-            }));
-        }
-        let bodies = std::mem::take(&mut rd.bodies);
-        Ok(StepImport {
-            bodies,
-            tree,
-            warnings,
-            report,
-            schema: ex.schemas.join(", "),
-            system: ex.originating_system.clone(),
-            preprocessor: ex.preprocessor.clone(),
-            description: ex.description.clone(),
-        })
+        self.reading.finish(self.body_index)
     }
 
-    /// The import, cached for the next read of the same text, with SMLib's check of its parts
-    /// still running ([`ImportReport::checks`]; in the steps before, with no worker threads).
+    /// The import, cached for the next read of the same text.
     pub fn finish_shared(self) -> Result<Arc<StepImport>> {
         let (key, small, heal) = (self.key, self.small, self.heal);
-        let imp = Arc::new(self.finish_checking(None)?);
+        let imp = Arc::new(self.finish()?);
         remember(key, heal, &imp, small);
         Ok(imp)
     }
 }
 
-/// Keep the path to the selected occurrence, its one remaining slot renumbered to 0.
-fn retain_step_body(node: &mut StepNode, index: usize) -> bool {
-    node.bodies.retain_mut(|slot| {
-        if *slot != index {
-            return false;
-        }
-        *slot = 0;
-        true
-    });
-    node.children.retain_mut(|child| retain_step_body(child, index));
-    !node.bodies.is_empty() || !node.children.is_empty()
-}
 
 #[cfg(test)]
 mod conic_tests;

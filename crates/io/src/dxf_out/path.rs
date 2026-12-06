@@ -5,7 +5,7 @@
 
 use solidcraft_geom::MAX_FIT_PIECES;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Loop2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Seg2, Vec2};
 use solidcraft_kernel::dxf::export as geometry;
 
 use super::DxfShape;
@@ -24,7 +24,73 @@ pub enum DxfPath<'a> {
 }
 
 /// How a path's curves are represented in the DXF file.
-pub use geometry::PathStyle as DxfPathStyle;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DxfPathStyle {
+    /// Keep analytic curves and the original polynomial or rational spline controls.
+    Exact,
+    /// Collect consecutive lines and circular arcs into polylines with signed bulges.
+    Polyline,
+    /// Fit free-form pieces with lines and arcs within `tolerance_mm` first.
+    Arcs { tolerance_mm: f64 },
+}
+
+impl DxfPathStyle {
+    /// The kernel's style; an arc tolerance that is not finite and positive is refused.
+    fn kernel(self) -> Result<geometry::PathStyle> {
+        Ok(match self {
+            DxfPathStyle::Exact => geometry::PathStyle::Exact,
+            DxfPathStyle::Polyline => geometry::PathStyle::Polyline,
+            DxfPathStyle::Arcs { tolerance_mm } => {
+                let tolerance = scx_num::units::Resolution::new(scx_num::units::Length::from_mm(tolerance_mm))
+                    .ok_or_else(|| invalid("arc fitting tolerance must be finite and positive"))?;
+                geometry::PathStyle::Arcs { tolerance }
+            }
+        })
+    }
+}
+
+/// A point as scx's.
+pub(super) fn xp(v: Vec2) -> scx_num::vector2d::Point2 {
+    scx_num::vector2d::Point2::new(v.x, v.y)
+}
+
+/// A vector as scx's.
+pub(super) fn xv(v: Vec2) -> scx_num::vector2d::Vec2 {
+    scx_num::vector2d::Vec2::new(v.x, v.y)
+}
+
+/// scx's point as SolidCraft's.
+pub(super) fn vp(p: scx_num::vector2d::Point2) -> Vec2 {
+    Vec2::new(p.x, p.y)
+}
+
+/// scx's vector as SolidCraft's.
+pub(super) fn vv(p: scx_num::vector2d::Vec2) -> Vec2 {
+    Vec2::new(p.x, p.y)
+}
+
+/// A piece as scx's loose segment; a Bézier of a degree scx does not hold is refused, naming it.
+fn scx_seg(seg: &Seg2, piece: Piece) -> Result<geometry::Seg2> {
+    use geometry::Seg2 as X;
+    Ok(match *seg {
+        Seg2::Line { a, b } => X::Line { a: xp(a), b: xp(b) },
+        Seg2::Arc { center, radius, start, sweep } => X::Arc { centre: xp(center), radius, start, sweep },
+        Seg2::Cubic { p0, p1, p2, p3 } => X::Cubic { p0: xp(p0), p1: xp(p1), p2: xp(p2), p3: xp(p3) },
+        Seg2::Conic { a, apex, b, w } => X::Conic { a: xp(a), apex: xp(apex), b: xp(b), w },
+        Seg2::Bezier { n, p } => {
+            let controls: Vec<_> = p.iter().take(usize::from(n) + 1).map(|q| xp(*q)).collect();
+            X::Bezier(scx_planar::Bezier::new(&controls).map_err(|e| piece.invalid(e))?)
+        }
+    })
+}
+
+/// The pieces as scx's, each refusal naming its piece.
+fn scx_segs(segs: &[Seg2]) -> Result<Vec<geometry::Seg2>> {
+    if segs.len() > MAX_PATH_ITEMS {
+        return Err(invalid("input piece budget exceeded"));
+    }
+    segs.iter().enumerate().map(|(index, s)| scx_seg(s, Piece { index, total: segs.len() })).collect()
+}
 
 /// A polyline vertex. `bulge` describes the edge leaving `at`: `tan(sweep / 4)`.
 /// The terminal vertex of an open polyline has zero bulge.
@@ -56,9 +122,10 @@ fn invalid(reason: &str) -> IoError {
 }
 
 fn refusal(error: geometry::PathRefusal) -> IoError {
-    let reason = error.reason.replace("writer precision", "DXF writer precision").replace("angular representation", "DXF angular representation");
+    let reason =
+        error.cause.to_string().replace("writer precision", "DXF writer precision").replace("angular representation", "DXF angular representation");
     match error.piece {
-        Some((index, total)) => Piece { index, total }.invalid(reason),
+        Some(p) => Piece { index: p.index, total: p.total }.invalid(reason),
         None => invalid(&reason),
     }
 }
@@ -78,7 +145,9 @@ fn parts(path: DxfPath<'_>) -> (&[Seg2], bool) {
 
 /// Check original source geometry, style and budget before recognition or wire rounding.
 pub fn admit_path(path: DxfPath<'_>, style: DxfPathStyle) -> Result<()> {
-    geometry::admit_path(parts(path).0, style).map_err(refusal)
+    let style = style.kernel()?;
+    let segs = scx_segs(parts(path).0)?;
+    geometry::admit_path(geometry::PlanarPath::Open(&segs), style).map_err(refusal)
 }
 
 /// Convert a bounded path without dropping, reordering or modifying its pieces, except that the
@@ -86,30 +155,34 @@ pub fn admit_path(path: DxfPath<'_>, style: DxfPathStyle) -> Result<()> {
 /// The kernel owns exact geometry; the existing bounded fitter is the one arc fitter.
 pub fn path_shapes(path: DxfPath<'_>, style: DxfPathStyle) -> Result<Vec<DxfShape>> {
     admit_path(path, style)?;
+    let kernel_style = style.kernel()?;
     let (segs, closed) = parts(path);
-    if let Some(shape) = geometry::recognized_path(segs, closed, style, ENCODING).map_err(refusal)? {
-        return Ok(vec![shape_record(shape)]);
+    let scx = scx_planar::Loop2 { segs: scx_segs(segs)? };
+    let planar = if closed { geometry::PlanarPath::Closed(&scx) } else { geometry::PlanarPath::Open(&scx.segs) };
+    if let Some(shape) = geometry::recognized_path(planar, kernel_style, ENCODING).map_err(refusal)? {
+        return Ok(vec![shape_record(shape)?]);
     }
     match style {
         DxfPathStyle::Arcs { tolerance_mm } if segs.iter().any(|s| !s.is_line_or_arc()) => fitted(segs, tolerance_mm),
-        _ => geometry::path_shapes(segs, closed, style, ENCODING).map(|v| v.into_iter().map(shape_record).collect()).map_err(refusal),
+        _ => geometry::path_shapes(planar, kernel_style, ENCODING).map_err(refusal)?.into_iter().map(shape_record).collect(),
     }
 }
 fn exact(seg: &Seg2, piece: Piece) -> Result<DxfShape> {
-    geometry::exact_piece(seg, piece.index, piece.total, ENCODING).map(shape_record).map_err(refusal)
+    shape_record(geometry::exact_piece(&scx_seg(seg, piece)?, piece.index, piece.total, ENCODING).map_err(refusal)?)
 }
-fn shape_record(shape: geometry::Shape) -> DxfShape {
+fn shape_record(shape: geometry::Shape) -> Result<DxfShape> {
     use geometry::PathShape as S;
-    match shape {
-        S::Line(a, b) => DxfShape::Line(a, b),
-        S::Circle { c, r } => DxfShape::Circle { c, r },
-        S::Arc { c, r, a0, a1 } => DxfShape::Arc { c, r, a0, a1 },
-        S::Ellipse { c, major, ratio, t0, t1 } => DxfShape::Ellipse { c, major, ratio, t0, t1 },
-        S::Spline { degree, knots, ctrl, weights } => DxfShape::Spline { degree, knots, ctrl, weights },
+    Ok(match shape {
+        S::Line(a, b) => DxfShape::Line(vp(a), vp(b)),
+        S::Circle { c, r } => DxfShape::Circle { c: vp(c), r },
+        S::Arc { c, r, a0, a1 } => DxfShape::Arc { c: vp(c), r, a0, a1 },
+        S::Ellipse { c, major, ratio, t0, t1 } => DxfShape::Ellipse { c: vp(c), major: vv(major), ratio, t0, t1 },
+        S::Spline { degree, knots, ctrl, weights } => DxfShape::Spline { degree, knots, ctrl: ctrl.into_iter().map(vp).collect(), weights },
         S::BulgedPolyline { vertices, closed } => {
-            DxfShape::BulgedPolyline { vertices: vertices.into_iter().map(|v| DxfVertex { at: v.at, bulge: v.bulge }).collect(), closed }
+            DxfShape::BulgedPolyline { vertices: vertices.into_iter().map(|v| DxfVertex { at: vp(v.at), bulge: v.bulge }).collect(), closed }
         }
-    }
+        _ => return Err(invalid("the kernel gave a shape kind this writer does not write")),
+    })
 }
 
 fn fitted(segs: &[Seg2], tolerance: f64) -> Result<Vec<DxfShape>> {
@@ -134,7 +207,7 @@ fn fitted(segs: &[Seg2], tolerance: f64) -> Result<Vec<DxfShape>> {
             if !fitted.is_line_or_arc() {
                 return Err(piece.invalid("arc fitting produced a non-line/arc piece"));
             }
-            geometry::admit_piece(&fitted, piece.index, piece.total).map_err(refusal)?;
+            geometry::admit_piece(&scx_seg(&fitted, piece)?, piece.index, piece.total).map_err(refusal)?;
             push_shape(&mut shapes, exact(&fitted, piece)?)?;
         }
     }

@@ -2,13 +2,13 @@
 use crate::raster;
 use egui::{ColorImage, Event, PointerButton, Pos2, Rect, TextureId, vec2};
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_ui_egui::{
     scenario::{self, Harness},
     viewport,
 };
+use solidcraft_values::Vec3;
 use std::collections::HashMap;
 
 fn bearing(kind: &str) -> (Harness, u64) {

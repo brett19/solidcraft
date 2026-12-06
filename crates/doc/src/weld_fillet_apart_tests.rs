@@ -8,7 +8,7 @@ use std::f64::consts::SQRT_2;
 
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::Vec3;
-use solidcraft_kernel::{Contour, PointClass, SmlibCheck, box_solid, transform_matrix, validity};
+use solidcraft_kernel::{Contour, PointClass, box_solid, transform_matrix, validity};
 
 use super::*;
 use crate::weld_joints::{DEFAULT_REACH_MM, find_joints};
@@ -52,7 +52,7 @@ fn weld(p: &[Body; 2], j: &FoundJoint, settings: &WeldSettings) -> Result<Fillet
 
 fn check(w: &FilletBetween, legs: f64, what: &str) {
     let v = validity(&w.body);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
     let (got, want) = (w.body.volume_at(1e-9).unwrap(), legs * legs / 2.0 * 40.0);
     assert!((got - want).abs() <= 1e-6 * want, "{what}: volume {got} against {want}");
     assert!((w.legs - legs).abs() < 1e-9, "{what}: legs {}", w.legs);
@@ -63,11 +63,11 @@ fn touching_and_within_the_silent_band_the_legs_are_as_asked_with_no_notice() {
     // ISO 5817 level C, t 5 > 3, a = 6 / √2: silent up to 0.5 + 0.2a = 1.35
     for z in [0.0, 0.5, 1.3] {
         let p = parts(z, 40.0);
-        let (ra, rb) = (p[0].record().clone(), p[1].record().clone());
+        let (ra, rb) = (solidcraft_kernel::encode_native_body(&p[0]).unwrap(), solidcraft_kernel::encode_native_body(&p[1]).unwrap());
         let w = weld(&p, &joint(&p, DEFAULT_REACH_MM), &iso()).unwrap();
         check(&w, 6.0, &format!("gap {z}"));
         assert!(w.notices.is_empty(), "gap {z}: {:?}", w.notices);
-        assert_eq!((p[0].record(), p[1].record()), (&ra, &rb), "gap {z}: a part changed");
+        assert_eq!((&solidcraft_kernel::encode_native_body(&p[0]).unwrap(), &solidcraft_kernel::encode_native_body(&p[1]).unwrap()), (&ra, &rb), "gap {z}: a part changed");
     }
 }
 

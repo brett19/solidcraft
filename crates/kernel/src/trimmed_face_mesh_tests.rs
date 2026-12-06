@@ -3,8 +3,7 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::FRAC_PI_2;
 
-use solidcore_record::{Loop2, Plane, Seg2, Vec2, Vec3};
-use solidcraft_geom::brep::eval::SurfaceEval;
+use solidcraft_values::{Loop2, Plane, Seg2, Vec2, Vec3};
 
 use crate::*;
 
@@ -44,14 +43,17 @@ fn tube() -> Body {
 
 /// Each face's mesh area, and how far its triangles' centroids lie off its surface at most.
 fn per_face(body: &Body, mesh: &solidcraft_geom::Mesh) -> Vec<(f64, f64)> {
-    let faces: Vec<SurfaceEval> = body.record().faces.iter().map(|f| SurfaceEval::new(&f.surface).unwrap()).collect();
+    let brep = body.scx().unwrap();
+    let faces: Vec<scx_surface::Surface> = body.ids().unwrap().faces.iter().map(|&id| brep.face(id).unwrap().surface().clone()).collect();
+    let stop = crate::scx::call_stop();
     let mut out = vec![(0.0, 0.0f64); faces.len()];
     for (t, &f) in mesh.triangles.iter().zip(&mesh.tri_face) {
         let ([a, b, c], Some(surface), Some(slot)) = (mesh.tri(t).unwrap(), faces.get(f as usize), out.get_mut(f as usize)) else { continue };
         slot.0 += (b - a).cross(c - a).len() / 2.0;
         let g = (a + b + c) / 3.0;
-        let uv = surface.project(g, None, f64::INFINITY).unwrap();
-        slot.1 = slot.1.max(surface.point(uv).unwrap().dist(g));
+        let mut budget = scx_num::budget::Budget::new(1 << 24);
+        let foot = surface.invert(crate::scx::point([g.x, g.y, g.z]), None, None, &mut budget, &stop).unwrap().into_foot();
+        slot.1 = slot.1.max(foot.distance);
     }
     out
 }

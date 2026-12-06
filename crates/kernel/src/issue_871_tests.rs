@@ -1,10 +1,10 @@
 //! #871: a fillet that opened holes in the model must be refused, not accepted.
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{
     Body, BoolOp,
-    build::{box_solid, cylinder},
+    box_solid, cylinder,
     ops::boolean,
 };
 
@@ -118,7 +118,7 @@ fn a_small_round_on_a_long_pin_is_not_refused_as_crossed() {
 /// and the notch's edge rounded at 0.05 mm (#24998).
 fn notched_half_ring_rounded(major: f64) -> Body {
     use std::f64::consts::FRAC_PI_2;
-    let t = crate::build::torus(Vec3::new(0.0, 0.0, 0.0), major, 0.5).unwrap();
+    let t = crate::torus(Vec3::new(0.0, 0.0, 0.0), major, 0.5).unwrap();
     let t = crate::ops::transform(&t, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), FRAC_PI_2).unwrap();
     let m = major + 2.0;
     let lower = box_solid(Vec3::new(-m, -m, -1.5), Vec3::new(m, m, 0.0)).unwrap();

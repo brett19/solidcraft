@@ -2,11 +2,11 @@
 //! does not own (RFC 0021, `docs/rfcs/0021-cadmpeg-boundary.md`): FreeCAD, Rhino, OpenUSD and IGES.
 //!
 //! [`import`] decodes a file with cadmpeg's registry, reads its neutral model's bodies into B-rep
-//! records (through `solidcore-cadir`) and maps its product structure, colours and hidden layers
+//! records (through scx's CADIR reader, [`cadir_read`]) and maps its product structure, colours and hidden layers
 //! onto SolidCraft's own types: an [`Imported`], which also holds a FreeCAD file's design history
 //! and an OpenUSD file's meshes when asked for. No cadmpeg type is in this API, so a caller
 //! never depends on cadmpeg's types, and removing cadmpeg means removing this crate. STEP is not
-//! one of its formats: `solidcore-step` reads and writes it.
+//! one of its formats: SolidCraft's kernel reads and writes it.
 //!
 //! [`export`] builds cadmpeg's neutral model from an [`ExportModel`] (what `crates/io` resolves
 //! from a design: components, placements, bodies with their looks, physics and textures) and
@@ -22,6 +22,7 @@
 #![forbid(unsafe_code)]
 
 mod assembly;
+mod cadir_read;
 mod decode;
 mod export_build;
 mod export_physics;
@@ -61,11 +62,11 @@ pub struct DesignHistory {
     /// `Axis` names, by pattern object name: cadmpeg (0.6.6 and still 0.6.7) takes such an axis's
     /// direction from the third column of its placement, where a FreeCAD origin axis runs along
     /// the first.
-    pub pattern_axes: std::collections::HashMap<String, (solidcraft_kernel::api::record::Vec3, solidcraft_kernel::api::record::Vec3)>,
+    pub pattern_axes: std::collections::HashMap<String, (solidcraft_values::Vec3, solidcraft_values::Vec3)>,
     /// A point on each model edge a feature names (a string of the feature arena that is an edge
     /// id), in model coordinates: its carrier at the middle of its range. An edge whose point
     /// cannot be computed is absent.
-    pub edge_points: std::collections::HashMap<String, solidcraft_kernel::api::record::Vec3>,
+    pub edge_points: std::collections::HashMap<String, solidcraft_values::Vec3>,
 }
 
 /// A component placement of a [`MeshScene`].
@@ -454,7 +455,7 @@ pub fn needs(format: Format, options: &ExportOptions) -> ExportNeeds {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyMass {
     pub mass: f64,
-    pub centre: solidcraft_kernel::api::record::Vec3,
+    pub centre: solidcraft_values::Vec3,
     pub inertia: [[f64; 3]; 3],
 }
 
@@ -467,7 +468,7 @@ pub struct ExportBody {
     pub is_mesh: bool,
     /// Its B-rep record (the error says why it has none): in the world for
     /// [`ExportModel::shown`], in its component's frame for [`Structure::parts`].
-    pub record: Result<std::sync::Arc<solidcraft_kernel::api::record::brep::Brep>, String>,
+    pub record: Result<std::sync::Arc<scx_brep::Brep>, String>,
     /// The mesh the design is drawn with at the export's quality, for the same geometry (the
     /// error says why it was not made): `None` when io was not asked to make it ([`needs`]).
     pub mesh: Option<Result<solidcraft_geom::Mesh, String>>,

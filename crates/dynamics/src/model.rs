@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel_api::Vec3;
+use solidcraft_values::wire::Arr;
 
 use crate::math::{Mat3, Quat};
 use crate::{DynamicsError, Result};
@@ -28,6 +29,7 @@ pub const MAX_MAGNITUDE: f64 = 1e12;
 
 /// A rigid body. Lengths in mm, mass in kg, time in s, so forces are in kg·mm/s² (mN) and
 /// torques in mN·mm.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Body {
     /// Mass (kg), > 0.
@@ -36,15 +38,18 @@ pub struct Body {
     /// positive definite.
     pub inertia: Mat3,
     /// Centre of mass at the start (world, mm). The body's own frame has its origin here.
+    #[serde_as(as = "Arr")]
     pub position: Vec3,
     /// The body's axes at the start (body → world).
     #[serde(default)]
     pub orientation: Quat,
     /// Velocity of the centre of mass at the start (world, mm/s).
     #[serde(default)]
+    #[serde_as(as = "Arr")]
     pub velocity: Vec3,
     /// Angular velocity at the start (world, rad/s).
     #[serde(default)]
+    #[serde_as(as = "Arr")]
     pub angular_velocity: Vec3,
 }
 
@@ -70,12 +75,16 @@ impl Body {
 
 /// A frame on a body (in the body's own coordinates: origin at its centre of mass) or, with no
 /// body, fixed in the world. `z` and `x` need not be unit or square: `x` is laid square to `z`.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Marker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<usize>,
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
+    #[serde_as(as = "Arr")]
     pub z: Vec3,
+    #[serde_as(as = "Arr")]
     pub x: Vec3,
 }
 
@@ -90,10 +99,12 @@ impl Marker {
 }
 
 /// A point on a body (body coordinates) or, with no body, in the world.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<usize>,
+    #[serde_as(as = "Arr")]
     pub point: Vec3,
 }
 
@@ -309,6 +320,7 @@ pub struct Link {
 }
 
 /// A force element.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Force {
@@ -345,10 +357,13 @@ pub enum Force {
     Load {
         body: usize,
         #[serde(default)]
+        #[serde_as(as = "Arr")]
         point: Vec3,
         #[serde(default)]
+        #[serde_as(as = "Arr")]
         force: Vec3,
         #[serde(default)]
+        #[serde_as(as = "Arr")]
         torque: Vec3,
     },
     /// A compliant end-stop on a joint value, or an end-of-stroke damper (see
@@ -431,6 +446,7 @@ impl Settings {
 }
 
 /// A multibody system.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub bodies: Vec<Body>,
@@ -447,6 +463,7 @@ pub struct Model {
     pub stops: Vec<Stop>,
     /// Gravity (mm/s²), e.g. `(0, 0, −9806.65)`.
     #[serde(default)]
+    #[serde_as(as = "Arr")]
     pub gravity: Vec3,
 }
 

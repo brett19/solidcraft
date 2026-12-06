@@ -3,7 +3,8 @@
 use super::{Cage, EdgeCrease, Result, SurfacePreview, VertexCrease, bad, key};
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod extrusion;
@@ -31,10 +32,12 @@ pub struct Leaf {
     pub domain: [usize; 4],
     pub active: bool,
 }
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Detail {
     pub vertex: usize,
+    #[serde_as(as = "Arr")]
     pub delta: Vec3,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

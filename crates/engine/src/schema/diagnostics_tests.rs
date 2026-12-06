@@ -189,7 +189,7 @@ fn validation_defaults_to_each_feature_and_round_trips_through_the_command() {
 /// at its end instead of at the step), with the check's reason; off keeps the body. The bar's
 /// top edge rounded into the boss's round (kernel case
 /// fillets/1207-fillet-bar-top-edge-after-boss-arc-round-r0-5, refused by the check on this
-/// SMLib); the same features without the last round build under every mode, to the same volume.
+/// kernel); the same features without the last round build under every mode, to the same volume.
 #[test]
 fn a_body_the_check_refuses_still_fails_its_feature_once_per_feature() {
     use solidcraft_kernel::Validation;
@@ -213,8 +213,8 @@ fn a_body_the_check_refuses_still_fails_its_feature_once_per_feature() {
     let (feature, _) = build(Validation::EachFeature, true);
     assert_eq!(step.is_err(), feature.is_err(), "each_step {step:?}, each_feature {feature:?}");
     if let Err(e) = &feature {
-        assert!(e.contains("SMLib's check refuses the result"), "{e}");
-        assert!(step.as_ref().err().is_some_and(|e| e.contains("SMLib's check refuses the result")), "{step:?}");
+        assert!(e.contains("the check refuses the result"), "{e}");
+        assert!(step.as_ref().err().is_some_and(|e| e.contains("the check refuses the result")), "{step:?}");
         let (off, _) = build(Validation::Off, true);
         assert!(off.is_ok(), "off keeps the body the check refuses: {off:?}");
     }

@@ -56,7 +56,7 @@ pub(super) fn responses(
 }
 
 fn jet(jet: &SurfaceJet) -> kernel::Jet {
-    kernel::Jet { point: jet.point, du: jet.du, dv: jet.dv, duu: jet.duu, duv: jet.duv, dvv: jet.dvv }
+    jet.to_scx()
 }
 
 pub(super) fn step(
@@ -73,13 +73,14 @@ pub(super) fn step(
             kernel::Station { across: station.across, differential: station.differential, direction: station.direction, vertex: station.vertex };
         let target = kernel::Target {
             corner: target.corner,
-            point: target.point,
-            tangent: target.tangent,
-            normal: target.normal,
+            point: crate::scx_values::point(target.point),
+            tangent: crate::scx_values::vector(target.tangent),
+            normal: crate::scx_values::vector(target.normal),
             support: jet(&target.support),
         };
         (station, target, jet(original), jet(current))
     });
     kernel::step(samples, &response.values, response.mirror.as_ref(), config.order, config.tolerances.curvature_relative, diagonal)
+        .map(|deltas| deltas.into_iter().map(crate::scx_values::from_vector).collect())
         .map_err(|error| bad(&error.to_string()))
 }

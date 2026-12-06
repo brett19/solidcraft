@@ -1,7 +1,5 @@
 use super::*;
-use crate::brep::eval::SurfaceEval;
-use crate::linkage::surface_jet;
-use solidcore_record::brep::{Curve, Frame, Surface};
+use crate::linkage::{Partials, from_partials};
 
 /// A homogeneous point of an edge.
 fn eval_edge_h(e: &IsoEdge, t: f64) -> SplineResult<HPoint> {
@@ -17,23 +15,37 @@ fn spec() -> IsoSpec<'static> {
     IsoSpec { tol: 1e-6, angle_tol: 0.05f64.to_radians(), crown: 0.0, corner_turn: 1f64.to_radians(), points: &[] }
 }
 
-/// The arc of the circle about `frame`'s z of radius `r` from angle `a0` to `a1`, on its NURBS
-/// form (rational quadratic quarter arcs, as SMLib holds circles); run backwards when `reverse`.
+/// A frame: its origin and its x and y axes (unit, at right angles).
+#[derive(Clone)]
+struct Frame {
+    origin: Vec3,
+    x: Vec3,
+    y: Vec3,
+}
+
+/// The arc of the circle about `frame`'s z of radius `r` from angle `a0` to `a1`, on scx's NURBS
+/// form (rational quadratic arcs); run backwards when `reverse`.
 fn arc(frame: Frame, r: f64, [a0, a1]: [f64; 2], reverse: bool) -> IsoEdge {
-    let (form, [t0, t1]) = crate::brep::form::curve(&Curve::Circle { frame, radius: r }, [a0, a1]).unwrap();
-    let Curve::RationalSpline { knots, homogeneous } = form else { panic!("a circle's form is rational") };
-    let h: Vec<HPoint> = homogeneous.iter().map(|h| HPoint { x: h[0], y: h[1], z: h[2], w: h[3] }).collect();
-    let p = knots.len() - h.len() - 1;
-    let (mut knots, mut h) = segment(p, &knots, &h, t0, t1).unwrap();
+    let v = |v: Vec3| [v.x, v.y, v.z];
+    let circle = scx_nurbs::CircularArc { center: v(frame.origin), x: v(frame.x), y: v(frame.y), radius: r, start: a0.to_degrees(), end: a1.to_degrees() };
+    let form = scx_nurbs::NurbsCurve::<3>::circular_arc(&circle, 1e-9, scx_nurbs::ConicDegree::Quadratic).unwrap();
+    let mut knots = form.knots().to_vec();
+    let mut points: Vec<Vec3> = form.points().iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+    let mut weights = form.weights().map(<[f64]>::to_vec);
+    let p = knots.len() - points.len() - 1;
     if reverse {
+        let (t0, t1) = (knots[0], knots[knots.len() - 1]);
         knots = knots.iter().rev().map(|k| t0 + t1 - k).collect();
-        h.reverse();
+        points.reverse();
+        if let Some(w) = weights.as_mut() {
+            w.reverse();
+        }
     }
-    IsoEdge { degree: p, knots, points: h.iter().map(|q| q.project().unwrap()).collect(), weights: Some(h.iter().map(|q| q.w).collect()) }
+    IsoEdge { degree: p, knots, points, weights }
 }
 
 fn frame(origin: Vec3, x: Vec3, y: Vec3) -> Frame {
-    Frame { origin: [origin.x, origin.y, origin.z], x_axis: [x.x, x.y, x.z], y_axis: [y.x, y.y, y.z] }
+    Frame { origin, x, y }
 }
 
 /// A window in a sphere of radius `R` about the origin: longitudes `±ALPHA`, latitudes `±BETA`;
@@ -53,14 +65,15 @@ fn window() -> Vec<IsoEdge> {
 /// The sphere round the window, met with continuity `order` (1 … 4): its outward normal, the way
 /// it leaves into the window, and its jet.
 fn sphere_beside(edges: &[IsoEdge], order: usize) -> impl FnMut(usize, &[f64]) -> Result<Vec<Option<Across>>, String> + '_ {
-    let sphere = SurfaceEval::new(&Surface::Sphere { frame: frame(Vec3::ZERO, Vec3::X, Vec3::Y), radius: R }).unwrap();
     move |k, ts| {
         let e = &edges[k];
         ts.iter()
             .map(|t| {
                 let p = eval_edge_h(e, *t).unwrap().project().unwrap();
                 let uv = [p.y.atan2(p.x), (p.z / R).clamp(-1.0, 1.0).asin()];
-                let (_, su, sv) = sphere.derivs(uv[0], uv[1]).unwrap();
+                let d = sphere_partials(uv);
+                let at = |i: usize, j: usize| d.get(i, j).map(|v| Vec3::new(v.x, v.y, v.z)).unwrap();
+                let (su, sv) = (at(1, 0), at(0, 1));
                 let normal = su.cross(sv).normalized().unwrap();
                 let leave = match k {
                     0 => sv.normalized().unwrap(),
@@ -68,11 +81,26 @@ fn sphere_beside(edges: &[IsoEdge], order: usize) -> impl FnMut(usize, &[f64]) -
                     2 => sv.normalized().unwrap() * -1.0,
                     _ => su.normalized().unwrap(),
                 };
-                let jet = (order >= 2).then(|| surface_jet(&sphere, uv, normal, leave, order).unwrap());
+                let jet = (order >= 2).then(|| from_partials(&d, scx(normal), scx(leave), order).unwrap());
                 Ok(Some(Across { leave, normal, bend: None, jet }))
             })
             .collect()
     }
+}
+
+fn scx(v: Vec3) -> scx_num::vector3d::Vec3 {
+    scx_num::vector3d::Vec3::new(v.x, v.y, v.z)
+}
+
+/// The sphere of radius `R` about the origin, `S(u, v) = R (cos v cos u, cos v sin u, sin v)`,
+/// and its partials to order four at `uv`: `∂ᵢᵤ∂ⱼᵥ` of `cos u` is `cos(u + iπ/2)`, and so on.
+fn sphere_partials(uv: [f64; 2]) -> Partials {
+    let h = std::f64::consts::FRAC_PI_2;
+    Partials::from_fn(|i, j| {
+        let (cu, su) = ((uv[0] + i as f64 * h).cos(), (uv[0] + i as f64 * h).sin());
+        let (cv, sv) = ((uv[1] + j as f64 * h).cos(), (uv[1] + j as f64 * h).sin());
+        scx_num::vector3d::Vec3::new(R * cv * cu, R * cv * su, if i == 0 { R * sv } else { 0.0 })
+    })
 }
 
 /// How far the fill strays from the sphere, over a grid of each patch.
@@ -89,13 +117,9 @@ fn off_sphere(fill: &IsoFill) -> f64 {
     worst
 }
 
-/// The fill's one patch as a surface record, to be evaluated independently of the fill.
-fn record(fill: &IsoFill) -> SurfaceEval {
-    let s = &fill.patches[0].surface;
-    let [nu, nv] = s.count();
-    let homogeneous = (0..nu).map(|i| (0..nv).map(|j| s.point(i, j)).map(|h| [h.x, h.y, h.z, h.w]).collect()).collect();
-    let [u_knots, v_knots] = s.knots().clone();
-    SurfaceEval::new(&Surface::RationalSpline { u_knots, v_knots, homogeneous }).unwrap()
+/// The fill's one patch as scx's surface, to be evaluated independently of the fill.
+fn record(fill: &IsoFill) -> scx_nurbs_surface::NurbsSurface<3> {
+    fill.patches[0].surface.to_scx().unwrap()
 }
 
 /// The largest jump of order `k` (2 … 4) across the window's edges, clear of the corners: the
@@ -114,8 +138,13 @@ fn jump(fill: &IsoFill, edges: &[IsoEdge], k: usize) -> f64 {
             }
             let across = beside(side, &[a + (b - a) * f]).unwrap()[0].unwrap();
             let (uv, (du, dv, sign)) = station_on(side, f);
-            let d = surface.partials(uv[0], uv[1]).unwrap();
-            let c: Vec<Vec3> = (1..=k).map(|m| d[m * du][m * dv] * sign.powi(m as i32)).collect();
+            let d = surface.jet::<4>(uv, [scx_nurbs::Approach::Above; 2]).unwrap();
+            let c: Vec<Vec3> = (1..=k)
+                .map(|m| {
+                    let [x, y, z] = d.get(m * du, m * dv).unwrap();
+                    Vec3::new(x, y, z) * sign.powi(m as i32)
+                })
+                .collect();
             let (n, t, w) = (across.normal, across.normal.cross(across.leave), across.leave);
             let x: Vec<[f64; 2]> = c.iter().map(|d| [d.dot(t), d.dot(w)]).collect();
             let want = across.jet.unwrap().targets(&x).unwrap()[k - 2];
@@ -249,17 +278,10 @@ fn beside_by<'a>(
 /// Whether any patch of the fill folds (its normal reverses between neighbouring samples).
 fn any_fold(fill: &IsoFill) -> bool {
     fill.patches.iter().any(|p| {
-        let s = SurfaceEval::new(&Surface::RationalSpline {
-            u_knots: p.surface.knots()[0].clone(),
-            v_knots: p.surface.knots()[1].clone(),
-            homogeneous: (0..p.surface.count()[0])
-                .map(|i| (0..p.surface.count()[1]).map(|j| p.surface.point(i, j)).map(|h| [h.x, h.y, h.z, h.w]).collect())
-                .collect(),
-        })
-        .unwrap();
+        let s = &p.surface;
         let n = 48;
         let normal = |i: usize, j: usize| {
-            let (_, su, sv) = s.derivs(i as f64 / n as f64, j as f64 / n as f64).unwrap();
+            let (_, su, sv) = s.derivs([i as f64 / n as f64, j as f64 / n as f64]).unwrap();
             su.cross(sv).normalized()
         };
         (0..=n).any(|i| {
@@ -301,15 +323,8 @@ fn a_tube_end_capped_g1_holds_the_wall_and_does_not_fold() {
 /// The angle (degrees) between a patch's two derivatives at a corner of its square, and their
 /// lengths.
 fn corner_angle(p: &IsoPatch, uv: [f64; 2]) -> (f64, f64, f64) {
-    let s = SurfaceEval::new(&Surface::RationalSpline {
-        u_knots: p.surface.knots()[0].clone(),
-        v_knots: p.surface.knots()[1].clone(),
-        homogeneous: (0..p.surface.count()[0])
-            .map(|i| (0..p.surface.count()[1]).map(|j| p.surface.point(i, j)).map(|h| [h.x, h.y, h.z, h.w]).collect())
-            .collect(),
-    })
-    .unwrap();
-    let (_, su, sv) = s.derivs(uv[0], uv[1]).unwrap();
+    let s = &p.surface;
+    let (_, su, sv) = s.derivs(uv).unwrap();
     let cos = su.dot(sv) / (su.len() * sv.len());
     (cos.clamp(-1.0, 1.0).acos().to_degrees(), su.len(), sv.len())
 }

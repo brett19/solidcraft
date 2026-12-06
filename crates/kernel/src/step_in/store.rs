@@ -6,7 +6,7 @@
 //! source the model is evaluated from). An import is found by the SHA-256 of the STEP text, the
 //! body it selects, the tolerance heal preference, the check mode and rigor it is read under,
 //! and that identity: other bytes, settings, kernel or source are another entry, so the file is
-//! read again. An import is kept once SMLib's check of its parts has ended, unless a token
+//! read again. An import is kept once the check of its parts has ended, unless a token
 //! stopped it: the import as read, with what the check found and the parts it healed. It comes
 //! back as the read did with that check run ended, so the design takes what the check found
 //! and healed as it does when a check ends after a read ([`crate::ImportChecks`]), without
@@ -118,7 +118,7 @@ pub fn wait_for_kept_imports() {
     }
 }
 
-/// Keep `imp` under `key` once its SMLib check has ended, with what the check found and healed,
+/// Keep `imp` under `key` once its check has ended, with what the check found and healed,
 /// unless a token stopped it. Encoded and written on a thread of its own: neither the check nor
 /// the caller waits. What is kept is a copy of the import as read, without its check, held until
 /// the check ends: the design may let go of the read before then (it keeps the bodies, not the
@@ -158,7 +158,7 @@ struct Kept {
     /// The read's own warnings and report: what the check found is in `check`.
     warnings: Vec<String>,
     report: ImportReport,
-    /// How the SMLib check of the parts ended, when the read ran one.
+    /// How the check of the parts ended, when the read ran one.
     check: Option<KeptCheck>,
     schema: String,
     system: String,

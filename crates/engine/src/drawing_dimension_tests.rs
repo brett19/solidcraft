@@ -6,7 +6,6 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::Arc;
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_doc::ModelBody;
 use solidcraft_doc::appearance::face_index_at;
@@ -22,6 +21,7 @@ use solidcraft_doc::naming::{edge_names, face_names};
 use solidcraft_geom::drawing_sheet::{Orientation, PaperSize, Sheet};
 use solidcraft_geom::drawing_view::{NamedView, ProjectedSide};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 
@@ -583,7 +583,7 @@ fn flat_faces_are_measured_when_their_corners_are_gone() {
     assert!(spans(&r.points[..2], 0.0) && spans(&r.points[2..], 80.0), "{r:?}");
     let along = f.add(f.front, kind(LinearDirection::Horizontal), None);
     assert_reads(&f.resolve(along), 80.0, false);
-    let diagonal = f.add(f.front, kind(LinearDirection::Along(solidcore_record::Vec2::new(1.0, 1.0))), None);
+    let diagonal = f.add(f.front, kind(LinearDirection::Along(solidcraft_values::Vec2::new(1.0, 1.0))), None);
     assert!((f.resolve(diagonal).measured.unwrap().value - 80.0 * 2f64.sqrt()).abs() < 1e-9);
     let seen = f.add(f.right, kind(LinearDirection::Aligned), None);
     assert!(matches!(&f.resolve(seen).status, Status::Unmeasurable(why) if why.contains("edge-on")), "{:?}", f.resolve(seen));
@@ -940,8 +940,8 @@ fn auto_mark_exclusions_follow_the_existing_reference_statuses() {
 
 #[test]
 fn auto_mark_candidates_include_both_hole_rims_without_view_line_visibility() {
-    use solidcore_record::Plane;
     use solidcraft_doc::drawing::auto_marks::{circular_edges, group_candidates};
+    use solidcraft_values::Plane;
     let mut f = boxed();
     run(
         &mut f.s,
@@ -978,8 +978,8 @@ fn auto_mark_exclusion_split_is_reported_and_recovers_after_undo() {
 
 #[test]
 fn auto_mark_candidate_scan_rejects_invalid_paths_and_view_basis() {
-    use solidcore_record::Plane;
     use solidcraft_doc::drawing::auto_marks::circular_edges;
+    use solidcraft_values::Plane;
     let f = boxed();
     let body = f.body();
     assert!(circular_edges(&body, &[0], &Plane::XZ).is_err());
@@ -1037,8 +1037,8 @@ fn auto_mark_rule_commands_preserve_exclusions_and_undo() {
 
 #[test]
 fn auto_mark_candidates_group_a_real_counterbore_by_connected_faces() {
-    use solidcore_record::Plane;
     use solidcraft_doc::drawing::auto_marks::{circular_edges, group_candidates};
+    use solidcraft_values::Plane;
     let mut f = boxed();
     run(&mut f.s, "solid.cylinder", json!({"radius":6,"height":42,"base":[40,-1,15],"axis":"Y","operation":"cut","targets":["Box"],"name":"Hole"}));
     run(
@@ -1068,9 +1068,9 @@ fn auto_mark_inspect_reports_excessive_limits_and_clears_when_disabled() {
             comp,
             0,
             solidcraft_doc::rigid(
-                solidcore_record::Vec3::new(i as f64 * 20.0, 0.0, 0.0),
-                solidcore_record::Vec3::ZERO,
-                solidcore_record::Vec3::Z,
+                solidcraft_values::Vec3::new(i as f64 * 20.0, 0.0, 0.0),
+                solidcraft_values::Vec3::ZERO,
+                solidcraft_values::Vec3::Z,
                 0.0,
             ),
         )

@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::features::FeatureResult;
 use super::types::{AngleExpr, AxisDir, DogboneSideParam, DogboneStyleParam, EdgeRefs, FaceRefs, FeatureCommon, LengthExpr, feature_common};

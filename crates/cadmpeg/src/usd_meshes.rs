@@ -13,7 +13,7 @@ use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Color;
 use solidcraft_doc::MeshData;
 use solidcraft_doc::appearance::Look;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{MeshPlace, MeshScene};
 

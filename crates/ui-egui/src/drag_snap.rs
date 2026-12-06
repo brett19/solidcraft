@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 
 use egui::Stroke;
 use serde_json::{Value, json};
-use solidcore_record::Vec2;
 use solidcraft_engine::sketch::{ConstraintKind, CurveKind, Sketch};
+use solidcraft_values::Vec2;
 
 use crate::SolveApp;
 use crate::viewport::Proj;

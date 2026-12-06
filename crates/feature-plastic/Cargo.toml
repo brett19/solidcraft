@@ -12,9 +12,16 @@ workspace = true
 
 [dependencies]
 thiserror = { workspace = true }
-solidcore-record = { workspace = true }
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-feature-sheet-metal = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-math = { workspace = true }
 solidcraft-kernel = { workspace = true }
+scx-curve = { workspace = true }
+scx-num = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-surface = { workspace = true }
+
+[dev-dependencies]
+scx-local = { workspace = true }

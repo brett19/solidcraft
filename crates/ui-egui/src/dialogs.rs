@@ -6,7 +6,6 @@ use solidcraft_engine::geom::prelude::*;
 use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value, json};
-use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
@@ -15,6 +14,7 @@ use solidcraft_engine::doc::{
     PlaneRef, ProfileSel, ThinSide,
 };
 use solidcraft_engine::geom::Aabb3;
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::selection::{
@@ -3807,7 +3807,7 @@ mod face_snap_tests {
     /// the window on large parts), and each face is planar exactly when the mesh says so.
     #[test]
     fn hovering_cones_and_blends_for_a_sketch_plane_meshes_nothing() {
-        use solidcore_record::brep::Surface;
+        use scx_surface::Surface;
         let mut h = crate::scenario::Harness::new();
         h.app.run("solid.cylinder", json!({"base": [0, 0, 0], "radius": 10, "height": 20, "body_name": "C"})).unwrap();
         h.app.run("solid.chamfer", json!({"body": "C", "edges": [[10, 0, 20]], "distance": 2})).unwrap();
@@ -3817,16 +3817,13 @@ mod face_snap_tests {
         let kinds = |name: &str| -> Vec<&'static str> {
             let st = h.app.session.world_state().unwrap();
             let b = st.body(name).unwrap();
-            b.body
-                .record()
-                .faces
-                .iter()
-                .map(|f| match f.surface {
-                    Surface::Cone { .. } => "cone",
-                    Surface::Blend { .. } => "blend",
-                    Surface::Sweep { .. } => "sweep",
-                    Surface::BallPatch { .. } => "ball",
-                    Surface::PlacedRevolution { .. } => "revolution",
+            (0..b.body.face_count())
+                .map(|f| match b.body.face_exact(f) {
+                    Some(Surface::Cone(_)) => "cone",
+                    // scx makes blends as NURBS, and an equal-radius corner as a sphere.
+                    Some(Surface::Nurbs(_)) => "blend",
+                    Some(Surface::Sphere(_)) => "ball",
+                    Some(Surface::Procedural(_)) => "revolution",
                     _ => "other",
                 })
                 .collect()
@@ -3996,23 +3993,15 @@ pub fn planar_face(s: &Session, body: &str, face: usize) -> Option<(Vec3, Vec3)>
 
 /// [`planar_face`] of one body, without the cache.
 fn face_plane(b: &solidcraft_engine::doc::ModelBody, face: usize) -> Option<(Vec3, Vec3)> {
-    use solidcore_record::brep::Surface;
+    use scx_surface::Surface;
     if let Some(plane) = b.body.planar_face(face) {
         return Some((plane.origin, plane.normal()));
     }
-    let surface = if b.body.is_mesh() { None } else { b.body.record().faces.get(face).map(|f| &f.surface) };
+    let surface = if b.body.is_mesh() { None } else { b.body.face_exact(face) };
     match surface {
         // Exact: a plane the kernel turned down is degenerate, and a B-spline face is flat
         // only when the kernel finds it so.
-        Some(
-            Surface::Plane { .. }
-            | Surface::PlaneThrough { .. }
-            | Surface::Spline { .. }
-            | Surface::RationalSpline { .. }
-            | Surface::Cylinder { .. }
-            | Surface::Sphere { .. }
-            | Surface::Torus { .. },
-        ) => None,
+        Some(Surface::Plane(_) | Surface::Nurbs(_) | Surface::Cylinder(_) | Surface::Sphere(_) | Surface::Torus(_)) => None,
         _ => {
             #[cfg(test)]
             SNAP_WORK.with(|w| w.set((w.get().0 + 1, w.get().1)));
@@ -5568,7 +5557,7 @@ fn update_fill_cells(app: &SolveApp, d: &mut Dialog) {
 pub(crate) fn fill_cells(
     st: &solidcraft_engine::doc::ModelState,
     tools: &[String],
-    planes: &[(String, solidcore_record::Plane)],
+    planes: &[(String, solidcraft_values::Plane)],
 ) -> Vec<(Vec3, String)> {
     let bodies: Vec<_> = tools.iter().filter_map(|n| st.body(n).map(|b| (n.clone(), b.mesh()))).take(16).collect();
     if bodies.is_empty() {
@@ -5623,7 +5612,7 @@ fn takes_only_bodies(i: &SelInput) -> bool {
 }
 
 /// The origin and construction planes among the Boundary Fill tools, by name, as they lie.
-fn fill_planes(s: &Session, tools: &[Sel]) -> Vec<(String, solidcore_record::Plane)> {
+fn fill_planes(s: &Session, tools: &[Sel]) -> Vec<(String, solidcraft_values::Plane)> {
     tools
         .iter()
         .filter_map(|t| match t {
@@ -5640,7 +5629,7 @@ pub(crate) fn fill_plane_names(tools: &[Sel]) -> Vec<String> {
 }
 
 /// Which tools hold a point (the low bits) and which side of each plane it is on (from bit 16).
-fn fill_signature(indexes: &[solidcraft_engine::geom::InsideIndex<'_>], planes: &[(String, solidcore_record::Plane)], p: Vec3) -> u32 {
+fn fill_signature(indexes: &[solidcraft_engine::geom::InsideIndex<'_>], planes: &[(String, solidcraft_values::Plane)], p: Vec3) -> u32 {
     let held = indexes.iter().enumerate().fold(0u32, |acc, (t, ix)| if ix.contains(p) { acc | (1 << t) } else { acc });
     planes.iter().enumerate().fold(held, |acc, (t, (_, pl))| if pl.height(p) > 0.0 { acc | (1 << (16 + t)) } else { acc })
 }
@@ -5651,7 +5640,7 @@ fn fill_signature(indexes: &[solidcraft_engine::geom::InsideIndex<'_>], planes: 
 pub(crate) fn fill_cells_holding(
     st: &solidcraft_engine::doc::ModelState,
     tools: &[String],
-    planes: &[(String, solidcore_record::Plane)],
+    planes: &[(String, solidcraft_values::Plane)],
     stored: &[Vec3],
     found: &[(Vec3, String)],
 ) -> Vec<String> {
@@ -5683,7 +5672,7 @@ fn fill_cells_between(
     names: &[&str],
     indexes: &[solidcraft_engine::geom::InsideIndex<'_>],
     bb: &Aabb3,
-    planes: &[(String, solidcore_record::Plane)],
+    planes: &[(String, solidcraft_values::Plane)],
     n: usize,
 ) -> Vec<(Vec3, String)> {
     let at = |i: usize, lo: f64, hi: f64| lo + (hi - lo) * (i as f64 + 0.5) / n as f64;
@@ -7260,7 +7249,7 @@ pub(crate) fn empty_field_prompt(d: &Dialog, inp: &SelInput) -> Option<&'static 
 
 /// The plane an extrude's picked profiles lie in: the first pick's sketch plane (a profile's or a
 /// thin extrude's curve's), or its planar face.
-pub(crate) fn profile_plane(s: &Session, first: &Sel) -> Option<solidcore_record::Plane> {
+pub(crate) fn profile_plane(s: &Session, first: &Sel) -> Option<solidcraft_values::Plane> {
     let st = crate::open_meshing::session_world(s);
     match first {
         Sel::Profile { sketch, .. } => st.sketch(*sketch).map(|ss| ss.plane),
@@ -7273,7 +7262,7 @@ pub(crate) fn profile_plane(s: &Session, first: &Sel) -> Option<solidcore_record
 
 /// Is a pick an object to extrude to from profiles in `reference` (not one more profile)? A face
 /// is unless it is planar and in that plane; a vertex or a place is unless it lies in it.
-fn object_target(s: &Session, reference: &solidcore_record::Plane, sel: &Sel) -> bool {
+fn object_target(s: &Session, reference: &solidcraft_values::Plane, sel: &Sel) -> bool {
     const TOLERANCE: f64 = 1e-6;
     match sel {
         Sel::Face { body, index, .. } => {
@@ -7581,7 +7570,7 @@ fn shown_origin_plane(app: &SolveApp, name: &str) -> Option<Value> {
             return Some(json!(item));
         }
     }
-    let p = solidcore_record::Plane::named(name)?;
+    let p = solidcraft_values::Plane::named(name)?;
     if app.session.doc.find_feature(name).is_some() || solidcraft_engine::doc::is_identity(&app.session.active_component_frame()) {
         return None;
     }
@@ -7589,10 +7578,10 @@ fn shown_origin_plane(app: &SolveApp, name: &str) -> Option<Value> {
 }
 
 /// The world plane of an origin plane or a construction plane by name, where it is shown.
-pub(crate) fn plane_by_name(s: &Session, name: &str) -> Option<solidcore_record::Plane> {
+pub(crate) fn plane_by_name(s: &Session, name: &str) -> Option<solidcraft_values::Plane> {
     // A legacy construction plane can share an origin alias such as Top. The selected
     // feature keeps its own plane; aliases are only a fallback when no feature has the name.
-    if let Some(p) = solidcore_record::Plane::named(name).filter(|_| s.doc.find_feature(name).is_none()) {
+    if let Some(p) = solidcraft_values::Plane::named(name).filter(|_| s.doc.find_feature(name).is_none()) {
         return Some(p);
     }
     let st = crate::open_meshing::session_world(s);
@@ -7633,7 +7622,7 @@ fn look_at_sketch_from(app: &mut SolveApp, again: bool) {
         if again {
             let bounds = ss.sketch.bounds().map(|(lo, hi)| {
                 let mut bounds = Aabb3::default();
-                for point in [lo, hi, solidcore_record::Vec2::new(lo.x, hi.y), solidcore_record::Vec2::new(hi.x, lo.y)] {
+                for point in [lo, hi, solidcraft_values::Vec2::new(lo.x, hi.y), solidcraft_values::Vec2::new(hi.x, lo.y)] {
                     bounds.add(ss.plane.to_world(point));
                 }
                 bounds
@@ -7694,7 +7683,7 @@ pub(crate) fn onto_sketch(mut to: solidcraft_viewport::Camera, ss: &solidcraft_e
         return to;
     };
     let mut b = Aabb3::default();
-    for p in [lo, hi, solidcore_record::Vec2::new(lo.x, hi.y), solidcore_record::Vec2::new(hi.x, lo.y)] {
+    for p in [lo, hi, solidcraft_values::Vec2::new(lo.x, hi.y), solidcraft_values::Vec2::new(hi.x, lo.y)] {
         b.add(ss.plane.to_world(p));
     }
     let keep = to.distance;
@@ -8598,13 +8587,13 @@ pub(crate) fn pattern_edit_all_copies(commands: &[(String, Value)]) -> Option<[(
 
 /// A wrapped Emboss edit keeps its profile guide in the saved author occurrence.
 /// An invalid saved context must not draw the guide at a different occurrence.
-pub(crate) fn emboss_profile_plane(app: &SolveApp, sketch: u64) -> Result<Option<solidcore_record::Plane>, String> {
+pub(crate) fn emboss_profile_plane(app: &SolveApp, sketch: u64) -> Result<Option<solidcraft_values::Plane>, String> {
     let Some(dialog) = app.dialog.as_ref() else { return Ok(None) };
     emboss_plane_of(app, dialog, sketch)
 }
 
 /// [`emboss_profile_plane`] for `dialog`, which a placement handle's drag has taken out of the app.
-pub(crate) fn emboss_plane_of(app: &SolveApp, dialog: &Dialog, sketch: u64) -> Result<Option<solidcore_record::Plane>, String> {
+pub(crate) fn emboss_plane_of(app: &SolveApp, dialog: &Dialog, sketch: u64) -> Result<Option<solidcraft_values::Plane>, String> {
     if !matches!(dialog.kind, Kind::Emboss { .. }) {
         return Ok(None);
     }
@@ -8620,7 +8609,7 @@ pub(crate) fn emboss_plane_of(app: &SolveApp, dialog: &Dialog, sketch: u64) -> R
     let owner = app.session.doc.feature(sketch.feature).map(|feature| feature.component).unwrap_or(0);
     let plane = sketch.plane;
     let frame = face.sketch_frame(&app.session.doc, feature.component, owner, body).map_err(|error| error.to_string())?;
-    solidcore_record::Plane::new(
+    solidcraft_values::Plane::new(
         solidcraft_engine::doc::apply_point(&frame, plane.origin),
         solidcraft_engine::doc::apply_vector(&frame, plane.x),
         solidcraft_engine::doc::apply_vector(&frame, plane.y),

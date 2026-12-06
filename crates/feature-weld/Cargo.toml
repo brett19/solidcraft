@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 thiserror = { workspace = true }
 solidcraft-math = { workspace = true }
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 serde = { workspace = true }
 solidcraft-geom = { workspace = true }
 

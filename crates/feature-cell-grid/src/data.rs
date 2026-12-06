@@ -4,8 +4,9 @@
 //! loop inside it a keep-out, a loop inside that a field again). Plain data: the meaning of each
 //! field, the lattice and the clipping are the kernel's.
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use cad_values::{Loop2, Vec2};
+use solidcraft_values::{Loop2, Vec2};
 
 /// What a cell looks like. Every shape has its inscribed diameter `size`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +50,7 @@ pub enum Clip {
 }
 
 /// The grid's parameters, in the sketch's units (mm and radians).
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CellGridSpec {
     /// The cell's shape.
@@ -64,6 +66,7 @@ pub struct CellGridSpec {
     /// The grid's rotation about the anchor.
     pub angle: f64,
     /// A cell centre sits here: this pins the lattice's phase.
+    #[serde_as(as = "Arr")]
     pub anchor: Vec2,
     /// What happens to a cell the field's edge crosses.
     pub clip: Clip,
@@ -131,6 +134,7 @@ pub enum CellKind {
 }
 
 /// One cell's opening.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridCell {
     /// Lattice index along the first axis: with the parameters, `(i, j)` names the cell.
@@ -140,6 +144,7 @@ pub struct GridCell {
     /// How the opening came about.
     pub kind: CellKind,
     /// The lattice centre of the cell, in the sketch plane.
+    #[serde_as(as = "Arr")]
     pub center: Vec2,
     /// The opening's closed loops: outer loops counter-clockwise, holes clockwise.
     pub loops: Vec<Loop2>,
@@ -166,12 +171,14 @@ pub struct CellGridPlan {
 
 /// A sketched cell and its layout, in the sketch's units (mm and radians): one closed profile of
 /// lines and arcs repeated on the lattice `a = (pitch_x, 0)`, `b = (stagger * pitch_x, pitch_y)`.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SketchCell {
     /// The cell's outline in the cell's own coordinates.
     pub profile: Loop2,
     /// The cell's origin in those coordinates (`None`: the outline's centroid).
     #[serde(default)]
+    #[serde_as(as = "Option<Arr>")]
     pub origin: Option<Vec2>,
     /// The distance along a row between cell origins.
     pub pitch_x: f64,

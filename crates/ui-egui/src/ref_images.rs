@@ -213,7 +213,7 @@ pub fn show(app: &SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &Proj)
     forget_removed(app);
     for (c, [bl, br, _, tl]) in placed_canvases(app) {
         let Some(tex) = texture(ui.ctx(), c) else { continue };
-        let arr = |p: solidcore_record::Vec3| [p.x, p.y, p.z];
+        let arr = |p: solidcraft_values::Vec3| [p.x, p.y, p.z];
         let (corner, u, v) = (arr(bl), arr(br - bl), arr(tl - bl));
         let tint = Color32::from_white_alpha((c.opacity.clamp(0.0, 1.0) * 255.0) as u8);
         let mut mesh = Mesh::with_texture(tex);
@@ -223,7 +223,7 @@ pub fn show(app: &SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &Proj)
                 let (s, t) = (i as f64 / CELLS as f64, j as f64 / CELLS as f64);
                 // The point on the image's quad, from the kernel.
                 let [x, y, z] = solidcraft_kernel::affine::parallelogram_point(corner, u, v, s, t);
-                let Some(q) = proj.to_screen(solidcore_record::Vec3::new(x, y, z)) else {
+                let Some(q) = proj.to_screen(solidcraft_values::Vec3::new(x, y, z)) else {
                     ok = false;
                     continue;
                 };

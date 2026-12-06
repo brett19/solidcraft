@@ -11,6 +11,13 @@ workspace = true
 [dependencies]
 solidcraft-geom = { workspace = true }
 solidcraft-kernel = { workspace = true }
+solidcraft-values = { workspace = true }
+# A body's exact B-rep as scx gives it, and its record read back (src/convert/body.rs, src/schema).
+scx-brep = { workspace = true }
+scx-curve = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-record = { workspace = true }
+scx-surface = { workspace = true }
 solidcraft-doc = { workspace = true }
 solidcraft-io = { workspace = true }
 serde = { workspace = true }
@@ -18,5 +25,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+scx-brep = { workspace = true }
+scx-record = { workspace = true }
 # The contract test reads the tagged 3MF's face tags straight from its model part.
 zip = { workspace = true }

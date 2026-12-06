@@ -4,7 +4,7 @@
 //! stretch beside an end is empty, whether the face is a whole band, and the block a face grown on
 //! its own stretch of the body is cut out with.
 //!
-//! The body itself is not read here. A caller that holds it (`solidcore-ops`) answers probes: the
+//! The body itself is not read here. A caller that holds it (`crate::ops::round_face`) answers probes: the
 //! kernel says which plain ring or disc ([`Probe`]: its radii and its stretch along the axis of a
 //! seat) to intersect the body with, and the caller hands back what the intersection met, as the
 //! exact box of the piece in the seat's frame ([`Met`]; the map into the frame is [`into_seat`]).
@@ -26,8 +26,8 @@ pub use crate::round_face_data::{End, Extent, GrowBlock, RoundFaceRefusal};
 use crate::seat::into_frame;
 use crate::shaft_spline::same_size;
 use crate::shaft_spline_data::SeatFrame;
-use cad_values::{Plane, Vec3};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Plane, Vec3};
 
 /// The most probes one reading of [`past_end`] asks.
 pub const MOST_PROBES: usize = 7;

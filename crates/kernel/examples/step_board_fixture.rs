@@ -19,8 +19,8 @@ fn main() {
 }
 
 mod run {
-    use solidcore_record::Vec3;
     use solidcraft_kernel::{Body, ExportBody, ExportProduct, StepHeader, box_solid, cylinder, fillet, step_export_products};
+    use solidcraft_values::Vec3;
 
     /// A count from `SOLIDCRAFT_<name>`, or `default` when it is unset.
     fn count(name: &str, default: usize) -> Result<usize, String> {

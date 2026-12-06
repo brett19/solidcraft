@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 use pdf_writer::{Name, Pdf, Ref};
 use solidcraft_geom::paper::text::{Embed, Font, FontGlyph, TextRun};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 use super::{Refs, quadratic_controls};
 use crate::{IoError, MAX_DRAWING_BYTES, Result};

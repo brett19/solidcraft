@@ -13,7 +13,7 @@ use crate::ProductScene;
 use crate::job::{self, Admission, CancelToken, ErrorCode, ImageRequest, JobError, Phase, Progress, RaytraceOptions, TaskPoll};
 use solidcraft_color::srgb::encode8;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_viewport::surface::{OpaqueSurface, srgb8_to_linear};
 
 #[cfg(test)]

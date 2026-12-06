@@ -2,8 +2,8 @@
 //! trims and gusset plates. A piece, member or support comes in as its data and is checked
 //! again from it (`from_data`) before it is used.
 
-use cad_values::{Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::KernelError;
+use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::frame_data::{Axis, Cut, Dimensions, End, Extent, MemberData, PieceData, Placement, Prepared, SupportData, SupportFrames};
 use crate::frames_api::{GussetFailure, MemberRefusal, PathFailure, PathRefusal, RunOn, TrimRefusal, TrimTarget};

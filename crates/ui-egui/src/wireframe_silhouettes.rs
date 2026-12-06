@@ -4,10 +4,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use solidcore_record::Vec3;
 use solidcraft_engine::doc::{Mat, apply_point, apply_vector, mat_inverse};
 use solidcraft_engine::geom::Mesh;
 use solidcraft_engine::render::{PreparedSilhouettes, SilhouetteBuilder, SilhouetteView};
+use solidcraft_values::Vec3;
 use solidcraft_viewport::Camera;
 
 pub(crate) const WORK_PER_FRAME: usize = 8_192;

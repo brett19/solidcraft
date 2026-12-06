@@ -3,7 +3,7 @@
 //! ([`capture`]), and display tessellation plans evaluated in a compute shader.
 //!
 //! Plan evaluation: the surface point and normal at every vertex's parameters, in a compute
-//! shader (`tess.wgsl`), the GPU twin of [`TessPlan::evaluate`]. Shared edge nodes keep their
+//! shader (`tess.wgsl`), the GPU twin of [`TessPlan::node_mesh`]. Shared edge nodes keep their
 //! exact positions, so faces still meet exactly; evaluation runs in f32.
 //!
 //! Use [`TessGpu::new`] with the application's device, or [`TessGpu::headless`] (native only)
@@ -13,11 +13,12 @@
 //! with [`GpuMesh::indices`]; nothing comes back to the CPU.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
-use cad_values::Vec3;
+use scx_nurbs_surface::ParamAxis;
+use scx_nurbs_surface::parameter_line::homogeneous_net;
+use scx_tess::{FacePlan, PlanSurface, TessPlan};
 #[cfg(not(target_arch = "wasm32"))]
-use solidcore_tess::Mesh;
-use solidcore_tess::TessPlan;
-use solidcore_tess::{EvalCurve, EvalSurface};
+use solidcraft_values::Mesh;
+use solidcraft_values::Vec3;
 
 pub mod capture;
 pub mod concurrent;
@@ -313,7 +314,7 @@ pub enum GpuError {
     #[error("not supported yet: {0}")]
     Unsupported(String),
     /// The GPU evaluation has no rule for a plan's pole nodes (a node emitted once per incident
-    /// triangle, [`solidcore_tess::PoleNode`]): such a plan is drawn from its CPU mesh.
+    /// triangle, [`scx_tess::PoleNode`]): such a plan is drawn from its CPU mesh.
     #[error("face {face} has pole nodes, which the GPU evaluation does not support yet")]
     PoleNodes { face: u32 },
     #[error("the GPU device was lost (the graphics driver was reset); it can't draw again")]
@@ -337,7 +338,7 @@ pub struct GpuMesh {
     pub indices: wgpu::Buffer,
     pub index_count: u32,
     pub vertex_count: u32,
-    /// Each vertex's face (its plan's face numbering), for colouring by face.
+    /// Each vertex's face (its body's face index, [`NumberedPlan::faces`]), for colouring by face.
     pub vertex_face: Vec<u32>,
     /// Per plan (in the order given), its vertices and indices.
     pub parts: Vec<Part>,
@@ -452,10 +453,10 @@ impl TessGpu {
         &self.queue
     }
 
-    /// Evaluate `plan` on the GPU into the same mesh [`TessPlan::evaluate`] gives (positions
+    /// Evaluate `plan` on the GPU into the mesh of [`TessPlan::node_mesh`] (positions
     /// and normals in f32, fixed edge nodes exact). Blocks until the GPU is done (native).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn evaluate(&self, plan: &TessPlan) -> Result<Mesh> {
+    pub fn evaluate(&self, plan: NumberedPlan<'_>) -> Result<Mesh> {
         let packed = pack(&[plan])?;
         let mut mesh = Mesh::default();
         let mut base = 0usize;
@@ -479,32 +480,44 @@ impl TessGpu {
             }
         }
         let mut offset = 0u32;
-        for f in &plan.faces {
+        for (face, f) in plan.faces() {
             let n = u32::try_from(f.uv.len()).map_err(|_| GpuError::Failed("too many vertices".into()))?;
             for t in &f.triangles {
                 if t.iter().all(|&i| i < n) {
                     mesh.triangles.push([offset + t[0], offset + t[1], offset + t[2]]);
-                    mesh.tri_face.push(f.face);
+                    mesh.tri_face.push(face);
                 }
             }
             offset += n;
         }
-        mesh.edges = plan.edges.clone();
-        mesh.edge_faces = plan.edge_faces.clone();
+        // Edges at the body's edge indices; an edge the body does not number is left out.
+        let edges = plan.edges.iter().filter(|&&n| n != u32::MAX).map(|&n| n as usize + 1).max().unwrap_or(0);
+        mesh.edges = vec![Vec::new(); edges];
+        mesh.edge_faces = vec![Vec::new(); edges];
+        for (slot, line) in plan.plan.edges().into_iter().enumerate() {
+            if let Some(out) = number(plan.edges, slot).and_then(|e| mesh.edges.get_mut(e as usize)) {
+                *out = line.into_iter().map(point).collect();
+            }
+        }
+        for (slot, faces) in plan.plan.edge_faces().iter().enumerate() {
+            if let Some(out) = number(plan.edges, slot).and_then(|e| mesh.edge_faces.get_mut(e as usize)) {
+                *out = faces.iter().filter_map(|f| number(plan.faces, f.index())).collect();
+            }
+        }
         Ok(mesh)
     }
 
     /// Upload `plan` and create the buffers its evaluation writes; nothing runs until
     /// [`TessGpu::record`]. Refused (so the caller draws its CPU mesh) for a plan with more than
     /// [`MAX_BATCH`] vertices or a face without an evaluable surface.
-    pub fn prepare(&self, plan: &TessPlan) -> Result<GpuMesh> {
+    pub fn prepare(&self, plan: NumberedPlan<'_>) -> Result<GpuMesh> {
         self.prepare_many(&[plan])
     }
 
     /// Like [`TessGpu::prepare`] for several plans at once: one upload, one buffer and one
     /// dispatch for all of them (a viewport's whole scene), each plan's vertices and triangles in
     /// [`GpuMesh::parts`]. Refused past [`MAX_BATCH`] vertices in all.
-    pub fn prepare_many(&self, plans: &[&TessPlan]) -> Result<GpuMesh> {
+    pub fn prepare_many(&self, plans: &[NumberedPlan<'_>]) -> Result<GpuMesh> {
         let packed = pack(plans)?;
         if packed.count > MAX_BATCH {
             return Err(GpuError::Unsupported(format!("{} vertices in one dispatch", packed.count)));
@@ -529,12 +542,12 @@ impl TessGpu {
         let mut offset = 0u32;
         for plan in plans {
             let (v0, i0) = (offset, word(tri.len())?);
-            for f in &plan.faces {
+            for (face, f) in plan.faces() {
                 let n = word(f.uv.len())?;
                 for t in f.triangles.iter().filter(|t| t.iter().all(|&i| i < n)) {
                     tri.extend([offset + t[0], offset + t[1], offset + t[2]]);
                 }
-                vertex_face.extend(std::iter::repeat_n(f.face, f.uv.len()));
+                vertex_face.extend(std::iter::repeat_n(face, f.uv.len()));
                 offset += n;
             }
             parts.push(Part { vertices: v0..offset, indices: i0..word(tri.len())? });
@@ -656,8 +669,8 @@ pub struct PackedPlans {
     /// One header of [`SURFACE_WORDS`] words per surface, every plan's in turn (`Surface` in the
     /// shader): its kind, degrees, counts, and where its numbers start in [`PackedPlans::data`].
     pub surfaces: Vec<u32>,
-    /// The surfaces' numbers in f32: plane frames, knots, homogeneous control points, revolve
-    /// frames and transforms.
+    /// The surfaces' numbers in f32: plane frames, knots and homogeneous control
+    /// points.
     pub data: Vec<f32>,
     /// [`VERTEX_WORDS`] words per vertex: u and v (f32 bits), the surface, flags (flipped,
     /// pinned), then a pinned position (f32 bits) and a pad.
@@ -674,23 +687,51 @@ impl PackedPlans {
     /// `plans` packed as one: their surfaces one after another, each face's surface index offset
     /// by the surfaces of the plans before it. Refused for a face without an evaluable surface or
     /// with pole nodes ([`GpuError::PoleNodes`]), and for a surface index past its plan's.
-    pub fn of(plans: &[&TessPlan]) -> Result<PackedPlans> {
+    pub fn of(plans: &[NumberedPlan<'_>]) -> Result<PackedPlans> {
         pack(plans)
     }
 }
 
 /// Check that the GPU evaluator supports every face without packing the plan's vertices.
 /// Hosts call this before choosing GPU tessellation, so unsupported plans keep their CPU mesh.
-pub fn validate_plan(plan: &TessPlan) -> Result<()> {
-    for face in &plan.faces {
-        face_surface(plan, face)?;
+pub fn validate_plan(plan: NumberedPlan<'_>) -> Result<()> {
+    for (number, face) in plan.faces() {
+        face_surface(plan.plan, number, face)?;
     }
     Ok(())
 }
 
-fn face_surface(plan: &TessPlan, face: &solidcore_tess::FacePlan) -> Result<u32> {
+/// A display plan with its body's numbering of the faces and edges in it: `faces[id.index()]`
+/// is the body's index of face `id`, `edges[id.index()]` of edge `id`. An id the body does
+/// not number (`u32::MAX`, or past the end) is left out: its face's share and its edge.
+#[derive(Clone, Copy, Debug)]
+pub struct NumberedPlan<'a> {
+    pub plan: &'a TessPlan,
+    pub faces: &'a [u32],
+    pub edges: &'a [u32],
+}
+
+impl<'a> NumberedPlan<'a> {
+    /// Each face of the plan the body numbers, with its index, in the plan's order.
+    fn faces(self) -> impl Iterator<Item = (u32, &'a FacePlan)> + 'a {
+        let numbers = self.faces;
+        self.plan.faces.iter().filter_map(move |f| number(numbers, f.face.index()).map(|n| (n, f)))
+    }
+
+    /// The nodes of the faces the body numbers.
+    pub fn vertex_count(self) -> usize {
+        self.faces().map(|(_, f)| f.uv.len()).sum()
+    }
+}
+
+/// The number `map` gives `index`; `None` for none.
+fn number(map: &[u32], index: usize) -> Option<u32> {
+    map.get(index).copied().filter(|&n| n != u32::MAX)
+}
+
+fn face_surface(plan: &TessPlan, number: u32, face: &FacePlan) -> Result<u32> {
     if !face.poles.is_empty() {
-        return Err(GpuError::PoleNodes { face: face.face });
+        return Err(GpuError::PoleNodes { face: number });
     }
     let surface = face.surface.ok_or_else(|| GpuError::Unsupported("a face without an evaluable surface".into()))?;
     if surface as usize >= plan.surfaces.len() {
@@ -703,63 +744,60 @@ fn word(x: usize) -> Result<u32> {
     u32::try_from(x).map_err(|_| GpuError::Failed("plan too large".into()))
 }
 
-fn push3(data: &mut Vec<f32>, v: Vec3) {
-    data.extend([v.x as f32, v.y as f32, v.z as f32]);
+fn push3(data: &mut Vec<f32>, v: [f64; 3]) {
+    data.extend(v.map(|x| x as f32));
 }
 
-fn push_curve(data: &mut Vec<f32>, c: &EvalCurve) -> Result<(u32, u32)> {
-    let knots = word(data.len())?;
-    data.extend(c.knots.iter().map(|k| *k as f32));
-    let ctrl = word(data.len())?;
-    data.extend(c.ctrl.iter().flat_map(|h| h.map(|x| x as f32)));
-    Ok((knots, ctrl))
+/// scx's point as SolidCraft's.
+fn point(p: scx_num::vector3d::Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
+/// The controls of `net` in homogeneous form (`w P`, `w`) in the shader's order (u fastest:
+/// control `(i, j)` at `j·nu + i`), with the counts along u and v.
+fn shader_net(net: &scx_nurbs_surface::NurbsSurface<3>) -> Result<([usize; 2], Vec<[f64; 4]>)> {
+    let count = |axis| net.knots(axis).len().checked_sub(net.degree(axis) + 1);
+    let (Some(nu), Some(nv)) = (count(ParamAxis::U), count(ParamAxis::V)) else {
+        return Err(GpuError::Failed("a net with too few knots".into()));
+    };
+    // scx's net is u outer: control (i, j) at i·nv + j.
+    let h = homogeneous_net(net);
+    if h.len() != nu * nv {
+        return Err(GpuError::Failed("a net whose controls do not match its knots".into()));
+    }
+    let ctrl = (0..nv).flat_map(|j| (0..nu).map(move |i| i * nv + j)).filter_map(|k| h.get(k).copied()).collect();
+    Ok(([nu, nv], ctrl))
 }
 
 /// Several plans as one: their surfaces one after another, each face's surface index offset by
 /// the surfaces of the plans before it.
-fn pack(plans: &[&TessPlan]) -> Result<PackedPlans> {
-    let mut surfaces = Vec::with_capacity(plans.iter().map(|p| p.surfaces.len()).sum::<usize>() * SURFACE_WORDS);
+fn pack(plans: &[NumberedPlan<'_>]) -> Result<PackedPlans> {
+    let mut surfaces = Vec::with_capacity(plans.iter().map(|p| p.plan.surfaces.len()).sum::<usize>() * SURFACE_WORDS);
     let mut data: Vec<f32> = Vec::new();
-    for s in plans.iter().flat_map(|p| &p.surfaces) {
+    for s in plans.iter().flat_map(|p| &p.plan.surfaces) {
         let mut head = [0u32; SURFACE_WORDS];
         match s {
-            EvalSurface::Plane { origin, du, dv } => {
+            PlanSurface::Plane { origin, du, dv } => {
                 head[0] = 0;
                 head[8] = word(data.len())?;
-                push3(&mut data, solidcore_tess::record_vec3(*origin));
-                push3(&mut data, solidcore_tess::record_vec3(*du));
-                push3(&mut data, solidcore_tess::record_vec3(*dv));
+                push3(&mut data, [origin.x, origin.y, origin.z]);
+                push3(&mut data, [du.x, du.y, du.z]);
+                push3(&mut data, [dv.x, dv.y, dv.z]);
             }
-            EvalSurface::Nurbs { degree, knots, count, ctrl, closed } => {
+            PlanSurface::Nurbs { net, closed } => {
+                let (count, ctrl) = shader_net(net)?;
                 head[0] = 1;
                 head[11] = u32::from(closed[0]) | (u32::from(closed[1]) << 1);
-                head[1] = word(degree[0])?;
-                head[2] = word(degree[1])?;
+                head[1] = word(net.degree(ParamAxis::U))?;
+                head[2] = word(net.degree(ParamAxis::V))?;
                 head[3] = word(count[0])?;
                 head[4] = word(count[1])?;
                 head[5] = word(data.len())?;
-                data.extend(knots[0].iter().map(|k| *k as f32));
+                data.extend(net.knots(ParamAxis::U).iter().map(|k| *k as f32));
                 head[6] = word(data.len())?;
-                data.extend(knots[1].iter().map(|k| *k as f32));
+                data.extend(net.knots(ParamAxis::V).iter().map(|k| *k as f32));
                 head[7] = word(data.len())?;
                 data.extend(ctrl.iter().flat_map(|h| h.map(|x| x as f32)));
-            }
-            EvalSurface::Revolved { profile, origin, axis, transform, swap } => {
-                head[0] = 2;
-                head[1] = word(profile.degree)?;
-                head[3] = word(profile.ctrl.len())?;
-                let (k, c) = push_curve(&mut data, profile)?;
-                head[5] = k;
-                head[7] = c;
-                head[8] = word(data.len())?;
-                push3(&mut data, solidcore_tess::record_vec3(*origin));
-                push3(&mut data, solidcore_tess::record_vec3(*axis));
-                data.extend(transform.iter().flatten().map(|x| *x as f32));
-                head[9] = u32::from(*swap);
-                let m = transform;
-                let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-                    + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-                head[10] = u32::from(det < 0.0);
             }
         }
         surfaces.extend(head);
@@ -770,15 +808,15 @@ fn pack(plans: &[&TessPlan]) -> Result<PackedPlans> {
     let mut count = 0usize;
     let mut base = 0u32;
     for plan in plans {
-        for f in &plan.faces {
-            let surface = base + face_surface(plan, f)?;
+        for (number, f) in plan.faces() {
+            let surface = base + face_surface(plan.plan, number, f)?;
             for (k, uv) in f.uv.iter().enumerate() {
-                let pinned = f.fixed.get(k).copied();
+                let pinned = f.fixed.get(k).copied().map(point);
                 let flags = u32::from(f.flip) | if pinned.is_some() { 2 } else { 0 };
                 let p = pinned.unwrap_or(Vec3::ZERO);
                 vertices.extend([
-                    (uv[0] as f32).to_bits(),
-                    (uv[1] as f32).to_bits(),
+                    (uv.x as f32).to_bits(),
+                    (uv.y as f32).to_bits(),
                     surface,
                     flags,
                     (p.x as f32).to_bits(),
@@ -795,7 +833,7 @@ fn pack(plans: &[&TessPlan]) -> Result<PackedPlans> {
                 count += 1;
             }
         }
-        base += word(plan.surfaces.len())?;
+        base += word(plan.plan.surfaces.len())?;
     }
     Ok(PackedPlans {
         surfaces,

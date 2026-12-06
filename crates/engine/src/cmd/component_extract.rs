@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_doc::{DesignLink, Document, FeatureKind, ModelBody, ModelState};
+use solidcraft_values::Vec3;
 
 use super::{
     absolute, component_key, file_sha256, inherit_properties, link_mesh_feature, link_refused, link_target, reply, resolve, session_bodies, stored,
@@ -83,10 +83,12 @@ fn same_solid(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> Resul
     Ok(Shape::of(a)?.matches(&Shape::of(b)?))
 }
 
-/// Whether two B-rep bodies hold equal records: a body built again from the same inputs, which
+/// Whether two B-rep bodies save the same: a body built again from the same inputs, which
 /// costs a comparison rather than two integrations of its faces.
 fn same_record(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> bool {
-    !a.is_mesh() && !b.is_mesh() && a.record() == b.record()
+    !a.is_mesh()
+        && !b.is_mesh()
+        && matches!((solidcraft_kernel::encode_native_body(a), solidcraft_kernel::encode_native_body(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// Whether two bodies are the same solid, each moved by its offset.
@@ -193,14 +195,14 @@ fn compatible_face_surface(old: &ModelBody, old_face: usize, new: &ModelBody, ne
     match (solidcraft_kernel::face_surface(&old.body, old_face), solidcraft_kernel::face_surface(&new.body, new_face)) {
         (Some(FaceSurface::Plane { normal: a, .. }), Some(FaceSurface::Plane { normal: b, .. })) => {
             let (a, b) = (a.vec(), b.vec());
-            solidcraft_kernel::directions_aligned([a.x, a.y, a.z], [b.x, b.y, b.z], MIN_COS, false)
+            solidcraft_geom::measure::directions_aligned([a.x, a.y, a.z], [b.x, b.y, b.z], MIN_COS, false)
         }
         (
             Some(FaceSurface::Cylinder { axis: a, .. } | FaceSurface::Cone { axis: a, .. }),
             Some(FaceSurface::Cylinder { axis: b, .. } | FaceSurface::Cone { axis: b, .. }),
         ) => {
             let (a, b) = (a.vec(), b.vec());
-            solidcraft_kernel::directions_aligned([a.x, a.y, a.z], [b.x, b.y, b.z], MIN_COS, true)
+            solidcraft_geom::measure::directions_aligned([a.x, a.y, a.z], [b.x, b.y, b.z], MIN_COS, true)
         }
         (Some(FaceSurface::Plane { .. }), Some(FaceSurface::Cylinder { .. } | FaceSurface::Cone { .. }))
         | (Some(FaceSurface::Cylinder { .. } | FaceSurface::Cone { .. }), Some(FaceSurface::Plane { .. })) => false,

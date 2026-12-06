@@ -17,11 +17,12 @@
 //! (#7990).
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_feature_sheet_metal::{
     Bead, BeadAgainst, BeadFace, BeadOutline, BeadPart, BeadRefusal, BeadSection, Fold, FormEdge, FormSurface, Surface,
 };
 use solidcraft_kernel::{EdgeSpec, FaceSpec, SurfSpec};
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 
 use crate::sheet_surface::Piece;
 use crate::{DocError, Result, SurfaceSheet};
@@ -30,6 +31,7 @@ use crate::{DocError, Result, SurfaceSheet};
 pub const MAX_BEADS: usize = 200;
 
 /// A bead on a sheet, in its panel's chart (see the module notes).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceBead {
     /// The `sheet.bead` feature that pressed it.
@@ -41,8 +43,10 @@ pub struct SurfaceBead {
     pub panel: usize,
     /// The centreline's start in the panel's chart: where the first end ramp's virtual sharp
     /// meets the face.
+    #[serde_as(as = "Arr")]
     pub a: Vec2,
     /// The centreline's end in the panel's chart.
+    #[serde_as(as = "Arr")]
     pub b: Vec2,
     /// It stands out of the panel's far face (the one a thickness into the material), else out
     /// of its near face (the sheet's surface).

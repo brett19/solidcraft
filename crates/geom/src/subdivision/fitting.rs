@@ -3,8 +3,24 @@
 use super::{Cage, Result, bad};
 use crate::bspline::NurbsSurface;
 use crate::prelude::*;
-use solidcore_record::Vec3;
-use solidcraft_kernel_services::form_subdivision::{converged_limit, crease_limit, smooth_limit};
+use crate::scx_values::{from_point, point as scx_point};
+use solidcraft_kernel_services::form_subdivision as limits;
+
+/// scx's crease limit point (`form_subdivision::crease_limit`) on SolidCraft's vectors.
+fn crease_limit(p: Vec3, [a, b]: [Vec3; 2]) -> Vec3 {
+    from_point(limits::crease_limit(scx_point(p), [scx_point(a), scx_point(b)]))
+}
+
+/// scx's smooth limit point (`form_subdivision::smooth_limit`) on SolidCraft's vectors.
+fn smooth_limit(p: Vec3, neighbors: impl IntoIterator<Item = Vec3>, diagonals: impl IntoIterator<Item = Vec3>, valence: usize) -> Vec3 {
+    from_point(limits::smooth_limit(scx_point(p), neighbors.into_iter().map(scx_point), diagonals.into_iter().map(scx_point), valence))
+}
+
+/// scx's limit convergence test (`form_subdivision::converged_limit`).
+fn converged_limit(current: Vec3, previous: Vec3) -> bool {
+    limits::converged_limit(scx_point(current), scx_point(previous))
+}
+use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod regular;
@@ -426,9 +442,9 @@ fn fit_grid(samples: &[Vec3], n: usize) -> Result<NurbsSurface> {
     fit_grid_parameters(samples, &parameters)
 }
 fn fit_grid_parameters(samples: &[Vec3], parameters: &[f64]) -> Result<NurbsSurface> {
-    let fit = solidcraft_kernel_services::form_cage::fit_cubic_tensor(samples, parameters).map_err(|error| bad(&error.to_string()))?;
-    let points = fit.controls.into_iter().map(|[x, y, z]| Vec3::new(x, y, z)).collect::<Vec<_>>();
-    NurbsSurface::new([3, 3], [fit.knots.clone(), fit.knots], &points, &vec![1.0; points.len()]).map_err(|e| bad(&e.to_string()))
+    let fit = solidcraft_kernel_services::form_cage::fit_cubic_tensor(&crate::scx_values::points(samples), parameters)
+        .map_err(|error| bad(&error.to_string()))?;
+    NurbsSurface::from_scx(&fit).map_err(|e| bad(&e.to_string()))
 }
 
 impl Cage {
@@ -594,7 +610,7 @@ mod tests {
     }
     #[test]
     fn fixed_root_basis_is_linear_and_rechecks_the_geometry_independently() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let cage = super::super::primitive("box", 2.0, 1).unwrap();
         let fit = cage.fit_root_patches_at(0.02, 3).unwrap();
         let basis = fit.root_basis.as_ref().unwrap();
@@ -639,8 +655,8 @@ mod tests {
         let c = super::super::primitive("box", 40.0, 2).unwrap();
         for cage in [
             c.clone(),
-            c.extrude_faces(&[0], solidcore_record::Vec3::Z * 8.0).unwrap(),
-            c.extrude_faces(&[0], solidcore_record::Vec3::X * 8.0).unwrap(),
+            c.extrude_faces(&[0], solidcraft_values::Vec3::Z * 8.0).unwrap(),
+            c.extrude_faces(&[0], solidcraft_values::Vec3::X * 8.0).unwrap(),
         ] {
             let fit = cage.fit_root_patches(0.01).unwrap();
             assert_eq!(fit.patches.len(), cage.faces.len());

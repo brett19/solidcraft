@@ -5,9 +5,7 @@
 //! them: the kernel's zone tolerance for a model of a given size, and a surface evaluated by its
 //! parameters (its point and first derivatives, the parameters of a point, its B-spline net).
 
-use solidcore_record::brep::Surface;
 
-use crate::Backend;
 
 /// Where a ray met a face of a probed body ([`BodyProbe::ray_hits`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,26 +58,3 @@ pub trait PointMaterial {
     fn material_at(&mut self, p: [f64; 3], tolerance: f64) -> Option<bool>;
 }
 
-/// A kernel's body probes, tolerances and surface evaluation.
-pub trait Probes: Backend {
-    /// A surface made ready for evaluation, the kernel's own.
-    type SurfaceEval;
-
-    /// The kernel's zone tolerance (mm) for a model whose size is about `size` (mm).
-    fn zone_tolerance_for_size(&self, size: f64) -> f64;
-
-    /// `f` with `body` in one kernel session; `call` names the session in reports.
-    ///
-    /// # Errors
-    /// The kernel's refusal of a body it cannot take (a mesh body, one it holds no exact form of).
-    fn probe<T>(&self, body: &Self::Form, call: &'static str, f: impl FnOnce(&mut dyn BodyProbe) -> T) -> Result<T, Self::Error>;
-
-    /// `surface` made ready for evaluation; `None` for one the kernel cannot evaluate.
-    fn surface_eval(&self, surface: &Surface) -> Option<Self::SurfaceEval>;
-    /// The point and its first derivatives along u and v at `(u, v)`.
-    fn surface_derivs(&self, surface: &Self::SurfaceEval, u: f64, v: f64) -> Option<([f64; 3], [f64; 3], [f64; 3])>;
-    /// The parameters of the point of the surface nearest `p`, accepted within `accept` (mm).
-    fn surface_project(&self, surface: &Self::SurfaceEval, p: [f64; 3], accept: f64) -> Option<[f64; 2]>;
-    /// The surface's control net when it evaluates as a B-spline, else `None`.
-    fn surface_net(&self, surface: &Self::SurfaceEval) -> Option<SplineNet>;
-}

@@ -77,23 +77,25 @@ const BROWSER_LIMIT: &str = "forms.context.browser_limit";
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn browser_simple_body(body: &doc::kernel::Body) -> bool {
-    use solidcraft_kernel::api::record::brep::{Curve, Curve2, Loop, Surface};
+    use scx_brep::{EdgeShape, UseGeom};
+    use scx_curve::{Curve, Curve2};
+    use scx_surface::Surface;
 
-    let record = body.record();
+    let Ok(brep) = body.scx() else { return false };
     !body.is_mesh()
-        && record.faces.len() <= 12
-        && record.edges.len() <= 32
-        && record.vertices.len() <= 32
-        && record.shells.len() <= 2
-        && record.regions.len() <= 2
-        && record.faces.iter().all(|face| {
-            face.nurbs.is_none()
-                && matches!(face.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. })
-                && matches!(face.loops.as_slice(), [Loop::Edges { edges }] if edges.len() <= 8 && edges.iter().all(|edge| {
-                    matches!(&edge.pcurve, Curve2::Spline { knots, points } if knots.len() == 4 && points.len() == 2)
-                }))
+        && brep.faces().len() <= 12
+        && brep.edges().len() <= 32
+        && brep.vertices().len() <= 32
+        && brep.shells().len() <= 2
+        && brep.regions().len() <= 2
+        && brep.faces().all(|face| {
+            matches!(face.surface(), Surface::Plane(_))
+                && face.loops().len() == 1
+                && face.loops().all(|lp| {
+                    lp.len() <= 8 && lp.uses().all(|u| matches!(u.geom(), UseGeom::Pcurve { curve: Curve2::Line(_), .. }))
+                })
         })
-        && record.edges.iter().all(|edge| edge.nurbs.is_none() && matches!(edge.curve, Curve::Line { .. }))
+        && brep.edges().all(|edge| matches!(edge.shape(), EdgeShape::Curve { curve: Curve::Line(_), .. }))
 }
 
 fn build(session: Session, other: Option<u64>, tolerance: f64, matching: bool) -> Result<Vec<Entry>, String> {
@@ -351,7 +353,7 @@ pub(super) fn occludes(app: &SolveApp, origin: Vec3, direction: Vec3, depth: f64
         let Some((hit, _)) = entry.index.as_ref().and_then(|index| index.face_hit(&entry.mesh, origin, direction)) else { return false };
         // Only arithmetic roundoff at a coincident hit is allowed, independent of fit
         // tolerance, camera pixel size or a world-space geometry/display lift.
-        solidcraft_kernel::services::forms_view_queries::occludes(origin, depth, hit)
+        crate::forms_prototype::form_queries::view::occludes(origin, depth, hit)
     })
 }
 

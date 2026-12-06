@@ -7,7 +7,7 @@
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::Session;
 
@@ -155,12 +155,12 @@ fn a_tube_keeps_its_bore_when_its_inner_diameter_changes() {
         assert!((volume / (100.0 * area) - 1.0).abs() < 0.001, "{m}");
         let body = &s.model.state().bodies[0].body;
         assert_eq!(
-            body.classify_point(solidcraft_kernel::api::record::Vec3::new(0.0, 0.0, 50.0)).unwrap(),
+            body.classify_point(solidcraft_values::Vec3::new(0.0, 0.0, 50.0)).unwrap(),
             solidcraft_kernel::PointClass::Outside,
             "the bore stays empty"
         );
         assert_eq!(
-            body.classify_point(solidcraft_kernel::api::record::Vec3::new(inner + 5.0, 0.0, 50.0)).unwrap(),
+            body.classify_point(solidcraft_values::Vec3::new(inner + 5.0, 0.0, 50.0)).unwrap(),
             solidcraft_kernel::PointClass::Inside,
             "the wall stays solid"
         );

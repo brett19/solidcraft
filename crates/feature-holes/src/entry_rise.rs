@@ -6,10 +6,12 @@
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use cad_values::Vec3;
-use solidcore_record::brep::{MAX_SPLINE_DEGREE, Surface};
 use solidcraft_kernel::probe::{self, BodyProbe, SurfaceEval};
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
+
+/// The highest degree in either direction a spline face's spans are blossomed at.
+const MAX_SPLINE_DEGREE: usize = 16;
 
 /// An analytic face surface in plain data for entry-rise queries.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -651,41 +653,28 @@ fn torus_entry_rise(center: Vec3, axis: Vec3, major: f64, minor: f64, foot: Vec3
 }
 
 /// Whether the control-point hull of a B-spline / NURBS surface (inflated by `tol`) contains `p`.
+/// Any other surface, or a net with a weight that is not positive and finite, counts as
+/// containing it.
 #[must_use]
-pub fn spline_hull_contains(surface: &Surface, p: [f64; 3], tol: f64) -> bool {
+pub fn spline_hull_contains(surface: &SurfaceEval, p: [f64; 3], tol: f64) -> bool {
+    let Some(net) = probe::surface_net(surface) else {
+        return true;
+    };
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
-    let mut any = false;
-    let mut add = |x: f64, y: f64, z: f64| {
-        any = true;
-        min[0] = min[0].min(x);
-        min[1] = min[1].min(y);
-        min[2] = min[2].min(z);
-        max[0] = max[0].max(x);
-        max[1] = max[1].max(y);
-        max[2] = max[2].max(z);
-    };
-    match surface {
-        Surface::Spline { points, .. } => {
-            for row in points {
-                for q in row {
-                    add(q[0], q[1], q[2]);
-                }
-            }
+    for h in &net.ctrl {
+        if !(h[3] > 0.0 && h[3].is_finite()) {
+            return true;
         }
-        Surface::RationalSpline { homogeneous, .. } => {
-            for row in homogeneous {
-                for h in row {
-                    if !(h[3] > 0.0 && h[3].is_finite()) {
-                        return true;
-                    }
-                    add(h[0] / h[3], h[1] / h[3], h[2] / h[3]);
-                }
-            }
+        for k in 0..3 {
+            let (Some(lo), Some(hi), Some(&c)) = (min.get_mut(k), max.get_mut(k), h.get(k)) else {
+                continue;
+            };
+            *lo = lo.min(c / h[3]);
+            *hi = hi.max(c / h[3]);
         }
-        _ => return true,
     }
-    if !any {
+    if net.ctrl.is_empty() {
         return true;
     }
     box_contains(min, max, p, tol)

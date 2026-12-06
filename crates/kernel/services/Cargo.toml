@@ -10,4 +10,8 @@ publish = false
 workspace = true
 
 [dependencies]
-solidcore-ops = { workspace = true }
+# The forms' kernel services (cage, curves, fill, match, pipe, subdivision, view queries), the
+# exact spline restrictions and rim proofs, and the ordered solves: scx's.
+scx-forms = { workspace = true }
+scx-num = { workspace = true }
+scx-nurbs-surface = { workspace = true }

@@ -2,9 +2,9 @@
 //! inference for interactive tools.
 
 use serde_json::Value;
-use solidcore_record::Vec2;
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch};
+use solidcraft_values::Vec2;
 
 use super::sketch::{add_c, dof_now, edit, keep_redundant, listed, redundancy, residual_of};
 use super::sketch_store;

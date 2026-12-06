@@ -10,10 +10,10 @@
 //! shows just the selected face's points from the start, independent of hover and that preference.
 
 use egui::{Painter, Pos2, Stroke};
-use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::snap::{SnapKind, SnapPoint};
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::viewport::{Hit, Proj};

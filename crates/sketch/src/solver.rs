@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 use crate::decompose::Budget;
 use crate::linalg::{Mat, Reduced, solve as lin_solve, solve_unless};
@@ -402,10 +402,11 @@ impl State<'_> {
                     let Some(hit) = solidcraft_kernel::curves::closest_point(&record, [q.x, q.y, 0.0], 1e-9).ok().flatten() else {
                         return f64::INFINITY;
                     };
-                    let Some((_, tangent)) = solidcraft_geom::brep::eval::CurveEval::new(&record).ok().and_then(|c| c.derivs(hit.parameter)) else {
+                    let tangent = record.jet::<1>(hit.at, scx_nurbs::Approach::Above).d[0];
+                    if !tangent.is_finite() {
                         return f64::INFINITY;
-                    };
-                    let delta = q - Vec2::new(hit.point[0], hit.point[1]);
+                    }
+                    let delta = q - Vec2::new(hit.point.x, hit.point.y);
                     return delta.len().copysign(Vec2::new(tangent.x, tangent.y).cross(delta));
                 }
                 if *control
@@ -418,7 +419,7 @@ impl State<'_> {
                         q,
                     )
                 {
-                    return hit.signed_dist;
+                    return hit.signed_distance;
                 }
                 self.segs(c)
             }
@@ -497,7 +498,7 @@ impl State<'_> {
                     let pieces = crate::nurbs::closed_control_beziers(&p, *degree).unwrap_or_default();
                     pieces.iter().filter_map(|span| solidcraft_geom::bezier(span)).collect()
                 } else if *control {
-                    let k = (*degree as usize).min(solidcraft_kernel::api::record::MAX_BEZIER_DEGREE).min(p.len().saturating_sub(1)).max(1);
+                    let k = (*degree as usize).min(solidcraft_values::MAX_BEZIER_DEGREE).min(p.len().saturating_sub(1)).max(1);
                     crate::curves::bspline_beziers(&p, k).iter().filter_map(|span| solidcraft_geom::bezier(span)).collect()
                 } else if !handles.is_empty() {
                     let handles: Vec<Vec2> = handles.iter().map(|point| self.p(*point)).collect();
@@ -1426,9 +1427,10 @@ fn point_on_bspline_gradient(s: &State<'_>, b: &Block<'_>) -> Option<(f64, Vec<(
         nurbs.as_ref().map(|n| n.weights.as_slice()),
         s.p(*p),
     )?;
-    if !hit.analytic_grad_ok {
+    if !hit.smooth_foot {
         return None;
     }
+    let normal = hit.normal?;
     let mut grad: Vec<(usize, f64)> = Vec::with_capacity(2 * (hit.degree + 2));
     let mut add = |var: usize, val: f64| {
         if val == 0.0 {
@@ -1441,19 +1443,19 @@ fn point_on_bspline_gradient(s: &State<'_>, b: &Block<'_>) -> Option<(f64, Vec<(
         }
     };
     if let Some(vx) = s.lay.pvar.get(*p).copied().flatten() {
-        add(vx, hit.normal.x);
-        add(vx + 1, hit.normal.y);
+        add(vx, normal[0]);
+        add(vx + 1, normal[1]);
     }
     for r in 0..=hit.degree {
-        let &cp_local = hit.cp_indices.get(r)?;
+        let &cp_local = hit.controls.get(r)?;
         let &pt_idx = pts.get(cp_local)?;
         let &weight = hit.basis.get(r)?;
         if let Some(vx) = s.lay.pvar.get(pt_idx).copied().flatten() {
-            add(vx, -weight * hit.normal.x);
-            add(vx + 1, -weight * hit.normal.y);
+            add(vx, -weight * normal[0]);
+            add(vx + 1, -weight * normal[1]);
         }
     }
-    Some((hit.signed_dist, grad))
+    Some((hit.signed_distance, grad))
 }
 
 /// Residual vector and Jacobian (rows × all n vars) for the given blocks.

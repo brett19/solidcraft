@@ -1,11 +1,10 @@
 //! Directed stations on the accepted native Form Surface routes and cells.
 use super::*;
-use crate::kernel::{Body, DisplayGuidePoint};
-use solidcore_record::brep::{Brep, Curve, Curve2, Edge, Loop, OrientedEdge, Shell, Surface};
-use solidcraft_geom::{
-    brep::eval::{CurveEval, SurfaceEval},
-    tess::EvalSurface,
-};
+use crate::forms::scx_read::{self, Rec, RecEdge, RecUse};
+use crate::forms::selection_guides::DisplayGuidePoint;
+use crate::kernel::Body;
+use scx_curve::{Curve, Curve2};
+use scx_surface::Surface;
 use solidcraft_kernel::curves::pcurve_eval;
 
 const MAX_FACES: usize = 256;
@@ -21,7 +20,8 @@ pub(super) fn frames(definition: &Definition, body: &Body, owners: Option<&[usiz
         return out;
     }
     let mut remaining = WORK;
-    let Some(mut eval) = Eval::new(native.body.record(), &mut remaining) else { return out };
+    let Ok(rec) = scx_read::rec(&native.body) else { return out };
+    let Some(mut eval) = Eval::new(&native.body, &rec, &mut remaining) else { return out };
     let local = |axes: [Vec3; 3]| axes.map(|axis| definition.placement.local_vector(axis));
     let mut routes = BTreeMap::new();
     for route in &native.edges {
@@ -31,7 +31,7 @@ pub(super) fn frames(definition: &Definition, body: &Body, owners: Option<&[usiz
     }
     let mut points = BTreeMap::<_, PointFrame>::new();
     for (&edge, guide) in &routes {
-        let segments = segments(native.body.record(), guide, &mut remaining);
+        let segments = segments(&rec, guide, &mut remaining);
         if let Some(frame) = segments.as_deref().and_then(|segments| eval.mid_axes(segments, &mut remaining)) {
             out.edges.insert(edge, local(frame));
         }
@@ -55,7 +55,7 @@ pub(super) fn frames(definition: &Definition, body: &Body, owners: Option<&[usiz
     }
     // Legacy display-only cells may give exact guides on a different body.
     // They cannot confer selectable cell ownership on the unpartitioned skin.
-    if std::ptr::eq(body.record(), native.body.record())
+    if body.same_shape(&native.body)
         && let Some(owners) = owners.filter(|owners| owners.len() == body.face_count())
     {
         let mut cells = BTreeMap::new();
@@ -75,7 +75,7 @@ pub(super) fn frames(definition: &Definition, body: &Body, owners: Option<&[usiz
 
 fn agrees(normals: &BTreeMap<usize, Vec3>) -> bool {
     normals.values().next().is_some_and(|first| {
-        normals.values().all(|other| solidcraft_kernel::services::form_curves::component_along(*first, *other) >= SAME_DIRECTION)
+        normals.values().all(|other| crate::forms::scx_read::fc::component_along(*first, *other) >= SAME_DIRECTION)
     })
 }
 fn agreed_axes(samples: &[EdgeSample]) -> Option<[Vec3; 3]> {
@@ -89,7 +89,7 @@ struct Segment {
     a: DisplayGuidePoint,
     b: DisplayGuidePoint,
 }
-fn segments(body: &Brep, guide: &NativeGuide, remaining: &mut usize) -> Option<Vec<Segment>> {
+fn segments(body: &Rec<'_>, guide: &NativeGuide, remaining: &mut usize) -> Option<Vec<Segment>> {
     if guide.pieces.is_empty() || guide.pieces.len() > MAX_STATIONS {
         return None;
     }
@@ -117,81 +117,59 @@ fn segments(body: &Brep, guide: &NativeGuide, remaining: &mut usize) -> Option<V
     (!out.is_empty()).then_some(out)
 }
 
-fn vertex(body: &Brep, station: DisplayGuidePoint) -> Option<u32> {
+fn vertex(body: &Rec<'_>, station: DisplayGuidePoint) -> Option<u32> {
     let DisplayGuidePoint::Edge { edge, parameter } = station else { return None };
-    let edge = body.edges.get(edge as usize)?;
-    if parameter == edge.interval[0] {
-        Some(edge.vertices[0])
-    } else if parameter == edge.interval[1] {
-        Some(edge.vertices[1])
-    } else {
-        None
-    }
+    body.edges.get(edge as usize)?.vertex_at(parameter)
 }
 
 struct Eval<'a> {
-    body: &'a Brep,
-    sense: BTreeMap<usize, Option<bool>>,
-    surfaces: BTreeMap<usize, SurfaceEval>,
+    body: &'a Rec<'a>,
+    /// Each face's sense: whether its surface's normal is its outward one.
+    sense: Vec<Option<bool>>,
+    /// Each face's parameter box, read on first use.
+    spans: BTreeMap<usize, Option<[[f64; 2]; 2]>>,
+    native: &'a Body,
 }
 impl<'a> Eval<'a> {
-    fn new(body: &'a Brep, remaining: &mut usize) -> Option<Self> {
-        if body.faces.len() > MAX_FACES || body.edges.len() > MAX_GUIDES * 4 || body.shells.len() > MAX_FACES {
+    fn new(native: &'a Body, body: &'a Rec<'a>, remaining: &mut usize) -> Option<Self> {
+        if body.faces.len() > MAX_FACES || body.edges.len() > MAX_GUIDES * 4 {
             return None;
         }
-        let mut sense = BTreeMap::new();
-        for shell in &body.shells {
-            if let Shell::Faces { faces, .. } = shell {
-                spend(remaining, faces.len())?;
-                for face in faces {
-                    sense.entry(face.face as usize).and_modify(|sense| *sense = None).or_insert(Some(face.forward));
-                }
-            }
-        }
-        Some(Self { body, sense, surfaces: BTreeMap::new() })
+        spend(remaining, body.faces.len())?;
+        let sense = (0..body.faces.len()).map(|face| native.face_sense(face)).collect();
+        Some(Self { body, sense, spans: BTreeMap::new(), native })
     }
 
     fn surface_jet(&mut self, face: usize, uv: [f64; 2], remaining: &mut usize) -> Option<(Vec3, Vec3, Vec3, Vec3)> {
-        let forward = *self.sense.get(&face)?.as_ref()?;
+        let forward = (*self.sense.get(face)?)?;
         let record = self.body.faces.get(face)?;
-        let uv = [bounded(uv[0], record.domain[0])?, bounded(uv[1], record.domain[1])?];
-        let surface = match self.surfaces.entry(face) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let source = record.parameters();
-                match source {
-                    Surface::Plane { .. } | Surface::PlaneThrough { .. } => spend(remaining, 12)?,
-                    Surface::Spline { u_knots, v_knots, points } => tensor_budget(u_knots, v_knots, points, remaining)?,
-                    Surface::RationalSpline { u_knots, v_knots, homogeneous } => tensor_budget(u_knots, v_knots, homogeneous, remaining)?,
-                    // These are exactly the record parameter families used by
-                    // native Profile guide routes. No display UV remapping.
-                    _ => return None,
+        let native = self.native;
+        let span = (*self.spans.entry(face).or_insert_with(|| crate::kernel::face_parameter_span(native, face).ok()))?;
+        let uv = [bounded(uv[0], span[0])?, bounded(uv[1], span[1])?];
+        match record.surface {
+            Surface::Nurbs(n) => {
+                use scx_nurbs_surface::ParamAxis::{U, V};
+                let (knots, degree) = ([n.knots(U), n.knots(V)], [n.degree(U), n.degree(V)]);
+                let count = knots[0].len().checked_mul(knots[1].len())?;
+                if count > MAX_CONTROLS * 4 || degree.iter().any(|&d| d == 0 || d > MAX_DEGREE) {
+                    return None;
                 }
-                entry.insert(SurfaceEval::new(source).ok()?)
-            }
-        };
-        let uv = match surface {
-            SurfaceEval::Eval(EvalSurface::Plane { .. }, _) => {
-                spend(remaining, 12)?;
-                uv
-            }
-            SurfaceEval::Eval(EvalSurface::Nurbs { degree, knots, .. }, domain) => {
-                let [(u0, u1), (v0, v1)] = [domain.range[0]?, domain.range[1]?];
-                let uv = [bounded(uv[0], [u0, u1])?, bounded(uv[1], [v0, v1])?];
-                if !(0..2).all(|d| regular_knot(&knots[d], degree[d], uv[d])) {
+                let domain = n.domain();
+                let uv = [bounded(uv[0], [domain.min().x, domain.max().x])?, bounded(uv[1], [domain.min().y, domain.max().y])?];
+                if !(0..2).all(|d| regular_knot(knots[d], degree[d], uv[d])) {
                     return None;
                 }
                 spend(remaining, 4 * (degree[0] + 1) * (degree[1] + 1))?;
-                uv
             }
-            _ => return None,
-        };
-        let (point, du, dv) = surface.derivs(uv[0], uv[1])?;
+            Surface::Procedural(_) => return None,
+            _ => spend(remaining, 12)?,
+        }
+        let (point, du, dv) = scx_read::surface_derivs(record.surface, uv[0], uv[1])?;
         let n = normal(du, dv)?;
         point.is_finite().then_some((point, du, dv, if forward { n } else { -n }))
     }
 
-    fn edge_use(&self, face: usize, id: u32) -> Option<(&'a Edge, &'a OrientedEdge)> {
+    fn edge_use(&self, face: usize, id: u32) -> Option<(&'a RecEdge<'a>, &'a RecUse<'a>)> {
         let edge = self.body.edges.get(id as usize)?;
         if edge.uses.len() > 2 {
             return None;
@@ -201,8 +179,7 @@ impl<'a> Eval<'a> {
         if uses.next().is_some() {
             return None;
         }
-        let Loop::Edges { edges } = self.body.faces.get(face)?.loops.get(use_.r#loop as usize)? else { return None };
-        let use_ = edges.get(use_.position as usize)?;
+        let use_ = self.body.faces.get(face)?.loops.get(use_.r#loop as usize)?.get(use_.position as usize)?;
         (use_.edge == id).then_some((edge, use_))
     }
 
@@ -212,21 +189,23 @@ impl<'a> Eval<'a> {
             DisplayGuidePoint::Surface(_) => None,
             DisplayGuidePoint::Edge { edge, parameter } => {
                 let (edge, use_) = self.edge_use(face, edge)?;
-                let pcurve = &use_.pcurve;
-                let (knots, count) = match pcurve {
-                    Curve2::Spline { knots, points } => (knots, points.len()),
-                    Curve2::RationalSpline { knots, homogeneous } => {
-                        if linear && !homogeneous.iter().all(|p| p[2].is_finite() && p[2] > 0.0) {
+                let pcurve = use_.pcurve?;
+                match pcurve {
+                    Curve2::Nurbs(n) => {
+                        if linear && n.weights().is_some_and(|w| !w.iter().all(|w| w.is_finite() && *w > 0.0)) {
                             return None;
                         }
-                        (knots, homogeneous.len())
+                        let count = n.points().len();
+                        let degree = curve_budget(n.knots(), count, remaining)?;
+                        if linear && (degree != 1 || count != 2) {
+                            return None;
+                        }
                     }
-                };
-                let degree = curve_budget(knots, count, remaining)?;
-                if linear && (degree != 1 || count != 2) {
-                    return None;
+                    Curve2::Line(_) => spend(remaining, 12)?,
+                    _ if linear => return None,
+                    _ => spend(remaining, 12)?,
                 }
-                let parameter = bounded(bounded(parameter, edge.interval)?, pcurve.interval()?)?;
+                let parameter = bounded(parameter, edge.interval)?;
                 pcurve_eval(pcurve, parameter).filter(|uv| uv.iter().all(|v| v.is_finite()))
             }
         }
@@ -235,28 +214,25 @@ impl<'a> Eval<'a> {
     fn intrinsic(&mut self, face: usize, id: u32, parameter: f64, direction: f64, remaining: &mut usize) -> Option<Vec<EdgeSample>> {
         let (edge, _) = self.edge_use(face, id)?;
         let parameter = bounded(parameter, edge.interval)?;
-        let curve = edge.parameters();
+        let curve = edge.curve?;
         match curve {
-            Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } => spend(remaining, 12)?,
-            Curve::Spline { knots, points } => {
-                let degree = curve_budget(knots, points.len(), remaining)?;
-                regular_knot(knots, degree, parameter).then_some(())?;
-            }
-            Curve::RationalSpline { knots, homogeneous } => {
-                let degree = curve_budget(knots, homogeneous.len(), remaining)?;
-                regular_knot(knots, degree, parameter).then_some(())?;
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => spend(remaining, 12)?,
+            Curve::Nurbs(n) => {
+                let degree = curve_budget(n.knots(), n.points().len(), remaining)?;
+                regular_knot(n.knots(), degree, parameter).then_some(())?;
             }
             _ => return None,
         }
-        let (point, derivative) = CurveEval::new(curve).ok()?.derivs(parameter)?;
+        let (point, derivative) = scx_read::curve_derivs(curve, parameter)?;
         let tangent = unit(derivative)? * direction;
-        let tolerance = edge.tolerance.max(1e-7);
-        if !point.is_finite() || !edge.tolerance.is_finite() || !(0.0..=1.0).contains(&edge.tolerance) {
+        let edge_tolerance = self.native.edge_tolerance(id as usize)?;
+        let tolerance = edge_tolerance.max(1e-7);
+        if !point.is_finite() || !edge_tolerance.is_finite() || !(0.0..=1.0).contains(&edge_tolerance) {
             return None;
         }
         let position = DisplayGuidePoint::Edge { edge: id, parameter };
         let station = if let Some(vertex) = vertex(self.body, position) {
-            let [x, y, z] = self.body.vertices.get(vertex as usize)?.point;
+            let [x, y, z] = *self.body.vertices.get(vertex as usize)?;
             Vec3::new(x, y, z)
         } else {
             point
@@ -269,7 +245,7 @@ impl<'a> Eval<'a> {
             let chart = use_.face as usize;
             let uv = self.station_uv(chart, DisplayGuidePoint::Edge { edge: id, parameter }, false, remaining)?;
             let (on, _, _, normal) = self.surface_jet(chart, uv, remaining)?;
-            if on.dist(station) > tolerance || solidcraft_kernel::services::form_curves::component_along(tangent, normal).abs() > 1e-4 {
+            if on.dist(station) > tolerance || crate::forms::scx_read::fc::component_along(tangent, normal).abs() > 1e-4 {
                 return None;
             }
             samples.push(EdgeSample { chart, point: station, tangent, normal });
@@ -301,7 +277,7 @@ impl<'a> Eval<'a> {
             // the guide's directional derivative, not the trim tangent.
             let mut samples = self.intrinsic(segment.face, edge, parameter, 1.0, remaining)?;
             for sample in &mut samples {
-                if solidcraft_kernel::services::form_curves::component_along(tangent, sample.normal).abs() > 1e-4 {
+                if crate::forms::scx_read::fc::component_along(tangent, sample.normal).abs() > 1e-4 {
                     return None;
                 }
                 sample.tangent = tangent;
@@ -328,7 +304,7 @@ impl<'a> Eval<'a> {
 
     fn cell_axes(&mut self, face: usize, cell: &[usize], guides: &BTreeMap<[usize; 2], &NativeGuide>, remaining: &mut usize) -> Option<[Vec3; 3]> {
         let &[a, b, c, d] = cell else { return None };
-        let [Loop::Edges { edges }] = self.body.faces.get(face)?.loops.as_slice() else { return None };
+        let [edges] = self.body.faces.get(face)?.loops.as_slice() else { return None };
         if edges.len() != 4 {
             return None;
         }
@@ -390,17 +366,6 @@ fn curve_budget(knots: &[f64], count: usize, remaining: &mut usize) -> Option<us
     }
     spend(remaining, knots.len() + 3 * count + 3 * (degree + 1) * (degree + 1))?;
     Some(degree)
-}
-fn tensor_budget<T>(u: &[f64], v: &[f64], rows: &[Vec<T>], remaining: &mut usize) -> Option<()> {
-    if rows.len() > MAX_CONTROLS || u.len() > MAX_CONTROLS || v.len() > MAX_CONTROLS {
-        return None;
-    }
-    let columns = rows.first()?.len();
-    let count = rows.len().checked_mul(columns)?;
-    if count == 0 || count > MAX_CONTROLS || rows.iter().any(|row| row.len() != columns) {
-        return None;
-    }
-    spend(remaining, 8 * count + u.len() + v.len())
 }
 fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<bool> {
     let x = [b[0] - a[0], b[1] - a[1]];

@@ -1,6 +1,6 @@
 //! The member and gusset tests that came with them from the kernel's prism tests.
 
-use cad_values::{Loop2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Seg2, Vec2};
 
 /// The closed polygon through `pts` (the kernel prism tests' helper, which their other tests keep).
 fn polygon(pts: &[Vec2]) -> Loop2 {
@@ -13,8 +13,8 @@ mod member {
     use std::f64::consts::FRAC_1_SQRT_2;
 
     use crate::prism_member::{End, Member, Refusal, Side, axis, butt, extent, gap_moves, run_on, to_line, to_plane, to_point};
-    use cad_values::{Plane as Frame, Vec2, Vec3};
     use solidcraft_math::prelude::*;
+    use solidcraft_values::{Plane as Frame, Vec2, Vec3};
 
     type Point3 = Vec3;
 
@@ -257,7 +257,7 @@ mod member {
 /// Curved face boundaries contribute their actual area and projected extent to contact checks.
 fn gusset_face_boundaries_are_measured_on_their_exact_curves() {
     use crate::gusset::{counter_clockwise, loop_signed_area, scalar_extent, seg_extent};
-    use cad_values::Vec2 as V;
+    use solidcraft_values::Vec2 as V;
     use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
     // A clockwise circle is turned counter-clockwise and encloses exactly pi.
     let circle = Loop2 { segs: vec![Seg2::Arc { center: V::new(2., 0.), radius: 1., start: 0., sweep: -TAU }] };
@@ -298,7 +298,7 @@ fn gusset_face_boundaries_are_measured_on_their_exact_curves() {
 fn gusset_plan_keeps_the_joint_offset_contacts_and_fabrication_cuts() {
     use crate::frame_data::SupportFrames;
     use crate::gusset::{self, Dimensions, Face, Placement};
-    use cad_values::{Plane as Frame, Region2, Vec3};
+    use solidcraft_values::{Plane as Frame, Region2, Vec3};
 
     const IDENTITY: [[f64; 4]; 4] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 

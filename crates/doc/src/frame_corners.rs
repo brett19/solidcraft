@@ -5,12 +5,13 @@
 //! Butt runs one member, T, through, cut flush with the other's outer face, and cuts the other, U,
 //! at T's near face; Coped Butt cuts T as Butt and leaves U to be coped to T's shape.
 
+use solidcraft_values::wire::Arr;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::{DocError, Expr, FeatureName, Result};
 
@@ -166,6 +167,7 @@ pub struct Cut {
 
 /// How one end of a frame member's body is finished, as its Frame Member feature built it (#4003): what a cut list
 /// reads its end angles from. Coordinates are the frame's own, as its bodies'.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EndCut {
@@ -173,7 +175,12 @@ pub enum EndCut {
     Square,
     /// Cut by one plane (a mitre, a butt, an angled butt, set back by the weld gap): the body keeps the side where
     /// dot(X - origin, normal) >= 0, so `normal` points into the member.
-    Plane { origin: Vec3, normal: Vec3 },
+    Plane {
+        #[serde_as(as = "Arr")]
+        origin: Vec3,
+        #[serde_as(as = "Arr")]
+        normal: Vec3,
+    },
     /// Coped: built out across the tube it meets and cut to that tube's shape (a Coped Butt's short tube).
     Coped,
     /// Cut to fit the tubes it meets (a butt's short tube, a T-junction, a third end at a point, a crossing, an end

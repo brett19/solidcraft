@@ -6,12 +6,13 @@
 //! Linked points are fixed and linked circles keep their radius, so the solver treats them as
 //! constants; they still bound profiles and take constraints and dimensions like any curve.
 
+use solidcraft_values::wire::Arr;
 use std::f64::consts::TAU;
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2, Vec3};
+use solidcraft_values::{Seg2, Vec2, Vec3};
 
 use crate::model::{Curve, CurveKind, Result, Sketch, SketchError, in_range, radius_in_range};
 
@@ -42,17 +43,30 @@ pub enum LinkKind {
 
 /// What a link refers to. Model geometry is referenced by a point on it plus the body name and
 /// re-found on every recompute (like fillet edges), so it follows upstream edits.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LinkSource {
     /// A body edge through `at`.
-    Edge { body: String, at: Vec3 },
+    Edge {
+        body: String,
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+    },
     /// The boundary loops of the body face through `at` (Intersect: the face's section).
-    Face { body: String, at: Vec3 },
+    Face {
+        body: String,
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+    },
     /// A whole body: its silhouette (Project) or its section (Intersect).
     Body { body: String },
     /// A body vertex at `at`.
-    Vertex { body: String, at: Vec3 },
+    Vertex {
+        body: String,
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+    },
     /// A model edge as a drawing view draws it, named as the drawing names edges (its fields are
     /// the drawing's edge reference): only in that view's sketch.
     ViewEdge {
@@ -80,17 +94,29 @@ pub enum LinkSource {
     Plane { name: String },
     /// A curve of a sketch projected onto a body face (through `at`) along the normal of the
     /// sketch that holds the link: a 3D curve.
-    OnSurface { sketch: u64, curve: String, body: String, at: Vec3 },
+    OnSurface {
+        sketch: u64,
+        curve: String,
+        body: String,
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+    },
     /// Where two bodies or faces (`Body` / `Face` sources) meet: 3D curves.
     Intersection { a: Box<LinkSource>, b: Box<LinkSource> },
     /// An isoparametric curve of the face through `at`: `dir` is `u` (around a curved face),
     /// `v` (along it) or an explicit direction `[x, y, z]` (as text).
-    Iso { body: String, at: Vec3, dir: String },
+    Iso {
+        body: String,
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+        dir: String,
+    },
     /// The curve on the face through `at` lying `distance` mm from `from` measured along the face,
     /// on the side of `from` that `at` is on: `from` is an `Edge` of that face or a `SketchCurve`
     /// lying on it. Fitted within `tolerance` mm (none: [`FACE_OFFSET_TOLERANCE`]). 3D curves.
     FaceOffset {
         body: String,
+        #[serde_as(as = "Arr")]
         at: Vec3,
         from: Box<LinkSource>,
         distance: f64,
@@ -98,11 +124,18 @@ pub enum LinkSource {
         tolerance: Option<f64>,
     },
     /// The outline of a body spun about an axis (world line), laid into the sketch plane.
-    Spun { body: String, origin: Vec3, dir: Vec3 },
+    Spun {
+        body: String,
+        #[serde_as(as = "Arr")]
+        origin: Vec3,
+        #[serde_as(as = "Arr")]
+        dir: Vec3,
+    },
     /// Text: baseline start `at` (sketch coordinates), capital height and angle (radians), in
     /// `font` (a font file path or an installed family name; none: the built-in font).
     Text {
         text: String,
+        #[serde_as(as = "Arr")]
         at: Vec2,
         height: f64,
         #[serde(default)]
@@ -489,7 +522,7 @@ impl LinkGeom {
                     && nurbs.as_ref().is_none_or(|k| *control && !*periodic && k.check(pts.len(), *degree).is_ok())
                     && (2..=crate::curves::MAX_SPLINE_POINTS).contains(&pts.len())
                     && pts.iter().all(ok)
-                    && (1..=solidcraft_kernel::api::record::MAX_BEZIER_DEGREE as u8).contains(degree)
+                    && (1..=solidcraft_values::MAX_BEZIER_DEGREE as u8).contains(degree)
             }
         }
     }

@@ -14,6 +14,7 @@ mod planar_wall;
 mod preview_compaction;
 mod profile;
 mod quad_cap;
+mod scx_read;
 pub mod seams;
 mod selection_frame;
 mod selection_guides;
@@ -32,7 +33,7 @@ pub use planar_wall::can_build_planar_wall;
 pub use profile::{Profile, ProfileDisplay, ProfileFit};
 pub use quad_cap::{PreparedQuadCap, author_quad_cap, prepare_quad_cap};
 pub use selection_frame::SelectionFrames;
-pub use selection_guides::{NativeGuide, NativeGuides, SelectionGuides};
+pub use selection_guides::{DisplayGuide, DisplayGuidePoint, NativeGuide, NativeGuides, SelectionGuides};
 pub use unweld::prepare_refined_unweld;
 pub use weld_native::{PreparedRefinedWeld, RefinedWeldFace, prepare_refined_weld};
 pub use weld_seam::RefinedWeldSeam;
@@ -457,8 +458,8 @@ mod tests {
     }
     #[test]
     fn stitched_cad_cells_follow_their_exact_sources_after_canonical_reordering() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::bspline::NurbsSurface;
+        use solidcraft_values::Vec3;
         let sheets = [0.0, 10.0, 1.0, 11.0].map(|x| {
             let surface = NurbsSurface::new(
                 [1, 1],
@@ -478,7 +479,7 @@ mod tests {
         for (face, owner) in owners.into_iter().enumerate() {
             let geometry = crate::kernel::face_geometry(&body, face).unwrap();
             let [[u0, u1], [v0, v1]] = crate::kernel::face_parameter_span(&body, face).unwrap();
-            let x = geometry.surface.eval((u0 + u1) * 0.5, (v0 + v1) * 0.5).0.x;
+            let x = crate::forms::scx_read::surface_point(&geometry.surface, (u0 + u1) * 0.5, (v0 + v1) * 0.5).x;
             let expected = if x < 1.0 {
                 17
             } else if x < 5.0 {
@@ -494,7 +495,7 @@ mod tests {
 
     #[test]
     fn fitted_logical_edge_curves_keep_parameters_reversal_and_placement() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let parameters = Parameters { dimensions: [10.0; 3], segments: [1; 3], ..Default::default() };
         let mut cage = parameters.build().unwrap();
         cage.points[0] += Vec3::new(2.0, 0.0, 3.0);
@@ -536,9 +537,9 @@ mod tests {
 
     #[test]
     fn rational_tiled_edge_restrictions_use_exact_parameter_positions() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::bspline::NurbsSurface;
         use solidcraft_geom::subdivision::fitting::{EdgeChart, PatchChart};
+        use solidcraft_values::Vec3;
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let surface = std::sync::Arc::new(
             NurbsSurface::new(
@@ -584,8 +585,8 @@ mod tests {
     }
     #[test]
     fn nested_t_junction_edge_targets_follow_independent_leaf_root_parameters() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::{Hierarchy, MAX_DEPTH};
+        use solidcraft_values::Vec3;
         let parameters = Parameters { dimensions: [10.0; 3], segments: [1; 3], ..Default::default() };
         let mut hierarchy = Hierarchy::new(parameters.build().unwrap()).unwrap().subdivide(&[0], [2, 2]).unwrap().subdivide(&[6], [2, 2]).unwrap();
         let corners = hierarchy.leaf_corners().unwrap();
@@ -631,7 +632,7 @@ mod tests {
     }
     #[test]
     fn ngon_source_edge_curves_retain_original_ids_over_first_step_quad_charts() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let parameters = Parameters::default();
         let cage = Cage {
             points: vec![
@@ -692,8 +693,8 @@ mod tests {
 
     #[test]
     fn pipe_sources_follow_sketch_and_named_cad_edges_until_the_cage_is_sculpted() {
-        use solidcore_record::{Plane, Vec2, Vec3};
         use solidcraft_geom::subdivision::pipe_network::PipeSettings;
+        use solidcraft_values::{Plane, Vec2, Vec3};
         let mut state = crate::ModelState::default();
         let body = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap();
         state.bodies.push(crate::ModelBody::new("Support".into(), body, 1));
@@ -755,8 +756,8 @@ mod tests {
     }
     #[test]
     fn network_pipe_cages_fit_closed_cad_at_junctions_and_closed_paths() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::pipe_network::{Network, PathEdge, PipeSettings};
+        use solidcraft_values::Vec3;
         let mut paths =
             vec![vec![Vec3::X, -Vec3::X, Vec3::Y], vec![Vec3::X, Vec3::new(-0.5, 0.866025403784, 0.0), Vec3::new(-0.5, -0.866025403784, 0.0)]];
         for (id, directions) in paths.drain(..).enumerate() {
@@ -803,9 +804,10 @@ mod tests {
     }
     #[test]
     fn surface_rim_parameters_keep_exact_closed_seam_identity_and_refuse_unrelated_rewrites() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let body = crate::kernel::cylinder(Vec3::ZERO, Vec3::Z, 3.0, 2.0).unwrap();
-        let source = body.record().edges.iter().find(|edge| edge.vertices[0] == edge.vertices[1]).unwrap();
+        let rec = crate::forms::scx_read::rec(&body).unwrap();
+        let source = rec.edges.iter().find(|edge| edge.vertices[0] == edge.vertices[1]).unwrap();
         let [low, high] = source.interval;
         let middle = 0.5 * low + 0.5 * high;
         let parameter = super::profile::quilt::rim_parameter;
@@ -822,7 +824,7 @@ mod tests {
     }
     #[test]
     fn circular_surface_guides_fit_across_the_cad_quilt_and_display_on_its_exact_charts() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
         let body = crate::kernel::cylinder(Vec3::ZERO, Vec3::Z, 3.0, 2.0).unwrap();
         let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().z > 0.99)).unwrap();
@@ -868,7 +870,7 @@ mod tests {
                 .iter()
                 .map(|&edge| rim.stations(edge).unwrap().into_iter().map(|t| rim.sample(edge, t).unwrap()).collect::<Vec<_>>())
                 .collect();
-            let native_before = serde_json::to_value(fit.patch.record()).unwrap();
+            let native_before = fit.patch.scx().unwrap().clone();
             let tolerance = crate::kernel::MeshTolerance::chord(0.01);
             let cached = fit.patch.keeping_meshes();
             let ordinary_before = cached.mesh_plan(&tolerance).unwrap();
@@ -885,7 +887,7 @@ mod tests {
                 ordinary_mesh_before,
                 "guided display must not replace the ordinary tolerance-only mesh memo"
             );
-            assert_eq!(serde_json::to_value(fit.patch.record()).unwrap(), native_before, "display constraints must not author CAD edges or faces");
+            assert!(crate::forms::scx_read::same_brep(fit.patch.scx().unwrap(), &native_before), "display constraints must not author CAD edges or faces");
             let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
             let side = |a: Vec3, b: Vec3| {
                 let (a, b) = (key(a), key(b));
@@ -1000,7 +1002,7 @@ mod tests {
     }
     #[test]
     fn circular_surface_default_and_denser_guides_share_the_native_skin_before_and_after_sculpt() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
         let body = crate::kernel::cylinder(Vec3::ZERO, Vec3::Z, 3.0, 2.0).unwrap();
         let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().z > 0.99)).unwrap();
@@ -1008,7 +1010,7 @@ mod tests {
         for segments in [[2, 2], [4, 4]] {
             let (mut profile, cage) = Profile::seed(&state.bodies[0], top, segments, 0).unwrap();
             profile.partition = false;
-            let immutable = serde_json::to_value((&profile, &cage, state.bodies[0].body.record())).unwrap();
+            let immutable = (serde_json::to_value((&profile, &cage)).unwrap(), state.bodies[0].body.scx().unwrap().clone());
             let boundary = profile.boundary();
             let centre = (0..cage.points.len())
                 .filter(|id| !boundary.contains(id))
@@ -1027,7 +1029,7 @@ mod tests {
                     .fit(&state, &edited, &Placement::default(), 0.01)
                     .unwrap_or_else(|error| panic!("{segments:?} sculpt={sculpt} fit: {error}"));
                 assert!(fit.patch.face_count() > 1, "the actual density must exercise a quilt");
-                let native = serde_json::to_value(fit.patch.record()).unwrap();
+                let native = fit.patch.scx().unwrap().clone();
                 let rim = super::profile::QuiltRim::new(&profile, &edited, &Placement::default(), &state.bodies[0].body, top).unwrap();
                 let edges = edited.edges().unwrap();
                 let original = super::profile::quilt_guide_edges(&fit.patch, &edited, &Placement::default(), &edges, &rim).unwrap();
@@ -1066,15 +1068,16 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!(serde_json::to_value(fit.patch.record()).unwrap(), native);
+                assert!(crate::forms::scx_read::same_brep(fit.patch.scx().unwrap(), &native));
                 assert_eq!(serde_json::to_value((&profile, &edited)).unwrap(), authored);
             }
-            assert_eq!(serde_json::to_value((&profile, &cage, state.bodies[0].body.record())).unwrap(), immutable);
+            assert_eq!(serde_json::to_value((&profile, &cage)).unwrap(), immutable.0);
+            assert!(crate::forms::scx_read::same_brep(state.bodies[0].body.scx().unwrap(), &immutable.1));
         }
     }
     #[test]
     fn surface_fixed_rim_keeps_more_source_corners_than_logical_boundary_controls() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let polygon: Vec<_> = (0..9)
             .map(|i| {
                 let angle = std::f64::consts::TAU * i as f64 / 9.0;
@@ -1129,15 +1132,14 @@ mod tests {
         let fit = display_profile.fit(&state, &cage, &Placement::default(), 0.01).unwrap();
         solidcraft_geom::note!("nine-corner Surface fixture: {} native patch faces", fit.patch.face_count());
         if fit.patch.face_count() > 1 {
-            let native = serde_json::to_value(fit.patch.record()).unwrap();
+            let native = fit.patch.scx().unwrap().clone();
             let edges = cage.edges().unwrap();
             let original = super::profile::quilt_guide_edges(&fit.patch, &cage, &Placement::default(), &edges, &rim).unwrap();
             let sampled = super::profile::quilt::display(&fit.patch, &fit.open, &source.body, &edges, &rim, &original, 0.01).unwrap();
-            let (centre_id, incident_faces) = (0..fit.patch.record().vertices.len())
+            let rec = crate::forms::scx_read::rec(&fit.patch).unwrap();
+            let (centre_id, incident_faces) = (0..rec.vertices.len())
                 .map(|id| {
-                    let faces: std::collections::BTreeSet<_> = fit
-                        .patch
-                        .record()
+                    let faces: std::collections::BTreeSet<_> = rec
                         .edges
                         .iter()
                         .filter(|edge| edge.vertices.contains(&(id as u32)))
@@ -1148,8 +1150,8 @@ mod tests {
                 .max_by_key(|&(_, count)| count)
                 .unwrap();
             assert!(incident_faces >= 5, "this fixture must exercise its many-sector common centre");
-            let point = fit.patch.record().vertices[centre_id].point;
-            let centre = solidcore_record::Vec3::new(point[0], point[1], point[2]);
+            let point = rec.vertices[centre_id];
+            let centre = solidcraft_values::Vec3::new(point[0], point[1], point[2]);
             let mut near_misses = 0;
             for (reference, curve) in original.iter().zip(&sampled.guides) {
                 let distance = reference.windows(2).map(|pair| centre.dist_to_segment(pair[0], pair[1])).fold(f64::INFINITY, f64::min);
@@ -1173,7 +1175,7 @@ mod tests {
             }
             assert!(near_misses > 0, "the fixture must contain a guide that passes near but misses the valence-nine centre");
             solidcraft_geom::note!("nine-corner common centre {centre:?}: {incident_faces} incident faces, {near_misses} off-centre guides");
-            let key = |point: solidcore_record::Vec3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
+            let key = |point: solidcraft_values::Vec3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
             let side = |a, b| {
                 let (a, b) = (key(a), key(b));
                 if a < b { [a, b] } else { [b, a] }
@@ -1198,15 +1200,15 @@ mod tests {
                     "co-discretization must retain every original polygon corner"
                 );
             }
-            assert_eq!(serde_json::to_value(fit.patch.record()).unwrap(), native);
+            assert!(crate::forms::scx_read::same_brep(fit.patch.scx().unwrap(), &native));
         }
         assert_eq!(serde_json::to_value((&profile, &cage)).unwrap(), before);
     }
     #[test]
     fn native_surface_selection_frames_follow_directed_stations_and_owned_material() {
-        use crate::kernel::{DisplayGuide, DisplayGuidePoint};
-        use solidcore_record::Vec3;
+        use super::selection_guides::{DisplayGuide, DisplayGuidePoint};
         use solidcraft_geom::bspline::NurbsSurface;
+        use solidcraft_values::Vec3;
 
         let support = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 6.0, 2.0)).unwrap();
         let face = (0..support.face_count()).find(|&i| support.planar_face(i).is_some_and(|p| p.normal().z > 0.99)).unwrap();
@@ -1219,14 +1221,14 @@ mod tests {
         let body = crate::kernel::nurbs_region_sheet(&surface, &[vec![uv[0], uv[1], uv[3], uv[2]]]).unwrap();
         let mut native = NativeGuides { body: body.clone(), edges: Vec::new() };
         for edge @ [a, b] in cage.edges().unwrap() {
-            let (id, parameters) = body
-                .record()
+            let rec = crate::forms::scx_read::rec(&body).unwrap();
+            let (id, parameters) = rec
                 .edges
                 .iter()
                 .enumerate()
                 .find_map(|(id, native)| {
                     let [first, last] = native.vertices.map(|vertex| {
-                        let [x, y, z] = body.record().vertices[vertex as usize].point;
+                        let [x, y, z] = rec.vertices[vertex as usize];
                         Vec3::new(x, y, z)
                     });
                     if first.dist(cage.points[a]) < 1e-10 && last.dist(cage.points[b]) < 1e-10 {
@@ -1305,7 +1307,7 @@ mod tests {
 
     #[test]
     fn surface_cad_cells_follow_skewed_guides_without_refitting_the_skin() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
         let body = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 2.0)).unwrap();
         let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().z > 0.99)).unwrap();
@@ -1333,8 +1335,8 @@ mod tests {
             assert!(curve.last().unwrap().dist(cage.points[edge[1]]) < 0.01);
         }
         let authored = serde_json::to_value((&legacy, &cage)).unwrap();
-        let original_patch = serde_json::to_value(old.patch.record()).unwrap();
-        let original_solid = serde_json::to_value(old.solid.record()).unwrap();
+        let original_patch = old.patch.scx().unwrap().clone();
+        let original_solid = old.solid.scx().unwrap().clone();
         let (legacy_mesh, legacy_report) = legacy.display(&state, &cage, &Placement::default(), 0.01).unwrap();
         assert_surface_guides_are_triangle_edges(&legacy_mesh);
         assert_eq!(legacy_mesh.edges.len(), cage.edges().unwrap().len());
@@ -1343,8 +1345,8 @@ mod tests {
         assert_eq!(legacy_report.patch_roots, vec![0; old.patch.face_count()]);
         assert_eq!(serde_json::to_value((&legacy, &cage)).unwrap(), authored);
         let after_display = legacy.fit(&state, &cage, &Placement::default(), 0.01).unwrap();
-        assert_eq!(serde_json::to_value(after_display.patch.record()).unwrap(), original_patch);
-        assert_eq!(serde_json::to_value(after_display.solid.record()).unwrap(), original_solid);
+        assert!(crate::forms::scx_read::same_brep(after_display.patch.scx().unwrap(), &original_patch));
+        assert!(crate::forms::scx_read::same_brep(after_display.solid.scx().unwrap(), &original_solid));
         for (up, segments, continuity) in [(true, [2, 2], 1), (true, [3, 2], 0), (false, [2, 2], 0)] {
             let source = &state.bodies[0];
             let face = (0..source.body.face_count())
@@ -1364,7 +1366,7 @@ mod tests {
 
     fn assert_surface_guides_are_triangle_edges(mesh: &solidcraft_geom::Mesh) {
         let point_key =
-            |point: solidcore_record::Vec3| [point.x, point.y, point.z].map(|coordinate| if coordinate == 0.0 { 0 } else { coordinate.to_bits() });
+            |point: solidcraft_values::Vec3| [point.x, point.y, point.z].map(|coordinate| if coordinate == 0.0 { 0 } else { coordinate.to_bits() });
         let edge_key = |a, b| {
             let mut key = [point_key(a), point_key(b)];
             key.sort();
@@ -1387,7 +1389,7 @@ mod tests {
     }
     #[test]
     fn tall_g1_surface_cells_snap_only_inverse_projection_roundoff_at_stored_knots() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         for height in [2.0, 3.0] {
             let mut state = crate::ModelState::default();
             let body = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, height)).unwrap();
@@ -1408,7 +1410,7 @@ mod tests {
     }
     #[test]
     fn face_profile_keeps_the_cad_rim_and_rebases_interior_offsets_on_source_changes() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
         let original = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 2.0)).unwrap();
         state.bodies.push(crate::ModelBody::new("Support".into(), original.clone(), 1));
@@ -1456,7 +1458,7 @@ mod tests {
     }
     #[test]
     fn legacy_surface_chart_preserves_rectangular_asymmetric_sculpt_and_follows_source_motion() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let source = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(12.0, 8.0, 2.0)).unwrap();
         let top = (0..source.face_count()).find(|&i| source.planar_face(i).is_some_and(|p| p.normal().z > 0.99)).unwrap();
         let mut state = crate::ModelState::default();
@@ -1538,7 +1540,7 @@ mod tests {
     }
     #[test]
     fn moved_circular_surface_quilt_retains_the_resized_source_rim_at_saved_tolerance() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut doc = crate::Document::new("Moved circular Surface display");
         let source = doc
             .add_feature(
@@ -1615,10 +1617,12 @@ mod tests {
             super::profile::quilt::rim_sources(&fit.patch, &fit.open, &state.bodies[0].body, patch_history, fit.open.history().unwrap())
         };
         let origins = map(fit.patch.history().unwrap()).unwrap();
-        let outer = fit.patch.record().edges.iter().position(|edge| edge.uses.len() == 1).unwrap();
-        let source_edge = &state.bodies[0].body.record().edges[origins[outer].unwrap()];
-        let patch_edge = &fit.patch.record().edges[outer];
-        assert_ne!(source_edge.parameters(), patch_edge.parameters(), "the fixture must exercise actual native coefficient roundoff");
+        let patch_rec = crate::forms::scx_read::rec(&fit.patch).unwrap();
+        let source_rec = crate::forms::scx_read::rec(&state.bodies[0].body).unwrap();
+        let outer = patch_rec.edges.iter().position(|edge| edge.uses.len() == 1).unwrap();
+        let source_edge = &source_rec.edges[origins[outer].unwrap()];
+        let patch_edge = &patch_rec.edges[outer];
+        assert_ne!(source_edge.curve, patch_edge.curve, "the fixture must exercise actual native coefficient roundoff");
         let retained = super::profile::quilt::retained_parameters;
         assert!(retained(source_edge, patch_edge));
         let mut ambiguous = fit.patch.history().unwrap().clone();
@@ -1629,36 +1633,53 @@ mod tests {
         assert!(map(&ambiguous).is_err(), "an unrecorded origin is not guessed from the same curve");
         ambiguous.edges[outer].origins.push(crate::kernel::history::EdgeOrigin::Edge { operand: 1, edge: 0 });
         assert!(map(&ambiguous).is_err(), "the known operation has exactly one operand");
+        let Some(scx_curve::Curve::Nurbs(rim)) = patch_edge.curve else { panic!("rational rim") };
+        let (weighted, weights) = (rim.weighted_points().unwrap().to_vec(), rim.weights().unwrap().to_vec());
+        let rebuild = |knots: Vec<f64>, weighted: Vec<[f64; 3]>, weights: Vec<f64>| {
+            scx_nurbs::NurbsCurve::from_homogeneous(scx_nurbs::KnotVector::new(rim.degree(), knots).unwrap(), weighted, weights)
+                .map(|curve| scx_curve::Curve::Nurbs(std::sync::Arc::new(curve)))
+        };
+        let doubled = rebuild(rim.knots().iter().map(|knot| 2.0 * knot).collect(), weighted.clone(), weights.clone()).unwrap();
         let mut rewritten = patch_edge.clone();
-        let solidcore_record::brep::Curve::RationalSpline { knots, .. } = rewritten.nurbs.as_mut().unwrap() else { panic!("rational rim") };
-        for knot in knots {
-            *knot *= 2.0;
-        }
+        rewritten.curve = Some(&doubled);
         for parameter in &mut rewritten.interval {
             *parameter *= 2.0;
         }
-        let original_curve = solidcraft_geom::brep::eval::CurveEval::new(patch_edge.parameters()).unwrap();
-        let rewritten_curve = solidcraft_geom::brep::eval::CurveEval::new(rewritten.parameters()).unwrap();
+        let original_curve = patch_edge.curve.unwrap();
         for t in [0.17, 0.43, 0.81] {
             let parameter = patch_edge.interval[0] * (1.0 - t) + patch_edge.interval[1] * t;
-            assert!(original_curve.point(parameter).unwrap().dist(rewritten_curve.point(2.0 * parameter).unwrap()) < 1e-12);
+            let point = |curve, t| crate::forms::scx_read::curve_point(curve, t).unwrap();
+            assert!(point(original_curve, parameter).dist(point(&doubled, 2.0 * parameter)) < 1e-12);
         }
         assert!(!retained(source_edge, &rewritten), "the identical physical rim with rewritten parameters requires an explicit map");
+        let reversed = {
+            let (mut weighted, mut weights) = (weighted.clone(), weights.clone());
+            weighted.reverse();
+            weights.reverse();
+            rebuild(rim.knots().to_vec(), weighted, weights).unwrap()
+        };
         let mut changed = patch_edge.clone();
-        let solidcore_record::brep::Curve::RationalSpline { homogeneous, .. } = changed.nurbs.as_mut().unwrap() else { panic!("rational rim") };
-        homogeneous.reverse();
+        changed.curve = Some(&reversed);
         assert!(!retained(source_edge, &changed), "reversed intrinsic orientation is refused");
+        let nudged = {
+            let mut weighted = weighted.clone();
+            weighted[3][2] += 1e-6;
+            rebuild(rim.knots().to_vec(), weighted, weights.clone()).unwrap()
+        };
         let mut changed = patch_edge.clone();
-        let solidcore_record::brep::Curve::RationalSpline { homogeneous, .. } = changed.nurbs.as_mut().unwrap() else { panic!("rational rim") };
-        homogeneous[3][2] += 1e-6;
+        changed.curve = Some(&nudged);
         assert!(!retained(source_edge, &changed), "a change far below fit tolerance is still not coefficient roundoff");
+        // A NaN coefficient cannot be built into a curve at all now.
+        let mut poisoned = weighted.clone();
+        poisoned[3][2] = f64::NAN;
+        assert!(rebuild(rim.knots().to_vec(), poisoned, weights.clone()).is_err());
+        let reweighted = {
+            let mut weights = weights.clone();
+            weights[3] = f64::from_bits(weights[3].to_bits() + 1);
+            rebuild(rim.knots().to_vec(), weighted.clone(), weights).unwrap()
+        };
         let mut changed = patch_edge.clone();
-        let solidcore_record::brep::Curve::RationalSpline { homogeneous, .. } = changed.nurbs.as_mut().unwrap() else { panic!("rational rim") };
-        homogeneous[3][2] = f64::NAN;
-        assert!(!retained(source_edge, &changed));
-        let mut changed = patch_edge.clone();
-        let solidcore_record::brep::Curve::RationalSpline { homogeneous, .. } = changed.nurbs.as_mut().unwrap() else { panic!("rational rim") };
-        homogeneous[3][3] = f64::from_bits(homogeneous[3][3].to_bits() + 1);
+        changed.curve = Some(&reweighted);
         assert!(!retained(source_edge, &changed), "weights and rational basis remain exact");
         changed = patch_edge.clone();
         changed.interval[0] = source_edge.interval[0] - 1e-6;
@@ -1667,7 +1688,7 @@ mod tests {
         let rim = super::profile::QuiltRim::new(profile, &definition.cage, &definition.placement, &state.bodies[0].body, top).unwrap();
         let edges = definition.cage.edges().unwrap();
         let guides = super::profile::quilt_guide_edges(&fit.patch, &definition.cage, &definition.placement, &edges, &rim).unwrap();
-        let native_before = serde_json::to_value((fit.patch.record(), fit.open.record(), state.bodies[0].body.record())).unwrap();
+        let native_before = [&fit.patch, &fit.open, &state.bodies[0].body].map(|body| body.scx().unwrap().clone());
         let cached = fit.patch.keeping_meshes();
         let mesh_tolerance = crate::kernel::MeshTolerance::chord(tolerance);
         let memo_before = serde_json::to_value(cached.mesh(&mesh_tolerance).unwrap()).unwrap();
@@ -1709,13 +1730,13 @@ mod tests {
             }
         }
         assert_eq!(serde_json::to_value(&definition).unwrap(), before);
-        assert_eq!(serde_json::to_value((fit.patch.record(), fit.open.record(), state.bodies[0].body.record())).unwrap(), native_before);
+        assert!([&fit.patch, &fit.open, &state.bodies[0].body].iter().zip(&native_before).all(|(body, before)| crate::forms::scx_read::same_brep(body.scx().unwrap(), before)));
         assert_eq!(serde_json::to_value(cached.mesh(&mesh_tolerance).unwrap()).unwrap(), memo_before);
         assert_eq!(cached.mesh_plan(&mesh_tolerance).unwrap(), plan_before);
     }
     #[test]
     fn surface_chart_uses_the_circular_trim_when_uv_bbox_corners_are_off_the_rim() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut doc = crate::Document::new("Circular Surface source motion");
         let source = doc
             .add_feature(
@@ -1807,7 +1828,7 @@ mod tests {
     }
     #[test]
     fn adjacent_matching_follows_neighboring_wall_jets_and_sews_the_same_conditions() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let source = crate::kernel::box_solid(Vec3::new(-1.0, -1.0, -2.0), Vec3::new(1.0, 1.0, 0.0)).unwrap();
         let top = (0..source.face_count()).find(|&i| source.planar_face(i).is_some_and(|p| p.normal().dot(Vec3::Z) > 0.99)).unwrap();
         let support = support::BoundarySupport::from_adjacent_faces(&source, top).unwrap();
@@ -1863,7 +1884,7 @@ mod tests {
                 for t in [0.25, 0.5, 0.75] {
                     let point = curve.at(t).unwrap().0;
                     let uv = face.parameters(point, None, 1e-7).unwrap();
-                    let jet = face.surface.jet(uv[0], uv[1]).map(solidcraft_geom::tess::SurfaceJet::from_kernel).unwrap();
+                    let jet = crate::forms::scx_read::surface_jet(&face.surface, uv[0], uv[1]).unwrap();
                     let normal = if (point.x.abs() - 1.0).abs() < 1e-5 { Vec3::X } else { Vec3::Y };
                     assert!(jet.normal().unwrap().dot(normal).abs().acos().to_degrees() < 0.11);
                     if order == 2 {
@@ -1880,7 +1901,7 @@ mod tests {
     }
     #[test]
     fn matching_survives_serialization_and_recomputes_native_edge_bindings() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let state = |width: f64| {
             let mut state = crate::ModelState::default();
             state.bodies.push(crate::ModelBody::new("Support".into(), crate::kernel::box_solid(Vec3::ZERO, Vec3::new(width, 6.0, 8.0)).unwrap(), 1));
@@ -1931,9 +1952,16 @@ mod tests {
             assert!(cad.face_count() <= matched.cage.faces.len());
         }
     }
+    /// The 4 x 6 x 8 box built as a 6 x 4 x 8 box turned a quarter turn
+    /// about z: the same solid, with its top loop starting at another corner.
+    fn quarter_turned_box() -> crate::kernel::Body {
+        use solidcraft_values::Vec3;
+        let turned = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(6.0, 4.0, 8.0)).unwrap();
+        crate::kernel::transform_matrix(&turned, [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [4.0, 0.0, 0.0, 1.0]]).unwrap()
+    }
     #[test]
     fn named_match_boundary_keeps_its_seam_through_native_reordering_and_source_changes() {
-        use solidcore_record::{Vec3, brep::Loop};
+        use solidcraft_values::Vec3;
         let old_body = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(4.0, 6.0, 8.0)).unwrap();
         let top = (0..old_body.face_count()).find(|&i| old_body.planar_face(i).is_some_and(|p| p.normal().dot(Vec3::Z) > 0.99)).unwrap();
         let mut state = crate::ModelState::default();
@@ -1941,17 +1969,7 @@ mod tests {
         let source = SupportRef::face(&state.bodies[0], top).unwrap();
         let (old, binding) = source.resolve_bound(&state, false, None).unwrap();
         let binding: support::BoundaryBinding = serde_json::from_value(serde_json::to_value(&binding).unwrap()).unwrap();
-        let bytes = crate::kernel::encode_native_body(&old_body).unwrap();
-        let mut saved = solidcore_record::native::decode(&bytes).unwrap();
-        for wire in &mut saved.solid.faces[top].loops {
-            if let Loop::Edges { edges } = wire {
-                edges.rotate_left(1);
-            }
-        }
-        // Rebuild canonical edge/vertex numbering after the changed first walk.
-        // Native decoding retains all of its ordinary structural/geometric checks.
-        saved.solid = saved.solid.canonical().unwrap().brep;
-        let shifted = crate::kernel::decode_native_body(&solidcore_record::native::encode(&saved).unwrap()).unwrap();
+        let shifted = quarter_turned_box();
         let mut reordered = crate::ModelState::default();
         reordered.bodies.push(crate::ModelBody::new("Support".into(), shifted, 1));
         let raw = source.resolve(&reordered).unwrap();
@@ -1993,22 +2011,13 @@ mod tests {
     }
     #[test]
     fn legacy_match_recovers_only_a_unique_unchanged_physical_boundary() {
-        use solidcore_record::{Vec3, brep::Loop};
+        use solidcraft_values::Vec3;
         let body = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(4.0, 6.0, 8.0)).unwrap();
         let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().dot(Vec3::Z) > 0.99)).unwrap();
         let mut old = crate::ModelState::default();
         old.bodies.push(crate::ModelBody::new("Support".into(), body.clone(), 1));
         let source = SupportRef::face(&old.bodies[0], top).unwrap();
-        let mut saved = solidcore_record::native::decode(&crate::kernel::encode_native_body(&body).unwrap()).unwrap();
-        for wire in &mut saved.solid.faces[top].loops {
-            if let Loop::Edges { edges } = wire {
-                edges.rotate_left(1);
-            }
-        }
-        // Rebuild canonical edge/vertex numbering after the changed first walk.
-        // Native decoding retains all of its ordinary structural/geometric checks.
-        saved.solid = saved.solid.canonical().unwrap().brep;
-        let shifted = crate::kernel::decode_native_body(&solidcore_record::native::encode(&saved).unwrap()).unwrap();
+        let shifted = quarter_turned_box();
         let mut now = crate::ModelState::default();
         now.bodies.push(crate::ModelBody::new("Support".into(), shifted, 1));
         for order in 0..=2 {
@@ -2050,7 +2059,7 @@ mod tests {
     }
     #[test]
     fn two_open_edges_with_the_same_incidence_follow_distinct_named_vertices() {
-        use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
         let sheet = |radius: f64, sweep: f64| {
             let a = Vec2::new(radius, 0.0);
             let b = Vec2::new(radius * sweep.cos(), radius * sweep.sin());
@@ -2094,7 +2103,7 @@ mod tests {
 
     #[test]
     fn periodic_support_binding_follows_radius_and_real_source_frame_but_refuses_intrinsic_rewrites() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let cylinder = |radius, height| crate::kernel::cylinder(Vec3::ZERO, Vec3::Z, radius, height).unwrap();
         let body = cylinder(2.0, 3.0);
         let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().dot(Vec3::Z) > 0.99)).unwrap();
@@ -2182,11 +2191,11 @@ mod tests {
     }
     #[test]
     fn a_nonplanar_closed_wire_refuses_tangent_and_curvature_support() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let body = crate::kernel::box_solid(Vec3::ZERO, Vec3::new(3.0, 2.0, 1.0)).unwrap();
-        let record = body.record();
+        let record = crate::forms::scx_read::rec(&body).unwrap();
         let points = [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 2.0, 0.0], [3.0, 2.0, 1.0], [0.0, 2.0, 1.0], [0.0, 0.0, 1.0]];
-        let vertices: Vec<_> = points.iter().map(|p| record.vertices.iter().position(|v| &v.point == p).unwrap() as u32).collect();
+        let vertices: Vec<_> = points.iter().map(|p| record.vertices.iter().position(|v| v == p).unwrap() as u32).collect();
         let edges: Vec<_> = vertices
             .iter()
             .zip(vertices.iter().cycle().skip(1))
@@ -2203,7 +2212,7 @@ mod tests {
 
     #[test]
     fn exact_face_and_reordered_wire_supports_match_a_placed_form_and_sew_to_cad() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let body = crate::kernel::box_solid(Vec3::new(10.0, 20.0, 0.0), Vec3::new(14.0, 26.0, 8.0)).unwrap();
         let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().dot(Vec3::Z) > 0.99)).unwrap();
         let face = support::BoundarySupport::from_face(&body, top).unwrap();
@@ -2265,7 +2274,7 @@ mod tests {
             if order > 0 {
                 for i in 0..cad.face_count() {
                     let geometry = crate::kernel::face_geometry(&cad, i).unwrap();
-                    let jet = geometry.surface.jet(0.37, 0.61).map(solidcraft_geom::tess::SurfaceJet::from_kernel).unwrap();
+                    let jet = crate::forms::scx_read::surface_jet(&geometry.surface, 0.37, 0.61).unwrap();
                     assert!((jet.point.z - 8.0).abs() < 1e-7);
                     assert!((jet.normal().unwrap().dot(Vec3::Z).abs() - 1.0).abs() < 1e-7);
                     assert!(jet.curvature(Vec3::X, Vec3::X).unwrap().abs() < 1e-7);
@@ -2277,7 +2286,7 @@ mod tests {
     }
     #[test]
     fn rigid_placement_moves_the_cad_sheet_and_loads_older_local_cages() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let parameters = Parameters { kind: "face".into(), dimensions: [10.0; 3], segments: [1; 3], ..Default::default() };
         let cage = parameters.build().unwrap().with_creases(&[], &[0, 1, 2, 3], 10.0).unwrap();
         let matrix = crate::rigid(Vec3::new(30.0, 40.0, 50.0), Vec3::ZERO, Vec3::X, std::f64::consts::FRAC_PI_2);
@@ -2359,8 +2368,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<Definition>(&serde_json::to_string(&definition).unwrap()).unwrap(), definition);
     }
     fn collapse_plane_fixture(detail: bool) -> Definition {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
+        use solidcraft_values::Vec3;
         let parameters = Parameters { kind: "plane".into(), dimensions: [8., 8., 1.], segments: [1, 1, 1], ..Default::default() };
         let mut h = Hierarchy::new(parameters.build().unwrap()).unwrap().subdivide(&[0], [2, 1]).unwrap();
         if detail {
@@ -2384,7 +2393,7 @@ mod tests {
     #[test]
     fn boundary_collapse_keeps_native_neighbor_and_creates_a_true_triangle() {
         use crate::kernel;
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         for detail in [false, true] {
             let source = collapse_plane_fixture(detail);
             let before = source.clone();
@@ -2418,7 +2427,7 @@ mod tests {
     #[test]
     fn mixed_depth_collapse_retains_both_fine_sculpted_neighbors() {
         use crate::kernel;
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let mut source = collapse_plane_fixture(false);
         let mut h = source.hierarchy.as_ref().unwrap().subdivide(&[2], [2, 1]).unwrap();
         assert_eq!(h.depth, 2);
@@ -2488,7 +2497,7 @@ mod tests {
         let FeatureKind::Form { definition, .. } = &reopened.feature(id).unwrap().kind else { panic!("expected saved Form") };
         assert_eq!(definition.as_ref(), &saved);
         let (body, reopened_report) = convert(definition, 0.05).unwrap();
-        assert_eq!(native.record(), body.record());
+        assert!(crate::forms::scx_read::same_brep(native.scx().unwrap(), body.scx().unwrap()));
         assert_eq!(report.patch_roots, reopened_report.patch_roots);
         let mut forged = serde_json::to_value(&saved).unwrap();
         forged["hierarchy"]["boundary_collapse"]["site"]["retained_neighbor"] = serde_json::json!(1);
@@ -2498,8 +2507,8 @@ mod tests {
 
     fn refined_weld_source(lower: bool) -> crate::FeatureKind {
         use crate::{FeatureKind, Operation};
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
+        use solidcraft_values::Vec3;
 
         let parameters = Parameters { kind: "box".into(), dimensions: [8.0, 8.0, 5.0], ..Default::default() };
         let mut points = Vec::new();
@@ -2670,8 +2679,8 @@ mod tests {
     }
 
     fn quad_cap_opening_fixture() -> (Definition, [usize; 2], [usize; 2]) {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
+        use solidcraft_values::Vec3;
 
         let parameters = Parameters { kind: "face".into(), dimensions: [8.0, 8.0, 1.0], segments: [4, 4, 1], ..Default::default() };
         let original = Hierarchy::new(parameters.build().unwrap()).unwrap();
@@ -2702,7 +2711,7 @@ mod tests {
 
     #[test]
     fn quad_cap_preparation_sews_new_owned_face_without_reactivating_sculpted_source() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let (definition, seed, interior) = quad_cap_opening_fixture();
         let before = definition.clone();
         let (_, original_report) = convert(&definition, 0.05).unwrap();
@@ -2717,11 +2726,11 @@ mod tests {
         assert!(crate::kernel::validity(&cap.body).ok());
         let face = cap.face_owners.iter().position(|&owner| owner == cap.face).unwrap();
         let edges = crate::kernel::face_boundaries(&cap.body, face).unwrap();
-        let record = cap.body.record();
+        let record = crate::forms::scx_read::rec(&cap.body).unwrap();
         for uv in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
             let expected = definition.placement.point(cap.surface.eval(uv[0], uv[1]).unwrap());
             assert!(edges.iter().flatten().flat_map(|edge| record.edges[edge.edge].vertices).any(|vertex| {
-                let [x, y, z] = record.vertices[vertex as usize].point;
+                let [x, y, z] = record.vertices[vertex as usize];
                 expected.dist(Vec3::new(x, y, z)) < 1e-7
             }));
         }
@@ -2730,7 +2739,7 @@ mod tests {
     }
     #[test]
     fn quad_cap_selection_frames_keep_logical_identity_local_axes_and_refuse_singular_charts() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         let (source, seed, _) = quad_cap_opening_fixture();
         let authored = author_quad_cap(&source, 0.05, &[seed], &[]).unwrap();
         let before = authored.clone();
@@ -2738,7 +2747,7 @@ mod tests {
         let (_, report, _, frames) = convert_with_selection(&authored, 0.05).unwrap();
         assert!(report.patch_roots.contains(&face));
         let frame = frames.faces[&face];
-        assert!(crate::kernel::services::form_affine::proper_axes(frame, 1e-12));
+        assert!(crate::kernel::services::form_affine::proper_axes(frame.map(|v| scx_num::vector3d::Vec3::new(v.x, v.y, v.z)), 1e-12));
         assert!(frame[2].dist(Vec3::Z) < 1e-10, "{frame:?}");
 
         let placed =
@@ -2748,7 +2757,7 @@ mod tests {
             assert!(a.dist(b) < 1e-12);
         }
         let world = moved.faces[&face].map(|axis| placed.placement.vector(axis));
-        assert!(crate::kernel::services::form_affine::proper_axes(world, 1e-12));
+        assert!(crate::kernel::services::form_affine::proper_axes(world.map(|v| scx_num::vector3d::Vec3::new(v.x, v.y, v.z)), 1e-12));
         assert!(world[2].dist(Vec3::X) < 1e-10);
         assert_eq!(authored, before);
 
@@ -2761,8 +2770,8 @@ mod tests {
     }
     #[test]
     fn nonplanar_cap_on_original_rounded_rim_keeps_one_logical_owner() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
+        use solidcraft_values::Vec3;
 
         let parameters = Parameters { kind: "face".into(), dimensions: [64.0, 64.0, 1.0], segments: [8, 8, 1], ..Default::default() };
         let cage = parameters.build().unwrap();
@@ -2798,7 +2807,7 @@ mod tests {
         assert_eq!(report.patch_roots, prepared.face_owners);
         let frame = SelectionFrames::from_faces(&saved, &fitted).faces[&face];
         let (point, du, dv) = prepared.surface.derivs([0.5, 0.5]).unwrap();
-        assert!(point.is_finite() && crate::kernel::services::form_affine::proper_axes(frame, 1e-12));
+        assert!(point.is_finite() && crate::kernel::services::form_affine::proper_axes(frame.map(|v| scx_num::vector3d::Vec3::new(v.x, v.y, v.z)), 1e-12));
         let normal = du.cross(dv).normalized().unwrap();
         assert!(frame[0].dist(du.normalized().unwrap()) < 1e-12);
         assert!(frame[2].dist(normal) < 1e-12);
@@ -2928,8 +2937,8 @@ mod tests {
     }
     #[test]
     fn disjoint_quad_caps_replay_and_reshape_independently_with_stable_ids() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
+        use solidcraft_values::Vec3;
 
         let parameters = Parameters { kind: "face".into(), dimensions: [64.0, 64.0, 1.0], segments: [8, 8, 1], ..Default::default() };
         let refined = Hierarchy::new(parameters.build().unwrap()).unwrap().subdivide(&[0], [2, 2]).unwrap();
@@ -2990,7 +2999,7 @@ mod tests {
         for cap in &fitted.quad_caps {
             let frame = frames.faces[&cap.face];
             let (_, du, dv) = cap.surface.derivs([0.5, 0.5]).unwrap();
-            assert!(crate::kernel::services::form_affine::proper_axes(frame, 1e-12));
+            assert!(crate::kernel::services::form_affine::proper_axes(frame.map(|v| scx_num::vector3d::Vec3::new(v.x, v.y, v.z)), 1e-12));
             assert!(frame[0].dist(du.normalized().unwrap()) < 1e-12);
             assert!(frame[2].dist(du.cross(dv).normalized().unwrap()) < 1e-12);
         }
@@ -3077,8 +3086,8 @@ mod tests {
 
     #[test]
     fn refined_erase_and_fill_replaces_a_real_fine_sculpt_with_a_native_cap() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
+        use solidcraft_values::Vec3;
         let parameters = Parameters { kind: "face".into(), dimensions: [8.0, 8.0, 1.0], segments: [4, 4, 1], ..Default::default() };
         let mut hierarchy = Hierarchy::new(parameters.build().unwrap()).unwrap().subdivide(&[10], [4, 4]).unwrap();
         let selected: Vec<_> = hierarchy.leaves.iter().enumerate().filter_map(|(id, leaf)| (leaf.active && leaf.root == 10).then_some(id)).collect();
@@ -3113,9 +3122,9 @@ mod tests {
             }
         }
         let native = report.patch_roots.iter().position(|&owner| owner == face).unwrap();
-        let [[u0, u1], [v0, v1]] = body.record().faces[native].domain;
+        let [[u0, u1], [v0, v1]] = crate::kernel::face_parameter_span(&body, native).unwrap();
         let geometry = crate::kernel::face_geometry(&body, native).unwrap();
-        let (point, _, _) = geometry.surface.derivs((u0 + u1) / 2.0, (v0 + v1) / 2.0).map(solidcraft_geom::tess::from_kernel3).unwrap();
+        let point = crate::forms::scx_read::surface_point(&geometry.surface, (u0 + u1) / 2.0, (v0 + v1) / 2.0);
         assert!(point.dist(Vec3::new(original.x, original.y, point.z)) < 1e-9);
         // The fine control also raises the exact rim. The cap follows that rim,
         // with a lower center than the sculpted patch at the same XY station.
@@ -3130,7 +3139,7 @@ mod tests {
     #[test]
     fn a_basic_extruded_face_finishes_as_a_valid_cad_solid() {
         let parameters = Parameters::default();
-        let cage = parameters.build().unwrap().extrude_faces(&[0], solidcore_record::Vec3::X * 8.0).unwrap();
+        let cage = parameters.build().unwrap().extrude_faces(&[0], solidcraft_values::Vec3::X * 8.0).unwrap();
         let definition = Definition {
             placement: Default::default(),
             cage,
@@ -3200,7 +3209,7 @@ mod tests {
             .unwrap()
             .subdivide(&[27], [2, 2])
             .unwrap()
-            .extrude_faces(&[67], solidcore_record::Vec3::new(0.0, 0.0, 4.0))
+            .extrude_faces(&[67], solidcraft_values::Vec3::new(0.0, 0.0, 4.0))
             .unwrap();
         let definition = Definition {
             cage: hierarchy.evaluate().unwrap(),
@@ -3223,7 +3232,7 @@ mod tests {
 
         let owner_edges = |body: &crate::kernel::Body, report: &ConversionReport| {
             let mut edges = BTreeMap::new();
-            for edge in &body.record().edges {
+            for edge in &crate::forms::scx_read::rec(body).unwrap().edges {
                 let mut owners: BTreeSet<_> = edge.uses.iter().map(|use_| report.patch_roots[use_.face as usize]).collect();
                 let first = owners.pop_first().unwrap();
                 let second = owners.pop_first();
@@ -3250,7 +3259,7 @@ mod tests {
         let parameters = Parameters { dimensions: [10.0; 3], segments: [1; 3], ..Default::default() };
         let mut h = Hierarchy::new(parameters.build().unwrap()).unwrap().subdivide(&[0], [2, 1]).unwrap().subdivide(&[6], [2, 1]).unwrap();
         let vertex = *h.controls.iter().find(|(_, level)| **level == 2).unwrap().0;
-        h.add_deltas(&[vertex], &[solidcore_record::Vec3::new(0.15, 0.1, 0.2)]).unwrap();
+        h.add_deltas(&[vertex], &[solidcraft_values::Vec3::new(0.15, 0.1, 0.2)]).unwrap();
         for deleted in [false, true] {
             let hierarchy = if deleted { h.delete_faces(&[8]).unwrap() } else { h.clone() };
             let definition = Definition {
@@ -3379,12 +3388,11 @@ mod tests {
         assert!(report.sampled_deviation_mm <= 0.01);
     }
 
-    /// Sewing a Form must not go through a record that keeps every loose patch as a shell of its
-    /// own: the record's validation cap is `MAX_SHELLS` shells, and a Form with more patches than
-    /// that is still one closed solid. 6x6x1 is 1,104 patches, just over the cap; 8x6x1 is 1,472.
+    /// A Form with over a thousand patches still sews to one closed solid.
+    /// 6x6x1 is 1,104 patches; 8x6x1 is 1,472.
     #[test]
     fn sphere_with_more_patches_than_the_record_shell_cap_finishes() {
-        use solidcore_record::brep::MAX_SHELLS;
+        const MAX_SHELLS: usize = 1_000;
         for segments in [[6, 6, 1], [8, 6, 1]] {
             let parameters = Parameters { kind: "sphere".into(), dimensions: [40.0; 3], segments, ..Default::default() };
             let definition = Definition {
@@ -3398,7 +3406,7 @@ mod tests {
                 symmetry: None,
                 hierarchy: None,
             };
-            assert!(definition.cage.faces.len() > MAX_SHELLS, "{} patches must pass the {}-shell cap", definition.cage.faces.len(), MAX_SHELLS);
+            assert!(definition.cage.faces.len() > MAX_SHELLS, "{} patches must pass {}", definition.cage.faces.len(), MAX_SHELLS);
             let tolerance = 0.05;
             let (body, report) = convert(&definition, tolerance).unwrap_or_else(|error| panic!("{segments:?}: {error}"));
             assert!(report.solid && !body.is_surface() && !body.is_mesh(), "{segments:?}");

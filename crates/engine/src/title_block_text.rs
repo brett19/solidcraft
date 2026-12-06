@@ -14,7 +14,6 @@
 //!   `drawing.inspect` reads the notes; the sheet scene sets what was measured ([`Laid::set`]),
 //!   without measuring again.
 
-use solidcore_record::Vec2;
 use solidcraft_doc::Document;
 use solidcraft_doc::bom::{Mass, Tree};
 use solidcraft_doc::drawing::Drawing;
@@ -25,6 +24,7 @@ use solidcraft_geom::paper::text::{Font, TextRun};
 use solidcraft_geom::title_block::{CellKind, MassUnit, TextCell, TitleBlock, TitleBlockLayout};
 use solidcraft_geom::{Aabb2, EPS, Seg2Geom};
 use solidcraft_sketch::{Outcome, PaperFonts, PaperLines, SketchError, TextAlign, TextStyle};
+use solidcraft_values::Vec2;
 
 use crate::Session;
 

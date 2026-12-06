@@ -1,21 +1,22 @@
-//! Edge fillets and chamfers. SMLib blends exactly the picked edges in one call
-//! ([`crate::blend_smlib`]): the blend faces, the corners where blends meet (a sphere, a patch, a
-//! bevel or a mitre, as its fillet corners choose) and the end faces rebuilt round them. A blend
-//! whose contact lines would leave the faces it rolls on is SMLib's refusal, reported as
-//! [`KernelError::TooLarge`]. A tangent chain is the caller's to select ([`tangent_chain`]).
+//! Edge fillets and chamfers. scx blends exactly the picked edges in one call
+//! ([`crate::blend_smlib`]): the blend faces, the corners where blends meet and the end faces
+//! rebuilt round them. A blend whose contact lines would leave the faces it rolls on is scx's
+//! refusal, reported as [`KernelError::TooLarge`]. A tangent chain is the caller's to select
+//! ([`tangent_chain`]).
 //!
-//! The helpers here read a body's schema 4 record: planar faces' outward normals, the direction
-//! into a face across an edge, an edge's tangent at its ends.
+//! The helpers here read a body's scx faces: planar faces' outward normals, the direction into a
+//! face across an edge, an edge's tangent at its ends.
 
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 mod keep_edge;
 pub use keep_edge::fillet_keep_edge;
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::{Brep, Curve, Loop, OrientedEdge, Shell, Surface};
-use solidcraft_geom::brep::eval::{CurveEval, SurfaceEval};
+use scx_brep::{EdgeId, EdgeShape, FaceId, FaceSide, VertexId};
+use scx_nurbs::Approach;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::{KernelError, Result};
@@ -48,7 +49,7 @@ pub fn names_largest_fit(why: &str) -> bool {
 }
 
 /// `why` with the largest size that fits it names ([`largest_fit_note`]) replaced by `largest`:
-/// solidcore names the size less a margin (34.99 where 35 builds), a feature's search the
+/// the kernel may name the size less a margin (34.99 where 35 builds), a feature's search the
 /// largest it built. `why` itself where it names none.
 pub fn with_fit_note(why: &str, size: &str, largest: f64) -> String {
     let Some(start) = why.find("the largest ") else { return why.to_owned() };
@@ -74,61 +75,148 @@ pub(crate) fn trimmed_mm(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn v3(p: [f64; 3]) -> Vec3 {
-    Vec3::new(p[0], p[1], p[2])
+/// An scx point or vector as SolidCraft's.
+pub(crate) fn of_scx(p: scx_num::vector3d::Vec3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
 }
 
-/// A body's record as the blends' checks read it: the record (the body's own, shared with it, not
-/// a copy) and each face's side in its shell.
+/// An scx point as SolidCraft's.
+pub(crate) fn of_point(p: scx_num::vector3d::Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
+/// SolidCraft's point as scx's.
+pub(crate) fn to_point(p: Vec3) -> scx_num::vector3d::Point3 {
+    scx_num::vector3d::Point3::new(p.x, p.y, p.z)
+}
+
+/// SolidCraft's vector as scx's.
+pub(crate) fn to_scx(p: Vec3) -> scx_num::vector3d::Vec3 {
+    scx_num::vector3d::Vec3::new(p.x, p.y, p.z)
+}
+
+/// An edge's use by a face's loop: the edge (its index) and whether the loop runs along it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Use {
+    pub(crate) edge: u32,
+    pub(crate) forward: bool,
+}
+
+/// A body's faces as the blends' checks read them: the scx body (shared with it, not a copy),
+/// its ids in index order, and each face's side in its shell.
 pub(crate) struct Faces {
-    pub(crate) rec: std::sync::Arc<Brep>,
-    /// Whether each face's outward normal is its surface's natural normal (`None`: in no face shell).
+    body: Arc<scx_brep::Brep>,
+    ids: crate::scx::Ids,
+    /// Whether each face's outward normal is its surface's natural normal (`None`: no material
+    /// on just one side of it).
     forward: Vec<Option<bool>>,
 }
 
 impl Faces {
     pub(crate) fn of(body: &Body) -> Result<Faces> {
-        let rec = crate::native::shared_brep_record(body)?;
-        let mut forward = vec![None; rec.faces.len()];
-        for sh in &rec.shells {
-            if let Shell::Faces { faces, .. } = sh {
-                for f in faces {
-                    if let Some(slot) = forward.get_mut(f.face as usize) {
-                        *slot = Some(f.forward);
-                    }
-                }
-            }
-        }
-        Ok(Faces { rec, forward })
+        let held = body.scx_held()?;
+        let brep = held.shared().clone();
+        let ids = held.ids().clone();
+        let forward = ids
+            .faces
+            .iter()
+            .map(|&f| {
+                let face = brep.face(f)?;
+                let (front, back) = (face.shell(FaceSide::Front).region().is_solid(), face.shell(FaceSide::Back).region().is_solid());
+                // Material behind the natural normal: the normal points out.
+                (front != back).then_some(back)
+            })
+            .collect();
+        Ok(Faces { body: brep, ids, forward })
+    }
+
+    /// The scx body.
+    pub(crate) fn brep(&self) -> &scx_brep::Brep {
+        &self.body
+    }
+
+    pub(crate) fn face_count(&self) -> usize {
+        self.ids.faces.len()
+    }
+
+    pub(crate) fn edge_count(&self) -> usize {
+        self.ids.edges.len()
+    }
+
+    pub(crate) fn vertex_count(&self) -> usize {
+        self.ids.vertices.len()
+    }
+
+    pub(crate) fn face_id(&self, f: usize) -> Option<FaceId> {
+        self.ids.faces.get(f).copied()
+    }
+
+    pub(crate) fn edge_id(&self, e: usize) -> Option<EdgeId> {
+        self.ids.edges.get(e).copied()
+    }
+
+    pub(crate) fn vertex_id(&self, v: u32) -> Option<VertexId> {
+        self.ids.vertices.get(v as usize).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn edge_index(&self, e: EdgeId) -> Option<usize> {
+        self.ids.edge_index(e)
+    }
+
+    pub(crate) fn vertex_index(&self, v: VertexId) -> Option<u32> {
+        self.ids.vertex_index(v).and_then(|i| u32::try_from(i).ok())
     }
 
     pub(crate) fn point(&self, v: u32) -> Option<Vec3> {
-        self.rec.vertices.get(v as usize).map(|v| v3(v.point)).filter(|p| p.is_finite())
+        self.body.vertex(self.vertex_id(v)?).map(|x| of_point(x.point())).filter(|p| p.is_finite())
+    }
+
+    /// The edge's start and end vertices.
+    pub(crate) fn edge_vertices(&self, e: usize) -> Option<[u32; 2]> {
+        let [a, b] = self.body.edge(self.edge_id(e)?)?.ends();
+        Some([self.vertex_index(a)?, self.vertex_index(b)?])
+    }
+
+    /// Whether a face uses the edge (it is not a wire).
+    pub(crate) fn edge_used(&self, e: usize) -> bool {
+        self.edge_id(e).and_then(|id| self.body.edge(id)).is_some_and(|x| x.fins().len() > 0)
+    }
+
+    /// The edges some face uses that end at vertex `v`.
+    pub(crate) fn edges_at(&self, v: u32) -> Vec<usize> {
+        (0..self.edge_count()).filter(|e| self.edge_used(*e) && self.edge_vertices(*e).is_some_and(|ends| ends.contains(&v))).collect()
     }
 
     /// The points of the edge's start and end vertices.
     pub(crate) fn ends(&self, e: usize) -> Option<(Vec3, Vec3)> {
-        let [a, b] = self.rec.edges.get(e)?.vertices;
+        let [a, b] = self.edge_vertices(e)?;
         Some((self.point(a)?, self.point(b)?))
+    }
+
+    /// The edge's curve and the interval of it the edge runs over.
+    pub(crate) fn curve(&self, e: usize) -> Option<(&scx_curve::Curve, [f64; 2])> {
+        match self.body.edge(self.edge_id(e)?)?.shape() {
+            EdgeShape::Curve { curve, interval } => Some((curve, [interval.min(), interval.max()])),
+            EdgeShape::Collapsed => None,
+        }
     }
 
     /// Whether the edge's curve is a straight line.
     pub(crate) fn straight(&self, e: usize) -> bool {
-        self.rec.edges.get(e).is_some_and(|x| matches!(x.curve, Curve::Line { .. }))
+        self.curve(e).is_some_and(|(c, _)| matches!(c, scx_curve::Curve::Line(_)))
     }
 
     /// The unit natural normal of a planar face's surface.
     fn natural_plane_normal(&self, f: usize) -> Option<Vec3> {
-        let (du, dv) = match &self.rec.faces.get(f)?.surface {
-            Surface::Plane { u_axis, v_axis, .. } => (v3(*u_axis), v3(*v_axis)),
-            Surface::PlaneThrough { origin, u_point, v_point } => (v3(*u_point) - v3(*origin), v3(*v_point) - v3(*origin)),
-            _ => return None,
-        };
-        du.cross(dv).normalized().filter(|n| n.is_finite())
+        match self.body.face(self.face_id(f)?)?.surface() {
+            scx_surface::Surface::Plane(p) => Some(of_scx(p.frame().z().as_vec())).filter(|n| n.is_finite()),
+            _ => None,
+        }
     }
 
     /// The side of the face in its shell: 1 where its outward normal is its surface's natural one.
-    fn side(&self, f: usize) -> Option<f64> {
+    pub(crate) fn side(&self, f: usize) -> Option<f64> {
         self.forward.get(f).copied().flatten().map(|fw| if fw { 1.0 } else { -1.0 })
     }
 
@@ -138,29 +226,48 @@ impl Faces {
     }
 
     /// The outward unit normal of face `f` at `p` (a point within `accept` of its surface).
+    #[cfg(test)]
     pub(crate) fn normal_at(&self, f: usize, p: Vec3, accept: f64) -> Option<Vec3> {
-        let s = SurfaceEval::new(self.rec.faces.get(f)?.parameters()).ok()?;
-        let uv = s.project(p, None, accept)?;
-        let (_, su, sv) = s.derivs(uv[0], uv[1])?;
-        Some(su.cross(sv).normalized()? * self.side(f)?)
+        let face = self.face_id(f)?;
+        let brep = &*self.body;
+        crate::scx::with_cx(|cx| {
+            let mut budget = cx.budget();
+            let on = scx_bodyq::face_uv(brep, face, to_point(p), &mut budget, cx.stop).ok()?;
+            if !(on.gap.mm() <= accept) {
+                return None;
+            }
+            scx_bodyq::outward_normal(brep, face, on.uv).ok().flatten().map(of_scx).and_then(|n| n.normalized())
+        })
     }
 
     /// Every edge use in the face's loops.
-    pub(crate) fn uses(&self, f: usize) -> impl Iterator<Item = &OrientedEdge> {
-        self.rec.faces.get(f).into_iter().flat_map(|face| face.loops.iter()).flat_map(|l| match l {
-            Loop::Edges { edges } => edges.as_slice(),
-            Loop::Vertex { .. } => &[],
-        })
+    pub(crate) fn uses(&self, f: usize) -> impl Iterator<Item = Use> {
+        let found: Vec<Use> = self
+            .face_id(f)
+            .and_then(|id| self.body.face(id))
+            .map(|face| {
+                face.uses()
+                    .filter_map(|u| {
+                        let edge = u32::try_from(self.ids.edge_index(u.record().edge)?).ok()?;
+                        Some(Use { edge, forward: u.sense() == scx_num::frame::Sense::Forward })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.into_iter()
     }
 
     /// The faces that use the edge, each once.
     pub(crate) fn faces_of(&self, e: usize) -> BTreeSet<u32> {
-        self.rec.edges.get(e).map(|x| x.uses.iter().map(|u| u.face).collect()).unwrap_or_default()
+        self.edge_id(e)
+            .and_then(|id| self.body.edge(id))
+            .map(|x| x.fins().filter_map(|fin| self.ids.face_index(fin.face)).filter_map(|f| u32::try_from(f).ok()).collect())
+            .unwrap_or_default()
     }
 
     /// The unit direction into planar face `f` across the straight edge of `u`, square to the
     /// edge: the face lies to the left of its loop seen from its surface's natural normal.
-    pub(crate) fn direction_into_face(&self, f: usize, u: &OrientedEdge) -> Option<Vec3> {
+    pub(crate) fn direction_into_face(&self, f: usize, u: &Use) -> Option<Vec3> {
         let (a, b) = self.ends(u.edge as usize)?;
         let dir = if u.forward { b - a } else { a - b };
         self.natural_plane_normal(f)?.cross(dir.normalized()?).normalized()
@@ -168,75 +275,37 @@ impl Faces {
 
     /// The edge's unit tangent along its interval (start to end vertex) at its start or end.
     pub(crate) fn tangent(&self, e: usize, at_end: bool) -> Option<Vec3> {
-        let edge = self.rec.edges.get(e)?;
-        curve_tangent(edge.parameters(), if at_end { edge.interval[1] } else { edge.interval[0] })
+        let (curve, [lo, hi]) = self.curve(e)?;
+        curve_tangent(curve, if at_end { hi } else { lo })
     }
 }
 
-/// The unit direction record edge `e` leaves its end vertex `v` in, from its exact curve. None
-/// for a closed edge (both ends at one vertex) or one that does not end at `v`.
-pub(crate) fn leaving(rec: &Brep, e: usize, v: u32) -> Option<Vec3> {
-    let edge = rec.edges.get(e)?;
-    leaving_on(edge.vertices, edge.parameters(), edge.interval, v)
-}
-
-/// [`leaving`] of an edge from `vertices[0]` to `vertices[1]` on `curve` over `interval`.
-pub(crate) fn leaving_on(vertices: [u32; 2], curve: &Curve, interval: [f64; 2], v: u32) -> Option<Vec3> {
-    let [a, b] = vertices;
-    if a == b {
-        None
-    } else if a == v {
-        curve_tangent(curve, interval[0])
-    } else if b == v {
-        curve_tangent(curve, interval[1]).map(|t| t * -1.0)
-    } else {
-        None
+/// The unit direction edge `e` leaves its end vertex `v` in, from its exact curve
+/// (`scx_bodyq::leaving`). None for a closed edge (both ends at one vertex) or one that does not
+/// end at `v`.
+pub(crate) fn leaving(brep: &scx_brep::Brep, e: EdgeId, v: VertexId) -> Option<Vec3> {
+    let edge = brep.edge(e)?;
+    let [a, b] = edge.ends();
+    if a == b || (a != v && b != v) {
+        return None;
+    }
+    match scx_bodyq::leaving(brep, e, v).ok()? {
+        scx_bodyq::Leaving::Direction(d) => of_scx(d).normalized().filter(|d| d.is_finite()),
+        _ => None,
     }
 }
 
-/// The unit tangent of a record curve at `t`, along increasing `t`.
-pub(crate) fn curve_tangent(c: &Curve, t: f64) -> Option<Vec3> {
+/// The unit tangent of a curve at `t`, along increasing `t`.
+pub(crate) fn curve_tangent(c: &scx_curve::Curve, t: f64) -> Option<Vec3> {
     curve_derivative(c, t)?.normalized().filter(|d| d.is_finite())
 }
 
-/// The first derivative of a record curve at `t` (of an intersection curve: its unit tangent).
-pub(crate) fn curve_derivative(c: &Curve, t: f64) -> Option<Vec3> {
+/// The first derivative of a curve at `t`.
+pub(crate) fn curve_derivative(c: &scx_curve::Curve, t: f64) -> Option<Vec3> {
     if !t.is_finite() {
         return None;
     }
-    let d = match c {
-        Curve::Line { start, end } => v3(*end) - v3(*start),
-        Curve::Circle { frame, radius } => {
-            let (s, co) = t.sin_cos();
-            (v3(frame.y_axis) * co - v3(frame.x_axis) * s) * *radius
-        }
-        Curve::Ellipse { frame, radii } => {
-            let (s, co) = t.sin_cos();
-            v3(frame.y_axis) * (radii[1] * co) - v3(frame.x_axis) * (radii[0] * s)
-        }
-        Curve::Polyline { points } => {
-            let last = points.len().checked_sub(2)?;
-            let i = (t.max(0.0).floor() as usize).min(last);
-            v3(*points.get(i + 1)?) - v3(*points.get(i)?)
-        }
-        Curve::Spline { .. } | Curve::RationalSpline { .. } => match CurveEval::new(c).ok()? {
-            CurveEval::Spline(s) => solidcraft_geom::tess::from_kernel(s.eval(t)?.1),
-            _ => return None,
-        },
-        Curve::SurfaceIntersection { surfaces, leader, .. } => {
-            // Along both surfaces: square to both normals, on the leader's side.
-            let p = CurveEval::new(c).ok()?.point(t)?;
-            let normal = |s: &Surface| -> Option<Vec3> {
-                let e = SurfaceEval::new(s).ok()?;
-                let uv = e.project(p, None, f64::INFINITY)?;
-                let (_, su, sv) = e.derivs(uv[0], uv[1])?;
-                Some(su.cross(sv))
-            };
-            let along = normal(&surfaces[0])?.cross(normal(&surfaces[1])?);
-            let along = along.normalized()?;
-            if along.dot(curve_tangent(leader, t)?) < 0.0 { along * -1.0 } else { along }
-        }
-    };
+    let d = of_scx(c.jet::<1>(t, Approach::Above).d[0]);
     d.is_finite().then_some(d)
 }
 
@@ -268,7 +337,7 @@ pub fn fillet_g2(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body> {
 /// as for [`concave_overflow_round`].
 pub(crate) fn or_carried_on(plain: Result<Body>, body: &Body, edges: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Body> {
     match (plain, edges) {
-        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })), [pick]) => {
+        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), [pick]) => {
             concave_overflow_round(body, *pick, reach, blend)?.ok_or(e)
         }
         (plain, _) => plain,
@@ -324,7 +393,7 @@ pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTur
         Ok((b, gone)) => Ok((closed(body, b)?, gone)),
         // Just past the largest round that fits, SMLib fails it as an operation (its status 1001)
         // rather than sizing it as too large, as it does the chamfer ([`chamfer_carrying_face`]).
-        Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })) => match edges {
+        Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))) => match edges {
             [pick] => {
                 let code = crate::failure::code_for(&e);
                 match concave_overflow_round(body, *pick, radius, |carried| crate::blend_smlib::fillet(carried, &[*pick], radius, turn))? {
@@ -340,7 +409,7 @@ pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTur
 
 /// A concave blend (a round or a chamfer) on one straight edge whose contact line runs off the
 /// flat face it rolls on (the face's outline turns away there, into a rounded corner or an
-/// opening), which SMLib refuses (solidcore#3252), or just past the largest blend that fits fails
+/// opening), which the blend refuses (#3252), or just past the largest blend that fits fails
 /// as an operation: `blend` of the edge on the body with that face
 /// carried on as a slab behind its plane, between the planes of the faces the edge ends on, and
 /// of the material that blend
@@ -355,7 +424,7 @@ pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTur
 /// reaches from the edge (a round's radius, a chamfer's larger distance), which sizes the slab.
 ///
 /// The kernel says where that gives the blend it would build on an unbounded face, and
-/// measures the slab ([`solidcore_ops::carried_faces_ordered`]: a straight concave edge, a flat
+/// measures the slab (`scx_blend::carried_faces`: a straight concave edge, a flat
 /// face of it, and at each end a flat face whose plane holds that face's normal, so each end of
 /// the slab lies in the plane of the face the blend ends on there and adds no material the blend
 /// could run into; such a face is square to the edge, or leans, as a sloped cut the edge ends on
@@ -386,52 +455,47 @@ fn blended_within(body: &Body, slab: &Body, rounded: &Body, keep: &Body, bounds:
     crate::boolean(rounded, &waste, crate::BoolOp::Cut).ok()?
 }
 
-/// A step of [`carried_on_round`] that failed, why, and the failed call of the solidcore wrapper
-/// it failed with where `why` is that call's words ([`KernelError::Wrapper`]).
-type FailedStep = (&'static str, String, Option<KernelError>);
+/// A step of [`carried_on_round`] that failed, and why.
+type FailedStep = (&'static str, String);
 
-/// The failure of a blend carried on past its flat face, at the step `what`, for `why`: where the
-/// step failed with a call of the solidcore wrapper whose words are `why`, that call with its
-/// error kept whole, said after the step (#25053). The same words either way.
-fn carried_on_failure((what, why, cause): FailedStep) -> KernelError {
-    let words = format!("the blend runs off the flat face beside its edge, and building it with that face carried on failed {what}");
-    match cause {
-        Some(KernelError::Wrapper { call, error, note }) if crate::wrapper_words(&call, &error, &note) == why => {
-            KernelError::Wrapper { call: format!("{words}: {call}"), error, note }
-        }
-        _ => KernelError::Failed(format!("{words}: {why}")),
-    }
+/// The failure of a blend carried on past its flat face, at the step `what`, for `why`.
+fn carried_on_failure((what, why): FailedStep) -> KernelError {
+    KernelError::Failed(format!("the blend runs off the flat face beside its edge, and building it with that face carried on failed {what}: {why}"))
 }
 
 /// [`concave_overflow_round`]'s steps.
 fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
-    // Where it applies: one edge picked, a body the kernel holds, and a face to carry on.
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
+    // Where it applies: one edge picked, a body scx holds, and a face to carry on
+    // (`scx_blend::carried_faces`).
     let Ok((picked, _)) = crate::blend_smlib::picked_edges(body, &[pick]) else { return Ok(None) };
     let [e] = picked.as_slice() else { return Ok(None) };
     let e = *e;
-    let Some(form) = body.ops_body() else { return Ok(None) };
-    let (ops, order) = &*form;
-    let Ok(found) = solidcore_ops::carried_faces_ordered(ops, order, e, reach) else { return Ok(None) };
+    let Ok(id) = body.edge_id(e) else { return Ok(None) };
+    let Ok(brep) = body.scx() else { return Ok(None) };
+    let found = crate::scx::with_cx(|cx| {
+        let mut budget = cx.budget();
+        scx_blend::carried_faces(brep, id, reach, &mut budget, cx.stop)
+    });
+    let Ok(found) = found else { return Ok(None) };
     if found.is_empty() {
         return Ok(None);
     }
-    let rec = Faces::of(body)?;
+    let ids = body.scx_held()?.ids().clone();
     let size = body.size();
-    let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
     // The step `what` failed with `cause`; or gave nothing.
     let failed = |what: &'static str| {
         move |cause: KernelError| -> Option<FailedStep> {
             let why = without_fit_note(&cause.failed_words().unwrap_or_else(|| cause.to_string()));
-            Some((what, why, Some(cause)))
+            Some((what, why))
         }
     };
-    let nothing = |what: &'static str| -> Option<FailedStep> { Some((what, "it gave no body".to_owned(), None)) };
+    let nothing = |what: &'static str| -> Option<FailedStep> { Some((what, "it gave no body".to_owned())) };
     let volume = |x: &Body| crate::measure(x).map(|m| m.volume);
     // A face whose carried-on blend fails at a step gives way to the edge's other face. `None`:
     // the blend itself fails with the face carried on, so carrying it on does not apply.
-    let carry = |c: &solidcore_ops::CarriedFace| -> std::result::Result<Body, Option<FailedStep>> {
-        let plane = Plane { origin: v(c.origin), x: v(c.along), y: v(c.across) };
+    let carry = |c: &scx_blend::CarriedFace| -> std::result::Result<Body, Option<FailedStep>> {
+        let plane = Plane { origin: of_point(c.origin), x: of_scx(c.along), y: of_scx(c.across) };
         let rect = Loop2::polygon(&c.outline.map(|p| Vec2::new(p[0], p[1])));
         let what = "building the slab that carries the face on";
         let slab = crate::build::extrude(&plane, &[Region2 { outer: rect, holes: vec![] }], c.depth[0], c.depth[1]).map_err(failed(what))?;
@@ -442,7 +506,9 @@ fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -
         let what = "cutting the carried-on body from the blended one";
         let fill = crate::boolean(&rounded, &carried, crate::BoolOp::Cut).map_err(failed(what))?.ok_or_else(|| nothing(what))?;
         // the face itself, by its index, for its sheet
-        let sheet = crate::surfaces::taken(body, &rec.rec, &[(c.face, false)]).map_err(failed("taking the flat face's sheet"))?;
+        let what = "taking the flat face's sheet";
+        let face = ids.face_index(c.face).ok_or_else(|| nothing(what))?;
+        let sheet = crate::surfaces::face_sheet(body, face).map_err(failed(what))?;
         // The fill touches the edge, so it stands no further off the face's plane or the edge's
         // line than its own box is across.
         let bounds = fill.exact_bounds().map_err(failed("measuring the added material's box"))?;
@@ -477,7 +543,7 @@ fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -
         if volume(&joined).map_err(failed(what))? > volume(body).map_err(failed(what))? {
             Ok(if history { over_body_alone(joined, body, e) } else { joined.without_history() })
         } else {
-            Err(Some(("checking that the result adds material", "it adds none".to_owned(), None)))
+            Err(Some(("checking that the result adds material", "it adds none".to_owned())))
         }
     };
     let mut first: Option<FailedStep> = None;
@@ -564,8 +630,8 @@ fn over_body_alone(joined: Body, body: &Body, edge: usize) -> Body {
         })
         .collect();
     let history = History { operands: 1, faces, edges };
-    match history.check_counts((joined.face_count(), joined.edge_count()), &crate::record::counts(&[body])) {
-        Ok(()) => joined.clone().with_history_counts(history, &crate::record::counts(&[body])).unwrap_or_else(|_| joined.without_history()),
+    match history.check_counts((joined.face_count(), joined.edge_count()), &[(body.face_count(), body.edge_count())]) {
+        Ok(()) => joined.clone().with_history_counts(history, &[(body.face_count(), body.edge_count())]).unwrap_or_else(|_| joined.without_history()),
         Err(_) => joined.without_history(),
     }
 }
@@ -580,9 +646,7 @@ fn setbacks_reach(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f
     let picked: BTreeSet<usize> = picked.into_iter().collect();
     for (at, distance) in setbacks {
         let Some(v) = corner_vertex(body, &faces, *at) else { continue };
-        let all_rounded = (0..faces.rec.edges.len())
-            .filter(|e| faces.rec.edges.get(*e).is_some_and(|x| !x.uses.is_empty() && x.vertices.contains(&v)))
-            .all(|e| picked.contains(&e));
+        let all_rounded = faces.edges_at(v).into_iter().all(|e| picked.contains(&e));
         if !all_rounded {
             continue;
         }
@@ -615,7 +679,7 @@ pub fn fillet_least_setback(body: &Body, at: Vec3, radius: f64) -> Result<Option
 /// The vertex a setback at `at` names: the nearest, within the reach the setbacks take.
 fn corner_vertex(body: &Body, faces: &Faces, at: Vec3) -> Option<u32> {
     let reach = body.size() * 0.05 + 1e-3;
-    (0..faces.rec.vertices.len())
+    (0..faces.vertex_count())
         .filter_map(|v| u32::try_from(v).ok())
         .filter_map(|v| faces.point(v).map(|p| (p.dist(at), v)))
         .filter(|(d, _)| *d <= reach)
@@ -632,8 +696,7 @@ fn corner_vertex(body: &Body, faces: &Faces, at: Vec3) -> Option<u32> {
 /// Exact for planar faces and straight edges; `None` for a corner with any other (left to SMLib)
 /// or one it cannot read.
 fn setback_minimum(faces: &Faces, vertex: u32, radius: f64) -> Option<f64> {
-    let at: Vec<usize> =
-        (0..faces.rec.edges.len()).filter(|e| faces.rec.edges.get(*e).is_some_and(|x| !x.uses.is_empty() && x.vertices.contains(&vertex))).collect();
+    let at: Vec<usize> = faces.edges_at(vertex);
     if at.len() < 3 {
         return None;
     }
@@ -641,7 +704,7 @@ fn setback_minimum(faces: &Faces, vertex: u32, radius: f64) -> Option<f64> {
     let mut away = Vec::with_capacity(at.len());
     let mut rail = Vec::with_capacity(at.len());
     for e in &at {
-        let [a, b] = faces.rec.edges.get(*e)?.vertices;
+        let [a, b] = faces.edge_vertices(*e)?;
         if a == b || !faces.straight(*e) {
             return None;
         }
@@ -698,19 +761,19 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
         return Err(KernelError::Invalid("the blend radius must be finite and positive".into()));
     }
     let (picked, _) = crate::blend_smlib::picked_edges(body, edges)?;
-    let rec = body.record();
+    let rec = Faces::of(body)?;
     let picked: BTreeSet<usize> = picked.into_iter().collect();
     // Each vertex's edges (a closed edge's one vertex once).
     let mut at: std::collections::BTreeMap<u32, BTreeSet<usize>> = std::collections::BTreeMap::new();
-    for (i, e) in rec.edges.iter().enumerate() {
-        if e.uses.is_empty() {
+    for i in 0..rec.edge_count() {
+        if !rec.edge_used(i) {
             continue;
         }
-        for v in e.vertices {
+        for v in rec.edge_vertices(i).into_iter().flatten() {
             at.entry(v).or_default().insert(i);
         }
     }
-    let point = |v: u32| rec.vertices.get(v as usize).map(|x| v3(x.point));
+    let point = |v: u32| rec.point(v);
     let mut corners: Vec<Vec3> = Vec::new();
     for (v, around) in &at {
         let rounded = around.iter().filter(|e| picked.contains(e)).count();
@@ -766,7 +829,7 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
         return Err(KernelError::Failed(format!("fillet: the G2 corners do not close the body: {}", open_shells.join("; "))));
     }
     let history = corner_history(&sewn, body, &open.sheet, &patches);
-    closed(body, sewn.with_checked_history(history, &crate::record::counts(&[body])))
+    closed(body, sewn.with_checked_history(history, &[(body.face_count(), body.edge_count())]))
 }
 
 /// The history of the sewn G2-cornered fillet over `[body]`: the sewing's history (over the
@@ -793,12 +856,12 @@ fn corner_history(sewn: &Body, body: &Body, sheet: &Body, patches: &[Body]) -> O
         }
         let mut h = own.clone().substituted(0, inner).ok()?;
         for f in &mut h.faces {
-            *f = crate::record::generated(origins.iter().copied().collect());
+            *f = crate::history::FaceProv { origins: origins.iter().copied().collect(), change: crate::history::Change::Generated };
         }
         parts.push(h);
     }
     let h = outer.over(&parts.iter().collect::<Vec<_>>()).ok()?;
-    h.check_counts((sewn.face_count(), sewn.edge_count()), &crate::record::counts(&[body])).ok()?;
+    h.check_counts((sewn.face_count(), sewn.edge_count()), &[(body.face_count(), body.edge_count())]).ok()?;
     Some(h)
 }
 
@@ -1055,7 +1118,7 @@ fn largest_that_fits_within(size: f64, hint: Option<f64>, blend: impl Fn(f64) ->
                     None
                 };
             }
-            Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })) => {
+            Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))) => {
                 // The initial midpoint can fail below a working band. Keep the upper
                 // interval for exploration, as with an unvalidated estimate. Its width
                 // fits in 14 bits, within the remaining calls' initial cap of 2^21.
@@ -1149,7 +1212,7 @@ fn interacting_groups(body: &Body, pts: &[Vec3]) -> Option<Vec<Vec<usize>>> {
     let mut groups: Vec<(BTreeSet<u32>, BTreeSet<u32>, Vec<usize>)> = Vec::new();
     for (i, idx) in picked.into_iter().enumerate() {
         let mut faces = rec.faces_of(idx);
-        let mut ends: BTreeSet<u32> = rec.rec.edges.get(idx)?.vertices.into_iter().collect();
+        let mut ends: BTreeSet<u32> = rec.edge_vertices(idx)?.into_iter().collect();
         let mut members = vec![i];
         // Join every group touching one of these faces or ends.
         let (meet, rest): (Vec<_>, Vec<_>) = groups.into_iter().partition(|(fs, vs, _)| !fs.is_disjoint(&faces) || !vs.is_disjoint(&ends));
@@ -1230,7 +1293,7 @@ pub fn chamfer_carrying_face(body: &Body, edges: &[Vec3], distance: f64) -> Resu
     match (chamfer(body, edges, distance), edges) {
         // Just past the largest that fits, SMLib fails the chamfer as an operation (its status
         // 1001) rather than sizing it as too large; the error kinds say no more than that.
-        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })), [pick]) => {
+        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), [pick]) => {
             concave_overflow_round(body, *pick, distance, |carried| chamfer(carried, &[*pick], distance))?.ok_or(e)
         }
         (plain, _) => plain,
@@ -1251,7 +1314,7 @@ pub fn chamfer_sides_carrying_face(body: &Body, edges: &[Vec3], d1: f64, side: C
     match (chamfer_sides(body, edges, d1, side, flip), edges) {
         // As the equal chamfer: past its face SMLib refuses it as too large, and just past the
         // largest that fits it fails it as an operation (its status 1001).
-        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })), [pick]) => {
+        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), [pick]) => {
             // Deliberate: where the first face cannot be told, SMLib's refusal stands.
             let Some(first) = first_face_normal(body, *pick, flip) else { return Err(e) };
             // The reach sizes only the slab the flat face is carried on as (four times the
@@ -1273,22 +1336,20 @@ pub fn chamfer_sides_carrying_face(body: &Body, edges: &[Vec3], d1: f64, side: C
 /// How far apart two leans (each a unit normal's component along a unit direction) must be for
 /// the face that leans more to be taken as told: far above the rounding of a normal, so that the
 /// same face leans more on every copy of the body.
-const LEANS_APART: f64 = 1e-9;
+const LEANS_APART: f64 = scx_blend::SIDES_LEAN_APART;
 
 /// Whether the second of an edge's two faces takes a two-sided chamfer's first distance, from
-/// how far each leans along the chooser's direction, as SMLib decides it
-/// (`solidcraft_smlib::Brep::chamfer_sides`): the second only where it leans more, so the first
-/// where they lean alike. `None` where the leans differ by less than [`LEANS_APART`]: rounding
-/// decides there, and SMLib's own copy of the body need not round as the copy asked here.
+/// how far each leans along the chooser's direction: the second only where it leans more, so the
+/// first where they lean alike. `None` where the leans differ by less than [`LEANS_APART`]:
+/// rounding decides there, and a copy of the body need not round as the copy asked here.
 fn second_face_first(l0: f64, l1: f64) -> Option<bool> {
     (l0 == l1 || (l1 - l0).abs() > LEANS_APART).then_some(l1 > l0)
 }
 
 /// The outward unit normal, at the middle of the edge `pick` takes, of the face [`chamfer_sides`]
 /// gives its first distance on `body`: the edge's two faces and how far each leans along up (down
-/// with `flip`) are the kernel's ([`solidcore_ops::edge_faces_along_ordered`]), for the choice
-/// ([`second_face_first`]), and so is the chosen face's normal there
-/// ([`solidcore_ops::Body::face_normal_at_edge`]).
+/// with `flip`) are scx's (`scx_blend::edge_faces_along`), for the choice
+/// ([`second_face_first`]), and so is the chosen face's normal there.
 ///
 /// `None` where the edge, its faces or the choice cannot be told (a mesh body, an edge not
 /// between two faces, leans that rounding decides), and where the two faces do not lean clearly
@@ -1296,18 +1357,30 @@ fn second_face_first(l0: f64, l1: f64) -> Option<bool> {
 fn first_face_normal(body: &Body, pick: Vec3, flip: bool) -> Option<Vec3> {
     let (picked, _) = crate::blend_smlib::picked_edges(body, &[pick]).ok()?;
     let [e] = picked.as_slice() else { return None };
-    let form = body.ops_body()?;
-    let (ops, order) = &*form;
-    let leans = |dir: [f64; 3]| solidcore_ops::edge_faces_along_ordered(ops, order, *e, dir).ok();
-    let [(f0, l0), (f1, l1)] = leans([0.0, 0.0, if flip { -1.0 } else { 1.0 }])?;
+    let id = body.edge_id(*e).ok()?;
+    let brep = body.scx().ok()?;
+    let leans = |dir: Vec3| {
+        crate::scx::with_cx(|cx| {
+            let mut budget = cx.budget();
+            scx_blend::edge_faces_along(brep, id, to_scx(dir), &mut budget, cx.stop)
+        })
+        .ok()
+    };
+    let [(f0, l0), (f1, l1)] = leans(Vec3::new(0.0, 0.0, if flip { -1.0 } else { 1.0 }))?;
     if f0 == f1 {
         return None;
     }
     let second = second_face_first(l0, l1)?;
     let first = if second { f1 } else { f0 };
-    let [x, y, z] = ops.face_normal_at_edge(order, *e, first).ok()?.value;
-    let n = Vec3::new(x, y, z);
-    let [(_, a), (_, b)] = leans([n.x, n.y, n.z])?;
+    let middle = scx_bodyq::edge_middle(brep, id)?;
+    let n = crate::scx::with_cx(|cx| {
+        let mut budget = cx.budget();
+        let on = scx_bodyq::face_uv(brep, first, middle, &mut budget, cx.stop).ok()?;
+        scx_bodyq::outward_normal(brep, first, on.uv).ok().flatten()
+    })
+    .map(of_scx)?
+    .normalized()?;
+    let [(_, a), (_, b)] = leans(n)?;
     (a != b && second_face_first(a, b)? == second).then_some(n)
 }
 
@@ -1347,23 +1420,24 @@ pub fn tangent_chain(body: &Body, picks: &[Vec3]) -> Result<Vec<Vec3>> {
 
 /// The middles of the edges of `body` that a rolling offset rounds where both their faces are
 /// among `moved`: convex edges for a body grown (`grown`), concave ones for a body shrunk. Smooth
-/// edges (faces meeting tangentially) have no corner to round. Decided exactly from the record's
+/// edges (faces meeting tangentially) have no corner to round. Decided exactly from the body's
 /// faces, edges and surfaces.
 pub(crate) fn offset_round_edges(body: &Body, moved: &[usize], grown: bool) -> Result<Vec<Vec3>> {
     let rec = Faces::of(body)?;
-    let mut is_moved = vec![false; rec.rec.faces.len()];
+    let mut is_moved = vec![false; rec.face_count()];
     for &f in moved {
         if let Some(slot) = is_moved.get_mut(f) {
             *slot = true;
         }
     }
     let mut out = Vec::new();
-    for (e, edge) in rec.rec.edges.iter().enumerate() {
+    for e in 0..rec.edge_count() {
         let faces = rec.faces_of(e);
         if faces.len() != 2 || !faces.iter().all(|f| is_moved.get(*f as usize).copied().unwrap_or(false)) || smooth_join(&rec, e)? {
             continue;
         }
-        if convex_at(&rec, e, edge.vertices[0]) == Some(grown) {
+        let Some([start, _]) = rec.edge_vertices(e) else { continue };
+        if convex_at(&rec, e, start) == Some(grown) {
             out.push(edge_middle(&rec, e).ok_or_else(|| KernelError::Failed("a point on an offset edge".into()))?);
         }
     }
@@ -1381,7 +1455,7 @@ pub fn blend_edge_middles(body: &Body, picks: &[Vec3]) -> Result<Vec<Vec3>> {
     edges.into_iter().map(|e| edge_middle(&rec, e).ok_or_else(|| KernelError::Failed("a point on a picked edge".into()))).collect()
 }
 
-/// [`tangent_chain`] as the record's edge indices (the display's edge indices,
+/// [`tangent_chain`] as the body's edge indices (the display's edge indices,
 /// [`Body::edges`]): the edges `picks` take, each once, then the edges that continue them.
 /// For a caller that shows the chain: it needs no point looked up on a tessellated edge.
 pub fn tangent_chain_edges(body: &Body, picks: &[Vec3]) -> Result<Vec<usize>> {
@@ -1395,8 +1469,8 @@ pub fn tangent_chain_closes(body: &Body, pick: Vec3) -> Result<bool> {
     let (rec, chain, _) = picked_chain(body, &[pick])?;
     let mut ends: Vec<(u32, usize)> = Vec::new();
     for e in &chain {
-        let edge = rec.rec.edges.get(*e).ok_or_else(|| KernelError::Failed("an edge of the chain".into()))?;
-        for v in edge.vertices {
+        let vertices = rec.edge_vertices(*e).ok_or_else(|| KernelError::Failed("an edge of the chain".into()))?;
+        for v in vertices {
             match ends.iter_mut().find(|(w, _)| *w == v) {
                 Some((_, n)) => *n += 1,
                 None => ends.push((v, 1)),
@@ -1406,33 +1480,32 @@ pub fn tangent_chain_closes(body: &Body, pick: Vec3) -> Result<bool> {
     Ok(!ends.is_empty() && ends.iter().all(|&(_, n)| n == 2))
 }
 
+/// The most points [`tangent_chain_beyond_points`] gives along one edge.
+const EDGE_POINTS_MAX: usize = 64;
+
 /// Points along each edge that `picks`' tangent chains run on into beyond the picked edges
 /// themselves ([`tangent_chain`]): one list per such edge, in chain order, of `per_edge` points
-/// spread evenly inside the edge, never at its ends (solidcore's
-/// [`solidcore_ops::Body::edge_points`]; `per_edge` is held to 1 … its
-/// [`solidcore_ops::EDGE_POINTS_MAX`]). For a caller that
-/// checks which of those edges a blend left as they were: a blend may take part of an edge it
-/// runs past the end of, so its middle alone does not tell. Picks that find no edge are
-/// refused; a mesh body has no chain.
+/// spread evenly over the edge's parameter, never at its ends (`per_edge` is held to 1 …
+/// [`EDGE_POINTS_MAX`]). For a caller that checks which of those edges a blend left as they
+/// were: a blend may take part of an edge it runs past the end of, so its middle alone does not
+/// tell. Picks that find no edge are refused; a mesh body has no chain.
 pub fn tangent_chain_beyond_points(body: &Body, picks: &[Vec3], per_edge: usize) -> Result<Vec<Vec<Vec3>>> {
-    let (_, chain, picked) = picked_chain(body, picks)?;
-    let most = usize::try_from(solidcore_ops::EDGE_POINTS_MAX).unwrap_or(1);
-    let per_edge = if per_edge == 0 { 1 } else { per_edge.min(most) };
-    let Some(form) = body.ops_body() else {
+    if body.is_mesh() {
         return Err(KernelError::Invalid("a mesh body has no tangent chain".into()));
-    };
-    let (ops, order) = &*form;
+    }
+    let (rec, chain, picked) = picked_chain(body, picks)?;
+    let per_edge = per_edge.clamp(1, EDGE_POINTS_MAX);
     chain
         .into_iter()
         .skip(picked)
         .map(|e| {
-            let points = ops.edge_points(order, e, per_edge).map_err(|err| KernelError::Failed(format!("points along a chain edge: {err}")))?;
-            Ok(points.into_iter().map(|[x, y, z]| Vec3::new(x, y, z)).collect())
+            let (curve, [lo, hi]) = rec.curve(e).ok_or_else(|| KernelError::Failed("points along a chain edge: the edge has no curve".into()))?;
+            Ok((1..=per_edge).map(|i| of_point(curve.point(lo + (hi - lo) * i as f64 / (per_edge + 1) as f64))).collect())
         })
         .collect()
 }
 
-/// The body's record, the picked edges' tangent chain as its edge indices (the picked edges
+/// The body's faces, the picked edges' tangent chain as its edge indices (the picked edges
 /// first, each once), and how many of those the picks took.
 fn picked_chain(body: &Body, picks: &[Vec3]) -> Result<(Faces, Vec<usize>, usize)> {
     if picks.is_empty() || picks.len() > 1000 || picks.iter().any(|p| !p.is_finite()) {
@@ -1456,29 +1529,36 @@ fn picked_chain(body: &Body, picks: &[Vec3]) -> Result<(Faces, Vec<usize>, usize
 /// is wider ([`solidcraft_geom::TANGENT_CHAIN`], 2°).
 const TANGENT: f64 = crate::smooth_edges::ANGLE;
 
-/// The point halfway along edge `e`.
+/// The point halfway along edge `e` (`scx_bodyq::edge_middle`).
 fn edge_middle(rec: &Faces, e: usize) -> Option<Vec3> {
-    let edge = rec.rec.edges.get(e)?;
-    CurveEval::new(edge.parameters()).ok().and_then(|c| c.point(0.5 * (edge.interval[0] + edge.interval[1])))
-}
-
-/// How far from a face's surface a point may lie for its normal there.
-fn normal_reach(rec: &Faces) -> f64 {
-    rec.rec.tolerance.max(1e-7) * 10.0
+    scx_bodyq::edge_middle(rec.brep(), rec.edge_id(e)?).map(of_point)
 }
 
 /// Whether edge `e`'s two uses meet tangentially (within [`TANGENT`]) all along it: a
 /// smooth edge, with no corner to blend (a seam a face meets itself across is one). An edge
 /// whose faces are tangent at one end only (a round running into a wall it is tangent to where
 /// the wall meets its face) is a crease everywhere else, which is not smooth; nor is a cusp, its
-/// faces folded back on each other (outward normals opposite), which SMLib rounds like any other
-/// edge. Decided exactly from the faces' surfaces and the uses' pcurves
-/// ([`crate::tangent_edge`]).
+/// faces folded back on each other (outward normals opposite). Decided exactly by
+/// `scx_bodyq::tangent_all_along`; an edge of one face is never smooth, and one it cannot decide
+/// is taken as not smooth (the blend decides it).
 fn smooth_join(rec: &Faces, e: usize) -> Result<bool> {
-    crate::tangent_edge::tangent_all_along(&rec.rec, |f| rec.side(f), e, TANGENT)
+    let Some(id) = rec.edge_id(e) else { return Ok(false) };
+    if rec.faces_of(e).is_empty() {
+        return Ok(false);
+    }
+    let found = crate::scx::with_cx(|cx| {
+        let mut budget = cx.budget();
+        scx_bodyq::tangent_all_along(rec.brep(), id, TANGENT, &mut budget, cx.stop)
+    });
+    match found {
+        Ok(scx_bodyq::Tangency::Tangent { .. }) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(scx_bodyq::BodyqError::Exhausted { .. }) => Err(KernelError::Failed("deciding whether an edge is smooth: the work budget ran out".into())),
+        Err(_) => Ok(false),
+    }
 }
 
-/// `seeds` (edges in the record's order, each once), then every other edge that continues one
+/// `seeds` (edges in the body's order, each once), then every other edge that continues one
 /// of them tangentially, as [`tangent_chain`] follows them; `hidden` marks the edges a pick
 /// passes over.
 fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>> {
@@ -1486,14 +1566,14 @@ fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>>
     // Which edges `chain` holds, beside it, so the walk asks in one step rather than scanning the
     // chain for every edge it looks at, which made it slow down with the square of the chain's
     // length (#19245).
-    let mut in_chain = vec![false; rec.rec.edges.len()];
+    let mut in_chain = vec![false; rec.edge_count()];
     for &s in seeds {
         if let Some(slot) = in_chain.get_mut(s) {
             *slot = true;
         }
     }
     // Each edge's smoothness, decided once.
-    let mut smooth: Vec<Option<bool>> = vec![None; rec.rec.edges.len()];
+    let mut smooth: Vec<Option<bool>> = vec![None; rec.edge_count()];
     let mut smooth_at = |f: usize| -> Result<bool> {
         if let Some(known) = smooth.get(f).copied().flatten() {
             return Ok(known);
@@ -1504,20 +1584,20 @@ fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>>
         }
         Ok(s)
     };
-    let leaving = |e: usize, v: u32| leaving(&rec.rec, e, v);
+    let leaving = |e: usize, v: u32| leaving(rec.brep(), rec.edge_id(e)?, rec.vertex_id(v)?);
     let cos = solidcraft_geom::TANGENT_CHAIN.cos();
     let convex = |e: usize, v: u32| convex_at(rec, e, v);
     let mut k = 0;
     while k < chain.len() {
         let Some(&e) = chain.get(k) else { break };
         k += 1;
-        let Some(edge) = rec.rec.edges.get(e) else { continue };
-        for v in edge.vertices {
+        let Some(vertices) = rec.edge_vertices(e) else { continue };
+        for v in vertices {
             let Some(d) = leaving(e, v) else { continue };
-            for (f, other) in rec.rec.edges.iter().enumerate() {
+            for f in rec.edges_at(v) {
                 let passed_over = hidden.get(f).copied().unwrap_or(false);
                 let held = in_chain.get(f).copied().unwrap_or(true);
-                if passed_over || held || other.uses.len() < 2 || !other.vertices.contains(&v) || smooth_at(f)? {
+                if passed_over || held || rec.faces_of(f).len() < 2 || smooth_at(f)? {
                     continue;
                 }
                 let turns_over = matches!((convex(e, v), convex(f, v)), (Some(a), Some(b)) if a != b);
@@ -1533,29 +1613,20 @@ fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>>
     Ok(chain)
 }
 
-/// Whether edge `e` is convex at its end `v` (its faces meet at less than 180° inside the body):
-/// the direction into its second face, square to it, points against its first face's outward
-/// normal. A face lies to the left of its loop seen from its surface's natural normal. None for an
-/// edge without exactly two uses, or where a normal cannot be found.
+/// Whether edge `e` is convex at its end `v` (its faces meet at less than 180° inside the body),
+/// `scx_bodyq::convex_at`. None for an edge without exactly two faces, or where it is not decided.
 fn convex_at(rec: &Faces, e: usize, v: u32) -> Option<bool> {
-    let accept = normal_reach(rec);
-    let edge = rec.rec.edges.get(e)?;
-    let [ua, ub] = edge.uses.as_slice() else { return None };
-    let forward_b = match rec.rec.faces.get(ub.face as usize)?.loops.get(ub.r#loop as usize)? {
-        Loop::Edges { edges } => edges.get(ub.position as usize)?.forward,
-        Loop::Vertex { .. } => return None,
-    };
-    let p = rec.point(v)?;
-    let along = rec.tangent(e, edge.vertices[0] != v)?;
-    let natural_b = rec.normal_at(ub.face as usize, p, accept)? * rec.side(ub.face as usize)?;
-    let into_b = natural_b.cross(if forward_b { along } else { along * -1.0 });
-    Some(into_b.dot(rec.normal_at(ua.face as usize, p, accept)?) < 0.0)
+    match scx_bodyq::convex_at(rec.brep(), rec.edge_id(e)?, rec.vertex_id(v)?, TANGENT).ok()? {
+        scx_bodyq::Convexity::Convex => Some(true),
+        scx_bodyq::Convexity::Concave => Some(false),
+        _ => None,
+    }
 }
 
-/// Before blending exactly `edges` (the record's edges `picks` took, in order): refuses an edge
+/// Before blending exactly `edges` (the body's edges `picks` took, in order): refuses an edge
 /// whose faces meet tangentially (a smooth edge, nothing to round), and names the first edge a
 /// picked one runs on into tangentially without being blended with it, if any (tangent
-/// propagation off). SMLib blends the picked edges alone where it can end a blend there (a round
+/// propagation off). scx blends the picked edges alone where it can end a blend there (a round
 /// ending on the round it runs into); where it can't, [`with_continuation`] says why.
 pub(crate) fn unfinished_chain(body: &Body, picks: &[Vec3], edges: &[usize], hidden: &[bool]) -> Result<Option<Vec3>> {
     let rec = Faces::of(body)?;
@@ -1574,302 +1645,6 @@ pub(crate) fn unfinished_chain(body: &Body, picks: &[Vec3], edges: &[usize], hid
     Ok(chain_of(&rec, &seeds, hidden)?.get(seeds.len()).and_then(|&next| edge_middle(&rec, next)))
 }
 
-/// Before rounding exactly `edges` (the record's edges `picks` took, in order), edge i at radius
-/// `radii[i]`: refuses a round too small to change the part. Across a crease whose faces' normals
-/// turn by δ, a round of radius r lies r·(sec(δ/2) − 1) (≈ r·δ²/8) inside the sharp edge at its
-/// middle, the farthest it moves the part; below the edge's tolerance the round is the edge
-/// itself to the model's accuracy (SMLib refuses to build it). δ is the least turn along the edge
-/// ([`crate::tangent_edge::least_angle_along`]); the message names the smallest radius that
-/// rounds it, tolerance / (sec(δ/2) − 1), rounded up to the micrometre.
-pub(crate) fn rounds_too_small(body: &Body, picks: &[Vec3], edges: &[usize], radii: &[f64]) -> Result<()> {
-    let rec = Faces::of(body)?;
-    for (i, (&e, &r)) in edges.iter().zip(radii).enumerate() {
-        let Some(edge) = rec.rec.edges.get(e) else { continue };
-        let tolerance = edge.tolerance.max(rec.rec.tolerance);
-        let Some(turn) = crate::tangent_edge::least_angle_along(&rec.rec, |f| rec.side(f), e)? else { continue };
-        let reach = 1.0 / (0.5 * turn).cos() - 1.0;
-        if !(turn > TANGENT && reach.is_finite() && reach > 0.0) || r * reach >= tolerance {
-            continue;
-        }
-        let at = picks.get(i).map(|p| format!("({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
-        let smallest = (tolerance / reach * 1e3).ceil() / 1e3;
-        return Err(KernelError::Invalid(format!(
-            "a round of radius {r} mm on the edge at {at} is too small: its faces turn only {:.2}° across the edge, so the round stays within the model's tolerance ({tolerance} mm) of it and changes nothing; the smallest radius that rounds this edge is {smallest:.3} mm",
-            turn.to_degrees()
-        )));
-    }
-    Ok(())
-}
-
-/// Refuses a round whose section would cut through the material into a hollow behind its edge,
-/// opening the part (a slit into the hollow, or a cut through the part): the owner's rule of
-/// 2026-10-30, as [`KernelError::TooLarge`], so a fillet feature names the largest radius that
-/// fits. A round running past a rim of its faces into open air is left to the blend (tangent
-/// where it has room, cut where it runs out).
-///
-/// Decided exactly in the section square to a picked straight edge between two planar faces
-/// (A and B, convex): the round's circle of radius r has its centre at E + r k, the point at
-/// depth r below both planes (k = −(n_A + n_B)/(1 + n_A·n_B)), and removes the region between the
-/// edge E and its arc. That region grows with r. Material behind the faces first opens into a
-/// hollow where the arc, moving away from E, uncovers a point q of the body's boundary strictly
-/// inside the wedge with no material just beyond it (toward the centre): q lies on the circle,
-/// |q − E − r k| = r, whose larger root in r is where it opens ([`opening_radius`]). Where the
-/// strips of faces A and B themselves leave their faces, the round runs out past a rim into the
-/// air, which is not a point of this kind (it lies on a face's plane, not inside the wedge).
-///
-/// The boundary points looked at run along the edge, so their section is the same all along the
-/// stretch they share with it: straight edges parallel to it (a hollow's corner), cylindrical
-/// faces about axes parallel to it (a hollow's rounded corner), and a picked concave edge parallel
-/// to it, rounded in the same fillet (the arc of its round, which fills the hollow's corner).
-/// Whether the point uncovered is material is the body's exact point classification.
-pub(crate) fn rounds_into_hollow(body: &Body, picks: &[Vec3], edges: &[usize], radii: &[f64]) -> Result<()> {
-    let rec = Faces::of(body)?;
-    // The refused edge that opens at the smallest radius: that radius is the largest that keeps
-    // every refused edge's round out of its hollow, and the refusal names it, so a fillet feature
-    // searches for the largest radius that fits from there (`named_fit`).
-    let mut first: Option<(f64, usize, f64, Vec3)> = None;
-    for (i, (&e, &r)) in edges.iter().zip(radii).enumerate() {
-        let Some(section) = Section::of(&rec, e) else { continue };
-        // Only an opening under the round's radius (less the tolerance) refuses it.
-        let Some((opens, at)) = section.opening(body, &rec, edges, radii, r - section.tolerance)? else { continue };
-        if first.is_none_or(|(least, ..)| opens < least) {
-            first = Some((opens, i, r, at));
-        }
-    }
-    let Some((opens, i, r, at)) = first else { return Ok(()) };
-    let pick = picks.get(i).map(|p| format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
-    Err(KernelError::TooLarge(format!(
-        "the round of radius {r} mm on the edge{pick} would cut through the material behind it into the hollow at ({:.3}, {:.3}, \
-         {:.3}) and open the part; {}",
-        at.x,
-        at.y,
-        at.z,
-        largest_fit_note("radius", opens)
-    )))
-}
-
-/// The section of a round of a straight, convex edge between two planar faces, as
-/// [`rounds_into_hollow`] reads it.
-struct Section {
-    /// The edge's start, its unit direction and its length.
-    start: Vec3,
-    dir: Vec3,
-    length: f64,
-    /// The faces' outward unit normals.
-    na: Vec3,
-    nb: Vec3,
-    /// The centre of the round of radius r is at `start + r k` in the section through `start`.
-    k: Vec3,
-    tolerance: f64,
-}
-
-impl Section {
-    fn of(rec: &Faces, e: usize) -> Option<Section> {
-        if !rec.straight(e) {
-            return None;
-        }
-        let [fa, fb] = <[u32; 2]>::try_from(rec.faces_of(e).into_iter().collect::<Vec<_>>()).ok()?;
-        let (na, nb) = (rec.plane_normal(fa as usize)?, rec.plane_normal(fb as usize)?);
-        let (start, end) = rec.ends(e)?;
-        let length = start.dist(end);
-        let dir = (end - start).normalized()?;
-        let g = na.dot(nb);
-        if !(g.is_finite() && g.abs() < 1.0 - 1e-9) {
-            return None;
-        }
-        // Convex: going into face A from the edge goes below face B's plane.
-        let use_a = rec.uses(fa as usize).find(|u| u.edge as usize == e)?;
-        let into_a = rec.direction_into_face(fa as usize, use_a)?;
-        if into_a.dot(nb) >= 0.0 {
-            return None;
-        }
-        let tolerance = rec.rec.edges.get(e)?.tolerance.max(rec.rec.tolerance).max(1e-9);
-        let k = (na + nb) * (-1.0 / (1.0 + g));
-        Some(Section { start, dir, length, na, nb, k, tolerance })
-    }
-
-    /// `p − start` without its part along the edge: its place in the section.
-    fn flat(&self, p: Vec3) -> Vec3 {
-        let w = p - self.start;
-        w - self.dir * w.dot(self.dir)
-    }
-
-    /// Whether `p` (in the section) runs along the edge: a direction parallel to it.
-    fn parallel(&self, d: Vec3) -> bool {
-        d.normalized().is_some_and(|d| d.cross(self.dir).len() <= 1e-9)
-    }
-
-    /// The stretch `[lo, hi]` along the edge (from its start) that `[a, b]` (points' places along
-    /// it) shares with it, its middle; `None` where they share none.
-    fn shared(&self, a: f64, b: f64) -> Option<f64> {
-        let (lo, hi) = (a.min(b).max(0.0), a.max(b).min(self.length));
-        (hi - lo > self.tolerance).then_some(0.5 * (lo + hi))
-    }
-
-    /// The smallest radius under `below` at which the round opens into a hollow behind it and
-    /// the point where it does (at the middle of the stretch the opening runs along); `None`
-    /// where it never does through the boundary looked at ([`rounds_into_hollow`]). `edges` and
-    /// `radii`: the fillet's.
-    ///
-    /// Where each boundary point would open is plain arithmetic; only the ones that would open
-    /// under `below` (the round's own radius, less the tolerance) can refuse it, so only theirs
-    /// are classified, all in one classification of the body ([`Body::classify_points`]): on a
-    /// large body most of a classification is setting it up, and a body with many edges
-    /// parallel to the round's has many such points, nearly all far beyond a small round.
-    fn opening(&self, body: &Body, rec: &Faces, edges: &[usize], radii: &[f64], below: f64) -> Result<Option<(f64, Vec3)>> {
-        let mut found: Vec<Opening> = Vec::new();
-        // Straight edges parallel to the round's: a hollow's corner, or a picked concave edge whose
-        // round of its own fills it.
-        for (j, edge) in rec.rec.edges.iter().enumerate() {
-            if !matches!(edge.curve, Curve::Line { .. }) {
-                continue;
-            }
-            let Some((a, b)) = rec.ends(j) else { continue };
-            if !self.parallel(b - a) {
-                continue;
-            }
-            let Some(middle) = self.shared((a - self.start).dot(self.dir), (b - self.start).dot(self.dir)) else { continue };
-            // The round's own edge, and edges on its line, lie at the section's origin.
-            let q = self.flat(a);
-            if q.len() <= self.tolerance {
-                continue;
-            }
-            let opening = match edges.iter().position(|&p| p == j) {
-                Some(at) => match (concave_round_centre(rec, j, radii.get(at).copied()), radii.get(at)) {
-                    (Some((o, arc)), Some(&rho)) => self.through_circle(self.flat(o), rho, middle, Some(arc), below),
-                    _ => None,
-                },
-                None => self.through_point(q, middle, below),
-            };
-            found.extend(opening);
-        }
-        // Cylindrical faces about axes parallel to the edge: a hollow's rounded corner.
-        for (f, face) in rec.rec.faces.iter().enumerate() {
-            let Surface::Cylinder { frame, radius } = &face.surface else { continue };
-            if !self.parallel(v3(frame.x_axis).cross(v3(frame.y_axis))) {
-                continue;
-            }
-            let along: Vec<f64> =
-                rec.uses(f).filter_map(|u| rec.ends(u.edge as usize)).flat_map(|(a, b)| [a, b]).map(|p| (p - self.start).dot(self.dir)).collect();
-            let (lo, hi) = along.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(*t), hi.max(*t)));
-            let Some(middle) = self.shared(lo, hi) else { continue };
-            found.extend(self.through_circle(self.flat(v3(frame.origin)), *radius, middle, None, below));
-        }
-        if found.is_empty() {
-            return Ok(None);
-        }
-        let points: Vec<Vec3> = found.iter().flat_map(|o| o.probes.iter().map(|&(p, _)| p)).collect();
-        let mut classes = body.classify_points(&points)?.into_iter();
-        let mut best: Option<(f64, Vec3)> = None;
-        for o in found {
-            // Every probe is read, so each opening takes its own classes from the list.
-            let opens = o.probes.iter().fold(true, |all, &(_, want)| classes.next() == Some(want) && all);
-            if opens && best.is_none_or(|(r, _)| o.r < r) {
-                best = Some((o.r, o.at));
-            }
-        }
-        Ok(best)
-    }
-
-    /// Where the round opens through the section point `q` (a boundary point running along the
-    /// edge): its larger radius on the circle through `q`, when `q` then lies on the round's arc
-    /// strictly inside the wedge and no material lies just beyond it, toward the centre.
-    fn through_point(&self, q: Vec3, middle: f64, below: f64) -> Option<Opening> {
-        // |q − r k|² = r²: (|k|² − 1) r² − 2 (q·k) r + |q|² = 0.
-        let r = larger_root(self.k.len2() - 1.0, q.dot(self.k), q.len2())?;
-        self.opens_at(r, q, middle, below, None)
-    }
-
-    /// Where the round opens through a circle of the section, centre `o`, radius `rho`, with the
-    /// hollow inside it: where the circle's far point from the round's centre reaches the round's
-    /// arc (|o − r k| + rho = r). `arc`: the directions from `o` the circle is the boundary
-    /// along, when it is a picked concave edge's round, not yet built.
-    fn through_circle(&self, o: Vec3, rho: f64, middle: f64, arc: Option<(Vec3, Vec3)>, below: f64) -> Option<Opening> {
-        // |o − r k|² = (r − rho)²: (|k|² − 1) r² − 2 (o·k − rho) r + |o|² − rho² = 0.
-        let r = larger_root(self.k.len2() - 1.0, o.dot(self.k) - rho, o.len2() - rho * rho)?;
-        let out = (o - self.k * r).normalized()?;
-        let q = o + out * rho;
-        match arc {
-            // On the concave round's own arc: between its two contacts, seen from its centre.
-            Some((m1, m2)) => within(out, m1, m2, self.tolerance / rho.max(1.0)).then(|| self.opens_at(r, q, middle, below, None)).flatten(),
-            // On the face itself.
-            None => self.opens_at(r, q, middle, below, Some(self.place(q, middle))),
-        }
-    }
-
-    /// The section point `q` at `middle` along the edge.
-    fn place(&self, q: Vec3, middle: f64) -> Vec3 {
-        self.start + self.dir * middle + q
-    }
-
-    /// The opening at radius `r` through `q`, when `r` is under `below` and `q` lies on the
-    /// round's arc strictly inside the wedge: it opens when the body has no material just beyond
-    /// `q` toward the centre, and `on` (a point that must be on the body's boundary) is on it.
-    fn opens_at(&self, r: f64, q: Vec3, middle: f64, below: f64, on: Option<Vec3>) -> Option<Opening> {
-        if !(r.is_finite() && r > self.tolerance && r < below) {
-            return None;
-        }
-        let centre = self.k * r;
-        // q − centre = α n_A + β n_B with α, β > 0: on the arc between the contacts.
-        if !within(q - centre, self.na, self.nb, self.tolerance) {
-            return None;
-        }
-        let inward = (centre - q).normalized()?;
-        let step = (r * 1e-3).max(self.tolerance * 10.0);
-        let at = self.place(q, middle);
-        let mut probes = vec![(at + inward * step, crate::body::PointClass::Outside)];
-        probes.extend(on.map(|p| (p, crate::body::PointClass::OnBoundary)));
-        Some(Opening { r, at, probes })
-    }
-}
-
-/// Where a round may open into a hollow ([`Section::opening`]): at radius `r`, through `at`,
-/// when each probe point lies as it says.
-struct Opening {
-    r: f64,
-    at: Vec3,
-    probes: Vec<(Vec3, crate::body::PointClass)>,
-}
-
-/// Whether `w` = α a + β b with α, β > `margin` (a, b unit, not parallel).
-fn within(w: Vec3, a: Vec3, b: Vec3, margin: f64) -> bool {
-    let g = a.dot(b);
-    let det = 1.0 - g * g;
-    if !(det > 1e-12) {
-        return false;
-    }
-    let (wa, wb) = (w.dot(a), w.dot(b));
-    let alpha = (wa - g * wb) / det;
-    let beta = (wb - g * wa) / det;
-    alpha > margin && beta > margin
-}
-
-/// The larger root of a x² − 2 b x + c = 0 (a > 0).
-fn larger_root(a: f64, b: f64, c: f64) -> Option<f64> {
-    let disc = b * b - a * c;
-    (a > 1e-12 && disc >= 0.0).then(|| (b + disc.sqrt()) / a).filter(|r| r.is_finite())
-}
-
-/// The centre of the round of radius `r` of concave straight edge `e` between planar faces, and
-/// the directions from it to the round's two contacts: the circle tangent to both faces' planes
-/// on the side away from the material.
-fn concave_round_centre(rec: &Faces, e: usize, r: Option<f64>) -> Option<(Vec3, (Vec3, Vec3))> {
-    let r = r?;
-    let [f1, f2] = <[u32; 2]>::try_from(rec.faces_of(e).into_iter().collect::<Vec<_>>()).ok()?;
-    let (n1, n2) = (rec.plane_normal(f1 as usize)?, rec.plane_normal(f2 as usize)?);
-    let use1 = rec.uses(f1 as usize).find(|u| u.edge as usize == e)?;
-    // Concave: going into face 1 from the edge goes above face 2's plane.
-    if rec.direction_into_face(f1 as usize, use1)?.dot(n2) <= 0.0 {
-        return None;
-    }
-    let g = n1.dot(n2);
-    if !(g.is_finite() && g.abs() < 1.0 - 1e-9) {
-        return None;
-    }
-    let (a, _) = rec.ends(e)?;
-    Some((a + (n1 + n2) * (r / (1.0 + g)), (-n1, -n2)))
-}
-
 /// A blend's failure where a picked edge continues tangentially into `next`, an edge left out
 /// ([`unfinished_chain`]): SMLib rounds a tangent chain as one sequence and could not end the
 /// blend there, so the reason and the way out are named.
@@ -1883,7 +1658,7 @@ pub(crate) fn with_continuation(e: KernelError, next: Option<Vec3>) -> KernelErr
     );
     let error = match e {
         KernelError::Invalid(m) => KernelError::Invalid(m + &why),
-        e @ (KernelError::Failed(_) | KernelError::Wrapper { .. }) => e.failed_and(&why),
+        e @ KernelError::Failed(_) => e.failed_and(&why),
         KernelError::TooLarge(m) => KernelError::TooLarge(m + &why),
         e => e,
     };
@@ -1894,7 +1669,7 @@ pub(crate) fn with_continuation(e: KernelError, next: Option<Vec3>) -> KernelErr
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
 
     /// The plate with its r16 corner, boss and cut (SolidCraft's filletfile.sc).
     fn boss_on_rounded_plate() -> Body {
@@ -2059,7 +1834,7 @@ mod tests {
     #[test]
     fn a_concave_chamfer_just_past_its_face_builds() {
         let body = boss_on_rounded_plate();
-        assert!(matches!(chamfer(&body, &[BOSS_EDGE], 7.02), Err(KernelError::Wrapper { .. })));
+        assert!(matches!(chamfer(&body, &[BOSS_EDGE], 7.02), Err(KernelError::Failed(_) | KernelError::TooLarge(_))));
         let before = crate::measure(&body).unwrap().volume;
         let mut last = before;
         for d in [7.0, 7.01, 7.02, 7.05, 7.1, 8.0] {
@@ -2080,7 +1855,7 @@ mod tests {
     #[test]
     fn a_concave_round_just_past_its_face_builds() {
         let body = boss_on_rounded_plate();
-        assert!(matches!(fillet(&body, &[BOSS_EDGE], 5.32), Err(KernelError::Wrapper { .. })));
+        assert!(matches!(fillet(&body, &[BOSS_EDGE], 5.32), Err(KernelError::Failed(_) | KernelError::TooLarge(_))));
         let (fits, _) = fillet_removing(&body, &[BOSS_EDGE], 5.29, FilletTurn::Mitre).unwrap();
         let plain = fillet(&body, &[BOSS_EDGE], 5.29).unwrap();
         assert_eq!(crate::encode_native_body(&fits).unwrap(), crate::encode_native_body(&plain).unwrap());
@@ -2636,7 +2411,7 @@ mod tests {
         let body = boss_on_rounded_plate();
         let side = ChamferSide::Distance(5.0);
         let plain = |d: f64| chamfer_sides(&body, &[BOSS_EDGE], d, side, false);
-        assert!(matches!(plain(6.4), Err(KernelError::Wrapper { .. })));
+        assert!(matches!(plain(6.4), Err(KernelError::Failed(_) | KernelError::TooLarge(_))));
         assert!(matches!(plain(6.45), Err(KernelError::TooLarge(_))));
         let fits = chamfer_sides_carrying_face(&body, &[BOSS_EDGE], 6.38, side, false).unwrap();
         assert_eq!(crate::encode_native_body(&fits).unwrap(), crate::encode_native_body(&plain(6.38).unwrap()).unwrap());
@@ -2807,7 +2582,7 @@ mod tests {
         assert!((24.0 * section(5.0, steep).2 - fits).abs() < 1e-4, "{fits}");
 
         let angle = 45f64.to_radians();
-        assert!(matches!(plain(6.45, angle), Err(KernelError::Wrapper { .. })));
+        assert!(matches!(plain(6.45, angle), Err(KernelError::Failed(_) | KernelError::TooLarge(_))));
         assert!(matches!(plain(8.0, angle), Err(KernelError::TooLarge(why)) if why.contains("the largest distance that fits is")));
         let (largest, mut last) = carried(6.43, angle);
         assert_eq!(crate::encode_native_body(&largest).unwrap(), crate::encode_native_body(&plain(6.43, angle).unwrap()).unwrap());
@@ -2841,145 +2616,17 @@ mod tests {
         let body = boss_on_rounded_plate();
         let side = ChamferSide::Distance(12.0);
         let plain = chamfer_sides(&body, &[BOSS_EDGE], 6.0, side, false).unwrap_err();
-        assert!(matches!(&plain, KernelError::Wrapper { .. }) && plain.to_string().contains("reach past the rails"), "{plain}");
+        assert!(matches!(&plain, KernelError::Failed(_) | KernelError::TooLarge(_)) && plain.to_string().contains("reach past the rails"), "{plain}");
         let kept = chamfer_sides_carrying_face(&body, &[BOSS_EDGE], 6.0, side, false).unwrap_err();
         assert_eq!(kept.to_string(), plain.to_string());
         assert_eq!(std::mem::discriminant(&kept), std::mem::discriminant(&plain));
     }
 
-    /// One error of each kind the solidcore wrapper gives ([`solidcraft_smlib::Error`]), the
-    /// statuses its words name among them, and the blend failure SMLib gives the two-sided chamfer
-    /// of [`a_two_sided_chamfer_that_is_not_carried_on_keeps_smlibs_error`] (its status 1001).
-    fn wrapper_errors() -> Vec<solidcraft_smlib::Error> {
-        use solidcore_ops::Error as Ops;
-        use solidcraft_smlib::Error as E;
-        let body = boss_on_rounded_plate();
-        let (sb, _) = crate::native::smlib_body_ordered(&body).unwrap();
-        let tol = body.size() * 0.05 + 1e-3;
-        let pick = [BOSS_EDGE.x, BOSS_EDGE.y, BOSS_EDGE.z];
-        let blend_failed = sb.chamfer_sides(&[pick], tol, 6.0, solidcraft_smlib::ChamferSecond::Distance(12.0), [0.0, 0.0, 1.0]).unwrap_err();
-        let E::Refused(refusal) = &blend_failed else { panic!("{blend_failed:?}") };
-        let at = [1.0, 2.0, 3.0];
-        vec![
-            E::RefusedWithDiagnostic { refusal: refusal.clone(), diagnostic: "the kernel's statement".into() },
-            blend_failed,
-            E::Status(1001),
-            E::Status(1007),
-            E::Status(1025),
-            E::Argument,
-            E::Empty,
-            E::NotSolid,
-            E::NoMatch { point: 0 },
-            E::Ambiguous { point: 1 },
-            E::NoRoom,
-            E::WallsTouch,
-            E::OutlineTouches { at, detail: "the kernel's failure".into() },
-            E::TooLarge { size: 0.5, kind: solidcraft_smlib::FitKind::Scale, at: Some(at), face: Some(at), why: None },
-            E::SetbackTooShort { least: 1.5, at: Some(at), builds: true },
-            E::WallFolds { largest: Some(0.25), at: None },
-            E::Unsupported,
-            E::DraftCutsThrough { at, depth: 0.5 },
-            E::BlendsNotFollowed { exact: true, why: "a surface that cannot be continued".into() },
-            E::CornerUnsupported { why: Some("four edges".into()), at: Some(at) },
-            E::FaceClosesToPoint { at: Some(at) },
-            E::TurnRefused { room: false, why: "a curved side edge".into(), at: Some(at) },
-            E::CornerRefused { corner: 2 },
-            E::NoEffect,
-            E::ToolStopsShort,
-            E::NotExact,
-            E::Corner { why: solidcraft_smlib::sweeps::CornerRefusal::Apart, at },
-            E::Exception,
-            E::Record(solidcraft_smlib::import::Unsupported::NotYet("a part")),
-            E::Solidcore("smlib_chamfer_sides: the kernel's failure".into()),
-            E::Refused(Ops::Status(1001)),
-            E::Refused(Ops::NoRoom),
-            E::RefusedWithDiagnostic { refusal: Ops::NotSolid, diagnostic: "the shell is open".into() },
-            E::Rejected { operation: "blend::chamfer", reason: "the distance is not positive" },
-            E::Internal("smlib_chamfer_sides: index out of bounds".into()),
-            E::NotOneFoot { found: 2 },
-            E::Unported("a corner of this kind"),
-            E::Cancelled("smlib_chamfer_sides"),
-        ]
-    }
-
-    /// A failed call of the solidcore wrapper reads as the operation's failure, the call, then the
-    /// wrapper's error in its own words (a panic the wrapper caught as the kernel's internal
-    /// error), and a blend's tangent chain it cannot end at is said after them as after any other
-    /// failure: for every kind of error, the same words as a failure built from the text (#25053).
+    /// A carried-on blend failing at a step says the step, then why.
     #[test]
-    fn a_failed_wrapper_call_reads_as_the_call_then_the_wrappers_words() {
-        const CALL: &str = "SMLib chamfer: operation";
-        let next = Some(Vec3::new(1.0, 2.0, 3.0));
-        let errors = wrapper_errors();
-        assert!(errors[1].to_string().starts_with("the blend failed (status 1001): "), "{}", errors[1]);
-        for e in errors {
-            let made = KernelError::smlib(CALL, e.clone());
-            let text = match &e {
-                solidcraft_smlib::Error::Internal(m) => KernelError::Internal(format!("{CALL}: {m}")),
-                e => KernelError::Failed(format!("{CALL}: {e}")),
-            };
-            assert_eq!(made.to_string(), text.to_string(), "{e:?}");
-            assert_eq!(with_continuation(made, next).to_string(), with_continuation(text, next).to_string(), "{e:?}");
-        }
-    }
-
-    /// A failed call of the solidcore wrapper keeps the wrapper's error whole, next to the call,
-    /// also with a tangent chain said after it, and the status it stands for is read from that
-    /// error's fields: exactly the errors whose words name status 1001 stand for 1001, so the
-    /// chamfer's scale search starts where its match on the words started. Words alone stand for
-    /// no status, also the wrapper's free text: a call that is not a blend words a solidcore-ops
-    /// status in it where the kernel gives no statement (#25053).
-    #[test]
-    fn a_failed_wrapper_call_keeps_its_error_and_its_status_by_type() {
-        const CALL: &str = "SMLib chamfer: operation";
-        let text = KernelError::smlib(CALL, solidcraft_smlib::Error::Solidcore("smlib_copy: solidcore failed (status 1001)".into()));
-        assert_eq!(text.wrapper_status(), None);
-        for e in wrapper_errors() {
-            let made = KernelError::smlib(CALL, e.clone());
-            if let solidcraft_smlib::Error::Internal(_) = e {
-                assert!(matches!(made, KernelError::Internal(_)), "{made:?}");
-                continue;
-            }
-            assert!(matches!(&made, KernelError::Wrapper { call, error, note } if call == CALL && **error == e && note.is_empty()), "{made:?}");
-            let continued = with_continuation(made.clone(), Some(Vec3::new(1.0, 2.0, 3.0)));
-            assert!(matches!(&continued, KernelError::Wrapper { error, note, .. } if **error == e && !note.is_empty()), "{continued:?}");
-            for err in [&made, &continued] {
-                assert_eq!(err.wrapper_status() == Some(1001), err.to_string().contains("(status 1001)"), "{err:?}");
-                assert_eq!(err.failed_words().map(|w| format!("the operation failed: {w}")), Some(err.to_string()));
-            }
-        }
-        assert_eq!(KernelError::Failed("SMLib chamfer: operation: the blend failed (status 1001): x".into()).wrapper_status(), None);
-    }
-
-    /// A blend carried on past its flat face that fails at a step with a failed call of the
-    /// solidcore wrapper keeps that call's error, and its status, after the step: the same words
-    /// as before it was kept. A step whose words lost their fit note, or that failed otherwise,
-    /// fails in words (#25053).
-    #[test]
-    fn a_carried_on_blend_failing_at_a_step_keeps_the_steps_wrapper_error() {
-        const WHAT: &str = "joining the slab to the body";
-        let said = |why: &str| {
-            format!(
-                "the operation failed: the blend runs off the flat face beside its edge, and building it with that face carried on failed {WHAT}: {why}"
-            )
-        };
-        let step = KernelError::smlib("SMLib boolean: union", solidcraft_smlib::Error::Status(1001));
-        let why = step.failed_words().unwrap();
-        let failed = carried_on_failure((WHAT, why.clone(), Some(step)));
-        assert_eq!(failed.to_string(), said(&why));
-        assert_eq!(failed.wrapper_status(), Some(1001));
-        let noted = with_continuation(KernelError::smlib("SMLib boolean: union", solidcraft_smlib::Error::Status(1001)), Some(Vec3::ZERO));
-        let why = noted.failed_words().unwrap();
-        let failed = carried_on_failure((WHAT, why.clone(), Some(noted)));
-        assert_eq!((failed.to_string(), failed.wrapper_status()), (said(&why), Some(1001)));
-        let fit = solidcraft_smlib::Error::Solidcore("blend: the round is too large; the largest radius that fits is 2 mm".into());
-        let step = KernelError::smlib("SMLib fillet: operation", fit);
-        let why = without_fit_note(&step.failed_words().unwrap());
-        assert!(!why.contains("2 mm"), "{why}");
-        let failed = carried_on_failure((WHAT, why.clone(), Some(step)));
-        assert!(matches!(&failed, KernelError::Failed(_)) && failed.to_string() == said(&why), "{failed:?}");
-        let failed = carried_on_failure((WHAT, "it gave no body".into(), None));
-        assert_eq!(failed, KernelError::Failed(said("it gave no body").trim_start_matches("the operation failed: ").to_owned()));
+    fn a_carried_on_blend_failing_at_a_step_says_the_step() {
+        let failed = carried_on_failure(("joining the slab to the body", "it gave no body".into()));
+        assert!(matches!(&failed, KernelError::Failed(m) if m.ends_with("joining the slab to the body: it gave no body")), "{failed:?}");
     }
 
     /// The first face is the second of the pair only where it leans more, the first where they
@@ -3388,7 +3035,7 @@ mod tests {
 
     /// Whether a vertex of `b` lies within `tol` of `p`.
     fn has_vertex(b: &Body, p: Vec3, tol: f64) -> bool {
-        crate::native::brep_record(b).unwrap().vertices.iter().any(|v| v3(v.point).dist(p) < tol)
+        b.scx().unwrap().vertices().any(|v| of_point(v.point()).dist(p) < tol)
     }
 
     /// The ladder's 08-chamfers/008: a boss on a block, rounded where it meets the block, picked
@@ -3399,10 +3046,10 @@ mod tests {
         let block = crate::build::box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0)).unwrap();
         let boss = crate::build::cylinder(Vec3::new(15.0, 15.0, 20.0), Vec3::Z, 8.0, 10.0).unwrap();
         let joined = crate::boolean(&block, &boss, crate::BoolOp::Union).unwrap().unwrap();
-        let rec = joined.record();
+        let brep = joined.scx().unwrap();
         // The seam: the edge both of whose uses lie on the boss's side.
-        let seam = rec.edges.iter().find(|e| e.uses.len() == 2 && e.uses[0].face == e.uses[1].face).unwrap();
-        let ends = seam.vertices.map(|v| v3(rec.vertices[v as usize].point));
+        let seam = brep.edges().find(|e| e.fins().len() == 2 && e.fins().all(|f| Some(f.face) == e.fins().next().map(|g| g.face))).unwrap();
+        let ends = seam.ends().map(|v| of_point(brep.vertex(v).unwrap().point()));
         let (foot, top) = if ends[0].z < ends[1].z { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
         let rounded = fillet(&joined, &[foot], 1.0).unwrap();
         let chain = tangent_chain(&rounded, &[top]).unwrap();
@@ -3417,7 +3064,7 @@ mod tests {
     /// A prism of the regular `n`-gon of circumradius 20, 5 high: its outline turns 360 / n degrees
     /// at every vertex. The point halfway along its first top edge, and the number of top edges.
     fn polygon_prism(n: usize) -> (Body, Vec3) {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let at = |k: usize| {
             let a = std::f64::consts::TAU * k as f64 / n as f64;
             Vec2::new(20.0 * a.cos(), 20.0 * a.sin())
@@ -3451,19 +3098,20 @@ mod tests {
         while k < chain.len() {
             let e = chain[k];
             k += 1;
-            for v in rec.rec.edges[e].vertices {
-                let Some(d) = leaving(&rec.rec, e, v) else { continue };
-                for (f, other) in rec.rec.edges.iter().enumerate() {
+            let at = |e: usize, v: u32| leaving(rec.brep(), rec.edge_id(e)?, rec.vertex_id(v)?);
+            for v in rec.edge_vertices(e).unwrap() {
+                let Some(d) = at(e, v) else { continue };
+                for f in 0..rec.edge_count() {
                     if hidden.get(f).copied().unwrap_or(false)
                         || chain.contains(&f)
-                        || other.uses.len() < 2
-                        || !other.vertices.contains(&v)
+                        || rec.faces_of(f).len() < 2
+                        || !rec.edge_vertices(f).unwrap().contains(&v)
                         || smooth_join(rec, f).unwrap()
                     {
                         continue;
                     }
                     let turns_over = matches!((convex_at(rec, e, v), convex_at(rec, f, v)), (Some(a), Some(b)) if a != b);
-                    if !turns_over && leaving(&rec.rec, f, v).is_some_and(|g| d.dot(g) < -cos) {
+                    if !turns_over && at(f, v).is_some_and(|g| d.dot(g) < -cos) {
                         chain.push(f);
                     }
                 }
@@ -3516,10 +3164,10 @@ mod tests {
         // pair of them.
         let pyramid = flat_star_pyramid();
         let rec = Faces::of(&pyramid).unwrap();
-        let apex = (0..rec.rec.vertices.len() as u32).find(|&v| rec.point(v).is_some_and(|p| p.z > 0.1)).unwrap();
-        let lateral: Vec<usize> = (0..rec.rec.edges.len()).filter(|&e| rec.rec.edges[e].vertices.contains(&apex)).collect();
+        let apex = (0..rec.vertex_count() as u32).find(|&v| rec.point(v).is_some_and(|p| p.z > 0.1)).unwrap();
+        let lateral: Vec<usize> = (0..rec.edge_count()).filter(|&e| rec.edge_vertices(e).unwrap().contains(&apex)).collect();
         assert_eq!(lateral.len(), 8);
-        let none = vec![false; rec.rec.edges.len()];
+        let none = vec![false; rec.edge_count()];
         let mut most_at_apex = 0;
         let mut seed_sets: Vec<Vec<usize>> = lateral.iter().map(|&e| vec![e]).collect();
         for &a in &lateral {
@@ -3528,7 +3176,7 @@ mod tests {
         for seeds in seed_sets {
             let chain = chain_of(&rec, &seeds, &none).unwrap();
             assert_eq!(chain, chain_by_scan(&rec, &seeds, &none), "pyramid from {seeds:?}: the chain changed");
-            let at_apex = chain.iter().skip(seeds.len()).take_while(|&&e| rec.rec.edges[e].vertices.contains(&apex)).count();
+            let at_apex = chain.iter().skip(seeds.len()).take_while(|&&e| rec.edge_vertices(e).unwrap().contains(&apex)).count();
             most_at_apex = most_at_apex.max(at_apex);
         }
         assert!(most_at_apex >= 2, "no seed ran on into two edges at the apex");
@@ -3900,10 +3548,10 @@ mod tests {
         let pocket = crate::ops::boolean(&pocket, &wall, crate::BoolOp::Cut).unwrap().unwrap();
         let made = crate::ops::boolean(&b, &pocket, crate::BoolOp::Cut).unwrap().unwrap();
         let body = crate::step_import(&crate::step_export(&[&made], "test").unwrap()).unwrap().bodies.remove(0).body;
-        let rec = crate::native::brep_record(&body).unwrap();
-        let seam_twice = rec.faces.iter().flat_map(|f| f.loops.iter()).any(|l| match l {
-            Loop::Edges { edges } => edges.iter().enumerate().any(|(k, x)| edges.iter().skip(k + 1).any(|y| y.edge == x.edge)),
-            Loop::Vertex { .. } => false,
+        let brep = body.scx().unwrap();
+        let seam_twice = brep.faces().flat_map(|f| f.loops()).any(|l| {
+            let edges: Vec<_> = l.uses().map(|u| u.record().edge).collect();
+            edges.iter().enumerate().any(|(k, x)| edges.iter().skip(k + 1).any(|y| y == x))
         });
         assert!(seam_twice);
         let v0 = vol(&body);
@@ -3978,8 +3626,6 @@ mod tests {
     #[test]
     fn a_round_too_small_to_change_the_part_is_refused_naming_the_smallest_that_rounds() {
         let (gentle, crease) = roof(0.5);
-        let rec = Faces::of(&gentle).unwrap().rec;
-        assert!(rec.tolerance == 2e-5 && rec.edges.iter().all(|e| e.tolerance == 2e-5), "{}", rec.tolerance);
         let turn = 1f64.to_radians();
         let smallest = 2e-5 / (1.0 / (0.5 * turn).cos() - 1.0);
         assert!((smallest - 0.52523).abs() < 1e-5, "{smallest}");
@@ -4271,7 +3917,7 @@ mod tests {
     /// intervals.
     #[test]
     fn off_origin_through_hole_rim_chamfers_succeed_across_positions() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
 
         // 3 mm bent L-bracket extruded along X from a (Y, Z) profile far from the origin:
         // horizontal flange in z in [160, 163], vertical leg rising to z = 180.
@@ -4301,14 +3947,10 @@ mod tests {
             let bot_done =
                 chamfer(&with_hole, &[Vec3::new(cx + r, cy, 160.0)], d).unwrap_or_else(|e| panic!("bottom chamfer at ({cx}, {cy}) failed: {e}"));
             assert!(bot_done.validity().is_empty(), "bottom at ({cx}, {cy}): {:?}", bot_done.validity());
-            let vb = crate::validity(&bot_done);
-            assert!(matches!(vb.smlib, Some(crate::SmlibCheck::Valid)), "bottom at ({cx}, {cy}): {:?}", vb.smlib);
 
             let both_done =
                 chamfer(&bot_done, &[Vec3::new(cx + r, cy, 163.0)], d).unwrap_or_else(|e| panic!("top chamfer at ({cx}, {cy}) failed: {e}"));
             assert!(both_done.validity().is_empty(), "both at ({cx}, {cy}): {:?}", both_done.validity());
-            let vt = crate::validity(&both_done);
-            assert!(matches!(vt.smlib, Some(crate::SmlibCheck::Valid)), "both at ({cx}, {cy}): {:?}", vt.smlib);
 
             let removed = vol_before - crate::measure(&both_done).unwrap().volume;
             assert!((removed - both_chamfers_removed).abs() < 1e-4, "at ({cx}, {cy}): {removed} vs {both_chamfers_removed}");

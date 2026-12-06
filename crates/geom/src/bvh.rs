@@ -6,7 +6,7 @@
 use crate::prelude::*;
 use crate::{Aabb3, Mesh};
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 /// Most items in a leaf.
 const LEAF: usize = 4;

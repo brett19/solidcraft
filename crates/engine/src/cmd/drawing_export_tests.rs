@@ -397,7 +397,7 @@ fn an_offset_section_is_cut_closed_or_refused_at_every_part_size_and_jog() {
         let y = 0.1 * k;
         let mut s0 = Session::default();
         run(&mut s0, "solid.box", json!({"length": k, "width": 0.5 * k, "height": 0.2 * k, "body_name": "Block"}));
-        let tol = s0.model.state().body("Block").unwrap().body.record().tolerance;
+        let tol = s0.model.state().body("Block").unwrap().body.tolerance();
         // The straight section of the same box, whose outline is its 4-edge side.
         // The outline's edges by midpoint and length, from its lower left corner: the box's side
         // is `k` across and `0.2k` up, and the jog at `0.5k` splits the level edges in two. Both

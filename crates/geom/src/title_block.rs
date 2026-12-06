@@ -19,12 +19,13 @@
 //! line covers it.
 
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
 use crate::Aabb2;
 use crate::cell::{self, Content, Fit, Format, HAlign, Part, Source, is_snake_case};
 use crate::drawing_sheet::SheetLayout;
 use crate::paper::{Group, Item, MAX_LINE_MM, ObjectKind};
-use solidcore_record::{Loop2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Seg2, Vec2};
 
 /// The most cells a block may have.
 pub const MAX_CELLS: usize = 64;
@@ -38,10 +39,12 @@ const MAX_BLOCK_SIDE_MM: f64 = 1000.0;
 pub const SYMBOL_SIZES_MM: [f64; 7] = [2.5, 3.5, 5.0, 7.0, 10.0, 14.0, 20.0];
 
 /// A title block's definition.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TitleBlock {
     /// The block's width and height.
+    #[serde_as(as = "Arr")]
     pub size_mm: Vec2,
     pub outline_line_mm: f64,
     pub cell_line_mm: f64,

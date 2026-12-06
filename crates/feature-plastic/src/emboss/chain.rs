@@ -9,15 +9,16 @@ use std::collections::HashMap;
 
 use super::flat::Flat;
 use super::strip::{Crossing, Cut, Run, cut_loop, runs_in, trace};
-use super::{Wrap, arr, fail, meets, refusal};
-use cad_values::{Loop2, Plane, Seg2, Vec2, Vec3};
-use solidcore_record::brep::{Curve, Curve2, Frame, Surface};
+use super::{Wrap, fail, meets, refusal};
+use crate::sx;
+use scx_curve::Curve;
 use solidcraft_kernel::assemble::{AFace, AUse, Assembly};
 use solidcraft_kernel::body::Body;
 use solidcraft_kernel::history::{Change, FaceProv};
 use solidcraft_kernel::numbered::NumberedRegion;
 use solidcraft_kernel::{KernelError, Result};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Plane, Seg2, Vec2, Vec3};
 
 /// A vertex of the profiles' pieces: a loop's corner (region, loop, segment) or a crossing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -136,21 +137,12 @@ impl<'a> Chain<'a> {
         let eb = asm.edge(cb.clone(), ib, ba, bb)?;
         let et = asm.edge(ct, it, ta, tb)?;
         let up = f.normal * self.depth;
-        let line = |a: [f64; 2], b: [f64; 2]| Some(Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![a, b] });
-        let ruled_uses = || {
+        let uses = || {
             vec![
-                AUse { edge: eb, forward: true, given: line([0.0, 0.0], [1.0, 0.0]) },
-                AUse { edge: rb, forward: true, given: line([1.0, 0.0], [1.0, 1.0]) },
-                AUse { edge: et, forward: false, given: line([0.0, 1.0], [1.0, 1.0]) },
-                AUse { edge: ra, forward: false, given: line([0.0, 0.0], [0.0, 1.0]) },
-            ]
-        };
-        let plain_uses = || {
-            vec![
-                AUse { edge: eb, forward: true, given: None },
-                AUse { edge: rb, forward: true, given: None },
-                AUse { edge: et, forward: false, given: None },
-                AUse { edge: ra, forward: false, given: None },
+                AUse { edge: eb, forward: true },
+                AUse { edge: rb, forward: true },
+                AUse { edge: et, forward: false },
+                AUse { edge: ra, forward: false },
             ]
         };
         let (surface, natural_out, uses) = match (seg, &cb) {
@@ -159,31 +151,23 @@ impl<'a> Chain<'a> {
                 let (pa, pb) = (below.to_world(*a), below.to_world(*b));
                 let u = (pb - pa).normalized().ok_or_else(|| fail("a wall of no width"))?;
                 let w = up.normalized().ok_or_else(|| fail("a wall of no height"))?;
-                (Surface::Plane { origin: arr(pa), u_axis: arr(u), v_axis: arr(w) }, true, plain_uses())
+                (sx::plane(pa, u.cross(w), u).ok_or_else(|| fail("a wall plane"))?, true, uses())
             }
-            (Seg2::Arc { center, .. }, Curve::Circle { frame, radius }) => {
+            (Seg2::Arc { center, .. }, Curve::Circle(circle)) => {
                 let c = below.to_world(*center);
-                let x = Vec3::from(frame.x_axis);
-                let y = Vec3::from(frame.y_axis);
+                let (_, x, y, radius) = sx::circle_axes(circle);
                 let mid = seg.point_at(0.5);
                 let d = seg.derivative(0.5);
                 let tangent = (below.x * d.x + below.y * d.y).normalized().ok_or_else(|| fail("an arc of no length"))?;
                 let away = (below.to_world(mid) - c).normalized().ok_or_else(|| fail("an arc of no radius"))?;
-                let surface = Surface::Cylinder { frame: Frame { origin: arr(c), x_axis: arr(x), y_axis: arr(y) }, radius: *radius };
-                (surface, away.dot(tangent.cross(up)) > 0.0, plain_uses())
+                let surface = sx::cylinder(c, x.cross(y), x, radius).ok_or_else(|| fail("a wall cylinder"))?;
+                (surface, away.dot(tangent.cross(up)) > 0.0, uses())
             }
-            (_, Curve::Spline { knots, points }) => {
-                let rows = points.iter().map(|p| vec![*p, arr(Vec3::from(*p) + up)]).collect();
-                (Surface::Spline { u_knots: knots.clone(), v_knots: vec![0.0, 0.0, 1.0, 1.0], points: rows }, true, ruled_uses())
-            }
-            (_, Curve::RationalSpline { knots, homogeneous }) => {
-                let rows = homogeneous.iter().map(|h| vec![*h, [h[0] + up.x * h[3], h[1] + up.y * h[3], h[2] + up.z * h[3], h[3]]]).collect();
-                (Surface::RationalSpline { u_knots: knots.clone(), v_knots: vec![0.0, 0.0, 1.0, 1.0], homogeneous: rows }, true, ruled_uses())
-            }
+            (_, Curve::Nurbs(n)) => (sx::extruded(n, up).ok_or_else(|| fail("a profile curve on a tangent plane"))?, true, uses()),
             _ => return Err(fail("a profile curve on a tangent plane")),
         };
-        let face = AFace { surface, nurbs: None, natural_out, loops: vec![uses], shell, domain: None };
-        Ok((AUse { edge: eb, forward: true, given: None }, AUse { edge: et, forward: true, given: None }, face))
+        let face = AFace { surface, natural_out, loops: vec![uses], shell };
+        Ok((AUse { edge: eb, forward: true }, AUse { edge: et, forward: true }, face))
     }
 
     /// The faces of the emboss across the chain: the wall face `selected` (record face `fi`) and
@@ -275,7 +259,6 @@ impl<'a> Chain<'a> {
                             (b, t, f, true)
                         }
                         Zone::Wall => {
-                            wall.check_wall_form(selected, Some(seg))?;
                             let (b, t, f) = wall.fitted(asm, seg, seg.end(), self.rr, v, shell)?;
                             (b, t, f, false)
                         }
@@ -301,35 +284,16 @@ impl<'a> Chain<'a> {
                 let (runs, closed) = self.zone_runs(loops, built.get(ri).ok_or_else(|| fail("pieces"))?, z, false, |b| (b.top.clone(), b.seg));
                 let traced = self.close(asm, runs, closed, &top_v, &mut top_chords, None)?;
                 for (outer, holes) in group(traced)? {
-                    let fitted = outer.iter().chain(holes.iter().flatten()).any(|(_, _, exact)| !exact);
                     let loops: Vec<Vec<AUse>> =
                         std::iter::once(&outer).chain(&holes).map(|l| l.iter().map(|(u, _, _)| u.clone()).collect()).collect();
                     let face = match zone {
-                        Zone::Wall => {
-                            let (nurbs, domain) = if fitted {
-                                let region = cad_values::Region2 {
-                                    outer: Loop2 { segs: outer.iter().map(|(_, s, _)| *s).collect() },
-                                    holes: holes.iter().map(|h| Loop2 { segs: h.iter().map(|(_, s, _)| *s).collect() }).collect(),
-                                };
-                                let (n, d) = wall.cap_form(&region, self.rr)?;
-                                (Some(n), Some(d))
-                            } else {
-                                (None, None)
-                            };
-                            AFace { surface: wall.cylinder(self.rr), nurbs, natural_out: true, loops, shell, domain }
-                        }
+                        Zone::Wall => AFace { surface: wall.cylinder(self.rr)?, natural_out: true, loops, shell },
                         Zone::Flat(k) => {
                             let p = self.plane(*k, self.depth)?;
                             let f = self.flat(*k)?;
                             let natural_out = p.x.cross(p.y).dot(f.normal) > 0.0;
-                            AFace {
-                                surface: Surface::Plane { origin: arr(p.origin), u_axis: arr(p.x), v_axis: arr(p.y) },
-                                nurbs: None,
-                                natural_out,
-                                loops,
-                                shell,
-                                domain: None,
-                            }
+                            let surface = sx::plane(p.origin, p.x.cross(p.y), p.x).ok_or_else(|| fail("a cap plane"))?;
+                            AFace { surface, natural_out, loops, shell }
                         }
                     };
                     caps.push(added.len());
@@ -348,11 +312,11 @@ impl<'a> Chain<'a> {
                 let (runs, closed) = self.zone_runs(loops, pieces, z, false, |b| (b.base.clone(), b.seg));
                 let traced = self.close(&mut a, runs, closed, &base_v, &mut chords, None)?;
                 for (outer, holes) in group(traced)? {
-                    let (surface, nurbs, natural_out) = match zone {
-                        Zone::Wall => (selected.surface.clone(), selected.nurbs.clone(), selected.natural_out),
+                    let (surface, natural_out) = match zone {
+                        Zone::Wall => (selected.surface.clone(), selected.natural_out),
                         Zone::Flat(k) => {
                             let f = flat_faces.get(*k).ok_or_else(|| fail("tangent plane face"))?;
-                            (f.surface.clone(), f.nurbs.clone(), f.natural_out)
+                            (f.surface.clone(), f.natural_out)
                         }
                     };
                     // As the face's pieces would take it, facing away from the material it bounds.
@@ -360,7 +324,7 @@ impl<'a> Chain<'a> {
                         .chain(&holes)
                         .map(|l| super::reversed(&l.iter().map(|(u, _, _)| u.clone()).collect::<Vec<_>>()))
                         .collect();
-                    a.face(AFace { surface, nurbs, natural_out: !natural_out, loops, shell, domain: None });
+                    a.face(AFace { surface, natural_out: !natural_out, loops, shell });
                 }
             }
             let range = walls_of.get(ri).cloned().ok_or_else(|| fail("profile faces"))?;
@@ -373,7 +337,7 @@ impl<'a> Chain<'a> {
                     f.loops = f.loops.iter().map(|l| super::reversed(l)).collect();
                 }
             }
-            let solid = Body::from_record(a.finish().map_err(|_| refusal(raised))?.record).map_err(|_| refusal(raised))?;
+            let solid = Body::of_brep(a.finish().map_err(|_| refusal(raised))?.body);
             if !solid.validity().is_empty() || meets(body, &solid, raised)? {
                 return Err(refusal(raised));
             }
@@ -396,23 +360,13 @@ impl<'a> Chain<'a> {
                 closed.extend(c);
             }
             let outline = self.outline(asm, *zone, face, &mut outline_ids, &mut next_id, &mut base_v)?;
-            let outline_edges: Vec<u32> =
-                outline.iter().flat_map(|r| &r.items).filter_map(|i| if let Item::Use(u, _, _) = i { Some(u.edge) } else { None }).collect();
             runs.extend(outline);
             let traced = self.close(asm, runs, closed, &base_v, &mut base_chords, Some(z))?;
             let pieces = group(traced)?;
             let change = if pieces.len() > 1 { Change::Split } else { Change::Modified };
             for (outer, holes) in pieces {
-                let keeps_box = outer.iter().any(|(u, _, _)| outline_edges.contains(&u.edge));
                 let loops = std::iter::once(&outer).chain(&holes).map(|l| l.iter().map(|(u, _, _)| u.clone()).collect()).collect();
-                let f = AFace {
-                    surface: face.surface.clone(),
-                    nurbs: face.nurbs.clone(),
-                    natural_out: face.natural_out,
-                    loops,
-                    shell,
-                    domain: if keeps_box { face.domain } else { None },
-                };
+                let f = AFace { surface: face.surface.clone(), natural_out: face.natural_out, loops, shell };
                 kept.push((f, solidcraft_kernel::record::from_face(0, record_face, change)));
             }
         }
@@ -443,7 +397,7 @@ impl<'a> Chain<'a> {
                 let b = built.get(i)?;
                 let (u, s) = item(b);
                 Some(if reverse {
-                    Item::Use(AUse { edge: u.edge, forward: !u.forward, given: u.given }, s.reversed(), b.exact)
+                    Item::Use(AUse { edge: u.edge, forward: !u.forward }, s.reversed(), b.exact)
                 } else {
                     Item::Use(u, s, b.exact)
                 })
@@ -573,7 +527,7 @@ impl<'a> Chain<'a> {
                             }
                         };
                         let forward = asm.edges.get(edge as usize).is_some_and(|e| e.vertices[0] == va);
-                        (AUse { edge, forward, given: None }, super::strip::chord_seg(&self.seams, a, b), true)
+                        (AUse { edge, forward }, super::strip::chord_seg(&self.seams, a, b), true)
                     }
                 });
             }

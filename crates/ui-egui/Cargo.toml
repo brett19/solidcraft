@@ -22,6 +22,7 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 mas = []
 
 [dependencies]
+serde_with = { workspace = true }
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
 # does nothing in any other build.
 solidcraft-bookmarks = { workspace = true }
@@ -34,7 +35,16 @@ solidcraft-viewport-egui = { workspace = true }
 solidcraft-viewport-gpu = { workspace = true }
 solidcraft-viewport = { workspace = true }
 solidcraft-views = { workspace = true }
-solidcore-record = { workspace = true }
+solidcraft-values = { workspace = true }
+scx-curve = { workspace = true }
+scx-surface = { workspace = true }
+scx-tess = { workspace = true }
+scx-brep = { workspace = true }
+scx-bodyq = { workspace = true }
+scx-num = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-forms = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-engine = { workspace = true }
 solidcraft-control = { workspace = true }

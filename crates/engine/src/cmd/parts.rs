@@ -13,10 +13,10 @@
 //! countersink meets the bore.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_doc::thread_forms::{self, ThreadItem};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::threads as kernel_threads;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, direction3, num, str_, vec3};
@@ -617,16 +617,17 @@ fn thread_numbers(designation: &str) -> Option<(f64, f64)> {
 /// another series than its size's (`1/2-20 UNC`, which the service refuses) is refused, and a size
 /// their tables have no row for is refused there.
 fn unified(size: &str) -> Option<(String, f64, f64)> {
-    let t = kernel_threads::find(size.trim()).ok()?;
-    if !matches!(t.item, ThreadItem::Unc | ThreadItem::Unf)
+    let t = thread_forms::read_thread(size.trim()).ok()?;
+    if !matches!(t.series, ThreadItem::Unc | ThreadItem::Unf)
         || t.class.is_some()
         || t.left_hand
-        || !kernel_threads::designations(t.item).contains(&t.designation)
+        || !kernel_threads::designations(t.series.scx()).contains(&t.designation)
     {
         return None;
     }
+    let nominal = kernel_threads::find(&t.designation).ok()?.nominal();
     let (d, p) = (t.dimensions_mm.major, t.dimensions_mm.pitch);
-    (d.is_finite() && p.is_finite() && d > 0.0 && p > 0.0).then_some((t.nominal, d, p))
+    (d.is_finite() && p.is_finite() && d > 0.0 && p > 0.0).then_some((nominal, d, p))
 }
 
 /// A UNC or UNF thread of the thread service's lists ([`unified_threads`]): its designation, its
@@ -639,11 +640,12 @@ type UnifiedThread = (String, String, f64, f64);
 fn unified_threads() -> Vec<UnifiedThread> {
     [ThreadItem::Unc, ThreadItem::Unf]
         .into_iter()
-        .flat_map(kernel_threads::designations)
+        .flat_map(|item| kernel_threads::designations(item.scx()))
         .filter_map(|designation| {
             let t = kernel_threads::find(&designation).ok()?;
-            let (d, p) = (t.dimensions_mm.major, t.dimensions_mm.pitch);
-            (d.is_finite() && p.is_finite() && d > 0.0 && p > 0.0).then_some((designation, t.nominal, d, p))
+            let dims = t.dimensions_mm().ok()?;
+            let (d, p) = (dims.major.mm(), dims.pitch.mm());
+            (d.is_finite() && p.is_finite() && d > 0.0 && p > 0.0).then_some((designation, t.nominal(), d, p))
         })
         .collect()
 }
@@ -698,7 +700,7 @@ fn metric_size_key(size: &str) -> String {
     // `clearance` takes a size with or without its letter: `6` is M6 (`clearance_diameter`).
     let named = if size.starts_with(|c: char| c.is_ascii_digit()) { format!("M{size}") } else { size.to_string() };
     match kernel_threads::find(&named) {
-        Ok(t) if matches!(t.item, ThreadItem::IsoMetricCoarse | ThreadItem::IsoMetricFine) => t.nominal,
+        Ok(t) if matches!(ThreadItem::of_scx(t.item()), ThreadItem::IsoMetricCoarse | ThreadItem::IsoMetricFine) => t.nominal(),
         _ => named,
     }
 }
@@ -1126,7 +1128,7 @@ fn check_turns(family: &str, sh: &Shape, mode: ThreadMode) -> std::result::Resul
 /// from there (none: the whole face); `external` threads get their start chamfered when modelled,
 /// as a real screw's end is.
 fn thread(s: &mut Session, mode: ThreadMode, (d, pitch): (f64, f64), at: Vec3, start: Vec3, length: Option<f64>, external: bool) -> Result<()> {
-    let designation = kernel_threads::write_size(ThreadItem::IsoMetricCoarse, d, pitch)
+    let designation = kernel_threads::write_size(ThreadItem::IsoMetricCoarse.scx(), d, pitch)
         .map_err(|_| bad("solid.thread", format!("no ISO metric coarse thread is {d} mm with a pitch of {pitch} mm")));
     match mode {
         // A cosmetic thread a part can't take is left off, as it always was.
@@ -1917,16 +1919,14 @@ fn wall_from_cylinder(body: &solidcraft_kernel::Body, c: solidcraft_kernel::Cyli
 /// A blind drill tip meets the bore only at its wide rim.
 fn countersink_bore(body: &solidcraft_kernel::Body, face: usize) -> Option<(usize, solidcraft_kernel::CylinderFace, Vec3)> {
     let (cone, _) = solidcraft_kernel::cone_face(body, face).filter(|(cone, _)| cone.internal)?;
-    let record = body.record();
+    let topo = body.topology();
     for index in solidcraft_kernel::face_edge_indices(body, face) {
-        let edge = record.edges.get(index)?;
+        let tolerance = body.edge_tolerance(index)?;
         let Some(rim) = solidcraft_kernel::edge_circle(body, index) else { continue };
-        let tolerance = edge.tolerance.max(record.tolerance);
         if rim.radius + tolerance >= cone.radius {
             continue;
         }
-        for u in &edge.uses {
-            let neighbour = u.face as usize;
+        for neighbour in topo.edge_faces(index) {
             if neighbour != face
                 && let Some(bore) = solidcraft_kernel::cylinder_between_rims(body, neighbour)
                 && bore.internal
@@ -1950,7 +1950,11 @@ fn picked_wall(body: &solidcraft_doc::ModelBody, pick: &BorePick) -> Option<(Hol
             if v.dot(rim.axis).abs() > tol || (v.len() - rim.radius).abs() > tol {
                 return None;
             }
-            body.body.record().edges.get(pick.index)?.uses.iter().map(|u| u.face as usize).collect()
+            let topo = body.body.topology();
+            if pick.index >= topo.edge_count() {
+                return None;
+            }
+            topo.edge_faces(pick.index)
         }
     };
     let on_face = |face| body.body.point_lies_on_face(face, pick.point.0, tol).ok().flatten();
@@ -2161,7 +2165,7 @@ mod tests {
 
     use crate::Session;
     use crate::params::vec3;
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
 
     fn run(s: &mut Session, id: &str, p: Value) -> Value {
         match s.execute(id, &p) {
@@ -2170,7 +2174,7 @@ mod tests {
         }
     }
 
-    fn bbox(s: &Session, prefix: &str) -> (solidcore_record::Vec3, solidcore_record::Vec3) {
+    fn bbox(s: &Session, prefix: &str) -> (solidcraft_values::Vec3, solidcraft_values::Vec3) {
         let st = s.world_state().unwrap();
         let comp = s.doc.components.iter().find(|c| c.name.starts_with(prefix)).map(|c| c.id).unwrap_or(0);
         let b = st
@@ -2189,7 +2193,7 @@ mod tests {
         let st = s.model.state();
         let b = &st.body("Block").unwrap().body;
         let rim_pick = |z: f64| {
-            let (index, rim) = (0..b.record().edges.len())
+            let (index, rim) = (0..b.edge_count())
                 .find_map(|i| {
                     let rim = solidcraft_kernel::edge_circle(b, i)?;
                     ((rim.center.z - z).abs() < 1e-6).then_some((i, rim))
@@ -2761,7 +2765,7 @@ mod tests {
         // 3.72 down, where it meets the shank.
         let st = s.world_state().unwrap();
         let points: Vec<_> = st.bodies.iter().flat_map(|b| b.mesh().positions.clone()).collect();
-        let radius = |p: &solidcore_record::Vec3| p.x.hypot(p.y);
+        let radius = |p: &solidcraft_values::Vec3| p.x.hypot(p.y);
         let rim = points.iter().filter(|p| p.z > -0.01).map(radius).fold(0.0, f64::max);
         let shank = points.iter().filter(|p| p.z < -3.8).map(radius).fold(0.0, f64::max);
         // The cone's foot is the highest ring of the shank's radius below the top; the mesh
@@ -2920,8 +2924,8 @@ mod tests {
         assert_eq!(Some(joint.a.occurrence), washer["occurrence"].as_u64());
         // The seating face is X = 41.6: the 20 mm shank runs along -X and the 8 mm head along +X.
         let (lo, hi) = bbox(&s, "SHCS M8x20");
-        assert!(lo.dist(solidcore_record::Vec3::new(21.6, 43.5, 53.5)) < 1e-6, "{lo:?}");
-        assert!(hi.dist(solidcore_record::Vec3::new(49.6, 56.5, 66.5)) < 1e-6, "{hi:?}");
+        assert!(lo.dist(solidcraft_values::Vec3::new(21.6, 43.5, 53.5)) < 1e-6, "{lo:?}");
+        assert!(hi.dist(solidcraft_values::Vec3::new(49.6, 56.5, 66.5)) < 1e-6, "{hi:?}");
     }
 
     /// #11729: placed at a point, the part's seating plane is at `point` and `direction` points
@@ -3314,8 +3318,8 @@ mod tests {
                     assert!(s.model.state().threads.iter().any(|t| t.designation == "M8" && (t.pitch - 1.25).abs() < 1e-9), "{family} {units}");
                 }
                 if family == "dowel_pin" {
-                    assert!(b.0.dist(solidcore_record::Vec3::new(10., 46., 56.)) < 1e-6, "{b:?}");
-                    assert!(b.1.dist(solidcore_record::Vec3::new(40., 54., 64.)) < 1e-6, "{b:?}");
+                    assert!(b.0.dist(solidcraft_values::Vec3::new(10., 46., 56.)) < 1e-6, "{b:?}");
+                    assert!(b.1.dist(solidcraft_values::Vec3::new(40., 54., 64.)) < 1e-6, "{b:?}");
                 }
                 bounds.push(b);
             }

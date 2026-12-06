@@ -42,11 +42,11 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::Loop;
 use solidcraft_kernel::api::FaceHit;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
-use solidcraft_kernel::{Body, BoolOp, DomeRefusal, DomeShape, KernelError, PointClass, affine};
+use crate::DomeShape;
+use solidcraft_kernel::{Body, BoolOp, DomeRefusal, KernelError, PointClass, affine};
+use solidcraft_values::Vec3;
 
 /// Why a plug or slot weld is refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -182,19 +182,13 @@ fn v3(p: [f64; 3]) -> Vec3 {
 
 /// The edges of each loop of record face `face`, its outer loop first.
 fn face_loops(b: &Body, face: usize) -> Vec<Vec<usize>> {
-    let Some(f) = b.record().faces.get(face) else { return Vec::new() };
-    f.loops
-        .iter()
-        .filter_map(|l| match l {
-            Loop::Edges { edges } => Some(edges.iter().map(|e| e.edge as usize).collect()),
-            Loop::Vertex { .. } => None,
-        })
-        .collect()
+    let Some(loops) = b.topology().face_edge_loops(face) else { return Vec::new() };
+    loops.into_iter().map(|l| l.into_iter().map(|(e, _)| e as usize).collect()).collect()
 }
 
-/// The faces that use record edge `edge`.
+/// The faces that use record edge `edge`, one for each use.
 fn edge_faces(b: &Body, edge: usize) -> Vec<usize> {
-    b.record().edges.get(edge).map_or(Vec::new(), |e| e.uses.iter().map(|u| u.face as usize).collect())
+    b.topology().edge_uses(edge).map_or(Vec::new(), |uses| uses.map(|u| u.face as usize).collect())
 }
 
 /// Where a line down from `at` (against `up`) meets the faces of `b`, nearest first. The line
@@ -217,15 +211,14 @@ fn edge_middle(b: &Body, edge: usize) -> Result<[f64; 3]> {
     }
 }
 
-/// The profile curves of record edges `edges` of `b`: each edge's NURBS form when the record has
-/// one.
+/// The profile curves of record edges `edges` of `b`, each edge's curve exactly.
 fn curves(b: &Body, edges: &[usize]) -> Result<Vec<Curve>> {
     let mut out = Vec::new();
     for &e in edges {
-        let Some(edge) = b.record().edges.get(e) else {
-            return Err(PlugRefusal::Invalid("an edge the record does not have"));
+        let Some((curve, interval)) = b.edge_exact(e) else {
+            return Err(PlugRefusal::Invalid("an edge the body does not have, or one with no curve"));
         };
-        out.extend(profiles::curve_pieces(edge.nurbs.as_ref().unwrap_or(&edge.curve), edge.interval)?);
+        out.extend(profiles::curve_pieces(&curve, interval)?);
     }
     Ok(out)
 }
@@ -484,14 +477,23 @@ fn above(fill: &Body, up: [f64; 3], at: [f64; 3], depth: f64) -> Result<Body> {
 /// face is a circle (the dome itself says when it is not) and elliptical otherwise.
 fn domed(body: &Body, face: usize, height: f64, shape: Option<DomeShape>) -> Result<Body> {
     let Some(shape) = shape else {
-        return match solidcraft_kernel::dome(body, face, height, DomeShape::Spherical, false) {
+        return match solidcraft_kernel::dome(body, face, height, outward(DomeShape::Spherical), false) {
             Err(KernelError::Dome(DomeRefusal::SphericalNeedsCircle)) => {
-                Ok(solidcraft_kernel::dome(body, face, height, DomeShape::Elliptical, false)?)
+                Ok(solidcraft_kernel::dome(body, face, height, outward(DomeShape::Elliptical), false)?)
             }
             r => Ok(r?),
         };
     };
-    Ok(solidcraft_kernel::dome(body, face, height, shape, false)?)
+    Ok(solidcraft_kernel::dome(body, face, height, outward(shape), false)?)
+}
+
+/// The kernel's dome out of the face with meridian `shape`.
+fn outward(shape: DomeShape) -> solidcraft_kernel::DomeShape {
+    use scx_local::Profile;
+    solidcraft_kernel::DomeShape::Outward(match shape {
+        DomeShape::Elliptical => Profile::Elliptical,
+        DomeShape::Spherical => Profile::Spherical,
+    })
 }
 
 /// The face of `body` square to `up` at `level` above `at`.

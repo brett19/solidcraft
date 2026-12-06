@@ -1,4 +1,4 @@
-//! The cell grid feature (#14044): solidcore plans the cells over the sketch's profiles, each cell
+//! The cell grid feature (#14044): the kernel plans the cells over the sketch's profiles, each cell
 //! becomes a prism along the sketch normal, and the prisms, apart from each other by the web,
 //! are one tool: the targets are cut once, not once per cell. Raised cells are one tool for each
 //! set of target bodies they meet, so a cell joins only the bodies it touches.
@@ -14,7 +14,7 @@ use solidcraft_feature_cell_grid::data::CellGridSpec;
 /// kernel (#23997), so the time is the reason here; the cap stays under the old limit, so the
 /// refusal still names the count and the cap.
 pub const MAX_CUT_CELLS: usize = 1000;
-const _: () = assert!(MAX_CUT_CELLS < solidcore_record::brep::MAX_SHELLS, "one shell per cell, and under the count the refusal names");
+const _: () = assert!(MAX_CUT_CELLS < MAX_JOINED_SHELLS, "one shell per cell, and under the count the refusal names");
 
 /// Past this many cells the cut takes noticeable time, and the feature says so.
 pub const SLOW_CUT_CELLS: usize = 100;
@@ -161,7 +161,7 @@ pub(crate) fn tools(
             None => 0.0,
         },
     };
-    let loops: Vec<solidcore_record::Loop2> = regions.iter().flat_map(|r| r.loops().cloned()).collect();
+    let loops: Vec<solidcraft_values::Loop2> = regions.iter().flat_map(|r| r.loops().cloned()).collect();
     let plan = match cell_sketch {
         None => solidcraft_feature_cell_grid::route::plan_cell_grid(&loops, &spec),
         Some(id) => {
@@ -315,7 +315,7 @@ fn exact_reach(st: &ModelState, plane: &Plane, scope: &[String]) -> Result<f64> 
 /// coordinates. A sketch with no closed profile, several, or one with a hole is refused, naming
 /// the sketch. So is one bounded by an ellipse, a spline or a conic: the sketch draws those as
 /// polylines, and a cell is exact.
-pub fn cell_profile(ss: &SolvedSketch) -> Result<solidcore_record::Loop2> {
+pub fn cell_profile(ss: &SolvedSketch) -> Result<solidcraft_values::Loop2> {
     let chosen = select_profiles(ss, &ProfileSel::All)
         .map_err(|e| DocError::Invalid(format!("the cell sketch `{}` holds no closed profile: {e}", ss.name)))?;
     refuse_free_form_cell(ss)?;

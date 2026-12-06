@@ -6,9 +6,9 @@ use crate::{
     scenario::Harness,
 };
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::{Sel, doc};
+use solidcraft_values::Vec3;
 
 /// Opens Move/Copy on the component placed at `path` from its Browser menu.
 fn open_move(h: &mut Harness, path: Vec<u64>) {

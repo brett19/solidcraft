@@ -3,10 +3,10 @@
 use solidcraft_geom::prelude::*;
 use std::sync::{Arc, OnceLock};
 
-use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
-use solidcraft_geom::tess::TessPlan;
+use scx_tess::TessPlan;
 use solidcraft_kernel::{self as kernel, Body};
+use solidcraft_values::Vec3;
 
 use super::ModelBody;
 
@@ -112,7 +112,13 @@ impl PlacedMesh {
     /// The definition's display plan at quality `q` (made once, in its own cell), moved here.
     pub(super) fn plan(&self, q: crate::display_quality::DisplayQuality, name: &str) -> Option<Arc<TessPlan>> {
         let source = definition_plan(&self.body, self.plans.get(q.index())?, q, name)?;
-        Some(Arc::new(source.transformed(&self.transform)))
+        match source.transformed(&crate::scx_values::affine_of(&self.transform)) {
+            Ok(plan) => Some(Arc::new(plan)),
+            Err(e) => {
+                log::debug!("{name}: no placed display plan ({e})");
+                None
+            }
+        }
     }
 
     /// The definition's display plan mesh at quality `q`, moved here.
@@ -336,10 +342,10 @@ fn proper_rigid(m: &crate::Mat) -> bool {
 }
 #[cfg(test)]
 mod tests {
-    use solidcore_record::{Plane, Vec2};
+    use solidcraft_values::{Plane, Vec2};
 
     use super::*;
-    use solidcraft_geom::tess::EvaluateMesh as _;
+    use crate::scx_values::{sp, sv};
 
     #[test]
     fn mesh_outlines_keep_boundaries_and_creases_without_smooth_facet_lines() {
@@ -388,10 +394,10 @@ mod tests {
     }
 
     /// A kernel holding a box in its own form: its box, counts and triangles given as made
-    /// when it was set up, its record (a solidcore box's) only if asked.
+    /// when it was set up, handed to scx (an scx box) only if asked.
     #[derive(Debug)]
     struct HeldBox {
-        record: solidcore_record::brep::Brep,
+        brep: scx_brep::Brep,
         mesh: kernel::api::HeldMesh,
         bounds: [[f64; 3]; 2],
         counts: (usize, usize),
@@ -401,8 +407,10 @@ mod tests {
         fn backend(&self) -> kernel::api::BackendId {
             kernel::api::BackendId("held box")
         }
-        fn export(&self) -> Result<kernel::api::Exported, kernel::api::BackendError> {
-            Ok(kernel::api::Exported { record: self.record.clone(), history: None })
+        fn to_scx(&self) -> Option<Result<kernel::api::ScxTakeover, kernel::api::BackendError>> {
+            let faces = self.brep.faces().enumerate().map(|(i, f)| (i as u64, f.id())).collect();
+            let edges = self.brep.edges().enumerate().map(|(i, e)| (i as u64, e.id())).collect();
+            Some(Ok(kernel::api::ScxTakeover { body: self.brep.clone(), faces, edges }))
         }
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -421,7 +429,7 @@ mod tests {
         }
     }
 
-    /// A body [`HeldBox`] holds: a solidcore box's triangles and record, taken once here.
+    /// A body [`HeldBox`] holds: an scx box's triangles and body, taken once here.
     fn held_box(hi: Vec3) -> Body {
         let solid = kernel::box_solid(Vec3::ZERO, hi).unwrap();
         let m = solid.mesh(&kernel::MeshTolerance::chord(0.01)).unwrap();
@@ -437,13 +445,13 @@ mod tests {
             ..Default::default()
         };
         let counts = (solid.face_count(), solid.edge_count());
-        Body::held(Arc::new(HeldBox { record: solid.record().clone(), mesh, bounds: [[0.0; 3], p(hi)], counts }))
+        Body::held(Arc::new(HeldBox { brep: solid.scx().unwrap().clone(), mesh, bounds: [[0.0; 3], p(hi)], counts }))
     }
 
     /// A body another kernel holds is drawn and picked as a window draws and picks a body: its
     /// display mesh (no display plan, so drawn from that mesh), its box and tolerance, whether
-    /// it is closed, and a face and an edge under the pointer. Its kernel answers each, so its
-    /// record is never made.
+    /// it is closed, and a face and an edge under the pointer. Its kernel answers each, so it
+    /// is never handed to scx.
     #[test]
     fn a_body_another_kernel_holds_is_drawn_and_picked_with_no_record() {
         let body = ModelBody::new("Held".into(), held_box(Vec3::new(10., 20., 30.)), 1);
@@ -465,8 +473,8 @@ mod tests {
         let mut near = Vec::new();
         index.segments_near(Vec3::new(0., 0., 100.), d, 0.5, 0., |e, _| near.push(e));
         assert!(!near.is_empty() && near.iter().all(|e| mesh.edge_faces[*e].len() == 2));
-        assert_eq!(body.body.held_record_reads(), Some((false, 0)), "{:?}", kernel::record_reads().sites);
-        // Its face is the record's face of that number, when the record is made later.
+        assert!(body.body.taken().is_none(), "drawn and picked without handing the body to scx");
+        // Its face is scx's face of that number, when the body is handed over later.
         let plane = body.body.planar_face(face as usize).unwrap();
         assert_eq!(plane.x.cross(plane.y), Vec3::Z);
     }
@@ -602,16 +610,16 @@ mod tests {
             let plans: Vec<_> = placed.iter().map(|p| p.display_plan_at(q).unwrap()).collect();
             assert!(source.plan.get(q.index()).unwrap().get().is_some(), "placing plans the definition, in its own cell");
             let own = source.display_plan_at(q).unwrap();
-            let local = own.evaluate_mesh();
+            let local = own.mesh();
             for (m, plan) in [a, b].iter().zip(&plans) {
                 assert!(!Arc::ptr_eq(plan, &own));
-                let moved = plan.evaluate_mesh();
+                let moved = plan.mesh();
                 assert_eq!(moved.triangles, local.triangles);
                 for (p, q) in local.positions.iter().zip(&moved.positions) {
-                    assert!(crate::apply_point(m, *p).dist(*q) < 1e-9, "{p:?} -> {q:?}");
+                    assert!(crate::apply_point(m, sp(*p)).dist(sp(*q)) < 1e-9, "{p:?} -> {q:?}");
                 }
-                for (n, k) in local.normals.iter().zip(&moved.normals) {
-                    assert!(crate::apply_vector(m, *n).dist(*k) < 1e-9);
+                for (n, k) in local.normals.iter().flatten().zip(moved.normals.iter().flatten()) {
+                    assert!(crate::apply_vector(m, sv(*n)).dist(sv(*k)) < 1e-9);
                 }
             }
             for (m, p) in [a, b].iter().zip(&placed) {

@@ -11,8 +11,8 @@
 
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Mesh, UnitVec3};
-use solidcraft_kernel::api::record::Vec3;
-use solidcraft_kernel::api::record::brep::Curve;
+use solidcraft_values::Vec3;
+use scx_curve::Curve;
 use solidcraft_kernel::{Body, FaceSurface};
 
 /// The area of the patch of faces `patch` of `body`, worked out on the surface behind
@@ -109,6 +109,11 @@ const GAUSS4: [(f64, f64); 4] = [
     (0.861_136_311_594_052_6, 0.347_854_845_137_453_8),
 ];
 
+/// A point of scx's as a SolidCraft vector.
+fn v3(p: scx_num::vector3d::Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
 /// Gauss panels along an edge that is neither a line nor a circle.
 const SWEEP_PANELS: usize = 64;
 
@@ -132,26 +137,27 @@ fn edge_sweep(body: &Body, edge: usize, forward: bool, frame: &PlaneFrame, tol: 
         let segment = 0.5 * c.radius * c.radius * (c.angle - c.angle.sin());
         return Some(triangle(a, b) + turn * segment);
     }
-    let e = body.edge_exact(edge)?;
+    let (curve, [t0, t1]) = body.edge_exact(edge)?;
     let e_tolerance = body.edge_tolerance(edge)?;
-    if matches!(e.curve, Curve::Line { .. }) {
-        let c = solidcraft_geom::brep::eval::CurveEval::new(e.parameters()).ok()?;
-        let [t0, t1] = e.interval;
-        let (a, b) = (c.point(t0)?, c.point(t1)?);
+    let point = |t: f64| Some(v3(curve.point(t))).filter(|p| p.is_finite());
+    if matches!(curve, Curve::Line(_)) {
+        let (a, b) = (point(t0)?, point(t1)?);
         let off = |p: Vec3| (p - frame.origin).dot(frame.normal).abs() > tol.max(e_tolerance);
         if off(a) || off(b) {
             return None;
         }
         return Some(if forward { triangle(a, b) } else { triangle(b, a) });
     }
-    let c = solidcraft_geom::brep::eval::CurveEval::new(e.parameters()).ok()?;
-    let [t0, t1] = e.interval;
     let h = (t1 - t0) / SWEEP_PANELS as f64;
     let mut swept = 0.0;
     for panel in 0..SWEEP_PANELS {
         let start = t0 + h * panel as f64;
         for (x, w) in GAUSS4 {
-            let (p, d) = c.derivs(start + 0.5 * h * (x + 1.0))?;
+            let jet = curve.jet::<1>(start + 0.5 * h * (x + 1.0), scx_nurbs::Approach::Above);
+            let (p, d) = (v3(jet.point), Vec3::new(jet.d[0].x, jet.d[0].y, jet.d[0].z));
+            if !(p.is_finite() && d.is_finite()) {
+                return None;
+            }
             if (p - frame.origin).dot(frame.normal).abs() > tol.max(e_tolerance) {
                 return None;
             }
@@ -252,13 +258,11 @@ fn loop_root(loop_of: &[usize], mut edge: usize) -> usize {
 
 /// Whether edge `edge` is a straight line parallel to `axis`.
 fn straight_along(body: &Body, edge: usize, axis: UnitVec3) -> bool {
-    let Some(e) = body.edge_exact(edge) else { return false };
-    if !matches!(e.curve, Curve::Line { .. }) {
+    let Some((curve, [t0, t1])) = body.edge_exact(edge) else { return false };
+    if !matches!(curve, Curve::Line(_)) {
         return false;
     }
-    let Ok(c) = solidcraft_geom::brep::eval::CurveEval::new(e.parameters()) else { return false };
-    let [t0, t1] = e.interval;
-    let (Some(a), Some(b)) = (c.point(t0), c.point(t1)) else { return false };
+    let (a, b) = (v3(curve.point(t0)), v3(curve.point(t1)));
     (b - a).normalized().is_some_and(|d| d.dot(axis.vec()).abs() >= 1.0 - 1e-9)
 }
 

@@ -357,8 +357,10 @@ fn hostile_options_and_points_are_refused() {
     assert!(up.lean(Vec3::ZERO).is_err());
     assert!(up.lean(Vec3::new(f64::NAN, 0.0, 1.0)).is_err());
     assert!(edge(Vec3::Z, Vec3::Z).lean(Vec3::Z).is_err());
-    let in_line = Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [2.0, 0.0, 0.0] };
-    assert_eq!(outward(&in_line, true), None);
+    // Every scx plane has a frame, so no plane has axes in line; a surface that is no plane has
+    // no outward normal here.
+    let cylinder = Surface::Cylinder(scx_surface::Cylinder::new(scx_frame(Vec3::Z, Vec3::X), scx_num::units::Length::from_mm(1.0), scx_num::frame::Sense::Forward).unwrap());
+    assert_eq!(outward(&cylinder, true), None);
     let sides = [edge(Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 0.0))];
     assert!(wall_length(&sides).is_err());
 }
@@ -467,11 +469,12 @@ fn ends_axes_and_planes() {
     assert!(edge(Vec3::ZERO, Vec3::new(0.0, 0.0, -2.0)).lean(Vec3::new(0.0, 0.0, 5.0)).unwrap() <= 1e-9);
     assert!(edge(Vec3::ZERO, Vec3::new(0.0, 0.01, 1.0)).lean(Vec3::Z).unwrap() > 1e-3);
     assert!(edge(Vec3::ZERO, Vec3::new(0.0, 0.0001, 1.0)).lean(Vec3::Z).unwrap() <= 1e-3);
-    let plane = Surface::Plane { origin: [0.0; 3], u_axis: [2.0, 0.0, 0.0], v_axis: [0.0, 3.0, 0.0] };
+    let plane = Surface::Plane(scx_surface::Plane::new(scx_frame(Vec3::Z, Vec3::X)));
     assert!(close3(outward(&plane, true).unwrap(), Vec3::Z));
     // Used against its natural normal by the shell: the other way.
     assert!(close3(outward(&plane, false).unwrap(), -Vec3::Z));
-    let through = Surface::PlaneThrough { origin: [1.0, 1.0, 1.0], u_point: [1.0, 2.0, 1.0], v_point: [2.0, 1.0, 1.0] };
+    // A plane whose x is +y and y is +x: its natural normal is -z.
+    let through = Surface::Plane(scx_surface::Plane::new(scx_frame(-Vec3::Z, Vec3::Y)));
     assert!(close3(outward(&through, true).unwrap(), -Vec3::Z));
     assert_eq!(edge(Vec3::ZERO, Vec3::new(2.0, 4.0, 6.0)).middle(), Vec3::new(1.0, 2.0, 3.0));
     // A wall is as long as its longest side.
@@ -600,4 +603,10 @@ fn a_far_circle_keeps_its_chord_and_a_tangent_one_touches() {
     assert_eq!(touch, Some((4.0, 4.0)));
     assert_eq!(wall_chord(Vec3::new(4.0, 1.0 + 1e-9, 0.0), Vec3::X, 1.0), None);
     assert_eq!(wall_chord(Vec3::X * -far, Vec3::X, 1.0), None);
+}
+
+/// The frame at the origin with z `z` and x `x`.
+fn scx_frame(z: Vec3, x: Vec3) -> scx_num::frame::Frame {
+    let v = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
+    scx_num::frame::Frame::new(scx_num::vector3d::Point3::new(0.0, 0.0, 0.0), v(z), v(x)).unwrap()
 }

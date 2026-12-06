@@ -3,8 +3,9 @@
 //! is the kernel's, through `solidcraft_feature_frames::tube_cope_route`. No display mesh is used.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_feature_frames::tube_cope_route::{self as ops, Refusal, TemplateRefusal};
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Vec2, Vec3};
 
 use crate::{DocError, ModelBody, Result};
 
@@ -32,9 +33,12 @@ impl End {
 }
 
 /// An axis-aligned box, as the kernel gave it.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bounds {
+    #[serde_as(as = "Arr")]
     pub min: Vec3,
+    #[serde_as(as = "Arr")]
     pub max: Vec3,
 }
 
@@ -45,11 +49,16 @@ impl From<ops::Box3> for Bounds {
 }
 
 /// Local datum at an uncoped stock end's section centre; positive station goes into the member.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Terminal {
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
+    #[serde_as(as = "Arr")]
     pub axis: Vec3,
+    #[serde_as(as = "Arr")]
     pub x: Vec3,
+    #[serde_as(as = "Arr")]
     pub y: Vec3,
     pub length: f64,
     /// Conservative bounds of all the other swept path pieces, including their section.
@@ -68,9 +77,12 @@ impl Terminal {
 }
 
 /// A mating member's outside cylinder, the retained cutter of a cope.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cylinder {
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
+    #[serde_as(as = "Arr")]
     pub axis: Vec3,
     pub radius: f64,
     pub length: f64,

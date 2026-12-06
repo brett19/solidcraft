@@ -647,7 +647,7 @@ fn stamp_local(
 mod tests {
     use super::*;
     use crate::{BodyName, Model, Operation, Position, ThreadInfo};
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
 
     type BodySnap = (String, u64, u64, usize, u64, u64, Vec<String>);
     type ResultSnap = (u64, Option<String>, Option<String>, bool);
@@ -672,8 +672,9 @@ mod tests {
     }
 
     fn records_box(origin: Vec3, size: Vec3, name: &str) -> kernel::SharedRecords {
-        let brep = kernel::box_solid(origin, origin + size).unwrap().record().clone();
-        let face_origin = (0..brep.faces.len() as u64).collect();
+        let solid = kernel::box_solid(origin, origin + size).unwrap();
+        let scx = kernel::scx_record_text(&solid).unwrap();
+        let face_origin = (0..solid.face_count() as u64).collect();
         kernel::SharedRecords::new(kernel::ImportRecords::new(
             vec![kernel::RecordBody {
                 name: name.into(),
@@ -683,7 +684,8 @@ mod tests {
                 paint: None,
                 hidden: false,
                 placement: None,
-                brep: Some(brep),
+                brep: None,
+                scx: Some(scx),
                 face_origin,
                 sheet: false,
                 copy_of: None,

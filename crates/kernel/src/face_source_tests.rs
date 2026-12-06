@@ -1,6 +1,6 @@
 use crate::{FaceSource, extrude, transform_matrix};
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 fn assert_exact_planes(body: &crate::Body) {
     let mesh = body.mesh(&crate::MeshTolerance::chord(0.001)).unwrap();
@@ -387,15 +387,16 @@ fn union_with_a_surface_crossing_a_certified_face_keeps_the_circle_it_meets_it_a
     // cone crosses z 10: radius 6 + (10 - 6) * 10 / 100 = 6.4. That circle has two vertices (the
     // split's and the cone's cut edge's), the rim at z 100 one (radius 10); each within its own
     // tolerance.
-    assert!((r.exact_bounds().unwrap().max.z - 100.).abs() <= r.record().tolerance, "{:?}", r.exact_bounds());
+    assert!((r.exact_bounds().unwrap().max.z - 100.).abs() <= r.tolerance(), "{:?}", r.exact_bounds());
     let on = |z: f64, radius: f64| {
-        r.record()
-            .vertices
-            .iter()
-            .filter(|v| (v.point[2] - z).abs() <= v.tolerance && (v.point[0].hypot(v.point[1]) - radius).abs() <= v.tolerance)
+        (0..r.vertex_count())
+            .filter(|&v| {
+                let (p, tol) = (r.vertex_point(v).unwrap(), r.vertex_tolerance(v).unwrap());
+                (p.z - z).abs() <= tol && (p.x.hypot(p.y) - radius).abs() <= tol
+            })
             .count()
     };
-    assert_eq!((on(10., 6.4), on(100., 10.)), (2, 1), "{:?}", r.record().vertices);
+    assert_eq!((on(10., 6.4), on(100., 10.)), (2, 1));
 }
 
 #[test]

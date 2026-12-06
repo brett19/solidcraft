@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use solidcraft_doc::{EmbossFace, FeatureKind, PlaneRef, apply_point, apply_vector, mat_inverse, mat_mul};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Plane;
+use solidcraft_values::Plane;
 
 use crate::params::{bad, name_or_id_values};
 use crate::schema::component::{MoveSketchesToPartsResult, SketchKeptInPlace, SketchMovedToPart};

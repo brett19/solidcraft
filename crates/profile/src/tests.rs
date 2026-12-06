@@ -196,9 +196,9 @@ fn a_panic_inside_a_span_still_closes_it() {
 
 #[test]
 fn interned_names_are_kept_and_bounded() {
-    let a = intern("smlib_boolean");
-    assert!(std::ptr::eq(a, intern("smlib_boolean")));
-    assert_eq!(a, "smlib_boolean");
+    let a = intern("kernel_boolean");
+    assert!(std::ptr::eq(a, intern("kernel_boolean")));
+    assert_eq!(a, "kernel_boolean");
 }
 
 /// #22473: a span's arguments reach its trace event's `args`, so a trace says which part a span

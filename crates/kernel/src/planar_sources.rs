@@ -2,42 +2,29 @@
 //! No tessellated face names, centroids, or nearest-plane choices are used.
 use super::{Body, FaceSource};
 use crate::{KernelError, Result, guard};
-use solidcore_record::brep::{self, Surface};
-use solidcore_record::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The oriented plane each face of `body` lies on (in face order), from its record: the
-/// surface's plane, its normal turned with the face; none for a face on any other surface.
+/// The oriented plane each face of `body` lies on (in face order): the surface's plane, its
+/// normal turned with the face; none for a face on any other surface.
 pub(super) fn actual_planes(body: &Body) -> Result<Vec<Option<Plane>>> {
-    let record = body.kernel_record();
-    let mut forward = vec![true; record.faces.len()];
-    for shell in &record.shells {
-        if let brep::Shell::Faces { faces, .. } = shell {
-            for o in faces {
-                if let Some(f) = forward.get_mut(o.face as usize) {
-                    *f = o.forward;
-                }
-            }
-        }
-    }
-    let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
-    Ok(record
-        .faces
-        .iter()
-        .zip(forward)
-        .map(|(face, forward)| {
-            let (o, u, w) = match face.surface {
-                Surface::Plane { origin, u_axis, v_axis } => (v(origin), v(u_axis), v(v_axis)),
-                Surface::PlaneThrough { origin, u_point, v_point } => (v(origin), v(u_point) - v(origin), v(v_point) - v(origin)),
-                _ => return None,
-            };
+    let brep = body.scx()?;
+    let v = |p: scx_num::vector3d::Vec3| Vec3::new(p.x, p.y, p.z);
+    Ok(brep
+        .faces()
+        .enumerate()
+        .map(|(i, face)| {
+            let scx_surface::Surface::Plane(p) = face.surface() else { return None };
+            let f = p.frame();
+            let o = f.origin();
+            let (o, u, w) = (Vec3::new(o.x, o.y, o.z), v(*f.x()), v(*f.y()));
             if !o.is_finite() || !u.is_finite() || !w.is_finite() || u.cross(w).len() <= u.len() * w.len() * 1e-8 {
                 return None;
             }
             // A reversed face faces against its surface's normal.
-            if forward { Plane::new(o, u, w) } else { Plane::new(o, w, u) }
+            if body.face_forward(i) { Plane::new(o, u, w) } else { Plane::new(o, w, u) }
         })
         .collect())
 }
@@ -515,52 +502,31 @@ mod tests {
     use super::*;
     use crate::{box_solid, fillet, shell, transform_matrix};
 
-    /// The corner points of face `i` of `b`, from its record.
-    fn face_points(b: &Body, i: usize) -> Vec<Vec3> {
-        let record = b.record();
-        let mut out = Vec::new();
-        for l in &record.faces[i].loops {
-            match l {
-                brep::Loop::Edges { edges } => {
-                    for e in edges {
-                        for v in record.edges[e.edge as usize].vertices {
-                            let p = record.vertices[v as usize].point;
-                            out.push(Vec3::new(p[0], p[1], p[2]));
-                        }
-                    }
-                }
-                brep::Loop::Vertex { vertex } => {
-                    let p = record.vertices[*vertex as usize].point;
-                    out.push(Vec3::new(p[0], p[1], p[2]));
-                }
-            }
-        }
-        out
-    }
-
-    /// The edges of face `i` of `b` as their end points, from its record.
+    /// The ends of each edge of face `i` of `b`, in its loops' order.
     fn face_edges(b: &Body, i: usize) -> Vec<(Vec3, Vec3)> {
-        let record = b.record();
-        let at = |v: u32| {
-            let p = record.vertices[v as usize].point;
-            Vec3::new(p[0], p[1], p[2])
-        };
-        record.faces[i]
-            .loops
-            .iter()
-            .flat_map(|l| match l {
-                brep::Loop::Edges { edges } => edges.iter().map(|e| record.edges[e.edge as usize].vertices).map(|[a, b]| (at(a), at(b))).collect(),
-                brep::Loop::Vertex { .. } => Vec::new(),
+        let brep = b.scx().unwrap();
+        let at = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+        brep.face(b.face_id(i).unwrap())
+            .unwrap()
+            .uses()
+            .map(|u| {
+                let e = brep.edge(u.record().edge).unwrap();
+                (at(e.start().point()), at(e.end().point()))
             })
             .collect()
+    }
+
+    /// The corner points of face `i` of `b`.
+    fn face_points(b: &Body, i: usize) -> Vec<Vec3> {
+        face_edges(b, i).into_iter().flat_map(|(a, b)| [a, b]).collect()
     }
 
     /// One body holding `a` and `b` side by side (their records' shells together, `b` wholly
     /// beyond `a` along x), each face's source that of the face of its own operand on the same
     /// plane (none from `b` when `b_sources` is false).
     fn side_by_side(a: &Body, b: &Body, b_sources: bool) -> Body {
-        let part = brep::part::compound(&[a.record(), b.record()]).unwrap();
-        let mut combined = Body::from_record(part.brep).unwrap();
+        let (both, _) = scx_brep::compound(&[a.scx().unwrap(), b.scx().unwrap()], &scx_brep::Document::default()).unwrap();
+        let mut combined = Body::of_brep(both);
         let planes = |x: &Body| actual_planes(x).unwrap();
         let (pa, pb, pc) = (planes(a), planes(b), planes(&combined));
         let a_right = a.outline_bounds().max.x;
@@ -666,7 +632,7 @@ mod tests {
     /// the top cap's source, every bottom face the bottom cap's, however many there are.
     #[test]
     fn many_coplanar_pieces_of_a_holed_plate_all_keep_their_cap_source() {
-        use solidcore_record::{Loop2, Region2, Vec2};
+        use solidcraft_values::{Loop2, Region2, Vec2};
         let holes: Vec<Loop2> =
             (0..60).flat_map(|k| (0..5).map(move |r| Loop2::circle(Vec2::new(10. + 10. * k as f64, 5. + 10. * r as f64), 1.))).collect();
         let outer = Loop2::polygon(&[Vec2::new(0., 0.), Vec2::new(610., 0.), Vec2::new(610., 50.), Vec2::new(0., 50.)]);
@@ -888,7 +854,7 @@ mod tests {
 
     #[test]
     fn pocket_cut_removes_internal_wall_faces_in_actual_topology() {
-        use solidcore_record::{Loop2, Region2, Vec2};
+        use solidcraft_values::{Loop2, Region2, Vec2};
         let region = Region2 {
             outer: Loop2::polygon(&[Vec2::new(-30., -27.), Vec2::new(30., -27.), Vec2::new(30., 27.), Vec2::new(-30., 27.)]),
             holes: vec![],

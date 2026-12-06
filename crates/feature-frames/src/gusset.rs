@@ -8,8 +8,8 @@
 //! Piegl and Tiller, The NURBS Book, sections 1.4 and 7.3.
 //! Deviations: no upstream counterpart. Extent recursion is bounded to 24 halvings.
 
-use cad_values::{Loop2, MAX_BEZIER_DEGREE, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, MAX_BEZIER_DEGREE, Plane, Region2, Seg2, Vec2, Vec3};
 
 /// Exact material in the source face frame, and its placement in the author frame: the record's
 /// support ([`crate::frame_data::SupportData`]).

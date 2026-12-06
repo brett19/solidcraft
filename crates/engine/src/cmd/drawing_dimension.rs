@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_doc::drawing::dimension::{
     Candidate, DEFAULT_DECIMALS, Dimension, DimensionKind, ModelEdge, ModelFace, ModelPoint, Reference, Resolved, SetKind, Silhouette, Status,
     TextPlace, check_chain_length, check_set_targets,
@@ -19,6 +18,7 @@ use solidcraft_doc::drawing::measure::{LinearDirection, Reading};
 use solidcraft_doc::drawing::{ByNumber, Drawing, kept_by_number};
 use solidcraft_doc::ids;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Vec2, Vec3};
 
 use solidcraft_geom::paper::Scene;
 use solidcraft_sketch::PaperFonts;

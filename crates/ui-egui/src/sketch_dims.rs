@@ -8,11 +8,11 @@
 use crate::ui_kit::{Container, Surface};
 use egui::{Pos2, vec2};
 use serde_json::{Value, json};
-use solidcore_record::Vec2;
 use solidcraft_engine::doc::Document;
 use solidcraft_engine::doc::expr::{Kind as ValueKind, definition};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_kernel::planar as arcs;
+use solidcraft_values::Vec2;
 
 use crate::SolveApp;
 use crate::tools::Tool;

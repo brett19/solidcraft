@@ -9,7 +9,7 @@ use crate::scan_frame::{
     self, Frame3D as CoreFrame3D, PlaneFit as CorePlaneFit, Point3, ProjectedOrigin as CoreProjectedOrigin, Result,
     RigidAlignment as CoreRigidAlignment,
 };
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 
 /// Default geometric tolerance (mm) for plane planarity and direction degeneracy checks.
 pub const DEFAULT_TOL: f64 = 1e-6;

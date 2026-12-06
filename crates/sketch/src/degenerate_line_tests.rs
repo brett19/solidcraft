@@ -8,7 +8,7 @@
 //! constraint manifold, and the rank analysis may not hide `l1`'s coupling below its tolerance.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::{Analysis, ConstraintKind, Hold, Sketch, move_point_towards, solve_with};
 

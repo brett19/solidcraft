@@ -19,11 +19,11 @@ use std::rc::Rc;
 use std::thread::LocalKey;
 
 use serde_json::{Value, json};
-use solidcraft_engine::doc::thread_forms::{self as threads, ClassLimitsMm, ScrewThread, SteepFlank, ThreadHand, ThreadTip};
+use solidcraft_engine::doc::thread_forms::{self as threads, ClassLimitsMm, ScrewThread, SteepFlank, ThreadHand, ThreadItem, ThreadTip};
 use solidcraft_engine::doc::{Document, Expr, Feature, FeatureKind, ThreadLimit, ThreadRunout};
 use solidcraft_engine::{Sel, Session};
 use solidcraft_kernel::threads as kernel_threads;
-use solidcraft_kernel::threads::{CatalogueItem, CustomProfile, ThreadGroup, ThreadItem, ThreadProfile, ThreadSide, ThreadUnit, TipStandard};
+use solidcraft_kernel::threads::{CustomProfile, ThreadGroup, ThreadProfile, ThreadSide, ThreadUnit, TipStandard};
 
 use crate::dialogs::{Dialog, HoleOpts, Kind, edge_sel, face_sel, object_point, plane_sel, put};
 use crate::selection::{Accept, EDGES, FACES, PLANES, SelInput};
@@ -100,9 +100,49 @@ struct Drill {
     inch: bool,
 }
 
+/// The sides of a series' threads, as the catalogue gives them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sides {
+    external: bool,
+    internal: bool,
+}
+
+/// A series' entry in the thread catalogue, as the dialogs read it: the series as a design saves
+/// it, and the catalogue's facts of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CatalogueItem {
+    item: ThreadItem,
+    group: ThreadGroup,
+    name: &'static str,
+    group_name: &'static str,
+    sides: Sides,
+    unit: ThreadUnit,
+    profile: ThreadProfile,
+    off_list_sizes: bool,
+    tip: Option<TipStandard>,
+}
+
+impl CatalogueItem {
+    fn of(item: ThreadItem) -> CatalogueItem {
+        let c = kernel_threads::item(item.scx());
+        let sides = c.sides();
+        CatalogueItem {
+            item,
+            group: c.group(),
+            name: c.name(),
+            group_name: c.group().name(),
+            sides: Sides { external: sides.external, internal: sides.internal },
+            unit: c.unit(),
+            profile: c.form().profile,
+            off_list_sizes: c.off_list_sizes(),
+            tip: c.tip(),
+        }
+    }
+}
+
 /// Every series of the thread catalogue, in its order, with its group.
 fn catalogue() -> Rc<[CatalogueItem]> {
-    kept(&CATALOGUE, 1, (), |_| kernel_threads::items().into())
+    kept(&CATALOGUE, 1, (), |_| kernel_threads::items().into_iter().map(|c| CatalogueItem::of(ThreadItem::of_scx(c))).collect())
 }
 
 /// The group of the catalogue a series stands in.
@@ -114,7 +154,7 @@ fn group_of(series: ThreadItem) -> Option<ThreadGroup> {
 /// it has threads on, the unit of its standard, the kind of its sizes' profile, whether it reads
 /// sizes off its lists, and the standard that gives its chamfered tip's depth.
 fn entry(series: ThreadItem) -> CatalogueItem {
-    kept(&ENTRIES, KEPT_SERIES, series, |&series| kernel_threads::item(series))
+    kept(&ENTRIES, KEPT_SERIES, series, |&series| CatalogueItem::of(series))
 }
 
 /// The side a hole (`internal`) or a shaft takes a thread on.
@@ -139,7 +179,7 @@ fn profile_of(designation: &str) -> Option<ThreadProfile> {
     if text.is_empty() {
         return None;
     }
-    kept(&PROFILES, KEPT, text.to_string(), |text| kernel_threads::find(text).ok().map(|t| t.form.profile))
+    kept(&PROFILES, KEPT, text.to_string(), |text| kernel_threads::find(text).ok().map(|t| t.form().profile))
 }
 
 /// The sizes of a series by their designations as a hole (`internal`) or a shaft takes them, in
@@ -147,7 +187,7 @@ fn profile_of(designation: &str) -> Option<ThreadProfile> {
 /// sizing picks from. ISO 7-1's series lists its R threads for a shaft and, for a hole, each
 /// size's Rc (taper) and then its Rp (parallel).
 fn sizes(series: ThreadItem, internal: bool) -> Rc<[String]> {
-    kept(&SIZES, KEPT_SERIES, (series, internal), |&(series, internal)| kernel_threads::designations_on(series, side_of(internal)).into())
+    kept(&SIZES, KEPT_SERIES, (series, internal), |&(series, internal)| kernel_threads::designations_on(series.scx(), side_of(internal)).into())
 }
 
 /// Each size of [`sizes`] with its major diameter and pitch: the example size, and the pitch a
@@ -399,7 +439,7 @@ impl HoleThreadDraft {
             let d = doc.eval(&self.diameter, solidcraft_engine::doc::expr::Kind::Length).map_err(|e| format!("nominal diameter: {e}"))?;
             let p = doc.eval(&self.pitch, solidcraft_engine::doc::expr::Kind::Length).map_err(|e| format!("pitch: {e}"))?;
             let refused = "use a positive nominal diameter and a pitch smaller than it";
-            let text = kernel_threads::write_size(self.series, d, p).map_err(|_| refused)?;
+            let text = kernel_threads::write_size(self.series.scx(), d, p).map_err(|_| refused)?;
             thread(&text).ok_or(refused)?;
             Ok(text)
         };
@@ -694,6 +734,13 @@ fn trimmed(mm: f64) -> String {
 /// service holds it to, without trailing zeros (`1.500001`, `47.5`): what the Custom series' rows
 /// hold when a designation fills them ([`CustomRows::of`]), so that a row left as it is makes the
 /// same number again. Numbers that are only shown keep four places ([`trimmed`]).
+/// An angle in degrees as millionths of a degree, as a custom V profile holds it; none for one
+/// that is not finite or does not fit.
+fn millionths(degrees: f64) -> Option<u32> {
+    let m = (degrees * 1e6).round();
+    (m.is_finite() && m >= 0.0 && m <= f64::from(u32::MAX)).then_some(m as u32)
+}
+
 fn six_places(value: f64) -> String {
     let text = format!("{value:.6}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -874,14 +921,14 @@ impl Options {
 /// makes a custom thread of (`Custom <symbol><d>x<P>`, a V's `Custom <d>x<P>x<angle>`), a V at
 /// an angle last, its included angle the Angle row's.
 const CUSTOM_PROFILES: &[(&str, CustomProfile)] = &[
-    ("thread.profile.v60", CustomProfile::V(60.0)),
-    ("thread.profile.v55", CustomProfile::V(55.0)),
+    ("thread.profile.v60", CustomProfile::V(60_000_000)),
+    ("thread.profile.v55", CustomProfile::V(55_000_000)),
     ("thread.profile.trapezoidal", CustomProfile::Trapezoidal),
     ("thread.profile.acme", CustomProfile::Acme),
     ("thread.profile.buttress_3_30", CustomProfile::MetricButtress),
     ("thread.profile.buttress_7_45", CustomProfile::InchButtress),
     ("thread.profile.square", CustomProfile::Square),
-    ("thread.profile.v_angle", CustomProfile::V(60.0)),
+    ("thread.profile.v_angle", CustomProfile::V(60_000_000)),
 ];
 /// The Profile choice of a V at an angle, [`CUSTOM_PROFILES`]' last.
 const V_AT_AN_ANGLE: usize = 7;
@@ -944,12 +991,11 @@ impl CustomRows {
     fn of(designation: &str) -> Option<CustomRows> {
         let (profile, diameter, pitch) = threads::custom_parts(designation)?;
         let listed = |choice: &CustomProfile| match (*choice, profile) {
-            (CustomProfile::V(a), CustomProfile::V(b)) => (a - b).abs() < 1e-9,
             (a, b) => a == b,
         };
         let index = CUSTOM_PROFILES.iter().take(V_AT_AN_ANGLE).position(|(_, choice)| listed(choice)).unwrap_or(V_AT_AN_ANGLE);
         let angle = match profile {
-            CustomProfile::V(a) if index == V_AT_AN_ANGLE => format!("{} deg", six_places(a)),
+            CustomProfile::V(a) if index == V_AT_AN_ANGLE => format!("{} deg", six_places(f64::from(a) / 1e6)),
             _ => V_ANGLE.into(),
         };
         Some(CustomRows {
@@ -1000,9 +1046,15 @@ impl CustomRows {
             doc.eval(&doc.with_design_unit(text.trim(), kind), kind)
                 .map_err(|e| solidcraft_ui_text::format("thread.custom_row_error", &[("row", tr_by_id(row)), ("why", &e.to_string())]))
         };
-        let chosen = CUSTOM_PROFILES.get(self.profile).map_or(CustomProfile::V(60.0), |(_, profile)| *profile);
-        let profile =
-            if self.profile == V_AT_AN_ANGLE { CustomProfile::V(value("thread.angle", &self.angle, Quantity::Angle)?.to_degrees()) } else { chosen };
+        let chosen = CUSTOM_PROFILES.get(self.profile).map_or(CustomProfile::V(60_000_000), |(_, profile)| *profile);
+        let profile = if self.profile == V_AT_AN_ANGLE {
+            let degrees = value("thread.angle", &self.angle, Quantity::Angle)?.to_degrees();
+            CustomProfile::V(millionths(degrees).ok_or_else(|| {
+                solidcraft_ui_text::format("thread.custom_row_error", &[("row", tr_by_id("thread.angle")), ("why", "the angle is out of range")])
+            })?)
+        } else {
+            chosen
+        };
         let diameter = value("thread.diameter", &self.diameter, Quantity::Length)?;
         let pitch = value("thread.pitch", &self.pitch, Quantity::Length)?;
         threads::custom_designation(profile, diameter, pitch)
@@ -1024,7 +1076,7 @@ fn example(series: ThreadItem, internal: bool) -> String {
 /// (`spell`): a class typed stays through a new size that takes it.
 fn with_written(typed: &str, size: &str) -> String {
     let Some(old) = thread(typed) else { return size.to_string() };
-    let class = old.class.as_deref().filter(|class| thread(size).is_some_and(|new| new.classes.iter().any(|c| c.name == *class)));
+    let class = old.class.as_deref().filter(|class| thread(size).is_some_and(|new| new.classes.iter().any(|c| c.name() == *class)));
     kernel_threads::spell(size, class, old.left_hand).ok().filter(|kept| thread(kept).is_some()).unwrap_or_else(|| size.to_string())
 }
 
@@ -1037,8 +1089,8 @@ fn change_series(designation: &mut String, suggested: &mut Option<String>, to: T
     *suggested = None;
     let keep = (!automatic).then(|| thread(designation)).flatten().and_then(|now| {
         let on_side = sizes(to, internal == Some(true));
-        let at_major = kernel_threads::sizes_at(to, now.major_diameter);
-        kernel_threads::size_of(to, now.major_diameter, now.pitch).into_iter().chain(at_major).find(|size| on_side.contains(size))
+        let at_major = kernel_threads::sizes_at(to.scx(), now.major_diameter);
+        kernel_threads::size_of(to.scx(), now.major_diameter, now.pitch).into_iter().chain(at_major).find(|size| on_side.contains(size))
     });
     match keep {
         Some(size) => {
@@ -1414,7 +1466,7 @@ fn size_labels<'a>(listed: &'a [String], typed: &'a str, read: Option<&str>, cus
 /// nor for text the service does not read.
 fn class_rows(host: &mut impl ToolBody, designation: &str, class: &mut Option<String>, internal: bool) {
     let Some(t) = thread(designation) else { return };
-    if t.class.is_some() || class.as_deref().is_some_and(|c| !t.classes.iter().any(|x| x.name == c)) {
+    if t.class.is_some() || class.as_deref().is_some_and(|c| !t.classes.iter().any(|x| x.name() == c)) {
         *class = None;
     }
     let offered = t.classes_on(internal);
@@ -1715,9 +1767,9 @@ mod contribution_tests {
         dialogs::{Dialog, Kind, apply_commands},
     };
     use serde_json::json;
-    use solidcore_record::Vec3;
     use solidcraft_engine::geom::MeshGeom;
     use solidcraft_engine::{Sel, Session};
+    use solidcraft_values::Vec3;
     fn hole() -> (SolveApp, Dialog) {
         let mut app = SolveApp::new(Session::default(), Services::default());
         app.run("solid.box", json!({"length":20,"width":20,"height":10,"body_name":"Plate"})).unwrap();
@@ -2135,7 +2187,7 @@ mod contribution_tests {
 
     /// A tapped hole's size of an ISO metric diameter and pitch, as the thread service writes it.
     fn designation(diameter: f64, pitch: f64) -> String {
-        kernel_threads::write_size(ThreadItem::IsoMetricCoarse, diameter, pitch).unwrap()
+        kernel_threads::write_size(ThreadItem::IsoMetricCoarse.scx(), diameter, pitch).unwrap()
     }
 
     #[test]

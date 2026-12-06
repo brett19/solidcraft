@@ -6,8 +6,7 @@
 
 use std::f64::consts::PI;
 
-use solidcore_record::{Loop2, Plane, Seg2, Vec2, Vec3};
-use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Seg2, Vec2, Vec3};
 
 use crate::{KernelError, PathSeg, loft, loft_along_centerline, measure};
 
@@ -32,17 +31,14 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
     (a - b).abs() <= rel * b.abs()
 }
 
-/// How far `p` is from the nearest face's surface of the body.
+/// How far `p` is from the nearest face of the body.
 fn off(b: &crate::Body, p: Vec3) -> f64 {
-    b.record()
-        .faces
-        .iter()
-        .filter_map(|f| {
-            let s = solidcraft_geom::brep::eval::SurfaceEval::new(&f.surface).ok()?;
-            let uv = s.project(p, None, f64::INFINITY)?;
-            Some(s.point(uv)?.dist(p))
-        })
-        .fold(f64::INFINITY, f64::min)
+    let body = b.scx().unwrap();
+    let faces: Vec<scx_brep::FaceId> = body.faces().map(|f| f.id()).collect();
+    let mut budget = scx_num::budget::Budget::unlimited();
+    let stop = scx_num::budget::Stop::new();
+    let near = scx_bodyq::closest_to_point(body, &faces, &[], crate::loft_shape::xp(p), &mut budget, &stop).unwrap();
+    near.map_or(f64::INFINITY, |n| n.distance.mm())
 }
 
 /// Circles of radius 5 at the two ends of a quarter circle of radius 20, each square to it:

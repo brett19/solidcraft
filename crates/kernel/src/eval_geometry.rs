@@ -1,73 +1,90 @@
-//! Exact read adapters over canonical B-rep records.
+//! Exact read adapters over scx bodies: an edge's curve and a face's surface and trims, as scx
+//! holds them.
 use crate::{Body, KernelError, Result};
 
 mod trim_orientation;
-use solidcore_ops::eval_curve::ExactCurve;
-use solidcore_record::Vec3;
-use solidcore_record::brep::{self as b, Curve, Loop};
-use solidcraft_geom::{
-    brep::eval::CurveEval,
-    prelude::*,
-    tess::{EvalCurve, EvalSurface},
-};
+use std::sync::Arc;
+
+use scx_brep::{Brep, EdgeShape, FaceId, UseGeom};
+use scx_curve::Curve;
+use scx_nurbs::{Approach, NurbsCurve};
+use scx_num::budget::Budget;
+use scx_num::extent1d::Extent1d;
+use scx_num::frame::Sense;
+use scx_num::vector2d::Point2;
+use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
+
+/// The work one exact read may do (scx's budget units).
+const WORK: u64 = 1 << 28;
+
+fn v3(p: scx_num::vector3d::Vec3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
 
 /// An exact edge and its oriented original parameter interval.
 #[derive(Clone, Debug)]
 pub struct CurveGeometry {
-    /// A rational shape representation for control hulls. Its parameter may differ
-    /// from an analytic record's angle. Use at() for positions and derivatives.
-    pub curve: EvalCurve,
+    /// The edge's curve. Use at() for positions and derivatives.
+    pub curve: Curve,
     pub range: [f64; 2],
+    /// The curve's NURBS form over the edge's interval, for control hulls and sampling.
+    form: Arc<NurbsCurve<3>>,
+    controls: Vec<[f64; 4]>,
+    /// `range` on the form's parameter.
     shape_range: [f64; 2],
-    exact: ExactCurve,
-    intersection: bool,
     breaks: Vec<f64>,
 }
 impl CurveGeometry {
     pub fn control_points(&self) -> Option<&[[f64; 4]]> {
-        (!self.intersection).then_some(self.curve.ctrl.as_slice())
+        Some(self.controls.as_slice())
     }
     pub fn is_linear(&self) -> bool {
-        self.exact.is_linear()
+        let [a, b] = self.range;
+        Extent1d::new(a.min(b), a.max(b)).is_some_and(|iv| self.curve.line_within(iv, 1e-12 * (1.0 + iv.max().abs())).is_some())
     }
     pub fn parameter_breaks(&self) -> &[f64] {
         &self.breaks
     }
     /// Position and derivative with respect to normalized interval 0..1.
     pub fn at(&self, fraction: f64) -> Option<(Vec3, Vec3)> {
-        self.exact.at(self.range, fraction)
+        let [a, b] = self.range;
+        let t = a + fraction * (b - a);
+        let j = self.curve.jet::<1>(t, if b >= a { Approach::Above } else { Approach::Below });
+        let (p, d) = (Vec3::new(j.point.x, j.point.y, j.point.z), v3(*j.d.first()?) * (b - a));
+        (p.is_finite() && d.is_finite()).then_some((p, d))
     }
 
-    /// A bounded polygon of this exact edge, with certified chord deviation.
+    /// A bounded polygon of this exact edge, with certified chord deviation
+    /// (`scx_forms::curves::chord_samples`).
     pub fn path_samples(&self, tolerance: f64, limit: usize) -> Result<Vec<Vec3>> {
-        if self.intersection {
-            return Err(invalid("cannot certify path sampling on a traced surface intersection"));
-        }
-        crate::form_curves::chord_samples(self.curve.degree, &self.curve.knots, &self.curve.ctrl, self.shape_range, tolerance, limit)
+        scx_forms::curves::chord_samples(&self.form, self.shape_range, tolerance, limit)
+            .map(|points| points.into_iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect())
             .ok_or_else(|| invalid("could not bound pipe path sampling within the tolerance and work budget"))
     }
 
-    /// Construct the exact tensor between two translated copies of this spline edge.
+    /// Construct the exact tensor between two translated copies of this spline edge
+    /// (`scx_forms::curves::swept_controls`, then `scx_make::nurbs_sheet`).
     pub fn planar_wall_strip(&self, offsets: [Vec3; 2], work: &mut usize) -> Result<Body> {
-        use solidcraft_geom::bspline::{HPoint, NurbsSurface};
-        if self.intersection {
-            return Err(invalid("unsupported exact planar Form boundary"));
-        }
-        let (knots, controls) =
-            crate::form_curves::swept_controls(self.curve.degree, &self.curve.knots, &self.curve.ctrl, self.shape_range, offsets, work)
-                .ok_or_else(|| invalid("could not construct the exact planar Form boundary within its control budget"))?;
-        let controls = controls.into_iter().map(|[x, y, z, w]| HPoint { x, y, z, w }).collect();
-        let surface = NurbsSurface::from_homogeneous([self.curve.degree, 1], [knots, vec![0., 0., 1., 1.]], controls).map_err(invalid)?;
-        crate::nurbs_sheet(&surface)
+        let [a, b] = self.shape_range;
+        let mut budget = Budget::new(u64::try_from(*work).unwrap_or(u64::MAX));
+        let offsets = offsets.map(|v| scx_num::vector3d::Vec3::new(v.x, v.y, v.z));
+        let surface = scx_forms::curves::swept_controls(&self.form, [a.min(b), a.max(b)], offsets, &mut budget).map_err(invalid);
+        *work = usize::try_from(budget.remaining()).unwrap_or(usize::MAX);
+        let surface = surface?;
+        let made = crate::scx::with_cx(|cx| scx_make::nurbs_sheet(surface, None, cx)).map_err(invalid)?;
+        Ok(Body::of_scx(crate::scx::ScxBody::hold(made.body)))
     }
 }
-/// A face's exact evaluator, trim loops in natural surface order, and shell sense.
+/// A face's exact surface, trim loops (outer first) and shell sense.
 #[derive(Clone, Debug)]
 pub struct FaceGeometry {
-    pub surface: EvalSurface,
+    pub surface: scx_surface::Surface,
     pub loops: Vec<Vec<CurveGeometry>>,
     pub outer: usize,
     pub outward: bool,
+    body: Arc<Brep>,
+    face: FaceId,
 }
 impl FaceGeometry {
     pub fn parameters(&self, point: Vec3, near: Option<[f64; 2]>, tolerance: f64) -> Result<[f64; 2]> {
@@ -78,30 +95,32 @@ impl FaceGeometry {
         {
             return Err(invalid("surface parameters require finite points and a tolerance in 1e-9..1 mm"));
         }
-        solidcore_ops::face_surface::chart_parameters(&self.surface, point, near, tolerance)
+        let stop = crate::scx::call_stop();
+        let mut budget = Budget::new(WORK);
+        let p = crate::scx::point([point.x, point.y, point.z]);
+        scx_bodyq::chart_parameters(&self.body, self.face, p, near.map(|[u, v]| Point2::new(u, v)), tolerance, &mut budget, &stop)
+            .map_err(invalid)?
+            .map(|uv| [uv.x, uv.y])
             .ok_or_else(|| invalid("point cannot be resolved within the exact face surface tolerance"))
     }
 }
 /// Report which guide points come within tolerance of the actual trimmed
-/// material of this body. The kernel prepares the trimmed faces in one batch.
+/// material of this body (`scx_bodyq::closest_to_point` over every face).
 pub fn trimmed_guides(body: &Body, points: &[Vec3], tolerance: f64) -> Result<Vec<bool>> {
     if points.is_empty() {
         return Ok(Vec::new());
     }
-    let form = body.ops_body().ok_or_else(|| invalid("could not read the native trimmed face geometry"))?;
-    let (body, order) = &*form;
-    let xyz: Vec<_> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let distances = body.face_distances_within(order, &xyz, tolerance).map_err(invalid)?;
-    let mut covered = vec![false; points.len()];
-    for face in distances {
-        if face.len() != covered.len() {
-            return Err(invalid("incomplete trimmed face distances"));
-        }
-        for (seen, distance) in covered.iter_mut().zip(face) {
-            *seen |= distance.is_some_and(|d| d.is_finite() && d <= tolerance);
-        }
-    }
-    Ok(covered)
+    let held = body.scx_held()?;
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    points
+        .iter()
+        .map(|p| {
+            let near = scx_bodyq::closest_to_point(held.brep(), &held.ids().faces, &[], crate::scx::point([p.x, p.y, p.z]), &mut budget, &stop)
+                .map_err(invalid)?;
+            Ok(near.is_some_and(|n| n.distance.mm().is_finite() && n.distance.mm() <= tolerance))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -112,192 +131,147 @@ pub struct BoundaryEdge {
 fn invalid(why: impl std::fmt::Display) -> KernelError {
     KernelError::Invalid(why.to_string())
 }
-fn selected(body: &Body, face: usize) -> Result<&b::Face> {
+/// Face `face` of `body`, refused past the trim budget.
+fn selected(body: &Body, face: usize) -> Result<(&crate::scx::ScxBody, scx_brep::Face<'_>)> {
     body.require_brep("read exact face geometry")?;
-    let face = body.record().faces.get(face).ok_or_else(|| invalid("face index is outside the body"))?;
-    if face.loops.is_empty()
-        || face.loops.len() > 64
-        || face
-            .loops
-            .iter()
-            .map(|l| match l {
-                Loop::Edges { edges } => edges.len(),
-                _ => 0,
-            })
-            .sum::<usize>()
-            > 1024
-    {
+    let held = body.scx_held()?;
+    let id = held.ids().faces.get(face).copied().ok_or_else(|| invalid("face index is outside the body"))?;
+    let f = held.brep().face(id).ok_or_else(|| invalid("face index is outside the body"))?;
+    if f.loops().len() == 0 || f.loops().len() > 64 || f.uses().count() > 1024 {
         return Err(KernelError::TooLarge("face trim geometry budget exceeded".into()));
     }
-    Ok(face)
+    Ok((held, f))
 }
 pub fn face_boundaries(body: &Body, face: usize) -> Result<Vec<Vec<BoundaryEdge>>> {
-    let source = selected(body, face)?;
+    let (held, source) = selected(body, face)?;
     if body.face_count() > 100_000 || body.edge_count() > 100_000 {
         return Err(KernelError::TooLarge("boundary adjacency budget exceeded".into()));
     }
-    source
-        .loops
-        .iter()
+    let ids = held.ids();
+    Ok(source
+        .loops()
         .map(|wire| {
-            let Loop::Edges { edges } = wire else { return Ok(Vec::new()) };
-            edges
-                .iter()
-                .map(|use_| {
-                    let edge = body.record().edges.get(use_.edge as usize).ok_or_else(|| invalid("missing boundary edge record"))?;
-                    let neighbors: std::collections::BTreeSet<_> = edge.uses.iter().map(|u| u.face as usize).filter(|&i| i != face).collect();
+            wire.uses()
+                .filter(|u| matches!(u.geom(), UseGeom::Pcurve { .. }))
+                .filter_map(|u| {
+                    let edge = u.edge();
+                    let index = ids.edge_index(edge.id())?;
+                    let neighbors: std::collections::BTreeSet<_> =
+                        edge.fins().filter_map(|f| ids.face_index(f.face)).filter(|&i| i != face).collect();
                     let neighbor = if neighbors.len() == 1 { neighbors.first().copied() } else { None };
-                    Ok(BoundaryEdge { edge: use_.edge as usize, neighbor })
+                    Some(BoundaryEdge { edge: index, neighbor })
                 })
                 .collect()
         })
-        .collect()
+        .collect())
 }
-fn shape(source: &Curve, interval: [f64; 2]) -> Result<(EvalCurve, [f64; 2])> {
-    match CurveEval::new(source).map_err(invalid)? {
-        CurveEval::Spline(curve) => Ok((curve, interval)),
-        CurveEval::Polyline(points) => {
-            if points.len() < 2 {
-                return Err(invalid("polyline needs two points"));
-            }
-            let last = points.len() - 1;
-            let mut knots = vec![0.0, 0.0];
-            knots.extend((1..last).map(|i| i as f64));
-            knots.extend([last as f64; 2]);
-            Ok((EvalCurve { degree: 1, knots, ctrl: points.iter().map(|p| [p.x, p.y, p.z, 1.0]).collect() }, interval))
-        }
-        _ => {
-            if let Curve::SurfaceIntersection { leader, .. } = source {
-                return shape(leader, interval);
-            }
-            let (form, shape_range) =
-                solidcraft_geom::brep::form::curve(source, interval).ok_or_else(|| invalid("edge has no exact rational shape representation"))?;
-            let CurveEval::Spline(curve) = CurveEval::new(&form).map_err(invalid)? else {
-                return Err(invalid("invalid rational edge form"));
-            };
-            Ok((curve, shape_range))
-        }
-    }
-}
-fn original_parameter_breaks(source: &Curve, [a, b]: [f64; 2]) -> Vec<f64> {
-    match source {
-        Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. } => knots.clone(),
-        Curve::Polyline { points } => (0..points.len()).map(|i| i as f64).collect(),
-        Curve::Circle { .. } | Curve::Ellipse { .. } => {
+/// The breaks of `curve`'s parameter over `[a, b]`: a NURBS curve's knots, a conic's quarter
+/// turns, else the ends.
+fn original_parameter_breaks(curve: &Curve, [a, b]: [f64; 2]) -> Vec<f64> {
+    match curve {
+        Curve::Nurbs(n) => n.knots().to_vec(),
+        Curve::Circle(_) | Curve::Ellipse(_) => {
             let n = ((b - a) / std::f64::consts::FRAC_PI_2).ceil().clamp(1.0, 4096.0) as usize;
             (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect()
         }
-        Curve::SurfaceIntersection { leader, .. } => original_parameter_breaks(leader, [a, b]),
         _ => vec![a, b],
     }
 }
-fn curve_geometry(source: &Curve, interval: [f64; 2], forward: bool) -> Result<CurveGeometry> {
-    let [a, b] = interval;
+fn curve_geometry(curve: &Curve, interval: Extent1d, forward: bool) -> Result<CurveGeometry> {
+    let (a, b) = (interval.min(), interval.max());
     if !a.is_finite() || !b.is_finite() || b <= a {
         return Err(invalid("edge has no finite parameter interval"));
     }
-    if let Curve::SurfaceIntersection { leader, .. } = source
-        && !matches!(leader.as_ref(), Curve::Spline { .. } | Curve::RationalSpline { .. } | Curve::Polyline { .. })
-    {
-        return Err(invalid("intersection derivatives require a spline or polyline leader in its original parameters"));
-    }
-    let exact = ExactCurve::new(source).map_err(invalid)?;
-    let (curve, [sa, sb]) = shape(source, interval)?;
-    let breaks = original_parameter_breaks(source, interval);
-    let intersection = matches!(source, Curve::SurfaceIntersection { .. });
+    let form = curve.nurbs_form(interval).map_err(|e| invalid(format!("edge has no exact rational shape representation: {e}")))?;
+    let (sa, sb) = (form.map.to_form(a), form.map.to_form(b));
+    let controls = scx_nurbs_surface::parameter_line::homogeneous_points(&form.curve);
     Ok(CurveGeometry {
-        curve,
-        range: if forward { interval } else { [b, a] },
+        curve: curve.clone(),
+        range: if forward { [a, b] } else { [b, a] },
+        form: form.curve,
+        controls,
         shape_range: if forward { [sa, sb] } else { [sb, sa] },
-        exact,
-        intersection,
-        breaks,
+        breaks: original_parameter_breaks(curve, [a, b]),
     })
 }
+/// The curve and interval of an edge with a curve.
+fn edge_curve(edge: scx_brep::Edge<'_>) -> Result<(&Curve, Extent1d)> {
+    match edge.shape() {
+        EdgeShape::Curve { curve, interval } => Ok((curve, *interval)),
+        _ => Err(invalid("a collapsed edge has no curve")),
+    }
+}
 pub fn face_geometry(body: &Body, face: usize) -> Result<FaceGeometry> {
-    let source = exact_chart(body, face)?;
-    let (surface, _) = solidcore_ops::face_surface::eval_surface(source.parameters(), source.domain).map_err(invalid)?;
+    let (held, source) = selected(body, face)?;
     let loops = source
-        .loops
-        .iter()
+        .loops()
         .map(|wire| {
-            let Loop::Edges { edges } = wire else { return Ok(Vec::new()) };
-            edges
-                .iter()
-                .map(|use_| {
-                    let edge = body.record().edges.get(use_.edge as usize).ok_or_else(|| invalid("missing face edge record"))?;
-                    curve_geometry(edge.parameters(), edge.interval, use_.forward)
+            wire.uses()
+                .filter(|u| matches!(u.geom(), UseGeom::Pcurve { .. }))
+                .map(|u| {
+                    let (curve, interval) = edge_curve(u.edge())?;
+                    curve_geometry(curve, interval, u.sense() == Sense::Forward)
                 })
-                .collect()
+                .collect::<Result<Vec<_>>>()
         })
         .collect::<Result<Vec<_>>>()?;
-    let outer = trim_orientation::positive_loop(source, body)?;
-    let outward = crate::surfaces::face_sides(body.record()).get(face).copied().ok_or_else(|| invalid("missing face shell orientation"))?;
-    Ok(FaceGeometry { surface, loops, outer, outward })
+    let outer = trim_orientation::positive_loop(source)?;
+    let outward = outward(held.brep(), source)?;
+    Ok(FaceGeometry { surface: source.surface().clone(), loops, outer, outward, body: held.shared().clone(), face: source.id() })
+}
+/// Whether the face's natural normal points out of its material (`scx_bodyq::outward_normal`
+/// against the surface's normal at the middle of its extent).
+fn outward(brep: &Brep, face: scx_brep::Face<'_>) -> Result<bool> {
+    let uv = face.uv_extent().ok_or_else(|| invalid("face has no parameter extent"))?.mid();
+    let out = match scx_bodyq::outward_normal(brep, face.id(), uv) {
+        // A sheet's face has air on both sides: its only orientation is its front, the side its
+        // surface's natural normal points into.
+        Err(scx_bodyq::BodyqError::Refused(scx_bodyq::BodyqRefusal::NoMaterialSide { .. })) => return Ok(true),
+        out => out.map_err(invalid)?.ok_or_else(|| invalid("missing face shell orientation"))?,
+    };
+    let natural = face.surface().normal(uv, [Approach::Above; 2]).ok_or_else(|| invalid("missing face shell orientation"))?;
+    Ok(natural.as_vec().dot(out) > 0.0)
 }
 pub fn face_parameter_span(body: &Body, face: usize) -> Result<[[f64; 2]; 2]> {
-    let source = exact_chart(body, face)?;
-    let outer = trim_orientation::positive_loop(source, body)?;
-    let Loop::Edges { edges } = source.loops.get(outer).ok_or_else(|| invalid("missing outer boundary"))? else {
-        return Err(invalid("outer boundary is a point"));
-    };
-    let curves = edges
-        .iter()
-        .map(|use_| {
-            let edge = body.record().edges.get(use_.edge as usize).ok_or_else(|| invalid("missing exterior edge"))?;
-            Ok((edge.parameters(), edge.interval, use_.forward))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let span = solidcraft_geom::brep::form::extent(source.parameters(), &[curves]).ok_or_else(|| invalid("face has no bounded parameter span"))?;
-    let (_, map) = solidcore_ops::face_surface::eval_surface(source.parameters(), source.domain).map_err(invalid)?;
-    let corners = [
-        map.to_eval([span[0][0], span[1][0]]),
-        map.to_eval([span[0][0], span[1][1]]),
-        map.to_eval([span[0][1], span[1][0]]),
-        map.to_eval([span[0][1], span[1][1]]),
-    ];
-    let out = std::array::from_fn(|d| corners.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], q| [a.min(q[d]), b.max(q[d])]));
+    let (_, source) = selected(body, face)?;
+    let extent = source.uv_extent().ok_or_else(|| invalid("face has no bounded parameter span"))?;
+    let (lo, hi) = (extent.min(), extent.max());
+    let out = [[lo.x, hi.x], [lo.y, hi.y]];
     if out.iter().any(|r: &[f64; 2]| !r[0].is_finite() || !r[1].is_finite() || r[1] - r[0] <= 1e-12 || r[1] - r[0] > 1e8) {
         return Err(invalid("face has no finite nondegenerate parameter span"));
     }
     Ok(out)
 }
 
-/// Check a raw tensor chart's complete trim against its parameter rectangle.
+/// Check a raw tensor chart's complete trim against its parameter rectangle
+/// (`scx_bodyq::rectangular_trim`).
 pub fn has_rectangular_trim(body: &Body, face: usize, span: [[f64; 2]; 2]) -> Result<bool> {
-    let source = exact_chart(body, face)?;
-    Ok(matches!(source.parameters(), b::Surface::Spline { .. } | b::Surface::RationalSpline { .. })
-        && solidcore_ops::face_surface::rectangular_trim(source, span))
+    let (held, source) = selected(body, face)?;
+    let [[u0, u1], [v0, v1]] = span;
+    let Some(extent) = scx_num::extent2d::Extent2d::from_bounds(u0, v0, u1, v1) else { return Ok(false) };
+    Ok(matches!(source.surface(), scx_surface::Surface::Nurbs(_)) && scx_bodyq::rectangular_trim(held.brep(), source.id(), extent))
 }
 
-fn exact_chart(body: &Body, face: usize) -> Result<&b::Face> {
-    let source = selected(body, face)?;
-    if matches!(&source.surface, b::Surface::Blend { definition } if matches!(definition.as_ref(), b::blend::BlendDefinition::Procedural(_))) {
-        return Err(invalid("the procedural blend has no exact rational chart"));
-    }
-    Ok(source)
-}
-/// A plane certified for the complete curves of these edges. Traced
-/// intersections and other unproved wires return no planar support.
-pub fn edge_wire_plane(body: &Body, edges: &[usize]) -> Result<Option<solidcore_record::Plane>> {
+/// A plane certified for the complete curves of these edges (`scx_curve::plane_of::plane_of`,
+/// within the body's resolution). Unproved wires return no planar support.
+pub fn edge_wire_plane(body: &Body, edges: &[usize]) -> Result<Option<solidcraft_values::Plane>> {
     body.require_brep("read exact wire support plane")?;
     if edges.is_empty() || edges.len() > 256 {
         return Err(KernelError::TooLarge("read 1..256 edges for a wire support plane".into()));
     }
-    let mut budget = b::Budget::input();
-    let mut curves = Vec::with_capacity(edges.len());
-    for &id in edges {
-        let curve = body.record().edges.get(id).ok_or_else(|| invalid("missing wire support edge"))?.parameters();
-        if matches!(curve, Curve::SurfaceIntersection { .. }) || b::check_curve(curve, &mut budget).is_err() {
-            return Ok(None);
-        }
-        curves.push(curve.clone());
+    let held = body.scx_held()?;
+    let mut pieces = Vec::with_capacity(edges.len());
+    for &i in edges {
+        let id = held.ids().edges.get(i).copied().ok_or_else(|| invalid("missing wire support edge"))?;
+        let edge = held.brep().edge(id).ok_or_else(|| invalid("missing wire support edge"))?;
+        let Ok(piece) = edge_curve(edge) else { return Ok(None) };
+        pieces.push(piece);
     }
-    let plane = solidcore_ops::curve_plane::plane_of(&curves).map_err(invalid)?;
+    let pieces: Vec<(&Curve, Extent1d)> = pieces.iter().map(|(c, iv)| (*c, *iv)).collect();
+    let plane = scx_curve::plane_of::plane_of(&pieces, held.brep().resolution().zone().mm()).map_err(invalid)?;
     Ok(plane.and_then(|p| {
-        let [x, y, z] = p.origin;
-        let [a, b, c] = p.normal;
-        solidcore_record::Plane::from_normal(Vec3::new(x, y, z), Vec3::new(a, b, c))
+        let n = p.normal.as_vec();
+        solidcraft_values::Plane::from_normal(Vec3::new(p.origin.x, p.origin.y, p.origin.z), Vec3::new(n.x, n.y, n.z))
     }))
 }
 pub fn edge_geometry(body: &Body, edges: &[usize]) -> Result<Vec<CurveGeometry>> {
@@ -305,11 +279,14 @@ pub fn edge_geometry(body: &Body, edges: &[usize]) -> Result<Vec<CurveGeometry>>
     if edges.is_empty() || edges.len() > 4096 {
         return Err(KernelError::TooLarge("read 1..4096 edges".into()));
     }
+    let held = body.scx_held()?;
     edges
         .iter()
         .map(|&i| {
-            let edge = body.record().edges.get(i).ok_or_else(|| invalid("edge index is outside the body"))?;
-            curve_geometry(edge.parameters(), edge.interval, true)
+            let id = held.ids().edges.get(i).copied().ok_or_else(|| invalid("edge index is outside the body"))?;
+            let edge = held.brep().edge(id).ok_or_else(|| invalid("edge index is outside the body"))?;
+            let (curve, interval) = edge_curve(edge)?;
+            curve_geometry(curve, interval, true)
         })
         .collect()
 }
@@ -320,20 +297,20 @@ mod tests {
 
     #[test]
     fn a_point_on_the_support_outside_the_trim_is_not_covered() {
-        let region = solidcore_record::Region2 {
-            outer: solidcore_record::Loop2 {
+        let region = solidcraft_values::Region2 {
+            outer: solidcraft_values::Loop2 {
                 segs: [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0]]
                     .into_iter()
                     .zip([[3.0, 0.0], [3.0, 2.0], [0.0, 2.0], [0.0, 0.0]])
-                    .map(|([ax, ay], [bx, by])| solidcore_record::Seg2::Line {
-                        a: solidcore_record::Vec2::new(ax, ay),
-                        b: solidcore_record::Vec2::new(bx, by),
+                    .map(|([ax, ay], [bx, by])| solidcraft_values::Seg2::Line {
+                        a: solidcraft_values::Vec2::new(ax, ay),
+                        b: solidcraft_values::Vec2::new(bx, by),
                     })
                     .collect(),
             },
             holes: Vec::new(),
         };
-        let plane = solidcore_record::Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
+        let plane = solidcraft_values::Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
         let body = crate::patch_region(&plane, &region).unwrap();
         let outside = Vec3::new(4.0, 1.0, 0.0);
         assert!(face_geometry(&body, 0).unwrap().parameters(outside, None, 1e-6).is_ok());
@@ -341,30 +318,12 @@ mod tests {
     }
 
     #[test]
-    fn intersection_adapter_retains_leader_parameters_and_rejects_analytic_leaders() {
-        let surfaces = [
-            Box::new(b::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] }),
-            Box::new(b::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 0.0, 1.0] }),
-        ];
-        let knots = vec![10.0, 10.0, 10.0, 20.0, 20.0, 20.0];
-        let leader = Curve::Spline { knots: knots.clone(), points: vec![[0.0, 0.01, 0.02], [1.0, 0.01, 0.02], [3.0, 0.01, 0.02]] };
-        let exact = CurveEval::new(&leader).unwrap();
-        let record = Curve::SurfaceIntersection { surfaces: surfaces.clone(), leader: Box::new(leader), tolerance: 0.1 };
-        let curve = curve_geometry(&record, [10.0, 20.0], true).unwrap();
-        assert_eq!(curve.parameter_breaks(), knots);
-        assert!(curve.control_points().is_none());
-        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let (lead, derivative) = exact.derivs(10.0 + 10.0 * fraction).unwrap();
-            let actual = curve.at(fraction).unwrap();
-            assert!(actual.0.dist(Vec3::new(lead.x, 0.0, 0.0)) < 1e-10);
-            assert!(actual.1.dist(Vec3::new(10.0 * derivative.x, 0.0, 0.0)) < 1e-10);
-        }
-        let analytic = Curve::Circle { frame: b::Frame { origin: [0.0; 3], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }, radius: 1.0 };
-        let record = Curve::SurfaceIntersection { surfaces, leader: Box::new(analytic), tolerance: 0.1 };
-        assert!(curve_geometry(&record, [0.0, std::f64::consts::TAU], true).is_err());
-        assert_eq!(
-            original_parameter_breaks(&record, [0.0, std::f64::consts::TAU]),
-            vec![0.0, std::f64::consts::FRAC_PI_2, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2, std::f64::consts::TAU]
-        );
+    fn a_circle_breaks_at_quarter_turns() {
+        let body = crate::cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
+        let curves = edge_geometry(&body, &(0..body.edge_count()).collect::<Vec<_>>()).unwrap();
+        let circle = curves.iter().find(|c| matches!(c.curve, Curve::Circle(_))).unwrap();
+        assert!(circle.parameter_breaks().len() >= 5);
+        let (p, _) = circle.at(0.0).unwrap();
+        assert!((p.x.hypot(p.y) - 5.0).abs() < 1e-9);
     }
 }

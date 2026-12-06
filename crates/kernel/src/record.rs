@@ -1,13 +1,11 @@
-//! Recording the exact history of the bodies operations build on the schema 4 record: for each
+//! Recording the exact history of the bodies operations build: for each
 //! result face, what it is made from (operand faces it is the whole of or a piece of, profile
 //! segments, caps, operand edges a blend replaces); for each result edge, the operand edges it is
-//! or is a piece of, and otherwise the meeting of the two faces it separates. Indices are the
-//! records' canonical ones, the result's and each operand's. Nothing is sampled: the building
+//! or is a piece of, and otherwise the meeting of the two faces it separates. Indices are
+//! positions in scx's id order, the result's and each operand's. Nothing is sampled: the building
 //! code says what it built from what. Profile segments are numbered by [`crate::numbered`].
 
 use std::collections::BTreeSet;
-
-use solidcore_record::brep::Brep;
 
 use crate::body::Body;
 use crate::history::{Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, edge_faces};
@@ -39,59 +37,7 @@ pub fn generated(origins: Vec<FaceOrigin>) -> FaceProv {
     FaceProv { origins, change: Change::Generated }
 }
 
-pub(crate) use solidcore_record::brep::history::mark_shared_split;
-
-/// A SolidCore edit of one operand, in record order. A retained face whose trim
-/// changed is modified even when it still has a single parent.
-pub(crate) fn from_ops_edit(result: &Brep, edit: solidcore_ops::history::History, retrimmed: &BTreeSet<usize>) -> History {
-    use solidcore_ops::history::{Change as OpsChange, FaceOrigin as OpsOrigin};
-
-    let faces = edit
-        .faces
-        .into_iter()
-        .map(|f| {
-            let change = match f.change {
-                OpsChange::Kept if matches!(f.origins.as_slice(), [OpsOrigin::Face(i)] if retrimmed.contains(i)) => Change::Modified,
-                OpsChange::Kept => Change::Kept,
-                OpsChange::Modified => Change::Modified,
-                OpsChange::Split => Change::Split,
-                OpsChange::Merged => Change::Merged,
-                OpsChange::Generated => Change::Generated,
-            };
-            let origins = f
-                .origins
-                .into_iter()
-                .map(|origin| match origin {
-                    OpsOrigin::Face(face) => FaceOrigin::Face { operand: 0, face },
-                    OpsOrigin::OffsetOf(face) => FaceOrigin::Offset { operand: 0, face },
-                    OpsOrigin::AlongEdge(edge) => FaceOrigin::Edge { operand: 0, edge },
-                })
-                .collect();
-            FaceProv { change, origins }
-        })
-        .collect();
-    let edges: Vec<_> = edit.edges.into_iter().map(|e| pieces_of(0, e)).collect();
-    of_faces(result, 1, faces, &edges)
-}
-
-/// Build a [`Body`] from `record` carrying the exact history of a SolidCore single-operand edit
-/// (`edit`, relative to `operand`), marking any single-parent faces in `retrimmed` as modified
-/// and propagating `operand`'s construction face sources through the history.
-pub(crate) fn body_from_ops_edit(
-    record: Brep,
-    edit: solidcore_ops::history::History,
-    retrimmed: &BTreeSet<usize>,
-    operand: &Body,
-) -> crate::Result<Body> {
-    use crate::history::BodyHistory as _;
-
-    let history = from_ops_edit(&record, edit, retrimmed);
-    let sources = operand.face_sources().map(|_| std::sync::Arc::new(history.face_sources(&[operand])));
-    Ok(Body::from_record(record)?
-        .with_history_counts(history, &counts(&[operand]))?
-        .with_face_sources(sources)
-        .inherit_regularization_protection(operand))
-}
+pub(crate) use solidcraft_kernel_api::history::mark_shared_split;
 
 /// The origins of a result edge that is (a piece of, or the moved) edges `edges` of operand
 /// `operand`.
@@ -106,7 +52,7 @@ pub(crate) fn pieces_of(operand: usize, edges: impl IntoIterator<Item = usize>) 
 /// kept or re-made ([`pieces_of`]). Every other edge separates two faces that met nowhere before,
 /// so it comes from their meeting ([`meeting`]); an operation with no operands (a body built
 /// from a sketch) makes every face and edge new, so its edges have no origins.
-pub(crate) fn of_faces(result: &Brep, operands: usize, mut faces: Vec<FaceProv>, edges: &[Vec<EdgeOrigin>]) -> History {
+pub(crate) fn of_faces(result: &scx_brep::Brep, operands: usize, mut faces: Vec<FaceProv>, edges: &[Vec<EdgeOrigin>]) -> History {
     mark_shared_split(&mut faces);
     let edges = edge_faces(result)
         .into_iter()
@@ -127,7 +73,7 @@ pub(crate) fn of_faces(result: &Brep, operands: usize, mut faces: Vec<FaceProv>,
 /// gives (none where the faces could not be followed, `None`, or the history does not describe
 /// the body: an operation whose history could not be recorded still gives its result).
 pub(crate) fn attach(body: Body, counts: &[(usize, usize)], faces: Option<Vec<FaceProv>>, edges: &[Vec<EdgeOrigin>]) -> Body {
-    let history = faces.map(|faces| of_faces(body.kernel_record(), counts.len(), faces, edges));
+    let history = faces.and_then(|faces| Some(of_faces(body.scx().ok()?, counts.len(), faces, edges)));
     body.with_checked_history(history, counts)
 }
 

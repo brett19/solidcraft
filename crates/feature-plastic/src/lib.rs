@@ -5,6 +5,7 @@
 
 pub mod emboss;
 pub mod lip;
+mod sx;
 
 #[cfg(test)]
 mod history_tests;

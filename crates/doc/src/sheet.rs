@@ -11,9 +11,10 @@
 //! keep ([`sheet_face_name`]) are read here too; no sheet names a face so now.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb2, Ring};
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 
 use crate::expr::{self, Kind, Value};
 use crate::{DocError, Document, Result};
@@ -664,10 +665,13 @@ pub const MAX_PATH_LINES: usize = 64;
 
 /// A straight round bore of panel `panel`, in that panel's chart (see `SurfaceSheet::bores`): a
 /// cylinder from `base` along the unit `axis` for `height`, cut only from that panel's material.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SheetBore {
     pub panel: usize,
+    #[serde_as(as = "Arr")]
     pub base: Vec3,
+    #[serde_as(as = "Arr")]
     pub axis: Vec3,
     pub radius: f64,
     pub height: f64,
@@ -707,6 +711,7 @@ pub struct SheetPerforation {
 /// The mounting hole of press-in hardware (a self-clinching nut, stud or standoff) in the flat
 /// (#17752): the hardware the hole is for, and the hole's circle, in the flat's own coordinates as
 /// the sheet keeps them (`SurfaceSheet::shown` reads them as the flat pattern is read).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SheetHardware {
     /// The hole feature that cut it (or the pattern or mirror that copied it).
@@ -719,6 +724,7 @@ pub struct SheetHardware {
     pub length: Option<f64>,
     /// The id of the part that stands for it (`nut.m3`).
     pub part: String,
+    #[serde_as(as = "Arr")]
     pub center: Vec2,
     /// The hole's radius (mm).
     pub radius: f64,
@@ -738,6 +744,7 @@ pub struct SheetPocket {
 }
 
 /// A bend for the bend table.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BendInfo {
     pub index: usize,
@@ -749,7 +756,9 @@ pub struct BendInfo {
     /// Center line in flat coordinates, from `start` to `end`. A bend row runs along the bend with
     /// the material of the panel the bend was made on (the joint's `a` panel) on the left of its
     /// direction, as the flat is read.
+    #[serde_as(as = "Arr")]
     pub start: Vec2,
+    #[serde_as(as = "Arr")]
     pub end: Vec2,
 }
 

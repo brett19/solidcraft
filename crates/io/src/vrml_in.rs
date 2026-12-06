@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use solidcraft_doc::{Mat, mat_mul, rigid};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{IoError, Result};
 

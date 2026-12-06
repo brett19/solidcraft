@@ -2,10 +2,9 @@
 //! values. The same three designs are the command-line examples in the pull request.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
-use solidcraft_geom::brep::eval::CurveEval;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 
@@ -27,9 +26,8 @@ fn wire_points(s: &Session, reply: &Value, n: usize) -> Vec<Vec<Vec3>> {
         let w = &sk.wires[sk.wire_index(id.as_str().unwrap()).unwrap()];
         assert!(!w.exact.is_empty(), "the wire keeps its exact curve");
         for piece in &w.exact {
-            let e = CurveEval::new(&piece.curve).unwrap();
-            let [a, b] = piece.interval;
-            out.push((0..=n).map(|k| e.point(a + (b - a) * k as f64 / n as f64).unwrap()).collect());
+            let (e, [a, b]) = piece.to_scx().unwrap();
+            out.push((0..=n).map(|k| e.point(a + (b - a) * k as f64 / n as f64)).map(|p| Vec3::new(p.x, p.y, p.z)).collect());
         }
     }
     out

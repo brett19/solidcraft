@@ -9,7 +9,7 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::PI;
 
-use solidcore_record::{Loop2, Plane, Seg2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Seg2, Vec2, Vec3};
 
 use crate::{KernelError, RailFit, loft, loft_sheet_with_rails, loft_with_rails, measure};
 
@@ -54,26 +54,23 @@ fn off(b: &crate::Body, p: Vec3) -> f64 {
     off_faces(b, p, |_| true)
 }
 
-/// How far `p` is from the nearest curved face's surface of the body: a loft's walls, its planar
-/// caps left out.
+/// How far `p` is from the nearest curved face of the body: a loft's walls, its planar caps
+/// left out.
 pub(crate) fn off_walls(b: &crate::Body, p: Vec3) -> f64 {
-    use solidcore_record::brep as rb;
-    off_faces(b, p, |s| !matches!(s, rb::Surface::Plane { .. } | rb::Surface::PlaneThrough { .. }))
+    off_faces(b, p, |s| !matches!(s, scx_surface::Surface::Plane(_)))
 }
 
-/// How far `p` is from the nearest surface of the body's faces that `keep` takes (by the face's
-/// own surface, its NURBS where it has one).
-fn off_faces(b: &crate::Body, p: Vec3, keep: impl Fn(&solidcore_record::brep::Surface) -> bool) -> f64 {
-    b.record()
-        .faces
-        .iter()
-        .filter(|f| keep(f.nurbs.as_ref().unwrap_or(&f.surface)))
-        .filter_map(|f| {
-            let s = solidcraft_geom::brep::eval::SurfaceEval::new(&f.surface).ok()?;
-            let uv = s.project(p, None, f64::INFINITY)?;
-            Some(s.point(uv)?.dist(p))
-        })
-        .fold(f64::INFINITY, f64::min)
+/// How far `p` is from the nearest of the body's faces whose surface `keep` takes.
+fn off_faces(b: &crate::Body, p: Vec3, keep: impl Fn(&scx_surface::Surface) -> bool) -> f64 {
+    let body = b.scx().unwrap();
+    let faces: Vec<scx_brep::FaceId> = body.faces().filter(|f| keep(f.surface())).map(|f| f.id()).collect();
+    if faces.is_empty() {
+        return f64::INFINITY;
+    }
+    let mut budget = scx_num::budget::Budget::unlimited();
+    let stop = scx_num::budget::Stop::new();
+    let near = scx_bodyq::closest_to_point(body, &faces, &[], crate::loft_shape::xp(p), &mut budget, &stop).unwrap();
+    near.map_or(f64::INFINITY, |n| n.distance.mm())
 }
 
 /// A rail straight up the side of a loft between equal circles changes nothing: the plain loft
@@ -445,19 +442,7 @@ fn a_cubic_section_and_an_arc_section_take_three_rails() {
                 let y = 3.0 * s * s * t * 12.0 + 3.0 * s * t * t * 12.0;
                 // The cap at z = 0 is planar and holds the cubic whatever the loft's curved faces
                 // do there, so only the curved faces count.
-                let worst = b
-                    .record()
-                    .faces
-                    .iter()
-                    .filter(|f| {
-                        !matches!(f.surface, solidcore_record::brep::Surface::Plane { .. } | solidcore_record::brep::Surface::PlaneThrough { .. })
-                    })
-                    .filter_map(|f| {
-                        let s = solidcraft_geom::brep::eval::SurfaceEval::new(&f.surface).ok()?;
-                        let uv = s.project(Vec3::new(x, y, 0.0), None, f64::INFINITY)?;
-                        Some(s.point(uv)?.dist(Vec3::new(x, y, 0.0)))
-                    })
-                    .fold(f64::INFINITY, f64::min);
+                let worst = off_walls(&b, Vec3::new(x, y, 0.0));
                 assert!(worst < 2e-5, "the drawn cubic at t = {t} is {worst} mm off the loft's curved faces");
             }
         }
@@ -495,59 +480,6 @@ fn arcs_of_different_turns_take_rails() {
     assert!(volume(&b) > 40.0 * 25.0 * PI && volume(&b) < 40.0 * 100.0 * PI / 3.0, "volume {}", volume(&b));
     let worst = r.iter().map(|p| off(&b, *p)).fold(0.0, f64::max);
     assert!(worst < 1e-6, "the rail is {worst} mm off the loft");
-}
-
-/// A section on the plane through the origin with axes `x` and `y` (normal x × y), with no curves:
-/// enough for the normals.
-fn facing(x: Vec3, y: Vec3) -> crate::loft_rails::Section {
-    crate::loft_rails::Section {
-        plane: Some(Plane { origin: Vec3::ZERO, x, y }),
-        curves: Vec::new(),
-        numbers: Vec::new(),
-        segs: Vec::new(),
-        pieces: Vec::new(),
-    }
-}
-
-/// The sections' oriented normals, with the loft's direction `d(v)` at each section.
-fn normals(sections: &[crate::loft_rails::Section], d: impl Fn(f64) -> Option<Vec3>) -> Vec<Vec3> {
-    let along: Vec<f64> = (0..sections.len()).map(|i| i as f64 / (sections.len() - 1) as f64).collect();
-    crate::loft_rails::section_normals(sections, d, &along)
-}
-
-fn same(a: Vec3, b: Vec3) -> bool {
-    a.dist(b) < 1e-12
-}
-
-/// Section normals for the stations (#12031). A keel on a vertical plane and a sheer on a level
-/// one, at 90°, face along the loft whichever way the keel's sketch faces. Sections within 60°
-/// of each other turn the short way, even where the loft's direction reverses. A first section
-/// that the loft can't decide, because its plane lies along the loft or the loft has no
-/// direction there, takes its facing from the next section that the loft decides.
-#[test]
-fn section_normals_face_along_the_loft_and_turn_the_short_way() {
-    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::new(0.0, 0.0, 1.0));
-    let up_and_over = |_: f64| Some(Vec3::new(0.1, 0.6, 0.8));
-    let level = facing(x, y);
-    for keel in [facing(x, z), facing(z, x)] {
-        let n = normals(&[keel, level.clone()], up_and_over);
-        assert!(same(n[0], y) && same(n[1], z), "{n:?}");
-    }
-    // Three level sections, the loft rising to the second and falling to the third.
-    let n = normals(&[level.clone(), facing(y, x), level.clone()], |v| Some(if v < 0.4 { z } else { z * -1.0 }));
-    assert!(n.iter().all(|m| same(*m, n[0])), "{n:?}");
-    // A first section along the loft (straight up), then one tilted 20° from level.
-    let (c, s) = (20f64.to_radians().cos(), 20f64.to_radians().sin());
-    let tilted = facing(x, Vec3::new(0.0, c, s));
-    for first in [facing(x, z), facing(z, x)] {
-        let n = normals(&[first, tilted.clone()], |_| Some(z));
-        assert!(n[0].dot(n[1]) > 0.0 && n[1].dot(z) > 0.0, "{n:?}");
-    }
-    // No loft direction at the first section.
-    for first in [facing(x, z), facing(z, x)] {
-        let n = normals(&[first, tilted.clone()], |v| (v > 0.0).then_some(Vec3::new(0.0, 0.6, 0.8)));
-        assert!(n[0].dot(n[1]) > 0.0 && n[1].dot(z) > 0.0, "{n:?}");
-    }
 }
 
 // The hull side from #16754 as sketch splines draw it: the natural cubic through the issue's
@@ -602,19 +534,23 @@ fn cubics(pieces: &[[[f64; 2]; 4]]) -> Vec<Seg2> {
     pieces.iter().map(|[a, b, c, d]| Seg2::Cubic { p0: v(*a), p1: v(*b), p2: v(*c), p3: v(*d) }).collect()
 }
 
-/// Cubic Béziers joined end to end as a rail: the B-spline they make, as solidcore's tessellation
-/// samples a curve, every chord within a thousandth of a millimetre of it.
+/// Cubic Béziers joined end to end as a rail: each sampled so finely that every chord is within
+/// a thousandth of a millimetre of it.
 fn cubic_rail(pieces: &[[[f64; 3]; 4]]) -> Vec<Vec3> {
-    let mut points: Vec<[f64; 3]> = pieces.first().map(|p| vec![p[0]]).unwrap_or_default();
-    let mut knots = vec![0.0; 4];
-    for (i, p) in pieces.iter().enumerate() {
-        points.extend_from_slice(&p[1..]);
-        knots.extend([(i + 1) as f64; 3]);
+    let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+    let mut out: Vec<Vec3> = pieces.first().map(|p| vec![v(p[0])]).unwrap_or_default();
+    for [a, b, c, d] in pieces {
+        let (a, b, c, d) = (v(*a), v(*b), v(*c), v(*d));
+        // The second difference of the control polygon bounds the chord error: n² ≥ 3/4 · that / tol.
+        let bend = (a - b * 2.0 + c).len().max((b - c * 2.0 + d).len());
+        let n = ((0.75 * 6.0 * bend / 1e-3).sqrt().ceil() as usize).clamp(1, 20_000);
+        for i in 1..=n {
+            let t = i as f64 / n as f64;
+            let s = 1.0 - t;
+            out.push(a * (s * s * s) + b * (3.0 * s * s * t) + c * (3.0 * s * t * t) + d * (t * t * t));
+        }
     }
-    knots.push(pieces.len() as f64);
-    let curve = solidcore_record::brep::Curve::Spline { knots, points };
-    let tolerance = solidcore_tess::MeshTolerance::chord(1e-3);
-    solidcore_tess::curve_points(&curve, [0.0, pieces.len() as f64], tolerance).unwrap().into_iter().map(|[x, y, z]| Vec3::new(x, y, z)).collect()
+    out
 }
 
 /// A 10 m hull side (#16754): a keel and a sheer as sections, the stem and the transom as rails.
@@ -636,41 +572,39 @@ fn a_hull_side_follows_a_stem_that_turns_tightly() {
     }
 }
 
-/// The box around the control points of every face's surface and every edge's curve of `b`'s
-/// record (each face's NURBS form where it has one). A B-spline or NURBS surface with positive
-/// weights lies in the convex hull of its control points, and a trimmed face in its surface, so
-/// in that box; so does every B-spline or NURBS edge curve and every line between its ends. A
-/// planar face lies in the convex hull of its boundary, its edges, so in the box too. Hence the
-/// box holds the whole solid. Any other surface or curve kind panics: the argument does not
-/// cover it.
+/// The box around the control points of every face's surface and every edge's curve of `b`
+/// (each NURBS form). A B-spline or NURBS surface with positive weights lies in the convex hull of
+/// its control points, and a trimmed face in its surface, so in that box; so does every B-spline
+/// or NURBS edge curve and every line between its ends. A planar face lies in the convex hull of
+/// its boundary, its edges, so in the box too. Hence the box holds the whole solid. Any other
+/// surface or curve kind panics: the argument does not cover it.
 fn control_box(b: &crate::Body) -> (Vec3, Vec3) {
-    use solidcore_record::brep as rb;
+    let body = b.scx().unwrap();
     let (mut lo, mut hi) =
         (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
     let mut add = |p: [f64; 3]| {
         lo = Vec3::new(lo.x.min(p[0]), lo.y.min(p[1]), lo.z.min(p[2]));
         hi = Vec3::new(hi.x.max(p[0]), hi.y.max(p[1]), hi.z.max(p[2]));
     };
-    let unweight = |h: [f64; 4]| {
-        assert!(h[3] > 0.0, "a weight {} is not positive", h[3]);
-        [h[0] / h[3], h[1] / h[3], h[2] / h[3]]
-    };
-    for f in &b.record.faces {
-        match f.nurbs.as_ref().unwrap_or(&f.surface) {
-            rb::Surface::Spline { points, .. } => points.iter().flatten().for_each(|p| add(*p)),
-            rb::Surface::RationalSpline { homogeneous, .. } => homogeneous.iter().flatten().for_each(|h| add(unweight(*h))),
-            rb::Surface::Plane { .. } | rb::Surface::PlaneThrough { .. } => {}
+    for f in body.faces() {
+        match f.surface() {
+            scx_surface::Surface::Nurbs(n) => {
+                if let Some(w) = n.weights() {
+                    assert!(w.points().iter().all(|w| *w > 0.0), "a weight is not positive");
+                }
+                n.points().points().iter().for_each(|p| add(*p));
+            }
+            scx_surface::Surface::Plane(_) => {}
             other => panic!("a face's surface the control box does not cover: {other:?}"),
         }
     }
-    for e in &b.record.edges {
-        match e.nurbs.as_ref().unwrap_or(&e.curve) {
-            rb::Curve::Line { start, end } => {
-                add(*start);
-                add(*end);
+    for e in body.edges() {
+        match &e.geometry().shape {
+            scx_brep::EdgeShape::Curve { curve: scx_curve::Curve::Line(l), interval } => {
+                add(l.point(interval.min()).to_array());
+                add(l.point(interval.max()).to_array());
             }
-            rb::Curve::Polyline { points } | rb::Curve::Spline { points, .. } => points.iter().for_each(|p| add(*p)),
-            rb::Curve::RationalSpline { homogeneous, .. } => homogeneous.iter().for_each(|h| add(unweight(*h))),
+            scx_brep::EdgeShape::Curve { curve: scx_curve::Curve::Nurbs(n), .. } => n.points().iter().for_each(|p| add(*p)),
             other => panic!("an edge's curve the control box does not cover: {other:?}"),
         }
     }
@@ -864,49 +798,45 @@ pub(crate) fn knot_crease(b: &crate::Body) -> f64 {
     knot_creases(b).0
 }
 
-/// The unit normal of `e` at (u, v), by solidcore's normal of a surface's partials.
-fn surface_normal(e: &solidcraft_geom::brep::eval::SurfaceEval, u: f64, v: f64) -> Option<Vec3> {
-    e.derivs(u, v).and_then(|(_, du, dv)| solidcore_ops::form_curves::selection_normal(du, dv))
+/// The unit normal of `s` at (u, v), as scx gives it.
+fn surface_normal(s: &scx_surface::Surface, u: f64, v: f64) -> Option<Vec3> {
+    use scx_nurbs::Approach::Above;
+    s.normal(scx_num::vector2d::Point2::new(u, v), [Above, Above]).map(|n| crate::loft_shape::sv(*n))
 }
 
 fn normal_angle(a: Vec3, b: Vec3) -> f64 {
     a.dot(b).abs().min(1.0).acos().to_degrees()
 }
 
-fn knot_creases(b: &crate::Body) -> (f64, Vec<solidcraft_geom::brep::eval::SurfaceEval>) {
-    use solidcore_record::brep as rb;
-    use solidcraft_geom::brep::eval::SurfaceEval;
+fn knot_creases(b: &crate::Body) -> (f64, Vec<scx_brep::FaceId>) {
+    use scx_nurbs_surface::ParamAxis;
     let (normal, angle) = (surface_normal, normal_angle);
+    let body = b.scx().unwrap();
     let mut worst = 0.0f64;
-    let mut evals = Vec::new();
-    for f in &b.record().faces {
-        let s = f.nurbs.as_ref().unwrap_or(&f.surface);
-        if matches!(s, rb::Surface::Plane { .. } | rb::Surface::PlaneThrough { .. }) {
-            continue;
-        }
-        let (uk, vk, rows, cols) = match s {
-            rb::Surface::Spline { u_knots, v_knots, points } => (u_knots, v_knots, points.len(), points[0].len()),
-            rb::Surface::RationalSpline { u_knots, v_knots, homogeneous } => (u_knots, v_knots, homogeneous.len(), homogeneous[0].len()),
+    let mut kept = Vec::new();
+    for f in body.faces() {
+        let s = f.surface();
+        let n = match s {
+            scx_surface::Surface::Plane(_) => continue,
+            scx_surface::Surface::Nurbs(n) => n,
             other => panic!("a loft face that is not a spline: {other:?}"),
         };
-        let e = SurfaceEval::new(s).unwrap();
-        let range = |k: &Vec<f64>, n: usize| (k[k.len() - n - 1], k[n]);
-        let (u0, u1) = range(uk, rows);
-        let (v0, v1) = range(vk, cols);
-        for (knots, lo, hi, across) in [(uk, u0, u1, (v0, v1)), (vk, v0, v1, (u0, u1))] {
+        let (uk, vk) = (n.knots(ParamAxis::U).to_vec(), n.knots(ParamAxis::V).to_vec());
+        let d = n.domain();
+        let (u0, u1, v0, v1) = (d.x_min(), d.x_max(), d.y_min(), d.y_max());
+        let point = |u: f64, v: f64| crate::loft_shape::sp(s.point(scx_num::vector2d::Point2::new(u, v)));
+        for (is_u, knots, lo, hi, across) in [(true, &uk, u0, u1, (v0, v1)), (false, &vk, v0, v1, (u0, u1))] {
             let mut lines: Vec<f64> = knots.iter().copied().filter(|k| *k > lo && *k < hi).collect();
             lines.dedup();
             let eps = 1e-7 * (hi - lo);
-            // Each knot line with the knots (or ends) either side of it: its probes stay in the
-            // two spans that meet there, however short, at most half way across each.
             let bounds: Vec<f64> = std::iter::once(lo).chain(lines.iter().copied()).chain(std::iter::once(hi)).collect();
             for w in bounds.windows(3) {
                 let &[before, k, after] = w else { continue };
                 let (below, above) = (k - eps.min(0.5 * (k - before)), k + eps.min(0.5 * (after - k)));
                 for j in 1..64 {
                     let t = across.0 + (across.1 - across.0) * f64::from(j) / 64.0;
-                    let (a, c) = if std::ptr::eq(knots, uk) { ((below, t), (above, t)) } else { ((t, below), (t, above)) };
-                    if let (Some(na), Some(nc)) = (normal(&e, a.0, a.1), normal(&e, c.0, c.1)) {
+                    let (a, c) = if is_u { ((below, t), (above, t)) } else { ((t, below), (t, above)) };
+                    if let (Some(na), Some(nc)) = (normal(s, a.0, a.1), normal(s, c.0, c.1)) {
                         worst = worst.max(angle(na, nc));
                     }
                 }
@@ -919,39 +849,41 @@ fn knot_creases(b: &crate::Body) -> (f64, Vec<solidcraft_geom::brep::eval::Surfa
             let ts: Vec<f64> = (1..32).map(|j| across.0 + (across.1 - across.0) * f64::from(j) / 32.0).collect();
             let closed = ts.iter().all(|&t| {
                 let (a, b) = (at(lo, t), at(hi, t));
-                matches!((e.point([a.0, a.1]), e.point([b.0, b.1])), (Some(p), Some(q)) if p.dist(q) < 1e-6)
+                point(a.0, a.1).dist(point(b.0, b.1)) < 1e-6
             });
             if closed {
                 for &t in &ts {
                     let (a, b) = (at(lo, t), at(hi, t));
-                    if let (Some(na), Some(nb)) = (normal(&e, a.0, a.1), normal(&e, b.0, b.1)) {
+                    if let (Some(na), Some(nb)) = (normal(s, a.0, a.1), normal(s, b.0, b.1)) {
                         worst = worst.max(angle(na, nb));
                     }
                 }
             }
         }
-        evals.push(e);
+        kept.push(f.id());
     }
-    (worst, evals)
+    (worst, kept)
 }
 
-/// The largest angle (degrees) between the normals of two of the surfaces `evals` where an edge
-/// of `b` lies on both.
-fn edge_creases(b: &crate::Body, evals: &[solidcraft_geom::brep::eval::SurfaceEval]) -> f64 {
+/// The largest angle (degrees) between the normals of two of the faces `faces` where an edge of
+/// `b` lies on both.
+fn edge_creases(b: &crate::Body, faces: &[scx_brep::FaceId]) -> f64 {
     let (normal, angle) = (surface_normal, normal_angle);
+    let body = b.scx().unwrap();
+    let mut budget = scx_num::budget::Budget::unlimited();
+    let stop = scx_num::budget::Stop::new();
     let mut worst = 0.0f64;
-    // Where two faces meet: each edge's points with the normals of the faces they lie on.
-    for edge in &b.record().edges {
-        let curve = edge.nurbs.as_ref().unwrap_or(&edge.curve);
-        let Ok(c) = solidcraft_geom::brep::eval::CurveEval::new(curve) else { continue };
+    for edge in body.edges() {
+        let scx_brep::EdgeShape::Curve { curve, interval } = &edge.geometry().shape else { continue };
         for j in 1..32 {
-            let t = edge.interval[0] + (edge.interval[1] - edge.interval[0]) * f64::from(j) / 32.0;
-            let Some(p) = c.point(t) else { continue };
-            let ns: Vec<Vec3> = evals
+            let t = interval.min() + (interval.max() - interval.min()) * f64::from(j) / 32.0;
+            let p = curve.point(t);
+            let ns: Vec<Vec3> = faces
                 .iter()
-                .filter_map(|e| {
-                    let uv = e.project(p, None, 1e-3)?;
-                    (e.point(uv)?.dist(p) < 1e-3).then(|| normal(e, uv[0], uv[1])).flatten()
+                .filter_map(|f| {
+                    let foot = scx_bodyq::face_uv(body, *f, p, &mut budget, &stop).ok()?;
+                    let s = body.face(*f)?.surface();
+                    (foot.gap.mm() < 1e-3).then(|| normal(s, foot.uv.x, foot.uv.y)).flatten()
                 })
                 .collect();
             for (i, a) in ns.iter().enumerate() {
@@ -1044,20 +976,18 @@ fn a_loft_through_one_spline_a_section_is_one_smooth_face() {
 /// The number of distinct interior knots of `b`'s spline faces, in both directions: the knot
 /// lines of a loft's walls.
 fn knot_lines(b: &crate::Body) -> usize {
-    use solidcore_record::brep as rb;
+    use scx_nurbs_surface::ParamAxis;
     let distinct = |k: &[f64]| {
         let (lo, hi) = (k[0], k[k.len() - 1]);
         let mut v: Vec<f64> = k.iter().copied().filter(|x| *x > lo && *x < hi).collect();
         v.dedup();
         v.len()
     };
-    b.record()
-        .faces
-        .iter()
-        .map(|f| match f.nurbs.as_ref().unwrap_or(&f.surface) {
-            rb::Surface::Spline { u_knots, v_knots, .. } | rb::Surface::RationalSpline { u_knots, v_knots, .. } => {
-                distinct(u_knots) + distinct(v_knots)
-            }
+    b.scx()
+        .unwrap()
+        .faces()
+        .map(|f| match f.surface() {
+            scx_surface::Surface::Nurbs(n) => distinct(n.knots(ParamAxis::U)) + distinct(n.knots(ParamAxis::V)),
             _ => 0,
         })
         .sum()

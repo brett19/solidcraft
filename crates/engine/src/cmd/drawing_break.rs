@@ -2,7 +2,7 @@
 use serde_json::Value;
 use solidcraft_geom::drawing_break::{Band, BreakMap, MAX_BREAKS};
 use solidcraft_geom::drawing_view::Scale;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::params::bad;

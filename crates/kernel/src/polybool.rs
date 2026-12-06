@@ -6,8 +6,8 @@
 use solidcraft_geom::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::heal::find;
@@ -206,12 +206,13 @@ fn tool_history(tool: &Body, from: &[usize], face_group: &[usize], groups: &[Vec
             Some(FaceProv { origins, change })
         })
         .collect::<Option<Vec<_>>>()?;
-    let record = crate::native::brep_record(tool).ok()?;
-    let edges = record
+    let held = tool.scx_held().ok()?;
+    let (brep, ids) = (held.brep(), held.ids());
+    let edges = ids
         .edges
         .iter()
-        .map(|e| {
-            let mut sides: Vec<usize> = e.uses.iter().map(|u| u.face as usize).collect();
+        .map(|&id| {
+            let mut sides: Vec<usize> = brep.edge(id)?.fins().filter_map(|f| ids.face_index(f.face)).collect();
             sides.sort_unstable();
             sides.dedup();
             let meet = match sides.as_slice() {

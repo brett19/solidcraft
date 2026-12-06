@@ -1,18 +1,55 @@
 //! Derived exact logical routes, independent of display samples and triangle IDs.
 use super::*;
 use crate::kernel;
-use solidcraft_geom::brep::eval::CurveEval;
+use super::scx_read;
 use solidcraft_geom::subdivision::fitting::{EdgeChart, PatchChart};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// A display station: a point inside a face's chart, in its uv, or a point on one of the
+/// body's edges (by its index in the body's edge order) at its parameter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DisplayGuidePoint {
+    Surface([f64; 2]),
+    Edge { edge: u32, parameter: f64 },
+}
+/// One continuous display path on one face (by its index in the body's face order).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplayGuide {
+    pub face: u32,
+    pub points: Vec<DisplayGuidePoint>,
+}
+/// `body`'s display mesh with `guides` held as triangle sides (the kernel's
+/// [`kernel::Body::mesh_with_guides`], its faces and edges named by their indices here).
+pub(super) fn mesh_with_guides(body: &kernel::Body, tolerance: &kernel::MeshTolerance, guides: &[DisplayGuide]) -> Result<kernel::GuidedMesh> {
+    let missing = || DocError::Invalid("a display guide names a face or edge the body does not have".into());
+    let guides = guides
+        .iter()
+        .map(|guide| {
+            let points = guide
+                .points
+                .iter()
+                .map(|point| {
+                    Ok(match *point {
+                        DisplayGuidePoint::Surface([u, v]) => kernel::DisplayGuidePoint::Surface(scx_num::vector2d::Point2::new(u, v)),
+                        DisplayGuidePoint::Edge { edge, parameter } => {
+                            kernel::DisplayGuidePoint::Edge { edge: body.edge_id(edge as usize).map_err(|_| missing())?, parameter }
+                        }
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(kernel::DisplayGuide { face: body.face_id(guide.face as usize).map_err(|_| missing())?, points })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(body.mesh_with_guides(tolerance, &guides)?)
+}
 #[derive(Clone, Debug)]
 pub struct NativeGuide {
     pub edge: [usize; 2],
     /// Parameter-line paths on these exact native faces, with intrinsic native
     /// edge stations at rims and chart transitions. No sampled world points.
-    pub pieces: Vec<kernel::DisplayGuide>,
+    pub pieces: Vec<DisplayGuide>,
 }
 #[derive(Clone, Debug)]
 pub struct NativeGuides {
@@ -79,33 +116,28 @@ impl SelectionGuides {
         })
     }
 }
-fn station(body: &kernel::Body, piece: &kernel::DisplayGuide, first: bool) -> Result<Vec3> {
+fn station(body: &kernel::Body, piece: &DisplayGuide, first: bool) -> Result<Vec3> {
     let point = if first { piece.points.first() } else { piece.points.last() }.ok_or_else(|| DocError::Invalid("empty native guide piece".into()))?;
     match *point {
-        kernel::DisplayGuidePoint::Surface(uv) => {
-            Ok(solidcraft_geom::tess::from_kernel(kernel::face_geometry(body, piece.face as usize)?.surface.eval(uv[0], uv[1]).0))
-        }
-        kernel::DisplayGuidePoint::Edge { edge, parameter } => {
-            let edge = body.record().edges.get(edge as usize).ok_or_else(|| DocError::Invalid("missing intrinsic native guide edge".into()))?;
-            if !parameter.is_finite() || parameter < edge.interval[0] || parameter > edge.interval[1] {
+        DisplayGuidePoint::Surface(uv) => Ok(scx_read::surface_point(&kernel::face_geometry(body, piece.face as usize)?.surface, uv[0], uv[1])),
+        DisplayGuidePoint::Edge { edge, parameter } => {
+            let (record, ids) = scx_read::indexed(body)?;
+            let edge = scx_read::edge(record, ids, edge as usize).ok_or_else(|| DocError::Invalid("missing intrinsic native guide edge".into()))?;
+            let (curve, interval) = scx_read::edge_curve(edge).ok_or_else(|| DocError::Invalid("missing intrinsic native guide edge".into()))?;
+            if !parameter.is_finite() || parameter < interval[0] || parameter > interval[1] {
                 return Err(DocError::Invalid("native guide parameter escaped its edge interval".into()));
             }
-            let vertex = if parameter == edge.interval[0] {
-                Some(edge.vertices[0])
-            } else if parameter == edge.interval[1] {
-                Some(edge.vertices[1])
+            let vertex = if parameter == interval[0] {
+                Some(edge.start().point())
+            } else if parameter == interval[1] {
+                Some(edge.end().point())
             } else {
                 None
             };
             if let Some(vertex) = vertex {
-                let vertex =
-                    body.record().vertices.get(vertex as usize).ok_or_else(|| DocError::Invalid("missing intrinsic native guide vertex".into()))?;
-                return Ok(Vec3::new(vertex.point[0], vertex.point[1], vertex.point[2]));
+                return Ok(scx_read::p3(vertex));
             }
-            CurveEval::new(edge.parameters())
-                .map_err(|error| DocError::Invalid(error.to_string()))?
-                .point(parameter)
-                .ok_or_else(|| DocError::Invalid("intrinsic native guide station does not evaluate".into()))
+            scx_read::curve_point(curve, parameter).ok_or_else(|| DocError::Invalid("intrinsic native guide station does not evaluate".into()))
         }
     }
 }

@@ -1,8 +1,8 @@
 //! A cut or a join never splits faces it doesn't touch: a flat wall with an opening cut into
 //! it stays one face with an inner loop, whatever is cut or joined elsewhere afterwards.
 
-use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::{Body, BoolOp, FaceSurface, boolean, box_solid, face_surface, fillet, shell};
 
@@ -152,28 +152,24 @@ fn random_cuts_and_joins_never_split_other_faces() {
 
 /// The edges of `b` lying along the line through `a` and `z`.
 fn edges_along(b: &Body, a: Vec3, z: Vec3) -> usize {
-    let r = b.record();
-    let on = |p: Vec3| p.dist_to_segment(a, z) < 1e-6;
-    let point = |v: u32| Vec3::from(r.vertices[v as usize].point);
-    r.edges.iter().filter(|e| on(point(e.vertices[0])) && on(point(e.vertices[1]))).count()
+    let r = b.scx().unwrap();
+    let on = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z).dist_to_segment(a, z) < 1e-6;
+    r.edges().filter(|e| on(e.start().point()) && on(e.end().point())).count()
 }
 
 /// Vertices of `b` where just two straight edges meet in line (a straight edge split in two).
 fn stations(b: &Body) -> usize {
-    let r = b.record();
-    let mut at: Vec<Vec<usize>> = vec![Vec::new(); r.vertices.len()];
-    for (i, e) in r.edges.iter().enumerate() {
-        for v in e.vertices {
-            at[v as usize].push(i);
-        }
-    }
-    let point = |v: u32| Vec3::from(r.vertices[v as usize].point);
-    let dir = |e: usize| (point(r.edges[e].vertices[1]) - point(r.edges[e].vertices[0])).normalized();
-    let line = |e: usize| matches!(r.edges[e].curve, solidcore_record::brep::Curve::Line { .. });
-    at.iter()
-        .filter(|es| match es.as_slice() {
-            [a, b] => line(*a) && line(*b) && dir(*a).zip(dir(*b)).is_some_and(|(u, w)| u.dot(w).abs() > 1. - 1e-9),
-            _ => false,
+    let r = b.scx().unwrap();
+    let point = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+    let dir = |e: &scx_brep::Edge<'_>| (point(e.end().point()) - point(e.start().point())).normalized();
+    let line = |e: &scx_brep::Edge<'_>| matches!(e.shape(), scx_brep::EdgeShape::Curve { curve: scx_curve::Curve::Line(_), .. });
+    r.vertices()
+        .filter(|v| {
+            let es: Vec<_> = v.edges().collect();
+            match es.as_slice() {
+                [a, b] => line(a) && line(b) && dir(a).zip(dir(b)).is_some_and(|(u, w)| u.dot(w).abs() > 1. - 1e-9),
+                _ => false,
+            }
         })
         .count()
 }

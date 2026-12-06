@@ -27,7 +27,7 @@ use std::process::Command;
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::{FaceAttachmentStatus, Feature, FeatureKind, ModelBody, ModelState, PlaneRef, naming};
-use solidcraft_engine::kernel::api::record::Vec3;
+use solidcraft_engine::kernel::api::Vec3;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -372,23 +372,6 @@ fn dump(results: &[(String, Result<(Build, Build), String>)]) -> Result<(), Stri
     std::fs::write(&path, out).map_err(|e| format!("NAMING_CORPUS_DUMP: could not write {}: {e}", Path::new(&path).display()))
 }
 
-/// When another kernel held bodies in this run (`SOLIDCRAFT_KERNEL=loopback`, say), where their
-/// records were still read: the lines that make the record of a held body, most first. `None`
-/// when no record of a held body was read.
-fn record_reads_report() -> Option<String> {
-    let reads = solidcraft_kernel::record_reads();
-    if reads.reads == 0 {
-        return None;
-    }
-    let mut sites = reads.sites;
-    sites.sort_by(|a, b| b.conversions.cmp(&a.conversions).then(b.reads.cmp(&a.reads)));
-    let mut out = format!("records of held bodies: {} made, {} reads", reads.conversions, reads.reads);
-    for s in sites.iter().take(60) {
-        out.push_str(&format!("\n  {:>8} made {:>10} reads  {}:{}", s.conversions, s.reads, s.file, s.line));
-    }
-    Some(out)
-}
-
 fn build(s: &Session) -> Build {
     let names = s.model.state().bodies.iter().flat_map(placed_names).collect();
     let mut refs = Vec::new();
@@ -507,9 +490,6 @@ fn corpus_designs_name_alike_every_build_and_fail_where_a_reference_is_gone() {
     results.sort_by(|a, b| a.0.cmp(&b.0));
     if let Err(e) = dump(&results) {
         eprintln!("{e}");
-    }
-    if let Some(report) = record_reads_report() {
-        eprintln!("{report}");
     }
     let mut problems = Vec::new();
     for (name, got) in &results {

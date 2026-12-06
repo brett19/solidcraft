@@ -29,7 +29,7 @@ use std::fmt::Write;
 
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::paper::{Clip, FillRule, GridDashes, GridItem, GridPath, GridPoint, GridReport, Picture, Pictures, Piece, Prepared};
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::png::{PICTURE_DPI, picture_png};
 use super::{NANOMETRES, PaperColour};

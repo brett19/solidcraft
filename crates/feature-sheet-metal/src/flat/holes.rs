@@ -7,7 +7,7 @@
 //!
 //! Deviations: none (no upstream counterpart). No recursion.
 
-use cad_values::Vec2;
+use solidcraft_values::Vec2;
 
 pub use solidcraft_kernel::affine::{note_beside, same_circle};
 

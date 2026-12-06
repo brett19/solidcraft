@@ -695,6 +695,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bs58"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "buffer-redux"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1127,6 +1136,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -1721,8 +1731,18 @@ version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7f46116c46ff9ab3eb1597a45688b6715c6e628b5c133e288e709a29bcb4ee"
 dependencies = [
- "darling_core",
- "darling_macro",
+ "darling_core 0.20.11",
+ "darling_macro 0.20.11",
+]
+
+[[package]]
+name = "darling"
+version = "0.24.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec"
+dependencies = [
+ "darling_core 0.24.1",
+ "darling_macro 0.24.1",
 ]
 
 [[package]]
@@ -1740,14 +1760,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "darling_core"
+version = "0.24.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6837e2cf7485aaae18f86181d2f0e9a7ed297a025e220aeabf63fdebd3a2ddff"
+dependencies = [
+ "ident_case",
+ "proc-macro2",
+ "quote",
+ "strsim",
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "darling_macro"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc34b93ccb385b40dc71c6fceac4b2ad23662c7eeb248cf10d529b7e055b6ead"
 dependencies = [
- "darling_core",
+ "darling_core 0.20.11",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "darling_macro"
+version = "0.24.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785"
+dependencies = [
+ "darling_core 0.24.1",
+ "quote",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -1806,6 +1850,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "deranged"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+
+[[package]]
 name = "derive_builder"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1820,7 +1870,7 @@ version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d5bcf7b024d6835cfb3d473887cd966994907effbe9227e8c8219824d06c4e8"
 dependencies = [
- "darling",
+ "darling 0.20.11",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -3331,6 +3381,74 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+dependencies = [
+ "jiff-core 1.1.0",
+ "jiff-static 1.1.0",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core 0.1.8",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+dependencies = [
+ "jiff-core 1.1.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3904,6 +4022,12 @@ checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
 dependencies = [
  "num-traits",
 ]
+
+[[package]]
+name = "num-conv"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
 
 [[package]]
 name = "num-integer"
@@ -4837,6 +4961,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "powerfmt"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
+
+[[package]]
 name = "ppv-lite86"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5578,6 +5708,547 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "scx-algo"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+]
+
+[[package]]
+name = "scx-blend"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-local",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-bodyq"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+ "scx-teeth",
+]
+
+[[package]]
+name = "scx-boolean"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-mass",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-brep"
+version = "0.1.0"
+dependencies = [
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-cadir"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-mass",
+ "scx-num",
+ "scx-p21",
+ "scx-step",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-check"
+version = "0.1.0"
+dependencies = [
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-mass",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-curve"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-num",
+ "scx-nurbs",
+]
+
+[[package]]
+name = "scx-deform"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-drawing"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+ "scx-planar",
+]
+
+[[package]]
+name = "scx-epoch"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+ "scx-record",
+]
+
+[[package]]
+name = "scx-forms"
+version = "0.1.0"
+dependencies = [
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-frames"
+version = "0.1.0"
+dependencies = [
+ "scx-boolean",
+ "scx-brep",
+ "scx-make",
+ "scx-num",
+ "scx-planar",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-hlr"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-iges"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-num",
+ "scx-p21",
+ "scx-step",
+]
+
+[[package]]
+name = "scx-import-sc"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-interchange"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-num",
+]
+
+[[package]]
+name = "scx-local"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-curve",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-make"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-curve",
+ "scx-hlr",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-mass"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-record",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-mesh"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-boolean",
+ "scx-brep",
+ "scx-curve",
+ "scx-make",
+ "scx-mass",
+ "scx-num",
+ "scx-planar",
+ "scx-surface",
+ "scx-tess",
+]
+
+[[package]]
+name = "scx-num"
+version = "0.1.0"
+
+[[package]]
+name = "scx-nurbs"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+]
+
+[[package]]
+name = "scx-nurbs-surface"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-num",
+ "scx-nurbs",
+]
+
+[[package]]
+name = "scx-offset"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-blend",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-local",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-p21"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+]
+
+[[package]]
+name = "scx-paths"
+version = "0.1.0"
+dependencies = [
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-make",
+ "scx-mesh",
+ "scx-num",
+ "scx-nurbs",
+ "scx-planar",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-planar"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-profile",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-profile"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+]
+
+[[package]]
+name = "scx-record"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-repair"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-sheetmetal"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-num",
+ "scx-planar",
+]
+
+[[package]]
+name = "scx-sketch"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+ "scx-planar",
+]
+
+[[package]]
+name = "scx-ssi"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-step"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-mass",
+ "scx-mesh",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-p21",
+ "scx-repair",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-stitch"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-mass",
+ "scx-num",
+ "scx-nurbs",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-surface"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+]
+
+[[package]]
+name = "scx-surfacing"
+version = "0.1.0"
+dependencies = [
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-local",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-repair",
+ "scx-stitch",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-taper"
+version = "0.1.0"
+dependencies = [
+ "scx-boolean",
+ "scx-brep",
+ "scx-curve",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-ssi",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-teeth"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-num",
+ "scx-nurbs",
+ "scx-planar",
+]
+
+[[package]]
+name = "scx-tess"
+version = "0.1.0"
+dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-interchange",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
+name = "scx-threads"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
+]
+
+[[package]]
+name = "scx-weld"
+version = "0.1.0"
+dependencies = [
+ "scx-algo",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-curve",
+ "scx-make",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-surface",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5772,6 +6443,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_with"
+version = "3.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
+dependencies = [
+ "base64 0.23.1",
+ "bs58",
+ "chrono",
+ "hex",
+ "jiff 0.2.46",
+ "jiff 1.1.0",
+ "schemars",
+ "serde_core",
+ "serde_json",
+ "serde_with_macros",
+ "time",
+]
+
+[[package]]
+name = "serde_with_macros"
+version = "3.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f"
+dependencies = [
+ "darling 0.24.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -6082,111 +6784,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "solidcore"
-version = "1.0.1"
-dependencies = [
- "solidcore-blend",
- "solidcore-kernel",
- "solidcore-offset",
- "solidcore-sweep",
-]
-
-[[package]]
-name = "solidcore-blend"
-version = "1.0.1"
-dependencies = [
- "solidcore-kernel",
- "solidcore-sweep",
-]
-
-[[package]]
-name = "solidcore-cadir"
-version = "0.1.0"
-dependencies = [
- "cadmpeg-ir",
- "solidcore",
- "solidcore-ops",
- "solidcore-record",
- "solidcore-step",
-]
-
-[[package]]
-name = "solidcore-convert"
-version = "0.1.0"
-dependencies = [
- "solidcore",
- "solidcore-record",
-]
-
-[[package]]
-name = "solidcore-kernel"
-version = "1.0.1"
-dependencies = [
- "serde",
- "spade",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "solidcore-offset"
-version = "1.0.1"
-dependencies = [
- "solidcore-blend",
- "solidcore-kernel",
- "solidcore-sweep",
-]
-
-[[package]]
-name = "solidcore-ops"
-version = "0.1.0"
-dependencies = [
- "serde",
- "solidcore",
- "solidcore-convert",
- "solidcore-record",
-]
-
-[[package]]
-name = "solidcore-record"
-version = "0.1.0"
-dependencies = [
- "cad-values",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "solidcore-step"
-version = "0.1.0"
-dependencies = [
- "solidcore",
- "solidcore-convert",
- "solidcore-ops",
- "solidcore-record",
-]
-
-[[package]]
-name = "solidcore-sweep"
-version = "1.0.1"
-dependencies = [
- "solidcore-kernel",
-]
-
-[[package]]
-name = "solidcore-tess"
-version = "0.1.0"
-dependencies = [
- "rayon",
- "serde",
- "solidcore",
- "solidcore-convert",
- "solidcore-record",
- "spade",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "solidcraft"
 version = "0.54.0"
 dependencies = [
@@ -6259,13 +6856,17 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-registry",
  "png",
+ "scx-brep",
+ "scx-cadir",
+ "scx-record",
+ "scx-step",
  "serde_json",
- "solidcore-cadir",
  "solidcraft-color",
  "solidcraft-doc",
  "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-profile",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6275,6 +6876,10 @@ version = "0.54.0"
 dependencies = [
  "image",
  "log",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
  "serde",
  "serde_json",
  "signal-hook",
@@ -6339,10 +6944,22 @@ name = "solidcraft-doc"
 version = "0.54.0"
 dependencies = [
  "log",
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-drawing",
+ "scx-local",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-planar",
+ "scx-surface",
+ "scx-tess",
+ "scx-threads",
  "serde",
  "serde_json",
+ "serde_with",
  "sha2 0.10.9",
- "solidcore-record",
  "solidcraft-color",
  "solidcraft-derive",
  "solidcraft-feature-cam",
@@ -6362,6 +6979,7 @@ dependencies = [
  "solidcraft-profile",
  "solidcraft-render",
  "solidcraft-sketch",
+ "solidcraft-values",
  "solidcraft-viewport",
  "thiserror 2.0.21",
  "web-time",
@@ -6373,8 +6991,10 @@ version = "0.54.0"
 dependencies = [
  "serde",
  "serde_json",
+ "serde_with",
  "solidcraft-geom",
  "solidcraft-kernel-api",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6396,12 +7016,21 @@ dependencies = [
  "rustc-demangle",
  "rustls",
  "schemars",
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-mass",
+ "scx-num",
+ "scx-nurbs",
+ "scx-planar",
+ "scx-record",
+ "scx-surface",
  "semver",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "serde_with",
  "sha2 0.10.9",
- "solidcore-record",
  "solidcraft-bookmarks",
  "solidcraft-color",
  "solidcraft-control",
@@ -6429,6 +7058,7 @@ dependencies = [
  "solidcraft-render",
  "solidcraft-sketch",
  "solidcraft-ui-text",
+ "solidcraft-values",
  "solidcraft-viewport",
  "solidcraft-views",
  "tempfile",
@@ -6446,12 +7076,18 @@ dependencies = [
 name = "solidcraft-exchange"
 version = "0.54.0"
 dependencies = [
+ "scx-brep",
+ "scx-curve",
+ "scx-nurbs-surface",
+ "scx-record",
+ "scx-surface",
  "serde",
  "serde_json",
  "solidcraft-doc",
  "solidcraft-geom",
  "solidcraft-io",
  "solidcraft-kernel",
+ "solidcraft-values",
  "thiserror 2.0.21",
  "zip",
 ]
@@ -6467,13 +7103,13 @@ dependencies = [
 name = "solidcraft-feature-cell-grid"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "serde",
  "serde_json",
+ "serde_with",
  "solidcraft-geom",
  "solidcraft-kernel",
- "solidcraft-kernel-api",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6481,9 +7117,9 @@ dependencies = [
 name = "solidcraft-feature-drawing"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "solidcraft-geom",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6491,13 +7127,16 @@ dependencies = [
 name = "solidcraft-feature-fabrication"
 version = "0.54.0"
 dependencies = [
- "cad-values",
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-surface",
  "serde",
- "solidcore-record",
  "solidcraft-feature-holes",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6505,12 +7144,13 @@ dependencies = [
 name = "solidcraft-feature-frames"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "serde",
  "serde_json",
+ "serde_with",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6518,13 +7158,17 @@ dependencies = [
 name = "solidcraft-feature-holes"
 version = "0.54.0"
 dependencies = [
- "cad-values",
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-surface",
  "serde",
  "serde_json",
- "solidcore-record",
+ "serde_with",
  "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6532,16 +7176,18 @@ dependencies = [
 name = "solidcraft-feature-mesh-fit"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "rayon",
+ "scx-brep",
+ "scx-interchange",
+ "scx-mass",
+ "scx-mesh",
+ "scx-num",
+ "scx-surface",
  "serde",
- "solidcore",
- "solidcore-convert",
- "solidcore-ops",
- "solidcore-record",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",
+ "solidcraft-values",
  "spade",
  "thiserror 2.0.21",
 ]
@@ -6550,12 +7196,17 @@ dependencies = [
 name = "solidcraft-feature-plastic"
 version = "0.54.0"
 dependencies = [
- "cad-values",
- "solidcore-record",
+ "scx-curve",
+ "scx-local",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
  "solidcraft-feature-sheet-metal",
  "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6563,21 +7214,25 @@ dependencies = [
 name = "solidcraft-feature-route"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "solidcraft-math",
+ "solidcraft-values",
 ]
 
 [[package]]
 name = "solidcraft-feature-shaft-spline"
 version = "0.54.0"
 dependencies = [
- "cad-values",
+ "scx-brep",
+ "scx-curve",
+ "scx-num",
+ "scx-surface",
  "serde",
  "serde_json",
- "solidcore-record",
+ "serde_with",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6585,12 +7240,16 @@ dependencies = [
 name = "solidcraft-feature-sheet-metal"
 version = "0.54.0"
 dependencies = [
- "cad-values",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-sheetmetal",
  "serde",
  "serde_json",
- "solidcore-record",
+ "serde_with",
  "solidcraft-kernel",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6598,11 +7257,11 @@ dependencies = [
 name = "solidcraft-feature-weld"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "serde",
  "serde_json",
  "solidcraft-geom",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6620,12 +7279,19 @@ dependencies = [
 name = "solidcraft-geom"
 version = "0.54.0"
 dependencies = [
+ "scx-brep",
+ "scx-forms",
+ "scx-mesh",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
  "serde",
  "serde_json",
- "solidcore-record",
- "solidcore-tess",
+ "serde_with",
  "solidcraft-kernel-services",
  "solidcraft-math",
+ "solidcraft-values",
  "thiserror 2.0.21",
  "unicode-general-category",
 ]
@@ -6640,6 +7306,11 @@ dependencies = [
  "pollster 0.4.0",
  "rayon",
  "robust",
+ "scx-brep",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-tess",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6650,6 +7321,7 @@ dependencies = [
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-render",
+ "solidcraft-values",
  "solidcraft-viewport",
  "solidcraft-viewport-gpu",
  "thiserror 2.0.21",
@@ -6686,6 +7358,10 @@ dependencies = [
  "rustix 1.1.6",
  "ruzstd",
  "same-file",
+ "scx-epoch",
+ "scx-num",
+ "scx-p21",
+ "scx-planar",
  "serde",
  "serde_bytes",
  "serde_json",
@@ -6701,6 +7377,7 @@ dependencies = [
  "solidcraft-profile",
  "solidcraft-sketch",
  "solidcraft-testkit",
+ "solidcraft-values",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
@@ -6718,20 +7395,59 @@ dependencies = [
  "occt-capi",
  "proptest",
  "rayon",
+ "scx-algo",
+ "scx-blend",
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-cadir",
+ "scx-check",
+ "scx-curve",
+ "scx-deform",
+ "scx-drawing",
+ "scx-epoch",
+ "scx-forms",
+ "scx-frames",
+ "scx-hlr",
+ "scx-iges",
+ "scx-import-sc",
+ "scx-interchange",
+ "scx-local",
+ "scx-make",
+ "scx-mass",
+ "scx-mesh",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-offset",
+ "scx-p21",
+ "scx-paths",
+ "scx-planar",
+ "scx-profile",
+ "scx-record",
+ "scx-repair",
+ "scx-sheetmetal",
+ "scx-sketch",
+ "scx-ssi",
+ "scx-step",
+ "scx-stitch",
+ "scx-surface",
+ "scx-surfacing",
+ "scx-taper",
+ "scx-teeth",
+ "scx-tess",
+ "scx-threads",
+ "scx-weld",
  "serde",
  "serde_json",
+ "serde_with",
  "sha2 0.10.9",
- "solidcore-ops",
- "solidcore-record",
- "solidcore-step",
- "solidcore-tess",
  "solidcraft-geom",
  "solidcraft-kernel-api",
  "solidcraft-kernel-probe",
  "solidcraft-kernel-services",
  "solidcraft-profile",
- "solidcraft-smlib",
- "spade",
+ "solidcraft-values",
  "sysinfo",
  "thiserror 2.0.21",
  "web-time",
@@ -6741,10 +7457,10 @@ dependencies = [
 name = "solidcraft-kernel-api"
 version = "0.54.0"
 dependencies = [
- "cad-values",
+ "scx-brep",
  "serde",
  "serde_json",
- "solidcore-record",
+ "solidcraft-values",
  "thiserror 2.0.21",
 ]
 
@@ -6759,7 +7475,9 @@ dependencies = [
 name = "solidcraft-kernel-services"
 version = "0.54.0"
 dependencies = [
- "solidcore-ops",
+ "scx-forms",
+ "scx-num",
+ "scx-nurbs-surface",
 ]
 
 [[package]]
@@ -6779,8 +7497,9 @@ dependencies = [
 name = "solidcraft-math"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "serde",
+ "serde_with",
+ "solidcraft-values",
 ]
 
 [[package]]
@@ -6856,7 +7575,7 @@ dependencies = [
  "sha2 0.10.9",
  "solidcraft-color",
  "solidcraft-geom",
- "solidcraft-kernel-api",
+ "solidcraft-values",
  "solidcraft-viewport",
  "sysinfo",
  "web-time",
@@ -6868,30 +7587,22 @@ name = "solidcraft-sketch"
 version = "0.54.0"
 dependencies = [
  "harfrust",
+ "scx-curve",
+ "scx-num",
+ "scx-nurbs",
+ "scx-planar",
  "serde",
  "serde_json",
+ "serde_with",
  "sha2 0.10.9",
  "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-testkit",
+ "solidcraft-values",
  "thiserror 2.0.21",
  "ttf-parser",
  "unicode-bidi",
  "winreg",
-]
-
-[[package]]
-name = "solidcraft-smlib"
-version = "0.54.0"
-dependencies = [
- "flate2",
- "log",
- "serde_json",
- "solidcore",
- "solidcore-ops",
- "solidcore-record",
- "solidcraft-geom",
- "solidcraft-profile",
 ]
 
 [[package]]
@@ -6939,11 +7650,20 @@ dependencies = [
  "pollster 0.4.0",
  "proc-macro2",
  "quote",
+ "scx-bodyq",
+ "scx-brep",
+ "scx-curve",
+ "scx-forms",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+ "scx-tess",
  "semver",
  "serde",
  "serde_json",
+ "serde_with",
  "sha2 0.10.9",
- "solidcore-record",
  "solidcraft-bookmarks",
  "solidcraft-color",
  "solidcraft-control",
@@ -6964,6 +7684,7 @@ dependencies = [
  "solidcraft-ui-registry",
  "solidcraft-ui-text",
  "solidcraft-ui-text-macros",
+ "solidcraft-values",
  "solidcraft-viewport",
  "solidcraft-viewport-egui",
  "solidcraft-viewport-gpu",
@@ -7034,15 +7755,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "solidcraft-viewport"
+name = "solidcraft-values"
 version = "0.54.0"
 dependencies = [
  "cad-values",
+ "schemars",
+ "scx-num",
+ "serde",
+ "serde_json",
+ "serde_with",
+]
+
+[[package]]
+name = "solidcraft-viewport"
+version = "0.54.0"
+dependencies = [
  "image",
  "serde",
  "serde_json",
- "solidcore-tess",
+ "serde_with",
  "solidcraft-color",
+ "solidcraft-values",
 ]
 
 [[package]]
@@ -7060,14 +7793,18 @@ dependencies = [
 name = "solidcraft-viewport-gpu"
 version = "0.54.0"
 dependencies = [
- "cad-values",
  "log",
  "naga",
  "pollster 0.4.0",
+ "scx-brep",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-tess",
  "serde",
  "serde_json",
- "solidcore-tess",
  "solidcraft-color",
+ "solidcraft-values",
  "solidcraft-viewport",
  "thiserror 2.0.21",
  "wgpu",
@@ -7386,6 +8123,25 @@ dependencies = [
  "weezl",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "time"
+version = "0.3.55"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+dependencies = [
+ "deranged",
+ "num-conv",
+ "powerfmt",
+ "serde_core",
+ "time-core",
+]
+
+[[package]]
+name = "time-core"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
 
 [[package]]
 name = "tiny-keccak"

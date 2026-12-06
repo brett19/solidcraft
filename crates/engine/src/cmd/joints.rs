@@ -7,12 +7,12 @@ use solidcraft_geom::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_doc::expr::{self, Kind};
 use solidcraft_doc::joints::cam::{self, Cam, CamProfile, Follower};
 use solidcraft_doc::joints::{self, Coupling, Joint, JointDynamics, JointExprs, JointKind, JointOrigin, MotionLink, NamedOrigin, Size, Snap, XRef};
 use solidcraft_doc::{Document, ModelState};
 use solidcraft_geom::Aabb3;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, direction3, num, str_, unique_reference, vec3};

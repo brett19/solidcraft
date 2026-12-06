@@ -155,7 +155,7 @@ fn selected_second_placement_custom_axis_handle_and_preview_stay_in_its_frame() 
     let frame = h.app.session.active_component_frame();
     let world = |degrees: f64| {
         let a = degrees.to_radians();
-        let p = solidcraft_engine::doc::apply_point(&frame, solidcraft_kernel::api::record::Vec3::new(12.5 * a.cos(), 2.5, 12.5 * a.sin()));
+        let p = solidcraft_engine::doc::apply_point(&frame, solidcraft_kernel::api::Vec3::new(12.5 * a.cos(), 2.5, 12.5 * a.sin()));
         json!([p.x, p.y, p.z])
     };
     let axis = match &h.app.session.doc.find_feature("Turn").unwrap().kind {
@@ -189,7 +189,7 @@ fn curved_to_object_has_surface_feedback_without_an_angular_handle_or_input() {
     dialog.active = dialog.inputs.iter().position(|input| input.label == "To Object").unwrap();
     dialog.pick(
         &h.app.session,
-        solidcraft_engine::Sel::Vertex { body: "Target".into(), point: solidcraft_kernel::api::record::Vec3::new(0.0, 2.0, 15.0) },
+        solidcraft_engine::Sel::Vertex { body: "Target".into(), point: solidcraft_kernel::api::Vec3::new(0.0, 2.0, 15.0) },
     );
     h.app.dialog = Some(dialog);
     h.frames(8);
@@ -350,11 +350,11 @@ fn canonical_symmetric_ring_preview_drag_and_reopen_match_material() {
         let preview = h.app.session.preview_world(&commands).unwrap();
         let body = &preview.after.body("Main").unwrap().body;
         assert_eq!(
-            body.classify_point(solidcraft_kernel::api::record::Vec3::new(3.0, 5.0, 0.0)).unwrap(),
+            body.classify_point(solidcraft_kernel::api::Vec3::new(3.0, 5.0, 0.0)).unwrap(),
             solidcraft_engine::kernel::PointClass::Inside
         );
         assert_eq!(
-            body.classify_point(solidcraft_kernel::api::record::Vec3::new(0.0, 5.0, 3.0)).unwrap(),
+            body.classify_point(solidcraft_kernel::api::Vec3::new(0.0, 5.0, 3.0)).unwrap(),
             solidcraft_engine::kernel::PointClass::Outside
         );
         let bounds = preview.after.body("Main").unwrap().mesh().bounds();
@@ -396,12 +396,12 @@ fn reversed_axis_to_object_canvas_sweep_and_preview_follow_the_quarter_target() 
     let result = preview.after.body("Main").unwrap();
     assert_eq!(result.mesh().bounds(), before);
     assert_eq!(
-        result.body.classify_point(solidcraft_kernel::api::record::Vec3::new(p, 2.5, p)).unwrap(),
+        result.body.classify_point(solidcraft_kernel::api::Vec3::new(p, 2.5, p)).unwrap(),
         solidcraft_engine::kernel::PointClass::Inside
     );
     for (x, z) in [(-p, p), (-p, -p), (p, -p)] {
         assert_eq!(
-            result.body.classify_point(solidcraft_kernel::api::record::Vec3::new(x, 2.5, z)).unwrap(),
+            result.body.classify_point(solidcraft_kernel::api::Vec3::new(x, 2.5, z)).unwrap(),
             solidcraft_engine::kernel::PointClass::Outside
         );
     }

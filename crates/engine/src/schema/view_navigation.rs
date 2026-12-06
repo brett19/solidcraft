@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 
 use super::check::whole;
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::Vec3Geom;
+use solidcraft_values::{Vec2, Vec3};
 
 use super::types::{CameraParam, present};
 

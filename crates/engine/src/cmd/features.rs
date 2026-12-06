@@ -1,7 +1,6 @@
 //! Solid feature commands: extrude, revolve, fillet, chamfer, primitives, combine, move.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_doc::construct::{DatumItem, GeoRef, ObjectAt};
 use solidcraft_doc::{
     AxisRef, Direction, Expr, Extent, FeatureKind, LoftConnector, LoftConnectorPoint, LoftEndLeave, LoftTip, OffsetEdges, Operation, PointExpr,
@@ -10,6 +9,7 @@ use solidcraft_doc::{
 use solidcraft_doc::{BodyName, FeatureName, ObjectRef, SketchId, SplitSheet};
 use solidcraft_doc::{Dir, FacePick, Position};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{
@@ -1411,6 +1411,11 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     feature_reply(s, id, &before, false)
 }
 
+/// Whether two B-rep bodies save the same: one built again as it was.
+fn same_saved_form(a: &solidcraft_doc::kernel::Body, b: &solidcraft_doc::kernel::Body) -> bool {
+    matches!((solidcraft_kernel::encode_native_body(a), solidcraft_kernel::encode_native_body(b)), (Ok(x), Ok(y)) if x == y)
+}
+
 /// The reply of a command that made or changed (`existing`) the feature `id`, evaluated now: the feature's
 /// error if it fails, else the bodies it made and the ones it changed or removed since `before`. An existing
 /// feature's bodies count as made only when they are new, and as changed when their geometry is.
@@ -1446,7 +1451,7 @@ pub(super) fn feature_reply(s: &mut Session, id: u64, before: &solidcraft_doc::M
     let now: std::collections::HashSet<&str> = st.bodies.iter().map(|b| b.name.as_str()).collect();
     // An existing feature builds its bodies again: one whose B-rep is as it was has not changed.
     let differs = |o: &solidcraft_doc::kernel::Body, b: &solidcraft_doc::kernel::Body| {
-        !o.same(b) && !(existing && !o.is_mesh() && !b.is_mesh() && o.record() == b.record())
+        !o.same(b) && !(existing && !o.is_mesh() && !b.is_mesh() && same_saved_form(o, b))
     };
     let changed: Vec<&str> = st
         .bodies
@@ -2069,7 +2074,7 @@ fn thin_param(s: &Session, p: &Value, sketch: u64, cmd: &str) -> Result<ThinWall
 }
 
 /// The regions of a thin wall in its (solved) sketch, with the current parameter values.
-fn thin_regions(s: &Session, ss: &solidcraft_doc::SolvedSketch, thin: &ThinWall) -> std::result::Result<Vec<solidcore_record::Region2>, String> {
+fn thin_regions(s: &Session, ss: &solidcraft_doc::SolvedSketch, thin: &ThinWall) -> std::result::Result<Vec<solidcraft_values::Region2>, String> {
     let length = |e: &str| s.doc.eval(&s.doc.with_design_unit(e, Kind::Length), Kind::Length).map_err(|e| e.to_string());
     let t = length(&thin.thickness)?;
     let (inside, outside) = match thin.side {
@@ -2078,7 +2083,7 @@ fn thin_regions(s: &Session, ss: &solidcraft_doc::SolvedSketch, thin: &ThinWall)
         ThinSide::Outside => (0.0, t),
         ThinSide::TwoSides => (t, length(thin.thickness2.as_deref().unwrap_or("0"))?),
     };
-    let curves: Vec<Vec<solidcore_record::Seg2>> = thin
+    let curves: Vec<Vec<solidcraft_values::Seg2>> = thin
         .curves
         .iter()
         .filter_map(|id| ss.sketch.curve_index(id))
@@ -2217,7 +2222,7 @@ fn object_target(s: &Session, v: &Value, base: Vec3, n: Vec3, component: u64) ->
     match solidcraft_doc::construct::object_at_in(&s.doc, &vals, &s.model.state(), component, &r).ok()? {
         ObjectAt::Point(q) => Some(ObjectTarget::Point(q)),
         ObjectAt::Plane(pl) => {
-            let sketch = solidcore_record::Plane::from_normal(base, n)?;
+            let sketch = solidcraft_values::Plane::from_normal(base, n)?;
             solidcraft_kernel::level_on_plane(&sketch, base, &pl).ok().map(ObjectTarget::Level)
         }
     }
@@ -4038,7 +4043,7 @@ fn mirror_plane_into(s: &Session, kind: &mut FeatureKind, target: &solidcraft_do
             });
             (source, found)
         }
-        PlaneRef::Origin { name } => (s.active_component_frame(), solidcore_record::Plane::named(name)),
+        PlaneRef::Origin { name } => (s.active_component_frame(), solidcraft_values::Plane::named(name)),
         _ => return,
     };
     let alike = |a: &solidcraft_doc::Mat, b: &solidcraft_doc::Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-9);
@@ -5364,7 +5369,7 @@ pub(super) fn check_plane_name(name: &str, cmd: &str) -> Result<()> {
 
 /// What [`check_plane_name`] says about `name`, or `None` when a construction plane may take it.
 pub(crate) fn plane_name_problem(name: &str) -> Option<String> {
-    solidcore_record::Plane::named(name.trim()).map(|_| {
+    solidcraft_values::Plane::named(name.trim()).map(|_| {
         format!("`{}` is reserved for an origin plane (XY, XZ, YZ, Top, Front, Right); give the construction plane another name", name.trim())
     })
 }
@@ -5375,10 +5380,10 @@ pub(crate) const PLANE_FORMS: &str =
 
 /// The plane an explicit plane object gives through `origin`, as [`plane_param`] reads it: from
 /// `x_dir` and `y_dir` when both are points, else from `normal`; `None` when they don't make one.
-pub(crate) fn explicit_plane(o: &Value, origin: Vec3) -> Option<solidcore_record::Plane> {
+pub(crate) fn explicit_plane(o: &Value, origin: Vec3) -> Option<solidcraft_values::Plane> {
     match (o.get("x_dir").and_then(direction3), o.get("y_dir").and_then(direction3), o.get("normal").and_then(direction3)) {
-        (Some(x), Some(y), _) => solidcore_record::Plane::new(origin, x, y),
-        (_, _, Some(n)) => solidcore_record::Plane::from_normal(origin, n),
+        (Some(x), Some(y), _) => solidcraft_values::Plane::new(origin, x, y),
+        (_, _, Some(n)) => solidcraft_values::Plane::from_normal(origin, n),
         _ => None,
     }
 }
@@ -5400,7 +5405,7 @@ pub(super) fn plane_param_named(s: &Session, v: Option<&Value>, cmd: &str, key: 
         None => Err(bad(cmd, format!("`{key}`: no plane `{r}` (a plane is {WANT})"))),
     };
     match v {
-        Some(Value::String(n)) if solidcore_record::Plane::named(n.trim()).is_some() => {
+        Some(Value::String(n)) if solidcraft_values::Plane::named(n.trim()).is_some() => {
             if let Some(f) = s.doc.find_feature(n.trim())
                 && matches!(f.kind, FeatureKind::ConstructionPlane { .. })
             {
@@ -7528,8 +7533,8 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
     // A buttress profile's teeth have a steep flank: the series' profile, as the thread service's
     // catalogue gives it, or a custom thread's, its designation's (`S`, `Butt`).
     let profile = match &named {
-        Some(t) if t.series == ThreadItem::Custom => kernel_threads::find(&t.designation).ok().map(|found| found.form.profile),
-        _ => Some(kernel_threads::item(series).profile),
+        Some(t) if t.series == ThreadItem::Custom => kernel_threads::find(&t.designation).ok().map(|found| found.form().profile),
+        _ => Some(series.scx().form().profile),
     };
     let buttress = profile == Some(ThreadProfile::Buttress);
     if p.get("steep_flank").is_some() && !buttress {
@@ -8054,19 +8059,21 @@ mod corner_tests {
         assert!(near(swept.volume, 12500.0 + 40.0 * a + 2.0 * PI * m), "{}", swept.volume);
         assert_eq!(auto.volume.to_bits(), swept.volume.to_bits(), "the default sweeps every turn here");
         assert_eq!((mitre.faces, swept.faces, auto.faces), (15, 19, 19));
-        // The four corner faces (the record's torus is a ring torus, so a horn torus is its exact
-        // rational form): every point on the horn torus about its upright edge.
+        // The four corner faces (a horn torus, or its exact rational form): every point of their
+        // tessellation on the horn torus about its upright edge.
         let mut corners = 0;
-        for f in &body.record().faces {
-            if !matches!(f.surface, solidcore_record::brep::Surface::RationalSpline { .. }) {
+        let mesh = body.mesh(&solidcraft_kernel::display_tolerance(body.size())).unwrap();
+        for f in 0..body.face_count() {
+            if !matches!(body.face_exact(f), Some(scx_surface::Surface::Torus(_) | scx_surface::Surface::Nurbs(_))) {
                 continue;
             }
             corners += 1;
-            let eval = solidcraft_geom::brep::eval::SurfaceEval::new(&f.surface).unwrap();
-            let [[u0, u1], [v0, v1]] = f.domain;
-            for i in 0..=4 {
-                for j in 0..=4 {
-                    let p = eval.point([u0 + (u1 - u0) * f64::from(i) / 4.0, v0 + (v1 - v0) * f64::from(j) / 4.0]).unwrap();
+            let on: Vec<u32> =
+                mesh.triangles.iter().zip(&mesh.tri_face).filter(|(_, face)| **face as usize == f).flat_map(|(t, _)| *t).collect();
+            assert!(!on.is_empty(), "face {f} has no triangles");
+            {
+                for &i in &on {
+                    let p = mesh.positions[i as usize];
                     let (cx, cy) = (if p.x < 20.0 { 15.0 } else { 25.0 }, if p.y < 15.0 { 10.0 } else { 20.0 });
                     let rho = (p.x - cx).hypot(p.y - cy);
                     let off = ((rho - r).powi(2) + (p.z - 10.0 - r).powi(2)).sqrt() - r;
@@ -8209,7 +8216,7 @@ mod corner_tests {
     #[test]
     fn small_fillet_arc_midpoint_on_a_large_stepped_block_is_accepted_for_fillet_and_chamfer() {
         use solidcraft_geom::prelude::*;
-        use solidcraft_kernel::api::record::Vec3;
+        use solidcraft_values::Vec3;
 
         let mut s = Session::default();
         run(&mut s, "solid.box", &json!({"corner": [15, 0, -40], "length": 400, "width": 60, "height": 40, "body_name": "B"}));

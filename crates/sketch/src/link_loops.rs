@@ -4,7 +4,7 @@ use super::{LCurve, curve_points};
 use crate::{Shape, intersections};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 use std::f64::consts::TAU;
 
 struct Boundary {

@@ -8,7 +8,7 @@ use crate::{
     texture_sampling::{TextureView, mips},
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 use solidcraft_viewport::surface::{MIN_ROUGHNESS, srgb8_to_linear};
 use std::{
     io::{self, BufRead, Read, Seek, SeekFrom},

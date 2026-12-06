@@ -2,8 +2,8 @@
 //! and return the exact outline and extrusion levels. All coordinate calculations are in
 //! `crate::gusset`; this layer sequences them with the kernel's planar boolean.
 
-use cad_values::{Plane, Region2, Seg2, Vec3};
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
+use solidcraft_values::{Plane, Region2, Seg2, Vec3};
 
 use crate::frames_api::GussetFailure;
 use crate::gusset as geometry;
@@ -150,7 +150,7 @@ pub fn support_pick(plane: &Plane, at: Vec3) -> Vec3 {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use cad_values::Vec2;
+    use solidcraft_values::Vec2;
 
     const IDENTITY: [[f64; 4]; 4] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 

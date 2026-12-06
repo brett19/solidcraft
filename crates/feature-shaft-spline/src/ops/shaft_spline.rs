@@ -19,7 +19,7 @@ use crate::shaft_spline_data::{
     AxisGap, ChamferRefusal, ChamferSection, ChordGap, CutterSection, EndChamfer, OutlineLoop, RoundFace, SeatFrame, SeatRefusal, SpaceRegion,
     SpaceSection, SplineNumbers, SplinePlan, SplineRefusal, ToothOutline,
 };
-use cad_values::{Plane, Vec3};
+use solidcraft_values::{Plane, Vec3};
 
 pub use crate::MAX_LENGTH;
 pub use crate::shaft_spline::LEAST_LENGTH;
@@ -297,7 +297,7 @@ pub fn chamfer_plane(plane: &Plane, inward: f64, seam: f64) -> Plane {
 mod tests {
     use super::*;
     use crate::shaft_spline_data::{OutlinePiece, PlanRefusal, SplineForm, SplineMake, SplineMaster, SplineQuantity, ToothRole, ToothWhy};
-    use cad_values::Seg2;
+    use solidcraft_values::Seg2;
 
     /// A straight-sided spline of six teeth, 28 over 23 mm, 6 mm wide: a shaft and its hub.
     fn straight() -> SplineNumbers {

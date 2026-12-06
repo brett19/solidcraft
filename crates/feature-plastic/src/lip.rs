@@ -1,14 +1,14 @@
 //! Raising a band of a planar face (a plastic part's lip): the band along one of the face's
 //! boundary loops, a set width into the face, is pushed out along the face's normal. Built
-//! directly on the body's schema 4 record (the band's walls continue the walls below, which a
-//! boolean union can't join: their faces would coincide).
+//! face by face on the body (the band's walls continue the walls below, which a boolean union
+//! can't join: their faces would coincide).
 
-use cad_values::{Loop2, Plane, Region2, Seg2, Vec3};
-use solidcore_record::brep::{Brep, Curve, Frame, Surface};
+use scx_curve::Curve;
 use solidcraft_geom::Ring;
 use solidcraft_kernel::affine::loop_crosses_itself;
 pub use solidcraft_kernel::lip_refusal::LipRefusal;
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec3};
 
 use solidcraft_kernel::affine::{LoopPlacement, loop_placement};
 use solidcraft_kernel::assemble::{AFace, AUse, Assembly};
@@ -17,12 +17,10 @@ use solidcraft_kernel::history::{Change, FaceOrigin, FaceProv};
 use solidcraft_kernel::offset::{Surf, surf_of};
 use solidcraft_kernel::{KernelError, Result, guard};
 
+use crate::sx;
+
 fn fail(m: &str) -> KernelError {
     KernelError::Failed(format!("raising a band: {m}"))
-}
-
-fn arr(v: Vec3) -> [f64; 3] {
-    [v.x, v.y, v.z]
 }
 
 /// A boundary edge of the face, as its ends and, for an arc, its circle: the centre and the
@@ -61,7 +59,7 @@ impl Piece {
 }
 
 /// The planar face of `body` at `at`: its index and outward normal.
-fn face_at(body: &Body, rec: &Brep, at: Vec3) -> Result<(usize, Vec3)> {
+fn face_at(body: &Body, at: Vec3) -> Result<(usize, Vec3)> {
     let size = body.size();
     let mesh = body.mesh(&solidcraft_kernel::MeshTolerance::chord((size * 1e-3).max(1e-3)))?;
     let near = mesh
@@ -80,7 +78,7 @@ fn face_at(body: &Body, rec: &Brep, at: Vec3) -> Result<(usize, Vec3)> {
     if d > size * 1e-3 {
         return Err(fail("no face there"));
     }
-    match surf_of(rec, f) {
+    match surf_of(body, f) {
         Some(Surf::Plane { n, .. }) => Ok((f, n)),
         _ => Err(fail("the face must be planar")),
     }
@@ -135,24 +133,25 @@ fn pieces(asm: &Assembly, lp: &[AUse], n: Vec3) -> Result<Vec<Piece>> {
             let e = asm.edges.get(u.edge as usize).ok_or_else(|| fail("edge"))?;
             let (s, t) = asm.ends(u).ok_or_else(|| fail("edge"))?;
             let (a, b) = (asm.point(s).ok_or_else(|| fail("vertex"))?, asm.point(t).ok_or_else(|| fail("vertex"))?);
-            // The arc's angles, on the circle itself (its NURBS form, if any, is parameterised otherwise).
-            let [t0, t1] = solidcraft_kernel::curves::curve_interval(&e.curve, e.nurbs.as_ref(), e.interval).ok_or_else(|| fail("edge"))?;
+            // The arc's angles, on the circle itself.
+            let [t0, t1] = e.interval;
             match &e.curve {
-                Curve::Line { .. } => Ok(Piece { a, b, arc: None }),
-                Curve::Circle { frame, .. } => {
-                    // The parameter is the angle about the frame's z, which lies along ±n.
-                    let z = Vec3::from(frame.x_axis).cross(Vec3::from(frame.y_axis));
+                Curve::Line(_) => Ok(Piece { a, b, arc: None }),
+                Curve::Circle(c) => {
+                    // The parameter is the angle about the circle's axis (its sense taken in),
+                    // which lies along ±n.
+                    let (centre, x, y, _) = sx::circle_axes(c);
+                    let z = x.cross(y);
                     if z.cross(n).len() > 1e-9 {
                         return Err(fail("an arc not in the face's plane"));
                     }
                     let along = if u.forward { 1.0 } else { -1.0 };
                     let sweep = (t1 - t0) * along * z.dot(n).signum();
-                    Ok(Piece { a, b, arc: Some(Arc { centre: Vec3::from(frame.origin), sweep }) })
+                    Ok(Piece { a, b, arc: Some(Arc { centre, sweep }) })
                 }
-                Curve::Ellipse { .. } => Err(LipRefusal::RimCurve("an ellipse").into()),
-                Curve::Polyline { .. } => Err(LipRefusal::RimCurve("a polyline").into()),
-                Curve::Spline { .. } | Curve::RationalSpline { .. } => Err(LipRefusal::RimCurve("a spline").into()),
-                Curve::SurfaceIntersection { .. } => Err(LipRefusal::RimCurve("a curve where two surfaces meet").into()),
+                Curve::Ellipse(_) => Err(LipRefusal::RimCurve("an ellipse").into()),
+                Curve::Nurbs(_) => Err(LipRefusal::RimCurve("a spline").into()),
+                _ => Err(LipRefusal::RimCurve("a conic other than a circle or an ellipse").into()),
             }
         })
         .collect()
@@ -219,11 +218,9 @@ pub fn rim_band(body: &Body, at: Vec3, width: f64, free: f64, outside: bool) -> 
     if !(width.is_finite() && width > 0.0 && free.is_finite() && free >= 0.0) {
         return Err(KernelError::Invalid("invalid rim band width".into()));
     }
-    // Solidcore's operation, on its own form of the body.
-    let rec = solidcraft_kernel::native::shared_brep_record(body)?;
-    let (fi, n) = face_at(body, &rec, at)?;
+    let (fi, n) = face_at(body, at)?;
     guard("rim band", || {
-        let asm = Assembly::from_record(&rec)?;
+        let asm = Assembly::from_body(body.scx()?)?;
         let (outer, inner) = rim_loops(&asm, fi, n)?;
         let along = if outside { outer } else { inner };
         let p = pieces(&asm, &along, n)?;
@@ -236,86 +233,37 @@ pub fn rim_band(body: &Body, at: Vec3, width: f64, free: f64, outside: bool) -> 
     })
 }
 
-/// A rim edge's NURBS form moved by `d`.
-fn moved_form(c: &Curve, d: Vec3) -> Option<Curve> {
-    match c {
-        Curve::Spline { knots, points } => {
-            Some(Curve::Spline { knots: knots.clone(), points: points.iter().map(|&p| arr(Vec3::from(p) + d)).collect() })
-        }
-        Curve::RationalSpline { knots, homogeneous } => Some(Curve::RationalSpline {
-            knots: knots.clone(),
-            homogeneous: homogeneous.iter().map(|&[x, y, z, w]| [x + d.x * w, y + d.y * w, z + d.z * w, w]).collect(),
-        }),
-        _ => None,
-    }
-}
-
-/// The surface a rim edge's NURBS form sweeps along `up`: the form along u, from 0 to `up`'s
-/// length along v. A wall on it has the rim edge, and the edge above it on the form moved by
-/// `up`, as straight lines in its parameters, as an extrusion's side has its profile edges.
-fn swept_form(c: &Curve, up: Vec3) -> Option<Surface> {
-    let v_knots = vec![0.0, 0.0, up.len(), up.len()];
-    match c {
-        Curve::Spline { knots, points } => {
-            Some(Surface::Spline { u_knots: knots.clone(), v_knots, points: points.iter().map(|&p| vec![p, arr(Vec3::from(p) + up)]).collect() })
-        }
-        Curve::RationalSpline { knots, homogeneous } => Some(Surface::RationalSpline {
-            u_knots: knots.clone(),
-            v_knots,
-            homogeneous: homogeneous.iter().map(|&q| vec![q, [q[0] + up.x * q[3], q[1] + up.y * q[3], q[2] + up.z * q[3], q[3]]]).collect(),
-        }),
-        _ => None,
-    }
-}
-
-/// The edge above rim edge `e` (used `forward` from `a` to `b`), moved by `up` with its NURBS
-/// form, when it is an arc that has one: the use from `a` to `b` and the wall's form.
-fn form_above(asm: &mut Assembly, e: u32, forward: bool, a: u32, b: u32, up: Vec3) -> Result<Option<(AUse, Surface)>> {
-    let edge = asm.edges.get(e as usize).ok_or_else(|| fail("edge"))?;
-    let (Curve::Circle { frame, radius }, Some(form)) = (&edge.curve, &edge.nurbs) else { return Ok(None) };
-    let (Some(moved), Some(swept)) = (moved_form(form, up), swept_form(form, up)) else { return Ok(None) };
-    let frame = Frame { origin: arr(Vec3::from(frame.origin) + up), ..frame.clone() };
-    let (curve, interval) = (Curve::Circle { frame, radius: *radius }, edge.interval);
-    let (s, t) = if forward { (a, b) } else { (b, a) };
-    let top = asm.edge(curve, interval, s, t)?;
-    if let Some(x) = asm.edges.get_mut(top as usize) {
-        x.nurbs = Some(moved);
-    }
-    Ok(Some((AUse { edge: top, forward, given: None }, swept)))
-}
-
 /// An edge from vertex `a` to vertex `b` along `p` (a line, or an arc of its circle about `n`):
 /// the use that runs from `a` to `b`.
 fn piece_edge(asm: &mut Assembly, a: u32, b: u32, p: &Piece, n: Vec3) -> Result<AUse> {
-    let Some(arc) = p.arc else { return Ok(AUse { edge: asm.line(a, b)?, forward: true, given: None }) };
+    let Some(arc) = p.arc else { return Ok(AUse { edge: asm.line(a, b)?, forward: true }) };
     let r = arc.centre.dist(p.a);
     let x = (p.a - arc.centre).normalized().ok_or_else(|| fail("arc"))?;
-    let frame = Frame { origin: arr(arc.centre), x_axis: arr(x), y_axis: arr(n.cross(x)) };
+    let circle = sx::circle(arc.centre, n, x, r).ok_or_else(|| fail("arc"))?;
     // Counter-clockwise about n from a (angle 0) to b, or clockwise: then from b to a.
     let tau = std::f64::consts::TAU;
     let (interval, ends, forward) = if arc.sweep > 0.0 { ([0.0, arc.sweep], (a, b), true) } else { ([tau + arc.sweep, tau], (b, a), false) };
-    Ok(AUse { edge: asm.edge(Curve::Circle { frame, radius: r }, interval, ends.0, ends.1)?, forward, given: None })
+    Ok(AUse { edge: asm.edge(circle, interval, ends.0, ends.1)?, forward })
 }
 
 /// The wall raised along `p` (from `bottom` to `top`, joined by `up_a` and `up_b` from its
 /// ends), its outside on the right of `p` seen from `n` (`right`) or on its left.
-fn wall(p: &Piece, n: Vec3, bottom: &AUse, top: &AUse, up_a: u32, up_b: u32, right: bool, shell: usize, form: Option<Surface>) -> Result<AFace> {
+fn wall(p: &Piece, n: Vec3, bottom: &AUse, top: &AUse, up_a: u32, up_b: u32, right: bool, shell: usize) -> Result<AFace> {
     let mut lp = vec![
         bottom.clone(),
-        AUse { edge: up_b, forward: true, given: None },
-        AUse { edge: top.edge, forward: !top.forward, given: None },
-        AUse { edge: up_a, forward: false, given: None },
+        AUse { edge: up_b, forward: true },
+        AUse { edge: top.edge, forward: !top.forward },
+        AUse { edge: up_a, forward: false },
     ];
     let (surface, natural_out) = match p.arc {
         None => {
             let d = (p.b - p.a).normalized().ok_or_else(|| fail("zero edge"))?;
             // Natural normal d × n: the right of the piece.
-            (Surface::Plane { origin: arr(p.a), u_axis: arr(d), v_axis: arr(n) }, right)
+            (sx::plane(p.a, d.cross(n), d).ok_or_else(|| fail("wall plane"))?, right)
         }
         Some(arc) => {
             let x = (p.a - arc.centre).normalized().ok_or_else(|| fail("arc"))?;
-            let surface =
-                Surface::Cylinder { frame: Frame { origin: arr(arc.centre), x_axis: arr(x), y_axis: arr(n.cross(x)) }, radius: arc.centre.dist(p.a) };
+            let surface = sx::cylinder(arc.centre, n, x, arc.centre.dist(p.a)).ok_or_else(|| fail("wall cylinder"))?;
             // Right of an arc turning counter-clockwise about n is away from its axis.
             (surface, (arc.sweep > 0.0) == right)
         }
@@ -327,10 +275,7 @@ fn wall(p: &Piece, n: Vec3, bottom: &AUse, top: &AUse, up_a: u32, up_b: u32, rig
             u.forward = !u.forward;
         }
     }
-    // On the swept form of the edge below, the natural normal is the edge's direction × n: out
-    // on the right of a use that runs the edge's way.
-    let natural_out = if form.is_some() { bottom.forward == right } else { natural_out };
-    Ok(AFace { surface, nurbs: form, natural_out, loops: vec![lp], shell, domain: None })
+    Ok(AFace { surface, natural_out, loops: vec![lp], shell })
 }
 
 /// Raise the band of the planar face at `at` that runs `width` wide along its outer loop
@@ -340,16 +285,15 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
     if !(width > 1e-6 && height > 1e-6 && width.is_finite() && height.is_finite()) {
         return Err(KernelError::Invalid("the band's width and height must be positive".into()));
     }
-    // Solidcore's operation, on its own form of the body.
-    let rec = solidcraft_kernel::native::shared_brep_record(body)?;
-    if rec.shells.len() != 1 {
+    let brep = body.scx()?;
+    if body.shell_count() != 1 {
         return Err(fail("a body in one piece"));
     }
     let size = body.size();
     let tol = (size * 1e-7).max(1e-9) * 100.0;
-    let (fi, n) = face_at(body, &rec, at)?;
+    let (fi, n) = face_at(body, at)?;
     guard("lip", || {
-        let mut asm = Assembly::from_record(&rec)?;
+        let mut asm = Assembly::from_body(brep)?;
         let (outer, inner) = rim_loops(&asm, fi, n)?;
         let (along, other) = if outside { (outer, inner) } else { (inner, outer) };
         let face = asm.faces.get_mut(fi).and_then(Option::take).ok_or_else(|| fail("face"))?;
@@ -382,9 +326,6 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
         let ctop: Vec<u32> = moved.iter().map(|p| asm.vertex(p.a + up)).collect::<Result<_>>()?;
         let lift = |p: &Piece| p.moved(up);
         let (mut cedges, mut aup, mut cup, mut atops, mut ctops) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        // The NURBS forms of the walls on arcs of the face's loop that have their own: the wall on
-        // the edge's form swept up, so the edge below and the one above lie on it exactly.
-        let mut forms: Vec<Option<Surface>> = Vec::with_capacity(k);
         for i in 0..k {
             let j = (i + 1) % k;
             let (Some(&ca), Some(&cb), Some(&ta), Some(&tb), Some(&da), Some(&db), Some(&va)) =
@@ -394,16 +335,7 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
             };
             let (Some(pb), Some(pc)) = (below.get(i), moved.get(i)) else { return Err(fail("piece")) };
             cedges.push(piece_edge(&mut asm, ca, cb, pc, n)?);
-            let above = match (pb.arc, along.get(i)) {
-                (Some(_), Some(u)) => form_above(&mut asm, u.edge, u.forward, ta, tb, up)?,
-                _ => None,
-            };
-            let (top, form) = match above {
-                Some((top, form)) => (top, Some(form)),
-                None => (piece_edge(&mut asm, ta, tb, &lift(pb), n)?, None),
-            };
-            atops.push(top);
-            forms.push(form);
+            atops.push(piece_edge(&mut asm, ta, tb, &lift(pb), n)?);
             ctops.push(piece_edge(&mut asm, da, db, &lift(pc), n)?);
             aup.push(asm.line(va, ta)?);
             cup.push(asm.line(ca, da)?);
@@ -413,14 +345,7 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
         // loop, the outer loop when it follows the outer.) A band that reaches past the other
         // loop leaves the underside of its overhang: facing the other way, the other loop outside.
         let rest_loops = if outside != past { vec![cedges.clone(), other] } else { vec![other, cedges.clone()] };
-        let rest = AFace {
-            surface: face.surface.clone(),
-            nurbs: face.nurbs.clone(),
-            natural_out: face.natural_out != past,
-            loops: rest_loops,
-            shell: face.shell,
-            domain: face.domain,
-        };
+        let rest = AFace { surface: face.surface.clone(), natural_out: face.natural_out != past, loops: rest_loops, shell: face.shell };
         // Walls: along the face's loop (the band's outside continues the walls below, on the
         // loop's right) and along the band's edge (its outside on that edge's left).
         let mut walls = Vec::with_capacity(2 * k);
@@ -431,30 +356,21 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
                 else {
                     return Err(fail("wall"));
                 };
-                let bottom = AUse { edge: bottom.edge, forward: bottom.forward, given: None };
-                let form = if right { forms.get(i).cloned().flatten() } else { None };
-                walls.push(wall(p, n, &bottom, top, ua, ub, right, face.shell, form)?);
+                walls.push(wall(p, n, bottom, top, ua, ub, right, face.shell)?);
             }
         }
         // The band's top: above the face's loop as it runs, above the band's edge the other way.
-        let reversed = |l: &[AUse]| -> Vec<AUse> { l.iter().rev().map(|u| AUse { edge: u.edge, forward: !u.forward, given: None }).collect() };
+        let reversed = |l: &[AUse]| -> Vec<AUse> { l.iter().rev().map(|u| AUse { edge: u.edge, forward: !u.forward }).collect() };
         let top_loops = if outside { vec![atops.clone(), reversed(&ctops)] } else { vec![reversed(&ctops), atops.clone()] };
         let origin = below.first().map(|p| p.a + up).ok_or_else(|| fail("piece"))?;
         let u = n.any_perp();
-        let top = AFace {
-            surface: Surface::Plane { origin: arr(origin), u_axis: arr(u), v_axis: arr(n.cross(u)) },
-            nurbs: None,
-            natural_out: true,
-            loops: top_loops,
-            shell: face.shell,
-            domain: None,
-        };
+        let top = AFace { surface: sx::plane(origin, n, u).ok_or_else(|| fail("top plane"))?, natural_out: true, loops: top_loops, shell: face.shell };
         // History (one operand, the body), face by face as gathered below: the other faces
         // kept, the face trimmed to what the band leaves, each wall made along the loop edge it
         // rises from (the band's inner wall along the edge it runs beside), and the band's top
         // an offset of the face.
         let loop_edges: Vec<Option<usize>> = along.iter().map(|u| asm.edges.get(u.edge as usize).and_then(|e| e.source)).collect();
-        let mut history: Vec<FaceProv> = solidcraft_kernel::record::kept_except(rec.faces.len(), fi).collect();
+        let mut history: Vec<FaceProv> = solidcraft_kernel::record::kept_except(brep.faces().len(), fi).collect();
         history.push(solidcraft_kernel::record::from_face(0, fi, Change::Modified));
         for _ in 0..2 {
             for e in &loop_edges {

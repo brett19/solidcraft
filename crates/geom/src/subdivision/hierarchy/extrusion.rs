@@ -4,10 +4,12 @@ use crate::subdivision::{
     stable_extrusion::{self, Extrusion, Wall},
     symmetry::Symmetry,
 };
+use solidcraft_values::wire::Arr;
 mod mirror;
 
 const MAX_EXTRUSIONS: usize = 32;
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LevelExtrusion {
@@ -19,12 +21,15 @@ pub(super) struct LevelExtrusion {
     /// True free evaluator edges expanded from selected logical edge paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     edges: Vec<[usize; 2]>,
+    #[serde_as(as = "Arr")]
     delta: Vec3,
     /// Actual displacement of each cap chart when the selected components move differently.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(as = "Vec<Arr>")]
     face_offsets: Vec<Vec3>,
     /// Actual displacement of each evaluator edge when mirrored strips move differently.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(as = "Vec<Arr>")]
     edge_offsets: Vec<Vec3>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<Detail>,

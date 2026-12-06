@@ -4,7 +4,7 @@
 use crate::api::CellGridLimits;
 use crate::data::{CellGridPlan, CellGridSpec, GridCell, SketchCell};
 use crate::{CellGridError, MAX_SIDES, MAX_SNAP_INSET, MIN_SIZE};
-use cad_values::{Loop2, Region2};
+use solidcraft_values::{Loop2, Region2};
 
 use solidcraft_kernel::{KernelError, Result};
 
@@ -42,7 +42,7 @@ pub fn cell_regions(cell: &GridCell) -> Result<Vec<Region2>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cad_values::Vec2;
+    use solidcraft_values::Vec2;
 
     fn square(side: f64) -> Loop2 {
         let p = |x, y| Vec2::new(x, y);
@@ -50,7 +50,7 @@ mod tests {
     }
 
     #[test]
-    fn the_routed_grid_is_solidcores() {
+    fn the_routed_grid_is_the_planners() {
         use crate::ops::cell_grid as ops;
         assert_eq!(CELL_GRID_LIMITS, CellGridLimits { min_size: ops::MIN_SIZE, max_sides: ops::MAX_SIDES, max_snap_inset: ops::MAX_SNAP_INSET });
         let spec = default_cell_grid();
@@ -60,14 +60,14 @@ mod tests {
         assert_eq!(plan, ops::plan_cell_grid(&field, &spec).unwrap());
         let cell = plan.cells.first().unwrap();
         assert_eq!(cell_regions(cell).unwrap(), ops::cell_regions(cell).unwrap());
-        // a refusal carries solidcore's words whole
+        // a refusal carries the planner's words whole
         let bad = CellGridSpec { size: f64::NAN, ..spec };
         let words = ops::plan_cell_grid(&field, &bad).unwrap_err().to_string();
         assert_eq!(plan_cell_grid(&field, &bad).unwrap_err(), solidcraft_kernel::KernelError::Invalid(words));
     }
 
     #[test]
-    fn the_routed_sketched_grid_is_solidcores() {
+    fn the_routed_sketched_grid_is_the_planners() {
         use crate::data::{Clip, SketchCell};
         use crate::ops::cell_grid as ops;
         // a sketched cell has no chords of its own to snap along, so it takes whole cells
@@ -77,7 +77,7 @@ mod tests {
         let plan = plan_sketch_cell_grid(&field, &cell, &spec).unwrap();
         assert!(!plan.cells.is_empty());
         assert_eq!(plan, ops::plan_sketch_cell_grid(&field, &cell, &spec).unwrap());
-        // a refusal carries solidcore's words whole
+        // a refusal carries the planner's words whole
         let bad = SketchCell { pitch_x: f64::NAN, ..cell };
         let words = ops::plan_sketch_cell_grid(&field, &bad, &spec).unwrap_err().to_string();
         assert_eq!(plan_sketch_cell_grid(&field, &bad, &spec).unwrap_err(), solidcraft_kernel::KernelError::Invalid(words));

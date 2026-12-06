@@ -6,8 +6,8 @@
 
 use std::f64::consts::{PI, TAU};
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_kernel::{Body, Contour, FaceSurface, FillOptions, face_surface, revolve};
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use super::{RevolvedRefusal, revolved_groove_weld};
 use crate::weld_groove::{GroovePick, JointPart};
@@ -56,7 +56,7 @@ fn square_tubes() -> (Body, Body) {
 
 /// The faces of `b` whose surface `keep` takes.
 fn faces_where(b: &Body, keep: impl Fn(&FaceSurface) -> bool) -> Vec<usize> {
-    (0..b.record().faces.len()).filter(|&f| face_surface(b, f).as_ref().is_some_and(&keep)).collect()
+    (0..b.face_count()).filter(|&f| face_surface(b, f).as_ref().is_some_and(&keep)).collect()
 }
 
 fn cylinder(b: &Body, r: f64) -> usize {
@@ -96,7 +96,7 @@ fn pappus(corners: &[(f64, f64)]) -> f64 {
 #[test]
 fn a_v_groove_between_two_tubes_is_filled_all_the_way_round() {
     let (left, right) = v_tubes(0.0, TAU);
-    let before = [left.record().clone(), right.record().clone()];
+    let before = [solidcraft_kernel::encode_native_body(&left).unwrap(), solidcraft_kernel::encode_native_body(&right).unwrap()];
     let (lf, rf) = ([cone(&left), plane_at(&left, -1.0)], [cone(&right), plane_at(&right, 1.0)]);
     let l = GroovePick { part: &left, faces: &lf, outer: cylinder(&left, 48.0) };
     let r = GroovePick { part: &right, faces: &rf, outer: cylinder(&right, 48.0) };
@@ -109,7 +109,7 @@ fn a_v_groove_between_two_tubes_is_filled_all_the_way_round() {
         assert!((volume - want).abs() <= 1e-6 * want, "{volume} != {want}");
         assert!(got.notes().is_empty(), "{:?}", got.notes());
     }
-    assert_eq!([left.record().clone(), right.record().clone()], before, "the parts are only read");
+    assert_eq!([solidcraft_kernel::encode_native_body(&left).unwrap(), solidcraft_kernel::encode_native_body(&right).unwrap()], before, "the parts are only read");
 }
 
 #[test]

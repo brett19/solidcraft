@@ -1,35 +1,40 @@
-//! The solidcore services that stay outside the kernel interface's families (`crate::route`), and
-//! the midsurface helpers that are still on their way into one:
-//!
-//! - `constraint`, an exception by decision: the sketch solver's forward-mode dual numbers and the
-//!   residuals it evaluates on every iteration, generic over the number type. A copy in the
-//!   interface would be a second implementation of one job; they move when the solver's residuals
-//!   move into solidcore.
-//! - `tess`, the display-format exception: the display plan and meshes
-//!   (`docs/design/kernel-layer.md` §10 and §13, question 2).
-//! - `p21`, the bounded ISO 10303-21 text parser used by exchange readers.
-//! - `Error`, `face_pair`, `mid_joint` and `mid_sheet`: the midsurface feature's helpers, until a
-//!   Midsurface family takes them.
-//!
-//! They read records and data; none makes a body, so none is routed (§2). The rest of SolidCraft
-//! takes them from here, never from solidcore's crates directly: this crate is solidcore's adapter,
-//! and `cargo xtask layers` keeps the other crates off solidcore. Grouped as `solidcore-ops` groups
-//! them, under the same module names, so a call keeps its path below `services`.
+//! Services outside the kernel's operations: the sketch solver's dual numbers, the display plan,
+//! the ISO 10303-21 parser, the forms helpers and the midsurface feature's helpers. They read
+//! scx's values and make no body. The rest of SolidCraft takes them from here, under the module
+//! names it has always used.
 
 pub mod form_affine;
 
-pub use solidcore_ops::Error;
-pub use solidcore_ops::constraint;
-pub use solidcore_ops::face_pair;
-/// Source facets and swept profile descriptors, before the importer asks a backend to build bodies.
-pub use solidcore_ops::faceted_exchange;
-pub use solidcore_ops::form_guide_curves;
-pub use solidcore_ops::form_transform;
-pub use solidcore_ops::mesh_edit;
-pub use solidcore_ops::mid_joint;
-pub use solidcore_ops::mid_sheet;
-pub use solidcore_ops::morph;
-pub use solidcore_record::step::p21;
+/// The midsurface helpers' error.
+pub use scx_bodyq::BodyqError as Error;
+/// The sketch solver's forward-mode dual numbers.
+pub use scx_sketch::wire::num as constraint;
+/// Source facets and swept profile descriptors, before the importer builds bodies.
+pub use scx_interchange as faceted_exchange;
+pub use scx_deform::morph;
+pub use scx_forms::guide_curves as form_guide_curves;
+pub use scx_forms::transform as form_transform;
+pub use scx_num::mesh_edit;
+pub use scx_p21 as p21;
+
+/// Faces that face each other: planes and cylinders.
+pub mod face_pair {
+    pub use scx_bodyq::{
+        Apart, CylinderFace, Directions, DraftedPlanes, Facing, FacingCylinders, FacingPlanes, OutwardPlane, axial_range_in, cylinder_face,
+        drafted_planes, facing_cylinders, facing_planes, material_toward_axis, outward_plane, round_directions,
+    };
+}
+
+/// Where two midsurface sheets meet.
+pub mod mid_joint {
+    pub use scx_bodyq::{Line3, Meeting, Moved, move_edge_onto_line, planes_meeting};
+}
+
+/// A midsurface sheet's walls.
+pub mod mid_sheet {
+    pub use scx_bodyq::{Holds, Wall, from_frame, in_frame, onto_plane, polygon_area, wall_holds};
+    pub use scx_num::frame::Frame;
+}
 
 pub use solidcraft_kernel_services::form_cage;
 pub use solidcraft_kernel_services::form_curves;
@@ -41,22 +46,16 @@ pub use solidcraft_kernel_services::forms_view_queries;
 pub use solidcraft_kernel_services::ordered_solve;
 pub use solidcraft_kernel_services::parameter_line;
 pub use solidcraft_kernel_services::rational_rim;
-pub use solidcraft_kernel_services::ray_spline;
-pub use solidcraft_kernel_services::ray_tensor;
-pub use solidcraft_kernel_services::spline_space;
 
 pub use crate::placement::Rigid;
 
-/// The display plan and meshes (`solidcore-tess`).
+/// The display plan and meshes (`scx_tess`).
 pub mod tess {
-    pub use solidcore_tess::EvalCurve;
-    pub use solidcore_tess::EvalSurface;
-    pub use solidcore_tess::FacePlan;
-    pub use solidcore_tess::Mesh;
-    pub use solidcore_tess::PoleNode;
-    pub use solidcore_tess::PoleRule;
-    pub use solidcore_tess::TessPlan;
-    pub use solidcore_tess::mesh;
-    pub use solidcore_tess::plan;
-    pub use solidcore_tess::simplify;
+    pub use scx_tess::FacePlan;
+    pub use scx_tess::Form as EvalSurface;
+    pub use scx_tess::Mesh;
+    pub use scx_tess::PoleNode;
+    pub use scx_tess::PoleRule;
+    pub use scx_tess::TessPlan;
+    pub use scx_tess::plan;
 }

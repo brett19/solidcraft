@@ -1,5 +1,5 @@
-//! A part the modelling kernel refuses: an operation on it fails, and the kernel (`Body::smlib_refusal`)
-//! says which face. Said in words where the operation fails (the feature dialog) and where the
+//! A part the modelling kernel refuses: an operation on it fails, and the kernel says which face
+//! when it can. Said in words where the operation fails (the feature dialog) and where the
 //! part is listed (the browser), with what to do: repair the part, or look at the face.
 
 use serde_json::{Value, json};
@@ -21,10 +21,16 @@ pub(crate) struct RefusedPart {
     pub surface: Option<SurfaceKind>,
 }
 
+/// Why the kernel refuses `body`, when it does: a part that is not a mesh but that the kernel
+/// does not hold (`Body::scx` fails). The kernel names no face then.
+pub(crate) fn kernel_refused(body: &solidcraft_engine::kernel::Body) -> Option<RefusedPart> {
+    (!body.is_mesh() && body.scx().is_err()).then(|| RefusedPart { body: String::new(), face: None, surface: None })
+}
+
 /// Whether `body` is flagged as needing repair: either the modelling kernel refused it when sent
 /// there, or its import report recorded [`IssueKind::NeedsRepair`].
 pub(crate) fn needs_repair(model: &Model, body: &ModelBody) -> bool {
-    body.body.smlib_refused().is_some()
+    kernel_refused(&body.body).is_some()
         || (!body.body.is_mesh() && import_defects::body_import_issues(model, body).iter().any(|i| i.kind == IssueKind::NeedsRepair))
 }
 
@@ -42,8 +48,8 @@ pub(crate) fn needs_repair_among<'a>(model: &Model, st: &ModelState, bodies: imp
 /// The first of `bodies` (names) the kernel refused when it was last sent there, in `st`.
 pub(crate) fn refused_among<'a>(st: &ModelState, bodies: impl IntoIterator<Item = &'a str>) -> Option<RefusedPart> {
     bodies.into_iter().find_map(|name| {
-        let r = st.body(name)?.body.smlib_refused()?;
-        Some(RefusedPart { body: name.to_string(), face: r.face, surface: r.surface })
+        let r = kernel_refused(&st.body(name)?.body)?;
+        Some(RefusedPart { body: name.to_string(), ..r })
     })
 }
 

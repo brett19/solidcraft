@@ -52,7 +52,7 @@ use solidcraft_geom::paper::{
 };
 use solidcraft_geom::pixel_grid::{GridWindow, PixelGrid};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 use self::text::{PageFonts, RunText, TextBook};
 use super::TEN_NANOMETRES;

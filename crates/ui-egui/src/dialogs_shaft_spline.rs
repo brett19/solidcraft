@@ -17,13 +17,13 @@ use std::sync::Arc;
 
 pub use crate::tool_form::shaft_figure::{Look, View, paint};
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_engine::cmd::{SplinePreview, shaft_spline_preview};
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::{Document, Expr, Feature, FeatureKind, SplineCorner, SplineForm, SplineMake, SplineMaster};
 use solidcraft_engine::schema::shaft_spline::MasterSplineParam;
 use solidcraft_engine::{Sel, Session};
 use solidcraft_ui_text::{format, tr_by_id};
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{CHAMFER_TYPES, Dialog, Kind, face_sel, face_sel_on, named_refill, shown_expr};

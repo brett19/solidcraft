@@ -1,5 +1,5 @@
 //! A decoded model's bodies as an import kept as B-rep records: each body read through
-//! `solidcore-cadir`, placed in the file's product structure ([`crate::assembly`]), with the file's colours
+//! scx's CADIR reader ([`crate::cadir_read`]), placed in the file's product structure ([`crate::assembly`]), with the file's colours
 //! and hidden layers, and each body that could not be read named with the reason.
 
 use cadmpeg_ir::document::CadIr;
@@ -62,8 +62,7 @@ pub(crate) fn records_of(
 }
 
 /// `ir`'s bodies as an import kept as records, written by `system`: each body region assembled
-/// into a record by [`solidcore_cadir::read_bodies`], its pcurves without a closed form made as a STEP import's
-/// are ([`solidcraft_kernel::import_trims`]). Nothing passes through STEP text. CADIR's bodies
+/// into scx's record by [`crate::cadir_read::read_bodies`]. Nothing passes through STEP text. CADIR's bodies
 /// come with their own names, visibility and rigid placements, which the records keep. Where the
 /// file has a product structure (occurrences), the tree is that structure and each body is placed
 /// once for each use of its part ([`assembly`]); otherwise the bodies are one product called
@@ -82,7 +81,7 @@ pub(crate) fn traced_records(
 ) -> (solidcraft_kernel::ImportRecords, Vec<Origin>, Vec<Refused>) {
     use solidcraft_kernel::{ImportRecords, RecordBody, StepNode};
     let _span = solidcraft_profile::span("import", "cadir.records");
-    let read = solidcore_cadir::read_bodies(ir, Some(solidcraft_kernel::import_trims()));
+    let read = crate::cadir_read::read_bodies(ir);
     let by_id: std::collections::HashMap<&str, &cadmpeg_ir::topology::Body> = ir.model.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
     let label = |id: &str| by_id.get(id).and_then(|b| b.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_string());
     let mut warnings = Vec::new();
@@ -105,8 +104,10 @@ pub(crate) fn traced_records(
             continue;
         }
         let body = by_id.get(r.body.as_str());
-        let (color, paint) = looks.as_ref().map_or((None, None), |l| l.paint_of(ir, &r.body, &r.solid.face_origin));
-        warnings.extend(r.solid.notes.iter().map(|n| format!("{}: {n}", label(&r.body))));
+        let (color, paint) = looks.as_ref().map_or((None, None), |l| l.paint_of(ir, &r.body, &r.face_origin));
+        if let Some(why) = &r.opened {
+            warnings.push(format!("{}: not closed, so its faces came in as an open surface: {why}", label(&r.body)));
+        }
         let record = RecordBody {
             name: body.and_then(|b| b.name.as_deref()).map(str::trim).unwrap_or_default().to_string(),
             path: vec![product.to_string()],
@@ -117,9 +118,10 @@ pub(crate) fn traced_records(
             paint,
             hidden: body.is_some_and(|b| b.visible == Some(false)) || layers.bodies.contains(r.body.as_str()),
             placement: r.placement,
-            brep: Some(r.solid.brep),
-            face_origin: r.solid.face_origin,
-            sheet: r.solid.sheet,
+            brep: None,
+            scx: Some(r.scx),
+            face_origin: r.face_origin,
+            sheet: r.sheet,
             copy_of: None,
             mesh: None,
         };
@@ -188,6 +190,7 @@ pub(crate) fn traced_records(
             hidden: body.is_some_and(|b| b.visible == Some(false)) || layers.bodies.contains(id) || layers.bodies.contains(t.id.as_str()),
             placement,
             brep: None,
+            scx: None,
             face_origin: Vec::new(),
             sheet: false,
             copy_of: None,
@@ -240,7 +243,7 @@ pub(crate) fn meshes_for_refused(
     let mut changed = false;
     for (k, why) in refused {
         let (Some(r), Some(origin)) = (records.bodies.get_mut(k), origins.get(k)) else { continue };
-        if r.copy_of.is_some() || r.brep.is_none() {
+        if r.copy_of.is_some() || (r.brep.is_none() && r.scx.is_none()) {
             continue;
         }
         let Some(t) = ir.model.tessellations.iter().find(|t| t.body.as_ref().is_some_and(|b| b.as_str() == origin.body)) else { continue };
@@ -251,6 +254,7 @@ pub(crate) fn meshes_for_refused(
         r.mesh =
             Some(solidcraft_kernel::RecordMesh { positions: t.vertices().iter().map(|p| p.coordinates().map(|c| c.get())).collect(), triangles });
         r.brep = None;
+        r.scx = None;
         r.face_origin = Vec::new();
         r.sheet = false;
         r.paint = r.paint.take().map(|p| solidcraft_kernel::Paint { faces: Vec::new(), ..p });

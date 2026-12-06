@@ -11,11 +11,11 @@
 pub(super) mod ink;
 
 use serde_json::{Value, json};
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{
     Axis, CurveKind, OriginPlane, PointExprs3, WireConstraintKind, WireEnd, WireFrame, WirePick, WirePoint, WireSpace, WireTrimOutcome,
 };
+use solidcraft_values::{Vec2, Vec3};
 
 use super::sketch::edit;
 use super::sketch_store;
@@ -201,7 +201,7 @@ pub(super) fn break_drawn(s: &mut Session, p: &Value, cmd: &str, wire: &str, at:
     let id = sketch_store::target(s, p, cmd)?;
     let world = s.world_state()?.sketch(id).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch has no plane"))?;
     let inverse = inverse_owner_frame(s, p, cmd)?;
-    let component = solidcraft_kernel::api::record::Plane {
+    let component = solidcraft_values::Plane {
         origin: solidcraft_doc::apply_point(&inverse, world.origin),
         x: solidcraft_doc::apply_vector(&inverse, world.x),
         y: solidcraft_doc::apply_vector(&inverse, world.y),
@@ -222,7 +222,7 @@ fn wire_frame_for(s: &Session, id: u64, cmd: &str) -> Result<WireFrame> {
     let component_to_world = owner_frame(s, id, cmd)?;
     let world_to_component =
         solidcraft_doc::mat_inverse(&component_to_world).ok_or_else(|| bad(cmd, "the sketch owner placement is not invertible"))?;
-    let component_plane = solidcraft_kernel::api::record::Plane {
+    let component_plane = solidcraft_values::Plane {
         origin: solidcraft_doc::apply_point(&world_to_component, world_plane.origin),
         x: solidcraft_doc::apply_vector(&world_to_component, world_plane.x),
         y: solidcraft_doc::apply_vector(&world_to_component, world_plane.y),
@@ -1556,7 +1556,7 @@ pub(super) fn move_drawn(
     let id = sketch_store::target(s, p, cmd)?;
     let world = s.world_state()?.sketch(id).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch has no plane"))?;
     let inverse = inverse_owner_frame(s, p, cmd)?;
-    let component = solidcore_record::Plane {
+    let component = solidcraft_values::Plane {
         origin: solidcraft_doc::apply_point(&inverse, world.origin),
         x: solidcraft_doc::apply_vector(&inverse, world.x),
         y: solidcraft_doc::apply_vector(&inverse, world.y),

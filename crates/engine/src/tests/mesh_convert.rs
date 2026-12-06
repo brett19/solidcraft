@@ -1,7 +1,7 @@
 use super::*;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_doc::{Document, FeatureKind, MeshData};
+use solidcraft_values::Vec3;
 
 /// A design whose only feature imports a 10 x 20 x 30 mm box as the mesh body `Mesh`. The
 /// schema tests (`schema/mesh_tests.rs`) convert it too.
@@ -1296,8 +1296,8 @@ fn a_second_placements_mesh_body_converts_by_the_name_the_world_shows() {
 /// Preserve perpendicular analytic bores and attached sketches through moves, undo and cache-free reopen.
 #[test]
 fn perpendicular_bores_survive_conversion_undo_and_cold_reopen() {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
     use solidcraft_kernel::{BoolOp, boolean, box_solid, extrude_planar_regions};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     let base = box_solid(Vec3::ZERO, Vec3::new(20., 16., 2.)).unwrap();
     let wall = box_solid(Vec3::new(4., 0., 2.), Vec3::new(8., 16., 12.)).unwrap();
     let mut source = boolean(&base, &wall, BoolOp::Union).unwrap().unwrap();

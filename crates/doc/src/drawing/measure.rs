@@ -7,12 +7,13 @@
 //! view's scale and place on the sheet never change a measurement.
 
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
 use solidcraft_geom::EPS;
 use solidcraft_geom::drawing_view::{Invalid, PARALLEL};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::{MAX_NUMBER, validate_plane};
-use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 type Result<T> = std::result::Result<T, Invalid>;
 
@@ -21,6 +22,7 @@ fn require(condition: bool, message: &'static str) -> Result<()> {
 }
 
 /// Which way a linear dimension measures on its view.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum LinearDirection {
@@ -32,7 +34,7 @@ pub enum LinearDirection {
     Aligned,
     /// Along a direction on the view, in its plane's coordinates (any length but zero): a rotated
     /// dimension, or one along a picked edge.
-    Along(Vec2),
+    Along(#[serde_as(as = "Arr")] Vec2),
 }
 
 /// What a dimension reads: the length or angle as the view shows it, or as the model has it.

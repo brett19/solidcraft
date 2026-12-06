@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use solidcraft_geom::prelude::*;
 use solidcraft_io::DxfShape;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 /// A closed ring needs this many segments to count as a circle, an open run this many to count as
 /// an arc. A hexagon or an octagon has every corner on a circle too; the chord check below turns

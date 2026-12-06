@@ -10,7 +10,7 @@ use crate::{
     job::{CancelToken, DielectricBoundary, ImageRequest, RaytraceOptions},
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::mem::size_of;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

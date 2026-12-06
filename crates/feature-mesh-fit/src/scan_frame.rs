@@ -15,8 +15,8 @@
 //!   rotation only (no scale, shear, or reflection) and composes with existing column-major
 //!   placements via [`compose_column_major`].
 
-use cad_values::Vec3;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 /// Why scan alignment refuses its input.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

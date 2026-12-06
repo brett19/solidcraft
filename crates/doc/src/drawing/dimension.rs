@@ -71,11 +71,10 @@ use std::sync::Arc;
 
 use super::measure::{self, AngleFrom, Cone, Cylinder, LinearDirection, Measured, Reading, SilhouetteSide, Sphere};
 use serde::{Deserialize, Serialize};
-use solidcore_record::brep::{Curve, Frame, Loop};
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::drawing_view::{Invalid, is_paper_coordinate};
 use solidcraft_geom::paper::MAX_SIDE_MM;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use super::coverage::{edge_makers, face_maker};
 use super::{Drawing, Units, add_by_id, in_id_order, require};
@@ -825,11 +824,11 @@ impl Document {
         let (body, edge) = picker.edge(pick)?;
         let b = picker.state.bodies.get(body).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
         let not_straight = || DocError::Invalid(format!("edge {edge} of `{}` isn't straight: give a straight edge", b.name));
-        // The model's edges are listed in the record's order, so the pick's index is the record's.
-        let record = b.body.record();
-        let line = record.edges.get(edge).filter(|e| matches!(e.curve, solidcore_record::brep::Curve::Line { .. })).ok_or_else(not_straight)?;
-        let vertex = |v: u32| usize::try_from(v).ok().and_then(|v| record.vertices.get(v)).map(|v| Vec3::from(v.point));
-        let [Some(start), Some(end)] = line.vertices.map(vertex) else { return Err(not_straight()) };
+        // The model's edges are listed in the body's order, so the pick's index is the body's.
+        let brep = b.body.scx().map_err(|e| DocError::Invalid(e.to_string()))?;
+        let line = b.body.edge_id(edge).ok().and_then(|id| brep.edge(id));
+        let line = line.filter(|e| matches!(crate::scx_values::edge_curve(*e), Some((scx_curve::Curve::Line(_), _)))).ok_or_else(not_straight)?;
+        let (start, end) = (crate::scx_values::sp(line.start().point()), crate::scx_values::sp(line.end().point()));
         let frame = self.body_frame_at(b, path)?;
         Ok([apply_point(&frame, start), apply_point(&frame, end)])
     }
@@ -841,14 +840,15 @@ impl Document {
         let (body, edge) = picker.edge(pick)?;
         let (body_name, candidates) = {
             let b = picker.state.bodies.get(body).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
-            let record = b.body.record();
-            let ends = record.edges.get(edge).ok_or_else(|| DocError::Invalid(format!("edge {edge} of `{}` no longer exists", b.name)))?.vertices;
+            let gone = || DocError::Invalid(format!("edge {edge} of `{}` no longer exists", b.name));
+            let brep = b.body.scx().map_err(|e| DocError::Invalid(e.to_string()))?;
+            let ends = b.body.edge_id(edge).ok().and_then(|id| brep.edge(id)).ok_or_else(gone)?.ends();
             if ends[0] == ends[1] {
                 return Err(DocError::Invalid(format!("edge {edge} of `{}` is closed and has no ends", b.name)));
             }
             let named = BodyEdges::new(b);
             let candidates: [Vec<usize>; 2] = ends.map(|v| {
-                record.edges.iter().enumerate().filter(|(i, e)| e.vertices.contains(&v) && named.name(*i).is_some()).map(|(i, _)| i).collect()
+                brep.edges().enumerate().filter(|(i, e)| e.ends().contains(&v) && named.name(*i).is_some()).map(|(i, _)| i).collect()
             });
             (b.name.clone(), candidates)
         };
@@ -1496,10 +1496,10 @@ impl<'a> Lookup<'a> {
         let pieces = body.body.planar_edges_within(&local, &[*index], &mut 0).pop().flatten().ok_or_else(face_on)?;
         let not_round = || Status::Unmeasurable(format!("edge `{}` isn't a circle or an arc", edge.name));
         // A spline piece is no arc: only the pieces the kernel gives as segments can be one.
-        let segments = |pieces: Vec<crate::kernel::PlanarPiece>| -> Option<Vec<Seg2>> {
+        let segments = |pieces: Vec<scx_planar::SketchPiece>| -> Option<Vec<Seg2>> {
             pieces
-                .into_iter()
-                .map(|piece| match piece {
+                .iter()
+                .map(|piece| match crate::kernel::PlanarPiece::of(piece)? {
                     crate::kernel::PlanarPiece::Seg(seg) => Some(seg),
                     crate::kernel::PlanarPiece::Spline(_) => None,
                 })
@@ -1508,7 +1508,7 @@ impl<'a> Lookup<'a> {
         // An edge held only as a spline, such as where a countersink meets its bore (#22308), is
         // still the circle of a cylinder it bounds when the view looks along that cylinder's axis:
         // the kernel's certified circular reading of it.
-        let segs = segments(pieces).or_else(|| body.body.cylinder_edge_projection(&local, *index).and_then(segments));
+        let segs = segments(pieces).or_else(|| body.body.cylinder_edge_projection(&local, *index).and_then(|segs| segments(segs.into_iter().map(scx_planar::SketchPiece::Seg).collect())));
         let (radius, points) = segs.as_deref().and_then(one_arc).ok_or_else(not_round)?;
         Ok((radius, points.map(|p| apply_point(&found.frame, local.to_world(p)))))
     }
@@ -1896,14 +1896,11 @@ fn surface_tolerance(b: &ModelBody) -> f64 {
 /// each once. None when the faces close up on their own, as a whole sphere's do: its seam's and
 /// its poles' uses are all its own. Read off the record's topology, so exact.
 fn rim(b: &ModelBody, faces: &[usize]) -> Vec<usize> {
-    let record = b.body.record();
-    let edges = faces.iter().filter_map(|f| record.faces.get(*f)).flat_map(|f| &f.loops).flat_map(|l| match l {
-        Loop::Edges { edges } => edges.as_slice(),
-        Loop::Vertex { .. } => [].as_slice(),
-    });
-    let bounds =
-        |e: &usize| record.edges.get(*e).is_some_and(|edge| edge.uses.len() < 2 || edge.uses.iter().any(|u| !faces.contains(&(u.face as usize))));
-    let mut rim: Vec<usize> = edges.map(|u| u.edge as usize).filter(bounds).collect();
+    let Ok(brep) = b.body.scx() else { return Vec::new() };
+    let face_of = |f: scx_brep::FaceId| b.body.face_index(f);
+    let edges = faces.iter().filter_map(|f| b.body.face_id(*f).ok().and_then(|id| brep.face(id))).flat_map(|f| f.uses());
+    let bounds = |e: &scx_brep::Edge<'_>| e.fins().len() < 2 || e.fins().any(|u| !face_of(u.face).is_some_and(|f| faces.contains(&f)));
+    let mut rim: Vec<usize> = edges.map(|u| u.edge()).filter(bounds).filter_map(|e| b.body.edge_index(e.id())).collect();
     rim.sort_unstable();
     rim.dedup();
     rim
@@ -1932,8 +1929,8 @@ fn contour_on(b: &ModelBody, seen: &Plane, sphere: &Sphere, faces: &[usize], rim
     }
     // The contour as a circle in its own axes about the centre, so a cut's parameter is the angle
     // `Sphere::contour_point` turns.
-    let frame = Frame { origin: sphere.center.into(), x_axis: seen.x.into(), y_axis: seen.y.into() };
-    let contour = Curve::Circle { frame, radius: sphere.radius };
+    let contour = crate::scx_values::circle(sphere.center, seen.x, seen.y, sphere.radius)
+        .ok_or_else(|| Status::Unmeasurable("the sphere's contour on the view is not a circle: give a radius another way".into()))?;
     let crossed = b
         .body
         .outline_cuts(faces, &contour, [0.0, TAU], sphere.center, seen.normal())
@@ -1997,7 +1994,7 @@ fn ray_on(
     // The ray lies in the plane of the axis and the ray; as a line from the apex one unit along
     // the ray, a cut's parameter is its distance from the apex.
     let normal = way.cross(axis).normalized().ok_or_else(|| Status::Unmeasurable("the cone's silhouette runs along its axis".into()))?;
-    let ray = Curve::Line { start: apex.into(), end: (apex + way).into() };
+    let ray = crate::scx_values::line_through(apex, apex + way).ok_or_else(|| Status::Unmeasurable("the cone's silhouette is not a line".into()))?;
     let crossed = b
         .body
         .outline_cuts(faces, &ray, [0.0, reach], apex, normal)

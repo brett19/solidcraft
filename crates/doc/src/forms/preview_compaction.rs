@@ -2,7 +2,6 @@
 use super::{Definition, FittedSource, stitched_roots};
 use crate::kernel::{self, Body, history::FaceOrigin};
 use solidcraft_geom::bspline::{HPoint, NurbsSurface};
-use solidcraft_kernel::api::record::brep::Surface;
 use std::collections::{BTreeMap, BTreeSet};
 
 const UNIT: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
@@ -84,7 +83,7 @@ pub(super) fn stitch(definition: &Definition, source: &FittedSource, tolerance: 
 }
 
 fn is_plane(body: &Body) -> bool {
-    matches!(body.record().faces.as_slice(), [face] if matches!(face.surface, Surface::Plane { .. }))
+    body.scx().is_ok_and(|b| b.faces().len() == 1 && b.faces().all(|face| matches!(face.surface(), scx_surface::Surface::Plane(_))))
 }
 
 /// Concatenate four cubic Bezier pieces, oriented in root UV. A degree-three

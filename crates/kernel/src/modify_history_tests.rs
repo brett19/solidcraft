@@ -2,11 +2,28 @@
 //! face and edge origin checked against the geometry of the operands (in tests only: the history
 //! itself is recorded, never sampled), and the exact origins asserted where the outcome is known.
 
-#[path = "../../../solidcore/crates/solidcore/tests/support/annular_samples.rs"]
-mod annular_samples;
+/// Samples on the annulus with radii 1.75 and 3.5 mm.
+mod annular_samples {
+    /// Points 0.05 mm from either rim of the annulus.
+    pub fn rim_points(z: f64) -> Vec<[f64; 3]> {
+        let mut points = Vec::new();
+        for angle in [0.3_f64, 1.0, 2.0] {
+            let (sin, cos) = angle.sin_cos();
+            for radius in [3.45, 1.8] {
+                points.push([radius * cos, radius * sin, z]);
+            }
+        }
+        points
+    }
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+    /// Volume of the annulus extruded by `height`.
+    pub fn annular_volume(height: f64) -> f64 {
+        std::f64::consts::PI * (3.5_f64.powi(2) - 1.75_f64.powi(2)) * height
+    }
+}
+
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::body::Body;
 use crate::boolean_record::tests::{self, Reach, changes, to_edge, to_face};
@@ -370,20 +387,20 @@ fn offset_an_annular_end_near_either_circular_rim() {
     let want = annular_samples::annular_volume(204.0);
     assert!((volume(&expected) - want).abs() < want * 1e-7);
     for p in annular_samples::rim_points(200.0).into_iter().map(Vec3::from) {
-        let holders: Vec<usize> = (0..b.face_count()).filter(|&f| b.point_lies_on_face(f, p, b.record().tolerance).unwrap().is_some()).collect();
+        let holders: Vec<usize> = (0..b.face_count()).filter(|&f| b.point_lies_on_face(f, p, b.tolerance()).unwrap().is_some()).collect();
         assert_eq!(holders, [end], "only the annular face holds {p:?}");
         assert_eq!(b.face_at_point(p).unwrap(), Some(end), "{p:?}");
         let moved = crate::offset_faces(&b, &[p], 4.0).unwrap();
-        assert_eq!(moved.record(), expected.record(), "{p:?}");
+        assert!(moved.same(&expected), "{p:?}");
     }
-    let tolerance = b.record().tolerance;
+    let tolerance = b.tolerance();
     let within = centre + Vec3::Z * (tolerance * 0.5);
     assert_eq!(b.face_at_point(within).unwrap(), Some(end));
-    assert_eq!(crate::offset_faces(&b, &[within], 4.0).unwrap().record(), expected.record());
+    assert!(crate::offset_faces(&b, &[within], 4.0).unwrap().same(&expected));
     // Just off the end (beyond modelling tolerance, within the pick's reach) still picks it.
     let off = centre + Vec3::Z * (tolerance * 4.0);
     assert_eq!(b.face_at_point(off).unwrap(), None);
-    assert_eq!(crate::offset_faces(&b, &[off], 4.0).unwrap().record(), expected.record());
+    assert!(crate::offset_faces(&b, &[off], 4.0).unwrap().same(&expected));
     // Far from every face: refused.
     for p in [Vec3::new(0.0, 0.0, 200.0), Vec3::new(0.5, 0.0, 200.0), centre + Vec3::Z * 5.0, Vec3::new(9.0, 0.0, 200.0)] {
         let e = crate::offset_faces(&b, &[p], 4.0).unwrap_err();
@@ -640,7 +657,7 @@ fn chamfer_after_box_cuts() {
 
 /// Shell, offset faces and draft straight through `crate::offset_backend`: refusals, and their
 /// histories checked against the geometry and their numbers against the analytic ones.
-mod smlib {
+mod scx_offset_ops {
     use super::*;
     use crate::offset_backend;
 
@@ -700,45 +717,100 @@ mod smlib {
         assert!(e.contains("the 1.5 mm walls would meet along a line"), "{e}");
     }
 
-    /// A wall refused for folding names a thinner wall only after building it (#20781): the
-    /// walls tried run from just under the largest the kernel names, and the first that builds
-    /// is the one the message gives; where none builds, the message says the wall is not the
-    /// obstacle and shows no kernel internals.
+    /// A refused wall names a thinner wall only after building it (#20781): the walls tried run
+    /// from just under the largest the kernel names, and the first that builds is the one the
+    /// message gives; where none builds, the kernel's own refusal stands.
     #[test]
     fn a_refused_shell_names_only_a_wall_that_builds() {
         use crate::offset_backend::{thinner_shell_hint, thinner_walls};
-        use solidcraft_smlib::Error as SmError;
         let walls = thinner_walls(2.0, Some(0.8));
         assert_eq!(walls.len(), 3);
         assert!(walls.iter().all(|w| *w < 0.8 && *w > 0.0), "{walls:?}");
         assert!(thinner_walls(2.0, None).iter().all(|w| *w <= 1.0));
-        let folds = SmError::WallFolds { largest: Some(0.8), at: None };
         let first = || crate::KernelError::Invalid("fold".into());
         // The 0.95 wall fails, the 0.75 wall builds: that is the one named.
-        let e = thinner_shell_hint(2.0, &folds, first(), |w| w < 0.8 * 0.8).to_string();
+        let e = thinner_shell_hint(2.0, Some(0.8), "it folds", first(), |w| w < 0.8 * 0.8).to_string();
         assert!(e.contains("a wall of 0.6 mm builds"), "{e}");
-        let e = thinner_shell_hint(2.0, &folds, first(), |_| false).to_string();
-        assert!(e.contains("no thinner wall builds either"), "{e}");
-        assert!(!e.contains("shell_brep") && !e.contains("status") && !e.contains("1001"), "{e}");
+        // Where none builds, the kernel's own refusal.
+        assert_eq!(thinner_shell_hint(2.0, Some(0.8), "it folds", first(), |_| false), first());
     }
 
-    /// Where the kernel refused a wall for folding and no thinner wall builds, the refusal says
-    /// the wall is not the obstacle, in exactly these words.
+    /// The thinner wall a shell refusal names, if it names one.
+    fn named_wall(e: &str) -> Option<f64> {
+        let i = e.rfind("a wall of ")? + 10;
+        let j = e[i..].find(" mm builds")?;
+        e[i..i + j].parse().ok()
+    }
+
+    /// The refusal scx gives a closed shell of `b` with a wall of `t`.
+    fn closed_shell_refusal(b: &Body, t: f64) -> scx_offset::OffsetError {
+        let brep = b.scx().unwrap();
+        crate::scx::with_cx(|cx| scx_offset::shell(brep, &[], scx_num::units::Length::from_mm(-t), scx_offset::Join::Extend, cx))
+            .err()
+            .unwrap_or_else(|| panic!("a closed shell of {t} builds"))
+    }
+
+    /// Where the kernel refused a wall and no thinner wall builds, the refusal is the kernel's
+    /// own, in exactly its words.
     #[test]
     fn a_folding_shell_no_thinner_wall_fixes_says_so_in_its_words() {
-        use crate::offset_backend::thinner_shell_hint;
-        use solidcraft_smlib::Error as SmError;
-        let folds = SmError::WallFolds { largest: None, at: None };
-        let e = thinner_shell_hint(1.5875, &folds, crate::KernelError::Invalid("fold".into()), |_| false);
-        assert_eq!(
-            e,
-            crate::KernelError::Invalid(
-                "shell: a wall of 1.5875 mm does not fit, and no thinner wall builds either, so the wall is not the obstacle: \
-                 a face of the body curves too tightly to offset inwards, or the body has faces too small or too many to offset into a solid \
-                 (a curve cut as many tiny flat pieces, for example); round the tight bend or rebuild the body with smoother faces"
-                    .into()
-            )
-        );
+        use crate::offset_backend::{shell_cause, thinner_shell_hint};
+        // scx names no fold, so there is no "no thinner wall builds either" wording: the first
+        // refusal stands.
+        let failure = scx_offset::OffsetError::NoSolid;
+        let (cause, largest) = shell_cause(&failure, 1.5875);
+        let first = crate::KernelError::Invalid("shell: the wall is too thick: it leaves no room inside the body".into());
+        assert_eq!(thinner_shell_hint(1.5875, largest, cause, first.clone(), |_| false), first);
+    }
+
+    /// A shell the kernel refuses at every wall keeps the kernel's refusal (solidcore#3424): a
+    /// kernel defect is never told to the user as a face that curves too tightly. A thinner
+    /// wall that builds is still named.
+    #[test]
+    fn a_shell_refused_at_every_wall_for_another_reason_keeps_the_kernels_refusal() {
+        use crate::offset_backend::{shell_cause, thinner_shell_hint};
+        use scx_offset::OffsetError;
+        for (failure, why) in [
+            (OffsetError::NoSolid, "the walls offset from this body do not close into a solid"),
+            (OffsetError::Collapses { short: 0.0 }, "the wall's inner side closes up before it reaches that depth"),
+        ] {
+            let (cause, largest) = shell_cause(&failure, 1.5875);
+            let first = crate::KernelError::Failed(format!("shell: {failure}"));
+            assert_eq!(thinner_shell_hint(1.5875, largest, cause, first.clone(), |_| false), first, "{failure:?}");
+            let e = thinner_shell_hint(1.5875, largest, cause, first.clone(), |w| w <= 0.8).to_string();
+            assert!(e.contains(&format!("{why}; a wall of 0.79375 mm builds")), "{e}");
+        }
+    }
+
+    /// The kernel's typed causes as the shell's hint names them (#18284, #18239): an inner side
+    /// that closes up, or walls that do not close into a solid, are never told as a face that
+    /// curves too tightly, nor as one another.
+    #[test]
+    fn a_shell_hint_names_the_kernels_own_cause() {
+        use crate::offset_backend::{shell_cause, thinner_shell_hint};
+        use scx_offset::OffsetError;
+        // scx's two refusals that leave no solid; it has no separate gap or tangent-step causes.
+        let cases = [
+            // No overshoot measured: half the wall is tried first.
+            (OffsetError::NoSolid, "the walls offset from this body do not close into a solid", 1.2),
+            // An overshoot of 1 leaves 1.4 as the largest wall: the first tried is 0.95 of it.
+            (OffsetError::Collapses { short: 1.0 }, "the wall's inner side closes up before it reaches that depth", 1.33),
+        ];
+        for (failure, why, wall) in cases.clone() {
+            let (cause, largest) = shell_cause(&failure, 2.4);
+            let first = crate::KernelError::Failed(format!("shell: {failure}"));
+            let e = thinner_shell_hint(2.4, largest, cause, first.clone(), |w| w <= 1.4).to_string();
+            assert!(e.contains(&format!("shell: a wall of 2.4 mm does not fit: {why}")), "{e}");
+            assert_eq!(named_wall(&e), Some(wall), "{e}");
+            assert!(!e.contains("curves tighter") && !e.contains("curves too tightly"), "{e}");
+            for (other, _, _) in &cases {
+                if other != &failure {
+                    assert!(!e.contains(shell_cause(other, 2.4).0), "{e}");
+                }
+            }
+            // where no thinner wall builds, the kernel's own refusal
+            assert_eq!(thinner_shell_hint(2.4, largest, cause, first.clone(), |_| false), first, "{failure:?}");
+        }
     }
 
     /// A wall refused for folding says where the fold is proved and the largest wall that works
@@ -757,71 +829,6 @@ mod smlib {
         assert_eq!(folds(None, None), "invalid input: thicken: the wall is thicker than a face curves, so the face's offset would fold there");
     }
 
-    /// A shell the kernel refuses for any other reason than a fold (a result that is not a solid,
-    /// a refusal of its own, a status) at every wall keeps the kernel's refusal (solidcore#3424):
-    /// a kernel defect is never told to the user as a face that curves too tightly. A thinner
-    /// wall that builds is still named.
-    #[test]
-    fn a_shell_refused_at_every_wall_for_another_reason_keeps_the_kernels_refusal() {
-        use crate::offset_backend::thinner_shell_hint;
-        use solidcraft_smlib::Error as SmError;
-        let not_solid = SmError::RefusedWithDiagnostic {
-            refusal: solidcore_ops::Error::NotSolid,
-            diagnostic: "offset::offset_executive::p2::shell_brep: the body built is not a manifold solid, as its input was".into(),
-        };
-        for (failure, solid) in
-            [(not_solid, true), (SmError::NotSolid, true), (SmError::Status(1001), false), (SmError::Solidcore("shell: refused".into()), false)]
-        {
-            let first = crate::KernelError::Failed(format!("SMLib shell: operation: {failure}"));
-            let e = thinner_shell_hint(1.5875, &failure, first.clone(), |_| false);
-            assert_eq!(e, first, "{failure:?}");
-            let e = thinner_shell_hint(1.5875, &failure, first.clone(), |w| w <= 0.8).to_string();
-            // a bare status names no cause: the hint does not read one into it
-            let why = if solid {
-                "the walls offset from this body do not close into a solid"
-            } else {
-                "the kernel cannot offset this body's faces into that wall"
-            };
-            assert!(e.contains(&format!("{why}; a wall of 0.79375 mm builds")), "{e}");
-        }
-    }
-
-    /// The kernel's typed causes as the shell's hint names them (#18284, #18239): an edge of the
-    /// offset that closes to nothing, a gap in a face's offset loops, or a body that is not a
-    /// manifold solid is never told as a face that curves too tightly, nor as one another.
-    #[test]
-    fn a_shell_hint_names_the_kernels_own_cause() {
-        use crate::offset_backend::thinner_shell_hint;
-        use solidcore_ops::{Error as Ops, OffsetRefusal as Why, Unsoundness};
-        use solidcraft_smlib::Error as SmError;
-        let typed = |why| SmError::RefusedWithDiagnostic { refusal: Ops::OffsetRefused { face: None, why }, diagnostic: "offset::…".into() };
-        let cases = [
-            (typed(Why::EdgeVanishes), "an edge of the wall closes to nothing"),
-            (SmError::Refused(Ops::OffsetRefused { face: Some(3), why: Why::EdgeVanishes }), "an edge of the wall closes to nothing"),
-            (typed(Why::Unsound { what: Unsoundness::NotManifoldSolid }), "the walls offset from this body do not close into a solid"),
-            (typed(Why::LoopGapUncertified), "a gap in the outline of a face's offset cannot be bridged within tolerance"),
-            (typed(Why::TangentGapUncertified), "where an open face is tangent to a round, an end of the step between them falls off its edge"),
-            (
-                typed(Why::Collapses { distance: -2.0, radius: 1.5 }),
-                "a face's offset collapses onto a line or point, as the face curves with a radius of 1.5 mm",
-            ),
-        ];
-        for (failure, why) in cases {
-            let first = crate::KernelError::Failed(format!("SMLib shell: operation: {failure}"));
-            let e = thinner_shell_hint(2.4, &failure, first.clone(), |w| w <= 0.6).to_string();
-            assert!(e.contains(&format!("shell: a wall of 2.4 mm does not fit: {why}")) && e.contains("a wall of 0.6 mm builds"), "{e}");
-            assert!(!e.contains("curves tighter") && !e.contains("curves too tightly") && !e.contains("offset::"), "{e}");
-            // where no thinner wall builds, the kernel's own refusal, naming its cause
-            assert_eq!(thinner_shell_hint(2.4, &failure, first.clone(), |_| false), first, "{failure:?}");
-        }
-    }
-
-    /// The typed refusal SMLib gives a closed shell of `b` with a wall of `t`.
-    fn closed_shell_refusal(b: &Body, t: f64) -> solidcraft_smlib::Error {
-        let (sb, _) = crate::native::smlib_body_ordered(b).unwrap();
-        sb.tagged(0).unwrap().shell(&[], 1e-3, -t).err().unwrap_or_else(|| panic!("a closed shell of {t} builds"))
-    }
-
     /// #18284: a 100 × 100 × 50 block with two r 10 bosses on top, 18 apart, shelled closed by
     /// 2. The bosses' insets, of radius 8, are 16 across, so they miss each other where the
     /// bosses' sides cross: the reflex edge there has no offset, and the kernel refuses a body
@@ -834,19 +841,7 @@ mod smlib {
         let b = boolean(&block, &boss(-9.0), BoolOp::Union).unwrap().unwrap();
         let b = boolean(&b, &boss(9.0), BoolOp::Union).unwrap().unwrap();
         let refusal = closed_shell_refusal(&b, 2.0);
-        let not_manifold = |r: &solidcore_ops::Error| {
-            matches!(
-                r,
-                solidcore_ops::Error::OffsetRefused {
-                    why: solidcore_ops::OffsetRefusal::Unsound { what: solidcore_ops::Unsoundness::NotManifoldSolid },
-                    ..
-                }
-            )
-        };
-        assert!(
-            matches!(&refusal, solidcraft_smlib::Error::RefusedWithDiagnostic { refusal, .. } | solidcraft_smlib::Error::Refused(refusal) if not_manifold(refusal)),
-            "{refusal:?}"
-        );
+        assert!(matches!(refusal, scx_offset::OffsetError::NoSolid), "{refusal:?}");
         let e = offset_backend::shell(&b, &[], 2.0).unwrap_err().to_string();
         assert!(e.contains("shell: a wall of 2 mm does not fit: the walls offset from this body do not close into a solid; a wall of"), "{e}");
         assert!(!e.contains("curves"), "{e}");
@@ -859,8 +854,8 @@ mod smlib {
     /// names that, never a face curving too tightly (the crest's radius is 20) nor a body that
     /// is not a solid. A wall of 1.5 keeps the crest and builds.
     #[test]
-    fn a_closed_shell_whose_crest_closes_says_an_edge_closes_to_nothing() {
-        use solidcore_record::profile::Seg2;
+    fn a_closed_shell_whose_crest_closes_says_its_inner_side_closes_up() {
+        use solidcraft_values::Seg2;
         let top = 399f64.sqrt();
         let start = top.atan2(1.0);
         let section = Loop2 {
@@ -872,17 +867,16 @@ mod smlib {
             ],
         };
         let b = extrude(&Plane::XY, &[Region2 { outer: section, holes: vec![] }], 0.0, 30.0).unwrap().pop().unwrap();
+        // scx measures the crest's collapse as an overshoot of the wall, not a vanishing edge.
         let refusal = closed_shell_refusal(&b, 3.0);
-        let vanishes =
-            |r: &solidcore_ops::Error| matches!(r, solidcore_ops::Error::OffsetRefused { why: solidcore_ops::OffsetRefusal::EdgeVanishes, .. });
-        assert!(
-            matches!(&refusal, solidcraft_smlib::Error::RefusedWithDiagnostic { refusal, .. } | solidcraft_smlib::Error::Refused(refusal) if vanishes(refusal)),
-            "{refusal:?}"
-        );
+        let scx_offset::OffsetError::Collapses { short } = refusal else { panic!("{refusal:?}") };
+        let largest = 3.0 - short;
+        assert!(largest > 2.0 && largest < 2.5, "{largest}");
         let e = offset_backend::shell(&b, &[], 3.0).unwrap_err().to_string();
-        assert!(e.contains("shell: a wall of 3 mm does not fit: an edge of the wall closes to nothing"), "{e}");
+        assert!(e.contains("shell: a wall of 3 mm does not fit: the wall's inner side closes up before it reaches that depth"), "{e}");
         assert!(!e.contains("curves") && !e.contains("do not close into a solid"), "{e}");
-        assert!(e.contains("a wall of 1.5 mm builds"), "{e}");
+        let w = named_wall(&e).unwrap_or_else(|| panic!("no wall named: {e}"));
+        assert!(w < largest && offset_backend::shell(&b, &[], w).is_ok(), "{e}");
     }
 
     /// The crest above refused in a fast run that the evaluation runs again certified: the
@@ -892,7 +886,7 @@ mod smlib {
     #[test]
     fn a_fast_shell_refusal_run_again_certified_tries_no_thinner_wall() {
         use crate::rigor::{Rigor, with_certified_retry, with_rigor};
-        use solidcore_record::profile::Seg2;
+        use solidcraft_values::Seg2;
         let top = 399f64.sqrt();
         let start = top.atan2(1.0);
         let section = Loop2 {
@@ -915,8 +909,9 @@ mod smlib {
             with_rigor(Rigor::Certified, || with_certified_retry(|| offset_backend::shell(&b, &[], 3.0))).unwrap_err().to_string(),
             with_rigor(Rigor::Fast, || offset_backend::shell(&b, &[], 3.0)).unwrap_err().to_string(),
         ] {
-            assert!(e.contains("shell: a wall of 3 mm does not fit: an edge of the wall closes to nothing"), "{e}");
-            assert!(e.contains("a wall of 1.5 mm builds"), "{e}");
+            // scx words the crest's collapse as the wall's inner side closing up.
+            assert!(e.contains("shell: a wall of 3 mm does not fit: the wall's inner side closes up before it reaches that depth"), "{e}");
+            assert!(named_wall(&e).is_some(), "{e}");
         }
     }
 

@@ -1,10 +1,10 @@
 //! The history tests of a raised band and an emboss that came from the kernel adapter's record tests, with the helpers they use.
 
-use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::body::Body;
 use solidcraft_kernel::history::BodyHistory as _;
 use solidcraft_kernel::history::{Change, FaceOrigin};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 const END: FaceOrigin = FaceOrigin::Cap { end: true };
 
@@ -87,7 +87,7 @@ fn raised_band_reports_kept_trimmed_and_new_faces() {
     let [FaceOrigin::Face { operand: 0, face: rim }] = rim.origins.as_slice() else { panic!() };
     // The rim's inner loop: the edges the walls stand on.
     let loop_edges: Vec<usize> =
-        solidcraft_kernel::history::edge_faces(sh.record()).iter().enumerate().filter(|(_, fs)| fs.contains(rim)).map(|(i, _)| i).collect();
+        solidcraft_kernel::history::edge_faces(sh.scx().unwrap()).iter().enumerate().filter(|(_, fs)| fs.contains(rim)).map(|(i, _)| i).collect();
     let mut walls = 0;
     for (i, f) in h.faces.iter().enumerate() {
         if let [FaceOrigin::Edge { operand: 0, edge }] = f.origins.as_slice() {
@@ -128,7 +128,7 @@ fn emboss_reports_kept_trimmed_and_profile_faces() {
 fn dome_reports_kept_and_generated_faces() {
     let cyl = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 13.0, 14.0).unwrap();
     let bottom = cyl.faces(1e-3).unwrap().iter().find(|f| f.centroid.z.abs() < 1e-6).unwrap().index;
-    let domed_cyl = solidcraft_kernel::dome(&cyl, bottom, 3.0, solidcraft_kernel::DomeShape::Elliptical, false).unwrap();
+    let domed_cyl = solidcraft_kernel::dome(&cyl, bottom, 3.0, solidcraft_kernel::DomeShape::Outward(scx_local::Profile::Elliptical), false).unwrap();
     check_kept(&domed_cyl, &cyl);
     let h = domed_cyl.history().unwrap();
     assert_eq!(h.faces.iter().filter(|f| f.change == Change::Kept).count(), cyl.face_count() - 1);
@@ -145,7 +145,7 @@ fn dome_reports_kept_and_generated_faces() {
 
     let bx = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0)).unwrap();
     let box_bottom = bx.faces(1e-3).unwrap().iter().find(|f| f.centroid.z.abs() < 1e-6).unwrap().index;
-    let domed_box = solidcraft_kernel::dome(&bx, box_bottom, 4.0, solidcraft_kernel::DomeShape::Elliptical, false).unwrap();
+    let domed_box = solidcraft_kernel::dome(&bx, box_bottom, 4.0, solidcraft_kernel::DomeShape::Outward(scx_local::Profile::Elliptical), false).unwrap();
     check_kept(&domed_box, &bx);
     let hb = domed_box.history().unwrap();
     assert_eq!(hb.faces.iter().filter(|f| f.change == Change::Kept).count(), bx.face_count() - 1);

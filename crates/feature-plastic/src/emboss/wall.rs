@@ -1,8 +1,8 @@
 //! Closed-form maths of a plane or an ellipse meeting a cylindrical wall, and of the cosine a
 //! wrapped profile unrolls to; all on plain numbers.
 
-use cad_values::Vec3;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 /// The directions at the line where a plane touches a cylindrical wall.
 #[derive(Clone, Copy)]

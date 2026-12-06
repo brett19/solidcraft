@@ -39,7 +39,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::cell::{Projection, check_label};
 use solidcraft_geom::drawing_detail::Boundary;
 use solidcraft_geom::drawing_sheet::view_letter;
@@ -47,6 +46,7 @@ use solidcraft_geom::drawing_view::{NamedView, ProjectedSide, Scale, is_paper_co
 use solidcraft_geom::paper::MAX_SIDE_MM;
 use solidcraft_geom::paper::line::LineGroup;
 use solidcraft_render::VisualStyle;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::cutting_line::CuttingLine;
 use super::dimension::{ModelEdge, check_edge};

@@ -10,10 +10,10 @@
 //! size), and the decoder itself runs under the same limit.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec2;
 use solidcraft_doc::canvas::{Canvas, image_info};
 use solidcraft_geom::prelude::*;
 use solidcraft_io::Geom2;
+use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::params::{bad, str_};

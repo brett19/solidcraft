@@ -1,6 +1,6 @@
 use serde_json::json;
 use solidcraft_engine::{Sel, Session};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_kernel::api::Vec3;
 
 use super::*;
 use crate::Services;

@@ -593,14 +593,26 @@ fn pair_skips_name_their_reason_ids() {
     );
 }
 
-/// `b` with the 10⁻³ tolerance of a STEP import on its record's edges, vertices and body (its faces'
-/// own tolerance is not part of the record).
+/// `b` with the 10⁻³ tolerance of a STEP import stated on its edges and vertices (the body's
+/// resolution stays the default document's).
 fn with_tolerances(b: &Body) -> Body {
-    let mut record = b.record().clone();
-    record.tolerance = TOL;
-    record.edges.iter_mut().for_each(|e| e.tolerance = TOL);
-    record.vertices.iter_mut().for_each(|v| v.tolerance = TOL);
-    Body::from_record(record).expect("tolerances")
+    use scx_num::cert::{Basis, Recorded};
+    use scx_num::units::{Accuracy, Length};
+    let brep = b.scx().expect("an scx body");
+    let stated = std::sync::Arc::new(Recorded { acc: Accuracy::new(Length::from_mm(TOL)).expect("an accuracy"), basis: Basis::Stated });
+    let mut draft = brep.edit();
+    for e in brep.edges().map(|e| e.id()).collect::<Vec<_>>() {
+        if let Some(g) = draft.edge_mut(e) {
+            g.accuracy = Some(std::sync::Arc::clone(&stated));
+        }
+    }
+    for v in brep.vertices().map(|v| v.id()).collect::<Vec<_>>() {
+        if let Some(r) = draft.vertex_mut(v) {
+            r.accuracy = Some(std::sync::Arc::clone(&stated));
+        }
+    }
+    let (done, _) = draft.finish(&scx_brep::Document::default()).expect("tolerances");
+    Body::of_brep(done)
 }
 
 /// Design v3 16.2 "touch within tol" on the bodies, both carrying 10⁻³ tolerances, cases of v2

@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::sketch::Shape;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_kernel::api::Vec2;
 
 use crate::scenario::Harness;
 

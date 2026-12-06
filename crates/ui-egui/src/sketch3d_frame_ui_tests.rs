@@ -1,8 +1,8 @@
 //! Real 3D drawing and triad input in a rotated second component occurrence.
 
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_values::Vec3;
 
 #[test]
 fn bridge_line_snaps_to_points_on_two_visible_sketch_planes() {
@@ -83,7 +83,7 @@ fn sketch_tools_never_pick_another_sketchs_point() {
         );
         let (at, id) = crate::viewport::sketch_point_at(&h.app, &proj, pos).unwrap();
         assert!(id.is_none(), "sketch_3d={sketch_3d}: snapped to foreign point id {id:?}");
-        assert!(at.dist(solidcore_record::Vec2::new(10.0, 20.0)) < 0.5, "{at:?}");
+        assert!(at.dist(solidcraft_values::Vec2::new(10.0, 20.0)) < 0.5, "{at:?}");
         if !sketch_3d {
             let before = h.app.session.world_state().unwrap().sketch(other).unwrap().sketch.clone();
             // A real 2D line click there creates nothing tied to the other sketch's point.
@@ -365,7 +365,7 @@ fn move_copy_triad_in_a_3d_sketch_lifts_and_moves_drawn_points() {
     h.step(&json!({"key":"Enter"})).unwrap();
     h.settle();
     let moved = h.app.session.model.state().sketch(sketch).unwrap().sketch.wires.iter().find(|w| w.id == wire.id).unwrap().fit[0];
-    assert!(moved.dist(solidcore_record::Vec3::new(15.0, 5.0, lift)) < 1e-6, "{moved:?}");
+    assert!(moved.dist(solidcraft_values::Vec3::new(15.0, 5.0, lift)) < 1e-6, "{moved:?}");
 }
 
 /// In a flat sketch the triad moves things in the sketch plane: X and Y arrows, the XY square,
@@ -655,7 +655,7 @@ fn flat_move(units: &str) -> crate::scenario::Harness {
     h
 }
 
-fn move_triad_centre(h: &crate::scenario::Harness) -> solidcore_record::Vec3 {
+fn move_triad_centre(h: &crate::scenario::Harness) -> solidcraft_values::Vec3 {
     let d = h.app.dialog.as_ref().unwrap();
     let pivot = crate::canvas::anchor(&h.app, d).unwrap().0;
     crate::canvas::sketch_move_triad(&h.app, d, pivot).unwrap().center

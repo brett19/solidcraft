@@ -5,7 +5,7 @@
 //! untrusted: counts are capped and bad lines become warnings.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 #[derive(Clone, Copy)]
 struct Corner {

@@ -1,19 +1,10 @@
-//! Healing a part's tolerance-scale defects, the ones SMLib's full check fails on an imported
-//! part (edges shorter than their tolerance, the sliver faces between two edges that lie
-//! within tolerance of each other, curve pieces of no length, or over-wide edge and vertex
-//! tolerances): solidcore-ops' heal, which
-//! decides every edit on a certified bound, grows no tolerance, and keeps its result only
-//! when the check of it fails fewer tests and no new kind ([`solidcore_ops::heal`]). Run when
-//! a STEP part is read and by Repair.
-//!
-//! solidcore-ops decides on its check of the healed body it holds; what the part becomes is
-//! that body's record brought into SMLib ([`Body::from_record`]), which is not the same body
-//! bit for bit. So the body kept is checked again as it is kept, by SMLib
-//! ([`crate::validation::failing_check`]), and stands only when SMLib takes it, and its check
-//! fails fewer tests than the check that decided the heal and no kind of test more often, and
-//! the same against SMLib's own check of the body as it was (when the healed body still fails
-//! some test: one that passes is better than any). An import has already run that check on the
-//! part it heals, and hands it over ([`heal_given_check`]) rather than have it run again.
+//! Healing a part's tolerance-scale defects (edges shorter than their accuracy, the sliver
+//! faces between two edges that lie within accuracy of each other, curve pieces of no length):
+//! `scx_repair::heal`, which does each item only when every edit is certified and grows no
+//! accuracy. Run when a STEP part is read and by Repair. The healed body stands only when its
+//! check ([`crate::validation::failing_check`]) fails fewer tests than the body's and no kind of
+//! test more often (or passes). An import that has already run that check on the part hands it
+//! over ([`heal_given_check`]) rather than have it run again.
 //!
 //! Whether imports and Repair heal at all is the app's preference
 //! ([`set_heals_tolerance_defects`]): on by default; off, an import keeps a part its check
@@ -38,7 +29,7 @@ thread_local! {
     static HELD: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// Whether a STEP read from now on heals the parts SMLib's check fails, and Repair heals a part
+/// Whether a STEP read from now on heals the parts the check fails, and Repair heals a part
 /// first (as the app sets [`crate::RepairOptions::heal_first`]): the preference
 /// `heal_tolerance_defects`, on unless [`set_heals_tolerance_defects`] turned it off.
 pub fn heals_tolerance_defects() -> bool {
@@ -125,12 +116,12 @@ pub struct ToleranceHeal {
     pub cut_pieces: usize,
     /// The largest certified distance any of those edits moved the part's boundary, mm.
     pub largest_bound: f64,
-    /// Failed tests of the check before (the one that decided the heal) and after (SMLib's
-    /// check of the healed body as kept).
+    /// Failed tests of the check before and after (the check of the healed
+    /// body as kept).
     pub failed: [usize; 2],
     /// For each face of the healed part, the face of the part it was.
     pub face_source: Vec<usize>,
-    /// SMLib's check of the healed body as kept ([`crate::validation::failing_check`]): what
+    /// The check of the healed body as kept ([`crate::validation::failing_check`]): what
     /// it fails, `None` when it passes. A caller that checks the same body reads it here
     /// rather than checking again.
     pub check: Option<CheckFailure>,
@@ -153,7 +144,7 @@ impl ToleranceHeal {
             done.push(format!("{} curve pieces of no length cut out", self.cut_pieces));
         }
         format!(
-            "{} (nothing moved more than {:.2e} mm; no tolerance raised); SMLib's check fails {} tests, was {}",
+            "{} (nothing moved more than {:.2e} mm; no tolerance raised); the check fails {} tests, was {}",
             done.join(", "),
             self.largest_bound,
             self.failed[1],
@@ -166,7 +157,7 @@ impl ToleranceHeal {
 /// stands as it was: a heal that did not finish says nothing about the body.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum HealFailure {
-    /// The token over this thread's work ([`solidcraft_smlib::stop`]) stopped it.
+    /// The stop over this thread's work stopped it.
     #[error("the heal was stopped")]
     Stopped,
     /// The heal, or the check it runs, failed, and this is why.
@@ -176,79 +167,67 @@ pub enum HealFailure {
 
 /// `body` healed of its tolerance-scale defects (module docs) and what was done, or `None`
 /// when there is nothing the heal can prove or its result would not be better (the body as it
-/// is then stands). A mesh body, or one solidcore cannot convert, is `None`. So is a healed
-/// body SMLib refuses, or whose SMLib check (module docs) fails as many tests as the check
-/// that decided the heal, or some kind of test more often.
+/// is then stands). A mesh body is `None`. So is a healed body whose check (module docs)
+/// fails as many tests as the body's, or some kind of test more often.
 ///
-/// The heal runs under the token over this thread's work ([`solidcraft_smlib::stop::token`]),
-/// which solidcore-ops polls in its kernel's long loops, as SMLib's own calls do: work stopped
-/// part way stops in the heal too.
+/// The heal runs under the stop over this thread's work ([`crate::scx::with_cx`]).
 ///
 /// # Errors
-/// [`KernelError::Heal`]: [`HealFailure::Stopped`] when the token stops it,
-/// [`HealFailure::CouldNotRun`] for the heal's other failures, and for SMLib's check of the
-/// healed body that cannot run; [`KernelError::Internal`] for a panic in it; and the healed
-/// record's. A failure met while the token is stopped is [`HealFailure::Stopped`], whatever
-/// failed: as the import's check takes it.
+/// [`KernelError::Heal`]: [`HealFailure::Stopped`] when the stop is set,
+/// [`HealFailure::CouldNotRun`] for the heal's other failures, and for the check of the
+/// healed body that cannot run.
 pub fn heal_tolerance_defects(body: &Body) -> Result<Option<(Body, ToleranceHeal)>> {
     heal_given_check(body, None)
 }
 
-/// [`heal_tolerance_defects`], given SMLib's check of `body` when the caller has already run it
+/// [`heal_tolerance_defects`], given the check of `body` when the caller has already run it
 /// on this very body: `own` is what [`crate::validation::failing_check`] of `body` found failing
-/// (`None`: not known, so it is run here when the heal needs it). A STEP import passes the
-/// check it ran on the part, which would otherwise be run again here on the same body: the
-/// heal decides the same either way, with one check fewer.
+/// (`None`: not known, so it is run here when the heal needs it).
 ///
 /// # Errors
 /// As [`heal_tolerance_defects`].
 pub(crate) fn heal_given_check(body: &Body, own: Option<&CheckFailure>) -> Result<Option<(Body, ToleranceHeal)>> {
-    let Some(form) = body.ops_body() else {
+    let Ok(held) = body.scx_held() else {
         return Ok(None);
     };
-    let (ops, order) = &*form;
-    let heal = || solidcore_ops::heal::heal_tolerance_defects(ops, order);
-    let healed = match solidcraft_smlib::stop::token() {
-        Some(token) => solidcore_ops::cancel::within(&token, heal),
-        None => heal(),
-    };
-    let (healed, report) = healed.map_err(|e| match e {
-        solidcore_ops::Error::Cancelled => KernelError::Heal(HealFailure::Stopped),
-        // a panic the session caught stays the kernel's internal error, as SMLib's do
-        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("heal: {m}")),
-        _ if stopped() => KernelError::Heal(HealFailure::Stopped),
+    let brep = held.brep();
+    let items = scx_repair::items(brep);
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let done = crate::scx::with_cx(|cx| scx_repair::heal(brep, scx_repair::OnItemFailure::Skip, cx)).map_err(|e| match e {
+        scx_repair::RepairError::Cancelled => KernelError::Heal(HealFailure::Stopped),
         e => KernelError::Heal(HealFailure::CouldNotRun(e.to_string())),
     })?;
-    let Some(healed) = healed else {
-        log::debug!(target: "repair", "tolerance heal not kept: {:?}", report.why_not);
-        return Ok(None);
-    };
-    // A healed body comes with the check that decided it (solidcore-ops checks the body only
-    // when its heal proved an edit, and always then).
-    let Some(before) = report.before.as_ref() else {
-        log::debug!(target: "repair", "tolerance heal not kept: no check of the body decided it");
-        return Ok(None);
-    };
-    // the healed part keeps the part's sticky veto on regularizing its faces
-    let out = Body::from_record(healed.record)?.with_color(body.color()).inherit_regularization_protection(body);
-    // The body kept is SMLib's of the healed record, not the body solidcore-ops checked: it
-    // stands only on its own check.
-    if let Some(refused) = out.smlib_refusal() {
-        log::debug!(target: "repair", "tolerance heal not kept: SMLib refuses the healed body: {}", refused.why);
+    let skipped: std::collections::BTreeSet<usize> = done.report.skipped.iter().map(|s| s.item).collect();
+    let mut heal = ToleranceHeal::default();
+    for (i, item) in items.iter().enumerate() {
+        if skipped.contains(&i) {
+            continue;
+        }
+        match item {
+            scx_repair::Item::Cluster(c) => {
+                heal.squeezed_edges += c.edges.len();
+            }
+            scx_repair::Item::Pieces(p) => heal.cut_pieces += p.pieces.len(),
+            scx_repair::Item::Sliver(_) => heal.collapsed_faces += 1,
+            _ => {}
+        }
+    }
+    if skipped.len() == items.len() {
+        log::debug!(target: "repair", "tolerance heal not kept: every item failed ({} items)", items.len());
         return Ok(None);
     }
+    heal.largest_bound = done.report.raised.iter().map(|r| r.after.length().mm()).fold(0.0, f64::max);
+    // The ids a heal keeps are the body's own, so each healed face is the face it was.
+    let old_faces = held.ids();
+    heal.face_source = done.body.faces().enumerate().map(|(i, f)| old_faces.face_index(f.id()).unwrap_or(i)).collect();
+    let out = Body::held(crate::scx::made(done.body, &done.changes, &[held])?).with_color(body.color()).inherit_regularization_protection(body);
     let check = crate::validation::failing_check(&out).map_err(|e| match e {
         e @ KernelError::Internal(_) => e,
-        _ if stopped() => KernelError::Heal(HealFailure::Stopped),
-        e => KernelError::Heal(HealFailure::CouldNotRun(format!("SMLib's check of the healed body: {e}"))),
+        e => KernelError::Heal(HealFailure::CouldNotRun(format!("the check of the healed body: {e}"))),
     })?;
-    if let Some(why) = worse(before, check.as_ref()) {
-        log::debug!(target: "repair", "tolerance heal not kept: {why}");
-        return Ok(None);
-    }
-    // The deciding check above is solidcore-ops' of the body it converted. SMLib's own check of
-    // the body as it is must be bettered as well: a heal is kept only when both say so. A
-    // caller that already checked the body gave that check (`own`); else it is run now.
+    // The healed body stands only when its check is better than the body's.
     if check.is_some() {
         let checked;
         let own = match own {
@@ -256,33 +235,26 @@ pub(crate) fn heal_given_check(body: &Body, own: Option<&CheckFailure>) -> Resul
             None => {
                 checked = crate::validation::failing_check(body).map_err(|e| match e {
                     e @ KernelError::Internal(_) => e,
-                    _ if stopped() => KernelError::Heal(HealFailure::Stopped),
-                    e => KernelError::Heal(HealFailure::CouldNotRun(format!("SMLib's check of the body: {e}"))),
+                    e => KernelError::Heal(HealFailure::CouldNotRun(format!("the check of the body: {e}"))),
                 })?;
                 checked.as_ref()
             }
         };
-        if let Some(why) = own.map_or(Some("SMLib's check passes the body".to_string()), |own| worse_than(own, check.as_ref())) {
+        if let Some(why) = own.map_or(Some("the check passes the body".to_string()), |own| worse_than(own, check.as_ref())) {
             log::debug!(target: "repair", "tolerance heal not kept: {why}");
             return Ok(None);
         }
+        heal.failed = [own.map_or(0, |o| o.failures), check.as_ref().map_or(0, |c| c.failures)];
+    } else {
+        heal.failed = [own.map_or(0, |o| o.failures), 0];
     }
-    let heal = ToleranceHeal {
-        tightened_edges: report.tightened_edges,
-        tightened_vertices: report.tightened_vertices,
-        squeezed_edges: report.squeezed_edges,
-        re_ended_edges: report.re_ended_edges,
-        collapsed_faces: report.collapsed_faces,
-        cut_pieces: report.cut_pieces,
-        largest_bound: report.largest_bound,
-        failed: [before.failures, check.as_ref().map_or(0, |c| c.failures)],
-        face_source: healed.face_source,
-        check,
-    };
+    heal.check = check;
     Ok(Some((out, heal)))
 }
 
-/// What [`repair_bad_gaps`] did.
+/// What a bad-gap repair did. scx records each edge's and vertex's certified gap as its
+/// accuracy when a body is made, so no repair of SolidCraft's makes one now; the type stays for
+/// the report ([`crate::RepairReport::gap_repaired`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GapRepair {
     /// Vertices moved onto the center of their incident curve ends.
@@ -296,11 +268,9 @@ pub struct GapRepair {
     pub largest_gap: f64,
     /// The largest entity record tolerance set, mm.
     pub largest_tolerance: f64,
-    /// Failed tests of the check before (the one that decided the repair) and after (SMLib's
-    /// check of the repaired body as kept).
+    /// Failed tests of the check before and after.
     pub failed: [usize; 2],
-    /// SMLib's check of the repaired body as kept ([`crate::validation::failing_check`]): what
-    /// it fails, `None` when it passes.
+    /// The check of the repaired body as kept: what it fails, `None` when it passes.
     pub check: Option<CheckFailure>,
 }
 
@@ -318,7 +288,7 @@ impl GapRepair {
             done.push(format!("{} vertices covered", self.grown_vertices));
         }
         format!(
-            "{} (largest certified gap {:.2e} mm, largest tolerance {:.2e} mm); SMLib's check fails {} tests, was {}",
+            "{} (largest certified gap {:.2e} mm, largest tolerance {:.2e} mm); the check fails {} tests, was {}",
             done.join(", "),
             self.largest_gap,
             self.largest_tolerance,
@@ -328,177 +298,38 @@ impl GapRepair {
     }
 }
 
-/// Result of attempting `bad-gap` tolerance repair on a `Body`.
-pub(crate) enum GapRepairOutcome {
-    Healed(Box<Body>, GapRepair),
-    Unchanged { refused: Vec<String> },
-}
-
-/// Repairs `SmBrep::Test #0–#4 Bad Gap` defects on `body` up to `max_gap` (`opts.gap`), keeping
-/// the result only when SMLib takes it and its SMLib check fails fewer tests than both the
-/// deciding solidcore check and SMLib's own check of `body`, with zero regressed test classes.
-pub(crate) fn repair_bad_gaps(body: &Body, max_gap: f64, own: Option<&CheckFailure>) -> Result<GapRepairOutcome> {
-    let Some(form) = body.ops_body() else {
-        return Ok(GapRepairOutcome::Unchanged { refused: Vec::new() });
-    };
-    let (ops, order) = &*form;
-    let repair = || solidcore_ops::heal::repair_bad_gaps(ops, order, max_gap);
-    let repaired = match solidcraft_smlib::stop::token() {
-        Some(token) => solidcore_ops::cancel::within(&token, repair),
-        None => repair(),
-    };
-    let (repaired, report) = repaired.map_err(|e| match e {
-        solidcore_ops::Error::Cancelled => KernelError::Heal(HealFailure::Stopped),
-        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("gap repair: {m}")),
-        _ if stopped() => KernelError::Heal(HealFailure::Stopped),
-        e => KernelError::Heal(HealFailure::CouldNotRun(e.to_string())),
-    })?;
-    let Some(repaired) = repaired else {
-        log::debug!(
-            target: "repair",
-            "bad-gap repair not kept: {:?} ({} refused: {:?})",
-            report.why_not,
-            report.refused.len(),
-            report.refused,
-        );
-        return Ok(GapRepairOutcome::Unchanged { refused: report.refused });
-    };
-    let Some(before) = report.before.as_ref() else {
-        log::debug!(target: "repair", "bad-gap repair not kept: no check of the body decided it");
-        return Ok(GapRepairOutcome::Unchanged { refused: report.refused });
-    };
-    let out = Body::from_record(repaired.record)?.with_color(body.color()).inherit_regularization_protection(body);
-    if let Some(refused) = out.smlib_refusal() {
-        log::debug!(target: "repair", "bad-gap repair not kept: SMLib refuses the repaired body: {}", refused.why);
-        return Ok(GapRepairOutcome::Unchanged { refused: report.refused });
-    }
-    let check = crate::validation::failing_check(&out).map_err(|e| match e {
-        e @ KernelError::Internal(_) => e,
-        _ if stopped() => KernelError::Heal(HealFailure::Stopped),
-        e => KernelError::Heal(HealFailure::CouldNotRun(format!("SMLib's check of the repaired body: {e}"))),
-    })?;
-    if let Some(why) = worse(before, check.as_ref()) {
-        if report.refused.is_empty() {
-            log::debug!(target: "repair", "bad-gap repair not kept: {why}");
-        } else {
-            log::debug!(
-                target: "repair",
-                "bad-gap repair not kept: {why} ({} refused: {:?})",
-                report.refused.len(),
-                report.refused,
-            );
-        }
-        return Ok(GapRepairOutcome::Unchanged { refused: report.refused });
-    }
-    let checked;
-    let own = if check.is_some() || before.failures == 0 {
-        match own {
-            Some(own) => Some(own),
-            None => {
-                checked = crate::validation::failing_check(body).map_err(|e| match e {
-                    e @ KernelError::Internal(_) => e,
-                    _ if stopped() => KernelError::Heal(HealFailure::Stopped),
-                    e => KernelError::Heal(HealFailure::CouldNotRun(format!("SMLib's check of the body: {e}"))),
-                })?;
-                checked.as_ref()
-            }
-        }
-    } else {
-        None
-    };
-    if before.failures == 0 && own.is_none() {
-        log::debug!(target: "repair", "bad-gap repair not kept: SMLib's check passes the body");
-        return Ok(GapRepairOutcome::Unchanged { refused: report.refused });
-    }
-    if check.is_some()
-        && let Some(why) = own.map_or(Some("SMLib's check passes the body".to_string()), |own| worse_than(own, check.as_ref()))
-    {
-        if report.refused.is_empty() {
-            log::debug!(target: "repair", "bad-gap repair not kept: {why}");
-        } else {
-            log::debug!(
-                target: "repair",
-                "bad-gap repair not kept: {why} ({} refused: {:?})",
-                report.refused.len(),
-                report.refused,
-            );
-        }
-        return Ok(GapRepairOutcome::Unchanged { refused: report.refused });
-    }
-    if !report.refused.is_empty() {
-        log::debug!(
-            target: "repair",
-            "bad-gap repair kept with {} refused: {:?}",
-            report.refused.len(),
-            report.refused,
-        );
-    }
-    let before_failures = if before.failures > 0 { before.failures } else { own.map_or(0, |o| o.failures) };
-    let gap_repair = GapRepair {
-        moved_vertices: report.moved_vertices,
-        grown_edges: report.grown_edges,
-        grown_vertices: report.grown_vertices,
-        largest_gap: report.largest_gap,
-        largest_tolerance: 2.0 * report.largest_tolerance,
-        failed: [before_failures, check.as_ref().map_or(0, |c| c.failures)],
-        check,
-    };
-    Ok(GapRepairOutcome::Healed(Box::new(out), gap_repair))
-}
-
-/// Whether the token over this thread's work is stopped.
-fn stopped() -> bool {
-    solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped())
-}
-
 /// Why the check of the body kept (`after`, `None` when it passes) is not better than the
-/// check that decided the heal (`before`), or `None` when it is: it fails fewer tests, and no
-/// kind of test (its owner's class and number, `SmEdge::Test #7`) more often.
-fn worse(before: &solidcore_ops::check::CheckReport, after: Option<&CheckFailure>) -> Option<String> {
-    let mut was: BTreeMap<String, usize> = BTreeMap::new();
-    for line in before.text.lines() {
-        if let Some(k) = kind(line) {
-            *was.entry(k).or_insert(0) += 1;
-        }
-    }
-    worse_by_kind(&was, before.failures, after)
-}
-
-/// [`worse`], against SMLib's own check of the body (`before`).
+/// body's own check (`before`), or `None` when it is: it fails fewer tests, and no kind of
+/// test more often.
 fn worse_than(before: &CheckFailure, after: Option<&CheckFailure>) -> Option<String> {
     let mut was: BTreeMap<String, usize> = BTreeMap::new();
     for t in &before.tests {
-        if let Some(k) = kind(&t.name) {
-            *was.entry(k).or_insert(0) += t.times;
-        }
+        *was.entry(kind(&t.name)).or_insert(0) += t.times;
     }
-    worse_by_kind(&was, before.failures, after)
-}
-
-/// Whether `after` fails a kind of test more often than `was` counts, or as many tests as
-/// `failures` or more.
-fn worse_by_kind(was: &BTreeMap<String, usize>, failures: usize, after: Option<&CheckFailure>) -> Option<String> {
     let after = after?;
-    let before_failures = failures;
     let mut now: BTreeMap<String, usize> = BTreeMap::new();
     for t in &after.tests {
-        if let Some(k) = kind(&t.name) {
-            *now.entry(k).or_insert(0) += t.times;
-        }
+        *now.entry(kind(&t.name)).or_insert(0) += t.times;
     }
     let more: Vec<String> = now.into_iter().filter(|(k, n)| *n > was.get(k).copied().unwrap_or(0)).map(|(k, _)| k).collect();
     if !more.is_empty() {
-        return Some(format!("SMLib's check of the healed body fails more tests of a kind than the body's: {}", more.join(", ")));
+        return Some(format!("the check of the healed body fails more tests of a kind than the body's: {}", more.join(", ")));
     }
-    (after.failures >= before_failures)
-        .then(|| format!("SMLib's check of the healed body fails {} tests, the body's {}", after.failures, before_failures))
+    (after.failures >= before.failures)
+        .then(|| format!("the check of the healed body fails {} tests, the body's {}", after.failures, before.failures))
 }
 
-/// A failed test's kind, `SmEdge::Test #7`, from its line or its name.
-fn kind(line: &str) -> Option<String> {
-    let (owner, rest) = line.trim().split_once("::Test #")?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    (!digits.is_empty()).then(|| format!("{owner}::Test #{digits}"))
+/// A failed test's kind: `SmEdge::Test #7` from an old check's name, else the name up to its
+/// first colon.
+fn kind(line: &str) -> String {
+    let line = line.trim();
+    if let Some((owner, rest)) = line.split_once("::Test #") {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if !digits.is_empty() {
+            return format!("{owner}::Test #{digits}");
+        }
+    }
+    line.split(':').next().unwrap_or(line).trim().to_string()
 }
 
 #[cfg(test)]
@@ -511,27 +342,6 @@ mod tests {
             failures: tests.iter().map(|t| t.1).sum(),
             tests: tests.iter().map(|&(name, times)| FailedTest { name: name.into(), number: None, owners: Vec::new(), times }).collect(),
         }
-    }
-
-    /// #17689: the body kept stands only when SMLib's check of it fails fewer tests than the
-    /// check that decided the heal and no kind of test more often.
-    #[test]
-    fn a_healed_body_is_kept_only_when_its_check_is_better_at_every_kind() {
-        let before = solidcore_ops::check::CheckReport {
-            failures: 3,
-            text: "SmEdge::Test #7 Bad Edge Length: less than edge tolerance (len=1e-4) [owner SmEdge]\n\
-                   SmEdge::Test #7 Bad Edge Length: less than edge tolerance (len=2e-4) [owner SmEdge]\n\
-                   SmFace::Test #34 Face has partially Coincident Edges [owner SmFace]\n"
-                .into(),
-        };
-        assert_eq!(worse(&before, None), None, "a check that passes is better");
-        assert_eq!(worse(&before, Some(&failed(&[("SmEdge::Test #7 Bad Edge Length: less than edge tolerance", 2)]))), None);
-        let new_kind = worse(&before, Some(&failed(&[("SmLoop::Test #2 Bad Loop Orient", 1)])));
-        assert!(new_kind.is_some_and(|w| w.contains("SmLoop::Test #2")), "a kind the body did not fail");
-        let more = worse(&before, Some(&failed(&[("SmFace::Test #34 Face has partially Coincident Edges", 2)])));
-        assert!(more.is_some_and(|w| w.contains("SmFace::Test #34")), "a kind failed more often");
-        let as_many = worse(&before, Some(&failed(&[("SmEdge::Test #7 Bad Edge Length", 2), ("SmFace::Test #34 Face has", 1)])));
-        assert!(as_many.is_some_and(|w| w.contains("fails 3 tests, the body's 3")), "as many failed tests");
     }
 
     /// A test that turns the preference turns it on its own thread alone. `cargo test` runs a
@@ -551,10 +361,10 @@ mod tests {
         assert!(heals_tolerance_defects(), "on again once the hold drops");
     }
 
-    /// #17708 review: the healed body is also compared with SMLib's own check of the body as
-    /// it was, by the same rule.
+    /// #17708 review: the healed body is also compared with the check of the body as it
+    /// was, by the same rule.
     #[test]
-    fn a_healed_body_is_kept_only_when_better_than_smlibs_own_check() {
+    fn a_healed_body_is_kept_only_when_better_than_the_bodys_own_check() {
         let own = failed(&[("SmEdge::Test #7 Bad Edge Length", 2), ("SmFace::Test #34 Face has", 1)]);
         assert_eq!(worse_than(&own, None), None);
         assert_eq!(worse_than(&own, Some(&failed(&[("SmEdge::Test #7 Bad Edge Length", 1)]))), None);

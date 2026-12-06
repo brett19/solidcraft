@@ -4,12 +4,13 @@
 use crate::ui_kit::BackingTooltipExt as _;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use serde_json::json;
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_engine::doc::Mat;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::sketch::CurveKind;
 use solidcraft_engine::view::{GridFade, GridPlane, colors, grid_ext, grid_lines, grid_plane, grid_step, sketch_lines_with_sampler};
 use solidcraft_engine::{SectionPlane, Sel};
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Plane, Vec2, Vec3};
 use solidcraft_viewport::{Camera, Mat4, Rgb};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -593,6 +594,7 @@ pub struct InkPlacement {
 
 /// Something under the cursor. The control channel reports it in the selection's own form
 /// (`{"type": "edge", "body", "index", …}`, #9087).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Hit {
@@ -600,11 +602,13 @@ pub enum Hit {
     SketchPoint3d {
         sketch: u64,
         id: String,
+        #[serde_as(as = "Arr")]
         at: Vec3,
     },
     SketchPoint {
         sketch: u64,
         id: String,
+        #[serde_as(as = "Arr")]
         at: Vec2,
     },
     /// A point of a component sketch on another copy of its part than the one the sketch is
@@ -613,12 +617,14 @@ pub enum Hit {
         sketch: u64,
         id: String,
         path: Vec<u64>,
+        #[serde_as(as = "Arr")]
         at: Vec3,
     },
     /// A selectable line midpoint, before any associated helper point has been made.
     SketchMidpoint {
         sketch: u64,
         id: String,
+        #[serde_as(as = "Arr")]
         at: Vec2,
     },
     /// A sketch curve; `straight` for lines (usable as an axis). `point` is the curve's point
@@ -627,6 +633,7 @@ pub enum Hit {
         sketch: u64,
         id: String,
         straight: bool,
+        #[serde_as(as = "Arr")]
         point: Vec3,
         /// The displayed occurrence placement of an ink stroke.
         #[serde(skip)]
@@ -634,6 +641,7 @@ pub enum Hit {
     },
     Vertex {
         body: String,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     /// A body edge: `mid` is its middle (what a selection of it records), `point` its point
@@ -641,7 +649,9 @@ pub enum Hit {
     Edge {
         body: String,
         index: usize,
+        #[serde_as(as = "Arr")]
         mid: Vec3,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     Profile {
@@ -651,11 +661,13 @@ pub enum Hit {
     Face {
         body: String,
         index: usize,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     /// An origin plane (XY, XZ, YZ) or a construction plane (by name).
     Plane {
         name: String,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     /// A construction point (by feature name).
@@ -671,6 +683,7 @@ pub enum Hit {
         cloud: u64,
         cloud_name: String,
         index: usize,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     /// The `end` (0: start, 1: end) of the centreline of member `line` (a line or pair id) of
@@ -679,6 +692,7 @@ pub enum Hit {
         feature: u64,
         line: String,
         end: usize,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     /// The centreline of member `line` ([`crate::dialogs_frame::Centreline::id`]) of the Frame
@@ -1080,7 +1094,7 @@ pub(crate) fn failed_sketches(
         let mut bounds = solidcraft_engine::geom::Aabb3::EMPTY;
         for ss in &placed {
             if let Some((lo, hi)) = ss.sketch.bounds() {
-                for p in [lo, hi, solidcore_record::Vec2::new(lo.x, hi.y), solidcore_record::Vec2::new(hi.x, lo.y)] {
+                for p in [lo, hi, solidcraft_values::Vec2::new(lo.x, hi.y), solidcraft_values::Vec2::new(hi.x, lo.y)] {
                     bounds.add(ss.plane.to_world(p));
                 }
             }
@@ -1823,7 +1837,7 @@ fn drawn_plan(
     app: &SolveApp,
     b: &solidcraft_engine::doc::ModelBody,
     opaque: bool,
-) -> Option<std::sync::Arc<solidcraft_kernel::services::tess::TessPlan>> {
+) -> Option<std::sync::Arc<scx_tess::TessPlan>> {
     let shaded = app.ui.visual_style != 2;
     (shaded && opaque && app.viewport.gpu.is_some_and(|g| g.tess))
         .then(|| match refined(app, b) {
@@ -1832,7 +1846,15 @@ fn drawn_plan(
             None => b.gpu_plan_at(crate::prefs::drawn_quality(app)),
         })
         .flatten()
-        .filter(|plan| plan.vertex_count() <= solidcraft_viewport_gpu::MAX_BATCH && solidcraft_viewport_gpu::validate_plan(plan).is_ok())
+        .filter(|plan| plan_fits(b, plan))
+}
+
+/// Whether `plan`, `b`'s, fits one batch and is one the GPU evaluates, under the body's numbering
+/// of its faces and edges.
+fn plan_fits(b: &solidcraft_engine::doc::ModelBody, plan: &scx_tess::TessPlan) -> bool {
+    let (faces, edges) = (b.body.plan_face_numbers(), b.body.plan_edge_numbers());
+    let numbered = solidcraft_viewport_gpu::NumberedPlan { plan, faces: &faces, edges: &edges };
+    numbered.vertex_count() <= solidcraft_viewport_gpu::MAX_BATCH && solidcraft_viewport_gpu::validate_plan(numbered).is_ok()
 }
 
 /// Whether `b` is a copy of a body the session's world places more than once (a component placed
@@ -3803,7 +3825,14 @@ fn body_scene(
         let planned = class.filter(|_| !wire).and_then(|class| Some((drawn_plan(app, b, true)?, class)));
         let on_gpu = planned.is_some();
         if let Some((plan, class)) = planned {
-            sc.planned.push(crate::gpu::PlannedBody { plan, face_colors: face_colors.to_vec(), class, closed });
+            sc.planned.push(crate::gpu::PlannedBody {
+                plan,
+                face_numbers: b.body.plan_face_numbers().into(),
+                edge_numbers: b.body.plan_edge_numbers().into(),
+                face_colors: face_colors.to_vec(),
+                class,
+                closed,
+            });
         }
         // Opaque, faded and see-through bodies alike, in one colour (faces of their own colour
         // are built as before).
@@ -6814,7 +6843,7 @@ fn feature_parts(app: &SolveApp, id: u64, shown_only: bool) -> Vec<Sel> {
         let mut found_face = false;
         if !target_indices.is_empty() {
             let m = b.mesh();
-            let mut face_points: std::collections::HashMap<usize, solidcore_record::Vec3> = std::collections::HashMap::new();
+            let mut face_points: std::collections::HashMap<usize, solidcraft_values::Vec3> = std::collections::HashMap::new();
             for (t, f) in m.triangles.iter().zip(&m.tri_face) {
                 let fi = *f as usize;
                 if target_indices.contains(&fi)
@@ -6851,7 +6880,7 @@ fn feature_parts(app: &SolveApp, id: u64, shown_only: bool) -> Vec<Sel> {
 fn first_triangle_point(
     m: &solidcraft_engine::geom::Mesh,
     targets: &std::collections::HashSet<usize>,
-) -> std::collections::HashMap<usize, solidcore_record::Vec3> {
+) -> std::collections::HashMap<usize, solidcraft_values::Vec3> {
     let mut points = std::collections::HashMap::with_capacity(targets.len());
     if targets.is_empty() {
         return points;
@@ -7214,7 +7243,7 @@ pub fn selection_bounds(app: &SolveApp) -> Option<solidcraft_engine::geom::Aabb3
             && let Some(ss) = st.sketch(*id)
             && let Some((lo, hi)) = ss.sketch.bounds()
         {
-            for p in [lo, hi, solidcore_record::Vec2::new(lo.x, hi.y), solidcore_record::Vec2::new(hi.x, lo.y)] {
+            for p in [lo, hi, solidcraft_values::Vec2::new(lo.x, hi.y), solidcraft_values::Vec2::new(hi.x, lo.y)] {
                 b.add(ss.plane.to_world(p));
             }
         }
@@ -8023,7 +8052,7 @@ fn profile_fill_through(sc: &mut GpuScene, app: &SolveApp, sketch: u64, index: u
     };
     // Lift toward the eye so a profile on a face shows over it.
     let lift = if lies_on_section(app, plane.origin, plane.normal()) { Vec3::ZERO } else { app.cam.back() * (app.cam.half_height() * 0.002) };
-    let w = |q: solidcore_record::Vec2| (plane.to_world(q) + lift).to_f32();
+    let w = |q: solidcraft_values::Vec2| (plane.to_world(q) + lift).to_f32();
     let col = sc.color(c4(fill));
     let edge = sc.color(c4(edge));
     // In the translucent pass (after the grid and edges) so it covers them.
@@ -8046,7 +8075,7 @@ fn profile_fill_through(sc: &mut GpuScene, app: &SolveApp, sketch: u64, index: u
 fn profile_outline(
     sc: &mut GpuScene,
     app: &SolveApp,
-    region: &solidcore_record::Region2,
+    region: &solidcraft_values::Region2,
     plane: &Plane,
     lift: Vec3,
     col: crate::gpu::PaletteIndex,
@@ -8483,8 +8512,8 @@ struct HoverBlock {
     block: crate::gpu::SceneBlock,
     /// Whole bodies the model draws from their plans: reused like the block when the camera
     /// moves (they are the model's own evaluated triangles, not a copy of them).
-    hover_planned: Vec<std::sync::Arc<solidcraft_kernel::services::tess::TessPlan>>,
-    selected_planned: Vec<std::sync::Arc<solidcraft_kernel::services::tess::TessPlan>>,
+    hover_planned: Vec<std::sync::Arc<scx_tess::TessPlan>>,
+    selected_planned: Vec<std::sync::Arc<scx_tess::TessPlan>>,
     /// CPU-built bodies: their triangles in the model scene's blocks, reused the same way.
     hover_blocks: Vec<crate::gpu::BlockTris>,
     selected_blocks: Vec<crate::gpu::BlockTris>,
@@ -8516,7 +8545,7 @@ fn highlight_plan(
     app: &SolveApp,
     b: &solidcraft_engine::doc::ModelBody,
     active_bodies: &Option<ActiveBodyNames>,
-) -> Option<std::sync::Arc<solidcraft_kernel::services::tess::TessPlan>> {
+) -> Option<std::sync::Arc<scx_tess::TessPlan>> {
     if crate::render_workspace::active(app) {
         return None;
     }
@@ -8531,7 +8560,7 @@ fn highlight_plan(
 fn wireframe_highlight_plan(
     app: &SolveApp,
     b: &solidcraft_engine::doc::ModelBody,
-) -> Option<std::sync::Arc<solidcraft_kernel::services::tess::TessPlan>> {
+) -> Option<std::sync::Arc<scx_tess::TessPlan>> {
     if app.ui.visual_style != 2 || crate::render_workspace::active(app) || app.preview.effective_replaced().contains(&b.name) {
         return None;
     }
@@ -8540,7 +8569,7 @@ fn wireframe_highlight_plan(
         .is_some_and(|g| g.tess)
         .then(|| refined(app, b).map(|(plan, _)| plan).or_else(|| b.gpu_plan_at(crate::prefs::drawn_quality(app))))
         .flatten()
-        .filter(|plan| plan.vertex_count() <= solidcraft_viewport_gpu::MAX_BATCH && solidcraft_viewport_gpu::validate_plan(plan).is_ok())
+        .filter(|plan| plan_fits(b, plan))
 }
 
 /// Whether the model draws a whole body opaque on the GPU, rather than building it on the CPU:
@@ -8833,6 +8862,8 @@ fn light_whole_body(
     if let Some(plan) = wireframe_highlight_plan(app, b) {
         feedback.planned.push(crate::gpu::PlannedBody {
             plan,
+            face_numbers: b.body.plan_face_numbers().into(),
+            edge_numbers: b.body.plan_edge_numbers().into(),
             face_colors: vec![colour],
             class: crate::gpu::TriClass::Opaque,
             closed: b.is_closed(),
@@ -11519,7 +11550,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     points_2d(app, &painter, &proj, navigating);
     if let Some((plane, sketch)) = crate::sketch_attachment_ui::lost_guide(app)
         && let Some((low, high)) = sketch.bounds()
-        && let Some(at) = proj.to_screen(plane.to_world(solidcore_record::Vec2::new((low.x + high.x) * 0.5, high.y)))
+        && let Some(at) = proj.to_screen(plane.to_world(solidcraft_values::Vec2::new((low.x + high.x) * 0.5, high.y)))
     {
         painter.text(
             at - vec2(0.0, 12.0),
@@ -14701,7 +14732,7 @@ mod tests {
             let wire =
                 h.app.run("sketch.spline3d", json!({"points": [[0,0,0], [10,5,10], [20,0,20]]})).unwrap()["curves"][0].as_str().unwrap().to_owned();
             let sketch = h.app.session.active_sketch.unwrap();
-            let point = Hit::SketchPoint3d { sketch, id: format!("{wire}:0"), at: solidcore_record::Vec3::ZERO };
+            let point = Hit::SketchPoint3d { sketch, id: format!("{wire}:0"), at: solidcraft_values::Vec3::ZERO };
             let selected = crate::pencil::whole(&h.app, &point).unwrap();
             assert!(selected.iter().any(|s| matches!(s, Sel::SketchCurve { id, .. } if id == &wire)));
             assert_eq!(selected.len(), if mixed { 2 } else { 1 });
@@ -23584,7 +23615,7 @@ mod tests {
         assert!(h.app.preferences.mark_orbit_point, "the mark is on by default");
         for (around, mark, want) in [
             (OrbitAround::Cursor, true, Some(under)),
-            (OrbitAround::Origin, true, Some(solidcore_record::Vec3::ZERO)),
+            (OrbitAround::Origin, true, Some(solidcraft_values::Vec3::ZERO)),
             (OrbitAround::ViewCentre, true, None),
             (OrbitAround::Cursor, false, None),
             (OrbitAround::Origin, false, None),
@@ -23612,7 +23643,7 @@ mod tests {
         for i in 1..=6 {
             send(&mut h, egui::Event::PointerMoved(at + vec2(12.0 * i as f32, 3.0 * i as f32)));
         }
-        assert_eq!(h.app.viewport.orbit_mark, Some(solidcore_record::Vec3::ZERO), "marked while the drag goes on");
+        assert_eq!(h.app.viewport.orbit_mark, Some(solidcraft_values::Vec3::ZERO), "marked while the drag goes on");
         send(&mut h, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Middle, pressed: false, modifiers: shift });
         h.frames(2);
         assert_eq!(h.app.viewport.orbit_mark, None, "let go with the drag");

@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
 
 /// Boundary tolerance (mm): geometry closer than this to a boundary counts as on it.
 pub(crate) const EPS: f64 = 1e-6;

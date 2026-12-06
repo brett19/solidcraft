@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_derive::json;
 use solidcraft_doc::drawing::view::{View, ViewKind, ViewPlace};
 use solidcraft_doc::drawing_view::{ViewDirection, ViewOverrides};
 use solidcraft_geom::drawing_view::NamedView;
+use solidcraft_values::{Vec2, Vec3};
 
 use super::*;
 use crate::drawing_dimension_paper::tests::measured;
@@ -2550,7 +2550,7 @@ fn state_of<'a>(sheet: &'a crate::drawing_scene::SheetScene, added: &Value) -> &
 fn tips_apart(sheet: &crate::drawing_scene::SheetScene, added: &Value) -> f64 {
     let id = ids::decode(added["dimension"].as_str().unwrap()).unwrap();
     let group = sheet.scene.groups.iter().find(|g| g.object == id).unwrap();
-    let tips: Vec<solidcore_record::Vec2> = group
+    let tips: Vec<solidcraft_values::Vec2> = group
         .items
         .iter()
         .filter_map(|item| match item {

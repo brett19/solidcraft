@@ -5,8 +5,8 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use solidcore_record::Vec3;
-use solidcraft_kernel::{SmlibCheck, box_solid, validity};
+use solidcraft_kernel::{box_solid, validity};
+use solidcraft_values::Vec3;
 
 use super::*;
 use crate::weld::WeldSettings;
@@ -19,7 +19,7 @@ fn volume(b: &Body) -> f64 {
 
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 fn close(a: f64, b: f64, rel: f64, what: &str) {
@@ -126,11 +126,11 @@ fn bad_input_is_refused() {
 /// plates, compared before and after.
 fn on_two(second: f64, gap: f64, face: Option<EdgeFace>) -> Result<Edge> {
     let (a, b) = (plate(0.0, 3.0, 0.0), plate(3.0 + gap, 6.0 + gap, second));
-    let (ra, rb) = (a.record().clone(), b.record().clone());
+    let (ra, rb) = (solidcraft_kernel::encode_native_body(&a).unwrap(), solidcraft_kernel::encode_native_body(&b).unwrap());
     let plates = [EdgePlate { body: &a, end: end(&a, 1.5, 15.0) }, EdgePlate { body: &b, end: end(&b, 4.5 + gap, 15.0) }];
     let got = edge_weld_on(&plates, [3.0, 0.0, 0.0], &[SeamPiece::Line { to: [3.0, 30.0, 0.0] }], face, &WeldSettings::default(), Level::C);
-    assert_eq!(a.record(), &ra, "plate 1 changed");
-    assert_eq!(b.record(), &rb, "plate 2 changed");
+    assert_eq!(&solidcraft_kernel::encode_native_body(&a).unwrap(), &ra, "plate 1 changed");
+    assert_eq!(&solidcraft_kernel::encode_native_body(&b).unwrap(), &rb, "plate 2 changed");
     got
 }
 

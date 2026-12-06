@@ -4,9 +4,9 @@
 #![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp)]
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI};
 
-use cad_values::Vec2;
-use cad_values::{Loop2, Seg2};
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
+use solidcraft_values::{Loop2, Seg2};
 
 use crate::lattice::{CIRCLE_SIDES, Lattice};
 use crate::region::{Bounds, Convex, EPS, Loop, Prim, Region, clip_halfplane, poly_area};
@@ -1481,7 +1481,7 @@ fn a_curve_that_needs_more_than_the_piece_cap_is_refused() {
 
 #[test]
 fn a_bezier_of_degree_two_is_a_curve_like_any_other() {
-    let mut p = [v(0.0, 0.0); cad_values::MAX_BEZIER_CTRL];
+    let mut p = [v(0.0, 0.0); solidcraft_values::MAX_BEZIER_CTRL];
     p[1] = v(10.0, 8.0);
     p[2] = v(20.0, 0.0);
     let field = Loop2 { segs: vec![Seg2::Bezier { n: 2, p }, Seg2::Line { a: v(20.0, 0.0), b: v(0.0, 0.0) }] };

@@ -1981,8 +1981,8 @@ fn cache_adopted_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore_record::Vec2;
     use solidcraft_sketch::Sketch;
+    use solidcraft_values::Vec2;
 
     #[test]
     fn surface_sheet_writer_distinguishes_signed_zero() {

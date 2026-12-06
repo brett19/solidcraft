@@ -11,24 +11,27 @@
 //! Input is hostile: every constructor checks finiteness and sizes and returns
 //! [`SplineError`] instead of panicking; no function here indexes with an unchecked number.
 
-pub use solidcore_tess::eval::basis::{Side, basis_derivatives, binomial, local_basis, local_basis_array};
+pub use basis::{Side, basis_derivatives, binomial, local_basis, local_basis_array};
 use std::ops::{Add, AddAssign, Mul, Sub};
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
+mod basis;
 mod curve;
 mod interval;
 mod parameter_line;
 mod rim_coincidence;
 
+pub use crate::surface_jet::SurfaceJet;
 pub use curve::{CurvePiece, NurbsCurve};
 pub use rim_coincidence::{rational_rim_gap, rational_rim_to_native_gap};
 
-/// Highest polynomial degree accepted in either direction: the B-rep record's own bound
-/// (`Brep::validate`), so every spline a record may hold can be evaluated. A G4 blend is of
+/// Highest polynomial degree accepted in either direction: the bound SolidCraft's B-rep records
+/// have always had (scx evaluates up to `scx_nurbs::MAX_DEGREE`, above it). A G4 blend is of
 /// degree 9 (five conditions at each end). A [`NurbsCurve`] has the same bound, which bounds
 /// the work a hostile curve can ask for.
-pub const MAX_SPLINE_DEGREE: usize = solidcore_record::brep::MAX_SPLINE_DEGREE;
+pub const MAX_SPLINE_DEGREE: usize = 16;
+const _: () = assert!(MAX_SPLINE_DEGREE <= scx_nurbs::MAX_DEGREE);
 /// Most knots accepted in one knot vector.
 pub const MAX_KNOTS: usize = 1 << 14;
 /// Most control points accepted in one tensor surface.
@@ -482,8 +485,58 @@ impl NurbsSurface {
         if uv.iter().zip(self.domain()).any(|(&t, [a, b])| !t.is_finite() || t < a || t > b) {
             return None;
         }
-        crate::tess::nurbs_derivs(self.degree(), self.knots(), self.count(), self.homogeneous(), uv, |c| [c.x, c.y, c.z, c.w])
-            .map(crate::tess::from_kernel3)
+        let jet = self.jet(uv)?;
+        Some((jet.point, jet.du, jet.dv))
+    }
+
+    /// The point and its first and second partial derivatives in the spline's own parameter
+    /// domain, evaluated by scx (`scx_nurbs_surface::NurbsSurface::jet`). `None` outside the
+    /// domain, and for a surface scx does not take (an interior knot repeated more than its
+    /// degree: a surface of independent pieces).
+    pub fn jet(&self, uv: [f64; 2]) -> Option<SurfaceJet> {
+        if uv.iter().zip(self.domain()).any(|(&t, [a, b])| !t.is_finite() || t < a || t > b) {
+            return None;
+        }
+        let jet = self.to_scx()?.jet::<2>(uv, [scx_nurbs::Approach::Above; 2]).ok()?;
+        SurfaceJet::from_scx(&jet)
+    }
+
+    /// The surface from scx's (`scx_nurbs_surface::NurbsSurface<3>`), its homogeneous net
+    /// reordered u fastest.
+    pub fn from_scx(surface: &scx_nurbs_surface::NurbsSurface<3>) -> SplineResult<NurbsSurface> {
+        use scx_nurbs_surface::ParamAxis;
+        let (u, v) = (surface.knot_vector(ParamAxis::U), surface.knot_vector(ParamAxis::V));
+        let (nu, nv) = (u.point_count(), v.point_count());
+        let net = scx_nurbs_surface::parameter_line::homogeneous_net(surface);
+        let mut ctrl = Vec::with_capacity(nu * nv);
+        for j in 0..nv {
+            for i in 0..nu {
+                let [x, y, z, w] = *net.get(i * nv + j).ok_or_else(|| SplineError::Invalid("an scx net of the wrong size".into()))?;
+                ctrl.push(HPoint { x, y, z, w });
+            }
+        }
+        NurbsSurface::from_homogeneous([u.degree(), v.degree()], [u.knots().to_vec(), v.knots().to_vec()], ctrl)
+    }
+
+    /// The surface as scx's (its homogeneous net, u fastest here, scx's rows along u). `None`
+    /// where scx refuses it.
+    pub fn to_scx(&self) -> Option<scx_nurbs_surface::NurbsSurface<3>> {
+        let [nu, nv] = self.count;
+        let [ku, kv] = &self.knots;
+        let u = scx_nurbs::KnotVector::new(self.degree[0], ku.clone()).ok()?;
+        let v = scx_nurbs::KnotVector::new(self.degree[1], kv.clone()).ok()?;
+        let mut weighted = Vec::with_capacity(nu * nv);
+        let mut weights = Vec::with_capacity(nu * nv);
+        for i in 0..nu {
+            for j in 0..nv {
+                let h = self.ctrl.get(j * nu + i)?;
+                weighted.push([h.x, h.y, h.z]);
+                weights.push(h.w);
+            }
+        }
+        let weighted = scx_nurbs_surface::Net::new(nu, nv, weighted).ok()?;
+        let weights = scx_nurbs_surface::Net::new(nu, nv, weights).ok()?;
+        scx_nurbs_surface::NurbsSurface::from_homogeneous(u, v, weighted, weights).ok()
     }
     /// A surface from Cartesian points and positive weights (one per point, u fastest).
     pub fn new(degree: [usize; 2], knots: [Vec<f64>; 2], points: &[Vec3], weights: &[f64]) -> SplineResult<NurbsSurface> {
@@ -550,7 +603,9 @@ impl NurbsSurface {
 
     /// The point at `(u, v)`, which must lie in the domain.
     pub fn eval(&self, u: f64, v: f64) -> SplineResult<Vec3> {
-        solidcraft_kernel_services::form_fill::rechart::point(self.degree, &self.knots, self.count, &self.ctrl, [u, v], |h| [h.x, h.y, h.z, h.w])
+        self.to_scx()
+            .and_then(|surface| solidcraft_kernel_services::form_fill::rechart::chart::point(&surface, [u, v]))
+            .map(crate::scx_values::from_point)
             .ok_or_else(|| SplineError::Invalid(format!("the surface cannot be evaluated at ({u}, {v})")))
     }
 
@@ -723,17 +778,20 @@ impl NurbsSurface {
 }
 
 fn restrict_row(p: usize, knots: &[f64], ctrl: &[HPoint], range: [f64; 2]) -> SplineResult<(Vec<f64>, Vec<HPoint>)> {
+    // The homogeneous row as a polynomial curve in four dimensions, trimmed by scx.
+    let invalid = |e: &dyn std::fmt::Display| SplineError::Invalid(e.to_string());
     let row: Vec<[f64; 4]> = ctrl.iter().map(|c| [c.x, c.y, c.z, c.w]).collect();
-    let (knots, row) =
-        solidcraft_kernel_services::parameter_line::restrict_row(p, knots, &row, range).map_err(|e| SplineError::Invalid(e.to_string()))?;
-    Ok((knots, row.into_iter().map(|[x, y, z, w]| HPoint { x, y, z, w }).collect()))
+    let vector = scx_nurbs::KnotVector::new(p, knots.to_vec()).map_err(|e| invalid(&e))?;
+    let curve = scx_nurbs::NurbsCurve::<4>::new(vector, row, None).map_err(|e| invalid(&e))?;
+    let range = scx_num::extent1d::Extent1d::new(range[0], range[1]).ok_or_else(|| SplineError::Invalid("an empty or reversed restriction".into()))?;
+    let piece = curve.trimmed(range).map_err(|e| invalid(&e))?;
+    Ok((piece.knots().to_vec(), piece.points().iter().map(|&[x, y, z, w]| HPoint { x, y, z, w }).collect()))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::prelude::*;
-    use solidcore_record::brep::Curve;
 
     fn packed_rim_piece(controls: &[HPoint], range: [f64; 2], cuts: &[f64], reverse: bool, elevate: bool) -> ([f64; 2], CurveN<4>) {
         let degree = controls.len() - 1 + usize::from(elevate);
@@ -935,22 +993,20 @@ pub(crate) mod tests {
 
     #[test]
     fn a_segment_is_the_same_curve_on_its_interval() {
-        use crate::brep::eval::CurveEval;
         let p = 3;
         let mut rng = Lcg(11);
         let ctrl: Vec<HPoint> = (0..KNOTS.len() - p - 1)
             .map(|_| HPoint::weighted(Vec3::new(rng.unit() * 10.0, rng.unit() * 10.0, rng.unit() * 10.0), 0.5 + rng.unit()))
             .collect();
-        let record =
-            |k: &[f64], c: &[HPoint]| Curve::RationalSpline { knots: k.to_vec(), homogeneous: c.iter().map(|h| [h.x, h.y, h.z, h.w]).collect() };
-        let whole = CurveEval::new(&record(&KNOTS, &ctrl)).unwrap();
+        let record = |k: &[f64], c: &[HPoint]| RecordCurve { p, knots: k.to_vec(), ctrl: c.to_vec() };
+        let whole = record(&KNOTS, &ctrl);
         // Inside one span, across knots (a double one included), from or to a domain end, and
         // from one existing knot to another.
         for (a, b) in [(0.1, 0.2), (0.12, 0.95), (0.0, 0.42), (0.3, 1.0), (0.3, 0.5), (0.0, 1.0)] {
             let (k, c) = segment(p, &KNOTS, &ctrl, a, b).unwrap();
             assert_eq!((k.first(), k.last()), (Some(&a), Some(&b)), "[{a}, {b}]: clamped on the interval");
             assert_eq!(k.len(), c.len() + p + 1);
-            let piece = CurveEval::new(&record(&k, &c)).unwrap();
+            let piece = record(&k, &c);
             for x in samples() {
                 let t = a + (b - a) * x;
                 let (q, r) = (whole.point(t).unwrap(), piece.point(t).unwrap());
@@ -967,7 +1023,6 @@ pub(crate) mod tests {
     /// span's: the pieces an import cuts a dense pcurve into, one after another.
     #[test]
     fn every_span_of_a_dense_curve_is_its_own_segment() {
-        use crate::brep::eval::CurveEval;
         let p = 3;
         let mut knots = vec![0.0; p + 1];
         knots.extend((1..400).map(|i| f64::from(i) / 400.0));
@@ -978,16 +1033,15 @@ pub(crate) mod tests {
         let ctrl: Vec<HPoint> = (0..knots.len() - p - 1)
             .map(|_| HPoint::weighted(Vec3::new(rng.unit() * 10.0, rng.unit() * 10.0, rng.unit()), 0.5 + rng.unit()))
             .collect();
-        let record =
-            |k: &[f64], c: &[HPoint]| Curve::RationalSpline { knots: k.to_vec(), homogeneous: c.iter().map(|h| [h.x, h.y, h.z, h.w]).collect() };
-        let whole = CurveEval::new(&record(&knots, &ctrl)).unwrap();
+        let record = |k: &[f64], c: &[HPoint]| RecordCurve { p, knots: k.to_vec(), ctrl: c.to_vec() };
+        let whole = record(&knots, &ctrl);
         let mut ends: Vec<f64> = knots.clone();
         ends.dedup();
         for w in ends.windows(2) {
             let &[a, b] = w else { continue };
             let (k, c) = segment(p, &knots, &ctrl, a, b).unwrap();
             assert_eq!(c.len(), p + 1, "[{a}, {b}]: one Bezier piece");
-            let piece = CurveEval::new(&record(&k, &c)).unwrap();
+            let piece = record(&k, &c);
             for x in [0.0, 0.3, 0.7, 1.0] {
                 let t = a + (b - a) * x;
                 let (q, r) = (whole.point(t).unwrap(), piece.point(t).unwrap());
@@ -1061,6 +1115,19 @@ pub(crate) mod tests {
         }
         assert!(basis_bezier(&KNOTS[..5], 0.0, 0.5).is_err(), "a knot inside the interval is refused");
         assert!(basis_bezier(&KNOTS[..5], f64::NAN, 0.5).is_err());
+    }
+
+    /// A rational curve by its knots and homogeneous points, evaluated by [`curve`].
+    struct RecordCurve {
+        p: usize,
+        knots: Vec<f64>,
+        ctrl: Vec<HPoint>,
+    }
+
+    impl RecordCurve {
+        fn point(&self, t: f64) -> Option<Vec3> {
+            Some(curve(self.p, &self.knots, &self.ctrl, t))
+        }
     }
 
     fn curve(p: usize, knots: &[f64], ctrl: &[HPoint], u: f64) -> Vec3 {
@@ -1156,19 +1223,17 @@ pub(crate) mod tests {
             &weights,
         )
         .unwrap();
-        let original = crate::tess::nurbs_surface(&source);
         let rectangle = [[0.125, 0.25], [0.875, 0.25], [0.875, 0.75], [0.125, 0.75]];
         for rotation in 0..4 {
             let chart = std::array::from_fn(|i| rectangle[(rotation + i) % 4]);
             let child = source.restricted_chart(chart).unwrap();
             assert_eq!(child.domain(), [[0.0, 1.0], [0.0, 1.0]]);
-            let child = crate::tess::nurbs_surface(&child);
             let u = std::array::from_fn::<_, 2, _>(|axis| chart[1][axis] - chart[0][axis]);
             let v = std::array::from_fn::<_, 2, _>(|axis| chart[3][axis] - chart[0][axis]);
             for (a, b) in [(0.02, 0.03), (0.3, 0.65), (0.5, 0.52), (0.98, 0.91)] {
                 let uv = std::array::from_fn::<_, 2, _>(|axis| chart[0][axis] + a * u[axis] + b * v[axis]);
-                let before = crate::tess::SurfaceJet::from_kernel(original.jet(uv[0], uv[1]).unwrap());
-                let after = crate::tess::SurfaceJet::from_kernel(child.jet(a, b).unwrap());
+                let before = source.jet(uv).unwrap();
+                let after = child.jet([a, b]).unwrap();
                 let first = |d: [f64; 2]| before.du * d[0] + before.dv * d[1];
                 let second =
                     |a: [f64; 2], b: [f64; 2]| before.duu * (a[0] * b[0]) + before.duv * (a[0] * b[1] + a[1] * b[0]) + before.dvv * (a[1] * b[1]);
@@ -1318,14 +1383,25 @@ pub struct CurveN<const N: usize> {
     pub ctrl: Vec<[f64; N]>,
 }
 
+impl CurveN<4> {
+    /// The homogeneous curve as scx's rational curve in space.
+    pub fn to_scx(&self) -> SplineResult<scx_nurbs::NurbsCurve<3>> {
+        let invalid = |e: &dyn std::fmt::Display| SplineError::Invalid(format!("a homogeneous curve scx refuses: {e}"));
+        let knots = scx_nurbs::KnotVector::new(self.degree, self.knots.clone()).map_err(|e| invalid(&e))?;
+        let weighted = self.ctrl.iter().map(|c| [c[0], c[1], c[2]]).collect();
+        let weights = self.ctrl.iter().map(|c| c[3]).collect();
+        scx_nurbs::NurbsCurve::from_homogeneous(knots, weighted, weights).map_err(|e| invalid(&e))
+    }
+}
+
 impl<const N: usize> CurveN<N> {
     /// The curve of degree `degree` through `points` at the increasing parameters `params`
     /// (global interpolation, The NURBS Book A9.1: clamped, interior knots by averaging the
     /// parameters).
     pub fn interpolate(params: &[f64], points: &[[f64; N]], degree: usize) -> SplineResult<CurveN<N>> {
-        let fit = solidcraft_kernel_services::form_cage::interpolate_curve(params, points, degree)
-            .map_err(|error| SplineError::Invalid(error.to_string()))?;
-        Ok(CurveN { degree, knots: fit.knots, ctrl: fit.controls })
+        use scx_nurbs::fit::{End, interpolate};
+        let fit = interpolate(points, params, degree, &End::Point, &End::Point).map_err(|error| SplineError::Invalid(error.to_string()))?;
+        Ok(CurveN { degree, knots: fit.knot_vector().knots().to_vec(), ctrl: fit.points().to_vec() })
     }
 
     /// The point and first derivative at `t` (clamped to the curve's range).
@@ -1335,11 +1411,10 @@ impl<const N: usize> CurveN<N> {
             return None;
         }
         let t = t.clamp(*self.knots.get(p)?, *self.knots.get(n)?);
-        let span = solidcore_tess::eval::span_of(&self.knots, p, n, t);
-        let b = solidcore_tess::eval::basis_ders(&self.knots, span, p, t)?;
+        let (first, values, slopes) = basis::values_and_slopes(&self.knots, p, t)?;
         let (mut x, mut dx) = ([0.0; N], [0.0; N]);
-        let ctrl = self.ctrl.get(span - p..=span)?;
-        for ((c, n), dn) in ctrl.iter().zip(&b[0]).zip(&b[1]) {
+        let ctrl = self.ctrl.get(first..=first + p)?;
+        for ((c, n), dn) in ctrl.iter().zip(&values).zip(&slopes) {
             for ((xk, dk), ck) in x.iter_mut().zip(dx.iter_mut()).zip(c) {
                 *xk += n * ck;
                 *dk += dn * ck;
@@ -1471,7 +1546,7 @@ mod curve_n_tests {
 
     #[test]
     fn cubic_nurbs_matches_the_geom_surface() {
-        // Cross-check the plan evaluator (the kernel's, solidcore::eval::plan) against `bspline::NurbsSurface::eval` on a weighted patch.
+        // Cross-check scx's jet (`NurbsSurface::derivs`) against `bspline::NurbsSurface::eval` on a weighted patch.
         let knots = [vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0]];
         let (nu, nv) = (5, 4);
         let mut pts = Vec::new();
@@ -1484,20 +1559,18 @@ mod curve_n_tests {
         }
         let Ok(reference) = NurbsSurface::new([3, 2], knots.clone(), &pts, &wts) else { panic!("valid surface") };
         use crate::prelude::*;
-        use crate::tess::from_kernel;
-        let ctrl = reference.homogeneous().iter().map(|h| [h.x, h.y, h.z, h.w]).collect();
-        let s = crate::tess::EvalSurface::nurbs([3, 2], knots, [nu, nv], ctrl);
+        let s = &reference;
         for i in 0..=8 {
             for j in 0..=8 {
                 let (u, v) = (i as f64 / 8.0, j as f64 / 4.0);
                 let Ok(want) = reference.eval(u, v) else { panic!("in domain") };
-                let Some((p, du, dv)) = s.derivs(u, v).map(crate::tess::from_kernel3) else { panic!("evaluates") };
+                let Some((p, du, dv)) = s.derivs([u, v]) else { panic!("evaluates") };
                 assert!(p.dist(want) <= 1e-12, "({u}, {v}): {p:?} vs {want:?}");
                 // Derivatives against central differences (one-sided at the domain ends).
                 let h = 1e-6;
                 let fd = |a: (f64, f64), b: (f64, f64)| {
-                    let (Some(pa), Some(pb)) = (s.derivs(a.0, a.1), s.derivs(b.0, b.1)) else { panic!("evaluates") };
-                    from_kernel(pb.0 - pa.0) * (1.0 / (b.0 - a.0 + b.1 - a.1))
+                    let (Some(pa), Some(pb)) = (s.derivs([a.0, a.1]), s.derivs([b.0, b.1])) else { panic!("evaluates") };
+                    (pb.0 - pa.0) * (1.0 / (b.0 - a.0 + b.1 - a.1))
                 };
                 let fu = fd((u.max(h) - h, v), ((u + h).min(1.0), v));
                 let fv = fd((u, v.max(h) - h), (u, (v + h).min(2.0)));

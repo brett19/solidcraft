@@ -13,8 +13,8 @@
 //! copy the shrunk case into a `#[test]` below (ignored, with its issue, until the kernel is fixed).
 
 use proptest::prelude::*;
-use solidcore_record::Vec3;
 use solidcraft_kernel::{Body, BoolOp, boolean, box_solid, cylinder, measure, sphere, transform};
+use solidcraft_values::Vec3;
 
 /// Relative volume tolerance. The same 0.2 % that `fuzz::boolean_case` uses.
 const REL: f64 = 2e-3;

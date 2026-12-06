@@ -19,8 +19,8 @@ use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::{Aabb3, Mesh};
+use solidcraft_values::{Vec2, Vec3};
 
 use crate::history_names::Names;
 use crate::lineage::Lineage;
@@ -1516,7 +1516,7 @@ pub(crate) fn vertex_names_of(body: &solidcraft_kernel::Body, incident: &[Vec<u3
     names
 }
 
-/// Index in `b.body.record().vertices` of the vertex at `at`, within the body's pick reach.
+/// Index in `the body's vertices` of the vertex at `at`, within the body's pick reach.
 /// `None` for a mesh body, an orphan vertex with no incident faces, or a non-finite point.
 pub(crate) fn vertex_index_at(b: &ModelBody, at: Vec3) -> Option<usize> {
     if b.body.is_mesh() || !at.is_finite() {
@@ -1638,7 +1638,10 @@ pub fn carried_face_names(part: &ModelState, imported: &[solidcraft_kernel::Impo
     let carry = |read: &solidcraft_kernel::ImportedBody| -> Vec<String> {
         // Exact B-rep match: when records were preserved directly without a STEP round-trip,
         // face indices agree 1:1 with no tessellation or spatial lookup needed.
-        if let Some(exact) = solids.iter().filter(|b| b.body.record() == read.body.record()).max_by_key(|b| b.name == read.name) {
+        let bytes = |b: &solidcraft_kernel::Body| solidcraft_kernel::encode_native_body(b).ok();
+        let read_bytes = bytes(&read.body);
+        let same = |b: &&&ModelBody| b.body.same_shape(&read.body) || read_bytes.is_some() && bytes(&b.body) == read_bytes;
+        if let Some(exact) = solids.iter().filter(same).max_by_key(|b| b.name == read.name) {
             if exact.names.cached_names().is_none() && exact.names.origin.is_none() && exact.names.copy_of.is_none() {
                 return (0..exact.body.face_count()).map(|k| format!("{}:face:{k}", exact.name)).collect();
             }
@@ -2097,7 +2100,7 @@ mod tests {
         let ss = crate::SolvedSketch {
             feature: 1,
             name: "S".into(),
-            plane: solidcore_record::Plane::XY,
+            plane: solidcraft_values::Plane::XY,
             sketch,
             report,
             profiles,
@@ -2263,7 +2266,6 @@ mod tests {
         if b.body.is_mesh() {
             return Vec::new();
         }
-        let record = b.body.record();
         let incident = vertex_incident_faces(b.body.topology());
         let faces = face_names(b);
         let mut out: Vec<String> = incident
@@ -2275,7 +2277,7 @@ mod tests {
             })
             .collect();
         let mut groups: std::collections::BTreeMap<String, Vec<usize>> = std::collections::BTreeMap::new();
-        for (i, (n, _)) in out.iter().zip(&record.vertices).enumerate() {
+        for (i, n) in out.iter().take(b.body.vertex_count()).enumerate() {
             if !n.is_empty() {
                 groups.entry(n.clone()).or_default().push(i);
             }
@@ -2285,12 +2287,7 @@ mod tests {
                 continue;
             }
             let order = along_spread(
-                same.iter()
-                    .map(|&j| {
-                        let p = record.vertices[j].point;
-                        (j, Vec3::new(p[0], p[1], p[2]))
-                    })
-                    .collect(),
+                same.iter().filter_map(|&j| Some((j, b.body.vertex_point(j)?))).collect(),
             );
             for (k, j) in order.iter().enumerate() {
                 if let Some(slot) = out.get_mut(*j) {
@@ -2342,14 +2339,13 @@ mod tests {
                 assert_eq!(hit.edge, i, "{label}: edge `{name}` resolved to wrong index");
             }
             if !body.body.is_mesh() {
-                let rec = body.body.record();
                 for (v, name) in expected_vertices.iter().enumerate() {
                     if name.is_empty() {
                         continue;
                     }
-                    let p = rec.vertices[v].point;
+                    let p = body.body.vertex_point(v).unwrap();
                     let hit =
-                        locate_vertex(body, name, Vec3::new(p[0], p[1], p[2])).unwrap_or_else(|e| panic!("{label}: vertex `{name}` failed: {e}"));
+                        locate_vertex(body, name, p).unwrap_or_else(|e| panic!("{label}: vertex `{name}` failed: {e}"));
                     assert_eq!(hit.vertex, v, "{label}: vertex `{name}` resolved to wrong index");
                 }
             }
@@ -2489,7 +2485,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&e2, &e1));
         assert!(!Arc::ptr_eq(&v2, &v1));
         assert_eq!(v2.names, naive_vertex_names(&body));
-        assert_eq!(v2.incident.len(), body.body.record().vertices.len());
+        assert_eq!(v2.incident.len(), body.body.vertex_count());
         assert!(Arc::ptr_eq(&edge_name_index(&snapshot), &e1));
         assert!(Arc::ptr_eq(&vertex_name_index(&snapshot), &v1));
 
@@ -2509,7 +2505,7 @@ mod tests {
         let mv2 = vertex_name_index(&from_mesh);
         assert!(!Arc::ptr_eq(&mv2, &mv1));
         assert_eq!(mv2.names, naive_vertex_names(&from_mesh));
-        assert_eq!(mv2.incident.len(), from_mesh.body.record().vertices.len());
+        assert_eq!(mv2.incident.len(), from_mesh.body.vertex_count());
         assert_eq!(locate_vertex(&from_mesh, &mv2.names[0], Vec3::ZERO).unwrap().vertex, 0);
     }
 }

@@ -23,22 +23,19 @@
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_4;
 
-use solidcore_record::brep::Loop;
-use solidcore_record::profile::line_family::LineFamily;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_doc::drawing::cutting_line::SectionKind;
-use solidcraft_doc::drawing::hatch::Pattern;
+use solidcraft_doc::drawing::hatch::{LineFamily, Pattern};
 use solidcraft_doc::drawing::view::Cut;
 use solidcraft_feature_drawing::ops::section_reach::{self as section, JogEdge as Drawn};
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::paper::line::{LineGroup, LineKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{ArcMap, Similarity2};
-use solidcraft_kernel::api::curves::Curve;
-use solidcraft_kernel::hatch::Mark;
+use solidcraft_doc::drawing::hatch::Mark;
 use solidcraft_kernel::history::{EdgeOrigin, FaceOrigin, History};
 use solidcraft_kernel::hlr::SilhouetteClip;
 use solidcraft_kernel::{Body, PlanarPiece};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_viewport::hatch::{CutPart, HATCH_COLOURS, hatches as pick, seed};
 
 use super::{SectionEdges, ShownSet};
@@ -355,7 +352,8 @@ pub(super) fn offset_joins(body: &Body, planes: &[Plane], telling: Option<&CutFa
     let Some((history, first)) = traced(body).zip(planes.first()) else {
         return joins;
     };
-    let record = body.record();
+    let topology = body.topology();
+    let body_tol = body.tolerance();
     let tol = body.planar_edges_tolerance();
     let corrected = |face: usize| match telling {
         Some(CutFaces::Coplanar(parts)) => parts.get(&face),
@@ -381,15 +379,13 @@ pub(super) fn offset_joins(body: &Body, planes: &[Plane], telling: Option<&CutFa
             _ => continue,
         };
         let Some((jog_plane, next_leg)) = planes.get(jog).zip(planes.get(jog + 1)) else { continue };
-        let Some(edge_record) = record.edges.get(edge) else { continue };
-        let [start, end] = edge_record.vertices;
-        let Some((start, end)) = record.vertices.get(start as usize).zip(record.vertices.get(end as usize)) else { continue };
+        let Some([start, end]) = topology.edge_vertices(edge) else { continue };
+        let Some((start, end)) = body.vertex_point(start as usize).zip(body.vertex_point(end as usize)) else { continue };
         // The cutting planes meet in a line. A jog can meet an uncut wall on a curve,
         // whose interior can reach heights beyond its endpoints.
-        let (start, end) = (Vec3::from(start.point), Vec3::from(end.point));
-        let line_heights = if leg.is_some() || matches!(edge_record.curve, Curve::Line { .. }) {
+        let line_heights = if leg.is_some() || matches!(body.edge_exact(edge), Some((scx_curve::Curve::Line(_), _))) {
             // An edge seen end on along the cut's depth draws nothing to omit.
-            let Some(span) = section::depth_span(first, start, end, record.tolerance) else { continue };
+            let Some(span) = section::depth_span(first, start, end, body_tol) else { continue };
             Some(span)
         } else {
             None
@@ -412,7 +408,7 @@ pub(super) fn offset_joins(body: &Body, planes: &[Plane], telling: Option<&CutFa
     let curve_span = std::cell::OnceCell::new();
     for (jog, edges) in boundaries {
         let sides = edges.iter().filter_map(|edge| Some(edge.cut_side?).map(|side| edge.material.iter().map(move |&span| (side, span)))).flatten();
-        let covered = section::covered_on_both_sides(sides, record.tolerance);
+        let covered = section::covered_on_both_sides(sides, body_tol);
         if covered.is_empty() {
             continue;
         }
@@ -421,7 +417,9 @@ pub(super) fn offset_joins(body: &Body, planes: &[Plane], telling: Option<&CutFa
         // between the legs and at the heights where both cut material.
         if let Some((plane, next_leg)) = planes.get(jog).zip(planes.get(jog + 1)) {
             let heights = section::depths_from(first, plane, &covered);
-            if let Some(clip) = SilhouetteClip::new(plane.origin, next_leg.origin, first.y, heights, record.tolerance) {
+            let point = |v: Vec3| scx_num::vector3d::Point3::new(v.x, v.y, v.z);
+            let up = scx_num::vector3d::Vec3::new(first.y.x, first.y.y, first.y.z);
+            if let Ok(clip) = SilhouetteClip::new(point(plane.origin), point(next_leg.origin), up, heights, body_tol) {
                 joins.silhouettes.push(clip);
             }
         }
@@ -436,7 +434,7 @@ pub(super) fn offset_joins(body: &Body, planes: &[Plane], telling: Option<&CutFa
                     })
                 })
             });
-            match section::jog_edge(span, &covered, record.tolerance) {
+            match section::jog_edge(span, &covered, body_tol) {
                 Drawn::Kept => continue,
                 Drawn::Omitted => {
                     joins.omitted.insert(edge.edge);
@@ -505,26 +503,22 @@ fn faces_on(body: &Body, telling: impl std::borrow::Borrow<CutFaces>, planes: &[
 /// Read the trimmed face in plane coordinates. Exact curves are required before a Boolean;
 /// a spline sampled for the display hatcher cannot define the material on a jog.
 fn face_region(body: &Body, index: usize, basis: &Plane, exact: bool, nets: &mut usize) -> Option<Region2> {
-    let record = body.record();
-    let face = record.faces.get(index)?;
-    let loops: Vec<&[solidcore_record::brep::OrientedEdge]> = face
-        .loops
+    let loops = body.topology().face_edge_loops(index)?;
+    let edges: Vec<usize> = loops.iter().flat_map(|l| l.iter().map(|(e, _)| *e as usize)).collect();
+    let read: BTreeMap<usize, Option<Vec<PlanarPiece>>> = edges
         .iter()
-        .filter_map(|l| match l {
-            Loop::Edges { edges } => Some(edges.as_slice()),
-            Loop::Vertex { .. } => None,
-        })
+        .copied()
+        .zip(body.planar_edges_within(basis, &edges, nets))
+        .map(|(e, pieces)| (e, pieces.and_then(|pieces| pieces.iter().map(PlanarPiece::of).collect::<Option<Vec<_>>>())))
         .collect();
-    let edges: Vec<usize> = loops.iter().flat_map(|l| l.iter().map(|e| e.edge as usize)).collect();
-    let read: BTreeMap<usize, Option<Vec<PlanarPiece>>> = edges.iter().copied().zip(body.planar_edges_within(basis, &edges, nets)).collect();
     let rings: Option<Vec<Loop2>> = loops
         .iter()
         .map(|l| {
             let mut segs = Vec::new();
-            for used in l.iter() {
-                let pieces = read.get(&(used.edge as usize))?.as_ref()?;
+            for &(edge, forward) in l {
+                let pieces = read.get(&(edge as usize))?.as_ref()?;
                 let mut along: Vec<Seg2> = pieces.iter().map(|piece| piece_segs(piece, exact)).collect::<Option<Vec<_>>>()?.concat();
-                if !used.forward {
+                if !forward {
                     along = along.iter().rev().map(|s| s.reversed()).collect();
                 }
                 segs.extend(along);

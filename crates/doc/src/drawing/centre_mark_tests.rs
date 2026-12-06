@@ -40,8 +40,8 @@ fn with_symbols_and_centres() -> (Drawing, [u64; 3]) {
     use crate::drawing::centre_line::CentreLine;
     use crate::drawing::dimension::ModelPoint;
     use crate::drawing::symbol::{Piece, Symbol};
-    use solidcore_record::{Seg2, Vec2};
     use solidcraft_geom::paper::line::LineKind;
+    use solidcraft_values::{Seg2, Vec2};
 
     let (mut d, mark) = marked();
     let mut ids = IdSource::seeded(13064);

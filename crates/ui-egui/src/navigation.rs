@@ -12,9 +12,9 @@
 
 use egui::{Pos2, Rect, pos2, vec2};
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_kernel::points::{centroid_and_mean_radius, point_displacement, point_distance};
+use solidcraft_values::Vec3;
 use solidcraft_viewport::Camera;
 
 use crate::SolveApp;
@@ -6559,7 +6559,7 @@ mod view_key_tests {
     /// sketch's own normal (X × Z, along -Y here), its +X points to the screen's right.
     #[test]
     fn a_sketch_look_at_under_a_frame_keeps_its_x_to_the_right() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         use solidcraft_viewport::{Camera, ViewFrame};
         let f = ViewFrame::new(Vec3::Z, -Vec3::Y).unwrap();
         let cam = Camera { frame: Some(f), ..Default::default() }.looking_from(-Vec3::Y);

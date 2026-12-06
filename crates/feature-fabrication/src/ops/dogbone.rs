@@ -2,7 +2,7 @@
 //! cannot cut sharp, and the relief each gets, from the kernel's [`crate::dogbone`]
 //! primitive (which computes every point, direction and length).
 //!
-//! [`plan`] reads the body's record: each straight edge picked (or each straight edge along a
+//! [`plan`] reads the body's faces and edges: each straight edge picked (or each straight edge along a
 //! picked planar face's normal that meets the face, such as the walls of a pocket on its floor)
 //! between two planar faces, with the faces' planes, the wall edges beside it and the faces at
 //! its ends; the kernel says whether it is an inside corner and, if so, the cylinder that
@@ -14,7 +14,8 @@
 
 use crate::dogbone as k;
 use crate::{Refused, Result};
-use solidcore_record::brep::{Brep, Curve, Loop, Shell};
+use crate::brep_view::{View, is_line, shell_forward};
+use scx_brep::Brep;
 use solidcraft_kernel::Body;
 use solidcraft_math::Vec3;
 
@@ -108,6 +109,7 @@ pub struct Plan {
 /// [`Refused::argument(OP)`] for an index past the body's edges or faces, more than [`MAX_PICKS`]
 /// of either, or options the kernel refuses; the kernel's refusal of a point that is not finite.
 pub fn plan(body: &Brep, edges: &[usize], faces: &[usize], options: &BodyOptions) -> Result<Plan> {
+    let body = &View::new(body);
     let relief = options.relief.checked().map_err(|_| Refused::argument(OP))?;
     if edges.len() > MAX_PICKS || faces.len() > MAX_PICKS {
         return Err(Refused::argument(OP));
@@ -183,9 +185,9 @@ pub fn faces_at(body: &Body, points: &[[f64; 3]], reach: f64) -> Result<Vec<Opti
     Ok(out)
 }
 
-/// The relief of edge `e`, or why none, added to `out`: the record read here, the corner and
+/// The relief of edge `e`, or why none, added to `out`: the body read here, the corner and
 /// its cylinder decided by the kernel ([`k::edge_relief`]).
-fn relieve(body: &Brep, e: usize, along: Option<Vec3>, options: &Options, out: &mut Plan) -> Result<()> {
+fn relieve(body: &View<'_>, e: usize, along: Option<Vec3>, options: &Options, out: &mut Plan) -> Result<()> {
     let Some(line) = ends(body, e) else {
         return Err(Refused::argument(OP));
     };
@@ -193,10 +195,10 @@ fn relieve(body: &Brep, e: usize, along: Option<Vec3>, options: &Options, out: &
     let skip = |why: Why, out: &mut Plan| {
         out.skipped.push(Skipped { edge: Some(e), face: None, at, why });
     };
-    let Some(edge) = body.edges.get(e) else {
+    let Some(edge) = body.edge(e) else {
         return Err(Refused::argument(OP));
     };
-    if !matches!(edge.curve, Curve::Line { .. }) || edge.nurbs.is_some() {
+    if !is_line(edge) {
         skip(Why::NotStraight, out);
         return Ok(());
     }
@@ -206,8 +208,8 @@ fn relieve(body: &Brep, e: usize, along: Option<Vec3>, options: &Options, out: &
         skip(Why::NotAlong, out);
         return Ok(());
     }
-    let [first, second] = match edge.uses.as_slice() {
-        [a, b] if a.face != b.face => [a.face as usize, b.face as usize],
+    let [first, second] = match body.edge_faces(e).as_slice() {
+        [a, b] if a != b => [*a, *b],
         _ => {
             skip(Why::NotTwoFaces, out);
             return Ok(());
@@ -218,9 +220,11 @@ fn relieve(body: &Brep, e: usize, along: Option<Vec3>, options: &Options, out: &
         skip(Why::NotPlanar, out);
         return Ok(());
     };
-    let [v0, v1] = edge.vertices;
-    let at_start = end_faces(body, v0 as usize, [first, second])?;
-    let at_end = end_faces(body, v1 as usize, [first, second])?;
+    let Some([v0, v1]) = body.ends(e) else {
+        return Err(Refused::argument(OP));
+    };
+    let at_start = end_faces(body, v0, [first, second])?;
+    let at_end = end_faces(body, v1, [first, second])?;
     let at_ends = [at_start.as_slice(), at_end.as_slice()];
     match k::edge_relief(&line, &[wa, wb], at_ends, options)? {
         k::EdgeRelief::Relief(c) => out.tools.push(Tool {
@@ -234,19 +238,18 @@ fn relieve(body: &Brep, e: usize, along: Option<Vec3>, options: &Options, out: &
 }
 
 /// Edge `e` from its start vertex's point to its end vertex's.
-fn ends(body: &Brep, e: usize) -> Option<k::Edge> {
-    let edge = body.edges.get(e)?;
-    let [a, b] = edge.vertices;
-    Some(k::Edge { start: Vec3::from(body.vertices.get(a as usize)?.point), end: Vec3::from(body.vertices.get(b as usize)?.point) })
+fn ends(body: &View<'_>, e: usize) -> Option<k::Edge> {
+    let [a, b] = body.ends(e)?;
+    Some(k::Edge { start: body.point(a)?, end: body.point(b)? })
 }
 
 /// Face `f` as a wall of edge `e` beside its straight edges `sides` ([`k::Wall`]); `None` when
-/// it is not planar or not used once by one shell.
-fn wall<'a>(body: &Brep, f: usize, e: usize, sides: &'a [k::Edge]) -> Result<Option<k::Wall<'a>>> {
+/// it is not planar or not a boundary of the material.
+fn wall<'a>(body: &View<'_>, f: usize, e: usize, sides: &'a [k::Edge]) -> Result<Option<k::Wall<'a>>> {
     let Some(outward) = face_outward(body, f)? else {
         return Ok(None);
     };
-    let (Some(shell_forward), Some(loop_forward)) = (shell_sense(body, f), loop_sense(body, f, e)) else {
+    let (Some(shell_forward), Some(loop_forward)) = (body.face(f).and_then(shell_forward), loop_sense(body, f, e)) else {
         return Ok(None);
     };
     // Loops run counter-clockwise about the natural normal, the face on their left; the outward
@@ -254,50 +257,29 @@ fn wall<'a>(body: &Brep, f: usize, e: usize, sides: &'a [k::Edge]) -> Result<Opt
     Ok(Some(k::Wall { outward, left: loop_forward == shell_forward, sides }))
 }
 
-/// Face `f`'s outward unit normal ([`k::outward`]), if it is planar and one shell uses it once.
-fn face_outward(body: &Brep, f: usize) -> Result<Option<Vec3>> {
-    let Some(face) = body.faces.get(f) else {
+/// Face `f`'s outward unit normal ([`k::outward`]), if it is planar and bounds the material on
+/// one side.
+fn face_outward(body: &View<'_>, f: usize) -> Result<Option<Vec3>> {
+    let Some(face) = body.face(f) else {
         return Err(Refused::argument(OP));
     };
-    if face.nurbs.is_some() {
-        return Ok(None);
-    }
-    let Some(forward) = shell_sense(body, f) else {
+    let Some(forward) = shell_forward(face) else {
         return Ok(None);
     };
-    Ok(k::outward(&face.surface, forward))
-}
-
-/// Whether the one shell using face `f` uses it along its natural normal; `None` when no shell,
-/// or more than one use, has it.
-fn shell_sense(body: &Brep, f: usize) -> Option<bool> {
-    let mut found = None;
-    for shell in &body.shells {
-        if let Shell::Faces { faces, .. } = shell {
-            for of in faces.iter().filter(|of| of.face as usize == f) {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(of.forward);
-            }
-        }
-    }
-    found
+    Ok(k::outward(face.surface(), forward))
 }
 
 /// Whether face `f`'s loop runs along edge `e` from its start to its end; `None` when the face
 /// doesn't use it, or uses it twice (a seam).
-fn loop_sense(body: &Brep, f: usize, e: usize) -> Option<bool> {
-    let face = body.faces.get(f)?;
+fn loop_sense(body: &View<'_>, f: usize, e: usize) -> Option<bool> {
+    let face = body.face(f)?;
     let mut found = None;
-    for lp in &face.loops {
-        if let Loop::Edges { edges } = lp {
-            for oe in edges.iter().filter(|oe| oe.edge as usize == e) {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(oe.forward);
+    for (edge, forward) in body.uses(face) {
+        if edge == e {
+            if found.is_some() {
+                return None;
             }
+            found = Some(forward);
         }
     }
     found
@@ -305,24 +287,18 @@ fn loop_sense(body: &Brep, f: usize, e: usize) -> Option<bool> {
 
 /// The straight edges of face `f`'s loops, other than `e`, that meet `e` at a vertex (the wall's
 /// edges along the floor and the top): the kernel takes the wall's length beside `e` from them.
-fn wall_sides(body: &Brep, f: usize, e: usize) -> Vec<k::Edge> {
+fn wall_sides(body: &View<'_>, f: usize, e: usize) -> Vec<k::Edge> {
     let mut out = Vec::new();
-    let (Some(edge), Some(face)) = (body.edges.get(e), body.faces.get(f)) else {
+    let (Some(vertices), Some(face)) = (body.ends(e), body.face(f)) else {
         return out;
     };
-    for lp in &face.loops {
-        let Loop::Edges { edges } = lp else { continue };
-        for oe in edges.iter().filter(|oe| oe.edge as usize != e) {
-            let Some(other) = body.edges.get(oe.edge as usize) else {
-                continue;
-            };
-            let meets = other.vertices.iter().any(|v| edge.vertices.contains(v));
-            if !meets || !matches!(other.curve, Curve::Line { .. }) {
-                continue;
-            }
-            if let Some(side) = ends(body, oe.edge as usize) {
-                out.push(side);
-            }
+    for (other, _) in body.uses(face).into_iter().filter(|(o, _)| *o != e) {
+        let meets = body.ends(other).is_some_and(|ends| ends.iter().any(|v| vertices.contains(v)));
+        if !meets || !body.edge(other).is_some_and(is_line) {
+            continue;
+        }
+        if let Some(side) = ends(body, other) {
+            out.push(side);
         }
     }
     out
@@ -331,7 +307,7 @@ fn wall_sides(body: &Brep, f: usize, e: usize) -> Vec<k::Edge> {
 /// The outward normals of the faces at vertex `v` other than `walls` (`None` for a face that is
 /// not planar): the kernel reads from them whether a relief runs on past `v` (open) or stops
 /// there (blind, such as a pocket's floor).
-fn end_faces(body: &Brep, v: usize, walls: [usize; 2]) -> Result<Vec<Option<Vec3>>> {
+fn end_faces(body: &View<'_>, v: usize, walls: [usize; 2]) -> Result<Vec<Option<Vec3>>> {
     let mut out = Vec::new();
     for f in faces_at_vertex(body, v) {
         if !walls.contains(&f) {
@@ -342,15 +318,10 @@ fn end_faces(body: &Brep, v: usize, walls: [usize; 2]) -> Result<Vec<Option<Vec3
 }
 
 /// The faces with an edge ending at vertex `v`, each once.
-fn faces_at_vertex(body: &Brep, v: usize) -> Vec<usize> {
+fn faces_at_vertex(body: &View<'_>, v: usize) -> Vec<usize> {
     let mut out = Vec::new();
     for (i, face) in body.faces.iter().enumerate() {
-        let touches = face.loops.iter().any(|lp| match lp {
-            Loop::Edges { edges } => {
-                edges.iter().any(|oe| body.edges.get(oe.edge as usize).is_some_and(|ed| ed.vertices.iter().any(|x| *x as usize == v)))
-            }
-            Loop::Vertex { vertex } => *vertex as usize == v,
-        });
+        let touches = body.uses(*face).iter().any(|(e, _)| body.ends(*e).is_some_and(|ends| ends.contains(&v)));
         if touches {
             out.push(i);
         }
@@ -360,31 +331,24 @@ fn faces_at_vertex(body: &Brep, v: usize) -> Vec<usize> {
 
 /// The straight edges along `axis` with a vertex on face `f`, not on it: the corners of a
 /// pocket's walls on its floor, or of a slot's through a plate's face.
-fn face_corners(body: &Brep, f: usize, axis: Vec3) -> Result<Vec<usize>> {
-    let Some(face) = body.faces.get(f) else {
+fn face_corners(body: &View<'_>, f: usize, axis: Vec3) -> Result<Vec<usize>> {
+    let Some(face) = body.face(f) else {
         return Err(Refused::argument(OP));
     };
-    let mut own: Vec<u32> = Vec::new();
-    let mut vertices: Vec<u32> = Vec::new();
-    for lp in &face.loops {
-        match lp {
-            Loop::Edges { edges } => {
-                for oe in edges {
-                    own.push(oe.edge);
-                    if let Some(ed) = body.edges.get(oe.edge as usize) {
-                        vertices.extend(ed.vertices);
-                    }
-                }
-            }
-            Loop::Vertex { vertex } => vertices.push(*vertex),
+    let mut own: Vec<usize> = Vec::new();
+    let mut vertices: Vec<usize> = Vec::new();
+    for (e, _) in body.uses(face) {
+        own.push(e);
+        if let Some(ends) = body.ends(e) {
+            vertices.extend(ends);
         }
     }
     let mut out = Vec::new();
     for (i, ed) in body.edges.iter().enumerate() {
-        if own.iter().any(|o| *o as usize == i) || !ed.vertices.iter().any(|v| vertices.contains(v)) {
+        if own.contains(&i) || !body.ends(i).is_some_and(|ends| ends.iter().any(|v| vertices.contains(v))) {
             continue;
         }
-        if !matches!(ed.curve, Curve::Line { .. }) || ed.nurbs.is_some() {
+        if !is_line(*ed) {
             continue;
         }
         let Some(line) = ends(body, i) else {
@@ -397,18 +361,10 @@ fn face_corners(body: &Brep, f: usize, axis: Vec3) -> Result<Vec<usize>> {
     Ok(out)
 }
 
-/// A point of face `f` to name it by: its first vertex's.
-fn face_point(body: &Brep, f: usize) -> [f64; 3] {
-    let first = body.faces.get(f).and_then(|face| {
-        face.loops.iter().find_map(|lp| match lp {
-            Loop::Edges { edges } => edges.first().and_then(|oe| body.edges.get(oe.edge as usize)).map(|ed| {
-                let [first, _] = ed.vertices;
-                first
-            }),
-            Loop::Vertex { vertex } => Some(*vertex),
-        })
-    });
-    first.and_then(|v| body.vertices.get(v as usize)).map_or([0.0; 3], |v| v.point)
+/// A point of face `f` to name it by: its first use's start vertex's.
+fn face_point(body: &View<'_>, f: usize) -> [f64; 3] {
+    let first = body.face(f).and_then(|face| face.uses().next()).and_then(|u| body.vertex_index(u.start().id()));
+    first.and_then(|v| body.point(v)).map_or([0.0; 3], <[f64; 3]>::from)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@
 
 pub use crate::ops::dogbone::{BodyOptions, Cylinder, Options, Plan, Side, Skip, Skipped, Style, Tool, Why};
 
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 
 use solidcraft_kernel::body::Body;
 use solidcraft_kernel::{KernelError, Result, guard};
@@ -37,6 +37,6 @@ pub fn plan(body: &Body, edges: &[usize], faces: &[Vec3], reach: f64, options: &
             }
             idx
         };
-        crate::ops::dogbone::plan(body.record(), edges, &face_idx, options).map_err(|e| KernelError::Invalid(format!("dogbone: {e}")))
+        crate::ops::dogbone::plan(body.scx()?, edges, &face_idx, options).map_err(|e| KernelError::Invalid(format!("dogbone: {e}")))
     })
 }

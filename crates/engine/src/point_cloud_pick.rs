@@ -6,7 +6,7 @@
 use solidcraft_doc::point_cloud::PointCloud;
 use solidcraft_geom::PointCloudIndex;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::SectionPlane;
 

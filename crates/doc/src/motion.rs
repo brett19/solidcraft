@@ -3,7 +3,8 @@
 //! shown without changing the design).
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
 /// The motion retained by an associative trace. Joint bounds keep their expressions, in
 /// command units (degrees or millimetres); studies are referenced by their stable identity.
@@ -429,11 +430,13 @@ impl MotionStudy {
 }
 
 /// An exploded view: occurrences moved apart (shown only; the design keeps its placements).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExplodedView {
     pub id: u64,
     pub name: String,
     /// (occurrence, world translation)
+    #[serde_as(as = "Vec<(_, Arr)>")]
     pub moves: Vec<(u64, Vec3)>,
 }
 

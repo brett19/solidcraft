@@ -2,9 +2,9 @@
 //! (0,0,0)–(160,100,6) and `Wall` (20,30,6)–(140,36,66), P Bottom's top (z = 6, n = +z).
 #![allow(clippy::unwrap_used)]
 
-use cad_values::Vec3;
 use solidcraft_feature_fabrication::ops::plate_contact::{Contact, PairSkip, Plane, PlateBody as _};
 use solidcraft_kernel::{Body, KernelError};
+use solidcraft_values::Vec3;
 
 /// The box of side lengths `size` from `origin`.
 fn make_box(origin: [f64; 3], size: [f64; 3]) -> Result<Body, KernelError> {

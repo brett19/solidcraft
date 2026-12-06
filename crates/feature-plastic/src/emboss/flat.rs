@@ -3,11 +3,11 @@
 //! wall coordinates (arc length round the wall from the sketch's radial, height along the axis)
 //! the plane past a seam at `x` is the strip from `x` on, laid flat: a point (s, z) on it is
 //! `foot + dir · side · (s - x) + axis · z`, a rigid placement, so profile curves stay exact there.
-use cad_values::Vec3;
-use solidcore_record::brep::{Brep, Curve, Loop};
-use solidcraft_geom::brep::eval::CurveEval;
+use scx_curve::Curve;
+use solidcraft_kernel::assemble::Assembly;
 use solidcraft_kernel::offset::Surf;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 use super::angle;
 
@@ -33,7 +33,7 @@ impl Axes {
 /// A plane face tangent to the wall along one of the wall's lines.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Flat {
-    /// The plane face, and the record's edge it shares with the wall (the seam).
+    /// The plane face, and the edge it shares with the wall (the seam), by index.
     pub face: usize,
     pub seam: usize,
     /// The seam's wall coordinate; `side` is +1 when the plane carries on past the wall's last
@@ -49,33 +49,30 @@ pub(super) struct Flat {
     pub normal: Vec3,
 }
 
-/// The faces whose loops use record edge `edge`.
-fn faces_of_edge(rec: &Brep, edge: usize) -> Vec<usize> {
+/// The faces whose loops use edge `edge`.
+fn faces_of_edge(rec: &Assembly, edge: usize) -> Vec<usize> {
     rec.faces
         .iter()
         .enumerate()
-        .filter(|(_, f)| {
-            f.loops.iter().any(|l| match l {
-                Loop::Edges { edges } => edges.iter().any(|u| u.edge as usize == edge),
-                Loop::Vertex { .. } => false,
-            })
-        })
+        .filter(|(_, f)| f.as_ref().is_some_and(|f| f.loops.iter().flatten().any(|u| u.edge as usize == edge)))
         .map(|(i, _)| i)
         .collect()
 }
 
-/// A straight edge's two ends, measured on its curve: a line, or a spline whose control points
-/// all lie within `tol` of the line through its first and last (a chamfer's or a boolean's
-/// straight edge; the curve lies in their hull).
-fn line_ends(rec: &Brep, edge: usize, tol: f64) -> Option<(Vec3, Vec3)> {
+/// A straight edge's two ends, measured on its curve: a line, or a non-rational spline whose
+/// control points all lie within `tol` of the line through its first and last (a chamfer's or a
+/// boolean's straight edge; the curve lies in their hull).
+fn line_ends(rec: &Assembly, edge: usize, tol: f64) -> Option<(Vec3, Vec3)> {
     let e = rec.edges.get(edge)?;
     match &e.curve {
-        Curve::Line { .. } => {}
-        Curve::Spline { points, .. } => {
-            let (a, b) = (Vec3::from(*points.first()?), Vec3::from(*points.last()?));
+        Curve::Line(_) => {}
+        Curve::Nurbs(n) if !n.is_rational() => {
+            let points = n.points();
+            let v = |p: &[f64; 3]| Vec3::new(p[0], p[1], p[2]);
+            let (a, b) = (v(points.first()?), v(points.last()?));
             let d = (b - a).normalized()?;
             if points.iter().any(|p| {
-                let w = Vec3::from(*p) - a;
+                let w = v(p) - a;
                 (w - d * w.dot(d)).len() > tol
             }) {
                 return None;
@@ -83,9 +80,8 @@ fn line_ends(rec: &Brep, edge: usize, tol: f64) -> Option<(Vec3, Vec3)> {
         }
         _ => return None,
     }
-    let c = CurveEval::new(e.parameters()).ok()?;
     let [t0, t1] = e.interval;
-    Some((c.point(t0)?, c.point(t1)?))
+    Some((crate::sx::at(&e.curve, t0), crate::sx::at(&e.curve, t1)))
 }
 
 /// The planes tangent to the outside wall face `face` (a rectangle in angle and height, angles
@@ -94,7 +90,7 @@ fn line_ends(rec: &Brep, edge: usize, tol: f64) -> Option<(Vec3, Vec3)> {
 /// the same heights, with its material on the wall's side. Any other neighbour is left out: the
 /// wrap stops at its seam.
 pub(super) fn tangent_flats(
-    rec: &Brep,
+    rec: &Assembly,
     surfaces: &[Option<Surf>],
     face: usize,
     wall: &Axes,
@@ -103,8 +99,8 @@ pub(super) fn tangent_flats(
     tol: f64,
 ) -> Vec<Flat> {
     let mut out = Vec::new();
-    let Some(f) = rec.faces.get(face) else { return out };
-    let [Loop::Edges { edges }] = f.loops.as_slice() else { return out };
+    let Some(Some(f)) = rec.faces.get(face) else { return out };
+    let [edges] = f.loops.as_slice() else { return out };
     if rec.faces.len() > 50_000 {
         return out;
     }
@@ -137,8 +133,8 @@ pub(super) fn tangent_flats(
             continue;
         }
         // A rectangle: one loop of four lines, two along the axis and two square to it.
-        let Some(pf) = rec.faces.get(*g) else { continue };
-        let [Loop::Edges { edges: sides }] = pf.loops.as_slice() else { continue };
+        let Some(Some(pf)) = rec.faces.get(*g) else { continue };
+        let [sides] = pf.loops.as_slice() else { continue };
         if sides.len() != 4 {
             continue;
         }
@@ -176,12 +172,17 @@ pub(super) fn tangent_flats(
 mod tests {
     use super::*;
     use solidcraft_kernel::offset::surf_of;
+    use solidcraft_kernel::Body;
+
+    fn surfs(body: &Body) -> Vec<Option<Surf>> {
+        (0..body.face_count()).map(|f| surf_of(body, f)).collect()
+    }
 
     #[test]
     fn the_planes_tangent_to_a_wall_carry_its_wrap_on() {
         let body = crate::emboss::tests::round_ended(15.);
-        let rec = body.record();
-        let surfaces: Vec<Option<Surf>> = (0..rec.faces.len()).map(|f| surf_of(rec, f)).collect();
+        let rec = &Assembly::from_body(body.scx().unwrap()).unwrap();
+        let surfaces = surfs(&body);
         let wall = surfaces.iter().position(|s| matches!(s, Some(Surf::Cylinder { .. }))).unwrap();
         // Seen from a sketch tangent at x = -10, its x running towards -y.
         let axes = Axes { o: Vec3::ZERO, axis: Vec3::Z, radial: -Vec3::X, tangent: -Vec3::Y, r: 10. };
@@ -204,8 +205,8 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let rec = tube.record();
-        let surfaces: Vec<Option<Surf>> = (0..rec.faces.len()).map(|f| surf_of(rec, f)).collect();
+        let rec = &Assembly::from_body(tube.scx().unwrap()).unwrap();
+        let surfaces = surfs(&tube);
         let wall = surfaces.iter().position(|s| matches!(s, Some(Surf::Cylinder { .. }))).unwrap();
         assert!(tangent_flats(rec, &surfaces, wall, &axes, (-h, h), (0., 20.), 1e-7).is_empty());
     }

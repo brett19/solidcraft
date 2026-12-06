@@ -19,6 +19,15 @@ name = "solve_profile"
 required-features = ["solver-profiling"]
 
 [dependencies]
+solidcraft-values = { workspace = true }
+# The exact curves of 3D sketch wires (src/exact_curve.rs).
+scx-curve = { workspace = true }
+scx-num = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-planar = { workspace = true }
+# An old intersection curve's surfaces, kept as saved (src/exact_curve.rs).
+serde_json = { workspace = true }
+serde_with = { workspace = true }
 solidcraft-kernel = { workspace = true }
 harfrust = "0.12"
 solidcraft-geom = { workspace = true }
@@ -33,5 +42,4 @@ unicode-bidi = "0.3"
 winreg = "0.56"
 
 [dev-dependencies]
-serde_json = { workspace = true }
 solidcraft-testkit = { workspace = true }

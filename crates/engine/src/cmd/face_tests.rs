@@ -7,7 +7,7 @@ use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::{Document, FeatureKind, PlaneRef};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::f64::consts::PI;
 
 fn run(s: &mut Session, command: &str, params: Value) -> Value {
@@ -679,12 +679,12 @@ fn transform_face_noop_on_a_fillet_reopens_from_the_saved_model() {
     let model = solidcraft_doc::Model::adopt(&doc, &cache.expect("evaluated bodies in the design")).unwrap();
     let reopened = model.state();
     let after = reopened.body("Block").unwrap();
-    assert_eq!(after.body.record(), block.body.record());
+    assert_eq!(record(&after.body), record(&block.body));
     assert_eq!(solidcraft_doc::naming::face_names(after), names);
     // The evaluator passes the original fillet through on a no-op. Its rounds still have
     // the fillet history over the sharp box, not identity history over the rounded one.
     let (sharp, restored_edges, restored_turn) = after.body.rounds().unwrap();
-    assert_eq!(sharp.record(), before.record());
+    assert_eq!(record(sharp), record(before));
     assert_eq!(restored_edges, edges);
     assert_eq!(restored_turn, turn);
     assert_eq!(after.body.history(), block.body.history());
@@ -729,11 +729,11 @@ fn offset_face_near_annular_rims_keeps_the_end_face_name_and_body() {
     let end = boss.body.face_at_point(Vec3::new(2.625, 0.0, 10.0)).unwrap().unwrap();
     let name = solidcraft_doc::naming::face_names(boss)[end].clone();
     run(&mut s, "solid.offset_face", json!({"faces": [[2.625, 0, 10]], "body": "Boss", "distance": 4}));
-    let expected = s.model.state().body("Boss").unwrap().body.record().clone();
+    let expected = record(&s.model.state().body("Boss").unwrap().body);
     // Plate less its bore, plus the annular boss extended from 10 to 14 mm.
     let want = annular_samples::plate_and_extended_boss_volume();
     assert!((body_volume(&mut s, "Boss") - want).abs() < want * 1e-7);
-    let mut picks = vec![json!(name), json!([2.625, 0, 10.0 + boss.body.record().tolerance * 0.5])];
+    let mut picks = vec![json!(name), json!([2.625, 0, 10.0 + boss.body.tolerance() * 0.5])];
     picks.extend(annular_samples::rim_points(10.0).into_iter().map(|point| json!(point)));
     for pick in picks {
         let mut s = Session::new(before.clone());
@@ -741,12 +741,12 @@ fn offset_face_near_annular_rims_keeps_the_end_face_name_and_body() {
         let feature = s.doc.feature(out["feature"].as_u64().unwrap()).unwrap();
         assert_eq!(feature.face_names, std::slice::from_ref(&name), "{pick}");
         assert!(s.model.results.iter().all(|r| r.error.is_none()), "{pick}: {:?}", s.model.results);
-        assert_eq!(s.model.state().body("Boss").unwrap().body.record(), &expected, "{pick}");
+        assert_eq!(record(&s.model.state().body("Boss").unwrap().body), expected, "{pick}");
         // Reopening exercises the persistent name captured from a point near the rim.
         let mut reopened = Session::new(Document::from_json(&s.doc.to_json()).unwrap());
         reopened.refresh();
         assert!(reopened.model.results.iter().all(|r| r.error.is_none()), "{pick}: {:?}", reopened.model.results);
-        assert_eq!(reopened.model.state().body("Boss").unwrap().body.record(), &expected, "{pick}");
+        assert_eq!(record(&reopened.model.state().body("Boss").unwrap().body), expected, "{pick}");
     }
 }
 
@@ -757,8 +757,8 @@ fn offset_face_refuses_a_point_far_from_the_annular_end_but_takes_one_just_off_i
     let before = s.doc.as_ref().clone();
     let state = s.model.state();
     let boss = state.body("Boss").unwrap();
-    let original = boss.body.record().clone();
-    let off = 4.0 * original.tolerance;
+    let original = record(&boss.body);
+    let off = 4.0 * boss.body.tolerance();
     // Just off the end face (as a point on a display triangle is) still picks it.
     let name = solidcraft_doc::naming::face_names(boss)[boss.body.face_at_point(Vec3::new(2.625, 0.0, 10.0)).unwrap().unwrap()].clone();
     let mut near = Session::new(before.clone());
@@ -770,7 +770,7 @@ fn offset_face_refuses_a_point_far_from_the_annular_end_but_takes_one_just_off_i
         let mut s = Session::new(before.clone());
         let e = s.execute("solid.offset_face", &json!({"faces": [point], "body": "Boss", "distance": 4})).unwrap_err();
         assert!(e.to_string().contains("no face at"), "{point}: {e}");
-        assert_eq!(s.model.state().body("Boss").unwrap().body.record(), &original, "{point}");
+        assert_eq!(record(&s.model.state().body("Boss").unwrap().body), original, "{point}");
         assert_eq!(s.doc.features.len(), before.features.len(), "a refused pick does not add a feature");
     }
 }
@@ -1413,4 +1413,9 @@ fn a_face_extrude_is_lost_when_a_cut_put_before_it_only_touches_the_face_and_the
     let sketch_result = result(&s, sketch);
     let failed = sketch_result.error.unwrap_or_else(|| panic!("a face of another radius was taken for unchanged: {:?}", sketch_result.warning));
     assert!(failed.contains("is lost"), "{failed}");
+}
+
+/// The body's scx record bytes: equal for bodies of the same topology and geometry.
+fn record(body: &solidcraft_kernel::Body) -> Vec<u8> {
+    scx_record::encode(body.scx().unwrap()).unwrap()
 }

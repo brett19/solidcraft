@@ -4,7 +4,7 @@ use super::{Bounds, Result, TraceError, Triangle, WorkBudget};
 use crate::job::CancelToken;
 use solidcraft_geom::Mesh;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::{cmp::Ordering, mem::size_of};
 
 type Edge = ([u64; 3], [u64; 3]);

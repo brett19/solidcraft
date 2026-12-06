@@ -1,8 +1,8 @@
 use crate::Session;
 use serde_json::Value;
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Vec2, Vec3};
 
 fn run(s: &mut Session, cmd: &str, params: Value) -> Value {
     s.execute(cmd, &params).unwrap()
@@ -496,13 +496,17 @@ fn perforated_sheet_hole_a_later_fold_runs_through_weighs_as_the_same_hole_cut_a
     }
 }
 
-/// The session's first body's volume, centre and inertia at unit density, integrated by SMLib on
-/// its exact faces (at `solidcraft_smlib::MEASURE_ACCURACY`, 1e-8).
+/// The session's first body's volume, centre and inertia about its centre at unit density,
+/// integrated by scx on its exact faces (to a relative 1e-8).
 fn exact_mass(s: &Session) -> solidcraft_geom::MassProperties {
     let state = s.model.state();
-    let m = state.bodies[0].body.smlib().unwrap().mass_properties(1e-8).unwrap();
-    let [x, y, z] = m.centroid;
-    solidcraft_geom::MassProperties { volume: m.volume, centroid: Vec3::new(x, y, z), inertia: m.inertia_tensor() }
+    let brep = state.bodies[0].body.scx().unwrap();
+    let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(1e-8).unwrap());
+    let mut budget = scx_num::budget::Budget::new(1 << 32);
+    let m = scx_mass::mass(brep, &spec, &mut scx_brep::op::Scratch::new(), &mut budget, &scx_num::budget::Stop::new()).unwrap();
+    let (c, i) = (m.centroid().unwrap(), m.inertia().unwrap());
+    let inertia = [[i.xx, i.xy, i.zx], [i.xy, i.yy, i.yz], [i.zx, i.yz, i.zz]];
+    solidcraft_geom::MassProperties { volume: m.volume, centroid: Vec3::new(c.x, c.y, c.z), inertia }
 }
 
 /// A U plate folded across one arm, with a field on the other arm at the fold's height: its holes
@@ -986,7 +990,7 @@ fn repeated_placements_reuse_one_measurement_of_their_body() {
 /// the meshes it is taken from) also when the placement turns it off the axes.
 #[test]
 fn a_placed_body_measures_as_its_placed_copy() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"diameter": 4, "height": 30}));
     run(&mut s, "solid.box", json!({"length": 10, "width": 20, "height": 5}));
@@ -1198,7 +1202,7 @@ fn a_reported_placement_goes_back_into_occurrence_move() {
 /// A closed B-rep body (its portable record decodes cleanly and it reports closed) that the
 /// kernel cannot measure ("nonpositive mass or volume"), as an invalid imported solid would be.
 fn unmeasurable_closed_body() -> solidcraft_kernel::Body {
-    let body = crate::cmd::view_pick::tests::body_without_solidcore_form();
+    let body = crate::cmd::view_pick::tests::unreadable_body();
     assert!(!body.is_surface(), "body must still report as topologically closed");
     assert!(solidcraft_kernel::measure_mass(&body).is_err(), "measure_mass must reject this body");
     body

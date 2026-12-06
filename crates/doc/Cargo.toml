@@ -11,6 +11,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+serde_with = { workspace = true }
 solidcraft-feature-cam = { workspace = true }
 solidcraft-feature-cell-grid = { workspace = true }
 solidcraft-feature-fabrication = { workspace = true }
@@ -22,7 +23,7 @@ solidcraft-feature-mesh-fit = { workspace = true }
 solidcraft-feature-drawing = { workspace = true }
 solidcraft-feature-plastic = { workspace = true }
 solidcraft-viewport = { workspace = true }
-solidcore-record = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-color = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-feature-sheet-metal = { workspace = true }
@@ -32,6 +33,19 @@ solidcraft-profile = { workspace = true }
 solidcraft-render = { workspace = true }
 solidcraft-derive = { workspace = true }
 solidcraft-format = { workspace = true }
+# scx: the kernel's bodies and geometry, read directly where the document walks a body.
+scx-num = { workspace = true }
+scx-brep = { workspace = true }
+scx-curve = { workspace = true }
+scx-surface = { workspace = true }
+scx-nurbs = { workspace = true }
+scx-nurbs-surface = { workspace = true }
+scx-planar = { workspace = true }
+scx-drawing = { workspace = true }
+scx-tess = { workspace = true }
+scx-local = { workspace = true }
+scx-bodyq = { workspace = true }
+scx-threads = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 thiserror = { workspace = true }

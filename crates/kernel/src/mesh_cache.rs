@@ -16,15 +16,16 @@
 //! cannot be reused). Few and small: at most [`MOST`] meshes and [`MOST_BYTES`] in all, the
 //! oldest going first, and a mesh larger than a quarter of that is not kept.
 
+use solidcraft_geom::prelude::*;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::Brep;
+use scx_brep::Brep;
 use solidcraft_geom::Mesh;
+use solidcraft_values::Vec3;
 
-use crate::Result;
 use crate::body::{Body, MeshTolerance};
+use crate::{KernelError, Result};
 
 /// Meshes kept at most.
 const MOST: usize = 8;
@@ -88,7 +89,7 @@ fn bytes(m: &Mesh) -> usize {
 /// else `make`'s, kept. The lock is not held while `make` meshes, so bodies mesh in parallel; two
 /// asks of one mesh at once may both make it (the same mesh), and one is kept.
 pub(crate) fn mesh(body: &Body, t: &MeshTolerance, make: impl FnOnce() -> Result<Mesh>) -> Result<Mesh> {
-    let key = Key { record: body.record.arc(), splits: body.splits.as_ref(), size: body.size().to_bits(), tolerance: t.key() };
+    let key = Key { record: body.scx_held()?.shared(), splits: body.splits.as_ref(), size: body.size().to_bits(), tolerance: t.key() };
     let found = RECENT.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|e| key.finds(e)).map(|e| e.mesh.clone());
     if let Some(m) = found {
         return Ok(Mesh::clone(&m));
@@ -115,4 +116,204 @@ pub(crate) fn mesh(body: &Body, t: &MeshTolerance, make: impl FnOnce() -> Result
         total -= old.bytes;
     }
     Ok(made)
+}
+
+/// The work one display plan or export mesh may do (scx's budget units).
+const TESS_WORK: u64 = 1 << 32;
+
+fn tess_failed(stage: &str, e: impl std::fmt::Display) -> KernelError {
+    KernelError::Failed(format!("{stage}: {e}"))
+}
+
+/// `t` as scx's tolerance, and the spec it makes for `body`.
+fn spec(body: &Body, brep: &Brep, t: &MeshTolerance) -> Result<scx_tess::TessSpec> {
+    scx_tess::MeshTolerance { chord: t.chord, angle: t.angle }.spec(body.size(), brep.resolution()).map_err(|e| tess_failed("mesh tolerance", e))
+}
+
+/// `body`'s display plan at `t` (`scx_tess::display_plan`): every face it meshes, the rest
+/// logged with why (their triangles are left out).
+pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::TessPlan> {
+    let brep = body.scx()?;
+    let spec = spec(body, brep, t)?;
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(TESS_WORK);
+    let (plan, stats) = scx_tess::display_plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
+    for f in &stats.lenient {
+        log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
+    }
+    for f in &stats.unmeshed {
+        log::warn!("display plan: face {:?} left out of the mesh: {}", f.face, f.reason);
+    }
+    Ok(plan)
+}
+
+/// The display mesh of `plan`, a plan of `body` ([`display_plan`]): its nodes as vertices, shared
+/// within a face and not across faces (creases keep each face's normal), each triangle's face
+/// and each edge's polyline and faces by their indices in the body's id order. Not flagged
+/// (seams, smooth joins): the body does that.
+pub(crate) fn mesh_of_plan(body: &Body, plan: &scx_tess::TessPlan) -> Result<Mesh> {
+    let nodes = plan.node_mesh().map_err(|e| tess_failed("display mesh", e))?;
+    let per_vertex: Vec<_> = nodes.normals.clone();
+    convert(body, &nodes.positions, &per_vertex, &nodes.triangles, &nodes.face_of, plan.mesh())
+}
+
+/// `body`'s display mesh at `t` with `guides` held as triangle sides
+/// (`scx_tess::mesh_with_guides`), in SolidCraft's mesh and points.
+pub(crate) fn mesh_with_guides(body: &Body, t: &MeshTolerance, guides: &[scx_tess::DisplayGuide]) -> Result<crate::GuidedMesh> {
+    let brep = body.scx()?;
+    let spec = spec(body, brep, t)?;
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(TESS_WORK);
+    let guided = scx_tess::mesh_with_guides(brep, &spec, guides, &mut budget, &stop).map_err(|e| tess_failed("guided mesh", e))?;
+    let v = |p: &scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+    Ok(crate::GuidedMesh { mesh: of_scx_mesh(body, &guided.mesh)?, guides: guided.guides.iter().map(|g| g.iter().map(v).collect()).collect() })
+}
+
+/// `body` meshed at `t` for export, no side longer than `size` and shaped to the smallest
+/// angle `min_angle_degrees` where given: watertight (faces share their edges' points), strict: a
+/// face scx cannot mesh is an error naming it.
+pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min_angle_degrees: Option<f64>) -> Result<(Mesh, scx_tess::PlanStats)> {
+    let brep = body.scx()?;
+    let mut spec = spec(body, brep, t)?;
+    if let Some(size) = size {
+        spec = spec.with_edge_length(scx_num::units::Length::from_mm(size)).map_err(|e| tess_failed("mesh size", e))?;
+    }
+    if let Some(degrees) = min_angle_degrees {
+        spec = spec.with_min_angle(degrees.to_radians()).map_err(|e| tess_failed("mesh smallest angle", e))?;
+    }
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(TESS_WORK);
+    let (m, stats) = scx_tess::plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
+    if let Some(f) = stats.unmeshed.first() {
+        let index = body.ids().and_then(|ids| ids.face_index(f.face)).map_or_else(|| format!("{:?}", f.face), |i| i.to_string());
+        return Err(KernelError::Failed(format!("mesh: face {index}: {}", f.reason)));
+    }
+    Ok((of_scx_mesh(body, &m)?, stats))
+}
+
+/// SolidCraft's mesh of scx's mesh of `body`: one normal per point (the first corner's), each
+/// triangle's face by its index in the body.
+pub(crate) fn of_scx_mesh(body: &Body, m: &scx_tess::Mesh) -> Result<Mesh> {
+    // One normal per point: the first corner's.
+    let mut normals = vec![scx_num::vector3d::Vec3::ZERO; m.positions.len()];
+    let mut set = vec![false; m.positions.len()];
+    for (tri, ns) in m.triangles.iter().zip(&m.normals) {
+        for (&i, &n) in tri.iter().zip(ns) {
+            if let (Some(slot), Some(done)) = (normals.get_mut(i as usize), set.get_mut(i as usize))
+                && !*done
+            {
+                *slot = n;
+                *done = true;
+            }
+        }
+    }
+    convert(body, &m.positions, &normals, &m.triangles, &m.face_of, m)
+}
+
+/// SolidCraft's mesh of scx's points, normals (one per point), triangles and faces, with the
+/// edge polylines of `lines`.
+fn convert(
+    body: &Body,
+    positions: &[scx_num::vector3d::Point3],
+    normals: &[scx_num::vector3d::Vec3],
+    triangles: &[[u32; 3]],
+    face_of: &[scx_brep::FaceId],
+    lines: &scx_tess::Mesh,
+) -> Result<Mesh> {
+    let held = body.scx_held()?;
+    let (brep, ids) = (held.brep(), held.ids());
+    let v = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+    let lost = || KernelError::Internal("display mesh: a triangle past its points".into());
+    let mut out = Mesh { positions: positions.iter().map(|&p| v(p)).collect(), ..Mesh::default() };
+    // Each face's normals turned to agree with its triangles' winding (counter-clockwise from
+    // outside), whichever way its surface faces.
+    let mut agree: std::collections::HashMap<scx_brep::FaceId, f64> = std::collections::HashMap::new();
+    for (tri, &f) in triangles.iter().zip(face_of) {
+        let p = |k: usize| tri.get(k).and_then(|&i| positions.get(i as usize)).copied();
+        let (Some(a), Some(b), Some(c)) = (p(0), p(1), p(2)) else { return Err(lost()) };
+        let w = (b - a).cross(c - a);
+        let along: f64 = tri.iter().filter_map(|&i| normals.get(i as usize)).map(|n| n.dot(w)).sum();
+        *agree.entry(f).or_insert(0.0) += along;
+    }
+    let mut flip = vec![false; positions.len()];
+    for (tri, f) in triangles.iter().zip(face_of) {
+        let index = ids.face_index(*f).ok_or_else(|| KernelError::Internal("display mesh: a face the body does not have".into()))?;
+        let index = u32::try_from(index).map_err(|_| lost())?;
+        let turned = agree.get(f).copied().unwrap_or(0.0) < 0.0;
+        for &i in tri {
+            if let Some(slot) = flip.get_mut(i as usize) {
+                *slot = turned;
+            }
+        }
+        out.push_triangle(*tri, index);
+    }
+    out.normals = normals
+        .iter()
+        .zip(&flip)
+        .map(|(n, &turned)| {
+            let n = if turned { *n * -1.0 } else { *n };
+            let len = n.length();
+            if len.is_finite() && len > 0.0 { Vec3::new(n.x / len, n.y / len, n.z / len) } else { Vec3::ZERO }
+        })
+        .collect();
+    // A normal scx could not give (a pole) is its triangle's.
+    for tri in &out.triangles {
+        let p = |k: usize| tri.get(k).and_then(|&i| out.positions.get(i as usize)).copied().unwrap_or_default();
+        let n = (p(1) - p(0)).cross(p(2) - p(0));
+        let Some(n) = n.normalized() else { continue };
+        for &i in tri {
+            if let Some(slot) = out.normals.get_mut(i as usize)
+                && *slot == Vec3::ZERO
+            {
+                *slot = n;
+            }
+        }
+    }
+    // Edges by index in the body's edge order.
+    let by_edge: std::collections::HashMap<scx_brep::EdgeId, &scx_tess::EdgePolyline> = lines.edges.iter().map(|l| (l.edge, l)).collect();
+    for &e in &ids.edges {
+        let points = match by_edge.get(&e) {
+            Some(line) => line.points.iter().map(|&i| lines.positions.get(i as usize).map(|&p| v(p))).collect::<Option<Vec<_>>>().ok_or_else(lost)?,
+            None => Vec::new(),
+        };
+        let edge = brep.edge(e).ok_or_else(|| KernelError::Internal("display mesh: an edge the body does not have".into()))?;
+        let mut faces: Vec<u32> = edge.fins().filter_map(|fin| ids.face_index(fin.face)).filter_map(|i| u32::try_from(i).ok()).collect();
+        let fins = faces.len();
+        faces.sort_unstable();
+        faces.dedup();
+        out.seams.push(fins == 2 && faces.len() == 1);
+        out.edges.push(points);
+        out.edge_faces.push(faces);
+    }
+    Ok(out)
+}
+
+/// The value of a raw id in [`Body::plan_face_numbers`] and [`Body::plan_edge_numbers`] that
+/// names no live face or edge.
+pub const NO_NUMBER: u32 = u32::MAX;
+
+/// For each raw id (`id.index()`), the position of `ids` holding it, [`NO_NUMBER`] where none.
+fn numbers<I: Copy>(ids: &[I], index: impl Fn(I) -> usize) -> Vec<u32> {
+    let mut out = vec![NO_NUMBER; ids.iter().map(|&i| index(i) + 1).max().unwrap_or(0)];
+    for (n, &id) in ids.iter().enumerate() {
+        if let (Some(slot), Ok(n)) = (out.get_mut(index(id)), u32::try_from(n)) {
+            *slot = n;
+        }
+    }
+    out
+}
+
+impl Body {
+    /// The body's face index of each scx face id a display plan names (`FacePlan::face`,
+    /// `TessPlan::edge_faces`), indexed by the id's raw number: scx's ids can have gaps, so a raw
+    /// id is not a face index. [`NO_NUMBER`] for a raw id with no live face; empty for a mesh body.
+    pub fn plan_face_numbers(&self) -> Vec<u32> {
+        self.ids().map_or_else(Vec::new, |ids| numbers(&ids.faces, |f| f.index()))
+    }
+
+    /// As [`Body::plan_face_numbers`], for edges: `TessPlan::edges` and `TessPlan::edge_faces`
+    /// are slotted by raw edge id.
+    pub fn plan_edge_numbers(&self) -> Vec<u32> {
+        self.ids().map_or_else(Vec::new, |ids| numbers(&ids.edges, |e| e.index()))
+    }
 }

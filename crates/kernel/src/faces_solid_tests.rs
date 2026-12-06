@@ -1,5 +1,4 @@
 use super::*;
-use solidcore_record::brep::Surface;
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -47,9 +46,9 @@ fn box_solid(size: f64) -> faces::Solid {
 #[test]
 fn a_box_given_as_its_faces_is_a_closed_body_of_its_volume() {
     let body = solid_from_faces(&box_solid(10.0)).unwrap();
-    let record = body.record();
-    assert_eq!(record.faces.len(), 6);
-    assert!(record.faces.iter().all(|f| matches!(f.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. })));
+    let brep = body.scx().unwrap();
+    assert_eq!(brep.faces().len(), 6);
+    assert!(brep.faces().all(|f| matches!(f.surface(), scx_surface::Surface::Plane(_))));
     let volume = body.volume_at(1e-6).unwrap();
     assert!((volume - 1000.0).abs() < 1e-6, "volume {volume}");
 }

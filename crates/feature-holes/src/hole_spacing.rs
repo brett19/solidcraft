@@ -14,8 +14,8 @@
 
 use std::f64::consts::TAU;
 
-use cad_values::Vec3;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::{Refused, Result};
 

@@ -41,8 +41,7 @@ pub fn offset_surface(body: &Body, faces: &[usize], distance: f64, tolerance: f6
 mod tests {
     use super::*;
     use crate::{box_solid, cylinder, measure, sphere};
-    use solidcore_record::Vec3;
-    use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     fn rel(a: f64, b: f64) -> f64 {
         (a - b).abs() / b.abs().max(1e-9)
@@ -132,13 +131,10 @@ mod tests {
         let z = |x: f64| 50.0 - (1600.0 - x * x).sqrt();
         let rim = [Vec3::new(14.0, 0.0, z(14.0)), Vec3::new(0.0, 14.0, z(0.0)), Vec3::new(-14.0, 0.0, z(-14.0)), Vec3::new(0.0, -14.0, z(0.0))];
         let cover = crate::patch_edges(&cup, &rim).unwrap();
-        let record = cover.record();
-        let s = solidcraft_geom::brep::eval::SurfaceEval::new(&record.faces[0].surface).unwrap();
         let out = offset_surface(&cover, &[0], 1.5, 0.01).unwrap();
         let mesh = out.mesh(&crate::MeshTolerance::chord(0.05)).unwrap();
         for p in mesh.positions.iter().step_by(7) {
-            let uv = s.project(*p, None, f64::INFINITY).unwrap();
-            let dist = s.point(uv).unwrap().dist(*p);
+            let (dist, _) = cover.nearest_face(*p).unwrap();
             assert!((dist - 1.5).abs() < 0.03, "{dist} at {p:?}");
         }
     }
@@ -149,7 +145,7 @@ mod tests {
     #[test]
     fn a_wall_swept_round_a_closed_spline_keeps_its_seam() {
         use crate::{PathPiece, PointPath, SweepControl};
-        use solidcore_record::{Plane, Seg2, Vec2};
+        use solidcraft_values::{Plane, Seg2, Vec2};
         let fit: Vec<Vec3> = (0..=8)
             .map(|i| {
                 let t = std::f64::consts::TAU * (i % 8) as f64 / 8.0;

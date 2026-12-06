@@ -1,6 +1,6 @@
 //! SolidCraft's shared maths on plain values.
 //!
-//! A feature's maths is the feature crate's own, on the plain values of `cad-values` ([`Vec2`],
+//! A feature's maths is the feature crate's own, on the plain values of `solidcraft-values` ([`Vec2`],
 //! [`Vec3`]). What several features need lives here once: dot and cross products, lengths,
 //! directions and interpolation ([`Vec2Geom`], [`Vec3Geom`]) and the unit vector ([`UnitVec3`]).
 //! No feature crate keeps a maths module of its own, and none calls a kernel crate for it: a
@@ -21,7 +21,6 @@ mod unit_vec3;
 mod vec;
 
 pub use aabb2::Aabb2;
-pub use cad_values::{Loop2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Plane, Region2, Seg2, Vec2, Vec3};
 pub use chain::*;
 pub use planar::Box2;
 pub use plane::PlaneGeom;
@@ -36,6 +35,7 @@ pub use profile::binom;
 pub use profile::coordinates;
 pub use profile::regions_apart;
 pub use rigid::{Rigid2, Rigid3};
+pub use solidcraft_values::{Loop2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Plane, Region2, Seg2, Vec2, Vec3};
 pub use unit_vec3::UnitVec3;
 pub use vec::UNIT_ZERO_SQ;
 pub use vec::Vec2Geom;

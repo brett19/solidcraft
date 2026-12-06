@@ -5,11 +5,11 @@ use solidcraft_geom::prelude::*;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
-use solidcore_record::{Plane, Region2, Vec2, Vec3};
 use solidcraft_feature_frames::frame_data::{PieceData, Segment};
 use solidcraft_feature_frames::frames_api::{PathFailure, PathRefusal};
 use solidcraft_kernel as kernel;
 use solidcraft_sketch::CurveKind;
+use solidcraft_values::{Plane, Region2, Vec2, Vec3};
 
 use super::{ModelBody, ModelState, SolvedSketch, new_name, path_in_frame, sketch_in_feature_frame};
 use crate::expr::Value;
@@ -244,7 +244,7 @@ fn path_keys(paths: &[Vec<Piece>], continuous: bool) -> Vec<String> {
     if continuous { vec!["$path".into()] } else { paths.iter().filter_map(|p| p.first().map(|p| p.id.clone())).collect() }
 }
 
-/// A sketch identity paired with exact geometry validated and prepared by solidcore.
+/// A sketch identity paired with exact geometry validated and prepared by the kernel.
 struct Piece {
     id: String,
     geometry: PieceData,
@@ -373,7 +373,7 @@ pub(super) fn wire_line(w: &solidcraft_sketch::Wire) -> Result<Option<PieceData>
         && let [a, b] = w.fit.as_slice()
     {
         solidcraft_feature_frames::frames_route::stock_line(*a, *b)
-    } else if let [solidcraft_sketch::WireCurve { curve: solidcore_record::brep::Curve::Line { start, end }, interval }] = w.exact.as_slice() {
+    } else if let [solidcraft_sketch::WireCurve { curve: solidcraft_sketch::ExactCurve::Line { start, end }, interval }] = w.exact.as_slice() {
         solidcraft_feature_frames::frames_route::stock_retained_line(Vec3::from(*start), Vec3::from(*end), *interval)
     } else {
         return Ok(None);

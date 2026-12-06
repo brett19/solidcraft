@@ -24,11 +24,11 @@
 
 use std::f64::consts::TAU;
 
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_kernel::{
     AxialPiece, Body, ChannelFill, CommonAxis, FaceSurface, FillOptions, KernelError, affine, common_axis, edge_circle, face_surface, fill_channel,
     revolve, revolved_face_section,
 };
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::weld_groove::{ALLOWANCE, GroovePick, GrooveRefusal, JointPart, WeldNote, chain, ends, near, reversed, weld_note, zone_tolerance};
 
@@ -134,7 +134,10 @@ pub fn revolved_groove_weld(picks: [&GroovePick<'_>; 2], options: &FillOptions) 
     let named = |i: usize| faces.get(i).map(|&(part, _, face)| (part, face)).ok_or(GrooveRefusal::Invalid("a face index the kernel does not have"));
     let reads: Vec<(&Body, usize)> = faces.iter().map(|&(_, body, f)| (body, f)).collect();
     let (origin, axis) = match common_axis(&reads)? {
-        CommonAxis::About { origin, axis, .. } => (origin, axis),
+        CommonAxis::About { origin, axis, .. } => {
+            let axis = axis.as_vec();
+            ([origin.x, origin.y, origin.z], [axis.x, axis.y, axis.z])
+        }
         CommonAxis::Undetermined => return Err(RevolvedRefusal::AxisUndetermined),
         CommonAxis::NotAbout { face } => {
             let (part, face) = named(face)?;
@@ -148,8 +151,8 @@ pub fn revolved_groove_weld(picks: [&GroovePick<'_>; 2], options: &FillOptions) 
     // all the way round: every edge of each face (seams aside, which are no rim) is closed; the
     // groove faces' edges are proved circles about the axis below
     for &(part, body, face) in &faces {
-        let record = body.record();
-        if body.rim_edges(&[face])?.iter().any(|&e| record.edges.get(e).is_none_or(|edge| edge.vertices[0] != edge.vertices[1])) {
+        let topo = body.topology();
+        if body.rim_edges(&[face])?.iter().any(|&e| topo.edge_vertices(e).is_none_or(|[a, b]| a != b)) {
             return Err(RevolvedRefusal::NotAllRound { part, face });
         }
     }
@@ -279,6 +282,7 @@ fn wall_of(
 /// counter-clockwise in the plane's own axes. `None` for a whole circle (a sphere's) and an arc
 /// whose angles the kernel refuses.
 pub(crate) fn seg(piece: &AxialPiece, at: &impl Fn([f64; 3]) -> Vec2) -> Option<Seg2> {
+    let at = |p: scx_num::vector3d::Point3| at([p.x, p.y, p.z]);
     match *piece {
         AxialPiece::Line { start, end } => Some(Seg2::Line { a: at(start), b: at(end) }),
         AxialPiece::Arc { centre, start, end } => {
@@ -288,7 +292,7 @@ pub(crate) fn seg(piece: &AxialPiece, at: &impl Fn([f64; 3]) -> Vec2) -> Option<
             let sweep = affine::counterclockwise_sweep(c, s, e)?;
             Some(Seg2::Arc { center: c, radius, start, sweep })
         }
-        AxialPiece::Circle { .. } => None,
+        _ => None,
     }
 }
 

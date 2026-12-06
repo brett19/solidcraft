@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use solidcraft_geom::Aabb3;
 use solidcraft_geom::mesh_distance::box_gap;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use super::clearance::PairCache;

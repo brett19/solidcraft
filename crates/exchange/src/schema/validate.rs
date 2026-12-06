@@ -46,12 +46,11 @@ fn body(b: &Body) -> Result {
         check(v.position.is_none_or(|p| p.index() < np), || format!("corner `{}`: its mesh vertex is out of range", v.name))?;
         check(v.edges.iter().all(|e| e.index() < ne), || format!("corner `{}`: an edge is out of range", v.name))?;
     }
-    if let Some(r) = &b.record {
-        // The record's structure (solidcore's own check), numbered as the body's lists are.
-        r.validate().map_err(|e| format!("its record: {}", e.0))?;
-        check((r.faces.len(), r.edges.len(), r.vertices.len()) == (nf, ne, nv), || {
-            format!("its record has {} faces, {} edges and {} corners, not {nf}, {ne} and {nv}", r.faces.len(), r.edges.len(), r.vertices.len())
-        })?;
+    if let Some(text) = &b.record {
+        // The record read back as a body (scx's own checks), numbered as the body's lists are.
+        let r = scx_record::read_text(text, &scx_brep::Document::default(), scx_record::Limits::DEFAULT).map_err(|e| format!("its record: {e}"))?;
+        let (rf, re, rv) = (r.faces().count(), r.edges().count(), r.vertices().count());
+        check((rf, re, rv) == (nf, ne, nv), || format!("its record has {rf} faces, {re} edges and {rv} corners, not {nf}, {ne} and {nv}"))?;
     }
     Ok(())
 }

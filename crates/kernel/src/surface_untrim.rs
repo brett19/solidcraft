@@ -5,17 +5,18 @@
 //! its own, or bounds that go all the way round) the box of the face's own span. The restored
 //! boundary runs along the surface's parameter lines.
 //!
-//! SMLib does it (`smlib_untrim_face`): holes are deleted from the face, the outer boundary is
-//! the face SMLib makes from the surface over that box, the holes kept rebuilt in it from their
-//! own edges. The body goes to SMLib tagged as operand 0, so the result's history comes from
-//! SMLib's tags: the untrimmed face is the face it was, trimmed differently.
+//! scx does it (`scx_local::untrim`): holes are taken away from the face, the outer boundary is
+//! the surface's natural box, the holes kept carried as they are. The history comes from scx's
+//! changes over `[body]`: the untrimmed face is the face it was, trimmed differently.
 
-use solidcore_record::Vec3;
-use solidcraft_smlib::trim::Holes;
+use scx_brep::FaceId;
+use scx_brep::UvSide;
+use scx_num::vector2d::Point2;
+use scx_local::{Holes, LoopId, Untrim};
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
-use crate::history::{Change, FaceOrigin};
-use crate::native::{body_from_smlib_ordered, smlib_body_ordered};
+use crate::scx::{made, point, with_cx};
 use crate::{KernelError, Result};
 
 /// Most hole picks.
@@ -28,6 +29,10 @@ pub enum UntrimHoles<'a> {
     All,
     /// The inner loops nearest these points (on or near their edges); none keeps every hole.
     At(&'a [Vec3]),
+}
+
+fn failed(what: &str, e: impl std::fmt::Display) -> KernelError {
+    KernelError::Failed(format!("untrim: {what}: {e}"))
 }
 
 /// Face `face` of `body` (in its face order) untrimmed: the inner loops `holes` names taken
@@ -46,9 +51,10 @@ pub fn untrim(body: &Body, face: usize, holes: UntrimHoles, outer: bool, in_plac
             return Err(KernelError::Invalid("a hole point is not finite".into()));
         }
     }
-    let record = crate::native::brep_record(body)?;
-    let f = record.faces.get(face).ok_or_else(|| KernelError::Invalid(format!("the body has no face {face}")))?;
-    let inner = f.loops.len().saturating_sub(1);
+    let brep = body.scx()?;
+    let id = body.face_id(face).map_err(|_| KernelError::Invalid(format!("the body has no face {face}")))?;
+    let f = brep.face(id).ok_or_else(|| KernelError::Invalid(format!("the body has no face {face}")))?;
+    let inner = f.loops().len().saturating_sub(1);
     let removes = match holes {
         UntrimHoles::All => inner > 0,
         UntrimHoles::At(points) => !points.is_empty(),
@@ -63,67 +69,91 @@ pub fn untrim(body: &Body, face: usize, holes: UntrimHoles, outer: bool, in_plac
     if matches!(holes, UntrimHoles::At(p) if !p.is_empty()) && inner == 0 {
         return Err(KernelError::Invalid("the face has no holes".into()));
     }
-    let size = body.size().max(1e-6);
-    let at = face_point(body, face)?;
-    let picks: Vec<[f64; 3]> = match holes {
-        UntrimHoles::All => Vec::new(),
-        UntrimHoles::At(points) => points.iter().map(|p| [p.x, p.y, p.z]).collect(),
-    };
-    let which = match holes {
+    // A hole is picked within a twentieth of the body's size of its edges.
+    let reach = body.size().max(1e-6) * 0.05 + 1e-6;
+    let kept = match holes {
         UntrimHoles::All => Holes::All,
-        UntrimHoles::At(_) => Holes::At(&picks),
-    };
-    let in_place = in_place && body.is_surface();
-    let (sb, ob) = smlib_body_ordered(body)?;
-    let tagged = sb.tagged(0).map_err(|e| failed("tag", e))?;
-    // A hole is picked within a twentieth of the body's size of its edges, the face by a point
-    // inside it.
-    let reach = size * 0.05 + 1e-6;
-    let r = tagged.untrim_face([at.x, at.y, at.z], reach, which, outer, in_place).map_err(|e| match e {
-        solidcraft_smlib::Error::NoMatch { .. } => KernelError::Invalid("no hole of the face at a picked point".into()),
-        solidcraft_smlib::Error::Unsupported => {
-            KernelError::Failed("not supported yet: untrimming this face in place (another face uses its hole's edges)".into())
-        }
-        e => failed("untrim", e),
-    })?;
-    let (out, order) = body_from_smlib_ordered(&r)?;
-    let history = match (ob, order) {
-        (Some(ob), Some(or)) => r.history().map_err(|e| failed("history", e))?.history(&[ob], &or).ok().map(|mut h| {
-            // The untrimmed face is the face it was, bounded differently.
-            for p in &mut h.faces {
-                if p.origins.contains(&FaceOrigin::Face { operand: 0, face }) {
-                    p.change = Change::Modified;
+        UntrimHoles::At(points) => {
+            let mut picked: Vec<usize> = Vec::new();
+            for p in points {
+                let hole = nearest_hole(brep, id, *p)?.filter(|(_, d)| *d <= reach).map(|(h, _)| h);
+                let hole = hole.ok_or_else(|| KernelError::Invalid("no hole of the face at a picked point".into()))?;
+                if !picked.contains(&hole) {
+                    picked.push(hole);
                 }
             }
-            h
-        }),
-        _ => None,
+            Holes::Kept((1..=inner).filter(|h| !picked.contains(h)).map(LoopId::new).collect())
+        }
     };
-    Ok(out.with_checked_history(history, &crate::record::counts(&[body])))
+    let what = if outer { Untrim::Outer { holes: kept } } else { Untrim::Holes(kept) };
+    // Copied out: a sheet's face alone when it is not untrimmed in place (a solid's face scx
+    // copies out itself).
+    let copy_out = !in_place && body.is_surface() && body.face_count() > 1;
+    let done = with_cx(|cx| -> Result<scx_brep::op::Done<scx_local::NoItems>> {
+        let refused = |e: scx_local::LocalError| match e {
+            scx_local::LocalError::Unsupported(scx_local::LocalCause::SharedBoundary { .. }) => {
+                KernelError::Failed("not supported yet: untrimming this face in place (another face uses its hole's edges)".into())
+            }
+            e => failed("untrim", e),
+        };
+        if copy_out {
+            let others: Vec<FaceId> = brep.faces().map(|g| g.id()).filter(|g| *g != id).collect();
+            let alone = scx_local::remove_faces(brep, &others, cx).map_err(|e| failed("copy the face out", e))?.done;
+            let next = scx_local::untrim(&alone.body, id, what, cx).map_err(refused)?.done;
+            let changes = alone.changes.then(next.changes, &next.body, |o| o);
+            Ok(scx_brep::op::Done::new(next.body, changes, next.report))
+        } else {
+            Ok(scx_local::untrim(brep, id, what, cx).map_err(refused)?.done)
+        }
+    })?;
+    Ok(Body::held(made(done.body, &done.changes, &[body.scx_held()?])?))
 }
 
-fn failed(what: &str, e: impl crate::Cause) -> KernelError {
-    KernelError::smlib(format!("SMLib untrim: {what}"), e)
+/// The hole (loop index, one or more) of face `face` whose edges come nearest `p`, and how near.
+fn nearest_hole(brep: &scx_brep::Brep, face: FaceId, p: Vec3) -> Result<Option<(usize, f64)>> {
+    let f = brep.face(face).ok_or_else(|| KernelError::Invalid("no such face".into()))?;
+    let mut budget = crate::scx::budget();
+    let stop = crate::scx::call_stop();
+    let mut best: Option<(usize, f64)> = None;
+    for (k, lp) in f.loops().enumerate().skip(1) {
+        for u in lp.uses() {
+            let d = scx_bodyq::edge_distance(brep, u.edge().id(), point([p.x, p.y, p.z]), &mut budget, &stop).map_err(|e| failed("a hole's distance", e))?.mm();
+            if best.is_none_or(|(_, b)| d < b) {
+                best = Some((k, d));
+            }
+        }
+    }
+    Ok(best)
 }
 
-/// A point inside face `face` of `body`: computed directly from SMLib's exact face internal point.
+/// A point inside face `face` of `body`: the surface's point at a uv the face's region is
+/// proved to hold (the middle of its uv box, else the first of finer grids over it).
 pub(crate) fn face_point(body: &Body, face: usize) -> Result<Vec3> {
-    let (sb, ob) = smlib_body_ordered(body)?;
-    let smlib_face = match &ob {
-        Some(order) if !order.faces.is_empty() => order.faces.iter().position(|&f| f == face).unwrap_or(face),
-        _ => face,
-    };
-    let pts = sb.face_points().map_err(|e| failed("face_points", e))?;
-    let p = pts.get(smlib_face).copied().ok_or_else(|| KernelError::Failed(format!("untrim: face {face} has no internal point")))?;
-    Ok(Vec3::new(p[0], p[1], p[2]))
+    let brep = body.scx()?;
+    let f = brep.face(body.face_id(face)?).ok_or_else(|| KernelError::Invalid(format!("the body has no face {face}")))?;
+    let bx = f.uv_box().ok_or_else(|| KernelError::Failed(format!("face {face} has no uv box")))?;
+    let (lo, hi) = (bx.min(), bx.max());
+    for n in [1usize, 4, 16, 64] {
+        for i in 0..n {
+            for j in 0..n {
+                let (a, b) = ((i as f64 + 0.5) / n as f64, (j as f64 + 0.5) / n as f64);
+                let uv = Point2::new(lo.x + (hi.x - lo.x) * a, lo.y + (hi.y - lo.y) * b);
+                if f.contains_uv(uv) == Some(UvSide::Inside) {
+                    let q = f.surface().point(uv);
+                    return Ok(Vec3::new(q.x, q.y, q.z));
+                }
+            }
+        }
+    }
+    Err(KernelError::Failed(format!("untrim: face {face} has no internal point")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{extrude, measure};
-    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
     fn rel(a: f64, b: f64) -> f64 {
@@ -131,7 +161,7 @@ mod tests {
     }
 
     fn inner_loops(b: &Body) -> usize {
-        crate::native::brep_record(b).unwrap().faces.iter().map(|f| f.loops.len().saturating_sub(1)).sum()
+        b.scx().unwrap().faces().map(|f| f.loops().len().saturating_sub(1)).sum()
     }
 
     /// A 40 × 20 × 2 plate with three holes of radius 2 at x = 10, 20, 30 on y = 10.
@@ -165,7 +195,7 @@ mod tests {
         let h = all.history().unwrap();
         assert_eq!(h.faces.first().map(|f| f.change), Some(crate::history::Change::Modified));
         // Nothing to do: a face without holes, a point on no hole, an empty pick.
-        let side = crate::native::brep_record(&b).unwrap().faces.iter().position(|f| f.loops.len() == 1).unwrap();
+        let side = b.scx().unwrap().faces().position(|f| f.loops().len() == 1).unwrap();
         assert!(untrim(&b, side, UntrimHoles::All, false, false).is_err());
         assert!(untrim(&b, top, UntrimHoles::At(&[Vec3::new(5.0, 5.0, 2.0)]), false, false).is_err());
         assert!(untrim(&b, top, UntrimHoles::At(&[]), false, false).is_err());
@@ -259,10 +289,8 @@ mod tests {
         let bb = measure(&whole).unwrap().bbox;
         assert!(bb.min.x.abs() < 1e-9 && bb.min.y.abs() < 1e-9 && bb.min.z.abs() < 1e-9, "{bb:?}");
         assert!((bb.max.x - 10.0).abs() < 1e-9 && (bb.max.y - 10.0).abs() < 1e-9 && (bb.max.z - 10.0).abs() < 1e-9, "{bb:?}");
-        let record = crate::native::brep_record(&whole).unwrap();
-        assert!(
-            matches!(record.faces.first().and_then(|f| f.loops.first()), Some(solidcore_record::brep::Loop::Edges { edges }) if edges.len() == 4)
-        );
+        let brep = whole.scx().unwrap();
+        assert_eq!(brep.faces().next().and_then(|f| f.loops().next()).map(|l| l.len()), Some(4));
     }
 
     /// The plate exported to STEP and read back: its imported top face untrims to the whole
@@ -273,7 +301,7 @@ mod tests {
         let imported = crate::step_import(&text).unwrap();
         let b = &imported.bodies.first().unwrap().body;
         let top = face_at(b, Vec3::new(5.0, 5.0, 2.0));
-        assert_eq!(crate::native::brep_record(b).unwrap().faces.get(top).unwrap().loops.len(), 4);
+        assert_eq!(b.scx().unwrap().face(b.face_id(top).unwrap()).unwrap().loops().len(), 4);
         let all = untrim(b, top, UntrimHoles::All, false, false).unwrap();
         assert!(all.face_count() == 1 && inner_loops(&all) == 0);
         assert!(rel(measure(&all).unwrap().area, 800.0) < 1e-9);

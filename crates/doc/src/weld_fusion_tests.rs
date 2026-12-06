@@ -7,8 +7,8 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use solidcore_record::Vec3;
-use solidcraft_kernel::{Body, SmlibCheck, box_solid, validity};
+use solidcraft_kernel::{Body, box_solid, validity};
+use solidcraft_values::Vec3;
 
 use super::*;
 use crate::weld_seam::Turn;
@@ -24,7 +24,7 @@ fn volume(b: &Body) -> f64 {
 /// The record's check, and the kernel's own at its strictest level.
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 /// A body's box, lowest and highest corner.

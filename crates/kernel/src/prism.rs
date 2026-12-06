@@ -1,14 +1,11 @@
-//! Booleans of planar regions (lines, circular arcs and free-form curves), solidcore's
-//! ([`solidcore_ops::prism`]), and the extrusion of planar material from them on SMLib's 2D
-//! boolean: each operand a sheet of planar faces built from its loops' own curves, combined as
-//! regions of the plane, its faces read back. The result's boundaries are the operands' curves,
-//! cut at their crossings and never refitted. Also the test of whether a record surface is a wall
-//! swept along a direction.
+//! Booleans of planar regions (lines, circular arcs and free-form curves) on scx's planar
+//! arrangement (`scx_planar::boolean_chorded`, `boolean_with_sources`), and the extrusion of
+//! planar material from them. The result's boundaries are the operands' curves, cut at their
+//! crossings and never refitted. Also the channel fill and bridge (`scx_planar::fill`,
+//! `scx_planar::bridge`) and a body's planar faces and plane sections (`scx_boolean`).
 
-use solidcore_record::{Plane, Region2, Seg2, Vec2};
 use solidcraft_geom::prelude::*;
-
-pub use solidcore_record::{BoundaryLoop, InputBoundary, RegionWithHistory};
+use solidcraft_values::{Plane, Region2, Seg2, Vec2};
 
 use crate::body::Body;
 use crate::{BoolOp, KernelError, Result};
@@ -19,113 +16,478 @@ const MAX_PLANAR_SEGMENTS: usize = 8192;
 /// arcs only (sheet metal's flat patterns, mm). The booleans here keep free-form curves exact.
 pub const PLANAR_FIT_TOL: f64 = 1e-3;
 
-/// Boolean of planar regions bounded by straight lines, circular arcs and free-form segments,
-/// exact: every boundary of the result is a piece of a boundary of `a` or `b`, cut where it
-/// crosses the other. Disjoint results and retained islands are returned as separate regions, in
-/// a canonical order. `tolerance` (mm, 1e-9 to 1) is how far apart a loop's segments may end and
-/// still close it. solidcore's ([`solidcore_ops::prism::planar_regions_boolean`]).
-pub fn planar_regions_boolean(a: &[Region2], b: &[Region2], op: BoolOp, tolerance: f64) -> Result<Vec<Region2>> {
-    crate::guard("planar region boolean", || {
-        solidcore_ops::prism::planar_regions_boolean(a, b, planar_operation(op), tolerance).map_err(planar_error)
-    })
+/// Which loop of an input region supplied a boundary segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BoundaryLoop {
+    /// The region's outer loop.
+    Outer,
+    /// A hole, by its index in the input region.
+    Hole(usize),
 }
 
-/// The same planar boolean, with each result boundary's exact input sources alongside its
-/// segments. Unknown sources remain unknown; callers must not use them as certified names.
-pub fn planar_regions_boolean_with_history(a: &[Region2], b: &[Region2], op: BoolOp, tolerance: f64) -> Result<Vec<RegionWithHistory>> {
-    crate::guard("planar region boolean", || {
-        solidcore_ops::prism::planar_regions_boolean_with_history(a, b, planar_operation(op), tolerance).map_err(planar_error)
-    })
+/// The input boundary an output segment of [`planar_regions_boolean_with_history`] lies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InputBoundary {
+    /// Zero for the first operand, one for the second.
+    pub operand: usize,
+    /// Region index within that operand.
+    pub region: usize,
+    /// The input loop.
+    pub loop_kind: BoundaryLoop,
+    /// Segment index within that loop, as given.
+    pub segment: usize,
+    /// The output segment is the whole of this input segment.
+    pub whole: bool,
 }
 
-/// Where `p` lies against `region`, decided exactly by each loop's even–odd test; on a loop or
-/// within rounding of it is the boundary. solidcore's
-/// ([`solidcore_ops::prism::region_place`]).
-pub fn region_place(region: &Region2, p: Vec2) -> Result<solidcraft_kernel_api::RegionPlace> {
-    use solidcore_ops::prism::RegionPlace as Place;
-    use solidcraft_kernel_api::RegionPlace;
-    let place = crate::guard("region place", || {
-        solidcore_ops::prism::region_place(region, p).map_err(|e| match e {
-            solidcore_ops::Error::Argument => KernelError::Invalid("region place: a point that is not finite".into()),
-            e => planar_error(e),
+/// A planar result with each boundary segment's input sources (`None`: unknown).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegionWithHistory {
+    /// The region, as [`planar_regions_boolean`] gives it.
+    pub region: Region2,
+    /// One entry per outer segment.
+    pub outer: Vec<Option<Vec<InputBoundary>>>,
+    /// One loop per hole, one entry per segment.
+    pub holes: Vec<Vec<Option<Vec<InputBoundary>>>>,
+}
+
+/// SolidCraft's profile values as scx's loose and checked profiles, and back.
+pub(crate) mod loose {
+    use scx_num::frame::Sense;
+    use scx_num::vector2d::Point2;
+    use scx_planar::Segment;
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
+
+    use crate::{KernelError, Result};
+
+    pub(crate) fn p(v: Vec2) -> Point2 {
+        Point2::new(v.x, v.y)
+    }
+
+    pub(crate) fn v(p: Point2) -> Vec2 {
+        Vec2::new(p.x, p.y)
+    }
+
+    /// `s` as scx's loose segment.
+    pub(crate) fn seg(s: &Seg2) -> Result<scx_profile::Seg2> {
+        Ok(match *s {
+            Seg2::Line { a, b } => scx_profile::Seg2::Line { a: p(a), b: p(b) },
+            Seg2::Arc { center, radius, start, sweep } => scx_profile::Seg2::Arc { centre: p(center), radius, start, sweep },
+            Seg2::Cubic { p0, p1, p2, p3 } => scx_profile::Seg2::Cubic { p0: p(p0), p1: p(p1), p2: p(p2), p3: p(p3) },
+            Seg2::Conic { a, apex, b, w } => scx_profile::Seg2::Conic { a: p(a), apex: p(apex), b: p(b), w },
+            Seg2::Bezier { n, p: ctrl } => {
+                let pts: Vec<Point2> = ctrl.iter().take(usize::from(n) + 1).map(|q| p(*q)).collect();
+                scx_profile::Seg2::Bezier(
+                    scx_profile::Bezier::new(&pts).map_err(|e| KernelError::Invalid(format!("profile Bézier: {e}")))?,
+                )
+            }
         })
-    })?;
-    Ok(match place {
-        Place::Inside => RegionPlace::Inside,
-        Place::Outside => RegionPlace::Outside,
-        Place::Boundary => RegionPlace::Boundary,
-    })
-}
+    }
 
-/// A certified lower bound of how far `region`'s outer loop reaches from `from` along `along`
-/// (its support along a direction); `None` where the kernel has no bound. solidcore's
-/// ([`solidcraft_kernel_api::Regions::region_reach_lower`]).
-#[must_use]
-pub fn region_reach_lower(region: &Region2, from: Vec2, along: solidcraft_kernel_api::PlaneDirection) -> Option<f64> {
-    solidcraft_kernel_api::Regions::region_reach_lower(&crate::backend::Solidcore, region, from, along)
-}
+    /// scx's loose segment as SolidCraft's.
+    pub(crate) fn seg_from(s: &scx_profile::Seg2) -> Result<Seg2> {
+        Ok(match *s {
+            scx_profile::Seg2::Line { a, b } => Seg2::Line { a: v(a), b: v(b) },
+            scx_profile::Seg2::Arc { centre, radius, start, sweep } => Seg2::Arc { center: v(centre), radius, start, sweep },
+            scx_profile::Seg2::Cubic { p0, p1, p2, p3 } => Seg2::Cubic { p0: v(p0), p1: v(p1), p2: v(p2), p3: v(p3) },
+            scx_profile::Seg2::Conic { a, apex, b, w } => Seg2::Conic { a: v(a), apex: v(apex), b: v(b), w },
+            scx_profile::Seg2::Bezier(b) => bezier(b.controls())?,
+        })
+    }
 
-/// Every planar face of `body` lying in `plane` within `tolerance`, with its outward unit normal
-/// and its regions in the plane's coordinates, in the record's face order. solidcore's
-/// ([`solidcore_ops::prism::planar_faces_on`]); the face index is the body's own.
-pub fn planar_faces_on(body: &Body, plane: &Plane, tolerance: f64) -> Result<Vec<solidcore_ops::prism::PlanarFaceOn>> {
-    let form = body.ops_body_result("planar faces on a plane", || KernelError::Invalid("planar faces on a plane need an exact body".into()))?;
-    let (ops, order) = &*form;
-    crate::guard("planar faces on a plane", || {
-        solidcore_ops::prism::planar_faces_on(ops, order, plane, tolerance).map_err(|e| plane_read_error("planar faces on a plane", e))
-    })
-}
+    fn bezier(controls: &[Point2]) -> Result<Seg2> {
+        match *controls {
+            [a, b] => Ok(Seg2::Line { a: v(a), b: v(b) }),
+            [p0, p1, p2] => {
+                // A quadratic as the cubic it is.
+                let (q1, q2) = (v(p0) + (v(p1) - v(p0)) * (2.0 / 3.0), v(p2) + (v(p1) - v(p2)) * (2.0 / 3.0));
+                Ok(Seg2::Cubic { p0: v(p0), p1: q1, p2: q2, p3: v(p2) })
+            }
+            [p0, p1, p2, p3] => Ok(Seg2::Cubic { p0: v(p0), p1: v(p1), p2: v(p2), p3: v(p3) }),
+            _ => {
+                let n = controls.len().saturating_sub(1);
+                if !(4..=solidcraft_values::MAX_BEZIER_DEGREE).contains(&n) {
+                    return Err(KernelError::Failed(format!("a Bézier of degree {n}")));
+                }
+                let mut ctrl = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
+                for (slot, q) in ctrl.iter_mut().zip(controls) {
+                    *slot = v(*q);
+                }
+                Ok(Seg2::Bezier { n: u8::try_from(n).map_err(|_| KernelError::Failed("a Bézier's degree".into()))?, p: ctrl })
+            }
+        }
+    }
 
-/// `body`'s section by `plane` as closed regions in the plane's coordinates, loops joined within
-/// `tolerance`. solidcore's ([`solidcore_ops::prism::plane_section_regions`]).
-pub fn plane_section_regions(body: &Body, plane: &Plane, tolerance: f64) -> Result<Vec<Region2>> {
-    let form = body.ops_body_result("plane section", || KernelError::Invalid("a plane section needs an exact body".into()))?;
-    let (ops, _) = &*form;
-    crate::guard("plane section", || {
-        solidcore_ops::prism::plane_section_regions(ops, plane, tolerance).map_err(|e| plane_read_error("plane section", e))
-    })
-}
+    pub(crate) fn lp(l: &Loop2) -> Result<scx_profile::Loop2> {
+        Ok(scx_profile::Loop2 { segs: l.segs.iter().map(seg).collect::<Result<_>>()? })
+    }
 
-/// Whether `a` and `b` share area, by `eps`; `None` where that is not decided. solidcore's
-/// ([`solidcore_ops::prism::regions_overlap`]).
-#[must_use]
-pub fn regions_overlap(a: &Region2, b: &Region2, eps: f64) -> Option<bool> {
-    solidcore_ops::prism::regions_overlap(a, b, eps)
-}
+    /// `r` as scx's loose region.
+    pub(crate) fn region(r: &Region2) -> Result<scx_profile::Region2> {
+        Ok(scx_profile::Region2::new(lp(&r.outer)?, r.holes.iter().map(lp).collect::<Result<_>>()?))
+    }
 
-fn plane_read_error(what: &str, e: solidcore_ops::Error) -> KernelError {
-    match e {
-        solidcore_ops::Error::Argument => KernelError::Invalid(format!("{what}: a tolerance that is not positive and finite")),
-        solidcore_ops::Error::Unsupported(why) => KernelError::Invalid(format!("{what}: {why}")),
-        e => KernelError::Failed(format!("{what}: {e}")),
+    /// `r` as scx's checked region at `res`.
+    pub(crate) fn checked(r: &Region2, res: scx_num::units::Resolution) -> Result<scx_planar::Region> {
+        scx_planar::Region::from_loose(&region(r)?, res).map_err(|e| KernelError::Invalid(format!("profile: {e}")))
+    }
+
+    /// The angle of `q` about `c`.
+    fn angle(c: Point2, q: Point2) -> f64 {
+        (q.y - c.y).atan2(q.x - c.x)
+    }
+
+    /// A checked segment as SolidCraft's: one segment, or for an ellipse arc the conic arcs of
+    /// at most a quarter turn each it is made of.
+    pub(crate) fn segment(s: &Segment) -> Result<Vec<Seg2>> {
+        use std::f64::consts::{FRAC_PI_2, TAU};
+        Ok(match *s {
+            Segment::Line { start, end } => vec![Seg2::Line { a: v(start), b: v(end) }],
+            Segment::Arc { centre, start, end, sense } => {
+                let radius = (start - centre).length();
+                let a0 = angle(centre, start);
+                let mut sweep = angle(centre, end) - a0;
+                if sense == Sense::Forward {
+                    while sweep <= 0.0 {
+                        sweep += TAU;
+                    }
+                } else {
+                    while sweep >= 0.0 {
+                        sweep -= TAU;
+                    }
+                }
+                vec![Seg2::Arc { center: v(centre), radius, start: a0, sweep }]
+            }
+            Segment::Circle { centre, radius, seam, sense } => {
+                let sweep = if sense == Sense::Forward { TAU } else { -TAU };
+                let at = seam.as_vec();
+                vec![Seg2::Arc { center: v(centre), radius, start: at.y.atan2(at.x), sweep }]
+            }
+            Segment::Ellipse { centre, major, ratio, start, end, .. } => {
+                let (phi, sweep) = s.ellipse_angles().ok_or_else(|| KernelError::Failed("an ellipse arc's angles".into()))?;
+                let minor = scx_num::vector2d::Vec2::new(-major.y, major.x) * ratio;
+                let at = |t: f64, scale: f64| v(centre + (major * t.cos() + minor * t.sin()) * scale);
+                let n = (sweep.abs() / FRAC_PI_2).ceil().max(1.0) as usize;
+                let step = sweep / n as f64;
+                let w = (step * 0.5).cos();
+                (0..n)
+                    .map(|i| {
+                        let t = phi + step * i as f64;
+                        let a = if i == 0 { v(start) } else { at(t, 1.0) };
+                        let b = if i + 1 == n { v(end) } else { at(t + step, 1.0) };
+                        Seg2::Conic { a, apex: at(t + step * 0.5, 1.0 / w), b, w }
+                    })
+                    .collect()
+            }
+            Segment::Cubic { start, c1, c2, end } => vec![Seg2::Cubic { p0: v(start), p1: v(c1), p2: v(c2), p3: v(end) }],
+            Segment::Hyperbola { start, apex, end, weight } => vec![Seg2::Conic { a: v(start), apex: v(apex), b: v(end), w: weight }],
+            Segment::Bezier(b) => vec![bezier(b.controls())?],
+            _ => return Err(KernelError::Failed(format!("a {} segment", s.kind()))),
+        })
+    }
+
+    /// A checked loop's segments as SolidCraft's loop, with for each of its segments how many
+    /// SolidCraft segments it became.
+    fn loop_of(segs: &[Segment]) -> Result<(Loop2, Vec<usize>)> {
+        let mut out = Vec::with_capacity(segs.len());
+        let mut counts = Vec::with_capacity(segs.len());
+        for s in segs {
+            let made = segment(s)?;
+            counts.push(made.len());
+            out.extend(made);
+        }
+        Ok((Loop2 { segs: out }, counts))
+    }
+
+    /// A checked region as SolidCraft's, with each loop's counts ([`loop_of`]).
+    pub(crate) fn region_from_counted(r: &scx_planar::Region) -> Result<(Region2, Vec<Vec<usize>>)> {
+        let (outer, oc) = loop_of(r.outer().segments())?;
+        let mut holes = Vec::with_capacity(r.holes().len());
+        let mut counts = vec![oc];
+        for h in r.holes() {
+            let (l, c) = loop_of(h.segments())?;
+            holes.push(l);
+            counts.push(c);
+        }
+        Ok((Region2 { outer, holes }, counts))
+    }
+
+    /// A checked region as SolidCraft's.
+    pub(crate) fn region_from(r: &scx_planar::Region) -> Result<Region2> {
+        region_from_counted(r).map(|(r, _)| r)
     }
 }
 
-fn planar_operation(op: BoolOp) -> solidcore_ops::BooleanOp {
+/// Runs `f` with a work budget and the current call's stop.
+fn metered<T>(f: impl FnOnce(&mut scx_num::budget::Budget, &scx_num::budget::Stop) -> T) -> T {
+    let stop = crate::scx::call_stop();
+    let mut budget = crate::scx::budget();
+    f(&mut budget, &stop)
+}
+
+fn resolution(tolerance: f64) -> Result<scx_num::units::Resolution> {
+    if !(tolerance.is_finite() && (1e-9..=1.0).contains(&tolerance)) {
+        return Err(KernelError::Invalid("planar boolean tolerance must be finite and between 1e-9 and 1 mm".into()));
+    }
+    scx_num::units::Resolution::new(scx_num::units::Length::from_mm(tolerance))
+        .ok_or_else(|| KernelError::Invalid("planar boolean tolerance must be finite and between 1e-9 and 1 mm".into()))
+}
+
+fn region_op(op: BoolOp) -> scx_planar::RegionOp {
     match op {
-        BoolOp::Union => solidcore_ops::BooleanOp::Union,
-        BoolOp::Cut => solidcore_ops::BooleanOp::Subtract,
-        BoolOp::Intersect => solidcore_ops::BooleanOp::Intersect,
+        BoolOp::Union => scx_planar::RegionOp::Union,
+        BoolOp::Cut => scx_planar::RegionOp::Subtract,
+        BoolOp::Intersect => scx_planar::RegionOp::Intersect,
     }
 }
 
-fn planar_error(e: solidcore_ops::Error) -> KernelError {
+fn planar_error(e: scx_planar::RegionBooleanError) -> KernelError {
+    use scx_planar::RegionBooleanError as E;
     match e {
-        solidcore_ops::Error::Argument => KernelError::Invalid("planar boolean tolerance must be finite and between 1e-9 and 1 mm".into()),
-        solidcore_ops::Error::Profile(_) => KernelError::Invalid(format!("planar boolean: {e}")),
-        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("planar regions: {m}")),
+        E::Stopped => KernelError::Failed("planar regions: stopped".into()),
+        E::Defect => KernelError::Internal(format!("planar regions: {e}")),
+        E::Pinched | E::Undecided | E::TouchAtResolution | E::GeneralCurve => KernelError::Invalid(format!("planar boolean: {e}")),
         e => KernelError::Failed(format!("planar regions: {e}")),
     }
 }
 
-/// The channel between two walls filled as `options` asks, solidcore's
-/// ([`solidcore_ops::prism::fill_channel`]): each wall a chain of lines and arcs in a plane's
-/// coordinates from its toe, the depth measured along `depth_normal` (or from the chord between
-/// the toes). The inner `Err` is a fill the channel cannot take, with the size that builds.
+/// The operands of a planar boolean, checked at `res`.
+fn checked_all(regions: &[Region2], res: scx_num::units::Resolution) -> Result<Vec<scx_planar::Region>> {
+    regions.iter().map(|r| loose::checked(r, res)).collect()
+}
+
+/// The pieces of the planar boolean `op` of `a` and `b`, with sources when `sources`.
+fn arrange(a: &[Region2], b: &[Region2], op: BoolOp, tolerance: f64, sources: bool) -> Result<Vec<scx_planar::RegionPiece>> {
+    let res = resolution(tolerance)?;
+    check_regions(a.iter().chain(b), tolerance)?;
+    let (ca, cb) = (checked_all(a, res)?, checked_all(b, res)?);
+    let (ra, rb): (Vec<&scx_planar::Region>, Vec<&scx_planar::Region>) = (ca.iter().collect(), cb.iter().collect());
+    metered(|budget, stop| {
+        if sources {
+            scx_planar::boolean_with_sources(&ra, &rb, region_op(op), res, budget, stop)
+        } else {
+            scx_planar::boolean_chorded(&ra, &rb, region_op(op), res, budget, stop)
+        }
+    })
+    .map_err(planar_error)
+}
+
+/// Boolean of planar regions bounded by straight lines, circular arcs and free-form segments,
+/// exact: every boundary of the result is a piece of a boundary of `a` or `b`, cut where it
+/// crosses the other. Disjoint results and retained islands are returned as separate regions, in
+/// a canonical order. `tolerance` (mm, 1e-9 to 1) is how far apart a loop's segments may end and
+/// still close it. scx's (`scx_planar::boolean_chorded`).
+pub fn planar_regions_boolean(a: &[Region2], b: &[Region2], op: BoolOp, tolerance: f64) -> Result<Vec<Region2>> {
+    crate::guard("planar region boolean", || arrange(a, b, op, tolerance, false)?.iter().map(|p| loose::region_from(&p.region)).collect())
+}
+
+/// The same planar boolean, with each result boundary's exact input sources alongside its
+/// segments (`scx_planar::boolean_with_sources`). Unknown sources remain unknown; callers must
+/// not use them as certified names.
+pub fn planar_regions_boolean_with_history(a: &[Region2], b: &[Region2], op: BoolOp, tolerance: f64) -> Result<Vec<RegionWithHistory>> {
+    crate::guard("planar region boolean", || {
+        let pieces = arrange(a, b, op, tolerance, true)?;
+        let source = |s: &scx_planar::SegmentSource| InputBoundary {
+            operand: match s.operand {
+                scx_planar::Which::A => 0,
+                scx_planar::Which::B => 1,
+            },
+            region: s.region,
+            loop_kind: match s.in_loop {
+                scx_planar::LoopId::Outer => BoundaryLoop::Outer,
+                scx_planar::LoopId::Hole(i) => BoundaryLoop::Hole(i),
+            },
+            segment: s.segment,
+            whole: s.whole,
+        };
+        // Each scx segment's sources, repeated for each SolidCraft segment it became.
+        let entries = |given: Option<&Vec<Vec<scx_planar::SegmentSource>>>, counts: &[usize]| -> Vec<Option<Vec<InputBoundary>>> {
+            counts
+                .iter()
+                .enumerate()
+                .flat_map(|(i, &n)| {
+                    let known = given.and_then(|g| g.get(i)).filter(|s| !s.is_empty()).map(|s| {
+                        let mut v: Vec<InputBoundary> = s.iter().map(source).collect();
+                        v.sort();
+                        v
+                    });
+                    std::iter::repeat_n(known, n)
+                })
+                .collect()
+        };
+        pieces
+            .iter()
+            .map(|p| {
+                let (region, counts) = loose::region_from_counted(&p.region)?;
+                let src = p.sources.as_ref();
+                let outer = entries(src.map(|s| &s.outer), counts.first().map_or(&[][..], |c| &c[..]));
+                let holes = counts
+                    .iter()
+                    .skip(1)
+                    .enumerate()
+                    .map(|(h, c)| entries(src.and_then(|s| s.holes.get(h)), c))
+                    .collect();
+                Ok(RegionWithHistory { region, outer, holes })
+            })
+            .collect()
+    })
+}
+
+/// Where `p` lies against `region`, decided exactly by each loop's even–odd test; on a loop or
+/// within rounding of it is the boundary (`scx_planar::Region::classify`).
+pub fn region_place(region: &Region2, p: Vec2) -> Result<solidcraft_kernel_api::RegionPlace> {
+    use solidcraft_kernel_api::RegionPlace;
+    if !(p.x.is_finite() && p.y.is_finite()) {
+        return Err(KernelError::Invalid("region place: a point that is not finite".into()));
+    }
+    let checked = loose::checked(region, scx_num::units::Resolution::default())?;
+    let place = checked.classify(loose::p(p)).map_err(|e| KernelError::Failed(format!("region place: {e}")))?;
+    Ok(match place {
+        scx_planar::Place::Inside => RegionPlace::Inside,
+        scx_planar::Place::Outside => RegionPlace::Outside,
+        _ => RegionPlace::Boundary,
+    })
+}
+
+/// A lower bound of how far `region`'s outer loop reaches from `from` along `along` (the least
+/// of `(q - from)·along` over its points `q`); `None` where it is not bounded. From each
+/// segment's greatest reach the other way (`scx_profile::Seg2::max_along`).
+#[must_use]
+pub fn region_reach_lower(region: &Region2, from: Vec2, along: solidcraft_kernel_api::PlaneDirection) -> Option<f64> {
+    let d = match along {
+        solidcraft_kernel_api::PlaneDirection::Plane(d) => d,
+        solidcraft_kernel_api::PlaneDirection::Projected { x, y, onto } => {
+            let dot = |a: [f64; 3]| a[0] * onto[0] + a[1] * onto[1] + a[2] * onto[2];
+            Vec2::new(dot(x), dot(y))
+        }
+    };
+    let len = d.len();
+    if !(len.is_finite() && from.x.is_finite() && from.y.is_finite()) {
+        return None;
+    }
+    if len == 0.0 {
+        return Some(0.0);
+    }
+    let back = scx_num::vector2d::Vec2::new(-d.x / len, -d.y / len).normalized()?;
+    let eps = 1e-9 * (1.0 + from.len());
+    let mut most = f64::NEG_INFINITY;
+    for s in &region.outer.segs {
+        let s = loose::seg(s).ok()?;
+        most = most.max(s.max_along(back, eps).ok()?);
+    }
+    // The least of q·d is -|d| max(q·(-d̂)); a bound `eps` under it.
+    let lowest = -len * (most + eps) - from.dot(d);
+    (most.is_finite() && lowest.is_finite()).then_some(lowest)
+}
+
+/// The scx plane of a sketch plane.
+fn scx_plane(plane: &Plane) -> Result<scx_surface::Plane> {
+    let p = |v: solidcraft_values::Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
+    let n = plane.normal();
+    let frame = scx_num::frame::Frame::new(scx_num::vector3d::Point3::new(plane.origin.x, plane.origin.y, plane.origin.z), p(n), p(plane.x))
+        .ok_or_else(|| KernelError::Invalid("a plane that is not a frame".into()))?;
+    Ok(scx_surface::Plane::new(frame))
+}
+
+/// Every planar face of `body` lying in `plane`, with its outward unit normal and its regions in
+/// the plane's coordinates, in the body's face order (`scx_boolean::planar_faces_on`, at the
+/// body's own resolution: `tolerance` is not used). A face with material on both sides or
+/// neither (a sheet's) has no outward side and is left out.
+pub fn planar_faces_on(body: &Body, plane: &Plane, tolerance: f64) -> Result<Vec<solidcraft_kernel_api::PlanarFaceOn>> {
+    let _ = tolerance;
+    let brep = body.scx()?;
+    let held = body.scx_held()?;
+    let faces = scx_boolean::planar_faces_on(brep, &scx_plane(plane)?).map_err(|e| KernelError::Failed(format!("planar faces on a plane: {e}")))?;
+    let mut out = Vec::with_capacity(faces.len());
+    for f in faces {
+        let Some(outward) = f.outward else { continue };
+        let face = held.ids().face_index(f.face).ok_or_else(|| KernelError::Internal("planar faces on a plane: a face not in the body".into()))?;
+        out.push(solidcraft_kernel_api::PlanarFaceOn {
+            face,
+            outward: solidcraft_values::Vec3::new(outward.x, outward.y, outward.z),
+            regions: vec![loose::region_from(&f.region)?],
+        });
+    }
+    Ok(out)
+}
+
+/// `body`'s section by `plane` as closed regions in the plane's coordinates
+/// (`scx_boolean::plane_section_regions`, at the body's own resolution: `tolerance` is not used).
+pub fn plane_section_regions(body: &Body, plane: &Plane, tolerance: f64) -> Result<Vec<Region2>> {
+    let _ = tolerance;
+    let brep = body.scx()?;
+    let p = scx_plane(plane)?;
+    let regions = crate::scx::with_cx(|cx| scx_boolean::plane_section_regions(brep, &p, cx))
+        .map_err(|e| KernelError::Failed(format!("plane section: {e}")))?;
+    regions.iter().map(loose::region_from).collect()
+}
+
+/// Whether `a` and `b` share area, by `eps`; `None` where that is not decided
+/// (`scx_planar::regions_overlap`).
+#[must_use]
+pub fn regions_overlap(a: &Region2, b: &Region2, eps: f64) -> Option<bool> {
+    let res = scx_num::units::Resolution::new(scx_num::units::Length::from_mm(eps))?;
+    let (a, b) = (loose::checked(a, res).ok()?, loose::checked(b, res).ok()?);
+    metered(|budget, stop| scx_planar::regions_overlap(&a, &b, res, budget, stop)).ok()
+}
+
+pub use scx_planar::fill::{Contour, FillFailure, FillNote, FillOptions, FillSide};
+
+/// A channel filled by [`fill_channel`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelFill {
+    /// The filled section: one counter-clockwise loop, no holes.
+    pub region: Region2,
+    /// How deep the channel reaches, measured as the depth is.
+    pub channel_depth: f64,
+    /// How deep it is filled.
+    pub filled_depth: f64,
+    /// Whether the channel is open on the far side.
+    pub through: bool,
+    /// What a caller may report.
+    pub notes: Vec<FillNote>,
+}
+
+/// Why [`fill_channel`] refuses a fill, and the size that builds where there is one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillRefusal {
+    /// Why.
+    pub why: FillFailure,
+    /// The nearest size that builds (a face's height or depth), where there is one.
+    pub fit: Option<f64>,
+}
+
+/// Two walls cut back to the line touching both ([`bridge_walls`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BridgedWalls {
+    /// The left wall from its toe down to the root.
+    pub left: Vec<Seg2>,
+    /// The right wall from its toe down to the root.
+    pub right: Vec<Seg2>,
+    /// The toes, left then right.
+    pub toes: [Vec2; 2],
+    /// The touching line's unit normal, on the asked side.
+    pub normal: Vec2,
+    /// How far below the touching line the root lies.
+    pub depth: f64,
+}
+
+fn chain(segs: &[Seg2]) -> Result<Vec<scx_profile::Seg2>> {
+    segs.iter().map(loose::seg).collect()
+}
+
+fn chain_from(segs: &[scx_profile::Seg2]) -> Result<Vec<Seg2>> {
+    segs.iter().map(loose::seg_from).collect()
+}
+
+/// The channel between two walls filled as `options` asks (`scx_planar::fill::fill`): each wall
+/// a chain of lines and arcs in a plane's coordinates from its toe, the depth measured along
+/// `depth_normal` (or from the chord between the toes). The inner `Err` is a fill the channel
+/// cannot take, with the size that builds.
 ///
 /// # Errors
-/// [`KernelError::Invalid`] for walls, a normal, contours or a depth the kernel refuses as input;
-/// [`KernelError::Failed`] for the kernel's other failures.
+/// [`KernelError::Invalid`] for walls, a normal, contours or a depth refused as input;
+/// [`KernelError::Failed`] for other failures.
 pub fn fill_channel(
     left: &[Seg2],
     right: &[Seg2],
@@ -133,50 +495,67 @@ pub fn fill_channel(
     options: &FillOptions,
 ) -> Result<std::result::Result<ChannelFill, FillRefusal>> {
     crate::guard("channel fill", || {
-        solidcore_ops::prism::fill_channel(left, right, depth_normal, options).map_err(|e| match e {
-            solidcore_ops::Error::Refused { .. } | solidcore_ops::Error::Argument => KernelError::Invalid(format!("channel fill: {e}")),
-            solidcore_ops::Error::Internal(message) => KernelError::Internal(format!("channel fill: {message}")),
-            e => KernelError::Failed(format!("channel fill: {e}")),
-        })
+        let section = scx_planar::fill::Channel {
+            left: chain(left)?,
+            right: chain(right)?,
+            depth_normal: depth_normal.map(|n| scx_num::vector2d::Vec2::new(n.x, n.y)),
+        };
+        match scx_planar::fill::fill(&section, options, scx_num::units::Resolution::default()) {
+            Ok(f) => Ok(Ok(ChannelFill {
+                region: loose::region_from(&f.region)?,
+                channel_depth: f.channel_depth,
+                filled_depth: f.filled_depth,
+                through: f.through,
+                notes: f.notes,
+            })),
+            Err(scx_planar::fill::FillError::Refused { why, fit }) => Ok(Err(FillRefusal { why, fit })),
+            Err(e @ scx_planar::fill::FillError::Invalid(_)) => Err(KernelError::Invalid(format!("channel fill: {e}"))),
+            Err(e) => Err(KernelError::Failed(format!("channel fill: {e}"))),
+        }
     })
 }
 
 /// The depth margin the fill of the channel between `left` and `right` keeps from what a face
-/// touches, solidcore's ([`solidcore_ops::prism::fill_margin`]): for a caller that compares walls
-/// against the fill's own margin rather than computing it again.
+/// touches (`scx_planar::fill::margin`): for a caller that compares walls against the fill's
+/// own margin rather than computing it again.
 ///
 /// # Errors
-/// [`KernelError::Internal`] for a kernel defect, [`KernelError::Failed`] for its other failures.
+/// [`KernelError::Invalid`] for walls that are not profile segments.
 pub fn fill_margin(left: &[Seg2], right: &[Seg2]) -> Result<f64> {
-    crate::guard("fill margin", || {
-        solidcore_ops::prism::fill_margin(left, right).map_err(|e| match e {
-            solidcore_ops::Error::Internal(message) => KernelError::Internal(format!("fill margin: {message}")),
-            e => KernelError::Failed(format!("fill margin: {e}")),
-        })
-    })
+    let section = scx_planar::fill::Channel { left: chain(left)?, right: chain(right)?, depth_normal: None };
+    Ok(scx_planar::fill::margin(&section, scx_num::units::Resolution::default()))
 }
 
 /// `left` and `right` (each one line or one arc, in a plane's coordinates) cut back to the line
-/// touching both from `up`'s side, the face `below` that line, solidcore's
-/// ([`solidcore_ops::prism::bridge_walls`]): each wall from where the line touches it (its toe)
-/// down to where the walls meet or come nearest, ready for [`fill_channel`]. The inner `Err` is
-/// a pair the kernel refuses with a reason ([`FillFailure::NoTouchingLine`],
-/// [`FillFailure::FaceBelowRoot`] with the depth that builds).
+/// touching both from `up`'s side, the face `below` that line (`scx_planar::bridge::bridge`):
+/// each wall from where the line touches it (its toe) down to where the walls meet or come
+/// nearest, ready for [`fill_channel`]. The inner `Err` is a pair refused with a reason
+/// ([`FillFailure::NoTouchingLine`], [`FillFailure::FaceBelowRoot`] with the depth that builds).
 ///
 /// # Errors
-/// [`KernelError::Invalid`] for walls, a side or a depth the kernel refuses as input;
-/// [`KernelError::Failed`] for the kernel's other failures.
+/// [`KernelError::Invalid`] for walls, a side or a depth refused as input.
 pub fn bridge_walls(left: &Seg2, right: &Seg2, up: Vec2, below: f64) -> Result<std::result::Result<BridgedWalls, FillRefusal>> {
     crate::guard("bridge walls", || {
-        solidcore_ops::prism::bridge_walls(left, right, up, below).map_err(|e| match e {
-            solidcore_ops::Error::Refused { .. } | solidcore_ops::Error::Argument => KernelError::Invalid(format!("bridge walls: {e}")),
-            solidcore_ops::Error::Internal(message) => KernelError::Internal(format!("bridge walls: {message}")),
-            e => KernelError::Failed(format!("bridge walls: {e}")),
-        })
+        let made = scx_planar::bridge::bridge(
+            &loose::seg(left)?,
+            &loose::seg(right)?,
+            scx_num::vector2d::Vec2::new(up.x, up.y),
+            below,
+            scx_num::units::Resolution::default(),
+        );
+        match made {
+            Ok(b) => Ok(Ok(BridgedWalls {
+                left: chain_from(&b.left)?,
+                right: chain_from(&b.right)?,
+                toes: b.toes.map(loose::v),
+                normal: Vec2::new(b.normal.x, b.normal.y),
+                depth: b.depth,
+            })),
+            Err(scx_planar::bridge::BridgeError::Refused { why, fit }) => Ok(Err(FillRefusal { why, fit })),
+            Err(e) => Err(KernelError::Invalid(format!("bridge walls: {e}"))),
+        }
     })
 }
-
-pub use solidcore_ops::prism::{BridgedWalls, ChannelFill, Contour, FillFailure, FillNote, FillOptions, FillRefusal, FillSide};
 
 /// Each loop closed within ten times `tol` and within the segment budget, each segment finite
 /// and of some length (a line's ends apart, an arc of a positive radius turning at most once).
@@ -217,220 +596,35 @@ fn check_regions<'a>(regions: impl Iterator<Item = &'a Region2>, tol: f64) -> Re
 }
 
 /// Extrude normalized planar material as one logical compound, retaining every disjoint
-/// region and its holes. The regions are united in the plane first (overlapping ones merge),
-/// and pieces of the union that touch each other are refused: apart,
-/// each is extruded on its own and the solids joined as one body.
+/// region and its holes. The regions are united in the plane first (overlapping ones merge;
+/// `scx_planar::boolean_chorded`), and pieces of the union that touch each other are refused:
+/// apart, each is extruded on its own and the solids joined as one body.
 pub fn extrude_planar_regions(plane: &Plane, regions: &[Region2], start: f64, end: f64) -> Result<Body> {
     crate::guard("planar material extrusion", || {
         check_regions(regions.iter(), 1e-7)?;
         if regions.is_empty() {
             return Err(KernelError::Invalid("empty planar material extrusion".into()));
         }
-        // One sheet of all the regions: their material united, so overlapping ones merge.
-        let union = sheets::sheet(regions, 1e-7)?;
-        let united = sheets::regions(&union, 1e-7)?;
-        if united.touching {
-            return Err(KernelError::Invalid("planar material pieces touch at a boundary".into()));
-        }
-        if united.regions.is_empty() {
+        let united = match planar_regions_boolean(regions, &[], BoolOp::Union, 1e-7) {
+            Ok(u) => u,
+            Err(KernelError::Invalid(m)) if m.contains("touches itself") => {
+                return Err(KernelError::Invalid("planar material pieces touch at a boundary".into()));
+            }
+            Err(e) => return Err(e),
+        };
+        if united.is_empty() {
             return Err(KernelError::Invalid("empty planar material extrusion".into()));
         }
-        let pieces = crate::extrude(plane, &united.regions, start, end)?;
+        let pieces = crate::extrude(plane, &united, start, end)?;
         crate::ops::join_pieces(pieces)?.ok_or_else(|| KernelError::Failed("empty planar material extrusion".into()))
     })
-}
-
-/// The regions of a planar sheet, and whether two of its faces touch (share a vertex).
-struct Regions {
-    regions: Vec<Region2>,
-    touching: bool,
-}
-
-mod sheets {
-    use solidcore_record::Loop2;
-    use solidcore_record::Vec3;
-    use solidcore_record::brep::Loop;
-    use solidcore_record::brep::Surface;
-    use solidcraft_smlib::{BooleanOp, Brep};
-
-    use super::*;
-    use crate::prism_curve::{Run, projected};
-
-    fn failed(what: &str, e: impl crate::Cause) -> KernelError {
-        KernelError::smlib(format!("SMLib planar regions: {what}"), e)
-    }
-
-    /// `regions` (in the plane's own coordinates) as one sheet on z = 0. SMLib's face builder
-    /// refuses curves of which more than two meet at one end point (`CreatePlanarFacesWith3DCurves`,
-    /// SmBrep.cpp: "spine points"), as where pieces of material touch at a corner or an outline
-    /// passes a point twice. So each loop, oriented (outer counter-clockwise, holes clockwise), is
-    /// split where it passes a point twice into simple loops, and each simple loop is a face of its
-    /// own; those running counter-clockwise are material, the others holes. Each region is its
-    /// material united less its holes united (SMLib's 2D boolean, which takes touching faces), and
-    /// the sheet is the regions united: a region may lie in another's hole (the island inside a
-    /// ring), where the other's hole must not take it. `tol` (mm): how close a loop's passes
-    /// through one point are.
-    pub(super) fn sheet(regions: &[Region2], tol: f64) -> Result<Brep> {
-        let mut sheets = Vec::with_capacity(regions.len());
-        for r in regions {
-            let (mut material, mut holes) = (Vec::new(), Vec::new());
-            let loops = std::iter::once(r.outer.ccw()).chain(r.holes.iter().map(|h| h.ccw().reversed()));
-            for lp in loops {
-                let near = tol * 10.0;
-                for piece in simple_loops(lp.segs.into_iter().map(|s| (s.start(), s)).collect(), |a, b| a.dist(*b) < near) {
-                    let face = face(&piece)?;
-                    if piece.signed_area() > 0.0 { material.push(face) } else { holes.push(face) }
-                }
-            }
-            let Some(material) = united(material)? else { continue };
-            sheets.push(match united(holes)? {
-                Some(holes) => combine(&material, &holes, BoolOp::Cut)?.ok_or_else(|| failed("sheet", "the holes take all the material"))?,
-                None => material,
-            });
-        }
-        united(sheets)?.ok_or_else(|| failed("sheet", "the regions hold no material"))
-    }
-
-    /// A simple closed loop as one planar face.
-    fn face(lp: &Loop2) -> Result<Brep> {
-        let curves = lp.segs.iter().map(|s| crate::smlib_sweeps::curve(&Plane::XY, s)).collect::<Result<Vec<_>>>()?;
-        Brep::planar_faces(&curves).map_err(|e| failed("sheet", e))
-    }
-
-    /// `sheets` united in balanced rounds (each union of two sheets of about the same size);
-    /// `None` for none.
-    fn united(mut sheets: Vec<Brep>) -> Result<Option<Brep>> {
-        while sheets.len() > 1 {
-            let mut next = Vec::with_capacity(sheets.len().div_ceil(2));
-            let mut iter = sheets.into_iter();
-            while let Some(a) = iter.next() {
-                next.push(match iter.next() {
-                    Some(b) => combine(&a, &b, BoolOp::Union)?.ok_or_else(|| failed("sheet", "a union of faces is empty"))?,
-                    None => a,
-                });
-            }
-            sheets = next;
-        }
-        Ok(sheets.pop())
-    }
-
-    /// A closed loop, each segment with where it starts, split where it passes a point twice
-    /// (`same` start for two of its segments) into loops that pass every point once.
-    fn simple_loops<K>(segs: Vec<(K, Seg2)>, same: impl Fn(&K, &K) -> bool) -> Vec<Loop2> {
-        let mut todo = vec![segs];
-        let mut out = Vec::new();
-        // Each split leaves two shorter loops, so the work is bounded by the segment count.
-        while let Some(segs) = todo.pop() {
-            let repeat = (0..segs.len()).find_map(|i| (i + 1..segs.len()).find(|&j| same(&segs[i].0, &segs[j].0)).map(|j| (i, j)));
-            match repeat {
-                Some((i, j)) => {
-                    let mut rest = segs;
-                    let inner: Vec<(K, Seg2)> = rest.drain(i..j).collect();
-                    rest.rotate_left(i);
-                    todo.push(inner);
-                    todo.push(rest);
-                }
-                None => out.push(Loop2 { segs: segs.into_iter().map(|(_, s)| s).collect() }),
-            }
-        }
-        out
-    }
-
-    /// `a` and `b` combined by `op`; `None` when nothing is left.
-    fn combine(a: &Brep, b: &Brep, op: BoolOp) -> Result<Option<Brep>> {
-        let op = match op {
-            BoolOp::Union => BooleanOp::Union,
-            BoolOp::Cut => BooleanOp::Subtract,
-            BoolOp::Intersect => BooleanOp::Intersect,
-        };
-        a.boolean2d(b, op).map_err(|e| failed("2D boolean", e))
-    }
-
-    /// The faces of `sheet` as regions: each face's loops read off its edges exactly
-    /// ([`projected`]), the one running counter-clockwise about the face's normal its outer loop,
-    /// turned to run counter-clockwise in the plane and its holes clockwise. `tol` (mm, at least
-    /// the record's) is how far an edge's curve may end from its vertices.
-    pub(super) fn regions(sheet: &Brep, tol: f64) -> Result<Regions> {
-        let record = sheet.to_native().map_err(|e| failed("export", e))?;
-        let tol = tol.max(record.tolerance);
-        let mut work = 2_000_000usize;
-        let mut owner: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
-        let mut touching = false;
-        let mut out = Vec::with_capacity(record.faces.len());
-        for (f, face) in record.faces.iter().enumerate() {
-            let up = natural_normal(&face.surface).ok_or_else(|| failed("face", format!("face {f} is not on a plane")))?.z;
-            if up.abs() < 1.0 - 1e-9 {
-                return Err(failed("face", format!("face {f} is not in the plane of the regions")));
-            }
-            // Each loop as it runs in the plane, then split where it passes a point twice (a
-            // cut-out touching the outline, material meeting at a corner): counter-clockwise
-            // pieces are material, the others holes in the material that holds them.
-            // A loop passes a point twice where it passes one vertex of the record twice: the
-            // record's vertices, not their places, which may lie closer together than its
-            // tolerance at the ends of a short edge.
-            let mut pieces = Vec::new();
-            for lp in &face.loops {
-                let Loop::Edges { edges } = lp else { return Err(failed("face", format!("face {f} has a vertex loop"))) };
-                let mut segs = Vec::new();
-                for e in edges {
-                    let edge = record.edges.get(e.edge as usize).ok_or_else(|| failed("edge", format!("edge {} is missing", e.edge)))?;
-                    let run = Run::of(&record, e.edge as usize, e.forward).ok_or_else(|| failed("edge", format!("edge {} is missing", e.edge)))?;
-                    let read = projected(&run, &Plane::XY, tol, &mut work)
-                        .ok_or_else(|| failed("edge", format!("edge {} of face {f} is not read exactly in the plane", e.edge)))?;
-                    // The first piece of the edge starts on the use's first vertex.
-                    let start = if e.forward { edge.vertices[0] } else { edge.vertices[1] };
-                    segs.extend(read.into_iter().enumerate().map(|(k, s)| ((k == 0).then_some(start), s)));
-                    for v in edge.vertices {
-                        touching |= *owner.entry(v).or_insert(f) != f;
-                    }
-                }
-                // Seen from the face's normal, the outer loop runs counter-clockwise and holes clockwise.
-                for piece in simple_loops(segs, |a, b| a.is_some() && a == b) {
-                    pieces.push(if up > 0.0 { piece } else { piece.reversed() });
-                }
-            }
-            let (outers, holes): (Vec<Loop2>, Vec<Loop2>) = pieces.into_iter().partition(|lp| lp.signed_area() > 0.0);
-            let first = out.len();
-            out.extend(outers.into_iter().map(|outer| Region2 { outer, holes: Vec::new() }));
-            for hole in holes {
-                // The smallest material piece of this face holding the hole's middle.
-                let mid = hole.segs.first().map(|s| s.point_at(0.5)).ok_or_else(|| failed("face", format!("face {f} has an empty loop")))?;
-                let owner = out[first..]
-                    .iter_mut()
-                    .filter(|r| holds(&r.outer, mid))
-                    .min_by(|a, b| a.outer.signed_area().total_cmp(&b.outer.signed_area()))
-                    .ok_or_else(|| failed("face", format!("face {f} has a hole outside its material")))?;
-                owner.holes.push(hole);
-            }
-        }
-        Ok(Regions { regions: out, touching })
-    }
-
-    /// Whether the loop `outer` holds `p`: even-odd against its polyline within a quarter of
-    /// `p`'s distance from it, so the polyline's chords cannot pass `p` by (a loop's own
-    /// [`Loop2::contains`] reads it within 1e-3 mm, and a hole closer than that to an arc of the
-    /// outline was taken for one outside it, a chord cutting it off).
-    fn holds(outer: &Loop2, p: Vec2) -> bool {
-        let d = outer.segs.iter().map(|s| s.point_at(s.closest_param(p)).dist(p)).fold(f64::INFINITY, f64::min);
-        outer.polyline((d * 0.25).clamp(1e-9, 1e-3)).contains(p)
-    }
-
-    /// The natural normal of a planar surface record.
-    fn natural_normal(s: &Surface) -> Option<Vec3> {
-        let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
-        match s {
-            Surface::Plane { u_axis, v_axis, .. } => v(*u_axis).cross(v(*v_axis)).normalized(),
-            Surface::PlaneThrough { origin, u_point, v_point } => (v(*u_point) - v(*origin)).cross(v(*v_point) - v(*origin)).normalized(),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod planar_tests {
     use super::*;
-    use solidcore_record::Loop2;
+    use solidcraft_values::Loop2;
     #[test]
     fn single_prism_intersection_uses_common_height_in_both_orders() {
         for k in [1.0, 0.05] {
@@ -441,8 +635,8 @@ mod planar_tests {
                 (22.5, 10.0, None),
                 (25.0, 10.0, None),
             ] {
-                let a = crate::cylinder(solidcore_record::Vec3::new(12.5, 5.0, 5.0) * k, solidcore_record::Vec3::Z, 2.5 * k, 17.5 * k).unwrap();
-                let b = crate::box_solid(solidcore_record::Vec3::new(10.0, 5.0, lo) * k, solidcore_record::Vec3::new(22.5, 10.0, lo + height) * k)
+                let a = crate::cylinder(solidcraft_values::Vec3::new(12.5, 5.0, 5.0) * k, solidcraft_values::Vec3::Z, 2.5 * k, 17.5 * k).unwrap();
+                let b = crate::box_solid(solidcraft_values::Vec3::new(10.0, 5.0, lo) * k, solidcraft_values::Vec3::new(22.5, 10.0, lo + height) * k)
                     .unwrap();
                 for (lhs, rhs) in [(&a, &b), (&b, &a)] {
                     let result = crate::boolean(lhs, rhs, BoolOp::Intersect).unwrap();

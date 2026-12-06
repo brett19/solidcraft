@@ -9,8 +9,8 @@
 //! (docs/definitions-and-certificates.md §4.2).
 //! Not upstream. Deviations: none. No recursion; at most 1000 path pieces.
 
-use cad_values::{Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel_api::PlaneDirection;
+use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 // The outward-rounded interval of the bend-clearance bound: the kernel's, until the router
 // offers the bound.
 use solidcraft_math::prelude::*;
@@ -327,7 +327,7 @@ pub fn check_bend_clearance(path: &[Piece], region: &Region2, at: Vec2, turn: f6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cad_values::Loop2;
+    use solidcraft_values::Loop2;
     use std::f64::consts::FRAC_PI_2;
 
     fn compound_path() -> Vec<Piece> {

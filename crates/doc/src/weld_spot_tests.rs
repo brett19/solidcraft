@@ -7,8 +7,8 @@
 
 use std::f64::consts::PI;
 
-use solidcore_record::Vec3;
-use solidcraft_kernel::{SmlibCheck, affine, box_solid, join_apart, transform_matrix, validity};
+use solidcraft_kernel::{affine, box_solid, join_apart, transform_matrix, validity};
+use solidcraft_values::Vec3;
 
 use super::*;
 
@@ -49,7 +49,7 @@ fn volume(b: &Body) -> f64 {
 /// The kernel's check, every test: the record's, and the kernel's own at its strictest level.
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 /// The lowest and highest height (along +Z) of a body: its tight box.
@@ -238,8 +238,9 @@ fn a_spot_is_placed_at_its_point_along_its_normal() {
     let unit = [1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0];
     for style in STYLES {
         for piece in pieces(&SpotWeld { at, normal: [1.0, 2.0, -2.0], ..spot(style) }) {
-            for v in &piece.body.record().vertices {
-                let p = [v.point[0] - at[0], v.point[1] - at[1], v.point[2] - at[2]];
+            for v in piece.body.scx().unwrap().vertices() {
+                let q = v.point();
+                let p = [q.x - at[0], q.y - at[1], q.z - at[2]];
                 let along = dot(p, unit);
                 let off = (dot(p, p) - along * along).max(0.0).sqrt();
                 assert!(off <= 1.05 * D / 2.0 + 1e-9, "off the axis by {off}");

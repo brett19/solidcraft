@@ -32,18 +32,22 @@
 //!
 //! Input is hostile: orders are capped at [`MAX_CONTINUITY`], and every evaluation is checked.
 
-use crate::brep::eval::SurfaceEval;
 #[cfg(test)]
 use crate::prelude::*;
-use solidcore_record::Vec3;
-pub use solidcraft_kernel_services::form_fill::linkage::{Jet, MAX_CONTINUITY, Target};
+pub use scx_forms::fill::linkage::{Jet, MAX_CONTINUITY, Partials, Target, from_partials};
+use scx_nurbs::Approach;
+use scx_surface::Surface;
+use solidcraft_values::Vec3;
 
-/// Read the exact source partials; the kernel constructs its directed height jet.
-pub fn surface_jet(s: &SurfaceEval, uv: [f64; 2], normal: Vec3, leave: Vec3, order: usize) -> Option<Jet> {
+/// Read the exact source partials of an scx surface (on the pieces that start at `uv` where it
+/// is not smooth there); scx constructs its directed height jet
+/// (`scx_forms::fill::linkage::surface_jet`).
+pub fn surface_jet(s: &Surface, uv: [f64; 2], normal: Vec3, leave: Vec3, order: usize) -> Option<Jet> {
     if !(2..=MAX_CONTINUITY).contains(&order) {
         return None;
     }
-    solidcraft_kernel_services::form_fill::linkage::from_partials(&s.partials(uv[0], uv[1])?, normal, leave, order)
+    let v = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
+    scx_forms::fill::linkage::surface_jet(s, scx_num::vector2d::Point2::new(uv[0], uv[1]), [Approach::Above; 2], v(normal), v(leave), order)
 }
 
 #[cfg(test)]

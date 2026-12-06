@@ -3,36 +3,41 @@
 //! unchanged, or cut a body in two along the tool. Edges the split line ends on are cut in every
 //! face that uses them.
 //!
-//! A tool is a set of exact surface patches: schema 4 record surfaces, each over a parameter box,
-//! unbounded where the tool is (a plane, a face's surface extended). A plane is one patch, so is a
-//! face's surface; a sketch curve is one patch per segment swept along the direction (a line a
-//! plane strip, an arc swept square to its sketch a cylinder strip, any other segment its exact
-//! rational Bézier extruded), an open curve's ends continued by lines past the body. SMLib cuts
-//! the faces where the patches meet them ([`solidcraft_smlib::Brep::split_faces`]), its own
-//! intersection curves trimmed to each face, and slices a body with one patch
-//! ([`solidcraft_smlib::Brep::split_body`]); the history is SMLib's own.
+//! A tool is a set of scx surface patches: a plane, a face's surface (whole), or a sketch curve
+//! swept along a direction (`scx_boolean::curve_sweep::sweep`: a strip for each piece, an open
+//! curve's ends run on past the body). scx cuts the faces where the patches meet them
+//! (`scx_boolean::split_faces`), an unbounded patch as its surface and a bounded one as a sheet
+//! of one face (`scx_make::face`); a body is cut in two by the router's split
+//! ([`crate::split_body`], `scx_boolean::split`). The history is scx's changes.
 //!
 //! Which side of a tool a point is on is its offset along the normal of the nearest patch
-//! ([`ToolSide`]): each patch's surface is prepared once (its projection grid kept), never per
-//! point. Every patch's normal points to the tool's positive side: a plane's normal, a face's
-//! outward side, the left of a sketch curve (inside a closed one, counter-clockwise).
+//! ([`ToolSide`]). Every patch's normal points to the tool's positive side: a plane's normal, a
+//! face's outward side, the left of a sketch curve (inside a closed one, counter-clockwise).
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use scx_boolean::curve_sweep::{self as cs, Piece, SweepError, SweepRefusal, Swept};
+use scx_boolean::{BooleanError, BooleanRefusal, SplitRefusal, Tool};
+use scx_brep::{Entity, FaceId, FaceSide, Origin};
+use scx_curve::{Circle, Curve, Line};
+use scx_num::budget::Budget;
+use scx_num::extent1d::Extent1d;
+use scx_num::extent2d::Extent2d;
+use scx_num::extent3d::Extent3d;
+use scx_num::frame::{Frame, Sense};
+use scx_num::units::Length;
+use scx_num::vector2d::Point2;
+use scx_num::vector3d::{Point3, Vec3 as XVec3};
+use scx_nurbs::{Approach, KnotVector, NurbsCurve};
+use scx_surface::Surface;
 use solidcraft_geom::prelude::*;
-use std::f64::consts::TAU;
-
-use solidcore_record::brep::{self, Frame, Surface};
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
-use solidcraft_geom::Aabb3;
-use solidcraft_geom::brep::eval::{CurveEval, SurfaceEval};
-use solidcraft_geom::bspline::HPoint;
-use solidcraft_geom::tess::uv::Starts;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::body::Body;
-use crate::history::{EdgeOrigin, FaceOrigin, History};
-use crate::{KernelError, PathSeg, Result, guard, record};
+use crate::{KernelError, PathSeg, Result};
 
 /// What splits the faces: a plane, another body's face, sketch curves swept, or curves in space
-/// swept ([`solidcraft_kernel_api::SplitTool`] over solidcore's body).
+/// swept ([`solidcraft_kernel_api::SplitTool`] over the kernel's body).
 pub type SplitTool<'a> = solidcraft_kernel_api::SplitTool<'a, Body>;
 
 use solidcraft_kernel_api::SpaceSeg;
@@ -52,6 +57,7 @@ fn space_seg(s: &PathSeg) -> SpaceSeg {
 /// A 3D split curve's segments as the kernel's path segments (a Bézier span whose control points
 /// are not a valid span refused).
 fn path_segs(w: &SweptCurve) -> Result<Vec<PathSeg>> {
+    use solidcraft_geom::bspline::HPoint;
     w.segs
         .iter()
         .map(|s| match s {
@@ -73,13 +79,10 @@ const MAX_DIRECTION_SAMPLES: usize = 64;
 /// A split tool of 3D curves (`wires`, each its segments end to end) for the faces `faces` of
 /// `body`: each swept along `along`, or with none along the mean normal of the faces at the curve
 /// (at each of its sample points the normal at the nearest point of the nearest face,
-/// [`solidcore_ops::curve_sweep::sweep_direction`]). Refused: no curves, a curve with no segments
+/// [`scx_boolean::curve_sweep::sweep_direction`]). Refused: no curves, a curve with no segments
 /// or a point that is not finite, a zero direction, normals that cancel out, and a sweep that
-/// lies in the face's tangent plane, or within 1° of it, at every sample of a curve (the sheet
-/// would touch the face, or cross it too shallowly for where it crosses to be reliable,
-/// [`solidcore_ops::curve_sweep::ALONG_FACE`], for the curve's whole length).
+/// lies in the face's tangent plane, or within 1° of it, at every sample of a curve.
 pub fn curves3d_tool(body: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>, along: Option<Vec3>) -> Result<SplitTool<'static>> {
-    use solidcore_ops::curve_sweep::{self as cs, SweepRefusal};
     body.require_brep("split face")?;
     if wires.is_empty() {
         return Err(invalid("no 3D curves to split with"));
@@ -90,7 +93,7 @@ pub fn curves3d_tool(body: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>, alo
     if faces.is_empty() || faces.iter().any(|f| *f >= body.face_count()) {
         return Err(invalid("no such face"));
     }
-    let reach = reach_of(body).diagonal().max(1.0);
+    let reach = body.outline_bounds().diagonal().max(1.0) * 3.0;
     let tol = (body.size() * 1e-2).max(1e-6);
     let mut out = Vec::with_capacity(wires.len());
     for (i, segs) in wires.into_iter().enumerate() {
@@ -104,13 +107,13 @@ pub fn curves3d_tool(body: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>, alo
         }
         let step = pts.len().div_ceil(MAX_DIRECTION_SAMPLES).max(1);
         let picked: Vec<Vec3> = pts.iter().step_by(step).chain(pts.last()).copied().collect();
-        // Why a face the curve lies over has no normal there (a pole, an apex, material on both
-        // sides): kept to name the cause when no face gives a normal at all.
+        // Why a face the curve lies over has no normal there: kept to name the cause when no
+        // face gives a normal at all.
         let mut no_normal: Option<String> = None;
         let samples: Vec<cs::Sample> = picked
             .iter()
             .map(|p| cs::Sample {
-                at: a3(*p),
+                at: xp(*p),
                 feet: faces
                     .iter()
                     .filter_map(|f| {
@@ -122,12 +125,12 @@ pub fn curves3d_tool(body: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>, alo
                                 return None;
                             }
                         };
-                        Some((a3(foot), a3(normal)))
+                        Some(cs::Foot { at: xp(foot), normal: xv(normal) })
                     })
                     .collect(),
             })
             .collect();
-        let dir = cs::sweep_direction(&samples, along.map(a3)).map_err(|e| {
+        let dir = cs::sweep_direction(&samples, along.map(xv)).map_err(|e| {
             invalid(match e {
                 SweepRefusal::NoFace => match &no_normal {
                     Some(why) => format!(
@@ -139,14 +142,14 @@ pub fn curves3d_tool(body: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>, alo
                 },
                 SweepRefusal::NoDirection if along.is_some() => "the split direction must be a nonzero vector".to_string(),
                 SweepRefusal::NoDirection => format!("the faces' normals at 3D curve {n} cancel out: give a direction"),
-                SweepRefusal::AlongFace => {
-                    format!(
-                        "3D curve {n} would be swept along the face (tangent to it, or within 1° of that) for its whole length, so it cannot cut reliably across it"
-                    )
-                }
+                SweepRefusal::AlongFace => format!(
+                    "3D curve {n} would be swept along the face (tangent to it, or within 1° of that) for its whole length, so it cannot cut reliably across it"
+                ),
+                other => format!("3D curve {n} cannot be swept ({other:?})"),
             })
         })?;
-        out.push(SweptCurve { segs: segs.iter().map(space_seg).collect(), along: v3(dir) });
+        let d = dir.as_vec();
+        out.push(SweptCurve { segs: segs.iter().map(space_seg).collect(), along: Vec3::new(d.x, d.y, d.z) });
     }
     Ok(SplitTool::Curves3d { wires: out })
 }
@@ -161,91 +164,6 @@ fn chain_points(segs: &[PathSeg], tol: f64) -> Vec<Vec3> {
     pts
 }
 
-/// One 3D curve swept along its direction: a patch for each segment, unbounded along the sweep
-/// where its surface is (a line's plane, an arc's cylinder), and an open curve's ends continued
-/// along their tangents past `reach`. Each patch's normal points to the curve's left as the sweep
-/// sees it (the sweep crossed with the direction of travel).
-fn wire_patches(w: &SweptCurve, reach: &Aabb3) -> Result<Vec<Patch>> {
-    use solidcore_ops::curve_sweep as cs;
-    let given = path_segs(w)?;
-    let (Some(first), Some(last)) = (given.first(), given.last()) else { return Err(invalid("an empty 3D split curve")) };
-    if !given.iter().all(|s| s.start().is_finite() && s.end().is_finite()) {
-        return Err(invalid("3D split curves need finite segments"));
-    }
-    let dir = a3(w.along);
-    let (lo, hi) = (a3(reach.min), a3(reach.max));
-    let mut segs = given.clone();
-    let (mut lead, mut tail) = (None, None);
-    if !cs::closes(a3(first.start()), a3(last.end())) {
-        let no_tangent = || invalid("a 3D split curve with no tangent at an end");
-        // The directions of travel at the ends (an arc's turned by the sign of its angle).
-        let (_, t0) = first.along(0.0).ok_or_else(no_tangent)?;
-        let (_, t1) = last.along(1.0).ok_or_else(no_tangent)?;
-        let (s0, s1) = (first.start(), last.end());
-        // Each end runs on until it has passed the box across the sweep (the sheet holds only that
-        // part of its run): further for a tangent steep to the sweep.
-        let far = cs::reach_past(lo, hi, a3(s0)).max(cs::reach_past(lo, hi, a3(s1)));
-        let steep = || invalid("an end of the 3D split curve runs along the split direction");
-        let before = cs::run_on_across(a3(s0), a3(t0), dir, -far).map(v3).ok_or_else(steep)?;
-        let after = cs::run_on_across(a3(s1), a3(t1), dir, far).map(v3).ok_or_else(steep)?;
-        // An end line is lengthened; any other end gets a line added.
-        match segs.first_mut() {
-            Some(PathSeg::Line { a, .. }) => *a = before,
-            _ => lead = Some((before, s0)),
-        }
-        match segs.last_mut() {
-            Some(PathSeg::Line { b, .. }) => *b = after,
-            _ => tail = Some((s1, after)),
-        }
-    }
-    let mut out = Vec::new();
-    let line = |a: Vec3, b: Vec3, out: &mut Vec<Patch>| -> Result<()> {
-        let s = cs::line_strip(a3(a), a3(b), dir).ok_or_else(|| invalid("a line of the 3D curve runs along the split direction"))?;
-        // u along the sweep, v along the line: the normal sweep × line is the line's left.
-        out.push(Patch { surface: Surface::Plane { origin: s.origin, u_axis: s.u, v_axis: s.v }, domain: [ALL, [0.0, s.length]], flip: false });
-        Ok(())
-    };
-    let bezier = |ctrl: &[[f64; 4]], out: &mut Vec<Patch>| -> Result<()> {
-        let [low, high] = cs::extruded_rows(ctrl, dir, lo, hi).ok_or_else(|| invalid("a piece of the 3D curve runs along the split direction"))?;
-        let degree = ctrl.len().saturating_sub(1);
-        let knots = |d: usize| std::iter::repeat_n(0.0, d + 1).chain(std::iter::repeat_n(1.0, d + 1)).collect::<Vec<f64>>();
-        let surface = Surface::RationalSpline { u_knots: knots(1), v_knots: knots(degree), homogeneous: vec![low, high] };
-        out.push(Patch { surface, domain: [[0.0, 1.0], [0.0, 1.0]], flip: false });
-        Ok(())
-    };
-    if let Some((a, b)) = lead {
-        line(a, b, &mut out)?;
-    }
-    for s in &segs {
-        match *s {
-            PathSeg::Line { a, b } => line(a, b, &mut out)?,
-            PathSeg::Arc { a, center, axis, angle } => match cs::arc_strip(a3(a), a3(center), a3(axis), angle, dir) {
-                // About an axis along the sweep: its cylinder, the left inside it or outside.
-                Some(c) => {
-                    let surface = Surface::Cylinder { frame: Frame { origin: c.origin, x_axis: c.x, y_axis: c.y }, radius: c.radius };
-                    out.push(Patch { surface, domain: [c.angles, ALL], flip: c.left_inside });
-                }
-                None => {
-                    let pieces = cs::arc_beziers(a3(a), a3(center), a3(axis), angle)
-                        .ok_or_else(|| invalid("a 3D split arc needs a radius and a turn of at most one revolution"))?;
-                    for p in &pieces {
-                        bezier(p, &mut out)?;
-                    }
-                }
-            },
-            PathSeg::Curve { .. } | PathSeg::Bezier(_) => {
-                let b = s.space_bezier().ok_or_else(|| invalid("a piece of the 3D split curve does not evaluate"))?;
-                let ctrl: Vec<[f64; 4]> = b.ctrl().iter().map(|q| [q.x, q.y, q.z, q.w]).collect();
-                bezier(&ctrl, &mut out)?;
-            }
-        }
-    }
-    if let Some((a, b)) = tail {
-        line(a, b, &mut out)?;
-    }
-    Ok(out)
-}
-
 /// Most segments a sketch tool may hold.
 pub(crate) const MAX_SEGMENTS: usize = 4096;
 
@@ -253,94 +171,134 @@ fn invalid(what: impl Into<String>) -> KernelError {
     KernelError::Invalid(what.into())
 }
 
-fn failed(what: &str, e: impl crate::Cause) -> KernelError {
-    KernelError::smlib(format!("SMLib {what}"), e)
+fn xp(v: Vec3) -> Point3 {
+    Point3::new(v.x, v.y, v.z)
 }
 
-fn a3(v: Vec3) -> [f64; 3] {
-    [v.x, v.y, v.z]
+fn xv(v: Vec3) -> XVec3 {
+    XVec3::new(v.x, v.y, v.z)
 }
 
-fn v3(p: [f64; 3]) -> Vec3 {
-    Vec3::new(p[0], p[1], p[2])
+fn v3(p: Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
 }
 
-/// One piece of a tool: a record surface over `domain` (`±∞` where the tool runs on without
-/// end), `flip` when the tool's positive side is against the surface's normal.
+/// One piece of a tool: scx's swept surface over the part of its `u` and `v` the tool covers
+/// (`None`: without end), `flip` when the tool's positive side is against the surface's normal.
 #[derive(Clone, Debug)]
 struct Patch {
-    surface: Surface,
-    domain: [[f64; 2]; 2],
+    swept: Swept,
     flip: bool,
 }
 
-const ALL: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
-
 impl Patch {
-    fn frame(origin: Vec3, x: Vec3, y: Vec3) -> Frame {
-        Frame { origin: a3(origin), x_axis: a3(x), y_axis: a3(y) }
-    }
-
-    /// The patch with every unbounded range closed where it has passed all of `reach`: the
-    /// span of the box's corners in that parameter, which the surface is straight along (a
-    /// plane's two, a cylinder's or a cone's height).
-    fn bounded(&self, reach: &Aabb3) -> Result<Patch> {
-        let corners: Vec<Vec3> = (0..8)
-            .map(|k| {
-                let pick = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
-                Vec3::new(pick(1, reach.min.x, reach.max.x), pick(2, reach.min.y, reach.max.y), pick(4, reach.min.z, reach.max.z))
-            })
-            .collect();
-        // The parameters of a corner along the surface's straight directions.
-        let params = |c: Vec3| -> Option<[f64; 2]> {
-            match &self.surface {
-                Surface::Plane { origin, u_axis, v_axis } => {
-                    let (du, dv, r) = (v3(*u_axis), v3(*v_axis), c - v3(*origin));
-                    let (a, b, d) = (du.dot(du), du.dot(dv), dv.dot(dv));
-                    let det = a * d - b * b;
-                    (det.abs() > 0.0).then(|| [(d * du.dot(r) - b * dv.dot(r)) / det, (a * dv.dot(r) - b * du.dot(r)) / det])
-                }
-                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
-                    let z = v3(frame.x_axis).cross(v3(frame.y_axis));
-                    Some([0.0, (c - v3(frame.origin)).dot(z)])
-                }
-                _ => None,
-            }
-        };
-        let mut domain = self.domain;
-        for (k, range) in domain.iter_mut().enumerate() {
-            if range.iter().all(|x| x.is_finite()) {
-                continue;
-            }
-            let along: Option<Vec<f64>> = corners.iter().map(|c| params(*c).map(|p| p[k])).collect();
-            let along = along.ok_or_else(|| invalid("not supported yet: a split tool unbounded on this surface"))?;
-            let (lo, hi) = along.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
-            let pad = (hi - lo) * 0.05 + 1.0;
-            *range = [range[0].max(lo - pad), range[1].min(hi + pad)];
-            if !(range[0] < range[1]) {
-                // The tool ends before the body: an empty patch, which cuts nothing.
-                *range = [range[0], range[0]];
-            }
-        }
-        Ok(Patch { domain, ..self.clone() })
+    fn whole(surface: Surface, flip: bool) -> Patch {
+        Patch { swept: Swept { surface, u: None, v: None }, flip }
     }
 }
 
 /// A box past the body (by its own size), which every unbounded patch is cut to.
-fn reach_of(body: &Body) -> Aabb3 {
+fn reach_of(body: &Body) -> Result<Extent3d> {
     let b = body.outline_bounds();
     let pad = Vec3::new(1.0, 1.0, 1.0) * (b.diagonal() + 1.0);
-    Aabb3 { min: b.min - pad, max: b.max + pad }
+    let (lo, hi) = (b.min - pad, b.max + pad);
+    Extent3d::from_corners(xp(lo), xp(hi)).ok_or_else(|| invalid("the body has no finite box"))
+}
+
+/// A line from `a` to `b` as an scx piece.
+fn line_piece(a: Vec3, b: Vec3) -> Result<Piece> {
+    let line = Line::through(xp(a), xp(b)).map_err(|e| invalid(format!("a split line: {e}")))?;
+    Ok(Piece { curve: Curve::Line(line), span: Extent1d::new(0.0, 1.0).ok_or_else(|| invalid("a split line"))? })
+}
+
+/// An arc about `center` turning `angle` about `axis` from `start` as an scx piece.
+fn arc_piece(start: Vec3, center: Vec3, axis: Vec3, angle: f64) -> Result<Piece> {
+    let bad = || invalid("a split arc needs a radius and a turn of at most one revolution");
+    if !(angle.is_finite() && angle != 0.0 && angle.abs() <= std::f64::consts::TAU + 1e-12) {
+        return Err(bad());
+    }
+    let r = start - center;
+    let radius = r.len();
+    // Turned to run counter-clockwise about its frame's z.
+    let z = if angle > 0.0 { axis } else { -axis };
+    let frame = Frame::new(xp(center), xv(z), xv(r)).ok_or_else(bad)?;
+    let circle = Circle::new(frame, Length::from_mm(radius), Sense::Forward).map_err(|_| bad())?;
+    Ok(Piece { curve: Curve::Circle(circle), span: Extent1d::new(0.0, angle.abs()).ok_or_else(bad)? })
+}
+
+/// A rational Bézier in space (homogeneous control points) as an scx piece over `[0, 1]`.
+fn bezier_piece(ctrl: &[[f64; 4]]) -> Result<Piece> {
+    let bad = || invalid("a piece of the split curve does not evaluate");
+    let degree = ctrl.len().checked_sub(1).filter(|d| *d >= 1).ok_or_else(bad)?;
+    let knots: Vec<f64> = std::iter::repeat_n(0.0, degree + 1).chain(std::iter::repeat_n(1.0, degree + 1)).collect();
+    let kv = KnotVector::new(degree, knots).map_err(|_| bad())?;
+    let weighted: Vec<[f64; 3]> = ctrl.iter().map(|q| [q[0], q[1], q[2]]).collect();
+    let weights: Vec<f64> = ctrl.iter().map(|q| q[3]).collect();
+    let n = NurbsCurve::from_homogeneous(kv, weighted, weights).map_err(|_| bad())?;
+    Ok(Piece { curve: Curve::Nurbs(std::sync::Arc::new(n)), span: Extent1d::new(0.0, 1.0).ok_or_else(bad)? })
+}
+
+/// A sketch segment on `plane` as an scx piece.
+pub(crate) fn seg_piece(plane: &Plane, s: &Seg2) -> Result<Piece> {
+    let w = |q: Vec2| plane.to_world(q);
+    let hom = |pts: &[Vec2], wts: &[f64]| -> Vec<[f64; 4]> {
+        pts.iter()
+            .zip(wts)
+            .map(|(p, wt)| {
+                let q = w(*p);
+                [q.x * wt, q.y * wt, q.z * wt, *wt]
+            })
+            .collect()
+    };
+    match *s {
+        Seg2::Line { a, b } => line_piece(w(a), w(b)),
+        Seg2::Arc { center, radius, start, sweep } => {
+            if !(radius.is_finite() && radius > 0.0) {
+                return Err(invalid("a split arc needs a positive radius and a turn of at most one revolution"));
+            }
+            let n = plane.normal().normalized().ok_or_else(|| invalid("a sketch plane with no normal"))?;
+            let a = center + Vec2::new(start.cos(), start.sin()) * radius;
+            arc_piece(w(a), w(center), n, sweep)
+        }
+        Seg2::Cubic { p0, p1, p2, p3 } => bezier_piece(&hom(&[p0, p1, p2, p3], &[1.0; 4])),
+        Seg2::Conic { a, apex, b, w: wt } => bezier_piece(&hom(&[a, apex, b], &[1.0, wt, 1.0])),
+        Seg2::Bezier { n, p } => {
+            let pts = p.get(..=usize::from(n)).ok_or_else(|| invalid("Bézier degree"))?;
+            bezier_piece(&hom(pts, &vec![1.0; pts.len()]))
+        }
+    }
+}
+
+/// A path segment as an scx piece.
+fn path_piece(s: &PathSeg) -> Result<Piece> {
+    match s {
+        PathSeg::Line { a, b } => line_piece(*a, *b),
+        PathSeg::Arc { a, center, axis, angle } => arc_piece(*a, *center, *axis, *angle),
+        PathSeg::Curve { plane, seg } => seg_piece(plane, seg),
+        PathSeg::Bezier(b) => bezier_piece(&b.ctrl().iter().map(|q| [q.x, q.y, q.z, q.w]).collect::<Vec<_>>()),
+    }
+}
+
+/// A chain of pieces swept along `dir` across `reach`, as patches whose fronts are its left.
+fn swept_patches(pieces: &[Piece], dir: Vec3, reach: &Extent3d) -> Result<Vec<Patch>> {
+    let d = xv(dir).normalized().ok_or_else(|| invalid("the split direction must be a nonzero vector"))?;
+    let strips = cs::sweep(pieces, d, reach).map_err(|e| match e {
+        SweepError::Refused(SweepRefusal::AlongSweep(_)) => invalid("a piece of the split curve runs along the split direction"),
+        SweepError::Refused(SweepRefusal::EndAlongSweep(_)) => invalid("an end of the split curve runs along the split direction"),
+        SweepError::Refused(r) => invalid(format!("the split curve cannot be swept ({r:?})")),
+        SweepError::Unsupported(u) => {
+            crate::scx::gaps::unported(crate::scx::gaps::Gap::CurveSheetTools, format!("a split curve's sweep ({u:?})")).into()
+        }
+    })?;
+    Ok(strips.into_iter().map(|swept| Patch { swept, flip: false }).collect())
 }
 
 /// The tool as patches, one group for each field (a sketch tool: one for each curve).
-fn cutters(tool: &SplitTool, reach: &Aabb3) -> Result<Vec<Vec<Patch>>> {
+fn cutters(tool: &SplitTool, reach: &Extent3d) -> Result<Vec<Vec<Patch>>> {
     match tool {
         SplitTool::Plane(p) => {
-            let (x, y) = (p.x.normalized(), p.normal().cross(p.x).normalized());
-            let (Some(x), Some(y)) = (x, y) else { return Err(invalid("a split plane with no normal")) };
-            let surface = Surface::Plane { origin: a3(p.origin), u_axis: a3(x), v_axis: a3(y) };
-            Ok(vec![vec![Patch { surface, domain: [ALL, ALL], flip: false }]])
+            let frame = Frame::new(xp(p.origin), xv(p.normal()), xv(p.x)).ok_or_else(|| invalid("a split plane with no normal"))?;
+            Ok(vec![vec![Patch::whole(Surface::Plane(scx_surface::Plane::new(frame)), false)]])
         }
         SplitTool::Face { body, face } => Ok(vec![vec![face_patch(body, *face)?]]),
         SplitTool::Curves { plane, curves, along } => {
@@ -348,35 +306,44 @@ fn cutters(tool: &SplitTool, reach: &Aabb3) -> Result<Vec<Vec<Patch>>> {
             if curves.iter().map(Vec::len).sum::<usize>() > MAX_SEGMENTS {
                 return Err(invalid("too many split curves"));
             }
-            curves.iter().map(|c| curve_patches(plane, c, sweep, reach)).collect()
+            curves
+                .iter()
+                .map(|c| {
+                    if c.is_empty() {
+                        return Err(invalid("an empty split curve"));
+                    }
+                    let pieces = c.iter().map(|s| seg_piece(plane, s)).collect::<Result<Vec<_>>>()?;
+                    swept_patches(&pieces, sweep, reach)
+                })
+                .collect()
         }
         SplitTool::Curves3d { wires } => {
             if wires.iter().map(|w| w.segs.len()).sum::<usize>() > MAX_SEGMENTS {
                 return Err(invalid("too many split curves"));
             }
-            wires.iter().map(|w| wire_patches(w, reach)).collect()
+            wires
+                .iter()
+                .map(|w| {
+                    let segs = path_segs(w)?;
+                    if segs.is_empty() {
+                        return Err(invalid("an empty 3D split curve"));
+                    }
+                    let pieces = segs.iter().map(path_piece).collect::<Result<Vec<_>>>()?;
+                    swept_patches(&pieces, w.along, reach)
+                })
+                .collect()
         }
     }
 }
 
-/// The surface of face `face` of `body`, over its surface's whole parameter box (unbounded
-/// where the surface is), facing out of the body.
+/// The surface of face `face` of `body`, whole, facing out of the body.
 fn face_patch(body: &Body, face: usize) -> Result<Patch> {
     body.require_brep("a split tool")?;
-    let record = body.record();
-    let f = record.faces.get(face).ok_or_else(|| invalid(format!("the tool body has no face {face}")))?;
-    let forward = body.face_forward(face);
-    // The surface's own parameter box, unbounded where it is: of `surface` itself, not of its
-    // NURBS form (SMLib's cylinder is held on one, parameterised otherwise). A label (a round's
-    // definition, a ball patch) has no (u, v) of its own: its face's NURBS form is the surface,
-    // over its knot box, as a round's face was before it kept its definition.
-    let surface = match &f.surface {
-        Surface::Blend { .. } | Surface::Sweep { .. } | Surface::BallPatch { .. } => f.parameters(),
-        s => s,
-    };
-    let dom = SurfaceEval::new(surface).map_err(|e| invalid(format!("the split tool's surface: {e}")))?.domain();
-    let range = |k: usize| dom.range[k].map_or(ALL, |(a, b)| [a, b]);
-    Ok(Patch { surface: surface.clone(), domain: [range(0), range(1)], flip: !forward })
+    let id = body.face_id(face).map_err(|_| invalid(format!("the tool body has no face {face}")))?;
+    let f = body.scx()?.face(id).ok_or_else(|| invalid(format!("the tool body has no face {face}")))?;
+    // Material in front of the face: its outward side is against the surface's normal.
+    let flip = f.shell(FaceSide::Front).region().is_solid();
+    Ok(Patch::whole(f.surface().clone(), flip))
 }
 
 /// The unit sweep direction of a sketch tool, on the sketch normal's side (`None`: along the
@@ -391,168 +358,42 @@ fn sweep_of(plane: &Plane, along: Option<Vec3>) -> Result<Vec3> {
     Ok(if d.dot(n) < 0.0 { -d } else { d })
 }
 
-/// One sketch curve swept along `sweep`: a patch for each segment, unbounded along the sweep,
-/// and an open curve's ends continued along their tangents past `reach`. Each patch's normal
-/// points to the curve's left.
-fn curve_patches(plane: &Plane, segs: &[Seg2], sweep: Vec3, reach: &Aabb3) -> Result<Vec<Patch>> {
-    let (Some(first), Some(last)) = (segs.first(), segs.last()) else { return Err(invalid("an empty split curve")) };
-    let ok = |p: Vec2| p.x.is_finite() && p.y.is_finite();
-    if !segs.iter().all(|s| ok(s.start()) && ok(s.end())) {
-        return Err(invalid("split curves need finite segments"));
-    }
-    let closed = chain_closed(segs);
-    let far = reach.diagonal() + (plane.origin - (reach.min + reach.max) * 0.5).len();
-    let mut out = Vec::new();
-    let line = |a: Vec2, b: Vec2, out: &mut Vec<Patch>| -> Result<()> {
-        let (wa, wb) = (plane.to_world(a), plane.to_world(b));
-        let d = wb - wa;
-        let len = d.len();
-        let d = d.normalized().ok_or_else(|| invalid("a zero-length split line"))?;
-        // u along the sweep, v along the line: the normal sweep × line is the line's left.
-        let surface = Surface::Plane { origin: a3(wa), u_axis: a3(sweep), v_axis: a3(d) };
-        out.push(Patch { surface, domain: [ALL, [0.0, len]], flip: false });
-        Ok(())
-    };
-    // An open curve runs on along its end tangents: an end line lengthened, else a line added.
-    let mut segs = segs.to_vec();
-    let (mut lead, mut tail) = (None, None);
-    if !closed {
-        let t0 = first.start_tangent().normalized().ok_or_else(|| invalid("a split curve with no tangent"))?;
-        let t1 = last.end_tangent().normalized().ok_or_else(|| invalid("a split curve with no tangent"))?;
-        let (s0, s1) = (first.start(), last.end());
-        match segs.first_mut() {
-            Some(Seg2::Line { a, .. }) => *a = s0 - t0 * far,
-            _ => lead = Some((s0 - t0 * far, s0)),
-        }
-        match segs.last_mut() {
-            Some(Seg2::Line { b, .. }) => *b = s1 + t1 * far,
-            _ => tail = Some((s1, s1 + t1 * far)),
-        }
-    }
-    if let Some((a, b)) = lead {
-        line(a, b, &mut out)?;
-    }
-    let square = sweep.cross(plane.normal()).len() <= 1e-12;
-    for s in &segs {
-        match *s {
-            Seg2::Line { a, b } => line(a, b, &mut out)?,
-            Seg2::Arc { center, radius, start, sweep: turn } if square && radius.is_finite() && radius > 0.0 && turn.abs() <= TAU => {
-                // Angles about the sketch normal from the sketch's x; a counter-clockwise arc has
-                // its left inside, against the cylinder's outward normal.
-                let n = plane.normal().normalized().ok_or_else(|| invalid("a sketch plane with no normal"))?;
-                let surface = Surface::Cylinder { frame: Patch::frame(plane.to_world(center), plane.x, n.cross(plane.x)), radius };
-                let (lo, hi) = if turn >= 0.0 { (start, start + turn) } else { (start + turn, start) };
-                out.push(Patch { surface, domain: [[lo, hi], ALL], flip: turn > 0.0 });
-            }
-            ref s => {
-                for (pts, w) in beziers(s)? {
-                    out.push(extruded(plane, &pts, &w, sweep, reach)?);
-                }
-            }
-        }
-    }
-    if let Some((a, b)) = tail {
-        line(a, b, &mut out)?;
-    }
-    Ok(out)
-}
-
-/// A segment as rational Bézier pieces (control points and weights), exactly: an arc in pieces
-/// of a quarter turn at most.
-fn beziers(s: &Seg2) -> Result<Vec<(Vec<Vec2>, Vec<f64>)>> {
-    Ok(match *s {
-        Seg2::Line { a, b } => vec![(vec![a, b], vec![1.0; 2])],
-        Seg2::Arc { center, radius, start, sweep } => {
-            if !(radius.is_finite() && radius > 0.0 && sweep.is_finite() && sweep.abs() <= TAU && sweep != 0.0) {
-                return Err(invalid("a split arc needs a positive radius and a turn of at most one revolution"));
-            }
-            let n = (sweep.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0) as usize;
-            let h = sweep / (2 * n) as f64;
-            let at = |t: f64| center + Vec2::new(t.cos(), t.sin()) * radius;
-            (0..n)
-                .map(|i| {
-                    let t0 = start + 2.0 * h * i as f64;
-                    let apex = center + Vec2::new((t0 + h).cos(), (t0 + h).sin()) * (radius / h.cos());
-                    (vec![at(t0), apex, at(t0 + 2.0 * h)], vec![1.0, h.cos(), 1.0])
-                })
-                .collect()
-        }
-        Seg2::Cubic { p0, p1, p2, p3 } => vec![(vec![p0, p1, p2, p3], vec![1.0; 4])],
-        Seg2::Conic { a, apex, b, w } => vec![(vec![a, apex, b], vec![1.0, w, 1.0])],
-        Seg2::Bezier { n, p } => {
-            let pts = p.get(..=usize::from(n)).ok_or_else(|| invalid("Bézier degree"))?.to_vec();
-            let w = vec![1.0; pts.len()];
-            vec![(pts, w)]
-        }
-    })
-}
-
-/// A rational Bézier piece in `plane` swept along `sweep` across `reach`, exactly: a spline of
-/// degree one along the sweep (u) and the piece's along the curve (v), so its normal is the
-/// curve's left.
-fn extruded(plane: &Plane, pts: &[Vec2], w: &[f64], sweep: Vec3, reach: &Aabb3) -> Result<Patch> {
-    let n = plane.normal().normalized().ok_or_else(|| invalid("a sketch plane with no normal"))?;
-    // The sweep heights that take the sketch plane through the whole box.
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for k in 0..8 {
-        let pick = |bit: usize, a: f64, b: f64| if k & bit == 0 { a } else { b };
-        let c = Vec3::new(pick(1, reach.min.x, reach.max.x), pick(2, reach.min.y, reach.max.y), pick(4, reach.min.z, reach.max.z));
-        let h = (c - plane.origin).dot(n) / sweep.dot(n);
-        (lo, hi) = (lo.min(h), hi.max(h));
-    }
-    let degree = pts.len().saturating_sub(1);
-    let knots = |d: usize| std::iter::repeat_n(0.0, d + 1).chain(std::iter::repeat_n(1.0, d + 1)).collect::<Vec<f64>>();
-    let homogeneous: Vec<Vec<[f64; 4]>> = [lo, hi]
-        .iter()
-        .map(|h| {
-            pts.iter()
-                .zip(w)
-                .map(|(p, wt)| {
-                    let q = plane.to_world(*p) + sweep * *h;
-                    [q.x * wt, q.y * wt, q.z * wt, *wt]
-                })
-                .collect()
-        })
-        .collect();
-    let surface = Surface::RationalSpline { u_knots: knots(1), v_knots: knots(degree), homogeneous };
-    Ok(Patch { surface, domain: [[0.0, 1.0], [0.0, 1.0]], flip: false })
-}
-
-/// One patch ready to measure points against: its surface prepared once.
+/// One patch ready to measure points against.
 struct Measured {
-    eval: SurfaceEval,
-    starts: Starts,
-    domain: [[f64; 2]; 2],
+    swept: Swept,
     sign: f64,
 }
 
 impl Measured {
-    fn new(p: &Patch) -> Result<Measured> {
-        let eval = SurfaceEval::new(&p.surface).map_err(|e| invalid(format!("the split tool's surface: {e}")))?;
-        Ok(Measured { eval, starts: Starts::default(), domain: p.domain, sign: if p.flip { -1.0 } else { 1.0 } })
+    fn new(p: &Patch) -> Measured {
+        Measured { swept: p.swept.clone(), sign: if p.flip { -1.0 } else { 1.0 } }
     }
 
-    /// The nearest point of the patch to `p` (its parameters kept in the patch's box, a
+    /// The nearest point of the patch to `p` (its parameters kept in the patch's ranges, a
     /// periodic one taken round to it), and `p`'s offset along the patch's side there.
-    fn near(&self, p: Vec3) -> Option<(f64, f64)> {
-        let uv = self.eval.project_with(&self.starts, p, None, f64::INFINITY)?;
-        let period = self.eval.domain().period;
-        let mut q = [0.0; 2];
-        for k in 0..2 {
-            let [lo, hi] = self.domain[k];
-            let mut x = uv[k];
-            if let Some(t) = period[k] {
+    fn near(&self, p: Vec3, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<(f64, f64)> {
+        let s = &self.swept.surface;
+        let q = xp(p);
+        let uv = s.invert(q, None, None, budget, stop).ok()?.into_foot().at;
+        let domain = s.domain();
+        let fit = |x: f64, range: Option<Extent1d>, period: Option<f64>| -> f64 {
+            let Some(r) = range else { return x };
+            let (lo, hi) = (r.min(), r.max());
+            let mut x = x;
+            if let Some(t) = period.filter(|t| *t > 0.0) {
                 x = lo + (x - lo).rem_euclid(t);
                 // Past the end of a strip: whichever end is nearer round the turn.
                 if x > hi && x - hi > lo + t - x {
                     x -= t;
                 }
             }
-            q[k] = x.clamp(lo.min(hi), hi.max(lo));
-        }
-        let (at, su, sv) = self.eval.derivs(q[0], q[1])?;
-        let n = su.cross(sv).normalized()?;
-        Some(((p - at).len(), (p - at).dot(n) * self.sign))
+            x.clamp(lo, hi)
+        };
+        let at = Point2::new(fit(uv.x, self.swept.u, domain.u.period()), fit(uv.y, self.swept.v, domain.v.period()));
+        let foot = s.point(at);
+        let n = s.normal(at, [Approach::Above; 2])?;
+        let off = q - foot;
+        Some((off.length(), off.dot(n.as_vec()) * self.sign))
     }
 }
 
@@ -560,12 +401,16 @@ impl Measured {
 pub(crate) struct ToolSide(Vec<Measured>);
 
 impl ToolSide {
+    fn of_group(g: &[Patch]) -> ToolSide {
+        ToolSide(g.iter().map(Measured::new).collect())
+    }
+
     /// The side field of `tool` (one field: a sketch tool with one curve), its patches reaching
     /// past `near`.
     pub(crate) fn of(tool: &SplitTool, near: &Body) -> Result<ToolSide> {
-        let mut groups = cutters(tool, &reach_of(near))?;
+        let mut groups = cutters(tool, &reach_of(near)?)?;
         match (groups.pop(), groups.is_empty()) {
-            (Some(g), true) => Ok(ToolSide(g.iter().map(Measured::new).collect::<Result<_>>()?)),
+            (Some(g), true) => Ok(ToolSide::of_group(&g)),
             _ => Err(invalid("one tool at a time")),
         }
     }
@@ -573,7 +418,13 @@ impl ToolSide {
     /// The side of `p`: its sign says which, zero on the tool (NaN where it can't be told): the
     /// offset from the nearest patch along its side.
     pub(crate) fn at(&self, p: Vec3) -> f64 {
-        self.0.iter().filter_map(|m| m.near(p)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(f64::NAN, |(_, side)| side)
+        let mut budget = crate::scx::budget();
+        let stop = crate::scx::call_stop();
+        self.0
+            .iter()
+            .filter_map(|m| m.near(p, &mut budget, &stop))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(f64::NAN, |(_, side)| side)
     }
 }
 
@@ -610,18 +461,14 @@ pub struct PieceSides {
 }
 
 /// Which side of each field of `tool` each of the faces `faces` of `split` (a body `tool` split
-/// with [`split_faces`]) lies on: the tool's field at a point inside the face, on its surface and
-/// inside its trims (SMLib's `CalculateAnInternalPoint`). Each piece of a split face lies wholly
-/// on one side of every field, so one point says which; a face that lies on a field says nothing,
-/// and nor does any piece about a closed 3D curve that turns no one way about its sweep.
+/// with [`split_faces`](crate::split_faces)) lies on: the tool's field at a point inside the
+/// face (`scx_brep::Face::inner_point`). Each piece of a split face lies wholly on one side of
+/// every field, so one point says which; a face that lies on a field says nothing, and nor does
+/// any piece about a closed 3D curve that turns no one way about its sweep.
 pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Result<PieceSides> {
-    let fields: Vec<ToolSide> = cutters(tool, &reach_of(split))?
-        .iter()
-        .map(|g| g.iter().map(Measured::new).collect::<Result<Vec<_>>>().map(ToolSide))
-        .collect::<Result<_>>()?;
+    let fields: Vec<ToolSide> = cutters(tool, &reach_of(split)?)?.iter().map(|g| ToolSide::of_group(g)).collect();
     // Each patch's positive side is a sketch curve's left: inside a counter-clockwise loop,
-    // outside a clockwise one.
-    // `None`: which side is which cannot be told for any piece.
+    // outside a clockwise one. `None`: which side is which cannot be told for any piece.
     let kinds: Vec<(FieldKind, Option<bool>)> = match tool {
         SplitTool::Plane(_) => vec![(FieldKind::Plane, Some(true))],
         SplitTool::Face { .. } => vec![(FieldKind::Face, Some(true))],
@@ -629,27 +476,25 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
             .iter()
             .map(|c| {
                 if chain_closed(c) {
-                    (FieldKind::Loop, Some(solidcore_record::Loop2 { segs: c.clone() }.is_ccw()))
+                    (FieldKind::Loop, Some(solidcraft_values::Loop2 { segs: c.clone() }.is_ccw()))
                 } else {
                     (FieldKind::Curve, Some(true))
                 }
             })
             .collect(),
         // A closed 3D curve's left is inside where it turns counter-clockwise about its sweep;
-        // where it turns no one way (its view along the sweep crosses itself, or encloses
-        // nothing) no piece is called inside. Sampled to a thousandth of its length, whatever
-        // its size, so a small loop is still seen to turn.
+        // where it turns no one way no piece is called inside. Sampled to a thousandth of its
+        // length, whatever its size, so a small loop is still seen to turn.
         SplitTool::Curves3d { wires } => wires
             .iter()
             .map(|w| {
-                // A curve that does not convert has no points (its patches refuse it).
                 let segs = path_segs(w).unwrap_or_default();
                 let length: f64 = segs.iter().filter_map(PathSeg::length).sum();
                 let tol = (length * 1e-3).max(1e-9);
-                let pts: Vec<[f64; 3]> = chain_points(&segs, tol).into_iter().map(a3).collect();
+                let pts: Vec<Point3> = chain_points(&segs, tol).into_iter().map(xp).collect();
                 match (pts.first(), pts.last()) {
-                    (Some(a), Some(b)) if solidcore_ops::curve_sweep::closes(*a, *b) => {
-                        (FieldKind::Loop, solidcore_ops::curve_sweep::loop_turn(&pts, a3(w.along)))
+                    (Some(a), Some(b)) if cs::closes(*a, *b) => {
+                        (FieldKind::Loop, cs::loop_turn(&pts, xv(w.along)).map(|s| s == Sense::Forward))
                     }
                     _ => (FieldKind::Curve, Some(true)),
                 }
@@ -679,20 +524,11 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
     Ok(PieceSides { fields: kinds.into_iter().map(|(k, _)| k).collect(), sides })
 }
 
-/// A point inside each face of `body` (in its face order), on its surface and inside its trims
-/// (SMLib's `CalculateAnInternalPoint`); `None` for a face SMLib numbers outside the record.
+/// A point inside each face of `body` (in its face order), on its surface away from its
+/// boundary (`scx_brep::Face::inner_point`); `None` where scx finds none.
 pub(crate) fn inner_points(body: &Body) -> Result<Vec<Option<Vec3>>> {
-    let (sm, order) = crate::native::smlib_body_ordered(body)?;
-    let order = order.ok_or_else(|| KernelError::Failed("SMLib numbers the body's faces differently from its record".into()))?;
-    let points = sm.face_points().map_err(|e| KernelError::smlib("SMLib: a point inside each face", e))?;
-    let mut out = vec![None; body.face_count()];
-    for (i, p) in points.iter().enumerate() {
-        let face = if order.faces.is_empty() { i } else { order.faces.get(i).copied().unwrap_or(usize::MAX) };
-        if let Some(slot) = out.get_mut(face) {
-            *slot = Some(Vec3::new(p[0], p[1], p[2]));
-        }
-    }
-    Ok(out)
+    let b = body.scx()?;
+    Ok(b.faces().map(|f| f.inner_point().map(v3)).collect())
 }
 
 /// How many fields a tool is (a sketch tool: one per curve).
@@ -708,19 +544,12 @@ pub(crate) fn field_count(tool: &SplitTool) -> Result<usize> {
 /// and how many there are. Faces are in one region when they meet at an edge the tool does not
 /// run along; an edge along the tool (a split line) parts them.
 pub(crate) fn regions(split: &Body, tool: &SplitTool) -> Result<(Vec<usize>, usize)> {
-    let record = split.record();
-    let fields: Vec<ToolSide> = cutters(tool, &reach_of(split))?
-        .iter()
-        .map(|g| g.iter().map(Measured::new).collect::<Result<Vec<_>>>().map(ToolSide))
-        .collect::<Result<_>>()?;
+    let b = split.scx()?;
+    let ids: Vec<FaceId> = b.faces().map(|f| f.id()).collect();
+    let index = |f: FaceId| ids.binary_search(&f).ok();
+    let fields: Vec<ToolSide> = cutters(tool, &reach_of(split)?)?.iter().map(|g| ToolSide::of_group(g)).collect();
     let tol = (split.size() * 2e-3).max(1e-4);
-    let along = |e: &brep::Edge| -> bool {
-        let Ok(c) = CurveEval::new(e.parameters()) else { return false };
-        let [t0, t1] = e.interval;
-        let at: Vec<Vec3> = [0.25, 0.5, 0.75].iter().filter_map(|s| c.point(t0 + (t1 - t0) * s)).collect();
-        at.len() == 3 && fields.iter().any(|g| at.iter().all(|p| g.at(*p).abs() <= tol))
-    };
-    let n = record.faces.len();
+    let n = ids.len();
     let mut parent: Vec<usize> = (0..n).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while let Some(&p) = parent.get(i).filter(|p| **p != i) {
@@ -728,60 +557,31 @@ pub(crate) fn regions(split: &Body, tool: &SplitTool) -> Result<(Vec<usize>, usi
         }
         i
     }
-    for e in &record.edges {
-        if along(e) {
-            continue;
+    for e in b.edges() {
+        if let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() {
+            let (t0, t1) = (interval.min(), interval.max());
+            let at: Vec<Vec3> = [0.25, 0.5, 0.75].iter().map(|s| v3(curve.point(t0 + (t1 - t0) * s))).collect();
+            if fields.iter().any(|g| at.iter().all(|p| g.at(*p).abs() <= tol)) {
+                continue;
+            }
         }
-        let faces: Vec<usize> = e.uses.iter().map(|u| u.face as usize).collect();
+        let faces: Vec<usize> = e.uses().filter_map(|u| index(u.face().id())).collect();
         for pair in faces.windows(2) {
-            let (a, b) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
-            if let Some(slot) = parent.get_mut(a.max(b)) {
-                *slot = a.min(b);
+            let (a, c) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
+            if let Some(slot) = parent.get_mut(a.max(c)) {
+                *slot = a.min(c);
             }
         }
     }
-    let mut ids = std::collections::BTreeMap::new();
+    let mut seen = BTreeMap::new();
     let region: Vec<usize> = (0..n)
         .map(|i| {
             let r = root(&mut parent, i);
-            let next = ids.len();
-            *ids.entry(r).or_insert(next)
+            let next = seen.len();
+            *seen.entry(r).or_insert(next)
         })
         .collect();
-    Ok((region, ids.len()))
-}
-
-/// SMLib's surfaces of the tool's patches, in the tool's order, each reaching past `reach`.
-fn smlib_tools(groups: &[Vec<Patch>], reach: &Aabb3) -> Result<Vec<solidcraft_smlib::ssi::Surface>> {
-    let mut out = Vec::new();
-    for p in groups.iter().flatten() {
-        let b = p.bounded(reach)?;
-        if b.domain.iter().any(|r| !(r[0] < r[1])) {
-            continue;
-        }
-        out.push(solidcraft_smlib::ssi::Surface::from_record(&b.surface, b.domain).map_err(|e| failed("split tool", e))?);
-    }
-    Ok(out)
-}
-
-/// A result checked by SMLib and brought back with its history over `[body]`.
-pub(crate) fn brought_back(name: &str, body: &Body, ob: &solidcraft_smlib::history::Order, r: &solidcraft_smlib::Brep) -> Result<(Body, History)> {
-    let check = r.check(solidcraft_smlib::CheckLevel::All).map_err(|e| failed(name, e))?;
-    if !check.is_valid() {
-        return Err(failed(name, format!("SMLib's check refuses the result: {check}")));
-    }
-    let (out, or) = crate::native::body_from_smlib_ordered(r)?;
-    let or = or.ok_or_else(|| failed(name, "the result's record is numbered unlike SMLib's body"))?;
-    let h = r.history().map_err(|e| failed(name, e))?.history(std::slice::from_ref(ob), &or).map_err(|e| failed(name, e))?;
-    let out = out.with_color(body.color()).with_split_lines(body.split_lines().cloned());
-    Ok((out, h))
-}
-
-/// `body` in SMLib, tagged as operand 0, with its record's order.
-pub(crate) fn tagged(name: &str, body: &Body) -> Result<(solidcraft_smlib::Brep, solidcraft_smlib::history::Order)> {
-    let (sb, ob) = crate::native::smlib_body_ordered(body)?;
-    let ob = ob.ok_or_else(|| failed(name, "SMLib numbers the body's faces unlike its record"))?;
-    Ok((sb.tagged(0).map_err(|e| failed(name, e))?, ob))
+    Ok((region, seen.len()))
 }
 
 /// Split the given faces (indices in `body`'s face order) where the tool meets them, with the
@@ -818,6 +618,51 @@ pub(crate) fn split_any(body: &Body, faces: &[usize], tool: &SplitTool) -> Resul
     split(body, faces, tool).map(|(b, map, _)| (b, map))
 }
 
+/// A tool scx cuts faces with: a surface, or a sheet of one face that it owns.
+enum Cutter {
+    Surface(Surface),
+    Sheet(scx_brep::Brep, FaceId),
+}
+
+/// `p` as scx cuts with it: its surface where it runs on without end both ways, else the sheet
+/// of its face over its ranges, an unbounded range closed past `reach`.
+fn cutter(p: &Patch, reach: &Extent3d) -> Result<Option<Cutter>> {
+    let Swept { surface, u, v } = &p.swept;
+    if u.is_none() && v.is_none() {
+        return Ok(Some(Cutter::Surface(surface.clone())));
+    }
+    // The corners' parameters close an unbounded range: the surface runs straight that way.
+    let mut budget = crate::scx::budget();
+    let stop = crate::scx::call_stop();
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for c in reach.corners() {
+        let at = surface.invert(c, None, None, &mut budget, &stop).map_err(|e| KernelError::Failed(format!("scx split tool: {e}")))?.into_foot().at;
+        for (k, x) in [at.x, at.y].into_iter().enumerate() {
+            lo[k] = lo[k].min(x);
+            hi[k] = hi[k].max(x);
+        }
+    }
+    let close = |k: usize, r: &Option<Extent1d>| -> Option<(f64, f64)> {
+        match r {
+            Some(r) => Some((r.min(), r.max())),
+            None => {
+                let pad = (hi[k] - lo[k]) * 0.05 + 1.0;
+                Some((lo[k] - pad, hi[k] + pad))
+            }
+        }
+    };
+    let (Some((u0, u1)), Some((v0, v1))) = (close(0, u), close(1, v)) else { return Ok(None) };
+    if !(u0 < u1 && v0 < v1) {
+        // The tool ends before the body: it cuts nothing.
+        return Ok(None);
+    }
+    let bound = Extent2d::from_bounds(u0, v0, u1, v1).ok_or_else(|| invalid("a split tool's strip"))?;
+    let sheet = crate::scx::with_cx(|cx| scx_make::face(surface, &scx_make::Bound::Box(bound), cx))
+        .map_err(|e| crate::scx::gaps::unported(crate::scx::gaps::Gap::CurveSheetTools, format!("a split tool's strip as a sheet: {e}")))?;
+    Ok(Some(Cutter::Sheet(sheet.body, sheet.faces)))
+}
+
 /// The split, the body face each result face came from, and for each listed face how many faces
 /// it became besides itself.
 fn split(body: &Body, faces: &[usize], tool: &SplitTool) -> Result<(Body, Vec<usize>, Vec<usize>)> {
@@ -830,44 +675,83 @@ fn split(body: &Body, faces: &[usize], tool: &SplitTool) -> Result<(Body, Vec<us
     if faces.iter().enumerate().any(|(i, f)| faces.get(..i).is_some_and(|before| before.contains(f))) {
         return Err(invalid("a face is listed twice"));
     }
-    let reach = reach_of(body);
-    let tools = smlib_tools(&cutters(tool, &reach)?, &reach)?;
+    let held = body.scx_held()?;
+    let reach = reach_of(body)?;
+    let cutters: Vec<Cutter> =
+        cutters(tool, &reach)?.iter().flatten().map(|p| cutter(p, &reach)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
     let missed = || invalid("the tool does not cross the selected faces");
-    if tools.is_empty() {
+    if cutters.is_empty() {
         return Err(missed());
     }
-    guard(NAME, || {
-        let (sb, ob) = tagged(NAME, body)?;
-        let at: Vec<usize> = faces
-            .iter()
-            .map(|f| if ob.faces.is_empty() { Some(*f) } else { ob.faces.iter().position(|c| c == f) })
-            .collect::<Option<_>>()
-            .ok_or_else(|| failed(NAME, "a listed face is not in SMLib's body"))?;
-        let refs: Vec<&solidcraft_smlib::ssi::Surface> = tools.iter().collect();
-        let (r, made) = sb
-            .split_faces(&at, &refs)
-            .map_err(|e| if matches!(e, solidcraft_smlib::Error::ToolStopsShort) { stops_short(tool) } else { failed(NAME, e) })?
-            .ok_or_else(missed)?;
-        let (out, h) = brought_back(NAME, body, &ob, &r)?;
-        let map = h
-            .faces
-            .iter()
-            .map(|f| f.origins.iter().find_map(|o| if let FaceOrigin::Face { face, .. } = o { Some(*face) } else { None }))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| failed(NAME, "a face of the result comes from no face of the body"))?;
-        // The new edges, remembered so that export keeps the pieces apart.
-        let mut lines: Vec<Vec<Vec3>> = body.split_lines().map(|l| l.to_vec()).unwrap_or_default();
-        lines.extend(new_lines(&out, &h)?);
-        let mut out = out.with_split_lines(Some(std::sync::Arc::new(lines))).with_checked_history(Some(h), &record::counts(&[body]));
-        // An authored boundary: later rebuilds keep it.
-        out.regularization_protected = true;
-        Ok((out, map, made))
-    })
+    let tools: Vec<Tool<'_>> = cutters
+        .iter()
+        .map(|c| match c {
+            Cutter::Surface(s) => Tool::Surface(s),
+            Cutter::Sheet(b, f) => Tool::Sheet { sheet: b, facing: *f },
+        })
+        .collect();
+    let asked: Vec<FaceId> = faces.iter().map(|f| body.face_id(*f)).collect::<Result<_>>()?;
+    let done = crate::scx::with_cx(|cx| scx_boolean::split_faces(held.brep(), &asked, &tools, cx)).map_err(|e| match e {
+        BooleanError::Refused(BooleanRefusal::Split(SplitRefusal::ToolStopsShort { .. })) => stops_short(tool),
+        e => crate::smlib_boolean::boolean_error(NAME, &e),
+    })?;
+    // The body face each face of the result is, or is a piece of.
+    let c = &done.changes.faces;
+    let ids = held.ids();
+    let mut piece_of: BTreeMap<FaceId, FaceId> = BTreeMap::new();
+    for s in &c.split {
+        for p in &s.pieces {
+            piece_of.insert(*p, s.from);
+        }
+    }
+    let from = |f: FaceId| -> Option<usize> {
+        if let Some(g) = piece_of.get(&f) {
+            return ids.face_index(*g);
+        }
+        match c.origins(f) {
+            None => ids.face_index(f),
+            Some(o) => o.iter().find_map(|o| match *o {
+                Origin::Face(g) | Origin::Operand(_, Entity::Face(g)) => ids.face_index(g),
+                _ => None,
+            }),
+        }
+    };
+    let map = done
+        .body
+        .faces()
+        .map(|f| from(f.id()))
+        .collect::<Option<Vec<usize>>>()
+        .ok_or_else(|| KernelError::Failed("scx split face: a face of the result comes from no face of the body".into()))?;
+    let made = faces.iter().map(|f| map.iter().filter(|m| *m == f).count().saturating_sub(1)).collect();
+    // The new edges, remembered so that export keeps the pieces apart.
+    let mut lines: Vec<Vec<Vec3>> = body.split_lines().map(|l| l.to_vec()).unwrap_or_default();
+    let old_edges: BTreeSet<_> = ids.edges.iter().copied().collect();
+    for e in done.body.edges() {
+        if old_edges.contains(&e.id()) {
+            continue;
+        }
+        let Some(o) = done.changes.edges.origins(e.id()) else { continue };
+        if o.iter().any(|o| matches!(o, Origin::Edge(_) | Origin::Operand(_, Entity::Edge(_)))) {
+            continue;
+        }
+        if let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() {
+            let n = if matches!(curve, Curve::Line(_)) { 1 } else { 64 };
+            let (t0, t1) = (interval.min(), interval.max());
+            let pts: Vec<Vec3> = (0..=n).map(|k| v3(curve.point(t0 + (t1 - t0) * k as f64 / n as f64))).collect();
+            if pts.iter().all(|q| q.is_finite()) {
+                lines.push(pts);
+            }
+        }
+    }
+    let out = Body::held(crate::scx::made(done.body, &done.changes, &[held])?)
+        .with_color(body.color())
+        .with_split_lines(Some(std::sync::Arc::new(lines)));
+    Ok((out, map, made))
 }
 
 /// The refusal for a tool that runs into the faces and ends inside them, so it cuts nothing off.
-/// A face tool is already taken over its surface's whole extent ([`face_patch`]) and an open
-/// sketch curve past its ends, so extending them is no help.
+/// A face tool is already taken over its surface's whole extent and an open sketch curve past
+/// its ends, so extending them is no help.
 fn stops_short(tool: &SplitTool) -> KernelError {
     invalid(match tool {
         SplitTool::Face { .. } => "the tool face doesn't reach across the surface, even extended",
@@ -877,181 +761,47 @@ fn stops_short(tool: &SplitTool) -> KernelError {
     })
 }
 
-/// The edges of `split` that no edge of the body was before (its split lines), as polylines
-/// through their exact points.
-fn new_lines(split: &Body, h: &History) -> Result<Vec<Vec<Vec3>>> {
-    // The split's own record (solidcore's form of the body it made).
-    let record = split.kernel_record();
-    let mut out = Vec::new();
-    for (e, prov) in record.edges.iter().zip(&h.edges) {
-        if prov.origins.iter().any(|o| matches!(o, EdgeOrigin::Edge { .. })) {
-            continue;
-        }
-        let c = CurveEval::new(e.parameters()).map_err(|err| failed("split face", err))?;
-        let n = if matches!(e.curve, brep::Curve::Line { .. }) { 1 } else { 64 };
-        let [t0, t1] = e.interval;
-        let pts: Option<Vec<Vec3>> = (0..=n).map(|k| c.point(t0 + (t1 - t0) * k as f64 / n as f64)).collect();
-        if let Some(pts) = pts.filter(|p| p.iter().all(|q| q.is_finite())) {
-            out.push(pts);
-        }
-    }
-    Ok(out)
-}
-
-/// Split a body into the parts on either side of a tool: a plane, another face's surface
-/// (extended; a face of a surface body joined tangentially to others: their smooth sheet as it
-/// is, and where that does not cut the body into closed solids, the whole sheet as it is), or
-/// one sketch line swept along its direction. Every part is closed with the piece of the
-/// tool's surface inside the body; parts on the tool's back come first, each side's in
-/// face order. A body the tool misses comes back whole, and so does one it only nicks: a face
-/// that ends inside the body leaves no part that is a closed solid. Each part's history is over
-/// `[body]`: its faces the body's (or pieces of them), the section new.
-pub fn split_body(body: &Body, tool: &SplitTool) -> Result<Vec<Body>> {
-    let _span = solidcraft_profile::span("kernel", "split_body");
-    body.require_brep(SPLIT_BODY)?;
-    let SplitTool::Face { body: sheet, face } = tool else { return split_by(body, tool) };
-    let smooth = smooth_sheet(sheet, *face)?;
-    let parts = if smooth.len() > 1 {
-        split_by_sheet(body, sheet, *face, &smooth)?
-    } else {
-        match split_by(body, tool) {
-            Ok(p) if closed_solids(&p).unwrap_or(false) => p,
-            Ok(p) if sheet.is_surface() => match split_by_sheet(body, sheet, *face, &smooth) {
-                Ok(sheet_parts) if closed_solids(&sheet_parts).unwrap_or(false) => sheet_parts,
-                _ => p,
-            },
-            Err(e) if sheet.is_surface() => match split_by_sheet(body, sheet, *face, &smooth) {
-                Ok(sheet_parts) if closed_solids(&sheet_parts).unwrap_or(false) => sheet_parts,
-                _ => return Err(e),
-            },
-            Ok(p) => p,
-            Err(e) => return Err(e),
-        }
-    };
-    // The picked face and its smooth neighbours are the tool where they cut the body into closed
-    // solids. Where they do not (they end inside it, or miss it), the whole sheet the face
-    // belongs to is, across any crease between its faces (#17250): a loft between two spline
-    // curves meets itself at creases under a degree, and its picked face alone stops short.
-    let whole = whole_sheet(sheet, *face)?;
-    if whole.len() == smooth.len() || closed_solids(&parts)? {
-        return Ok(parts);
-    }
-    split_by_sheet(body, sheet, *face, &whole)
-}
-
-/// Split a body with faces of another body exactly as they are, bounded where they end and never
-/// extended (#9305): `faces` (in `sheet`'s face order) and `face` are the tool, and `face` gives
-/// the sides (parts on its back first, as [`split_body`]). The faces must join into one sheet:
-/// picks in separate pieces are refused. Faces that do not cut the body into closed solids (they
-/// end inside it, or miss it) are refused, so the body never comes back with a slit. Each part's history is over `[body]`.
-pub fn split_body_by_faces(body: &Body, sheet: &Body, face: usize, faces: &[usize]) -> Result<Vec<Body>> {
-    let _span = solidcraft_profile::span("kernel", "split_body_by_faces");
-    body.require_brep(SPLIT_BODY)?;
-    sheet.require_brep("a split tool")?;
-    let mut picked: Vec<usize> = faces.iter().copied().chain([face]).collect();
-    picked.sort_unstable();
-    picked.dedup();
-    if let Some(missing) = picked.iter().find(|f| **f >= sheet.face_count()) {
-        return Err(invalid(format!("the tool body has no face {missing}")));
-    }
-    let parts = split_by_sheet(body, sheet, face, &picked)?;
-    if !closed_solids(&parts)? {
-        return Err(invalid("the tool faces do not cut the body through"));
-    }
-    Ok(parts)
-}
-
-/// Split a body with every face of the surface body `sheet` exactly as it is, never extended,
-/// where that cuts it through (#13303): `face` gives the sides, as [`split_body_by_faces`].
-/// `None` when the sheet does not cut the body into closed solids (it misses it, or ends inside
-/// it): one of several surface bodies may cross only some of the pieces the others leave, and
-/// the body never comes back with a slit. Each part's history is over `[body]`.
-pub fn split_body_by_sheet_where_it_cuts(body: &Body, sheet: &Body, face: usize) -> Result<Option<Vec<Body>>> {
-    let _span = solidcraft_profile::span("kernel", "split_body_by_sheet_where_it_cuts");
-    body.require_brep(SPLIT_BODY)?;
-    sheet.require_brep("a split tool")?;
-    if !sheet.is_surface() {
-        return Err(invalid("a solid cannot split as a whole surface body"));
-    }
-    if face >= sheet.face_count() {
-        return Err(invalid(format!("the tool body has no face {face}")));
-    }
-    let faces: Vec<usize> = (0..sheet.face_count()).collect();
-    let parts = split_by_sheet(body, sheet, face, &faces)?;
-    Ok(closed_solids(&parts)?.then_some(parts))
-}
-
-/// Whether `parts` are two or more parts, each one closed manifold solid (SMLib's exact
-/// topological test): a split that cut the body through.
-fn closed_solids(parts: &[Body]) -> Result<bool> {
-    if parts.len() < 2 {
-        return Ok(false);
-    }
-    for part in parts {
-        if !part.smlib()?.is_manifold_solid().map_err(|e| failed(SPLIT_BODY, e))? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// [`split_body`] by `tool` as one surface: a plane, a face's surface extended, or one sketch
-/// line swept along its direction.
-fn split_by(body: &Body, tool: &SplitTool) -> Result<Vec<Body>> {
-    let reach = reach_of(body);
-    let groups = cutters(tool, &reach)?;
-    let [group] = groups.as_slice() else { return Err(invalid("a body is split by a plane or a face")) };
-    let [patch] = group.as_slice() else { return Err(invalid("a body is split by a plane, a face or one sketch line")) };
-    let Some(surface) = smlib_tools(std::slice::from_ref(group), &reach)?.pop() else {
-        return Ok(vec![crate::boolean_record::operand(body, 0, &record::counts(&[body]))]);
-    };
-    sliced(body, patch.flip, |sb| sb.split_body(&surface))
-}
-
 /// `tool`, a prism through the surface of `face` of `target` (run on past it), cut at that
 /// surface (extended) where it crosses it the way it does at `near`, a point of the face
 /// ([`split_at_facing_side`]: on a cylinder the half the face lies on, #20389), keeping the
-/// pieces that start at `start`: the planar faces square to
-/// `plane`'s normal at that height along it. Whether the start lies in air or inside the
-/// target's material does not matter, and a piece never passes the face.
+/// pieces that start at `start`: the planar faces square to `plane`'s normal at that height
+/// along it.
 ///
-/// The decision is the exact on-face test, made on the split itself: `Some(pieces)` when the
-/// profile's section lies wholly on the face (no kept piece has its own end cap at `far`, the
-/// section is not empty, and every edge of it lies on the face's surface and inside its trim,
-/// [`solidcore_ops::cap::edges_lie_on_face`]); those pieces are the result (empty: no piece
-/// starts at `start`). `None` when it does not, and the caller builds the body trim instead. It
-/// is not a failed attempt: one split is built, once, and answers both.
+/// The decision is the exact on-face test, made on the split itself
+/// (`scx_bodyq::cap::prism_part`): `Some(pieces)` when the profile's section lies wholly on the
+/// face; those pieces are the result (empty: no piece starts at `start`). `None` when it does
+/// not, and the caller builds the body trim instead.
 ///
 /// The two heights are told apart by a tolerance of the body's own, never more than a quarter of
 /// the distance between them.
 pub fn face_split_if_on_face(tool: &Body, target: &Body, face: usize, near: Vec3, plane: &Plane, start: f64, far: f64) -> Result<Option<Vec<Body>>> {
-    let target_form = target.ops_body().ok_or_else(|| invalid("the To object is not a solid body"))?;
-    let (ops_target, order) = &*target_form;
+    use scx_bodyq::{PlaneAt, PrismCut, PrismPart, prism_part};
+    let target_brep = target.scx().map_err(|_| invalid("the To object is not a solid body"))?;
+    let target_face = target.face_id(face)?;
     let n = plane.normal();
     let mut out = Vec::new();
     let travel = if far > start { n } else { n * -1.0 };
+    let cut = PrismCut { origin: xp(plane.origin), axis: xv(n), start: Length::from_mm(start), far: Length::from_mm(far) };
     for part in split_at_facing_side(tool, target, face, near, travel)? {
         let own = part.tolerance();
-        let cut = solidcore_ops::cap::PrismCut {
-            origin: a3(plane.origin),
-            normal: a3(n),
-            start,
-            far,
-            cap_tolerance: own.min(0.25 * (far - start).abs()),
-            section_tolerance: own.max(target.tolerance()),
-        };
-        let planar: Vec<_> = (0..part.face_count())
+        let coincidence = own.min(0.25 * (far - start).abs()).max(own.max(target.tolerance()).min(0.25 * (far - start).abs()));
+        let reach = part.size().max(target.size()).max(1e-9);
+        let near_tol = scx_bodyq::Near::new(Length::from_mm(coincidence), Length::from_mm(reach))
+            .map_err(|e| KernelError::Failed(format!("split prism: {e}")))?;
+        let planar: Vec<PlaneAt> = (0..part.face_count())
             .filter_map(|i| part.planar_face(i))
-            .map(|p| solidcore_ops::cap::PlanarFace { origin: a3(p.origin), normal: a3(p.normal()) })
+            .map(|p| PlaneAt { origin: xp(p.origin), normal: xv(p.normal()) })
             .collect();
-        let part_form = part.ops_body().ok_or_else(|| invalid("a piece of the prism is not a solid body"))?;
-        let (ops_part, part_order) = &*part_form;
-        match solidcore_ops::cap::prism_part(ops_target, order, face, ops_part, part_order, &planar, &section_edges(&part), &cut)
+        let part_brep = part.scx()?;
+        let section = section_edges(&part)?;
+        let mut budget = crate::scx::budget();
+        let stop = crate::scx::call_stop();
+        match prism_part(target_brep, target_face, part_brep, &planar, &section, &cut, &near_tol, &mut budget, &stop)
             .map_err(|e| KernelError::Failed(format!("split prism: {e}")))?
         {
-            solidcore_ops::cap::PrismPart::Dropped => {}
-            solidcore_ops::cap::PrismPart::ReachesPast => return Ok(None),
-            solidcore_ops::cap::PrismPart::Kept => out.push(part),
+            PrismPart::Dropped => {}
+            PrismPart::Kept => out.push(part),
+            _ => return Ok(None),
         }
     }
     Ok(Some(out))
@@ -1059,53 +809,51 @@ pub fn face_split_if_on_face(tool: &Body, target: &Body, face: usize, near: Vec3
 
 /// `tool`, a prism run along `travel`, cut at the surface of face `face` of `sheet` where it
 /// crosses that surface the way it does at `near` (a point of the face): the pieces, as
-/// [`split_body`] gives them. A cylinder, extended, meets a line along the travel twice, once on
-/// each half of it either side of its axis, and only the half the face's pick lies on ends the
-/// tool there (#20389): the tool is cut by that half, its long edges carried on tangentially
-/// along the travel (back the way it came where the tool leaves the cylinder at the pick, on
-/// ahead where it goes in), a smooth sheet a line along the travel crosses once at most; the
-/// sheet reaches past the tool every way. Every other surface (and a travel along the axis, or a
-/// pick on the cylinder's edge as seen along the travel) splits at the face's surface extended,
-/// as [`split_body`] does.
+/// [`crate::split_body`] gives them. A cylinder, extended, meets a line along the travel twice,
+/// once on each half of it either side of its axis, and only the half the face's pick lies on
+/// ends the tool there (#20389): the tool is cut by that half's trough
+/// (`scx_surface::facing_trough`), a smooth sheet a line along the travel crosses once at most.
+/// Every other surface (and a travel along the axis, or a pick on the cylinder's edge as seen
+/// along the travel) splits at the face's surface extended.
 pub fn split_at_facing_side(tool: &Body, sheet: &Body, face: usize, near: Vec3, travel: Vec3) -> Result<Vec<Body>> {
     let whole = SplitTool::Face { body: sheet, face };
-    let Some(crate::FaceSurface::Cylinder { origin, axis, radius }) = crate::face_surface(sheet, face) else {
-        return split_body(tool, &whole);
-    };
+    let sb = sheet.scx()?;
+    let Some(f) = sb.face(sheet.face_id(face)?) else { return crate::split_body(tool, &whole) };
+    let Surface::Cylinder(cyl) = f.surface() else { return crate::split_body(tool, &whole) };
     let b = tool.exact_bounds()?;
-    let Some(t) = solidcore_ops::facing_trough::facing_trough(a3(origin), a3(axis.vec()), radius, a3(near), a3(travel), a3(b.min), a3(b.max)) else {
-        return split_body(tool, &whole);
+    let Some(over) = Extent3d::from_corners(xp(b.min), xp(b.max)) else { return crate::split_body(tool, &whole) };
+    let Ok(t) = scx_surface::facing_trough(cyl, xp(near), xv(travel), &over, sb.resolution()) else {
+        return crate::split_body(tool, &whole);
     };
-    let v3 = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
-    let v2 = |[x, y]: [f64; 2]| Vec2::new(x, y);
     // The frame across the axis: x along the travel, its normal along the axis.
-    let plane = Plane { origin: v3(t.origin), x: v3(t.x), y: v3(t.y) };
+    let fr = t.frame();
+    let (o, x, y) = (fr.origin(), fr.x().as_vec(), fr.y().as_vec());
+    let plane = Plane { origin: Vec3::new(o.x, o.y, o.z), x: Vec3::new(x.x, x.y, x.z), y: Vec3::new(y.x, y.y, y.z) };
+    let v2 = |p: Point2| Vec2::new(p.x, p.y);
     let chain = vec![
-        Seg2::Line { a: v2(t.wing_top), b: v2(t.top) },
-        Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: t.radius, start: t.start, sweep: t.sweep },
-        Seg2::Line { a: v2(t.bottom), b: v2(t.wing_bottom) },
+        Seg2::Line { a: v2(t.wing_top()), b: v2(t.top()) },
+        Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: t.radius().mm(), start: scx_surface::Trough::START, sweep: t.sweep() },
+        Seg2::Line { a: v2(t.bottom()), b: v2(t.wing_bottom()) },
     ];
-    let trough = crate::extrude_sheet(&plane, &[chain], -t.reach, t.reach)?;
+    let reach = t.reach().mm();
+    let trough = crate::extrude_sheet(&plane, &[chain], -reach, reach)?;
     // Named by its round face: were the sheet not taken whole, that face's surface extended
     // is the whole cylinder again, never a plane of the sheet.
-    let round = (0..trough.face_count())
-        .find(|&f| matches!(crate::face_surface(&trough, f), Some(crate::FaceSurface::Cylinder { .. })))
+    let tb = trough.scx()?;
+    let round = tb
+        .faces()
+        .position(|f| matches!(f.surface(), Surface::Cylinder(_)))
         .ok_or_else(|| invalid("the sheet across the round has no round face"))?;
-    split_body(tool, &SplitTool::Face { body: &trough, face: round })
+    crate::split_body(tool, &SplitTool::Face { body: &trough, face: round })
 }
 
 /// `tool`, a prism run on past the surface of `face` of `target`, cut at that surface carried on
-/// past the face's edges (a plane without end, a cylinder, cone, sphere or torus along its
-/// surface), keeping the pieces that start at `start`: no on-face test, as the whole profile ends
-/// on the extended surface. `None` when a kept piece still has its end cap at `far`: the
-/// surface does not cross the prism's path over some of the profile (a cone's apex side, a plane
-/// running along the path), so that part has no end.
-///
-/// The two heights are told apart by the body's own tolerance, never more than a quarter of the
-/// distance between them, as in [`face_split_if_on_face`].
+/// past the face's edges, keeping the pieces that start at `start`: no on-face test, as the
+/// whole profile ends on the extended surface. `None` when a kept piece still has its end cap at
+/// `far`: the surface does not cross the prism's path over some of the profile.
 pub fn face_split_extended(tool: &Body, target: &Body, face: usize, plane: &Plane, start: f64, far: f64) -> Result<Option<Vec<Body>>> {
     let mut out = Vec::new();
-    for part in split_body(tool, &SplitTool::Face { body: target, face })? {
+    for part in crate::split_body(tool, &SplitTool::Face { body: target, face })? {
         if !has_cap_at(&part, plane, start, far - start) {
             continue;
         }
@@ -1119,161 +867,37 @@ pub fn face_split_extended(tool: &Body, target: &Body, face: usize, plane: &Plan
 
 /// Whether `body` has a planar face square to `plane`'s normal at `height` along it (a prism's
 /// cap there), by the body's own tolerance never over a quarter of `span`
-/// ([`solidcore_ops::cap::is_square_plane_at_height`]).
+/// (`scx_bodyq::cap::is_square_plane_at_height`).
 pub fn has_cap_at(body: &Body, plane: &Plane, height: f64, span: f64) -> bool {
+    use scx_bodyq::{PlaneAt, is_square_plane_at_height};
     let tol = body.tolerance().min(0.25 * span.abs());
-    let n = a3(plane.normal());
-    (0..body.face_count())
-        .filter_map(|i| body.planar_face(i))
-        .any(|p| solidcore_ops::cap::is_square_plane_at_height(a3(p.origin), a3(p.normal()), a3(plane.origin), n, height, tol))
+    let Ok(near) = scx_bodyq::Near::new(Length::from_mm(tol.max(0.0)), Length::from_mm(body.size().max(1e-9))) else { return false };
+    let n = xv(plane.normal());
+    (0..body.face_count()).filter_map(|i| body.planar_face(i)).any(|p| {
+        let at = PlaneAt { origin: xp(p.origin), normal: xv(p.normal()) };
+        is_square_plane_at_height(&at, xp(plane.origin), n, Length::from_mm(height), &near).unwrap_or(false)
+    })
 }
 
-/// The record edges of the section a split made (the faces with no origin in the body it
-/// split).
-fn section_edges(part: &Body) -> Vec<usize> {
-    let Some(history) = part.history() else { return Vec::new() };
-    let record = part.record();
-    let mut edges = std::collections::BTreeSet::new();
+/// The edges of the section a split made: those of the faces with no origin in the body it
+/// split.
+fn section_edges(part: &Body) -> Result<Vec<scx_brep::EdgeId>> {
+    let Some(history) = part.history() else { return Ok(Vec::new()) };
+    let b = part.scx()?;
+    let mut edges = BTreeSet::new();
     for (face, prov) in history.faces.iter().enumerate() {
         if !prov.origins.is_empty() {
             continue;
         }
-        for l in record.faces.get(face).map(|f| f.loops.as_slice()).unwrap_or_default() {
-            if let brep::Loop::Edges { edges: used } = l {
-                edges.extend(used.iter().map(|e| e.edge as usize));
-            }
-        }
+        let Some(f) = part.face_id(face).ok().and_then(|id| b.face(id)) else { continue };
+        edges.extend(f.uses().map(|u| u.edge().id()));
     }
-    edges.into_iter().collect()
-}
-
-const SPLIT_BODY: &str = "split body";
-
-/// `body` cut in two by `cut` (SMLib's slice of its tagged copy, giving the parts behind and in
-/// front of the tool's surface), the parts in the tool's order of sides (`flip`: the tool's side
-/// is its surface's back), each solid of a part its own body. The body whole where the tool
-/// cuts nothing.
-fn sliced(
-    body: &Body,
-    flip: bool,
-    cut: impl FnOnce(&solidcraft_smlib::Brep) -> solidcraft_smlib::Result<Option<(solidcraft_smlib::Brep, solidcraft_smlib::Brep)>>,
-) -> Result<Vec<Body>> {
-    let counts = record::counts(&[body]);
-    let whole = || crate::boolean_record::operand(body, 0, &counts);
-    guard(SPLIT_BODY, || {
-        let (sb, ob) = tagged(SPLIT_BODY, body)?;
-        let Some((back, front)) = cut(&sb).map_err(|e| failed(SPLIT_BODY, e))? else { return Ok(vec![whole()]) };
-        // SMLib's sides are the surface's; the tool's are the face's.
-        let sides = if flip { [front, back] } else { [back, front] };
-        let (mut parts, mut cut) = (Vec::new(), false);
-        for side in &sides {
-            let (part, h) = brought_back(SPLIT_BODY, body, &ob, side)?;
-            // The section comes from no face of the body.
-            cut |= h.faces.iter().any(|f| f.origins.is_empty());
-            let part = part.with_checked_history(Some(h), &counts);
-            let lumps = part.lumps()?;
-            if lumps.len() < 2 {
-                parts.push(part);
-                continue;
-            }
-            for lump in lumps {
-                let h = crate::boolean_record::through(&lump, 0, part.history());
-                parts.push(lump.with_checked_history(h, &counts));
-            }
-        }
-        Ok(if cut { parts } else { vec![whole()] })
-    })
-}
-
-/// The faces of the surface body `sheet` joined to its face `face` tangentially, through edges
-/// along which the faces' normals agree all along ([`crate::tangent_edge`], within the one angle
-/// for smooth, [`crate::smooth_edges::ANGLE`]), and through those faces' tangent neighbours in
-/// turn: the smooth surface the face is part of, in face order. Only `face` for a closed body
-/// (a solid's face splits with its own surface extended).
-fn smooth_sheet(sheet: &Body, face: usize) -> Result<Vec<usize>> {
-    sheet.require_brep("a split tool")?;
-    let r = sheet.record();
-    if r.faces.get(face).is_none() {
-        return Err(invalid(format!("the tool body has no face {face}")));
-    }
-    if !r.edges.iter().any(|e| e.uses.len() == 1) {
-        return Ok(vec![face]);
-    }
-    let sides = crate::surfaces::face_sides(r);
-    let sign = |f: usize| sides.get(f).map(|forward| if *forward { 1.0 } else { -1.0 });
-    let mut joined = std::collections::BTreeSet::from([face]);
-    let mut todo = vec![face];
-    while let Some(f) = todo.pop() {
-        let Some(this) = r.faces.get(f) else { continue };
-        for l in &this.loops {
-            let brep::Loop::Edges { edges } = l else { continue };
-            for u in edges {
-                let e = u.edge as usize;
-                let Some([a, b]) = r.edges.get(e).map(|edge| edge.uses.as_slice()) else { continue };
-                let g = if a.face as usize == f { b.face } else { a.face } as usize;
-                if g == f || joined.contains(&g) {
-                    continue;
-                }
-                if crate::tangent_edge::tangent_all_along(r, sign, e, crate::smooth_edges::ANGLE)? {
-                    joined.insert(g);
-                    todo.push(g);
-                }
-            }
-        }
-    }
-    Ok(joined.into_iter().collect())
-}
-
-/// The faces of the surface body `sheet` joined to its face `face`, edge to edge, and through
-/// those faces' neighbours in turn: the whole sheet the face is part of, in face order, however
-/// its faces meet (smoothly or at a crease, #17250). Only `face` for a closed body.
-fn whole_sheet(sheet: &Body, face: usize) -> Result<Vec<usize>> {
-    sheet.require_brep("a split tool")?;
-    let r = sheet.record();
-    if r.faces.get(face).is_none() {
-        return Err(invalid(format!("the tool body has no face {face}")));
-    }
-    if !r.edges.iter().any(|e| e.uses.len() == 1) {
-        return Ok(vec![face]);
-    }
-    let mut joined = std::collections::BTreeSet::from([face]);
-    let mut todo = vec![face];
-    while let Some(f) = todo.pop() {
-        let Some(this) = r.faces.get(f) else { continue };
-        for l in &this.loops {
-            let brep::Loop::Edges { edges } = l else { continue };
-            for u in edges {
-                let Some([a, b]) = r.edges.get(u.edge as usize).map(|edge| edge.uses.as_slice()) else { continue };
-                let g = if a.face as usize == f { b.face } else { a.face } as usize;
-                if joined.insert(g) {
-                    todo.push(g);
-                }
-            }
-        }
-    }
-    Ok(joined.into_iter().collect())
-}
-
-/// `body` cut in two by the faces `faces` of the surface body `sheet` as they are (a smooth sheet
-/// of several faces, or a whole one, bounded where they end), its sides those of `sheet`'s face
-/// `face`: SMLib's slice by the sheet ([`solidcraft_smlib::Brep::split_body_by_sheet`]). A sheet that does not
-/// cross the body cuts nothing.
-fn split_by_sheet(body: &Body, sheet: &Body, face: usize, faces: &[usize]) -> Result<Vec<Body>> {
-    let picked: Vec<(usize, bool)> = faces.iter().map(|f| (*f, false)).collect();
-    let c = crate::surfaces::Parts::of(sheet.record(), &picked)?.canonical()?;
-    let at = c.faces.iter().position(|p| faces.get(*p) == Some(&face)).ok_or_else(|| failed(SPLIT_BODY, "the tool face is not in its sheet"))?;
-    let (tool, order) = crate::native::smlib_record_ordered(&c.brep)?;
-    let order = order.ok_or_else(|| failed(SPLIT_BODY, "SMLib numbers the tool sheet's faces unlike its record"))?;
-    // SMLib's face `i` is the record's `order.faces[i]` (the same where none is given).
-    let k = if order.faces.is_empty() { Some(at) } else { order.faces.iter().position(|f| *f == at) };
-    let k = k.ok_or_else(|| failed(SPLIT_BODY, "the tool face has no SMLib face"))?;
-    // SMLib's import gives each tool face its record's side in its surface.
-    sliced(body, false, |sb| sb.split_body_by_sheet(&tool, k))
+    Ok(edges.into_iter().collect())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{box_solid, cylinder, measure, split_faces};
+    use crate::{box_solid, cylinder, measure, split_body, split_body_by_faces, split_body_by_sheet_where_it_cuts, split_faces};
 
     fn rel(a: f64, b: f64) -> f64 {
         (a - b).abs() / b.abs().max(1e-9)
@@ -1330,8 +954,8 @@ mod tests {
         assert_eq!(round_trip_faces(&cs), round_trip_faces(&c) + 1);
         // Without the record (no operation drops it: only Split Face's own removal, which
         // rebuilds without the split) the pieces are incidental: the file has what the body
-        // has, and the next operation joins them as it joins any pieces on one surface (SMLib's
-        // booleans at their end, the local modifiers through the heal).
+        // has, and the next operation joins them as it joins any pieces on one surface (the
+        // local modifiers through the heal).
         let unrecorded = s.clone().with_split_lines(None);
         assert_eq!(round_trip_faces(&unrecorded), unrecorded.face_count());
         let joined = crate::boolean_record::healed(&unrecorded).unwrap();
@@ -1490,7 +1114,7 @@ mod tests {
         let cube = crate::box_solid(Vec3::new(18.0, -2.0, 7.0), Vec3::new(22.0, 2.0, 11.0)).unwrap();
         let parts = split_body(&cube, &SplitTool::Face { body: &wall, face: 0 }).unwrap();
         assert_eq!(parts.len(), 2, "parts: {:?}", parts.len());
-        assert!(closed_solids(&parts).unwrap());
+        assert!(parts.iter().all(|b| b.validity().is_empty()));
     }
 
     /// A face of a creased sheet that cuts the body through on its own keeps cutting alone: a flat
@@ -1531,7 +1155,7 @@ mod tests {
             let parts = split_body_by_faces(&cube, &sheet, face, &faces).unwrap();
             let v = volumes(&parts);
             assert!(v.len() == 2 && rel(v[0], 437.5) < 1e-9 && rel(v[1], 562.5) < 1e-9, "{face} {faces:?}: {v:?}");
-            assert!(parts.iter().all(|b| b.smlib().unwrap().is_manifold_solid().unwrap()));
+            assert!(parts.iter().all(|b| b.validity().is_empty()));
         }
         let e = split_body_by_faces(&cube, &sheet, first, &[]).unwrap_err().to_string();
         assert!(e.contains("do not cut the body through"), "{e}");
@@ -1551,7 +1175,7 @@ mod tests {
         let parts = split_body_by_sheet_where_it_cuts(&cube, &bent, 0).unwrap().unwrap();
         let v = volumes(&parts);
         assert!(v.len() == 2 && rel(v[0], 437.5) < 1e-9 && rel(v[1], 562.5) < 1e-9, "{v:?}");
-        assert!(parts.iter().all(|b| b.smlib().unwrap().is_manifold_solid().unwrap()));
+        assert!(parts.iter().all(|b| b.validity().is_empty()));
         for line in [Seg2::Line { a: p(-3.0, 5.0), b: p(5.0, 5.0) }, Seg2::Line { a: p(-3.0, 20.0), b: p(13.0, 20.0) }] {
             let sheet = crate::extrude_sheet(&Plane::XY, &[vec![line]], -5.0, 15.0).unwrap();
             assert!(split_body_by_sheet_where_it_cuts(&cube, &sheet, 0).unwrap().is_none());
@@ -1597,7 +1221,7 @@ mod tests {
         assert_eq!(v.len(), 2, "{v:?}");
         // The part under the sheet is the smaller: 485.725 of 1000.
         assert!(rel(v[0], under) < 1e-6 && rel(v[1], 1000.0 - under) < 1e-6, "{v:?} vs {under}");
-        assert!(closed_solids(&parts).unwrap(), "{v:?}");
+        assert!(parts.iter().all(|b| b.validity().is_empty()), "{v:?}");
     }
 
     fn volumes(parts: &[Body]) -> Vec<f64> {
@@ -1657,7 +1281,7 @@ mod tests {
         let round_of = |b: &Body, r: f64| {
             let z = 5.0 - (r * r - 2.5f64 * 2.5).sqrt();
             let i = b.face_at(Vec3::new(17.5, 0.0, z), 1e-6).unwrap();
-            assert!(matches!(b.record().faces[i].surface, Surface::Blend { .. }), "face {i} of the r {r} round keeps its definition");
+            assert!(matches!(b.scx().unwrap().face(b.face_id(i).unwrap()).unwrap().surface(), scx_surface::Surface::Procedural(_)), "face {i} of the r {r} round keeps its definition");
             i
         };
         for (b, r) in [(&rounded, 5.0), (&shelled, 3.0)] {
@@ -1712,8 +1336,7 @@ mod tests {
         let quarter = std::f64::consts::PI * 36.0 / 4.0;
         // (Face areas come from meshes.)
         assert!(rel(tops[0], quarter) < 1e-3 && rel(tops[1], 200.0 - quarter) < 1e-3, "{tops:?}");
-        let record = s.record();
-        assert!(record.edges.iter().any(|e| matches!(e.curve, brep::Curve::Circle { .. } | brep::Curve::RationalSpline { .. })));
+        assert!(s.scx().unwrap().edges().any(|e| matches!(e.shape(), scx_brep::EdgeShape::Curve { curve: Curve::Circle(_) | Curve::Nurbs(_), .. })));
         // A listed face the tool misses is named: the plane z = 10 crosses the sides, not the top.
         let mid = Plane { origin: Vec3::new(0.0, 0.0, 10.0), ..Plane::XY };
         let side = b.faces(0.01).unwrap().iter().position(|f| (f.centroid.x - 10.0).abs() < 1e-6).unwrap();
@@ -1801,7 +1424,7 @@ mod tests {
     /// (both forward and reversed outlines must cut the same 4 mm recess instead of filling it).
     #[test]
     fn offset_face_keeps_split_pocket_regardless_of_spline_outline_direction() {
-        use solidcore_record::{Loop2, Region2};
+        use solidcraft_values::{Loop2, Region2};
         use std::f64::consts::TAU;
 
         // Unit checks for `on_split_line` across joined/merged recorded split lines.

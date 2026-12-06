@@ -599,8 +599,9 @@ pub(super) fn restore_fixed_profile_handles(app: &mut SolveApp) {
         // Profile.preview has one mesh vertex per logical control. Restore the
         // same derived geometry for rendering and ray tests, not just markers.
         let mesh = &mut surface.mesh;
-        if let Ok(normals) = solidcraft_kernel::services::form_subdivision::vertex_normals(&mesh.positions, mesh.triangle_indices()) {
-            mesh.normals = normals;
+        let points: Vec<_> = mesh.positions.iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect();
+        if let Ok(normals) = solidcraft_kernel::services::form_subdivision::vertex_normals(&points, mesh.triangle_indices()) {
+            mesh.normals = normals.into_iter().map(|n| Vec3::new(n.x, n.y, n.z)).collect();
         }
         surface.index = solidcraft_engine::geom::MeshIndex::new(mesh);
         app.forms_prototype.uploaded = 0;
@@ -888,7 +889,9 @@ pub(super) fn try_install_for_test(app: &mut SolveApp) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_engine::geom::tess::from_kernel;
+    fn from_kernel(p: scx_num::vector3d::Point3) -> Vec3 {
+        Vec3::new(p.x, p.y, p.z)
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -941,7 +944,7 @@ mod tests {
     #[test]
     fn accepted_native_face_query_qualifies_all_eight_primitive_families() {
         use super::super::face_pick::{Answer, CaptureError, Owner, Query};
-        use solidcraft_engine::{doc::forms::Definition, geom::brep::eval::SurfaceEval, geom::subdivision::primitives::Parameters};
+        use solidcraft_engine::{doc::forms::Definition, geom::subdivision::primitives::Parameters};
 
         for kind in ["box", "plane", "quadball", "sphere", "cylinder", "torus", "tube", "pipe"] {
             let parameters = Parameters { kind: kind.into(), dimensions: [10.0; 3], segments: [4, 4, 2], radii: [5.0, 2.0], ..Default::default() };
@@ -969,16 +972,16 @@ mod tests {
             assert!(query.is_current(&app));
             let prepared = query.prepare().unwrap();
             let exact = selection_geometry(&app).unwrap();
-            let faces = &exact.body.record().faces;
+            let faces = exact.body.face_count();
             let mut found = 0;
-            for (native, face) in faces.iter().enumerate().step_by(faces.len().div_ceil(16).max(1)) {
-                let [[u0, u1], [v0, v1]] = face.domain;
-                let chart = SurfaceEval::new(face.parameters()).unwrap();
-                let Some(p) = chart.partials(u0 + 0.37 * (u1 - u0), v0 + 0.63 * (v1 - v0)) else { continue };
-                let Some(normal) = p[1][0].cross(p[0][1]).normalized() else { continue };
+            for native in (0..faces).step_by(faces.div_ceil(16).max(1)) {
+                let [[u0, u1], [v0, v1]] = solidcraft_engine::doc::kernel::face_parameter_span(&exact.body, native).unwrap();
+                let surface = exact.body.face_exact(native).unwrap();
+                let at = from_kernel(surface.point(scx_num::vector2d::Point2::new(u0 + 0.37 * (u1 - u0), v0 + 0.63 * (v1 - v0))));
+                let Some(normal) = exact.body.face_normal_at(native, at).unwrap() else { continue };
                 // A local ray checks native chart ownership independently of
                 // viewport projection and excludes distant unrelated layers.
-                let answer = prepared.front(p[0][0] + normal, -normal, [0.95, 1.05]).unwrap();
+                let answer = prepared.front(at + normal, -normal, [0.95, 1.05]).unwrap();
                 match answer {
                     Answer::Hit { owner, depth } => {
                         let ExactFaceOwner::Face(logical) = exact.faces[native] else { panic!("{kind} lost native ownership") };
@@ -2152,7 +2155,7 @@ mod tests {
         let original = mesh(&app).unwrap().positions.clone();
         let exact = selection_geometry(&app).unwrap();
         let owners = exact.faces.clone();
-        let native_point = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.eval(0.37, 0.43).0);
+        let native_point = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.point(scx_num::vector2d::Point2::new(0.37, 0.43)));
         let source = exact.definition.as_ref().clone();
         let logical_points = exact.points.as_ref().unwrap().clone();
         let document = app.session.doc.clone();
@@ -2164,7 +2167,7 @@ mod tests {
         assert_eq!(app.forms_prototype.live.placement_reuses, 1);
         let exact = selection_geometry(&app).unwrap();
         assert_eq!(exact.faces, owners);
-        let placed = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.eval(0.37, 0.43).0);
+        let placed = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.point(scx_num::vector2d::Point2::new(0.37, 0.43)));
         assert!(placed.dist(solidcraft_engine::doc::apply_point(&matrix, native_point)) < 1e-9);
         assert_eq!(*exact.definition, app.session.forms_prototype.as_ref().unwrap().definition());
         assert_eq!(exact.definition.cage, source.cage);
@@ -2184,7 +2187,7 @@ mod tests {
             assert!(p.dist(*q) < 1e-9);
         }
         let exact = selection_geometry(&app).unwrap();
-        let restored = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.eval(0.37, 0.43).0);
+        let restored = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.point(scx_num::vector2d::Point2::new(0.37, 0.43)));
         assert!(restored.dist(native_point) < 1e-9);
         assert_eq!(exact.faces, owners);
         assert_eq!(*exact.definition, source);
@@ -2194,7 +2197,7 @@ mod tests {
         app.session.execute("form.prototype.transform", &json!({"matrix":matrix})).unwrap();
         accept(&mut app, 0.01, source, computed);
         let exact = selection_geometry(&app).unwrap();
-        let arrived = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.eval(0.37, 0.43).0);
+        let arrived = from_kernel(solidcraft_engine::doc::kernel::face_geometry(&exact.body, 0).unwrap().surface.point(scx_num::vector2d::Point2::new(0.37, 0.43)));
         assert!(arrived.dist(solidcraft_engine::doc::apply_point(&matrix, native_point)) < 1e-9);
         assert_eq!(exact.faces, owners);
         assert!(Arc::ptr_eq(&app.session.doc, &document));

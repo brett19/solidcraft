@@ -14,13 +14,13 @@ use super::{
     Anchor, Bend, Corner, CornerRelief, Datum, Development, EdgeFrom, FlatPanel, Joint, JointKind, JointRefusal, Lap, Mismatch, Panel, PanelRefusal,
     Refusal, Relief, Rigid2, Rip, RuleRefusal, Sheet, Surface, Tail, Trim, Zone,
 };
-use cad_values::{Loop2, Region2, Seg2};
-use cad_values::{Vec2, Vec3};
-use solidcore_record::brep::{Curve, Frame};
+use scx_curve::Curve;
 use solidcraft_kernel::developables as hermite;
 use solidcraft_kernel::profiles::seg_spans;
 use solidcraft_math::Box2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Region2, Seg2};
+use solidcraft_values::{Vec2, Vec3};
 
 /// How far from a unit vector an anchor's direction may be.
 const UNIT_TOL: f64 = 1e-9;
@@ -1871,7 +1871,7 @@ fn follow(s: &Seg2, frame: &JointFrame, map: &BendMap, on_b: bool) -> Option<Vec
     let size_of = |s: &Seg2| extremes(s, &[Vec2::X, Vec2::Y]).iter().map(|p| p.len()).fold(0.0, f64::max);
     let inputs = size_of(s) + frame.origin.len();
     let mut out = Vec::new();
-    for piece in hermite::smooth_pieces(&curve, span)? {
+    for piece in hermite::smooth_pieces(&curve, span).ok()? {
         let fourth = hermite::fourth(piece.rates(), g);
         let slack = piece.slack() * g[0];
         let nodes = hermite::nodes(|t0, t1| Some(hermite::remainder(t1 - t0, fourth) + slack), piece.span(), TEAR_TOL / 2.0)?;
@@ -1882,7 +1882,7 @@ fn follow(s: &Seg2, frame: &JointFrame, map: &BendMap, on_b: bool) -> Option<Vec
         for w in nodes.windows(2) {
             let [t0, t1] = [*w.first()?, *w.get(1)?];
             let ((p0, d0), (p3, d3)) = (carried_at(t0)?, carried_at(t1)?);
-            let cubic = hermite::cubic(p0, d0, p3, d3, t1 - t0);
+            let cubic = super::chart::of_seg(&hermite::cubic(p0, d0, p3, d3, t1 - t0))?;
             // Its control points are read with the rounding of a few operations on the numbers
             // they are made of: the segment's points, the joint's frame they are measured from
             // (carried points are taken off its origin and put back on it) and the control
@@ -1896,36 +1896,39 @@ fn follow(s: &Seg2, frame: &JointFrame, map: &BendMap, on_b: bool) -> Option<Vec
     (!out.is_empty()).then_some(out)
 }
 
-/// A segment as the record's curve in the plane z = 0, and the span of its parameter it runs over.
+/// A segment as a curve in the plane z = 0, and the span of its parameter it runs over.
 fn record_curve(s: &Seg2) -> Option<(Curve, [f64; 2])> {
-    let at = |p: Vec2| [p.x, p.y, 0.0];
+    use scx_num::frame::{Frame, Sense};
+    use scx_num::vector3d::{Point3, Vec3 as XVec3};
+    use scx_nurbs::{KnotVector, NurbsCurve};
+    let at = |p: Vec2| Point3::new(p.x, p.y, 0.0);
+    let bezier = |points: Vec<[f64; 3]>, weights: Option<Vec<f64>>| -> Option<Curve> {
+        let n = points.len().checked_sub(1)?;
+        let knots = (0..=n).map(|_| 0.0).chain((0..=n).map(|_| 1.0)).collect();
+        let curve = NurbsCurve::new(KnotVector::new(n, knots).ok()?, points, weights).ok()?;
+        Some(Curve::Nurbs(std::sync::Arc::new(curve)))
+    };
+    let xyz = |p: Vec2| [p.x, p.y, 0.0];
     Some(match *s {
-        Seg2::Line { a, b } => (Curve::Line { start: at(a), end: at(b) }, [0.0, 1.0]),
+        Seg2::Line { a, b } => (Curve::Line(scx_curve::Line::through(at(a), at(b)).ok()?), [0.0, 1.0]),
         Seg2::Arc { center, radius, start, sweep } => {
-            // A clockwise arc runs forward round a frame whose y axis is turned over.
-            let y = if sweep >= 0.0 { [0.0, 1.0, 0.0] } else { [0.0, -1.0, 0.0] };
+            // A clockwise arc runs forward round a frame whose z axis is turned over.
+            let z = if sweep >= 0.0 { XVec3::new(0.0, 0.0, 1.0) } else { XVec3::new(0.0, 0.0, -1.0) };
             let from = if sweep >= 0.0 { start } else { -start };
-            (Curve::Circle { frame: Frame { origin: at(center), x_axis: [1.0, 0.0, 0.0], y_axis: y }, radius }, [from, from + sweep.abs()])
+            let frame = Frame::new(at(center), z, XVec3::new(1.0, 0.0, 0.0))?;
+            let circle = scx_curve::Circle::new(frame, scx_num::units::Length::from_mm(radius), Sense::Forward).ok()?;
+            (Curve::Circle(circle), [from, from + sweep.abs()])
         }
-        Seg2::Cubic { p0, p1, p2, p3 } => {
-            (Curve::Spline { knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], points: vec![at(p0), at(p1), at(p2), at(p3)] }, [0.0, 1.0])
-        }
+        Seg2::Cubic { p0, p1, p2, p3 } => (bezier(vec![xyz(p0), xyz(p1), xyz(p2), xyz(p3)], None)?, [0.0, 1.0]),
         Seg2::Bezier { n, p } => {
             let n = usize::from(n);
-            let points: Vec<[f64; 3]> = p.iter().take(n + 1).map(|q| at(*q)).collect();
+            let points: Vec<[f64; 3]> = p.iter().take(n + 1).map(|q| xyz(*q)).collect();
             if points.len() != n + 1 {
                 return None;
             }
-            let knots = (0..=n).map(|_| 0.0).chain((0..=n).map(|_| 1.0)).collect();
-            (Curve::Spline { knots, points }, [0.0, 1.0])
+            (bezier(points, None)?, [0.0, 1.0])
         }
-        Seg2::Conic { a, apex, b, w } => (
-            Curve::RationalSpline {
-                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                homogeneous: vec![[a.x, a.y, 0.0, 1.0], [apex.x * w, apex.y * w, 0.0, w], [b.x, b.y, 0.0, 1.0]],
-            },
-            [0.0, 1.0],
-        ),
+        Seg2::Conic { a, apex, b, w } => (bezier(vec![xyz(a), xyz(apex), xyz(b)], Some(vec![1.0, w, 1.0]))?, [0.0, 1.0]),
     })
 }
 
@@ -2270,9 +2273,9 @@ mod tests {
 
     use super::{JointFrame, band_extent, crossings};
     use crate::flat::{Panel, Rigid2, Sheet};
-    use cad_values::Vec2;
-    use cad_values::{Loop2, Region2, Seg2};
     use solidcraft_math::prelude::*;
+    use solidcraft_values::Vec2;
+    use solidcraft_values::{Loop2, Region2, Seg2};
 
     /// Where a panel's outline lies inside a band across a bend is read off its own curves. The
     /// bend runs along x from the origin, the other panel toward −y, so a band from `line` to

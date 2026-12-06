@@ -8,7 +8,7 @@
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeSet;
 
-use solidcore_record::{Loop2, Region2, Seg2};
+use solidcraft_values::{Loop2, Region2, Seg2};
 
 /// The loops of `regions` in profile order: each region's outer loop, then its holes.
 pub(crate) fn profile_loops(regions: &[Region2]) -> impl Iterator<Item = &Loop2> {
@@ -122,16 +122,6 @@ impl NumberedLoop {
             out.split_half(k);
         }
         out
-    }
-
-    /// The loop as matched for a loft (`solidcore_ops::sweep::match_loft_sections`): `segs`, each
-    /// over the numbers of the segments of this loop `from` names.
-    pub(crate) fn matched(&self, segs: Vec<Seg2>, from: &[Vec<usize>]) -> NumberedLoop {
-        let from = from
-            .iter()
-            .map(|ix| if let [i] = ix.as_slice() { self.numbers(*i).to_vec() } else { union(ix.iter().map(|i| self.numbers(*i))) })
-            .collect();
-        NumberedLoop { lp: Loop2 { segs }, from }
     }
 
     /// Each run of lines that `joins` says continue one another as a single line, over what

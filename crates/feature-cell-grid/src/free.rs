@@ -7,8 +7,8 @@
 //! stays when both run the same way. The kept pieces chain into loops: outer loops counter-clockwise,
 //! holes clockwise.
 
-use cad_values::Vec2;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
 
 use super::region::ring_next;
 

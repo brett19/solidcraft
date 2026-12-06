@@ -12,7 +12,7 @@ use solidcraft_exchange::{
     BodyName, Elasticity, Error, FaceName, Grams, MaterialAxes, Mm, Mm2, Mm3, Options, Override, ParameterValue, Point, Property, Quantity, Radians,
     Snapshot, Surface, Tolerance, from_json, open, to_json,
 };
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 fn face_names(s: &Snapshot) -> BTreeSet<FaceName> {
     s.bodies.iter().flat_map(|b| b.faces.iter().map(|f| f.name.clone())).collect()
@@ -497,15 +497,17 @@ fn the_record_comes_when_asked_numbered_as_the_body() {
     let s = design.snapshot(&Options::default().with_record(true)).unwrap();
     let b = &s.bodies[0];
     let r = b.record.as_ref().unwrap();
-    assert_eq!((r.faces.len(), r.edges.len(), r.vertices.len()), (b.faces.len(), b.edges.len(), b.vertices.len()));
-    for (v, rv) in b.vertices.iter().zip(&r.vertices) {
-        assert_eq!(v.point.0, rv.point);
+    let read = scx_record::read_text(r, &scx_brep::Document::default(), scx_record::Limits::DEFAULT).unwrap();
+    assert_eq!((read.faces().count(), read.edges().count(), read.vertices().count()), (b.faces.len(), b.edges.len(), b.vertices.len()));
+    for (v, rv) in b.vertices.iter().zip(read.vertices()) {
+        let p = rv.point();
+        assert_eq!(v.point.0, [p.x + 0.0, p.y + 0.0, p.z + 0.0]);
     }
     let back = from_json(&to_json(&s).unwrap()).unwrap();
     assert_eq!(back.bodies[0].record.as_ref(), Some(r));
-    // A record that does not number the body's faces is refused.
+    // A record that is not a body's is refused.
     let mut v: serde_json::Value = serde_json::from_str(&to_json(&s).unwrap()).unwrap();
-    v["bodies"][0]["record"]["faces"].as_array_mut().unwrap().pop();
+    v["bodies"][0]["record"] = serde_json::Value::String(r[..r.len() / 2].to_string());
     assert!(from_json(&v.to_string()).is_err());
 }
 

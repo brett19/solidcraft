@@ -1,6 +1,6 @@
 //! A box in the plane that grows round points.
 
-use cad_values::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::Vec2Geom;
 

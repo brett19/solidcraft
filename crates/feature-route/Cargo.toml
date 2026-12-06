@@ -11,5 +11,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-cad-values = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-math = { workspace = true }

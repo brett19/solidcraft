@@ -2,8 +2,9 @@ use serde::{Deserialize, Serialize};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::prelude::*;
 /// The sketch's 2D point type, for the crate's other modules to take from here.
-pub(crate) use solidcraft_kernel::api::record::Vec2;
-use solidcraft_kernel::api::record::{Plane, Seg2, Vec3};
+pub(crate) use solidcraft_values::Vec2;
+use solidcraft_values::{Plane, Seg2, Vec3};
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::link::{LinkGeom, LinkKind, LinkSource, sketch_axis_geom};
@@ -103,9 +104,11 @@ impl SketchBatch<'_> {
 }
 
 /// A sketch point. `fixed` points are constants for the solver.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SPoint {
     pub id: String,
+    #[serde_as(as = "Arr")]
     pub pos: Vec2,
     #[serde(default)]
     pub fixed: bool,
@@ -364,6 +367,7 @@ impl TwoCircles {
 
 /// Geometric constraints and dimensions. Indices refer to `Sketch::points` (`p`, `q`) or
 /// `Sketch::curves` (`l`, `c`, `a`, `b`). Dimension values are millimetres or radians.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ConstraintKind {
@@ -374,9 +378,11 @@ pub enum ConstraintKind {
         q: usize,
         center: Option<usize>,
         angle: f64,
+        #[serde_as(as = "Arr")]
         offset: Vec2,
         /// Displacements along and perpendicular to live sketch lines (at most two).
         #[serde(default)]
+        #[serde_as(as = "[Option<(_, Arr)>; 2]")]
         directions: [Option<(usize, Vec2)>; 2],
     },
     /// The independent radius of a patterned circle or ellipse follows its seed.
@@ -471,6 +477,7 @@ pub enum ConstraintKind {
         plane: Plane,
         /// The pierced curve, in world coordinates: it crosses the plane where it changes
         /// side.
+        #[serde_as(as = "Vec<Arr>")]
         world: Vec<Vec3>,
     },
     // Dimensions (driving).
@@ -815,6 +822,7 @@ impl ConstraintKind {
     }
 }
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Constraint {
     pub id: String,
@@ -832,6 +840,7 @@ pub struct Constraint {
     /// For dimensions: where the value text was placed, relative to the dimension's frame
     /// (see [`crate::dim_frame`]); None for the default place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde_as(as = "Option<Arr>")]
     pub text: Option<Vec2>,
 }
 
@@ -874,7 +883,7 @@ pub struct SketchView {
 /// Where a sketch's 2D geometry lies for its 3D curves ([`Sketch::frame`]): derived from the
 /// model each time the sketch's links are refreshed, so two sketches compare equal whatever it is.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SketchFrame(pub Option<solidcraft_kernel::api::record::Plane>);
+pub struct SketchFrame(pub Option<solidcraft_values::Plane>);
 
 impl PartialEq for SketchFrame {
     fn eq(&self, _: &SketchFrame) -> bool {
@@ -2231,7 +2240,7 @@ impl Sketch {
         }
         match cu.kind {
             CurveKind::Circle { c, r } => match self.point(c) {
-                Some(c) => solidcraft_kernel::api::record::Loop2::circle(c, r).segs,
+                Some(c) => solidcraft_values::Loop2::circle(c, r).segs,
                 None => Vec::new(),
             },
             _ => self.line_or_arc_seg(ci).into_iter().collect(),
@@ -2301,7 +2310,7 @@ impl Sketch {
                 nurbs.segs(&p, *degree)
             }
             CurveKind::Spline { pts, control: true, degree, nurbs: None, .. }
-                if (*degree as usize) <= solidcraft_kernel::api::record::MAX_BEZIER_DEGREE =>
+                if (*degree as usize) <= solidcraft_values::MAX_BEZIER_DEGREE =>
             {
                 let p: Vec<Vec2> = pts.iter().map(pt).collect::<Option<_>>()?;
                 let k = (*degree as usize).min(p.len().saturating_sub(1)).max(1);
@@ -2314,7 +2323,7 @@ impl Sketch {
     /// The exact [`Seg2`] pieces of a curve of any kind, in the curve's own direction of travel:
     /// lines, circles and arcs from their analytic form, free-form curves through
     /// [`Sketch::exact_segs`]. Empty for a curve with no exact pieces (a spline above
-    /// `solidcraft_kernel::api::record::MAX_BEZIER_DEGREE`).
+    /// `solidcraft_values::MAX_BEZIER_DEGREE`).
     pub fn exact_pieces(&self, ci: usize) -> Vec<Seg2> {
         match self.exact_segs(ci) {
             Some(segs) => segs,
@@ -2395,11 +2404,11 @@ impl Sketch {
                 }
                 if pts.len() < 2
                     || pts.len() > crate::curves::MAX_SPLINE_POINTS
-                    || !(1..=solidcraft_kernel::api::record::MAX_BEZIER_DEGREE as u8).contains(degree)
+                    || !(1..=solidcraft_values::MAX_BEZIER_DEGREE as u8).contains(degree)
                 {
                     return Err(SketchError::Invalid(format!(
                         "a spline needs 2 to 500 points and degree 1 to {}",
-                        solidcraft_kernel::api::record::MAX_BEZIER_DEGREE
+                        solidcraft_values::MAX_BEZIER_DEGREE
                     )));
                 }
                 if *periodic && *control {

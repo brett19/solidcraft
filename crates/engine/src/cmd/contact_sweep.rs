@@ -11,7 +11,7 @@ use std::sync::Arc;
 use solidcraft_doc::joints;
 use solidcraft_doc::{Document, IDENTITY, Mat, apply_point, mat_mul};
 use solidcraft_geom::{Aabb3, Bvh, Mesh};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::params::bad;
 use crate::{Result, Session};

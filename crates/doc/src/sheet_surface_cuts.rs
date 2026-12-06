@@ -43,13 +43,13 @@
 //! several pieces says nothing of it: every piece is as much the sheet as any other.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore_record::brep::Loop as Bounds;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_feature_sheet_metal::{Cut, Development, EdgeFrom, Fold, Joint, JointKind, Query, Rigid2, Rigid3, Surface, curve_through};
 use solidcraft_kernel::{Body, BoolOp, FaceSurface, face_surface, planar_regions_boolean};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::sheet::FlatWork;
 use crate::sheet_surface::{Piece, holds_clear};
@@ -80,11 +80,13 @@ fn is_zero_f64(v: &f64) -> bool {
 /// or on its other face when `far`, optionally recessed by a cylindrical pocket `head_clearance` deep
 /// from that face, tapering at half angle `half_angle` (radians) to `depth` into the thickness
 /// (at most `t - head_clearance`, where the cone meets its bore or exits the other face).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Countersink {
     /// Index of the planar panel in `SurfaceSheet::sheet.panels`.
     pub panel: usize,
     /// Center of the countersink in the panel's 2D chart.
+    #[serde_as(as = "Arr")]
     pub center: Vec2,
     /// Opens on the panel's far face (one thickness into the material) when `true`, else on the
     /// sheet's surface (`z = 0`).
@@ -185,7 +187,8 @@ fn on_panel(b: &Body, q: &Query, frame: &Rigid3, t: f64, own: &[Region2], tol: f
     let z_tol = tol * 10.0;
     let mut cone_groups: Vec<ConeGroup> = Vec::new();
     let mut cyl_groups: Vec<CylGroup> = Vec::new();
-    for f in 0..q.record().faces.len() {
+    let topology = b.topology();
+    for f in 0..b.face_count() {
         match face_surface(b, f) {
             Some(FaceSurface::Plane { normal, .. }) => {
                 // Parallel to the panel within the body's tolerance across it: a body built again can
@@ -240,14 +243,13 @@ fn on_panel(b: &Body, q: &Query, frame: &Rigid3, t: f64, own: &[Region2], tol: f
                 if !(outer_radius.is_finite() && outer_radius > tol) {
                     continue;
                 }
-                let Some(face) = q.record().faces.get(f) else { continue };
+                let Some(face_loops) = topology.face_edge_loops(f) else { continue };
                 let (mut z_min, mut z_max) = (f64::INFINITY, f64::NEG_INFINITY);
                 let mut pts_3d = Vec::new();
                 let mut pts_2d = Vec::new();
-                for l in &face.loops {
-                    let Bounds::Edges { edges } = l else { continue };
-                    for oe in edges {
-                        let Some(pts) = q.edge_points(oe.edge as usize, sag) else { continue };
+                for edges in &face_loops {
+                    for &(e, _) in edges {
+                        let Some(pts) = q.edge_points(e as usize, sag) else { continue };
                         for (_, p) in pts {
                             let loc = inv.point(p);
                             z_min = z_min.min(loc.z);
@@ -290,13 +292,12 @@ fn on_panel(b: &Body, q: &Query, frame: &Rigid3, t: f64, own: &[Region2], tol: f
                 if Vec2::new(a.x, a.y).len() * size > tol || !(radius.is_finite() && radius > tol) {
                     continue;
                 }
-                let Some(face) = q.record().faces.get(f) else { continue };
+                let Some(face_loops) = topology.face_edge_loops(f) else { continue };
                 let (mut z_min, mut z_max) = (f64::INFINITY, f64::NEG_INFINITY);
                 let mut pts_3d = Vec::new();
-                for l in &face.loops {
-                    let Bounds::Edges { edges } = l else { continue };
-                    for oe in edges {
-                        let Some(pts) = q.edge_points(oe.edge as usize, sag) else { continue };
+                for edges in &face_loops {
+                    for &(e, _) in edges {
+                        let Some(pts) = q.edge_points(e as usize, sag) else { continue };
                         for (_, p) in pts {
                             let loc = inv.point(p);
                             z_min = z_min.min(loc.z);
@@ -440,11 +441,10 @@ fn lying(
         // its own walls.
         let (mut near, mut far, mut stray) = (false, false, false);
         for &f in &group {
-            let Some(face) = q.record().faces.get(f) else { continue };
-            for l in &face.loops {
-                let Bounds::Edges { edges } = l else { continue };
-                for oe in edges {
-                    for g in q.edge_faces(oe.edge as usize) {
+            let Some(face_loops) = now.topology().face_edge_loops(f) else { continue };
+            for edges in &face_loops {
+                for &(e, _) in edges {
+                    for g in q.edge_faces(e as usize) {
                         if g == f || group.contains(&g) {
                             continue;
                         }
@@ -2422,18 +2422,13 @@ fn outline_gap(g: &Region2, p: Vec2) -> f64 {
 /// body run round: the middle of an edge of theirs lies on its outline, within `near`.
 fn bounded(q: &Query, frame: &Rigid3, group: &[usize], gone: &[Region2], near: f64) -> Vec<usize> {
     let from = frame.inverse();
-    let rec = q.record();
+    let Some(walk) = crate::scx_values::Walk::of_query(q) else { return Vec::new() };
     let middles: Vec<Vec2> = group
         .iter()
-        .filter_map(|f| rec.faces.get(*f))
-        .flat_map(|face| &face.loops)
-        .filter_map(|l| match l {
-            Bounds::Edges { edges } => Some(edges),
-            _ => None,
-        })
+        .filter_map(|f| walk.loops(*f))
         .flatten()
-        .filter_map(|oe| {
-            let e = oe.edge as usize;
+        .flatten()
+        .filter_map(|(e, _)| {
             let [t0, t1] = q.edge_interval(e)?;
             let (p, _) = q.edge_at(e, 0.5 * (t0 + t1))?;
             let c = from.point(p);
@@ -2447,8 +2442,8 @@ fn bounded(q: &Query, frame: &Rigid3, group: &[usize], gone: &[Region2], near: f
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 
-    use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 
     use super::{holds, loop_box_in, ray_crossings, reaches, seg_box};
 

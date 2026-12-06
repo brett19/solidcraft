@@ -1702,8 +1702,8 @@ fn partial_picture(world: &solidcraft_engine::doc::ModelState, stop: &dyn Fn() -
 
 #[cfg(not(target_arch = "wasm32"))]
 fn saved_picture(preview: solidcraft_engine::io::DesignPreview) -> Option<crate::ui_kit::PreviewImage> {
-    use solidcore_record::Vec3;
     use solidcraft_engine::geom::Mesh;
+    use solidcraft_values::Vec3;
     use solidcraft_viewport::{Rgb, SceneMesh};
     let mut meshes = Vec::new();
     for cached in preview.meshes {
@@ -3146,7 +3146,7 @@ M30
     /// 10 × 20 × 30 mm box (6000 mm³) written as an IGES manifold solid.
     #[test]
     fn cadmpeg_import_preference_reads_step_and_iges_with_cadmpeg_into_records() {
-        use solidcore_record::Vec3;
+        use solidcraft_values::Vec3;
         assert!(!crate::prefs::Prefs::default().cadmpeg_import, "off by default");
         let dir = std::env::temp_dir().join(format!("solidcraft-cadmpeg-iges-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3395,11 +3395,11 @@ M30
     fn drawing_insert_and_drop_reuse_the_active_sketch_or_create_xy() {
         let mut h = crate::scenario::Harness::new();
         let dxf = solidcraft_engine::io::write_dxf(&[
-            solidcraft_engine::io::Geom2::Line(solidcore_record::Vec2::ZERO, solidcore_record::Vec2::new(10.0, 0.0)),
+            solidcraft_engine::io::Geom2::Line(solidcraft_values::Vec2::ZERO, solidcraft_values::Vec2::new(10.0, 0.0)),
             solidcraft_engine::io::Geom2::Arc {
-                c: solidcore_record::Vec2::ZERO,
-                a: solidcore_record::Vec2::new(5.0, 0.0),
-                b: solidcore_record::Vec2::new(0.0, 5.0),
+                c: solidcraft_values::Vec2::ZERO,
+                a: solidcraft_values::Vec2::new(5.0, 0.0),
+                b: solidcraft_values::Vec2::new(0.0, 5.0),
             },
         ]);
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 L10 0 L10 10"/></svg>"#;
@@ -3421,7 +3421,7 @@ M30
             wait(&mut h);
             assert_eq!(h.app.session.doc.features.len(), 2, "{:?}", h.app.status);
             let id = h.app.session.active_sketch.unwrap();
-            assert_eq!(h.app.session.model.state().sketch(id).unwrap().plane, solidcore_record::Plane::XY);
+            assert_eq!(h.app.session.model.state().sketch(id).unwrap().plane, solidcraft_values::Plane::XY);
             assert_eq!(h.app.session.doc.sketch(id).unwrap().curves.len(), 2);
             h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
             h.app.fit_view();

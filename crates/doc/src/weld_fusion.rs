@@ -27,7 +27,6 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use solidcore_record::brep::Curve as RecordCurve;
 use solidcraft_kernel::curves as curve;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_kernel::{Body, KernelError, affine};
@@ -273,9 +272,12 @@ impl Sizes {
     /// of it or from the axis out.
     fn dome(&self, plane: Plane, (r, h): (f64, f64), face: f64, sense: f64, whole: bool, tol: f64) -> Result<Vec<Curve>> {
         let arc = curve::arc_through([plane.at(-r, face), plane.at(0.0, face + sense * h), plane.at(r, face)])?;
+        let Some(end) = crate::scx_values::arc_end(&arc, plane.at(r, face)) else {
+            return bad("a cap whose arc has no end");
+        };
         let from = if whole { -r } else { 0.0 };
-        let (ta, za) = param_at(&arc, plane, from, face, sense, tol)?;
-        let (tb, _) = param_at(&arc, plane, r, face, sense, tol)?;
+        let (ta, za) = param_at(&arc, end, plane, from, face, sense, tol)?;
+        let (tb, _) = param_at(&arc, end, plane, r, face, sense, tol)?;
         let mut curves = vec![Curve::Line { start: plane.at(from, face), end: plane.at(r, face) }];
         curves.extend(profiles::curve_pieces(&arc, [ta.min(tb), ta.max(tb)])?);
         if !whole {
@@ -285,14 +287,14 @@ impl Sizes {
     }
 }
 
-/// The parameter where the arc `arc` crosses the line at `s` across `plane` (from the face at
-/// `face`, out along `sense`), and the point there.
-fn param_at(arc: &RecordCurve, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, [f64; 3])> {
-    let found = curve::closest_to_ray(arc, plane.at(s, face), scale(plane.up, sense), tol)?;
-    let Some(p) = found.filter(|p| p.distance <= tol) else {
+/// The parameter where the arc `arc` (from 0 to `end`) crosses the line at `s` across `plane`
+/// (from the face at `face`, out along `sense`), and the point there.
+fn param_at(arc: &scx_curve::Curve, end: f64, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, [f64; 3])> {
+    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), scale(plane.up, sense), tol).map_err(curve::CurveRefused)?;
+    if distance > tol {
         return bad("a cap whose height across it was not found");
-    };
-    Ok((p.parameter, p.point))
+    }
+    Ok((t, point))
 }
 
 #[cfg(test)]

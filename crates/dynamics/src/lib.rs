@@ -37,6 +37,7 @@ mod system;
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel_api::Vec3;
+use solidcraft_values::wire::Arr;
 
 pub use endstop::Bound;
 pub use endstop::DamperForce;
@@ -94,26 +95,33 @@ pub enum DynamicsError {
 pub type Result<T> = std::result::Result<T, DynamicsError>;
 
 /// A body's state at one time (world).
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BodyState {
     /// Centre of mass (mm).
+    #[serde_as(as = "Arr")]
     pub position: Vec3,
     /// The body's axes (body → world).
     pub orientation: Quat,
     /// Velocity of the centre of mass (mm/s).
+    #[serde_as(as = "Arr")]
     pub velocity: Vec3,
     /// Angular velocity (rad/s).
+    #[serde_as(as = "Arr")]
     pub angular_velocity: Vec3,
     /// Acceleration of the centre of mass (mm/s²), as the equations of motion give it at this
     /// state (joint reactions, gravity, springs and loads included).
     #[serde(default)]
+    #[serde_as(as = "Arr")]
     pub acceleration: Vec3,
     /// Angular acceleration (rad/s²), world axes.
     #[serde(default)]
+    #[serde_as(as = "Arr")]
     pub angular_acceleration: Vec3,
 }
 
 /// A joint's state at one time.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JointResult {
     /// The joint's values ([`JointKind::values`]; radians and mm). A ball joint gives B's turn
@@ -127,8 +135,10 @@ pub struct JointResult {
     pub at_stop: Vec<bool>,
     /// The force the joint puts on `b`'s side (world, mN). Joints whose equations repeat
     /// others' (a planar linkage of revolutes) share their reactions in one of many valid ways.
+    #[serde_as(as = "Arr")]
     pub force: Vec3,
     /// The torque the joint puts on `b`'s side about its frame's origin (world, mN·mm).
+    #[serde_as(as = "Arr")]
     pub torque: Vec3,
 }
 

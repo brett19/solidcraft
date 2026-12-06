@@ -9,7 +9,6 @@ use crate::{
     tool_form::Field,
 };
 use serde_json::{Map, Value, json};
-use solidcore_record::Vec3;
 use solidcraft_engine::{
     Sel, Session,
     doc::{
@@ -20,6 +19,7 @@ use solidcraft_engine::{
     },
     geom::prelude::*,
 };
+use solidcraft_values::Vec3;
 
 const COMMAND: &str = "frame.rotate_member";
 

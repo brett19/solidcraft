@@ -11,8 +11,8 @@
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeSet;
 
-use solidcore_record::{Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::{Aabb3, Mesh};
+use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::Result;
 use crate::body::Body;
@@ -375,8 +375,8 @@ pub fn compose(prov: &mut History, operand: usize, tool: &[FaceOrigin]) {
 
 #[cfg(test)]
 mod tests {
-    use solidcore_record::Vec3;
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     use super::{Change, FaceOrigin, trace};
     use crate::{BoolOp, boolean, box_solid, cylinder};
@@ -442,7 +442,7 @@ mod tests {
     /// face with no edge there is the end cap.
     #[test]
     fn swept_origins_names_the_caps_and_each_planar_and_curved_wall() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
 
         let plane = Plane::named("XY").unwrap();
         // A 40 × 30 rectangle (segments 0: bottom, 1: right, 2: top, 3: left) round a hole.
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn provenance_of_sweeps_blends_and_shells() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
 
         use super::{History, blend_origins, compose, extrude_origins, offset_origins, revolve_origins};
         let plane = Plane::named("XY").unwrap();

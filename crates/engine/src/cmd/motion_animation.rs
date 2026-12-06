@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Map, Value};
-use solidcore_record::Vec3;
 use solidcraft_doc::Mat;
+use solidcraft_values::Vec3;
 
 use super::{Plan, drive_with_contact, explode_moves, exploded_at, motion_plan, sample_count, view_index};
 use crate::capture::{self, Renderer, Sequence, SequenceRenderer, SlotMotion};

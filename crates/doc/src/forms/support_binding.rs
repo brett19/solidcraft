@@ -3,7 +3,9 @@ use super::{BoundarySupport, invalid};
 use crate::forms::association::{NamedEdge, SupportRef};
 use crate::{ModelBody, ModelState, Result};
 use serde::{Deserialize, Serialize};
-use solidcraft_kernel::api::record::Vec3;
+use crate::forms::scx_read;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +25,7 @@ struct BoundCurve {
     /// direction from the complete rational parameterization in the source definition frame.
     intrinsic: Option<IntrinsicCurve>,
 }
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IntrinsicCurve {
@@ -34,6 +37,7 @@ struct IntrinsicCurve {
     interval: [f64; 2],
     knots: Vec<f64>,
     weights: Vec<f64>,
+    #[serde_as(as = "Vec<Arr>")]
     points: Vec<Vec3>,
 }
 impl IntrinsicCurve {
@@ -56,28 +60,33 @@ impl IntrinsicCurve {
         Ok(())
     }
     fn capture(body: &ModelBody, curve: &crate::kernel::CurveGeometry, index: usize) -> Result<Self> {
-        let controls = curve
-            .control_points()
-            .filter(|c| (2..=256).contains(&c.len()))
-            .ok_or_else(|| invalid("periodic support requires a bounded exact rational parameterization"))?;
         let inverse = crate::kernel::affine::inverse(&body.support_frame()).map_err(|_| invalid("support source transform is singular"))?;
-        let first = curve.curve.knots.first().copied().ok_or_else(|| invalid("missing intrinsic knots"))?;
-        let last = curve.curve.knots.last().copied().ok_or_else(|| invalid("missing intrinsic knots"))?;
+        let inverse = scx_num::math::Affine::try_from(inverse).map_err(|_| invalid("support source transform is singular"))?;
+        let (record, ids) = scx_read::indexed(&body.body)?;
+        let source = scx_read::edge(record, ids, index).ok_or_else(|| invalid("missing intrinsic source edge"))?;
+        let (source_curve, interval) = scx_read::edge_curve(source).ok_or_else(|| invalid("missing intrinsic source edge"))?;
+        let extent = scx_num::extent1d::Extent1d::new(interval[0], interval[1]).ok_or_else(|| invalid("invalid intrinsic knot interval"))?;
+        // The rational form over the edge, as the kernel reads the edge's controls.
+        let form = curve.curve.nurbs_form(extent).map_err(|_| invalid("periodic support requires a bounded exact rational parameterization"))?;
+        let knots = form.curve.knots();
+        if !(2..=256).contains(&form.curve.points().len()) {
+            return Err(invalid("periodic support requires a bounded exact rational parameterization"));
+        }
+        let first = knots.first().copied().ok_or_else(|| invalid("missing intrinsic knots"))?;
+        let last = knots.last().copied().ok_or_else(|| invalid("missing intrinsic knots"))?;
         if !first.is_finite() || !last.is_finite() || last <= first {
             return Err(invalid("invalid intrinsic knot interval"));
         }
-        let source = body.body.record().edges.get(index).ok_or_else(|| invalid("missing intrinsic source edge"))?;
-        let value = serde_json::to_value(source.parameters()).map_err(|e| invalid(e.to_string()))?;
-        let kind = value.get("kind").and_then(serde_json::Value::as_str).ok_or_else(|| invalid("missing intrinsic source curve kind"))?.to_owned();
-        let (points, weights) = crate::kernel::form_curves::rational_controls_in_frame(controls, &inverse)
+        let kind = scx_read::curve_kind(source_curve).to_owned();
+        let (points, weights) = crate::kernel::form_curves::rational_controls_in_frame(&form.curve, &inverse)
             .ok_or_else(|| invalid("invalid intrinsic rational control"))?;
         let out = Self {
             kind,
-            degree: curve.curve.degree,
-            interval: source.interval.map(|t| (t - first) / (last - first)),
-            knots: curve.curve.knots.iter().map(|x| (*x - first) / (last - first)).collect(),
+            degree: form.curve.degree(),
+            interval: interval.map(|t| (form.map.to_form(t) - first) / (last - first)),
+            knots: knots.iter().map(|x| (*x - first) / (last - first)).collect(),
             weights,
-            points,
+            points: points.into_iter().map(scx_read::p3).collect(),
         };
         out.validate()?;
         Ok(out)
@@ -92,7 +101,8 @@ impl IntrinsicCurve {
         {
             return false;
         }
-        crate::kernel::form_curves::controls_follow(&self.points, &current.points)
+        let x = |p: &Vec3| scx_num::vector3d::Point3::new(p.x, p.y, p.z);
+        crate::kernel::form_curves::controls_follow(self.points.iter().map(x), current.points.iter().map(x))
     }
 }
 /// Knot normalization subtracts and divides native size-dependent parameters.
@@ -199,19 +209,19 @@ impl BoundaryBinding {
     pub(crate) fn capture(body: &ModelBody, support: &BoundarySupport) -> Result<Self> {
         // Existing topological names are the same contract ordinary named edge references use.
         // Curve positions never choose which source edge a persisted binding follows.
-        let record = body.body.record();
-        if record.vertices.len() > 100_000 || record.edges.len() > 100_000 {
+        let (record, ids) = scx_read::indexed(&body.body)?;
+        if record.vertices().len() > 100_000 || record.edges().len() > 100_000 {
             return Err(invalid("support edge identity budget exceeded"));
         }
         let names = crate::naming::edge_names(body);
-        if names.len() != record.edges.len() {
+        if names.len() != record.edges().len() {
             return Err(invalid("support names disagree with exact edge identities"));
         }
         // Keep indices while visiting the body: cloning long names into every
         // incident vertex would multiply untrusted record storage before validation.
-        let mut vertices: Vec<Vec<usize>> = vec![Vec::new(); record.vertices.len()];
-        for (index, edge) in record.edges.iter().enumerate() {
-            for &vertex in &edge.vertices {
+        let mut vertices: Vec<Vec<usize>> = vec![Vec::new(); record.vertices().len()];
+        for (index, edge) in record.edges().enumerate() {
+            for vertex in scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("support edge has no endpoint"))? {
                 let key = vertices.get_mut(vertex as usize).ok_or_else(|| invalid("support edge has no endpoint"))?;
                 if !key.contains(&index) {
                     if key.len() >= 64 {
@@ -242,16 +252,18 @@ impl BoundaryBinding {
             .iter()
             .zip(&support.curves)
             .map(|(&index, curve)| {
-                let edge = record.edges.get(index).ok_or_else(|| invalid("missing exact bound edge"))?;
-                let forward = if curve.range == edge.interval {
+                let edge = scx_read::edge(record, ids, index).ok_or_else(|| invalid("missing exact bound edge"))?;
+                let interval = scx_read::edge_curve(edge).ok_or_else(|| invalid("missing exact bound edge"))?.1;
+                let forward = if curve.range == interval {
                     true
-                } else if curve.range == [edge.interval[1], edge.interval[0]] {
+                } else if curve.range == [interval[1], interval[0]] {
                     false
                 } else {
                     return Err(invalid("support curve interval lost its edge orientation"));
                 };
-                let start = edge.vertices[usize::from(!forward)];
-                let end = edge.vertices[usize::from(forward)];
+                let vertices = scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("support edge has no endpoint"))?;
+                let start = vertices[usize::from(!forward)];
+                let end = vertices[usize::from(forward)];
                 let start_key = endpoint_key(start)?;
                 let end_key = endpoint_key(end)?;
                 let intrinsic = (start == end).then(|| IntrinsicCurve::capture(body, curve, index)).transpose()?;

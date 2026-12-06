@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use crate::expr::{Kind, Value};
 use crate::{DocError, Document, Expr, Feature, FeatureKind, ModelState, PlaneRef, Result};
 use serde::{Deserialize, Serialize};
-use solidcore_record::Plane;
 use solidcraft_feature_frames::frame_data::{self as geometry, SupportData};
 use solidcraft_feature_frames::frames_api::GussetFailure;
 use solidcraft_kernel::KernelError;
+use solidcraft_values::Plane;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(deny_unknown_fields)]
@@ -70,7 +70,7 @@ fn face(doc: &Document, st: &ModelState, f: &Feature, support: &Support) -> Resu
     let to_author = anchor.source_to_author(doc, f.component, body)?;
     let to_source = crate::mat_inverse(&to_author).ok_or_else(|| invalid("gusset support placement is not invertible"))?;
     let tolerance = body.body.planar_edges_tolerance().clamp(1e-9, 1e-3);
-    let record = body.body.record();
+    let walk = crate::scx_values::Walk::of(&body.body).ok_or_else(|| invalid("gusset support body has no B-rep"))?;
     let mut source: Option<Plane> = None;
     let mut faces = Vec::new();
     for index in indices {
@@ -78,21 +78,23 @@ fn face(doc: &Document, st: &ModelState, f: &Feature, support: &Support) -> Resu
         let face_plane = solidcraft_feature_frames::frames_route::gusset_support_plane(source.as_ref(), &face_plane, body.body.size(), tolerance)
             .map_err(geometry_error)?;
         source = Some(face_plane);
-        let face = record.faces.get(index).ok_or_else(|| invalid("gusset support face disappeared"))?;
-        if face.loops.len() > MAX_LOOPS {
+        let face_loops = walk.loops(index).ok_or_else(|| invalid("gusset support face disappeared"))?;
+        if face_loops.len() > MAX_LOOPS {
             return Err(invalid("gusset support face has too many loops"));
         }
         let mut loops = Vec::new();
         // One budget for the big spline nets of all the face's loops.
         let mut nets = solidcraft_kernel::projection::NET_WORK;
-        for l in &face.loops {
-            // A vertex loop (a pole) bounds no area.
-            let solidcore_record::brep::Loop::Edges { edges } = l else { continue };
-            let ids: Vec<usize> = edges.iter().map(|e| e.edge as usize).collect();
+        // A pole (a loop of no edge) bounds no area; `loops` leaves it out.
+        for edges in &face_loops {
+            let ids: Vec<usize> = edges.iter().map(|&(e, _)| e).collect();
             let mut segs = Vec::new();
             for pieces in body.body.planar_edges_within(&face_plane, &ids, &mut nets) {
                 let pieces = pieces.ok_or_else(|| invalid("gusset support face has an edge that can't be read exactly"))?;
-                for piece in pieces {
+                for piece in pieces.iter().map(crate::kernel::PlanarPiece::of) {
+                    let Some(piece) = piece else {
+                        return Err(invalid("not supported yet: a gusset on a face bounded by an edge that is no line, arc or spline"));
+                    };
                     let crate::kernel::PlanarPiece::Seg(seg) = piece else {
                         return Err(invalid("not supported yet: a gusset on a face bounded by a free-form spline edge"));
                     };

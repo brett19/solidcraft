@@ -331,7 +331,7 @@ fn a_sliver_shared_by_two_large_envelopes_is_listed_not_cleared() {
 #[test]
 fn a_shared_part_bigger_than_the_smaller_body_is_not_an_overlap() {
     use solidcraft_geom::Aabb3;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
     let bounds = |min: [f64; 3], max: [f64; 3]| Aabb3 { min: Vec3::new(min[0], min[1], min[2]), max: Vec3::new(max[0], max[1], max[2]) };
     let plate_box = bounds([0.0, 0.0, 0.0], [200.0, 100.0, 30.0]);
     let pin_box = bounds([96.0, 46.0, 10.0], [104.0, 54.0, 30.0]);
@@ -354,7 +354,7 @@ fn cached_impossible_overlap_matches_uncached_and_reuses_body_mass() {
 
     use solidcraft_geom::Aabb3;
     use solidcraft_kernel::MassMeasure;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
 
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 100, "width": 50, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
@@ -367,7 +367,7 @@ fn cached_impossible_overlap_matches_uncached_and_reuses_body_mass() {
 
     let masses: Vec<super::MassSlot> = (0..3).map(|_| OnceLock::new()).collect();
     let bounds = |min: [f64; 3], max: [f64; 3]| Aabb3 { min: Vec3::new(min[0], min[1], min[2]), max: Vec3::new(max[0], max[1], max[2]) };
-    let meas = |volume: f64, bbox: Aabb3| MassMeasure { volume, area: 100.0, centroid: bbox.center(), bbox, measured_by: "smlib", notes: Vec::new() };
+    let meas = |volume: f64, bbox: Aabb3| MassMeasure { volume, area: 100.0, centroid: bbox.center(), bbox, measured_by: "scx", notes: Vec::new() };
 
     // Valid overlap of Plate (0) and PinA (1): 6 x 6 x 5 = 180 mm³ inside [10..16, 10..16, 5..10].
     let valid_a = meas(180.0, bounds([10.0, 10.0, 5.0], [16.0, 16.0, 10.0]));
@@ -398,7 +398,7 @@ fn cached_impossible_overlap_matches_uncached_and_reuses_body_mass() {
 fn unchecked_overlap_sanity_accepts_bounded_overlap_and_rejects_corrupted_results() {
     use solidcraft_geom::Aabb3;
     use solidcraft_kernel::MassMeasure;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
 
     let bounds = |min: [f64; 3], max: [f64; 3]| Aabb3 { min: Vec3::new(min[0], min[1], min[2]), max: Vec3::new(max[0], max[1], max[2]) };
     let meas = |volume: f64, area: f64, centroid: [f64; 3], bbox: Aabb3| MassMeasure {
@@ -406,7 +406,7 @@ fn unchecked_overlap_sanity_accepts_bounded_overlap_and_rejects_corrupted_result
         area,
         centroid: Vec3::new(centroid[0], centroid[1], centroid[2]),
         bbox,
-        measured_by: "smlib",
+        measured_by: "scx",
         notes: Vec::new(),
     };
 
@@ -472,20 +472,20 @@ fn result_only_check_refusal_falls_back_when_sane_and_stays_unchecked_otherwise(
     use std::cell::Cell;
 
     use solidcraft_geom::Aabb3;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
     use solidcraft_kernel::{KernelError, MassMeasure};
 
-    let result_only_err = || KernelError::Failed("SMLib boolean: SMLib's check refuses the result: 9 failed tests:\nSmFace::Test #33".into());
+    let result_only_err = || KernelError::Failed("boolean: the check refuses the result: FacesCross: faces 3 and 7".into());
     let operand_bad_err =
-        || KernelError::Failed("SMLib boolean: SMLib's check refuses the result (the first operand already fails it): 1 failed test".into());
-    let op_err = || KernelError::Failed("SMLib boolean: operation: relate conflict".into());
+        || KernelError::Failed("boolean: the check refuses the result (the first operand already fails it): 1 failed test".into());
+    let op_err = || KernelError::Failed("boolean: operation: relate conflict".into());
 
     let sane_measure = |volume: f64| MassMeasure {
         volume,
         area: 1200.0,
         centroid: Vec3::new(85.0, 15.0, 15.0),
         bbox: Aabb3 { min: Vec3::new(80.0, 10.0, 10.0), max: Vec3::new(90.0, 20.0, 20.0) },
-        measured_by: "smlib",
+        measured_by: "scx",
         notes: Vec::new(),
     };
 
@@ -536,7 +536,7 @@ fn result_only_check_refusal_falls_back_when_sane_and_stays_unchecked_otherwise(
         is_cancelled: || false,
     });
     assert!(
-        matches!(&got, super::OverlapOutcome::Unchecked { reason, measure_distance: true } if reason.contains("SMLib's check refuses the result:")),
+        matches!(&got, super::OverlapOutcome::Unchecked { reason, measure_distance: true } if reason.contains("the check refuses the result:")),
         "{got:?}"
     );
 
@@ -670,7 +670,7 @@ fn result_only_check_refusal_falls_back_when_sane_and_stays_unchecked_otherwise(
 fn measure_overlap_stops_when_deadline_expires() {
     use std::cell::Cell;
 
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
 
     let a = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let b = solidcraft_kernel::box_solid(Vec3::new(5.0, 0.0, 0.0), Vec3::new(15.0, 10.0, 10.0)).unwrap();

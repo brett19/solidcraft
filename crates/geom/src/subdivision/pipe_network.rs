@@ -1,6 +1,6 @@
 //! Stable path chains and all-quad sweeps for editable network pipes.
 use super::{Cage, MAX_FACES, MAX_POINTS, Result, bad};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod build;
@@ -57,9 +57,11 @@ impl Network {
         if edges.windows(2).any(|e| e[0].key == e[1].key) {
             return Err(bad("pipe source edge identities must be distinct"));
         }
-        let paths: Vec<_> = edges.iter().map(|edge| edge.points.as_slice()).collect();
-        let geometry = solidcraft_kernel_services::form_pipe::prepare_network(&paths).map_err(|error| bad(&error.to_string()))?;
+        let paths: Vec<_> = edges.iter().map(|edge| crate::scx_values::points(&edge.points)).collect();
+        let geometry = solidcraft_kernel_services::form_pipe::prepare_network(paths).map_err(|error| bad(&error.to_string()))?;
         let solidcraft_kernel_services::form_pipe::NetworkGeometry { paths, nodes, ends } = geometry;
+        let paths = paths.iter().map(|p| crate::scx_values::from_points(p));
+        let nodes = crate::scx_values::from_points(&nodes);
         let mut adjacency = BTreeMap::<usize, Vec<usize>>::new();
         for (id, (edge, points)) in edges.iter_mut().zip(paths).enumerate() {
             edge.points = points;
@@ -96,14 +98,17 @@ impl Network {
         if !(1..=20).contains(&samples) {
             return Err(bad("pipe path samples must be 1..20"));
         }
-        let paths = chain
+        let owned = chain
             .edges
             .iter()
-            .map(|&(i, forward)| self.edges.get(i).map(|edge| (edge.points.as_slice(), forward)))
+            .map(|&(i, forward)| self.edges.get(i).map(|edge| (crate::scx_values::points(&edge.points), forward)))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| bad("pipe chain lost a source edge"))?;
+        let paths: Vec<_> = owned.iter().map(|(points, forward)| (points.as_slice(), *forward)).collect();
         let minimum = if chain.nodes[0] == chain.nodes[1] { 3 } else { 1 };
-        solidcraft_kernel_services::form_pipe::sample(&paths, samples, minimum).map_err(|error| bad(&error.to_string()))
+        solidcraft_kernel_services::form_pipe::sample(&paths, samples, minimum)
+            .map(|p| crate::scx_values::from_points(&p))
+            .map_err(|error| bad(&error.to_string()))
     }
 }
 

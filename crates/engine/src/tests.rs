@@ -363,8 +363,8 @@ fn a_later_round_at_a_mitred_corner_is_blended_with_the_rounds_there() {
     let first = run(&mut s, "solid.fillet", json!({"edges": [[20, 10, 20], [10, 0, 20]], "radius": 2}))["feature"].as_u64().unwrap();
     // A point halfway along each r2 round, at 45° between its faces.
     let k = 2.0 - 2.0_f64.sqrt();
-    let rounds = [solidcore_record::Vec3::new(20.0 - k, 10.0, 20.0 - k), solidcore_record::Vec3::new(10.0, k, 20.0 - k)];
-    let named = |s: &mut Session, at: solidcore_record::Vec3| {
+    let rounds = [solidcraft_values::Vec3::new(20.0 - k, 10.0, 20.0 - k), solidcraft_values::Vec3::new(10.0, k, 20.0 - k)];
+    let named = |s: &mut Session, at: solidcraft_values::Vec3| {
         let st = s.model.state();
         let (d, index) = solidcraft_doc::appearance::nearest_face(st.body("Box").unwrap(), at).unwrap();
         // Found on the display mesh, whose facets lie within its chord of the faces.
@@ -384,7 +384,7 @@ fn a_later_round_at_a_mitred_corner_is_blended_with_the_rounds_there() {
     assert_eq!(after, before);
     // The r3 round (halfway up, at 45°) and the corner's patches: the faces the second fillet made.
     let k3 = 3.0 - 4.5_f64.sqrt();
-    assert!(named(&mut s, solidcore_record::Vec3::new(20.0 - k3, k3, 10.0)).starts_with(&format!("F{second}:blend(")));
+    assert!(named(&mut s, solidcraft_values::Vec3::new(20.0 - k3, k3, 10.0)).starts_with(&format!("F{second}:blend(")));
     let made = faces.iter().filter(|f| f["name"].as_str().is_some_and(|n| n.starts_with(&format!("F{second}:")))).count();
     // the r3 round and the corner's six patches
     assert_eq!(made, 7, "{faces:?}");
@@ -434,14 +434,14 @@ fn join_extrude_from_a_chamfered_top_face() {
             assert!((solved.plane.origin.z - height).abs() < 1e-8);
             assert!(solved.sketch.links.iter().all(|link| link.auto_face && !link.lost));
             let body = &state.bodies[0];
-            assert_eq!(body.body.classify_point(solidcore_record::Vec3::new(0., 0., height + 4.)).unwrap(), solidcraft_kernel::PointClass::Inside);
-            assert_eq!(body.body.classify_point(solidcore_record::Vec3::new(0., 0., height + 6.)).unwrap(), solidcraft_kernel::PointClass::Outside);
+            assert_eq!(body.body.classify_point(solidcraft_values::Vec3::new(0., 0., height + 4.)).unwrap(), solidcraft_kernel::PointClass::Inside);
+            assert_eq!(body.body.classify_point(solidcraft_values::Vec3::new(0., 0., height + 6.)).unwrap(), solidcraft_kernel::PointClass::Outside);
             assert_eq!(
-                body.body.classify_point(solidcore_record::Vec3::new(10. - bevel - 0.5, 0., height + 4.)).unwrap(),
+                body.body.classify_point(solidcraft_values::Vec3::new(10. - bevel - 0.5, 0., height + 4.)).unwrap(),
                 solidcraft_kernel::PointClass::Inside
             );
             assert_eq!(
-                body.body.classify_point(solidcore_record::Vec3::new(10. - bevel + 0.5, 0., height + 4.)).unwrap(),
+                body.body.classify_point(solidcraft_values::Vec3::new(10. - bevel + 0.5, 0., height + 4.)).unwrap(),
                 solidcraft_kernel::PointClass::Outside
             );
         }
@@ -830,20 +830,19 @@ fn rounds_on_a_bar_running_tangent_into_a_cylinder() {
     // The wall's upper half (x < 40, z in [10, 20], round (40, 8)): every face on the surface
     // through (32, 8, 15) is a cylinder of radius 8.
     let state = s.model.state();
-    let rec = state.bodies[0].body.record();
-    let p0 = solidcore_record::Vec3::new(32.0, 8.0, 15.0);
-    let on: Vec<&solidcore_record::brep::Surface> = rec
-        .faces
-        .iter()
-        .map(|f| &f.surface)
+    let rec = state.bodies[0].body.scx().unwrap();
+    let p0 = scx_num::vector3d::Point3::new(32.0, 8.0, 15.0);
+    let on: Vec<&scx_surface::Surface> = rec
+        .faces()
+        .map(|f| f.surface())
         .filter(|s| {
-            let e = solidcraft_geom::brep::eval::SurfaceEval::new(s).ok();
-            e.and_then(|e| e.project(p0, None, 1e-6).and_then(|uv| e.point(uv))).is_some_and(|q| q.dist(p0) < 1e-6)
+            let mut budget = scx_num::budget::Budget::new(1 << 24);
+            s.invert(p0, None, None, &mut budget, &scx_num::budget::Stop::new()).is_ok_and(|i| i.foot().distance < 1e-6)
         })
         .collect();
     let kinds: Vec<String> = on.iter().map(|s| format!("{s:?}").chars().take(48).collect()).collect();
     assert!(
-        !on.is_empty() && on.iter().all(|s| matches!(s, solidcore_record::brep::Surface::Cylinder { radius, .. } if (radius - 8.0).abs() < 1e-9)),
+        !on.is_empty() && on.iter().all(|s| matches!(s, scx_surface::Surface::Cylinder(c) if (c.radius().mm() - 8.0).abs() < 1e-9)),
         "{kinds:?}"
     );
 }
@@ -1080,7 +1079,7 @@ fn revolved_planar_faces_come_out_whole() {
 /// Controls, which measured before the fix too: square (dx 0) the edge sweeps a plane, a rise
 /// of 1e-9 is not written as a cone, and at dx 1e-5 the cone is tall enough to read back. The
 /// 1e-6 relative bound is Measure's accuracy with room (the doc of
-/// `solidcraft_smlib::MEASURE_ACCURACY`: analytic primitives within 2e-7 of their
+/// the kernel's measure accuracy: analytic primitives within 2e-7 of their
 /// closed forms): it shows the body measures at the right volume, not that it resolves the
 /// rise (1e-9 changes the volume by 1e-10 relative).
 #[test]
@@ -1974,7 +1973,7 @@ fn sample_edges_chain_and_faces() {
     let chain = m.tangent_chain(e, 2f64.to_radians());
     // The plate's top outline: 4 lines and 4 corner arcs (a boolean may leave an edge twice,
     // once per face; count distinct ones).
-    let mut mids: Vec<solidcore_record::Vec3> = Vec::new();
+    let mut mids: Vec<solidcraft_values::Vec3> = Vec::new();
     for i in &chain {
         let p = &m.edges[*i];
         let mid = p[p.len() / 2];
@@ -2768,7 +2767,7 @@ fn auto_extrude_joins_side_contact_elbow_and_keeps_new_body_explicit() {
             assert!(body.validity().is_empty());
             assert_eq!(body.lumps().unwrap().len(), 1);
             assert_eq!(body.face_count(), 8, "the two flat elbow sides must be single faces");
-            assert_eq!(body.classify_point(solidcore_record::Vec3::new(5.0, 10.0, 25.0)).unwrap(), solidcraft_kernel::PointClass::Inside);
+            assert_eq!(body.classify_point(solidcraft_values::Vec3::new(5.0, 10.0, 25.0)).unwrap(), solidcraft_kernel::PointClass::Inside);
         }
     }
 }
@@ -2791,7 +2790,7 @@ fn auto_extrude_joins_corner_screw_boss() {
     assert_eq!(body.lumps().unwrap().len(), 1);
     assert!(body.validity().is_empty());
     assert_eq!(
-        body.classify_point(solidcore_record::Vec3::new(10.0, 10.0, 32.0)).unwrap(),
+        body.classify_point(solidcraft_values::Vec3::new(10.0, 10.0, 32.0)).unwrap(),
         solidcraft_kernel::PointClass::Outside,
         "the screw hole stays open"
     );
@@ -3428,18 +3427,18 @@ fn saved_sections_far_from_the_origin_are_told_apart() {
 #[test]
 fn saved_section_with_a_bad_plane_is_not_shown() {
     let mut doc = solidcraft_doc::Document::new("Damaged");
-    let plane = |id: u64, normal: solidcore_record::Vec3| solidcraft_doc::SavedSectionPlane {
+    let plane = |id: u64, normal: solidcraft_values::Vec3| solidcraft_doc::SavedSectionPlane {
         id,
-        origin: solidcore_record::Vec3::ZERO,
+        origin: solidcraft_values::Vec3::ZERO,
         normal,
         hidden: false,
         slice: None,
     };
     for (name, planes) in [
-        ("zero normal", vec![plane(1, solidcore_record::Vec3::ZERO)]),
-        ("id zero", vec![plane(0, solidcore_record::Vec3::X)]),
-        ("same id twice", vec![plane(1, solidcore_record::Vec3::X), plane(1, solidcore_record::Vec3::Y)]),
-        ("too many", (1..=9).map(|i| plane(i, solidcore_record::Vec3::X)).collect()),
+        ("zero normal", vec![plane(1, solidcraft_values::Vec3::ZERO)]),
+        ("id zero", vec![plane(0, solidcraft_values::Vec3::X)]),
+        ("same id twice", vec![plane(1, solidcraft_values::Vec3::X), plane(1, solidcraft_values::Vec3::Y)]),
+        ("too many", (1..=9).map(|i| plane(i, solidcraft_values::Vec3::X)).collect()),
     ] {
         doc.saved_sections.push(solidcraft_doc::SavedSection { name: name.into(), planes, hatch: true });
     }
@@ -4092,7 +4091,7 @@ fn booleans_across_the_walls_of_a_non_uniformly_scaled_body() {
     let planes = |s: &Session, name: &str| {
         let st = s.model.state();
         let body = st.bodies.iter().find(|b| b.name == name).unwrap();
-        body.body.record().faces.iter().all(|f| matches!(f.surface, solidcore_record::brep::Surface::Plane { .. }))
+        body.body.scx().unwrap().faces().all(|f| matches!(f.surface(), scx_surface::Surface::Plane(_)))
     };
     let measured = |s: &mut Session, name: &str| run(s, "inspect.measure", json!({"bodies": [name]}))["total"]["volume_mm3"].as_f64().unwrap();
     // A 20 x 20 x 10 box scaled by [a, b, c], and a cylinder r5 from z = -5 to 35, its axis at
@@ -6151,7 +6150,7 @@ fn a_hole_leaves_hidden_bodies_alone() {
         }
         // The name of the plate's face that is picked, before the hole takes the point away.
         let picked =
-            solidcraft_doc::naming::face_name_at_body(s.world_state().unwrap().body("Plate").unwrap(), solidcore_record::Vec3::new(20.0, 20.0, 0.0));
+            solidcraft_doc::naming::face_name_at_body(s.world_state().unwrap().body("Plate").unwrap(), solidcraft_values::Vec3::new(20.0, 20.0, 0.0));
         let r = s.execute("solid.hole", &json!({"position": [20, 20, 0], "diameter": 5, "depth": 10, "name": "Hole1"})).unwrap();
         (s, r, picked)
     };
@@ -6987,15 +6986,15 @@ fn the_arrow_and_the_build_agree_where_an_extrude_from_a_slanted_face_starts() {
                     let warn = s.model.results.last().and_then(|r| r.warning.clone()).unwrap_or_default();
                     let level_build = warn.contains("From Object starts on a plane parallel");
                     let st = s.world_state().unwrap();
-                    let centre = solidcore_record::Vec3::new(3.0, -2.0, 5.0);
-                    let plane = solidcore_record::Plane::from_normal(centre, solidcore_record::Vec3::new(1.0, 0.0, 0.0)).unwrap();
+                    let centre = solidcraft_values::Vec3::new(3.0, -2.0, 5.0);
+                    let plane = solidcraft_values::Plane::from_normal(centre, solidcraft_values::Vec3::new(1.0, 0.0, 0.0)).unwrap();
                     let ends = solidcraft_doc::ExtrudeEnds { to: None, through_all, tapered: taper, two_sided };
                     let arrow = solidcraft_doc::from_slope_height(
                         &st,
                         &plane,
                         centre,
-                        solidcore_record::Vec3::new(wall[0], wall[1], wall[2]),
-                        to.map(|t| solidcore_record::Vec3::new(t[0], t[1], t[2])),
+                        solidcraft_values::Vec3::new(wall[0], wall[1], wall[2]),
+                        to.map(|t| solidcraft_values::Vec3::new(t[0], t[1], t[2])),
                         ends,
                     );
                     let line = format!(
@@ -7249,7 +7248,7 @@ fn a_deleted_sketch_point_drops_only_its_own_hole() {
     assert!(
         s.model.state().bodies.iter().all(|b| b
             .body
-            .classify_point(solidcore_record::Vec3::new(15.0, 10.0, 5.0))
+            .classify_point(solidcraft_values::Vec3::new(15.0, 10.0, 5.0))
             .expect("classify the point at `a`")
             == solidcraft_kernel::PointClass::Outside),
         "the hole at `a` is drilled"
@@ -7257,7 +7256,7 @@ fn a_deleted_sketch_point_drops_only_its_own_hole() {
     assert!(
         s.model.state().bodies.iter().any(|b| b
             .body
-            .classify_point(solidcore_record::Vec3::new(45.0, 10.0, 5.0))
+            .classify_point(solidcraft_values::Vec3::new(45.0, 10.0, 5.0))
             .expect("classify the point at `b`")
             == solidcraft_kernel::PointClass::Inside),
         "`b`'s spot is solid"
@@ -7465,8 +7464,8 @@ fn pin_into_pilot() -> Value {
 /// itself stays where it stands, and the cut follows the pilot hole when `hx` moves it.
 #[test]
 fn combine_placement_puts_the_tool_against_the_target() {
-    use solidcore_record::Vec3;
     use solidcraft_kernel::PointClass;
+    use solidcraft_values::Vec3;
     let mut s = plate_and_far_pin();
     let p = json!({"target": "Plate", "tools": ["Pin"], "operation": "cut", "keep_tools": true, "placement": pin_into_pilot()});
     let reply = run(&mut s, "solid.combine", p);
@@ -8227,200 +8226,6 @@ fn the_unsaved_changes_answer_follows_every_change() {
     check(&s, false, "shown again");
 }
 
-/// The bodies of `state` that keep a kernel form now.
-fn warm_bodies(state: &solidcraft_doc::ModelState) -> Vec<&str> {
-    state.bodies.iter().filter(|b| b.body.holds_kernel_form()).map(|b| b.name.as_str()).collect()
-}
-
-/// Every body of `state` is given its SMLib form, as an operation on it would.
-fn warm(state: &solidcraft_doc::ModelState) {
-    for b in &state.bodies {
-        b.body.smlib().unwrap();
-    }
-}
-
-/// A 5 mm cube `Other`, then `Block`, `w` x 30 x 10 with a 5 x 5 pocket through it
-/// (300 w − 250 mm³): `w` changes Block only.
-fn block_beside_a_cube() -> Session {
-    let mut s = Session::default();
-    build_block_beside_a_cube(&mut s);
-    s
-}
-
-fn build_block_beside_a_cube(s: &mut Session) {
-    run(s, "parameters.add", json!({"name": "w", "expression": "40 mm"}));
-    run(s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [0, 40, 0], "body_name": "Other"}));
-    run(s, "solid.box", json!({"length": "w", "width": 30, "height": 10, "body_name": "Block"}));
-    run(s, "solid.box", json!({"length": 5, "width": 5, "height": 20, "corner": [2, 2, 0], "operation": "cut", "targets": ["Block"]}));
-}
-
-/// #19629: the evaluation cache keeps the states of the values tried before and counts their
-/// bodies by their records, so those bodies keep no kernel form (several times the record): a
-/// body lets go of it when it leaves the model, and the record gives it again when the value
-/// comes back. A body the edit leaves in the model keeps its form.
-#[test]
-fn bodies_that_leave_the_model_let_go_of_their_kernel_forms() {
-    let mut s = block_beside_a_cube();
-    let first = s.model.state();
-    warm(&first);
-    assert_eq!(warm_bodies(&first), ["Other", "Block"]);
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    assert_eq!(warm_bodies(&first), ["Other"], "Block left the model, Other is still in it");
-    let second = s.model.state();
-    warm(&second);
-    let r = run(&mut s, "parameters.change", json!({"name": "w", "expression": "40 mm"}));
-    assert_eq!(r["recomputed"], 0, "the value set back is found in the cache: {r}");
-    assert_eq!(warm_bodies(&second), ["Other"]);
-    let back = s.model.state();
-    assert_eq!(warm_bodies(&back), ["Other"], "Block came back without its form");
-    let block = &back.body("Block").unwrap().body;
-    assert!(rel(block.smlib().unwrap().volume(1e-8).unwrap(), 11_750.0) < 1e-9, "made again from the record");
-    assert!(rel(volume(&mut s), 11_875.0) < 1e-9);
-}
-
-/// #19629: a session at rest lets nothing go: a command that changes no state and warms no body
-/// that had let go ends without a pass, and so does adopting nothing new.
-#[test]
-fn a_command_that_changes_nothing_runs_no_pass_over_the_bodies() {
-    let mut s = block_beside_a_cube();
-    let passes = |s: &Session| s.model.cache.lock().unwrap().release_passes;
-    run(&mut s, "inspect.measure", json!({}));
-    run(&mut s, "inspect.measure", json!({}));
-    let at_rest = passes(&s);
-    run(&mut s, "inspect.measure", json!({}));
-    run(&mut s, "select.clear", json!({}));
-    assert_eq!(passes(&s), at_rest);
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    assert!(passes(&s) > at_rest, "an edit is followed by one");
-}
-
-/// #19629: a model put back from an earlier copy of the session (as leaving an editor does) lets
-/// go of the bodies it replaces, although that copy held the same states when it was taken.
-#[test]
-fn a_model_put_back_from_an_earlier_copy_lets_go_of_the_bodies_it_replaces() {
-    let mut s = block_beside_a_cube();
-    warm(&s.model.state());
-    run(&mut s, "inspect.measure", json!({}));
-    let original = s.scratch();
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    let changed = s.model.state();
-    warm(&changed);
-    run(&mut s, "inspect.measure", json!({}));
-    assert_eq!(warm_bodies(&changed), ["Other", "Block"]);
-    s.accept_computed(original).unwrap();
-    assert_eq!(warm_bodies(&changed), ["Other"]);
-}
-
-/// #19629: the cache keeps a body in what its feature changed after the state it was in is gone
-/// (here at once: the cache keeps one state). The body lets go of its forms all the same.
-#[test]
-fn a_body_the_cache_keeps_after_its_state_is_gone_lets_go_of_its_forms() {
-    let mut s = Session::default();
-    *s.model.cache.lock().unwrap() = solidcraft_doc::EvalCache::with_budget(1);
-    build_block_beside_a_cube(&mut s);
-    let first = s.model.state();
-    warm(&first);
-    let block = first.body("Block").unwrap().body.clone();
-    let state = std::sync::Arc::downgrade(&first);
-    drop(first);
-    // A full cache drops the result that took the least time to compute per byte, which a clock
-    // decides: the state goes here, before the edit, and the cache keeps the body in `Change`.
-    s.model.cache.lock().unwrap().forget_states();
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    assert!(state.upgrade().is_none(), "the state is gone");
-    assert!(!block.holds_kernel_form());
-    assert!(rel(volume(&mut s), 14_875.0) < 1e-9);
-}
-
-/// #19629: a model whose states no evaluation here made (a saved model opened as it was saved)
-/// lets go of the bodies its first edit replaces.
-#[test]
-fn the_first_edit_of_a_model_not_evaluated_here_lets_go_of_the_bodies_it_replaces() {
-    let mut s = block_beside_a_cube();
-    // The cache as a design just opened has it: nothing noted of the model it shows.
-    *s.model.cache.lock().unwrap() = solidcraft_doc::EvalCache::default();
-    let first = s.model.state();
-    warm(&first);
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    assert_eq!(warm_bodies(&first), ["Other"]);
-    // The body was noted in the cache before this one, and this cache hears of its form made
-    // again all the same.
-    first.body("Block").unwrap().body.smlib().unwrap();
-    assert_eq!(warm_bodies(&first), ["Other", "Block"]);
-    run(&mut s, "inspect.measure", json!({}));
-    assert_eq!(warm_bodies(&first), ["Other"]);
-}
-
-/// #19629: a copy still using a body after the session let its forms go makes them again; they
-/// are let go again at the end of the session's next command, one that only reads included.
-#[test]
-fn a_body_a_copy_used_after_it_left_the_session_lets_go_again() {
-    let mut s = block_beside_a_cube();
-    let first = s.model.state();
-    warm(&first);
-    let reader = s.scratch();
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    assert_eq!(warm_bodies(&first), ["Other"]);
-    reader.model.state().body("Block").unwrap().body.smlib().unwrap();
-    assert_eq!(warm_bodies(&first), ["Other", "Block"], "the reader's use keeps the form again");
-    drop(reader);
-    run(&mut s, "inspect.measure", json!({}));
-    assert_eq!(warm_bodies(&first), ["Other"]);
-}
-
-/// #19629: a copy of the session (a preview, a trial) shares the session's bodies, so it lets
-/// go of none; the bodies only the copy evaluated let go at the end of the session's next
-/// command, one that only reads included.
-#[test]
-fn bodies_only_a_copy_evaluated_let_go_after_the_sessions_next_command() {
-    let mut s = block_beside_a_cube();
-    let first = s.model.state();
-    warm(&first);
-    let mut trial = s.scratch();
-    run(&mut trial, "parameters.change", json!({"name": "w", "expression": "45 mm"}));
-    let tried = trial.model.state();
-    warm(&tried);
-    assert_eq!(warm_bodies(&first), ["Other", "Block"], "the copy lets go of nothing of the session's");
-    drop(trial);
-    assert_eq!(warm_bodies(&tried), ["Other", "Block"], "kept in the cache as the copy left it");
-    run(&mut s, "inspect.measure", json!({}));
-    assert_eq!(warm_bodies(&tried), ["Other"], "the copy's own body, which the session never held");
-    assert_eq!(warm_bodies(&first), ["Other", "Block"], "the session's model is as it was");
-}
-
-/// #19629: an edit computed on a copy and adopted in its place (as a dialog's OK does) lets go
-/// of the bodies it replaced, as an edit evaluated in place does, also when another command ran
-/// here between the computing and the adopting. Block at 50: 14 750 mm³.
-#[test]
-fn an_edit_adopted_from_a_copy_lets_go_of_the_bodies_it_replaced() {
-    let mut s = block_beside_a_cube();
-    let first = s.model.state();
-    warm(&first);
-    let edit = [("parameters.change".to_string(), json!({"name": "w", "expression": "50 mm"}))];
-    let prepared = s.scratch().compute_commands(&edit, None).unwrap();
-    assert_eq!(warm_bodies(&first), ["Other", "Block"], "computing on the copy lets go of nothing");
-    run(&mut s, "inspect.measure", json!({}));
-    assert_eq!(warm_bodies(&first), ["Other", "Block"], "the session still holds them");
-    s.accept_commands(prepared).unwrap();
-    assert_eq!(warm_bodies(&first), ["Other"]);
-    assert!(rel(volume(&mut s), 14_875.0) < 1e-9);
-}
-
-/// #19629: a feature behind the history marker keeps its result, and with it its body's forms;
-/// when that result is dropped (the feature built again for another value), they go.
-#[test]
-fn a_result_kept_behind_the_history_marker_keeps_its_forms_until_it_is_dropped() {
-    let mut s = block_beside_a_cube();
-    let last = s.model.state();
-    warm(&last);
-    run(&mut s, "timeline.roll_to", json!({"position": 2}));
-    assert_eq!(warm_bodies(&last), ["Other", "Block"], "the pocket's result is kept behind the marker");
-    run(&mut s, "parameters.change", json!({"name": "w", "expression": "50 mm"}));
-    run(&mut s, "timeline.roll_to", json!({"position": "end"}));
-    assert_eq!(warm_bodies(&last), ["Other"], "the pocket was built again for the new value");
-    assert!(rel(volume(&mut s), 14_875.0) < 1e-9);
-}
-
 /// Commands evaluated ahead (off the window thread) and then run for real take what was
 /// evaluated: on a design whose states are past the shared cache's budget the second run
 /// evaluated everything again, so an off-thread command cost twice its time.
@@ -8704,7 +8509,7 @@ fn side_face_pick(s: &Session, body: &str) -> Value {
         .faces(0.01)
         .unwrap()
         .into_iter()
-        .filter(|f| f.plane_normal.is_some_and(|n| n.dot(solidcore_record::Vec3::X) > 0.999))
+        .filter(|f| f.plane_normal.is_some_and(|n| n.dot(solidcraft_values::Vec3::X) > 0.999))
         .max_by(|a, b| a.centroid.x.total_cmp(&b.centroid.x))
         .unwrap();
     json!({"body": b.name, "index": face.index, "face": [face.centroid.x, face.centroid.y, face.centroid.z]})
@@ -8776,7 +8581,7 @@ fn an_exact_pick_of_a_region_cut_by_the_face_outline_takes_only_that_region() {
     let state = s.model.state();
     let ss = state.sketch(id).unwrap();
     assert_eq!(ss.profiles.len(), 3, "the lens, the crescent past the face and the rest of the face");
-    let at = |x: f64| ss.profiles.iter().position(|p| p.region.contains(solidcore_record::Vec2::new(x, 0.0))).unwrap();
+    let at = |x: f64| ss.profiles.iter().position(|p| p.region.contains(solidcraft_values::Vec2::new(x, 0.0))).unwrap();
     let (on_face, past_face) = (at(7.0), at(14.0));
     // The volume of the new body, and how many profiles its extrude is built from.
     let extrude = |extra: Value| -> (f64, usize) {
@@ -10138,7 +9943,7 @@ fn a_side_drawn_in_two_collinear_pieces_extrudes_into_one_face() {
     let st = s.model.state();
     let body = st.body("Body1").unwrap();
     let edge = format!("F2:side:{}|F2:top", pieces[1]);
-    let at = solidcraft_doc::naming::find_edge(body, &edge, solidcore_record::Vec3::new(15.0, 0.0, 5.0)).unwrap();
+    let at = solidcraft_doc::naming::find_edge(body, &edge, solidcraft_values::Vec3::new(15.0, 0.0, 5.0)).unwrap();
     assert!(at.y.abs() < 1e-9 && (at.z - 5.0).abs() < 1e-9, "{edge} at {at:?}");
     // A sketch attaches to the joined side as to any side.
     assert_eq!(run(&mut s, "sketch.create", json!({"plane": {"face": [15, 0, 2.5]}}))["attachment"], "exact_face");
@@ -10788,7 +10593,7 @@ fn second_choice_metric_threads_are_known_by_name() {
     let m1_1 = solidcraft_doc::read_thread("M1.1").unwrap();
     assert_eq!((m1_1.major_diameter, m1_1.pitch), (1.1, 0.25));
     assert_eq!(m1_1.designation, "M1.1");
-    let fits = |diameter: f64, side: ThreadSide| solidcraft_kernel::threads::fit(ThreadItem::IsoMetricCoarse, diameter, side, FitRule::Nominal);
+    let fits = |diameter: f64, side: ThreadSide| solidcraft_kernel::threads::fit(ThreadItem::IsoMetricCoarse.scx(), diameter, side, FitRule::Nominal);
     assert_eq!(fits(33.0, ThreadSide::External).as_deref(), Some("M33"));
     assert_eq!(fits(7.0, ThreadSide::External).as_deref(), Some("M7"));
     assert_eq!(fits(39.0, ThreadSide::Internal).as_deref(), Some("M39"), "a 39 mm hole is sized M39 automatically");
@@ -10846,7 +10651,7 @@ fn a_notched_half_torus_rounds_its_flat_face_loops() {
     // The notch's innermost point on the flat face, 0.95 in from the rim along its centre's ray.
     let a = cy.atan2(cx);
     let notch_in = cx.hypot(cy) - 0.95;
-    let at = |s: f64, a: f64, z: f64| solidcore_record::Vec3::new(s * a.cos(), s * a.sin(), z);
+    let at = |s: f64, a: f64, z: f64| solidcraft_values::Vec3::new(s * a.cos(), s * a.sin(), z);
     let rims = [[-20.6732376573, -7.52444315316, 0.0], [-35.7083195899, -12.9967654464, 0.0]];
     let notch_arc = [notch_in * a.cos(), notch_in * a.sin(), 0.0];
     for (with_notch, want) in [(false, 18885.45), (true, 18885.04)] {

@@ -1,7 +1,7 @@
 use super::*;
-use solidcore_record::Vec2;
 use solidcraft_derive::json;
 use solidcraft_sketch::{CurveKind, LinkGeom, LinkKind, LinkSource};
+use solidcraft_values::Vec2;
 
 fn line(sk: &mut Sketch, y: f64) -> usize {
     sk.add_line(Vec2::new(0., y), Vec2::new(2., y), None, None, None).unwrap()

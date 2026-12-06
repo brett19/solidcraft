@@ -34,13 +34,13 @@ pub type NearPair = core::result::Result<(Plane, PairJoint), PairSkip>;
 /// # Errors
 /// the `Refused` refusal, in the kernel's words, for a non-finite origin or axes that are
 /// parallel or not finite.
-pub fn face_plane(face: &cad_values::Plane) -> Result<Plane> {
+pub fn face_plane(face: &solidcraft_values::Plane) -> Result<Plane> {
     Plane::spanned(face.origin, face.x, face.y)
 }
 
 /// The distinct planes of the planar faces `faces` ([`face_plane`]), in face order
 /// ([`pc::distinct_planes`]); a face [`face_plane`] refuses is skipped.
-pub fn distinct_face_planes(faces: impl IntoIterator<Item = cad_values::Plane>, tol: f64) -> Vec<Plane> {
+pub fn distinct_face_planes(faces: impl IntoIterator<Item = solidcraft_values::Plane>, tol: f64) -> Vec<Plane> {
     pc::distinct_planes(faces.into_iter().filter_map(|f| face_plane(&f).ok()), tol)
 }
 

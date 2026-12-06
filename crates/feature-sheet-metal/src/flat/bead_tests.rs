@@ -9,9 +9,9 @@ use super::{
     line_in_chart, segment_in_region,
 };
 use crate::data::BeadSection;
-use cad_values::{Loop2, Region2, Seg2};
-use cad_values::{Vec2, Vec3};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Region2, Seg2};
+use solidcraft_values::{Vec2, Vec3};
 
 const T: f64 = 1.0;
 

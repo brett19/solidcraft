@@ -29,7 +29,7 @@ pub fn pair_tools(
         return Err(KernelError::Failed("finger joint: the second body is not one closed solid".into()));
     }
     for (body, which) in [(first, "first"), (second, "second")] {
-        let manifold = body.smlib().and_then(|brep| brep.is_manifold_solid().map_err(|error| KernelError::Failed(error.to_string())));
+        let manifold = body.scx().map(manifold_solid);
         if !manifold.map_err(|error| KernelError::Failed(format!("finger joint: {error}")))? {
             return Err(KernelError::Failed(format!("finger joint: the {which} body is not a manifold solid")));
         }
@@ -56,4 +56,10 @@ pub fn pair_intersects(
 ) -> Result<bool> {
     crate::ops::finger_joint::pair_intersects(first, second, first_world, second_world, feature_world)
         .map_err(|error| KernelError::Failed(format!("finger joint: {error}")))
+}
+
+/// Whether `brep` is a manifold solid: every edge bounds exactly two face sides, and every face
+/// has material on one side only.
+fn manifold_solid(brep: &scx_brep::Brep) -> bool {
+    brep.edges().all(|e| e.fins().len() == 2) && brep.faces().all(|f| crate::brep_view::shell_forward(f).is_some())
 }

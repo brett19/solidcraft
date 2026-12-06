@@ -3,8 +3,8 @@
 
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::brep::{Curve as RecordCurve, Frame};
-use solidcraft_kernel::api::record::{Plane, Seg2, Vec2, Vec3};
+use scx_curve::Curve as RecordCurve;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_sketch::{ConstraintKind, CurveKind, Nurbs, Shape, Sketch};
 
 use super::sketch_modify::{Boundary, boundary_points, pin, support};
@@ -62,7 +62,7 @@ impl Geometry {
                 let hit = solidcraft_kernel::curves::closest_point(curve, [at.x, at.y, 0.0], 1e-9)
                     .map_err(|e| bad(cmd, e.to_string()))?
                     .ok_or_else(|| bad(cmd, "cannot locate point on spline"))?;
-                Ok((hit.parameter, Vec2::new(hit.point[0], hit.point[1])))
+                Ok((hit.at, Vec2::new(hit.point.x, hit.point.y)))
             }
         }
     }
@@ -84,8 +84,8 @@ impl Geometry {
 
 /// Crossings of exact free-form spans. The record keeps each Bézier or rational conic bounded
 /// to its own knot domain, so crossings on another span's continuation are excluded.
-fn recorded(seg: &Seg2, cmd: &str) -> Result<solidcraft_kernel::api::record::brep::Curve> {
-    solidcraft_kernel::curves::seg_curve(seg, &solidcraft_kernel::api::record::Plane::XY)
+fn recorded(seg: &Seg2, cmd: &str) -> Result<RecordCurve> {
+    solidcraft_kernel::curves::seg_curve(seg, &solidcraft_values::Plane::XY)
         .map_err(|error| bad(cmd, error.to_string()))?
         .ok_or_else(|| bad(cmd, "invalid curve span"))
 }
@@ -107,8 +107,7 @@ fn support_hits(geo: &Geometry, shape: &Shape, infinite: bool, budget: &mut usiz
                 out.extend(hits.into_iter().map(|hit| a + d * hit.x));
             }
             Shape::Round { c, r, .. } => {
-                let circle =
-                    RecordCurve::Circle { frame: Frame { origin: [c.x, c.y, 0.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }, radius: r };
+                let circle = recorded(&Seg2::Arc { center: c, radius: r, start: 0.0, sweep: std::f64::consts::TAU }, cmd)?;
                 out.extend(record_crossings(curve, &circle, cmd)?);
             }
         },
@@ -232,7 +231,7 @@ fn add_pieces(sk: &mut Sketch, segs: &[Seg2], start: Option<usize>, end: Option<
                 CurveKind::Conic { a: prev, b: to, apex: x, rho: w / (1.0 + w) }
             }
             Seg2::Bezier { n, p } => {
-                let k = (n as usize).clamp(1, solidcraft_kernel::api::record::MAX_BEZIER_DEGREE);
+                let k = (n as usize).clamp(1, solidcraft_values::MAX_BEZIER_DEGREE);
                 let mut pts = vec![prev];
                 for q in p.iter().take(k).skip(1) {
                     pts.push(sk.add_point(*q, None)?);

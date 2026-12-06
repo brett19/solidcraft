@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
-use solidcore_record::{Seg2, Vec3};
 use solidcraft_engine::{Sel, doc::Document, geom::Aabb3};
+use solidcraft_values::{Seg2, Vec3};
 
 use crate::{
     SolveApp,

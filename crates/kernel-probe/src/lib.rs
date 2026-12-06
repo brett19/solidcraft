@@ -4,27 +4,22 @@
 //! that an adapter outside this tree can hold bodies through [`HeldBody`]: anything an adapter
 //! must name that the interface does not export fails to build here.
 //!
-//! It never gives a record: [`HeldBody::export`] refuses and counts the ask ([`ProbeBox::exports`]).
-//! A test that holds a probe body and finds the count above zero has found a query the router
-//! still answers from the record instead of asking the kernel holding the body
-//! (`docs/design/kernel-layer.md` §12, "Decoupling stages").
+//! It never gives a record: the kernel interface has no way left to ask a body for one, so
+//! every query the router makes reaches it through [`HeldBody`]'s own methods.
 //!
 //! What it does not answer yet, and why: the display and picking queries
 //! ([`HeldBody::tessellate`], [`HeldBody::ray`], [`HeldBody::classify`]) and
-//! [`HeldBody::counts`] number faces and edges as in the record the body exports, which a kernel
+//! [`HeldBody::counts`] number faces and edges in the router's canonical order, which a kernel
 //! outside the tree cannot know without the router's canonical walk. They wait for those
 //! queries to answer in the kernel's own ids.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use solidcraft_kernel_api::record::brep::history::{Change, EdgeOrigin, FaceOrigin, FaceProv, Side};
-use solidcraft_kernel_api::record::brep::{Curve, Surface};
-use solidcraft_kernel_api::record::{Plane, Region2, Seg2, Vec3};
+use solidcraft_kernel_api::history::{Change, EdgeOrigin, FaceOrigin, FaceProv, Side};
+use solidcraft_kernel_api::{Plane, Region2, Seg2, Vec3};
 use solidcraft_kernel_api::{
-    BackendError, BackendId, BoolOp, ClassifiedPoint, EdgeExact, Exported, ExtrudeSides, FaceExact, FaceHit, HeldBody, HeldCurve, HeldCurveKind,
+    BackendError, BackendId, BoolOp, ClassifiedPoint, ExtrudeSides, FaceHit, HeldBody, HeldCurve, HeldCurveKind,
     HeldEdge, HeldFace, HeldHistory, HeldKernel, HeldLoop, HeldMass, HeldMesh, HeldPlane, HeldRegion, HeldShell, HeldSplitTool, HeldSurface,
     HeldTopology, Primitive, StoredBody, UnitNormal, Validity,
 };
@@ -43,7 +38,6 @@ const TOLERANCE: f64 = 1e-7;
 pub struct ProbeBox {
     min: [f64; 3],
     max: [f64; 3],
-    exports: AtomicUsize,
     /// The history of the operation that made it, when one did ([`HeldBody::history`]).
     history: Option<HeldHistory>,
 }
@@ -53,12 +47,13 @@ impl ProbeBox {
     /// `max` on each axis.
     pub fn new(min: [f64; 3], max: [f64; 3]) -> Option<ProbeBox> {
         let ok = (0..3).all(|k| min[k].is_finite() && max[k].is_finite() && min[k] < max[k]);
-        ok.then(|| ProbeBox { min, max, exports: AtomicUsize::new(0), history: None })
+        ok.then_some(ProbeBox { min, max, history: None })
     }
 
-    /// How many times the router asked this body for its record ([`HeldBody::export`]).
+    /// How many times the router asked this body for its record: always none, since the kernel
+    /// interface no longer has a way to ask. Kept so callers' checks still read.
     pub fn exports(&self) -> usize {
-        self.exports.load(Ordering::Relaxed)
+        0
     }
 
     /// Corner `v` (bit 0: x at max, bit 1: y, bit 2: z).
@@ -169,20 +164,11 @@ impl HeldCurve for ProbeLine {
     fn kind(&self) -> HeldCurveKind {
         HeldCurveKind::Line
     }
-
-    fn exact(&self) -> Option<EdgeExact> {
-        Some(EdgeExact { curve: Curve::Line { start: self.start, end: self.end }, form: None, interval: [0.0, 1.0] })
-    }
 }
 
 impl HeldBody for ProbeBox {
     fn backend(&self) -> BackendId {
         BackendId(NAME)
-    }
-
-    fn export(&self) -> Result<Exported, BackendError> {
-        self.exports.fetch_add(1, Ordering::Relaxed);
-        Err(BackendError::Unsupported("the probe kernel gives no record: the router asked a probe body for one".into()))
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -252,12 +238,6 @@ impl HeldBody for ProbeBox {
     fn store(&self) -> Option<Result<StoredBody, BackendError>> {
         let bytes = self.min.iter().chain(&self.max).flat_map(|x| x.to_le_bytes()).collect();
         Some(Ok(StoredBody { version: VERSION.to_owned(), bytes }))
-    }
-
-    fn face_exact(&self, face: u64) -> Option<Result<FaceExact, BackendError>> {
-        let Some(f) = index_of(face, 6, face_id) else { return Some(Err(BackendError::Invalid(format!("no face {face}")))) };
-        let (origin, u_axis, v_axis) = self.plane(f);
-        Some(Ok(FaceExact { surface: Surface::Plane { origin, u_axis, v_axis }, form: None }))
     }
 
     fn face_sense(&self, face: u64) -> Option<Result<bool, BackendError>> {
@@ -611,7 +591,7 @@ mod tests {
     }
 
     /// Each face's plane points out of the box: from the box's centre to the face's point lies
-    /// along its normal, and the exact plane's axes cross to it.
+    /// along its normal, and the face plane's axes cross to it.
     #[test]
     fn a_probe_box_faces_outward() {
         let b = probe();
@@ -621,20 +601,10 @@ mod tests {
             let HeldSurface::Plane { point, normal } = b.face_surface(id).unwrap().unwrap() else { panic!("a plane") };
             let out = sub(point, centre);
             assert!(out.iter().zip(normal).map(|(a, n)| a * n).sum::<f64>() > 0.0, "face {id}");
-            let FaceExact { surface: Surface::Plane { u_axis: u, v_axis: v, .. }, .. } = b.face_exact(id).unwrap().unwrap() else {
-                panic!("a plane")
-            };
+            let HeldPlane { x: u, y: v, .. } = b.face_plane(id).unwrap().unwrap().unwrap();
             let cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
             assert_eq!(cross, normal, "face {id}");
             assert!(b.face_sense(id).unwrap().unwrap(), "face {id} faces its plane's way");
         }
-    }
-
-    /// The probe never gives a record, and counts each ask.
-    #[test]
-    fn a_probe_box_gives_no_record_and_counts_the_ask() {
-        let b = probe();
-        assert!(b.export().is_err());
-        assert_eq!(b.exports(), 1);
     }
 }

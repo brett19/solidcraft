@@ -18,32 +18,64 @@
 //! a slant, a flat wall square to a round wall that does not go all the way round its axis (half
 //! a tube: the joint is an arc), and round walls meeting round walls. Every decision is made on
 //! the exact faces: the overlap is an exact region boolean, "is anything in between?" an exact
-//! ray, a rim's width the exact points of its edges against the wall (solidcore's
+//! ray, a rim's width the exact points of its edges against the wall (scx's
 //! `mid_sheet::wall_holds`). The geometry itself (facing faces, joints and the curves they lie on,
 //! areas, projections) is
-//! solidcore's (`solidcraft_kernel::services::{face_pair, mid_joint, mid_sheet}`); this module chooses and
+//! scx's (`scx_bodyq`, through [`ops`]); this module chooses and
 //! sequences.
 
-use solidcore_record::brep::Loop as Bounds;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::services::face_pair::{
-    CylinderFace, DraftedPlanes, OutwardPlane, axial_range_in, drafted_contact_offset, drafted_planes, drafted_thickness, drafted_thickness_gradient,
-    facing_cylinders, facing_planes, inset, material_toward_axis, round_directions,
+#[path = "midsurface_ops.rs"]
+mod ops;
+use ops::{
+    CylinderFace, DraftedPlanes, Frame, JointCircle, Near, OutwardPlane, PlaneCylinder, Wall, along_axis_to_plane, axial_range_in, drafted_contact_offset,
+    drafted_planes, drafted_thickness, drafted_thickness_gradient, ellipse_in_frame, facing_cylinders, facing_planes, inset, join_on_circles,
+    material_toward_axis, move_edge_onto_line, onto_cylinder, plane_meets_cylinder, planes_meeting, rim_on_plane, round_directions,
 };
-use solidcraft_kernel::services::mid_joint::{
-    JointCircle, PlaneCylinder, along_axis_to_plane, ellipse_in_frame, join_on_circles, move_edge_onto_line, onto_cylinder, plane_meets_cylinder,
-    planes_meeting, rim_on_plane,
-};
-use solidcraft_kernel::services::mid_sheet::{self as ms, Frame, Wall};
+use ops as ms;
 use solidcraft_kernel::{
     Body, BoolOp, ExtendLimit, ExtendMode, ExtendOptions, FaceSurface, extend_surface, face_surface, offset_surface, patch_region,
     planar_regions_boolean, smooth_picks, stitch,
 };
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::sheet_surface_convert::{cylinder_chart, cylinder_chart_in, face_region, planar_face};
 use crate::{DocError, Result};
 use solidcraft_feature_sheet_metal::Query;
+
+/// A body ready for the kernel's exact queries, with its topology at hand: the faces' loops are
+/// read from the body's own.
+struct Q<'a> {
+    q: Query<'a>,
+    body: &'a Body,
+    /// How near is near on the body: its slack held over its size.
+    near: ops::Result<Near>,
+}
+
+impl<'a> Q<'a> {
+    fn of(body: &'a Body) -> Q<'a> {
+        let size = body.size();
+        Q { q: Query::of(body), body, near: ops::near((size * 1e-6).max(1e-6), size) }
+    }
+
+    /// How near is near on the body; refused for a body with no size.
+    fn near(&self) -> ops::Result<&Near> {
+        self.near.as_ref().map_err(Clone::clone)
+    }
+
+    /// Face `f`'s edge loops, each its edges in order with whether the loop runs along each; a
+    /// loop of one vertex is left out. Empty past the faces.
+    fn loops(&self, f: usize) -> Vec<Vec<(usize, bool)>> {
+        self.body.topology().face_edge_loops(f).unwrap_or_default().into_iter().map(|l| l.into_iter().map(|(e, fw)| (e as usize, fw)).collect()).collect()
+    }
+}
+
+impl<'a> std::ops::Deref for Q<'a> {
+    type Target = Query<'a>;
+    fn deref(&self) -> &Query<'a> {
+        &self.q
+    }
+}
 
 /// The most faces a body may have to be analysed.
 pub const MAX_FACES: usize = 20_000;
@@ -349,11 +381,11 @@ struct RoundEnd {
 /// circle joints carry to their planes.
 /// The kernel decides every geometric question: whether the faces meet tangentially, where the
 /// halfway plane meets the halfway cylinder, how far an end lies from it.
-fn round_joints(body: &Body, q: &Query, pairs: &[Pair]) -> (Vec<Joint>, Vec<RoundEnd>) {
+fn round_joints(body: &Body, q: &Q, pairs: &[Pair]) -> (Vec<Joint>, Vec<RoundEnd>) {
     let mut joints: Vec<Joint> = Vec::new();
     let mut ends: Vec<RoundEnd> = Vec::new();
     let tol = (body.size() * 1e-6).max(1e-6);
-    for e in 0..body.record().edges.len() {
+    for e in 0..body.edge_count() {
         let on = q.edge_faces(e);
         let [fa, fb] = on.as_slice() else { continue };
         let middle = q.edge_interval(e).and_then(|[t0, t1]| q.edge_at(e, 0.5 * (t0 + t1))).map(|(m, _)| m);
@@ -364,7 +396,7 @@ fn round_joints(body: &Body, q: &Query, pairs: &[Pair]) -> (Vec<Joint>, Vec<Roun
                     // The kernel decides whether the two faces meet tangentially along the edge.
                     let tangent = middle.is_some_and(|m| smooth_picks(body, &[m]).is_ok_and(|s| s.first() == Some(&true)));
                     let radius = 0.5 * (inner + outer);
-                    let met = plane_meets_cylinder(&pf.mid, axis_point, axis, radius);
+                    let met = q.near().and_then(|near| plane_meets_cylinder(&pf.mid, axis_point, axis, radius, near));
                     let kind = match (&met, tangent) {
                         (_, true) => JointKind::Tangent,
                         // A circle joint needs a wall that goes all the way round: `whole` says
@@ -392,7 +424,7 @@ fn round_joints(body: &Body, q: &Query, pairs: &[Pair]) -> (Vec<Joint>, Vec<Roun
                     if let (JointKind::Circle { .. }, Some(m)) = (&kind, middle)
                         && round_face == round.sheet_face
                     {
-                        let distance = along_axis_to_plane(&pf.mid, array(m), axis).ok().flatten();
+                        let distance = q.near().and_then(|near| along_axis_to_plane(&pf.mid, array(m), axis, near)).ok().flatten();
                         let at = onto_cylinder(axis_point, axis, radius, array(m)).ok();
                         // One end per flat wall: two flat pairs sharing the face on this edge (a
                         // plate stepped underneath) each keep theirs, and the build carries the
@@ -451,7 +483,7 @@ fn record(joints: &mut Vec<Joint>, pairs: [usize; 2], kind: JointKind) {
 #[derive(Clone, Copy)]
 struct Look<'a> {
     body: &'a Body,
-    q: &'a Query<'a>,
+    q: &'a Q<'a>,
     opts: &'a Options,
     tol: f64,
     /// The exact points of every edge of the body (each edge's ends and seven between).
@@ -500,23 +532,16 @@ fn frame_of(p: &Plane) -> Frame {
     Frame { origin: array(p.origin), x: array(p.x), y: array(p.y) }
 }
 
-fn ops_err(what: &str) -> impl Fn(solidcraft_kernel::services::Error) -> DocError + '_ {
+fn ops_err(what: &str) -> impl Fn(ops::Error) -> DocError + '_ {
     move |e| DocError::Invalid(format!("midsurface: {what}: {e}"))
 }
 
 /// The faces' edges of face `f`, in its loops' order.
-fn face_edges(q: &Query, f: usize) -> Vec<usize> {
-    let Some(face) = q.record().faces.get(f) else { return Vec::new() };
-    face.loops
-        .iter()
-        .flat_map(|l| match l {
-            Bounds::Edges { edges } => edges.iter().map(|u| u.edge as usize).collect::<Vec<_>>(),
-            Bounds::Vertex { .. } => Vec::new(),
-        })
-        .collect()
+fn face_edges(q: &Q, f: usize) -> Vec<usize> {
+    q.loops(f).into_iter().flatten().map(|(e, _)| e).collect()
 }
 
-fn round_face(body: &Body, q: &Query, f: usize, tol: f64) -> Option<RoundFace> {
+fn round_face(body: &Body, q: &Q, f: usize, tol: f64) -> Option<RoundFace> {
     let Some(FaceSurface::Cylinder { origin, axis, radius }) = face_surface(body, f) else { return None };
     let axis: Vec3 = *axis;
     // A point of the face (halfway along its first edge), and the face's outward normal there.
@@ -530,7 +555,7 @@ fn round_face(body: &Body, q: &Query, f: usize, tol: f64) -> Option<RoundFace> {
         radius,
         // The kernel reads the side from the outward normal there: pointing away from the axis,
         // the material is toward it.
-        material_toward_axis: material_toward_axis(array(origin), array(axis), array(p), array(n)).ok()?,
+        material_toward_axis: material_toward_axis(array(origin), array(axis), array(p), array(n), q.near().ok()?).ok()?,
     };
     Some(RoundFace { cylinder, axis })
 }
@@ -538,7 +563,7 @@ fn round_face(body: &Body, q: &Query, f: usize, tol: f64) -> Option<RoundFace> {
 /// A point inside face `f`, decided on the face by the kernel: a flat face's region's inner
 /// point; a round face's first edge's middle, moved a little along the axis or round it, onto
 /// whichever side the face lies.
-fn inside_point(body: &Body, q: &Query, f: usize, flat: Option<&Flat>, axis: Option<Vec3>, tol: f64) -> Option<[f64; 3]> {
+fn inside_point(body: &Body, q: &Q, f: usize, flat: Option<&Flat>, axis: Option<Vec3>, tol: f64) -> Option<[f64; 3]> {
     if let Some(flat) = flat {
         let p = flat.region.interior_point();
         return ms::from_frame(&frame_of(&flat.plane), [p.x, p.y]).ok();
@@ -547,7 +572,7 @@ fn inside_point(body: &Body, q: &Query, f: usize, flat: Option<&Flat>, axis: Opt
     let e = *face_edges(q, f).first()?;
     let [t0, t1] = q.edge_interval(e)?;
     let (p, tangent) = q.edge_at(e, 0.5 * (t0 + t1))?;
-    let directions = round_directions(array(axis), array(tangent)).ok()?;
+    let directions = round_directions(array(axis), array(tangent), q.near().ok()?).ok()?;
     // A narrow wall (a short band, a small radius in a large body) holds no probe a thousandth of
     // the body out: each failed round tries a quarter as far, down to ten times the slack.
     let floor = tol * 10.0;
@@ -565,14 +590,13 @@ fn inside_point(body: &Body, q: &Query, f: usize, flat: Option<&Flat>, axis: Opt
 /// read again at a quarter of the sag, and again, until its polygon encloses some (more than a
 /// millionth of `sag` squared). `None` when an edge cannot be read or a loop still encloses
 /// none: never a loop left out, nor one kept with no area.
-fn polygon_region(q: &Query, f: usize, frame: &Frame, sag: f64) -> Option<Region2> {
-    let face = q.record().faces.get(f)?;
-    let read_loop = |l: &Bounds, sag: f64| -> Option<Vec<Vec2>> {
+fn polygon_region(q: &Q, f: usize, frame: &Frame, sag: f64) -> Option<Region2> {
+    let face_loops = q.body.topology().face_edge_loops(f)?;
+    let read_loop = |edges: &[(u32, bool)], sag: f64| -> Option<Vec<Vec2>> {
         let mut points: Vec<Vec2> = Vec::new();
-        let Bounds::Edges { edges } = l else { return Some(points) };
-        for u in edges {
-            let mut read = q.edge_points(u.edge as usize, sag)?;
-            if !u.forward {
+        for &(e, forward) in edges {
+            let mut read = q.edge_points(e as usize, sag)?;
+            if !forward {
                 read.reverse();
             }
             // Each edge's last point is the next one's first (a closed edge's, its own first).
@@ -585,10 +609,7 @@ fn polygon_region(q: &Query, f: usize, frame: &Frame, sag: f64) -> Option<Region
         Some(points)
     };
     let mut loops: Vec<Loop2> = Vec::new();
-    for l in &face.loops {
-        if !matches!(l, Bounds::Edges { .. }) {
-            continue;
-        }
+    for l in &face_loops {
         let points = std::iter::successors(Some(sag), |s| Some(s * 0.25))
             .take(12)
             .map(|s| read_loop(l, s))
@@ -604,7 +625,7 @@ fn polygon_region(q: &Query, f: usize, frame: &Frame, sag: f64) -> Option<Region
 /// The exact points of face `f`'s edges as its outline is read: each edge's points at `sag` (a
 /// straight edge's two ends; a curved edge's a sample, as [`polygon_region`] reads them), a traced
 /// intersection edge's included. `None` when an edge cannot be read.
-fn outline_points(q: &Query, f: usize, sag: f64) -> Option<Vec<[f64; 3]>> {
+fn outline_points(q: &Q, f: usize, sag: f64) -> Option<Vec<[f64; 3]>> {
     let mut points = Vec::new();
     for e in face_edges(q, f) {
         points.extend(q.edge_points(e, sag)?.into_iter().map(|(_, p)| array(p)));
@@ -613,13 +634,13 @@ fn outline_points(q: &Query, f: usize, sag: f64) -> Option<Vec<[f64; 3]>> {
 }
 
 /// Whether every edge of face `f` is a straight line, as the record names its curve.
-fn straight_edged(q: &Query, f: usize) -> bool {
+fn straight_edged(q: &Q, f: usize) -> bool {
     face_edges(q, f).into_iter().all(|e| q.edge_is_line(e))
 }
 
 /// The exact points of face `f`'s edges: each edge's ends and seven points between (an arc's
 /// bulge shows). `None` when an edge cannot be read.
-fn edge_points(q: &Query, f: usize) -> Option<Vec<[f64; 3]>> {
+fn edge_points(q: &Q, f: usize) -> Option<Vec<[f64; 3]>> {
     let mut points = Vec::new();
     for e in face_edges(q, f) {
         let [t0, t1] = q.edge_interval(e)?;
@@ -662,13 +683,12 @@ fn openings_match(look: &Look, faces: [usize; 2], axis_point: [f64; 3], axis: [f
     let q = look.q;
     let borders = |g: usize, other: usize| face_edges(q, g).into_iter().any(|e| q.edge_faces(e).contains(&other));
     let reaches = |f: usize, other: usize| {
-        let Some(face) = q.record().faces.get(f) else { return false };
-        face.loops.iter().all(|l| match l {
-            Bounds::Edges { edges } => {
-                edges.iter().any(|u| q.edge_faces(u.edge as usize).into_iter().any(|g| g == other || (g != f && borders(g, other))))
-                    || edges.iter().all(|u| q.edge_faces(u.edge as usize).into_iter().any(|g| g != f && square_plane(look, g, axis_point, axis)))
-            }
-            Bounds::Vertex { .. } => true,
+        if f >= look.body.face_count() {
+            return false;
+        }
+        q.loops(f).iter().all(|edges| {
+            edges.iter().any(|&(e, _)| q.edge_faces(e).into_iter().any(|g| g == other || (g != f && borders(g, other))))
+                || edges.iter().all(|&(e, _)| q.edge_faces(e).into_iter().any(|g| g != f && square_plane(look, g, axis_point, axis)))
         })
     };
     reaches(faces[0], faces[1]) && reaches(faces[1], faces[0])
@@ -679,7 +699,8 @@ fn openings_match(look: &Look, faces: [usize; 2], axis_point: [f64; 3], axis: [f
 fn square_plane(look: &Look, g: usize, axis_point: [f64; 3], axis: [f64; 3]) -> bool {
     let Some((plane, out)) = planar_face(look.body, look.q, g, look.tol) else { return false };
     let on = OutwardPlane { point: array(plane.origin), outward: array(out) };
-    matches!(plane_meets_cylinder(&on, axis_point, axis, 1.0), Ok(Some(PlaneCylinder::Ellipse { square: true, .. })))
+    let Ok(near) = look.q.near() else { return false };
+    matches!(plane_meets_cylinder(&on, axis_point, axis, 1.0, near), Ok(Some(PlaneCylinder::Ellipse { square: true, .. })))
 }
 
 /// The body's round faces: each face's cylinder (`None` for the others), and the round ones as
@@ -716,7 +737,7 @@ fn round_between(look: &Look, rounds: &Rounds, faces: [usize; 2], chart: &Region
             continue;
         }
         let probe = CylinderFace { material_toward_axis: true, ..c.cylinder };
-        if facing_cylinders(&inside, &probe).map_err(|e| ops_err(&format!("faces {} and {g}", faces[0]))(e))?.is_none() {
+        if q.near().and_then(|near| facing_cylinders(&inside, &probe, near)).map_err(|e| ops_err(&format!("faces {} and {g}", faces[0]))(e))?.is_none() {
             continue;
         }
         let Some(chart_c) = cylinder_chart_in(body, q, g, faces[0], tol) else { continue };
@@ -927,11 +948,11 @@ pub fn analyze(body: &Body, opts: &Options) -> Result<Analysis> {
         return Err(bad("too many faces to pair"));
     }
     let tol = slack_of(body, opts);
-    let q = Query::of(body);
+    let q = Q::of(body);
     // Every edge's exact points, read once, each with its edge: what the blocking test looks for
     // between two faces.
     let mut samples: Vec<([f64; 3], usize)> = Vec::new();
-    for e in 0..body.record().edges.len() {
+    for e in 0..body.edge_count() {
         let Some([t0, t1]) = q.edge_interval(e) else { continue };
         for k in 0..=8 {
             if let Some((p, _)) = q.edge_at(e, t0 + (t1 - t0) * (f64::from(k) / 8.0)) {
@@ -992,11 +1013,11 @@ pub fn analyze(body: &Body, opts: &Options) -> Result<Analysis> {
             // The kernel decides whether the two planes face each other across material, and
             // how far apart they are.
             // The message is made only on an error: this runs for every two flat faces.
-            let facing = facing_planes(&outward(a), &outward(b)).map_err(|e| ops_err(&format!("faces {f} and {g}"))(e))?;
+            let facing = q.near().and_then(|near| facing_planes(&outward(a), &outward(b), near)).map_err(|e| ops_err(&format!("faces {f} and {g}"))(e))?;
             let Some(facing) = facing else {
                 // Not parallel: a drafted wall when the kernel finds the two leaning apart, by less
                 // than a chamfer does.
-                let drafted = drafted_planes(&outward(a), &outward(b)).map_err(|e| ops_err(&format!("faces {f} and {g}"))(e))?;
+                let drafted = q.near().and_then(|near| drafted_planes(&outward(a), &outward(b), near)).map_err(|e| ops_err(&format!("faces {f} and {g}"))(e))?;
                 if let Some(d) = drafted.filter(|d| d.draft_degrees < STEEP_LOOK_DEGREES) {
                     // One candidate the exact test cannot settle (a region boolean refused, say
                     // past its segment budget on a face with many holes) is recorded against its
@@ -1040,7 +1061,7 @@ pub fn analyze(body: &Body, opts: &Options) -> Result<Analysis> {
         let Some(a) = a else { continue };
         for (g, b) in rounds.faces.iter().enumerate().skip(f + 1) {
             let Some(b) = b else { continue };
-            let facing = facing_cylinders(&a.cylinder, &b.cylinder).map_err(|e| ops_err(&format!("faces {f} and {g}"))(e))?;
+            let facing = q.near().and_then(|near| facing_cylinders(&a.cylinder, &b.cylinder, near)).map_err(|e| ops_err(&format!("faces {f} and {g}"))(e))?;
             let Some(facing) = facing else { continue };
             if facing.thickness < opts.min_thickness - tol || facing.thickness > opts.max_thickness + tol {
                 missed(f, g, facing.thickness, None, true);
@@ -1266,7 +1287,7 @@ fn rivalries(pairs: &mut [Pair], tol: f64) -> Result<()> {
 /// The pairs (indices) whose walls hold face `face`, when it borders them and every point of its
 /// edges lies in one of them: the face is no wider than those walls, their rim. With them, the
 /// distinct sets of those pairs that hold each point (see [`Leftover`]). Empty otherwise.
-fn rim_of(q: &Query, face: usize, pairs: &[Pair], tol: f64) -> Result<(Vec<usize>, Vec<Vec<usize>>)> {
+fn rim_of(q: &Q, face: usize, pairs: &[Pair], tol: f64) -> Result<(Vec<usize>, Vec<Vec<usize>>)> {
     let none = || (Vec::new(), Vec::new());
     let edges = face_edges(q, face);
     let mut near: Vec<usize> = Vec::new();
@@ -1480,7 +1501,7 @@ fn air_at(body: &Body, p: [f64; 3]) -> Option<bool> {
 /// The kernel's exact ray from `o` along `d` to `reach` ([`Query::ray_known`]): the meetings
 /// with every face it meets exactly, nearest first, and the first face it could not test, if any.
 /// A face met is certain, whatever face was left untested (a torus whose box holds the start).
-fn ray_answered(q: &Query, o: Vec3, d: Vec3, accept: f64, reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
+fn ray_answered(q: &Q, o: Vec3, d: Vec3, accept: f64, reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
     q.ray_known(o, d, accept, reach)
 }
 
@@ -1505,7 +1526,12 @@ fn pair_of(look: &Look, faces: [usize; 2], a: &Flat, b: &Flat, gap: f64, mid: Ou
         // Only as far as the partner: a face past it (or a freeform one only past it) is not
         // asked. The partner stands where the kernel measures it from this point: faces parallel
         // within the angular tolerance stand off by more than `gap` far along the wall.
-        let here = facing_planes(&OutwardPlane { point: on_a, outward: array(a.out) }, &outward(b)).ok().flatten().map_or(gap, |f| f.thickness);
+        let here = q
+            .near()
+            .and_then(|near| facing_planes(&OutwardPlane { point: on_a, outward: array(a.out) }, &outward(b), near))
+            .ok()
+            .flatten()
+            .map_or(gap, |f| f.thickness);
         // A face found before one the kernel could not test is still a blocker.
         // From `tol` out (or 1e-6, the face test's own reach, when that is nearer): every face
         // the filter below takes is asked for.
@@ -1750,7 +1776,7 @@ fn edge_block(
 }
 
 /// The faces of the body that share an edge with face `f`.
-fn neighbours(q: &Query, f: usize) -> Vec<usize> {
+fn neighbours(q: &Q, f: usize) -> Vec<usize> {
     let mut out: Vec<usize> = face_edges(q, f).into_iter().flat_map(|e| q.edge_faces(e)).filter(|g| *g != f).collect();
     out.sort_unstable();
     out.dedup();
@@ -1805,7 +1831,9 @@ fn slanted_bores(look: &Look, faces: [usize; 2], a: &Flat, b: &Flat, mid: &Outwa
     };
     // Where the bore's axis crosses `plane`, in `a`'s frame.
     let centre_in = |plane: &OutwardPlane, c: &CylinderFace| -> Option<Vec2> {
-        let Ok(Some(PlaneCylinder::Ellipse { ellipse, .. })) = plane_meets_cylinder(plane, c.axis_point, c.axis, c.radius) else { return None };
+        let Ok(Some(PlaneCylinder::Ellipse { ellipse, .. })) = q.near().and_then(|near| plane_meets_cylinder(plane, c.axis_point, c.axis, c.radius, near)) else {
+            return None;
+        };
         ms::in_frame(&frame, ellipse.centre).ok().map(|[u, v]| Vec2::new(u, v))
     };
     for g in candidates {
@@ -1817,7 +1845,7 @@ fn slanted_bores(look: &Look, faces: [usize; 2], a: &Flat, b: &Flat, mid: &Outwa
         if c.material_toward_axis {
             continue;
         }
-        let ellipse = match plane_meets_cylinder(mid, c.axis_point, c.axis, c.radius) {
+        let ellipse = match q.near().and_then(|near| plane_meets_cylinder(mid, c.axis_point, c.axis, c.radius, near)) {
             Ok(Some(PlaneCylinder::Ellipse { ellipse, tilted: true, .. })) => ellipse,
             Err(_) => {
                 refused.push((g, c, borders));
@@ -1895,7 +1923,7 @@ fn drafted_pair(look: &Look, faces: [usize; 2], a: &Flat, b: &Flat, d: &DraftedP
     let Look { body, q, opts, tol, samples } = *look;
     let what = format!("faces {} and {}", faces[0], faces[1]);
     let (pa, pb) = (outward(a), outward(b));
-    let thick = |points: &[[f64; 3]]| drafted_thickness(&pa, &pb, points).map_err(ops_err(&what));
+    let thick = |points: &[[f64; 3]]| q.near().and_then(|near| drafted_thickness(&pa, &pb, points, near)).map_err(ops_err(&what));
     // A first look, before the region booleans, for two faces bounded by straight edges alone.
     // The thickness is linear across the bisector, and a face's thickness carries over to its
     // image there, so over what the two faces share it lies between the larger of the two faces'
@@ -2076,7 +2104,7 @@ fn drafted_pair(look: &Look, faces: [usize; 2], a: &Flat, b: &Flat, d: &DraftedP
     // along its own face's normal, a little more than that across the wall), an edge inside the
     // wall cannot be told from the faces' own, and is not looked for. Said, so the pair is not
     // taken as checked there.
-    let room = drafted_thickness(&ia, &ib, &corners).map_err(ops_err(&what))?.into_iter().fold(f64::INFINITY, f64::min);
+    let room = q.near().and_then(|near| drafted_thickness(&ia, &ib, &corners, near)).map_err(ops_err(&what))?.into_iter().fold(f64::INFINITY, f64::min);
     if room <= 0.0 {
         notes.push(format!(
             "unchecked: the wall is {thinnest:.4} mm thick at its thinnest, where the wedge kept clear of its faces' own edges ({:.4} mm in from each) leaves no room; an edge inside it there cannot be told from its faces' own, and that part is not checked for anything between them",
@@ -2139,7 +2167,7 @@ fn drafted_pair(look: &Look, faces: [usize; 2], a: &Flat, b: &Flat, d: &DraftedP
     let centroid = weighed * (1.0 / overlap_area);
     let thickness = thickness_at(centroid)?.clamp(thinnest, thickest);
     let thickness_origin = ms::from_frame(&frame, [centroid.x, centroid.y]).map_err(ops_err(&what))?;
-    let thickness_gradient = drafted_thickness_gradient(&pa, &pb).map_err(ops_err(&what))?;
+    let thickness_gradient = q.near().and_then(|near| drafted_thickness_gradient(&pa, &pb, near)).map_err(ops_err(&what))?;
     // What both faces have material over (their openings left out): its area for the coverage
     // and what is filled over, its largest piece for the probe below.
     let material = boolean(std::slice::from_ref(&ra), std::slice::from_ref(&rb), BoolOp::Intersect)?;
@@ -2302,7 +2330,7 @@ struct Joined {
 }
 
 /// Flat pair `p`'s sheet ended on each of `circles` (each with its round pair), on the side the
-/// flat wall lies: solidcore's construction (`mid_joint::join_on_circles`: a plate reaches in to
+/// flat wall lies: scx's construction (`mid_joint::join_on_circles`: a plate reaches in to
 /// the circle from outside, a bore's floor out to it from inside, and only a flat wall that
 /// reaches all the way round the round wall is joined to it). This names the round pairs back
 /// from the circles' places.
@@ -2450,7 +2478,8 @@ fn carry_ends(
 /// `plane`: the kernel's exact bound (`mid_joint::rim_on_plane`), no points sampled. A rim the
 /// kernel cannot read (input it refuses) does not count as on the plane: the end is not carried.
 fn rim_on(sheet: &Body, plane: &OutwardPlane, tol: f64) -> bool {
-    rim_on_plane(sheet.record(), plane, tol).is_ok_and(|on| on)
+    let (Ok(b), Ok(near)) = (sheet.scx(), ops::near(tol, sheet.size())) else { return false };
+    rim_on_plane(b, plane, &near).is_ok_and(|on| on)
 }
 
 /// The widest a hole is: the largest distance between two points of its outline, whatever way
@@ -2491,7 +2520,8 @@ fn sheets_carried(body: &Body, pairs: &[Pair], build: &Build, carry: Carry) -> R
     }
     let tol = (body.size() * 1e-6).max(1e-6);
     let matching = tol * 100.0;
-    let q = Query::of(body);
+    let q = Q::of(body);
+    let near = *q.near().map_err(|e| bad(format!("the body: {e}")))?;
     // Where flat walls meet round ones: the circles their sheets are joined on, and the round
     // sheets' ends carried there.
     let (joints, ends) = round_joints(body, &q, pairs);
@@ -2670,7 +2700,7 @@ fn sheets_carried(body: &Body, pairs: &[Pair], build: &Build, carry: Carry) -> R
     let original: Vec<Vec<[f64; 3]>> = built.iter().map(|(_, s)| s.corners.clone()).collect();
     // For each pair of pairs that meet, whether each one's sheet was joined along some edge.
     let mut meets: Vec<(usize, usize, bool)> = Vec::new();
-    for e in 0..body.record().edges.len() {
+    for e in 0..body.edge_count() {
         let on = q.edge_faces(e);
         let [fa, fb] = on.as_slice() else { continue };
         let ends = q.edge_interval(e).and_then(|[t0, t1]| Some((q.edge_at(e, t0)?.0, q.edge_at(e, t1)?.0)));
@@ -2703,7 +2733,7 @@ fn sheets_carried(body: &Body, pairs: &[Pair], build: &Build, carry: Carry) -> R
             if pa.round.is_some() || pb.round.is_some() {
                 continue;
             }
-            let joint = planes_meeting(&pa.mid, &pb.mid).map_err(|e| bad(format!("joint of pairs {ia} and {ib}: {e}")))?;
+            let joint = planes_meeting(&pa.mid, &pb.mid, &near).map_err(|e| bad(format!("joint of pairs {ia} and {ib}: {e}")))?;
             let Some(joint) = joint else { continue };
             let Some((p0, p1)) = ends else { continue };
             for (owner_index, other, plane) in [(ia, ib, &pa.mid), (ib, ia, &pb.mid)] {
@@ -2722,7 +2752,7 @@ fn sheets_carried(body: &Body, pairs: &[Pair], build: &Build, carry: Carry) -> R
                             joined = true;
                             continue;
                         }
-                        let moved = move_edge_onto_line(&sheet.corners, k, &joint)
+                        let moved = move_edge_onto_line(&sheet.corners, k, &joint, &near)
                             .map_err(|e| bad(format!("moving an edge of the sheet of faces {:?}: {e}", sheet.faces)))?;
                         if let Some(moved) = moved {
                             sheet.corners = moved;
@@ -3211,8 +3241,8 @@ pub fn surface_bodies(sheets: &[Sheet], sew: bool) -> Result<Vec<Body>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore_record::{Loop2, Vec2};
     use solidcraft_kernel::extrude;
+    use solidcraft_values::{Loop2, Vec2};
     use std::f64::consts::{FRAC_PI_2, PI};
 
     fn rect(w: f64, h: f64) -> Region2 {
@@ -4863,7 +4893,7 @@ mod tests {
         let a = analyze(&part, &opts(5.0)).unwrap();
         let ri = a.pairs.iter().position(Pair::is_round).unwrap();
         let fi = a.pairs.iter().position(|p| !p.is_round()).unwrap();
-        let (_, ends) = round_joints(&part, &Query::new(part.record()), &a.pairs);
+        let (_, ends) = round_joints(&part, &Q::of(&part), &a.pairs);
         assert!(!ends.is_empty() && ends.iter().all(|x| x.round == ri && x.flat == fi && (x.distance - 2.0).abs() < 1e-9), "{ends:?}");
         let p = &a.pairs[ri];
         let sheet = || offset_surface(&part, &[p.round.as_ref().unwrap().sheet_face], -(p.thickness * 0.5), 1e-3).unwrap();
@@ -5611,7 +5641,7 @@ mod tests {
         // Each face also has a partner past the limit, whose `out_of_range` would mask a wrong
         // `too_thin`: the pair itself is asked.
         let o = Options { min_thickness: 1.0, ..opts(5.0) };
-        let q = Query::new(body.record());
+        let q = Q::of(&body);
         let tol = slack_of(&body, &o);
         let look = Look { body: &body, q: &q, opts: &o, tol, samples: &[] };
         let faces = [face_at(&body, [200.0, 0.0, 20.0]).unwrap(), face_at(&body, [-200.0, y(-200.0), 20.0]).unwrap()];
@@ -5620,7 +5650,7 @@ mod tests {
             Flat { plane, out, region: face_region(&body, &q, &plane, out, f, tol).unwrap() }
         };
         let (fa, fb) = (flat(faces[0]), flat(faces[1]));
-        let d = drafted_planes(&outward(&fa), &outward(&fb)).unwrap().unwrap();
+        let d = drafted_planes(&outward(&fa), &outward(&fb), q.near().unwrap()).unwrap().unwrap();
         assert!(matches!(drafted_pair(&look, faces, &fa, &fb, &d), Ok(Drafted::NoWall)));
     }
 

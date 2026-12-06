@@ -2,9 +2,9 @@
 //! commands (`select.set`, `selection.get`).
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_geom::MeshGeom;
+use solidcraft_values::Vec3;
 
 use crate::{EngineError, Sel, Session};
 
@@ -14,7 +14,7 @@ fn run(s: &mut Session, id: &str, params: Value) -> Value {
 
 #[test]
 fn select_geometry_resolves_points_and_indices_without_changing_history() {
-    use solidcore_record::Vec3;
+    use solidcraft_values::Vec3;
 
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"body_name":"Block", "corner":[20,30,40], "length":10, "width":10, "height":10}));
@@ -51,7 +51,7 @@ fn select_geometry_curved_picks_round_trip_and_add_without_duplicates() {
         let index = serde_json::to_value(&s.selection[0]).unwrap()["index"].clone();
         run(&mut s, "select.set", json!({"items":[{"type":kind,"body":"Round","index":index}]}));
         let complete = serde_json::to_value(&s.selection[0]).unwrap();
-        let pick: solidcore_record::Vec3 = serde_json::from_value(complete["point"].clone()).unwrap();
+        let pick: solidcraft_values::Vec3 = serde_json::from_value(complete["point"].clone()).unwrap();
         assert!((pick.x.hypot(pick.y) - 5.0).abs() < 1e-6, "the inferred point lies on the cylinder: {complete}");
         let mut partial = complete.clone();
         partial.as_object_mut().unwrap().remove("index");
@@ -77,7 +77,7 @@ fn select_geometry_uses_the_placed_body_in_world_coordinates() {
         assert_eq!(complete["body"], name);
         run(&mut s, "select.set", json!({"items":[{"type":kind,"body":name,"index":complete["index"]}]}));
         let inferred = serde_json::to_value(&s.selection[0]).unwrap();
-        let pick: solidcore_record::Vec3 = serde_json::from_value(inferred["point"].clone()).unwrap();
+        let pick: solidcraft_values::Vec3 = serde_json::from_value(inferred["point"].clone()).unwrap();
         assert!((pick.z - 4.0).abs() < 1e-9 && (7.0..=10.0).contains(&pick.x) && (20.0..=22.0).contains(&pick.y), "{inferred}");
         assert!(s.execute("select.set", &json!({"items":[{"type":kind,"body":name,"point":[1,1,4]}]})).is_err());
         assert_eq!(serde_json::to_value(&s.selection[0]).unwrap(), inferred);
@@ -1897,7 +1897,7 @@ fn select_same_look_uses_resolved_looks_without_document_history_edits_and_refus
     let history = (s.undo.len(), s.redo.len(), s.evaluations);
     run(&mut s, "select.same_look", json!({"body":"A"}));
     assert_eq!(s.selection.len(), 3);
-    let point = solidcore_record::Vec3::new(40.0, 5.0, 5.0);
+    let point = solidcraft_values::Vec3::new(40.0, 5.0, 5.0);
     let face = solidcraft_doc::appearance::face_index_at(s.world_state().unwrap().body("C").unwrap(), point).unwrap();
     run(&mut s, "select.set", json!({"items":[Sel::Face {body:"C".into(),index:face,point}]}));
     run(&mut s, "select.same_look", json!({}));
@@ -3259,6 +3259,13 @@ fn select_boundary_takes_the_rim_of_a_face_set_and_leaves_its_holes() {
 /// holds the edge, from the exact topology; `face` picks another of the edge's faces, and a call
 /// that names no edge, half an edge, a face the edge doesn't bound or an unknown key is refused
 /// with the selection as it was. With `add`, an edge already selected is not added again.
+/// The edge indices of each loop of face `face` of `body`, outer loop first.
+fn face_loops(body: &solidcraft_kernel::Body, face: usize) -> Vec<Vec<usize>> {
+    let brep = body.scx().unwrap();
+    let face = brep.face(body.face_id(face).unwrap()).unwrap();
+    face.loops().map(|l| l.uses().map(|u| body.edge_index(u.record().edge).unwrap()).collect()).collect()
+}
+
 #[test]
 fn select_edge_loop_takes_the_rim_of_a_pocket_from_one_edge() {
     let mut s = Session::default();
@@ -3284,19 +3291,9 @@ fn select_edge_loop_takes_the_rim_of_a_pocket_from_one_edge() {
     // that loop's edges.
     let (expected_top, mut expected_rim) = {
         let state = s.world_state().unwrap();
-        let record = state.body("Plate").unwrap().body.record();
-        record
-            .faces
-            .iter()
-            .enumerate()
-            .find_map(|(f, face)| {
-                face.loops.iter().skip(1).find_map(|l| match l {
-                    solidcore_record::brep::Loop::Edges { edges } if edges.iter().any(|u| u.edge as usize == picked) => {
-                        Some((f, edges.iter().map(|u| u.edge as usize).collect::<Vec<usize>>()))
-                    }
-                    _ => None,
-                })
-            })
+        let body = &state.body("Plate").unwrap().body;
+        (0..body.face_count())
+            .find_map(|f| face_loops(body, f).into_iter().skip(1).find(|edges| edges.contains(&picked)).map(|edges| (f, edges)))
             .expect("the picked edge is on the top face's inner loop")
     };
     expected_rim.sort_unstable();
@@ -3314,16 +3311,8 @@ fn select_edge_loop_takes_the_rim_of_a_pocket_from_one_edge() {
     // The pocket wall under the picked edge: its own loop of four, the picked edge the only one
     // it shares with the rim.
     let state = s.world_state().unwrap();
-    let record = state.body("Plate").unwrap().body.record();
-    let wall = (0..record.faces.len())
-        .find(|&f| {
-            f != top
-                && record.faces[f]
-                    .loops
-                    .iter()
-                    .any(|l| matches!(l, solidcore_record::brep::Loop::Edges { edges } if edges.iter().any(|u| u.edge as usize == picked)))
-        })
-        .unwrap();
+    let plate = &state.body("Plate").unwrap().body;
+    let wall = (0..plate.face_count()).find(|&f| f != top && face_loops(plate, f).iter().any(|edges| edges.contains(&picked))).unwrap();
     drop(state);
     let r = run(&mut s, "select.edge_loop", json!({"body":"Plate", "edge":picked, "face":wall}));
     assert_eq!((r["face"].as_u64(), r["selected"].as_u64()), (Some(wall as u64), Some(4)), "{r}");
@@ -3771,7 +3760,7 @@ fn remove_history_squashes_unlinked_inserted_step_import_in_place() {
 }
 
 #[test]
-fn remove_history_keeps_step_fallback_when_body_fails_smlib_check() {
+fn remove_history_keeps_step_fallback_when_body_fails_the_check() {
     let dir = std::env::temp_dir().join(format!("solidcraft-rm-hist-bad-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let step_path = dir.join("block.step");
@@ -3792,8 +3781,8 @@ fn remove_history_keeps_step_fallback_when_body_fails_smlib_check() {
     let solidcraft_doc::FeatureKind::Import { step, records, .. } = &s.doc.feature(import_id).unwrap().kind else {
         panic!("expected Import feature");
     };
-    assert!(records.is_none(), "failing SMLib check must not freeze into native records");
-    assert!(!step.is_empty(), "failing SMLib check must keep STEP fallback");
+    assert!(records.is_none(), "a part failing the check must not freeze into native records");
+    assert!(!step.is_empty(), "a part failing the check must keep its STEP");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -4182,17 +4171,12 @@ fn repeated_dependents_checks_do_not_pin_superseded_timelines_before_delete() {
     run(&mut s, "solid.box", json!({"corner": [65, 15, -1], "length": 10, "width": 10, "height": 12, "operation": "cut", "name": "Slot"}));
 
     *s.model.cache.lock().unwrap() = solidcraft_doc::EvalCache::with_budget(1);
-    s.model.results[0].state.bodies[0].body.smlib().unwrap();
 
     for feature in ["BossA", "BossB", "BossC"] {
         let report = run(&mut s, "timeline.dependents", json!({"feature": feature}));
         assert_eq!(report, json!({"deleted_with_it": [], "would_fail": []}), "{feature}: {report}");
         assert!(s.model.cache.lock().unwrap().len() <= 1);
     }
-    assert!(
-        !s.model.results[0].state.bodies[0].body.holds_kernel_form(),
-        "intermediate historical body should release its kernel form after release_left"
-    );
 
     let deleted = run(&mut s, "timeline.delete", json!({"features": ["BossB"]}));
     assert!(deleted.get("failing").is_none(), "delete should succeed with 0 errors: {deleted}");
@@ -4490,7 +4474,7 @@ fn face_fillet_re_resolves_hole_edges_after_timeline_move() {
         }
         let state = s.model.state();
         let body = &state.bodies[0].body;
-        (body.record().faces.len(), body.volume_at(1e-3).unwrap(), s.doc.to_json())
+        (body.face_count(), body.volume_at(1e-3).unwrap(), s.doc.to_json())
     }
     let moved = design(true, true);
     let direct = design(true, false);

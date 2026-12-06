@@ -4,8 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::float_cmp)]
 
-use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_feature_frames::ops::frame_trim::{Cut, End, Member, Refusal, Side, Target, TrimRefusal, axis, extent, trim};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 /// A 45 × 45 bar centred on the line from `a` to `b` along +x, its section in y and z.
 fn rail(a: f64, b: f64) -> Member {

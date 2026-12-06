@@ -5,8 +5,8 @@
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeSet;
 
-use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::history::BodyHistory;
@@ -349,7 +349,7 @@ fn faceted_tool() {
 /// one face each past the cutter's floor, untouched (Kept).
 #[test]
 fn stepped_cut_keeps_the_stock_walls_whole() {
-    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     for curved in [true, false] {
         let (outer, inner) = if curved {
             (Loop2::circle(Vec2::ZERO, 10.0), Loop2::circle(Vec2::ZERO, 5.0))
@@ -429,52 +429,48 @@ fn stacked_pieces_of_one_cylinder_keep_their_walls() {
     }
 }
 
-/// The same booleans through SMLib: its tags, renumbered into the operands' and the result's
-/// face and edge order, give a history that holds against the geometry.
-mod smlib {
+/// The same booleans called on the held kernel directly (`crate::route::boolean`), without
+/// `ops`' wrapper: the history scx's changes give holds against the geometry.
+mod direct {
     use super::*;
-    use crate::smlib_boolean::smlib_boolean;
+    use crate::route::boolean as held_boolean;
 
-    fn through_smlib(a: &Body, b: &Body, op: BoolOp) -> Body {
-        smlib_boolean(a, b, op).unwrap().expect("a result")
+    fn through_scx(a: &Body, b: &Body, op: BoolOp) -> Body {
+        held_boolean(a, b, op).unwrap().expect("a result")
     }
 
+    /// A body's face and edge indices are positions in scx's live ids, one per face and edge.
     #[test]
-    fn operands_number_as_their_records() {
+    fn operands_number_as_their_ids() {
         let bodies = [
             boxed(0.0, 0.0, 0.0, 10.0, 10.0, 10.0),
             crate::cylinder(Vec3::new(5.0, 5.0, -1.0), Vec3::Z, 2.0, 12.0).unwrap(),
             crate::sphere(Vec3::new(10.0, 10.0, 10.0), 4.0).unwrap(),
             crate::torus(Vec3::new(0.0, 0.0, 0.0), 10.0, 2.0).unwrap(),
         ];
-        // SMLib imports a record's faces and edges in the record's order, and the record is
-        // already canonical: SMLib's face and edge i are the record's i (the order is the
-        // identity, or empty, which says the same), with no edge split into pieces.
         for (i, b) in bodies.iter().enumerate() {
-            let (_, order) = crate::native::smlib_body_ordered(b).unwrap();
-            let order = order.unwrap_or_else(|| panic!("body {i}: no order"));
-            let identity = |to: &[usize], n: usize| to.is_empty() || to.iter().copied().eq(0..n);
-            assert!(identity(&order.faces, b.face_count()), "body {i}: faces {:?}", order.faces);
-            assert!(identity(&order.edges, b.edge_count()), "body {i}: edges {:?}", order.edges);
-            assert!(order.pieces.is_empty(), "body {i}: {:?}", order.pieces);
+            let ids = b.ids().unwrap_or_else(|| panic!("body {i}: no ids"));
+            assert_eq!(ids.faces.len(), b.face_count(), "body {i}");
+            assert_eq!(ids.edges.len(), b.edge_count(), "body {i}");
+            assert!(ids.faces.windows(2).all(|w| w[0] < w[1]), "body {i}: faces out of order");
         }
     }
 
-    /// Cubes sharing an edge, and cubes sharing a vertex: SMLib's union touches itself there;
-    /// it comes back as two closed shells, the shared edge and vertices split into one copy per
-    /// cube, each copy with its edge's history (verified against the geometry). The copies say
-    /// how the two meet.
+    /// Cubes sharing an edge, and cubes sharing a vertex: the union touches itself there; it
+    /// comes back as two closed shells, each face and edge with its history (verified against
+    /// the geometry), and its one region contact says how the two meet.
     #[test]
     fn cubes_touching_along_an_edge_or_at_a_vertex_unite_into_two_solids() {
-        use solidcore_record::brep::part::{Contact, RegionContact};
         let a = boxed(0.0, 0.0, 0.0, 10.0, 10.0, 10.0);
         for (name, b, contact) in [
-            ("edge", boxed(10.0, 10.0, 0.0, 20.0, 20.0, 10.0), Contact::Edge),
-            ("vertex", boxed(10.0, 10.0, 10.0, 20.0, 20.0, 20.0), Contact::Vertex),
+            ("edge", boxed(10.0, 10.0, 0.0, 20.0, 20.0, 10.0), scx_brep::Contact::Edge),
+            ("vertex", boxed(10.0, 10.0, 10.0, 20.0, 20.0, 20.0), scx_brep::Contact::Vertex),
         ] {
-            let r = through_smlib(&a, &b, BoolOp::Union);
+            let r = through_scx(&a, &b, BoolOp::Union);
             assert_eq!(r.shell_count(), 2, "{name}");
-            assert_eq!(r.region_contacts().unwrap(), vec![RegionContact { regions: [0, 1], contact }], "{name}");
+            let contacts = r.region_contacts().unwrap();
+            assert_eq!(contacts.len(), 1, "{name}: {contacts:?}");
+            assert_eq!(contacts[0].contact, contact, "{name}");
             assert_eq!((r.face_count(), r.edge_count()), (12, 24), "{name}");
             let v = crate::measure(&r).unwrap().volume;
             assert!((v - 2000.0).abs() < 1e-6 * 2000.0, "{name}: {v}");
@@ -488,27 +484,25 @@ mod smlib {
     #[test]
     fn a_cut_leaving_pieces_along_a_line_gives_two_solids() {
         let a = boxed(0.0, 0.0, 0.0, 20.0, 20.0, 10.0);
-        let once = through_smlib(&a, &boxed(10.0, -1.0, -1.0, 21.0, 10.0, 11.0), BoolOp::Cut);
-        let r = through_smlib(&once, &boxed(-1.0, 10.0, -1.0, 10.0, 21.0, 11.0), BoolOp::Cut);
+        let once = through_scx(&a, &boxed(10.0, -1.0, -1.0, 21.0, 10.0, 11.0), BoolOp::Cut);
+        let r = through_scx(&once, &boxed(-1.0, 10.0, -1.0, 10.0, 21.0, 11.0), BoolOp::Cut);
         assert_eq!(r.shell_count(), 2);
         let v = crate::measure(&r).unwrap().volume;
         assert!((v - 2000.0).abs() < 1e-6 * 2000.0, "{v}");
     }
 
     /// A block touching itself along a line: a through hole tangent to its side from inside, and
-    /// a blind hole tangent to its side (the side then on both sides of the line). SMLib's
-    /// result uses the tangent line four times; it comes back as one solid whose edges each bound
-    /// two faces, of the block's volume less the hole's, every face and edge's history verified
+    /// a blind hole tangent to its side. It comes back as one solid whose edges each bound two
+    /// faces, of the block's volume less the hole's, every face and edge's history verified
     /// against the geometry.
     #[test]
     fn holes_tangent_to_the_side_come_back_as_one_solid() {
         let a = boxed(0.0, 0.0, 0.0, 30.0, 20.0, 10.0);
         for (name, z0, depth) in [("through", -1.0, 12.0), ("blind", 2.0, 9.0)] {
             let b = crate::cylinder(Vec3::new(10.0, 15.0, z0), Vec3::Z, 5.0, depth).unwrap();
-            let r = through_smlib(&a, &b, BoolOp::Cut);
+            let r = through_scx(&a, &b, BoolOp::Cut);
             assert_eq!(r.shell_count(), 1, "{name}");
-            let record = crate::brep_record(&r).unwrap();
-            assert!(record.edges.iter().all(|e| e.uses.len() == 2), "{name}");
+            assert!(r.scx().unwrap().edges().all(|e| e.uses().len() == 2), "{name}");
             let hole = std::f64::consts::PI * 25.0 * (10.0 - z0.max(0.0));
             let v = crate::measure(&r).unwrap().volume;
             assert!((v - (6000.0 - hole)).abs() < 1e-4 * 6000.0, "{name}: {v}");
@@ -521,6 +515,6 @@ mod smlib {
     fn disjoint_intersection_is_empty() {
         let a = boxed(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
         let b = boxed(5.0, 5.0, 5.0, 6.0, 6.0, 6.0);
-        assert!(smlib_boolean(&a, &b, BoolOp::Intersect).unwrap().is_none());
+        assert!(held_boolean(&a, &b, BoolOp::Intersect).unwrap().is_none());
     }
 }

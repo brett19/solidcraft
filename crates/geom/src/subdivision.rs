@@ -1,10 +1,11 @@
 //! Bounded Catmull-Clark mesh previews for the local Forms experiment.
 //! The control cage stays authoritative; subdivision creates a new quad mesh.
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Mesh;
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 pub mod edit;
 pub mod fitting;
 pub mod hierarchy;
@@ -32,8 +33,10 @@ pub struct VertexCrease {
     pub vertex: usize,
     pub sharpness: f64,
 }
+#[serde_with::serde_as]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Cage {
+    #[serde_as(as = "Vec<Arr>")]
     pub points: Vec<Vec3>,
     pub faces: Vec<Vec<usize>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -227,7 +230,8 @@ impl Cage {
             })
             .collect();
         let corners: Vec<_> = (0..self.points.len()).map(|vertex| vertex_sharp.get(&vertex).copied().unwrap_or(0.0)).collect();
-        let points = solidcraft_kernel_services::form_subdivision::step_points(&self.points, &self.faces, &edges, &t.incident, &corners)
+        let points = solidcraft_kernel_services::form_subdivision::step_points(&crate::scx_values::points(&self.points), &self.faces, &edges, &t.incident, &corners)
+            .map(|points| crate::scx_values::from_points(&points))
             .map_err(|e| bad(&e.to_string()))?;
         let edge_start = self.points.len();
         let face_start = edge_start + t.edges.len();
@@ -313,7 +317,8 @@ impl Cage {
                 mesh.push_triangle(tri.map(|v| v as u32), roots.get(fi).copied().ok_or_else(|| bad("missing logical face"))? as u32);
             }
         }
-        mesh.normals = solidcraft_kernel_services::form_subdivision::vertex_normals(&mesh.positions, mesh.triangle_indices())
+        mesh.normals = solidcraft_kernel_services::form_subdivision::vertex_normals(&crate::scx_values::points(&mesh.positions), mesh.triangle_indices())
+            .map(|normals| normals.into_iter().map(crate::scx_values::from_vector).collect())
             .map_err(|e| bad(&e.to_string()))?;
         let index = crate::MeshIndex::new(&mesh);
         Ok(SurfacePreview { mesh, vertices, boundaries, index })
@@ -363,7 +368,7 @@ pub fn primitive(kind: &str, size: f64, spans: usize) -> Result<Cage> {
         )
     }
     .map_err(|e| bad(&e.to_string()))?;
-    let cage = Cage { points, faces, ..Default::default() };
+    let cage = Cage { points: crate::scx_values::from_points(&points), faces, ..Default::default() };
     cage.validate()?;
     Ok(cage)
 }

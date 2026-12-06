@@ -2,8 +2,10 @@
 //! surfaces and edges (never its mesh): the proof a hole callout takes to skip measuring the
 //! material in a hole's space (`solidcraft-doc`, `drawing::hole_callout`).
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::{Brep, Curve, Face, Loop, Surface};
+use scx_brep::{EdgeShape, Face};
+use scx_curve::Curve;
+use scx_surface::Surface;
+use solidcraft_values::Vec3;
 
 use crate::Body;
 
@@ -69,26 +71,30 @@ impl Body {
         {
             return false;
         }
-        let record = self.record();
-        if !(record.tolerance.is_finite() && record.tolerance <= margin / 4.0) || !finite(top) || !finite(bottom) {
+        let (Ok(brep), Some(ids)) = (self.scx(), self.ids()) else { return false };
+        if !finite(top) || !finite(bottom) {
             return false;
         }
         let span = sub(bottom, top);
         let Some(a) = unit(span) else { return false };
         let pencil = Pencil { top, bottom, a, length: len(span), radius, margin };
-        record.faces.iter().enumerate().all(|(i, face)| self.face_clear(record, i, face, &pencil))
+        ids.faces.iter().enumerate().all(|(i, &f)| brep.face(f).is_some_and(|face| self.face_clear(i, face, &pencil)))
     }
 
-    fn face_clear(&self, record: &Brep, i: usize, face: &Face, p: &Pencil) -> bool {
-        match &face.surface {
-            Surface::Plane { origin, u_axis, v_axis } => {
-                if !(finite(*origin) && finite(*u_axis) && finite(*v_axis)) {
+    fn face_clear(&self, i: usize, face: Face<'_>, p: &Pencil) -> bool {
+        match face.surface() {
+            Surface::Plane(plane) => {
+                let fr = plane.frame();
+                let o = fr.origin();
+                let origin = [o.x, o.y, o.z];
+                let z = fr.z();
+                if !(finite(origin) && finite([z.x, z.y, z.z])) {
                     return false;
                 }
-                let Some(n) = unit(cross(*u_axis, *v_axis)) else { return false };
+                let Some(n) = unit([z.x, z.y, z.z]) else { return false };
                 // How far the axis's ends are from the plane, and how far the round side goes
                 // either way of that.
-                let (s_top, s_bottom) = (dot(n, sub(p.top, *origin)), dot(n, sub(p.bottom, *origin)));
+                let (s_top, s_bottom) = (dot(n, sub(p.top, origin)), dot(n, sub(p.bottom, origin)));
                 let tilt = len(cross(n, p.a));
                 let spread = p.radius * tilt;
                 if s_top.min(s_bottom) - spread > p.margin || s_top.max(s_bottom) + spread < -p.margin {
@@ -104,27 +110,27 @@ impl Body {
                     return false;
                 }
                 let near = p.radius + p.margin;
-                for l in &face.loops {
-                    let Loop::Edges { edges } = l else { return false };
-                    for oe in edges {
-                        let Some(edge) = usize::try_from(oe.edge).ok().and_then(|k| record.edges.get(k)) else { return false };
-                        if !edge_beyond(&edge.curve, c, p.a, near) {
-                            return false;
-                        }
+                for u in face.uses() {
+                    let EdgeShape::Curve { curve, .. } = u.edge().shape() else { return false };
+                    if !edge_beyond(curve, c, p.a, near) {
+                        return false;
                     }
                 }
                 matches!(self.point_lies_on_face(i, Vec3::new(c[0], c[1], c[2]), p.margin), Ok(None))
             }
-            Surface::Cylinder { frame, radius } => {
-                if !(finite(frame.origin) && finite(frame.x_axis) && finite(frame.y_axis) && radius.is_finite() && *radius > 0.0) {
+            Surface::Cylinder(cyl) => {
+                let fr = cyl.frame();
+                let (o, zv, radius) = (fr.origin(), fr.z(), cyl.radius().mm());
+                let origin = [o.x, o.y, o.z];
+                if !(finite(origin) && radius.is_finite() && radius > 0.0) {
                     return false;
                 }
-                let Some(z) = unit(cross(frame.x_axis, frame.y_axis)) else { return false };
+                let Some(z) = unit([zv.x, zv.y, zv.z]) else { return false };
                 let tilt = len(cross(z, p.a));
                 if tilt > PARALLEL {
                     return false;
                 }
-                let d = len(cross(sub(frame.origin, p.top), p.a));
+                let d = len(cross(sub(origin, p.top), p.a));
                 let drift = tilt * p.length;
                 radius - (d + p.radius + drift) > p.margin || (d - p.radius - drift) - radius > p.margin
             }
@@ -149,23 +155,28 @@ struct Pencil {
 /// and the distance of its centre from the axis.
 fn edge_beyond(curve: &Curve, c: V3, a: V3, near: f64) -> bool {
     match curve {
-        Curve::Line { start, end } => {
-            if !(finite(*start) && finite(*end)) {
+        Curve::Line(line) => {
+            let (o, dv) = (line.origin(), line.direction());
+            let start = [o.x, o.y, o.z];
+            if !(finite(start) && finite([dv.x, dv.y, dv.z])) {
                 return false;
             }
-            let Some(d) = unit(sub(*end, *start)) else { return false };
-            let dist = len(cross(sub(c, *start), d));
+            let Some(d) = unit([dv.x, dv.y, dv.z]) else { return false };
+            let dist = len(cross(sub(c, start), d));
             dist.is_finite() && dist > near
         }
-        Curve::Circle { frame, radius } => {
-            if !(finite(frame.origin) && finite(frame.x_axis) && finite(frame.y_axis) && radius.is_finite() && *radius > 0.0) {
+        Curve::Circle(circle) => {
+            let fr = circle.frame();
+            let (o, zv, radius) = (fr.origin(), fr.z(), circle.radius().mm());
+            let origin = [o.x, o.y, o.z];
+            if !(finite(origin) && radius.is_finite() && radius > 0.0) {
                 return false;
             }
-            let Some(z) = unit(cross(frame.x_axis, frame.y_axis)) else { return false };
+            let Some(z) = unit([zv.x, zv.y, zv.z]) else { return false };
             if len(cross(z, a)) > PARALLEL {
                 return false;
             }
-            let lateral = len(cross(sub(frame.origin, c), a));
+            let lateral = len(cross(sub(origin, c), a));
             lateral.is_finite() && (lateral - radius).abs() > near
         }
         _ => false,

@@ -22,7 +22,7 @@ craft-plugin-wasm = { path = "crates/craft-plugin-wasm" }
 craft-script = { path = "crates/script" }
 solidcraft-geom = { path = "crates/geom" }
 solidcraft-math = { path = "crates/math" }
-solidcraft-smlib = { path = "crates/smlib" }
+solidcraft-values = { path = "crates/values" }
 solidcraft-profile = { path = "crates/profile" }
 solidcraft-feature-sheet-metal = { path = "crates/feature-sheet-metal" }
 solidcraft-feature-drawing = { path = "crates/feature-drawing" }
@@ -102,6 +102,57 @@ solidcore-ops = { path = "solidcore/crates/solidcore-ops" }
 solidcore-convert = { path = "solidcore/crates/solidcore-convert" }
 # STEP import and export (vendored with solidcore): the Part 21 parser is solidcore-record's.
 solidcore-step = { path = "solidcore/crates/solidcore-step" }
+# scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
+# Only crates/smlib names it, behind its `scx` feature. Not pinned: the prototype tracks scx main.
+scx-num = { path = "../scx/crates/scx-num" }
+scx-algo = { path = "../scx/crates/scx-algo" }
+scx-cadir = { path = "../scx/crates/scx-cadir" }
+scx-deform = { path = "../scx/crates/scx-deform" }
+scx-drawing = { path = "../scx/crates/scx-drawing" }
+scx-dxf = { path = "../scx/crates/scx-dxf" }
+scx-fabrication = { path = "../scx/crates/scx-fabrication" }
+scx-fates = { path = "../scx/crates/scx-fates" }
+scx-frames = { path = "../scx/crates/scx-frames" }
+scx-gears = { path = "../scx/crates/scx-gears" }
+scx-hlr = { path = "../scx/crates/scx-hlr" }
+scx-iges = { path = "../scx/crates/scx-iges" }
+scx-interchange = { path = "../scx/crates/scx-interchange" }
+scx-p21 = { path = "../scx/crates/scx-p21" }
+scx-paths = { path = "../scx/crates/scx-paths" }
+scx-plastic = { path = "../scx/crates/scx-plastic" }
+scx-prismatic = { path = "../scx/crates/scx-prismatic" }
+scx-profile = { path = "../scx/crates/scx-profile" }
+scx-repair = { path = "../scx/crates/scx-repair" }
+scx-sheetmetal = { path = "../scx/crates/scx-sheetmetal" }
+scx-sketch = { path = "../scx/crates/scx-sketch" }
+scx-ssi = { path = "../scx/crates/scx-ssi" }
+scx-stitch = { path = "../scx/crates/scx-stitch" }
+scx-surfacing = { path = "../scx/crates/scx-surfacing" }
+scx-teeth = { path = "../scx/crates/scx-teeth" }
+scx-threads = { path = "../scx/crates/scx-threads" }
+scx-weld = { path = "../scx/crates/scx-weld" }
+scx-brep = { path = "../scx/crates/scx-brep" }
+scx-boolean = { path = "../scx/crates/scx-boolean" }
+scx-step = { path = "../scx/crates/scx-step" }
+scx-import-sc = { path = "../scx/crates/scx-import-sc" }
+scx-curve = { path = "../scx/crates/scx-curve" }
+scx-surface = { path = "../scx/crates/scx-surface" }
+scx-nurbs-surface = { path = "../scx/crates/scx-nurbs-surface" }
+scx-make = { path = "../scx/crates/scx-make" }
+scx-blend = { path = "../scx/crates/scx-blend" }
+scx-offset = { path = "../scx/crates/scx-offset" }
+scx-local = { path = "../scx/crates/scx-local" }
+scx-planar = { path = "../scx/crates/scx-planar" }
+scx-taper = { path = "../scx/crates/scx-taper" }
+scx-tess = { path = "../scx/crates/scx-tess" }
+scx-mass = { path = "../scx/crates/scx-mass" }
+scx-bodyq = { path = "../scx/crates/scx-bodyq" }
+scx-check = { path = "../scx/crates/scx-check" }
+scx-record = { path = "../scx/crates/scx-record" }
+scx-epoch = { path = "../scx/crates/scx-epoch" }
+scx-nurbs = { path = "../scx/crates/scx-nurbs" }
+scx-forms = { path = "../scx/crates/scx-forms" }
+scx-mesh = { path = "../scx/crates/scx-mesh" }
 # CADIR (cadmpeg's neutral CAD model) read into B-rep records, as the STEP reader assembles them.
 solidcore-cadir = { path = "solidcore/crates/solidcore-cadir" }
 # Geometry made drawable (solidcore's layers §3): the one mesher, SolidCraft's, moved into the
@@ -122,6 +173,7 @@ syn = { version = "2", features = ["full"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # command parameter and result schemas
 schemars = "1.2"
+serde_with = { version = "3.12", default-features = false, features = ["macros", "schemars_1"] }
 serde_path_to_error = "0.1"
 log = "0.4"
 sha2 = "0.10"

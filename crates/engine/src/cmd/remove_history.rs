@@ -59,9 +59,6 @@ pub(super) struct Frozen {
 }
 
 fn try_freeze_native(body: &ModelBody) -> Option<FrozenPayload> {
-    if body.body.smlib_refusal().is_some() {
-        return None;
-    }
     if !matches!(solidcraft_kernel::failing_check(&body.body), Ok(None)) {
         return None;
     }

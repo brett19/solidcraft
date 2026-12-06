@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use egui::{Align2, CursorIcon, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
 use serde_json::json;
 use solidcraft_engine::sketch::{CurveKind, LinkKind, LinkSource};
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_kernel::api::Vec2;
 
 use crate::SolveApp;
 use crate::viewport::{Hit, Proj};

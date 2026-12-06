@@ -11,10 +11,10 @@ use crate::section::{ChamferRefusal, EndChamfer, MOST_SPACE, chamfer_plane, cham
 use crate::shaft_spline::{self, SplineForm, SplineMake, SplineNumbers};
 use crate::teeth_error::{ProfileWhy, SplineQuantity, TeethFailure, Why};
 use crate::{Piece, Role};
-use cad_values::Vec2;
-use cad_values::Vec3;
-use cad_values::{MAX_BEZIER_CTRL, Seg2};
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
+use solidcraft_values::Vec3;
+use solidcraft_values::{MAX_BEZIER_CTRL, Seg2};
 
 /// A straight-sided shaft of six teeth, 28 over 23 mm, 6 mm wide.
 fn straight() -> Outline {

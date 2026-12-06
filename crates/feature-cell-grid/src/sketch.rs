@@ -41,9 +41,9 @@
 //! The nearness of a spline edge is measured as for the built-in cells (see [`super::exact`]).
 use std::f64::consts::TAU;
 
-use cad_values::Vec2;
-use cad_values::{Loop2, Seg2};
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec2;
+use solidcraft_values::{Loop2, Seg2};
 
 use super::exact::ExactField;
 use super::free::{self, Cell as FreeCell};

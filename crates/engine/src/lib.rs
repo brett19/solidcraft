@@ -76,13 +76,14 @@ pub mod view;
 mod view_context;
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::sync::{Arc, Weak};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_doc::drawing::Owner;
 use solidcraft_doc::{Document, Model, ModelState};
+use solidcraft_values::Vec3;
 
 pub use cmd::Addition;
 pub use cmd::CommandInfo;
@@ -314,6 +315,7 @@ impl PickMode {
 }
 
 /// Something selected in the model.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Sel {
@@ -328,11 +330,13 @@ pub enum Sel {
     Edge {
         body: String,
         index: usize,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     Face {
         body: String,
         index: usize,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     Feature {
@@ -400,12 +404,14 @@ pub enum Sel {
     /// A body vertex at a point.
     Vertex {
         body: String,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
     /// A sampled point of an imported point cloud (#8933).
     PointCloudPoint {
         cloud: u64,
         index: usize,
+        #[serde_as(as = "Arr")]
         point: Vec3,
     },
 }
@@ -1184,7 +1190,7 @@ pub struct Session {
     stop: solidcraft_kernel::Stop,
     /// A copy of a design ([`Session::scratch`]), sharing its token.
     pub(crate) is_copy: bool,
-    /// A design's refresh shows its results without waiting for the SMLib checks of its last
+    /// A design's refresh shows its results without waiting for the kernel's checks of its last
     /// features ([`Session::set_background_checks`]). Never a copy's.
     background_checks: bool,
     world_cache: std::sync::Mutex<Option<WorldCache>>,
@@ -1391,30 +1397,41 @@ impl std::fmt::Debug for Checkpoint {
 }
 
 /// A way of shading the model's faces to judge their shape (view state, not part of the design).
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SurfaceAnalysis {
     /// Reflected stripes: `stripes` across the view.
     Zebra { stripes: f64 },
     /// Faces by draft angle to `pull`: past +`angle` green, past −`angle` red, between yellow.
-    Draft { pull: Vec3, angle: f64 },
+    Draft {
+        #[serde_as(as = "Arr")]
+        pull: Vec3,
+        angle: f64,
+    },
     /// Colour by curvature: blue flat, through green, to red at 1 / `radius`.
     Curvature { radius: f64 },
     /// Mirror finish reflecting a studio (sky, horizon, floor, light panels).
     Environment,
     /// Green where a tool coming along `dir` reaches the face (facing it, nothing above), red
     /// elsewhere.
-    Access { dir: Vec3 },
+    Access {
+        #[serde_as(as = "Arr")]
+        dir: Vec3,
+    },
 }
 
 /// One plane of a Section Analysis: what lies on its normal's side is hidden, whatever the other
 /// planes keep. View state only.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct SectionPlane {
     /// Its number in the section, from 1 (`inspect.section`'s `remove` takes it).
     pub id: u64,
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
     /// Unit length.
+    #[serde_as(as = "Arr")]
     pub normal: Vec3,
 }
 
@@ -1487,6 +1504,7 @@ impl Session {
 
 /// One seam measured by `inspect.continuity`, where the viewport shades it: the stations it was
 /// sampled at, in world coordinates, and how it reads. View state only: the design is untouched.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ContinuitySeam {
     /// The body the seam is an edge of.
@@ -1494,6 +1512,7 @@ pub struct ContinuitySeam {
     /// The edge's index in the body's display mesh edge order.
     pub edge: usize,
     /// Sample points along the seam, in world coordinates.
+    #[serde_as(as = "Vec<Arr>")]
     pub points: Vec<Vec3>,
     /// The seam's worst verdict along its length.
     pub verdict: kernel::SeamVerdict,
@@ -1506,15 +1525,18 @@ pub struct ContinuitySeam {
 
 /// A face Isocurve Analysis shows: the body, the picked point on the face (its face is found
 /// from it again whenever the body changes) and how many curves each way. View state only.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct IsoPick {
     pub body: String,
+    #[serde_as(as = "Arr")]
     pub at: Vec3,
     pub count: usize,
 }
 
 /// What Curvature Comb Analysis shows: the picks, the options every comb is drawn with, and
 /// the teeth drawn, all at one scale so their lengths compare. View state only.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct CombView {
     pub picks: Vec<CombPick>,
@@ -1527,19 +1549,28 @@ pub struct CombView {
     /// The comb length per unit curvature the teeth are drawn at, shared by every comb.
     pub scale: f64,
     /// Each comb's teeth as (foot, tip), in world coordinates.
+    #[serde_as(as = "Vec<Vec<[Arr; 2]>>")]
     pub teeth: Vec<Vec<[Vec3; 2]>>,
 }
 
 /// A curve Curvature Comb Analysis shows, as it was picked (found again whenever it is drawn).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CombPick {
     /// A sketch curve.
     Curve { sketch: u64, curve: String },
     /// The body edge whose exact curve passes nearest `at`.
-    Edge { at: Vec3 },
+    Edge {
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+    },
     /// The face at `at`, combed along `count` iso curves each way.
-    Face { at: Vec3, count: usize },
+    Face {
+        #[serde_as(as = "Arr")]
+        at: Vec3,
+        count: usize,
+    },
 }
 
 /// What a view shows of its design besides the camera: the section cut and the analyses. View
@@ -2607,7 +2638,7 @@ impl Session {
                 for sketch in w.sketches.iter_mut().filter(|sk| self.doc.feature(sk.feature).is_some_and(|f| f.component == self.active_component)) {
                     let sketch = Arc::make_mut(sketch);
                     let plane = sketch.plane;
-                    sketch.plane = solidcore_record::Plane::new(
+                    sketch.plane = solidcraft_values::Plane::new(
                         solidcraft_doc::apply_point(&delta, plane.origin),
                         solidcraft_doc::apply_vector(&delta, plane.x),
                         solidcraft_doc::apply_vector(&delta, plane.y),
@@ -2690,7 +2721,7 @@ impl Session {
         }
     }
 
-    /// When SMLib's check runs on the features evaluated: after every sweep, boolean and blend,
+    /// When the kernel's check runs on the features evaluated: after every sweep, boolean and blend,
     /// once on the bodies each feature keeps (the default), or not at all. A user's setting,
     /// kept when another design is opened (`diagnostics.validation`, the app's preference).
     pub fn validation(&self) -> solidcraft_kernel::Validation {
@@ -2747,7 +2778,7 @@ impl Session {
         }
     }
 
-    /// Let this design's refreshes show their results without waiting for the SMLib checks of
+    /// Let this design's refreshes show their results without waiting for the kernel's checks of
     /// the bodies their last features keep ([`solidcraft_doc::Model::set_background_checks`]):
     /// for a window, which settles them as they end ([`Session::settle_feature_checks`]). Off
     /// (the default: scripts, the CLI, agents' commands and tests), a refresh waits for them.
@@ -2760,7 +2791,7 @@ impl Session {
         self.background_checks
     }
 
-    /// Settle the SMLib checks of features the last refresh left running, once they have ended
+    /// Settle the kernel's checks of features the last refresh left running, once they have ended
     /// (or after waiting for them, with `wait`), and when one refused a feature's bodies,
     /// evaluate the design again, which fails that feature with the check's error: except during
     /// a live edit, which a refresh would end (a later call does it). Returns whether it
@@ -2785,18 +2816,6 @@ impl Session {
             }
         }
         false
-    }
-
-    /// The bodies that left this session's model let go of their kernel forms
-    /// ([`solidcraft_doc::Model::release_left`], #19629): after a refresh, when an edit computed
-    /// on a copy is adopted, and at the end of every command, which is when a copy a command
-    /// only read through (a trial of parameter values) is done with. A front end that runs a
-    /// command on a copy of this session calls it when the copy's answer is back. A copy lets
-    /// go of nothing: its session still holds the bodies it started from.
-    pub fn release_left(&mut self) {
-        if !self.is_copy {
-            self.model.release_left();
-        }
     }
 
     /// Synchronizes occurrence transforms and joint snapshots from `Model::resolved_occurrences()`
@@ -2981,7 +3000,6 @@ impl Session {
             self.active_sketch = None;
             self.sketching_view = None;
         }
-        self.release_left();
         self.refreshed_doc = (!self.model.is_stale()
             && !self.model.no_cache
             && self.model.primed_count() == 0
@@ -4005,7 +4023,7 @@ impl Session {
         let reads_model = spec.reads_model
             && !(self.sheet_sketching() && spec.part == cmd::Part::Sketch)
             && !(spec.id == "selection.delete" && cmd::delete::in_drawing(self, params));
-        // What an import's SMLib check found since it was shown is in the model a command reads.
+        // What an import's check found since it was shown is in the model a command reads.
         self.model.settle_import_checks();
         if live.is_none() {
             self.live_links = None;
@@ -4420,8 +4438,7 @@ impl Session {
         // lost link marked, so it can be repaired from inside it (#12085).
         if outermost {
             self.model.hold_failed_sketch(&self.doc, self.active_sketch);
-            self.release_left();
-        }
+            }
         if let Some((before, changed, failed, seed)) = crash_outcome {
             // Refresh and body-name pinning can copy the shared document. Remember the final
             // document, so the next command does not mistake that work for an outside edit
@@ -5370,7 +5387,6 @@ impl Session {
         self.design_revision = computed.design_revision;
         self.ids = computed.ids;
         self.model = computed.model;
-        self.release_left();
         self.world_cache = computed.world_cache;
         self.forms_prototype = computed.forms_prototype;
         let replaces = |part| {

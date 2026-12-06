@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 
 use crate::kernel::PlanarPiece;
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Plane, Seg2, Vec2};
+use solidcraft_values::{Plane, Seg2, Vec2};
 
 use super::dimension::{Lookup, ModelEdge, Status, check_edge, edge_candidates};
 use super::view::MAX_MARK_EXCLUSIONS;
@@ -136,7 +136,7 @@ pub fn circular_edges(body: &ModelBody, path: &[u64], basis: &Plane) -> Result<V
     let projected = body.body.planar_edges(basis, &indices);
     let mut out = Vec::new();
     for (index, segments) in indices.into_iter().zip(projected) {
-        let Some(segments) = segments else { continue };
+        let Some(segments) = segments.and_then(|s| s.iter().map(PlanarPiece::of).collect::<Option<Vec<_>>>()) else { continue };
         let Some(PlanarPiece::Seg(Seg2::Arc { center, radius, .. })) = segments.first() else { continue };
         let (center, radius) = (*center, *radius);
         if !center.is_finite() || !radius.is_finite() || radius <= 0.0 || segments.len() > MAX_RIM_ARCS {

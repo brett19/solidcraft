@@ -163,8 +163,8 @@ fn the_aspect_limit_asked_for_is_stored_and_the_warning_asks_no_decision() {
 /// 40 x 30 and lies halfway up its 2, not at the origin.
 #[test]
 fn a_placed_plates_midsurface_is_where_the_plate_is() {
-    use solidcore_record::Vec3;
     use solidcraft_geom::MeshGeom;
+    use solidcraft_values::Vec3;
     // A body's own placement applies within a component (a part), as an inserted part's does.
     let mut s = Session::default();
     s.execute("component.create", &json!({"name": "Part", "grounded": false})).unwrap_or_else(|e| panic!("{e}"));

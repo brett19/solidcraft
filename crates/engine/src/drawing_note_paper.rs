@@ -11,7 +11,6 @@
 //! layout, which `drawing.note.inspect` answers with. A view's label is set the same way, without
 //! a leader ([`label_group`]).
 
-use solidcore_record::Vec2;
 use solidcraft_doc::drawing::Drawing;
 use solidcraft_doc::drawing::dimension::Status;
 use solidcraft_doc::drawing::note::{Note, Resolved};
@@ -23,6 +22,7 @@ use solidcraft_geom::paper::annotate::{LANDING_PER_LINE_WIDTH, Leader};
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{PaperFonts, TextAlign, TextStyle};
+use solidcraft_values::Vec2;
 
 use crate::drawing_dimension_paper::{ARROW, GAP_MM, Layout, LineRole, OnPaper, TEXT_MM, Text, placed};
 

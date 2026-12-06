@@ -253,9 +253,9 @@ pub fn commands(app: &SolveApp, k: &Resize) -> Result<Vec<(String, Value)>, Stri
 mod tests {
     use super::*;
     use crate::context_menu::{self, Target};
-    use solidcore_record::Vec3;
     use solidcraft_engine::Session;
     use solidcraft_engine::geom::MeshGeom;
+    use solidcraft_values::Vec3;
 
     /// The placements as they are after a resize (#24143): the ones named `{from}:{n}` follow the part's
     /// default name to `{to}:{n}`; everything else about them is as it was.

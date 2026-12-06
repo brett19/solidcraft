@@ -1,7 +1,8 @@
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 #[cfg(test)]
 thread_local! {
@@ -19,9 +20,12 @@ thread_local! {
 pub const TANGENT_CHAIN: f64 = 2.0 * std::f64::consts::PI / 180.0;
 
 /// Axis-aligned bounding box.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Aabb3 {
+    #[serde_as(as = "Arr")]
     pub min: Vec3,
+    #[serde_as(as = "Arr")]
     pub max: Vec3,
 }
 
@@ -107,9 +111,9 @@ impl Extend<Vec3> for Aabb3 {
     }
 }
 
-/// The display mesh is solidcore-tess's: one type from the kernel's tessellation to the viewport,
+/// The display mesh is solidcraft-values's: one type from the kernel's tessellation to the viewport,
 /// with nothing converted on the way. Its geometry here is [`MeshGeom`].
-pub use solidcore_tess::{Mesh, MeshBufferLimits};
+pub use solidcraft_values::{Mesh, MeshBufferLimits};
 
 /// A triangle with its bounding box, as [`find_close_pair`] takes them.
 pub type BoxedTriangle = ([Vec3; 3], Aabb3);
@@ -292,10 +296,12 @@ fn triangles_cross(t: &[Vec3; 3], u: &[Vec3; 3], tol: f64) -> Option<Vec3> {
 }
 
 /// Mass properties of a closed mesh.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MeshMeasure {
     pub volume: f64,
     pub area: f64,
+    #[serde_as(as = "Arr")]
     pub centroid: Vec3,
 }
 
@@ -308,7 +314,7 @@ pub struct MassProperties {
     pub inertia: [[f64; 3]; 3],
 }
 
-/// The geometry of a display mesh (solidcore-tess's [`Mesh`]): its measures, point and ray
+/// The geometry of a display mesh ([`Mesh`]): its measures, point and ray
 /// queries, and the edge chains and face patches picking extends to. In scope with
 /// `use solidcraft_geom::prelude::*`.
 pub trait MeshGeom {
@@ -870,7 +876,25 @@ fn smooth_seam(mesh: &Mesh, i: usize, cos: f64) -> bool {
     sample.iter().all(|&q| matches!((normal_near(*a, q), normal_near(*b, q)), (Some(na), Some(nb)) if na.dot(nb) > cos))
 }
 
-pub(crate) use solidcraft_kernel_services::forms_view_queries::RayFrame;
+/// A ray's frame for watertight triangle hits (scx-forms `view_queries::RayFrame`), on
+/// SolidCraft's vectors.
+pub(crate) struct RayFrame(solidcraft_kernel_services::forms_view_queries::RayFrame);
+
+impl RayFrame {
+    pub(crate) fn new(o: Vec3, dir: Vec3) -> Option<Self> {
+        solidcraft_kernel_services::forms_view_queries::RayFrame::new(crate::scx_values::point(o), crate::scx_values::vector(dir)).map(Self)
+    }
+
+    /// The distance along the ray to a triangle, in units of the direction's length.
+    pub(crate) fn hit(&self, triangle: [Vec3; 3]) -> Option<f64> {
+        self.0.hit(triangle.map(crate::scx_values::point))
+    }
+
+    /// The foremost hit among `triangles` and its index; the first wins a tie.
+    pub(crate) fn nearest(&self, triangles: impl Iterator<Item = Option<[Vec3; 3]>>) -> Option<(f64, usize)> {
+        self.0.nearest(triangles.map(|t| t.map(|t| t.map(crate::scx_values::point))))
+    }
+}
 
 /// Point-in-mesh queries in bulk: for each of `Mesh::contains`'s three ray directions, the
 /// triangles binned on a grid in the plane square to it, so a ray tests only the triangles
@@ -950,6 +974,17 @@ fn ray_crosses(a: Vec3, b: Vec3, c: Vec3, o: Vec3, dir: Vec3) -> bool {
 /// that cannot reach its box. No triangle-size tolerance discards genuine small triangles;
 /// the half-open edge ownership above still decides shared-edge and shared-vertex crossings.
 fn ray_meets_triangle_bounds(a: Vec3, b: Vec3, c: Vec3, o: Vec3, dir: Vec3) -> bool {
-    let coordinates = |p: Vec3| [p.x, p.y, p.z];
-    solidcraft_kernel_services::ray_tensor::ray_meets_triangle_bounds([a, b, c].map(coordinates), coordinates(o), coordinates(dir))
+    // scx's slab clip of the line against the triangle's box, widened by a few ulps of its
+    // coordinates so rounding never excludes a ray that reaches it; a line scx cannot clip (a
+    // direction too short) is left to the exact test below.
+    use scx_num::extent3d::{Extent3d, LineHit};
+    let Some(bounds) = Extent3d::hull([a, b, c].map(crate::scx_values::point)) else { return false };
+    let scale = [a, b, c].iter().map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs())).fold(0.0f64, f64::max);
+    let Some(bounds) = bounds.expanded(4.0 * f64::EPSILON * scale.max(f64::MIN_POSITIVE)) else { return true };
+    match bounds.intersect_line(crate::scx_values::point(o), crate::scx_values::vector(dir)) {
+        Ok(LineHit::Miss) => false,
+        Ok(LineHit::Touch { t }) => t >= 0.0,
+        Ok(LineHit::Through { exit, .. }) => exit >= 0.0,
+        Err(_) => true,
+    }
 }

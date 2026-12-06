@@ -4,10 +4,11 @@
 //! it was imported with.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::Document;
 
@@ -99,9 +100,11 @@ impl Look {
 }
 
 /// A face's appearance: the face of `body` through `point` (world, on the face).
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FaceLook {
     pub body: String,
+    #[serde_as(as = "Arr")]
     pub point: Vec3,
     pub look: Look,
     /// The face's persistent name (found first).
@@ -573,8 +576,9 @@ fn near_pieces(b: &crate::ModelBody, hits: Vec<usize>, p: Vec3) -> Vec<usize> {
 
 /// `group` with every face of `hits` joined to it through shared B-rep edges, sorted.
 fn joined(b: &crate::ModelBody, hits: &[usize], mut group: Vec<usize>) -> Vec<usize> {
-    let edges = &b.body.record().edges;
-    let touch = |x: usize, y: usize| edges.iter().any(|e| e.uses.iter().any(|u| u.face as usize == x) && e.uses.iter().any(|u| u.face as usize == y));
+    let topology = b.body.topology();
+    let edges: Vec<Vec<usize>> = (0..topology.edge_count()).map(|e| topology.edge_faces(e)).collect();
+    let touch = |x: usize, y: usize| edges.iter().any(|e| e.contains(&x) && e.contains(&y));
     while let Some(h) = hits.iter().copied().find(|h| !group.contains(h) && group.iter().any(|&g| touch(g, *h))) {
         group.push(h);
     }

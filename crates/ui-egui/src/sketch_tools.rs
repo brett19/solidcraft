@@ -11,8 +11,8 @@ use std::cell::{Cell, RefCell};
 
 use egui::{Pos2, Stroke};
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_engine::kernel::Continuity;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::SolveApp;
 use crate::selection::nearest_glyph;
@@ -578,7 +578,7 @@ pub struct Lined {
 
 /// The points the cursor can line up with: the sketch's visible points on screen (line ends,
 /// centres, standalone points, the origin) and the shape's own points so far.
-fn align_targets(proj: &Proj, sk: &solidcraft_engine::sketch::Sketch, plane: &solidcore_record::Plane, own: &[Vec2]) -> Vec<(Option<String>, Vec2)> {
+fn align_targets(proj: &Proj, sk: &solidcraft_engine::sketch::Sketch, plane: &solidcraft_values::Plane, own: &[Vec2]) -> Vec<(Option<String>, Vec2)> {
     let visible = solidcraft_engine::view::SketchPointVisibility::new(sk);
     let on_screen = |p: Vec2| proj.to_screen(plane.to_world(p)).is_some_and(|q| proj.rect.contains(q));
     let mut out: Vec<(Option<String>, Vec2)> =
@@ -792,7 +792,7 @@ pub fn refine_snap(
     app: &SolveApp,
     proj: &Proj,
     sk: &solidcraft_engine::sketch::Sketch,
-    plane: &solidcore_record::Plane,
+    plane: &solidcraft_values::Plane,
     lp: Vec2,
 ) -> Option<(Vec2, Option<String>)> {
     crate::inference::clear();
@@ -3865,8 +3865,8 @@ mod glyph_zoom_tests {
     #[test]
     fn snap_badge_avoids_placed_constraint_glyphs() {
         use serde_json::json;
-        use solidcore_record::Vec2;
         use solidcraft_engine::geom::prelude::*;
+        use solidcraft_values::Vec2;
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
         h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
@@ -3951,8 +3951,8 @@ mod glyph_zoom_tests {
     #[test]
     fn line_tangent_to_circle_previews_and_commits_both_tangent_and_coincident() {
         use serde_json::json;
-        use solidcore_record::Vec2;
         use solidcraft_engine::sketch::ConstraintKind;
+        use solidcraft_values::Vec2;
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
         h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();

@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use solidcore_record::Plane;
 use solidcraft_geom::drawing_view::{Invalid, NamedView, Scale, basis_looking};
 use solidcraft_geom::paper::line::LineGroup;
 use solidcraft_render::VisualStyle;
+use solidcraft_values::Plane;
 
 /// The most of its reference parts a view shows, as a percent.
 pub const MAX_REFERENCE_SHOWN_PERCENT: f64 = 100.0;

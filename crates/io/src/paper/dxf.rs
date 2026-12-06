@@ -23,7 +23,7 @@
 //!   input. The 64 MiB output and 1,000,000-entity limits stay.
 
 use solidcraft_geom::paper::{Item, ObjectKind, Prepared};
-use solidcraft_kernel::api::record::Seg2;
+use solidcraft_values::Seg2;
 
 use crate::dxf_out::{
     DxfEntityWeight as EntityWeight, DxfFile, DxfLayerId as LayerId, DxfLinetype, DxfPath, DxfPathStyle, DxfShape,
@@ -132,7 +132,7 @@ pub fn paper_dxf(scene: &Prepared, wide_mm: &dyn Fn(u64) -> f64) -> Result<(Stri
                         wide,
                     )?;
                     let shapes = if *closed {
-                        let lp = solidcraft_kernel::api::record::Loop2 { segs: path.clone() };
+                        let lp = solidcraft_values::Loop2 { segs: path.clone() };
                         path_shapes(DxfPath::Closed(&lp), DxfPathStyle::Polyline)?
                     } else {
                         path_shapes(DxfPath::Open(path), DxfPathStyle::Polyline)?

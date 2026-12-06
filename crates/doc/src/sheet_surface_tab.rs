@@ -4,10 +4,10 @@
 //! they took (#22259): the panel lays flat with it, the flat pattern and the DXF follow, and no
 //! joint changes.
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_feature_sheet_metal::{Cut, Development, JointKind, Rigid3, Surface};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::BoolOp;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::sheet::{FlatWork, TAB_ADDS_NOTHING, TAB_APART, TAB_CUT_AWAY, TAB_IN_BEND, TAB_OFF_SHEET, TAB_OVERLAPS, TAB_PAST_BEND, TAB_SEVERAL};
 use crate::sheet_surface::{Piece, RegionOrigins, compose_regions};

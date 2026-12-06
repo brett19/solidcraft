@@ -1830,7 +1830,7 @@ fn view_frame(s: &mut Session, p: &Value) -> Result<Value> {
         cam.fit(&solidcraft_render::view_bounds(&crate::view::bounds(s)?));
     }
     s.camera = Some(cam);
-    let axis = |v: solidcore_record::Vec3| [v.x, v.y, v.z];
+    let axis = |v: solidcraft_values::Vec3| [v.x, v.y, v.z];
     let result = match frame {
         Some(f) => ViewFrameResult::Set { front: axis(f.front()), top: axis(f.top()), camera: cam, param_warnings: Vec::new() },
         None => ViewFrameResult::Reset { frame: (), camera: cam, param_warnings: Vec::new() },
@@ -2595,7 +2595,7 @@ fn redefine_in_place(s: &mut Session, id: u64, p: &Value, cmd: &str) -> Result<R
 ///
 /// `evaluated`: where the sketch is now as the model placed it (a face attachment follows its
 /// face, which may have turned since it was picked); without it, its stored plane.
-fn keep_facing(s: &Session, sketch: u64, evaluated: Option<solidcore_record::Plane>, next: &PlaneRef) -> Option<bool> {
+fn keep_facing(s: &Session, sketch: u64, evaluated: Option<solidcraft_values::Plane>, next: &PlaneRef) -> Option<bool> {
     use solidcraft_geom::{PlaneGeom, Vec3Geom};
     let (vals, _) = s.doc.param_values();
     let state = s.model.state();
@@ -2705,7 +2705,7 @@ mod tests {
         assert!(err.contains("no body `KB (K:9)`"), "{err}");
     }
 
-    /// #17689: a STEP part SMLib takes but whose check fails. The import says so, naming it; a
+    /// #17689: a STEP part the kernel takes but whose check fails. The import says so, naming it; a
     /// join on it is refused saying the part already failed the check; and Repair runs the same
     /// check, saying what fails rather than that there is nothing to repair. The block's edge
     /// curve lies 2 µm off its face (tests/step-regressions/README.md).
@@ -2730,7 +2730,7 @@ mod tests {
         s.model.settle_import_checks();
         let result = s.model.result(id).unwrap();
         let warning = result.warning.clone().unwrap_or_default();
-        assert!(warning.contains("solid 'Bloco': needs repair before it can be modelled: SMLib's check fails it: "), "{warning}");
+        assert!(warning.contains("solid 'Bloco': needs repair before it can be modelled: the check finds "), "{warning}");
         let issues = &result.import_report.as_ref().unwrap().issues;
         assert!(issues.iter().any(|i| i.kind == solidcraft_kernel::IssueKind::NeedsRepair && i.part == "Bloco"), "{issues:?}");
         assert_eq!(s.model.take_import_notices(), [id], "a window is told once");
@@ -2742,12 +2742,12 @@ mod tests {
             .execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [18, 28, 8], "operation": "join", "targets": ["Bloco"]}))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("body `Bloco` (SMLib's check fails it as it was before this feature): "), "{err}");
-        assert!(err.contains("SMLib's check refuses the result"), "{err}");
+        assert!(err.contains("body `Bloco` (") && err.contains("check fails it as it was before this feature): "), "{err}");
+        assert!(err.contains("the check refuses the result"), "{err}");
         // Repair: refused with the check's failures, nothing added.
         let n = s.doc.features.len();
         let err = s.execute("body.repair", &json!({"body": "Bloco"})).unwrap_err().to_string();
-        assert!(err.contains("SMLib's check fails the part") && !err.contains("nothing to repair"), "{err}");
+        assert!(err.contains("the check fails the part") && !err.contains("nothing to repair"), "{err}");
         assert_eq!(s.doc.features.len(), n);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2792,7 +2792,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// In a window, a feature's result shows before SMLib's check of it ends
+    /// In a window, a feature's result shows before the kernel's check of it ends
     /// ([`Session::set_background_checks`]). The join on the block (refused by the check, as in
     /// the test above) can show at once; a command that reads the model next reads it checked: the
     /// join failed with the check's error, and no check left running, also for the evaluation the
@@ -2818,7 +2818,7 @@ mod tests {
             Err(e) => e.to_string(),
             Ok(_) => s.model.results.last().and_then(|r| r.error.clone()).expect("the join fails once its check is settled"),
         };
-        assert!(error.contains("SMLib's check refuses the result"), "{error}");
+        assert!(error.contains("the check refuses the result"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3868,8 +3868,8 @@ mod tests {
     /// so the sketch keeps its world XY and only its Z moves to the midplane.
     #[test]
     fn redefining_onto_a_parallel_midplane_keeps_the_world_xy() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::prelude::*;
+        use solidcraft_values::Vec3;
 
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "Box"}));
@@ -4062,7 +4062,7 @@ mod tests {
         assert!(s.camera.is_none());
         let r = run(&mut s, "view.apply", json!({"view": "Photo"}));
         let c = s.camera.expect("a camera for the view");
-        assert_eq!((c.target, c.yaw, c.pitch, c.distance), (solidcore_record::Vec3::new(1.0, 2.0, 3.0), 0.5, -0.6, 150.0));
+        assert_eq!((c.target, c.yaw, c.pitch, c.distance), (solidcraft_values::Vec3::new(1.0, 2.0, 3.0), 0.5, -0.6, 150.0));
         assert_eq!(r["camera"]["yaw"], 0.5);
         // A standard view looks from its direction and frames the model.
         run(&mut s, "view.apply", json!({"view": "top"}));
@@ -5561,7 +5561,7 @@ mod tests {
         assert!(viewed.back().dist(f.front()) < 1e-9);
         // The standard views follow it.
         run(&mut s, "view.apply", json!({"view": "front"}));
-        assert!(s.camera.unwrap().back().dist(solidcore_record::Vec3::X) < 1e-9);
+        assert!(s.camera.unwrap().back().dist(solidcraft_values::Vec3::X) < 1e-9);
         // Saved with the design.
         let text = s.doc.to_json();
         assert_eq!(solidcraft_doc::format::read(&text).unwrap().view_frame, Some(f));
@@ -5679,7 +5679,7 @@ mod tests {
         from_right.pitch = 0.2;
         run(&mut s, "view.frame", json!({"set": "front", "camera": from_right}));
         run(&mut s, "view.apply", json!({"view": "Looking east"}));
-        let east = solidcore_record::Vec3::X;
+        let east = solidcraft_values::Vec3::X;
         assert!(s.camera.expect("the view is applied").back().dist(east) < 1e-9);
         run(&mut s, "view.frame", json!({"reset": true}));
         run(&mut s, "view.apply", json!({"view": "Looking east"}));

@@ -3,7 +3,7 @@
 //! ([`crate::data`]).
 
 use crate::data::{CellGridPlan, CellGridSpec, GridCell, SketchCell};
-use cad_values::{Loop2, Region2, Vec2};
+use solidcraft_values::{Loop2, Region2, Vec2};
 
 pub use crate::{CellGridError, FLATTEN_TOL, MAX_CELL_REACH, MAX_CELL_SEGMENTS, MAX_CELLS, MAX_COORD, MAX_SIDES, MAX_SNAP_INSET, MIN_SIZE};
 

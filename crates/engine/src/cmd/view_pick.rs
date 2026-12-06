@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, string_list};
@@ -410,8 +410,8 @@ pub(crate) mod tests {
     /// occlusion, `cloud_radius`, and `all` (#8933).
     #[test]
     fn a_ray_picks_visible_point_cloud_points_and_respects_filters_sections_and_occlusion() {
-        use solidcore_record::Vec3;
         use solidcraft_doc::point_cloud::{ColorBy, Colors, Column, Complex, Filter, Floats, Keep, On, PointCloud, Points};
+        use solidcraft_values::Vec3;
         let mut s = Session::default();
         // Cloud with origin (100, 0, 0) and a +90° rotation about Z + translation (0, 10, 0):
         // local (0, 0, 20) -> origin+(0,0,20) = (100, 0, 20) -> world (0, 110, 20).
@@ -561,8 +561,8 @@ pub(crate) mod tests {
     /// the near edge of the pick cylinder; integer label `Values` filters are respected too.
     #[test]
     fn slanted_front_surface_beats_back_wall_and_label_value_filters_hide_points() {
-        use solidcore_record::Vec3;
         use solidcraft_doc::point_cloud::{ColorBy, Colors, Column, Complex, Filter, Floats, Keep, Names, On, PointCloud, Points};
+        use solidcraft_values::Vec3;
         let mut s = Session::default();
         // Slanted front surface z = 20 + x (45° slope):
         //   idx 0: (0.8, 0, 20.8)  — nearer to eye (depth 29.2), off-axis by 0.8 mm
@@ -610,21 +610,38 @@ pub(crate) mod tests {
         assert_eq!(r["hits"][0]["point_index"], 2, "{r}");
     }
 
-    /// Build a body at `[0..10, 0..10, 15..25]` whose portable B-rep record is structurally valid
-    /// but refused by `solidcore-ops`, so `Body::fire_ray` surfaces that conversion refusal.
-    pub(crate) fn body_without_solidcore_form() -> solidcraft_kernel::Body {
-        use solidcore_record::Vec3;
+    /// A body another kernel holds, in the box `[0..10, 0..10, 15..25]`, that hands scx nothing:
+    /// every query that reads it through scx (`Body::fire_ray`, measuring) is refused.
+    #[derive(Debug)]
+    struct Unreadable;
 
-        let base = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, 15.0), Vec3::new(10.0, 10.0, 25.0)).unwrap();
-        let bytes = solidcraft_kernel::encode_native_body(&base).unwrap();
-        let mut saved = solidcore_record::native::decode(&bytes).unwrap();
-        // Edge tolerances up to 1000 mm pass portable record validation, while solidcore-ops
-        // caps edge tolerance at 1.0 mm, leaving this body without a solidcore form.
-        saved.solid.edges[0].tolerance = 2.0;
-        let edited = solidcore_record::native::encode(&saved).unwrap();
-        let body = solidcraft_kernel::decode_native_body(&edited).unwrap();
+    impl solidcraft_kernel::api::HeldBody for Unreadable {
+        fn backend(&self) -> solidcraft_kernel::api::BackendId {
+            solidcraft_kernel::api::BackendId("unreadable")
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn bounds(&self) -> Option<[[f64; 3]; 2]> {
+            Some([[0.0, 0.0, 15.0], [10.0, 10.0, 25.0]])
+        }
+
+        fn is_sheet(&self) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    /// What a query of [`unreadable_body`] is refused with.
+    pub(crate) const UNREADABLE: &str = "kernel code that calls scx directly";
+
+    pub(crate) fn unreadable_body() -> solidcraft_kernel::Body {
+        use solidcraft_values::Vec3;
+
+        let body = solidcraft_kernel::Body::held(std::sync::Arc::new(Unreadable));
         let err = body.fire_ray(Vec3::new(5.0, 5.0, 45.0), Vec3::new(0.0, 0.0, -1.0)).unwrap_err().to_string();
-        assert!(err.contains("edge tolerance over the kernel's limit"), "expected solidcore conversion refusal, got: {err}");
+        assert!(err.contains(UNREADABLE), "expected the refusal to read the body, got: {err}");
         body
     }
 
@@ -642,7 +659,7 @@ pub(crate) mod tests {
 
         // Place an unpickable body directly in front of GoodBox so rays aimed at GoodBox pass
         // through its bounding box and exercise `fire_ray` failure handling.
-        let broken = body_without_solidcore_form();
+        let broken = unreadable_body();
         let last = s.model.results.last_mut().expect("box feature result");
         let mut next = (*last.state).clone();
         next.bodies.push(solidcraft_doc::ModelBody::new("BrokenBox".into(), broken, last.id));
@@ -657,7 +674,7 @@ pub(crate) mod tests {
         let parsed: ViewPickResult = serde_json::from_value(r.clone()).expect("result matches schema");
         assert_eq!(parsed.warnings.len(), 1, "{r}");
         assert!(parsed.warnings[0].contains("BrokenBox"), "{r}");
-        assert!(parsed.warnings[0].contains("edge tolerance over the kernel's limit"), "{r}");
+        assert!(parsed.warnings[0].contains(UNREADABLE), "{r}");
 
         // Multiple rays passing through BrokenBox do not duplicate its warning, and a ray
         // missing every body returns `null`.

@@ -23,10 +23,198 @@
 //! extents at a radius, its section for the sweep and its place along a taper are the service's
 //! (`solidcraft_kernel::threads::groove_width`, `groove_section`, `groove_at_major`, ...).
 
+use solidcraft_kernel::threads::{FamilyThread, Misread};
 use serde::{Deserialize, Serialize};
 use solidcraft_kernel::threads as kernel_threads;
-use solidcraft_kernel::threads::{CatalogueThread, TapDrillFrom, ThreadClass, ThreadDimensions, ThreadRefusal};
-pub use solidcraft_kernel::threads::{CustomProfile, FitRule, ThreadFamily, ThreadGroove, ThreadGroup, ThreadItem, ThreadSide};
+use solidcraft_kernel::threads::{CatalogueThread, TapDrillFrom, ThreadRefusal};
+pub use solidcraft_kernel::threads::SeriesFamily as ThreadFamily;
+pub use solidcraft_kernel::threads::{CustomProfile, FitRule, ThreadClass, ThreadGroove, ThreadGroup, ThreadSide};
+
+/// An item of the thread service's catalogue: a series of threads, such as UNC or ISO metric
+/// coarse, in the catalogue's order, as a design saves it (`iso_metric_coarse`, `unc`). Its name,
+/// group and family are the catalogue's ([`ThreadItem::scx`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadItem {
+    IsoMetricCoarse,
+    IsoMetricFine,
+    Mj,
+    Unc,
+    Unf,
+    Unef,
+    UnConstantPitch,
+    Uns,
+    Unj,
+    Npt,
+    Nptf,
+    Npsm,
+    Npsl,
+    Npsh,
+    BsppG,
+    BsptR,
+    Pg,
+    Acme,
+    StubAcme,
+    Trapezoidal,
+    Square,
+    ButtressMetric,
+    ButtressInch,
+    WhitworthBsw,
+    WhitworthBsf,
+    Ba,
+    Knuckle,
+    StiInch,
+    StiMetric,
+    Custom,
+}
+
+/// The catalogue's item of each saved series, one for one.
+macro_rules! items {
+    ($($v:ident),* $(,)?) => {
+        impl ThreadItem {
+            /// Every series, in the catalogue's order.
+            pub const ALL: [ThreadItem; 30] = [$(ThreadItem::$v),*];
+
+            /// The thread service's catalogue item of the series.
+            pub const fn scx(self) -> kernel_threads::ThreadItem {
+                match self {
+                    $(ThreadItem::$v => kernel_threads::ThreadItem::$v,)*
+                }
+            }
+
+            /// The series of the thread service's catalogue item.
+            pub const fn of_scx(item: kernel_threads::ThreadItem) -> ThreadItem {
+                match item {
+                    $(kernel_threads::ThreadItem::$v => ThreadItem::$v,)*
+                }
+            }
+        }
+    };
+}
+items!(
+    IsoMetricCoarse,
+    IsoMetricFine,
+    Mj,
+    Unc,
+    Unf,
+    Unef,
+    UnConstantPitch,
+    Uns,
+    Unj,
+    Npt,
+    Nptf,
+    Npsm,
+    Npsl,
+    Npsh,
+    BsppG,
+    BsptR,
+    Pg,
+    Acme,
+    StubAcme,
+    Trapezoidal,
+    Square,
+    ButtressMetric,
+    ButtressInch,
+    WhitworthBsw,
+    WhitworthBsf,
+    Ba,
+    Knuckle,
+    StiInch,
+    StiMetric,
+    Custom,
+);
+
+/// A thread's basic dimensions in millimetres, as the thread service gives them; `None` where its
+/// standard gives none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThreadDimensions {
+    /// The major diameter (for a pipe thread the one the service names: for NPT and NPTF the
+    /// pipe's outside diameter).
+    pub major: f64,
+    /// The pitch.
+    pub pitch: f64,
+    /// Threads per inch, where the standard counts them.
+    pub tpi: Option<f64>,
+    /// The pitch diameter.
+    pub pitch_diameter: Option<f64>,
+    /// The minor diameter of the internal thread.
+    pub minor_internal: Option<f64>,
+    /// The root (minor) diameter of the external thread.
+    pub root_external: Option<f64>,
+    /// The major diameter of the internal thread, where it differs from the external one.
+    pub major_internal: Option<f64>,
+    /// The height (depth) of the thread.
+    pub thread_height: Option<f64>,
+    /// The crest clearance (trapezoidal).
+    pub crest_clearance: Option<f64>,
+    /// The smallest and the largest radius of the external thread's root (MJ, UNJ).
+    pub root_radius: Option<[f64; 2]>,
+    /// The radius at crest and root of a rounded profile (Pg).
+    pub crest_root_radius: Option<f64>,
+    /// E0, the pitch diameter at the small end of the external taper thread (NPT, NPTF).
+    pub pitch_diameter_at_small_end: Option<f64>,
+    /// L2, the length of effective thread (NPT, NPTF).
+    pub effective_thread_length: Option<f64>,
+}
+
+impl ThreadDimensions {
+    fn of(d: &kernel_threads::ThreadDimensions) -> ThreadDimensions {
+        let mm = |l: Option<scx_num::units::Length>| l.map(scx_num::units::Length::mm);
+        ThreadDimensions {
+            major: d.major.mm(),
+            pitch: d.pitch.mm(),
+            tpi: d.tpi,
+            pitch_diameter: mm(d.pitch_diameter),
+            minor_internal: mm(d.minor_internal),
+            root_external: mm(d.root_external),
+            major_internal: mm(d.major_internal),
+            thread_height: mm(d.thread_height),
+            crest_clearance: mm(d.crest_clearance),
+            root_radius: d.root_radius.map(|(a, b)| [a.mm(), b.mm()]),
+            crest_root_radius: mm(d.crest_root_radius),
+            pitch_diameter_at_small_end: mm(d.pitch_diameter_at_small_end),
+            effective_thread_length: mm(d.effective_thread_length),
+        }
+    }
+}
+
+/// Why the thread service gave no thread, limits or drill, as the words for it need: its refusal,
+/// or what a designation writes that its standard does not (the catalogue's `Misread`).
+#[derive(Clone, Debug, PartialEq)]
+enum Refused {
+    NotFinite { what: &'static str },
+    OutOfRange { what: &'static str, value: f64, above: f64, up_to: f64 },
+    Invalid { why: String },
+    NotFound,
+    Arithmetic { what: &'static str },
+    NotAClass { class: String },
+    RepeatedClass { class: String },
+    SymbolMismatch { named: ThreadItem, found: String },
+}
+
+impl Refused {
+    fn of(why: &ThreadRefusal) -> Refused {
+        match why {
+            ThreadRefusal::NotFinite { what } => Refused::NotFinite { what: what.words() },
+            ThreadRefusal::OutOfRange { what, value, above, up_to } => {
+                Refused::OutOfRange { what: what.words(), value: *value, above: *above, up_to: *up_to }
+            }
+            ThreadRefusal::NotAThread { why } => Refused::Invalid { why: why.words().to_string() },
+            ThreadRefusal::NotFound { .. } => Refused::NotFound,
+            ThreadRefusal::Arithmetic { what } => Refused::Arithmetic { what: what.words() },
+            other => Refused::Invalid { why: other.to_string() },
+        }
+    }
+
+    fn of_misread(why: &Misread) -> Refused {
+        match why {
+            Misread::Refused(e) => Refused::of(e),
+            Misread::NotAClass(class) => Refused::NotAClass { class: class.clone() },
+            Misread::RepeatedClass(class) => Refused::RepeatedClass { class: class.clone() },
+            Misread::SymbolMismatch { named, found } => Refused::SymbolMismatch { named: ThreadItem::of_scx(*named), found: found.designation() },
+        }
+    }
+}
 
 /// Which way a thread turns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -91,7 +279,7 @@ pub fn is_default_series(item: &ThreadItem) -> bool {
 /// series. A Thread of a series takes a designation of its own series or of another of its family
 /// (`1/4-28 UNF` on a Thread of UNC), and no other; a Unified callout is kept as written.
 pub fn family(series: ThreadItem) -> Option<ThreadFamily> {
-    kernel_threads::item(series).family
+    series.scx().series_family()
 }
 
 /// Whether a series is Custom: a thread off the standards' lists, made from its designation alone
@@ -113,7 +301,7 @@ pub const CUSTOM_NEEDS_DESIGNATION: &str =
 /// The service refuses numbers its rules reject (an angle off 20 to 90°, a pitch too coarse for
 /// the diameter), saying why.
 pub fn custom_designation(profile: CustomProfile, diameter: f64, pitch: f64) -> Result<String, String> {
-    kernel_threads::custom_designation(profile, diameter, pitch).map_err(|why| custom_refusal(&why))
+    kernel_threads::custom_designation(profile, diameter, pitch).map_err(|why| custom_refusal(&Refused::of(&why)))
 }
 
 /// A custom thread's profile, major diameter and pitch (mm), as the thread service reads its
@@ -127,14 +315,14 @@ pub fn custom_parts(designation: &str) -> Option<(CustomProfile, f64, f64)> {
 
 /// The thread service's refusal of a custom thread's numbers ([`custom_designation`]), worded for
 /// the user.
-fn custom_refusal(why: &ThreadRefusal) -> String {
+fn custom_refusal(why: &Refused) -> String {
     match why {
-        ThreadRefusal::NotFinite { what } => format!("a custom thread's {what} is not a number"),
-        ThreadRefusal::OutOfRange { what, value, above, up_to } => {
+        Refused::NotFinite { what } => format!("a custom thread's {what} is not a number"),
+        Refused::OutOfRange { what, value, above, up_to } => {
             format!("a custom thread's {what} {} is out of range (over {} and up to {})", show(*value), show(*above), show(*up_to))
         }
-        ThreadRefusal::Invalid { why } => why.clone(),
-        other => refusal(&series_name(ThreadItem::Custom), other),
+        Refused::Invalid { why } => why.clone(),
+        other => worded(&series_name(ThreadItem::Custom), other),
     }
 }
 
@@ -145,18 +333,18 @@ const MAX_TEXT: usize = 128;
 /// Every series of the thread service's catalogue, in its order, with the catalogue's name for it
 /// (`ISO metric coarse (M)`, `UNC`, `BSPT (R, Rp, Rc)`): what the Series lists offer.
 pub fn thread_series() -> Vec<(ThreadItem, String)> {
-    kernel_threads::items().into_iter().map(|i| (i.item, i.name)).collect()
+    ThreadItem::ALL.into_iter().map(|i| (i, series_name(i))).collect()
 }
 
 /// The catalogue's sizes of a series by their designations, in its order (by major diameter, then
 /// from the coarsest pitch): what the Size lists offer and automatic sizing picks from ([`fit`]).
 pub fn series_sizes(item: ThreadItem) -> Vec<String> {
-    kernel_threads::designations(item)
+    kernel_threads::designations(item.scx())
 }
 
 /// The catalogue's name for a series (`UNC`, `ISO metric coarse (M)`).
 pub fn series_name(item: ThreadItem) -> String {
-    kernel_threads::item(item).name
+    item.scx().name().to_string()
 }
 
 /// A series' key, as a design saves it and the commands take it (`iso_metric_coarse`, `unc`).
@@ -176,7 +364,7 @@ pub fn series_from_name(name: &str) -> Option<ThreadItem> {
     }
     serde_json::from_value(serde_json::Value::String(name.to_ascii_lowercase()))
         .ok()
-        .or_else(|| kernel_threads::items().into_iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| i.item))
+        .or_else(|| ThreadItem::ALL.into_iter().find(|i| i.scx().name().eq_ignore_ascii_case(name)))
 }
 
 /// The series of the thread a designation names, as the service reads it. None where it reads none.
@@ -252,7 +440,8 @@ pub fn read_thread(designation: &str) -> Result<ScrewThread, String> {
     if text.len() > MAX_TEXT {
         return Err(format!("unknown thread `{}…`: a designation is at most {MAX_TEXT} characters", shown(text)));
     }
-    kernel_threads::find(text).map(ScrewThread::of).map_err(|why| refusal(text, &why))
+    let reading = solidcraft_kernel::threads::read_as_written(text).map_err(|why| worded(text, &Refused::of_misread(&why)))?;
+    ScrewThread::of(reading).map_err(|why| refusal(text, &why))
 }
 
 /// The refusal of a written ISO metric class that is none: the classes each side takes.
@@ -279,23 +468,29 @@ pub fn tapped_thread(designation: &str) -> Result<ScrewThread, String> {
 }
 
 impl ScrewThread {
-    fn of(found: CatalogueThread) -> ScrewThread {
-        ScrewThread {
-            series: found.item,
-            group: found.group,
-            major_diameter: found.dimensions_mm.major,
-            pitch: found.dimensions_mm.pitch,
+    fn of(reading: solidcraft_kernel::threads::Reading) -> Result<ScrewThread, ThreadRefusal> {
+        let found: CatalogueThread = reading.thread;
+        let dimensions = ThreadDimensions::of(&found.dimensions_mm()?);
+        let form = found.form();
+        Ok(ScrewThread {
+            series: ThreadItem::of_scx(found.item()),
+            group: found.group(),
+            major_diameter: dimensions.major,
+            pitch: dimensions.pitch,
             // As the service reads a designation that gives the lead.
-            starts: found.starts.max(1),
-            taper: found.form.taper,
-            included_angle: found.form.included_angle,
-            dimensions_mm: found.dimensions_mm,
-            classes: found.classes,
-            class: found.class,
-            left_hand: found.left_hand,
-            designation: found.designation,
-            custom: found.custom,
-        }
+            starts: u32::from(reading.starts.max(1)),
+            taper: form.taper,
+            included_angle: form.included_angle(),
+            dimensions_mm: dimensions,
+            classes: found.classes(),
+            class: reading.class,
+            left_hand: reading.left_hand,
+            designation: found.designation(),
+            custom: match found.family_thread() {
+                FamilyThread::Custom(t) => Some(t.profile()),
+                _ => None,
+            },
+        })
     }
 
     /// Whether the thread is made on a side: it has a class of the side, or its standard gives it
@@ -303,7 +498,7 @@ impl ScrewThread {
     /// Rc or STI thread a hole's.
     pub fn takes_side(&self, internal: bool) -> bool {
         let side = side_of(internal);
-        self.classes.is_empty() || self.classes.iter().any(|c| c.side == side)
+        self.classes.is_empty() || self.classes.iter().any(|c| c.side() == side)
     }
 
     /// [`takes_side`](Self::takes_side), with the refusal: `R 1/2` is an external thread, not a
@@ -318,7 +513,7 @@ impl ScrewThread {
         let (made, place) = if internal { ("an external", "a hole") } else { ("an internal", "a shaft") };
         let same =
             |t: &ScrewThread| (t.major_diameter - self.major_diameter).abs() <= 1e-9 && (t.pitch - self.pitch).abs() <= 1e-9 && t.taper == self.taper;
-        let other = kernel_threads::designations_on(self.series, side_of(internal))
+        let other = kernel_threads::designations_on(self.series.scx(), side_of(internal))
             .into_iter()
             .find(|other| *other != self.designation && read_thread(other).is_ok_and(|t| t.takes_side(internal) && same(&t)));
         let instead = other.map(|other| format!("; {place} takes `{other}`")).unwrap_or_default();
@@ -338,7 +533,7 @@ impl ScrewThread {
     pub fn classes_on(&self, internal: bool) -> Vec<String> {
         let side = side_of(internal);
         let sided = |name: &str| name.eq_ignore_ascii_case("internal") || name.eq_ignore_ascii_case("external");
-        self.classes.iter().filter(|c| c.side == side && !sided(&c.name)).map(|c| c.name.clone()).collect()
+        self.classes.iter().filter(|c| c.side() == side && !sided(&c.name())).map(|c| c.name()).collect()
     }
 
     /// Whether the thread takes `class` on one side, as written: one of
@@ -451,9 +646,8 @@ impl ScrewThread {
     fn class_named(&self, class: Option<&str>, internal: bool) -> Result<Option<ThreadClass>, String> {
         let Some(name) = class else { return Ok(None) };
         self.check_class(name, internal)?;
-        let side = side_of(internal);
-        match self.classes.iter().find(|c| c.side == side && c.name == name) {
-            Some(found) => Ok(Some(found.clone())),
+        match class_of(&self.designation, name, internal) {
+            Some(found) => Ok(Some(found)),
             None => Err(format!("`{}` has no class {}", self.designation, shown(name))),
         }
     }
@@ -467,17 +661,17 @@ impl ScrewThread {
         let Some(class) = class else {
             return format!("{}: a {d} thread can only be cosmetic", refusal(&self.designation, why));
         };
-        let (place, name) = (if internal { "in a hole" } else { "on a shaft" }, shown(&class.name));
+        let (place, name) = (if internal { "in a hole" } else { "on a shaft" }, shown(&class.name()));
         if self.taper.is_some() {
             return format!(
                 "`{d}` {place} takes no tolerance class for a modelled thread, not {name}: a taper thread is gauged, not made to a class's limits; leave the class out"
             );
         }
-        if let Err(taken) = self.check_class(&class.name, internal) {
+        if let Err(taken) = self.check_class(&class.name(), internal) {
             return taken;
         }
         match why {
-            ThreadRefusal::ClassNotOffered { .. } | ThreadRefusal::NotFound { .. } => format!("`{d}` {place} has no class {name} to model"),
+            ThreadRefusal::NotFound { .. } => format!("`{d}` {place} has no class {name} to model"),
             _ => format!("{}: no modelled {d} thread in class {name}", refusal(&self.designation, why)),
         }
     }
@@ -495,7 +689,7 @@ impl ScrewThread {
     /// to, else (a knuckle thread) the inner radius of its span ([`span`](Self::span)).
     pub fn root_radius(&self) -> Result<f64, String> {
         match self.groove(false) {
-            Ok(g) => Ok(g.root_r),
+            Ok(g) => Ok(g.root_r.mm()),
             Err(_) => self.span(false).map(|(root, _)| root),
         }
     }
@@ -544,7 +738,7 @@ impl ScrewThread {
         }
         self.dimensions_mm
             .minor_internal
-            .or_else(|| self.groove(true).ok().map(|g| 2.0 * g.crest_r))
+            .or_else(|| self.groove(true).ok().map(|g| 2.0 * g.crest_r.mm()))
             .filter(|m| m.is_finite() && *m > 0.0)
             .unwrap_or(drill)
     }
@@ -560,7 +754,7 @@ impl ScrewThread {
         let class = match class {
             Some(name) => {
                 self.check_tapped_class(name)?;
-                Some(ThreadClass { name: name.to_string(), side: ThreadSide::Internal })
+                Some(class_of(&self.designation, name, true).ok_or_else(|| format!("`{}` has no class {}", self.designation, shown(name)))?)
             }
             None => None,
         };
@@ -638,7 +832,7 @@ pub fn fit(series: ThreadItem, diameter: f64, internal: bool, rule: FitRule) -> 
     if !(diameter.is_finite() && diameter > 0.0) {
         return None;
     }
-    kernel_threads::fit(series, diameter, side_of(internal), rule).and_then(|size| read_thread(&size).ok())
+    kernel_threads::fit(series.scx(), diameter, side_of(internal), rule).and_then(|size| read_thread(&size).ok())
 }
 
 /// The side of a thread: a hole's (internal) or a shaft's (external).
@@ -684,49 +878,66 @@ pub fn class_limits_mm(designation: &str, class: &str, internal: bool) -> Option
     if designation.len() > MAX_TEXT || class.len() > 32 {
         return None;
     }
-    let class = ThreadClass { name: class.to_string(), side: side_of(internal) };
+    let class = class_of(designation, class, internal)?;
     let limits = kernel_threads::limits(designation, &class).ok()?.limits_mm;
+    let mm = |l: Option<scx_num::units::Length>| l.map(scx_num::units::Length::mm);
     Some(ClassLimitsMm {
-        major_min: limits.major_min,
-        major_max: limits.major_max,
-        pitch_min: limits.pitch_min,
-        pitch_max: limits.pitch_max,
-        minor_min: limits.minor_min,
-        minor_max: limits.minor_max,
+        major_min: mm(limits.major_min),
+        major_max: mm(limits.major_max),
+        pitch_min: mm(limits.pitch_min),
+        pitch_max: mm(limits.pitch_max),
+        minor_min: mm(limits.minor_min),
+        minor_max: mm(limits.minor_max),
+    })
+}
+
+/// The class named `name` on one side of the thread `designation` names, as the thread service
+/// holds it: one of the classes it lists for the thread, or, for an ISO metric thread, any ISO
+/// 965-1 class of that side the service works out limits for. None for any other name.
+fn class_of(designation: &str, name: &str, internal: bool) -> Option<ThreadClass> {
+    let side = side_of(internal);
+    let thread = kernel_threads::find(designation).ok()?;
+    let listed = thread.classes().into_iter().find(|c| c.side() == side && c.name() == name);
+    listed.or_else(|| {
+        let metric = scx_threads::metric::Class::from_name(name).map(ThreadClass::Metric)?;
+        (metric.side() == side && metric.name() == name).then_some(metric)
     })
 }
 
 /// The thread service's refusal of `designation`, worded for the user.
 fn refusal(designation: &str, why: &ThreadRefusal) -> String {
+    worded(designation, &Refused::of(why))
+}
+
+/// A refusal of `designation`, worded for the user.
+fn worded(designation: &str, why: &Refused) -> String {
     let d = shown(designation);
     match why {
         // A designation that starts with the Custom series' name and reads as no thread says how a
         // custom one is written.
-        ThreadRefusal::NotFound { .. } if names_custom(&d) => format!(
+        Refused::NotFound if names_custom(&d) => format!(
             "unknown custom thread `{d}`: a custom thread is `Custom <d>x<P>x<angle>` for a V (20 to 90°), or `Custom <symbol><d>x<P>` for Tr, Acme, S, Butt or Square, in millimetres (such as Custom 10x1.5x60 or Custom Tr20x2.5)"
         ),
-        ThreadRefusal::NotFound { .. } => {
+        Refused::NotFound => {
             // A designation in ISO metric's letter M is refused as a metric thread, as the older
             // Thread tool's metric form refused it.
             let kind = if d.trim_start().starts_with(['M', 'm']) { "metric thread" } else { "thread" };
             format!("unknown {kind} `{d}`: no series of the thread catalogue reads it (such as M8, M8x1, 1/4-20 UNC, Tr20x4, G 1/2 or 1/2-14 NPT)")
         }
-        ThreadRefusal::NotFinite { what } => format!("`{d}`: its {what} is not a number"),
-        ThreadRefusal::OutOfRange { what, value, above, up_to } => {
+        Refused::NotFinite { what } => format!("`{d}`: its {what} is not a number"),
+        Refused::OutOfRange { what, value, above, up_to } => {
             format!("`{d}`: its {what} {} is out of range (over {} and up to {})", show(*value), show(*above), show(*up_to))
         }
-        ThreadRefusal::Invalid { why } => format!("`{d}`: {why}"),
-        ThreadRefusal::Arithmetic { what } => format!("`{d}`: {what} is out of the thread service's reach"),
-        ThreadRefusal::ClassNotOffered { class } => format!("`{d}` has no class {}", shown(&class.name)),
+        Refused::Invalid { why } => format!("`{d}`: {why}"),
+        Refused::Arithmetic { what } => format!("`{d}`: {what} is out of the thread service's reach"),
         // An ISO metric size's class-shaped end that is no ISO 965-1 class (`M8-5g`), or one class
         // written for both diameters (`M8-6g6g`).
-        ThreadRefusal::NotAClass { class } | ThreadRefusal::RepeatedClass { class } => not_a_class_why(&shown(class)),
+        Refused::NotAClass { class } | Refused::RepeatedClass { class } => not_a_class_why(&shown(class)),
         // A Unified callout whose symbol names another series than its size and pitch belong to
         // (`1/4-20 UNF`: ASME B1.1's UNF 1/4 in has 28 threads per inch, 1/4-20 is UNC's).
-        ThreadRefusal::SymbolMismatch { named, found } => {
+        Refused::SymbolMismatch { named, found } => {
             format!("`{d}` names no {} size: its size and pitch are `{}`", series_name(*named), shown(found))
         }
-        ThreadRefusal::Kernel { operation } => format!("`{d}`: the thread service refused it ({operation})"),
     }
 }
 
@@ -767,17 +978,42 @@ mod tests {
     /// reads back through the service as a thread of that series under the same designation. The
     /// last series, Custom, alone in the last group, lists no sizes: a custom thread is made from
     /// its designation alone, so a Thread of it needs one.
+    /// A saved design names its series in snake case (`"series": "iso_metric_coarse"`), as it
+    /// always has: every series reads back from the old words and writes them again.
+    #[test]
+    fn a_saved_series_reads_and_writes_its_old_words() {
+        for (word, item) in [
+            ("\"iso_metric_coarse\"", ThreadItem::IsoMetricCoarse),
+            ("\"iso_metric_fine\"", ThreadItem::IsoMetricFine),
+            ("\"unc\"", ThreadItem::Unc),
+            ("\"un_constant_pitch\"", ThreadItem::UnConstantPitch),
+            ("\"bspp_g\"", ThreadItem::BsppG),
+            ("\"bspt_r\"", ThreadItem::BsptR),
+            ("\"stub_acme\"", ThreadItem::StubAcme),
+            ("\"buttress_metric\"", ThreadItem::ButtressMetric),
+            ("\"whitworth_bsw\"", ThreadItem::WhitworthBsw),
+            ("\"sti_metric\"", ThreadItem::StiMetric),
+            ("\"custom\"", ThreadItem::Custom),
+        ] {
+            assert_eq!(serde_json::from_str::<ThreadItem>(word).unwrap(), item, "{word}");
+            assert_eq!(serde_json::to_string(&item).unwrap(), word);
+        }
+        for item in ThreadItem::ALL {
+            assert_eq!(ThreadItem::of_scx(item.scx()), item);
+        }
+    }
+
     #[test]
     fn every_series_is_the_catalogues_and_its_sizes_read_back() {
         let series = thread_series();
-        let items: Vec<(ThreadItem, String)> = kernel_threads::items().into_iter().map(|i| (i.item, i.name)).collect();
+        let items: Vec<(ThreadItem, String)> = kernel_threads::items().into_iter().map(|i| (ThreadItem::of_scx(i), i.name().to_string())).collect();
         assert_eq!(series, items);
         assert_eq!(series.len(), 30);
         assert_eq!(series.first().map(|s| s.0), Some(ThreadItem::IsoMetricCoarse));
         assert_eq!(series.last(), Some(&(ThreadItem::Custom, "Custom".to_string())));
-        let custom_group: Vec<ThreadItem> = kernel_threads::items().into_iter().filter(|i| i.group == ThreadGroup::Custom).map(|i| i.item).collect();
+        let custom_group: Vec<ThreadItem> = kernel_threads::items().into_iter().filter(|i| i.group() == ThreadGroup::Custom).map(ThreadItem::of_scx).collect();
         assert_eq!(custom_group, [ThreadItem::Custom]);
-        assert_eq!(kernel_threads::items().last().map(|i| i.group), Some(ThreadGroup::Custom));
+        assert_eq!(kernel_threads::items().last().map(|i| i.group()), Some(ThreadGroup::Custom));
         assert_eq!((series_name(ThreadItem::Custom), series_key(ThreadItem::Custom)), ("Custom".to_string(), "custom".to_string()));
         for (item, name) in &series {
             assert_eq!(series_name(*item), *name);
@@ -961,14 +1197,14 @@ mod tests {
             ThreadItem::Npt,
         ] {
             // The sizes as a hole takes them: ISO 7-1's Rc and Rp of each size.
-            for hole in kernel_threads::designations_on(series, ThreadSide::Internal) {
+            for hole in kernel_threads::designations_on(series.scx(), ThreadSide::Internal) {
                 let s = tapped_thread(&hole).unwrap();
                 let (drill, minor) = (s.tap_drill().unwrap(), s.minor_diameter().unwrap());
                 assert!(s.check_drill(drill, None).is_ok(), "{hole}");
                 assert!(minor < s.major_diameter && minor > 0.5 * s.major_diameter, "{hole}: {minor}");
             }
         }
-        assert_eq!(kernel_threads::designations_on(ThreadItem::BsptR, ThreadSide::Internal).len(), 2 * series_sizes(ThreadItem::BsptR).len());
+        assert_eq!(kernel_threads::designations_on(ThreadItem::BsptR.scx(), ThreadSide::Internal).len(), 2 * series_sizes(ThreadItem::BsptR).len());
     }
 
     /// Automatic sizing picks from the series' catalogue sizes made on the face's side, the
@@ -1013,32 +1249,32 @@ mod tests {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
         let external = groove("M10", false).unwrap();
         let internal = groove("M10", true).unwrap();
-        assert!(close(external.crest_r, d / 2.0) && close(external.root_r, d / 2.0 - 5.0 * h / 8.0), "{external:?}");
-        assert!(close(external.crest_flat, p / 8.0) && close(internal.crest_flat, p / 4.0), "{external:?} {internal:?}");
-        assert!(close(internal.crest_r, d / 2.0 - 5.0 * h / 8.0) && close(internal.root_r, d / 2.0), "{internal:?}");
-        assert!(close(external.basic_depth, 5.0 * h / 8.0) && internal.internal && !external.internal);
+        assert!(close(external.crest_r.mm(), d / 2.0) && close(external.root_r.mm(), d / 2.0 - 5.0 * h / 8.0), "{external:?}");
+        assert!(close(external.crest_flat.mm(), p / 8.0) && close(internal.crest_flat.mm(), p / 4.0), "{external:?} {internal:?}");
+        assert!(close(internal.crest_r.mm(), d / 2.0 - 5.0 * h / 8.0) && close(internal.root_r.mm(), d / 2.0), "{internal:?}");
+        assert!(close(external.basic_depth.mm(), 5.0 * h / 8.0) && internal.internal && !external.internal);
         assert!(
-            (external.root_r - (d - 5.0 * h / 4.0) / 2.0).abs() < 1e-12,
+            (external.root_r.mm() - (d - 5.0 * h / 4.0) / 2.0).abs() < 1e-12,
             "the basic minor diameter D1 = d - 5H/4 exactly (ISO 724 prints 1.082532 P): {external:?}"
         );
         for g in [external, internal] {
             assert!((g.flank_lo - 30f64.to_radians()).abs() < 1e-12 && (g.flank_hi - 30f64.to_radians()).abs() < 1e-12, "{g:?}");
             assert!(close(kernel_threads::groove_width(&g, d / 2.0 - 3.0 * h / 8.0), p / 2.0), "{g:?}");
         }
-        assert_eq!(kernel_threads::groove_major_r(&external), external.crest_r);
+        assert_eq!(kernel_threads::groove_major_r(&external), external.crest_r.mm());
         let npt = groove("1/2-14 NPT", false).unwrap();
         assert_eq!(npt.taper, Some(1.0 / 16.0));
-        let moved = kernel_threads::groove_at_major(&npt, 2.0 * npt.crest_r + 1.0);
-        assert!((moved.crest_r - npt.crest_r - 0.5).abs() < 1e-12 && (moved.root_r - npt.root_r - 0.5).abs() < 1e-12);
-        assert_eq!((moved.crest_flat, moved.basic_depth), (npt.crest_flat, npt.basic_depth));
+        let moved = kernel_threads::groove_at_major(&npt, 2.0 * npt.crest_r.mm() + 1.0);
+        assert!((moved.crest_r.mm() - npt.crest_r.mm() - 0.5).abs() < 1e-12 && (moved.root_r.mm() - npt.root_r.mm() - 0.5).abs() < 1e-12);
+        assert_eq!((moved.crest_flat.mm(), moved.basic_depth.mm()), (npt.crest_flat.mm(), npt.basic_depth.mm()));
         // 1/2 NPT (H28 table VII.2): its external thread starts at E0 + h = 0.75843 + 0.8/14 in, the
         // gauge plane L1 = 0.320 in further on, and runs L2 = 0.5337 in; the internal one starts at
         // its face, the gauge plane.
         assert!((kernel_threads::groove_start_major(&npt) - (0.75843 + 0.8 / 14.0) * INCH).abs() < 1e-3, "{npt:?}");
-        assert!(npt.thread_length.is_some_and(|l| (l - 0.5337 * INCH).abs() < 1e-3), "{npt:?}");
+        assert!(npt.thread_length.is_some_and(|l| (l.mm() - 0.5337 * INCH).abs() < 1e-3), "{npt:?}");
         let nut = groove("1/2-14 NPT", true).unwrap();
-        assert_eq!(kernel_threads::groove_start_major(&nut), 2.0 * nut.root_r);
-        assert_eq!(kernel_threads::groove_start_major(&external), 2.0 * external.crest_r);
+        assert_eq!(kernel_threads::groove_start_major(&nut), 2.0 * nut.root_r.mm());
+        assert_eq!(kernel_threads::groove_start_major(&external), 2.0 * external.crest_r.mm());
         let knuckle = series_sizes(ThreadItem::Knuckle).into_iter().next().unwrap();
         let refused = read_thread(&knuckle).unwrap().groove(false).unwrap_err();
         assert!(refused.contains("can only be cosmetic"), "{refused}");
@@ -1249,9 +1485,9 @@ mod tests {
                 let g = thread.groove(internal).unwrap();
                 let (crest, flat, root) = if internal { (r1, p / 4.0, d / 2.0) } else { (d / 2.0, p / 8.0, r1) };
                 let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
-                assert!(close(g.crest_r, crest) && close(g.crest_flat, flat) && close(g.root_r, root), "{text}: {g:?}");
+                assert!(close(g.crest_r.mm(), crest) && close(g.crest_flat.mm(), flat) && close(g.root_r.mm(), root), "{text}: {g:?}");
                 assert!(
-                    close(g.basic_depth, 5.0 * p * 3f64.sqrt() / 16.0)
+                    close(g.basic_depth.mm(), 5.0 * p * 3f64.sqrt() / 16.0)
                         && close(g.flank_lo.to_degrees(), 30.0)
                         && close(g.flank_hi.to_degrees(), 30.0),
                     "{text}: {g:?}"
@@ -1384,7 +1620,7 @@ mod tests {
         ] {
             let z = read_thread(s).unwrap();
             assert_eq!((z.series, z.designation.as_str()), (ThreadItem::Npt, written), "{s}");
-            let at_gauge = 2.0 * z.groove(false).unwrap().crest_r;
+            let at_gauge = 2.0 * z.groove(false).unwrap().crest_r.mm();
             assert!((at_gauge - major).abs() < 1e-9 && (z.pitch - INCH / tpi).abs() < 1e-12, "{s}: {at_gauge}");
         }
         for bad in ["R 1/2x", "1/2-18 NPT", "Rp 7/8"] {
@@ -1433,10 +1669,10 @@ mod tests {
     /// 2.5-8 BUTT: no series has a 50 mm thread of 4 mm pitch) and B1.5's 0.3707 P.
     #[test]
     fn design_diameters_match_the_tables() {
-        let ext = |d: &str| 2.0 * groove(d, false).unwrap().root_r;
+        let ext = |d: &str| 2.0 * groove(d, false).unwrap().root_r.mm();
         let int = |d: &str| {
             let g = groove(d, true).unwrap();
-            (2.0 * g.crest_r, 2.0 * g.root_r)
+            (2.0 * g.crest_r.mm(), 2.0 * g.root_r.mm())
         };
         for (tr, d3, d4, d1) in [("Tr10x2", 7.5, 10.5, 8.0), ("Tr40x7", 32.0, 41.0, 33.0), ("Tr100x20", 78.0, 102.0, 80.0)] {
             assert!((ext(tr) - d3).abs() < 1e-9 && (int(tr).0 - d1).abs() < 1e-9 && (int(tr).1 - d4).abs() < 1e-9, "{tr}");
@@ -1445,9 +1681,9 @@ mod tests {
             assert!((ext(s) - d3).abs() < 5e-4 && (int(s).0 - d1).abs() < 1e-9, "{s}");
         }
         assert!((ext("M10") - 8.376).abs() < 5e-4);
-        assert!((groove("S10x2", false).unwrap().crest_flat - 0.26384 * 2.0).abs() < 1e-5);
-        assert!((groove("2.5-8 BUTT", false).unwrap().crest_flat - 0.16316 * 3.175).abs() < 1e-4);
-        assert!((groove("1-5 ACME", false).unwrap().crest_flat - 0.3707 * 5.08).abs() < 1e-3);
+        assert!((groove("S10x2", false).unwrap().crest_flat.mm() - 0.26384 * 2.0).abs() < 1e-5);
+        assert!((groove("2.5-8 BUTT", false).unwrap().crest_flat.mm() - 0.16316 * 3.175).abs() < 1e-4);
+        assert!((groove("1-5 ACME", false).unwrap().crest_flat.mm() - 0.3707 * 5.08).abs() < 1e-3);
     }
 
     /// The basic profiles mesh: at the pitch line (half the basic depth in from the crest, the
@@ -1479,11 +1715,11 @@ mod tests {
             assert_eq!((t.major_diameter, t.pitch, t.starts, t.taper), (10.0, 1.5, 1, None), "{text}");
             assert!(t.classes.is_empty() && t.class.is_none() && !t.left_hand, "{text}: {t:?}");
             assert!(t.takes_side(false) && t.takes_side(true), "{text}");
-            assert_eq!(custom_parts(text), Some((CustomProfile::V(60.0), 10.0, 1.5)), "{text}");
+            assert_eq!(custom_parts(text), Some((CustomProfile::v(60.0).unwrap(), 10.0, 1.5)), "{text}");
         }
         for (profile, d, p, written) in [
-            (CustomProfile::V(60.0), 10.0, 1.5, "Custom 10x1.5x60"),
-            (CustomProfile::V(29.5), 12.0, 1.75, "Custom 12x1.75x29.5"),
+            (CustomProfile::v(60.0).unwrap(), 10.0, 1.5, "Custom 10x1.5x60"),
+            (CustomProfile::v(29.5).unwrap(), 12.0, 1.75, "Custom 12x1.75x29.5"),
             (CustomProfile::Trapezoidal, 20.0, 2.5, "Custom Tr20x2.5"),
             (CustomProfile::Acme, 25.4, 5.08, "Custom Acme25.4x5.08"),
             (CustomProfile::MetricButtress, 20.0, 4.0, "Custom S20x4"),
@@ -1494,7 +1730,7 @@ mod tests {
             assert_eq!(read_thread(written).map(|t| (t.series, t.designation)), Ok((ThreadItem::Custom, written.to_string())), "{written}");
             assert_eq!(custom_parts(written), Some((profile, d, p)), "{written}");
             let buttress = matches!(profile, CustomProfile::MetricButtress | CustomProfile::InchButtress);
-            let profile_kind = kernel_threads::find(written).map(|t| t.form.profile);
+            let profile_kind = kernel_threads::find(written).map(|t| t.form().profile);
             assert_eq!(profile_kind == Ok(ThreadProfile::Buttress), buttress, "{written}: {profile_kind:?}");
         }
         assert_eq!(series_of("custom tr 20 x 2.5"), Some(ThreadItem::Custom));
@@ -1520,31 +1756,31 @@ mod tests {
         for internal in [false, true] {
             let (custom, m10) = (groove("Custom 10x1.5x60", internal).unwrap(), groove("M10", internal).unwrap());
             let pairs = [
-                (custom.crest_r, m10.crest_r),
-                (custom.root_r, m10.root_r),
-                (custom.crest_flat, m10.crest_flat),
-                (custom.basic_depth, m10.basic_depth),
+                (custom.crest_r.mm(), m10.crest_r.mm()),
+                (custom.root_r.mm(), m10.root_r.mm()),
+                (custom.crest_flat.mm(), m10.crest_flat.mm()),
+                (custom.basic_depth.mm(), m10.basic_depth.mm()),
                 (custom.flank_lo, m10.flank_lo),
                 (custom.flank_hi, m10.flank_hi),
             ];
             assert!(pairs.iter().all(|(a, b)| close(*a, *b)) && custom.internal == internal, "{custom:?} against M10's {m10:?}");
         }
         let (ext, int) = (groove("Custom 10x1x90", false).unwrap(), groove("Custom 10x1x90", true).unwrap());
-        assert!(close(ext.crest_r, 5.0) && close(ext.root_r, 4.6875) && close(ext.crest_flat, 0.125) && !ext.internal, "{ext:?}");
-        assert!(close(int.crest_r, 4.6875) && close(int.root_r, 5.0) && close(int.crest_flat, 0.25) && int.internal, "{int:?}");
+        assert!(close(ext.crest_r.mm(), 5.0) && close(ext.root_r.mm(), 4.6875) && close(ext.crest_flat.mm(), 0.125) && !ext.internal, "{ext:?}");
+        assert!(close(int.crest_r.mm(), 4.6875) && close(int.root_r.mm(), 5.0) && close(int.crest_flat.mm(), 0.25) && int.internal, "{int:?}");
         for g in [ext, int] {
-            assert!(close(g.flank_lo, 45f64.to_radians()) && close(g.flank_hi, 45f64.to_radians()) && close(g.basic_depth, 0.3125), "{g:?}");
+            assert!(close(g.flank_lo, 45f64.to_radians()) && close(g.flank_hi, 45f64.to_radians()) && close(g.basic_depth.mm(), 0.3125), "{g:?}");
             assert!(close(kernel_threads::groove_width(&g, 5.0 - 0.1875), 0.5), "{g:?}");
         }
         let (ext, int) = (groove("Custom Tr20x2.5", false).unwrap(), groove("Custom Tr20x2.5", true).unwrap());
-        assert!(close(2.0 * ext.crest_r, 20.0) && close(2.0 * ext.root_r, 17.0), "{ext:?}");
-        assert!(close(2.0 * int.crest_r, 17.5) && close(2.0 * int.root_r, 20.5), "{int:?}");
+        assert!(close(2.0 * ext.crest_r.mm(), 20.0) && close(2.0 * ext.root_r.mm(), 17.0), "{ext:?}");
+        assert!(close(2.0 * int.crest_r.mm(), 17.5) && close(2.0 * int.root_r.mm(), 20.5), "{int:?}");
         for g in [ext, int] {
             assert!(close(g.flank_lo.to_degrees(), 15.0) && close(g.flank_hi.to_degrees(), 15.0), "{g:?}");
         }
         assert!(close(kernel_threads::groove_width(&ext, 10.0 - 2.5 / 4.0), 1.25), "half a pitch at the pitch diameter d - P/2: {ext:?}");
         let square = groove("Custom Square20x4", false).unwrap();
-        assert!(close(square.crest_r, 10.0) && close(square.root_r, 8.0) && close(square.crest_flat, 2.0), "{square:?}");
+        assert!(close(square.crest_r.mm(), 10.0) && close(square.root_r.mm(), 8.0) && close(square.crest_flat.mm(), 2.0), "{square:?}");
         assert!(close(square.flank_lo, 0.0) && close(square.flank_hi, 0.0) && close(kernel_threads::groove_width(&square, 9.0), 2.0), "{square:?}");
         // H = P / (2 tan 30°), so D1 = d - 5 P / (8 tan 30°).
         let d1 = 10.0 - 5.0 * 1.5 / (8.0 * 30f64.to_radians().tan());
@@ -1593,7 +1829,7 @@ mod tests {
             assert!(read_thread(bad).is_err(), "{bad}");
             assert_eq!(custom_parts(bad), None, "{bad}");
         }
-        let unknown = refusal("Custom Hex10x1", &ThreadRefusal::NotFound { what: "thread".into() });
+        let unknown = worded("Custom Hex10x1", &Refused::NotFound);
         assert!(unknown.starts_with("unknown custom thread `Custom Hex10x1`") && unknown.contains("Custom <d>x<P>x<angle>"), "{unknown}");
         assert!(CUSTOM_NEEDS_DESIGNATION.starts_with("a custom thread needs its profile, diameter and pitch"));
     }

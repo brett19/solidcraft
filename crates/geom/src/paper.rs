@@ -58,6 +58,7 @@
 
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -65,7 +66,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use crate::pixel_grid::{GridWindow, PixelGrid, PixelGridError};
 use crate::{Aabb2, EPS};
-use solidcore_record::{Region2, Seg2, Vec2};
+use solidcraft_values::{Region2, Seg2, Vec2};
 
 pub mod annotate;
 pub mod clip;
@@ -93,10 +94,12 @@ pub const MAX_RECORDS: usize = 100_000;
 pub const MAX_COORDINATE_MM: f64 = 1e5;
 
 /// One sheet's marks, in paint order.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
     /// The sheet's width and height.
+    #[serde_as(as = "Arr")]
     pub size_mm: Vec2,
     pub groups: Vec<Group>,
     /// The fonts the text uses, by id ([`text`]): none, and not written, without text.
@@ -299,13 +302,23 @@ impl Pictures for NoPictures {
 }
 
 /// What one object's groups are cut to: only what lies inside is drawn.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Clip {
     /// The rectangle from its lower-left corner `min` to its upper-right corner `max`.
-    Rect { min: Vec2, max: Vec2 },
+    Rect {
+        #[serde_as(as = "Arr")]
+        min: Vec2,
+        #[serde_as(as = "Arr")]
+        max: Vec2,
+    },
     /// The disc of `radius` round `center`.
-    Circle { center: Vec2, radius: f64 },
+    Circle {
+        #[serde_as(as = "Arr")]
+        center: Vec2,
+        radius: f64,
+    },
 }
 
 impl Clip {

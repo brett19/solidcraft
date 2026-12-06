@@ -7,10 +7,11 @@
 //! detail.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_values::wire::Arr;
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::canvas::base64_decode;
 pub use crate::point_cloud_complex::{Column, Complex, Filter, Floats, Indices, Keep, MAX_CELLS, MAX_COLUMNS, MAX_NAMES, Names, On};
@@ -34,6 +35,7 @@ pub fn unit_scale(unit: &str) -> Option<f64> {
     UNITS.iter().find(|(u, _)| u.eq_ignore_ascii_case(unit)).map(|(_, k)| *k)
 }
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PointCloud {
     pub id: u64,
@@ -42,6 +44,7 @@ pub struct PointCloud {
     #[serde(default)]
     pub file: String,
     /// Where the points' own frame sits in the cloud's placement (mm).
+    #[serde_as(as = "Arr")]
     pub origin: Vec3,
     /// The points from `origin` (mm).
     pub points: Points,

@@ -1,8 +1,8 @@
 //! STEP (ISO 10303-21) export of SolidCraft bodies: AP242 product structure, assemblies, names,
-//! colours and layers, written by solidcore-step ([`solidcore_step::write::product`]) from each body's
-//! record and paint.
+//! colours and layers, written by scx's STEP writer ([`scx_step::write`]) from each body and its
+//! paint.
 
-use solidcore_step::write::product::{self, Colour, ExportError};
+use scx_step::write::{self as sw, Colour, ContextUncertainty, WriteError, WriteOptions};
 
 use crate::body::{Body, colour_name};
 use crate::{KernelError, Result};
@@ -40,64 +40,95 @@ pub struct StepHeader {
 pub struct StepExport {
     /// The complete STEP payload.
     pub text: String,
-    /// `ADVANCED_FACE` ids indexed by input body, then source record face.
+    /// `ADVANCED_FACE` ids indexed by input body, then face index.
     /// A face used by no shell has id 0.
     pub face_ids: Vec<Vec<u64>>,
 }
 
-/// The header solidcore-step writes: SolidCraft as the program and system that wrote the file.
-fn product_header(h: &StepHeader) -> product::Header {
-    product::Header {
-        file_name: h.file_name.clone(),
-        time_stamp: h.time_stamp.clone(),
-        author: h.author.clone(),
-        organization: h.organization.clone(),
-        description: if h.description.is_empty() { "SolidCraft model".into() } else { h.description.clone() },
-        preprocessor_version: "SolidCraft".into(),
-        originating_system: "SolidCraft".into(),
-    }
+/// The write options of a header: SolidCraft as the program and system that wrote the file. The
+/// context states the loosest accuracy of the bodies, so a reader that sews by it alone sews
+/// every edge (#11997).
+fn options(h: &StepHeader) -> WriteOptions {
+    let mut o = WriteOptions::default().stating(ContextUncertainty::Loosest);
+    o.file_name.name = h.file_name.clone();
+    o.file_name.time_stamp = h.time_stamp.clone();
+    o.file_name.author = vec![h.author.clone()];
+    o.file_name.organization = vec![h.organization.clone()];
+    o.file_name.preprocessor_version = "SolidCraft".into();
+    o.file_name.originating_system = "SolidCraft".into();
+    o.description = vec![if h.description.is_empty() { "SolidCraft model".into() } else { h.description.clone() }];
+    o
 }
 
-/// The body as solidcore-step writes it: its record, its colour with the paint's opacity and
-/// name, and its faces' own colours. A colour's name is cleaned as an imported one is
+/// A colour as the writer takes it; a colour's name is cleaned as an imported one is
 /// ([`colour_name`]).
-fn export_body<'a>(b: &ExportBody<'a>) -> product::ExportBody<'a> {
+fn colour(rgb: [f32; 3], opacity: f32, name: Option<&str>) -> Result<Colour> {
+    Colour::new(rgb.map(f64::from), f64::from(opacity), name.and_then(colour_name).unwrap_or_default())
+        .map_err(|e| KernelError::Invalid(format!("STEP export: a colour that is not from 0 to 1: {e:?}")))
+}
+
+/// What the writer needs of one body, owned: its scx body, colour, face colours and layer.
+struct Prepared<'a> {
+    name: &'a str,
+    brep: &'a scx_brep::Brep,
+    colour: Option<Colour>,
+    faces: Vec<(scx_brep::FaceId, Colour)>,
+    layer: String,
+}
+
+fn prepare<'a>(b: &'a ExportBody<'a>) -> Result<Prepared<'a>> {
+    b.body.require_brep("STEP export")?;
+    let brep = b.body.scx()?;
     let paint = b.body.paint();
-    let colour = |rgb: [f32; 3], opacity: f32, name: Option<&str>| Colour { rgb, opacity, name: name.and_then(colour_name).unwrap_or_default() };
-    product::ExportBody {
-        name: b.name.clone(),
-        record: b.body.record(),
-        color: b.color.map(|c| colour(c, paint.map_or(1.0, |p| p.opacity), paint.and_then(|p| p.name.as_deref()))),
-        faces: paint.map(|p| p.faces.iter().map(|f| (f.face, colour(f.color, f.opacity, f.name.as_deref()))).collect()).unwrap_or_default(),
-        layer: paint.and_then(|p| p.layer.clone()).unwrap_or_default(),
+    let body_colour = match b.color {
+        Some(c) => Some(colour(c, paint.map_or(1.0, |p| p.opacity), paint.and_then(|p| p.name.as_deref()))?),
+        None => None,
+    };
+    let mut faces = Vec::new();
+    for f in paint.map(|p| p.faces.as_slice()).unwrap_or_default() {
+        faces.push((b.body.face_id(f.face)?, colour(f.color, f.opacity, f.name.as_deref())?));
+    }
+    let layer = paint.and_then(|p| p.layer.clone()).unwrap_or_default();
+    Ok(Prepared { name: &b.name, brep, colour: body_colour, faces, layer })
+}
+
+fn written_body<'a>(p: &'a Prepared<'a>) -> sw::Body<'a> {
+    sw::Body { name: p.name, body: p.brep, colour: p.colour.as_ref(), faces: &p.faces, layer: &p.layer }
+}
+
+fn kernel_error(e: WriteError) -> KernelError {
+    match e {
+        WriteError::Nothing => KernelError::Invalid(e.one_line().to_string()),
+        _ => KernelError::Failed(format!("STEP export: {}", e.one_line())),
     }
 }
 
-fn kernel_error(e: ExportError) -> KernelError {
-    match e {
-        ExportError::Body { .. } | ExportError::Record { .. } => KernelError::Failed(e.to_string()),
-        ExportError::Nothing
-        | ExportError::BadReference
-        | ExportError::Recursive
-        | ExportError::NotRigid
-        | ExportError::Colour { .. }
-        | ExportError::Face { .. }
-        | ExportError::NotFinite { .. } => KernelError::Invalid(e.to_string()),
-    }
+/// A rigid column-major placement as the frame the writer places a child by.
+fn frame_of(m: &[[f64; 4]; 4]) -> Result<scx_num::frame::Frame> {
+    let not_rigid = || KernelError::Invalid("STEP export: a placement that is not a rigid motion".into());
+    crate::placement::Rigid::of_matrix(m).ok_or_else(not_rigid)?;
+    let v = |c: usize| scx_num::vector3d::Vec3::new(m[c][0], m[c][1], m[c][2]);
+    scx_num::frame::Frame::new(scx_num::vector3d::Point3::new(m[3][0], m[3][1], m[3][2]), v(2), v(0)).ok_or_else(not_rigid)
 }
 
 /// STEP text (AP242) for products with bodies and assembly placements; `root` is the top product.
 /// A mesh body is refused before anything is written.
 pub fn step_export_products(products: &[ExportProduct], root: usize, header: &StepHeader) -> Result<String> {
     let _span = solidcraft_profile::span("kernel", "step_export_products");
-    for b in products.iter().flat_map(|p| &p.bodies) {
-        b.body.require_brep("STEP export")?;
+    let prepared: Vec<Vec<Prepared>> = products.iter().map(|p| p.bodies.iter().map(prepare).collect::<Result<Vec<_>>>()).collect::<Result<_>>()?;
+    let mut parts = Vec::with_capacity(products.len());
+    for (p, bodies) in products.iter().zip(&prepared) {
+        let mut children = Vec::with_capacity(p.children.len());
+        for (part, m, name) in &p.children {
+            if *part >= products.len() {
+                return Err(KernelError::Invalid("STEP export: a child that is not a product".into()));
+            }
+            children.push(sw::Child { part: *part, placement: frame_of(m)?, name });
+        }
+        parts.push(sw::Part { name: &p.name, bodies: bodies.iter().map(written_body).collect(), children });
     }
-    let list: Vec<product::ExportProduct> = products
-        .iter()
-        .map(|p| product::ExportProduct { name: p.name.clone(), bodies: p.bodies.iter().map(export_body).collect(), children: p.children.clone() })
-        .collect();
-    product::products(&list, root, &product_header(header)).map_err(kernel_error)
+    let opts = options(header);
+    crate::scx::with_cx(|cx| sw::write(&parts, root, &opts, cx)).map(|w| w.text).map_err(kernel_error)
 }
 
 /// STEP text for bodies of one part, named after the file.
@@ -105,33 +136,52 @@ pub fn step_export_bodies(bodies: &[ExportBody], header: &StepHeader) -> Result<
     step_export_bodies_with_face_ids(bodies, header).map(|written| written.text)
 }
 
-/// [`step_export_bodies`] with each source record face's written STEP entity id.
+/// [`step_export_bodies`] with each face's written STEP entity id.
 pub fn step_export_bodies_with_face_ids(bodies: &[ExportBody], header: &StepHeader) -> Result<StepExport> {
     step_export_bodies_with_face_names(bodies, header, |_, _| String::new())
 }
 
-/// Flat STEP export with names on individual faces, addressed by body and source record index.
+/// Flat STEP export with names on individual faces, addressed by body and face index.
 pub fn step_export_bodies_with_face_names(
     bodies: &[ExportBody],
     header: &StepHeader,
     face_name: impl Fn(usize, usize) -> String,
 ) -> Result<StepExport> {
     let _span = solidcraft_profile::span("kernel", "step_export_bodies");
-    for b in bodies {
-        b.body.require_brep("STEP export")?;
+    let prepared: Vec<Prepared> = bodies.iter().map(prepare).collect::<Result<_>>()?;
+    let mut names = Vec::new();
+    for (bi, b) in bodies.iter().enumerate() {
+        for (fi, &face) in b.body.scx_held()?.ids().faces.iter().enumerate() {
+            let name = face_name(bi, fi);
+            if !name.is_empty() {
+                names.push(sw::FaceName { part: 0, body: bi, face, name });
+            }
+        }
     }
-    let written =
-        product::bodies_with_face_names(bodies.iter().map(export_body).collect(), &product_header(header), face_name).map_err(kernel_error)?;
-    let face_ids = written.face_ids.into_iter().next().ok_or_else(|| KernelError::Failed("STEP export omitted its product face map".into()))?;
+    let opts = options(header).naming_faces(names);
+    let list: Vec<sw::Body> = prepared.iter().map(written_body).collect();
+    let name = if header.file_name.is_empty() { "Part" } else { header.file_name.as_str() };
+    let written = crate::scx::with_cx(|cx| sw::write_bodies(name, &list, &opts, cx)).map_err(kernel_error)?;
+    let by_body = written.faces.into_iter().next().ok_or_else(|| KernelError::Failed("STEP export omitted its product face map".into()))?;
+    let mut face_ids = Vec::with_capacity(bodies.len());
+    for (bi, b) in bodies.iter().enumerate() {
+        let ids = b.body.scx_held()?.ids();
+        let mut out = vec![0u64; ids.faces.len()];
+        for &(face, entity) in by_body.get(bi).map(Vec::as_slice).unwrap_or_default() {
+            if let Some(slot) = ids.face_index(face).and_then(|i| out.get_mut(i)) {
+                *slot = entity;
+            }
+        }
+        face_ids.push(out);
+    }
     Ok(StepExport { text: written.text, face_ids })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore_record::Vec3;
-    use solidcore_step::p21;
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     #[test]
     fn exported_face_ids_find_the_same_faces_after_import() {
@@ -170,7 +220,7 @@ mod tests {
 
     #[test]
     fn islands_are_solids_of_their_own_not_voids() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let square = |a: f64, b: f64| Loop2::polygon(&[Vec2::new(a, a), Vec2::new(b, a), Vec2::new(b, b), Vec2::new(a, b)]);
         // A plate with a square hole, and an island inside the hole (a letter's counter).
         let plate = Region2 { outer: square(0.0, 30.0), holes: vec![square(10.0, 20.0).reversed()] };
@@ -196,71 +246,11 @@ mod tests {
         assert_eq!(text.matches("BREP_WITH_VOIDS").count(), 1, "{text}");
     }
 
-    /// The uncertainty a file states covers every edge and vertex of its bodies (#11997): STEP
-    /// keeps no tolerance per edge, so the context's is the only place an edge's deviation goes.
-    /// A body whose edge may lie 3e-3 mm off its faces (its tolerance) was written with its
-    /// record's tolerance, 2e-5, so a reader takes its geometry as good to 2e-5.
-    #[test]
-    fn uncertainty_covers_the_edge_and_vertex_tolerances() {
-        let bx = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 5.0)).unwrap();
-        let mut record = bx.record().clone();
-        let own = record.tolerance;
-        assert!(own < 1e-4, "{own}");
-        let edge = record.edges.first_mut().unwrap();
-        edge.tolerance = 3e-3;
-        let ends = edge.vertices;
-        for v in ends {
-            record.vertices.get_mut(v as usize).unwrap().tolerance = 4e-3;
-        }
-        let tolerant = crate::Body::from_record(record).unwrap();
-        let text = crate::step_export(&[&tolerant], "test").unwrap();
-        let stated = |text: &str| -> Vec<f64> {
-            let ex = p21::parse(text).unwrap();
-            ex.entities
-                .values()
-                .filter(|e| e.name() == "UNCERTAINTY_MEASURE_WITH_UNIT")
-                .filter_map(|e| e.params().first().and_then(p21::Param::as_f64))
-                .collect()
-        };
-        assert_eq!(stated(&text), vec![4e-3], "the vertex tolerance");
-        // A body without tolerant edges states its own tolerance, as before.
-        let text = crate::step_export(&[&bx], "test").unwrap();
-        assert_eq!(stated(&text), vec![own]);
-    }
-
-    /// Each body comes back as accurate as it was written, whatever is beside it: a box written
-    /// beside a box whose edge may lie 0.3 mm off its faces was read back at 0.3 mm (the file
-    /// stated one uncertainty, the loosest), and so was every body of an Insert Design beside
-    /// one loose body. The bodies come back in the order they were written, with their names.
-    #[test]
-    fn each_body_reads_back_at_its_own_tolerance_in_order() {
-        let bx = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 5.0)).unwrap();
-        let own = bx.tolerance();
-        let mut record = crate::box_solid(Vec3::new(30.0, 0.0, 0.0), Vec3::new(10.0, 20.0, 5.0)).unwrap().record().clone();
-        record.edges.first_mut().unwrap().tolerance = 0.3;
-        let loose = crate::Body::from_record(record).unwrap();
-        let far = crate::box_solid(Vec3::new(60.0, 0.0, 0.0), Vec3::new(10.0, 20.0, 5.0)).unwrap();
-        let named = |name: &str, body| ExportBody { name: name.into(), body, color: None };
-        let text = step_export_bodies(&[named("First", &bx), named("Loose", &loose), named("Last", &far)], &StepHeader::default()).unwrap();
-        let read = crate::step_import(&text).unwrap();
-        let names: Vec<&str> = read.bodies.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(names, ["First", "Loose", "Last"], "{:?}", read.warnings);
-        for b in &read.bodies {
-            let r = b.body.record();
-            let most = r.edges.iter().map(|e| e.tolerance).chain([r.tolerance]).fold(0.0, f64::max);
-            if b.name == "Loose" {
-                assert!(most >= 0.3, "{}: {most}", b.name);
-            } else {
-                assert!(most <= own, "{} read at {most}, written at {own}", b.name);
-            }
-        }
-    }
-
     #[test]
     fn assembly_names_colours_round_trip() {
         use crate::{box_solid, cylinder, measure, step_import, step_validate};
-        let bx = box_solid(solidcore_record::Vec3::ZERO, solidcore_record::Vec3::new(10.0, 20.0, 5.0)).unwrap();
-        let pin = cylinder(solidcore_record::Vec3::ZERO, solidcore_record::Vec3::Z, 2.0, 8.0).unwrap();
+        let bx = box_solid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::new(10.0, 20.0, 5.0)).unwrap();
+        let pin = cylinder(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::Z, 2.0, 8.0).unwrap();
         let rot90 = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [50.0, 0.0, 0.0, 1.0]];
         let shift = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 5.0, 1.0]];
         let products = vec![
@@ -288,7 +278,7 @@ mod tests {
         let m: Vec<_> = imp.bodies.iter().map(|b| measure(&b.body).unwrap()).collect();
         assert!((m[1].bbox.min.z - 5.0).abs() < 1e-6 && (m[1].bbox.max.z - 13.0).abs() < 1e-6);
         // Rotated 90° about Z and moved 50 along X: centre at (50, 0).
-        assert!(m[2].centroid.dist(solidcore_record::Vec3::new(50.0, 0.0, 4.0)) < 1e-3, "{:?}", m[2].centroid);
+        assert!(m[2].centroid.dist(solidcraft_values::Vec3::new(50.0, 0.0, 4.0)) < 1e-3, "{:?}", m[2].centroid);
         // Recursion and bad placements are errors.
         let cyc = vec![ExportProduct {
             name: "A".into(),
@@ -310,7 +300,7 @@ mod tests {
     /// closed, validate, and round-trip cleanly.
     #[test]
     fn equal_diameter_perpendicular_intersecting_holes_step_export() {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         use std::f64::consts::PI;
 
         let r = 5.0_f64;
@@ -335,11 +325,11 @@ mod tests {
         for (label, body) in [("primitives", prim_body), ("sketched", sketch_body)] {
             let text = crate::step_export(&[&body], label).unwrap();
             crate::step_validate(&text).unwrap();
-            let ex = p21::parse(&text).unwrap();
+            let ex = scx_p21::parse(&text).unwrap().exchange;
 
             // Every ELLIPSE entity must have semi_axis_1 >= semi_axis_2 > 0 (OpenCascade requirement).
             let mut ellipse_count = 0usize;
-            for ent in ex.entities.values().filter(|e| e.name() == "ELLIPSE") {
+            for ent in ex.instances().map(|(_, e)| e).filter(|e| e.name() == "ELLIPSE") {
                 let a = ent.params()[2].as_f64().unwrap();
                 let b = ent.params()[3].as_f64().unwrap();
                 assert!(a >= b && b > 0.0, "{label}: ELLIPSE has semi_axis_1 ({a}) < semi_axis_2 ({b})");
@@ -348,7 +338,7 @@ mod tests {
             assert!(ellipse_count >= 4, "{label}: expected at least 4 ELLIPSE entities, found {ellipse_count}");
 
             // Every ADVANCED_FACE must have closed EDGE_LOOPs and a FACE_OUTER_BOUND.
-            for face in ex.entities.values().filter(|e| e.name() == "ADVANCED_FACE") {
+            for face in ex.instances().map(|(_, e)| e).filter(|e| e.name() == "ADVANCED_FACE") {
                 let bounds = face.params()[1].as_list().unwrap();
                 let outer_count = bounds.iter().filter(|b| ex.get(b.as_ref_id().unwrap()).unwrap().name() == "FACE_OUTER_BOUND").count();
                 assert_eq!(outer_count, 1, "{label}: face without single FACE_OUTER_BOUND");

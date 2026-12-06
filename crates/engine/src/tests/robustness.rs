@@ -2,7 +2,6 @@
 //! the steps that matter, and a fixed set of seeds that must keep running clean.
 
 use solidcraft_geom::MeshGeom;
-use solidcraft_geom::tess::EvaluateMesh as _;
 use std::f64::consts::PI;
 
 use serde_json::Value;
@@ -184,7 +183,7 @@ fn shell_thicker_than_half_a_step_keeps_the_step_solid() {
     let bodies = &s.model.state().bodies;
     assert_eq!(bodies.len(), 1);
     let v = solidcraft_kernel::validity(&bodies[0].body);
-    assert!(v.ok() && matches!(v.smlib, Some(solidcraft_kernel::SmlibCheck::Valid)), "{v:?}");
+    assert!(v.ok() && v.check.is_ok(), "{v:?}");
 }
 
 /// A shell thicker than a small chamfer can survive (#17130, robustness seeds 12 and 324): a
@@ -439,7 +438,7 @@ fn planned_volume(s: &Session) -> f64 {
         .state()
         .bodies
         .iter()
-        .map(|b| b.body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(2e-4)).unwrap().evaluate_mesh().measure().volume)
+        .map(|b| b.body.mesh(&solidcraft_kernel::MeshTolerance::chord(2e-4)).unwrap().measure().volume)
         .sum()
 }
 

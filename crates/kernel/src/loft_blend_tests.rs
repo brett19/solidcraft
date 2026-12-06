@@ -3,11 +3,18 @@
 
 use super::*;
 use crate::bridge::{bridge, sample_grid};
-use solidcraft_geom::brep::eval::SurfaceEval;
+/// A face's surface, read at (u, v).
+struct SurfaceEval(scx_surface::Surface);
+
+impl SurfaceEval {
+    fn point(&self, [u, v]: [f64; 2]) -> Option<Vec3> {
+        Some(crate::loft_shape::sp(self.0.point(scx_num::vector2d::Point2::new(u, v))))
+    }
+}
 
 /// The blend's surface: it is one face.
 fn surface_of(body: &Body) -> SurfaceEval {
-    SurfaceEval::new(&body.record().faces[0].surface).unwrap()
+    SurfaceEval(body.scx().unwrap().faces().next().unwrap().surface().clone())
 }
 
 /// Position and the run direction's first three derivatives at `(t, v)` of the face, read with the

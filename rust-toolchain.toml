@@ -3,7 +3,7 @@
 # (dtolnay/rust-toolchain@1.99.1); change them together. Cargo.toml's rust-version stays the
 # oldest release the code builds on. solidcore/ keeps its own rust-toolchain.toml.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.0"
 components = ["rustfmt", "clippy"]
 targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

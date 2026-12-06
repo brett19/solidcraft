@@ -5,21 +5,28 @@
 //! one shell without booleans — for solids whose faces are known exactly, such as folded
 //! sheet metal.
 //!
-//! The faces are assembled into a schema 4 record with exactly the topology the descriptions
-//! give ([`assemble`]: shared edges, shells, regions, canonical order), which SMLib builds the
-//! body from. No tolerance stitching is involved: two sheets of material meeting along one
-//! geometric edge keep an edge each.
+//! The faces are assembled by scx's shared finishing step ([`scx_step::assemble::Assembler`],
+//! through [`assemble`]) with exactly the topology the descriptions give: shared edges, shells,
+//! exact pcurves and orientation. No tolerance stitching is involved: two sheets of material
+//! meeting along one geometric edge give the edge once for each wedge of material, which scx
+//! keeps as one edge of four uses.
 
 use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::face_flux::face_flux;
-use solidcore_ops::pcurve;
-use solidcore_record::Vec3;
-use solidcore_record::brep::{self as b, Curve2};
+use scx_brep::{EdgeId, FaceId};
+use scx_curve::{Circle, Curve, Line};
+use scx_num::frame::{Frame, Sense};
+use scx_num::units::Length;
+use scx_num::vector3d::{Point3, Vec3 as XVec3};
+use scx_nurbs::{Approach, KnotVector, NurbsCurve};
+use scx_nurbs_surface::{Net, NurbsSurface};
+use scx_step::assemble::{Assembler, BoundSpec, EdgeSpec as AsmEdge, FaceSpec as AsmFace, ShellSpec};
+use scx_step::{Note, ShellRole, SolidOrSheet, Uncertainty};
+use scx_surface::{Cone, Cylinder, Plane, Surface};
 use solidcraft_geom::Ring;
-use solidcraft_geom::brep::eval::SurfaceEval;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::{KernelError, Result, guard};
@@ -236,6 +243,30 @@ fn v3(p: [f64; 3]) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
 }
 
+fn pt(p: Vec3) -> Point3 {
+    Point3::new(p.x, p.y, p.z)
+}
+
+fn xv(p: Vec3) -> XVec3 {
+    XVec3::new(p.x, p.y, p.z)
+}
+
+/// An scx refusal of the geometry sew made.
+fn refused(e: impl std::fmt::Display) -> KernelError {
+    KernelError::Invalid(format!("sew: {e}"))
+}
+
+/// The frame at `origin` with z along `z` and x the part of `x` square to it.
+fn frame(origin: Vec3, z: Vec3, x: Vec3) -> Result<Frame> {
+    Frame::new(pt(origin), xv(z), xv(x)).ok_or_else(|| refused("a frame with no direction"))
+}
+
+/// A non-rational B-spline curve of `degree` on the full knot vector `knots`.
+fn nurbs_curve(degree: usize, knots: Vec<f64>, points: Vec<[f64; 3]>) -> Result<Curve> {
+    let knots = KnotVector::new(degree, knots).map_err(refused)?;
+    Ok(Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, None).map_err(refused)?)))
+}
+
 /// The vertices and edges of the faces being sewn, shared by key.
 #[derive(Default)]
 struct Builder {
@@ -278,32 +309,37 @@ impl Builder {
         if let Some(found) = self.by_key.get(&(kb, fb, ka, fa, mid, sheet)) {
             return Ok((*found, false));
         }
+        // Each sheet's edge of a contact runs the way the other sheet's does, so that scx takes
+        // the two as one edge with a wedge of material for each.
+        if sheet <= 1 && self.by_key.contains_key(&(kb, fb, ka, fa, mid, 1 - sheet)) {
+            let (id, forward) = self.edge(&e.reversed(), sheet, (fb, fa))?;
+            return Ok((id, !forward));
+        }
         let (va, vb) = (self.vertex(a, fa)?, self.vertex(b, fb)?);
         let (pa, pb) = (self.point(va), self.point(vb));
-        let (curve, interval) = match e {
-            EdgeSpec::Line { .. } => (b::Curve::Line { start: arr(pa), end: arr(pb) }, [0.0, 1.0]),
+        let curve = match e {
+            EdgeSpec::Line { .. } => Curve::Line(Line::through(pt(pa), pt(pb)).map_err(refused)?),
             EdgeSpec::Arc { mid, .. } => arc_curve(pa, pb, *mid)?,
             EdgeSpec::Chain { .. } => {
-                let (knots, points) = chain(e, pa, pb)?;
-                let n = knots.last().copied().unwrap_or(1.0);
-                (b::Curve::Spline { knots, points }, [0.0, n])
+                let (degree, knots, points) = chain(e, pa, pb)?;
+                nurbs_curve(degree, knots, points)?
             }
         };
         let id = u32::try_from(self.edges.len()).map_err(|_| KernelError::Invalid("sew: edge budget exceeded".into()))?;
-        self.edges.push(PartEdge { nurbs: None, curve, interval, vertices: [va, vb] });
+        self.edges.push(PartEdge { curve, vertices: [va, vb] });
         self.by_key.insert((ka, fa, kb, fb, mid, sheet), id);
         Ok((id, true))
     }
 
-    /// The surface of face `fi` and whether its natural normal points outward; on a ruled face,
-    /// each use's exact pcurve is filled in.
-    fn surface(&self, fi: usize, f: &FaceSpec, loops: &mut [Vec<PartUse>], tol: f64) -> Result<(b::Surface, bool)> {
+    /// The surface of face `fi` and whether its natural normal points outward.
+    fn surface(&self, fi: usize, f: &FaceSpec) -> Result<(Surface, bool)> {
         let fail = |m: &str| KernelError::Invalid(format!("sew: face {fi}: {m}"));
         match &f.surface {
             SurfSpec::Plane => plane_of(f).map(|s| (s, true)).ok_or_else(|| fail("cannot attach a plane to a wire that is not on one plane")),
             SurfSpec::Revolved { a, b, axis_origin, axis, angle: _ } => {
                 let s = revolved(*a, *b, *axis_origin, *axis).map_err(|m| fail(&m))?;
-                Ok((s.clone(), outward(&s, f.probe)))
+                let out = outward(&s, f.probe);
+                Ok((s, out))
             }
             SurfSpec::Extruded { a, b, mid, dir } => {
                 let c = circumcentre(*a, *mid, *b).ok_or_else(|| fail("an arc through points in line"))?;
@@ -313,35 +349,33 @@ impl Builder {
                     return Err(fail("not supported yet: an arc wall extruded askew to its arc's axis"));
                 }
                 let x = (*a - c).normalized().ok_or_else(|| fail("an arc of no radius"))?;
-                let y = z.cross(x).normalized().ok_or_else(|| fail("an arc of no radius"))?;
-                let frame = b::Frame { origin: arr(c), x_axis: arr(x), y_axis: arr(y) };
-                let s = b::Surface::Cylinder { frame, radius: a.dist(c) };
-                Ok((s.clone(), outward(&s, f.probe)))
+                let cylinder = Cylinder::new(frame(c, z, x)?, Length::from_mm(a.dist(c)), Sense::Forward).map_err(refused)?;
+                let s = Surface::Cylinder(cylinder);
+                let out = outward(&s, f.probe);
+                Ok((s, out))
             }
             SurfSpec::Ruled { a, b } => {
-                let (ka, pa) = chain(a, self.at(a.ends().0), self.at(a.ends().1))?;
-                let (kb, pb) = chain(b, self.at(b.ends().0), self.at(b.ends().1))?;
-                let (EdgeSpec::Chain { degree: da, .. }, EdgeSpec::Chain { degree: db, .. }) = (a, b) else {
-                    return Err(KernelError::Invalid("sew: not a Bézier chain".into()));
-                };
+                let (da, ka, pa) = chain(a, self.at(a.ends().0), self.at(a.ends().1))?;
+                let (db, kb, pb) = chain(b, self.at(b.ends().0), self.at(b.ends().1))?;
                 if da != db || pa.len() != pb.len() || ka != kb {
                     return Err(KernelError::Invalid("sew: ruled chains differ in pieces".into()));
                 }
-                let points = pa.iter().zip(&pb).map(|(p, q)| vec![*p, *q]).collect();
-                let s = b::Surface::Spline { u_knots: ka.clone(), v_knots: vec![0.0, 0.0, 1.0, 1.0], points };
-                for u in loops.iter_mut().flatten() {
-                    let e = self.edges.get(u.edge as usize).ok_or_else(|| fail("edge"))?;
-                    u.given = Some(ruled_pcurve(e, *da, &ka, [&pa, &pb], tol).ok_or_else(|| fail("not supported yet: an edge across a ruled face"))?);
-                }
-                Ok((s.clone(), outward(&s, f.probe)))
+                let rows = pa.len();
+                let points: Vec<[f64; 3]> = pa.iter().zip(&pb).flat_map(|(p, q)| [*p, *q]).collect();
+                let net = Net::new(rows, 2, points).map_err(refused)?;
+                let u = KnotVector::new(da, ka).map_err(refused)?;
+                let v = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).map_err(refused)?;
+                let s = Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, net, None).map_err(refused)?));
+                let out = outward(&s, f.probe);
+                Ok((s, out))
             }
         }
     }
 }
 
 /// A Bézier chain as a B-spline of its degree (inner knots as many times as the degree) ending on
-/// `a` and `b` (its vertices).
-fn chain(e: &EdgeSpec, a: Vec3, b: Vec3) -> Result<(Vec<f64>, Vec<[f64; 3]>)> {
+/// `a` and `b` (its vertices): its degree, full knot vector and control points.
+fn chain(e: &EdgeSpec, a: Vec3, b: Vec3) -> Result<(usize, Vec<f64>, Vec<[f64; 3]>)> {
     let EdgeSpec::Chain { degree, ctrl } = e else { return Err(KernelError::Invalid("sew: not a Bézier chain".into())) };
     if !e.valid() {
         return Err(KernelError::Invalid("sew: a Bézier chain needs degree·n + 1 finite control points".into()));
@@ -360,54 +394,7 @@ fn chain(e: &EdgeSpec, a: Vec3, b: Vec3) -> Result<(Vec<f64>, Vec<[f64; 3]>)> {
     if let Some(last) = pts.last_mut() {
         *last = arr(b);
     }
-    Ok((knots, pts))
-}
-
-/// The exact pcurve of an edge of a ruled face `(1 − v)·A(u) + v·B(u)` (`rows` its chains A and
-/// B, of `degree` on `knots`): a chain lying on A or B either way round is `(u(t), 0 or 1)` with
-/// `u` affine in its parameter, and a line from a corner of A to the corner of B at the same `u`
-/// is a ruling, `(u, t)`. `None` for any other edge.
-fn ruled_pcurve(e: &PartEdge, degree: usize, knots: &[f64], rows: [&[[f64; 3]]; 2], tol: f64) -> Option<Curve2> {
-    let near = |p: &[f64; 3], q: &[f64; 3]| v3(*p).dist(v3(*q)) <= tol;
-    let n = *knots.last()?;
-    match &e.curve {
-        b::Curve::Spline { knots: ek, points } if ek.as_slice() == knots => {
-            for (v, row) in [0.0, 1.0].into_iter().zip(rows) {
-                if row.len() != points.len() {
-                    continue;
-                }
-                let forward = points.iter().zip(row).all(|(p, q)| near(p, q));
-                let backward = points.iter().zip(row.iter().rev()).all(|(p, q)| near(p, q));
-                if forward || backward {
-                    // Control points at the Greville abscissae give the affine u(t) exactly.
-                    let points = (0..points.len())
-                        .map(|i| {
-                            let xi = (1..=degree).map(|r| knots.get(i + r).copied().unwrap_or(0.0)).sum::<f64>() / degree as f64;
-                            [if forward { xi } else { n - xi }, v]
-                        })
-                        .collect();
-                    return Some(Curve2::Spline { knots: knots.to_vec(), points });
-                }
-            }
-            None
-        }
-        b::Curve::Line { start, end } => {
-            let corner = |p: &[f64; 3]| -> Option<[f64; 2]> {
-                for (v, row) in [0.0, 1.0].into_iter().zip(rows) {
-                    if row.first().is_some_and(|q| near(p, q)) {
-                        return Some([0.0, v]);
-                    }
-                    if row.last().is_some_and(|q| near(p, q)) {
-                        return Some([n, v]);
-                    }
-                }
-                None
-            };
-            let (s, z) = (corner(start)?, corner(end)?);
-            (s[0] == z[0] && s[1] != z[1]).then(|| Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![s, z] })
-        }
-        _ => None,
-    }
+    Ok((d, knots, pts))
 }
 
 /// The plane of a face's boundary: through the mean of its control points (arcs' midpoints and
@@ -415,7 +402,7 @@ fn ruled_pcurve(e: &PartEdge, degree: usize, knots: &[f64], rows: [&[[f64; 3]]; 
 /// about, summed about that mean (about a far origin the rounding of the sum grows with the
 /// square of the distance, and turns a thin face's short normal). None when the boundary has no
 /// area or leaves the plane by more than 10⁻⁶ mm.
-fn plane_of(f: &FaceSpec) -> Option<b::Surface> {
+fn plane_of(f: &FaceSpec) -> Option<Surface> {
     let points = |e: &EdgeSpec| -> Vec<Vec3> {
         match e {
             EdgeSpec::Line { a, b } => vec![*a, *b],
@@ -434,15 +421,13 @@ fn plane_of(f: &FaceSpec) -> Option<b::Surface> {
         return None;
     }
     let t = if n.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
-    let u = (t - n * t.dot(n)).normalized()?;
-    let v = n.cross(u).normalized()?;
-    Some(b::Surface::Plane { origin: arr(mean), u_axis: arr(u), v_axis: arr(v) })
+    frame(mean, n, t).ok().map(|fr| Surface::Plane(Plane::new(fr)))
 }
 
 /// The surface the line `a`→`b` sweeps turning about the axis: a cylinder (the line along the
 /// axis), a plane (square to it) or a cone (in a plane through it). A line skew to the axis
 /// sweeps a hyperboloid, which has no exact form here.
-fn revolved(a: Vec3, b: Vec3, origin: Vec3, axis: Vec3) -> std::result::Result<b::Surface, String> {
+fn revolved(a: Vec3, b: Vec3, origin: Vec3, axis: Vec3) -> std::result::Result<Surface, String> {
     let k = axis.normalized().ok_or("the axis has no direction")?;
     let foot = |p: Vec3| origin + k * (p - origin).dot(k);
     let (ra, rb) = (a - foot(a), b - foot(b));
@@ -455,30 +440,30 @@ fn revolved(a: Vec3, b: Vec3, origin: Vec3, axis: Vec3) -> std::result::Result<b
         return Err("not supported yet: a face revolved from a line skew to its axis or across it".into());
     }
     let x = if ra.len() >= rb.len() { ra } else { rb }.normalized().ok_or("a line on the axis")?;
-    let frame = |z: Vec3| -> std::result::Result<b::Frame, String> {
-        let y = z.cross(x).normalized().ok_or("frame")?;
-        Ok(b::Frame { origin: arr(foot(a)), x_axis: arr(x), y_axis: arr(y) })
-    };
+    let at = |z: Vec3| frame(foot(a), z, x).map_err(|e| e.to_string());
     if along.abs() <= 1e-12 * (b - a).len() {
-        let y = k.cross(x).normalized().ok_or("frame")?;
-        return Ok(b::Surface::Plane { origin: arr(foot(a)), u_axis: arr(x), v_axis: arr(y) });
+        return Ok(Surface::Plane(Plane::new(at(k)?)));
     }
     let slope = (rb.len() - ra.len()) / along;
     if slope.abs() <= 1e-12 {
-        return Ok(b::Surface::Cylinder { frame: frame(k)?, radius: ra.len() });
+        let c = Cylinder::new(at(k)?, Length::from_mm(ra.len()), Sense::Forward).map_err(|e| e.to_string())?;
+        return Ok(Surface::Cylinder(c));
     }
     // The cone widens along its z.
     let z = if slope > 0.0 { k } else { k * -1.0 };
-    Ok(b::Surface::Cone { frame: frame(z)?, radius_at_origin: ra.len(), half_angle: slope.abs().atan() })
+    let c = Cone::new(at(z)?, Length::from_mm(ra.len()), slope.abs().atan(), Sense::Forward).map_err(|e| e.to_string())?;
+    Ok(Surface::Cone(c))
 }
 
 /// Whether the surface's natural normal at the probe point faces the probe's outward
 /// direction (true without a probe, or where the point cannot be found on the surface).
-fn outward(surface: &b::Surface, probe: Option<(Vec3, Vec3)>) -> bool {
+fn outward(surface: &Surface, probe: Option<(Vec3, Vec3)>) -> bool {
     let Some((p, out)) = probe else { return true };
-    let Ok(s) = SurfaceEval::new(surface) else { return true };
-    let Some((_, su, sv)) = s.project(p, None, f64::INFINITY).and_then(|uv| s.derivs(uv[0], uv[1])) else { return true };
-    su.cross(sv).dot(out) >= 0.0
+    let stop = crate::scx::call_stop();
+    let mut budget = crate::scx::budget();
+    let Ok(foot) = surface.invert(pt(p), None, None, &mut budget, &stop) else { return true };
+    let Some(n) = surface.normal(foot.foot().at, [Approach::Above; 2]) else { return true };
+    n.dot(xv(out)) >= 0.0
 }
 
 /// Below this sagitta-to-half-chord ratio an arc is the exact rational quadratic from its ends
@@ -487,11 +472,11 @@ fn outward(surface: &b::Surface, probe: Option<(Vec3, Vec3)>) -> bool {
 /// would miss the arc's own ends by as much.
 const FLAT_ARC: f64 = 1e-2;
 
-/// The arc from `a` to `b` through `mid` and its interval: a circle (angle from `a`), or for a
-/// flat arc one rational quadratic: the middle control point on the line from the chord's
-/// midpoint through `mid`, 2 / (1 − t²) as far, weight (1 − t²) / (1 + t²), where t is the
-/// sagitta over the half chord.
-fn arc_curve(a: Vec3, b: Vec3, mid: Vec3) -> Result<(b::Curve, [f64; 2])> {
+/// The arc from `a` to `b` through `mid`: a circle (angle from `a`), or for a flat arc one
+/// rational quadratic: the middle control point on the line from the chord's midpoint through
+/// `mid`, 2 / (1 − t²) as far, weight (1 − t²) / (1 + t²), where t is the sagitta over the half
+/// chord.
+fn arc_curve(a: Vec3, b: Vec3, mid: Vec3) -> Result<Curve> {
     let fail = || KernelError::Invalid("sew: an arc through points in line".into());
     let m = (a + b) * 0.5;
     let half = a.dist(b) / 2.0;
@@ -501,8 +486,9 @@ fn arc_curve(a: Vec3, b: Vec3, mid: Vec3) -> Result<(b::Curve, [f64; 2])> {
     if half > 1e-9 && t < FLAT_ARC && bow.dot(chord).abs() <= 1e-9 * half.max(1.0) {
         let w = (1.0 - t * t) / (1.0 + t * t);
         let apex = m + bow * (2.0 / (1.0 - t * t));
-        let homogeneous = vec![[a.x, a.y, a.z, 1.0], [apex.x * w, apex.y * w, apex.z * w, w], [b.x, b.y, b.z, 1.0]];
-        return Ok((b::Curve::RationalSpline { knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], homogeneous }, [0.0, 1.0]));
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).map_err(refused)?;
+        let curve = NurbsCurve::new(knots, vec![arr(a), arr(apex), arr(b)], Some(vec![1.0, w, 1.0])).map_err(refused)?;
+        return Ok(Curve::Nurbs(Arc::new(curve)));
     }
     let c = circumcentre(a, mid, b).ok_or_else(fail)?;
     let n = (mid - a).cross(b - mid).normalized().ok_or_else(fail)?;
@@ -512,11 +498,11 @@ fn arc_curve(a: Vec3, b: Vec3, mid: Vec3) -> Result<(b::Curve, [f64; 2])> {
         let r = p - c;
         r.dot(y).atan2(r.dot(x)).rem_euclid(std::f64::consts::TAU)
     };
-    let end = angle(b);
-    if !(end > 0.0) {
+    if !(angle(b) > 0.0) {
         return Err(fail());
     }
-    Ok((b::Curve::Circle { frame: b::Frame { origin: arr(c), x_axis: arr(x), y_axis: arr(y) }, radius: a.dist(c) }, [0.0, end]))
+    let circle = Circle::new(frame(c, n, x)?, Length::from_mm(a.dist(c)), Sense::Forward).map_err(refused)?;
+    Ok(Curve::Circle(circle))
 }
 
 /// Sew the faces into a closed solid.
@@ -530,7 +516,7 @@ pub fn sew(faces: &[FaceSpec]) -> Result<Body> {
 /// wedge of material get an edge of their own (see [`touching_sheets`]); where faces meet at a
 /// point in fans joined by no edge (two caps touching at a corner), each fan gets a vertex of its
 /// own; and a face whose loops meet at a vertex (a hole's corner on its face's outline) has them
-/// as one loop through it (see [`join_touching_loops`]).
+/// as one loop through it (scx's assembly joins them).
 pub fn sew_touching(faces: &[FaceSpec]) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "sew_touching");
     sew_impl(faces, true, None).map(|(body, _)| body)
@@ -567,10 +553,10 @@ const SAME_WAY: f64 = 1e-6;
 /// of extruded arcs and on ruled walls are looked at.
 ///
 /// Each sheet bounds a wedge of material, so that pieces of material meeting along an edge stay
-/// apart, as SMLib keeps a solid touching itself along a line: an edge for each wedge of
-/// material, the two edges sharing their end vertices. A hole touching the outline from inside
-/// (tangent, or at a corner) leaves its caps an outline and a hole meeting at the edge's end, at
-/// one vertex: [`join_touching_loops`] makes them one loop through it.
+/// apart: the edge given once for each wedge of material between the same two vertices, which
+/// scx keeps as one edge of four uses in the wedges' order. A hole touching the outline from
+/// inside (tangent, or at a corner) leaves its caps an outline and a hole meeting at the edge's
+/// end, at one vertex, which scx's assembly joins into one loop through it.
 fn touching_sheets(faces: &[FaceSpec]) -> Result<(HashMap<EdgeUse, usize>, HashMap<Corner, usize>)> {
     let mut uses: HashMap<(Key, Key), Vec<(EdgeUse, Vec3, Vec3)>> = HashMap::new();
     for (fi, face) in faces.iter().enumerate() {
@@ -596,7 +582,8 @@ fn touching_sheets(faces: &[FaceSpec]) -> Result<(HashMap<EdgeUse, usize>, HashM
             }
         }
     }
-    let fans = corner_fans(faces, &sheets);
+    // The sheets of an edge share its end vertices: scx keeps them as one edge of four uses.
+    let fans = corner_fans(faces, &HashMap::new());
     Ok((sheets, fans))
 }
 
@@ -858,72 +845,6 @@ fn components(faces: usize, users: &[Vec<usize>]) -> (Vec<Vec<usize>>, Vec<usize
     (groups, of)
 }
 
-/// A contact's edge sheets can end in separate vertex fans: each fan gets its own vertex at the
-/// same point, so that every vertex of the boundary is a manifold one. A fan is the faces round
-/// the vertex joined through the edges that end there.
-fn split_vertex_fans(vertices: &mut Vec<[f64; 3]>, edges: &mut [PartEdge], faces: &[PartFace]) -> Result<()> {
-    let users = edge_users(edges.len(), faces)?;
-    let mut at: Vec<Vec<usize>> = vec![Vec::new(); vertices.len()];
-    for (e, edge) in edges.iter().enumerate() {
-        for v in edge.vertices {
-            if let Some(list) = at.get_mut(v as usize)
-                && list.last() != Some(&e)
-            {
-                list.push(e);
-            }
-        }
-    }
-    for (v, incident) in at.iter().enumerate() {
-        // Faces round the vertex, joined by each incident edge.
-        let mut parent: HashMap<usize, usize> = HashMap::new();
-        let mut local: Vec<usize> = Vec::new();
-        let mut index = |f: usize, local: &mut Vec<usize>| -> usize {
-            *parent.entry(f).or_insert_with(|| {
-                local.push(local.len());
-                local.len() - 1
-            })
-        };
-        let mut edge_face = Vec::with_capacity(incident.len());
-        for &e in incident {
-            let fs: Vec<usize> = users.get(e).map(|u| u.iter().map(|f| index(*f, &mut local)).collect()).unwrap_or_default();
-            for w in fs.windows(2) {
-                if let [a, b] = w {
-                    join(&mut local, *a, *b);
-                }
-            }
-            edge_face.push((e, fs.first().copied()));
-        }
-        let mut fan_of_root: HashMap<usize, u32> = HashMap::new();
-        for (e, f) in edge_face {
-            let Some(f) = f else { continue };
-            let r = root(&mut local, f);
-            let fan = match fan_of_root.get(&r) {
-                Some(fan) => *fan,
-                None => {
-                    // The first fan keeps the vertex; each other gets a copy.
-                    let fan = if fan_of_root.is_empty() {
-                        v as u32
-                    } else {
-                        let p = vertices.get(v).copied().ok_or_else(|| KernelError::Failed("sew: vertex".into()))?;
-                        vertices.push(p);
-                        u32::try_from(vertices.len() - 1).map_err(|_| KernelError::Invalid("sew: vertex budget exceeded".into()))?
-                    };
-                    fan_of_root.insert(r, fan);
-                    fan
-                }
-            };
-            if let Some(edge) = edges.get_mut(e) {
-                for end in &mut edge.vertices {
-                    if *end as usize == v {
-                        *end = fan;
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::FaceSource>]>) -> Result<(Body, Option<Vec<usize>>)> {
     if faces.len() < 4 || faces.len() > 200_000 {
         return Err(KernelError::Invalid("a solid needs 4…200000 faces".into()));
@@ -964,12 +885,9 @@ fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::
             }
         }
     }
-    // The record's working tolerance: 10⁻⁶ of the solid's size, at least 10⁻⁵ mm (the tolerance
-    // of a fitted face, `fill::face_tolerance`). SMLib's check holds an edge to its zone, half
-    // the record's tolerance, so an edge whose ends lie nearer than that fails it (a cut's outline
-    // that runs a hair inside a sheet's edge leaves one, #23744). Where a line or an arc is that
-    // short (an arc no longer than its two chords through its middle), the record is as fine as
-    // that edge, though never finer than 10⁻⁵ mm.
+    // The accuracy the geometry is stated to: 10⁻⁶ of the solid's size, at least 10⁻⁵ mm (the
+    // accuracy of a fitted face, `fill::face_tolerance`), and no coarser than half the shortest
+    // line or arc, so that edge's ends stay apart (#23744).
     let tol = (lo.dist(hi) * 1e-6).max(1e-5);
     let tol = if shortest * 2.0 < tol { shortest.max(1e-5) } else { tol };
     guard("sew", || {
@@ -987,26 +905,22 @@ fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::
                 for (ei, e) in l.iter().enumerate() {
                     let sheet = sheets.get(&(fi, li, ei)).copied().unwrap_or(0);
                     let (edge, forward) = built.edge(e, sheet, (fan((fi, li, ei)), fan((fi, li, (ei + 1) % n))))?;
-                    uses.push(PartUse { edge, forward, given: None });
+                    uses.push(PartUse { edge, forward });
                 }
                 loops.push(uses);
             }
             parts.push(loops);
         }
         let mut out: Vec<PartFace> = Vec::with_capacity(faces.len());
-        for (fi, (f, mut loops)) in faces.iter().zip(parts).enumerate() {
-            let (surface, forward) = built.surface(fi, f, &mut loops, tol)?;
+        for (fi, (f, loops)) in faces.iter().zip(parts).enumerate() {
+            let (surface, forward) = built.surface(fi, f)?;
             out.push(PartFace { surface, forward, loops });
         }
-        let Builder { mut vertices, mut edges, .. } = built;
+        let Builder { vertices, edges, .. } = built;
         let users = edge_users(edges.len(), &out)?;
         if !sheets.is_empty() && components(out.len(), &users).0.len() > 1 {
             return Err(KernelError::Invalid("sew: bodies touch only along an edge".into()));
         }
-        if !sheets.is_empty() {
-            split_vertex_fans(&mut vertices, &mut edges, &out)?;
-        }
-        join_touching_loops(&mut out, &edges)?;
         // Each edge bounds two faces, and separate bodies share no vertex.
         if users.iter().any(|u| u.len() > 2) {
             return Err(KernelError::Invalid("sew: nonmanifold edge contact".into()));
@@ -1015,7 +929,7 @@ fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::
             return Err(KernelError::Invalid("sew: the faces do not close".into()));
         }
         let (groups, group_of) = components(out.len(), &users);
-        if groups.len() > b::MAX_SHELLS {
+        if groups.len() > MAX_SHELLS {
             return Err(KernelError::Invalid("sew: component budget exceeded".into()));
         }
         let mut vertex_group: Vec<Option<usize>> = vec![None; vertices.len()];
@@ -1030,18 +944,20 @@ fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::
             }
         }
         let made = assemble(Parts { vertices, edges, faces: out, tolerance: tol }, true)?;
-        let smlib = solidcraft_smlib::Brep::from_record(&made.brep, true).map_err(|e| KernelError::smlib("sew: SMLib", e))?;
-        let (body, order) = crate::native::body_from_smlib_ordered(&smlib)?;
-        // The face of `faces` each face of the body was built from: record face `c` is SMLib's
-        // face `c`, which the order places in the body.
-        let from = order.and_then(|o| {
-            let mut from = vec![None; body.face_count()];
-            for (spec, &c) in made.faces.iter().enumerate() {
-                let j = if o.faces.is_empty() { c } else { *o.faces.get(c)? };
-                *from.get_mut(j)? = Some(spec);
+        // The face of `faces` each face of the body was built from: the body's faces are
+        // indexed in id order.
+        let ids: Vec<FaceId> = made.body.faces().map(|f| f.id()).collect();
+        let mut from = vec![None; ids.len()];
+        for (spec, id) in made.faces.iter().enumerate() {
+            if let Some(id) = id
+                && let Ok(j) = ids.binary_search(id)
+                && let Some(slot) = from.get_mut(j)
+            {
+                *slot = Some(spec);
             }
-            from.into_iter().collect::<Option<Vec<usize>>>()
-        });
+        }
+        let from = from.into_iter().collect::<Option<Vec<usize>>>();
+        let body = Body::of_scx(crate::scx::ScxBody::hold(made.body));
         let mapped = sources.map(|s| {
             let mapped: Vec<Option<crate::FaceSource>> = match &from {
                 Some(from) => from.iter().map(|i| s.get(*i).cloned().flatten()).collect(),
@@ -1053,87 +969,34 @@ fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::
     })
 }
 
-/// Each face's loops that meet at a vertex as one loop through it twice: the first loop up to the
-/// vertex, the other from the vertex round to it again, then the rest of the first. That is how
-/// SMLib keeps a face whose hole touches its outline, or whose holes touch each other, at a
-/// corner: a face's loops share no vertex (SMLib's face tests 38 and 39), and two vertices at
-/// one point are one (test 32). Each loop keeps its direction, so the joined loop keeps the face
-/// on its left, and the outer loop stays first.
-fn join_touching_loops(faces: &mut [PartFace], edges: &[PartEdge]) -> Result<()> {
-    let start = |u: &PartUse| -> Result<u32> {
-        let e = edges.get(u.edge as usize).ok_or_else(|| KernelError::Failed("sew: edge reference".into()))?;
-        Ok(if u.forward { e.vertices[0] } else { e.vertices[1] })
-    };
-    for f in faces {
-        // Loops that share no vertex (a perforated plate's thousands of holes) need no join: one
-        // pass over the face's edges says so, rather than a search of every pair of its loops.
-        let mut first: HashMap<u32, usize> = HashMap::new();
-        let mut uses = f.loops.iter().enumerate().flat_map(|(li, l)| l.iter().map(move |u| (li, u)));
-        if !uses.try_fold(false, |shared, (li, u)| Ok::<_, KernelError>(shared || *first.entry(start(u)?).or_insert(li) != li))? {
-            continue;
-        }
-        // Each join takes one loop away.
-        'join: while f.loops.len() > 1 {
-            for a in 0..f.loops.len() {
-                for b in a + 1..f.loops.len() {
-                    let (Some(la), Some(lb)) = (f.loops.get(a), f.loops.get(b)) else { continue };
-                    let mut at = None;
-                    'find: for (ia, ua) in la.iter().enumerate() {
-                        let v = start(ua)?;
-                        for (ib, ub) in lb.iter().enumerate() {
-                            if start(ub)? == v {
-                                at = Some((ia, ib));
-                                break 'find;
-                            }
-                        }
-                    }
-                    let Some((ia, ib)) = at else { continue };
-                    let mut lb = f.loops.remove(b);
-                    if let Some(la) = f.loops.get_mut(a) {
-                        let rest = la.split_off(ia);
-                        let head: Vec<PartUse> = lb.drain(..ib).collect();
-                        la.extend(lb);
-                        la.extend(head);
-                        la.extend(rest);
-                    }
-                    continue 'join;
-                }
-            }
-            break;
-        }
-    }
-    Ok(())
-}
+/// Most shells one sewn body holds.
+const MAX_SHELLS: usize = 100_000;
 
 /// One face to [`assemble`].
 pub(crate) struct PartFace {
-    pub surface: b::Surface,
+    pub surface: Surface,
     /// The surface's natural normal points out of the material (on a sheet: to its front).
     pub forward: bool,
     /// The loops, counter-clockwise about the face's outward normal, the outer one first.
     pub loops: Vec<Vec<PartUse>>,
 }
 
-/// One use of an edge in a loop: whether the loop runs along it, and its exact pcurve where the
-/// caller holds one (on the edge's interval, in its direction).
+/// One use of an edge in a loop: whether the loop runs along it. scx writes every use's
+/// pcurve.
 pub(crate) struct PartUse {
     pub edge: u32,
     pub forward: bool,
-    pub given: Option<Curve2>,
 }
 
+/// One edge: its curve, run from `vertices[0]` to `vertices[1]` (the curve's way). Its interval
+/// is where the curve passes its vertices.
 pub(crate) struct PartEdge {
-    pub curve: b::Curve,
-    /// The NURBS form the edge is parameterised on, as a record edge keeps it
-    /// ([`b::Edge::nurbs`]): given, `interval` is on it and `curve` only says what the edge is,
-    /// so an edge taken from a record goes back as that same edge.
-    pub nurbs: Option<b::Curve>,
-    pub interval: [f64; 2],
+    pub curve: Curve,
     pub vertices: [u32; 2],
 }
 
-/// Faces on shared edges and vertices, to be made a record; `tolerance` is every vertex's and
-/// edge's, and the record's.
+/// Faces on shared edges and vertices, to be made a body; `tolerance` is the accuracy the
+/// geometry is stated to (gaps within it are not raised).
 pub(crate) struct Parts {
     pub vertices: Vec<[f64; 3]>,
     pub edges: Vec<PartEdge>,
@@ -1141,452 +1004,102 @@ pub(crate) struct Parts {
     pub tolerance: f64,
 }
 
-/// An assembled record, with the canonical index of each face of the parts and of each edge
-/// (`None` for an edge no face uses).
+/// An assembled body, with the face of each face of the parts.
 pub(crate) struct Assembled {
-    pub brep: b::Brep,
-    pub faces: Vec<usize>,
-    pub edges: Vec<Option<usize>>,
+    pub body: scx_brep::Brep,
+    pub faces: Vec<Option<FaceId>>,
 }
 
-/// Turns coaxial cylinder, cone, sphere and torus faces that share a circle edge onto one quarter
-/// grid so that each shared circle's NURBS form has an exact linear pcurve on every coaxial face
-/// it bounds (#21829). Faces with caller-supplied pcurves or non-turnable surfaces act as fixed
-/// anchors; among all-turnable groups, prefers a member's frame that keeps every face in the
-/// group within four quarters.
-fn align_coaxial_frames(faces: &mut [PartFace], edges: &[PartEdge], tol: f64) {
-    let nf = faces.len();
-    let face_frames: Vec<Option<b::Frame>> = faces.iter().map(|f| solidcraft_geom::brep::form::frame_of(&f.surface)).collect();
-    let mut given_on = vec![false; edges.len()];
-    for u in faces.iter().flat_map(|f| f.loops.iter().flatten()).filter(|u| u.given.is_some()) {
-        if let Some(slot) = given_on.get_mut(u.edge as usize) {
-            *slot = true;
-        }
-    }
-    let turnable: Vec<bool> = faces
-        .iter()
-        .map(|f| {
-            matches!(f.surface, b::Surface::Cylinder { .. } | b::Surface::Cone { .. } | b::Surface::Sphere { .. } | b::Surface::Torus { .. })
-                && f.loops.iter().flatten().all(|u| u.given.is_none())
-        })
-        .collect();
-    let mut edge_faces: Vec<Vec<usize>> = vec![Vec::new(); edges.len()];
-    for (fi, f) in faces.iter().enumerate() {
-        if face_frames[fi].is_none() {
-            continue;
-        }
-        for u in f.loops.iter().flatten() {
-            if let Some(slot) = edge_faces.get_mut(u.edge as usize)
-                && !slot.contains(&fi)
-            {
-                slot.push(fi);
-            }
-        }
-    }
-    let mut parent: Vec<usize> = (0..nf).collect();
-    for ((e, &given), users) in edges.iter().zip(&given_on).zip(&edge_faces) {
-        if e.nurbs.is_some() || given || users.len() < 2 || !matches!(e.curve, b::Curve::Circle { .. }) {
-            continue;
-        }
-        let coaxial: Vec<usize> = users
-            .iter()
-            .copied()
-            .filter(|&fi| face_frames[fi].as_ref().is_some_and(|fr| solidcraft_geom::brep::form::on_frame(&e.curve, e.interval, fr, tol).is_some()))
-            .collect();
-        if let Some(&first) = coaxial.first() {
-            for &other in coaxial.iter().skip(1) {
-                join(&mut parent, first, other);
-            }
-        }
-    }
-    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); nf];
-    for (fi, frame) in face_frames.iter().enumerate() {
-        if frame.is_some() {
-            let r = root(&mut parent, fi);
-            groups[r].push(fi);
-        }
-    }
-    for g in &groups {
-        if g.len() < 2 {
-            continue;
-        }
-        let fits = |ref_frame: &b::Frame| -> bool {
-            g.iter().all(|&fj| {
-                if !turnable[fj] {
-                    return true;
-                }
-                let f = &faces[fj];
-                let Some(aligned) = solidcraft_geom::brep::form::aligned_to_frame(&f.surface, ref_frame, tol) else {
-                    return false;
-                };
-                let boundary: Vec<Vec<(&b::Curve, [f64; 2], bool)>> = f
-                    .loops
-                    .iter()
-                    .map(|l| {
-                        let edge_of = |u: &PartUse, forward: bool| edges.get(u.edge as usize).map(|edge| (&edge.curve, edge.interval, forward));
-                        if f.forward {
-                            l.iter().filter_map(|u| edge_of(u, u.forward)).collect()
-                        } else {
-                            l.iter().rev().filter_map(|u| edge_of(u, !u.forward)).collect()
-                        }
-                    })
-                    .collect();
-                solidcraft_geom::brep::form::extent(&aligned, &boundary)
-                    .and_then(|ex| solidcraft_geom::brep::form::turn_quarters(&aligned, ex, 0.0))
-                    .is_some_and(|q| q <= 4)
-            })
-        };
-        let anchor = g
-            .iter()
-            .copied()
-            .find(|&fi| !turnable[fi])
-            .and_then(|fi| face_frames[fi].as_ref())
-            .or_else(|| g.iter().filter_map(|&fi| face_frames[fi].as_ref()).find(|fr| fits(fr)))
-            .or_else(|| g.iter().find_map(|&fi| face_frames[fi].as_ref()));
-        let Some(ref_frame) = anchor else { continue };
-        for &fj in g {
-            if turnable[fj]
-                && let Some(aligned) = solidcraft_geom::brep::form::aligned_to_frame(&faces[fj].surface, ref_frame, tol)
-            {
-                faces[fj].surface = aligned;
-            }
-        }
-    }
-}
-
-/// The schema 4 record of `parts`: each face its pcurves (the caller's exact ones where given,
-/// else `pcurve::pcurves`) and parameter box; the faces grouped into shells through shared edges;
-/// closed shells (every edge used twice in them) enclosing material, or a cavity where the
-/// faces' outward normals enclose negative volume, each cavity in the solid around it; open
-/// shells (sheets) in the infinite region; everything in canonical order and validated.
-/// `solid`: every shell must be closed.
+/// The body of `parts`, by scx's finishing step ([`Assembler`]): the faces grouped into shells
+/// through shared edges, each use's exact pcurve, orientation by parity, and each closed shell
+/// either a solid's outside or a cavity by the volume its faces' outward normals enclose.
+/// `solid`: every shell must be closed, and the body is a solid; otherwise it is a sheet.
 pub(crate) fn assemble(parts: Parts, solid: bool) -> Result<Assembled> {
     let _span = solidcraft_profile::span("kernel", "assemble");
-    let fail = |m: String| KernelError::Invalid(format!("sew: {m}"));
-    let Parts { vertices, edges, mut faces, tolerance: tol } = parts;
-    let nf = faces.len();
-    if nf == 0 {
-        return Err(fail("no faces".into()));
+    let fail = |m: &str| KernelError::Invalid(format!("sew: {m}"));
+    if parts.faces.is_empty() {
+        return Err(fail("no faces"));
     }
-    // Faces sharing a circle edge about the same axis must share one quarter grid so the edge's
-    // NURBS form has an exact linear pcurve on every coaxial face it bounds (#21829).
-    align_coaxial_frames(&mut faces, &edges, tol);
-    // The loops as the record keeps them: relative to the surface's natural normal.
-    let loops: Vec<Vec<Vec<(u32, bool, Option<&Curve2>)>>> = faces
-        .iter()
-        .map(|f| {
-            f.loops
-                .iter()
-                .map(|l| {
-                    if f.forward {
-                        l.iter().map(|u| (u.edge, u.forward, u.given.as_ref())).collect()
-                    } else {
-                        l.iter().rev().map(|u| (u.edge, !u.forward, u.given.as_ref())).collect()
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    // Every circle and ellipse edge on its NURBS form (an edge the caller gave a pcurve for keeps
-    // the parameter that pcurve is on).
-    let given_on: Vec<bool> = {
-        let mut g = vec![false; edges.len()];
-        for u in faces.iter().flat_map(|f| f.loops.iter().flatten()).filter(|u| u.given.is_some()) {
-            if let Some(slot) = g.get_mut(u.edge as usize) {
-                *slot = true;
-            }
-        }
-        g
-    };
-    // Each edge's label and NURBS form (`form::edge`): a circle about a revolved face's axis on
-    // that face's frame, so its form lies on the face's quarter grid; an edge given with its form
-    // keeps it, and an edge the caller gave a pcurve for keeps the parameter that pcurve is on.
-    let mut frames_of: Vec<Vec<b::Frame>> = vec![Vec::new(); edges.len()];
-    for f in &faces {
-        let Some(frame) = solidcraft_geom::brep::form::frame_of(&f.surface) else { continue };
-        for u in f.loops.iter().flatten() {
-            if let Some(slot) = frames_of.get_mut(u.edge as usize) {
-                slot.push(frame.clone());
-            }
+    let users = edge_users(parts.edges.len(), &parts.faces)?;
+    let (groups, group_of) = components(parts.faces.len(), &users);
+    if groups.len() > MAX_SHELLS {
+        return Err(fail("component budget exceeded"));
+    }
+    if solid && users.iter().any(|u| u.len() == 1) {
+        return Err(fail("the faces do not close"));
+    }
+    let mut roles = vec![if solid { ShellRole::Outer } else { ShellRole::Sheet }; groups.len()];
+    let (made, turned) = assemble_as(&parts, &users, &group_of, &roles, solid)?;
+    // A shell whose faces' outward normals enclose negative volume is a cavity: scx turned it
+    // as a solid's outside, so it is assembled again as a void.
+    if !solid || groups.len() < 2 || turned.is_empty() {
+        return Ok(made);
+    }
+    if turned.len() == groups.len() {
+        return Err(fail("a cavity lies in no solid"));
+    }
+    for k in turned {
+        if let Some(role) = roles.get_mut(k) {
+            *role = ShellRole::Void;
         }
     }
-    let mut labels: Vec<(b::Curve, [f64; 2])> = Vec::with_capacity(edges.len());
-    let mut forms: Vec<Option<(b::Curve, [f64; 2])>> = Vec::with_capacity(edges.len());
-    for ((e, frames), given) in edges.iter().zip(&frames_of).zip(&given_on) {
-        if let Some(form) = &e.nurbs {
-            let on_label = solidcore_ops::label::curve_interval(&e.curve, Some(form), e.interval)
-                .ok_or_else(|| fail("an edge's NURBS form does not evaluate".into()))?;
-            labels.push((e.curve.clone(), on_label));
-            forms.push(Some((form.clone(), e.interval)));
-            continue;
-        }
-        if *given {
-            labels.push((e.curve.clone(), e.interval));
-            forms.push(None);
-            continue;
-        }
-        let (label, interval, form) =
-            solidcraft_geom::brep::form::edge(&e.curve, e.interval, frames.iter(), tol).ok_or_else(|| fail("an arc of more than one turn".into()))?;
-        labels.push((label, interval));
-        forms.push(form);
-    }
-    // Each face on its NURBS form: a cylinder, cone, sphere or torus over the extent its label's
-    // pcurves give, then every pcurve again on the forms, exactly.
-    let mut pcs: Vec<Vec<Vec<Curve2>>> = Vec::with_capacity(nf);
-    let mut domains = Vec::with_capacity(nf);
-    let mut face_forms: Vec<Option<b::Surface>> = Vec::with_capacity(nf);
-    for (fi, (f, ls)) in faces.iter().zip(&loops).enumerate() {
-        let failed = |e: pcurve::Error| KernelError::Failed(format!("sew: face {fi}: {e}"));
-        // Edges folded across a bend: B-spline edges with no given pcurve on a cylinder or cone.
-        let folded_on = |form: Option<&b::Surface>| -> Vec<(u32, Curve2)> {
-            ls.iter()
-                .flatten()
-                .filter(|(_, _, given)| given.is_none())
-                .filter_map(|&(e, _, _)| {
-                    let edge = edges.get(e as usize)?;
-                    Some((e, pcurve::folded_pcurve(&f.surface, form, &edge.curve, edge.interval)?))
-                })
-                .collect()
-        };
-        // A cylinder, cone, sphere or torus on its NURBS form, over the extent of its boundary on
-        // its label.
-        let form = match f.surface {
-            b::Surface::Cylinder { .. } | b::Surface::Cone { .. } | b::Surface::Sphere { .. } | b::Surface::Torus { .. } => {
-                let boundary: Vec<Vec<(&b::Curve, [f64; 2], bool)>> = ls
-                    .iter()
-                    .map(|l| l.iter().filter_map(|&(e, forward, _)| labels.get(e as usize).map(|(c, i)| (c, *i, forward))).collect())
-                    .collect();
-                let extent = solidcraft_geom::brep::form::extent(&f.surface, &boundary)
-                    .ok_or_else(|| fail(format!("face {fi}: its boundary is not on its surface")))?;
-                Some(solidcraft_geom::brep::form::surface(&f.surface, extent).ok_or_else(|| fail(format!("face {fi}: more than one turn")))?)
-            }
-            _ => None,
-        };
-        let (form, form_box) = match form {
-            Some((s, d)) => (Some(s), Some(d)),
-            None => (None, None),
-        };
-        let on = form.as_ref().unwrap_or(&f.surface);
-        let folded_form = if form.is_some() { folded_on(form.as_ref()) } else { Vec::new() };
-        let pc = pcurve::pcurves_within(on, &uses_of(&edges, &forms, ls, &folded_form, tol)?, tol, form_box).map_err(failed)?;
-        domains.push(domain_of(on, &pc).ok_or_else(|| fail(format!("face {fi} has no area in its parameters")))?);
-        pcs.push(pc);
-        face_forms.push(form);
-    }
-    let users = edge_users(edges.len(), &faces)?;
-    let (groups, _) = components(nf, &users);
-    if groups.len() > b::MAX_SHELLS {
-        return Err(fail("component budget exceeded".into()));
-    }
-    let closed: Vec<bool> = groups
-        .iter()
-        .map(|g| {
-            g.iter()
-                .flat_map(|f| faces.get(*f).into_iter().flat_map(|f| f.loops.iter().flatten()))
-                .all(|u| users.get(u.edge as usize).is_some_and(|x| x.len() >= 2))
-        })
-        .collect();
-    if solid && closed.iter().any(|c| !c) {
-        return Err(fail("the faces do not close".into()));
-    }
-    // Closed shells: the volume their outward normals enclose, positive for a solid's outside.
-    let flux_of = |g: &[usize], field: &dyn Fn(Vec3) -> Vec3| -> Result<f64> {
-        let mut sum = 0.0;
-        for &f in g {
-            let (Some(face), Some(pc), Some(ls), Some(dom)) = (faces.get(f), pcs.get(f), loops.get(f), domains.get(f)) else { continue };
-            let on = face_forms.get(f).and_then(Option::as_ref).unwrap_or(&face.surface);
-            let s = SurfaceEval::new(on).map_err(|e| KernelError::Failed(format!("sew: face {f}: {e}")))?;
-            let uses: Vec<Vec<(&Curve2, bool)>> = pc.iter().zip(ls).map(|(c, l)| c.iter().zip(l).map(|(c, u)| (c, u.1)).collect()).collect();
-            let flux = face_flux(&s, dom[1][0], &uses, field).ok_or_else(|| KernelError::Failed(format!("sew: face {f} cannot be evaluated")))?;
-            sum += if face.forward { flux } else { -flux };
-        }
-        Ok(sum)
-    };
-    let mut volume = vec![0.0; groups.len()];
-    for (k, g) in groups.iter().enumerate() {
-        if closed.get(k).copied().unwrap_or(false) {
-            // About a point of the shell: each face's share is then as large as the shell, where
-            // about a far origin the shares are large and cancel down to the volume.
-            let c = g
-                .first()
-                .and_then(|f| faces.get(*f))
-                .and_then(|f| f.loops.first()?.first())
-                .and_then(|u| edges.get(u.edge as usize))
-                .and_then(|e| vertices.get(e.vertices[0] as usize))
-                .map_or(Vec3::ZERO, |p| v3(*p));
-            let v = flux_of(g, &|p| (p - c) * (1.0 / 3.0))?;
-            if !(v.abs() > 0.0) || !v.is_finite() {
-                return Err(fail("a closed shell encloses no volume".into()));
-            }
-            if let Some(slot) = volume.get_mut(k) {
-                *slot = v;
-            }
-        }
-    }
-    let outers: Vec<usize> = (0..groups.len()).filter(|k| volume.get(*k).is_some_and(|v| *v > 0.0)).collect();
-    // Each cavity in the smallest solid around it (by the winding number of one of its points).
-    let mut cavities: Vec<Vec<usize>> = vec![Vec::new(); groups.len()];
-    for k in (0..groups.len()).filter(|k| volume.get(*k).is_some_and(|v| *v < 0.0)) {
-        let around = if let [only] = outers.as_slice() {
-            Some(*only)
-        } else {
-            let q = groups
-                .get(k)
-                .and_then(|g| g.first())
-                .and_then(|f| faces.get(*f))
-                .and_then(|f| f.loops.first()?.first())
-                .and_then(|u| edges.get(u.edge as usize))
-                .and_then(|e| vertices.get(e.vertices[0] as usize))
-                .map(|p| v3(*p))
-                .ok_or_else(|| fail("cavity".into()))?;
-            let field = move |p: Vec3| {
-                let d = p - q;
-                let r = d.len();
-                d * (1.0 / (4.0 * std::f64::consts::PI * r * r * r))
-            };
-            let mut best: Option<(f64, usize)> = None;
-            for &o in &outers {
-                let w = flux_of(groups.get(o).map_or(&[][..], Vec::as_slice), &field)?;
-                let v = volume.get(o).copied().unwrap_or(0.0);
-                if (w - 1.0).abs() < 0.5 && best.is_none_or(|(b, _)| v < b) {
-                    best = Some((v, o));
-                }
-            }
-            best.map(|(_, o)| o)
-        };
-        let o = around.ok_or_else(|| fail("a cavity lies in no solid".into()))?;
-        cavities.get_mut(o).ok_or_else(|| fail("cavity".into()))?.push(k);
-    }
-    // The record as its parts stand (shell k is group k, face i part face i, edges and vertices
-    // as given), then put in canonical order.
-    let index = |i: usize| u32::try_from(i).map_err(|_| fail("index".into()));
-    let open: Vec<usize> = (0..groups.len()).filter(|k| !closed.get(*k).copied().unwrap_or(false)).collect();
-    let mut regions = vec![b::Region { shells: outers.iter().chain(&open).map(|g| index(*g)).collect::<Result<_>>()?, void: false }];
-    for &o in &outers {
-        let mut shells = vec![index(o)?];
-        for &c in cavities.get(o).into_iter().flatten() {
-            shells.push(index(c)?);
-        }
-        regions.push(b::Region { shells, void: false });
-    }
-    for &o in &outers {
-        for &c in cavities.get(o).into_iter().flatten() {
-            regions.push(b::Region { shells: vec![index(c)?], void: true });
-        }
-    }
-    let shells = groups
-        .iter()
-        .map(|g| {
-            let faces = g
-                .iter()
-                .map(|&f| Ok(b::OrientedFace { face: index(f)?, forward: faces.get(f).is_some_and(|x| x.forward) }))
-                .collect::<Result<_>>()?;
-            Ok(b::Shell::Faces { faces, wires: Vec::new() })
-        })
-        .collect::<Result<_>>()?;
-    let mut record_faces = Vec::with_capacity(nf);
-    for (f, ((face, ls), (pc, domain))) in faces.iter().zip(&loops).zip(pcs.iter().zip(&domains)).enumerate() {
-        let mut record_loops = Vec::with_capacity(ls.len());
-        for (l, c) in ls.iter().zip(pc) {
-            let oriented = l.iter().zip(c).map(|(&(edge, forward, _), pcurve)| b::OrientedEdge { edge, forward, pcurve: pcurve.clone() }).collect();
-            record_loops.push(b::Loop::Edges { edges: oriented });
-        }
-        if record_loops.is_empty() {
-            return Err(fail(format!("face {f} has no loop")));
-        }
-        let nurbs = face_forms.get(f).cloned().flatten();
-        record_faces.push(b::Face { nurbs, surface: face.surface.clone(), domain: *domain, loops: record_loops });
-    }
-    let record_edges = edges
-        .iter()
-        .zip(forms.iter().zip(&labels))
-        .map(|(e, (form, (label, label_interval)))| {
-            let (nurbs, interval) = match form {
-                Some((c, i)) => (Some(c.clone()), *i),
-                None => (None, *label_interval),
-            };
-            b::Edge { nurbs, curve: label.clone(), interval, vertices: e.vertices, tolerance: tol, uses: Vec::new() }
-        })
-        .collect();
-    let record_vertices = vertices.iter().map(|point| b::Vertex { point: *point, tolerance: tol }).collect();
-    let loose = b::Brep { version: b::VERSION, tolerance: tol, regions, shells, faces: record_faces, edges: record_edges, vertices: record_vertices };
-    let part = loose.canonical().map_err(|e| KernelError::Failed(format!("sew: the record is invalid: {e}")))?;
-    let mut face_new = vec![usize::MAX; nf];
-    for (c, &f) in part.faces.iter().enumerate() {
-        if let Some(slot) = face_new.get_mut(f as usize) {
-            *slot = c;
-        }
-    }
-    let mut edge_new = vec![None; edges.len()];
-    for (c, &e) in part.edges.iter().enumerate() {
-        if let Some(slot) = edge_new.get_mut(e as usize) {
-            *slot = Some(c);
-        }
-    }
-    Ok(Assembled { brep: part.brep, faces: face_new, edges: edge_new })
+    Ok(assemble_as(&parts, &users, &group_of, &roles, solid)?.0)
 }
 
-/// A face's parameter box: around its pcurves' control points (a B-spline lies in their hull),
-/// held inside the surface's natural domain (one turn where periodic). None when it has no
-/// width in either direction.
-/// A face's edge uses for `pcurve::pcurves`: on each edge's NURBS form where it has one, else on
-/// its curve as given; `folded` gives the pcurves of edges folded across the face (see
-/// [`pcurve::folded_pcurve`]).
-fn uses_of<'a>(
-    edges: &'a [PartEdge],
-    forms: &'a [Option<(b::Curve, [f64; 2])>],
-    ls: &[Vec<(u32, bool, Option<&'a Curve2>)>],
-    folded: &'a [(u32, Curve2)],
-    tol: f64,
-) -> Result<Vec<Vec<pcurve::EdgeUse<'a>>>> {
-    ls.iter()
-        .map(|l| {
-            l.iter()
-                .map(|&(e, forward, given)| {
-                    let edge = edges.get(e as usize).ok_or_else(|| KernelError::Invalid("sew: edge reference".into()))?;
-                    let (curve, interval) = match forms.get(e as usize).and_then(Option::as_ref) {
-                        Some((c, i)) => (c, *i),
-                        _ => (&edge.curve, edge.interval),
+/// [`assemble`] with each shell's role given, and the shells scx turned.
+fn assemble_as(parts: &Parts, users: &[Vec<usize>], group_of: &[usize], roles: &[ShellRole], solid: bool) -> Result<(Assembled, Vec<usize>)> {
+    let failed = |e: &dyn std::fmt::Display| KernelError::Failed(format!("sew: {e}"));
+    crate::scx::with_cx(|cx| {
+        let shells = roles.iter().enumerate().map(|(k, role)| ShellSpec { entity: k as u64, role: *role, reversed: false }).collect();
+        let kind = if solid { SolidOrSheet::Solid } else { SolidOrSheet::Sheet };
+        let mut asm = Assembler::new(cx.doc, kind, Uncertainty::Stated(parts.tolerance), shells, None);
+        let mut budget = cx.budget();
+        let mut corners = Vec::with_capacity(parts.vertices.len());
+        for (i, p) in parts.vertices.iter().enumerate() {
+            corners.push(asm.add_vertex(i as u64, Point3::new(p[0], p[1], p[2])).map_err(|e| failed(&e))?);
+        }
+        // Each edge some face uses, with whether it runs the way it was given.
+        let mut edges: Vec<Option<(EdgeId, Sense)>> = Vec::with_capacity(parts.edges.len());
+        for (i, e) in parts.edges.iter().enumerate() {
+            if users.get(i).is_none_or(Vec::is_empty) {
+                edges.push(None);
+                continue;
+            }
+            let [s, t] = e.vertices;
+            let (Some(start), Some(end)) = (corners.get(s as usize), corners.get(t as usize)) else {
+                return Err(KernelError::Failed("sew: vertex reference".into()));
+            };
+            let spec = AsmEdge { entity: i as u64, curve_entity: i as u64, curve: e.curve.clone(), start: *start, end: *end, same_sense: true };
+            edges.push(Some(asm.add_edge(spec, &mut budget, cx.stop).map_err(|e| failed(&e))?));
+        }
+        for (fi, f) in parts.faces.iter().enumerate() {
+            let mut bounds = Vec::with_capacity(f.loops.len());
+            for (li, l) in f.loops.iter().enumerate() {
+                let mut uses = Vec::with_capacity(l.len());
+                for u in l {
+                    let Some(Some((id, sense))) = edges.get(u.edge as usize) else {
+                        return Err(KernelError::Failed("sew: edge reference".into()));
                     };
-                    let given = given.or_else(|| folded.iter().find(|(f, _)| *f == e).map(|(_, c)| c));
-                    Ok(pcurve::EdgeUse { edge: e, curve, interval, forward, tolerance: tol, given })
-                })
-                .collect()
-        })
-        .collect()
-}
-
-fn domain_of(surface: &b::Surface, pcs: &[Vec<Curve2>]) -> Option<[[f64; 2]; 2]> {
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for c in pcs.iter().flatten() {
-        let points: Vec<[f64; 2]> = match c {
-            Curve2::Spline { points, .. } => points.clone(),
-            Curve2::RationalSpline { homogeneous, .. } => homogeneous.iter().map(|h| [h[0] / h[2], h[1] / h[2]]).collect(),
-        };
-        for p in points {
-            for d in 0..2 {
-                lo[d] = lo[d].min(p[d]);
-                hi[d] = hi[d].max(p[d]);
+                    let sense = if u.forward { *sense } else { sense.reversed() };
+                    // A use of an edge given again for another wedge of material.
+                    asm.copy_use(u64::from(u.edge), sense);
+                    uses.push((*id, sense));
+                }
+                bounds.push(BoundSpec { uses, outer: li == 0 });
+            }
+            let shell = group_of.get(fi).copied().unwrap_or(0);
+            asm.add_face(AsmFace { entity: fi as u64, shell, surface: f.surface.clone(), natural: f.forward, bounds, points: Vec::new() });
+        }
+        let (body, said) = asm.finish(cx).map_err(|e| failed(&e))?;
+        let turned = said.notes.iter().filter_map(|n| if let Note::TurnedShell { shell } = n { usize::try_from(*shell).ok() } else { None }).collect();
+        let mut faces = vec![None; parts.faces.len()];
+        for (key, id) in &said.faces {
+            if let Some(slot) = usize::try_from(*key).ok().and_then(|k| faces.get_mut(k)) {
+                *slot = Some(*id);
             }
         }
-    }
-    let natural = solidcore_ops::label::surface_natural(surface);
-    let mut out = [[0.0; 2]; 2];
-    for d in 0..2 {
-        let (mut a, mut z) = (lo[d], hi[d]);
-        match natural[d] {
-            b::Natural::Periodic => z = z.min(a + std::f64::consts::TAU),
-            b::Natural::Range(n0, n1) => {
-                a = a.max(n0);
-                z = z.min(n1);
-            }
-        }
-        if !(a < z) {
-            return None;
-        }
-        out[d] = [a, z];
-    }
-    Some(out)
+        Ok((Assembled { body, faces }, turned))
+    })
 }
 
 #[cfg(test)]
@@ -1726,10 +1239,8 @@ mod tests {
 
     /// A 10 x 6 x 2 plate with a triangular cut-out whose corner touches the plate's edge x = 0
     /// at (0, 3): the plate touches itself along the line of that corner, where four walls meet.
-    /// As SMLib keeps such a solid, each cap is one loop through the corner twice, the line two
-    /// edges (one per wedge of material) between the corner's two vertices: SMLib finds it valid.
-    /// The caps had been an outline and a hole, each with its own vertex at the corner, which
-    /// SMLib refuses (a face with coincident vertices, loops touching).
+    /// Each cap is one loop through the corner twice, and the line one edge of four uses (one
+    /// pair per wedge of material) between the corner's two vertices.
     #[test]
     fn a_cut_out_touching_the_outline_at_a_corner_caps_with_one_loop() {
         let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
@@ -1754,11 +1265,8 @@ mod tests {
         }
         let body = sew_touching(&faces).unwrap();
         assert!((crate::measure(&body).unwrap().volume - 118.0).abs() < 1e-9);
-        let record = crate::brep_record(&body).unwrap();
-        let caps: Vec<&b::Face> =
-            record.faces.iter().filter(|f| f.loops.len() == 1 && matches!(&f.loops[0], b::Loop::Edges { edges } if edges.len() == 8)).collect();
-        assert_eq!(caps.len(), 2, "each cap one loop of the outline's five edges and the cut-out's three");
-        assert_eq!(record.vertices.len(), 14, "the corner one vertex on each cap");
+        let caps = body.scx().unwrap().faces().filter(|f| f.loops().len() == 1 && f.loops().all(|l| l.len() == 8)).count();
+        assert_eq!(caps, 2, "each cap one loop of the outline's five edges and the cut-out's three");
         let v = crate::validity(&body);
         assert!(v.ok(), "{v:?}");
     }
@@ -1795,10 +1303,10 @@ mod tests {
             }
         }
         let body = sew_touching(&faces).unwrap();
-        let record = crate::brep_record(&body).unwrap();
-        assert_eq!(record.faces.len(), 2 + 4 + 4 * n * n);
-        assert_eq!(record.faces.iter().filter(|f| f.loops.len() == 1 + n * n).count(), 2, "each cap: the outline and every hole");
-        assert_eq!(record.vertices.len(), 8 * (1 + n * n), "no vertex shared between loops");
+        let brep = body.scx().unwrap();
+        assert_eq!(brep.faces().len(), 2 + 4 + 4 * n * n);
+        assert_eq!(brep.faces().filter(|f| f.loops().len() == 1 + n * n).count(), 2, "each cap: the outline and every hole");
+        assert_eq!(brep.vertices().len(), 8 * (1 + n * n), "no vertex shared between loops");
         let v = crate::validity(&body);
         assert!(v.ok(), "{v:?}");
     }

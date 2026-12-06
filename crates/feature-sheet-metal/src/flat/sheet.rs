@@ -7,7 +7,7 @@
 //!
 //! Deviations: none (no upstream counterpart). No recursion.
 use crate::data::{Bend, Datum, Lap};
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 
 use solidcraft_math::prelude::*;
 

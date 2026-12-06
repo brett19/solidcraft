@@ -3,7 +3,7 @@
 //! only agreed options; source services keep their existing ownership.
 
 use egui::{Rect, Sense, Stroke, pos2, vec2};
-use solidcore_record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::drawing_sheet_page::{active_sheet, select_sheet};
 

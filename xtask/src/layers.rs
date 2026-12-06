@@ -42,6 +42,8 @@ impl Class {
 /// prefix.
 pub const TABLE: &[(&str, Class)] = &[
     // SolidCraft's shared maths on plain values: every feature crate's, and no kernel's (cad-values only)
+    // SolidCraft's plain value types, re-exported from the neutral value crate (docs/scx-value-types.md)
+    ("values", Class::Shared),
     ("math", Class::Layer(0)),
     ("geom", Class::Layer(0)),
     ("kernel-services", Class::Layer(0)),
@@ -79,10 +81,10 @@ pub const TABLE: &[(&str, Class)] = &[
     // weld symbols and their drawing, on geom's shapes
     ("feature-weld", Class::Layer(1)),
     // the older wrapper over solidcore, which the adapter still calls for the families not yet on solidcore-ops
-    ("smlib", Class::Layer(1)),
     // STEP (ISO 10303) exchange structure and geometry, no modelling backend
     ("step", Class::Layer(1)),
     ("kernel", Class::Layer(1)),
+    // the scx kernel behind kernel-api (branch scx-prototype): an adapter over the kernel's router
     ("render", Class::Layer(1)),
     // multibody dynamics (rigid bodies, joints, forces, time integration; geom only)
     ("dynamics", Class::Layer(1)),
@@ -159,9 +161,9 @@ pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["kernel-services", "geom"],
     &["gpu", "ui-egui"],
     &["gpu", "mcp"],
-    &["smlib", "kernel"],
     &["step", "kernel"],
     &["kernel", "sketch"],
+    &["kernel"],
     &["io", "exchange"],
     &["cadmpeg", "io"],
     &["kernel", "feature-cell-grid"],
@@ -640,7 +642,7 @@ pub const ADAPTER_LIST: &str = "xtask/kernel-adapter.txt";
 /// The SolidCraft crates that are solidcore's adapter to the kernel interface
 /// (docs/design/kernel-layer.md): only they may depend on solidcore crates beyond
 /// `solidcore-record`.
-pub const ADAPTER_CRATES: &[&str] = &["crates/kernel", "crates/smlib"];
+pub const ADAPTER_CRATES: &[&str] = &["crates/kernel"];
 
 /// The cadmpeg boundary (RFC 0021 §3.2): `crates/cadmpeg` is the one caller of `solidcore-cadir`,
 /// which reads CADIR into B-rep records and writes records into CADIR. That use is the boundary's

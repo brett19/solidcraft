@@ -11,7 +11,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::Write as _;
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Loop2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Seg2, Vec2};
 
 use crate::{IoError, Result};
 

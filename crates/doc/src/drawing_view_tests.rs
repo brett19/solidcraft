@@ -1,5 +1,5 @@
 use serde_json::json;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::*;
 

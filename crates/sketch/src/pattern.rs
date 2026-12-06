@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
+use solidcraft_values::wire::Arr;
 
 use crate::{ConstraintKind, Curve, CurveKind, Sketch, SketchError};
 
@@ -146,6 +147,7 @@ impl SketchPatternRow {
     }
 }
 
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SketchPatternKind {
@@ -159,8 +161,10 @@ pub enum SketchPatternKind {
         reversed: bool,
     },
     Rectangular {
+        #[serde_as(as = "Arr")]
         dir: Vec2,
         #[serde(default)]
+        #[serde_as(as = "Option<Arr>")]
         dir2: Option<Vec2>,
         #[serde(default)]
         direction: Option<String>,

@@ -18,9 +18,9 @@
 use std::f64::consts::PI;
 use std::time::Instant;
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::foreign::{self, Kernel};
 use solidcraft_kernel::{Body, BoolOp, Result};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 /// Relative error a pass allows in volume and area.
 const EXACT: f64 = 1e-9;

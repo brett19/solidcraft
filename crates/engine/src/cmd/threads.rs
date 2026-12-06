@@ -20,7 +20,7 @@ pub(crate) fn series_named(text: &str) -> Option<ThreadItem> {
 
 /// The refusal for a `series` that names no series.
 pub(crate) fn unknown_series(text: &str) -> String {
-    let keys: Vec<String> = kernel_threads::items().into_iter().map(|i| forms::series_key(i.item)).collect();
+    let keys: Vec<String> = ThreadItem::ALL.into_iter().map(forms::series_key).collect();
     format!(
         "unknown thread series `{}`: a series key ({}) or the catalogue's name for one (such as `UNC` or `ISO metric coarse (M)`)",
         super::features::brief(text.trim()),
@@ -60,7 +60,7 @@ pub(crate) fn coarse_pitch_hint(designation: &str) -> Option<String> {
     let number = designation.trim().strip_prefix(['M', 'm'])?.trim();
     // The diameter as typed, to the micrometre.
     let diameter = number.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0 && *d <= 1e4).map(|d| (d * 1000.0).round() / 1000.0)?;
-    let sizes: Vec<String> = kernel_threads::sizes_at(ThreadItem::IsoMetricFine, diameter).into_iter().take(2).collect();
-    let nominal = kernel_threads::find(sizes.first()?).ok()?.nominal;
+    let sizes: Vec<String> = kernel_threads::sizes_at(ThreadItem::IsoMetricFine.scx(), diameter).into_iter().take(2).collect();
+    let nominal = kernel_threads::find(sizes.first()?).ok()?.nominal();
     Some(format!("{nominal} has no coarse ISO pitch: give one, e.g. {}", sizes.join(" or ")))
 }

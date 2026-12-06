@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 
 use serde_json::Value;
 use solidcraft_derive::json;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 

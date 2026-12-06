@@ -4,7 +4,6 @@
 //! "Canonical order"), the order names and picks use, whichever kernel holds the body. No
 //! geometry: a feature reads a face's boundary here, then asks the kernel about each edge.
 
-use crate::Backend;
 
 /// One loop of a face.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,34 +37,3 @@ pub struct TopologyCounts {
     pub vertices: usize,
 }
 
-/// A kernel's reading of its bodies' topology, general to any B-rep kernel.
-pub trait Topologies: Backend {
-    /// How many faces, edges and vertices `body` has.
-    fn topology_counts(&self, body: &Self::Form) -> Result<TopologyCounts, Self::Error>;
-
-    /// Face `face`'s loops in the order the body stores them (for a face of a solid, its outer
-    /// loop first). An error past the faces.
-    fn face_loops(&self, body: &Self::Form, face: usize) -> Result<Vec<FaceLoop>, Self::Error>;
-
-    /// Edge `edge`'s start and end vertices. An error past the edges.
-    fn edge_vertices(&self, body: &Self::Form, edge: usize) -> Result<[usize; 2], Self::Error>;
-
-    /// The faces edge `edge` bounds, each once, in the order of its uses (two for an edge of a
-    /// closed manifold solid, one for a sheet's boundary, none for a wire). An error past the
-    /// edges.
-    fn edge_faces(&self, body: &Self::Form, edge: usize) -> Result<Vec<usize>, Self::Error>;
-
-    /// Face `face`'s edges, each once, in loop order: what a feature walks to read a face's
-    /// boundary.
-    fn face_edges(&self, body: &Self::Form, face: usize) -> Result<Vec<usize>, Self::Error> {
-        let mut out = Vec::new();
-        for l in self.face_loops(body, face)? {
-            for e in l.edges() {
-                if !out.contains(&e) {
-                    out.push(e);
-                }
-            }
-        }
-        Ok(out)
-    }
-}

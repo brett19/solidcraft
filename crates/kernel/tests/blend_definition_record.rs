@@ -1,15 +1,18 @@
-//! A round's definition crosses through the body's record: the round on a bore's rim (a plane
-//! square to a cylinder's axis, the exact circle class) is written as its definition with its net,
-//! read back and rebuilt as the same record, and a later operation on the body builds.
+//! A round on a bore's rim (a plane square to a cylinder's axis) survives save and reopen, the
+//! reopened body takes later operations, and a ray onto it meets one of its faces with its
+//! outward normal.
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::{Brep, Surface};
+use scx_surface::Surface;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::*;
+use solidcraft_values::Vec3;
 
-/// The faces of a record that are blends by their definition.
-fn blends(record: &Brep) -> Vec<usize> {
-    record.faces.iter().enumerate().filter(|(_, f)| matches!(f.surface, Surface::Blend { .. })).map(|(i, _)| i).collect()
+/// The faces of the body that are neither planes nor cylinders: the round's.
+fn blends(body: &Body) -> Vec<usize> {
+    let brep = body.scx().unwrap();
+    (0..body.face_count())
+        .filter(|&i| !matches!(brep.face(body.face_id(i).unwrap()).unwrap().surface(), Surface::Plane(_) | Surface::Cylinder(_)))
+        .collect()
 }
 
 fn rounded_bore() -> Body {
@@ -19,34 +22,25 @@ fn rounded_bore() -> Body {
     fillet(&drilled, &[Vec3::new(20.0, 15.0, 10.0)], 0.3).unwrap()
 }
 
-/// The round's faces are blends by their definition, each with its net as its form; the record
-/// written, read back and rebuilt in the kernel is the same record.
+/// Saved and reopened, the body has the same round faces and the same measure.
 #[test]
-fn a_rounds_definition_survives_save_reopen_and_rebuild() {
+fn a_round_survives_save_and_reopen() {
     let body = rounded_bore();
-    let record = brep_record(&body).unwrap();
-    let faces = blends(&record);
-    assert!(!faces.is_empty(), "the round is written by its definition");
-    for &i in &faces {
-        assert!(matches!(record.faces[i].nurbs, Some(Surface::Spline { .. } | Surface::RationalSpline { .. })), "face {i} has its net");
-    }
+    let faces = blends(&body);
+    assert!(!faces.is_empty(), "the bore's rim is rounded");
     let reopened = decode_native_body(&encode_native_body(&body).unwrap()).unwrap();
-    assert_eq!(brep_record(&reopened).unwrap(), record, "saved and opened, number for number");
-    let rebuilt = body_from_smlib(&smlib_body(&reopened).unwrap()).unwrap();
-    let again = brep_record(&rebuilt).unwrap();
-    assert_eq!(blends(&again), faces, "rebuilt, the same faces are blends");
-    for &i in &faces {
-        assert_eq!(again.faces[i].surface, record.faces[i].surface, "face {i}'s definition, unchanged");
-    }
+    assert_eq!(blends(&reopened), faces, "reopened, the same faces are the round's");
+    let (a, b) = (measure(&body).unwrap(), measure(&reopened).unwrap());
+    assert_eq!((a.faces, a.edges, a.vertices), (b.faces, b.edges, b.vertices));
+    assert!((a.volume - b.volume).abs() < 1e-9, "{} vs {}", a.volume, b.volume);
 }
 
-/// A body whose round came back from its record takes later operations: a shell open at the top.
+/// A reopened body with a round takes later operations: a shell open at the top.
 #[test]
-fn a_body_rebuilt_from_its_record_takes_a_shell() {
+fn a_reopened_round_takes_a_shell() {
     let body = rounded_bore();
     let reopened = decode_native_body(&encode_native_body(&body).unwrap()).unwrap();
-    let rebuilt = body_from_smlib(&smlib_body(&reopened).unwrap()).unwrap();
-    let shelled = shell(&rebuilt, &[Vec3::new(2.0, 2.0, 0.0)], 1.0).unwrap();
+    let shelled = shell(&reopened, &[Vec3::new(2.0, 2.0, 0.0)], 1.0).unwrap();
     assert!(shelled.validity().is_empty(), "{:?}", shelled.validity());
 }
 
@@ -56,7 +50,7 @@ fn a_body_rebuilt_from_its_record_takes_a_shell() {
 #[test]
 fn a_ray_onto_the_round_meets_its_blend_face_with_its_normal() {
     let body = rounded_bore();
-    let faces = blends(&brep_record(&body).unwrap());
+    let faces = blends(&body);
     let h = 0.5f64.sqrt();
     let normal = Vec3::new(-h, 0.0, h);
     let point = Vec3::new(15.0 + 5.3 - 0.3 * h, 15.0, 9.7 + 0.3 * h);

@@ -54,13 +54,13 @@ impl<'a> ThreadIndex<'a> {
 
     /// The engagement of bodies `a` and `b`, when one is a threaded part in a tapped hole of the
     /// other; its `a` is the body with the external thread. The longest, when there are several.
-    pub(super) fn engagement(&self, a: &str, b: &str) -> Option<ThreadEngagement> {
+    pub(super) fn engagement(&self, a: &str, b: &str) -> Result<Option<ThreadEngagement>> {
         let mut best: Option<ThreadEngagement> = None;
         for (outer, inner) in [(a, b), (b, a)] {
             let (Some(screws), Some(holes)) = (self.by_body.get(outer), self.by_body.get(inner)) else { continue };
             for screw in screws.iter().filter(|t| !t.internal) {
                 for hole in holes.iter().filter(|t| t.internal) {
-                    let length = engaged_length(screw, hole);
+                    let length = engaged_length(screw, hole)?;
                     if length > MIN_ENGAGEMENT_MM && best.as_ref().is_none_or(|e| length > e.engagement_length_mm) {
                         best = Some(ThreadEngagement {
                             a: outer.to_string(),
@@ -72,44 +72,54 @@ impl<'a> ThreadIndex<'a> {
                 }
             }
         }
-        best
+        Ok(best)
     }
 
     /// `items` (pairs of bodies, named by `names`) without the thread engagements when `ignore`;
     /// each engagement found is added to `found` either way.
-    pub(super) fn sift<T>(&self, items: Vec<T>, names: impl Fn(&T) -> (&str, &str), ignore: bool, found: &mut Vec<ThreadEngagement>) -> Vec<T> {
+    pub(super) fn sift<T>(&self, items: Vec<T>, names: impl Fn(&T) -> (&str, &str), ignore: bool, found: &mut Vec<ThreadEngagement>) -> Result<Vec<T>> {
         if self.by_body.is_empty() {
-            return items;
+            return Ok(items);
         }
-        items
-            .into_iter()
-            .filter(|item| {
-                let (a, b) = names(item);
-                match self.engagement(a, b) {
-                    Some(e) => {
-                        found.push(e);
-                        !ignore
+        let mut kept = Vec::with_capacity(items.len());
+        for item in items {
+            let (a, b) = names(&item);
+            match self.engagement(a, b)? {
+                Some(e) => {
+                    found.push(e);
+                    if !ignore {
+                        kept.push(item);
                     }
-                    None => true,
                 }
-            })
-            .collect()
+                None => kept.push(item),
+            }
+        }
+        Ok(kept)
     }
 }
 
 /// How far an external thread `screw` and an internal thread `hole` overlap along their axis:
-/// 0 when they are not the same thread, or not on one axis.
-fn engaged_length(screw: &ThreadInfo, hole: &ThreadInfo) -> f64 {
+/// 0 when they are not the same thread, or not on one axis; an error for a thread whose axis
+/// is not finite.
+fn engaged_length(screw: &ThreadInfo, hole: &ThreadInfo) -> Result<f64> {
     let same = screw.series == hole.series
         && screw.hand == hole.hand
         && screw.starts == hole.starts
         && (screw.major_diameter - hole.major_diameter).abs() <= SIZE_TOL
         && (screw.pitch - hole.pitch).abs() <= SIZE_TOL;
     if !same {
-        return 0.0;
+        return Ok(0.0);
     }
-    let axis = |t: &ThreadInfo| -> ([f64; 3], [f64; 3], (f64, f64)) { (t.axis_point.into(), t.axis.vec().into(), (t.start, t.end)) };
-    solidcraft_kernel::coaxial_overlap(axis(screw), axis(hole), AXIS_DISTANCE_TOL, AXIS_ANGLE_TOL)
+    let axis = |t: &ThreadInfo| {
+        let (p, d) = (t.axis_point, t.axis.vec());
+        scx_bodyq::AxisSpan {
+            origin: scx_num::vector3d::Point3::new(p.x, p.y, p.z),
+            dir: scx_num::vector3d::Vec3::new(d.x, d.y, d.z),
+            span: (t.start, t.end),
+        }
+    };
+    solidcraft_kernel::coaxial_overlap(&axis(screw), &axis(hole), AXIS_DISTANCE_TOL, AXIS_ANGLE_TOL)
+        .map_err(|e| crate::EngineError::Other(format!("thread engagement of `{}`: {e}", screw.designation)))
 }
 
 #[cfg(test)]

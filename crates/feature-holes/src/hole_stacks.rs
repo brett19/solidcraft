@@ -8,9 +8,9 @@
 //! partial walls of one radius and extent whose openings face each other across a gap are the
 //! ends of an obround slot; a countersink or a chamfer that opens out of a wall's end is a
 //! coaxial `Cone` face whose narrow rim is the wall's own circle, and the wall's extent runs on
-//! through it. Axes, radii and rims come from the faces' analytic data, extents from the faces'
-//! `v` domains held to the `v` their loops' pcurves' control points bound (the height along the
-//! axis, the analytic surfaces' own parameter), the rest from
+//! through it. Axes, radii and rims come from the faces' analytic data, extents from the `v`
+//! their loops' pcurves reach (the height along the axis, the analytic surfaces' own
+//! parameter), the rest from
 //! the boundary edges' evaluated ends and middles. Nothing here meshes the body, and no `u`
 //! parameter or edge interval value is read for its own meaning: an interval only says where
 //! an edge's points are.
@@ -31,9 +31,12 @@
 
 use std::collections::BTreeMap;
 
-use cad_values::Vec3;
-use solidcore_record::brep::{Brep, Curve, Curve2, Face, Frame, Loop, Shell, Surface};
+use scx_brep::{Brep, EdgeId, EdgeShape, Face, FaceSide, UseGeom};
+use scx_curve::Curve;
+use scx_num::frame::{Frame, Sense};
+use scx_surface::Surface;
 use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 pub use crate::hole_stacks_data::{Layer, Lone, Slot, Stack, Stacks};
 use crate::{Refused, Result};
@@ -125,34 +128,13 @@ pub fn edge_points(curve: Option<&Curve>, interval: [f64; 2]) -> Option<([Vec3; 
     (a.is_finite() && b.is_finite() && mid.is_finite()).then_some(([a, b], mid))
 }
 
-/// Whether a face's material lies outside its surface: its shell then reads it against the
-/// natural normal, which points away from the axis of a cylinder or cone.
-fn material_outside(forward: Option<bool>) -> bool {
-    forward == Some(false)
-}
-
-/// Each face's side as its label reads it: whether its shell uses the face along the natural
-/// normal of its surface. A shell's `forward` is about the face's NURBS form, and a mirrored
-/// body's form runs against its label, so it is turned to the label's. A face in no shell, or
-/// whose form does not evaluate, has no known side.
-fn label_forward(record: &Brep) -> Vec<Option<bool>> {
-    let mut forward = vec![None; record.faces.len()];
-    for shell in &record.shells {
-        if let Shell::Faces { faces, .. } = shell {
-            for of in faces {
-                if let Some(slot) = forward.get_mut(of.face as usize) {
-                    *slot = Some(of.forward);
-                }
-            }
-        }
-    }
-    for (i, slot) in forward.iter_mut().enumerate() {
-        *slot = match (*slot, solidcraft_kernel::query::face_form_turns(record, i)) {
-            (Some(forward), Some(turns)) => Some(forward != turns),
-            _ => None,
-        };
-    }
-    forward
+/// Whether a face's material lies away from its surface's axis: the side the natural normal
+/// points into faces away from the axis for a forward cylinder or cone and towards it for a
+/// reversed one, and the material is on that side alone.
+fn material_outside(f: Face<'_>, sense: Sense) -> bool {
+    let away = if sense == Sense::Forward { FaceSide::Front } else { FaceSide::Back };
+    let solid = |side: FaceSide| f.shell(side).region().is_solid();
+    solid(away) && !solid(away.other())
 }
 
 /// The bores of one record: every round hole, and every obround slot, with its wall's extent.
@@ -164,27 +146,33 @@ fn label_forward(record: &Brep) -> Vec<Option<bool>> {
 /// # Errors
 /// [`Refused`] with `operation` [`OP`] when the record holds more than [`MAX_FACES`] faces.
 pub fn bores(record: &Brep) -> Result<Vec<Bore>> {
-    if record.faces.len() > MAX_FACES {
+    if record.faces().len() > MAX_FACES {
         return Err(Refused { operation: OP, reason: "a body of more than 20000 faces" });
     }
-    let edges: Vec<Option<([Vec3; 2], Vec3)>> = record.edges.iter().map(|e| edge_points(Some(e.parameters()), e.interval)).collect();
-    let forward = label_forward(record);
+    let edges: BTreeMap<EdgeId, Option<([Vec3; 2], Vec3)>> = record
+        .edges()
+        .map(|e| {
+            let points = match e.shape() {
+                EdgeShape::Curve { curve, interval } => edge_points(Some(curve), [interval.min(), interval.max()]),
+                _ => None,
+            };
+            (e.id(), points)
+        })
+        .collect();
     let mut walls = Vec::new();
     let mut cones = Vec::new();
-    for (f, forward) in record.faces.iter().zip(forward) {
-        match &f.surface {
-            Surface::Cylinder { frame, radius } if material_outside(forward) => {
-                if let Some(w) = wall(f, frame, *radius, &edges) {
+    for f in record.faces() {
+        match f.surface() {
+            Surface::Cylinder(c) if material_outside(f, c.sense()) => {
+                if let Some(w) = wall(f, c.frame(), c.sense(), c.radius().mm(), &edges) {
                     walls.push(w);
                 }
             }
-            Surface::Cone { frame, radius_at_origin, half_angle }
-                if material_outside(forward) && radius_at_origin.is_finite() && half_angle.is_finite() =>
-            {
-                if let Some((point, axis)) = frame_axis(frame)
+            Surface::Cone(c) if material_outside(f, c.sense()) && c.radius().mm().is_finite() && c.half_angle().is_finite() => {
+                if let Some((point, axis)) = frame_axis(c.frame(), c.sense())
                     && let Some(t) = frame_extent(f)
                 {
-                    cones.push(Cone { point, axis, radius_at_origin: *radius_at_origin, half_angle: *half_angle, t });
+                    cones.push(Cone { point, axis, radius_at_origin: c.radius().mm(), half_angle: c.half_angle(), t });
                 }
             }
             _ => {}
@@ -252,28 +240,25 @@ pub fn bores(record: &Brep) -> Result<Vec<Bore>> {
 
 /// The wall of one cylinder face: `None` when it does not close round the axis and is not a
 /// slot's end (two sides on one diameter, with an opening between them).
-fn wall(f: &Face, frame: &Frame, radius: f64, edges: &[Option<([Vec3; 2], Vec3)>]) -> Option<Wall> {
+fn wall(f: Face<'_>, frame: &Frame, sense: Sense, radius: f64, edges: &BTreeMap<EdgeId, Option<([Vec3; 2], Vec3)>>) -> Option<Wall> {
     if !radius.is_finite() || radius <= 0.0 {
         return None;
     }
-    let (point, axis) = frame_axis(frame)?;
+    let (point, axis) = frame_axis(frame, sense)?;
     let t = frame_extent(f)?;
-    let x = Vec3::from(frame.x_axis);
-    let y = Vec3::from(frame.y_axis);
+    let x = vec3(*frame.x());
+    let y = vec3(*frame.y());
     // The edges of the face's loops, each with how many times this face uses it.
-    let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
-    for l in &f.loops {
-        let Loop::Edges { edges } = l else { continue };
-        for u in edges {
-            let n = uses.entry(u.edge as usize).or_insert(0);
-            *n += 1;
-        }
+    let mut uses: BTreeMap<EdgeId, usize> = BTreeMap::new();
+    for u in f.uses() {
+        let n = uses.entry(u.record().edge).or_insert(0);
+        *n += 1;
     }
     let seam = uses.values().any(|n| *n >= 2);
     let mut sides = Vec::new();
     let mut rim = None;
     for (e, n) in &uses {
-        let ([a, b], mid) = edges.get(*e).and_then(|x| x.as_ref())?;
+        let ([a, b], mid) = edges.get(e).and_then(|x| x.as_ref())?;
         let along = (*b - *a).dot(axis);
         let perp = (*b - *a) - axis * along;
         if *n >= 2 {
@@ -311,60 +296,39 @@ fn wall(f: &Face, frame: &Frame, radius: f64, edges: &[Option<([Vec3; 2], Vec3)>
     Some(Wall { point, axis, radius, t, opening: Some(-radial) })
 }
 
-/// The frame's axis: its origin, on the axis, and its unit z.
-pub fn frame_axis(frame: &Frame) -> Option<(Vec3, Vec3)> {
-    let axis = Vec3::from(frame.x_axis).cross(Vec3::from(frame.y_axis)).normalized()?;
-    let point = Vec3::from(frame.origin);
+fn vec3(v: scx_num::vector3d::Vec3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+/// The axis of a cylinder or cone on `frame` with `sense`: the frame's origin, on the axis, and
+/// the unit direction its `v` runs along (the frame's z, reversed for a reversed sense).
+pub fn frame_axis(frame: &Frame, sense: Sense) -> Option<(Vec3, Vec3)> {
+    let axis = vec3(*frame.z()) * sense.sign();
+    let o = frame.origin();
+    let point = Vec3::new(o.x, o.y, o.z);
     (point.is_finite() && axis.is_finite()).then_some((point, axis))
 }
 
-/// The face's extent along its surface's axis: the `v` span of its loops. The `v` domain is a
-/// rectangle around the loops, and a body rebuilt later in a design's timeline can hold it
-/// looser than the face's own boundary, so the loops' pcurves' control points bound it too
-/// (a spline or rational spline lies within its control points' `v`, held inside the domain):
-/// the tighter of the two holds. A face with no loops takes its domain.
-fn frame_extent(f: &Face) -> Option<[f64; 2]> {
-    let (d0, d1) = (f.domain[1][0], f.domain[1][1]);
-    if !(d0.is_finite() && d1.is_finite() && d0 < d1) {
-        return None;
-    }
+/// The face's extent along its surface's axis: the `v` span its loops' pcurves reach (the
+/// height along the axis, the cylinder's and cone's own parameter). `None` for a face with no
+/// loops (its surface has no ends along `v`) or a pcurve whose reach is not found.
+fn frame_extent(f: Face<'_>) -> Option<[f64; 2]> {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
-    // A control point the hull cannot take (not finite, or a weight the convex-hull property
-    // needs positive) leaves the loops' bound to the domain alone.
-    let mut whole = true;
-    for l in &f.loops {
-        let Loop::Edges { edges } = l else { continue };
-        for u in edges {
-            let vs: Vec<Option<f64>> = match &u.pcurve {
-                Curve2::Spline { points, .. } => points.iter().map(|p| Some(p[1])).collect(),
-                Curve2::RationalSpline { homogeneous, .. } => {
-                    homogeneous.iter().map(|h| (h[2].is_finite() && h[2] > 0.0).then(|| h[1] / h[2])).collect()
-                }
-            };
-            for v in vs {
-                let v = match v {
-                    Some(v) if v.is_finite() => v,
-                    _ => {
-                        whole = false;
-                        continue;
-                    }
-                };
-                let v = if v < d0 {
-                    d0
-                } else if v > d1 {
-                    d1
-                } else {
-                    v
-                };
-                lo = lo.min(v);
-                hi = hi.max(v);
+    for u in f.uses() {
+        let (a, b) = match u.geom() {
+            UseGeom::Pcurve { curve, interval } => {
+                let e = curve.extent_over(interval.min(), interval.max(), NEAR)?;
+                (e.min().y, e.max().y)
             }
+            UseGeom::Point(p) => (p.y, p.y),
+        };
+        if !(a.is_finite() && b.is_finite()) {
+            return None;
         }
+        lo = lo.min(a);
+        hi = hi.max(b);
     }
-    // No loops at all, or one the hull cannot bound: the domain is all the face says about
-    // its extent.
-    let (lo, hi) = if whole && lo < hi { (d0.max(lo), d1.min(hi)) } else { (d0, d1) };
     (lo < hi).then_some([lo, hi])
 }
 

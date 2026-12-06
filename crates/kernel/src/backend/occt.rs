@@ -1,3 +1,8 @@
+//! PARKED: not built. This adapter implemented the record-based `Backend`/`Modelling` traits,
+//! which are gone; it crossed bodies as solidcore STEP. No `mod` line includes it, so the
+//! `backend-occt` feature builds nothing. Porting it means implementing `HeldKernel`/`HeldBody`
+//! for OCCT shapes (with `to_scx` through scx's STEP reader).
+//!
 //! Open CASCADE (OCCT)'s adapter to SolidCraft's kernel interface: an opt-in experiment that
 //! shows the interface fits a second kernel (`docs/kernel-support.md`). Only builds with the
 //! `backend-occt` feature have it, and no build we ship turns that on.
@@ -27,12 +32,12 @@ use std::sync::OnceLock;
 use occt_capi::{Boolean, Shape};
 use solidcore_ops::sweep::Curve;
 use solidcore_record::brep::Brep;
-use solidcore_record::{Loop2, Plane, Region2, Vec3};
 use solidcraft_kernel_api::{
     Axis2, Backend, BackendError, BackendId, BoolOp, ChamferSide, Exported, ExtrudeSides, FilletTurn, Modelling, OpKind, Primitive, RevolveSides,
     SplitTool, Support, Taper, TrimKeep,
 };
 use solidcraft_kernel_api::{Helix, PathSpan, PointPath, RailFit, SweepOptions};
+use solidcraft_values::{Loop2, Plane, Region2, Vec3};
 
 use crate::body::Body;
 
@@ -636,17 +641,17 @@ mod tests {
         }
     }
 
-    fn poly(pts: &[(f64, f64)]) -> solidcore_record::Loop2 {
-        solidcore_record::Loop2::polygon(&pts.iter().map(|&(x, y)| solidcore_record::Vec2::new(x, y)).collect::<Vec<_>>())
+    fn poly(pts: &[(f64, f64)]) -> solidcraft_values::Loop2 {
+        solidcraft_values::Loop2::polygon(&pts.iter().map(|&(x, y)| solidcraft_values::Vec2::new(x, y)).collect::<Vec<_>>())
     }
 
-    fn region(outer: solidcore_record::Loop2, holes: Vec<solidcore_record::Loop2>) -> Region2 {
+    fn region(outer: solidcraft_values::Loop2, holes: Vec<solidcraft_values::Loop2>) -> Region2 {
         Region2 { outer, holes }
     }
 
     #[test]
     fn extrusions_match_solidcore_with_the_same_names() {
-        use solidcore_record::{Loop2, Seg2, Vec2};
+        use solidcraft_values::{Loop2, Seg2, Vec2};
         use std::f64::consts::PI;
         let pl = Plane::XY;
         let rect = region(poly(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]), vec![]);
@@ -684,7 +689,7 @@ mod tests {
 
     #[test]
     fn revolutions_match_solidcore_with_the_same_names() {
-        use solidcore_record::Vec2;
+        use solidcraft_values::Vec2;
         use std::f64::consts::{PI, TAU};
         let pl = Plane::XZ;
         let y = Vec2::new(0.0, 1.0);
@@ -702,7 +707,7 @@ mod tests {
 
     #[test]
     fn revolutions_that_join_arcs_match_solidcore_with_the_same_names() {
-        use solidcore_record::{Loop2, Seg2, Vec2};
+        use solidcraft_values::{Loop2, Seg2, Vec2};
         use std::f64::consts::{PI, TAU};
         let pl = Plane::XZ;
         let y = Vec2::new(0.0, 1.0);
@@ -788,7 +793,7 @@ mod tests {
 
     #[test]
     fn two_section_lofts_match_solidcore_with_the_same_names() {
-        use solidcore_record::{Loop2, Vec2};
+        use solidcraft_values::{Loop2, Vec2};
         use std::f64::consts::PI;
         let sq = |h: f64| poly(&[(-h, -h), (h, -h), (h, h), (-h, h)]);
         let up = |z: f64| Plane { origin: v(0.0, 0.0, z), x: v(1.0, 0.0, 0.0), y: v(0.0, 1.0, 0.0) };
@@ -888,7 +893,8 @@ mod tests {
         use crate::route::foreign::{Kernel, fell_back, set_kernel};
         use solidcraft_geom::PlaneGeom as _;
         let square = Region2 { outer: poly(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]), holes: vec![] };
-        let holed = Region2 { outer: square.outer.clone(), holes: vec![solidcore_record::Loop2::circle(solidcore_record::Vec2::new(5.0, 5.0), 2.0)] };
+        let holed =
+            Region2 { outer: square.outer.clone(), holes: vec![solidcraft_values::Loop2::circle(solidcraft_values::Vec2::new(5.0, 5.0), 2.0)] };
         let grade = |b: &Body| {
             let m = crate::measure(b).unwrap();
             (m.area, b.record().faces.len(), b.record().edges.len(), b.is_surface())
@@ -944,7 +950,7 @@ mod tests {
 
     #[test]
     fn lofts_to_a_point_match_solidcore_with_the_same_names() {
-        use solidcore_record::{Loop2, Vec2};
+        use solidcraft_values::{Loop2, Vec2};
         use std::f64::consts::PI;
         let one = |b: crate::Result<Body>| b.map(|b| vec![b]);
         let sq = Loop2::polygon(&[Vec2::new(-2.0, -2.0), Vec2::new(2.0, -2.0), Vec2::new(2.0, 2.0), Vec2::new(-2.0, 2.0)]);

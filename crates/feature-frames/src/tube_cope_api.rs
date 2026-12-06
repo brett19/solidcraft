@@ -3,9 +3,7 @@
 //! (`crate::tube_cope_data`); the refusals are the kernel's, as data.
 
 use crate::tube_cope_data::{Box3, Cope, Fit, Mate, Template, Terminal};
-use cad_values::{Plane, Vec3};
-
-use solidcraft_kernel_api::Backend;
+use solidcraft_values::{Plane, Vec3};
 
 /// Why a mate cannot cope a tube's end.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +52,7 @@ pub enum TemplateRefusal {
 pub struct CopeFailed(pub String);
 
 /// The round-tube copes of one kernel ([`crate::OpKind::TubeCope`]).
-pub trait TubeCopes: Backend {
+pub trait TubeCopes {
     /// The smallest joint sine a cope takes: below it the cut runs too far along the tube.
     const MIN_SINE: f64;
     /// The end of a swept path as a [`Terminal`]: from the section plane there (its normal along

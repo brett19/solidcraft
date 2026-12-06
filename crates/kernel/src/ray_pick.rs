@@ -4,13 +4,11 @@
 //! ([`Body::ray_bounds_entry`], measured once and kept with the body); where only the nearest
 //! hit counts, a ray is fired at its bodies nearest box first and never at a body whose box
 //! starts beyond the nearest hit it has. A body's rays are fired together ([`Body::fire_rays`]:
-//! the search structure of its solidcore form and the record's faces a hit reads are kept with
-//! the body, not made once a ray or a call; the structure is made again only after a ray's solve
-//! changed what it reads), and different bodies on different threads.
+//! and different bodies on different threads.
 
 use std::collections::BTreeMap;
 
-use solidcore_record::Vec3;
+use solidcraft_values::Vec3;
 
 use crate::{Body, KernelError, RayPick, Result};
 

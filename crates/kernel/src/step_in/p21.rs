@@ -1,28 +1,30 @@
-//! The Part 21 parser is `solidcore-record`'s (re-exported by `solidcore-step`); this reads with the kernel's progress watch.
+//! The Part 21 parser is scx's ([`scx_p21`]); this reads with the kernel's progress watch.
 
-pub use solidcore_step::p21::{Entity, Exchange, Param};
+pub use scx_p21::{Exchange, Param};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct Watched(std::sync::Arc<dyn crate::watch::Watch>);
+struct Watched(Option<std::sync::Arc<dyn crate::watch::Watch>>);
 
-impl solidcore_step::p21::Progress for Watched {
-    fn cancelled(&self) -> bool {
-        self.0.cancelled()
+impl scx_p21::Progress for Watched {
+    fn stop(&self) -> bool {
+        self.0.as_ref().is_some_and(|w| w.cancelled())
     }
-    fn progress(&self, stage: &'static str, done: usize, total: usize) {
-        self.0.progress(stage, done, total);
+    fn read(&self, done: usize, total: usize) {
+        if let Some(w) = &self.0 {
+            w.progress("reading", done, total);
+        }
     }
 }
 
 /// The largest STEP text [`parse`] reads, in bytes; `solidcraft_io::limits` keeps it at the
 /// STEP limit in force (Preferences › General › Largest file to open, or `--max-file-size`), so
 /// the parser reads every file the size check let through (#13329).
-static MAX_BYTES: AtomicUsize = AtomicUsize::new(solidcore_step::p21::MAX_BYTES);
+static MAX_BYTES: AtomicUsize = AtomicUsize::new(scx_p21::parse::MAX_BYTES);
 
 /// Read STEP texts of up to `bytes` from now on (never less than the parser's default).
 pub fn set_max_bytes(bytes: usize) {
-    MAX_BYTES.store(bytes.max(solidcore_step::p21::MAX_BYTES), Ordering::Relaxed);
+    MAX_BYTES.store(bytes.max(scx_p21::parse::MAX_BYTES), Ordering::Relaxed);
 }
 
 /// The largest STEP text [`parse`] reads now.
@@ -30,20 +32,19 @@ pub fn max_bytes() -> usize {
     MAX_BYTES.load(Ordering::Relaxed)
 }
 
-/// [`solidcore_step::p21::parse`] under the current [`crate::watch`], up to [`max_bytes`]. It
-/// doesn't check the memory: a valid file is never refused, on opening or when an import reads
-/// its text again on a rebuild. Opening and inserting a file ask [`check_memory`] first, to warn
-/// when it may need more than there is (#15588).
-pub fn parse(text: &str) -> Result<Exchange, String> {
-    let watch = crate::watch::current().map(Watched);
-    let watch = watch.as_ref().map(|w| w as &dyn solidcore_step::p21::Progress);
-    solidcore_step::p21::parse_with_max_bytes(text, watch, max_bytes()).map_err(String::from)
+/// [`scx_p21::parse_with`] under the current [`crate::watch`], up to [`max_bytes`], with what
+/// the parse passed over. It doesn't check the memory: a valid file is never refused, on opening
+/// or when an import reads its text again on a rebuild. Opening and inserting a file ask
+/// [`check_memory`] first, to warn when it may need more than there is (#15588).
+pub fn parse(text: &str) -> Result<scx_p21::Parsed, String> {
+    let watch = Watched(crate::watch::current());
+    scx_p21::parse_with(text, scx_p21::Limits::for_bytes(max_bytes()), &watch).map_err(|e| e.to_string())
 }
 
 /// Whether reading a STEP text of `len` bytes fits in [`memory_to_spare`]: the memory it would
 /// need and what there is when it doesn't (#15588).
-pub fn check_memory(len: usize) -> Result<(), solidcore_step::p21::Error> {
-    solidcore_step::p21::check_memory(len, memory_to_spare())
+pub fn check_memory(len: usize) -> Result<(), scx_p21::P21Error> {
+    scx_p21::check_memory(len, memory_to_spare())
 }
 
 /// The memory a STEP import may take: half of the machine's memory (of a container's limit when
@@ -124,19 +125,19 @@ mod tests {
         let text = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
         assert!(check_memory(text.len()).is_ok());
         let spare = memory_to_spare();
-        let len = spare / solidcore_step::p21::PEAK_PER_BYTE + 1;
+        let len = spare / scx_p21::parse::PEAK_PER_BYTE + 1;
         match check_memory(len) {
             // A machine that reports no memory sets no limit.
             Ok(()) => assert_eq!(spare, usize::MAX),
-            Err(solidcore_step::p21::Error::NeedsMemory { needed, available }) => {
-                assert_eq!((needed, available), (len * solidcore_step::p21::PEAK_PER_BYTE, spare));
+            Err(scx_p21::P21Error::Exhausted(scx_p21::Limit::NeedsMemory { needed, available })) => {
+                assert_eq!((needed, available), (len * scx_p21::parse::PEAK_PER_BYTE, spare));
             }
             Err(other) => panic!("{other}"),
         }
         assert!(parse(text).is_ok());
         let machine = share_of(32 << 30, None);
         for mb in [350usize, 512] {
-            assert!((mb << 20) * solidcore_step::p21::PEAK_PER_BYTE <= machine, "{mb} MB");
+            assert!((mb << 20) * scx_p21::parse::PEAK_PER_BYTE <= machine, "{mb} MB");
         }
     }
 }

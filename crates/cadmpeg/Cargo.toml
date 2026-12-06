@@ -13,14 +13,18 @@ solidcraft-color = { workspace = true }
 solidcraft-doc = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel = { workspace = true }
+solidcraft-values = { workspace = true }
 solidcraft-profile = { workspace = true }
-# CADIR read into B-rep records and records written into CADIR: this crate is solidcore-cadir's one
-# caller (RFC 0021 §3.2), and `cargo xtask layers` lets that use through.
-solidcore-cadir = { workspace = true }
+# CADIR restated as scx's neutral model and read into scx bodies, kept as scx's text records
+# (src/cadir_read.rs).
+scx-brep = { workspace = true }
+scx-cadir = { workspace = true }
+scx-record = { workspace = true }
+scx-step = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 # cadmpeg (Apache-2.0, pure Rust; native and browser builds): the registry decodes and encodes the
-# files, the model is read into records through solidcore-cadir.
+# files, the model is read through scx's CADIR reader.
 # Pinned: its IR and codec APIs change between minor versions. Open formats only: no default
 # features, so cadmpeg's codecs for commercial formats (f3d, sldprt, inventor, catia, creo, nx)
 # and its ShapeManager/ACIS `sat` codec are not compiled in. `step` is the writer we restate through;

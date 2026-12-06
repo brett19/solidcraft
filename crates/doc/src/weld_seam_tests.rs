@@ -6,8 +6,8 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use solidcore_record::Vec3;
-use solidcraft_kernel::{BoolOp, SmlibCheck, box_solid, validity};
+use solidcraft_kernel::{BoolOp, box_solid, validity};
+use solidcraft_values::Vec3;
 
 use super::*;
 use crate::weld_spot::SpotRefusal;
@@ -27,7 +27,7 @@ fn volume(b: &Body) -> f64 {
 /// The record's check, and the kernel's own at its strictest level.
 fn check(b: &Body, what: &str) {
     let v = validity(b);
-    assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "{what}: {v:?}");
+    assert!(v.check.is_ok(), "{what}: {v:?}");
 }
 
 fn close(got: f64, want: f64, what: &str) {

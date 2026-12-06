@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::json;
 use solidcraft_engine::Sel;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_kernel::api::Vec3;
 
 use crate::dialogs::{Kind, face_sel};
 use crate::scenario::Harness;

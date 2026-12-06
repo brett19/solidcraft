@@ -13,7 +13,7 @@ use solidcraft_engine::{
     doc::{IDENTITY, Mat, ModelState},
     sketch::Wire,
 };
-use solidcraft_kernel::api::record::{Plane, Vec3};
+use solidcraft_kernel::api::{Plane, Vec3};
 use solidcraft_kernel::{affine, points};
 
 use crate::ui_kit::BackingTooltipExt;

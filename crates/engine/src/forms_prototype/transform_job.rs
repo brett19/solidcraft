@@ -213,7 +213,7 @@ impl FormTransformJob {
 mod tests {
     use super::*;
     use solidcraft_geom::Vec3Geom;
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
     use std::sync::Arc;
 
     pub(super) fn capped_form() -> (Session, usize) {
@@ -269,9 +269,9 @@ mod tests {
                     .iter()
                     .map(|&id| {
                         let point = solidcraft_kernel::services::form_transform::numeric(
-                            points[id],
-                            center,
-                            source_form.placement.axes,
+                            crate::forms_prototype::xp(points[id]),
+                            crate::forms_prototype::xp(center),
+                            source_form.placement.axes.map(crate::forms_prototype::xv),
                             translation,
                             rotation,
                             scale,

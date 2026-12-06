@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use solidcraft_doc::{Document, FeatureKind, Operation, dir_expr, point_expr};
 use solidcraft_exchange::{Body, Edit, Error, MeshVertex, Options, Point, Snapshot, Tolerance, open};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 /// A `length` × 10 × 5 mm box at the origin, its length the user parameter `L`.
 pub fn box_doc(length: &str) -> Document {

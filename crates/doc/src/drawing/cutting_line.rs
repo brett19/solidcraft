@@ -11,12 +11,13 @@
 //!   tool is extruded from.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::cell::Projection;
 use solidcraft_geom::drawing_view::ProjectedSide;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::validate_plane;
+use solidcraft_values::wire::Arr;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
 
 use super::require;
 use crate::{DocError, Result};
@@ -59,19 +60,23 @@ pub enum ArrowSide {
 
 /// A section view's cutting line, checked: only [`CuttingLine::new`] makes one, and reading one
 /// goes through it.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Stored", into = "Stored")]
 pub struct CuttingLine {
     kind: SectionKind,
+    #[serde_as(as = "Vec<Arr>")]
     points: Vec<Vec2>,
     arrows: ArrowSide,
 }
 
 /// A cutting line as it is saved, before its checks.
+#[serde_with::serde_as]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
     kind: SectionKind,
+    #[serde_as(as = "Vec<Arr>")]
     points: Vec<Vec2>,
     arrows: ArrowSide,
 }

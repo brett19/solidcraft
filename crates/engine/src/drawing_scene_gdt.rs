@@ -19,7 +19,7 @@ use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::gdt::{self, DatumIdentifier, Style};
 use solidcraft_geom::paper::annotate::{ArrowShape, Leader, Terminator};
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::marks::Mark;
 use crate::Session;

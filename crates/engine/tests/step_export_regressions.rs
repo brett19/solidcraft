@@ -49,13 +49,10 @@ fn a_mirrored_cylinder_exports_its_circles_as_circles() {
     let text = step_export(&[body], "test").unwrap_or_else(|e| panic!("export: {e}"));
     assert_eq!(text.matches("=CIRCLE(").count(), 2, "{text}");
     let imp = step_import(&text).unwrap_or_else(|e| panic!("import: {e}"));
-    let circles: Vec<f64> = imp.bodies[0]
-        .body
-        .record()
-        .edges
-        .iter()
-        .filter_map(|e| match e.curve {
-            solidcraft_kernel::api::record::brep::Curve::Circle { radius, .. } => Some(radius),
+    let imported = &imp.bodies[0].body;
+    let circles: Vec<f64> = (0..imported.edge_count())
+        .filter_map(|e| match imported.edge_exact(e) {
+            Some((scx_curve::Curve::Circle(c), _)) => Some(c.radius().mm()),
             _ => None,
         })
         .collect();

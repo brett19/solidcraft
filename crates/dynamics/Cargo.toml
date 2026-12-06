@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+solidcraft-values = { workspace = true }
+serde_with = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 serde = { workspace = true }

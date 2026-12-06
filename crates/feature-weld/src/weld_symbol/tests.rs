@@ -6,7 +6,7 @@
 use std::f64::consts::{FRAC_PI_3, FRAC_PI_4};
 
 use crate::weld_symbol::*;
-use cad_values::{Seg2, Vec2};
+use solidcraft_values::{Seg2, Vec2};
 
 type Point2 = Vec2;
 

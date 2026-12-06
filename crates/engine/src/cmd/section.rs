@@ -3,8 +3,8 @@
 //! each other keep a quarter. It changes no geometry; each change is an undo step of its own.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec3};
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, expr, str_};

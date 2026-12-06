@@ -1,8 +1,7 @@
 //! Chamfered vertices: each picked corner of three straight edges cut off by the plane through
 //! the points its distances along them reach.
 //!
-//! The corners, their points, planes and tools are the kernel's
-//! ([`solidcore_ops::vertex_chamfer::plan`]); here each tool is cut from the body with a boolean,
+//! The corners, their points, planes and tools are scx's (`scx_blend::vertex_chamfers`); here each tool is cut from the body with a boolean,
 //! the material the tool takes is measured and confirmed to be the corner's tetrahedron, and the history is rewritten
 //! over the body alone: the chamfer face is made in place of the corner's three edges, as a
 //! chamfer's face is made in place of its edge.
@@ -10,9 +9,9 @@
 use crate::body::Body;
 use crate::history::{Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side};
 use crate::{KernelError, Result};
-use solidcore_ops::vertex_chamfer::{Corner, CornerEdge, plan};
-use solidcore_record::Vec3;
-use solidcore_record::brep::Curve;
+use scx_blend::{VertexChamfer, VertexCut};
+use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 /// How far from its vertex a pick may lie, as a share of the body's size.
 const REACH: f64 = 1e-3;
@@ -34,31 +33,28 @@ pub fn chamfer_vertices(body: &Body, vertices: &[Vec3], distances: [f64; 3]) -> 
     if vertices.is_empty() {
         return Err(KernelError::Invalid("Vertex Chamfer: pick a vertex".into()));
     }
-    let rec = body.record();
-    let mut corners = Vec::with_capacity(vertices.len());
-    for p in vertices {
-        let pick = [p.x, p.y, p.z];
-        let (vertex, at) = solidcore_ops::datum::nearest_vertex(rec, pick)
-            .map_err(|_| KernelError::Invalid(format!("Vertex Chamfer: no vertex at [{}, {}, {}]", p.x, p.y, p.z)))?;
-        let index = u32::try_from(vertex).map_err(|_| KernelError::Invalid("Vertex Chamfer: no such vertex".into()))?;
-        let mut edges = Vec::new();
-        for (e, edge) in rec.edges.iter().enumerate() {
-            let [a, b] = edge.vertices;
-            if a != index && b != index {
-                continue;
-            }
-            // An edge that closes on itself at the vertex meets it twice, and is no line.
-            let other = if a == index { b } else { a };
-            let far = match edge.curve {
-                Curve::Line { .. } if a != b => rec.vertices.get(other as usize).map(|v| v.point),
-                _ => None,
-            };
-            edges.push(CornerEdge { edge: e, far });
-        }
-        corners.push(Corner { vertex, pick, at, edges, distances });
-    }
+    let brep = body.scx()?;
+    let ids = body.scx_held()?.ids();
     let reach = (body.size() * REACH).max(1e-6);
-    let cuts = plan(&corners, reach).map_err(|r| KernelError::Invalid(format!("Vertex Chamfer: {r}")))?;
+    let mut asks = Vec::with_capacity(vertices.len());
+    for p in vertices {
+        let no_vertex = || KernelError::Invalid(format!("Vertex Chamfer: no vertex at [{}, {}, {}]", p.x, p.y, p.z));
+        if !p.is_finite() {
+            return Err(no_vertex());
+        }
+        let (d, vertex) = brep
+            .vertices()
+            .map(|v| (crate::blend::of_point(v.point()).dist(*p), v.id()))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .ok_or_else(no_vertex)?;
+        if d > reach {
+            return Err(no_vertex());
+        }
+        asks.push(VertexChamfer { vertex, distances });
+    }
+    let cuts = scx_blend::vertex_chamfers(brep, &asks).map_err(|r| KernelError::Invalid(format!("Vertex Chamfer: {r}")))?;
+    // Each cut's edges as the body's indices.
+    let index = |e: scx_brep::EdgeId| ids.edge_index(e).ok_or_else(|| KernelError::Failed("Vertex Chamfer: an edge not in the body".into()));
     let mut done = body.clone();
     let mut composed: Option<History> = None;
     for (k, cut) in cuts.iter().enumerate() {
@@ -68,7 +64,7 @@ pub fn chamfer_vertices(body: &Body, vertices: &[Vec3], distances: [f64; 3]) -> 
             None => (k == 0).then_some(edge),
             Some(h) => h.edges.iter().position(|e| e.origins == [EdgeOrigin::Edge { operand: 0, edge }]),
         };
-        let [a, b, c] = cut.edges;
+        let [a, b, c] = [index(cut.edges[0])?, index(cut.edges[1])?, index(cut.edges[2])?];
         let edges = match (now(a), now(b), now(c)) {
             (Some(a), Some(b), Some(c)) => Some([a, b, c]),
             _ => None,
@@ -92,12 +88,13 @@ pub fn chamfer_vertices(body: &Body, vertices: &[Vec3], distances: [f64; 3]) -> 
 /// against the corner's tetrahedron, the result checked, its history over `body` alone with the chamfer face
 /// made in place of `edges` (the corner's edges in `body`), without a history where they are not
 /// known.
-fn cut_corner(body: &Body, cut: &solidcore_ops::vertex_chamfer::Cut, edges: Option<[usize; 3]>) -> Result<Body> {
+fn cut_corner(body: &Body, cut: &VertexCut, edges: Option<[usize; 3]>) -> Result<Body> {
     let refused = |why: &str| {
-        let [[x, y, z], _, _] = cut.points;
+        let [p, _, _] = cut.points;
+        let (x, y, z) = (p.x, p.y, p.z);
         KernelError::Failed(format!("Vertex Chamfer: the corner cut through [{x}, {y}, {z}] {why}"))
     };
-    let sides: Vec<crate::HalfSpace> = cut.tool.iter().map(|(n, d)| crate::HalfSpace { n: Vec3::from(*n), d: *d }).collect();
+    let sides: Vec<crate::HalfSpace> = cut.tool.iter().map(|(n, d)| crate::HalfSpace { n: crate::blend::of_scx(n.as_vec()), d: *d }).collect();
     let (tool, side_of) = crate::polyhedron::convex_polyhedron_sides(&sides)?;
     // The material the tool takes, measured on its own: the body meets the tool in the corner's
     // tetrahedron alone where the corner is convex with flat faces, in more where other material

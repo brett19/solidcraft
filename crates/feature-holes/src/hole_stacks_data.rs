@@ -1,10 +1,11 @@
 //! Hole stacks as data: the options a hole-stack query takes ([`Options`]) and its answer
 //! ([`Stacks`]): the bores that line up through two or more touching bodies ([`Stack`], its
 //! [`Layer`]s) and the bores in none ([`Lone`]), each with its slot shape ([`Slot`]). Plain data:
-//! the query is the kernel's, through solidcore-ops' `hole_stacks`.
+//! the query is [`crate::ops::hole_stacks`]'s.
 use serde::{Deserialize, Serialize};
+use solidcraft_values::wire::Arr;
 
-use cad_values::Vec3;
+use solidcraft_values::Vec3;
 
 /// What shapes the stacks: the gaps and offsets that hold, and which bores count.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,11 +22,13 @@ pub struct Options {
 }
 
 /// An obround slot's shape across the axis.
+#[serde_with::serde_as]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Slot {
     /// The overall length, end to end, in mm.
     pub length: f64,
     /// The unit direction of the length.
+    #[serde_as(as = "Arr")]
     pub along: Vec3,
 }
 
@@ -43,28 +46,35 @@ pub struct Layer {
 }
 
 /// Bores that line up through two or more touching bodies.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stack {
     /// Unit, from the start into the stack.
+    #[serde_as(as = "Arr")]
     pub axis: Vec3,
     /// The point on the axis the first layer starts at.
+    #[serde_as(as = "Arr")]
     pub start: Vec3,
     /// The clamped thickness, in mm.
     pub grip: f64,
     /// The point on the axis the last layer ends at.
+    #[serde_as(as = "Arr")]
     pub end: Vec3,
     /// The stack's layers, from its start along `axis`.
     pub layers: Vec<Layer>,
 }
 
 /// A bore in no stack.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Lone {
     /// The body, by its index into the records the query took.
     pub body: usize,
     /// The bore's entry point.
+    #[serde_as(as = "Arr")]
     pub at: Vec3,
     /// Unit axis, from the entry point into the bore.
+    #[serde_as(as = "Arr")]
     pub axis: Vec3,
     /// The bore's diameter, in mm.
     pub d: f64,

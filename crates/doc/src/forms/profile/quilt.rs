@@ -1,11 +1,9 @@
 //! Derived guide routing on the native quilt, preserving original rim provenance.
 use super::*;
 use kernel::history::{BodyHistory, EdgeOrigin, History};
-use solidcraft_geom::{
-    brep::eval::CurveEval,
-    tess::{from_kernel, from_kernel3, to_kernel, uv},
-};
-use solidcraft_kernel::api::record::brep;
+use crate::forms::scx_read::{self, Rec, RecEdge};
+use crate::forms::selection_guides::{DisplayGuide, DisplayGuidePoint, mesh_with_guides};
+use crate::kernel::GuidedMesh;
 use solidcraft_kernel::curves::pcurve_eval;
 
 fn unsupported(reason: &str) -> DocError {
@@ -13,18 +11,17 @@ fn unsupported(reason: &str) -> DocError {
 }
 
 struct Atlas<'a> {
-    patch: &'a kernel::Body,
+    rec: Rec<'a>,
     source_edges: Vec<Option<usize>>,
     surfaces: Vec<kernel::FaceGeometry>,
-    domains: Vec<uv::Domain>,
-    starts: Vec<uv::Starts>,
+    domains: Vec<scx_read::Domain>,
 }
 #[derive(Clone, Copy)]
 struct Node {
     face: usize,
     uv: [f64; 2],
     point: Vec3,
-    anchor: Option<kernel::DisplayGuidePoint>,
+    anchor: Option<DisplayGuidePoint>,
 }
 
 #[cfg(test)]
@@ -36,11 +33,11 @@ pub(in crate::forms) fn display(
     rim: &QuiltRim,
     samples: &[Vec<Vec3>],
     tolerance: f64,
-) -> Result<kernel::GuidedMesh> {
+) -> Result<GuidedMesh> {
     display_routed(patch, open, source, edges, rim, samples, tolerance).map(|display| display.sampled)
 }
 pub(super) struct RoutedDisplay {
-    pub sampled: kernel::GuidedMesh,
+    pub sampled: GuidedMesh,
     pub exact: super::super::NativeGuides,
 }
 pub(super) fn display_routed(
@@ -53,7 +50,7 @@ pub(super) fn display_routed(
     tolerance: f64,
 ) -> Result<RoutedDisplay> {
     let (pieces, groups) = route(patch, open, source, edges, rim, samples)?;
-    let mut sampled = patch.mesh_with_guides(&kernel::MeshTolerance::chord(tolerance.min(0.05)), &pieces)?;
+    let mut sampled = mesh_with_guides(patch, &kernel::MeshTolerance::chord(tolerance.min(0.05)), &pieces)?;
     let mut guides = Vec::with_capacity(groups.len());
     for group in &groups {
         let mut curve = Vec::new();
@@ -93,20 +90,19 @@ fn route(
     edges: &[[usize; 2]],
     rim: &QuiltRim,
     samples: &[Vec<Vec3>],
-) -> Result<(Vec<kernel::DisplayGuide>, Vec<Vec<usize>>)> {
+) -> Result<(Vec<DisplayGuide>, Vec<Vec<usize>>)> {
     if edges.len() != samples.len() || patch.face_count() > 64 || edges.len() > 544 {
         return Err(unsupported("guide/chart budget exhausted"));
     }
     let surfaces = (0..patch.face_count()).map(|face| kernel::face_geometry(patch, face)).collect::<kernel::Result<Vec<_>>>()?;
-    let domains: Vec<_> = surfaces.iter().map(|face| uv::domain(&face.surface)).collect();
+    let domains: Vec<_> = surfaces.iter().map(|face| scx_read::domain(&face.surface)).collect();
     if domains.iter().any(|domain| domain.range.iter().any(Option::is_none) || domain.period.iter().any(Option::is_some)) {
         return Err(unsupported("requires bounded nonperiodic native charts"));
     }
-    let starts = surfaces.iter().map(|_| uv::Starts::default()).collect();
     let patch_history = patch.history().ok_or_else(|| unsupported("missing patch rim history over the open source"))?;
     let open_history = open.history().ok_or_else(|| unsupported("missing open rim history over the original source"))?;
     let source_edges = rim_sources(patch, open, source, patch_history, open_history)?;
-    let atlas = Atlas { patch, source_edges, surfaces, domains, starts };
+    let atlas = Atlas { rec: scx_read::rec(patch)?, source_edges, surfaces, domains };
     let mut pieces = Vec::new();
     let mut groups = Vec::with_capacity(edges.len());
     let mut trace_budget = 4096usize;
@@ -162,8 +158,8 @@ pub(in crate::forms) fn rim_sources(
         };
         Ok(*edge)
     };
+    let (patch, open, source) = (scx_read::rec(patch)?, scx_read::rec(open)?, scx_read::rec(source)?);
     patch
-        .record()
         .edges
         .iter()
         .enumerate()
@@ -173,8 +169,8 @@ pub(in crate::forms) fn rim_sources(
             }
             let open_id = origin(patch_history, id)?;
             let source_id = origin(open_history, open_id)?;
-            let middle = open.record().edges.get(open_id).ok_or_else(|| unsupported("missing open rim edge"))?;
-            let original = source.record().edges.get(source_id).ok_or_else(|| unsupported("missing original rim edge"))?;
+            let middle = open.edges.get(open_id).ok_or_else(|| unsupported("missing open rim edge"))?;
+            let original = source.edges.get(source_id).ok_or_else(|| unsupported("missing original rim edge"))?;
             if !retained_parameters(original, middle) || !retained_parameters(middle, edge) {
                 return Err(unsupported("native rim history changed its original intrinsic parameterization"));
             }
@@ -190,7 +186,7 @@ pub(in crate::forms) fn rim_sources(
 /// A division and multiplication convert each coefficient; the fixed relative
 /// eight-epsilon bound covers small native record conversions, independently
 /// of fitting tolerance. It never chooses the edge's identity.
-pub(in crate::forms) fn retained_parameters(original: &brep::Edge, edge: &brep::Edge) -> bool {
+pub(in crate::forms) fn retained_parameters(original: &RecEdge<'_>, edge: &RecEdge<'_>) -> bool {
     if !original.interval.iter().chain(&edge.interval).all(|value| value.is_finite())
         || original.interval[0] >= original.interval[1]
         || edge.interval[0] >= edge.interval[1]
@@ -199,30 +195,30 @@ pub(in crate::forms) fn retained_parameters(original: &brep::Edge, edge: &brep::
     {
         return false;
     }
-    if original.parameters() == edge.parameters() {
+    let (Some(a), Some(b)) = (original.curve, edge.curve) else { return false };
+    if a == b {
         return true;
     }
-    let (brep::Curve::RationalSpline { knots: a_knots, homogeneous: a }, brep::Curve::RationalSpline { knots: b_knots, homogeneous: b }) =
-        (original.parameters(), edge.parameters())
+    let (scx_curve::Curve::Nurbs(a), scx_curve::Curve::Nurbs(b)) = (a, b) else { return false };
+    let (Some(a_points), Some(a_weights), Some(b_points), Some(b_weights)) = (a.weighted_points(), a.weights(), b.weighted_points(), b.weights())
     else {
         return false;
     };
-    a_knots == b_knots
-        && a_knots.iter().all(|value| value.is_finite())
-        && a.len() >= 2
-        && a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| {
-            a[3].is_finite()
-                && a[3] > 0.0
-                && a[3] == b[3]
-                && a[..3]
-                    .iter()
-                    .zip(&b[..3])
-                    .all(|(&a, &b)| a.is_finite() && b.is_finite() && (a - b).abs() <= 8.0 * f64::EPSILON * a.abs().max(b.abs()))
+    a.knots() == b.knots()
+        && a.knots().iter().all(|value| value.is_finite())
+        && a_points.len() >= 2
+        && a_points.len() == b_points.len()
+        && a_weights.len() == a_points.len()
+        && b_weights.len() == b_points.len()
+        && a_points.iter().zip(a_weights).zip(b_points.iter().zip(b_weights)).all(|((a, &aw), (b, &bw))| {
+            aw.is_finite()
+                && aw > 0.0
+                && aw == bw
+                && a.iter().zip(b).all(|(&a, &b)| a.is_finite() && b.is_finite() && (a - b).abs() <= 8.0 * f64::EPSILON * a.abs().max(b.abs()))
         })
 }
 
-fn push(pieces: &mut Vec<kernel::DisplayGuide>, group: &mut Vec<usize>, face: usize, points: Vec<kernel::DisplayGuidePoint>) -> Result<()> {
+fn push(pieces: &mut Vec<DisplayGuide>, group: &mut Vec<usize>, face: usize, points: Vec<DisplayGuidePoint>) -> Result<()> {
     if points.windows(2).all(|pair| pair[0] == pair[1]) {
         return Ok(());
     }
@@ -238,7 +234,7 @@ fn push(pieces: &mut Vec<kernel::DisplayGuide>, group: &mut Vec<usize>, face: us
         return Err(unsupported("routed piece budget exhausted"));
     }
     group.push(pieces.len());
-    pieces.push(kernel::DisplayGuide { face: u32::try_from(face).map_err(|_| unsupported("face index overflow"))?, points });
+    pieces.push(DisplayGuide { face: u32::try_from(face).map_err(|_| unsupported("face index overflow"))?, points });
     Ok(())
 }
 
@@ -246,11 +242,11 @@ impl Atlas<'_> {
     /// Subdivide a derived display path when one sample interval crosses more
     /// than one chart sector. Identity at joins always comes from native edges
     /// or a certified shared native vertex, never from a nearby trim guess.
-    fn trace(&self, a: Node, b: Node, depth: u8, budget: &mut usize, pieces: &mut Vec<kernel::DisplayGuide>, group: &mut Vec<usize>) -> Result<()> {
+    fn trace(&self, a: Node, b: Node, depth: u8, budget: &mut usize, pieces: &mut Vec<DisplayGuide>, group: &mut Vec<usize>) -> Result<()> {
         if a.face == b.face {
             return push(pieces, group, a.face, vec![self.station(a)?, self.station(b)?]);
         }
-        let record = self.patch.record();
+        let record = &self.rec;
         let adjacent = record
             .edges
             .iter()
@@ -258,7 +254,7 @@ impl Atlas<'_> {
             .count();
         if adjacent == 1 {
             if let Ok((edge, parameter)) = self.transition(a, b) {
-                let seam = kernel::DisplayGuidePoint::Edge { edge, parameter };
+                let seam = DisplayGuidePoint::Edge { edge, parameter };
                 push(pieces, group, a.face, vec![self.station(a)?, seam])?;
                 return push(pieces, group, b.face, vec![seam, self.station(b)?]);
             }
@@ -294,15 +290,12 @@ impl Atlas<'_> {
         self.trace(a, middle, depth + 1, budget, pieces, group)?;
         self.trace(middle, b, depth + 1, budget, pieces, group)
     }
-    fn vertex_transition(&self, a: Node, b: Node) -> Result<Option<(kernel::DisplayGuidePoint, kernel::DisplayGuidePoint)>> {
-        let record = self.patch.record();
+    fn vertex_transition(&self, a: Node, b: Node) -> Result<Option<(DisplayGuidePoint, DisplayGuidePoint)>> {
+        let record = &self.rec;
         let vertices = |face: usize| -> Result<std::collections::BTreeSet<u32>> {
             let face = record.faces.get(face).ok_or_else(|| unsupported("missing vertex transition face"))?;
             let mut out = std::collections::BTreeSet::new();
-            for use_ in face.loops.iter().flat_map(|loop_| match loop_ {
-                brep::Loop::Edges { edges } => edges.as_slice(),
-                _ => &[],
-            }) {
+            for use_ in face.loops.iter().flatten() {
                 let edge = record.edges.get(use_.edge as usize).ok_or_else(|| unsupported("missing vertex transition edge"))?;
                 out.extend(edge.vertices);
             }
@@ -312,7 +305,7 @@ impl Atlas<'_> {
         let common: Vec<_> = left.intersection(&right).copied().collect();
         let [vertex] = common.as_slice() else { return Ok(None) };
         let native = record.vertices.get(*vertex as usize).ok_or_else(|| unsupported("missing transition vertex"))?;
-        let point = Vec3::new(native.point[0], native.point[1], native.point[2]);
+        let point = Vec3::new(native[0], native[1], native[2]);
         let (left, right, query) = self.transition_feet(a, b)?;
         let bound = 16.0 * f64::EPSILON.sqrt() * a.point.dist(b.point) + 4.0 * self.rounding(left)?.max(self.rounding(right)?);
         if left.point.dist(point) > bound || right.point.dist(point) > bound || left.point.dist(right.point) > bound {
@@ -331,22 +324,19 @@ impl Atlas<'_> {
         }
         Ok(Some((self.vertex_station(a.face, *vertex)?, self.vertex_station(b.face, *vertex)?)))
     }
-    fn vertex_station(&self, face: usize, vertex: u32) -> Result<kernel::DisplayGuidePoint> {
-        let record = self.patch.record();
+    fn vertex_station(&self, face: usize, vertex: u32) -> Result<DisplayGuidePoint> {
+        let record = &self.rec;
         let source = record.vertices.get(vertex as usize).ok_or_else(|| unsupported("missing canonical transition vertex"))?;
-        let point = Vec3::new(source.point[0], source.point[1], source.point[2]);
+        let point = Vec3::new(source[0], source[1], source[2]);
         let face_record = record.faces.get(face).ok_or_else(|| unsupported("missing transition vertex face"))?;
         let mut candidates = Vec::new();
-        for use_ in face_record.loops.iter().flat_map(|loop_| match loop_ {
-            brep::Loop::Edges { edges } => edges.as_slice(),
-            _ => &[],
-        }) {
+        for use_ in face_record.loops.iter().flatten() {
             let edge = record.edges.get(use_.edge as usize).ok_or_else(|| unsupported("missing incident transition edge"))?;
             for (endpoint, &id) in edge.vertices.iter().enumerate() {
                 if id == vertex {
                     let parameter = edge.interval[endpoint];
-                    let uv = pcurve_eval(&use_.pcurve, parameter).ok_or_else(|| unsupported("transition vertex pcurve failed"))?;
-                    candidates.push((uv, kernel::DisplayGuidePoint::Edge { edge: use_.edge, parameter }));
+                    let uv = use_.pcurve.and_then(|c| pcurve_eval(c, parameter)).ok_or_else(|| unsupported("transition vertex pcurve failed"))?;
+                    candidates.push((uv, DisplayGuidePoint::Edge { edge: use_.edge, parameter }));
                 }
             }
         }
@@ -355,7 +345,7 @@ impl Atlas<'_> {
             return Err(unsupported("transition vertex has ambiguous chart coordinates"));
         }
         let surface = self.surfaces.get(face).ok_or_else(|| unsupported("missing transition vertex chart"))?;
-        let node = Node { face, uv, point: from_kernel(surface.surface.eval(uv[0], uv[1]).0), anchor: Some(station) };
+        let node = Node { face, uv, point: scx_read::surface_point(&surface.surface, uv[0], uv[1]), anchor: Some(station) };
         if node.point.dist(point) > self.rounding(node)? {
             return Err(unsupported("transition vertex pcurve disagrees with its canonical position"));
         }
@@ -381,12 +371,13 @@ impl Atlas<'_> {
     /// All incident guides reuse the immutable logical control's ORIGINAL rim
     /// parameter. Projecting its world position back through a chart would lose
     /// this identity by a rounding step and create conflicting fixed UV nodes.
-    fn fixed_station(&self, source: &kernel::Body, rim: &QuiltRim, control: usize) -> Result<Option<kernel::DisplayGuidePoint>> {
+    fn fixed_station(&self, source: &kernel::Body, rim: &QuiltRim, control: usize) -> Result<Option<DisplayGuidePoint>> {
         let Some(&fraction) = rim.coordinates.get(&control) else { return Ok(None) };
         let coordinate = rim.support.coordinate(fraction)?;
         let (source_id, parameter) = rim.support.original_parameter(&coordinate)?;
-        let original = source.record().edges.get(source_id).ok_or_else(|| unsupported("missing fixed control source curve"))?;
-        let record = self.patch.record();
+        let source = scx_read::rec(source)?;
+        let original = source.edges.get(source_id).ok_or_else(|| unsupported("missing fixed control source curve"))?;
+        let record = &self.rec;
         let mut candidates = Vec::new();
         for (id, edge) in record
             .edges
@@ -400,46 +391,30 @@ impl Atlas<'_> {
         }
         let &(first, parameter) = candidates.first().ok_or_else(|| unsupported("fixed control has no original native rim interval"))?;
         if candidates.len() > 1 {
-            let vertex = |id: usize, t| -> Option<u32> {
-                let edge = record.edges.get(id)?;
-                if t == edge.interval[0] {
-                    Some(edge.vertices[0])
-                } else if t == edge.interval[1] {
-                    Some(edge.vertices[1])
-                } else {
-                    None
-                }
-            };
+            let vertex = |id: usize, t| -> Option<u32> { record.edges.get(id)?.vertex_at(t) };
             let first_vertex = vertex(first, parameter).ok_or_else(|| unsupported("fixed control has ambiguous native rim intervals"))?;
             if candidates.iter().any(|&(id, t)| vertex(id, t) != Some(first_vertex)) {
                 return Err(unsupported("fixed control intervals do not share its original native vertex"));
             }
         }
-        Ok(Some(kernel::DisplayGuidePoint::Edge { edge: u32::try_from(first).map_err(|_| unsupported("edge index overflow"))?, parameter }))
+        Ok(Some(DisplayGuidePoint::Edge { edge: u32::try_from(first).map_err(|_| unsupported("edge index overflow"))?, parameter }))
     }
-    fn anchored(&self, point: Vec3, anchor: kernel::DisplayGuidePoint) -> Result<Node> {
-        let kernel::DisplayGuidePoint::Edge { edge, parameter } = anchor else {
+    fn anchored(&self, point: Vec3, anchor: DisplayGuidePoint) -> Result<Node> {
+        let DisplayGuidePoint::Edge { edge, parameter } = anchor else {
             return Err(unsupported("fixed control anchor requires a native edge"));
         };
-        let native = self.patch.record().edges.get(edge as usize).ok_or_else(|| unsupported("missing anchored edge"))?;
+        let native = self.rec.edges.get(edge as usize).ok_or_else(|| unsupported("missing anchored edge"))?;
         let [use_] = native.uses.as_slice() else { return Err(unsupported("fixed rim anchor requires one outer face")) };
         let face = use_.face as usize;
-        let record = self.patch.record().faces.get(face).ok_or_else(|| unsupported("missing anchored face"))?;
-        let mut uses = record
-            .loops
-            .iter()
-            .flat_map(|loop_| match loop_ {
-                brep::Loop::Edges { edges } => edges.as_slice(),
-                _ => &[],
-            })
-            .filter(|use_| use_.edge == edge);
+        let record = self.rec.faces.get(face).ok_or_else(|| unsupported("missing anchored face"))?;
+        let mut uses = record.loops.iter().flatten().filter(|use_| use_.edge == edge);
         let use_ = uses.next().ok_or_else(|| unsupported("missing anchored pcurve"))?;
         if uses.next().is_some() {
             return Err(unsupported("ambiguous anchored pcurve"));
         }
-        let uv = pcurve_eval(&use_.pcurve, parameter).ok_or_else(|| unsupported("anchored pcurve failed"))?;
+        let uv = use_.pcurve.and_then(|c| pcurve_eval(c, parameter)).ok_or_else(|| unsupported("anchored pcurve failed"))?;
         let surface = self.surfaces.get(face).ok_or_else(|| unsupported("missing anchored chart"))?;
-        let on = from_kernel(surface.surface.eval(uv[0], uv[1]).0);
+        let on = scx_read::surface_point(&surface.surface, uv[0], uv[1]);
         let mut node = Node { face, uv, point: on, anchor: Some(anchor) };
         if !point.is_finite() || point.dist(on) > self.rounding(node)? {
             return Err(unsupported("fixed logical control disagrees with its original native rim station"));
@@ -454,10 +429,11 @@ impl Atlas<'_> {
         logical: [usize; 2],
         start: f64,
         span: f64,
-        pieces: &mut Vec<kernel::DisplayGuide>,
+        pieces: &mut Vec<DisplayGuide>,
         group: &mut Vec<usize>,
     ) -> Result<()> {
-        let record = self.patch.record();
+        let record = &self.rec;
+        let source_rec = scx_read::rec(source)?;
         let mut native = Vec::new();
         let mut stations: Vec<(f64, Option<(usize, f64)>)> = rim.stations(logical)?.into_iter().map(|t| (t, None)).collect();
         for (id, edge) in record.edges.iter().enumerate().filter(|(_, edge)| edge.uses.len() == 1) {
@@ -516,8 +492,8 @@ impl Atlas<'_> {
             let edge = record.edges.get(id).ok_or_else(|| unsupported("missing native rim edge"))?;
             let parameter_on_edge = |t, exact: Option<(usize, f64)>| -> Result<f64> {
                 let (original, parameter) = exact.map_or_else(|| coordinate_at(t), Ok)?;
-                let value = original_parameter_on(source, original, parameter, source_id)?;
-                let source_edge = source.record().edges.get(source_id).ok_or_else(|| unsupported("missing exact source rim edge"))?;
+                let value = original_parameter_on(&source_rec, original, parameter, source_id)?;
+                let source_edge = source_rec.edges.get(source_id).ok_or_else(|| unsupported("missing exact source rim edge"))?;
                 rim_parameter(source_edge, value, edge.interval).ok_or_else(|| unsupported(&format!(
                     "rim station escaped its known native interval: logical={logical:?}, arc=[{start:.17e},{span:.17e}], segment=[{low:.17e},{high:.17e}], t={t:.17e}, exact={exact:?}, original={original}, parameter={parameter:.17e}, source={source_id}, native={id}, value={value:.17e}, interval={:?}, source_interval={:?}, source_vertices={:?}",
                     edge.interval,source_edge.interval,source_edge.vertices
@@ -534,8 +510,8 @@ impl Atlas<'_> {
                 group,
                 use_.face as usize,
                 vec![
-                    kernel::DisplayGuidePoint::Edge { edge: edge_id, parameter: a },
-                    kernel::DisplayGuidePoint::Edge { edge: edge_id, parameter: b },
+                    DisplayGuidePoint::Edge { edge: edge_id, parameter: a },
+                    DisplayGuidePoint::Edge { edge: edge_id, parameter: b },
                 ],
             )?;
         }
@@ -544,10 +520,9 @@ impl Atlas<'_> {
     fn project(&self, face: usize, point: Vec3, hint: Option<[f64; 2]>) -> Result<Node> {
         let geometry = self.surfaces.get(face).ok_or_else(|| unsupported("missing native chart"))?;
         let domain = self.domains.get(face).ok_or_else(|| unsupported("missing native chart domain"))?;
-        let starts = self.starts.get(face).ok_or_else(|| unsupported("missing native projection starts"))?;
-        let parameters = uv::project_with(&geometry.surface, domain, starts, to_kernel(point), hint, f64::INFINITY)
-            .ok_or_else(|| unsupported("chart projection failed"))?;
-        let point = from_kernel(geometry.surface.eval(parameters[0], parameters[1]).0);
+        let _ = domain;
+        let parameters = scx_read::project(&geometry.surface, point, hint, f64::INFINITY).ok_or_else(|| unsupported("chart projection failed"))?;
+        let point = scx_read::surface_point(&geometry.surface, parameters[0], parameters[1]);
         if !point.is_finite() {
             return Err(unsupported("chart projection was nonfinite"));
         }
@@ -556,7 +531,7 @@ impl Atlas<'_> {
     fn rounding(&self, node: Node) -> Result<f64> {
         let geometry = self.surfaces.get(node.face).ok_or_else(|| unsupported("missing chart"))?;
         let domain = self.domains.get(node.face).ok_or_else(|| unsupported("missing domain"))?;
-        let (_, du, dv) = geometry.surface.derivs(node.uv[0], node.uv[1]).map(from_kernel3).ok_or_else(|| unsupported("chart derivatives failed"))?;
+        let (_, du, dv) = scx_read::surface_derivs(&geometry.surface, node.uv[0], node.uv[1]).ok_or_else(|| unsupported("chart derivatives failed"))?;
         let scale = [0, 1].map(|d| domain.range[d].map_or(node.uv[d].abs(), |(a, b)| a.abs().max(b.abs()).max(b - a)));
         let rounding = 1024.0 * f64::EPSILON * (node.point.len() + du.len() * scale[0] + dv.len() * scale[1]);
         if !rounding.is_finite() || !du.is_finite() || !dv.is_finite() {
@@ -575,22 +550,14 @@ impl Atlas<'_> {
         }
         let first = *candidates.first().ok_or_else(|| unsupported("guide station has no roundoff-qualified chart owner"))?;
         if candidates.len() > 1 {
-            let kernel::DisplayGuidePoint::Edge { edge, parameter } = self.station(first)? else {
+            let DisplayGuidePoint::Edge { edge, parameter } = self.station(first)? else {
                 return Err(unsupported("coincident charts do not have one topological boundary station"));
             };
-            let record = self.patch.record();
+            let record = &self.rec;
             let first_edge = record.edges.get(edge as usize).ok_or_else(|| unsupported("missing shared station edge"))?;
-            let vertex = |edge: &brep::Edge, t| {
-                if t == edge.interval[0] {
-                    Some(edge.vertices[0])
-                } else if t == edge.interval[1] {
-                    Some(edge.vertices[1])
-                } else {
-                    None
-                }
-            };
+            let vertex = |edge: &RecEdge<'_>, t| edge.vertex_at(t);
             for &candidate in candidates.iter().skip(1) {
-                let kernel::DisplayGuidePoint::Edge { edge: other, parameter: t } = self.station(candidate)? else {
+                let DisplayGuidePoint::Edge { edge: other, parameter: t } = self.station(candidate)? else {
                     return Err(unsupported("overlapping chart interiors do not establish an owner"));
                 };
                 let other_edge = record.edges.get(other as usize).ok_or_else(|| unsupported("missing coincident station edge"))?;
@@ -604,23 +571,20 @@ impl Atlas<'_> {
         }
         Ok(first)
     }
-    fn station(&self, node: Node) -> Result<kernel::DisplayGuidePoint> {
+    fn station(&self, node: Node) -> Result<DisplayGuidePoint> {
         if let Some(anchor) = node.anchor {
             return Ok(anchor);
         }
-        let face = self.patch.record().faces.get(node.face).ok_or_else(|| unsupported("missing face record"))?;
-        let [brep::Loop::Edges { edges }] = face.loops.as_slice() else { return Err(unsupported("requires one chart loop")) };
+        let face = self.rec.faces.get(node.face).ok_or_else(|| unsupported("missing face record"))?;
+        let [edges] = face.loops.as_slice() else { return Err(unsupported("requires one chart loop")) };
         let mut boundary = Vec::new();
         for use_ in edges {
-            let parameter = edge_parameter(&use_.pcurve, node.uv)?;
-            let edge = self.patch.record().edges.get(use_.edge as usize).ok_or_else(|| unsupported("missing edge record"))?;
+            let edge = self.rec.edges.get(use_.edge as usize).ok_or_else(|| unsupported("missing edge record"))?;
+            let parameter = edge_parameter(use_.pcurve, edge.interval, node.uv)?;
             if parameter < edge.interval[0] || parameter > edge.interval[1] {
                 continue;
             }
-            let on = CurveEval::new(edge.parameters())
-                .map_err(|error| unsupported(&error.to_string()))?
-                .point(parameter)
-                .ok_or_else(|| unsupported("edge does not evaluate"))?;
+            let on = edge.curve.and_then(|c| scx_read::curve_point(c, parameter)).ok_or_else(|| unsupported("edge does not evaluate"))?;
             if on.dist(node.point) <= self.rounding(node)? {
                 boundary.push((use_.edge, parameter));
             }
@@ -629,28 +593,20 @@ impl Atlas<'_> {
             // At a true corner several uses share the same native vertex. The
             // fixed prefix uses that vertex's exact point on every incident face.
             for &(other, t) in boundary.iter().skip(1) {
-                let record = self.patch.record();
+                let record = &self.rec;
                 let a = record.edges.get(edge as usize).ok_or_else(|| unsupported("missing edge"))?;
                 let b = record.edges.get(other as usize).ok_or_else(|| unsupported("missing edge"))?;
-                let vertex = |edge: &brep::Edge, t| {
-                    if t == edge.interval[0] {
-                        Some(edge.vertices[0])
-                    } else if t == edge.interval[1] {
-                        Some(edge.vertices[1])
-                    } else {
-                        None
-                    }
-                };
+                let vertex = |edge: &RecEdge<'_>, t| edge.vertex_at(t);
                 if vertex(a, parameter).is_none() || vertex(a, parameter) != vertex(b, t) {
                     return Err(unsupported("ambiguous boundary station"));
                 }
             }
-            return Ok(kernel::DisplayGuidePoint::Edge { edge, parameter });
+            return Ok(DisplayGuidePoint::Edge { edge, parameter });
         }
-        Ok(kernel::DisplayGuidePoint::Surface(node.uv))
+        Ok(DisplayGuidePoint::Surface(node.uv))
     }
     fn transition(&self, a: Node, b: Node) -> Result<(u32, f64)> {
-        let record = self.patch.record();
+        let record = &self.rec;
         let adjacent: Vec<_> = record
             .edges
             .iter()
@@ -660,16 +616,9 @@ impl Atlas<'_> {
             })
             .collect();
         let [(edge_id, edge)] = adjacent.as_slice() else { return Err(unsupported("chart transition does not have one exact shared edge")) };
-        let use_for = |face: usize| -> Result<&brep::OrientedEdge> {
+        let use_for = |face: usize| -> Result<&scx_read::RecUse<'_>> {
             let face = record.faces.get(face).ok_or_else(|| unsupported("missing transition face"))?;
-            let mut uses = face
-                .loops
-                .iter()
-                .flat_map(|loop_| match loop_ {
-                    brep::Loop::Edges { edges } => edges.as_slice(),
-                    _ => &[],
-                })
-                .filter(|use_| use_.edge as usize == *edge_id);
+            let mut uses = face.loops.iter().flatten().filter(|use_| use_.edge as usize == *edge_id);
             let use_ = uses.next().ok_or_else(|| unsupported("missing transition pcurve"))?;
             if uses.next().is_some() {
                 return Err(unsupported("ambiguous transition pcurve"));
@@ -678,12 +627,9 @@ impl Atlas<'_> {
         };
         let (left_use, right_use) = (use_for(a.face)?, use_for(b.face)?);
         let (left, right, _) = self.transition_feet(a, b)?;
-        let (lp, rp) = (edge_parameter(&left_use.pcurve, left.uv)?, edge_parameter(&right_use.pcurve, right.uv)?);
+        let (lp, rp) = (edge_parameter(left_use.pcurve, edge.interval, left.uv)?, edge_parameter(right_use.pcurve, edge.interval, right.uv)?);
         let parameter = (0.5 * lp + 0.5 * rp).clamp(edge.interval[0], edge.interval[1]);
-        let point = CurveEval::new(edge.parameters())
-            .map_err(|error| unsupported(&error.to_string()))?
-            .point(parameter)
-            .ok_or_else(|| unsupported("transition curve failed"))?;
+        let point = edge.curve.and_then(|c| scx_read::curve_point(c, parameter)).ok_or_else(|| unsupported("transition curve failed"))?;
         let objective_rounding = 16.0 * f64::EPSILON.sqrt() * a.point.dist(b.point) + 4.0 * self.rounding(left)?.max(self.rounding(right)?);
         if left.point.dist(right.point) > objective_rounding
             || left.point.dist(point) > objective_rounding
@@ -692,9 +638,9 @@ impl Atlas<'_> {
             return Err(unsupported("projection transition does not approach its known shared edge continuously"));
         }
         for (face, use_) in [(a.face, left_use), (b.face, right_use)] {
-            let parameters = pcurve_eval(&use_.pcurve, parameter).ok_or_else(|| unsupported("transition pcurve failed"))?;
+            let parameters = use_.pcurve.and_then(|c| pcurve_eval(c, parameter)).ok_or_else(|| unsupported("transition pcurve failed"))?;
             let geometry = self.surfaces.get(face).ok_or_else(|| unsupported("missing transition chart"))?;
-            let candidate = Node { face, uv: parameters, point: from_kernel(geometry.surface.eval(parameters[0], parameters[1]).0), anchor: None };
+            let candidate = Node { face, uv: parameters, point: scx_read::surface_point(&geometry.surface, parameters[0], parameters[1]), anchor: None };
             if candidate.point.dist(point) > self.rounding(candidate)? {
                 return Err(unsupported("exact transition pcurves disagree on the canonical edge station"));
             }
@@ -705,11 +651,10 @@ impl Atlas<'_> {
 
 /// A source corner can have two exact edge-coordinate descriptions. Transfer
 /// only by the original shared vertex ID, never by a nearest world position.
-fn original_parameter_on(source: &kernel::Body, from: usize, parameter: f64, to: usize) -> Result<f64> {
+fn original_parameter_on(record: &Rec<'_>, from: usize, parameter: f64, to: usize) -> Result<f64> {
     if from == to {
         return Ok(parameter);
     }
-    let record = source.record();
     let a = record.edges.get(from).ok_or_else(|| unsupported("missing original corner edge"))?;
     let b = record.edges.get(to).ok_or_else(|| unsupported("missing next original corner edge"))?;
     let vertex = if parameter == a.interval[0] {
@@ -731,7 +676,7 @@ fn original_parameter_on(source: &kernel::Body, from: usize, parameter: f64, to:
 /// The two exact endpoints of one intrinsically closed source edge name the
 /// same original vertex. A split native interval can require the other endpoint
 /// description. No interior parameter, open edge, or nearby value is rewritten.
-pub(in crate::forms) fn rim_parameter(source: &brep::Edge, value: f64, interval: [f64; 2]) -> Option<f64> {
+pub(in crate::forms) fn rim_parameter(source: &RecEdge<'_>, value: f64, interval: [f64; 2]) -> Option<f64> {
     if !value.is_finite() || !interval.iter().all(|value| value.is_finite()) || interval[0] >= interval[1] {
         return None;
     }
@@ -751,20 +696,28 @@ pub(in crate::forms) fn rim_parameter(source: &brep::Edge, value: f64, interval:
     (alternative.is_finite() && (alternative == interval[0] || alternative == interval[1])).then_some(alternative)
 }
 
-/// Coordinate on an already identified linear pcurve. This never chooses an edge.
-fn edge_parameter(curve: &brep::Curve2, point: [f64; 2]) -> Result<f64> {
-    let brep::Curve2::Spline { knots, points } = curve else { return Err(unsupported("requires linear chart pcurves")) };
-    let [a, b] = points.as_slice() else { return Err(unsupported("requires two-point chart pcurves")) };
-    if knots.len() != 4 {
-        return Err(unsupported("requires degree-one pcurves"));
+/// Coordinate on an already identified linear pcurve over the edge's `interval`. This never
+/// chooses an edge.
+fn edge_parameter(curve: Option<&scx_curve::Curve2>, [low, high]: [f64; 2], point: [f64; 2]) -> Result<f64> {
+    let curve = curve.ok_or_else(|| unsupported("requires linear chart pcurves"))?;
+    let linear = match curve {
+        scx_curve::Curve2::Line(_) => true,
+        scx_curve::Curve2::Nurbs(n) => n.degree() == 1 && n.points().len() == 2,
+        _ => false,
+    };
+    if !linear {
+        return Err(unsupported("requires degree-one two-point chart pcurves"));
     }
-    let [low, high] = curve.interval().ok_or_else(|| unsupported("invalid pcurve interval"))?;
-    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    if !low.is_finite() || !high.is_finite() || low >= high {
+        return Err(unsupported("invalid pcurve interval"));
+    }
+    let (a, b) = (curve.point(low), curve.point(high));
+    let [dx, dy] = [b.x - a.x, b.y - a.y];
     let length = dx * dx + dy * dy;
     if !length.is_finite() || length <= 0.0 {
         return Err(unsupported("degenerate pcurve"));
     }
-    let fraction = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length;
+    let fraction = ((point[0] - a.x) * dx + (point[1] - a.y) * dy) / length;
     Ok(if fraction == 0.0 {
         low
     } else if fraction == 1.0 {

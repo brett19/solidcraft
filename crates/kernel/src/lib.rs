@@ -2,13 +2,11 @@
 //!
 //! Everything SolidCraft does with solids goes through this crate: building bodies from planar
 //! regions (extrude, revolve) and primitives, booleans, fillets and chamfers, tessellation,
-//! measurement and STEP export and import. The implementation uses the vendored `solidcore`
-//! kernel (Apache-2.0, `solidcore`) plus our own local operations (edge fillets and
-//! chamfers in `blend.rs`), but no solidcore type appears in the public API, so the kernel can
-//! be replaced without touching the rest of the workspace.
+//! measurement and STEP export and import. The implementation calls the scx kernel directly
+//! ([`scx`]); every B-rep body is one scx holds.
 //!
-//! Every call into the vendored kernel runs under [`guard`]: a panic inside it becomes a
-//! [`KernelError::Internal`] instead of taking the application down.
+//! Kernel work runs under [`guard`]: a panic inside it becomes a [`KernelError::Internal`]
+//! instead of taking the application down.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -16,8 +14,10 @@ mod dome;
 pub mod lip_refusal;
 pub use lip_refusal::LipRefusal;
 pub mod assemble;
-pub mod backend;
 pub mod bead;
+/// The scx kernel: bodies scx holds ([`scx::ScxBody`]) and the operations SolidCraft runs on it.
+pub mod scx;
+pub mod scx_values;
 mod blend;
 mod blend_corner;
 mod blend_smlib;
@@ -45,10 +45,8 @@ mod datum_tests;
 mod delete_face;
 mod distance;
 mod draft_corners;
-pub use solidcore_ops::endpoint_incidence;
+pub use scx_algo::geom::endpoint_incidence;
 mod eval_geometry;
-pub mod exact;
-mod face_flux;
 #[cfg(test)]
 mod face_source_tests;
 mod faces_solid;
@@ -57,13 +55,11 @@ mod fair;
 mod fill;
 #[cfg(test)]
 mod fillet_setback_tests;
-mod form_cell;
 pub mod rigor;
-pub use solidcore_ops::form_curves;
+pub use scx_forms::curves as form_curves;
 mod freeform;
 pub mod fuzz;
 mod heal;
-mod held;
 mod helix;
 pub mod history;
 pub mod hlr;
@@ -99,7 +95,6 @@ mod issue_851_tests;
 mod issue_871_tests;
 #[cfg(test)]
 mod join_between_caps_tests;
-pub use solidcore_ops::joint_offset;
 pub mod loft_blend;
 mod loft_centerline;
 #[cfg(test)]
@@ -110,8 +105,6 @@ mod loft_rails_tests;
 #[cfg(test)]
 mod loft_region_tests;
 mod loft_shape;
-#[cfg(feature = "backend-loopback")]
-pub mod loopback;
 mod matchsurf;
 mod measure;
 mod memory;
@@ -159,8 +152,6 @@ pub mod profile;
 pub mod provenance;
 mod ray_pick;
 pub mod record;
-#[cfg(test)]
-mod record_eval_tests;
 mod repair;
 pub mod route;
 #[cfg(test)]
@@ -181,13 +172,12 @@ mod step;
 mod step_in;
 mod step_out;
 mod stitch_split;
+pub mod stop;
 mod surface_extend;
 mod surface_kind;
 mod surface_offset;
 mod surface_replace;
 mod surface_ruled;
-#[cfg(test)]
-mod surface_second_derivative_tests;
 mod surface_trim;
 mod surface_untrim;
 pub mod surfaces;
@@ -197,7 +187,6 @@ mod sweep_path;
 mod sweep_rails_tests;
 mod swept_volume;
 pub use foot_blend::foot_blend_body;
-mod tangent_edge;
 mod text;
 #[cfg(test)]
 mod thin_face_tests;
@@ -216,7 +205,6 @@ mod validity;
 mod vertex_chamfer;
 pub mod watch;
 
-pub use backend::Solidcore;
 pub use blend::BlendFit;
 pub use blend::ChamferSide;
 pub use blend::FilletTurn;
@@ -278,7 +266,6 @@ pub use body::Paint;
 pub use body::PlanStats;
 pub use body::PointClass;
 pub use body::RayPick;
-pub use body::Refusal;
 pub use body::SeamExtreme;
 pub use body::SeamExtremes;
 pub use body::ShapeLimit;
@@ -289,7 +276,6 @@ pub use body::colour_name;
 pub use body::display_tolerance;
 pub use body::placed_mesh;
 pub use body::straight_direction;
-pub use body::{KernelFormMask, KernelForms};
 pub use boundary::Boundary;
 pub use boundary::boundary_patch;
 pub use boundary_network::BoundaryCurve;
@@ -384,13 +370,9 @@ pub use fair::FairOptions;
 pub use fair::FairReport;
 pub use fair::MAX_FAIR_ITERATIONS;
 pub use fair::MAX_FAIR_POINTS;
-pub use fair::fair_bspline_curve;
-pub use fair::fair_bspline_surface;
 pub use fair::fair_curve;
 pub use fair::fair_faces;
 pub use fair::fair_net;
-pub use fair::fair_nurbs_curve;
-pub use fair::fair_nurbs_surface;
 pub use fair::fair_surface;
 pub use fill::PATCH_ANGLE_TOL_DEG;
 pub use fill::PatchReport;
@@ -399,9 +381,6 @@ pub use fill::patch_edges_across;
 pub use fill::patch_edges_crowned;
 pub use fill::patch_edges_report;
 pub use fill::patch_edges_with;
-pub use held::RecordReadSite;
-pub use held::RecordReads;
-pub use held::record_reads;
 pub use helix::MAX_HELIX_TURNS;
 pub use helix::require_unfolded_screw_section;
 pub use helix::sweep_helix_mesh;
@@ -445,13 +424,11 @@ pub use meshbody::MAX_TRIANGLES;
 pub use meshbody::mesh_body;
 pub use meshbody::mesh_body_with_normals;
 pub use meshbody::reduce_mesh;
-pub use native::body_from_smlib;
 pub use native::brep_record;
 pub use native::decode_native_body;
 pub use native::encode_native_body;
 pub use native::native_preview_mesh;
 pub use native::shared_brep_record;
-pub use native::smlib_body;
 pub use offset::with_same_surface;
 pub use offset_curve::FaceOffset;
 pub use offset_curve::OffsetFrom;
@@ -586,42 +563,36 @@ pub use sew::SurfSpec;
 pub use sew::sew;
 pub use sew::sew_touching;
 pub use sew::sew_touching_traced;
-pub use solidcore_ops::MaterialSides;
-pub use solidcore_ops::affine::direction_cosine;
-pub use solidcore_ops::edge_contacts::{EdgeOnFace, FlushEdges, OpenStretch, SideEdges, flush_edges};
-pub use solidcore_ops::error::{DomeRefusal, DomeShape};
-pub use solidcore_ops::measure::ParallelTurnError;
-pub use solidcore_ops::measure::angle_between_deg;
-pub use solidcore_ops::measure::box_max_distance_to_point;
-pub use solidcore_ops::measure::coaxial_overlap;
-pub use solidcore_ops::measure::cone_radius;
-pub use solidcore_ops::measure::directions_aligned;
-pub use solidcore_ops::measure::distance_to_line;
-pub use solidcore_ops::measure::frame_z_deviation;
-pub use solidcore_ops::measure::rigid_pose_delta;
-pub use solidcore_ops::measure::turn_to_parallel;
-pub use solidcore_ops::measure::{Straight, StraightBy};
-pub use solidcore_tess::DisplayGuide;
-pub use solidcore_tess::DisplayGuidePoint;
-pub use solidcore_tess::GuidedMesh;
+pub use scx_bodyq::MaterialSides;
+pub use scx_bodyq::ParallelTurnError;
+pub use scx_bodyq::coaxial_overlap;
+pub use scx_bodyq::turn_to_parallel;
+pub use scx_bodyq::{EdgeOnFace, FlushEdges, OpenStretch, flush_edges};
+pub use scx_bodyq::{Straight, StraightBy};
+pub use scx_local::{DomeRefusal, DomeShape};
+pub use scx_tess::DisplayGuide;
+pub use scx_tess::DisplayGuidePoint;
+
+/// A display mesh whose triangle sides run along the guides ([`Body::mesh_with_guides`]).
+#[derive(Clone, Debug, Default)]
+pub struct GuidedMesh {
+    /// The mesh, each triangle's face by its index in the body.
+    pub mesh: solidcraft_geom::Mesh,
+    /// Each guide's points in the order given: its stations and every mesh node between.
+    pub guides: Vec<Vec<solidcraft_values::Vec3>>,
+}
+
+/// A body's straight edges ([`Body::side_edges`]).
+pub type SideEdges = Vec<scx_bodyq::SideEdge>;
 /// SolidCraft's kernel interface: the trait each kernel's adapter implements, its operations,
 /// inputs and errors.
 pub use solidcraft_kernel_api as api;
-pub use solidcraft_kernel_api::EdgeExact;
-pub use solidcraft_kernel_api::FaceExact;
-pub use solidcraft_smlib::hold_a_kernel;
-pub use solidcraft_smlib::start;
-pub use solidcraft_smlib::stop::Stop;
-/// A limit on the kernel work of a call, in the kernel's checks for a stop (a count of work, the
-/// same on every machine): for work that may go nowhere, stopped rather than left to run.
-pub use solidcraft_smlib::stop::within_polls;
+pub use stop::Stop;
+/// A limit on the kernel work of a call (a count of work, the same on every machine): for work
+/// that may go nowhere, stopped rather than left to run.
+pub use stop::within_polls;
 
 pub use route::runtime::stop_token;
-pub use solidcraft_smlib::trace as smlib_trace;
-/// Solidcore's own profiler, written as JSON Lines (feature `solidcore-profile`): the kernel's
-/// scopes and counted work of the calls this process made.
-#[cfg(feature = "solidcore-profile")]
-pub use solidcraft_smlib::write_kernel_profiles;
 
 pub use rigor::with_rigor;
 pub use route::split_body;
@@ -631,10 +602,6 @@ pub use route::split_faces;
 pub use route::split_faces_where_crossed;
 pub use route::split_faces_with_map;
 pub use route::trim_keep;
-/// [`solidcraft_smlib::profiled`]: each solidcore-ops call's kernel profile, scoped per call
-/// (feature `solidcore-profile`).
-#[cfg(feature = "solidcore-profile")]
-pub use solidcraft_smlib::profiled;
 pub use splitface::face_split_extended;
 pub use splitface::face_split_if_on_face;
 pub use splitface::has_cap_at;
@@ -676,13 +643,13 @@ pub use step_in::records::RecordBody;
 pub use step_in::records::RecordMesh;
 pub use step_in::records::RecordsDigest;
 pub use step_in::records::SharedRecords;
-pub use step_in::records::import_trims;
 pub use step_in::records::records_from_bodies;
 pub use step_in::records::records_import;
 pub use step_in::records::records_import_shared;
 pub use step_in::records::records_import_shared_with_workers;
 pub use step_in::records::records_noted;
 pub use step_in::records::records_text;
+pub use step_in::records::scx_record_text;
 pub use step_in::set_import_store;
 pub use step_in::step_cache_alive;
 pub use step_in::step_import;
@@ -823,10 +790,9 @@ pub use validation::check_kept;
 pub use validation::detach_kept;
 pub use validation::failing_check;
 pub use validation::is_result_only_check_refusal;
+pub use validation::take_check_warnings;
 pub use validation::validating;
-pub use validity::SmlibCheck;
 pub use validity::Validity;
-pub use validity::smlib_dump_dir;
 pub use validity::validity;
 pub use vertex_chamfer::chamfer_vertices;
 
@@ -835,28 +801,21 @@ pub enum KernelError {
     #[error("invalid input: {0}")]
     Invalid(String),
     /// A stored B-rep number failed the coordinate ceiling check.
-    #[error("invalid input: {cause}", cause = solidcore_record::brep::Invalid(BREP_COORDINATE_CEILING))]
+    #[error("invalid input: {BREP_COORDINATE_CEILING}")]
     CoordinateCeiling,
     #[error("the operation failed: {0}")]
     Failed(String),
-    /// A call of the solidcore wrapper that failed, with the wrapper's error kept whole: `call`
-    /// names the step (`SMLib chamfer: operation`), `error` is what the wrapper gave, and `note`
-    /// is what a caller said after it (the tangent chain a blend cannot end at, a hint), empty
-    /// where none did. The same words as [`KernelError::Failed`] of `{call}: {error}{note}`, so
-    /// a caller reads the cause from `error` and never from the words.
-    #[error("the operation failed: {}", wrapper_words(.call, .error, .note))]
-    Wrapper { call: String, error: Box<solidcraft_smlib::Error>, note: String },
     /// A blend or other size too large for the geometry around it (a smaller size may work);
     /// shown like any feature that isn't supported yet.
     #[error("the operation failed: not supported yet: {0}")]
     TooLarge(String),
-    /// The vendored kernel panicked; the model is unchanged.
+    /// The kernel panicked; the model is unchanged.
     #[error("kernel internal error: {0}")]
     Internal(String),
     /// A lip's band that leaves no sound face beside it.
     #[error("the operation failed: raising a band: {0}")]
     Lip(#[from] LipRefusal),
-    /// A repair that has nothing it can do: the part needs none, or SMLib's check fails it for
+    /// A repair that has nothing it can do: the part needs none, or the check fails it for
     /// what the repair does not fix.
     #[error("the operation failed: {0}")]
     Repair(#[from] RepairRefusal),
@@ -868,15 +827,15 @@ pub enum KernelError {
     #[error("the operation failed: {0}")]
     Dome(#[from] DomeRefusal),
     /// An offset (`op`: a thicken, a shell, an offset) whose wall is thicker than a face curves,
-    /// so the face's offset would fold: SMLib's refusal from solidcore's one construction, with the
+    /// so the face's offset would fold: the kernel's refusal, with the
     /// largest wall that works on that side and a point where the fold is proved, where the
     /// kernel names them. The same words as an invalid input.
     #[error("invalid input: {}", fold_words(.op, .largest, .at))]
     WallFolds { op: String, largest: Option<f64>, at: Option<[f64; 3]> },
     /// A datum construction the inputs do not allow (parallel planes, a curve that is not a
-    /// circle, ...), as solidcore-ops states it: the caller words it for the construct asked.
+    /// circle, ...), as scx states it: the caller words it for the construct asked.
     #[error("invalid input: {0}")]
-    Datum(solidcore_ops::datum::DatumRefusal),
+    Datum(crate::datum::DatumRefusal),
 }
 
 /// The words of [`KernelError::WallFolds`] after "invalid input: ". A largest wall that rounds
@@ -897,124 +856,69 @@ pub(crate) fn fold_words(op: &str, largest: &Option<f64>, at: &Option<[f64; 3]>)
     }
 }
 
-/// The words of [`KernelError::Wrapper`] after "the operation failed: ".
-pub(crate) fn wrapper_words(call: &str, error: &solidcraft_smlib::Error, note: &str) -> String {
-    format!("{call}: {error}{note}")
-}
-
 pub type Result<T> = std::result::Result<T, KernelError>;
 
 const BREP_COORDINATE_CEILING: &str = "non-finite or excessive coordinate";
 
-/// Most guide rails a loft takes. solidcore states the same limit (`solidcore::sweep::loft_rails`);
-/// the kernel does not depend on solidcore, so the number is repeated here.
+/// Most guide rails a loft takes.
 pub const MAX_LOFT_RAILS: usize = 16;
 
-/// The mesher's error as the kernel's: the same words.
-impl From<solidcore_tess::TessError> for KernelError {
-    fn from(e: solidcore_tess::TessError) -> KernelError {
+/// The mesher's error as the kernel's.
+impl From<scx_tess::TessError> for KernelError {
+    fn from(e: scx_tess::TessError) -> KernelError {
         match e {
-            solidcore_tess::TessError::Invalid(m) => KernelError::Invalid(m),
-            solidcore_tess::TessError::Failed(m) => KernelError::Failed(m),
-            solidcore_tess::TessError::Internal(m) => KernelError::Internal(m),
-            e @ solidcore_tess::TessError::TooManyVertices { .. } => KernelError::TooLarge(e.to_string()),
+            scx_tess::TessError::Refused(_) => KernelError::Invalid(e.to_string()),
+            scx_tess::TessError::Defect(_) => KernelError::Internal(e.to_string()),
+            _ => KernelError::Failed(e.to_string()),
         }
     }
 }
 
-/// Why a kernel step failed: a message, or an error of the solidcore wrapper, which may be a
-/// panic the wrapper caught ([`solidcraft_smlib::Error::Internal`]).
+/// Why a kernel step failed: a message, or a panic caught there.
 pub(crate) trait Cause: std::fmt::Display {
     /// The panic's message, when the cause is one.
     fn panic(&self) -> Option<&str> {
         None
     }
-
-    /// The wrapper's error, when the cause is one: [`KernelError::smlib`] keeps it whole.
-    fn wrapper(&self) -> Option<&solidcraft_smlib::Error> {
-        None
-    }
-}
-
-impl Cause for solidcraft_smlib::Error {
-    fn panic(&self) -> Option<&str> {
-        match self {
-            solidcraft_smlib::Error::Internal(m) => Some(m),
-            _ => None,
-        }
-    }
-
-    fn wrapper(&self) -> Option<&solidcraft_smlib::Error> {
-        Some(self)
-    }
 }
 
 impl Cause for str {}
 impl Cause for String {}
-impl Cause for solidcraft_smlib::CheckReport {}
-impl Cause for solidcraft_smlib::export::ExportError {}
-impl Cause for solidcore_record::brep::history::Failed {}
-impl Cause for solidcore_ops::pcurve::Error {}
-impl Cause for solidcraft_geom::brep::eval::Error {}
+impl Cause for solidcraft_kernel_api::history::Failed {}
+impl Cause for solidcraft_kernel_api::BackendError {}
 impl<T: Cause + ?Sized> Cause for &T {
     fn panic(&self) -> Option<&str> {
         (**self).panic()
     }
-
-    fn wrapper(&self) -> Option<&solidcraft_smlib::Error> {
-        (**self).wrapper()
-    }
 }
 
 impl KernelError {
-    /// A kernel step's failure, `context` before its cause: a panic the solidcore wrapper caught
-    /// (its kernel replaced by a fresh one) stays an internal error ([`KernelError::Internal`]),
-    /// so the engine reports it as one; any other error of the wrapper is the operation's failure
-    /// with that error kept whole ([`KernelError::Wrapper`]), and any other cause the operation's
-    /// failure in its words.
+    /// A kernel step's failure, `context` before its cause: a caught panic stays an internal
+    /// error ([`KernelError::Internal`]), so the engine reports it as one; any other cause is the
+    /// operation's failure in its words.
     pub(crate) fn smlib(context: impl std::fmt::Display, e: impl Cause) -> KernelError {
-        match (e.panic(), e.wrapper()) {
-            (Some(m), _) => KernelError::Internal(format!("{context}: {m}")),
-            (None, Some(error)) => KernelError::Wrapper { call: context.to_string(), error: Box::new(error.clone()), note: String::new() },
-            (None, None) => KernelError::Failed(format!("{context}: {e}")),
+        match e.panic() {
+            Some(m) => KernelError::Internal(format!("{context}: {m}")),
+            None => KernelError::Failed(format!("{context}: {e}")),
         }
     }
 
-    /// The words after "the operation failed: " of the operation's failure:
-    /// [`KernelError::Failed`]'s, or a failed call of the solidcore wrapper's
-    /// ([`KernelError::Wrapper`]). `None` for any other error.
+    /// The words after "the operation failed: " of the operation's failure
+    /// ([`KernelError::Failed`]). `None` for any other error.
     pub fn failed_words(&self) -> Option<String> {
         match self {
             KernelError::Failed(m) => Some(m.clone()),
-            KernelError::Wrapper { call, error, note } => Some(wrapper_words(call, error, note)),
             _ => None,
         }
     }
 
-    /// The operation's failure ([`KernelError::Failed`], [`KernelError::Wrapper`]) with `words`
-    /// said after its own; a failed wrapper call keeps its error whole. Any other error as it is.
+    /// The operation's failure ([`KernelError::Failed`]) with `words` said after its own. Any
+    /// other error as it is.
     #[must_use]
     pub fn failed_and(self, words: &str) -> KernelError {
         match self {
             KernelError::Failed(m) => KernelError::Failed(m + words),
-            KernelError::Wrapper { call, error, note } => KernelError::Wrapper { call, error, note: note + words },
             e => e,
-        }
-    }
-
-    /// The status a failed call of the solidcore wrapper ([`KernelError::Wrapper`]) stands for,
-    /// read from its error's fields: SMLib's own ([`solidcraft_smlib::Error::Status`]), or
-    /// solidcore-ops' (its `Status`, and the status a `BlendFailed` stands for) that a refusal
-    /// carries. `None` for a wrapper error that names none, and for every other error.
-    pub fn wrapper_status(&self) -> Option<i32> {
-        use solidcore_ops::Error as Ops;
-        use solidcraft_smlib::Error as SmError;
-        let KernelError::Wrapper { error, .. } = self else { return None };
-        match &**error {
-            SmError::Status(s)
-            | SmError::Refused(Ops::Status(s) | Ops::BlendFailed { status: s, .. })
-            | SmError::RefusedWithDiagnostic { refusal: Ops::Status(s) | Ops::BlendFailed { status: s, .. }, .. } => Some(*s),
-            _ => None,
         }
     }
 
@@ -1035,25 +939,26 @@ impl KernelError {
     }
 }
 
-/// The native kernel call running right now (SMLib), for crash reports.
+/// The native kernel call running right now, for crash reports: scx is Rust, so none.
 pub fn native_call_in_flight() -> Option<String> {
-    solidcraft_smlib::current_call()
+    None
 }
 
 thread_local! {
     static GUARDED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Is this thread inside [`guard`], an SMLib call or the mesher's own guard? (A panic now will be
-/// caught and turned into an error; the engine's crash reports mark it recovered.)
+/// Is this thread inside [`guard`]? (A panic now will be caught and turned into an error; the
+/// engine's crash reports mark it recovered.)
 pub fn guarded() -> bool {
-    GUARDED.with(std::cell::Cell::get) > 0 || solidcraft_smlib::in_call() || solidcore_tess::guarded()
+    GUARDED.with(std::cell::Cell::get) > 0
 }
 
-/// A panic inside a solidcore call, caught there and reported as the kernel's internal error
+/// A panic inside a kernel call, caught there and reported as the kernel's internal error
 /// ([`KernelError::Internal`]): the crash-report check (`diagnostics.crash_test`'s kernel mode).
+#[allow(clippy::panic)]
 pub fn crash_test() -> Result<()> {
-    solidcraft_smlib::crash_test().map_err(|e| KernelError::smlib("crash test", e))
+    guard("crash test", || panic!("crash test"))
 }
 
 /// Is this thread a Rayon pool thread?
@@ -1126,7 +1031,7 @@ fn catch_worker_panic(message: &str) -> Result<std::thread::Result<()>> {
     }
 }
 
-/// Run vendored kernel code, converting a panic into an error.
+/// Run kernel code, converting a panic into an error.
 pub fn guard<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
     struct Depth;
     impl Drop for Depth {
@@ -1154,13 +1059,12 @@ mod tests;
 #[cfg(test)]
 mod trimmed_face_mesh_tests;
 
-// A second kernel compiled in beside solidcore, for measurement (`backend-occt`): choosing it.
+// A second kernel compiled in beside scx, for measurement (`backend-occt`): choosing it.
 #[cfg(feature = "backend-occt")]
 pub use route::foreign;
 
-/// The selected geometry backend for this process, including the opt-in measurement backend and
-/// the loopback (`SOLIDCRAFT_KERNEL=loopback`): its bodies are stored in its own form, so the
-/// caches it writes are its own, never solidcore's.
+/// The selected geometry backend for this process, including the opt-in measurement backend: its
+/// bodies are stored in its own form, so the caches it writes are its own.
 pub fn active_backend() -> &'static str {
     #[cfg(feature = "backend-occt")]
     {
@@ -1168,11 +1072,7 @@ pub fn active_backend() -> &'static str {
     }
     #[cfg(not(feature = "backend-occt"))]
     {
-        #[cfg(feature = "backend-loopback")]
-        if loopback::on() {
-            return loopback::NAME;
-        }
-        "solidcore"
+        "scx"
     }
 }
 

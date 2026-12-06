@@ -3,7 +3,7 @@ use crate::{EngineError, Result};
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::subdivision::{Cage, SurfacePreview, primitives::Parameters};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -1560,4 +1560,19 @@ fn solve_full(matrix: &[Vec<f64>], mut rhs: Vec<Vec3>) -> Result<Vec<Vec3>> {
 }
 fn error(e: impl std::fmt::Display) -> EngineError {
     EngineError::Other(e.to_string())
+}
+
+/// A SolidCraft point as scx's.
+pub(crate) fn xp(v: Vec3) -> scx_num::vector3d::Point3 {
+    scx_num::vector3d::Point3::new(v.x, v.y, v.z)
+}
+
+/// A SolidCraft vector as scx's.
+pub(crate) fn xv(v: Vec3) -> scx_num::vector3d::Vec3 {
+    scx_num::vector3d::Vec3::new(v.x, v.y, v.z)
+}
+
+/// An scx vector as SolidCraft's.
+pub(crate) fn sv(v: scx_num::vector3d::Vec3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
 }

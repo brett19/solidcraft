@@ -1,11 +1,11 @@
 //! A closed solid given as its faces ([`faces::Solid`], made by Convert Mesh's Reconstruct fitting
 //! in `solidcraft-feature-mesh-fit`) built into a body. For now its faces are written as STEP entities with
-//! solidcore-step's writer and read back with SolidCraft's own STEP import, so the body is made and
+//! scx-p21's writer and read back with SolidCraft's own STEP import, so the body is made and
 //! checked like any imported part; the kernel layer's own builder will replace that round trip.
 
-use solidcore_step::geom::{BSplineCurve, Curve, CurveForm, KnotSpec, Logical, Placement, Surface};
-use solidcore_step::p21::Param;
-use solidcore_step::write::{GeomWriter, Writer};
+use scx_p21::part42::geom::{BSplineCurve, Curve, CurveForm, KnotSpec, Logical, Placement, Surface, Vector};
+use scx_p21::part42::write as geom;
+use scx_p21::{Exchange, FileDescription, FileName, Header, Instance, Param, Record, Writer};
 use solidcraft_kernel_api::faces::{self, Frame};
 
 use crate::body::Body;
@@ -45,12 +45,12 @@ fn logical(v: bool) -> Param {
 }
 
 fn placement(f: &Frame) -> Placement {
-    Placement { origin: f.origin, axis: f.axis, ref_direction: f.ref_dir }
+    Placement { origin: f.origin, axis: Some(f.axis), ref_direction: Some(f.ref_dir) }
 }
 
 fn curve(c: &faces::Curve) -> Curve {
     match c {
-        faces::Curve::Line { origin, dir, length } => Curve::Line { origin: *origin, direction: *dir, magnitude: *length },
+        faces::Curve::Line { origin, dir, length } => Curve::Line { origin: *origin, vector: Vector { orientation: *dir, magnitude: *length, scale: [1.0; 3] } },
         faces::Curve::Circle { frame, radius } => Curve::Circle { position: placement(frame), radius: *radius },
         faces::Curve::BSpline { degree, control, knots } => {
             // STEP lists each distinct knot once, with how many times it counts.
@@ -94,40 +94,59 @@ fn surface(f: &faces::Surface) -> Surface {
 /// radians, with the solid's tolerance as the context's accuracy.
 fn step_text(b: &faces::Solid) -> Result<String> {
     let broken = |what: &str| KernelError::Invalid(format!("the solid's faces {what}"));
+    // A write the writer refuses: a coordinate that is not a finite number.
+    let bad = |e: scx_p21::P21Error| KernelError::Invalid(format!("the solid's faces have a coordinate that is not a finite number ({e})"));
     let mut w = Writer::new();
-    let app = w.add_distinct("APPLICATION_CONTEXT", &[s("automotive design")]);
-    w.add_distinct("APPLICATION_PROTOCOL_DEFINITION", &[s("international standard"), s("automotive_design"), Param::Int(2000), r(app)]);
-    let pctx = w.add_distinct("PRODUCT_CONTEXT", &[s(""), r(app), s("mechanical")]);
-    let pdctx = w.add_distinct("PRODUCT_DEFINITION_CONTEXT", &[s("part definition"), r(app), s("design")]);
-    let prod = w.add_distinct("PRODUCT", &[s("Solid"), s("Solid"), s(""), refs(&[pctx])]);
-    let pdf = w.add_distinct("PRODUCT_DEFINITION_FORMATION", &[s(""), s(""), r(prod)]);
-    let pd = w.add_distinct("PRODUCT_DEFINITION", &[s("design"), s(""), r(pdf), r(pdctx)]);
-    let pds = w.add_distinct("PRODUCT_DEFINITION_SHAPE", &[s(""), s(""), r(pd)]);
-    let mm = w.add_complex(&[
-        ("LENGTH_UNIT", vec![]),
-        ("NAMED_UNIT", vec![Param::Derived]),
-        ("SI_UNIT", vec![Param::Enum("MILLI".into()), Param::Enum("METRE".into())]),
-    ]);
-    let rad = w.add_complex(&[
-        ("NAMED_UNIT", vec![Param::Derived]),
-        ("PLANE_ANGLE_UNIT", vec![]),
-        ("SI_UNIT", vec![Param::Null, Param::Enum("RADIAN".into())]),
-    ]);
-    let sr = w.add_complex(&[
-        ("NAMED_UNIT", vec![Param::Derived]),
-        ("SI_UNIT", vec![Param::Null, Param::Enum("STERADIAN".into())]),
-        ("SOLID_ANGLE_UNIT", vec![]),
-    ]);
-    let unc = w.add_distinct(
+    let add = |w: &mut Writer, name: &str, params: Vec<Param>| w.add_distinct(Instance::simple(name, params)).map_err(bad);
+    let complex = |w: &mut Writer, parts: Vec<(&str, Vec<Param>)>| {
+        w.add_distinct(Instance::complex(parts.into_iter().map(|(n, p)| Record::new(n, p)).collect())).map_err(bad)
+    };
+    let app = add(&mut w, "APPLICATION_CONTEXT", vec![s("automotive design")])?;
+    add(&mut w, "APPLICATION_PROTOCOL_DEFINITION", vec![s("international standard"), s("automotive_design"), Param::Int(2000), r(app)])?;
+    let pctx = add(&mut w, "PRODUCT_CONTEXT", vec![s(""), r(app), s("mechanical")])?;
+    let pdctx = add(&mut w, "PRODUCT_DEFINITION_CONTEXT", vec![s("part definition"), r(app), s("design")])?;
+    let prod = add(&mut w, "PRODUCT", vec![s("Solid"), s("Solid"), s(""), refs(&[pctx])])?;
+    let pdf = add(&mut w, "PRODUCT_DEFINITION_FORMATION", vec![s(""), s(""), r(prod)])?;
+    let pd = add(&mut w, "PRODUCT_DEFINITION", vec![s("design"), s(""), r(pdf), r(pdctx)])?;
+    let pds = add(&mut w, "PRODUCT_DEFINITION_SHAPE", vec![s(""), s(""), r(pd)])?;
+    let mm = complex(
+        &mut w,
+        vec![
+            ("LENGTH_UNIT", vec![]),
+            ("NAMED_UNIT", vec![Param::Derived]),
+            ("SI_UNIT", vec![Param::Enum("MILLI".into()), Param::Enum("METRE".into())]),
+        ],
+    )?;
+    let rad = complex(
+        &mut w,
+        vec![
+            ("NAMED_UNIT", vec![Param::Derived]),
+            ("PLANE_ANGLE_UNIT", vec![]),
+            ("SI_UNIT", vec![Param::Unset, Param::Enum("RADIAN".into())]),
+        ],
+    )?;
+    let sr = complex(
+        &mut w,
+        vec![
+            ("NAMED_UNIT", vec![Param::Derived]),
+            ("SI_UNIT", vec![Param::Unset, Param::Enum("STERADIAN".into())]),
+            ("SOLID_ANGLE_UNIT", vec![]),
+        ],
+    )?;
+    let unc = add(
+        &mut w,
         "UNCERTAINTY_MEASURE_WITH_UNIT",
-        &[Param::Typed("LENGTH_MEASURE".into(), vec![Param::Real(b.tolerance)]), r(mm), s("distance_accuracy_value"), s("confusion accuracy")],
-    );
-    let ctx = w.add_complex(&[
-        ("GEOMETRIC_REPRESENTATION_CONTEXT", vec![Param::Int(3)]),
-        ("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT", vec![refs(&[unc])]),
-        ("GLOBAL_UNIT_ASSIGNED_CONTEXT", vec![refs(&[mm, rad, sr])]),
-        ("REPRESENTATION_CONTEXT", vec![s("3D"), s("3D")]),
-    ]);
+        vec![Param::typed("LENGTH_MEASURE", Param::Real(b.tolerance)), r(mm), s("distance_accuracy_value"), s("confusion accuracy")],
+    )?;
+    let ctx = complex(
+        &mut w,
+        vec![
+            ("GEOMETRIC_REPRESENTATION_CONTEXT", vec![Param::Int(3)]),
+            ("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT", vec![refs(&[unc])]),
+            ("GLOBAL_UNIT_ASSIGNED_CONTEXT", vec![refs(&[mm, rad, sr])]),
+            ("REPRESENTATION_CONTEXT", vec![s("3D"), s("3D")]),
+        ],
+    )?;
 
     // Each vertex's entity, written when an edge first reaches it.
     let mut vertex = vec![None; b.vertices.len()];
@@ -140,40 +159,41 @@ fn step_text(b: &faces::Solid) -> Result<String> {
                 Some(id) => id,
                 None => {
                     let p = b.vertices.get(v).copied().ok_or_else(|| broken("name a vertex they do not have"))?;
-                    let pt = GeomWriter::new(&mut w).point(p);
-                    let id = w.add_distinct("VERTEX_POINT", &[s(""), r(pt)]);
+                    let pt = geom::point(&mut w, p).map_err(bad)?;
+                    let id = add(&mut w, "VERTEX_POINT", vec![s(""), r(pt)])?;
                     *slot = Some(id);
                     id
                 }
             };
         }
-        let c = GeomWriter::new(&mut w).curve(&curve(&e.curve));
-        edges.push(w.add_distinct("EDGE_CURVE", &[s(""), r(ends[0]), r(ends[1]), r(c), logical(true)]));
+        let c = geom::curve(&mut w, &curve(&e.curve)).map_err(bad)?;
+        edges.push(add(&mut w, "EDGE_CURVE", vec![s(""), r(ends[0]), r(ends[1]), r(c), logical(true)])?);
     }
     let mut shell = Vec::with_capacity(b.faces.len());
     for f in &b.faces {
-        let sf = GeomWriter::new(&mut w).surface(&surface(&f.surface));
+        let sf = geom::surface(&mut w, &surface(&f.surface)).map_err(bad)?;
         let mut bounds = Vec::with_capacity(f.loops.len());
         for lp in &f.loops {
             let mut oriented = Vec::with_capacity(lp.len());
             for &(e, forward) in lp {
                 let edge = edges.get(e).copied().ok_or_else(|| broken("name an edge they do not have"))?;
-                oriented.push(w.add_distinct("ORIENTED_EDGE", &[s(""), Param::Derived, Param::Derived, r(edge), logical(forward)]));
+                oriented.push(add(&mut w, "ORIENTED_EDGE", vec![s(""), Param::Derived, Param::Derived, r(edge), logical(forward)])?);
             }
-            let lid = w.add_distinct("EDGE_LOOP", &[s(""), refs(&oriented)]);
-            bounds.push(w.add_distinct("FACE_BOUND", &[s(""), r(lid), logical(true)]));
+            let lid = add(&mut w, "EDGE_LOOP", vec![s(""), refs(&oriented)])?;
+            bounds.push(add(&mut w, "FACE_BOUND", vec![s(""), r(lid), logical(true)])?);
         }
-        shell.push(w.add_distinct("ADVANCED_FACE", &[s(""), refs(&bounds), r(sf), logical(f.same_sense)]));
+        shell.push(add(&mut w, "ADVANCED_FACE", vec![s(""), refs(&bounds), r(sf), logical(f.same_sense)])?);
     }
-    let closed = w.add_distinct("CLOSED_SHELL", &[s(""), refs(&shell)]);
-    let solid = w.add_distinct("MANIFOLD_SOLID_BREP", &[s(""), r(closed)]);
-    let origin = GeomWriter::new(&mut w).placement(&Placement { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_direction: [1.0, 0.0, 0.0] });
-    let rep = w.add_distinct("ADVANCED_BREP_SHAPE_REPRESENTATION", &[s(""), refs(&[solid, origin]), r(ctx)]);
-    w.add_distinct("SHAPE_DEFINITION_REPRESENTATION", &[r(pds), r(rep)]);
-    if w.non_finite() > 0 {
-        return Err(broken("have a coordinate that is not a finite number"));
-    }
-    Ok(w.file("Solid.step", "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }"))
+    let closed = add(&mut w, "CLOSED_SHELL", vec![s(""), refs(&shell)])?;
+    let solid = add(&mut w, "MANIFOLD_SOLID_BREP", vec![s(""), r(closed)])?;
+    let origin =
+        geom::placement(&mut w, &Placement { origin: [0.0; 3], axis: Some([0.0, 0.0, 1.0]), ref_direction: Some([1.0, 0.0, 0.0]) }).map_err(bad)?;
+    let rep = add(&mut w, "ADVANCED_BREP_SHAPE_REPRESENTATION", vec![s(""), refs(&[solid, origin]), r(ctx)])?;
+    add(&mut w, "SHAPE_DEFINITION_REPRESENTATION", vec![r(pds), r(rep)])?;
+    let description = FileDescription { description: vec![String::new()], implementation_level: "2;1".to_owned() };
+    let name = FileName { name: "Solid.step".to_owned(), ..FileName::default() };
+    let header = Header::new(&description, &name, &["AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }".to_owned()]);
+    scx_p21::write(&Exchange::new(header, w.finish(None))).map_err(|e| KernelError::Failed(format!("the solid's faces as STEP: {e}")))
 }
 
 #[cfg(test)]

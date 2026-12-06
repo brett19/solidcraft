@@ -1,5 +1,6 @@
 //! Contracts and result types for the commands in `cmd/component.rs`.
 
+use solidcraft_values::wire::Arr;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -7,8 +8,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
 use solidcraft_doc::Occurrence;
+use solidcraft_values::Vec3;
 
 use super::check::{located, whole};
 use super::component_link::{ComponentRef, component_key, require};
@@ -963,16 +964,20 @@ pub struct PropertiesParams {
 }
 
 /// A body's box, in world coordinates (mm).
+#[serde_with::serde_as]
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BoundingBox {
     #[schemars(with = "[f64; 3]")]
+    #[serde_as(as = "Arr")]
     pub min: Vec3,
     #[schemars(with = "[f64; 3]")]
+    #[serde_as(as = "Arr")]
     pub max: Vec3,
 }
 
 /// One body's measurements at one placement. Volume, density, mass, centre of mass and inertia
 /// are null for a body that is not closed.
+#[serde_with::serde_as]
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BodyProperties {
     pub name: String,
@@ -990,6 +995,7 @@ pub struct BodyProperties {
     pub area_mm2: f64,
     /// Its centre of mass, in world coordinates (mm).
     #[schemars(with = "Option<[f64; 3]>")]
+    #[serde_as(as = "Option<Arr>")]
     pub center_of_mass: Option<Vec3>,
     /// The inertia tensor about its centre of mass, in world axes (g·mm²).
     pub inertia_g_mm2: Option<[[f64; 3]; 3]>,
@@ -997,16 +1003,19 @@ pub struct BodyProperties {
 }
 
 /// The inertia about the point `about` asked for.
+#[serde_with::serde_as]
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct InertiaAbout {
     /// The point, in mm.
     #[schemars(with = "[f64; 3]")]
+    #[serde_as(as = "Arr")]
     pub point: Vec3,
     /// The total inertia tensor about it (g·mm²); null when it is not known.
     pub inertia_g_mm2: Option<[[f64; 3]; 3]>,
 }
 
 /// The totals of a physical-properties measurement, over the closed bodies unless said.
+#[serde_with::serde_as]
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct TotalProperties {
     /// How many open bodies are left out of the volume and mass totals.
@@ -1017,9 +1026,11 @@ pub struct TotalProperties {
     pub mass_g: f64,
     /// The centre of mass (mm); null when the mass is zero.
     #[schemars(with = "Option<[f64; 3]>")]
+    #[serde_as(as = "Option<Arr>")]
     pub center_of_mass: Option<Vec3>,
     /// Mass times centre of mass (g·mm).
     #[schemars(with = "[f64; 3]")]
+    #[serde_as(as = "Arr")]
     pub first_moment_g_mm: Vec3,
     /// The inertia tensor about the centre of mass, in world axes (g·mm²); null when it is not known.
     pub inertia_g_mm2: Option<[[f64; 3]; 3]>,
@@ -1037,6 +1048,7 @@ pub struct TotalProperties {
     pub principal_moments_g_mm2: Option<[f64; 3]>,
     /// The principal axes: unit vectors, right-handed.
     #[schemars(with = "Option<[[f64; 3]; 3]>")]
+    #[serde_as(as = "Option<[Arr; 3]>")]
     pub principal_axes: Option<[Vec3; 3]>,
     /// The box around all bodies; null when there are none.
     pub bbox: Option<BoundingBox>,

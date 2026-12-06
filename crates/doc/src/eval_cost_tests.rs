@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_kernel as kernel;
 use solidcraft_sketch::Sketch;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::eval::{
     DESIGN_LEN, ImportDigests, PlacementReads, Value, body_world, fingerprint, hash_feature_json, hash_placement, param_names, placement_digest,
@@ -74,8 +74,6 @@ pub(crate) struct Counts {
     pub join_unions: usize,
     /// Per-step placement joint solves made while stepping a `CapturePosition` timeline.
     pub step_joint_solves: usize,
-    /// Historical states whose bodies `Model::release_left` had to scan.
-    pub release_states_scanned: usize,
 }
 
 thread_local! {
@@ -117,7 +115,6 @@ thread_local! {
             contact_tests: 0,
             join_unions: 0,
             step_joint_solves: 0,
-            release_states_scanned: 0,
         })
     };
 }
@@ -223,7 +220,6 @@ pub(crate) fn add(delta: Counts) {
         contact_tests,
         join_unions,
         step_joint_solves,
-        release_states_scanned,
     } = delta;
     count(|c| {
         c.moved += moved;
@@ -262,7 +258,6 @@ pub(crate) fn add(delta: Counts) {
         c.contact_tests += contact_tests;
         c.join_unions += join_unions;
         c.step_joint_solves += step_joint_solves;
-        c.release_states_scanned += release_states_scanned;
     });
 }
 
@@ -3164,7 +3159,7 @@ fn grouped_thread_work(mode: kernel::Validation, refuse_trim: bool, continuous_f
 /// Separate tools share one target cut and one full native-result validity check.
 #[test]
 fn a_grouped_modelled_thread_cuts_and_checks_each_target_once() {
-    use solidcore_record::brep::Surface;
+    use scx_surface::Surface;
     for continuous_flanks in [false, true] {
         let (work, model, _) = grouped_thread_work(kernel::Validation::EachFeature, false, continuous_flanks);
         assert_eq!(work.thread_cuts, 1);
@@ -3176,13 +3171,10 @@ fn a_grouped_modelled_thread_cuts_and_checks_each_target_once() {
         assert_eq!(state.bodies.len(), 1);
         let flanks = state.bodies[0]
             .body
-            .record()
-            .faces
-            .iter()
-            .filter(|f| {
-                matches!(f.surface, Surface::Sweep { .. })
-                    || (f.nurbs.is_none() && matches!(f.surface, Surface::Spline { .. } | Surface::RationalSpline { .. }))
-            })
+            .scx()
+            .unwrap()
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Nurbs(_) | Surface::Procedural(_)))
             .count();
         if continuous_flanks {
             assert_eq!(flanks, 8, "two whole flank faces on each of the four shafts");
@@ -4044,10 +4036,10 @@ fn more_profiles_apart_than_one_tool_holds_join_into_several_tools() {
     let bodies: Vec<kernel::Body> = tools.iter().map(|t| t.body.clone()).collect();
     // The kernel builds a body of all 1,100 apart shells: the cap of 1,024 shells holds a record
     // that comes from outside the kernel, not one the kernel builds itself (#23997).
-    let one = kernel::join_apart(&bodies).map(|joined| joined.map(|b| b.record().shells.len()));
+    let one = kernel::join_apart(&bodies).map(|joined| joined.map(|b| b.material_region_count()));
     assert_eq!(one, Ok(Some(1100)));
     let joined = super::join_apart_tools(tools).unwrap();
-    let shells: Vec<usize> = joined.iter().map(|t| t.body.record().shells.len()).collect();
+    let shells: Vec<usize> = joined.iter().map(|t| t.body.material_region_count()).collect();
     assert_eq!(shells, vec![550, 550]);
     assert_eq!(joined.iter().map(|t| t.body.face_count()).sum::<usize>(), 6 * 1100);
 }
@@ -7426,59 +7418,6 @@ fn pinned_sketch_under_face_offset_is_not_read_through_its_live_component() {
     assert_ne!(digest(&doc, unpinned), unpinned_before, "an offset of an unpinned foreign sketch must follow its component");
 }
 
-/// Appending features to a growing multi-body timeline must not make `Model::release_left`
-/// rescan every historical state's bodies on each command; editing an earlier feature so a body
-/// actually leaves the model still scans and releases departed forms.
-#[test]
-fn release_left_skips_historical_state_scans_while_appending_and_releases_departed_solids() {
-    let mut doc = Document::new("release witness");
-    let first = doc
-        .add_feature(
-            FeatureKind::Box {
-                corner: point_expr(Vec3::ZERO),
-                length: "10".into(),
-                width: "10".into(),
-                height: "10".into(),
-                operation: Operation::NewBody,
-                centred: false,
-                turn: None,
-            },
-            Some("Base"),
-        )
-        .unwrap();
-    let mut model = Model::new();
-    model.evaluate(&doc);
-    model.release_left();
-    for k in 1..20 {
-        doc.add_feature(
-            FeatureKind::Box {
-                corner: point_expr(Vec3::new(k as f64 * 25.0, 0.0, 0.0)),
-                length: "8".into(),
-                width: "8".into(),
-                height: "8".into(),
-                operation: Operation::NewBody,
-                centred: false,
-                turn: None,
-            },
-            None,
-        )
-        .unwrap();
-        model.evaluate(&doc);
-        let work = counted(|| model.release_left());
-        assert_eq!(work.release_states_scanned, 0, "step {k}: appending must prove every noted solid held via its witness");
-    }
-    assert_eq!(model.state().bodies.len(), 20);
-    // Editing the first feature replaces every historical state, so old solids actually depart.
-    let FeatureKind::Box { length, .. } = &mut doc.feature_mut(first).unwrap().kind else { panic!("box") };
-    *length = "14".into();
-    model.evaluate(&doc);
-    let passes_before = model.cache.lock().unwrap().release_passes;
-    let work = counted(|| model.release_left());
-    assert!(work.release_states_scanned > 0, "departed solids must be verified against held states");
-    assert_eq!(model.cache.lock().unwrap().release_passes, passes_before + 1);
-    assert!((kernel::measure(&model.state().bodies[0].body).unwrap().volume - 1400.0).abs() < 1e-6);
-}
-
 /// Incremental append evaluation in `expr::eval_params` must match full evaluation on growing
 /// literal feature-input lists as well as fallback cases (references, duplicates, and errors).
 #[test]
@@ -7539,64 +7478,6 @@ fn name_feature_inputs_and_param_defs_preserve_order_and_units() {
     assert_eq!(by_name.get("d1"), Some(&("10", "mm")));
     assert_eq!(by_name.get("custom_w"), Some(&("d2", "in")));
     assert_eq!(by_name.get("d3"), Some(&("30", "mm")));
-}
-
-/// `ShapeIndex` (used by `check_kept`, `Checks::detach`, `replaced`, and `added_bytes`) matches
-/// every body pair accepted by `Body::same_shape` — including two distinct lazily moved wrappers
-/// sharing a source and rigid motion (without materializing either), and a materialized lazy move
-/// paired with the ready record it produced — even though their `solid_id()` values differ.
-#[test]
-fn shape_index_matches_same_shape_for_lazy_moved_and_ready_bodies() {
-    let mut doc = Document::new("lazy shape index");
-    block(&mut doc, "A", Vec3::ZERO, [10.0, 10.0, 10.0]);
-    let mut model = Model::new();
-    model.evaluate(&doc);
-    let base = model.state().bodies[0].body.clone();
-
-    let shift_pos = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [25.0, 0.0, 0.0, 1.0]];
-    let shift_neg_zero = [[1.0, -0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [25.0, -0.0, 0.0, 1.0]];
-    let other_shift = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [40.0, 0.0, 0.0, 1.0]];
-
-    let moved_a = kernel::transform_matrix(&base, shift_pos).unwrap();
-    let moved_b = kernel::transform_matrix(&base, shift_neg_zero).unwrap();
-    let moved_other = kernel::transform_matrix(&base, other_shift).unwrap();
-
-    assert_ne!(moved_a.solid_id(), moved_b.solid_id(), "separate lazy moves have distinct wrapper addresses");
-    assert!(moved_a.same_shape(&moved_b));
-    assert!(!moved_a.same_shape(&moved_other));
-    assert!(!moved_a.lazy_move_made() && !moved_b.lazy_move_made());
-
-    let state_of = |body: kernel::Body| ModelState { bodies: vec![ModelBody::new("A".into(), body, 1)], ..ModelState::default() };
-    let before_lazy = state_of(moved_a.clone());
-    let after_lazy = state_of(moved_b.clone());
-    let after_other = state_of(moved_other.clone());
-
-    let checks = super::overlap::Checks::new(kernel::Validation::EachFeature);
-    assert!(super::ShapeIndex::new(&before_lazy.bodies).contains(&moved_b));
-    assert!(!super::ShapeIndex::new(&before_lazy.bodies).contains(&moved_other));
-    assert_eq!(counted(|| super::check_kept(&before_lazy, &after_lazy).unwrap()).kept_checks, 0);
-    assert!(checks.detach(&before_lazy, &after_lazy).is_none_or(|v| v.is_empty()));
-    assert!(super::replaced(&before_lazy, &after_lazy).is_empty());
-    assert_eq!(after_lazy.added_bytes(&before_lazy), 0);
-    assert!(!moved_a.lazy_move_made() && !moved_b.lazy_move_made(), "shape indexing must not materialize lazy moves");
-    assert_eq!(super::replaced(&before_lazy, &after_other).len(), 1);
-
-    // A materialized lazy move and a ready body sharing its Arc<Brep> also differ by solid_id(),
-    // yet satisfy same_shape() in both directions.
-    let ready = moved_a.into_ready_for_tests();
-    assert!(moved_a.lazy_move_made());
-    assert_ne!(moved_a.solid_id(), ready.solid_id());
-    assert!(moved_a.same_shape(&ready) && ready.same_shape(&moved_a));
-
-    let state_moved = state_of(moved_a);
-    let state_ready = state_of(ready);
-    for (before, after) in [(&state_moved, &state_ready), (&state_ready, &state_moved)] {
-        assert!(super::ShapeIndex::new(&before.bodies).contains(&after.bodies[0].body));
-        assert_eq!(counted(|| super::check_kept(before, after).unwrap()).kept_checks, 0);
-        assert!(checks.detach(before, after).is_none_or(|v| v.is_empty()));
-        assert!(super::replaced(before, after).is_empty());
-        assert_eq!(after.added_bytes(before), 0);
-    }
 }
 
 /// Fast-path model renames (`rename_body`, `rename_feature`, `rename_param`) update results

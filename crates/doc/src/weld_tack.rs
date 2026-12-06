@@ -43,10 +43,10 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use solidcore_record::Plane;
 use solidcraft_geom::PlaneGeom;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_kernel::{Body, BoolOp, KernelError, PointClass, affine, half_space};
+use solidcraft_values::Plane;
 
 use crate::weld_seam::{add, len, scale, sub};
 

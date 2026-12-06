@@ -3,9 +3,9 @@
 //! turning with the parts (T216); plates edge to edge at a box corner, each corner once; a plate
 //! standing in a wall's corner on a base cutting the wall's run and taking a run of its own away.
 
-use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{affine, box_solid, transform_matrix};
+use solidcraft_values::Vec3;
 
 use super::*;
 
@@ -22,7 +22,7 @@ fn cuboid(a: [f64; 3], b: [f64; 3]) -> Body {
 
 /// The face of box `b` whose outward normal is `n`.
 fn face(b: &Body, n: [f64; 3]) -> usize {
-    (0..b.record().faces.len()).find(|&f| normal(b, f).is_some_and(|m| m.dot(Vec3::from(n)) > 1.0 - 1e-9)).unwrap()
+    (0..b.face_count()).find(|&f| normal(b, f).is_some_and(|m| m.dot(Vec3::from(n)) > 1.0 - 1e-9)).unwrap()
 }
 
 fn length(j: &FoundJoint) -> f64 {

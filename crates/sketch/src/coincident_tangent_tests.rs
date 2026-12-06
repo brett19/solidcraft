@@ -4,7 +4,7 @@
 //! sqrt(residual) of tangent and lost a row of rank when the start already was tangent.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use crate::tests::{Lcg, v};
 use crate::*;

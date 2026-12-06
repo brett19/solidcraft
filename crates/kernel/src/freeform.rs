@@ -1,24 +1,23 @@
-//! Profile segments as exact schema 4 curves: each sketch segment on its plane becomes a 3D edge
+//! Profile segments as exact scx curves: each sketch segment on its plane becomes a 3D edge
 //! curve and, on the plane's own surface (`origin + u x + v y`, (u, v) the sketch coordinates), its
 //! pcurve, both on t in [0, 1] with the same knots and weights, so the pcurve lifts onto the edge
 //! exactly. Lines are lines; arcs rational quadratic B-splines (one span per quarter turn or less);
 //! cubic and higher Béziers B-splines on their own control points; conics rational quadratic
 //! Béziers (exact ellipses, parabolas and hyperbolas).
 
-use solidcore_record::brep::{Curve, Curve2, Surface};
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
+use std::sync::Arc;
+
+use scx_curve::{Curve, Curve2};
+use scx_num::vector2d::Point2;
+use scx_num::vector3d::Point3;
+use scx_nurbs::{KnotVector, NurbsCurve};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Seg2, Vec2};
 
 use crate::{KernelError, Result};
 
 /// The interval every curve [`segment`] makes runs on.
 pub(crate) const INTERVAL: [f64; 2] = [0.0, 1.0];
-
-/// The plane of a sketch as a record surface whose (u, v) are the sketch's coordinates.
-pub(crate) fn plane_surface(plane: &Plane) -> Surface {
-    let a = |v: Vec3| [v.x, v.y, v.z];
-    Surface::Plane { origin: a(plane.origin), u_axis: a(plane.x), v_axis: a(plane.y) }
-}
 
 /// A clamped Bézier knot vector of `degree`.
 fn bezier_knots(degree: usize) -> Vec<f64> {
@@ -63,14 +62,14 @@ fn net(s: &Seg2) -> Result<(Vec<Vec2>, Vec<f64>, Vec<f64>)> {
         }
         Seg2::Bezier { n, ref p } => {
             let n = usize::from(n);
-            let pts = p.get(..=n).filter(|_| (1..=solidcore_record::MAX_BEZIER_DEGREE).contains(&n));
+            let pts = p.get(..=n).filter(|_| (1..=solidcraft_values::MAX_BEZIER_DEGREE).contains(&n));
             let pts = pts.ok_or_else(|| KernelError::Invalid("Bézier degree".into()))?;
             (pts.to_vec(), vec![1.0; n + 1], bezier_knots(n))
         }
     })
 }
 
-/// The segment `s` on `plane` as an edge curve and its pcurve on [`plane_surface`], both on
+/// The segment `s` on `plane` as an edge curve and its pcurve on the sketch plane, both on
 /// [`INTERVAL`].
 pub(crate) fn segment(plane: &Plane, s: &Seg2) -> Result<(Curve, Curve2)> {
     let (pts, weights, knots) = net(s)?;
@@ -81,26 +80,21 @@ pub(crate) fn segment(plane: &Plane, s: &Seg2) -> Result<(Curve, Curve2)> {
         let p = plane.to_world(q);
         [p.x, p.y, p.z]
     };
+    let bad = |e: &dyn std::fmt::Display| KernelError::Invalid(format!("a profile curve scx refuses: {e}"));
     if let Seg2::Line { a, b } = *s {
         if a.dist(b) <= 0.0 {
             return Err(KernelError::Invalid("a profile line has no length".into()));
         }
-        let pc = Curve2::Spline { knots, points: vec![[a.x, a.y], [b.x, b.y]] };
-        return Ok((Curve::Line { start: w(a), end: w(b) }, pc));
+        let [ax, ay, az] = w(a);
+        let [bx, by, bz] = w(b);
+        let line = scx_curve::Line::through(Point3::new(ax, ay, az), Point3::new(bx, by, bz)).map_err(|e| bad(&e))?;
+        let pc = scx_curve::Line2::through(Point2::new(a.x, a.y), Point2::new(b.x, b.y)).map_err(|e| bad(&e))?;
+        return Ok((Curve::Line(line), Curve2::Line(pc)));
     }
-    if weights.iter().all(|x| *x == 1.0) {
-        let curve = Curve::Spline { knots: knots.clone(), points: pts.iter().map(|q| w(*q)).collect() };
-        return Ok((curve, Curve2::Spline { knots, points: pts.iter().map(|q| [q.x, q.y]).collect() }));
-    }
-    let homogeneous = pts
-        .iter()
-        .zip(&weights)
-        .map(|(q, h)| {
-            let [x, y, z] = w(*q);
-            [x * h, y * h, z * h, *h]
-        })
-        .collect();
-    let pcurve =
-        Curve2::RationalSpline { knots: knots.clone(), homogeneous: pts.iter().zip(&weights).map(|(q, h)| [q.x * h, q.y * h, *h]).collect() };
-    Ok((Curve::RationalSpline { knots, homogeneous }, pcurve))
+    let rational = if weights.iter().all(|x| *x == 1.0) { None } else { Some(weights) };
+    let degree = knots.len().saturating_sub(pts.len()).saturating_sub(1);
+    let kv = KnotVector::new(degree, knots).map_err(|e| bad(&e))?;
+    let curve = NurbsCurve::new(kv.clone(), pts.iter().map(|q| w(*q)).collect(), rational.clone()).map_err(|e| bad(&e))?;
+    let pcurve = NurbsCurve::new(kv, pts.iter().map(|q| [q.x, q.y]).collect(), rational).map_err(|e| bad(&e))?;
+    Ok((Curve::Nurbs(Arc::new(curve)), Curve2::Nurbs(Arc::new(pcurve))))
 }

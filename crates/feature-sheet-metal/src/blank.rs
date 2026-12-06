@@ -12,8 +12,8 @@
 use std::f64::consts::FRAC_PI_2;
 
 use crate::route::region_extent_along;
-use cad_values::{Region2, Seg2, Vec2};
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Region2, Seg2, Vec2};
 
 /// How closely (mm) a region's reach along a candidate axis is measured (`region_extent_along`).
 const REACH: f64 = 1e-10;
@@ -585,7 +585,7 @@ fn enclose_curved_min_area(regions: &[Region2]) -> Option<CurvedEnclosure> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use cad_values::Loop2;
+    use solidcraft_values::Loop2;
 
     fn rect_region(length: f64, width: f64, angle_deg: f64) -> Region2 {
         let u = Vec2::from_angle(angle_deg.to_radians());

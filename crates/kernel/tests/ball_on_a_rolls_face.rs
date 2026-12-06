@@ -13,15 +13,11 @@
 //! The fold's cylinder frame depends on the panel: its x axis points at the ruling the roll's
 //! angle starts from, its z axis along the roll's turn (either way round), and its origin is that
 //! ruling's first end. Every combination is run; the failing ones say which frame trips.
-//!
-//! With `BALL_DUMP_DIR` set, each case writes its operands as SMLib reads them (`<case>-roll.smb`,
-//! `<case>-ball.smb`), for `solidcore/crates/solidcore/tests/ball_operands_from_solidcraft.rs`.
 
 use std::f64::consts::PI;
-use std::path::Path;
 
-use solidcore_record::Vec3;
 use solidcraft_kernel::{Body, BoolOp, EdgeSpec, FaceSpec, SurfSpec, boolean, sew, sphere};
+use solidcraft_values::Vec3;
 
 const OUTER: f64 = 50.0;
 const INNER: f64 = 48.0;
@@ -118,12 +114,6 @@ fn cut(frame: Frame, d: f64) -> Option<String> {
         Err(e) => return Some(e),
     };
     let ball = sphere(at(0.0, d, 20.0), 6.0).unwrap();
-    if let Some(dir) = std::env::var_os("BALL_DUMP_DIR") {
-        let dir = Path::new(&dir);
-        let case = format!("{}-d{d}", frame.name());
-        roll.smlib().unwrap().write(&dir.join(format!("{case}-roll.smb")), false).unwrap();
-        ball.smlib().unwrap().write(&dir.join(format!("{case}-ball.smb")), false).unwrap();
-    }
     match boolean(&roll, &ball, BoolOp::Cut) {
         Ok(Some(_)) => None,
         Ok(None) => Some("the cut left nothing".into()),

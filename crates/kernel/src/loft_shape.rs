@@ -1,16 +1,91 @@
 //! Shape control of a loft (#16528): connectors, the points the walls join on every section, and
 //! how the loft leaves its first section and arrives at its last. The app gives them on the
-//! sections as it hands them to the loft, in the order it gives the sections; the loft may match
-//! and build the sections last first ([`crate::build::loft_reversed`]), and this module turns
-//! everything round for it in one place.
+//! sections as it hands them to the loft, in the order it gives the sections, and scx's loft
+//! takes them in that order (`scx_make::loft::Loft::with_connectors`, `LoftEnd::Leave`).
 //!
 //! No connector and both ends at their default build exactly the loft without them.
 
-use solidcore_ops::sweep::{LoftLeave as OpsLeave, LoftPointRefusal, LoftSectionPoint, LoftShownConnector};
+use scx_make::loft::{Connector, Leave as OpsLeave, LoftRefusal, SectionPoint as LoftSectionPoint};
+use scx_num::frame::Frame;
+use scx_num::vector2d::Point2;
+use scx_num::vector3d::{Point3, Vec3 as XVec3};
 
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
+use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::{KernelError, Result};
+
+/// A point as scx's.
+pub(crate) fn xp(v: Vec3) -> Point3 {
+    Point3::new(v.x, v.y, v.z)
+}
+
+/// A vector as scx's.
+pub(crate) fn xv(v: Vec3) -> XVec3 {
+    XVec3::new(v.x, v.y, v.z)
+}
+
+/// An scx point as SolidCraft's.
+pub(crate) fn sp(p: Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
+/// An scx vector as SolidCraft's.
+pub(crate) fn sv(v: XVec3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+/// `plane` as an scx frame: its origin, its normal as z and its x, so a sketch point's
+/// coordinates are the frame's.
+pub(crate) fn frame_of(plane: &Plane) -> Result<Frame> {
+    Frame::new(xp(plane.origin), xv(plane.x.cross(plane.y)), xv(plane.x))
+        .ok_or_else(|| KernelError::Invalid("a section's plane is not finite and orthonormal".into()))
+}
+
+/// A sketch segment as scx's, in its plane's frame ([`frame_of`]).
+pub(crate) fn segment_of(s: &Seg2) -> Result<scx_planar::Segment> {
+    use scx_num::frame::Sense;
+    let p = |q: Vec2| Point2::new(q.x, q.y);
+    let sense = |ccw: bool| if ccw { Sense::Forward } else { Sense::Reversed };
+    Ok(match *s {
+        Seg2::Line { a, b } => scx_planar::Segment::line(p(a), p(b)),
+        Seg2::Arc { center, radius, start, sweep } => {
+            if !(radius.is_finite() && radius > 0.0 && sweep.is_finite() && start.is_finite() && sweep != 0.0)
+                || sweep.abs() > std::f64::consts::TAU + 1e-9
+            {
+                return Err(KernelError::Invalid(format!("an arc of radius {radius} sweeping {sweep}")));
+            }
+            let at = |a: f64| Point2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+            if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-9 {
+                let seam = (at(start) - p(center)).normalized().ok_or_else(|| KernelError::Invalid("a circle with no seam direction".into()))?;
+                scx_planar::Segment::circle_from(p(center), radius, seam, sense(sweep > 0.0))
+            } else {
+                scx_planar::Segment::arc(p(center), at(start), at(start + sweep), sense(sweep > 0.0))
+            }
+        }
+        Seg2::Cubic { p0, p1, p2, p3 } => scx_planar::Segment::cubic(p(p0), p(p1), p(p2), p(p3)),
+        Seg2::Conic { a, apex, b, w } => {
+            scx_planar::Segment::conic(p(a), p(apex), p(b), w).ok_or_else(|| KernelError::Invalid(format!("a conic of weight {w}")))?
+        }
+        Seg2::Bezier { n, p: ctrl } => crate::scx::ops::bezier(n, &ctrl, p).map_err(KernelError::from)?,
+    })
+}
+
+/// A section (`segs` on `plane`) as scx's loft section.
+pub(crate) fn section_of(plane: &Plane, segs: &[Seg2]) -> Result<scx_make::loft::Section> {
+    Ok(scx_make::loft::Section::new(frame_of(plane)?, segs.iter().map(segment_of).collect::<Result<_>>()?))
+}
+
+/// scx's refusal of a construction as the kernel's error: input it refuses is invalid input,
+/// anything else a failure.
+pub(crate) fn make_error(what: &str, e: scx_make::MakeError) -> KernelError {
+    match e {
+        scx_make::MakeError::Refused(_) | scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(_)) => {
+            KernelError::Invalid(format!("{what}: {e}"))
+        }
+        e => KernelError::Failed(format!("{what}: {e}")),
+    }
+}
 
 /// A point on a loft section as the app gives it: the section's piece (its segment index, as
 /// the section is given) and the fraction of that piece's own parameter, 0 at its start and 1 at
@@ -58,8 +133,8 @@ impl LoftLeave {
             && self.strength < Self::STRENGTH_BELOW
     }
 
-    /// As solidcore takes it: the angle in radians. The one place degrees become radians.
-    fn ops(self) -> OpsLeave {
+    /// As scx takes it: the angle in radians. The one place degrees become radians.
+    pub(crate) fn ops(self) -> OpsLeave {
         OpsLeave { angle: self.angle.to_radians(), strength: self.strength }
     }
 }
@@ -83,7 +158,7 @@ impl LoftShape {
         self.leave.iter().all(LoftLeave::is_default)
     }
 
-    /// The ends as solidcore takes them, in the order the loft is built: the last section given
+    /// The ends as scx takes them, in the order the loft is built: the last section given
     /// first when the loft is built `reversed`. Each end's numbers are checked first, so a
     /// refusal names the end as the app gave it.
     pub(crate) fn leaves(&self, reversed: bool) -> Result<[OpsLeave; 2]> {
@@ -133,23 +208,16 @@ pub struct LoftEndFrame {
 }
 
 impl LoftEndFrame {
-    /// solidcore's frame as the kernel's.
-    pub(crate) fn of(f: solidcore_ops::sweep::LoftEndFrame) -> Self {
+    /// scx's frame as the kernel's.
+    pub(crate) fn of(f: scx_make::loft::EndFrame) -> Self {
         LoftEndFrame {
-            foot: Vec3::from(f.foot),
-            leaving: Vec3::from(f.leaving),
+            foot: sp(f.foot),
+            leaving: sv(*f.leaving),
             speed: f.speed,
-            tangent: Vec3::from(f.tangent),
-            normal: f.normal.map(Vec3::from),
-            outward: f.outward.map(Vec3::from),
+            tangent: sv(*f.tangent),
+            normal: f.normal.map(|n| sv(*n)),
+            outward: f.outward.map(|n| sv(*n)),
         }
-    }
-
-    /// The frames of the ends of a loft built `reversed` (its last section given first), in the
-    /// order the sections are given.
-    pub(crate) fn given(frames: [LoftEndFrame; 2], reversed: bool) -> [LoftEndFrame; 2] {
-        let [a, b] = frames;
-        if reversed { [b, a] } else { [a, b] }
     }
 }
 
@@ -170,14 +238,14 @@ pub(crate) struct Pins<'a> {
 }
 
 impl Pins<'_> {
-    /// The connectors and the guides as solidcore's matching takes them, each point list in
+    /// The connectors and the guides as scx's matching takes them, each point list in
     /// match order (turned round when the sections are matched `reversed`).
     pub(crate) fn ops(&self, reversed: bool) -> (Vec<Vec<LoftSectionPoint>>, Vec<Vec<LoftSectionPoint>>) {
         let each = |lists: &[Vec<LoftPoint>]| -> Vec<Vec<LoftSectionPoint>> {
             lists
                 .iter()
                 .map(|points| {
-                    let mut out: Vec<LoftSectionPoint> = points.iter().map(|p| LoftSectionPoint { piece: p.piece, fraction: p.fraction }).collect();
+                    let mut out: Vec<LoftSectionPoint> = points.iter().map(|p| LoftSectionPoint { segment: p.piece, fraction: p.fraction }).collect();
                     if reversed {
                         out.reverse();
                     }
@@ -191,61 +259,55 @@ impl Pins<'_> {
 
 /// The connectors the matching shows, their points turned back into the order the sections are
 /// given.
-pub(crate) fn shown(list: Vec<LoftShownConnector>, reversed: bool) -> Vec<LoftShown> {
+pub(crate) fn shown(list: Vec<Connector>, reversed: bool) -> Vec<LoftShown> {
     list.into_iter()
         .map(|c| {
-            let mut points: Vec<LoftPoint> = c.points.iter().map(|p| LoftPoint { piece: p.piece, fraction: p.fraction }).collect();
+            let mut points: Vec<LoftPoint> = c.points.iter().map(|p| LoftPoint { piece: p.segment, fraction: p.fraction }).collect();
             if reversed {
                 points.reverse();
             }
-            LoftShown { connector: c.connector, points }
+            LoftShown { connector: c.given, points }
         })
         .collect()
 }
 
 /// The matching's refusal as a sentence, sections numbered as the app gives them (`count` of
 /// them, matched `reversed`), connectors and rails by their place in the lists, from 1.
-pub(crate) fn refusal(r: &LoftPointRefusal, count: usize, reversed: bool) -> KernelError {
+pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelError {
     let section = |s: usize| if reversed { count.saturating_sub(s) } else { s + 1 };
     let message = match *r {
-        LoftPointRefusal::ConnectorOffSection { connector, section: s } => format!(
+        LoftRefusal::ConnectorOffSection { connector, section: s } => format!(
             "loft connector {} has no point on section {} (no such piece, or a fraction outside 0 to 1): move the connector or remove it",
             connector + 1,
             section(s)
         ),
-        LoftPointRefusal::RailOffSection { rail, section: s } => {
+        LoftRefusal::OffSection { rail, section: s } => {
             format!("guide rail {} does not meet section {} where the loft can pair it", rail + 1, section(s))
         }
-        LoftPointRefusal::ConnectorsCoincide { first, second, section: s } => {
+        LoftRefusal::ConnectorsCoincide { first, second, section: s } => {
             format!("loft connectors {} and {} meet on section {} but not on every section: move one of them", first + 1, second + 1, section(s))
         }
-        LoftPointRefusal::ConnectorsCross { first, second, section: s } => format!(
+        LoftRefusal::ConnectorsCross { first, second, section: s } => format!(
             "loft connectors {} and {} come round section {} in another order than round the first section, so the walls would cross: move one of them",
             first + 1,
             second + 1,
             section(s)
         ),
-        LoftPointRefusal::ConnectorCrossesRail { connector, rail, section: s } => format!(
+        LoftRefusal::ConnectorCrossesRail { connector, rail, section: s } => format!(
             "loft connector {} lies on the other side of guide rail {} on section {} than on the first section: move the connector",
             connector + 1,
             rail + 1,
             section(s)
         ),
-        LoftPointRefusal::RailsCross { first, second, section: s } => {
+        LoftRefusal::RailsCross { first, second, section: s } => {
             format!("guide rails {} and {} come round section {} in another order than round the first section", first + 1, second + 1, section(s))
         }
-        LoftPointRefusal::ConnectorsTooLarge { first, second, most } => format!(
-            "loft connectors are not taken on sections this large ({first} and {second} segments, more than {most} pairings): remove the connectors or draw the sections with fewer segments"
-        ),
+        LoftRefusal::ConnectorAtEnd { connector, section: s } => {
+            format!("loft connector {} lies at the end of an open section {}: move the connector", connector + 1, section(s))
+        }
+        r => scx_make::loft::LoftError::Refused(r).to_string(),
     };
     KernelError::Invalid(message)
-}
-
-/// The refusal of connectors where the loft re-splits its sections instead of matching them.
-pub(crate) fn refuse_resplit() -> KernelError {
-    KernelError::Invalid(
-        "loft connectors are not taken on sections too large to match: remove the connectors or draw the sections with fewer segments".into(),
-    )
 }
 
 /// The refusal of connectors on sections with holes.
@@ -253,10 +315,10 @@ pub(crate) fn refuse_holes() -> KernelError {
     KernelError::Invalid("loft connectors are not taken on sections with holes yet: remove the connectors or the holes".into())
 }
 
-/// The refusal of an end angle on sections with holes.
+/// The refusal of an end angle or strength on sections with holes.
 pub(crate) fn refuse_angle_holes() -> KernelError {
     KernelError::Invalid(
-        "a loft through sections with holes takes no end angle yet: set both ends' angle back to 0 (a strength is taken), or remove the holes".into(),
+        "a loft through sections with holes takes no end angle or strength yet: set both ends back to angle 0 and strength 1, or remove the holes".into(),
     )
 }
 
@@ -265,22 +327,23 @@ pub(crate) fn refuse_many_rails() -> KernelError {
     KernelError::Invalid("loft connectors are not taken on a loft along three or more guide rails: remove the connectors or rails".into())
 }
 
-/// solidcore's refusal of a loft's ends in the app's words: its reason names the ends in the
-/// order the loft is built, turned back when that is `reversed`.
-pub(crate) fn leave_refused(e: &solidcore_ops::Error, reversed: bool) -> Option<KernelError> {
-    let solidcore_ops::Error::Refused { operation: "loft", reason } = e else { return None };
+/// scx's refusal of a loft's ends in the app's words: its reason names the ends in the order the
+/// loft is built, turned back when that is `reversed`.
+pub(crate) fn leave_refused(e: &scx_make::MakeError, reversed: bool) -> Option<KernelError> {
+    let scx_make::MakeError::Loft(l @ scx_make::loft::LoftError::Refused(_)) = e else { return None };
+    let reason = l.to_string();
     let reason = if reversed {
         reason.replace("first section", "\u{1}").replace("last section", "first section").replace('\u{1}', "last section")
     } else {
-        (*reason).to_string()
+        reason
     };
     Some(KernelError::Invalid(format!("loft: {reason}")))
 }
 
-/// solidcore-ops' error in a loft section query, as the kernel's.
-fn query_error(what: &str, e: solidcore_ops::Error) -> KernelError {
+/// scx's error in a loft section query, as the kernel's.
+fn query_error(what: &str, e: scx_make::loft::LoftError) -> KernelError {
     match e {
-        solidcore_ops::Error::Argument => {
+        scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { .. } | LoftRefusal::PointOffSection { .. }) => {
             KernelError::Invalid(format!("{what}: a section or a point that is not finite, or a fraction not in 0 to 1"))
         }
         e => KernelError::Failed(format!("{what}: {e}")),
@@ -288,27 +351,27 @@ fn query_error(what: &str, e: solidcore_ops::Error) -> KernelError {
 }
 
 /// The point of a loft section (`segs` on `plane`, as given) nearest `point`: its piece, the
-/// fraction of that piece's own parameter, and how far it is (solidcore's
-/// `solidcore_ops::sweep::loft_section_point`). `None` for a section with no pieces.
+/// fraction of that piece's own parameter, and how far it is (scx's
+/// `scx_make::loft::loft_section_point`). `None` for a section with no pieces.
 pub fn loft_section_point(plane: &Plane, segs: &[Seg2], point: Vec3) -> Result<Option<(LoftPoint, f64)>> {
-    let section = solidcore_ops::sweep::LoftSection { plane: *plane, segs: segs.to_vec() };
-    let found = solidcore_ops::sweep::loft_section_point(&section, point.into()).map_err(|e| query_error("loft section point", e))?;
-    Ok(found.map(|(p, d)| (LoftPoint { piece: p.piece, fraction: p.fraction }, d)))
+    let section = section_of(plane, segs)?;
+    let found = scx_make::loft::loft_section_point(&section, 0, xp(point)).map_err(|e| query_error("loft section point", e))?;
+    Ok(found.map(|(p, d)| (LoftPoint { piece: p.segment, fraction: p.fraction }, d)))
 }
 
 /// The length along a loft section's outline polyline `points` at each of its points, from 0 at
-/// the first, and whether it closes (solidcore's `solidcore_ops::sweep::loft_outline_lengths`).
+/// the first, and whether it closes (scx's `scx_make::loft::outline_lengths`).
 pub fn loft_outline_lengths(points: &[Vec3]) -> (Vec<f64>, bool) {
-    let given: Vec<[f64; 3]> = points.iter().map(|p| <[f64; 3]>::from(*p)).collect();
-    solidcore_ops::sweep::loft_outline_lengths(&given)
+    let given: Vec<Point3> = points.iter().map(|p| xp(*p)).collect();
+    scx_make::loft::outline_lengths(&given)
 }
 
 /// The place along a loft section's outline polyline `points` (its length from the first point;
-/// `lengths` as [`loft_outline_lengths`] gives them) of its point nearest `point` (solidcore's
-/// `solidcore_ops::sweep::loft_outline_place`).
+/// `lengths` as [`loft_outline_lengths`] gives them) of its point nearest `point` (scx's
+/// `scx_make::loft::outline_place`).
 pub fn loft_outline_place(points: &[Vec3], lengths: &[f64], point: Vec3) -> f64 {
-    let given: Vec<[f64; 3]> = points.iter().map(|p| <[f64; 3]>::from(*p)).collect();
-    solidcore_ops::sweep::loft_outline_place(&given, lengths, point.into())
+    let given: Vec<Point3> = points.iter().map(|p| xp(*p)).collect();
+    scx_make::loft::outline_place(&given, lengths, xp(point))
 }
 
 /// What a loft end's arrows are drawn from: their foot, the other end's foot, the kernel's frame
@@ -328,50 +391,82 @@ pub struct LoftArrowsGiven<'a> {
 
 /// The directions a loft end's arrows stand in: the unit direction of the strength arrow at
 /// angle 0, and the unit direction square to it a positive angle turns it towards (`None` where
-/// none is found). `None` where no direction is found (solidcore's
-/// `solidcore_ops::sweep::loft_end_arrows`).
+/// none is found). `None` where no direction is found (scx's `scx_make::loft::end_arrows`).
 pub fn loft_end_arrows(given: &LoftArrowsGiven) -> Option<(Vec3, Option<Vec3>)> {
-    let arr = |v: Vec3| <[f64; 3]>::from(v);
-    let ops = solidcore_ops::sweep::LoftEndArrowsGiven {
-        foot: arr(given.foot),
-        other: given.other.map(arr),
-        leaving: given.leaving.map(arr),
-        normal: given.normal.map(arr),
-        tangent: given.tangent.map(arr),
-        outward: given.outward.map(arr),
-        outline: given.outline.iter().map(|p| arr(*p)).collect(),
+    let ops = scx_make::loft::EndArrowsGiven {
+        foot: xp(given.foot),
+        other: given.other.map(xp),
+        leaving: given.leaving.map(xv),
+        normal: given.normal.map(xv),
+        tangent: given.tangent.map(xv),
+        outward: given.outward.map(xv),
+        outline: given.outline.iter().map(|p| xp(*p)).collect(),
         lengths: given.lengths.to_vec(),
     };
-    let arrows = solidcore_ops::sweep::loft_end_arrows(&ops)?;
-    Some((Vec3::from(arrows.direction), arrows.side.map(Vec3::from)))
+    let arrows = scx_make::loft::end_arrows(&ops)?;
+    Some((sv(*arrows.direction), arrows.side.map(|s| sv(*s))))
 }
 
 /// The angle (degrees) the pointer's ray (from `origin` along the unit `ray`) turns a loft end's
 /// angle arrow to, in the plane through `foot` of the arrows' `direction` and `side`
 /// ([`loft_end_arrows`]): 0 along `side`, negative towards `direction`. `None` where the ray runs
-/// nearly in that plane (solidcore's `solidcore_ops::sweep::loft_arrow_angle`).
+/// nearly in that plane (scx's `scx_make::loft::arrow_angle`).
 pub fn loft_arrow_angle(origin: Vec3, ray: Vec3, foot: Vec3, direction: Vec3, side: Vec3) -> Option<f64> {
-    solidcore_ops::sweep::loft_arrow_angle(origin.into(), ray.into(), foot.into(), direction.into(), side.into())
+    scx_make::loft::arrow_angle(xp(origin), xv(ray), xp(foot), xv(direction), xv(side))
 }
 
-/// The point at `fraction` (0 to 1) of a curve given as `pieces` of equal share (solidcore's
-/// `solidcore_ops::sweep::profile_curve_point`).
+/// The point at `fraction` (0 to 1) of a curve given as `pieces` of equal share (scx's
+/// `scx_make::loft::profile_point`).
 pub fn profile_curve_point(pieces: &[Seg2], fraction: f64) -> Result<Vec2> {
-    solidcore_ops::sweep::profile_curve_point(pieces, fraction).map_err(|e| query_error("curve point", e))
+    let segs = pieces.iter().map(segment_of).collect::<Result<Vec<_>>>()?;
+    let p = scx_make::loft::profile_point(&segs, fraction).map_err(|e| query_error("curve point", e))?;
+    Ok(Vec2::new(p.x, p.y))
 }
 
 /// The fraction (0 to 1) of a curve given as `pieces` of equal share nearest `point`, and how far
-/// it is, searching piece `hint` alone where it is given (solidcore's
-/// `solidcore_ops::sweep::profile_curve_fraction`). `None` for no pieces.
+/// it is, searching piece `hint` alone where it is given (scx's `scx_make::loft::profile_fraction`).
+/// `None` for no pieces.
 pub fn profile_curve_fraction(pieces: &[Seg2], point: Vec2, hint: Option<usize>) -> Result<Option<(f64, f64)>> {
-    solidcore_ops::sweep::profile_curve_fraction(pieces, point, hint).map_err(|e| query_error("curve fraction", e))
+    let segs = pieces.iter().map(segment_of).collect::<Result<Vec<_>>>()?;
+    scx_make::loft::profile_fraction(&segs, Point2::new(point.x, point.y), hint).map_err(|e| query_error("curve fraction", e))
+}
+
+/// A guide rail polyline as scx's rail: the degree-1 NURBS curve through its points on their
+/// chord lengths.
+/// The tolerance a railed loft or sweep is held to its rails within: the document's resolution
+/// (its zone), the tightest scx takes (`scx_make::loft::loft_guided` refuses one below it).
+pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>) -> std::result::Result<scx_num::units::Accuracy, scx_make::MakeError> {
+    scx_num::units::Accuracy::new(cx.doc.resolution().zone())
+        .ok_or_else(|| scx_make::MakeError::from(scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { section: 0 })))
+}
+
+pub(crate) fn rail_curve(points: &[Vec3]) -> Result<scx_nurbs::NurbsCurve<3>> {
+    if points.len() < 2 {
+        return Err(KernelError::Invalid("a guide rail needs two points at least".into()));
+    }
+    let mut at = vec![0.0];
+    for w in points.windows(2) {
+        if let [a, b] = w {
+            let step = (*b - *a).len();
+            at.push(at.last().copied().unwrap_or(0.0) + step);
+        }
+    }
+    let total = at.last().copied().unwrap_or(0.0);
+    if !(total > 0.0 && total.is_finite()) {
+        return Err(KernelError::Invalid("a guide rail of no length".into()));
+    }
+    let mut knots = vec![0.0];
+    knots.extend(at.iter().map(|t| t / total));
+    knots.push(1.0);
+    let knots = scx_nurbs::KnotVector::new(1, knots).map_err(|e| KernelError::Invalid(format!("a guide rail: {e}")))?;
+    scx_nurbs::NurbsCurve::new(knots, points.iter().map(|p| [p.x, p.y, p.z]).collect(), None)
+        .map_err(|e| KernelError::Invalid(format!("a guide rail: {e}")))
 }
 
 /// The points the skin of the loft through `sections` (plane and segments, in the order given;
 /// `joins[s]` its segments' joins, `rails` its guide rails, `shape` its connectors) pairs with
-/// `point` on section `section`: one on every section, in the order given (solidcore's
-/// `solidcore_ops::sweep::loft_paired_points`, asked in the order the loft is matched in). `None`
-/// where the skin's pairing cannot be read there.
+/// `point` on section `section`: one on every section, in the order given (scx's
+/// `scx_make::loft::loft_paired_points`). `None` where the skin's pairing cannot be read there.
 pub fn loft_paired_points(
     sections: &[(Plane, Vec<Seg2>)],
     joins: &[Vec<bool>],
@@ -381,30 +476,66 @@ pub fn loft_paired_points(
     point: LoftPoint,
 ) -> Result<Option<Vec<LoftPoint>>> {
     let closed = sections.iter().all(|(_, chain)| crate::surfaces::loft_section_closed(chain));
-    let loops: Vec<(Plane, solidcore_record::Loop2)> = sections.iter().map(|(p, c)| (*p, solidcore_record::Loop2 { segs: c.clone() })).collect();
-    let reversed = closed && crate::build::loft_reversed(&loops)?;
-    let guides = if closed { crate::build::rail_guides(&loops, rails) } else { Vec::new() };
-    let (connectors, guides) = Pins { connectors: &shape.connectors, guides: &guides }.ops(reversed);
-    let mut given: Vec<solidcore_ops::sweep::LoftSection> =
-        sections.iter().map(|(plane, chain)| solidcore_ops::sweep::LoftSection { plane: *plane, segs: chain.clone() }).collect();
-    let mut flags: Vec<Vec<bool>> = sections
+    let (connectors, _) = Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
+    let given = sections
         .iter()
         .enumerate()
-        .map(|(k, (_, chain))| (0..chain.len()).map(|i| (closed || i > 0) && joins.get(k).and_then(|j| j.get(i)).copied().unwrap_or(false)).collect())
-        .collect();
-    let mut k = section;
-    if reversed {
-        given.reverse();
-        flags.reverse();
-        k = sections.len().saturating_sub(1).saturating_sub(section);
-    }
-    let asked = LoftSectionPoint { piece: point.piece, fraction: point.fraction };
-    let paired = solidcore_ops::sweep::loft_paired_points(&given, &flags, &connectors, &guides, k, asked, crate::build::MAX_SEGS)
-        .map_err(|e| query_error("loft pairing", e))?;
-    Ok(paired.map(|mut points| {
-        if reversed {
-            points.reverse();
+        .map(|(k, (plane, chain))| {
+            let flags: Vec<bool> =
+                (0..chain.len()).map(|i| (closed || i > 0) && joins.get(k).and_then(|j| j.get(i)).copied().unwrap_or(false)).collect();
+            Ok(section_of(plane, chain)?.with_joins(flags))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let rails = rails.iter().map(|r| rail_curve(r)).collect::<Result<Vec<_>>>()?;
+    let how = scx_make::loft::Loft::new().with_connectors(connectors);
+    let asked = LoftSectionPoint { segment: point.piece, fraction: point.fraction };
+    let paired = crate::scx::with_cx(|cx| scx_make::loft::loft_paired_points(&given, &how, &rails, section, asked, cx))
+        .map_err(|e| make_error("loft pairing", e))?;
+    Ok(paired.map(|points| points.into_iter().map(|p| LoftPoint { piece: p.segment, fraction: p.fraction }).collect()))
+}
+
+/// The body of an scx loft, with the history of a body made from sections (no operands): each
+/// wall from every section segment it runs over, numbered section after section (`counts[k]`
+/// segments on section `k`), and the caps.
+pub(crate) fn loft_body(made: scx_make::Made<scx_make::loft::LoftFaces>, counts: &[usize]) -> Result<crate::body::Body> {
+    use solidcraft_kernel_api::history::{Change, FaceOrigin, FaceProv};
+    let faces = made.faces;
+    let mut held = crate::scx::ScxBody::hold(made.body);
+    let (face_ids, edge_count) = (held.ids().faces.clone(), held.ids().edges.len());
+    let mut origins: Vec<Vec<FaceOrigin>> = vec![Vec::new(); face_ids.len()];
+    let mut add = |f: scx_brep::FaceId, o: FaceOrigin| {
+        if let Some(list) = face_ids.binary_search(&f).ok().and_then(|i| origins.get_mut(i)) {
+            list.push(o);
         }
-        points.into_iter().map(|p| LoftPoint { piece: p.piece, fraction: p.fraction }).collect()
-    }))
+    };
+    if let Some(f) = faces.start {
+        add(f, FaceOrigin::Cap { end: false });
+    }
+    if let Some(f) = faces.end {
+        add(f, FaceOrigin::Cap { end: true });
+    }
+    for (j, f) in faces.walls.iter().enumerate() {
+        let mut base = 0;
+        for (on, c) in faces.sources.iter().zip(counts) {
+            for s in on.get(j).into_iter().flatten() {
+                add(*f, FaceOrigin::Profile { segment: base + s });
+            }
+            base += c;
+        }
+    }
+    let history = solidcraft_kernel_api::HeldHistory {
+        operands: 0,
+        faces: origins
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut origins)| {
+                origins.sort_unstable();
+                origins.dedup();
+                (i as u64, FaceProv { origins, change: Change::Generated })
+            })
+            .collect(),
+        edges: (0..edge_count).map(|j| (j as u64, Vec::new())).collect(),
+    };
+    held.history = Some(history);
+    Ok(crate::body::Body::of_scx(held).with_kernel_history(&[]))
 }

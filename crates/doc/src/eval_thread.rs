@@ -11,8 +11,10 @@
 use super::*;
 use crate::thread_forms::{self as forms, ScrewThread, SteepFlank, ThreadGroove, ThreadGroup, ThreadHand, ThreadItem, ThreadTip};
 use solidcraft_kernel::threads::TipStandard;
+use solidcraft_values::wire::Arr;
 
 /// A cosmetic thread: on which cylinder, its thread, and the threaded part of the axis.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThreadInfo {
     pub feature: u64,
@@ -29,6 +31,7 @@ pub struct ThreadInfo {
     pub radius: f64,
     pub pitch: f64,
     pub internal: bool,
+    #[serde_as(as = "Arr")]
     pub axis_point: Vec3,
     pub axis: UnitVec3,
     /// Threaded part along the axis from `axis_point`.
@@ -450,8 +453,8 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
     // The radii the groove cuts: from the external thread's minor diameter (a nut's: its minor)
     // to the major (a nut's root), and to the face itself where it lies outside that.
     let (r_lo, r_hi) = match groove {
-        Some(g) if cyl.internal => (g.crest_r, g.root_r),
-        Some(g) => (g.root_r, g.crest_r),
+        Some(g) if cyl.internal => (g.crest_r.mm(), g.root_r.mm()),
+        Some(g) => (g.root_r.mm(), g.crest_r.mm()),
         None => thread.span(cyl.internal).map_err(DocError::Invalid)?,
     };
     // Whether the face takes the thread, by the thread service's rule ([`ScrewThread::fits`]): the
@@ -465,7 +468,7 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
         // as a shaft the thread would barely cut is. Any other face, and a cosmetic thread's, is
         // told the size it takes.
         let (m, shown) = (&thread.designation, show_mm(dia));
-        let basic = groove.map_or(r_hi - r_lo, |g| g.basic_depth);
+        let basic = groove.as_ref().map_or(r_hi - r_lo, |g| g.basic_depth.mm());
         let thin = (r_lo - basic..r_hi).contains(&(dia / 2.0));
         let why = if ask.modeled && !cyl.internal && thin {
             let cut = format!("it would cut {:.2} mm of the thread's {basic:.2} mm depth", (dia / 2.0 - r_lo).max(0.0));
@@ -557,7 +560,7 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
     // An external taper thread runs its standard length (ISO 7-1's useful thread, NPT's
     // effective thread L2) unless told otherwise; an internal one the face, as a tapped hole.
     let extent = match (ask.extent, taper && !cyl.internal) {
-        (Extent::Full, true) => groove.and_then(|g| g.thread_length).map_or(Extent::Full, Extent::Length),
+        (Extent::Full, true) => groove.as_ref().and_then(|g| g.thread_length).map_or(Extent::Full, |l| Extent::Length(l.mm())),
         (e, _) => e,
     };
     let (a, b, side) = match extent {
@@ -681,8 +684,9 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
     // minor diameter first, as it was made ([`narrowed_bore`]). A tapped hole's is cut from its
     // drill.
     let narrow = groove
-        .filter(|g| ask.face_as_drawn && ask.modeled && cyl.internal && !ask.tapped && !taper && !(g.root_r - cyl.radius >= g.basic_depth / 4.0))
-        .map(|g| g.crest_r);
+        .as_ref()
+        .filter(|g| ask.face_as_drawn && ask.modeled && cyl.internal && !ask.tapped && !taper && !(g.root_r.mm() - cyl.radius >= g.basic_depth.mm() / 4.0))
+        .map(|g| g.crest_r.mm());
     // A taper thread starts at its free end at the major diameter its standard puts there
     // (`solidcraft_kernel::threads::groove_start_major`): an internal one at its gauge diameter, at
     // its face; an external one at its small end's, its gauge length before the gauge plane.
@@ -714,8 +718,8 @@ fn pieces_span(body: &kernel::Body, cyl: &kernel::CylinderFace) -> Option<(f64, 
     let region = body.exact_bounds().ok()?;
     let tol = (body.size() * 1e-6).max(1e-6);
     let picked = kernel::FaceSurface::Cylinder { origin: cyl.axis_point, axis: cyl.axis, radius: cyl.radius };
-    let arr = |v: Vec3| [v.x, v.y, v.z];
-    let host = CylinderFace { axis_point: arr(cyl.axis_point), axis: arr(*cyl.axis), radius: cyl.radius, material_toward_axis: !cyl.internal };
+    let mm = scx_num::units::Length::from_mm;
+    let host = CylinderFace { axis_point: xp(cyl.axis_point), axis: xv(*cyl.axis), radius: mm(cyl.radius), material_toward_axis: !cyl.internal };
     let q = solidcraft_feature_sheet_metal::Query::of(body);
     let (mut count, mut lo, mut hi) = (0usize, f64::INFINITY, f64::NEG_INFINITY);
     for f in 0..body.face_count() {
@@ -729,8 +733,8 @@ fn pieces_span(body: &kernel::Body, cyl: &kernel::CylinderFace) -> Option<(f64, 
         for p in chart.outer.polyline(tol) {
             (a, b) = (a.min(p.x), b.max(p.x));
         }
-        let own = CylinderFace { axis_point: arr(origin), axis: arr(*axis), radius, material_toward_axis: !cyl.internal };
-        let [x0, x1] = axial_range_in(&host, &own, [a, b]).ok()?;
+        let own = CylinderFace { axis_point: xp(origin), axis: xv(*axis), radius: mm(radius), material_toward_axis: !cyl.internal };
+        let [x0, x1] = axial_range_in(&host, &own, [mm(a), mm(b)]).ok()?.map(scx_num::units::Length::mm);
         (count, lo, hi) = (count + 1, lo.min(x0), hi.max(x1));
     }
     (count > 1 && lo < hi).then_some((lo, hi))
@@ -838,8 +842,8 @@ fn thread_grooves(
     // thread's root, or from the shaft's surface in to the external thread's root. Next to
     // nothing (a hole as wide as the thread, #995) is refused: the cut would leave the face
     // unthreaded.
-    let basic = g.basic_depth;
-    let depth = if t.internal { g.root_r - radius } else { radius - g.root_r };
+    let basic = g.basic_depth.mm();
+    let depth = if t.internal { g.root_r.mm() - radius } else { radius - g.root_r.mm() };
     let drill_for = drill.map(|drill| format!("; drill {} mm for {}", show_mm(drill), t.designation)).unwrap_or_default();
     if !(depth >= basic / 4.0) {
         let (m, dia) = (&t.designation, 2.0 * radius);
@@ -868,7 +872,8 @@ fn thread_grooves(
         let (pts, wide) = kernel::threads::groove_section(g, radius);
         let pts: Vec<Vec2> = pts.iter().map(|&[r, z]| Vec2::new(r, z)).collect();
         // The section's edge off the root, and which way along the axis it rises.
-        let edge: Vec<Vec2> = pts.iter().copied().filter(|v| (v.x - g.root_r).abs() > 1e-9 * (1.0 + g.root_r.abs())).collect();
+        let root = g.root_r.mm();
+        let edge: Vec<Vec2> = pts.iter().copied().filter(|v| (v.x - root).abs() > 1e-9 * (1.0 + root.abs())).collect();
         let rises = match edge.as_slice() {
             [a, b] => (b.x - a.x) * (b.y - a.y),
             _ => 0.0,
@@ -1045,7 +1050,7 @@ fn taper_envelope(t: &ThreadInfo, groove: &ThreadGroove, radius: f64, ends: [End
     let plane = Plane { origin: t.axis_point + k * at, x: u, y: into };
     let pts = if t.internal {
         // The minor cone shrinks into the hole: what lies inside it, down to well inside the hole.
-        let minor0 = kernel::threads::groove_at_major(groove, d0).crest_r;
+        let minor0 = kernel::threads::groove_at_major(groove, d0).crest_r.mm();
         let rm = |y: f64| minor0 - y * half;
         if !(rm(-e) > radius) {
             return Ok(None);
@@ -1072,7 +1077,7 @@ fn taper_envelope(t: &ThreadInfo, groove: &ThreadGroove, radius: f64, ends: [End
         let r_out = past + 2.0 * reach;
         vec![Vec2::new(rc(-e), -e), Vec2::new(rc(end), end), Vec2::new(r_out, end), Vec2::new(r_out, -e)]
     };
-    let region = Region2 { outer: solidcore_record::Loop2::polygon(&pts), holes: Vec::new() };
+    let region = Region2 { outer: solidcraft_values::Loop2::polygon(&pts), holes: Vec::new() };
     let mut ring = kernel::revolve(&plane, &[region], Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), std::f64::consts::TAU)?;
     Ok(ring.pop())
 }
@@ -1271,7 +1276,7 @@ fn groove_tool(
 ) -> Result<Body> {
     let mut grooves = Vec::new();
     for g in thread_grooves(t, groove, drill, radius, (cyl.start, cyl.end), ends, steep, ease, taper)? {
-        let section = Region2 { outer: solidcore_record::Loop2::polygon(&g.section), holes: Vec::new() };
+        let section = Region2 { outer: solidcraft_values::Loop2::polygon(&g.section), holes: Vec::new() };
         grooves.push(kernel::sweep_helix_radial(&g.plane, &section, g.base, g.axis, g.pitch, g.turns, &g.law, continuous_flanks)?);
     }
     if let Some(taper) = taper
@@ -1539,7 +1544,7 @@ fn sized_faces(input: Traced, group: &[&ThreadOn]) -> Result<Option<(Traced, Vec
 /// point, which the kernel moves points straight out from. `Err` says what the body has at the
 /// pick instead.
 fn set_to_size(moved: &Body, cyl: &kernel::CylinderFace, size: FaceSize, at: Vec3, pitch: f64, axis: &Plane) -> std::result::Result<(), String> {
-    let tol = moved.record().tolerance.max(AT_SIZE);
+    let tol = moved.tolerance().max(AT_SIZE);
     // How far the pick lies from the axis, the kernel's: the moved pick lies as far off the
     // thread's cylinder as the pick lay off the face's (a pick on the display mesh lies inside it).
     let r_pick = solidcraft_feature_shaft_spline::route::axis_gap(cyl.axis_point, *cyl.axis, size.at, *cyl.axis).off;
@@ -1602,7 +1607,7 @@ fn narrowed_bore(input: Traced, t: &ThreadInfo, cyl: &kernel::CylinderFace, ease
     // A ring about the axis: radii r0 to r1, from a0 to a1 along it past `lo`.
     let ring = |r0: f64, r1: f64, a0: f64, a1: f64| -> Result<Body> {
         let pts = [Vec2::new(r0, a0), Vec2::new(r1, a0), Vec2::new(r1, a1), Vec2::new(r0, a1)];
-        let region = Region2 { outer: solidcore_record::Loop2::polygon(&pts), holes: Vec::new() };
+        let region = Region2 { outer: solidcraft_values::Loop2::polygon(&pts), holes: Vec::new() };
         kernel::revolve(&plane, &[region], Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), std::f64::consts::TAU)?
             .pop()
             .ok_or_else(|| DocError::Invalid("the narrowed bore".into()))
@@ -1771,7 +1776,7 @@ const TIP_DEPTH_PER_THREAD_DEPTH: f64 = 17.0 / 15.0;
 /// nominal major (ISO 2904's D4 = d + 2 ac), so its root less the thread's depth would fall that
 /// clearance inside the minor diameter.
 fn internal_minor_r(groove: &ThreadGroove, nominal: f64, major_here: f64) -> f64 {
-    groove.crest_r + (major_here - nominal) / 2.0
+    groove.crest_r.mm() + (major_here - nominal) / 2.0
 }
 
 fn tip_cones(
@@ -1797,8 +1802,8 @@ fn tip_cones(
         None => t.major_diameter,
     };
     // The thread's depth, from its crest to its root.
-    let thread_depth = (groove.root_r - groove.crest_r).abs();
-    let iso_4753 = !t.internal && matches!(kernel::threads::item(t.series).tip, Some(TipStandard::Iso4753));
+    let thread_depth = (groove.root_r.mm() - groove.crest_r.mm()).abs();
+    let iso_4753 = !t.internal && matches!(kernel::threads::item(t.series.scx()).tip(), Some(TipStandard::Iso4753));
     let depth = match depth {
         Some(d) => d,
         // ISO 724's d3 = d - 17H/12 from the exact profile: 17H/24 deep.
@@ -1869,7 +1874,7 @@ fn tip_cones(
             let r_out = r_wall + dr;
             [Vec2::new(r_f, 0.0), Vec2::new(r_f, e), Vec2::new(r_out, e), Vec2::new(r_out, -(r_out - r_f) / slope)]
         };
-        let region = Region2 { outer: solidcore_record::Loop2::polygon(&pts), holes: Vec::new() };
+        let region = Region2 { outer: solidcraft_values::Loop2::polygon(&pts), holes: Vec::new() };
         let mut ring = kernel::revolve(&plane, &[region], Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), std::f64::consts::TAU)?;
         out.push(ring.pop().ok_or_else(|| DocError::Invalid("chamfer".into()))?);
     }
@@ -2181,6 +2186,7 @@ mod tests {
             assert!((internal_minor_r(&groove, major, major - 1.0) - (minor - 0.5)).abs() < 1e-12, "{designation}");
         }
         let tr = crate::thread_forms::groove("Tr20x4", true).unwrap();
-        assert!((tr.root_r - 10.25).abs() < 1e-6 && (10.0 - (tr.root_r - tr.crest_r) - 7.75).abs() < 1e-6, "{tr:?}");
+        let (root, crest) = (tr.root_r.mm(), tr.crest_r.mm());
+        assert!((root - 10.25).abs() < 1e-6 && (10.0 - (root - crest) - 7.75).abs() < 1e-6, "{tr:?}");
     }
 }

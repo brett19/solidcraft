@@ -3,7 +3,7 @@
 
 use std::f64::consts::TAU;
 
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
 
 use crate::*;
 

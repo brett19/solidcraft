@@ -1,13 +1,13 @@
 //! Fillets beyond a constant radius: a radius that varies along the edge (from one end to the
 //! other) and chord-length fillets (the width across the blend given instead of the radius).
-//! SMLib builds both ([`crate::blend_smlib`]): a variable round as its variable-radius solver on a
-//! B-spline radius law, a chord fillet as its constant-chord solver. On a straight edge between
+//! scx builds both ([`crate::blend_smlib`]): a variable round on a B-spline radius law, a chord
+//! fillet as a constant chord width. On a straight edge between
 //! two planar faces the band a radius law takes from the faces is checked against the faces
 //! first, which also gives a [`taper`] its room along the edge.
 
-use solidcore_record::Vec3;
-use solidcraft_geom::brep::eval::CurveEval;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
+use solidcraft_values::wire::Arr;
 
 use crate::blend::{Faces, too_large, unsupported};
 use crate::body::Body;
@@ -35,7 +35,7 @@ fn edge_frame(rec: &Faces, e: usize) -> Result<EdgeFrame> {
         if uses.next().is_some() {
             return None;
         }
-        rec.direction_into_face(f, u)
+        rec.direction_into_face(f, &u)
     };
     let (Some(t1), Some(t2)) = (into(i1), into(i2)) else { return Err(KernelError::Failed("blend: edge direction".into())) };
     let phi = t1.dot(t2).clamp(-1.0, 1.0).acos();
@@ -232,10 +232,10 @@ pub fn fillet_variable_spline_chain(body: &Body, edges: &[Vec3], start: Vec3, sp
         return Err(KernelError::Invalid("the edge picks and the start point must be finite, and at least one edge picked".into()));
     }
     let made = crate::blend_smlib::fillet_variable_chain(body, edges, start, spline)?;
-    // SMLib can build a law that varies along a chain through a curved edge with its round's
-    // edges off its surfaces; refused here, so a caller can round the picked edge alone instead
+    // A law along a chain through a curved edge may leave its round's edges off its surfaces;
+    // refused here, so a caller can round the picked edge alone instead
     if let Some(failure) = crate::validation::failing_check(&made)? {
-        return Err(KernelError::Failed(format!("SMLib's check refuses the round along the chain: {failure}")));
+        return Err(KernelError::Failed(format!("the body check refuses the round along the chain: {failure}")));
     }
     Ok(made)
 }
@@ -264,7 +264,7 @@ impl EdgeSetup {
             return Err(unsupported("only straight edges take a variable radius"));
         }
         let fr = edge_frame(&rec, edge)?;
-        let [v0, v1] = rec.rec.edges.get(edge).ok_or_else(|| KernelError::Failed("edge not found".into()))?.vertices;
+        let [v0, v1] = rec.edge_vertices(edge).ok_or_else(|| KernelError::Failed("edge not found".into()))?;
         let (p0, p1) = rec.ends(edge).ok_or_else(|| KernelError::Failed("edge not found".into()))?;
         let d = (p1 - p0).normalized().ok_or_else(|| KernelError::Failed("zero-length edge".into()))?;
         Ok(EdgeSetup { rec, fr, edge, v0, v1, p0, p1, d, tol: (body.size() * 1e-7).max(1e-9) })
@@ -306,8 +306,8 @@ impl EdgeSetup {
                 .rec
                 .uses(i)
                 .map(|u| u.edge as usize)
-                .find(|e| *e != self.edge && self.rec.rec.edges.get(*e).is_some_and(|x| x.vertices.contains(&v)))?;
-            let [a, b] = self.rec.rec.edges.get(side)?.vertices;
+                .find(|e| *e != self.edge && self.rec.edge_vertices(*e).is_some_and(|x| x.contains(&v)))?;
+            let [a, b] = self.rec.edge_vertices(side)?;
             // The direction the side leaves `v` in.
             let dir = if a == v { self.rec.tangent(side, false)? } else { self.rec.tangent(side, true)? * -1.0 };
             let lean = dir.dot(out);
@@ -332,20 +332,19 @@ fn edge_points(rec: &Faces, e: usize, tol: f64) -> Option<Vec<Vec3>> {
     if rec.straight(e) {
         return Some(vec![a, b]);
     }
-    let edge = rec.rec.edges.get(e)?;
-    let c = CurveEval::new(edge.parameters()).ok()?;
-    let [t0, t1] = edge.interval;
+    let (c, [t0, t1]) = rec.curve(e)?;
+    let point = |t: f64| Some(crate::blend::of_point(c.point(t))).filter(|p| p.is_finite());
     // Start from 8 pieces (a closed or turning curve's chord says nothing of its middle).
     let mut out = vec![a];
     let mut stack: Vec<(f64, Vec3, f64, Vec3, usize)> = Vec::new();
     let pieces = 8;
     let at = |k: usize| t0 + (t1 - t0) * k as f64 / pieces as f64;
     for k in (0..pieces).rev() {
-        stack.push((at(k), c.point(at(k))?, at(k + 1), c.point(at(k + 1))?, 0));
+        stack.push((at(k), point(at(k))?, at(k + 1), point(at(k + 1))?, 0));
     }
     while let Some((ta, pa, tb, pb, depth)) = stack.pop() {
         let tm = (ta + tb) / 2.0;
-        let pm = c.point(tm)?;
+        let pm = point(tm)?;
         if depth < 24 && pm.dist_to_segment(pa, pb) > tol {
             stack.push((tm, pm, tb, pb, depth + 1));
             stack.push((ta, pa, tm, pm, depth + 1));
@@ -418,8 +417,10 @@ const TAPER_SHARE: f64 = 0.9;
 const TAPER_SPANS: usize = 8;
 
 /// The radius a taper gives one edge: its positions from `start`.
+#[serde_with::serde_as]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Taper {
+    #[serde_as(as = "Arr")]
     pub start: Vec3,
     pub spline: RadiusSpline,
 }
@@ -526,21 +527,9 @@ mod tests {
 
     /// The number of edge uses of each face of `b`, and its vertex points.
     fn faces_and_vertices(b: &Body) -> (Vec<usize>, Vec<Vec3>) {
-        let rec = crate::native::brep_record(b).unwrap();
-        let sides = rec
-            .faces
-            .iter()
-            .map(|f| {
-                f.loops
-                    .iter()
-                    .map(|l| match l {
-                        solidcore_record::brep::Loop::Edges { edges } => edges.len(),
-                        solidcore_record::brep::Loop::Vertex { .. } => 0,
-                    })
-                    .sum()
-            })
-            .collect();
-        (sides, rec.vertices.iter().map(|v| Vec3::new(v.point[0], v.point[1], v.point[2])).collect())
+        let brep = b.scx().unwrap();
+        let sides = brep.faces().map(|f| f.uses().count()).collect();
+        (sides, brep.vertices().map(|v| crate::blend::of_point(v.point())).collect())
     }
 
     fn rel(a: f64, b: f64) -> f64 {
@@ -690,7 +679,7 @@ mod tests {
 
     /// A prism of the polygon `pts` (in xy) from z = `z0` to `z1`.
     fn prism_between(pts: &[(f64, f64)], z0: f64, z1: f64) -> Body {
-        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let outer = Loop2::polygon(&pts.iter().map(|(x, y)| Vec2::new(*x, *y)).collect::<Vec<_>>());
         crate::extrude(&Plane::XY, &[Region2 { outer, holes: vec![] }], z0, z1).unwrap().pop().unwrap()
     }

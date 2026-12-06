@@ -8,7 +8,7 @@
 //! A refusal is the typed [`Refusal`]: the panel or joint and the cause. An application words it.
 
 use crate::data::{Bead, BeadForm, BeadOutline, Bend, Lap, Rigid2, Rigid3};
-use cad_values::{Loop2, Region2, Seg2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 
 pub use crate::flat::{
     BeadAgainst, BeadRefusal, Bent, ContourRefusal, CornerTailParent, CornerTailRefusal, CornerTailWithHistory, Fold, HoleBend, HoleRefusal,
@@ -195,8 +195,8 @@ impl LapOps for Lap {
 /// Following a record curve carried into the flat by cubic pieces, each proved within a tolerance
 /// of it ([`crate::flat::hermite`]): the pieces of its parameter over which it is smooth,
 /// with bounds on its derivatives, the bound on a piece's distance from the curve, the nodes
-/// between which pieces stand within the tolerance, and each piece. Each call converts through
-/// `solidcore-convert` and runs the kernel's; nothing here computes.
+/// between which pieces stand within the tolerance, and each piece. Each call is the kernel's;
+/// nothing here computes.
 pub mod hermite {
     pub use solidcraft_kernel::developables::{ROUNDING, Smooth, cubic, fourth, nodes, remainder, smooth_pieces};
 }

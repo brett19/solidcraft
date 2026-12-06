@@ -5,7 +5,7 @@
 use std::ops::{Deref, DerefMut};
 
 use serde::{Deserialize, Serialize};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 macro_rules! point_type {
     ($(#[$doc:meta])* $name:ident) => {

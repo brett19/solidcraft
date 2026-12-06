@@ -1,10 +1,10 @@
 //! Canvases (reference images on planes) and decals (images on planar faces).
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_doc::PlaneRef;
 use solidcraft_doc::canvas::{Canvas, CanvasAnchor, MAX_CANVAS_BYTES, image_info};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, num, str_, vec2};
@@ -610,8 +610,8 @@ fn corners_in_sketch(s: &Session, c: &Canvas, sketch: u64, cmd: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use solidcore_record::Vec3;
     use solidcraft_geom::PlaneGeom as _;
+    use solidcraft_values::Vec3;
 
     use crate::Session;
     use crate::tests::image_file;
@@ -892,8 +892,8 @@ mod tests {
 
     #[test]
     fn canvases_on_model_planes_follow_rebuilds_and_reopen() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::PlaneGeom as _;
+        use solidcraft_values::Vec3;
 
         let mut s = Session::default();
         for (command, params) in [
@@ -1075,8 +1075,8 @@ mod tests {
         bl + (br - bl) * s + (tl - bl) * t
     }
 
-    use solidcore_record::Vec2;
     use solidcraft_geom::Vec2Geom as _;
+    use solidcraft_values::Vec2;
 
     /// A line drawn on the image ends up at the asked direction, turned about its first point,
     /// the shorter way, with the image's size kept (#11989).
@@ -1171,7 +1171,7 @@ mod tests {
     }
 
     /// A canvas's world corners as the viewport and URDF export take them.
-    fn world_corners(s: &Session, id: u64) -> [solidcore_record::Vec3; 4] {
+    fn world_corners(s: &Session, id: u64) -> [solidcraft_values::Vec3; 4] {
         let (vals, _) = s.doc.param_values();
         let c = s.doc.canvases.iter().find(|c| c.id == id).unwrap();
         s.doc.canvas_corners(&vals, c, &s.model.state()).unwrap()
@@ -1182,8 +1182,8 @@ mod tests {
     /// While anchored, its own placement is refused; clearing the anchor gives it back.
     #[test]
     fn an_anchored_canvas_follows_its_sketch_points_and_their_parameters() {
-        use solidcore_record::{Vec2, Vec3};
         use solidcraft_geom::prelude::*;
+        use solidcraft_values::{Vec2, Vec3};
         let mut s = Session::default();
         s.execute("parameters.add", &json!({"name": "w", "expression": "40 mm"})).unwrap();
         let sketch = s.execute("sketch.create", &json!({"plane": "XY"})).unwrap()["sketch"].as_u64().unwrap();
@@ -1263,8 +1263,8 @@ mod tests {
     /// image already there. Off the sketch's plane, framing is refused and nothing is left behind.
     #[test]
     fn an_image_framed_in_the_open_sketch_follows_its_constraints_and_dimensions() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::prelude::*;
+        use solidcraft_values::Vec3;
         let mut s = Session::default();
         let sketch = s.execute("sketch.create", &json!({"plane": "XY"})).unwrap()["sketch"].as_u64().unwrap();
         s.execute("sketch.line", &json!({"points": [[-50, -50], [-40, -45]]})).unwrap();
@@ -1332,8 +1332,8 @@ mod tests {
     /// its own is drawn.
     #[test]
     fn an_image_framed_inside_an_outline_fills_it() {
-        use solidcore_record::Vec3;
         use solidcraft_geom::prelude::*;
+        use solidcraft_values::Vec3;
         let mut s = Session::default();
         let sketch = s.execute("sketch.create", &json!({"plane": "XY"})).unwrap()["sketch"].as_u64().unwrap();
         s.execute("sketch.rectangle.two_point", &json!({"p0": [0, 0], "p1": [50, 50]})).unwrap();

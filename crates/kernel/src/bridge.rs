@@ -16,11 +16,12 @@
 //! curvature. Open spline spans supply these derivatives directly, including at corners.
 //! Other supports and interior knots use the five-point stencils on the support.
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::Brep;
-use solidcraft_geom::brep::eval::{CurveEval, SurfaceEval};
+use scx_curve::Curve;
+use scx_nurbs::Approach;
+use scx_num::vector2d::Point2;
 use solidcraft_geom::bspline::{CurveN, HPoint, NurbsSurface};
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::continuity_order::Construction;
@@ -43,15 +44,129 @@ pub struct Frame {
     pub bend_change: Vec3,
 }
 
+/// A point of scx's as SolidCraft's.
+fn v3(p: scx_num::vector3d::Point3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
+/// A vector of scx's as SolidCraft's.
+fn d3(v: scx_num::vector3d::Vec3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+/// The point of `curve` at `t`, where it is finite.
+pub(crate) fn curve_point(curve: &Curve, t: f64) -> Option<Vec3> {
+    Some(v3(curve.point(t))).filter(|p| p.is_finite())
+}
+
+/// The point of `curve` at `t` and its first derivative there, where finite.
+pub(crate) fn curve_derivs(curve: &Curve, t: f64) -> Option<(Vec3, Vec3)> {
+    let jet = curve.jet::<1>(t, Approach::Above);
+    let (p, d) = (v3(jet.point), d3(jet.d[0]));
+    (p.is_finite() && d.is_finite()).then_some((p, d))
+}
+
+/// Edge `e` of `body` (its index in the body's edge order): its curve and its interval, start
+/// to end. A collapsed edge has none.
+pub(crate) fn edge_curve(body: &Body, e: usize) -> Result<(Curve, [f64; 2])> {
+    let edge = body.scx()?.edge(body.edge_id(e)?).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?;
+    match edge.shape() {
+        scx_brep::EdgeShape::Curve { curve, interval } => Ok((curve.clone(), [interval.min(), interval.max()])),
+        _ => Err(KernelError::Invalid("a picked edge has collapsed to a point".into())),
+    }
+}
+
+/// The start and end vertices of edge `e` of `body`.
+pub(crate) fn edge_ends(body: &Body, e: usize) -> Result<[scx_brep::VertexId; 2]> {
+    Ok(body.scx()?.edge(body.edge_id(e)?).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?.ends())
+}
+
+/// The faces (their indices) edge `e` of `body` bounds.
+pub(crate) fn edge_faces(body: &Body, e: usize) -> Result<Vec<usize>> {
+    let ids = body.ids().ok_or_else(|| KernelError::Failed("a mesh body has no edges".into()))?;
+    let edge = body.scx()?.edge(body.edge_id(e)?).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?;
+    let mut out: Vec<usize> = edge.fins().filter_map(|fin| ids.face_index(fin.face)).collect();
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+/// A face's surface read at parameters: scx's surface, and where its parameters run (a
+/// direction that is not bounded runs without bound).
+#[derive(Clone, Debug)]
+pub(crate) struct SurfaceEval {
+    surface: scx_surface::Surface,
+    range: [(f64, f64); 2],
+}
+
+impl SurfaceEval {
+    /// Face `face` of `body`: its surface, and its parameter box (the face's uv box).
+    pub(crate) fn of(body: &Body, face: usize) -> Result<(SurfaceEval, [[f64; 2]; 2])> {
+        let f = body.scx()?.face(body.face_id(face)?).ok_or_else(|| KernelError::Invalid(format!("no face {face}")))?;
+        let uv = f.uv_box().ok_or_else(|| KernelError::Failed(format!("face {face} has no bounded parameter box")))?;
+        Ok((SurfaceEval::new(f.surface()), [[uv.x_min(), uv.x_max()], [uv.y_min(), uv.y_max()]]))
+    }
+
+    pub(crate) fn new(surface: &scx_surface::Surface) -> SurfaceEval {
+        let d = surface.domain();
+        let bound = |p: scx_num::domain::ParamDomain| match p {
+            scx_num::domain::ParamDomain::Bounded(x) => (x.min(), x.max()),
+            _ => (f64::NEG_INFINITY, f64::INFINITY),
+        };
+        SurfaceEval { surface: surface.clone(), range: [bound(d.u), bound(d.v)] }
+    }
+
+    /// The surface's point at `uv`, where finite.
+    pub(crate) fn point(&self, uv: [f64; 2]) -> Option<Vec3> {
+        Some(v3(self.surface.point(Point2::new(uv[0], uv[1])))).filter(|p| p.is_finite())
+    }
+
+    /// The point and the first partials at `(u, v)`, where finite.
+    pub(crate) fn derivs(&self, u: f64, v: f64) -> Option<(Vec3, Vec3, Vec3)> {
+        let jet = self.surface.jet::<1>(Point2::new(u, v), [Approach::Above; 2]);
+        let (p, su, sv) = (d3(jet.get(0, 0)?), d3(jet.get(1, 0)?), d3(jet.get(0, 1)?));
+        [p, su, sv].iter().all(|x| x.is_finite()).then_some((p, su, sv))
+    }
+
+    /// The first three derivatives of the parameter line from `uv` along `[du, dv]`, from the
+    /// surface's own partials (on the pieces that line runs into).
+    fn line_derivatives(&self, uv: [f64; 2], [du, dv]: [f64; 2]) -> Option<[Vec3; 3]> {
+        let side = |d: f64| if d < 0.0 { Approach::Below } else { Approach::Above };
+        let jet = self.surface.jet::<3>(Point2::new(uv[0], uv[1]), [side(du), side(dv)]);
+        let g = |i: usize, j: usize| jet.get(i, j).map(d3);
+        let d1 = g(1, 0)? * du + g(0, 1)? * dv;
+        let d2 = g(2, 0)? * (du * du) + g(1, 1)? * (2.0 * du * dv) + g(0, 2)? * (dv * dv);
+        let d3v = g(3, 0)? * (du * du * du) + g(2, 1)? * (3.0 * du * du * dv) + g(1, 2)? * (3.0 * du * dv * dv) + g(0, 3)? * (dv * dv * dv);
+        [d1, d2, d3v].iter().all(|x| x.is_finite()).then_some([d1, d2, d3v])
+    }
+
+    /// The parameters of the surface's point nearest `p` (from `hint` where given), where that
+    /// point lies within `tol` of `p`.
+    pub(crate) fn project(&self, p: Vec3, hint: Option<[f64; 2]>, tol: f64) -> Option<[f64; 2]> {
+        let q = scx_num::vector3d::Point3::new(p.x, p.y, p.z);
+        let near = hint.map(|[u, v]| Point2::new(u, v));
+        let uv = crate::scx::with_cx(|cx| {
+            let mut budget = cx.budget();
+            self.surface.invert(q, near, None, &mut budget, cx.stop).ok().map(|inv| inv.foot().at)
+        })?;
+        let uv = [uv.x, uv.y];
+        self.point(uv).filter(|x| x.dist(p) <= tol).map(|_| uv)
+    }
+
+    /// Where the surface's parameters run.
+    fn domain(&self) -> [(f64, f64); 2] {
+        self.range
+    }
+}
+
 /// The edges of `body` picked by points on them, chained: each runs on from the last, and the
-/// chain may close. Each is an edge of the body's record (its index) with whether the chain runs
+/// chain may close. Each is an edge of the body (its index) with whether the chain runs
 /// along it. Used with [`frames`], whose chain must be a chain of one face's own edges.
 pub fn chain(body: &Body, at: &[Vec3]) -> Result<Chain> {
     body.require_brep("blend")?;
     if at.is_empty() || at.len() > 10_000 || at.iter().any(|p| !p.is_finite()) {
         return Err(KernelError::Invalid("pick 1 to 10000 points on the edges of a chain".into()));
     }
-    let r = body.record();
     let mut pool: Vec<usize> = Vec::new();
     for p in at {
         let e = crate::surfaces::edge_near(body, *p).ok_or_else(|| KernelError::Invalid("no edge near a picked point".to_string()))?;
@@ -59,7 +174,7 @@ pub fn chain(body: &Body, at: &[Vec3]) -> Result<Chain> {
             pool.push(e);
         }
     }
-    let ends = |e: usize| r.edges.get(e).map(|x| x.vertices).ok_or_else(|| KernelError::Invalid("an edge reference".into()));
+    let ends = |e: usize| edge_ends(body, e);
     let first = pool.remove(0);
     let mut chain = vec![(first, true)];
     // The picks need not be given in order: run forward from the first edge, then backwards.
@@ -85,49 +200,54 @@ pub fn chain(body: &Body, at: &[Vec3]) -> Result<Chain> {
     Ok(chain)
 }
 
-/// The edges of `body` a path, rail or boundary pick of edges `edges` (the record's edge indices,
+/// The edges of `body` a path, rail or boundary pick of edges `edges` (the body's edge indices,
 /// which are the display's) stands for with its curve chain: the picked edges (each once, in
 /// order), then every edge that continues one of them within `angle` radians at a shared vertex,
-/// and so on, stopping at a branch (`solidcore_ops::tangent::curve_chain_ordered`). Unlike a
-/// blend's chain ([`crate::tangent_chain_edges`]) the faces play no part.
+/// and so on, stopping at a branch (`scx_bodyq::curve_chain`). Unlike a blend's chain
+/// ([`crate::tangent_chain_edges`]) the faces play no part.
 pub fn curve_chain_of_edges(body: &Body, edges: &[usize], angle: f64) -> Result<Vec<usize>> {
     body.require_brep("an edge chain")?;
-    let count = body.record().edges.len();
+    let ids = body.ids().ok_or_else(|| KernelError::Failed("an edge chain: a mesh body has no edges".into()))?;
+    let count = ids.edges.len();
     if edges.is_empty() || edges.len() > 10_000 || edges.iter().any(|&e| e >= count) {
         return Err(KernelError::Invalid("pick 1 to 10000 edges of the body".into()));
     }
-    let form = body.ops_body().ok_or_else(|| KernelError::Failed("an edge chain: the body is no SMLib body".into()))?;
-    let (ops, order) = &*form;
-    solidcore_ops::tangent::curve_chain_ordered(ops, order, edges, angle)
-        .map(|chain| chain.members)
-        .map_err(|e| KernelError::Failed(format!("an edge chain: {e}")))
+    let picked = edges.iter().map(|&e| body.edge_id(e)).collect::<Result<Vec<_>>>()?;
+    let brep = body.scx()?;
+    let chain = crate::scx::with_cx(|cx| scx_bodyq::curve_chain(brep, &picked, angle, cx.stop))
+        .map_err(|e| KernelError::Failed(format!("an edge chain: {e}")))?;
+    chain.into_iter().map(|e| ids.edge_index(e).ok_or_else(|| KernelError::Failed("an edge chain: an edge the body has not".into()))).collect()
 }
 
-/// The faces of `body` a pick of faces `faces` (the record's face indices, which are the
+/// The faces of `body` a pick of faces `faces` (the body's face indices, which are the
 /// display's) stands for with its tangent ring: the picked faces (each once, in order), then every
 /// face joined to one of them across a smooth edge (its two faces meeting within `angle` radians
-/// all along it), and so on (`solidcore_ops::tangent::tangent_face_chain_ordered`): a part's side
+/// all along it), and so on (`scx_bodyq::tangent_face_chain_ordered`): a part's side
 /// of flats and rounds tangent to each other, from any one of them.
 pub fn tangent_face_chain_of_faces(body: &Body, faces: &[usize], angle: f64) -> Result<Vec<usize>> {
     body.require_brep("a face chain")?;
-    let count = body.record().faces.len();
+    let ids = body.ids().ok_or_else(|| KernelError::Failed("a face chain: a mesh body has no faces".into()))?;
+    let count = ids.faces.len();
     if faces.is_empty() || faces.len() > 10_000 || faces.iter().any(|&f| f >= count) {
         return Err(KernelError::Invalid("pick 1 to 10000 faces of the body".into()));
     }
-    let form = body.ops_body().ok_or_else(|| KernelError::Failed("a face chain: the body is no SMLib body".into()))?;
-    let (ops, order) = &*form;
-    solidcore_ops::tangent::tangent_face_chain_ordered(ops, order, faces, angle)
-        .map(|chain| chain.members)
-        .map_err(|e| KernelError::Failed(format!("a face chain: {e}")))
+    let picked = faces.iter().map(|&f| body.face_id(f)).collect::<Result<Vec<_>>>()?;
+    let brep = body.scx()?;
+    let chain = crate::scx::with_cx(|cx| {
+        let mut budget = cx.budget();
+        scx_bodyq::tangent_face_chain_ordered(brep, &picked, angle, &mut budget, cx.stop)
+    })
+    .map_err(|e| KernelError::Failed(format!("a face chain: {e}")))?;
+    chain.faces.into_iter().map(|f| ids.face_index(f).ok_or_else(|| KernelError::Failed("a face chain: a face the body has not".into()))).collect()
 }
 
 /// Whether a chain of `body`'s edges closes back on itself.
 pub fn chain_closes(body: &Body, chain: &Chain) -> bool {
-    closes(body.record(), chain)
+    closes(body, chain)
 }
 
-fn closes(r: &Brep, chain: &Chain) -> bool {
-    let end = |(e, forward): (usize, bool), head: bool| r.edges.get(e).map(|x| if forward == head { x.vertices[1] } else { x.vertices[0] });
+fn closes(body: &Body, chain: &Chain) -> bool {
+    let end = |(e, forward): (usize, bool), head: bool| edge_ends(body, e).ok().map(|x| if forward == head { x[1] } else { x[0] });
     let (Some(first), Some(last)) = (chain.first(), chain.last()) else { return false };
     end(*first, false).is_some() && end(*first, false) == end(*last, true)
 }
@@ -156,7 +276,7 @@ struct Station {
 /// on the edge's own curve, not on a chord. A chain that closes ends back on its first point. Each
 /// edge's curve is walked the way the chain runs along it.
 struct ChainLine {
-    curves: Vec<(CurveEval, [f64; 2])>,
+    curves: Vec<(Curve, [f64; 2])>,
     samples: Vec<Sample>,
     closed: bool,
 }
@@ -165,7 +285,6 @@ impl ChainLine {
     fn of(body: &Body, chain: &Chain) -> Result<ChainLine> {
         /// Samples per edge used for the length table.
         const PER_EDGE: usize = 64;
-        let r = body.record();
         let mut samples: Vec<Sample> = Vec::with_capacity(chain.len() * (PER_EDGE + 1) + 1);
         let mut curves = Vec::with_capacity(chain.len());
         let push = |samples: &mut Vec<Sample>, p: Vec3, edge: usize, t: f64| {
@@ -174,19 +293,17 @@ impl ChainLine {
         };
         let fail = || KernelError::Failed("bridge: an edge has no point".into());
         for (i, &(e, forward)) in chain.iter().enumerate() {
-            let edge = r.edges.get(e).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?;
-            let c = CurveEval::new(edge.parameters()).map_err(|err| KernelError::Failed(format!("bridge: {err}")))?;
-            let [t0, t1] = edge.interval;
+            let (c, [t0, t1]) = edge_curve(body, e)?;
             let (a, z) = if forward { (t0, t1) } else { (t1, t0) };
             for k in 0..=PER_EDGE {
                 // The segment that starts at this point: along this edge, or the zero-length join
                 // to the next edge.
                 let t = a + (z - a) * k as f64 / PER_EDGE as f64;
-                push(&mut samples, c.point(t).ok_or_else(fail)?, i, t);
+                push(&mut samples, curve_point(&c, t).ok_or_else(fail)?, i, t);
             }
             curves.push((c, [a, z]));
         }
-        let closed = closes(r, chain);
+        let closed = closes(body, chain);
         if closed && let Some(first) = samples.first().copied() {
             push(&mut samples, first.p, chain.len().saturating_sub(1), first.t);
         }
@@ -203,7 +320,7 @@ impl ChainLine {
     }
 
     fn point(&self, edge: usize, t: f64) -> Result<Vec3> {
-        self.curves.get(edge).and_then(|(c, _)| c.point(t)).ok_or_else(|| KernelError::Failed("bridge: sample".into()))
+        self.curves.get(edge).and_then(|(c, _)| curve_point(c, t)).ok_or_else(|| KernelError::Failed("bridge: sample".into()))
     }
 
     /// The station at arclength `s` (wrapped round a closed chain, clamped on an open one).
@@ -241,7 +358,7 @@ impl ChainLine {
         let count = self.curves.len();
         let tol = self.length() * 1e-9 + 1e-12;
         let Some((curve, [a, z])) = self.curves.get(edge) else { return [Some(edge), None, None] };
-        let at = |t: f64| curve.point(t).is_some_and(|q| q.dist(p) <= tol);
+        let at = |t: f64| curve_point(curve, t).is_some_and(|q| q.dist(p) <= tol);
         let before = at(*a).then(|| edge.checked_sub(1).or(self.closed.then(|| count.saturating_sub(1)))).flatten();
         let after = at(*z).then(|| Some(edge + 1).filter(|e| *e < count).or(self.closed.then_some(0))).flatten();
         [Some(edge), before, after]
@@ -273,7 +390,7 @@ impl ChainLine {
             return (s, None);
         }
         let on_curve = self.curves.get(edge).and_then(|(c, [start, end])| {
-            let d = |t: f64| c.point(t).map_or(f64::INFINITY, |q| q.dist(p));
+            let d = |t: f64| curve_point(c, t).map_or(f64::INFINITY, |q| q.dist(p));
             let (mut lo, mut hi) = (ta.min(tb).max(start.min(*end)), ta.max(tb).min(start.max(*end)));
             if lo > hi {
                 return None;
@@ -321,7 +438,7 @@ impl ChainLine {
     fn tangent(&self, station: &Station) -> Result<Vec3> {
         self.curves
             .get(station.edge)
-            .and_then(|(c, _)| c.derivs(station.t))
+            .and_then(|(c, _)| curve_derivs(c, station.t))
             .map(|(_, d1)| d1)
             .ok_or_else(|| KernelError::Failed("bridge: the chain has no direction at a station".into()))
     }
@@ -345,16 +462,15 @@ pub fn frames(body: &Body, face: usize, chain: &Chain, leave: Vec3, count: usize
     }
     let line = ChainLine::of(body, chain)?;
     let stations = line.stations(count, 0.0, false)?;
-    let r = body.record();
-    frames_on(r, &vec![face; chain.len()], &stations, &line, Leave::Along(leave))
+    frames_on(body, &vec![face; chain.len()], &stations, &line, Leave::Along(leave))
 }
 
-/// The frames at `stations` (on `line`), each read on the support face of its own edge (`faces`, faces of `r`, one per chain edge): a
+/// The frames at `stations` (on `line`), each read on the support face of its own edge (`faces`, faces of `body`, one per chain edge): a
 /// chain may run along the boundaries of several faces, a tube's rim along the halves of its wall.
 /// A station on the vertex where two of those faces meet sits at a corner of one face's
 /// parameters, where the shape may not be readable along the leave direction; it is then read on
 /// the other face, which holds the same point.
-fn frames_on(r: &Brep, faces: &[usize], stations: &[Station], line: &ChainLine, leave: Leave) -> Result<Vec<Frame>> {
+fn frames_on(body: &Body, faces: &[usize], stations: &[Station], line: &ChainLine, leave: Leave) -> Result<Vec<Frame>> {
     let (Leave::Along(direction) | Leave::Across(direction)) = leave;
     let direction =
         direction.normalized().filter(|l| l.is_finite()).ok_or_else(|| KernelError::Invalid("the leave direction must be a finite vector".into()))?;
@@ -394,7 +510,7 @@ fn frames_on(r: &Brep, faces: &[usize], stations: &[Station], line: &ChainLine, 
             let k = match supports.iter().position(|(f, _, _)| *f == face) {
                 Some(k) => k,
                 None => {
-                    supports.push((face, Support::of(r, face, length)?, Walk::new(length)));
+                    supports.push((face, Support::of(body, face, length)?, Walk::new(length)));
                     supports.len() - 1
                 }
             };
@@ -429,8 +545,7 @@ pub fn frames_across(body: &Body, face: usize, stations: &[(Vec3, Vec3)], length
     if stations.len() > 1 << 16 || !(length.is_finite() && length > 0.0) {
         return Err(KernelError::Invalid("frames across a boundary need at most 65536 stations on a boundary of finite size".into()));
     }
-    let r = body.record();
-    let support = Support::of(r, face, length)?;
+    let support = Support::of(body, face, length)?;
     let outward = if support.forward { 1.0 } else { -1.0 };
     let mut walk = Walk::new(length);
     let mut out = Vec::with_capacity(stations.len());
@@ -474,22 +589,13 @@ impl Walk {
 }
 
 impl Support {
-    fn of(r: &Brep, face: usize, length: f64) -> Result<Support> {
-        let f = r.faces.get(face).ok_or_else(|| KernelError::Invalid("no such face".into()))?;
-        let surf = SurfaceEval::new(f.parameters()).map_err(|e| KernelError::Failed(format!("bridge: {e}")))?;
-        let dom = surf.domain();
-        let range = [0, 1].map(|d| match (dom.period[d], dom.range[d]) {
-            (None, Some(r)) => r,
-            _ => (f64::NEG_INFINITY, f64::INFINITY),
-        });
-        let forward = r
-            .shells
-            .iter()
-            .find_map(|s| match s {
-                solidcore_record::brep::Shell::Faces { faces, .. } => faces.iter().find(|o| o.face as usize == face).map(|o| o.forward),
-                _ => None,
-            })
-            .unwrap_or(true);
+    fn of(body: &Body, face: usize, length: f64) -> Result<Support> {
+        let f = body.scx()?.face(body.face_id(face)?).ok_or_else(|| KernelError::Invalid("no such face".into()))?;
+        let surf = SurfaceEval::new(f.surface());
+        let range = surf.domain();
+        // The face is used along its natural normal (S_u x S_v) where that points out of the
+        // body: its front side is outside. A sheet's two sides are one shell.
+        let forward = f.shell(scx_brep::FaceSide::Front).region().is_outside() || f.record().sides[0] == f.record().sides[1];
         // A face's own edges may sit a fit tolerance off its surface, so the projection is only
         // asked to be close, not exact.
         let tol = (length * 1e-4).max(1e-6);
@@ -524,10 +630,9 @@ impl Support {
         let dv = (a * w.dot(sv) - b * w.dot(su)) / det;
         // At a spline corner the parameter line can run outside the box in both directions.
         // Derivatives of the boundary span still give the shape at exactly the projected UV.
-        if let SurfaceEval::Eval(spline, _) = surf
-            && let Some(jet) = spline.spline_line_derivatives([u, v], [du, dv])
+        if let scx_surface::Surface::Nurbs(_) = surf.surface
+            && let Some([d1, d2, d3]) = surf.line_derivatives([u, v], [du, dv])
         {
-            let [d1, d2, d3] = jet.map(solidcraft_geom::tess::from_kernel);
             let (_, bend, bend_change) = shape(d1, d2, d3)?;
             return Ok((Frame { p, leave: w, bend, bend_change }, n));
         }
@@ -783,10 +888,7 @@ pub fn bridge(a: &[Frame], b: &[Frame], orders: [Continuity; 2], crown: [f64; 2]
 
 /// The one face of a bridge body: its surface and its parameter box.
 pub(crate) fn the_face(body: &Body) -> Result<(SurfaceEval, [[f64; 2]; 2])> {
-    let r = body.record();
-    let face = r.faces.first().ok_or_else(|| KernelError::Failed("bridge: no face".into()))?;
-    let surf = SurfaceEval::new(face.parameters()).map_err(|e| KernelError::Failed(format!("bridge: {e}")))?;
-    Ok((surf, face.domain))
+    SurfaceEval::of(body, 0)
 }
 
 /// The surface of a bridge face as a grid of points over its parameter box, for callers that
@@ -822,21 +924,17 @@ fn boundary_gap(made: &Body, line: &ChainLine, at_end: bool) -> Result<f64> {
 }
 
 /// Which face of `body` the blend continues from along each edge of a chain (one per edge, in
-/// chain order, by its index in the body's record): of the faces each edge bounds, the one whose
+/// chain order, by its index in the body): of the faces each edge bounds, the one whose
 /// tangent plane holds as much of `leave` as possible there. A chain may run along several faces
 /// (a tube's rim along the halves of its wall).
-fn support_faces(r: &Brep, chain: &Chain, leave: Vec3, size: f64) -> Result<Vec<usize>> {
+fn support_faces(body: &Body, chain: &Chain, leave: Vec3, size: f64) -> Result<Vec<usize>> {
     let mut out = Vec::with_capacity(chain.len());
     for &(e, _) in chain {
-        let edge = r.edges.get(e).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?;
-        let mid = CurveEval::new(edge.parameters())
-            .ok()
-            .and_then(|c| c.point(0.5 * (edge.interval[0] + edge.interval[1])))
-            .ok_or_else(|| KernelError::Failed("bridge: an edge has no point".into()))?;
+        let (c, [t0, t1]) = edge_curve(body, e)?;
+        let mid = curve_point(&c, 0.5 * (t0 + t1)).ok_or_else(|| KernelError::Failed("bridge: an edge has no point".into()))?;
         let mut best: Option<(f64, usize)> = None;
-        for u in &edge.uses {
-            let face = u.face as usize;
-            let Some(surf) = r.faces.get(face).and_then(|f| SurfaceEval::new(f.parameters()).ok()) else { continue };
+        for face in edge_faces(body, e)? {
+            let Ok((surf, _)) = SurfaceEval::of(body, face) else { continue };
             let Some(uv) = surf.project(mid, None, size * 1e-6 + 1e-9) else { continue };
             let Some(n) = surf.derivs(uv[0], uv[1]).and_then(|(_, su, sv)| su.cross(sv).normalized()) else { continue };
             let score = (leave - n * leave.dot(n)).len();
@@ -956,7 +1054,6 @@ pub fn blend_between(
     let chain_a = chain(a, picks_a)?;
     let chain_b = chain(b, picks_b)?;
     let (line_a, line_b) = (ChainLine::of(a, &chain_a)?, ChainLine::of(b, &chain_b)?);
-    let (record_a, record_b) = (a.record(), b.record());
     if line_a.closed != line_b.closed {
         return Err(KernelError::Invalid("a closed chain blends only to a closed chain, and an open one only to an open one".into()));
     }
@@ -971,14 +1068,14 @@ pub fn blend_between(
             (mid_a - mid_b).normalized().ok_or_else(|| KernelError::Invalid("the two boundaries coincide: there is nothing to blend".into()))?,
         ),
     };
-    let faces_a = support_faces(record_a, &chain_a, leave_a, a.size())?;
-    let faces_b = support_faces(record_b, &chain_b, leave_b, b.size())?;
+    let faces_a = support_faces(a, &chain_a, leave_a, a.size())?;
+    let faces_b = support_faces(b, &chain_b, leave_b, b.size())?;
     let (start_a, backwards_a) = seam.map_or((0.0, false), |[p, _]| line_a.start_at_seam(p));
     let stations_a = line_a.stations(samples, start_a, backwards_a)?;
     let stations_b = pair_with(&stations_a, &line_b, seam.map(|[_, q]| q))?;
     let leave = |direction: Vec3| if align.is_some() { Leave::Along(direction) } else { Leave::Across(direction) };
-    let frames_a = frames_on(record_a, &faces_a, &stations_a, &line_a, leave(leave_a))?;
-    let frames_b = frames_on(record_b, &faces_b, &stations_b, &line_b, leave(leave_b))?;
+    let frames_a = frames_on(a, &faces_a, &stations_a, &line_a, leave(leave_a))?;
+    let frames_b = frames_on(b, &faces_b, &stations_b, &line_b, leave(leave_b))?;
     let made = bridge(&frames_a, &frames_b, orders, crown)?;
     let gap = boundary_gap(&made, &line_a, false)?.max(boundary_gap(&made, &line_b, true)?);
     // The blend's face is new to the operation over `[a, b]`.

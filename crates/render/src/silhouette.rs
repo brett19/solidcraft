@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use solidcraft_geom::{Mesh, prelude::*};
-use solidcraft_kernel_api::record::Vec3;
+use solidcraft_values::Vec3;
 
 /// A hard memory ceiling, in addition to the caller's scene-wide budget.
 const MAX_EDGES: usize = 250_000;

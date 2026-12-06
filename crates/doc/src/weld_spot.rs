@@ -94,7 +94,6 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use solidcore_record::brep::Curve as RecordCurve;
 use solidcraft_kernel::api::FaceHit;
 use solidcraft_kernel::curves as curve;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
@@ -674,7 +673,7 @@ fn local_pieces(layout: &Layout, tol: f64, place: &affine::Matrix, tilted: Optio
 /// A dished top on one face: the arc of its sphere through the rim and the middle, in the profile
 /// plane, and the arc's parameter and height at each zone radius.
 struct Dish {
-    arc: RecordCurve,
+    arc: scx_curve::Curve,
     at: [f64; 4],
     heights: [f64; 4],
 }
@@ -685,9 +684,12 @@ impl Dish {
     fn of(face: f64, sense: f64, ro: f64, rim: f64, middle: f64, radii: &[f64; 4], tol: f64) -> Result<Self> {
         let (zr, zm) = (face + sense * rim, face + sense * middle);
         let arc = curve::arc_through([[-ro, 0.0, zr], [0.0, 0.0, zm], [ro, 0.0, zr]])?;
+        let Some(end) = crate::scx_values::arc_end(&arc, [ro, 0.0, zr]) else {
+            return bad("a dish whose arc has no end");
+        };
         let (mut at, mut heights) = ([0.0; 4], [0.0; 4]);
         for (i, &rho) in radii.iter().enumerate() {
-            let (t, z) = where_at(&arc, rho, face, sense, tol)?;
+            let (t, z) = where_at(&arc, end, rho, face, sense, tol)?;
             at[i] = t;
             heights[i] = z;
         }
@@ -696,13 +698,13 @@ impl Dish {
 }
 
 /// The parameter and height where the profile arc `arc` crosses the line at radius `rho`, found from
-/// the face at `face` out along `sense`.
-fn where_at(arc: &RecordCurve, rho: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
-    let found = curve::closest_to_ray(arc, [rho, 0.0, face], [0.0, 0.0, sense], tol)?;
-    let Some(p) = found.filter(|p| p.distance <= tol) else {
+/// the face at `face` out along `sense`; the arc runs from 0 to `end`.
+fn where_at(arc: &scx_curve::Curve, end: f64, rho: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
+    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, [rho, 0.0, face], [0.0, 0.0, sense], tol).map_err(curve::CurveRefused)?;
+    if distance > tol {
         return bad("a dish whose height at a zone's radius was not found");
-    };
-    Ok((p.parameter, p.point[2]))
+    }
+    Ok((t, point[2]))
 }
 
 /// The line from `a` to `b`, each `(ρ, z)` in the profile plane (local XZ).
@@ -722,8 +724,11 @@ fn pin(r: f64, t_u: f64, t_l: f64, upper: Option<f64>, lower: Option<f64>, tol: 
     // an end dished `c` into the face at `face`, from the axis out to the pin's wall
     let dished = |face: f64, sense: f64, c: f64| -> Result<Vec<Curve>> {
         let arc = curve::arc_through([[-r, 0.0, face], [0.0, 0.0, face - sense * c], [r, 0.0, face]])?;
-        let (t, _) = where_at(&arc, 0.0, face, -sense, tol)?;
-        Ok(profiles::curve_pieces(&arc, [t, 1.0])?)
+        let Some(end) = crate::scx_values::arc_end(&arc, [r, 0.0, face]) else {
+            return bad("a pin's dish whose arc has no end");
+        };
+        let (t, _) = where_at(&arc, end, 0.0, face, -sense, tol)?;
+        Ok(profiles::curve_pieces(&arc, [t, end])?)
     };
     let mut curves = vec![line((r, -t_l), (r, t_u))];
     match upper {
@@ -1379,7 +1384,7 @@ fn flat_normal(b: &Body, sheet: usize, face: usize) -> Result<[f64; 3]> {
     }
 }
 
-fn v3(p: [f64; 3]) -> solidcore_record::Vec3 {
+fn v3(p: [f64; 3]) -> solidcraft_values::Vec3 {
     p.into()
 }
 

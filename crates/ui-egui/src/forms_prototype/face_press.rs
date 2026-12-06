@@ -42,8 +42,7 @@ mod jobs {
 #[cfg(not(target_arch = "wasm32"))]
 mod jobs {
     use super::*;
-    use face_pick::{Answer, CaptureError, Owner, Query};
-    use solidcraft_engine::geom::brep::ray::{ClipDepth, FrontError, ProofError};
+    use face_pick::{Answer, CaptureError, ClipDepth, FrontError, Owner, ProofError, Query};
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, TryRecvError};

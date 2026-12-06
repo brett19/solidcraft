@@ -8,7 +8,7 @@ pub use crate::weld_symbol::{Refused, Result, WeldContour, v_groove_height, weld
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cad_values::Vec2;
+    use solidcraft_values::Vec2;
 
     #[test]
     fn refusals_are_errors() {

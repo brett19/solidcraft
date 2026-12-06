@@ -313,7 +313,7 @@ pub use vrml_in::read_vrml;
 use solidcraft_doc::{Document, Metadata, ModelState};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{MassProperties, Mesh, weld_distance};
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 /// Source commit of the checkout at build time, or `"unknown"` without Git.
 /// Identifies committed source; uncommitted changes are not marked.
@@ -1177,14 +1177,15 @@ pub fn export_mesh_noted(b: &solidcraft_kernel::Body, quality: MeshQuality) -> R
 fn export_mesh_sized(b: &solidcraft_kernel::Body, size: f64, quality: MeshQuality) -> Result<(Mesh, Vec<String>)> {
     let spec = quality.spec(size);
     let (mesh, stats) = b.export_mesh(&spec)?;
-    Ok((mesh, mesh_notes(&stats, &spec)))
+    Ok((mesh, mesh_notes(b, &stats, &spec)))
 }
 
 /// A line for each face the mesh path left short of its shape or its tolerance, and each edge
 /// whose sampling stopped off its chord tolerance: what an export reports as warnings, so a
 /// mesh that falls short of its spec is never written silently. `spec` is the spec it was
 /// meshed to.
-fn mesh_notes(stats: &solidcraft_kernel::PlanStats, spec: &solidcraft_kernel::MeshSpec) -> Vec<String> {
+fn mesh_notes(body: &solidcraft_kernel::Body, stats: &solidcraft_kernel::PlanStats, spec: &solidcraft_kernel::MeshSpec) -> Vec<String> {
+    let face = |f| body.face_index(f).map_or_else(|| format!("{f}"), |i| i.to_string());
     let mut notes = Vec::new();
     for u in &stats.unshaped {
         let limits = if u.limits.is_empty() {
@@ -1192,44 +1193,23 @@ fn mesh_notes(stats: &solidcraft_kernel::PlanStats, spec: &solidcraft_kernel::Me
         } else {
             u.limits.iter().map(|l| format!("{l:?}")).collect::<Vec<_>>().join(", ")
         };
+        let smallest = u.angle.to_degrees();
         // A bound can stop the shaping (too many points, a side kept whole) after every
         // triangle already keeps the angle: that face is not short of it.
-        notes.push(if u.smallest_angle < spec.min_angle {
-            format!("face {}: smallest angle {:.2}°, short of the {}° asked (stopped by: {limits})", u.face, u.smallest_angle, spec.min_angle)
+        notes.push(if smallest < spec.min_angle {
+            format!("face {}: smallest angle {smallest:.2}°, short of the {}° asked (stopped by: {limits})", face(u.face), spec.min_angle)
         } else {
             format!(
-                "face {}: its shaping stopped at a bound ({limits}) with the {}° asked reached (smallest angle {:.2}°)",
-                u.face, spec.min_angle, u.smallest_angle
+                "face {}: its shaping stopped at a bound ({limits}) with the {}° asked reached (smallest angle {smallest:.2}°)",
+                face(u.face),
+                spec.min_angle
             )
         });
     }
-    for o in &stats.over_tolerance {
-        let reason = if o.caps.is_empty() {
-            String::from("its shared boundary was kept")
-        } else {
-            let caps = o.caps.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", ");
-            format!("its refinement stopped at a bound ({caps})")
-        };
-        let how = if o.within {
-            "still within it"
-        } else if o.sag > o.tol {
-            "past it"
-        } else {
-            "within it where measured"
-        };
-        notes.push(format!(
-            "face {}: {reason}. Its triangles lie up to {:.3e} mm off the surface, {how} (chord tolerance {:.3e} mm{})",
-            o.face,
-            o.sag,
-            o.tol,
-            if o.unmeasured > 0 { format!(", {} middles unmeasured", o.unmeasured) } else { String::new() }
-        ));
-    }
-    for e in stats.edges_capped.iter().filter(|e| !e.within) {
-        notes.push(format!(
-            "edge {}: its sampling stopped at a bound ({:?}); its chords lie up to {:.3e} mm off the curve, past the {:.3e} mm chord tolerance",
-            e.edge, e.cap, e.sag, e.tol
-        ));
+    // A face whose boundary still crossed itself was filled leniently: its triangles hold the
+    // chord but are not proved to cover the face alone.
+    for l in &stats.lenient {
+        notes.push(format!("face {}: filled leniently, its boundary crossing itself ({})", face(l.face), l.reason));
     }
     notes
 }
@@ -1794,7 +1774,7 @@ impl PartMesh {
     /// notes; `None` when `rel` is no rotation and translation (the placement is meshed on its own).
     fn placed(&self, spec: &solidcraft_kernel::MeshSpec, rel: &solidcraft_doc::Mat) -> Result<Option<(Mesh, Vec<String>)>> {
         let made = self.mesh(spec)?;
-        Ok(solidcraft_kernel::placed_mesh(&made.0, rel).map(|m| (m, mesh_notes(&made.1, spec))))
+        Ok(solidcraft_kernel::placed_mesh(&made.0, rel).map(|m| (m, mesh_notes(&self.original, &made.1, spec))))
     }
 }
 
@@ -1817,7 +1797,7 @@ fn shared_placements(sel: &[&solidcraft_doc::ModelBody]) -> Vec<Placed> {
         .map(|b| {
             let own = (b.body.clone(), b.body.size(), None);
             let (Some(name), key) = (b.source_name.as_ref(), b.source_key()) else { return own };
-            if key == 0 || b.body.is_mesh() || b.body.record().vertices.is_empty() {
+            if key == 0 || b.body.is_mesh() || b.body.vertex_count() == 0 {
                 return own;
             }
             match leaders.get(&(name.clone(), key)) {
@@ -1845,22 +1825,22 @@ fn shared_placements(sel: &[&solidcraft_doc::ModelBody]) -> Vec<Placed> {
 /// (so the comparison says something), each of `copy`'s vertices `original`'s moved, in the
 /// same order, within the export's weld distance ([`weld_distance`]), and so their boxes too.
 fn placed_vertices_match(original: &solidcraft_kernel::Body, copy: &solidcraft_kernel::Body, m: &solidcraft_doc::Mat) -> bool {
-    let (a, b) = (original.record(), copy.record());
     let eps = weld_distance(copy.size());
-    let at = |q: &solidcraft_kernel::api::record::brep::Vertex| Vec3::new(q.point[0], q.point[1], q.point[2]);
-    let moved: Vec<Vec3> = a.vertices.iter().map(|p| solidcraft_doc::apply_point(m, at(p))).collect();
+    let points = |body: &solidcraft_kernel::Body| (0..body.vertex_count()).map(|v| body.vertex_point(v)).collect::<Option<Vec<Vec3>>>();
+    let (Some(pa), Some(pb)) = (points(original), points(copy)) else { return false };
+    let moved: Vec<Vec3> = pa.iter().map(|p| solidcraft_doc::apply_point(m, *p)).collect();
     let boxed = |ps: &mut dyn Iterator<Item = Vec3>| {
         ps.fold(solidcraft_geom::Aabb3::EMPTY, |mut x, p| {
             x.add(p);
             x
         })
     };
-    let (ba, bb) = (boxed(&mut moved.iter().copied()), boxed(&mut b.vertices.iter().map(at)));
-    !b.vertices.is_empty()
-        && a.faces.len() == b.faces.len()
-        && a.edges.len() == b.edges.len()
-        && a.vertices.len() == b.vertices.len()
-        && moved.iter().zip(&b.vertices).all(|(p, q)| p.dist(at(q)) <= eps)
+    let (ba, bb) = (boxed(&mut moved.iter().copied()), boxed(&mut pb.iter().copied()));
+    !pb.is_empty()
+        && original.face_count() == copy.face_count()
+        && original.edge_count() == copy.edge_count()
+        && pa.len() == pb.len()
+        && moved.iter().zip(&pb).all(|(p, q)| p.dist(*q) <= eps)
         && ba.min.dist(bb.min) <= eps
         && ba.max.dist(bb.max) <= eps
 }
@@ -2532,7 +2512,7 @@ mod test_unmeshable {
 mod tests {
     use super::*;
     use solidcraft_doc::{FeatureKind, Model, Operation, point_expr};
-    use solidcraft_kernel::api::record::Vec3;
+    use solidcraft_values::Vec3;
 
     #[test]
     fn blend_editable_cages_preserve_units_faces_creases_and_multiple_objects() {
@@ -2850,7 +2830,7 @@ mod tests {
         for t in &tris {
             let [a, b, c] = t.map(|i| points[i - 1]);
             let smallest = corner(a, b, c).min(corner(b, c, a)).min(corner(c, a, b));
-            assert!(smallest >= solidcraft_kernel::MESH_MIN_ANGLE - 1e-6, "{smallest}°");
+            assert!(smallest >= solidcraft_kernel::MESH_MIN_ANGLE.to_degrees() - 1e-6, "{smallest}°");
             area += (b - a).cross(c - a).len() / 2.0;
             volume += a.dot(b.cross(c)) / 6.0;
         }
@@ -3373,7 +3353,8 @@ mod tests {
     }
 
     /// The smallest angle the mesh export asks for: `MeshSpec::chord`'s default.
-    const EXPORT_MIN_ANGLE: f64 = solidcraft_kernel::MESH_MIN_ANGLE;
+    // scx gives it in radians.
+    const EXPORT_MIN_ANGLE: f64 = solidcraft_kernel::MESH_MIN_ANGLE.to_degrees();
 
     /// How far an STL corner's angle may move from the mesh's own when the coordinates are
     /// rounded to `f32` (a relative 6e-8 of each coordinate, on parts of 10 to 30 mm with sides
@@ -3396,7 +3377,7 @@ mod tests {
             let (m, notes) = share.placed(&spec, &t).unwrap().unwrap();
             assert_eq!(m.triangles, original.triangles);
             assert_eq!(m.tri_face, original.tri_face);
-            assert_eq!(notes, mesh_notes(&stats, &spec));
+            assert_eq!(notes, mesh_notes(&part, &stats, &spec));
             let placed = solidcraft_kernel::placed_mesh(&original, &t).unwrap();
             let far = m.positions.iter().zip(&placed.positions).map(|(p, q)| p.dist(*q)).fold(0.0, f64::max);
             assert!(far < 1e-9, "{far}");
@@ -3424,18 +3405,19 @@ mod tests {
     #[test]
     fn notes_say_short_only_for_a_face_under_the_angle() {
         let spec = solidcraft_kernel::MeshSpec::chord(0.01);
-        assert!(mesh_notes(&solidcraft_kernel::PlanStats::default(), &spec).is_empty());
-        let unshaped = |face: usize, smallest_angle: f64| solidcraft_kernel::Unshaped {
-            face,
-            smallest_angle,
+        let part = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
+        assert!(mesh_notes(&part, &solidcraft_kernel::PlanStats::default(), &spec).is_empty());
+        let unshaped = |face: usize, degrees: f64| solidcraft_kernel::Unshaped {
+            face: part.face_id(face).unwrap(),
+            angle: degrees.to_radians(),
             limits: vec![solidcraft_kernel::ShapeLimit::Rounds],
         };
-        let stats = solidcraft_kernel::PlanStats { unshaped: vec![unshaped(3, 18.5), unshaped(7, 27.25)], ..Default::default() };
-        let notes = mesh_notes(&stats, &spec);
+        let stats = solidcraft_kernel::PlanStats { unshaped: vec![unshaped(3, 18.5), unshaped(5, 27.25)], ..Default::default() };
+        let notes = mesh_notes(&part, &stats, &spec);
         assert_eq!(notes.len(), 2);
         assert!(notes[0].starts_with("face 3: smallest angle 18.50°, short of the 25° asked"), "{}", notes[0]);
         assert!(!notes[1].contains("short"), "{}", notes[1]);
-        assert!(notes[1].contains("face 7") && notes[1].contains("reached") && notes[1].contains("27.25°"), "{}", notes[1]);
+        assert!(notes[1].contains("face 5") && notes[1].contains("reached") && notes[1].contains("27.25°"), "{}", notes[1]);
     }
 
     /// A closed mesh has no unsealed note; one missing a triangle (a hole) or with a fin on a side

@@ -21,14 +21,22 @@
 
 use std::f64::consts::{PI, TAU};
 
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::UnitVec3;
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::validate_plane;
-use solidcraft_kernel::hlr::Visibility;
+use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::ThreadInfo;
+
+/// How much of a drawn piece the view sees: plain, so pieces from hidden-line removal and from
+/// a mesh (which names no hiding face) share it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visibility {
+    Visible,
+    Hidden,
+    Uncertain,
+}
 
 /// How near square or parallel to the view's normal a thread's axis must be, by the sine or cosine
 /// of their angle, to be seen end on or from the side: the view's own test for a parallel line.
@@ -221,12 +229,13 @@ struct Span {
     visibility: Visibility,
 }
 
-/// Which visibility wins where crests overlap: the most seen.
+/// Which visibility wins where crests overlap: the most seen. A hidden stretch ranks the same
+/// whichever face hides it; one not yet classified ranks as uncertain.
 fn rank(visibility: Visibility) -> u8 {
     match visibility {
         Visibility::Visible => 2,
-        Visibility::Uncertain => 1,
         Visibility::Hidden => 0,
+        Visibility::Uncertain => 1,
     }
 }
 
@@ -293,8 +302,8 @@ fn runs(lo: f64, hi: f64, spans: &[Span], join: f64) -> Vec<(f64, f64, Visibilit
     // Each visibility's spans merged first, so the walk below meets a handful of stretches however
     // finely the crest was drawn: O(n log n) in the drawn chords.
     let mut merged: Vec<Span> = Vec::new();
-    for visibility in [Visibility::Visible, Visibility::Uncertain, Visibility::Hidden] {
-        let mut own: Vec<Span> = spans.iter().filter(|s| s.visibility == visibility && s.hi > lo && s.lo < hi).copied().collect();
+    for level in [2, 1, 0] {
+        let mut own: Vec<Span> = spans.iter().filter(|s| rank(s.visibility) == level && s.hi > lo && s.lo < hi).copied().collect();
         own.sort_by(|a, b| a.lo.total_cmp(&b.lo));
         let first = merged.len();
         for span in own {
@@ -317,7 +326,7 @@ fn runs(lo: f64, hi: f64, spans: &[Span], join: f64) -> Vec<(f64, f64, Visibilit
             continue;
         }
         match out.last_mut() {
-            Some(last) if last.2 == visibility && a - last.1 <= join => last.1 = b,
+            Some(last) if rank(last.2) == rank(visibility) && a - last.1 <= join => last.1 = b,
             _ => out.push((a, b, visibility)),
         }
     }

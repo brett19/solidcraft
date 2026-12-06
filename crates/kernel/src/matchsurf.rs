@@ -16,14 +16,13 @@
 //! of the target meet, with shapes that part company, is a seam the target itself does not hold
 //! beyond that order, and no surface can be told to carry a condition the target has not got.
 
-use solidcore_record::Vec3;
-use solidcore_record::brep::{self as b};
-use solidcraft_geom::brep::{eval::CurveEval, eval::SurfaceEval};
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel_api::HeldHistory;
+use solidcraft_kernel_api::history::{Change, FaceOrigin, FaceProv};
+use solidcraft_values::Vec3;
 
 use crate::body::Body;
-use crate::bridge::{self, Continuity, Frame};
-use crate::history::{Change, EdgeProv, History};
+use crate::bridge::{self, Continuity, Frame, SurfaceEval, curve_point, edge_curve, edge_ends, edge_faces};
 use crate::surfaces::Chain;
 use crate::{KernelError, Result};
 
@@ -70,14 +69,13 @@ pub fn match_surface(body: &Body, faces: &[Vec3], target: &Body, target_pick: &[
     if !body.is_surface() {
         return Err(KernelError::Invalid("match rebuilds a surface body: this one is closed".into()));
     }
-    let (record, target_record) = (body.record(), target.record());
-    let face = face_near(record, faces, body.size() * 0.05 + 1e-6)?;
-    let original = Patch::of(record, face)?;
+    let face = face_near(body, faces, body.size() * 0.05 + 1e-6)?;
+    let original = Patch::of(body, face)?;
     let chain = bridge::chain(target, target_pick)?;
-    let line = chain_polyline(target_record, &chain)?;
+    let line = chain_polyline(target, &chain)?;
     let near = nearest_side(&original, &line)?;
     let far = near.opposite();
-    let far_edges = side_edges(record, face, &original, far, body.size() * 1e-6 + 1e-9)?;
+    let far_edges = side_edges(body, face, &original, far, body.size() * 1e-6 + 1e-9)?;
     let (mid_near, mid_far) = (chain_mid(&line)?, original.at(far, 0.5)?);
     let leave = (mid_far - mid_near)
         .normalized()
@@ -113,7 +111,7 @@ pub fn match_surface(body: &Body, faces: &[Vec3], target: &Body, target_pick: &[
     for crown_near in CROWNS {
         for crown_far in CROWNS {
             let made = bridge::bridge(&near_frames, &far_frames, [order, Continuity::G1], [crown_near, crown_far])?;
-            let stray = deviation(&Patch::of(made.record(), 0)?, &original)?;
+            let stray = deviation(&Patch::of(&made, 0)?, &original)?;
             if best.as_ref().is_none_or(|(b, _)| stray < *b) {
                 best = Some((stray, made));
             }
@@ -125,19 +123,26 @@ pub fn match_surface(body: &Body, faces: &[Vec3], target: &Body, target_pick: &[
     // The rebuilt face takes the target's own sense at the seam: the two surfaces then meet the
     // same way round, which is what a stitch, a thicken or a display of the result reads.
     let seam = chain_mid(&line)?;
-    let made_record = made.record();
-    let turn = match (Patch::of(made_record, 0)?.normal_near(seam), Patch::of(target_record, target_face)?.normal_near(seam)) {
+    let turn = match (Patch::of(&made, 0)?.normal_near(seam), Patch::of(target, target_face)?.normal_near(seam)) {
         (Some((m, _)), Some((t, _))) => m.dot(t) < 0.0,
         _ => false,
     };
-    let kept = crate::surfaces::Parts::of(made_record, &[(0, turn)])?.canonical()?;
-    let sheet = crate::surfaces::surface_body(&kept.brep)?;
-    let history = History {
-        operands: 2,
-        faces: vec![crate::record::from_face(0, face, Change::Modified)],
-        edges: (0..sheet.edge_count()).map(|_| EdgeProv { faces: vec![0], origins: Vec::new() }).collect(),
+    let sheet = if turn {
+        let mut draft = made.scx()?.edit();
+        crate::scx::with_cx(|cx| -> Result<scx_brep::Brep> {
+            draft.reverse_sheet(cx.doc).map_err(|e| KernelError::Failed(format!("match: turning the face over: {e}")))?;
+            draft.finish(cx.doc).map(|(b, _)| b).map_err(|e| KernelError::Failed(format!("match: turning the face over: {e}")))
+        })?
+    } else {
+        made.scx()?.clone()
     };
-    sheet.with_history(history, &[body, target])
+    // The face is the body's face, modified; its edges are new.
+    let history = HeldHistory {
+        operands: 2,
+        faces: vec![(0, FaceProv { origins: vec![FaceOrigin::Face { operand: 0, face }], change: Change::Modified })],
+        edges: (0..sheet.edges().len()).map(|j| (j as u64, Vec::new())).collect(),
+    };
+    Ok(Body::of_scx(crate::scx::ScxBody::hold_with(sheet, Some(history))))
 }
 
 /// How well the rebuilt surface `made` meets `target` along the chain picked by `target_pick`:
@@ -147,14 +152,13 @@ pub fn match_surface(body: &Body, faces: &[Vec3], target: &Body, target_pick: &[
 pub fn seam_continuity(made: &Body, target: &Body, target_pick: &[Vec3]) -> Result<(f64, f64, Continuity)> {
     made.require_brep("match")?;
     target.require_brep("match")?;
-    let (record, target_record) = (made.record(), target.record());
     let chain = bridge::chain(target, target_pick)?;
-    let poly = chain_polyline(target_record, &chain)?;
+    let poly = chain_polyline(target, &chain)?;
     // The face whose boundary runs along the chain: the one nearest it, so that a body that has
     // not been matched yet — where the seam is still some way off — can be measured too.
     let mid = chain_mid(&poly)?;
-    let face = (0..record.faces.len())
-        .filter_map(|f| Patch::of(record, f).ok().and_then(|p| p.normal_near(mid).map(|(_, d)| (d, p))))
+    let face = (0..face_count(made))
+        .filter_map(|f| Patch::of(made, f).ok().and_then(|p| p.normal_near(mid).map(|(_, d)| (d, p))))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, p)| p)
         .ok_or_else(|| KernelError::Failed("match: the body has no faces".into()))?;
@@ -167,7 +171,7 @@ pub fn seam_continuity(made: &Body, target: &Body, target_pick: &[Vec3]) -> Resu
     let Some(&(target_face, _)) = candidates.first() else {
         return Err(KernelError::Invalid("no face of the target holds the picked edges".into()));
     };
-    let target_patch = Patch::of(target_record, target_face)?;
+    let target_patch = Patch::of(target, target_face)?;
     let frames = bridge::frames(target, target_face, &chain, leave, STATIONS)?;
     let size = target.size();
     let (mut gap, mut deg, mut curv, mut bend) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
@@ -256,17 +260,20 @@ impl Side {
     }
 }
 
-/// A face read as a tensor patch: its record surface and its parameter box.
+/// A face read as a tensor patch: its surface and its parameter box.
 struct Patch {
     surface: SurfaceEval,
     ranges: [(f64, f64); 2],
 }
 
+/// How many faces `body` has.
+fn face_count(body: &Body) -> usize {
+    body.ids().map_or(0, |ids| ids.faces.len())
+}
+
 impl Patch {
-    fn of(r: &b::Brep, face: usize) -> Result<Patch> {
-        let f = r.faces.get(face).ok_or_else(|| KernelError::Invalid(format!("no face {face}")))?;
-        let surface = SurfaceEval::new(f.parameters()).map_err(|e| KernelError::Failed(format!("match: face {face}: {e}")))?;
-        let [[u0, u1], [v0, v1]] = f.domain;
+    fn of(body: &Body, face: usize) -> Result<Patch> {
+        let (surface, [[u0, u1], [v0, v1]]) = SurfaceEval::of(body, face).map_err(|e| KernelError::Failed(format!("match: face {face}: {e}")))?;
         Ok(Patch { surface, ranges: [(u0, u1), (v0, v1)] })
     }
 
@@ -316,16 +323,16 @@ impl Patch {
     }
 }
 
-/// The face of the record the picks lie on: they must all pick the same one, each within `reach`
+/// The face of the body the picks lie on: they must all pick the same one, each within `reach`
 /// of its surface (a pick is a point the caller clicked).
-fn face_near(r: &b::Brep, picks: &[Vec3], reach: f64) -> Result<usize> {
+fn face_near(body: &Body, picks: &[Vec3], reach: f64) -> Result<usize> {
     if picks.is_empty() || picks.len() > MAX_PICKS || picks.iter().any(|p| !p.is_finite()) {
         return Err(KernelError::Invalid(format!("pick 1 to {MAX_PICKS} points on the face to match")));
     }
     let mut found: Option<usize> = None;
     for p in picks {
-        let hit = (0..r.faces.len())
-            .filter_map(|f| Patch::of(r, f).ok().and_then(|x| x.normal_near(*p)).map(|(_, d)| (d, f)))
+        let hit = (0..face_count(body))
+            .filter_map(|f| Patch::of(body, f).ok().and_then(|x| x.normal_near(*p)).map(|(_, d)| (d, f)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .filter(|(d, _)| *d <= reach)
             .map(|(_, f)| f)
@@ -338,20 +345,18 @@ fn face_near(r: &b::Brep, picks: &[Vec3], reach: f64) -> Result<usize> {
     found.ok_or_else(|| KernelError::Invalid("pick a point on the face to match".into()))
 }
 
-/// A chain of the record's edges as a polyline (each edge sampled the chain's way), for lengths
+/// A chain of the body's edges as a polyline (each edge sampled the chain's way), for lengths
 /// and distances.
-fn chain_polyline(r: &b::Brep, chain: &Chain) -> Result<Vec<Vec3>> {
+fn chain_polyline(body: &Body, chain: &Chain) -> Result<Vec<Vec3>> {
     if chain.is_empty() {
         return Err(KernelError::Invalid("the chain has no edges".into()));
     }
     let mut out = Vec::with_capacity(chain.len() * (PER_EDGE + 1));
     for &(e, forward) in chain {
-        let edge = r.edges.get(e).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?;
-        let c = CurveEval::new(edge.parameters()).map_err(|err| KernelError::Failed(format!("match: {err}")))?;
-        let [t0, t1] = edge.interval;
+        let (c, [t0, t1]) = edge_curve(body, e)?;
         let (a, z) = if forward { (t0, t1) } else { (t1, t0) };
         for k in 0..=PER_EDGE {
-            out.push(c.point(a + (z - a) * k as f64 / PER_EDGE as f64).ok_or_else(|| KernelError::Failed("match: an edge has no point".into()))?);
+            out.push(curve_point(&c, a + (z - a) * k as f64 / PER_EDGE as f64).ok_or_else(|| KernelError::Failed("match: an edge has no point".into()))?);
         }
     }
     Ok(out)
@@ -412,43 +417,40 @@ fn nearest_side(face: &Patch, poly: &[Vec3]) -> Result<Side> {
 
 /// The face's own edges that run along a side of its parameter rectangle, chained head to tail.
 /// A match keeps the far side's own edges, so they must be a chain that runs on.
-fn side_edges(r: &b::Brep, face: usize, patch: &Patch, side: Side, tol: f64) -> Result<Chain> {
+fn side_edges(body: &Body, face: usize, patch: &Patch, side: Side, tol: f64) -> Result<Chain> {
     let (fixed, along) = side.fixed_and_along(patch.ranges[0], patch.ranges[1]);
     let band = (along.1 - along.0).abs().max(1e-12) * 1e-3;
-    let f = r.faces.get(face).ok_or_else(|| KernelError::Invalid(format!("no face {face}")))?;
+    let ids = body.ids().ok_or_else(|| KernelError::Invalid("a mesh body has no faces".into()))?;
+    let f = body.scx()?.face(body.face_id(face)?).ok_or_else(|| KernelError::Invalid(format!("no face {face}")))?;
     let mut pool: Vec<usize> = Vec::new();
-    for l in &f.loops {
-        let b::Loop::Edges { edges } = l else { continue };
-        for u in edges {
-            let e = u.edge as usize;
-            let Some(edge) = r.edges.get(e) else { continue };
-            let Ok(c) = CurveEval::new(edge.parameters()) else { continue };
-            let Some(p) = c.point(0.5 * (edge.interval[0] + edge.interval[1])) else { continue };
-            let Some(uv) = patch.parameters(p) else { continue };
-            if patch.surface.point(uv).is_none_or(|q| q.dist(p) > tol) {
-                continue;
-            }
-            let got = if side.is_u() { uv[0] } else { uv[1] };
-            if (got - fixed).abs() <= band && !pool.contains(&e) {
-                pool.push(e);
-            }
+    for u in f.uses() {
+        let Some(e) = ids.edge_index(u.edge().id()) else { continue };
+        let Ok((c, [t0, t1])) = edge_curve(body, e) else { continue };
+        let Some(p) = curve_point(&c, 0.5 * (t0 + t1)) else { continue };
+        let Some(uv) = patch.parameters(p) else { continue };
+        if patch.surface.point(uv).is_none_or(|q| q.dist(p) > tol) {
+            continue;
+        }
+        let got = if side.is_u() { uv[0] } else { uv[1] };
+        if (got - fixed).abs() <= band && !pool.contains(&e) {
+            pool.push(e);
         }
     }
     if pool.is_empty() {
         return Err(KernelError::Invalid("the face has no edges along the boundary a match would keep".into()));
     }
-    let ends = |e: usize| r.edges.get(e).map(|x| x.vertices).unwrap_or([u32::MAX; 2]);
+    let ends = |e: usize| edge_ends(body, e).ok().map(|[a, z]| [Some(a), Some(z)]).unwrap_or([None; 2]);
     let first = pool.remove(0);
     let mut chain: Chain = vec![(first, true)];
     let [mut start, mut end] = ends(first);
-    while let Some(k) = pool.iter().position(|e| ends(*e).contains(&end)) {
+    while let Some(k) = pool.iter().position(|e| end.is_some() && ends(*e).contains(&end)) {
         let e = pool.remove(k);
         let [a, z] = ends(e);
         let forward = a == end;
         end = if forward { z } else { a };
         chain.push((e, forward));
     }
-    while let Some(k) = pool.iter().position(|e| ends(*e).contains(&start)) {
+    while let Some(k) = pool.iter().position(|e| start.is_some() && ends(*e).contains(&start)) {
         let e = pool.remove(k);
         let [a, z] = ends(e);
         let forward = z == start;
@@ -465,16 +467,15 @@ fn side_edges(r: &b::Brep, face: usize, patch: &Patch, side: Side, tol: f64) -> 
 /// leave direction, best first: the face a match continues from, and the ones it might have been
 /// read from.
 fn support_faces(target: &Body, chain: &Chain, poly: &[Vec3], leave: Vec3) -> Result<Vec<(usize, f64)>> {
-    let r = target.record();
     let mid = chain_mid(poly)?;
     let tol = target.size() * 1e-6 + 1e-9;
-    let bounds = |f: usize, e: usize| r.edges.get(e).is_some_and(|x| x.uses.iter().any(|u| u.face as usize == f));
+    let bounds = |f: usize, e: usize| edge_faces(target, e).is_ok_and(|faces| faces.contains(&f));
     let mut out: Vec<(usize, f64)> = Vec::new();
-    for f in 0..r.faces.len() {
+    for f in 0..face_count(target) {
         if !chain.iter().all(|(e, _)| bounds(f, *e)) {
             continue;
         }
-        let Some((n, d)) = Patch::of(r, f).ok().and_then(|p| p.normal_near(mid)) else { continue };
+        let Some((n, d)) = Patch::of(target, f).ok().and_then(|p| p.normal_near(mid)) else { continue };
         if d > tol {
             continue;
         }
@@ -505,15 +506,14 @@ fn supply_order(target: &Body, candidates: &[(usize, f64)], chain: &Chain, leave
     if keep.len() < 2 {
         return Ok(order);
     }
-    let r = target.record();
     let size = target.size();
-    let first_patch = Patch::of(r, first)?;
+    let first_patch = Patch::of(target, first)?;
     let primary: Vec<Frame> = bridge::frames(target, first, chain, leave, STATIONS)?;
     for &other in keep.iter().skip(1) {
         // A face that cannot be read along the whole chain says nothing here: the face the match
         // is built on is the one that must be able to supply it.
         let Ok(other_frames) = bridge::frames(target, other, chain, leave, STATIONS) else { continue };
-        let other_patch = Patch::of(r, other)?;
+        let other_patch = Patch::of(target, other)?;
         let mut worst_deg = 0.0f64;
         let mut worst = 0.0f64;
         let mut worst_change = 0.0f64;

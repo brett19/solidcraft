@@ -89,8 +89,11 @@ fn step_producer(bytes: &[u8]) -> Producer {
     for _ in 0..STEP_HEADER_ENDS {
         let Some(end) = next_end_section(&text, from) else { break };
         let header = format!("{};\nEND-ISO-10303-21;\n", text.get(..end).unwrap_or_default());
-        if let Ok(ex) = solidcraft_kernel::api::record::step::p21::parse(&header) {
-            return Producer { system: ex.originating_system, preprocessor: ex.preprocessor, description: ex.description };
+        if let Ok(parsed) = scx_p21::parse(&header) {
+            let h = &parsed.exchange.header;
+            let name = h.file_name().unwrap_or_default();
+            let description = h.file_description().map(|d| d.description.join(" ")).unwrap_or_default();
+            return Producer { system: name.originating_system, preprocessor: name.preprocessor_version, description };
         }
         from = end;
     }

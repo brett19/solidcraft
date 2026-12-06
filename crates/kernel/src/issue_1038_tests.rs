@@ -1,11 +1,11 @@
 //! #1038: a small hole on a large curved face cuts cleanly, its rim on the face an intersection
 //! edge.
 
-use solidcore_record::brep::Curve;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use scx_curve::Curve;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
-use crate::{Body, BoolOp, build::extrude, cylinder, ops::boolean};
+use crate::{Body, BoolOp, boolean, cylinder, extrude};
 
 /// A 200 × 200 block whose top is one cubic wave across x (a single B-spline face), with a
 /// Ø1 mm hole through it at the middle.
@@ -23,11 +23,14 @@ fn holed() -> (Body, Body) {
 /// The edges that are intersection curves: neither lines nor conics (a hole's rim on a spline
 /// face is a spline).
 fn intersection_curves(body: &Body) -> Vec<Curve> {
-    body.record()
-        .edges
-        .iter()
-        .map(|e| e.curve.clone())
-        .filter(|c| matches!(c, Curve::Spline { .. } | Curve::RationalSpline { .. } | Curve::SurfaceIntersection { .. }))
+    body.scx()
+        .unwrap()
+        .edges()
+        .filter_map(|e| match e.shape() {
+            scx_brep::EdgeShape::Curve { curve, .. } => Some(curve.clone()),
+            scx_brep::EdgeShape::Collapsed => None,
+        })
+        .filter(|c| matches!(c, Curve::Nurbs(_)))
         .collect()
 }
 

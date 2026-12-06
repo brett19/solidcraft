@@ -5,7 +5,7 @@
 use solidcraft_geom::prelude::*;
 use std::f64::consts::TAU;
 
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::*;
 
@@ -115,12 +115,12 @@ fn interleaved_spiral_walls_join() {
 #[test]
 fn a_cut_of_an_extruded_spline_keeps_its_spline_wall() {
     let p = Vec2::new;
-    let line = |a: Vec2, b: Vec2| solidcore_record::Seg2::Line { a, b };
+    let line = |a: Vec2, b: Vec2| solidcraft_values::Seg2::Line { a, b };
     let outline = Loop2 {
         segs: vec![
             line(p(0.0, 0.0), p(40.0, 0.0)),
             line(p(40.0, 0.0), p(40.0, 20.0)),
-            solidcore_record::Seg2::Cubic { p0: p(40.0, 20.0), p1: p(30.0, 35.0), p2: p(10.0, 5.0), p3: p(0.0, 20.0) },
+            solidcraft_values::Seg2::Cubic { p0: p(40.0, 20.0), p1: p(30.0, 35.0), p2: p(10.0, 5.0), p3: p(0.0, 20.0) },
             line(p(0.0, 20.0), p(0.0, 0.0)),
         ],
     };

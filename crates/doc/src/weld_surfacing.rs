@@ -25,11 +25,10 @@
 //!
 //! Bead rows on flat faces only.
 
-use solidcore_record::brep::Curve as RecordCurve;
-use solidcore_record::{Plane, Region2, Vec3};
 use solidcraft_kernel::curves as curve;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_kernel::{Body, BoolOp, KernelError, affine};
+use solidcraft_values::{Plane, Region2, Vec3};
 
 use crate::weld::WeldSettings;
 use crate::weld_seam::{add, scale, sub};
@@ -344,7 +343,10 @@ fn bead_rows(part: &Body, point: [f64; 3], room: &Body, base: f64, t: f64, rows:
         let mid = s0 + i as f64 * pitch;
         let p = |off: f64, z: f64| add(add(add(o, scale(a, a0 - 1.0)), scale(s, mid + off)), scale(n, z));
         let arc = curve::arc_through([p(-w / 2.0, 0.0), p(0.0, t), p(w / 2.0, 0.0)])?;
-        let mut profile = profiles::curve_pieces(&arc, [0.0, 1.0])?;
+        let Some(end) = crate::scx_values::arc_end(&arc, p(w / 2.0, 0.0)) else {
+            return bad("a bead whose arc has no end");
+        };
+        let mut profile = profiles::curve_pieces(&arc, [0.0, end])?;
         profile.push(Curve::Line { start: p(w / 2.0, 0.0), end: p(-w / 2.0, 0.0) });
         beads.push(profiles::extrude_curves(&profile, a, length, true)?);
     }
@@ -371,9 +373,11 @@ fn picked_face(part: &Body, point: [f64; 3]) -> Result<usize> {
 fn longest_edge(part: &Body, face: usize) -> Result<[f64; 3]> {
     let rim = part.rim_edges(&[face])?;
     let edges = part.edges(1e-3)?;
-    let record = part.record();
-    let straight = rim.iter().filter_map(|&e| match record.edges.get(e).map(|r| &r.curve) {
-        Some(RecordCurve::Line { start, end }) => edges.get(e).map(|info| (info.length, *start, *end)),
+    let straight = rim.iter().filter_map(|&e| match part.edge_exact(e) {
+        Some((line @ scx_curve::Curve::Line(_), [t0, t1])) => {
+            let (p, q) = (line.point(t0), line.point(t1));
+            edges.get(e).map(|info| (info.length, [p.x, p.y, p.z], [q.x, q.y, q.z]))
+        }
         _ => None,
     });
     let Some((_, p, q)) = straight.max_by(|x, y| x.0.total_cmp(&y.0)) else {

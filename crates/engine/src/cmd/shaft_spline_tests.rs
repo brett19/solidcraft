@@ -13,13 +13,13 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_doc::FeatureKind;
 use solidcraft_doc::shaft_spline::{
     OutlinePiece as Piece, SplineForm, SplineMaster, SplineNumbers, SplinePlan, ToothOutline as Outline, bezier_pieces, plan,
 };
 use solidcraft_kernel::PointClass;
+use solidcraft_values::Vec3;
 
 use super::{SplinePart, shaft_spline_preview};
 use crate::{EngineError, Session};

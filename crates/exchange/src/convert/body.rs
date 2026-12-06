@@ -1,13 +1,12 @@
-//! A body: its welded mesh, and its faces, edges and corners as the kernel's record and the
+//! A body: its welded mesh, and its faces, edges and corners as the kernel's B-rep and the
 //! naming know them. Nothing is reconstructed: the weld gives each edge's mesh vertices, the
-//! record (`solidcraft_kernel::brep_record`, in the body's own face, edge and vertex order) each
-//! edge's corners and the NURBS nets, the naming every name.
+//! B-rep (scx's, in the body's own face, edge and vertex order) each edge's corners and the
+//! NURBS nets, the naming every name.
 
 use solidcraft_doc::{Document, ModelBody};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::FaceSurface;
-use solidcraft_kernel::api::record::Vec3;
-use solidcraft_kernel::api::record::brep::{Brep, Curve as RecordCurve, Surface as RecordSurface};
+use solidcraft_values::Vec3;
 
 use super::Budget;
 use crate::error::{Error, Result};
@@ -51,8 +50,8 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
     }
     let positions: Vec<Point> = mesh.positions.iter().map(|p| point(*p)).collect();
 
-    // A mesh body has no record: no surfaces, curves or corners then.
-    let record = solidcraft_kernel::brep_record(&b.body).ok();
+    // A mesh body has no B-rep: no surfaces, curves or corners then.
+    let brep = (!b.body.is_mesh()).then_some(&b.body);
     let names = solidcraft_doc::naming::face_names(b);
     let mut by_face: Vec<Vec<[MeshVertex; 3]>> = vec![Vec::new(); face_count];
     for (t, f) in mesh.triangles.iter().zip(&mesh.tri_faces) {
@@ -68,13 +67,13 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
             features: super::features::feature_ids(&name),
             inferred: !solidcraft_doc::naming::face_name_exact(b, i),
             name: FaceName(name),
-            surface: surface(&b.body, record.as_ref(), i, budget, &b.name)?,
+            surface: surface(&b.body, brep.is_some(), i, budget, &b.name)?,
             triangles,
             attributes: Default::default(),
         });
     }
 
-    let corner = |v: u32| record.as_ref()?.vertices.get(v as usize).map(|v| Vec3::from(v.point));
+    let corner = |v: usize| brep?.vertex_point(v);
     let edge_names = solidcraft_doc::naming::edge_names(b);
     let at = |v: MeshVertex| mesh.positions.get(v.index()).copied();
     let edges: Vec<Edge> = paths
@@ -83,14 +82,14 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
         .map(|(i, path)| -> Result<Edge> {
             let path: Vec<MeshVertex> = path.into_iter().map(MeshVertex).collect();
             // The kernel's ends, in the direction the path runs.
-            let ends = record.as_ref().and_then(|r| r.edges.get(i)).map(|e| e.vertices).map(|[a, z]| {
-                let near = |c: u32, p: Option<&MeshVertex>| match (corner(c), p.and_then(|v| at(*v))) {
+            let ends = brep.and_then(|body| edge_ends(body, i)).map(|[a, z]| {
+                let near = |c: usize, p: Option<&MeshVertex>| match (corner(c), p.and_then(|v| at(*v))) {
                     (Some(c), Some(p)) => c.dist(p),
                     _ => f64::INFINITY,
                 };
                 let flipped = near(z, path.first()) < near(a, path.first());
                 let [a, z] = if flipped { [z, a] } else { [a, z] };
-                [VertexIndex(a), VertexIndex(z)]
+                [VertexIndex(index32(a)), VertexIndex(index32(z))]
             });
             let bounds = match edge_faces.get(i).map(Vec::as_slice) {
                 Some(&[a, c]) if a != c => Bounds::Between(FaceIndex(a), FaceIndex(c)),
@@ -101,7 +100,7 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
                 index: EdgeIndex(index32(i)),
                 name: EdgeName(edge_names.get(i).cloned().unwrap_or_default()),
                 bounds,
-                curve: curve(&b.body, record.as_ref(), i),
+                curve: curve(&b.body, brep.is_some(), i),
                 ends,
                 path,
             })
@@ -110,7 +109,13 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
 
     let vertex_names = solidcraft_doc::naming::vertex_names(b);
     // The edges ending at each corner, in edge order, found once.
-    let mut at_corner: Vec<Vec<&Edge>> = vec![Vec::new(); record.as_ref().map_or(0, |r| r.vertices.len())];
+    let corners: Vec<Vec3> = match brep {
+        Some(body) => (0..body.vertex_count())
+            .map(|k| body.vertex_point(k).ok_or_else(|| Error::Invalid(format!("body {}: corner {k} has no point", b.name))))
+            .collect::<Result<_>>()?,
+        None => Vec::new(),
+    };
+    let mut at_corner: Vec<Vec<&Edge>> = vec![Vec::new(); corners.len()];
     for e in &edges {
         if let Some([s, z]) = e.ends {
             if let Some(list) = at_corner.get_mut(s.index()) {
@@ -123,10 +128,7 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
             }
         }
     }
-    let vertices = record
-        .as_ref()
-        .map(|r| r.vertices.as_slice())
-        .unwrap_or_default()
+    let vertices = corners
         .iter()
         .enumerate()
         .map(|(k, v)| {
@@ -146,7 +148,7 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
             Vertex {
                 index: me,
                 name: VertexName(vertex_names.get(k).cloned().unwrap_or_default()),
-                point: point(Vec3::from(v.point)),
+                point: point(*v),
                 position,
                 edges: ending.iter().map(|e| e.index).collect(),
             }
@@ -170,7 +172,10 @@ pub(crate) fn body(doc: &Document, b: &ModelBody, tolerance: Tolerance, mass: bo
         faces,
         edges,
         vertices,
-        record: record.filter(|_| with_record),
+        record: match brep.filter(|_| with_record) {
+            Some(body) => Some(solidcraft_kernel::scx_record_text(body).map_err(|e| Error::Invalid(format!("body {}: its record: {e}", b.name)))?),
+            None => None,
+        },
         attributes: Default::default(),
     })
 }
@@ -195,8 +200,15 @@ fn is_closed(triangles: &[[u32; 3]]) -> bool {
     sides.iter().all(|(a, b)| sides.binary_search(&(*b, *a)).is_ok())
 }
 
+/// Edge `i`'s start and end corners (indices in the body's corner order).
+fn edge_ends(body: &solidcraft_kernel::Body, i: usize) -> Option<[usize; 2]> {
+    let ends = body.scx().ok()?.edge(body.edge_id(i).ok()?)?.ends();
+    Some([body.vertex_index(ends[0])?, body.vertex_index(ends[1])?])
+}
+
 /// Face `i`'s surface: analytic, else its NURBS patch, else other.
-fn surface(body: &solidcraft_kernel::Body, record: Option<&Brep>, i: usize, budget: &mut Budget, name: &str) -> Result<Surface> {
+fn surface(body: &solidcraft_kernel::Body, brep: bool, i: usize, budget: &mut Budget, name: &str) -> Result<Surface> {
+    use scx_nurbs_surface::ParamAxis;
     if let Some(s) = solidcraft_kernel::face_surface(body, i) {
         return Ok(match s {
             FaceSurface::Plane { normal, point: p } => Surface::Plane { point: point(p), normal: direction(normal.vec()) },
@@ -212,21 +224,21 @@ fn surface(body: &solidcraft_kernel::Body, record: Option<&Brep>, i: usize, budg
             }
         });
     }
-    // The face's own B-spline, else the NURBS form it is parameterised on.
-    let Some(face) = record.and_then(|r| r.faces.get(i)) else { return Ok(Surface::Other) };
-    let spline = match (&face.surface, &face.nurbs) {
-        (s, _) if is_spline(s) => s,
-        (_, Some(s)) => s,
+    // The face's own B-spline, else the net a blend's points are exactly. Another procedural
+    // surface's net is a fit, not the surface: it is `other`.
+    let Some(exact) = brep.then(|| body.face_exact(i)).flatten() else { return Ok(Surface::Other) };
+    let spline = match &exact {
+        scx_surface::Surface::Nurbs(n) => n.as_ref(),
+        scx_surface::Surface::Procedural(p) => match p.exact_net() {
+            Some(n) => n,
+            None => return Ok(Surface::Other),
+        },
         _ => return Ok(Surface::Other),
     };
-    let (u_knots, v_knots, net): (&[f64], &[f64], Vec<Vec<(Vec3, f64)>>) = match spline {
-        RecordSurface::Spline { u_knots, v_knots, points } => {
-            (u_knots, v_knots, points.iter().map(|row| row.iter().map(|p| (Vec3::from(*p), 1.0)).collect()).collect())
-        }
-        RecordSurface::RationalSpline { u_knots, v_knots, homogeneous } => {
-            (u_knots, v_knots, homogeneous.iter().map(|row| row.iter().map(|&[x, y, z, w]| (Vec3::new(x / w, y / w, z / w), w)).collect()).collect())
-        }
-        _ => return Ok(Surface::Other),
+    let (u_knots, v_knots) = (spline.knots(ParamAxis::U), spline.knots(ParamAxis::V));
+    let net: Vec<Vec<(Vec3, f64)>> = match spline.weights() {
+        Some(w) => spline.points().rows().zip(w.rows()).map(|(row, ws)| row.iter().zip(ws).map(|(p, w)| (Vec3::from(*p), *w)).collect()).collect(),
+        None => spline.points().rows().map(|row| row.iter().map(|p| (Vec3::from(*p), 1.0)).collect()).collect(),
     };
     let rows = net.len();
     let columns = net.first().map_or(0, Vec::len);
@@ -248,50 +260,14 @@ fn surface(body: &solidcraft_kernel::Body, record: Option<&Brep>, i: usize, budg
     })
 }
 
-/// Whether the record holds `s` as a B-spline. Every kind is named, so a kind the record gains
-/// fails the build here rather than coming out as `other` unseen.
-fn is_spline(s: &RecordSurface) -> bool {
-    match s {
-        RecordSurface::Spline { .. } | RecordSurface::RationalSpline { .. } => true,
-        // Analytic: `face_surface` reads these; one it doesn't read comes out as its NURBS form.
-        RecordSurface::Plane { .. }
-        | RecordSurface::PlaneThrough { .. }
-        | RecordSurface::Cylinder { .. }
-        | RecordSurface::Cone { .. }
-        | RecordSurface::Sphere { .. }
-        | RecordSurface::Torus { .. }
-        | RecordSurface::BallPatch { .. }
-        | RecordSurface::PlacedRevolution { .. }
-        // A blend's or a sweep's face holds its certified net as its NURBS form.
-        | RecordSurface::Blend { .. }
-        | RecordSurface::Sweep { .. } => false,
-    }
-}
-
-/// Whether the record holds `c` as a straight line. Every kind is named, as in [`is_spline`].
-fn is_line(c: &RecordCurve) -> bool {
-    match c {
-        RecordCurve::Line { .. } => true,
-        // A circle is read from the kernel (`edge_circle`); the rest are `other`.
-        RecordCurve::Circle { .. }
-        | RecordCurve::Ellipse { .. }
-        | RecordCurve::Polyline { .. }
-        | RecordCurve::Spline { .. }
-        | RecordCurve::RationalSpline { .. }
-        | RecordCurve::SurfaceIntersection { .. } => false,
-    }
-}
-
 /// Edge `i`'s curve: a line (between its corners), a circle, else other.
-fn curve(body: &solidcraft_kernel::Body, record: Option<&Brep>, i: usize) -> Curve {
-    if let Some(record) = record
-        && let Some(e) = record.edges.get(i)
-        && is_line(&e.curve)
+fn curve(body: &solidcraft_kernel::Body, brep: bool, i: usize) -> Curve {
+    if brep
+        && let Some((scx_curve::Curve::Line(_), _)) = body.edge_exact(i)
+        && let Some([a, z]) = edge_ends(body, i)
+        && let (Some(start), Some(end)) = (body.vertex_point(a), body.vertex_point(z))
     {
-        let [a, z] = e.vertices.map(|v| record.vertices.get(v as usize).map(|v| Vec3::from(v.point)));
-        if let (Some(start), Some(end)) = (a, z) {
-            return Curve::Line { start: point(start), end: point(end) };
-        }
+        return Curve::Line { start: point(start), end: point(end) };
     }
     match solidcraft_kernel::edge_circle(body, i) {
         Some(c) => Curve::Circle { center: point(c.center), axis: direction(c.axis.vec()), radius: Mm(c.radius), angle: Radians(c.angle) },
