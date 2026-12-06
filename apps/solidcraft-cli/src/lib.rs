@@ -261,13 +261,13 @@ pub fn install_kernel() -> Option<&'static str> {
     held_kernel::install(compiled_kernels())
 }
 
-/// After a run with another kernel registered: every fallback to solidcore it made, and the
-/// records of held bodies read, so no operation ran on solidcore unseen.
+/// After a run with another kernel registered: every step it did not make (unported), and the
+/// records of held bodies read.
 fn report_kernel(kernel: &str) {
-    let fallbacks = solidcraft_engine::kernel::held_kernel::fallbacks();
-    let total: u64 = fallbacks.iter().map(|(_, n)| n).sum();
-    solidcraft_engine::note!("kernel {kernel}: {total} fallback(s) to solidcore");
-    for (what, n) in &fallbacks {
+    let unported = solidcraft_engine::kernel::held_kernel::unported_counts();
+    let total: u64 = unported.iter().map(|(_, n)| n).sum();
+    solidcraft_engine::note!("kernel {kernel}: {total} unported step(s)");
+    for (what, n) in &unported {
         solidcraft_engine::note!("  {n:>6}  {what}");
     }
     for (from, n) in solidcraft_engine::kernel::held_kernel::adoptions() {

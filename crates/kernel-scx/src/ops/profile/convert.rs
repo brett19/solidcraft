@@ -1,6 +1,7 @@
 //! SolidCraft profile segments (`Seg2`) as scx planar segments (`scx_planar::Segment`), through a
 //! rigid map of the sketch plane onto the scx frame's `x, y` plane.
 
+use crate::gaps::{Gap, unported};
 use std::f64::consts::TAU;
 
 use scx_num::frame::Sense;
@@ -58,10 +59,6 @@ pub(crate) fn circle_start(s: &Seg2) -> Option<f64> {
     }
 }
 
-fn unsupported(what: impl std::fmt::Display) -> BackendError {
-    BackendError::Unsupported(format!("scx: {what}"))
-}
-
 /// `s` mapped by `map` as scx's segment. A whole circle's seam is scx's (`centre + (r, 0)` in
 /// the frame): the caller checks it lies where the sketch's does.
 pub(crate) fn segment(s: &Seg2, map: &Map2) -> Result<Segment, BackendError> {
@@ -86,9 +83,12 @@ pub(crate) fn segment(s: &Seg2, map: &Map2) -> Result<Segment, BackendError> {
             ellipse(a, apex, b, w)?
         }
         Seg2::Bezier { n, .. } => {
-            return Err(unsupported(format!(
-                "scx_planar::Segment has no Bézier of degree {n} (lines, arcs, circles, ellipse arcs and cubics only): a profile drawn with a higher-degree spline piece"
-            )));
+            return Err(unported(
+                Gap::SegmentKinds,
+                format!(
+                    "scx_planar::Segment has no Bézier of degree {n} (lines, arcs, circles, ellipse arcs and cubics only): a profile drawn with a higher-degree spline piece"
+                ),
+            ));
         }
     })
 }
@@ -100,7 +100,10 @@ fn ellipse(a: [f64; 2], apex: [f64; 2], b: [f64; 2], w: f64) -> Result<Segment, 
         return Err(BackendError::Invalid(format!("a conic of weight {w}")));
     }
     if w >= 1.0 - 1e-9 {
-        return Err(unsupported(format!("scx_planar::Segment has no parabola or hyperbola arc (a sketch conic of weight {w}; ellipse arcs only)")));
+        return Err(unported(
+            Gap::SegmentKinds,
+            format!("scx_planar::Segment has no parabola or hyperbola arc (a sketch conic of weight {w}; ellipse arcs only)"),
+        ));
     }
     let w2 = w * w;
     let m = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
@@ -121,7 +124,7 @@ fn ellipse(a: [f64; 2], apex: [f64; 2], b: [f64; 2], w: f64) -> Result<Segment, 
     let d = det3(rows);
     let scale = rows.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
     if !(d.is_finite() && d.abs() > 1e-12 * scale.powi(3)) {
-        return Err(unsupported("a sketch conic too flat to read as an ellipse arc"));
+        return Err(unported(Gap::SegmentKinds, "a sketch conic too flat to read as an ellipse arc"));
     }
     let with = |col: usize| {
         let mut r = rows;
@@ -134,7 +137,7 @@ fn ellipse(a: [f64; 2], apex: [f64; 2], b: [f64; 2], w: f64) -> Result<Segment, 
     };
     let (qa, qb, qc) = (with(0), with(1), with(2));
     if !(qa > 0.0 && qa * qc - qb * qb > 0.0) {
-        return Err(unsupported("a sketch conic of weight below 1 that does not read as an ellipse"));
+        return Err(unported(Gap::SegmentKinds, "a sketch conic of weight below 1 that does not read as an ellipse"));
     }
     let phi = 0.5 * (2.0 * qb).atan2(qa - qc);
     let u = [phi.cos(), phi.sin()];
@@ -142,7 +145,7 @@ fn ellipse(a: [f64; 2], apex: [f64; 2], b: [f64; 2], w: f64) -> Result<Segment, 
     let form = |d: [f64; 2]| qa * d[0] * d[0] + 2.0 * qb * d[0] * d[1] + qc * d[1] * d[1];
     let (lu, lv) = (form(u), form(v));
     if !(lu > 0.0 && lv > 0.0) {
-        return Err(unsupported("a sketch conic of weight below 1 that does not read as an ellipse"));
+        return Err(unported(Gap::SegmentKinds, "a sketch conic of weight below 1 that does not read as an ellipse"));
     }
     let ru = 1.0 / lu.sqrt();
     let ratio = (lu / lv).sqrt();
@@ -155,7 +158,7 @@ fn ellipse(a: [f64; 2], apex: [f64; 2], b: [f64; 2], w: f64) -> Result<Segment, 
     let q = [(b0 * a[0] + b1 * apex[0] + b2 * b[0]) / den, (b0 * a[1] + b1 * apex[1] + b2 * b[1]) / den];
     let size = ru.max(ru * ratio);
     if (form([q[0] - c[0], q[1] - c[1]]).sqrt() - 1.0).abs() > 1e-9 * (1.0 + size) {
-        return Err(unsupported("a sketch conic of weight below 1 that does not read as an ellipse to 1e-9"));
+        return Err(unported(Gap::SegmentKinds, "a sketch conic of weight below 1 that does not read as an ellipse to 1e-9"));
     }
     Ok(Segment::ellipse(
         Point2::new(c[0], c[1]),

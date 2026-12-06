@@ -18,6 +18,7 @@
 //! a chamfer by two sides where the edge's faces lean alike along the chooser's direction (SMLib
 //! then takes its own first face, which scx's face order does not tell).
 
+use crate::gaps::{Gap, unported};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -110,7 +111,7 @@ fn refusal(what: What, e: &InsertError) -> BackendError {
             let row = e.row().map(|r| format!(", row {r}")).unwrap_or_default();
             let text = format!("scx: scx_blend::blend_with refuses the {word} ({}{row}): {e}", e.name());
             match e.kind() {
-                ErrorKind::Unsupported => BackendError::Unsupported(text),
+                ErrorKind::Unsupported => unported(Gap::ScxRefuses, text),
                 ErrorKind::Cancelled => BackendError::Cancelled(word.into()),
                 ErrorKind::Exhausted => BackendError::Numerical(text),
                 _ => BackendError::Failed(text),
@@ -151,10 +152,13 @@ fn blended(b: &ScxBody, what: What, asks: &[BlendAsk], opts: &BlendOptions) -> R
 fn all_rounded(what: What, asked: &[EdgeId], rounded: &[EdgeId]) -> Result<(), BackendError> {
     match asked.iter().filter(|e| !rounded.contains(e)).count() {
         0 => Ok(()),
-        n => Err(BackendError::Unsupported(format!(
-            "scx: {n} picked edge(s) got no {} face of their own (`Blended::made` names none): scx does not report edges a larger round removed",
-            what.word()
-        ))),
+        n => Err(unported(
+            Gap::BlendRemoved,
+            format!(
+                "scx: {n} picked edge(s) got no {} face of their own (`Blended::made` names none): scx does not report edges a larger round removed",
+                what.word()
+            ),
+        )),
     }
 }
 
@@ -230,10 +234,10 @@ fn first_face(b: &ScxBody, edge: EdgeId, flip: bool) -> Result<FaceId, BackendEr
     })
     .map_err(|e| BackendError::Failed(format!("scx: scx_blend::edge_faces_along: {e}")))?;
     if (l1 - l0).abs() <= LEANS_APART {
-        return Err(BackendError::Unsupported(
+        return Err(unported(
+            Gap::ChamferSides,
             "scx adapter: the chamfer's edge has two faces that lean alike along the chooser's direction; SMLib then gives the first \
-             distance to the first face in its own order, which scx's face order does not reproduce"
-                .into(),
+             distance to the first face in its own order, which scx's face order does not reproduce",
         ));
     }
     Ok(if l1 > l0 { f1 } else { f0 })
@@ -306,7 +310,11 @@ pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3],
     // scx's set-back corner is not SMLib's: on a block's corner (three 4 mm rounds, 8 mm set
     // back) it leaves 59491.14 mm³ where solidcore leaves 59568.68. Until the corner patches
     // agree, solidcore builds every set-back corner.
-    if SETBACK_CORNERS_AGREE { setback_on_scx(body, edges, radius, setbacks) } else { None }
+    if SETBACK_CORNERS_AGREE {
+        setback_on_scx(body, edges, radius, setbacks)
+    } else {
+        Some(Err(unported(Gap::OpenCorners, "a set-back round: scx's corner differs from solidcore's (SETBACK_CORNERS_AGREE)")))
+    }
 }
 
 /// Whether scx's set-back corners match solidcore's (they do not yet; see [`fillet_setback`]).
@@ -329,10 +337,10 @@ fn setback_on_scx(body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[
             // Every edge at the corner is rounded: solidcore sets back no other corner.
             let at_corner: Vec<EdgeId> = b.body.edges().filter(|e| e.ends().contains(&v)).map(|e| e.id()).collect();
             if at_corner.is_empty() || at_corner.iter().any(|e| !asked.contains(e)) {
-                return Err(BackendError::Unsupported(format!(
-                    "setting back the corner at ({:.3}, {:.3}, {:.3}): not every edge meeting it is rounded",
-                    at.x, at.y, at.z
-                )));
+                return Err(unported(
+                    Gap::OpenCorners,
+                    format!("setting back the corner at ({:.3}, {:.3}, {:.3}): not every edge meeting it is rounded", at.x, at.y, at.z),
+                ));
             }
             for e in at_corner {
                 asked_setbacks.push(SetBack { edge: e, vertex: Some(v), distance: Length::from_mm(distance) });
@@ -350,11 +358,14 @@ fn setback_on_scx(body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[
 /// carried-face query, so that falls back.
 fn or_carried(made: Made, edges: &[Vec3]) -> Made {
     match (made, edges) {
-        (Err(e @ (BackendError::TooLarge { .. } | BackendError::Failed(_) | BackendError::Unsupported(_))), [_]) => {
-            Err(BackendError::Unsupported(format!(
-                "scx: no carried-face blend (the flat face carried on past a concave blend that runs off it; inventory `CarriedFace`, \
+        (Err(e @ (BackendError::TooLarge { .. } | BackendError::Failed(_) | BackendError::Unsupported(_) | BackendError::Unported { .. })), [_]) => {
+            Err(unported(
+                Gap::CarriedFace,
+                format!(
+                    "no carried-face blend (the flat face carried on past a concave blend that runs off it; inventory `CarriedFace`, \
              ledger PT204), and the plain blend is refused: {e}"
-            )))
+                ),
+            ))
         }
         (made, _) => made,
     }

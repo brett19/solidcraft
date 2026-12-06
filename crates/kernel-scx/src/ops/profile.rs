@@ -17,6 +17,7 @@
 
 mod convert;
 
+use crate::gaps::{Gap, unported};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -34,10 +35,6 @@ use solidcraft_math::prelude::*;
 
 use crate::{ScxBody, ScxKernel, held, point, vector, with_cx};
 use convert::Map2;
-
-fn unsupported(what: impl std::fmt::Display) -> BackendError {
-    BackendError::Unsupported(format!("scx: {what}"))
-}
 
 fn invalid(what: impl Into<String>) -> BackendError {
     BackendError::Invalid(what.into())
@@ -86,7 +83,7 @@ fn plan(loops: &[&NumberedLoop], map: &Map2) -> Result<Planned, BackendError> {
     let mut it = segs.into_iter();
     let outer = it.next().ok_or_else(|| invalid("a profile with no loop"))?;
     let region = Region::new(outer, it.collect(), scx_num::units::Resolution::default())
-        .map_err(|e| unsupported(format!("scx_planar::Region::new refuses a profile solidcore takes ({e})")))?;
+        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_planar::Region::new refuses a profile solidcore takes ({e})")))?;
     Ok(Planned { region, numbers })
 }
 
@@ -132,7 +129,7 @@ fn wall_roles(
 ) -> Result<HashMap<FaceId, FaceProv>, BackendError> {
     let mut roles: HashMap<FaceId, FaceProv> = HashMap::new();
     let mut put = |f: FaceId, p: FaceProv| {
-        if roles.insert(f, p).is_some() { Err(unsupported("one scx face for two profile roles")) } else { Ok(()) }
+        if roles.insert(f, p).is_some() { Err(unported(Gap::Profiles, "one scx face for two profile roles")) } else { Ok(()) }
     };
     put(start, cap_prov(false))?;
     if let Some(end) = end {
@@ -159,7 +156,8 @@ fn seam_angle(loops: &[&NumberedLoop]) -> Result<f64, BackendError> {
     if starts.iter().all(|a| same(*a)) {
         Ok(first)
     } else {
-        Err(unsupported(
+        Err(unported(
+            Gap::CircleSeamAngle,
             "scx_planar::Segment::Circle is seamed on the frame's x axis: whole circles of one profile seamed at different angles cannot all keep solidcore's seams (needs a seam angle on Segment::Circle)",
         ))
     }
@@ -176,7 +174,8 @@ fn refuse_free_form_runs(loops: &[&NumberedLoop], one_curve: &dyn Fn(&Seg2, &Seg
                 && n > 1
                 && joins(s, t)
             {
-                return Err(unsupported(
+                return Err(unported(
+                    Gap::WallOverRun,
                     "no wall over a run of free-form pieces of one curve (an ellipse's quarters, a spline's spans) joined as one B-spline: scx_make::extrude/revolve make one wall per segment",
                 ));
             }
@@ -236,7 +235,8 @@ fn extrude_region(
     let z = plane.x.cross(plane.y);
     let frame = Frame::new(point(arr(plane.origin)), vector(arr(z)), vector(arr(x))).ok_or_else(|| invalid("extrude frame"))?;
     let span = scx_make::Span::new(Length::from_mm(lo), Length::from_mm(hi));
-    let made = with_cx(|cx| scx_make::extrude(&planned.region, &frame, span, cx)).map_err(|e| unsupported(format!("scx_make::extrude: {e}")))?;
+    let made = with_cx(|cx| scx_make::extrude(&planned.region, &frame, span, cx))
+        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::extrude: {e}")))?;
     let roles = wall_roles(&made.faces.walls, &planned.numbers, made.faces.start, Some(made.faces.end))?;
     hold(made.body, &roles)
 }
@@ -255,7 +255,7 @@ pub(crate) fn extrude_material(
     _start: f64,
     _end: f64,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    None
+    Some(Err(unported(Gap::PlanarUnionSources, "extrude regions that meet as one body: scx_planar::boolean_with_sources then scx_make::extrude")))
 }
 
 pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, taper: &Taper) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
@@ -276,20 +276,24 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         }
         region_ok(region)?;
         if from != 0.0 {
-            return Err(unsupported(
+            return Err(unported(
+                Gap::TaperFromFoot,
                 "scx_taper::extrude takes the region as the section at the span's start: a tapered extrusion whose profile section lies inside or outside its span (Taper.from != 0) needs the section height as an input",
             ));
         }
         if foot > 0.0 {
-            return Err(unsupported("scx_taper::extrude has no straight foot below the slope (Taper.foot > 0)"));
+            return Err(unported(Gap::TaperFromFoot, "scx_taper::extrude has no straight foot below the slope (Taper.foot > 0)"));
         }
         if angle == 0.0 {
-            return Err(unsupported("a tapered extrusion with no taper (solidcore builds it as a prism)"));
+            return Err(unported(Gap::Profiles, "a tapered extrusion with no taper (solidcore builds it as a prism)"));
         }
         let n = numbered(region)?.oriented().map_loops(|l| l.merged_lines(solidcraft_kernel::build::continues_straight));
         let loops: Vec<&NumberedLoop> = n.loops().collect();
         if loops.iter().any(|l| l.lp.segs.iter().any(|s| convert::free_form_degree(s).is_some())) {
-            return Err(unsupported("a tapered extrusion of conics or splines: not compared against solidcore's drafted NURBS walls yet (adapter)"));
+            return Err(unported(
+                Gap::Profiles,
+                "a tapered extrusion of conics or splines: not compared against solidcore's drafted NURBS walls yet (adapter)",
+            ));
         }
         let theta = seam_angle(&loops)?;
         let map = Map2::turned(theta);
@@ -307,12 +311,17 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         };
         // solidcore's taper grows the section; scx's positive angle narrows it.
         let t = scx_taper::Taper::new(-angle, corner);
-        let made =
-            with_cx(|cx| scx_taper::extrude(&planned.region, &frame, span, t, cx)).map_err(|e| unsupported(format!("scx_taper::extrude: {e}")))?;
+        let made = with_cx(|cx| scx_taper::extrude(&planned.region, &frame, span, t, cx))
+            .map_err(|e| unported(Gap::ScxRefuses, format!("scx_taper::extrude: {e}")))?;
         let end = match made.faces.ends[..] {
             [e] => e,
-            [] => return Err(unsupported("scx_taper::extrude closed the walls to an apex or ridge below the end: not compared against solidcore")),
-            _ => return Err(unsupported("scx_taper::extrude split the section into several end caps: not compared against solidcore")),
+            [] => {
+                return Err(unported(
+                    Gap::Profiles,
+                    "scx_taper::extrude closed the walls to an apex or ridge below the end: not compared against solidcore",
+                ));
+            }
+            _ => return Err(unported(Gap::Profiles, "scx_taper::extrude split the section into several end caps: not compared against solidcore")),
         };
         let mut roles = wall_roles(&made.faces.walls, &planned.numbers, made.faces.start, Some(end))?;
         // A corner rule's wall comes from no profile segment in solidcore's history.
@@ -409,7 +418,7 @@ fn revolve_region(
     let angle = if axis.cross(radial).dot(normal) < 0.0 { -angle } else { angle };
     let (k, turn) = if angle < 0.0 { (axis * -1.0, -angle) } else { (axis, angle) };
     let turn = turn.min(TAU);
-    let x = radial.normalized().ok_or_else(|| unsupported("a revolve profile with no point off its axis"))?;
+    let x = radial.normalized().ok_or_else(|| unported(Gap::Profiles, "a revolve profile with no point off its axis"))?;
     let n = given.oriented();
     let loops: Vec<&NumberedLoop> = n.loops().collect();
     if let RevolveSides::JoinFreeForm(one_curve) = sides {
@@ -426,7 +435,8 @@ fn revolve_region(
             if let (Some(seam), Seg2::Arc { center, radius, .. }) = (convert::circle_seam(s), s) {
                 let (a, b) = (map.at(seam), map.at(*center));
                 if (a[1] - b[1]).abs() > 1e-9 * (1.0 + radius) || a[0] < b[0] {
-                    return Err(unsupported(
+                    return Err(unported(
+                        Gap::CircleSeamAngle,
                         "scx_planar::Segment::Circle is seamed on the frame's x axis, away from the revolve axis: a whole circle seamed elsewhere cannot keep solidcore's seam (needs a seam angle on Segment::Circle)",
                     ));
                 }
@@ -437,7 +447,8 @@ fn revolve_region(
     let frame = Frame::new(point(arr(o)), vector(arr(x.cross(k))), vector(arr(x))).ok_or_else(|| invalid("revolve frame"))?;
     let full = turn >= TAU - 1e-9;
     let t = if full { scx_make::Turn::Full } else { scx_make::Turn::Partial { from: 0.0, to: turn } };
-    let made = with_cx(|cx| scx_make::revolve(&planned.region, &frame, t, cx)).map_err(|e| unsupported(format!("scx_make::revolve: {e}")))?;
+    let made =
+        with_cx(|cx| scx_make::revolve(&planned.region, &frame, t, cx)).map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::revolve: {e}")))?;
     // Each wall's segments: scx joins arcs of one circle meeting end to end into one wall.
     let mut walls: HashMap<FaceId, Vec<usize>> = HashMap::new();
     let mut count: HashMap<FaceId, usize> = HashMap::new();
@@ -452,7 +463,8 @@ fn revolve_region(
                     *count.entry(f).or_default() += 1;
                 }
                 scx_make::Wall::Split { .. } => {
-                    return Err(unsupported(
+                    return Err(unported(
+                        Gap::RevolveOptions,
                         "scx_make::revolve splits a segment touching the axis inside itself into two walls: not compared against solidcore's one",
                     ));
                 }
@@ -468,12 +480,13 @@ fn revolve_region(
         n > 1 && (0..n).any(|i| matches!((l.lp.segs.get(i), l.lp.segs.get((i + 1) % n)), (Some(s), Some(t)) if convert::same_circle(s, t)))
     });
     if joined_by_scx && !join_arcs {
-        return Err(unsupported(
+        return Err(unported(
+            Gap::RevolveOptions,
             "scx_make::revolve always joins arcs of one circle into one wall: solidcore keeps a face per arc here (needs a no-join option)",
         ));
     }
     if join_arcs && arc_runs && !joined_by_scx {
-        return Err(unsupported("scx_make::revolve did not join arcs of one circle that solidcore joins"));
+        return Err(unported(Gap::RevolveOptions, "scx_make::revolve did not join arcs of one circle that solidcore joins"));
     }
     let mut roles: HashMap<FaceId, FaceProv> = walls.iter().map(|(f, n)| (*f, profile_prov(n))).collect();
     if let Some(s) = made.faces.start {

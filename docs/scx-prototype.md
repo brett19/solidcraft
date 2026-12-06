@@ -21,9 +21,17 @@ It is not a switch inside solidcore's wrapper. The pieces:
   operand it does not hold, from the operand's record. A boolean between a solidcore body and an
   scx body therefore runs on scx, not solidcore. Each adoption is counted
   (`held_kernel::adoptions`).
-- **Fallback.** An operation scx does not take (`None`) or fails runs on solidcore, and is counted
-  by kind (`held_kernel::fallbacks`). The CLI prints both counts at the end of a run. That count
-  is the list of what is left to port.
+- **No fallback: unported.** scx replaces solidcore, so nothing falls back. An operation scx
+  does not take, refuses or fails is the step's error. So is a solidcore computation on a body
+  scx holds: an SMLib operation on its record (`Body::require_brep`, failed by the outermost
+  `guard`). Reading the record as data (naming, history) is allowed and counted as a record read.
+  The CLI prints the unported steps by kind at the end of a run (`held_kernel::unported_counts`).
+- **Where the adapter stops** is one call, `gaps::unported(Gap::…, why)` in `crates/kernel-scx`.
+  It gives `BackendError::Unported { gap, why }`, shown as `unported (<owner> gap <n> <Name>):
+  <why>`. `Gap` has one variant per row of `docs/scx-gaps.md` with its owner: `scx` (scx lacks
+  it), `wire` (scx has it, the adapter does not call it yet) or `adapter` (SolidCraft's work).
+  `grep -rn 'Gap::Name' crates/kernel-scx` lists the places to port when a gap closes. Delete
+  the variant once they are gone, and the compiler confirms none is left.
 
 ### How bodies cross
 

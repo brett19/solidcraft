@@ -23,6 +23,7 @@
 //!
 //! What has no record form here yet is refused with its scx kind named, for the gap list.
 
+use crate::gaps::{Gap, unported};
 use std::collections::BTreeMap;
 
 use scx_brep::{Brep, EdgeId, EdgeShape, Face, FaceId, FaceSide, UseGeom, VertexId};
@@ -41,10 +42,6 @@ pub(crate) struct Exact {
     pub body: ExactBody,
     pub faces: Vec<FaceId>,
     pub edges: Vec<EdgeId>,
-}
-
-fn unsupported(what: impl std::fmt::Display) -> BackendError {
-    BackendError::Unsupported(format!("scx to record: {what}"))
 }
 
 fn arr(v: scx_num::vector3d::Vec3) -> [f64; 3] {
@@ -86,7 +83,7 @@ fn ends_of(iv: Extent1d) -> [f64; 2] {
 /// parameter kept), rational quadratic spans for a hyperbola (its parameter at the knots only).
 fn open_conic(c: &XCurve, [t0, t1]: [f64; 2], hyperbola: bool) -> Result<Curve, BackendError> {
     if !(t1 > t0) || t1 - t0 > OPEN_CONIC_LONGEST {
-        return Err(unsupported(format!("an open conic edge over [{t0}, {t1}]")));
+        return Err(unported(Gap::Exporter, format!("an open conic edge over [{t0}, {t1}]")));
     }
     let p = |t: f64| pt(c.point(t));
     let finite = |q: &[f64; 4]| q.iter().all(|x| x.is_finite());
@@ -96,7 +93,7 @@ fn open_conic(c: &XCurve, [t0, t1]: [f64; 2], hyperbola: bool) -> Result<Curve, 
         let mid = [0, 1, 2].map(|k| 2.0 * m[k] - 0.5 * (a[k] + b[k]));
         let points = vec![a, mid, b];
         if points.iter().flatten().any(|x| !x.is_finite()) {
-            return Err(unsupported("a parabola edge that does not evaluate"));
+            return Err(unported(Gap::Exporter, "a parabola edge that does not evaluate"));
         }
         return Ok(Curve::Spline { knots: vec![t0, t0, t0, t1, t1, t1], points });
     }
@@ -124,7 +121,7 @@ fn open_conic(c: &XCurve, [t0, t1]: [f64; 2], hyperbola: bool) -> Result<Curve, 
     }
     knots.extend([t1; 3]);
     if !homogeneous.iter().all(finite) {
-        return Err(unsupported("a hyperbola edge that does not evaluate"));
+        return Err(unported(Gap::Exporter, "a hyperbola edge that does not evaluate"));
     }
     Ok(Curve::RationalSpline { knots, homogeneous })
 }
@@ -166,7 +163,7 @@ pub(crate) fn curve(c: &XCurve, iv: Extent1d) -> Result<EdgeCurve, BackendError>
         // Its spline's parameter is the hyperbola's at the knots only: no scx pcurve fits it.
         XCurve::Hyperbola(_) => EdgeCurve { curve: open_conic(c, ends, true)?, interval: Some(ends), same_parameter: false },
         #[allow(unreachable_patterns)]
-        _ => return Err(unsupported("an edge curve of a kind this adapter does not know")),
+        _ => return Err(unported(Gap::Exporter, "an edge curve of a kind this adapter does not know")),
     })
 }
 
@@ -272,19 +269,23 @@ pub(crate) fn surface(face: Face<'_>, zone: f64) -> Result<FaceSurface, BackendE
             match over {
                 Some((n, gap)) if gap <= zone => FaceSurface { surface: nurbs_surface(n), agrees: true, same_uv: true },
                 Some((_, gap)) => {
-                    return Err(unsupported(format!(
-                        "a procedural surface (blend, offset or sweep by definition) whose net lies {gap:e} mm off it, past the body's resolution {zone:e} mm"
-                    )));
+                    return Err(unported(
+                        Gap::ProceduralDefinition,
+                        format!(
+                            "a procedural surface (blend, offset or sweep by definition) whose net lies {gap:e} mm off it, past the body's resolution {zone:e} mm"
+                        ),
+                    ));
                 }
                 None => {
-                    return Err(unsupported(
+                    return Err(unported(
+                        Gap::ProceduralDefinition,
                         "a procedural surface (blend, offset or sweep by definition) whose face reaches past its net's domain, or has no uv box",
                     ));
                 }
             }
         }
         #[allow(unreachable_patterns)]
-        _ => return Err(unsupported("a surface of a kind this adapter does not know")),
+        _ => return Err(unported(Gap::Exporter, "a surface of a kind this adapter does not know")),
     })
 }
 
@@ -336,8 +337,8 @@ impl Builder<'_> {
         if let Some(&i) = self.vertices.get(&v) {
             return Ok(i);
         }
-        let p = self.b.vertex(v).ok_or_else(|| unsupported("a vertex the body does not have"))?.point();
-        let i = u32::try_from(self.out.vertices.len()).map_err(|_| unsupported("too many vertices"))?;
+        let p = self.b.vertex(v).ok_or_else(|| unported(Gap::Exporter, "a vertex the body does not have"))?.point();
+        let i = u32::try_from(self.out.vertices.len()).map_err(|_| unported(Gap::Exporter, "too many vertices"))?;
         self.out.vertices.push(pt(p));
         self.vertices.insert(v, i);
         Ok(i)
@@ -348,12 +349,12 @@ impl Builder<'_> {
             return Ok(i);
         }
         let EdgeShape::Curve { curve: c, interval } = &e.geometry().shape else {
-            return Err(unsupported("an edge with no curve"));
+            return Err(unported(Gap::Exporter, "an edge with no curve"));
         };
         let made = curve(c, *interval)?;
         let [a, z] = e.ends();
         let vertices = [self.vertex(a)?, self.vertex(z)?];
-        let i = u32::try_from(self.out.edges.len()).map_err(|_| unsupported("too many edges"))?;
+        let i = u32::try_from(self.out.edges.len()).map_err(|_| unported(Gap::Exporter, "too many edges"))?;
         self.out.edges.push(ExactEdge { id: u64::from(e.id().raw()), curve: made.curve, interval: made.interval, vertices });
         self.edges.insert(e.id(), (i, made.same_parameter));
         self.edge_ids.push(e.id());
@@ -453,7 +454,7 @@ impl Builder<'_> {
                 bounds.push(bound);
             }
         }
-        let i = u32::try_from(self.out.faces.len()).map_err(|_| unsupported("too many faces"))?;
+        let i = u32::try_from(self.out.faces.len()).map_err(|_| unported(Gap::Exporter, "too many faces"))?;
         self.out.faces.push(ExactFace { id: u64::from(face.id().raw()), surface, forward: natural_out == agrees, bounds, outer });
         self.faces.insert(face.id(), i);
         self.face_ids.push(face.id());
@@ -572,9 +573,9 @@ pub(crate) fn exact(b: &Brep) -> Result<Exact, BackendError> {
     let stop = scx_num::budget::Stop::new();
     let layout = scx_step::write::layout(b, &mut budget, &stop).map_err(|e| match e {
         scx_step::write::BodyCause::WireOrVertex { .. } => {
-            unsupported("a body with wire edges or lone vertices (an exact body has no wire or vertex shell)")
+            unported(Gap::SheetsAndWires, "a body with wire edges or lone vertices (an exact body has no wire or vertex shell)")
         }
-        e => unsupported(format!("layout: {e:?}")),
+        e => unported(Gap::Exporter, format!("layout: {e:?}")),
     })?;
     let zone = b.resolution().zone().mm();
     let mut builder = Builder {
@@ -601,23 +602,26 @@ pub(crate) fn exact(b: &Brep) -> Result<Exact, BackendError> {
     let sheets = layout.sheets.len();
     for s in layout.sheets {
         if s.faces().any(|(f, _)| !sheet(f)) {
-            return Err(unsupported("a sheet face on a solid's shell (a non-manifold body: the record keeps sheets in open shells of their own)"));
+            return Err(unported(
+                Gap::SheetsAndWires,
+                "a sheet face on a solid's shell (a non-manifold body: the record keeps sheets in open shells of their own)",
+            ));
         }
         let faces = builder.sheet_shell(s)?;
         if faces.is_empty() {
             continue;
         }
         if builder.closed(&faces) {
-            return Err(unsupported("a closed shell of sheet faces (the record would take it for a solid's)"));
+            return Err(unported(Gap::SheetsAndWires, "a closed shell of sheet faces (the record would take it for a solid's)"));
         }
         builder.out.shells.push(faces);
     }
     builder.out.kind = match (solids, voids, sheets) {
-        (0, _, 0) => return Err(unsupported("a body with no solid and no sheet")),
+        (0, _, 0) => return Err(unported(Gap::SheetsAndWires, "a body with no solid and no sheet")),
         (1, 0, 0) => ExactKind::Solid,
         (1, _, 0) => ExactKind::Voids,
         (_, 0, _) => ExactKind::Shells,
-        _ => return Err(unsupported("a solid with voids beside other solids or sheets (an exact body has no form for it)")),
+        _ => return Err(unported(Gap::SheetsAndWires, "a solid with voids beside other solids or sheets (an exact body has no form for it)")),
     };
     Ok(Exact { body: builder.out, faces: builder.face_ids, edges: builder.edge_ids })
 }

@@ -450,12 +450,13 @@ mod tests {
         assert!(here.is_some_and(|s| s.conversions == 1 && s.reads == 1), "the read is counted where it was asked: {:?}", after.sites);
     }
 
+    /// A held body whose kernel gives no mass is not measured by solidcore from its record: that
+    /// would be solidcore's work on another kernel's body, unported.
     #[test]
-    fn a_held_body_measures_as_its_record() {
-        let (solid, held) = held_box();
-        let (a, b) = (crate::measure_mass(&solid).unwrap(), crate::measure_mass(&held).unwrap());
-        assert_eq!(a.volume.to_bits(), b.volume.to_bits());
-        assert!(held.held_record_reads().is_some_and(|(made, _)| made));
+    fn a_held_body_with_no_mass_query_is_unported() {
+        let (_, held) = held_box();
+        let m = crate::measure_mass(&held);
+        assert!(m.as_ref().is_err_and(|e| e.to_string().contains("unported (solidcore on a held body)")), "{:?}", m.map(|_| ()));
     }
 
     #[test]
@@ -484,7 +485,7 @@ mod tests {
         assert!(held.record().faces.is_empty());
         assert!(crate::measure_mass(&held).is_err());
         let refused = crate::boolean(&held, &held_box().0, crate::BoolOp::Union);
-        assert!(refused.as_ref().is_err_and(|e| e.to_string().contains("gives no record")), "{refused:?}");
+        assert!(refused.as_ref().is_err_and(|e| e.to_string().contains("unported")), "{refused:?}");
     }
 
     /// A body another kernel holds is shown and picked from that kernel's own answers: its
@@ -582,16 +583,16 @@ mod tests {
     }
 
     /// A kernel the composition root hands the router makes the boxes it is asked for, held in
-    /// its own form; the operations it does not take run on solidcore as before.
+    /// its own form; one it does not take is unported, never solidcore's.
     #[test]
     fn a_registered_kernel_makes_the_primitives_it_takes() {
         use solidcraft_kernel_probe::{ProbeBox, ProbeKernel};
         let (boxed, ball) = crate::held_kernel::with(std::sync::Arc::new(ProbeKernel), || {
-            (crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 20.0, 30.0)).unwrap(), crate::sphere(Vec3::new(0.0, 0.0, 0.0), 4.0).unwrap())
+            (crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 20.0, 30.0)).unwrap(), crate::sphere(Vec3::new(0.0, 0.0, 0.0), 4.0))
         });
         let probe = boxed.held_body().and_then(|b| b.as_any().downcast_ref::<ProbeBox>()).expect("the probe kernel holds the box");
         assert_eq!((boxed.face_count(), boxed.edge_count()), (6, 12));
-        assert!(ball.held_body().is_none_or(|b| b.backend().0 != solidcraft_kernel_probe::NAME), "a sphere is solidcore's");
+        assert!(ball.as_ref().is_err_and(|e| e.to_string().contains("unported")), "a sphere is unported: {:?}", ball.map(|_| ()));
         // Its faces carry the construction sources solidcore's box gives the face on the same
         // plane, found by the planes the probe gives.
         let want = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 20.0, 30.0)).unwrap();
@@ -605,8 +606,7 @@ mod tests {
     }
 
     /// A registered kernel extrudes the profiles it takes (the probe: rectangles square to the
-    /// axes) into bodies it holds, asking no record; a profile it does not take is extruded by
-    /// solidcore, every region of it.
+    /// axes) into bodies it holds, asking no record; a profile it does not take is unported.
     #[test]
     fn a_registered_kernel_extrudes_the_profiles_it_takes() {
         use solidcore_record::{Loop2, Plane, Region2, Vec2};
@@ -618,15 +618,14 @@ mod tests {
         let b = rect(&[(10.0, 0.0), (12.0, 0.0), (12.0, 5.0), (10.0, 5.0)]);
         let tri = rect(&[(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
         let (boxes, others) = crate::held_kernel::with(std::sync::Arc::new(ProbeKernel), || {
-            (crate::extrude(&plane, &[a, b], 1.0, 6.0).unwrap(), crate::extrude(&plane, &[tri], 0.0, 1.0).unwrap())
+            (crate::extrude(&plane, &[a, b], 1.0, 6.0).unwrap(), crate::extrude(&plane, &[tri], 0.0, 1.0))
         });
         let probe = |x: &Body| x.held_body().and_then(|h| h.as_any().downcast_ref::<ProbeBox>()).map(ProbeBox::exports);
         assert_eq!(boxes.iter().map(probe).collect::<Vec<_>>(), [Some(0), Some(0)], "{:?}", record_reads().sites);
         // The plane's normal is x; its sketch x is world y, its sketch y world z.
         let bounds: Vec<_> = boxes.iter().map(|x| x.outline_bounds()).map(|b| (b.min, b.max)).collect();
         assert_eq!(bounds, [(Vec3::new(1.0, 0.0, 2.0), Vec3::new(6.0, 4.0, 5.0)), (Vec3::new(1.0, 10.0, 2.0), Vec3::new(6.0, 12.0, 7.0))]);
-        assert!(others.iter().all(|x| probe(x).is_none()), "a triangle is solidcore's");
-        assert_eq!(others.iter().map(Body::face_count).collect::<Vec<_>>(), [5]);
+        assert!(others.as_ref().is_err_and(|e| e.to_string().contains("unported")), "a triangle is unported: {:?}", others.map(|_| ()));
     }
 
     /// Two boxes the registered kernel holds are intersected by that kernel: the result is held
@@ -744,24 +743,21 @@ mod tests {
         assert!(crate::decode_native_body(&bytes).is_err(), "without the probe kernel the cache misses");
     }
 
-    /// With another kernel registered, an operation it does not take falls back to solidcore
-    /// visibly: counted by what it was, and solidcore's operation on that kernel's body is
-    /// counted where it read the body's record. The probe gives no record, so such an operation
-    /// is refused, never run on an empty body.
+    /// An operation a registered kernel does not take is the step's error, named unported and
+    /// counted: solidcore never runs it.
     #[test]
-    fn an_operation_a_registered_kernel_does_not_take_falls_back_counted() {
+    fn an_operation_a_registered_kernel_does_not_take_is_unported() {
         use solidcraft_kernel_probe::ProbeKernel;
         let (ball, chamfered) = crate::held_kernel::with(std::sync::Arc::new(ProbeKernel), || {
             let boxed = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0)).unwrap();
             (crate::sphere(Vec3::new(0.0, 0.0, 0.0), 4.0), crate::chamfer(&boxed, &[Vec3::new(5.0, 0.0, 0.0)], 1.0))
         });
-        assert!(ball.is_ok_and(|b| b.held_body().is_none()), "solidcore makes the sphere");
-        assert!(chamfered.is_err(), "solidcore cannot chamfer a body whose kernel gives no record");
-        let fallbacks = crate::held_kernel::fallbacks();
-        let has = |text: &str| fallbacks.iter().any(|(what, n)| what.contains(text) && *n > 0);
-        assert!(has("sphere: probe does not take it"), "{fallbacks:?}");
-        assert!(has("chamfer: probe does not take it"), "{fallbacks:?}");
-        assert!(has("a solidcore operation on a body of probe"), "{fallbacks:?}");
+        assert!(ball.as_ref().is_err_and(|e| e.to_string().contains("unported")), "{:?}", ball.map(|_| ()));
+        assert!(chamfered.as_ref().is_err_and(|e| e.to_string().contains("unported")), "{:?}", chamfered.map(|_| ()));
+        let unported = crate::held_kernel::unported_counts();
+        let has = |text: &str| unported.iter().any(|(what, n)| what.contains(text) && *n > 0);
+        assert!(has("sphere: probe does not take it"), "{unported:?}");
+        assert!(has("chamfer: probe does not take it"), "{unported:?}");
     }
 
     /// A body a kernel outside the tree holds is measured by that kernel: its volume, area and

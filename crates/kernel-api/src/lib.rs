@@ -295,6 +295,17 @@ pub enum BackendError {
     /// This kernel doesn't build this (yet).
     #[error("not supported yet: {0}")]
     Unsupported(String),
+    /// Not ported to this kernel: `gap` names the missing piece (for scx, the number and owner in
+    /// `docs/scx-gaps.md`), `why` what this operation needed of it. Unlike [`Self::Unsupported`],
+    /// the router does not hand it to solidcore unless fallback is asked for
+    /// (`SOLIDCRAFT_SCX_FALLBACK=1`).
+    #[error("unported ({gap}): {why}")]
+    Unported {
+        /// The missing piece, as the adapter tags it.
+        gap: String,
+        /// What the operation needed.
+        why: String,
+    },
     /// A size too large for the geometry around it, with the largest size that builds where the
     /// kernel names one.
     #[error("{why}")]

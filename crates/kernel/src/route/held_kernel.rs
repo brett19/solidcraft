@@ -87,23 +87,51 @@ pub(crate) fn active_backend() -> Option<solidcraft_kernel_api::BackendId> {
 }
 
 /// The active kernel's answer to `ask`, `what` naming the operation, asked only where the
-/// operation is the kernel's to make (its own bodies, or none). `None` when no kernel is active;
-/// when it does not take the operation, or fails or panics (logged), solidcore runs it and the
-/// fallback is counted ([`fallbacks`]).
-pub(crate) fn run<T>(what: &str, ask: impl FnOnce(&dyn HeldKernel) -> Option<Result<T, BackendError>>) -> Option<T> {
+/// operation is the kernel's to make (its own bodies, or none). `None` when no kernel is active.
+/// There is no fallback to solidcore: an operation the kernel does not take, or fails at, is the
+/// step's error (an `unported (<gap>)` error names what is missing), counted
+/// ([`unported_counts`]).
+pub(crate) fn run<T>(what: &str, ask: impl FnOnce(&dyn HeldKernel) -> Option<Result<T, BackendError>>) -> Option<crate::Result<T>> {
     let kernel = active()?;
-    match crate::guard(what, || ask(&*kernel).transpose().map_err(crate::KernelError::from)) {
-        Ok(Some(made)) => Some(made),
+    Some(match crate::guard(what, || ask(&*kernel).transpose().map_err(crate::KernelError::from)) {
+        Ok(Some(made)) => Ok(made),
         Ok(None) => {
-            fell_back(&format!("{what}: {} does not take it", kernel.backend()));
-            None
+            unported(&format!("{what}: {} does not take it", kernel.backend()));
+            Err(crate::KernelError::Failed(format!("unported ({} adapter): {what}: the adapter does not take it", kernel.backend())))
         }
         Err(e) => {
-            log::warn!("{what}: the kernel {} failed ({e}); solidcore runs it", kernel.backend());
-            fell_back(&format!("{what}: {} failed", kernel.backend()));
-            None
+            unported(&format!("{what}: {} failed", kernel.backend()));
+            Err(e)
         }
+    })
+}
+
+static UNPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+thread_local! {
+    /// A solidcore operation on a body the active kernel holds: the outermost
+    /// [`crate::guard`] returns it as the step's error ([`take_crossing`]).
+    static CROSSING: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Counts one step that failed because the active kernel did not make it ([`unported_counts`]).
+fn unported(what: &str) {
+    UNPORTED.lock().unwrap_or_else(PoisonError::into_inner).push(what.to_owned());
+}
+
+/// Every step that failed because the active kernel did not make it, by kind, with counts.
+pub fn unported_counts() -> Vec<(String, u64)> {
+    let mut counts = std::collections::BTreeMap::<String, u64>::new();
+    for what in UNPORTED.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        *counts.entry(what.clone()).or_default() += 1;
     }
+    counts.into_iter().collect()
+}
+
+/// The solidcore operation on a held body this thread ran since the last call: the step's error
+/// ([`crate::guard`]).
+pub(crate) fn take_crossing() -> Option<crate::KernelError> {
+    CROSSING.with(|c| c.borrow_mut().take()).map(|what| crate::KernelError::Failed(format!("unported (solidcore on a held body): {what}")))
 }
 
 /// Whether the active kernel adopts bodies it does not hold
@@ -126,25 +154,14 @@ pub fn adoptions() -> Vec<(String, u64)> {
     ADOPTIONS.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(k, &n)| (k.clone(), n)).collect()
 }
 
-static FALLBACKS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// Counts one fallback to solidcore, by what it was: an operation the active kernel did not
-/// take, or solidcore's own operation reading the record of a body another kernel holds
-/// ([`crate::Body`]'s op internals). The first of each kind is logged; [`fallbacks`] reports all.
-pub(crate) fn fell_back(what: &str) {
-    let mut all = FALLBACKS.lock().unwrap_or_else(PoisonError::into_inner);
-    let count = all.entry(what.to_owned()).or_insert(0);
-    if *count == 0 {
-        log::info!("fell back to solidcore: {what}");
-    }
-    *count += 1;
-}
-
-/// Every fallback to solidcore since the program started ([`fell_back`]), by kind, with how many
-/// times: what a run with another kernel registered reports, so no operation falls back
-/// unseen.
-pub fn fallbacks() -> Vec<(String, u64)> {
-    FALLBACKS.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(k, &n)| (k.clone(), n)).collect()
+/// Solidcore's own operation reading the record of a body the active kernel holds
+/// ([`crate::Body`]'s op internals): the work is unported, counted ([`unported_counts`]), and the
+/// outermost [`crate::guard`] fails the step with it.
+pub(crate) fn crossed(what: &str) {
+    unported(what);
+    CROSSING.with(|c| {
+        c.borrow_mut().get_or_insert_with(|| what.to_owned());
+    });
 }
 
 #[cfg(test)]

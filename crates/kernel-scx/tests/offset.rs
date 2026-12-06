@@ -41,7 +41,7 @@ fn both(op: impl Fn() -> solidcraft_kernel::Result<Body>) -> (solidcraft_kernel:
 fn agree(what: &str, op: impl Fn() -> solidcraft_kernel::Result<Body>, truth: Option<f64>) -> Body {
     let (sc, x) = both(op);
     let (sc, x) = (sc.unwrap_or_else(|e| panic!("{what}: solidcore: {e}")), x.unwrap_or_else(|e| panic!("{what}: scx: {e}")));
-    assert!(on_scx(&x), "{what}: scx holds the result (fallbacks {:?})", held_kernel::fallbacks());
+    assert!(on_scx(&x), "{what}: scx holds the result (fallbacks {:?})", held_kernel::unported_counts());
     let (vs, vx) = (volume(&sc), volume(&x));
     println!("{what}: solidcore {vs:.6} ({} faces), scx {vx:.6} ({} faces)", sc.face_count(), x.face_count());
     assert!(close(vx, vs, 1e-6), "{what}: scx volume {vx} vs solidcore {vs}");
@@ -82,13 +82,13 @@ fn shell_cylinder_open_top() {
     agree("shell cylinder", || solidcraft_kernel::shell(&cyl(), &[v(0.0, 0.0, 30.0)], 1.5), Some(PI * (100.0 * 30.0 - 8.5 * 8.5 * 28.5)));
 }
 
-/// A wall too thick is refused with solidcore's own refusal (scx's falls back).
+/// A wall too thick is refused on both kernels: scx with its own words (the wall and the room).
 #[test]
-fn shell_too_thick_refuses_as_solidcore() {
+fn shell_too_thick_is_refused() {
     let (sc, x) = both(|| solidcraft_kernel::shell(&block(), &[v(30.0, 20.0, 25.0)], 30.0));
     let (sc, x) = (sc.expect_err("solidcore refuses"), x.expect_err("scx refuses"));
-    println!("solidcore: {sc}\nscx route: {x}");
-    assert_eq!(format!("{sc:?}"), format!("{x:?}"));
+    println!("solidcore: {sc}\nscx: {x}");
+    assert!(x.to_string().contains("does not fit"), "{x}");
 }
 
 #[test]

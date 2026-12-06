@@ -46,7 +46,7 @@ fn same(what: &str, truth: Option<f64>, make: impl Fn() -> Body) -> Body {
     let solidcore = make();
     assert!(!on_scx(&solidcore));
     let scx = held_kernel::with(Arc::new(ScxKernel), &make);
-    assert!(on_scx(&scx), "{what}: scx holds it (fallbacks {:?})", held_kernel::fallbacks());
+    assert!(on_scx(&scx), "{what}: scx holds it (fallbacks {:?})", held_kernel::unported_counts());
     let (a, b) = (scx.volume_at(1e-9).unwrap(), solidcore.volume_at(1e-9).unwrap());
     println!("{what}: scx {} faces, volume {a:.6}; solidcore {} faces, volume {b:.6}; truth {truth:?}", scx.face_count(), solidcore.face_count());
     assert!((a - b).abs() <= 1e-4 * b.abs().max(1.0), "{what}: volume {a} vs solidcore's {b}");
@@ -100,7 +100,8 @@ fn a_rectangle_swept_round_a_mitred_corner() {
 }
 
 #[test]
-fn a_twisted_square_keeps_its_volume() {
+fn a_twisted_square_is_unported() {
+    // scx holds a twisted wall as a procedural surface the record cannot carry (gap 22).
     let ctl = solidcraft_kernel::SweepControl { twist: PI / 2.0, ..Default::default() };
     let made = held_kernel::with(Arc::new(ScxKernel), || {
         solidcraft_kernel::sweep_with(
@@ -109,23 +110,23 @@ fn a_twisted_square_keeps_its_volume() {
             &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }],
             &ctl,
         )
-        .unwrap()
     });
-    println!("twisted: on scx {}, volume {:?}", on_scx(&made), made.volume_at(1e-9));
-    assert!((made.volume_at(1e-9).unwrap() - 3000.0).abs() < 3.0);
+    unported(made.map(|_| ()), "ProceduralDefinition");
+}
+
+/// `r` is the unported error tagged `tag`.
+fn unported(r: Result<(), solidcraft_kernel::KernelError>, tag: &str) {
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("unported") && e.to_string().contains(tag)), "{r:?}");
 }
 
 #[test]
-fn a_helix_falls_back_or_matches() {
+fn a_helix_is_unported() {
     let xz = Plane::XZ;
-    // A square wire 2 x 1 at radius 10..12 (sketch x is world x, sketch y is world -z).
+    // A square wire 2 x 1 at radius 10..12 (sketch x is world x, sketch y is world -z): scx's
+    // screw wall is procedural, which the record cannot carry (gap 22).
     let wire = region(rect(10.0, -1.0, 12.0, 0.0));
-    let made =
-        held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::sweep_helix(&xz, &wire, v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 3.0, 2.0).unwrap());
-    // Pappus: the area times the turn of its centroid, per turn.
-    let truth = 2.0 * 2.0 * PI * 11.0 * 2.0;
-    println!("helix: on scx {}, volume {:?} (truth {truth}), fallbacks {:?}", on_scx(&made), made.volume_at(1e-9), held_kernel::fallbacks());
-    assert!((made.volume_at(1e-9).unwrap() - truth).abs() < 1e-3 * truth);
+    let made = held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::sweep_helix(&xz, &wire, v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 3.0, 2.0));
+    unported(made.map(|_| ()), "ProceduralDefinition");
 }
 
 #[test]
@@ -144,7 +145,7 @@ fn a_loft_to_a_point_is_a_pyramid() {
 }
 
 #[test]
-fn a_profile_with_a_cubic_falls_back() {
+fn a_profile_with_a_cubic_is_unported() {
     let lp = Loop2 {
         segs: vec![
             Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0) },
@@ -154,7 +155,7 @@ fn a_profile_with_a_cubic_falls_back() {
         ],
     };
     let made = held_kernel::with(Arc::new(ScxKernel), || {
-        solidcraft_kernel::sweep(&Plane::XY, &region(lp.clone()), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }]).unwrap()
+        solidcraft_kernel::sweep(&Plane::XY, &region(lp.clone()), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }])
     });
-    println!("cubic profile: on scx {}", on_scx(&made));
+    unported(made.map(|_| ()), "unported");
 }

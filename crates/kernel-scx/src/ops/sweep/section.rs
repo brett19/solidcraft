@@ -7,6 +7,7 @@
 //! circle of the profile's). Each sketch point is carried to the world and back into the frame,
 //! and an arc's sense turns over where the frame's z is the profile's normal reversed.
 
+use crate::gaps::{Gap, unported};
 use std::f64::consts::TAU;
 
 use scx_num::frame::{Frame, Sense};
@@ -14,10 +15,6 @@ use scx_num::vector2d::{Point2, Vec2 as XVec2};
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
 use scx_planar::{Region, Segment};
 use solidcraft_kernel_api::{BackendError, Loop2, Plane, Region2, Seg2, Vec2};
-
-fn unsupported(what: impl std::fmt::Display) -> BackendError {
-    BackendError::Unsupported(format!("scx: {what}"))
-}
 
 fn w(v: solidcraft_kernel_api::Vec3) -> XVec3 {
     XVec3::new(v.x, v.y, v.z)
@@ -106,7 +103,7 @@ impl Into2 {
             Seg2::Cubic { p0, p1, p2, p3 } => Segment::cubic(self.p(p0), self.p(p1), self.p(p2), self.p(p3)),
             Seg2::Conic { a, apex, b, w } => {
                 let e = scx_planar::conic_ellipse(Point2::new(a.x, a.y), Point2::new(apex.x, apex.y), Point2::new(b.x, b.y), w).ok_or_else(|| {
-                    unsupported(format!(
+                    unported(Gap::SegmentKinds, format!(
                         "a profile conic of weight {w} that is no ellipse arc (scx_planar::Segment has no parabola, hyperbola or rational quadratic)"
                     ))
                 })?;
@@ -118,7 +115,7 @@ impl Into2 {
                 if n == 3 {
                     Segment::cubic(self.p(p[0]), self.p(p[1]), self.p(p[2]), self.p(p[3]))
                 } else {
-                    return Err(unsupported(format!("a profile Bézier of degree {n} (scx_planar::Segment holds cubics at most)")));
+                    return Err(unported(Gap::SegmentKinds, format!("a profile Bézier of degree {n} (scx_planar::Segment holds cubics at most)")));
                 }
             }
         })
@@ -133,7 +130,7 @@ impl Into2 {
     pub(crate) fn region(&self, region: &Region2, holes: bool, res: scx_num::units::Resolution) -> Result<Region, BackendError> {
         let outer = self.segments(&region.outer)?;
         let holes = if holes { region.holes.iter().map(|h| self.segments(h)).collect::<Result<Vec<_>, _>>()? } else { Vec::new() };
-        Region::new(outer, holes, res).map_err(|e| unsupported(format!("scx_planar::Region::new refuses the profile: {e}")))
+        Region::new(outer, holes, res).map_err(|e| unported(Gap::ScxRefuses, format!("scx_planar::Region::new refuses the profile: {e}")))
     }
 }
 

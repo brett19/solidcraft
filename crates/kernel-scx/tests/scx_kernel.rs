@@ -49,7 +49,7 @@ fn booleans_run_on_scx_with_history() {
             assert!(made.face_count() >= faces.min(made.face_count()));
         }
     });
-    println!("fallbacks: {:?}", held_kernel::fallbacks());
+    println!("fallbacks: {:?}", held_kernel::unported_counts());
     println!("adoptions: {:?}", held_kernel::adoptions());
 }
 
@@ -72,16 +72,21 @@ fn solidcore_operands_are_adopted() {
     assert!(held_kernel::adoptions().iter().any(|(from, _)| from == "from solidcore"));
 }
 
-/// An operation scx does not take yet (a set-back corner fillet) runs on solidcore and is counted.
+/// An operation scx does not take yet (a set-back corner fillet) is the step's error, unported
+/// and counted: solidcore does not run it.
 #[test]
-fn what_scx_does_not_take_falls_back_counted() {
+fn what_scx_does_not_take_is_unported() {
     held_kernel::with(Arc::new(ScxKernel), || {
         let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(60.0, 40.0, 25.0)).unwrap();
         let picks = [v(30.0, 0.0, 25.0), v(0.0, 20.0, 25.0), v(0.0, 0.0, 12.5)];
-        let round = solidcraft_kernel::fillet_setback(&block, &picks, 4.0, &[(v(0.0, 0.0, 25.0), 8.0)]).unwrap();
-        assert!(!on_scx(&round));
+        let round = solidcraft_kernel::fillet_setback(&block, &picks, 4.0, &[(v(0.0, 0.0, 25.0), 8.0)]);
+        assert!(round.as_ref().is_err_and(|e| e.to_string().contains("unported (wire gap 14 OpenCorners)")), "{:?}", round.map(|_| ()));
     });
-    assert!(held_kernel::fallbacks().iter().any(|(what, _)| what.starts_with("fillet") || what.contains("fillet")), "{:?}", held_kernel::fallbacks());
+    assert!(
+        held_kernel::unported_counts().iter().any(|(what, _)| what.starts_with("fillet") || what.contains("fillet")),
+        "{:?}",
+        held_kernel::unported_counts()
+    );
 }
 
 /// Where a boolean's time goes on the adapter: scx's boolean, the exact body, the record's

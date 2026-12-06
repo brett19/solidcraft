@@ -34,7 +34,7 @@ pub fn torus(center: Vec3, major: f64, minor: f64) -> Result<Body> {
 
 fn primitive(p: &Primitive) -> Result<Body> {
     if let Some(held) = super::held_kernel::run(OpKind::of_primitive(p).name(), |k| k.primitive(p)) {
-        let body = Body::held(held);
+        let body = Body::held(held?);
         return Ok(match *p {
             Primitive::Box { a, b } => with_box_sources(body, a, b),
             // The other primitives are named as Open CASCADE's are: by solidcore's naming of
@@ -321,7 +321,7 @@ fn held_make(
         &dyn solidcraft_kernel_api::HeldKernel,
     ) -> Option<std::result::Result<std::sync::Arc<dyn solidcraft_kernel_api::HeldBody>, solidcraft_kernel_api::BackendError>>,
 ) -> Option<Result<Body>> {
-    super::held_kernel::run(op.name(), ask).map(made_from_nothing)
+    super::held_kernel::run(op.name(), ask).map(|made| made.and_then(made_from_nothing))
 }
 
 /// A body the registered kernel made from no operands, held, with its history renumbered and
@@ -344,7 +344,7 @@ fn held_make_each(
         &dyn solidcraft_kernel_api::HeldKernel,
     ) -> Option<std::result::Result<Vec<std::sync::Arc<dyn solidcraft_kernel_api::HeldBody>>, solidcraft_kernel_api::BackendError>>,
 ) -> Option<Result<Vec<Body>>> {
-    super::held_kernel::run(op.name(), ask).map(|made| made.into_iter().map(made_from_nothing).collect())
+    super::held_kernel::run(op.name(), ask).map(|made| made.and_then(|made| made.into_iter().map(made_from_nothing).collect()))
 }
 
 /// `op` on a body the registered kernel holds ([`super::held_kernel`]), made by that kernel and
@@ -375,10 +375,13 @@ fn held_one_with<T>(
     if !takes(body)? {
         return None;
     }
-    let (made, extra) = super::held_kernel::run(op.name(), |k| match form(body, k)? {
+    let (made, extra) = match super::held_kernel::run(op.name(), |k| match form(body, k)? {
         Ok(f) => ask(k, f.get()),
         Err(e) => Some(Err(e)),
-    })?;
+    })? {
+        Ok(made) => made,
+        Err(e) => return Some(Err(e)),
+    };
     Some(made_from(made, body).map(|b| (b, extra)))
 }
 
@@ -407,10 +410,7 @@ fn takes(body: &Body) -> Option<bool> {
 
 /// `body` in `k`'s form ([`Form`]): its own held body, else its record adopted (counted,
 /// [`super::held_kernel::adopted`]). `None` when `k` neither holds nor adopts it.
-fn form<'a>(
-    body: &'a Body,
-    k: &dyn solidcraft_kernel_api::HeldKernel,
-) -> Option<std::result::Result<Form<'a>, solidcraft_kernel_api::BackendError>> {
+fn form<'a>(body: &'a Body, k: &dyn solidcraft_kernel_api::HeldKernel) -> Option<std::result::Result<Form<'a>, solidcraft_kernel_api::BackendError>> {
     if let Some(h) = body.held_body().filter(|h| h.backend() == k.backend()) {
         return Some(Ok(Form::Own(h)));
     }
@@ -445,10 +445,13 @@ fn held_parts(
     if !takes(body)? {
         return None;
     }
-    let made = super::held_kernel::run(op.name(), |k| match form(body, k)? {
+    let made = match super::held_kernel::run(op.name(), |k| match form(body, k)? {
         Ok(f) => ask(k, f.get()),
         Err(e) => Some(Err(e)),
-    })?;
+    })? {
+        Ok(made) => made,
+        Err(e) => return Some(Err(e)),
+    };
     Some(made.into_iter().map(|m| made_from(m, body)).collect())
 }
 
@@ -502,7 +505,7 @@ fn held_boolean(a: &Body, b: &Body, op: BoolOp) -> Option<Result<Option<Body>>> 
     }
     // An operand another kernel's (or solidcore's) is adopted by a kernel that adopts bodies;
     // otherwise solidcore runs it, counted as a fallback.
-    let made = super::held_kernel::run(OpKind::Boolean.name(), |k| {
+    let made = match super::held_kernel::run(OpKind::Boolean.name(), |k| {
         let fa = match form(a, k)? {
             Ok(f) => f,
             Err(e) => return Some(Err(e)),
@@ -512,7 +515,10 @@ fn held_boolean(a: &Body, b: &Body, op: BoolOp) -> Option<Result<Option<Body>>> 
             Err(e) => return Some(Err(e)),
         };
         k.boolean(fa.get(), fb.get(), op)
-    })?;
+    })? {
+        Ok(made) => made,
+        Err(e) => return Some(Err(e)),
+    };
     let Some(made) = made else { return Some(Ok(None)) };
     let body = Body::held(made);
     Some(match body.kernel_history(Some(&[a, b])) {
@@ -830,7 +836,7 @@ pub fn split_body_by_sheet_where_it_cuts(body: &Body, sheet: &Body, face: usize)
             k.split_body_by_sheet_where_it_cuts(held, held_sheet(sheet, held)?, sheet.held_face_ids(&[face])?.first().copied()?)
         })
     {
-        return made.map(|parts| parts.into_iter().map(|m| made_from(m, body)).collect()).transpose();
+        return made.and_then(|made| made.map(|parts| parts.into_iter().map(|m| made_from(m, body)).collect()).transpose());
     }
     match which(OpKind::Split) {
         Which::Solidcore => Solidcore.split_body_by_sheet_where_it_cuts(body, sheet, face),

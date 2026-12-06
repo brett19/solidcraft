@@ -21,6 +21,7 @@
 //! (twice the body's size by 1e-3, plus 1e-6), widened to every face on the same surface joined
 //! to it (a hole's two halves), then mapped to scx's faces.
 
+use crate::gaps::{Gap, unported};
 use std::sync::Arc;
 
 use scx_brep::FaceId;
@@ -36,7 +37,7 @@ use crate::{ScxBody, ScxKernel, made, ours, point, vector, with_cx};
 fn scx_refused(op: &str, kind: scx_num::error::ErrorKind, e: impl std::fmt::Display) -> BackendError {
     use scx_num::error::ErrorKind;
     match kind {
-        ErrorKind::Unsupported => BackendError::Unsupported(format!("scx: {op}: {e}")),
+        ErrorKind::Unsupported => unported(Gap::ScxRefuses, format!("{op}: {e}")),
         _ => BackendError::Failed(format!("scx {op}: {e} ({kind:?})")),
     }
 }
@@ -67,12 +68,7 @@ fn picked(b: &ScxBody, points: &[Vec3]) -> Result<Vec<FaceId>, BackendError> {
     let chosen = solidcraft_kernel::with_same_surface(body, &chosen);
     let mut out: Vec<FaceId> = Vec::new();
     for i in chosen {
-        let f = b
-            .face_of_record
-            .get(i)
-            .copied()
-            .flatten()
-            .ok_or_else(|| BackendError::Unsupported("scx: a picked record face scx holds no face for".into()))?;
+        let f = b.face_of_record.get(i).copied().flatten().ok_or_else(|| unported(Gap::RecordSeams, "a picked record face scx holds no face for"))?;
         if !out.contains(&f) {
             out.push(f);
         }
@@ -83,7 +79,7 @@ fn picked(b: &ScxBody, points: &[Vec3]) -> Result<Vec<FaceId>, BackendError> {
 pub(crate) fn shell(_k: &ScxKernel, body: &dyn HeldBody, open: &[Vec3], thickness: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     // Solidcore's shell takes a positive wall, inward; anything else is its refusal to give.
     if !(thickness.is_finite() && thickness > 1e-6) {
-        return None;
+        return Some(Err(unported(Gap::RefusalWords, format!("shell: a wall of {thickness} mm, which solidcore refuses"))));
     }
     Some((|| {
         let b = ours(body)?;
@@ -119,7 +115,7 @@ fn faces_facing_apart(r: &solidcraft_kernel_api::record::brep::Brep) -> bool {
 
 pub(crate) fn thicken(_k: &ScxKernel, body: &dyn HeldBody, thickness: f64, symmetric: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if !(thickness.is_finite() && thickness.abs() > 1e-9) {
-        return None;
+        return Some(Err(unported(Gap::RefusalWords, format!("thicken by {thickness} mm, which solidcore refuses"))));
     }
     Some((|| {
         let b = ours(body)?;
@@ -163,7 +159,7 @@ fn centre(sc: &solidcraft_kernel::Body) -> Result<[f64; 3], BackendError> {
 
 pub(crate) fn offset_faces(_k: &ScxKernel, body: &dyn HeldBody, at: &[Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if !distance.is_finite() || distance.abs() > 1e6 {
-        return None;
+        return Some(Err(unported(Gap::RefusalWords, format!("offset faces by {distance} mm, which solidcore refuses"))));
     }
     Some((|| {
         let b = ours(body)?;
@@ -192,15 +188,11 @@ pub(crate) fn transform_face(
             .face_within(at, reach)
             .map_err(|e| BackendError::Failed(format!("scx picks: {e}")))?
             .ok_or_else(|| BackendError::Invalid(format!("no face at ({}, {}, {})", at.x, at.y, at.z)))?;
-        let face = b
-            .face_of_record
-            .get(i)
-            .copied()
-            .flatten()
-            .ok_or_else(|| BackendError::Unsupported("scx: a picked record face scx holds no face for".into()))?;
+        let face =
+            b.face_of_record.get(i).copied().flatten().ok_or_else(|| unported(Gap::RecordSeams, "a picked record face scx holds no face for"))?;
         if b.faces.get(&face).is_some_and(|pieces| pieces.len() > 1) {
             // The record holds the face in pieces solidcore moves one of.
-            return Err(BackendError::Unsupported("scx: transform face: the picked face is one piece of an scx face the record split".into()));
+            return Err(unported(Gap::RecordSeams, "transform face: the picked face is one piece of an scx face the record split"));
         }
         let turn = angle != 0.0;
         let shift = translate.x != 0.0 || translate.y != 0.0 || translate.z != 0.0;
@@ -222,7 +214,7 @@ pub(crate) fn transform_face(
                         let moved = if first.body.face(face).is_some() {
                             face
                         } else {
-                            return Err(BackendError::Unsupported("scx: transform face: the turned face has a new id".into()));
+                            return Err(unported(Gap::Offsets, "transform face: the turned face has a new id"));
                         };
                         let next = scx_local::move_faces(&first.body, &[moved], by, cx).map_err(refused)?;
                         let changes = first.changes.then(next.changes, &next.body, |o| o);
@@ -232,7 +224,7 @@ pub(crate) fn transform_face(
             }
             let Some(done) = now else {
                 // No motion: solidcore gives the body unchanged.
-                return Err(BackendError::Unsupported("scx: transform face: no motion (solidcore keeps the body)".into()));
+                return Err(unported(Gap::RefusalWords, "transform face: no motion (solidcore keeps the body)"));
             };
             made(done.body, &done.changes, &[b])
         })
@@ -248,7 +240,7 @@ pub(crate) fn draft(
     angle: f64,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if !angle.is_finite() || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
-        return None;
+        return Some(Err(unported(Gap::RefusalWords, format!("draft by {angle} rad, which solidcore refuses"))));
     }
     Some((|| {
         let b = ours(body)?;

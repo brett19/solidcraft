@@ -124,7 +124,7 @@ fn a_hyperbola_edge_crosses_as_its_spline() {
     };
     let core = run();
     let scx = held_kernel::with(Arc::new(ScxKernel), run);
-    println!("solidcore: {core:?}\nscx: {scx:?}\nfallbacks: {:?}", held_kernel::fallbacks());
+    println!("solidcore: {core:?}\nscx: {scx:?}\nfallbacks: {:?}", held_kernel::unported_counts());
     assert!(scx.0, "held on scx");
     assert!(close(scx.1, core.1, 1e-6), "{} vs {}", scx.1, core.1);
 }

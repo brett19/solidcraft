@@ -1138,6 +1138,13 @@ pub fn guard<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let depth = Depth;
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     drop(depth);
+    // The outermost guard: a solidcore operation on a held body under it, with fallback off,
+    // is its error ([`route::held_kernel::strict`]).
+    if GUARDED.with(std::cell::Cell::get) == 0
+        && let Some(e) = crate::route::held_kernel::take_crossing()
+    {
+        return Err(e);
+    }
     match r {
         Ok(r) => r,
         Err(p) => {

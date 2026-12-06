@@ -66,13 +66,13 @@ fn compare_split(make: impl Fn() -> Body, tool: impl Fn(&Body) -> SplitTool<'sta
     let (ours, fb) = scx(|| {
         let b = make();
         assert!(on_scx(&b));
-        let before = held_kernel::fallbacks();
+        let before = held_kernel::unported_counts();
         let parts = solidcraft_kernel::split_body(&b, &tool(&b)).unwrap();
         assert!(parts.iter().all(on_scx), "scx holds every part");
         history_over_body(&parts);
-        (summary(&parts), before == held_kernel::fallbacks())
+        (summary(&parts), before == held_kernel::unported_counts())
     });
-    assert!(fb, "the split ran on scx: {:?}", held_kernel::fallbacks());
+    assert!(fb, "the split ran on scx: {:?}", held_kernel::unported_counts());
     let b = make();
     match solidcraft_kernel::split_body(&b, &tool(&b)) {
         Ok(theirs) => same_parts(&ours, &summary(&theirs)),
@@ -186,10 +186,10 @@ fn a_box_split_by_a_sketch_line() {
 fn compare_split_faces(make: impl Fn() -> Body, faces: impl Fn(&Body) -> Vec<usize>, tool: &SplitTool<'_>) -> (usize, Vec<usize>) {
     let (count, map, vol) = scx(|| {
         let b = make();
-        let before = held_kernel::fallbacks();
+        let before = held_kernel::unported_counts();
         let (s, map) = solidcraft_kernel::split_faces_with_map(&b, &faces(&b), tool).unwrap();
         assert!(on_scx(&s));
-        assert_eq!(before, held_kernel::fallbacks(), "the split ran on scx");
+        assert_eq!(before, held_kernel::unported_counts(), "the split ran on scx");
         (s.face_count(), map, s.volume_at(1e-9).unwrap())
     });
     let b = make();

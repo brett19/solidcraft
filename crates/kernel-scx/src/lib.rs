@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 mod exact;
+mod gaps;
 mod history;
 mod ops;
 mod picks;
@@ -566,8 +567,9 @@ pub(crate) fn adopt(record: &Record) -> Result<ScxBody, BackendError> {
     if std::env::var_os("SC_ADOPT_SWEEPS").is_none()
         && record.faces.iter().any(|f| matches!(f.surface, solidcraft_kernel_api::record::brep::Surface::Sweep { .. }))
     {
-        return Err(BackendError::Unsupported(
-            "scx: scx_import_sc builds solidcore's screw sweep on its net, not as a procedural screw from its definition".into(),
+        return Err(gaps::unported(
+            gaps::Gap::ScrewSweep,
+            "scx_import_sc builds solidcore's screw sweep on its net, not as a procedural screw from its definition",
         ));
     }
     use solidcraft_kernel_api::record::brep::envelope::{Metadata, VERSION};

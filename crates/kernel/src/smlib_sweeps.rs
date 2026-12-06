@@ -90,9 +90,9 @@ pub(crate) use imp::{
     section_curves,
 };
 // Another kernel's primitives are named by these: Open CASCADE's, and a registered kernel's.
-pub(crate) use imp::{name_cylinder, name_revolved_primitive};
 #[cfg(test)]
 pub(crate) use imp::{loft_joined_turns_back, loft_piece_by_piece};
+pub(crate) use imp::{name_cylinder, name_revolved_primitive};
 
 /// `parts` joined in order in a balanced tree: each part with its neighbour, then each pair with
 /// the next pair, and so on, a part left over at the end of a level carried up as it is. Every

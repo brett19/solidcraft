@@ -7,6 +7,7 @@
 //! Where the record split an scx face into pieces (at a seam scx does not have), or made an edge
 //! scx does not have, a query that would have to tell the pieces apart falls back.
 
+use crate::gaps::{Gap, unported};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -48,10 +49,6 @@ fn invalid(what: impl std::fmt::Display) -> BackendError {
     BackendError::Invalid(format!("scx: {what}"))
 }
 
-fn unsupported(what: impl std::fmt::Display) -> BackendError {
-    BackendError::Unsupported(format!("scx: {what}"))
-}
-
 /// The scx face of record face `face`.
 fn face_id(b: &ScxBody, face: u64) -> Result<FaceId, BackendError> {
     usize::try_from(face)
@@ -86,15 +83,15 @@ fn face_of<'a>(b: &'a ScxBody, f: FaceId) -> Result<Face<'a>, BackendError> {
 /// The outward unit normal of face `f` at its point nearest `p`.
 fn normal_near(body: &Brep, f: FaceId, p: Point3) -> Result<[f64; 3], BackendError> {
     let face = body.face(f).ok_or_else(|| invalid("a face scx's body does not have"))?;
-    let sign = outward(face).ok_or_else(|| unsupported("a face with no outward side"))?;
+    let sign = outward(face).ok_or_else(|| unported(Gap::Queries, "a face with no outward side"))?;
     let s = scx_bodyq::face_surface(body, f).map_err(|e| failed("face surface", e))?;
     let (mut budget, stop) = work();
     let near = s.closest_point(p, None, &mut budget, &stop).map_err(|e| failed("closest point", e))?;
-    let n = s.normal(near.uv).map_err(|e| failed("normal", e))?.ok_or_else(|| unsupported("no normal at a pole"))?;
+    let n = s.normal(near.uv).map_err(|e| failed("normal", e))?.ok_or_else(|| unported(Gap::Queries, "no normal at a pole"))?;
     let n = n * sign;
     let len = n.length();
     if !(len.is_finite() && len > 0.0) {
-        return Err(unsupported("no normal there"));
+        return Err(unported(Gap::Queries, "no normal there"));
     }
     Ok(arr(n / len))
 }
@@ -171,7 +168,7 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
                 Some(&s) => s,
                 None => {
                     let sign = if agree.get(&f).copied().unwrap_or(0.0) < 0.0 { -1.0 } else { 1.0 };
-                    let face = record_face(b, f).ok_or_else(|| unsupported("a face the record split"))? as u64;
+                    let face = record_face(b, f).ok_or_else(|| unported(Gap::RecordSeams, "a face the record split"))? as u64;
                     signs.insert(f, (sign, face));
                     (sign, face)
                 }
@@ -217,7 +214,7 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
         for line in &m.edges {
             let Some(&index) = b.edges.get(&line.edge) else { continue };
             let edge = b.body.edge(line.edge).ok_or_else(|| invalid("an edge scx's body does not have"))?;
-            let faces = edge_faces(b, edge).ok_or_else(|| unsupported("an edge of a face the record split"))?;
+            let faces = edge_faces(b, edge).ok_or_else(|| unported(Gap::RecordSeams, "an edge of a face the record split"))?;
             let points = line
                 .points
                 .iter()
@@ -472,7 +469,7 @@ pub(crate) fn moved(b: &ScxBody, matrix: [[f64; 4]; 4]) -> Option<Result<Arc<dyn
             || moved.edge_of_record != b.edge_of_record
             || moved.record.vertices.len() != b.record.vertices.len()
         {
-            return Err(unsupported("the moved body's record is numbered otherwise"));
+            return Err(unported(Gap::Queries, "the moved body's record is numbered otherwise"));
         }
         Ok(moved)
     })();
@@ -487,7 +484,7 @@ pub(crate) fn mass(b: &ScxBody) -> Option<Result<HeldMass, BackendError>> {
         let mut scratch = scx_brep::op::Scratch::new();
         let m = scx_mass::mass(&b.body, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed("mass", e))?;
         let solid = m.volume.abs() > 0.0;
-        let centroid = if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| unsupported("a body with no volume or area"))?;
+        let centroid = if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| unported(Gap::Queries, "a body with no volume or area"))?;
         Ok(HeldMass { volume: m.volume, area: m.area, centroid: pt(centroid) })
     })())
 }

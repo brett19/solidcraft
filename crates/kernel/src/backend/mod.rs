@@ -123,6 +123,7 @@ impl From<BackendError> for KernelError {
             BackendError::Internal(m) => KernelError::Internal(m),
             e @ BackendError::Cancelled(_) => KernelError::Failed(e.to_string()),
             e @ BackendError::Unsupported(_) => KernelError::Failed(e.to_string()),
+            e @ BackendError::Unported { .. } => KernelError::Failed(e.to_string()),
             BackendError::NoRoom { why: m, .. }
             | BackendError::Numerical(m)
             | BackendError::InvalidResult(m)

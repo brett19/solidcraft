@@ -31,7 +31,7 @@ fn block() -> Body {
 fn both(make: impl Fn() -> Body) -> (Body, f64, f64) {
     let core = make().volume_at(1e-9).unwrap();
     let scx = held_kernel::with(Arc::new(ScxKernel), &make);
-    assert!(on_scx(&scx), "scx holds the result; fallbacks: {:?}", held_kernel::fallbacks());
+    assert!(on_scx(&scx), "scx holds the result; fallbacks: {:?}", held_kernel::unported_counts());
     let vs = scx.volume_at(1e-9).unwrap();
     (scx, vs, core)
 }
@@ -112,7 +112,7 @@ fn setback_corner_runs_on_scx_or_falls_back() {
     let make = || solidcraft_kernel::fillet_setback(&block(), &picks, 4.0, &[(v(0.0, 0.0, 25.0), 8.0)]);
     let core = make().map(|b| b.volume_at(1e-9).unwrap());
     let scx = held_kernel::with(Arc::new(ScxKernel), || make().map(|b| (on_scx(&b), b.volume_at(1e-9).unwrap())));
-    println!("setback: solidcore {core:?}, scx {scx:?}, fallbacks {:?}", held_kernel::fallbacks());
+    println!("setback: solidcore {core:?}, scx {scx:?}, fallbacks {:?}", held_kernel::unported_counts());
     if let (Ok(c), Ok((on, s))) = (core, scx) {
         assert!(!on, "set-back corners stay on solidcore until scx's corner agrees");
         assert!(close(s, c, 1e-9));

@@ -16,6 +16,7 @@
 //!   never hands one over; the code is here for when it does.
 //! - **Trim and keep** makes a sheet, which the exporter cannot write yet: refused.
 
+use crate::gaps::{Gap, unported};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -33,13 +34,9 @@ use crate::{ScxBody, ScxKernel, arr, failed, made, ours, point, vector, with_cx}
 /// `Unsupported` (its text a gap), the rest as failures.
 fn scx_error(stage: &str, e: &BooleanError) -> BackendError {
     match e {
-        BooleanError::Unsupported(_) => BackendError::Unsupported(format!("scx {stage}: {e}")),
+        BooleanError::Unsupported(_) => unported(Gap::ScxRefuses, format!("{stage}: {e}")),
         _ => failed(stage, e),
     }
-}
-
-fn unsupported(what: impl std::fmt::Display) -> BackendError {
-    BackendError::Unsupported(format!("scx: {what}"))
 }
 
 /// The scx face of record face `face` of `b`.
@@ -123,7 +120,7 @@ fn face_tools(tool: &HeldSplitTool<'_>) -> Result<Vec<Surface>, BackendError> {
                 .iter()
                 .map(|c| {
                     curve_surface(plane, c, sweep)?.ok_or_else(|| {
-                        unsupported(
+                        unported(Gap::CurveSheetTools, 
                             "split faces by a sketch curve that is not one line or one whole circle swept square: its sweep is a bounded sheet, and \
                              the adapter builds no sheet from curves yet (scx_boolean::curve_sweep gives the surfaces; a sheet Brep of them is needed for \
                              Tool::Sheet)",
@@ -132,7 +129,8 @@ fn face_tools(tool: &HeldSplitTool<'_>) -> Result<Vec<Surface>, BackendError> {
                 })
                 .collect()
         }
-        HeldSplitTool::Curves3d { .. } => Err(unsupported(
+        HeldSplitTool::Curves3d { .. } => Err(unported(
+            Gap::CurveSheetTools,
             "split faces by 3D curves: scx_boolean::curve_sweep gives each piece's surface, but nothing assembles them into the sheet Tool::Sheet takes",
         )),
     }
@@ -174,17 +172,21 @@ fn body_tool(tool: &HeldSplitTool<'_>) -> Result<Surface, BackendError> {
         HeldSplitTool::Face { body, face } => {
             let t = ours(*body)?;
             if !is_solid(&t.body) {
-                return Err(unsupported(
+                return Err(unported(
+                    Gap::Splits,
                     "split body by a face of a surface body: solidcore's smooth-sheet and whole-sheet rules (splitface::split_body) are not ported to the adapter",
                 ));
             }
             let f = scx_face(t, *face)?;
             let f = t.body.face(f).ok_or_else(|| BackendError::Invalid(format!("no face {face}")))?;
             let Surface::Plane(p) = f.surface() else {
-                return Err(unsupported(format!(
-                    "split body by a face's {:?} surface extended: scx_boolean::split takes a plane only (SplitUnsupported::Surface)",
-                    scx_surface::SurfaceKind::of(f.surface())
-                )));
+                return Err(unported(
+                    Gap::SplitBySurface,
+                    format!(
+                        "split body by a face's {:?} surface extended: scx_boolean::split takes a plane only (SplitUnsupported::Surface)",
+                        scx_surface::SurfaceKind::of(f.surface())
+                    ),
+                ));
             };
             // The tool's front is the face's outside: the plane's normal where the front of the
             // face is void.
@@ -241,7 +243,8 @@ pub(crate) fn split_body_by_faces(
         let mut picked: BTreeSet<FaceId> = faces.iter().map(|&f| scx_face(s, f)).collect::<Result<_, _>>()?;
         picked.insert(facing);
         if picked.len() != s.body.faces().len() {
-            return Err(unsupported(
+            return Err(unported(
+                Gap::Splits,
                 "split body by some faces of a surface body: the adapter has no sheet of those faces alone to hand scx_boolean::split as Tool::Sheet",
             ));
         }
@@ -283,7 +286,8 @@ pub(crate) fn trim_keep(
     keep: solidcraft_kernel_api::TrimKeep<'_>,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = (k, body, tool, keep);
-    Some(Err(unsupported(
+    Some(Err(unported(
+        Gap::TrimKeep,
         "trim and keep makes a sheet, and the adapter's exporter (exact.rs) writes solids only; scx_boolean::trim also wants the tool as a sheet Brep \
          (a plane or swept curves made into one) and keeps only the regions the points pick (TrimKeep::Side keeps every piece on a side)",
     )))
@@ -318,7 +322,7 @@ fn parts(b: &ScxBody, sides: scx_boolean::Sides, whole_when_missed: bool) -> Res
 fn part(body: &Brep, keep: RegionId, doc: &Document) -> Result<Brep, BackendError> {
     let stage = "split: one side as a body";
     if body.shells().any(|s| !s.record().wires.is_empty() || !s.record().lone_vertices.is_empty()) {
-        return Err(unsupported("split: a body with wire edges or lone vertices (the adapter takes one side out of solids alone)"));
+        return Err(unported(Gap::SheetsAndWires, "split: a body with wire edges or lone vertices (the adapter takes one side out of solids alone)"));
     }
     let region_of = |s: ShellId| body.shell(s).map(|s| s.region().id());
     let kept_face = |f: scx_brep::Face<'_>| f.shell(FaceSide::Front).region().id() == keep || f.shell(FaceSide::Back).region().id() == keep;
