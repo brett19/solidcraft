@@ -457,7 +457,8 @@ fn revolve_region(
             let numbers =
                 planned.numbers.get(l).and_then(|l| l.get(i)).ok_or_else(|| BackendError::Failed("scx revolve: more walls than segments".into()))?;
             match *w {
-                scx_make::Wall::OnAxis => {}
+                // A revolve never names a buried wall (scx_make::Wall::Buried is a sweep's).
+                scx_make::Wall::OnAxis | scx_make::Wall::Buried => {}
                 scx_make::Wall::Face(f) => {
                     walls.entry(f).or_default().extend(numbers);
                     *count.entry(f).or_default() += 1;

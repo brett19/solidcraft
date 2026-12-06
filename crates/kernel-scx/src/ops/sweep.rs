@@ -267,7 +267,8 @@ fn sweep_on_scx(
                     bases.get(l).copied().ok_or_else(|| BackendError::Failed(format!("scx: sweep wall of loop {l}, which the profile has not")))?;
                 for (s, wall) in walls.iter().enumerate() {
                     match *wall {
-                        scx_make::Wall::OnAxis => {}
+                        // A buried wall (a bend's inside past its axis) has no face of the body.
+                        scx_make::Wall::OnAxis | scx_make::Wall::Buried => {}
                         scx_make::Wall::Face(f) => roles.wall(f, base + s),
                         scx_make::Wall::Split { before, after } => {
                             roles.wall(before, base + s);
