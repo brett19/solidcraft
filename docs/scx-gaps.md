@@ -18,6 +18,41 @@ Statuses:
 
 Of 47 items, 10 are closed, 18 partial and 19 open (item 8 is closed for lines and arcs, still partial for ellipses and cubics).
 
+## Rechecked against `5951ed046` (2026-12-06)
+
+The adapter builds unchanged against `5951ed046` and its 60 tests pass. The rows below take
+precedence over the per-item text further down, which still describes `133bdf155`.
+
+| Status | Items | API (scx `crates/`) |
+|---|---|---|
+| Closed | 3 | import turns backward sheet faces (`Opened::turned`, `scx-import-sc/src/open.rs:122`); drop the adapter's `sheets_forward` |
+| Closed | 4 | hyperbola and Bezier segments everywhere (`Segment::conic`, `Segment::bezier`, `scx-planar/src/segment.rs:258,320`) |
+| Closed | 5 | `extrude_joined`, `revolve_joined` (`scx-make/src/extrude.rs:119`, `revolve.rs:206`) |
+| Closed | 6 | a circle's seam angle (`Segment::Circle` seam, `circle_from`) |
+| Closed | 11 | `Blended::removed` (`scx-blend/src/insert.rs:136`) |
+| Closed | 13 | `BlendOptions::edge_turns` (`scx-blend/src/corner.rs:393`); SolidCraft needs a kernel-api route to pass edge turns |
+| Closed | 19, 47 | 47: the check mapping in `docs/api/scx-check.md:100` |
+| Closed | 26 | `LoftFaces::sources` (`scx-make/src/loft/build.rs:162`) |
+| Closed | 44 | `tight_boxes`, `tight_body_boxes` → `TightBox{inner, outer}` (`scx-bodyq/src/tight.rs:112,187`) |
+| Closed, limited | 21 | smooth open paths only; the walls are procedural, so gap 22 still blocks them |
+| Half closed | 7 | `RevolveOptions{join_arcs}`, `revolve_with` (`revolve.rs:176`); `Wall::Split` stays |
+| Declined | 1 | the definition route measured 16–44× slower; screw sweeps become adapter work |
+| Progress | 18, 27–30, 32–34, 37 | 34: `LooseTangentEdge` |
+| No change | 9, 12, 17, 20, 22, 35, 36, 40, 43, 45 | |
+
+**Budget:** check, boolean, offset and blend now charge the work budget, so a full check can be
+bounded (thread case 2406: 0.1 s at 2^14 units, 3.1 s at 2^22).
+
+**New, not on this list:** an exporter for procedural sweeps (more walls now come back
+procedural); a kernel-api route for edge turns; new calls worth wiring (`extrude_sheet`,
+`sweep_stations`). `scx-rig` maps SolidCraft's traced kernel calls to scx.
+
+**"The application's" in scx's replies.** scx ports *the pin* (solidcore's crates); `app/` in its
+docs is SolidCraft's `crates/`. Features SolidCraft builds in `crates/kernel` by composing
+solidcore calls (taper foot `smlib_sweeps.rs`, trim keep `surface_trim.rs`, carried-face chamfer
+`blend.rs`, curve sheet tools, record seams) must be recomposed on scx in SolidCraft: items 9, 22
+(partly), 36, 38, 42, 43, 45.
+
 ## Reclassified with scx (2026-12-05)
 
 scx's agent reviewed this list. Items are now in three groups.
