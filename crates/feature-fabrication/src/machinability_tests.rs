@@ -6,13 +6,11 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use scx_brep::Brep;
 use solidcraft_kernel::query::Query;
 use solidcraft_kernel::{Body, extrude};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use super::{Report, analyse};
-use crate::brep_view::View;
 
 fn p(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
@@ -141,11 +139,11 @@ fn overhang() -> Body {
 }
 
 /// The face of `b` whose every vertex is at height `z` and at x of at least `x0`.
-fn flat_at(b: &Brep, z: f64, x0: f64) -> usize {
-    let v = View::new(b);
-    let found: Vec<usize> = (0..v.faces.len())
+fn flat_at(b: &Body, z: f64, x0: f64) -> usize {
+    let v = b.view().unwrap();
+    let found: Vec<usize> = (0..v.face_count())
         .filter(|&f| {
-            v.uses(v.faces[f]).iter().flat_map(|(e, _)| v.ends(*e).unwrap()).all(|x| {
+            v.uses(f).iter().flat_map(|(e, _)| v.ends(*e).unwrap()).all(|x| {
                 let q = v.point(x).unwrap();
                 (q.z - z).abs() < 1e-9 && q.x >= x0 - 1e-9
             })
@@ -158,7 +156,7 @@ fn flat_at(b: &Brep, z: f64, x0: f64) -> usize {
 #[test]
 fn an_overhang_is_an_undercut_but_the_stocks_underside_is_not() {
     let body = overhang();
-    let (roof, floor) = (flat_at(body.scx().unwrap(), 5.0, 10.0), flat_at(body.scx().unwrap(), 0.0, 0.0));
+    let (roof, floor) = (flat_at(&body, 5.0, 10.0), flat_at(&body, 0.0, 0.0));
     let r = run(&body, &[Vec3::Z]);
     let faces: Vec<usize> = r.undercuts.iter().map(|u| u.face).collect();
     // From above the underside of the overhang is not reached; the stock's own underside, at

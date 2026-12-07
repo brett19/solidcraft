@@ -10,8 +10,8 @@
 
 use solidcraft_geom::prelude::*;
 use scx_num::vector3d::Point3;
+use solidcraft_kernel::curves::{CornerRefusal, round_corner};
 use solidcraft_values::Vec3;
-use scx_planar::wire3d::{CornerRefusal, round_corner};
 
 use crate::model::{Result, Sketch, SketchError};
 use crate::wire::{arc_from_3_points, drawn_polyline};

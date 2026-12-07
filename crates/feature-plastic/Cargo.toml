@@ -24,4 +24,3 @@ scx-nurbs-surface = { workspace = true }
 scx-surface = { workspace = true }
 
 [dev-dependencies]
-scx-local = { workspace = true }

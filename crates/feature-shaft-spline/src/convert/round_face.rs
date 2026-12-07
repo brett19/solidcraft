@@ -3,12 +3,11 @@
 //! to the kernel as the numbers its band reading takes.
 
 use crate::round_face as k;
-use scx_brep::{Brep, EdgeShape};
 use scx_curve::Curve;
 use scx_num::frame::{Frame, Sense};
 use scx_num::vector3d::Point3;
 use scx_surface::Surface;
-use solidcraft_kernel::scx::Ids;
+use solidcraft_kernel::view::View;
 use solidcraft_values::{Plane, Vec3};
 
 fn point(p: Point3) -> Vec3 {
@@ -23,21 +22,16 @@ fn frame(f: &Frame, sense: Sense) -> Plane {
     Plane { origin: point(f.origin()), x: Vec3::new(x.x, x.y, x.z), y: Vec3::new(s * y.x, s * y.y, s * y.z) }
 }
 
-/// Edge `index` of the body (`brep` with its ids `ids`) as the band reading takes it: its circle
+/// Edge `index` of the body (read by index, `view`) as the band reading takes it: its circle
 /// where its curve is one, a straight line where it is one, and its two ends where its vertices
 /// are found. An edge the body does not have comes as one with nothing known of it. No points
 /// along it: those are the body's to give.
 #[must_use]
-pub fn band_edge(brep: &Brep, ids: &Ids, index: usize) -> k::BandEdge {
-    let Some(edge) = ids.edges.get(index).and_then(|&e| brep.edge(e)) else {
+pub fn band_edge(view: &View<'_>, index: usize) -> k::BandEdge {
+    if index >= view.edge_count() {
         return k::BandEdge { index, ..k::BandEdge::default() };
-    };
-    let curve = match edge.shape() {
-        EdgeShape::Curve { curve, .. } => Some(curve),
-        _ => None,
-    };
-    let [a, b] = edge.ends();
-    let end = |v| brep.vertex(v).map(|v| point(v.point()));
+    }
+    let curve = view.edge_curve(index).map(|(curve, _)| curve);
     k::BandEdge {
         index,
         circle: match curve {
@@ -45,25 +39,23 @@ pub fn band_edge(brep: &Brep, ids: &Ids, index: usize) -> k::BandEdge {
             _ => None,
         },
         line: matches!(curve, Some(Curve::Line(_))),
-        ends: end(a).zip(end(b)).map(|(a, b)| [a, b]),
+        ends: view.ends(index).and_then(|[a, b]| view.point(a).zip(view.point(b))).map(|(a, b)| [a, b]),
         points: Vec::new(),
     }
 }
 
-/// Every face of the body (`brep` with its ids `ids`), in the body's face order, as the band
+/// Every face of the body (read by index, `view`), in the body's face order, as the band
 /// reading takes it: its cylinder where its surface is one, and every edge of its loops
 /// ([`band_edge`]).
 #[must_use]
-pub fn band_faces(brep: &Brep, ids: &Ids) -> Vec<k::BandFace> {
-    ids.faces
-        .iter()
-        .filter_map(|&f| brep.face(f))
+pub fn band_faces(view: &View<'_>) -> Vec<k::BandFace> {
+    (0..view.face_count())
         .map(|f| k::BandFace {
-            cylinder: match f.surface() {
-                Surface::Cylinder(c) => Some(k::Round { frame: frame(c.frame(), c.sense()), radius: c.radius().mm() }),
+            cylinder: match view.surface(f) {
+                Some(Surface::Cylinder(c)) => Some(k::Round { frame: frame(c.frame(), c.sense()), radius: c.radius().mm() }),
                 _ => None,
             },
-            edges: f.uses().map(|u| band_edge(brep, ids, ids.edge_index(u.record().edge).unwrap_or(usize::MAX))).collect(),
+            edges: view.uses(f).into_iter().map(|(e, _)| band_edge(view, e)).collect(),
         })
         .collect()
 }

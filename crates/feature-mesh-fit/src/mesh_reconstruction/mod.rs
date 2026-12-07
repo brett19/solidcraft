@@ -1,5 +1,5 @@
 //! Conservative reconstruction of mechanical meshes: the source's own welding and repair of
-//! fins and collinear slivers, then scx's reconstruction (`scx_mesh::reconstruct`): an
+//! fins and collinear slivers, then the kernel's reconstruction ([`solidcraft_kernel::mesh_fit`]): an
 //! extrusion, shoulder parts, an intersection of extrusions, a solid of revolution, a mixed body
 //! or, failing those, the source's own facets, each accepted by a two-sided fit proof.
 //! Geometry is inferred from closed, manifold input, never from a display mesh.
@@ -8,11 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use scx_brep::Document;
-use scx_brep::op::PlainCx;
-use scx_mesh::{Fit, Form, MeshError, Weld};
-use scx_num::Length;
-use scx_num::vector3d::Point3;
+use solidcraft_kernel::mesh_fit::MeshFitError;
 use solidcraft_math::prelude::*;
 use solidcraft_values::Vec3;
 
@@ -93,7 +89,7 @@ pub enum ReconstructionKind {
 #[derive(Debug)]
 pub struct MeshReconstruction {
     /// The closed reconstructed solid.
-    pub body: scx_brep::Brep,
+    pub body: solidcraft_kernel::Body,
     /// Whether analytic reconstruction was certified or the source facets were retained.
     pub kind: ReconstructionKind,
 }
@@ -123,9 +119,10 @@ pub enum ReconstructionError {
     /// The caller stopped the reconstruction.
     #[error("reconstruct mesh: cancelled")]
     Cancelled,
-    /// scx's reconstruction failed (its own fault, a budget, a construction or a Boolean).
+    /// The kernel's reconstruction failed (its own fault, a budget, a construction or a
+    /// Boolean), in its words.
     #[error("reconstruct mesh: {0}")]
-    Kernel(MeshError),
+    Kernel(String),
 }
 
 impl ReconstructionError {
@@ -135,11 +132,11 @@ impl ReconstructionError {
     }
 }
 
-fn mesh_error(error: MeshError) -> ReconstructionError {
+fn mesh_error(error: MeshFitError) -> ReconstructionError {
     match error {
-        MeshError::Stopped => ReconstructionError::Cancelled,
-        MeshError::Refused(_) | MeshError::Defect(scx_mesh::MeshDefect::FitExceeded { .. }) => ReconstructionError::Invalid(error.to_string()),
-        other => ReconstructionError::Kernel(other),
+        MeshFitError::Stopped => ReconstructionError::Cancelled,
+        MeshFitError::Refused(why) => ReconstructionError::Invalid(why),
+        MeshFitError::Failed(why) => ReconstructionError::Kernel(why),
     }
 }
 
@@ -165,23 +162,12 @@ pub fn reconstruct(positions: &[Vec3], triangles: &[[u32; 3]], tolerance: f64) -
         }
     }
     check_edge_uses(&mesh, &edges)?;
-    let point =
-        |i: u32| mesh.positions.get(i as usize).map(|p| Point3::new(p.x, p.y, p.z)).ok_or_else(|| invalid("triangle refers to a missing vertex"));
+    let point = |i: u32| mesh.positions.get(i as usize).copied().ok_or_else(|| invalid("triangle refers to a missing vertex"));
     let soup = mesh.triangles.iter().map(|&[a, b, c]| Ok([point(a)?, point(b)?, point(c)?])).collect::<Result<Vec<_>, ReconstructionError>>()?;
-    let doc = Document::default();
-    // The welded corners are already one point each: scx joins exactly those.
-    let tri = scx_mesh::weld(&soup, Weld::Exact, &doc).map_err(mesh_error)?;
-    let token = solidcraft_kernel::stop_token();
-    let own = scx_num::budget::Stop::new();
-    let stop = token.as_ref().map_or(&own, solidcraft_kernel::runtime::CancelToken::scx_stop);
-    let mut plain = PlainCx::with_budget(WORK_BUDGET);
-    let mut cx = plain.cx_stopping(&doc, stop);
-    let made = scx_mesh::reconstruct(&tri, Fit { deviation: Length::from_mm(tolerance) }, &mut cx).map_err(mesh_error)?;
-    let kind = match made.form {
-        Form::Faceted { .. } => ReconstructionKind::Faceted,
-        _ => ReconstructionKind::Analytic,
-    };
-    Ok(MeshReconstruction { body: made.body, kind })
+    // The welded corners are already one point each: the kernel joins exactly those.
+    let (body, faceted) = solidcraft_kernel::mesh_fit::reconstruct(&soup, tolerance, WORK_BUDGET).map_err(mesh_error)?;
+    let kind = if faceted { ReconstructionKind::Faceted } else { ReconstructionKind::Analytic };
+    Ok(MeshReconstruction { body, kind })
 }
 
 /// Count every invalid edge use and give one deterministic example in mesh coordinates.

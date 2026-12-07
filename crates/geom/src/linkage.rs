@@ -34,8 +34,8 @@
 
 #[cfg(test)]
 use crate::prelude::*;
-pub use scx_forms::fill::linkage::{Jet, MAX_CONTINUITY, Partials, Target, from_partials};
 use scx_nurbs::Approach;
+pub use solidcraft_kernel_services::form_fill::linkage::{Jet, MAX_CONTINUITY, Partials, Target, from_partials};
 use scx_surface::Surface;
 use solidcraft_values::Vec3;
 
@@ -47,7 +47,14 @@ pub fn surface_jet(s: &Surface, uv: [f64; 2], normal: Vec3, leave: Vec3, order: 
         return None;
     }
     let v = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
-    scx_forms::fill::linkage::surface_jet(s, scx_num::vector2d::Point2::new(uv[0], uv[1]), [Approach::Above; 2], v(normal), v(leave), order)
+    solidcraft_kernel_services::form_fill::linkage::surface_jet(
+        s,
+        scx_num::vector2d::Point2::new(uv[0], uv[1]),
+        [Approach::Above; 2],
+        v(normal),
+        v(leave),
+        order,
+    )
 }
 
 #[cfg(test)]

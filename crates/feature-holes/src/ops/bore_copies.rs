@@ -4,7 +4,6 @@
 //! ([`face_loops`]).
 
 use crate::bore_copies as k;
-use scx_brep::EdgeId;
 use solidcraft_kernel::Body;
 use solidcraft_math::prelude::*;
 use solidcraft_values::Vec3;
@@ -72,12 +71,11 @@ pub struct Extent {
 /// the body or faces with no edge.
 #[must_use]
 pub fn extent(body: &Body, faces: &[usize], origin: [f64; 3], axis: [f64; 3]) -> Option<Extent> {
-    let brep = body.scx().ok()?;
+    let view = body.view().ok()?;
     let mut out: Option<Extent> = None;
-    for e in used_edges(body, faces)? {
-        for v in brep.edge(e)?.ends() {
-            let q = brep.vertex(v)?.point();
-            let p = [q.x, q.y, q.z];
+    for e in used_edges(&view, faces)? {
+        for v in view.ends(e)? {
+            let p = <[f64; 3]>::from(view.point(v)?);
             let (t, r) = (level(origin, axis, p), across(origin, axis, p));
             out = Some(match out {
                 None => Extent { span: [t, t], reach: r },
@@ -90,12 +88,11 @@ pub fn extent(body: &Body, faces: &[usize], origin: [f64; 3], axis: [f64; 3]) ->
 
 /// Each use of an edge by the `faces`' loops, an edge once per use. `None` for a face not in the
 /// body.
-fn used_edges(body: &Body, faces: &[usize]) -> Option<Vec<EdgeId>> {
-    let brep = body.scx().ok()?;
+fn used_edges(view: &solidcraft_kernel::view::View<'_>, faces: &[usize]) -> Option<Vec<usize>> {
     let mut used = Vec::new();
     for f in faces {
-        let face = brep.face(body.face_id(*f).ok()?)?;
-        used.extend(face.uses().map(|u| u.record().edge));
+        view.surface(*f)?;
+        used.extend(view.uses(*f).into_iter().map(|(e, _)| e));
     }
     Some(used)
 }
@@ -113,15 +110,14 @@ fn used_edges(body: &Body, faces: &[usize]) -> Option<Vec<EdgeId>> {
 /// use not in the body.
 #[must_use]
 pub fn face_loops(body: &Body, face: usize, group: &[usize]) -> Option<Vec<[usize; 3]>> {
-    let brep = body.scx().ok()?;
+    let view = body.view().ok()?;
     let mut out = Vec::new();
-    for l in brep.face(body.face_id(face).ok()?)?.loops() {
+    for l in view.loops(face)? {
         // Each edge: `None` along a seam, else `(0 in the group or 1 outside, the face beside it)`.
         let mut marks: Vec<Option<(usize, Option<usize>)>> = Vec::new();
         {
-            for u in l.uses() {
-                let edge = brep.edge(u.record().edge)?;
-                let fins: Vec<usize> = edge.fins().map(|x| body.face_index(x.face)).collect::<Option<_>>()?;
+            for u in &l {
+                let fins: Vec<usize> = view.edge_faces(u.edge);
                 let others: Vec<usize> = fins.iter().copied().filter(|f| *f != face).collect();
                 marks.push(if others.is_empty() && fins.len() > 1 {
                     None

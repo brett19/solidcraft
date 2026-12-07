@@ -17,15 +17,12 @@ serde_with = { workspace = true }
 thiserror = { workspace = true }
 unicode-general-category = { workspace = true }
 # scx: B-spline bases (scx-nurbs), tensor surface evaluation (scx-nurbs-surface), surface
-# kinds and their partials (scx-surface), the linkage jet (scx-forms), display levels of detail
-# (scx-mesh, which welds under an scx-brep Document), and the value types they take (scx-num).
+# kinds and their partials (scx-surface), and the value types they take (scx-num). The linkage
+# jet and the display levels of detail come through solidcraft-kernel-services.
 scx-num = { workspace = true }
 scx-nurbs = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 scx-surface = { workspace = true }
-scx-forms = { workspace = true }
-scx-mesh = { workspace = true }
-scx-brep = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

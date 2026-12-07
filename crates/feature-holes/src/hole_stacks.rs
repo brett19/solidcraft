@@ -31,10 +31,10 @@
 
 use std::collections::BTreeMap;
 
-use scx_brep::{Brep, EdgeId, EdgeShape, Face, FaceSide, UseGeom};
 use scx_curve::Curve;
 use scx_num::frame::{Frame, Sense};
 use scx_surface::Surface;
+use solidcraft_kernel::view::View;
 use solidcraft_math::prelude::*;
 use solidcraft_values::Vec3;
 
@@ -131,10 +131,10 @@ pub fn edge_points(curve: Option<&Curve>, interval: [f64; 2]) -> Option<([Vec3; 
 /// Whether a face's material lies away from its surface's axis: the side the natural normal
 /// points into faces away from the axis for a forward cylinder or cone and towards it for a
 /// reversed one, and the material is on that side alone.
-fn material_outside(f: Face<'_>, sense: Sense) -> bool {
-    let away = if sense == Sense::Forward { FaceSide::Front } else { FaceSide::Back };
-    let solid = |side: FaceSide| f.shell(side).region().is_solid();
-    solid(away) && !solid(away.other())
+fn material_outside(record: &View<'_>, f: usize, sense: Sense) -> bool {
+    let Some([front, back]) = record.material_sides(f) else { return false };
+    let (away, other) = if sense == Sense::Forward { (front, back) } else { (back, front) };
+    away && !other
 }
 
 /// The bores of one record: every round hole, and every obround slot, with its wall's extent.
@@ -145,32 +145,24 @@ fn material_outside(f: Face<'_>, sense: Sense) -> bool {
 ///
 /// # Errors
 /// [`Refused`] with `operation` [`OP`] when the record holds more than [`MAX_FACES`] faces.
-pub fn bores(record: &Brep) -> Result<Vec<Bore>> {
-    if record.faces().len() > MAX_FACES {
+pub fn bores(record: &View<'_>) -> Result<Vec<Bore>> {
+    if record.face_count() > MAX_FACES {
         return Err(Refused { operation: OP, reason: "a body of more than 20000 faces" });
     }
-    let edges: BTreeMap<EdgeId, Option<([Vec3; 2], Vec3)>> = record
-        .edges()
-        .map(|e| {
-            let points = match e.shape() {
-                EdgeShape::Curve { curve, interval } => edge_points(Some(curve), [interval.min(), interval.max()]),
-                _ => None,
-            };
-            (e.id(), points)
-        })
-        .collect();
+    let edges: Vec<Option<([Vec3; 2], Vec3)>> =
+        (0..record.edge_count()).map(|e| record.edge_curve(e).and_then(|(curve, interval)| edge_points(Some(curve), interval))).collect();
     let mut walls = Vec::new();
     let mut cones = Vec::new();
-    for f in record.faces() {
-        match f.surface() {
-            Surface::Cylinder(c) if material_outside(f, c.sense()) => {
-                if let Some(w) = wall(f, c.frame(), c.sense(), c.radius().mm(), &edges) {
+    for f in 0..record.face_count() {
+        match record.surface(f) {
+            Some(Surface::Cylinder(c)) if material_outside(record, f, c.sense()) => {
+                if let Some(w) = wall(record, f, c.frame(), c.sense(), c.radius().mm(), &edges) {
                     walls.push(w);
                 }
             }
-            Surface::Cone(c) if material_outside(f, c.sense()) && c.radius().mm().is_finite() && c.half_angle().is_finite() => {
+            Some(Surface::Cone(c)) if material_outside(record, f, c.sense()) && c.radius().mm().is_finite() && c.half_angle().is_finite() => {
                 if let Some((point, axis)) = frame_axis(c.frame(), c.sense())
-                    && let Some(t) = frame_extent(f)
+                    && let Some(t) = frame_extent(record, f)
                 {
                     cones.push(Cone { point, axis, radius_at_origin: c.radius().mm(), half_angle: c.half_angle(), t });
                 }
@@ -240,25 +232,25 @@ pub fn bores(record: &Brep) -> Result<Vec<Bore>> {
 
 /// The wall of one cylinder face: `None` when it does not close round the axis and is not a
 /// slot's end (two sides on one diameter, with an opening between them).
-fn wall(f: Face<'_>, frame: &Frame, sense: Sense, radius: f64, edges: &BTreeMap<EdgeId, Option<([Vec3; 2], Vec3)>>) -> Option<Wall> {
+fn wall(record: &View<'_>, f: usize, frame: &Frame, sense: Sense, radius: f64, edges: &[Option<([Vec3; 2], Vec3)>]) -> Option<Wall> {
     if !radius.is_finite() || radius <= 0.0 {
         return None;
     }
     let (point, axis) = frame_axis(frame, sense)?;
-    let t = frame_extent(f)?;
+    let t = frame_extent(record, f)?;
     let x = vec3(*frame.x());
     let y = vec3(*frame.y());
     // The edges of the face's loops, each with how many times this face uses it.
-    let mut uses: BTreeMap<EdgeId, usize> = BTreeMap::new();
-    for u in f.uses() {
-        let n = uses.entry(u.record().edge).or_insert(0);
+    let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
+    for (e, _) in record.uses(f) {
+        let n = uses.entry(e).or_insert(0);
         *n += 1;
     }
     let seam = uses.values().any(|n| *n >= 2);
     let mut sides = Vec::new();
     let mut rim = None;
     for (e, n) in &uses {
-        let ([a, b], mid) = edges.get(e).and_then(|x| x.as_ref())?;
+        let ([a, b], mid) = edges.get(*e).and_then(|x| x.as_ref())?;
         let along = (*b - *a).dot(axis);
         let perp = (*b - *a) - axis * along;
         if *n >= 2 {
@@ -312,16 +304,17 @@ pub fn frame_axis(frame: &Frame, sense: Sense) -> Option<(Vec3, Vec3)> {
 /// The face's extent along its surface's axis: the `v` span its loops' pcurves reach (the
 /// height along the axis, the cylinder's and cone's own parameter). `None` for a face with no
 /// loops (its surface has no ends along `v`) or a pcurve whose reach is not found.
-fn frame_extent(f: Face<'_>) -> Option<[f64; 2]> {
+fn frame_extent(record: &View<'_>, f: usize) -> Option<[f64; 2]> {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
-    for u in f.uses() {
-        let (a, b) = match u.geom() {
-            UseGeom::Pcurve { curve, interval } => {
-                let e = curve.extent_over(interval.min(), interval.max(), NEAR)?;
+    for u in record.loops(f)?.iter().flatten() {
+        let (a, b) = match (u.pcurve, u.uv_point) {
+            (Some((curve, interval)), _) => {
+                let e = curve.extent_over(interval[0], interval[1], NEAR)?;
                 (e.min().y, e.max().y)
             }
-            UseGeom::Point(p) => (p.y, p.y),
+            (None, Some(p)) => (p[1], p[1]),
+            (None, None) => return None,
         };
         if !(a.is_finite() && b.is_finite()) {
             return None;

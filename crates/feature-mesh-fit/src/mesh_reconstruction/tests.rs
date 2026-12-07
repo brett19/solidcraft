@@ -7,8 +7,8 @@
 use scx_num::fmath as det;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use scx_brep::Brep;
 use scx_surface::Surface;
+use solidcraft_kernel::Body;
 use solidcraft_values::Vec2;
 
 use super::*;
@@ -16,7 +16,7 @@ use super::*;
 /// The old pipeline's most boundary points on one cap before it kept the facets.
 const MAX_BOUNDARY: usize = 8192;
 
-fn convert(mesh: &TriMesh, tolerance: f64) -> Result<Brep, ReconstructionError> {
+fn convert(mesh: &TriMesh, tolerance: f64) -> Result<Body, ReconstructionError> {
     reconstruct(&mesh.positions, &mesh.triangles, tolerance).map(|result| result.body)
 }
 
@@ -80,46 +80,34 @@ fn move_mesh(mesh: &mut TriMesh, angle: f64, offset: Vec3, f32_input: bool) {
     }
 }
 
-fn cylinders(body: &Brep) -> usize {
-    body.faces().filter(|f| matches!(f.surface(), Surface::Cylinder(_))).count()
+fn cylinders(body: &Body) -> usize {
+    let view = body.view().unwrap();
+    (0..view.face_count()).filter(|&f| matches!(view.surface(f), Some(Surface::Cylinder(_)))).count()
 }
 
-fn surface_kinds(body: &Brep) -> Vec<&'static str> {
-    body.faces()
-        .map(|f| match f.surface() {
-            Surface::Cylinder(_) => "cylinder",
-            Surface::Plane(_) => "plane",
-            Surface::Procedural(_) => "extrusion",
-            Surface::Nurbs(_) => "spline",
+fn surface_kinds(body: &Body) -> Vec<&'static str> {
+    let view = body.view().unwrap();
+    (0..view.face_count())
+        .map(|f| match view.surface(f) {
+            Some(Surface::Cylinder(_)) => "cylinder",
+            Some(Surface::Plane(_)) => "plane",
+            Some(Surface::Procedural(_)) => "extrusion",
+            Some(Surface::Nurbs(_)) => "spline",
             _ => "other",
         })
         .collect()
 }
 
-fn assert_volume(body: &Brep, expected: f64, tolerance: f64) {
-    let body = solidcraft_kernel::Body::of_brep(body.clone());
+fn assert_volume(body: &Body, expected: f64, tolerance: f64) {
     assert!(body.validity().is_empty(), "{:?}", body.validity());
     let volume = solidcraft_kernel::measure_mass(&body).unwrap().volume;
     assert!((volume - expected).abs() < tolerance, "{volume} of {expected}");
 }
 
 /// The faceted body of a welded mesh, built directly.
-fn faceted_of(mesh: &TriMesh) -> Brep {
-    let soup: Vec<_> = mesh
-        .triangles
-        .iter()
-        .map(|t| {
-            t.map(|i| {
-                let p = mesh.positions[i as usize];
-                Point3::new(p.x, p.y, p.z)
-            })
-        })
-        .collect();
-    let doc = Document::default();
-    let tri = scx_mesh::weld(&soup, Weld::Exact, &doc).unwrap();
-    let mut plain = PlainCx::new();
-    let mut cx = plain.cx(&doc);
-    scx_mesh::faceted(&tri, Fit { deviation: Length::from_mm(0.05) }, &mut cx).unwrap().made.body
+fn faceted_of(mesh: &TriMesh) -> Body {
+    let soup: Vec<[Vec3; 3]> = mesh.triangles.iter().map(|t| t.map(|i| mesh.positions[i as usize])).collect();
+    solidcraft_kernel::mesh_fit::faceted(&soup, 0.05).unwrap()
 }
 
 #[test]
@@ -131,7 +119,7 @@ fn reconstructs_planes_holes_and_round_walls_in_arbitrary_orientation() {
     let body = convert(&mesh, 0.05).unwrap();
     assert_volume(&body, (1000. - PI * 16.) * 15., 1e-6);
     assert_eq!(cylinders(&body), 1);
-    assert!(body.faces().len() < 15);
+    assert!(body.face_count() < 15);
 }
 
 #[test]
@@ -192,7 +180,7 @@ fn hinted_caps_keep_straight_sides_across_different_subdivisions() {
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Analytic);
     let body = result.body;
-    assert_eq!(body.faces().len(), 9);
+    assert_eq!(body.face_count(), 9);
     assert_eq!(cylinders(&body), 1);
     assert_volume(&body, (1000. - 16. * PI) * 15., 1e-6);
 }
@@ -201,7 +189,7 @@ fn hinted_caps_keep_straight_sides_across_different_subdivisions() {
 fn planar_boxes_are_exact_and_coarse_polygons_are_not_rounded() {
     let mesh = prism(&[&rectangle(0., 0., 10., 20.)], 30.);
     let body = convert(&mesh, 0.01).unwrap();
-    assert_eq!(body.faces().len(), 6);
+    assert_eq!(body.face_count(), 6);
     assert_volume(&body, 6000., 1e-6);
 }
 
@@ -254,7 +242,7 @@ fn a_zero_area_triangle_is_dropped() {
     mesh.positions.extend([Vec3::ZERO, Vec3::new(10., 0., 0.), Vec3::new(20., 0., 0.)]);
     mesh.triangles.push([first, first + 1, first + 2]);
     let body = convert(&mesh, 0.01).unwrap();
-    assert_eq!(body.faces().len(), 6);
+    assert_eq!(body.face_count(), 6);
     assert_volume(&body, 1000., 1e-6);
     let sliver = [Vec3::ZERO, Vec3::X, Vec3::new(2., 0., 0.)];
     let error = reconstruct(&sliver, &[[0, 1, 2]], 0.05).unwrap_err().to_string();
@@ -283,7 +271,7 @@ fn many_holes_keep_the_source_facets_when_analytic_work_is_bounded() {
     let mesh = perforated_plate(20, 20);
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 1606);
+    assert_eq!(result.body.face_count(), 1606);
     assert_volume(&result.body, (82. * 82. - 400. * 4.) * 3., 1e-6);
     let mesh = perforated_plate(7, 7);
     let body = convert(&mesh, 0.05).unwrap();
@@ -306,7 +294,7 @@ fn restores_a_partial_circular_notch_without_faceting_its_wall() {
     let mesh = prism(&[&profile], 5.);
     let body = convert(&mesh, 0.05).unwrap();
     assert_eq!(cylinders(&body), 1, "{:?}", surface_kinds(&body));
-    assert!(body.faces().len() < 12, "{}", body.faces().len());
+    assert!(body.face_count() < 12, "{}", body.face_count());
     assert_volume(&body, (240. - 8. * PI) * 5., 0.01);
 }
 
@@ -336,7 +324,7 @@ fn reconstructs_a_plate_with_perpendicular_notched_extrusions() {
         }
         let body = convert(&mesh, 0.05).unwrap_or_else(|error| panic!("rotated={rotated}: {error:?}"));
         assert!(cylinders(&body) >= 2, "{:?}", surface_kinds(&body));
-        assert!(body.faces().len() < 50);
+        assert!(body.face_count() < 50);
         assert_volume(&body, 3360. + 8. * (240. - 8. * PI), 0.1);
     }
 }
@@ -373,7 +361,7 @@ fn phase_shifted_stepped_cylinder() -> TriMesh {
 fn reconstructs_a_stepped_cylinder_with_different_tessellation_phases() {
     let mesh = phase_shifted_stepped_cylinder();
     let body = convert(&mesh, 0.05).unwrap();
-    assert!(body.faces().len() < 16, "{}", body.faces().len());
+    assert!(body.face_count() < 16, "{}", body.face_count());
     assert_eq!(cylinders(&body), 2);
     assert_volume(&body, 896. * PI, 0.03);
 }
@@ -383,7 +371,7 @@ fn rotated_f32_stepped_cylinder_preserves_the_analytic_shape() {
     let mut mesh = phase_shifted_stepped_cylinder();
     move_mesh(&mut mesh, 0.43, Vec3::new(13., -9., 7.), true);
     let body = convert(&mesh, 0.05).unwrap();
-    assert!(body.faces().len() < 16);
+    assert!(body.face_count() < 16);
     assert_volume(&body, 896. * PI, 0.03);
 }
 
@@ -477,7 +465,7 @@ fn a_rounded_mesh_keeps_its_facets_and_exact_polygonal_volume() {
     let mesh = octahedron(10.);
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 8);
+    assert_eq!(result.body.face_count(), 8);
     assert!(surface_kinds(&result.body).iter().all(|&s| s == "plane"));
     let body = result.body;
     assert_volume(&body, 4000. / 3., 1e-7);
@@ -498,7 +486,7 @@ fn a_chamfered_part_keeps_one_face_per_flat() {
     let mesh = polyhedron(&faces, p(5., 5., 5.));
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 7);
+    assert_eq!(result.body.face_count(), 7);
     assert_volume(&result.body, 4000., 1e-6);
 }
 
@@ -522,8 +510,8 @@ fn subdivided_coplanar_rims_keep_every_shared_edge() {
     }
     let welded = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     let body = faceted_of(&welded);
-    assert_eq!(body.faces().len(), 6);
-    assert_eq!(body.edges().len(), 24);
+    assert_eq!(body.face_count(), 6);
+    assert_eq!(body.edge_count(), 24);
     assert_volume(&body, 800., 1e-7);
 }
 
@@ -564,7 +552,7 @@ fn chained_collinear_slivers_are_resolved_in_either_order() {
         let triangles: Vec<_> = solid.into_iter().chain(slivers).collect();
         let result = reconstruct(&positions, &triangles, 0.05).unwrap();
         assert_eq!(result.kind, ReconstructionKind::Faceted);
-        assert_eq!(result.body.faces().len(), 4);
+        assert_eq!(result.body.face_count(), 4);
         assert_volume(&result.body, 64. / 6., 1e-7);
     }
 }
@@ -587,7 +575,7 @@ fn a_fin_of_two_opposite_triangles_is_removed() {
     fin.extend([[0, 1, 4], [1, 0, 4]]);
     let result = reconstruct(&positions, &fin, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 4);
+    assert_eq!(result.body.face_count(), 4);
     assert_volume(&result.body, 1000. / 6., 1e-7);
     let mut twice = tetrahedron;
     twice.extend([[0, 1, 4], [0, 1, 4]]);
@@ -604,7 +592,7 @@ fn coplanar_triangles_facing_opposite_ways_stay_separate_faces() {
     let triangles = vec![[0, 2, 3], [0, 1, 2], [1, 0, 4], [2, 1, 4], [3, 2, 4], [0, 3, 4]];
     let result = reconstruct(&positions, &triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 6);
+    assert_eq!(result.body.face_count(), 6);
     // The base is the 40 mm2 triangle less the 10 mm2 one inside it; the apex is 6 mm above.
     assert_volume(&result.body, 30. * 6. / 3., 1e-7);
 }
@@ -653,7 +641,7 @@ fn a_fitted_hole_that_crosses_a_near_wall_keeps_its_source_facets() {
     let mesh = prism(&[&outer, &hole], 3.);
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 18);
+    assert_eq!(result.body.face_count(), 18);
     let expected = (4. - 6. * det::powi(1.02f64, 2) * det::sin(PI / 6.)) * 3.;
     assert_volume(&result.body, expected, 1e-7);
 }
@@ -669,7 +657,7 @@ fn many_closed_components_are_not_an_analytic_component_budget_refusal() {
     }
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Faceted);
-    assert_eq!(result.body.faces().len(), 33 * 8);
+    assert_eq!(result.body.face_count(), 33 * 8);
     assert_volume(&result.body, 44., 1e-6);
 }
 
@@ -682,8 +670,9 @@ fn representable_large_offsets_keep_the_source_geometry() {
     let welded = weld(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(welded.volume(), 1000.);
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
-    assert_eq!(result.body.faces().len(), 6);
-    assert!(result.body.vertices().all(|v| v.point().x >= 1_000_000_000.));
+    assert_eq!(result.body.face_count(), 6);
+    let view = result.body.view().unwrap();
+    assert!((0..view.vertex_count()).all(|v| view.point(v).unwrap().x >= 1_000_000_000.));
 }
 
 /// Two independently sampled F32 shoulders use their shared cut-direction family
@@ -716,7 +705,7 @@ fn rotated_f32_parallel_shoulders_keep_their_analytic_contacts() {
     let result = reconstruct(&mesh.positions, &mesh.triangles, 0.05).unwrap();
     assert_eq!(result.kind, ReconstructionKind::Analytic);
     assert_eq!(cylinders(&result.body), 3);
-    assert!(result.body.faces().len() < 24);
+    assert!(result.body.face_count() < 24);
     assert_volume(&result.body, 1068. * PI, 0.04);
 }
 
@@ -857,10 +846,11 @@ fn f32_circle_bound() -> f64 {
 
 /// Each cylinder of `body` lies on one of `bores` (a point of its axis, the axis direction and
 /// the radius), within `bound` along the 60 mm of the block, and each bore has one.
-fn assert_bores(body: &Brep, bores: &[(Vec3, Vec3, f64)], bound: f64, what: &str) {
+fn assert_bores(body: &Body, bores: &[(Vec3, Vec3, f64)], bound: f64, what: &str) {
     let mut found = vec![false; bores.len()];
-    for f in body.faces() {
-        let Surface::Cylinder(c) = f.surface() else { continue };
+    let view = body.view().unwrap();
+    for f in 0..view.face_count() {
+        let Some(Surface::Cylinder(c)) = view.surface(f) else { continue };
         let (o, z, radius) = (c.frame().origin(), *c.frame().z(), c.radius().mm());
         let o = Vec3::new(o.x, o.y, o.z);
         let z = Vec3::new(z.x, z.y, z.z);
@@ -878,8 +868,9 @@ fn assert_bores(body: &Brep, bores: &[(Vec3, Vec3, f64)], bound: f64, what: &str
 
 /// The regions and shells of a body: a solid with one connected boundary and no cavity has two
 /// regions (the solid and the space round it) and a shell on each side of its boundary.
-fn regions_and_shells(body: &Brep) -> (usize, usize) {
-    (body.regions().len(), body.shells().len())
+fn regions_and_shells(body: &Body) -> (usize, usize) {
+    let view = body.view().unwrap();
+    (view.region_count(), view.shell_count())
 }
 
 /// The material two perpendicular cylinders of radii `big` and `small` share when their axes
@@ -904,7 +895,7 @@ fn crossing_cylinders_volume(big: f64, small: f64) -> f64 {
     8. * sum * h / 3.
 }
 
-fn planes(body: &Brep) -> usize {
+fn planes(body: &Body) -> usize {
     surface_kinds(body).iter().filter(|&&kind| kind == "plane").count()
 }
 
@@ -935,9 +926,9 @@ fn a_block_bored_on_two_axes_gets_exact_cylinders_and_planes() {
             if crossing { (3, 21, 14, block - bores + crossing_cylinders_volume(5., 4.)) } else { (2, 12 + 2 * 3, 8 + 2 * 2, block - bores) };
         assert_eq!(planes(&body), 6, "{what}: {:?}", surface_kinds(&body));
         assert_eq!(cylinders(&body), bore_faces, "{what}: {:?}", surface_kinds(&body));
-        assert_eq!(body.faces().len(), 6 + bore_faces, "{what}");
-        assert_eq!(body.edges().len(), edges, "{what}");
-        assert_eq!(body.vertices().len(), vertices, "{what}");
+        assert_eq!(body.face_count(), 6 + bore_faces, "{what}");
+        assert_eq!(body.edge_count(), edges, "{what}");
+        assert_eq!(body.vertex_count(), vertices, "{what}");
         assert_eq!(regions_and_shells(&body), (2, 2), "{what}");
         let bound = if f32_input { f32_volume_bound() } else { 1e-6 };
         assert_volume(&body, expected, bound);
@@ -980,9 +971,9 @@ fn a_block_bored_along_x_and_z_gets_exact_cylinders_and_planes() {
         let body = result.body;
         assert_eq!(planes(&body), 6, "{what}: {:?}", surface_kinds(&body));
         assert_eq!(cylinders(&body), 3, "{what}: {:?}", surface_kinds(&body));
-        assert_eq!(body.faces().len(), 9, "{what}");
-        assert_eq!(body.edges().len(), 23, "{what}");
-        assert_eq!(body.vertices().len(), 15, "{what}");
+        assert_eq!(body.face_count(), 9, "{what}");
+        assert_eq!(body.edge_count(), 23, "{what}");
+        assert_eq!(body.vertex_count(), 15, "{what}");
         assert_eq!(regions_and_shells(&body), (2, 2), "{what}");
         let expected = block - bores + crossing_cylinders_volume(5., 4.);
         let bound = if f32_input { f32_volume_bound() } else { 1e-6 };
