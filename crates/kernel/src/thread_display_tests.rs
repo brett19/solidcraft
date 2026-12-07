@@ -124,7 +124,7 @@ fn threads() -> Vec<(String, Body, f64, f64, f64)> {
 /// with triangles across the solid. They are now cut along a seam: the display mesh stays on
 /// the surfaces.
 #[test]
-#[ignore = "scx: runs past 5 min on scx 235922e35 (the nextest long profile's cap); repro perf_thread_m10_union"]
+#[ignore = "scx: runs past 5 min on scx 235922e35 (the nextest long profile's cap); the M10 union (0.23 s), its mass (0.27 s) and tight_body_box (0.22 s, PF1689) are fast now: the time is in the threads' display plans and meshes after them (not yet timed); repro perf_thread_m10_union"]
 fn thread_display_mesh_stays_on_its_surfaces() {
     for (name, b, d, p, turns) in threads() {
         let tol = tol(&b);
@@ -167,7 +167,7 @@ fn thread_display_mesh_stays_on_its_surfaces() {
 /// Issue 1289: no triangle of the thread's display mesh is degenerate, a sliver or turned
 /// against its surface's normal.
 #[test]
-#[ignore = "scx: runs past 5 min on scx 235922e35 (the nextest long profile's cap); repro perf_thread_m10_union"]
+#[ignore = "scx: runs past 5 min on scx 235922e35 (the nextest long profile's cap); the M10 union (0.23 s), its mass (0.27 s) and tight_body_box (0.22 s, PF1689) are fast now: the time is in the threads' display plans and meshes after them (not yet timed); repro perf_thread_m10_union"]
 fn thread_display_mesh_has_no_degenerate_or_flipped_triangles() {
     for (name, b, ..) in threads() {
         let plan = b
