@@ -1039,7 +1039,6 @@ mod tests {
     /// under the spline is 10 ∫ y dx over x 0…10 (y a cubic in x on each span: Gauss–Legendre at
     /// three points is exact). Two spans that end inside the cube cut nothing.
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (solidcore's smooth-sheet and whole-sheet rules) not ported to the adapter"]
     fn a_face_of_a_smooth_sheet_splits_with_the_whole_sheet() {
         let ys = [[5.0, 5.0, 4.0, 4.0], [4.0, 4.0, 6.0, 6.0], [6.0, 6.0, 5.0, 5.0]];
         let bern = |y: &[f64; 4], t: f64| {
@@ -1073,7 +1072,6 @@ mod tests {
     /// lamina and a body with a slit, neither of them closed (#17192). One span alone runs over
     /// x -3…3 and ends inside the cube 0…10.
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (solidcore's smooth-sheet and whole-sheet rules) not ported to the adapter"]
     fn a_face_that_ends_inside_the_body_leaves_it_whole() {
         let sheet = spans(&[[5.0, 5.0, 4.0, 4.0]]);
         assert_eq!(sheet.face_count(), 1);
@@ -1118,7 +1116,6 @@ mod tests {
     /// x = 13, extruded from z = -5 to 15. The first face's plane, extended, cuts the cube 0…10
     /// into two closed halves of 500, as before #17250, not by the whole sheet (502.5 under it).
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (solidcore's smooth-sheet and whole-sheet rules) not ported to the adapter"]
     fn a_face_of_a_creased_sheet_that_cuts_through_alone_keeps_its_cut() {
         let p = |x: f64, y: f64| Vec2::new(x, y);
         let chain = vec![Seg2::Line { a: p(-3.0, 5.0), b: p(5.0, 5.0) }, Seg2::Line { a: p(5.0, 5.0), b: p(13.0, 5.16) }];
@@ -1138,7 +1135,6 @@ mod tests {
     /// 437.5 above. The first face alone ends inside the cube at x = 5, so it is refused, and a
     /// face number the sheet does not have is refused.
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (solidcore's smooth-sheet and whole-sheet rules) not ported to the adapter"]
     fn picked_faces_of_a_bent_sheet_split_as_they_are_not_extended() {
         let p = |x: f64, y: f64| Vec2::new(x, y);
         let chain = vec![Seg2::Line { a: p(-3.0, 5.0), b: p(5.0, 5.0) }, Seg2::Line { a: p(5.0, 5.0), b: p(13.0, 9.0) }];
@@ -1188,7 +1184,6 @@ mod tests {
     /// part under it 10 ∫ y dx over x 0…10 (y a cubic in x on each span: Gauss–Legendre at three
     /// points is exact; the line's ∫ over 9…10 is 6.01).
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (solidcore's smooth-sheet and whole-sheet rules) not ported to the adapter"]
     fn a_face_of_a_creased_sheet_that_stops_short_splits_with_the_whole_sheet() {
         let ys = [[5.0, 5.0, 4.0, 4.0], [4.0, 4.0, 6.0, 6.0]];
         let bern = |y: &[f64; 4], t: f64| {
@@ -1405,7 +1400,6 @@ mod tests {
     /// 4 · (6 · 40 + ∫₂⁸ √(100 − u²) du). From x = 60 along −x it goes in there: the piece at the
     /// start runs to the near crossing, 4 · (6 · 30 − ∫₂⁸ √(100 − u²) du).
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (solidcore's smooth-sheet and whole-sheet rules) not ported to the adapter"]
     fn a_bar_is_cut_where_it_crosses_the_cylinder_as_at_the_pick() {
         let quarter = vec![Seg2::Arc { center: Vec2::new(30.0, 20.0), radius: 10.0, start: 0.0, sweep: std::f64::consts::FRAC_PI_2 }];
         let sheet = crate::extrude_sheet(&Plane::XY, &[quarter], -5.0, 10.0).unwrap();

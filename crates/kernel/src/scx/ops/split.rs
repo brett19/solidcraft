@@ -11,9 +11,14 @@
 //! - **Split body** is `scx_boolean::split`: one body holding both sides as solid regions,
 //!   walls between them. Each solid region (a lump of one side) is taken out as a body of its
 //!   own ([`part`]), back regions first as solidcore orders them.
+//! - **By a face of a surface body** follows solidcore's rules (the old `splitface::split_body`):
+//!   the face and the faces joined to it smoothly as they are when there are several; one face
+//!   alone by its surface extended, or as it is where that cuts the body through instead; and
+//!   where the tool so far does not cut the body through, the whole sheet the face is part of.
+//!   A sheet tool is `split` with `Tool::Sheet`, a sheet of some faces alone made by removing
+//!   the others ([`sub_sheet`]).
 //! - **By a sheet** (split by faces of a surface body, where it cuts) is `split` with
-//!   `Tool::Sheet`. scx holds no sheet yet (the exporter writes solids only), so the router
-//!   never hands one over; the code is here for when it does.
+//!   `Tool::Sheet`.
 //! - **Trim and keep** makes a sheet, which the exporter cannot write yet: refused.
 
 use crate::scx::gaps::{Gap, unported};
@@ -172,14 +177,12 @@ fn body_tool(tool: &HeldSplitTool<'_>) -> Result<Surface, BackendError> {
         HeldSplitTool::Plane(p) => Ok(Surface::Plane(plane_of(p)?)),
         HeldSplitTool::Face { body, face } => {
             let t = ours(*body)?;
-            if !is_solid(&t.body) {
-                return Err(unported(
-                    Gap::Splits,
-                    "split body by a face of a surface body: solidcore's smooth-sheet and whole-sheet rules (splitface::split_body) are not ported to the adapter",
-                ));
-            }
             let f = scx_face(t, *face)?;
             let f = t.body.face(f).ok_or_else(|| BackendError::Invalid(format!("no face {face}")))?;
+            if !is_solid(&t.body) {
+                // A sheet's face: its surface, front its normal's side.
+                return Ok(f.surface().clone());
+            }
             let Surface::Plane(p) = f.surface() else {
                 return Err(unported(
                     Gap::SplitBySurface,
@@ -217,10 +220,145 @@ pub(crate) fn split_body(k: &ScxKernel, body: &dyn HeldBody, tool: &HeldSplitToo
     let _ = k;
     Some((|| {
         let b = ours(body)?;
+        if let HeldSplitTool::Face { body: t, face } = tool {
+            let t = ours(*t)?;
+            if !is_solid(&t.body) {
+                return by_sheet_face(b, t, *face, tool);
+            }
+        }
         let surface = body_tool(tool)?;
         let sides = with_cx(|cx| scx_boolean::split(&b.body, &Tool::Surface(&surface), cx)).map_err(|e| scx_error("split", &e))?;
         parts(b, sides, true)
     })())
+}
+
+/// The angle within which two faces of a sheet meet smoothly: the one solidcore's rule used
+/// (`smooth_edges::ANGLE`, half a degree).
+const SMOOTH: f64 = crate::smooth_edges::ANGLE;
+
+/// `b` split by face `face` of the sheet `t` (`tool`), by solidcore's rules: the face and the
+/// faces joined to it smoothly, as they are, when there are several; one face alone by its
+/// surface extended, or as it is where only that cuts the body through (and the extended
+/// surface's error where neither does and scx refused the extension). Where the tool so far
+/// does not cut the body through, the whole sheet the face is part of, across creases. A body
+/// nothing cuts through comes back whole.
+fn by_sheet_face(b: &ScxBody, t: &ScxBody, face: u64, tool: &HeldSplitTool<'_>) -> Result<Vec<Arc<dyn HeldBody>>, BackendError> {
+    let facing = scx_face(t, face)?;
+    let smooth = smooth_run(t, facing)?;
+    let cut = if smooth.len() > 1 {
+        by_sheet(b, t, facing, &smooth)?
+    } else {
+        let surface = body_tool(tool)?;
+        match through(b, &Tool::Surface(&surface)) {
+            Ok(Some(sides)) => Some(sides),
+            Ok(None) => by_sheet(b, t, facing, &smooth)?,
+            Err(e) => match by_sheet(b, t, facing, &smooth) {
+                Ok(Some(sides)) => Some(sides),
+                _ => return Err(scx_error("split", &e)),
+            },
+        }
+    };
+    let cut = match cut {
+        Some(sides) => Some(sides),
+        None => {
+            let whole = whole_sheet(t, facing);
+            if whole.len() == smooth.len() { None } else { by_sheet(b, t, facing, &whole)? }
+        }
+    };
+    match cut {
+        Some(sides) => parts(b, sides, true),
+        None => made((*b.body).clone(), &scx_brep::Changes::default(), &[b]).map(|m| vec![m]),
+    }
+}
+
+/// `b` split by `tool` where that cuts it through (both sides some solid), `None` where it
+/// does not (it misses the body or ends inside it).
+fn through(b: &ScxBody, tool: &Tool<'_>) -> Result<Option<scx_boolean::Sides>, BooleanError> {
+    match with_cx(|cx| scx_boolean::split(&b.body, tool, cx)) {
+        Ok(s) if !s.front.is_empty() && !s.back.is_empty() => Ok(Some(s)),
+        Ok(_) | Err(BooleanError::Refused(scx_boolean::BooleanRefusal::Split(SplitRefusal::DoesNotDivide))) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// `b` split by the faces `faces` of the sheet `s` as they are, sides named by `facing`, where
+/// that cuts it through.
+fn by_sheet(b: &ScxBody, s: &ScxBody, facing: FaceId, faces: &BTreeSet<FaceId>) -> Result<Option<scx_boolean::Sides>, BackendError> {
+    let sub = if faces.len() == s.body.faces().len() { None } else { Some(sub_sheet(&s.body, faces)?) };
+    let sheet = sub.as_ref().unwrap_or(&s.body);
+    through(b, &Tool::Sheet { sheet, facing }).map_err(|e| scx_error("split by sheet", &e))
+}
+
+/// The faces of the sheet `s` joined to `facing` across edges where they meet within
+/// [`SMOOTH`] all along (`scx_bodyq::tangent_face_chain_ordered`), `facing` among them. An
+/// edge scx cannot settle is refused, never guessed.
+fn smooth_run(s: &ScxBody, facing: FaceId) -> Result<BTreeSet<FaceId>, BackendError> {
+    let stage = "split: the tool's smooth faces";
+    let chain = with_cx(|cx| {
+        let mut budget = cx.budget();
+        scx_bodyq::tangent_face_chain_ordered(&s.body, &[facing], SMOOTH, &mut budget, cx.stop)
+    })
+    .map_err(|e| failed(stage, e))?;
+    if let Some(u) = chain.undecided.first() {
+        return Err(match u.why {
+            scx_bodyq::Doubt::Unsupported(w) => {
+                unported(Gap::ScxRefuses, format!("{stage}: scx_bodyq::tangent_face_chain_ordered cannot read edge {:?} ({w:?})", u.edge))
+            }
+            scx_bodyq::Doubt::Straddles { at, angle } => {
+                failed(stage, format!("edge {:?} meets at the smooth angle itself at {at} ({angle:?}): smooth or creased cannot be told", u.edge))
+            }
+        });
+    }
+    Ok(chain.faces.into_iter().collect())
+}
+
+/// The faces of the sheet `s` joined to `facing` edge to edge, and their neighbours in turn:
+/// the whole sheet the face is part of, however its faces meet.
+fn whole_sheet(s: &ScxBody, facing: FaceId) -> BTreeSet<FaceId> {
+    let mut next: BTreeMap<FaceId, BTreeSet<FaceId>> = BTreeMap::new();
+    for e in s.body.edges() {
+        let faces: Vec<FaceId> = e.uses().map(|u| u.face().id()).collect();
+        for &f in &faces {
+            next.entry(f).or_default().extend(faces.iter().copied().filter(|g| *g != f));
+        }
+    }
+    let mut joined = BTreeSet::from([facing]);
+    let mut todo = vec![facing];
+    while let Some(f) = todo.pop() {
+        for &g in next.get(&f).into_iter().flatten() {
+            if joined.insert(g) {
+                todo.push(g);
+            }
+        }
+    }
+    joined
+}
+
+/// The sheet `sheet` with only the faces `keep`: the others gone, with the edges and vertices
+/// only they used and the shells left with no face. Every id kept keeps its number.
+fn sub_sheet(sheet: &Brep, keep: &BTreeSet<FaceId>) -> Result<Brep, BackendError> {
+    let stage = "split: some faces of a sheet";
+    let gone: BTreeSet<FaceId> = sheet.faces().map(|f| f.id()).filter(|f| !keep.contains(f)).collect();
+    let edges_gone: BTreeSet<EdgeId> = sheet.edges().filter(|e| e.uses().all(|u| gone.contains(&u.face().id()))).map(|e| e.id()).collect();
+    let vertices_gone: Vec<VertexId> = sheet.vertices().filter(|v| v.edges().all(|e| edges_gone.contains(&e.id()))).map(|v| v.id()).collect();
+    let mut d = sheet.edit();
+    for f in &gone {
+        d.remove_face(*f);
+    }
+    for e in edges_gone {
+        d.remove_edge(e);
+    }
+    for v in vertices_gone {
+        d.remove_vertex(v);
+    }
+    let used: BTreeSet<ShellId> = d.faces().flat_map(|f| f.record().sides).collect();
+    let shells: Vec<ShellId> =
+        d.shells().filter(|s| s.record().wires.is_empty() && s.record().lone_vertices.is_empty()).map(|s| s.id()).filter(|s| !used.contains(s)).collect();
+    for s in shells {
+        d.remove_shell(s);
+    }
+    let doc = Document::with_resolution(sheet.resolution());
+    d.finish(&doc).map(|(b, _)| b).map_err(|e| failed(stage, e))
 }
 
 /// The sheet tool `sheet`'s face `face` names, both checked.
@@ -243,18 +381,7 @@ pub(crate) fn split_body_by_faces(
         let (s, facing) = sheet_tool(sheet, face)?;
         let mut picked: BTreeSet<FaceId> = faces.iter().map(|&f| scx_face(s, f)).collect::<Result<_, _>>()?;
         picked.insert(facing);
-        if picked.len() != s.body.faces().len() {
-            return Err(unported(
-                Gap::Splits,
-                "split body by some faces of a surface body: the adapter has no sheet of those faces alone to hand scx_boolean::split as Tool::Sheet",
-            ));
-        }
-        let sides = with_cx(|cx| scx_boolean::split(&b.body, &Tool::Sheet { sheet: &s.body, facing }, cx)).map_err(|e| match e {
-            BooleanError::Refused(scx_boolean::BooleanRefusal::Split(SplitRefusal::DoesNotDivide)) => {
-                BackendError::Invalid("the tool faces do not cut the body through".into())
-            }
-            e => scx_error("split by sheet", &e),
-        })?;
+        let sides = by_sheet(b, s, facing, &picked)?.ok_or_else(|| BackendError::Invalid("the tool faces do not cut the body through".into()))?;
         parts(b, sides, false)
     })())
 }
