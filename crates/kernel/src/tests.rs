@@ -650,7 +650,6 @@ fn tapered_extrude_of_conics() {
 /// the offset's volume within a tolerance: the section at depth d of a convex smooth loop has
 /// area A₀ − P·d + π·d² (Steiner), so the volume is A₀·h − P·t·h²/2 + π·t²·h³/3.
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (relative accuracy 1e-9) of a four-cubic circle r 10 tapered 8° inward over 12 (scx_taper::extrude takes 7 s)"]
 fn tapered_extrude_of_cubics_is_close_to_the_true_offset() {
     let (r, h, a) = (10.0, 12.0, 8f64.to_radians());
     let k = r * 0.552_284_749_830_793_4;
@@ -1225,7 +1224,7 @@ fn chamfer_top_loop_mitres() {
 /// and a crease meets that arc, so it takes 1.568 too. The side faces are ruled, so the chamfer
 /// has no closed volume: one valid lump, strictly less than the loft, is the whole check.
 #[test]
-#[ignore = "scx gap: ScxRefuses — scx_blend refuses the chamfer of the square-to-circle loft's edge (plan_trace: the station at t = 1 is not proved, residual 1079)"]
+#[ignore = "scx bug: the square rim's chamfers build now (PF1703), but scx_blend refuses the 1.568 chamfer of a crease (the edge from (-20, 20, 0) to the circle at 135°, picked at its middle): blend_trim: the edge at the vertex cannot be trimmed back to a rail's end (scx 235922e35; repro chamfer_square_to_circle_loft_creases)"]
 fn chamfer_square_to_circle_loft() {
     let sq = Loop2::polygon(&[Vec2::new(-20.0, -20.0), Vec2::new(20.0, -20.0), Vec2::new(20.0, 20.0), Vec2::new(-20.0, 20.0)]);
     let body = loft(&[(Plane::XY, sq), (Plane::XY.offset(40.0), Loop2::circle(Vec2::ZERO, 10.0))]).unwrap();
@@ -1280,13 +1279,15 @@ fn chamfer_square_to_circle_loft() {
 /// still starts at its tip. Two edges that meet at one point are the tangent bore
 /// seam (`fillets/14283-chamfer-tangent-bore-edges`), which starts at the regular end.
 #[test]
-#[ignore = "scx bug: scx_blend refuses chamfering the square-to-circle loft's crease edges together (blend_trim: the edge at the vertex cannot be trimmed back to a rail's end)"]
+#[ignore = "scx bug: scx_blend refuses chamfering the square-to-circle loft's crease edges together at 1.568 (blend_trim: the edge at the vertex cannot be trimmed back to a rail's end; scx 235922e35; repro chamfer_square_to_circle_loft_creases)"]
 fn chamfer_square_to_circle_loft_creases_together() {
     let sq = Loop2::polygon(&[Vec2::new(-20.0, -20.0), Vec2::new(20.0, -20.0), Vec2::new(20.0, 20.0), Vec2::new(-20.0, 20.0)]);
     let body = loft(&[(Plane::XY, sq), (Plane::XY.offset(40.0), Loop2::circle(Vec2::ZERO, 10.0))]).unwrap();
     let on_circle = 5.0 * std::f64::consts::SQRT_2;
     let crease_mid = |x: f64, y: f64| Vec3::new((x + x.signum() * on_circle) * 0.5, (y + y.signum() * on_circle) * 0.5, 20.0);
     let edges = [crease_mid(-20.0, 20.0), crease_mid(20.0, 20.0), crease_mid(20.0, -20.0), crease_mid(-20.0, -20.0)];
+    crate::test_repro::dump("chamfer_square_to_circle_loft_creases", &[("loft", &body)]);
+    crate::test_repro::note("chamfer_square_to_circle_loft_creases", &format!("chamfer 1.568 (equal distance) of the edges nearest {edges:?}, alone or together"));
     let made = chamfer(&body, &edges, 1.568).unwrap_or_else(|e| panic!("{e}"));
     assert!(made.validity().is_empty(), "{:?}", made.validity());
     assert_eq!(made.lumps().unwrap_or_else(|e| panic!("{e}")).len(), 1);
@@ -2418,7 +2419,7 @@ fn fillet_partial_mixed_arc_and_line_perimeter_run() {
 /// `booleans/23570-sector-groove-cut-by-screwed-disc-*`); until it is built (a filed follow-up)
 /// the cut is refused by name, never returned unchanged.
 #[test]
-#[ignore = "scx: runs past 2 min — scx_bodyq::tight_body_box of the groove-cut sector (asked by measure through Body::exact_bounds) does not return in 7 min; the screw sweeps and the cut take milliseconds (repro perf_screwed_disc_groove)"]
+#[ignore = "scx gap: NURBS booleans — tight_body_box is fast now (PF1689), but scx_boolean::boolean(cut1, ramp at wall 0.5, Subtract) is Unsupported: operand 1: f0: NURBS geometry is not intersected yet (edge on surface); repro perf_screwed_disc_groove"]
 fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged() {
     let (lead, a0, turns) = (0.5, (-140f64).to_radians(), 280.0 / 360.0);
     let lift = lead * a0 / (2.0 * PI);
@@ -2470,7 +2471,6 @@ fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged()
 /// solidcore's test `a_section_with_an_edge_on_the_axis_builds_its_coil`): here the coil also
 /// takes its names and passes the check a feature's body passes.
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (relative accuracy 1e-9) of the screw sweep of a 4 x 2 rectangle from the axis, pitch 8, 3 turns; the sweep and its check take 1.7 s"]
 fn a_coil_with_an_edge_on_the_axis_builds() {
     let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
     let section =

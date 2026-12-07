@@ -155,7 +155,6 @@ pub(crate) fn planned_volume(b: &Body) -> f64 {
 /// The arc's top edge runs out tangent to the back face at the knife edge's top: the blend is cut
 /// by that face along a curve that touches the wall's contact at the tip.
 #[test]
-#[ignore = "scx bug: scx_tess leaves the plate-first part's R0.5 arc-top chamfer face unmeshed at chord 2e-4 (export: face 6: f11: a triangle still misses its bound after the most rounds), so the display mesh has cracks; at chord 1e-2 it meshes"]
 fn fillet_and_chamfer_the_arc_top_edge() {
     for (name, body) in [("plate first", part()), ("corner first", part_other_order()), ("cut from a box", part_cut_from_a_box())] {
         let before = planned_volume(&body);
@@ -194,7 +193,6 @@ fn the_arc_top_edge_blends_the_same_in_a_mirror() {
 
 /// Sizes from tiny to larger than the wall: blended, or refused, never a panic or a broken solid.
 #[test]
-#[ignore = "scx bug: scx_tess leaves a plane face of the #851 part chamfered 0.001 on its arc top edge with no triangles at the body's coarse chord (scx_check clean)"]
 fn arc_top_edge_sizes_never_panic() {
     let body = part();
     for r in [1e-5, 1e-3, 6.0, 10.0, 21.0, 40.0, 1e3] {
@@ -279,7 +277,7 @@ fn blend_one_edge(body: &Body, p: Vec3, r: f64, round: bool) -> Result<Body> {
 /// one after the other, the body is each alone less the corner the two take together (volumes
 /// integrated over the swept corners).
 #[test]
-#[ignore = "scx bug: scx_tess leaves a face of the #851 part chamfered 2 on its arc top edge with no triangles at the body's coarse chord (scx_check clean)"]
+#[ignore = "scx gap: ScxRefuses — on scx 235922e35 scx_blend refuses the R2 fillet of the #851 part's top front edge after its arc top edge is filleted R2 (geom_past_face: a rail end of the round lies past the far end of the end face's other edge; the edge continues tangentially into the edge at (40.581, -21.000, 9.414), not blended with it); repro issue_851_fillet_arc_then_front"]
 fn blend_the_arc_top_edge_and_the_top_front_edge() {
     let body = part();
     let before = planned_volume(&body);
@@ -293,6 +291,9 @@ fn blend_the_arc_top_edge_and_the_top_front_edge() {
             assert!((removed - want).abs() < 0.06, "{name} {how}: removed {removed}, expected {want}");
         };
         let (a, t) = (blend_one_edge(&body, arc_top(), 2.0, round).unwrap(), blend_one_edge(&body, tf(), 2.0, round).unwrap());
+        let case = format!("issue_851_{name}_arc_then_front");
+        crate::test_repro::dump(&case, &[("part", &body), ("arc_blended", &a)]);
+        crate::test_repro::note(&case, &format!("{name} 2 of the edge of arc_blended nearest {:?} (arc top was nearest {:?})", tf(), arc_top()));
         check("arc, then the front", blend_one_edge(&a, tf(), 2.0, round));
         check("front, then the arc", blend_one_edge(&t, arc_top(), 2.0, round));
         let both = |picks: &[Vec3]| if round { fillet(&body, picks, 2.0) } else { chamfer(&body, picks, 2.0) };

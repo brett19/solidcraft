@@ -143,7 +143,6 @@ fn parabola_bounded_faces_import() {
 
 /// Hostile conics are errors (the face is reported and left out), never panics.
 #[test]
-#[ignore = "scx: runs past 2 min — scx_step::import of hyperbola_piece() with its HYPERBOLA replaced by PARABOLA('',#22,1.) takes about 117 s before refusing with step_waits_pcurve_fit"]
 fn hostile_conics_never_panic() {
     let good = hyperbola_piece();
     for bad in [

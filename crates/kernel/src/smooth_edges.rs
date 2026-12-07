@@ -323,7 +323,7 @@ mod tests {
     /// corner the kernel leaves open is the blend corner's Setback, whose sections are not split, so
     /// each side is one edge (the N x N patch before it held each side as two).
     #[test]
-    #[ignore = "scx bug: scx_repair::patch_loop(open corner sheet, its 9 rim edges e18..e26, Continuity::G2) on the 20 mm box's r3 setback corner (set back 4.5 at (20, 20, 20); the sheet is scx_blend's open setback blend of the three edges there) patches, but its Hole::jumps say a curvature jump of 1.9e9 /mm (Unbounded, sampled) across the rim, where the G2 corner allows 1.7e-3 /mm; as corner_g2_tests' setback-corner bug. Repro patch_loop_g2_box_corner_r3"]
+    #[ignore = "scx gap: scx_repair::patch_loop's G2 patch of the 20 mm box's r3 setback corner meets its rounds now (jumps all 0, PF1704), but scx_stitch::stitch of the open corner and the patch refuses: 'e18: a proved join or split waits on radial' (scx 235922e35; repro patch_loop_g2_box_corner_r3)"]
     fn a_g2_corner_s_side_to_its_round_is_drawn_whole() {
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(20., 20., 20.)).unwrap();
         let picks = [Vec3::new(20., 20., 10.), Vec3::new(20., 10., 20.), Vec3::new(10., 20., 20.)];

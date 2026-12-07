@@ -36,13 +36,11 @@ pub fn swept_volume(b: &Body, motion: &SolidMotion) -> Result<Body> {
     let swept = crate::scx::with_cx(|cx| scx_make::sweep_solid(brep, &motion, cx)).map_err(|e| match e {
         scx_make::SweepSolidError::Refused(r) => KernelError::Invalid(format!("swept volume: {r:?}")),
         scx_make::SweepSolidError::Unsupported(
-            u @ (scx_make::SweepSolidUnsupported::Screw
-            | scx_make::SweepSolidUnsupported::ScrewFace { .. }
-            | scx_make::SweepSolidUnsupported::ScrewSplit { .. }),
+            u @ (scx_make::SweepSolidUnsupported::ScrewFace { .. } | scx_make::SweepSolidUnsupported::ScrewCrosses { .. }),
         ) => KernelError::from(crate::scx::gaps::unported(
             crate::scx::gaps::Gap::ScxRefuses,
             format!(
-                "the swept volume of a screw that advances along its axis: scx_make::sweep_solid builds slides and turns, not yet a screw's helical walls ({u:?})"
+                "the swept volume of a screw that advances along its axis: scx_make::sweep_solid builds a screw of polygon bodies only, not this one ({u:?})"
             ),
         )),
         scx_make::SweepSolidError::Unsupported(u) => KernelError::from(crate::scx::gaps::unported(crate::scx::gaps::Gap::ScxRefuses, format!("scx_make::sweep_solid: {u:?}"))),

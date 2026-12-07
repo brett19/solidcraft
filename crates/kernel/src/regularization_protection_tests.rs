@@ -10,7 +10,6 @@ fn cup(stock: &Body) -> Body {
 }
 
 #[test]
-#[ignore = "scx gap: Offsets — scx's shell gives the two pieces of a face split on purpose one lining, so the split line does not reach the inner wall (12 faces, not 13)"]
 fn stamped_shell_keeps_authored_painted_and_split_boundaries() {
     let stock = stamped_stock();
     let ordinary = cup(&stock);

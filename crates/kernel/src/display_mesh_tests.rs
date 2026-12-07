@@ -312,7 +312,6 @@ fn a_face_crowded_with_holes_gets_a_coarser_angle_and_bounded_work() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_tess display plan of a torus (R 6, r 2) at chord 3 mm and 20° gives 5764 triangles, over twice a full turn of facets each way (2592)"]
 fn round_faces_of_every_kind_are_divided_by_the_angle() {
     // A sphere, a torus and a cone a few millimetres across, drawn at the 3 mm tolerance of a
     // body 3 m long: more than any of their sagittas.

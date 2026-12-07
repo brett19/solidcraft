@@ -859,14 +859,17 @@ mod scx_offset_ops {
     /// that is not a manifold solid. The hint says that (a wall of 0.5, whose insets of
     /// 9.5 still cross, builds), never that a face curves too tightly.
     #[test]
-    #[ignore = "scx bug: scx_offset::shell closed 2 mm on a block with two crossing r10 bosses builds two r8 cavities with a solid fin between them (wall over 4 mm at the crossing) instead of refusing"]
     fn a_closed_shell_of_crossing_bosses_says_it_does_not_close_into_a_solid() {
         let block = box_solid(Vec3::new(-50.0, -50.0, 0.0), Vec3::new(50.0, 50.0, 50.0)).unwrap();
         let boss = |y: f64| cylinder(Vec3::new(20.0, y, 50.0), Vec3::Z, 10.0, 20.0).unwrap();
         let b = boolean(&block, &boss(-9.0), BoolOp::Union).unwrap().unwrap();
         let b = boolean(&b, &boss(9.0), BoolOp::Union).unwrap().unwrap();
         let refusal = closed_shell_refusal(&b, 2.0);
-        assert!(matches!(refusal, scx_offset::OffsetError::NoSolid), "{refusal:?}");
+        // scx refuses the parting concave walls as a change of topology, as the pin does (PF1700).
+        assert!(
+            matches!(refusal, scx_offset::OffsetError::Unsupported(scx_offset::OffsetUnsupported::TopologyChanges { .. })),
+            "{refusal:?}"
+        );
         let e = offset_backend::shell(&b, &[], 2.0).unwrap_err().to_string();
         assert!(e.contains("shell: a wall of 2 mm does not fit: the walls offset from this body do not close into a solid; a wall of"), "{e}");
         assert!(!e.contains("curves"), "{e}");
@@ -911,7 +914,6 @@ mod scx_offset_ops {
     /// whole shell); it is the kernel's own refusal, with the same failure code. Run certified,
     /// or fast with no certified run after it, the hint is tried and named as before.
     #[test]
-    #[ignore = "scx bug: scx_offset::shell closed, 5 mm on the crest prism (inradius 4.45) returns the body unhollowed (volume unchanged) instead of refusing"]
     fn a_fast_shell_refusal_run_again_certified_tries_no_thinner_wall() {
         use crate::rigor::{Rigor, with_certified_retry, with_rigor};
         use solidcraft_values::Seg2;

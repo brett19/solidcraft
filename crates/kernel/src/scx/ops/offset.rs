@@ -82,12 +82,15 @@ pub(crate) fn shell(_k: &ScxKernel, body: &dyn HeldBody, open: &[Vec3], thicknes
     })())
 }
 
-/// Whether two faces of the sheet `body` that share an edge face different ways: their uses of
-/// the edge run the same way. A sheet like that has no one side to thicken to.
-fn faces_facing_apart(body: &scx_brep::Brep) -> bool {
-    body.edges().any(|e| {
+/// Two faces of the sheet `body` that share an edge and face different ways (their uses of the
+/// edge run the same way), by face id. A sheet like that has no one side to thicken to.
+fn faces_facing_apart(body: &scx_brep::Brep) -> Option<(FaceId, FaceId)> {
+    body.edges().find_map(|e| {
         let fins: Vec<_> = e.fins().collect();
-        matches!(fins[..], [x, y] if x.face != y.face && x.sense == y.sense)
+        match fins[..] {
+            [x, y] if x.face != y.face && x.sense == y.sense => Some((x.face, y.face)),
+            _ => None,
+        }
     })
 }
 
@@ -97,8 +100,12 @@ pub(crate) fn thicken(_k: &ScxKernel, body: &dyn HeldBody, thickness: f64, symme
     }
     Some((|| {
         let b = ours(body)?;
-        if faces_facing_apart(&b.body) {
-            return Err(BackendError::Invalid("a sheet whose faces face different ways".into()));
+        if let Some((x, y)) = faces_facing_apart(&b.body) {
+            let index = |f: FaceId| b.ids().face_index(f).map_or_else(|| format!("{f:?}"), |i| i.to_string());
+            let (x, y) = if b.ids().face_index(x) <= b.ids().face_index(y) { (index(x), index(y)) } else { (index(y), index(x)) };
+            return Err(BackendError::Invalid(format!(
+                "not supported yet: thickening a sheet whose faces face different ways (faces {x} and {y}): turn them to one side with Reverse Normal first"
+            )));
         }
         let how = if symmetric {
             let half = Length::from_mm(thickness.abs() / 2.0);

@@ -516,7 +516,7 @@ fn a_modelled_thread_in_a_bore_meshes_inside_its_block() {
 /// grid of ~200 000 points whose triangles zigzagged along the strip (six times the band's area,
 /// and off the surface by more than the tolerance); it is its boundary nodes alone now.
 #[test]
-#[ignore = "scx bug: scx_tess meshes an M10 thread run-out at chord 0.1 with 136 208 triangles (bound 60 000); and scx_bodyq::tight_body_box of it does not return in 7 min (repro perf_thread_runout_band)"]
+#[ignore = "scx bug: on scx 235922e35 scx_tess meshes the M10 thread run-out at chord 0.1 with 5 727 454 triangles in about 240 s (bound 60 000; it was 136 208 before); repro perf_thread_runout_band"]
 fn a_thread_root_band_running_out_through_an_end_face_lies_on_its_surface() {
     let shaft = ok(crate::cylinder(Vec3::ZERO, Vec3::Z, 5.0, 30.0));
     let case = "perf_thread_runout_band";

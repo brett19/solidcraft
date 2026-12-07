@@ -196,13 +196,7 @@ pub(crate) fn of(made: &ScxBody, changes: &Changes, ops: &[&ScxBody]) -> HeldHis
                             _ => continue,
                         };
                         if let Some(edge) = ops.get(operand).and_then(|b| b.ids().edge_index(id)) {
-                            // An edge bounding a face made along `edge` (a blend's rail) is not
-                            // a piece of it, though scx's blend names it so: it is where its
-                            // faces meet.
-                            let along = FaceOrigin::Edge { operand, edge };
-                            if !made_faces(*e).iter().any(|&f| provs.get(f).is_some_and(|p| p.origins.contains(&along))) {
-                                origins.push(EdgeOrigin::Edge { operand, edge });
-                            }
+                            origins.push(EdgeOrigin::Edge { operand, edge });
                         }
                     }
                 }

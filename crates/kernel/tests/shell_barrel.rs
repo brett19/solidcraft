@@ -42,7 +42,7 @@ fn check_volume(body: &Body, lo: f64, hi: f64) {
 }
 
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (volume) of the barrel's rational surface of revolution"]
+#[ignore = "scx gap: shell of a procedural (revolved) face: scx_offset::shell is Unsupported (a face is procedural, which the intersection does not read yet) on scx 235922e35; the mass is fast now (PF1689)"]
 fn shell_of_a_revolved_barrel() {
     let barrel = barrel();
     // The side is the inner (lemon) zone of a spindle torus: a torus surface describes only its

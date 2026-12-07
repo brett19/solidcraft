@@ -153,7 +153,6 @@ fn loft_of(sections: &[(Plane, Vec<Piece>)], joined: bool) -> crate::Result<crat
 }
 
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
 fn a_loft_and_a_screw_sweep_name_their_ends() {
     let square = |z: f64| {
         let r = region(Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)]));
@@ -187,7 +186,6 @@ fn numbered(r: &Region2) -> crate::numbered::NumberedRegion {
 }
 
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
 fn a_sweep_twists_scales_and_follows_rails_through_stations() {
     let square = region(Loop2::polygon(&[Vec2::new(-5.0, -5.0), Vec2::new(5.0, -5.0), Vec2::new(5.0, 5.0), Vec2::new(-5.0, 5.0)]));
     let up = [crate::PathSeg::Line { a: Vec3::ZERO, b: Vec3::new(0.0, 0.0, 40.0) }];
@@ -259,7 +257,7 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
 }
 
 #[test]
-#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty; still so on scx 99a8896eb for a circle hole)"]
+#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty; still so on scx 235922e35 for a circle hole, though the bore no longer twists, PF1705)"]
 fn a_loft_through_holed_sections_keeps_the_hole_and_names_its_walls() {
     let ring = |z: f64| {
         let r = Region2 { outer: Loop2::circle(Vec2::ZERO, 20.0), holes: vec![Loop2::circle(Vec2::ZERO, 12.0)] };
@@ -470,7 +468,6 @@ fn z_cylinders(b: &Body, r: f64) -> usize {
 }
 
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
 fn a_twisted_sweep_builds_circles_about_its_path_as_exact_cylinders() {
     // solidcore#2184: a tube r 2 / 1.5 extruded over z -2..3, joined with a tube r 2.5 / 1.5 swept
     // 1.25 up z with a twist. The twist turns each circle onto itself, so both of the swept tube's
@@ -567,7 +564,7 @@ fn a_profile_beside_the_path_travels_beside_it() {
 }
 
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
+#[ignore = "scx gap: ScxRefuses — scx_make::sweep of the triangle (-22,0) (-18,0) (-22,4) on the x-z plane at y = -15, scaled 1.5 along the line (-20,-15,0)-(-20,15,0) then the quarter arc about (-15,15,0), axis -Z: 'path piece 1's arc of radius 5 mm is too tight: the profile reaches 6.708 mm towards its axis'. 6.708 is 1.5 times the profile's whole reach (4.472); towards the arc's axis it reaches at most 2 x 1.5 = 3 mm (the twisted case builds and its mass is fast now)"]
 fn a_controlled_sweep_takes_a_profile_drawn_part_way_along_its_path_as_its_start() {
     // Twisted, and scaled, along a line and an arc (smooth), and scaled along two lines meeting
     // square (a corner): a triangle drawn half way up the first line is carried back unchanged and
@@ -1164,7 +1161,6 @@ fn closed_path_with_inside_offset_and_out_of_plane_profile_mitres_cleanly() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_make::sweep's SweepFaces leaves out a face of a sweep round a corner into an arc out of the corner's plane"]
 fn non_coplanar_arc_corner_trims_cleanly_along_corner_axis() {
     // An incoming +Y line ending at the origin meets an R10 quarter arc curving down into -Z
     // (out of the XY corner plane, so the arc bends along the corner axis -Z). The entry mitre
