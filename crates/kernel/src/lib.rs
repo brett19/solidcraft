@@ -960,7 +960,7 @@ pub fn guarded() -> bool {
 /// ([`KernelError::Internal`]): the crash-report check (`diagnostics.crash_test`'s kernel mode).
 #[allow(clippy::panic)]
 pub fn crash_test() -> Result<()> {
-    guard("crash test", || panic!("crash test"))
+    guard("crash test", || panic!("crash test: an internal error in the kernel"))
 }
 
 /// Is this thread a Rayon pool thread?

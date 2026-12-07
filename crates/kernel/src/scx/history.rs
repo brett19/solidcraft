@@ -201,6 +201,20 @@ pub(crate) fn of(made: &ScxBody, changes: &Changes, ops: &[&ScxBody]) -> HeldHis
                     }
                 }
             }
+            // An edge merged into this one (a sewn pair) is a source too.
+            for m in changes.edges.merged.iter().filter(|m| m.survivor == *e) {
+                let taken = m.absorbed.iter().map(|&a| Origin::Edge(a)).chain(m.taken.iter().copied());
+                for o in taken {
+                    let (operand, id) = match o {
+                        Origin::Edge(x) => (0, x),
+                        Origin::Operand(op, Entity::Edge(x)) => (op.index(), x),
+                        _ => continue,
+                    };
+                    if let Some(edge) = ops.get(operand).and_then(|b| b.ids().edge_index(id)) {
+                        origins.push(EdgeOrigin::Edge { operand, edge });
+                    }
+                }
+            }
             for k in changes.edges.coincident.iter().filter(|k| k.onto == *e) {
                 if let Some(edge) = ops.get(k.operand.index()).and_then(|b| b.ids().edge_index(k.entity)) {
                     origins.push(EdgeOrigin::Edge { operand: k.operand.index(), edge });

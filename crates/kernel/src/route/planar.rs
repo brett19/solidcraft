@@ -102,10 +102,10 @@ pub fn seg2_of(s: &scx_planar::Segment) -> Option<Seg2> {
     })
 }
 
-/// scx's checked region as SolidCraft's; `None` for a segment [`seg2_of`] does not give.
+/// scx's checked region as SolidCraft's, an ellipse arc as the conic arcs it is made of; `None`
+/// for a segment SolidCraft's profiles do not hold.
 pub fn region2_of(r: &scx_planar::Region) -> Option<Region2> {
-    let lp = |l: &scx_planar::Loop| Some(Loop2 { segs: l.segments().iter().map(seg2_of).collect::<Option<_>>()? });
-    Some(Region2 { outer: lp(r.outer())?, holes: r.holes().iter().map(lp).collect::<Option<_>>()? })
+    crate::prism::loose::region_from(r).ok()
 }
 
 /// `plane` as scx's frame: its origin, its normal `x × y` and its x axis.

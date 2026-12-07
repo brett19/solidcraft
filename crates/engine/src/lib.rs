@@ -6087,3 +6087,4 @@ pub const PLUGIN_DUSK_MANIFEST_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), 
 pub const PLUGIN_PANORAMA_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/docs/plugin-examples/panorama/plugin.json"));
 /// Path for file-based readers of `docs/plugin-examples/panorama/plugin.json`.
 pub const PLUGIN_PANORAMA_MANIFEST_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plugin-examples/panorama/plugin.json");
+

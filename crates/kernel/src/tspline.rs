@@ -10,7 +10,6 @@ use solidcraft_geom::tspline::TSpline;
 
 use crate::body::Body;
 use crate::scx::ScxBody;
-use crate::scx::gaps::{Gap, unported};
 use crate::{KernelError, Result};
 
 /// A T-spline as a surface body (an open shell of NURBS faces whose normals follow
@@ -85,9 +84,9 @@ fn recharted(surface: &NurbsSurface, boundaries: &[Vec<[f64; 2]>], tolerance: f6
     if !tolerance.is_finite() || !(0.0..=1.0).contains(&tolerance) {
         return Err(KernelError::Invalid("the subdivision chart error budget must be finite and 0..1 mm".into()));
     }
-    // A planar net is never recharted.
+    // A planar net is never recharted: its faces move onto the plane.
     if scx_nurbs_surface::planar_chart::PlanarTensor::of(&scx_surface(surface)?, surface.domain()).is_some() {
-        return Ok((body, 0.0));
+        return Ok((on_plane(body, surface)?, 0.0));
     }
     let [[u0, u1], [v0, v1]] = surface.domain();
     let x = |v: solidcraft_values::Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
@@ -105,14 +104,31 @@ fn recharted(surface: &NurbsSurface, boundaries: &[Vec<[f64; 2]>], tolerance: f6
 /// UV map are unchanged: this never fits, composes a pole chart or adds faces.
 pub fn nurbs_region_sheet_with_planar_support(surface: &NurbsSurface, boundaries: &[Vec<[f64; 2]>]) -> Result<Body> {
     let body = nurbs_region_sheet(surface, boundaries)?;
-    if scx_nurbs_surface::planar_chart::PlanarTensor::of(&scx_surface(surface)?, surface.domain()).is_some() {
-        // scx certifies the plane (PlanarTensor) but makes no plane face on the net's trims.
-        return Err(KernelError::from(unported(
-            Gap::Helper,
-            "a planar tensor's trimmed face moved onto its plane (scx_nurbs_surface::planar_chart::PlanarTensor finds the plane; no scx call rebuilds the face on it)",
-        )));
-    }
-    Ok(body)
+    on_plane(body, surface)
+}
+
+/// `body` (a sheet cut from `surface`) with each NURBS face moved onto the plane of
+/// `surface`'s net, its edges kept and its pcurves written again exactly; `body` as it is
+/// when the net is not planar.
+fn on_plane(body: Body, surface: &NurbsSurface) -> Result<Body> {
+    use scx_nurbs_surface::planar_chart::PlanarTensor;
+    let Some(chart) = PlanarTensor::of(&scx_surface(surface)?, surface.domain()) else { return Ok(body) };
+    let (u, v) = (chart.u.as_vec(), chart.v.as_vec());
+    // z = u x v is the net's own normal (v = n x u), so the face keeps its sides.
+    let frame = scx_num::frame::Frame::from_axes(chart.origin, u, u.cross(v)).map_err(|e| fail(format!("planar tensor frame: {e:?}")))?;
+    let plane = scx_surface::Surface::Plane(scx_surface::Plane::new(frame));
+    let brep = body.scx()?;
+    let faces: Vec<_> = brep.faces().filter(|f| matches!(f.surface(), scx_surface::Surface::Nurbs(_))).map(|f| f.id()).collect();
+    let mut draft = brep.edit();
+    let out = crate::scx::with_cx(|cx| -> Result<scx_brep::Brep> {
+        for f in faces {
+            let face = draft.face_mut(f).ok_or_else(|| fail("planar tensor face missing"))?;
+            face.surface = plane.clone();
+            draft.write_pcurves(f, cx.doc).map_err(|e| fail(format!("planar tensor face on its plane: {e:?}")))?;
+        }
+        draft.finish(cx.doc).map(|(b, _)| b).map_err(|e| fail(format!("planar tensor face on its plane: {e:?}")))
+    })?;
+    Ok(Body::of_scx(ScxBody::hold(out)))
 }
 
 /// Trim one tensor surface by closed straight wires in its parameter plane: the first wire the
@@ -320,8 +336,7 @@ mod tests {
     }
 
     /// A planar fitted tensor (a subdivision plane's patch, sheared and tilted, with rational
-    /// weights): its sheets are one face lying on the plane. Moving a planar tensor's trimmed
-    /// face onto its plane is refused by name (scx has no call that rebuilds it there).
+    /// weights): its sheets are one plane face lying on the plane.
     #[test]
     fn fitted_planar_tensor_sheets_lie_on_their_plane() {
         use solidcraft_geom::bspline::HPoint;
@@ -348,14 +363,14 @@ mod tests {
         for (name, body) in [
             ("whole", super::fitted_nurbs_sheet(&surface, 0.0).unwrap().0),
             ("diamond", super::fitted_nurbs_region_sheet(&surface, std::slice::from_ref(&diamond), 0.0).unwrap().0),
+            ("supported", super::nurbs_region_sheet_with_planar_support(&surface, std::slice::from_ref(&diamond)).unwrap()),
         ] {
             assert!(body.is_surface() && body.face_count() == 1, "{name}");
+            assert!(body.scx().unwrap().faces().all(|f| matches!(f.surface(), scx_surface::Surface::Plane(_))), "{name}: not a plane face");
             let mesh = body.mesh(&crate::MeshTolerance::chord(0.01)).unwrap();
             let off = mesh.positions.iter().map(|p| on_plane(*p)).fold(0.0, f64::max);
             assert!(off < 1e-9, "{name}: a point {off} off the plane");
         }
-        let e = super::nurbs_region_sheet_with_planar_support(&surface, &[diamond]).unwrap_err();
-        assert!(e.to_string().contains("unported"), "{e}");
     }
 
     #[test]

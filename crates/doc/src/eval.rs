@@ -451,7 +451,8 @@ impl ModelBody {
     }
 
     fn is_open(&self) -> bool {
-        let open = |b: &Body| if b.is_mesh() { !b.is_closed_mesh() } else { b.is_surface() };
+        // A sheet with no open edge (a closed sweep's torus) is a closed sheet, not an open one.
+        let open = |b: &Body| if b.is_mesh() { !b.is_closed_mesh() } else { b.is_surface() && !matches!(b.open_edge_count(), Ok(0)) };
         match self.surface.get_or_init(|| (self.body.clone(), open(&self.body))) {
             (measured, s) if measured.same(&self.body) => *s,
             // The body was replaced in this cell's holder since: look again.
@@ -16081,7 +16082,9 @@ fn feature_tools_with_constructor(
                         };
                         // Pointing away from the model (sketched on its far face, say): nothing lies that
                         // way, so keep the margined reach instead of refusing valid input.
-                        let magnitude = if !pure_symmetric && !(magnitude > 0.0) {
+                        // A face on the far side can read a hair past it (scx's bounds round), so
+                        // a reach under the model's resolution counts as none.
+                        let magnitude = if !pure_symmetric && !(magnitude > solidcraft_geom::LINEAR_TOL) {
                             through_all_distance(st, &ss.plane, start, &crate::plain(targets))?
                         } else {
                             magnitude
@@ -26792,11 +26795,11 @@ fn eval_feature_kind(
             let bb = if *contents {
                 crate::envelope::contents_bounds(doc, st, f.component)?
             } else {
-                // The bodies' display meshes, as before envelopes: a saved Bounding Solid builds
-                // the same box it always did.
+                // The bodies' exact boxes: scx's display mesh need not reach a curved face's
+                // extremes, so its box falls short of the old one (vertices on the extremes).
                 let mut bb = solidcraft_geom::Aabb3::EMPTY;
                 for b in st.bodies.iter().filter(|b| bodies.is_empty() || bodies.iter().any(|t| *t == b.name)) {
-                    bb = bb.union(&b.mesh().bounds());
+                    bb = bb.union(&b.body.exact_bounds()?);
                 }
                 bb
             };

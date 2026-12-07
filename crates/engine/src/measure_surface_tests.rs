@@ -86,8 +86,14 @@ fn a_flat_face_keeps_its_area() {
     let st = s.model.state();
     let b = st.bodies.first().unwrap();
     let m = b.mesh();
-    let side = m.triangles.iter().zip(&m.tri_face).find(|(_, tf)| **tf as usize == 2).and_then(|(t, _)| m.tri(t)).unwrap()[0];
-    let pick = json!({"type": "face", "body": b.name, "index": 2, "point": side});
+    // Found by where it is: scx numbers the box's faces in its own order.
+    let (face, side) = m
+        .triangles
+        .iter()
+        .zip(&m.tri_face)
+        .find_map(|(t, tf)| m.tri(t).filter(|p| p.iter().all(|p| (p.x - 40.0).abs() < 1e-9)).map(|p| (*tf, p[0])))
+        .unwrap();
+    let pick = json!({"type": "face", "body": b.name, "index": face, "point": side});
     let r = measure(&mut s, vec![pick]);
     assert!(close(&r["items"][0]["area_mm2"], 300.0, 1e-6), "{r}");
 }

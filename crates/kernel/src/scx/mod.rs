@@ -422,12 +422,27 @@ impl HeldKernel for ScxKernel {
     fn boolean(&self, a: &dyn HeldBody, b: &dyn HeldBody, op: BoolOp) -> Option<Result<Option<Arc<dyn HeldBody>>, BackendError>> {
         Some((|| {
             let (a, b) = (ours(a)?, ours(b)?);
-            let op = match op {
-                BoolOp::Union => scx_boolean::BooleanOp::Union,
-                BoolOp::Cut => scx_boolean::BooleanOp::Subtract,
-                BoolOp::Intersect => scx_boolean::BooleanOp::Intersect,
+            let sheet = |x: &ScxBody| !x.body.regions().any(|r| r.is_solid());
+            // scx's Boolean is regularised and drops a sheet's faces: a sheet cut by or
+            // intersected with a solid keeps its pieces outside or inside the solid.
+            let keep_in = match (op, sheet(a), sheet(b)) {
+                (BoolOp::Intersect, true, false) => Some(scx_boolean::Membership::B),
+                (BoolOp::Intersect, false, true) => Some(scx_boolean::Membership::A),
+                (BoolOp::Cut, true, false) => Some(scx_boolean::Membership::NONE),
+                _ => None,
             };
-            let done = with_cx(|cx| scx_boolean::boolean(&a.body, &b.body, op, cx)).map_err(|e| failed("boolean", e))?;
+            let done = if let Some(cell) = keep_in {
+                let pieces = move |x: scx_boolean::Membership, y: scx_boolean::Membership| x == cell && y == cell;
+                let rule = scx_boolean::Rule { solid: &|_: scx_boolean::Membership| false, faces: scx_boolean::Faces::Where(&pieces) };
+                with_cx(|cx| scx_boolean::combine(&a.body, &b.body, &rule, cx)).map_err(|e| failed("boolean", e))?
+            } else {
+                let op = match op {
+                    BoolOp::Union => scx_boolean::BooleanOp::Union,
+                    BoolOp::Cut => scx_boolean::BooleanOp::Subtract,
+                    BoolOp::Intersect => scx_boolean::BooleanOp::Intersect,
+                };
+                with_cx(|cx| scx_boolean::boolean(&a.body, &b.body, op, cx)).map_err(|e| failed("boolean", e))?
+            };
             if done.body.faces().len() == 0 {
                 return Ok(None);
             }

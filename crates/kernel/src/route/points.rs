@@ -122,15 +122,21 @@ fn stored_tolerance(body: &Brep) -> Result<f64, PointsRefused> {
     if allowance.is_finite() { Ok(allowance) } else { Err(PointsRefused("the body's box is not finite".into())) }
 }
 
-/// Whether `point` still lies on face `face` (its index in `body`'s id order), on its surface
-/// and within its trims.
+/// Whether `point` still lies on face `face` (its index in `body`'s id order), within its trims
+/// and within a thousandth of the body's box diagonal of its surface.
 pub fn stored_face(body: &Brep, face: usize, point_at: [f64; 3]) -> Result<bool, PointsRefused> {
     if !finite(&point_at) {
         return Err(not_finite());
     }
     let Some(id) = body.faces().nth(face).map(|f| f.id()) else { return Ok(false) };
     let stop = crate::scx::call_stop();
-    scx_bodyq::face_contains(body, id, point(point_at), &mut budget(), &stop).map_err(|e| PointsRefused(e.to_string()))
+    if scx_bodyq::face_contains(body, id, point(point_at), &mut budget(), &stop).map_err(|e| PointsRefused(e.to_string()))? {
+        return Ok(true);
+    }
+    // A saved pick may sit off a curved face by a mesh chord: the same allowance as an edge.
+    let tolerance = stored_tolerance(body)?;
+    let foot = scx_bodyq::face_uv(body, id, point(point_at), &mut budget(), &stop).map_err(|e| PointsRefused(e.to_string()))?;
+    Ok(foot.gap.mm() <= tolerance && matches!(foot.side, Some(scx_brep::UvSide::Inside | scx_brep::UvSide::Near)))
 }
 
 /// Whether `point` still lies on edge `edge` (its index in `body`'s id order), its distance

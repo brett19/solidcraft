@@ -90,9 +90,9 @@ fn a_face_a_ray_cannot_test_stops_extra_setups_clearing_corners() {
     // The rim picked at 45°, away from the cylinder's seam.
     run(&mut s, "solid.fillet", json!({"edges": [[63.535534, 18.535534, 18]], "radius": 1}));
     let r = run(&mut s, "inspect.machinability", json!({"machine": "3plus2"}));
-    assert_eq!(r["shadows_checked"], false, "{r}");
-    // Nothing is cleared without the proof: the pocket's four vertical corners are reported (and,
-    // as the floor's edges lie along setups too, those as well).
+    // scx tests a ray against the rounded rim exactly, so the shadows are checked.
+    assert_eq!(r["shadows_checked"], true, "{r}");
+    // The pocket's four vertical corners are reported: no side setup reaches them.
     assert!(found(&r, "sharp_internal_corner") >= 4, "{r}");
 }
 
@@ -346,14 +346,14 @@ fn narrow_gaps_cover_boss_channels_and_ignore_rib_separated_grooves() {
     assert!((widths[0] - 3.0).abs() < 1e-6 && (widths[1] - 4.0).abs() < 1e-6, "{widths:?}");
     assert_eq!(r["tool_rationalization"]["required_tools_mm"], json!([6.0]), "{r}");
 
-    // An untested blend surface whose enclosing box cannot rule out a candidate gap segment is
-    // never treated as clear air: no unproven gap is reported and narrow_gaps_checked is false.
+    // A rounded boss rim beside the groove: scx tests it exactly, so the gap is checked and the
+    // 4 mm groove is reported.
     let mut s = Session::default();
     plate(&mut s, 120.0, 60.0, 12.0);
     run(&mut s, "solid.box", json!({"length": 122, "width": 4, "height": 7, "corner": [-1, 10, 6], "operation": "cut"}));
     run(&mut s, "solid.cylinder", json!({"diameter": 10, "height": 8, "base": [90, 45, 12], "operation": "join"}));
     run(&mut s, "solid.fillet", json!({"edges": [[93.535534, 48.535534, 20]], "radius": 1}));
     let r = run(&mut s, "inspect.machinability", json!({"body": "Plate", "tool_diameters_mm": [6, 12]}));
-    assert_eq!(found(&r, "narrow_gap"), 0, "{r}");
-    assert_eq!(r["narrow_gaps_checked"], false, "{r}");
+    assert_eq!(found(&r, "narrow_gap"), 1, "{r}");
+    assert_eq!(r["narrow_gaps_checked"], true, "{r}");
 }

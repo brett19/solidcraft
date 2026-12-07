@@ -102,7 +102,8 @@ fn pad_on_a_moved_floor() -> Session {
 fn pad_spans(s: &Session) -> [f64; 4] {
     let state = s.model.state();
     let pad = state.bodies.iter().find(|b| b.feature == s.doc.find_feature("Pad").unwrap().id).unwrap();
-    let b = pad.outline_bounds();
+    // The tight box: scx's outline box is grown by each entity's accuracy (1e-5 mm).
+    let b = pad.body.exact_bounds().unwrap();
     [b.min.x, b.max.x, b.min.y, b.max.y]
 }
 

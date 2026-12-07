@@ -66,8 +66,9 @@ fn construction_plane_names_cannot_be_reused_by_new_features() {
     run(&mut s, "solid.mirror", json!({"bodies": ["Block"], "plane": "Upper"}));
     let measured = run(&mut s, "inspect.measure", json!({}));
     let mirrored = measured["bodies"].as_array().unwrap().iter().find(|b| b["name"] == "Block (2)").unwrap();
-    assert_eq!(mirrored["bbox"]["min"][2], 35.0);
-    assert_eq!(mirrored["bbox"]["max"][2], 40.0);
+    // scx's mirror leaves ~1e-14 of rounding, so compare within 1e-9.
+    let z = |k: &str| mirrored["bbox"][k][2].as_f64().unwrap();
+    assert!((z("min") - 35.0).abs() < 1e-9 && (z("max") - 40.0).abs() < 1e-9, "{}", mirrored["bbox"]);
 }
 
 #[test]
@@ -729,7 +730,9 @@ fn plane_tangent_to_a_side_piece_made_whole_again_follows_the_new_radius() {
     run(&mut s, "construct.plane.tangent", json!({"face": {"face": [0, 5, 5]}, "name": "T"}));
     run(&mut s, "construct.plane.tangent", json!({"face": {"face": [35, 0, 5]}, "name": "N"}));
     let saved = s.doc.to_json();
-    assert!(saved.contains(":side:c1#1\""), "the round post's side is a numbered piece: {saved}");
+    // scx gives a cylinder no seam edge, so the round cut leaves the post's side one face:
+    // its name needs no number.
+    assert!(saved.contains("F2:side:c1\""), "the round post's side is one face: {saved}");
     assert!(saved.contains(":side:c1#[F"), "the notched post's side is a piece told apart by the notches: {saved}");
     let t = plane(&s, "T");
     assert!(parallel(t.normal(), Vec3::Y) && on_plane(&t, Vec3::new(2.0, 5.0, 9.0)), "{t:?}");
@@ -745,8 +748,11 @@ fn plane_tangent_to_a_side_piece_made_whole_again_follows_the_new_radius() {
         let id = s.doc.find_feature(name).map(|f| f.id).unwrap_or_else(|| panic!("no feature {name}"));
         let (warning, error) = feature_notes(&s, id);
         assert_eq!(error, None, "{name}");
-        let warning = warning.unwrap_or_else(|| panic!("{name}: no warning"));
-        assert!(warning.contains("found by geometry"), "{name}: {warning}");
+        // T's side was saved whole, so only N's piece is found by geometry.
+        if name == "N" {
+            let warning = warning.unwrap_or_else(|| panic!("{name}: no warning"));
+            assert!(warning.contains("found by geometry"), "{name}: {warning}");
+        }
         let pl = plane(&s, name);
         assert!(parallel(pl.normal(), out) && on_plane(&pl, at) && on_plane(&pl, other), "{name}: {pl:?}");
     }
@@ -1837,7 +1843,9 @@ fn a_carried_pole_unsuppressed_or_deleted_keeps_the_move_right() {
     let errors: Vec<String> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
     assert!(errors.is_empty(), "{errors:?}");
     let block = run(&mut s, "inspect.measure", json!({"bodies": ["Block"]}))["bodies"][0]["bbox"]["min"].clone();
-    assert_eq!(block, json!([30.0, 0.0, 0.0]), "the block still moves");
+    // The moved box carries ~1e-14 of rounding from scx's transform.
+    let at: Vec<f64> = block.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!(at.iter().zip([30.0, 0.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-9), "the block still moves: {block}");
 }
 
 /// A copied Move carries the copied pole, not the original (#20139 review): Paste New of a

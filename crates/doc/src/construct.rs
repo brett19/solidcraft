@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use scx_curve::Curve;
 use solidcraft_kernel::datum::DatumRefusal;
 use solidcraft_kernel::{self as kernel, FaceSurface};
-use solidcraft_values::{Plane, Vec3};
+use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::eval::{ModelBody, ModelState};
 use crate::expr::{Kind, Value};
@@ -1509,14 +1509,27 @@ fn curve_pieces(ctx: &Ctx, g: &GeoRef) -> Result<Vec<(Curve, [f64; 2])>> {
 /// Where a curve crosses or touches a plane, when it does so at one point only.
 fn curve_plane(pieces: &[(Curve, [f64; 2])], p: &Plane) -> Result<Vec3> {
     let failed = |e: kernel::curves::CurveRefused| bad(e.to_string());
+    // scx gives a curve touching the plane as a stretch within its zone of it (a circle of
+    // radius 5 stays within 1e-5 mm of a tangent plane over 0.02 mm): a stretch that short
+    // is a touch, at its middle.
+    const TOUCH_MM: f64 = 0.05;
+    let mut touches: Vec<Vec2> = Vec::new();
     for (curve, interval) in pieces {
         match kernel::curves::plane_section(curve, *interval, p).map_err(failed)? {
-            kernel::curves::PlaneSection::Meets { in_plane, .. } if in_plane.is_empty() => {}
+            kernel::curves::PlaneSection::Meets { in_plane, .. } if in_plane.iter().all(|part| part.ends[0].dist(part.ends[1]) <= TOUCH_MM) => {
+                touches.extend(in_plane.iter().map(|part| p.to_local((part.ends[0] + part.ends[1]) * 0.5)));
+            }
             _ => return Err(bad("the curve lies in the plane, or part of it does")),
         }
     }
     let refs: Vec<_> = pieces.iter().map(|(curve, interval)| (curve, *interval)).collect();
-    match kernel::curves::piece_plane_crossings(&refs, p).map_err(failed)?.as_slice() {
+    let mut crossings = kernel::curves::piece_plane_crossings(&refs, p).map_err(failed)?;
+    for t in touches {
+        if crossings.iter().all(|q| q.dist(t) > TOUCH_MM) {
+            crossings.push(t);
+        }
+    }
+    match crossings.as_slice() {
         [q] => Ok(p.to_world(*q)),
         [] => Err(bad("the curve does not cross the plane")),
         _ => Err(bad("the curve crosses the plane more than once")),

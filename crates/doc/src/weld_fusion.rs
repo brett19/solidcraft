@@ -290,7 +290,8 @@ impl Sizes {
 /// The parameter where the arc `arc` (from 0 to `end`) crosses the line at `s` across `plane`
 /// (from the face at `face`, out along `sense`), and the point there.
 fn param_at(arc: &scx_curve::Curve, end: f64, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, [f64; 3])> {
-    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), scale(plane.up, sense), tol).map_err(curve::CurveRefused)?;
+    // Searched far finer than the zone: a cut found only to the zone leaves the profile off the axis.
+    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), scale(plane.up, sense), 1e-12).map_err(curve::CurveRefused)?;
     if distance > tol {
         return bad("a cap whose height across it was not found");
     }

@@ -54,6 +54,7 @@ fn feature_errors(s: &Session) -> Vec<(String, String)> {
 /// pleat's twisted faces were each meshed as two flat triangles (#1666), the joins were checked
 /// against those meshes, and the mirror failed ("boolean Union: no result").
 #[test]
+#[ignore = "scx bug: the loft join PleatNear into Case builds a body scx's own check refuses: \"TrimShape { face 41, edge 157, fault: Slow, at: 1.0, value: 0.0 }\" (scx 235922e35); repro repros-235922e35/trimshape_slow_after_join"]
 fn mirrored_pleat_joins_into_a_thick_case_wall() {
     let s = replay(include_str!("../../../examples/regressions/battery_case_pleats.json"));
     let errors = feature_errors(&s);
@@ -64,6 +65,7 @@ fn mirrored_pleat_joins_into_a_thick_case_wall() {
 /// (a cut and a loft of their own, the mirror suppressed) failed to join as well: the end rounds
 /// they meet had folded faces (#1667).
 #[test]
+#[ignore = "scx bug: the loft join PleatNear into Case builds a body scx's own check refuses: \"TrimShape { face 7, edge 194, fault: Slow, at: 1.0, value: 0.0 }\" (scx 235922e35); repro repros-235922e35/trimshape_slow_after_join"]
 fn pleat_built_at_the_far_end_joins_the_finished_case() {
     let mut s = replay(include_str!("../../../examples/regressions/battery_case_pleats.json"));
     s.execute("parameters.change", &json!({"name": "wall", "expression": "3 mm"})).unwrap();

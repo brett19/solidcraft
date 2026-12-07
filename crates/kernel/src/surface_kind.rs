@@ -19,7 +19,6 @@ use solidcraft_geom::prelude::*;
 use solidcraft_kernel_api::HeldSurface;
 use solidcraft_values::Vec3;
 
-use crate::scx::gaps::{Gap, unported};
 use crate::{Body, KernelError, Result};
 
 /// A face's analytic surface.
@@ -421,8 +420,8 @@ pub fn axial_face_section(b: &Body, face: usize, plane: &solidcraft_values::Plan
 ///
 /// # Errors
 ///
-/// As [`axial_face_section`]; a plane face whose normal lies in `plane` (a pipe's land, a square
-/// end) is refused, as scx sections only surfaces of revolution.
+/// As [`axial_face_section`]. A plane face whose normal lies in `plane` (a pipe's land, a square
+/// end) is cut along the line the planes share.
 pub fn revolved_face_section(b: &Body, face: usize, plane: &solidcraft_values::Plane) -> Result<Option<Vec<AxialPiece>>> {
     if b.is_mesh() {
         return Ok(None);
@@ -441,7 +440,7 @@ pub fn revolved_face_section(b: &Body, face: usize, plane: &solidcraft_values::P
         let n = plane.normal();
         let lean = p.frame().z().as_vec().dot(xv(n)) / n.len().max(f64::MIN_POSITIVE);
         if lean.abs() * b.size().max(1.0) <= tol {
-            return Err(KernelError::from(unported(Gap::Queries, "the section of a plane face square to the sketch plane")));
+            return plane_face_section(b, face, f, p, plane, res).map(Some);
         }
         return Ok(None);
     }
@@ -465,6 +464,55 @@ pub fn revolved_face_section(b: &Body, face: usize, plane: &solidcraft_values::P
         Err(scx_surface::AxialError::OnFace(e)) => Err(e),
         Err(e) => Err(KernelError::Failed(format!("the section of face {face} by the sketch plane: {e}"))),
     }
+}
+
+/// The section of plane face `f` (face `face` of `b`, on `p`) by `plane`, square to it: the line
+/// the two planes share, cut where the face's edges cross `plane` and kept where it lies on the
+/// face. Empty when the plane misses the face.
+fn plane_face_section(
+    b: &Body,
+    face: usize,
+    f: scx_brep::Face<'_>,
+    p: &scx_surface::Plane,
+    plane: &solidcraft_values::Plane,
+    res: Resolution,
+) -> Result<Vec<AxialPiece>> {
+    let tol = res.zone().mm();
+    let Some(frame) = frame_of(plane) else {
+        return Ok(Vec::new());
+    };
+    let nf = p.frame().z().as_vec();
+    let ns = frame.z().as_vec();
+    let along = nf.cross(ns);
+    let len2 = along.length_squared();
+    if !(len2.is_finite() && len2 > 0.0) {
+        return Ok(Vec::new());
+    }
+    // A point on both planes: the one nearest the origin along `along`.
+    let (d1, d2) = (nf.dot(p.frame().origin() - Point3::ORIGIN), ns.dot(frame.origin() - Point3::ORIGIN));
+    let base = Point3::ORIGIN + (ns.cross(along) * d1 + along.cross(nf) * d2) * (1.0 / len2);
+    let unit = along * (1.0 / len2.sqrt());
+    let section = scx_surface::Plane::new(frame);
+    let mut ts: Vec<f64> = plane_cuts(f, &section, res)?.into_iter().map(|c| (c - base).dot(unit)).filter(|t| t.is_finite()).collect();
+    ts.sort_by(f64::total_cmp);
+    ts.dedup_by(|a, b| (*a - *b).abs() <= tol);
+    let at = |t: f64| base + unit * t;
+    let mut out: Vec<AxialPiece> = Vec::new();
+    for w in ts.windows(2) {
+        let &[t0, t1] = w else { continue };
+        if b.point_lies_on_face(face, of_p(at(0.5 * (t0 + t1))), tol)?.is_none() {
+            continue;
+        }
+        // A stretch that follows the last kept one joins it.
+        if let Some(AxialPiece::Line { end, .. }) = out.last_mut()
+            && end.distance(at(t0)) <= tol
+        {
+            *end = at(t1);
+            continue;
+        }
+        out.push(AxialPiece::Line { start: at(t0), end: at(t1) });
+    }
+    Ok(out)
 }
 
 /// Where the edges of `f` cross `section`.

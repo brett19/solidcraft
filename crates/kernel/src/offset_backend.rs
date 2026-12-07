@@ -256,8 +256,23 @@ pub(crate) fn thicken(b: &Body, thickness: f64, symmetric: bool) -> Result<Body>
     } else {
         Thicken::In(Length::from_mm(-thickness))
     };
-    let done = with_cx(|cx| scx_offset::thicken(b.scx()?, how, Join::Extend, cx).map_err(|e| refused("thicken", Some(thickness.abs()), e)))?;
+    let mut done = with_cx(|cx| scx_offset::thicken(b.scx()?, how, Join::Extend, cx).map_err(|e| refused("thicken", Some(thickness.abs()), e)))?;
+    if symmetric {
+        both_skins_offset(&mut done.changes);
+    }
     result(b, done)
+}
+
+/// A symmetric thicken's new skin, made by scx as a copy of a sheet face, as that face's offset;
+/// the other skin keeps the sheet face's id, as solidcore's history had it (one skin the face's
+/// offset, the other the face itself, #16784).
+fn both_skins_offset(changes: &mut scx_brep::Changes) {
+    use scx_brep::{Entity, Origin, Origins};
+    for (_, origins) in changes.faces.created.iter_mut() {
+        if let [Origin::Face(g)] = origins.as_slice() {
+            *origins = Origins::new(vec![Origin::Offset(Entity::Face(*g))]);
+        }
+    }
 }
 
 /// [`crate::offset_solid`] on scx: the closed solid `b` grown by `distance` along its faces'

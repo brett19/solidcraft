@@ -697,14 +697,25 @@ impl Dish {
     }
 }
 
-/// The parameter and height where the profile arc `arc` crosses the line at radius `rho`, found from
-/// the face at `face` out along `sense`; the arc runs from 0 to `end`.
+/// The parameter and height where the profile arc `arc` crosses the line at radius `rho`, on the
+/// face at `face` side; the arc runs from 0 to `end`. The arc's circle has its centre on the axis,
+/// so both are closed form (a search to the zone tolerance left the profile up to 1e-5 mm off).
 fn where_at(arc: &scx_curve::Curve, end: f64, rho: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
-    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, [rho, 0.0, face], [0.0, 0.0, sense], tol).map_err(curve::CurveRefused)?;
-    if distance > tol {
+    let _ = (face, sense);
+    let scx_curve::Curve::Circle(c) = arc else {
+        return bad("a dish whose arc is not a circle");
+    };
+    let (o, r) = (c.frame().origin(), c.radius().mm());
+    if o.x.abs() > tol || o.y.abs() > tol || !(0.0..=r).contains(&rho) {
         return bad("a dish whose height at a zone's radius was not found");
     }
-    Ok((t, point[2]))
+    // The arc crosses the axis at its middle: that side of the centre.
+    let side = if arc.point(end / 2.0).z >= o.z { 1.0 } else { -1.0 };
+    let z = o.z + side * (r * r - rho * rho).max(0.0).sqrt();
+    let Some(t) = crate::scx_values::arc_end(arc, [rho, 0.0, z]) else {
+        return bad("a dish whose height at a zone's radius was not found");
+    };
+    Ok((t.min(end), z))
 }
 
 /// The line from `a` to `b`, each `(ρ, z)` in the profile plane (local XZ).

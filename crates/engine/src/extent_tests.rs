@@ -794,7 +794,9 @@ fn join_up_to_a_cylinder_from_a_face_it_cuts_adds_the_sliver_between() {
         run(&mut s, "sketch.finish", json!({}));
         let volume = |s: &Session| s.model.state().body("Body1").and_then(|b| b.body.volume_at(1e-4)).unwrap_or(f64::NAN);
         let before = volume(&s);
-        assert_eq!(topology(&s), (1, 8, 18, 12, 1), "profile {profile}: before the join");
+        // scx has no seam edges on these cylinders: one face, three edges and two vertices
+        // fewer than the 8, 18, 12 above.
+        assert_eq!(topology(&s), (1, 7, 15, 10, 1), "profile {profile}: before the join");
         assert!(!touch(&s, 1.) && !touch(&s, -1.), "profile {profile}: no vertex where the walls touch yet");
         let to = [-14.931150677683434, -78.64377441378278, -0.7504228399786044];
         let r = s.execute("solid.extrude", &json!({"to": to, "direction": "positive", "operation": "join", "profiles": [profile]}));
@@ -1755,7 +1757,8 @@ fn extend_the_to_face_refuses_where_the_surface_never_meets_the_profile() {
 #[test]
 fn extend_the_to_face_refuses_a_profile_wider_than_the_cylinder_across_it() {
     let (_, r) = bar_and_post([[-4.0, -12.0], [4.0, 12.0]], json!({"extend_to_face": true}));
-    assert!(r.expect_err("refused").to_string().contains("does not meet the whole profile"));
+    let err = r.expect_err("refused").to_string();
+    assert!(err.contains("does not meet the whole profile"), "{err}");
 }
 
 /// a torus (a half ring of tube radius 2, its centre circle 8 from the axis and 8 below the
@@ -1776,13 +1779,16 @@ fn extend_the_to_face_ends_a_profile_past_a_half_torus_on_the_whole_torus() {
     run(&mut s, "sketch.finish", json!({}));
     let at = |y: f64| json!({"sketch": "SketchR", "exact_regions": true, "direction": "negative", "to": [8, y, -6], "body_name": "Post"});
     // Pick the face on whichever side of y 0 the half ring is.
-    let mut made = None;
+    let mut made = Err(String::new());
     for y in [0.5, -0.5] {
         let mut p = at(y);
         p["extend_to_face"] = json!(true);
-        if let Ok(v) = s.execute("solid.extrude", &p) {
-            made = Some(v);
-            break;
+        match s.execute("solid.extrude", &p) {
+            Ok(v) => {
+                made = Ok(v);
+                break;
+            }
+            Err(e) => made = Err(format!("{}{y}: {e}; ", made.err().unwrap_or_default())),
         }
     }
     made.expect("extended");

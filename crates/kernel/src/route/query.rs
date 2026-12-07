@@ -189,7 +189,20 @@ impl<'a> Query<'a> {
     #[must_use]
     pub fn face_normal(&self, f: usize, uv: [f64; 2]) -> Option<Vec3> {
         let (b, id) = self.face(f)?;
-        let n = scx_bodyq::outward_normal(b, id, Point2::new(uv[0], uv[1])).ok()??;
+        let uv = Point2::new(uv[0], uv[1]);
+        let n = match scx_bodyq::outward_normal(b, id, uv) {
+            // A sheet's face has air on both sides: its normal is its surface's own, its front
+            // (as scx_bodyq::face_normal_at reads a sheet). A face solid on both sides has none.
+            Err(scx_bodyq::BodyqError::Refused(scx_bodyq::BodyqRefusal::NoMaterialSide { .. })) => {
+                let face = b.face(id)?;
+                let solid = |side| face.shell(side).region().is_solid();
+                if solid(scx_brep::FaceSide::Front) || solid(scx_brep::FaceSide::Back) {
+                    return None;
+                }
+                face.surface().normal(uv, [scx_nurbs::Approach::Above; 2])?.as_vec()
+            }
+            out => out.ok()??,
+        };
         let len = n.length();
         (len.is_finite() && len > 0.0).then(|| d3(n / len))
     }

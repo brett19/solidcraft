@@ -95,12 +95,13 @@ fn loft_in_a_moved_component_keeps_a_section_of_another_component_in_place() {
     run(&mut s, "occurrence.move", json!({"occurrence": "B", "translate": [-25, 10, 0]}));
     run(&mut s, "component.activate", json!({"component": "B"}));
     run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Rect"}, {"sketch": "Circ"}], "body_name": "Duct"}));
-    let b = s.world_state().unwrap().body("Duct").unwrap().mesh().bounds();
+    // Exact bounds: scx's display mesh need not have a vertex at the circle's extremes.
+    let b = s.world_state().unwrap().body("Duct").unwrap().body.exact_bounds().unwrap();
     let near = |a: f64, e: f64| (a - e).abs() < 1e-6;
     assert!(near(b.min.x, 0.0) && near(b.max.x, 75.0), "the circle stays at x 0, the rectangle moves to x 75: {b:?}");
     // Moving A afterwards takes its section along.
     run(&mut s, "occurrence.move", json!({"occurrence": "A", "translate": [0, 0, 10]}));
-    let b = s.world_state().unwrap().body("Duct").unwrap().mesh().bounds();
+    let b = s.world_state().unwrap().body("Duct").unwrap().body.exact_bounds().unwrap();
     assert!(near(b.min.x, 0.0) && near(b.max.x, 75.0) && near(b.max.z, 30.0), "the circle follows A up: {b:?}");
 
     // A loft to a point of another component: the apex is where that component shows it.
@@ -511,7 +512,7 @@ fn revolve_from_root_sketch_with_qualified_axis_moves_with_component() {
     run(&mut s, "component.activate", json!({"component": 0}));
     run(&mut s, "occurrence.move", json!({"occurrence": ring_occ, "translate": [0, 0, 10]}));
 
-    let b = s.world_state().unwrap().body("RingBody").unwrap().mesh().bounds();
+    let b = s.world_state().unwrap().body("RingBody").unwrap().body.exact_bounds().unwrap();
     let near = |a: f64, e: f64| (a - e).abs() < 1e-3;
     assert!(
         near(b.min.x, -20.0) && near(b.max.x, 20.0) && near(b.min.y, 0.0) && near(b.max.y, 10.0) && near(b.min.z, -10.0) && near(b.max.z, 30.0),
@@ -603,7 +604,7 @@ fn primitive_axis_letter_and_vector_agree_in_turned_component() {
         run(&mut s, "component.create", json!({"name": "A", "grounded": false, "activate": true}));
         run(&mut s, "occurrence.move", json!({"occurrence": "A:1", "to_matrix": [0, -1, 0, 100, 1, 0, 0, 0, 0, 0, 1, 0]}));
         run(&mut s, "solid.cylinder", json!({"diameter": "20 mm", "height": "50 mm", "base": [10, 0, 0], "axis": axis, "body_name": "Cyl"}));
-        s.world_state().unwrap().body("Cyl").unwrap().mesh().bounds()
+        s.world_state().unwrap().body("Cyl").unwrap().body.exact_bounds().unwrap()
     };
     let by_letter = cylinder_bounds(json!("Y"));
     let by_vector = cylinder_bounds(json!([0, 1, 0]));
@@ -630,7 +631,7 @@ fn primitive_axis_letter_and_vector_agree_in_turned_component() {
             "solid.cone",
             json!({"radius": "10 mm", "top_radius": "5 mm", "height": "50 mm", "base": [10, 0, 0], "axis": axis, "body_name": "Cone"}),
         );
-        s.world_state().unwrap().body("Cone").unwrap().mesh().bounds()
+        s.world_state().unwrap().body("Cone").unwrap().body.exact_bounds().unwrap()
     };
     let cone_letter = cone_bounds(json!("Y"));
     let cone_vector = cone_bounds(json!([0, 1, 0]));

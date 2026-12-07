@@ -194,6 +194,14 @@ fn trim_mesh(mesh: &mut Mesh, share: bool) -> Option<(usize, SharedEdges)> {
     mesh.seams = Vec::new();
     mesh.smooth_edges = Vec::new();
     mesh.sharp_edges = Vec::new();
+    // A fresh tessellation can carry spare capacity a cached one does not: drop it, so the
+    // budget counts the same bytes for the same mesh.
+    mesh.positions.shrink_to_fit();
+    mesh.normals.shrink_to_fit();
+    mesh.triangles.shrink_to_fit();
+    mesh.tri_face.shrink_to_fit();
+    mesh.edges.shrink_to_fit();
+    mesh.edges.iter_mut().for_each(Vec::shrink_to_fit);
     let adjacency = std::mem::take(&mut mesh.edge_faces);
     (share && adjacency.len() == mesh.edges.len()).then(|| {
         let bytes = adjacency_bytes(&adjacency);

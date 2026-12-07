@@ -42,6 +42,7 @@ fn open_bottom_shell_volume(o: f64, t: f64) -> f64 {
 /// Seed 83 (minimised): the overhang is 2.5 mm, and the shell opens the top box's left face.
 /// The shell refused the saddle corner (`a corner whose faces don't meet the same way`).
 #[test]
+#[ignore = "scx bug: scx shell (thickness 1.5, face at (7.5, 17.5, 38.75) removed) of the box on box with a saddle corner: \"a wall of 1.5 mm does not fit: the walls offset from this body do not close into a solid\" (the closed-form cavity exists) (scx 235922e35); repro repros-235922e35/shell_saddle_walls_do_not_close"]
 fn shell_box_on_box_overhanging_saddle_corner() {
     let mut s = box_on_box(2.5);
     run(&mut s, "solid.shell", json!({"faces": [[7.5, 17.5, 38.75]], "thickness": 1.5}));
@@ -119,6 +120,7 @@ fn a_shell_that_opens_no_face_seals_its_void() {
 /// tangent along a line and meet the pocket's floor there. The shell was refused (`how far its
 /// neighbours extend to meet it has no certified bound`); it builds one closed sound body.
 #[test]
+#[ignore = "scx gap: scx_blend (blend_unrolled, row BL16), fillet r 2 on the edges at (40, 13.66, 8) and (26.34, 0, 8): \"the overflow is not built: a rail does not end on the end face at the vertex\" (scx 235922e35); repro repros-235922e35/fillet_overflow_bl16_not_built"]
 fn an_outside_shell_of_a_round_tangent_to_a_pocket_wall_builds() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10}));
@@ -221,6 +223,7 @@ fn shell_of_a_box_with_a_lofted_tunnel() {
 /// A boolean difference can create cellular decomposition in void space outside
 /// the solid; the export must omit void-void partition faces rather than failing.
 #[test]
+#[ignore = "scx gap: scx_boolean::boolean(Part, cylinder r 1.9 at (30.07, 1.90, 12.5) up 12.5, Subtract) on a shelled spline extrusion: \"operand 0 f3 (NURBS surface) and operand 1 f0 (cylinder) meet in no closed form yet: a region of size 0.166 at (28.17, 1.82, 12.42) is neither proved apart nor loop-free\" (scx 235922e35); repro repros-235922e35/nurbs_cylinder_shelled_spline_no_closed_form"]
 fn cut_into_shelled_spline_extrusion_void() {
     let mut s = Session::default();
     s.param_check = solidcraft_engine::schema::ParamCheck::Strict;

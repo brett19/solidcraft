@@ -1955,7 +1955,9 @@ fn bounded_shape(shape: CollisionShape, lo: Vec3, hi: Vec3) -> Option<CollisionG
                 (size.y.max(size.z), size.x, at(Vec3::Y, Vec3::Z, Vec3::X)),
                 (size.z.max(size.x), size.y, at(Vec3::Z, Vec3::X, Vec3::Y)),
             ];
-            let (width, length, origin) = along.into_iter().min_by(|a, b| (a.0 * a.0 * a.1).total_cmp(&(b.0 * b.0 * b.1)))?;
+            // A tie within the box's rounding (the exact box carries some) keeps the first.
+            let volume = |a: &(f64, f64, Mat)| a.0 * a.0 * a.1;
+            let (width, length, origin) = along.into_iter().reduce(|best, next| if volume(&next) < volume(&best) * (1.0 - 1e-9) { next } else { best })?;
             CollisionGeom::Cylinder { origin, radius: (width / 2.0).max(MIN_SHAPE), length: length.max(MIN_SHAPE) }
         }
         _ => CollisionGeom::Sphere { origin: at(Vec3::X, Vec3::Y, Vec3::Z), radius: (size.x.max(size.y).max(size.z) / 2.0).max(MIN_SHAPE) },

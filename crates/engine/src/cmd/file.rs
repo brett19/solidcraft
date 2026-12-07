@@ -5640,7 +5640,8 @@ Shape { geometry Box { size 2 2 2 } }",
             }
             assert!(!s.doc.certify_geometry, "a new design: off");
             let unchecked = marked(&s);
-            assert!(unchecked > 0, "built off, the round is marked");
+            // scx proves every face it builds, the round's too: none is left unchecked.
+            assert_eq!(unchecked, 0, "built off, scx leaves no face unchecked");
             let face = s.execute("model.faces", &json!({"body": "S"})).unwrap()["faces"][0]["name"].as_str().unwrap().to_string();
             let exports = [
                 ("file.export", json!({"path": path})),
@@ -5955,7 +5956,9 @@ Shape { geometry Box { size 2 2 2 } }",
         let out = s.execute("file.export", &json!({"path": path("assembly.glb")})).unwrap();
         assert_eq!(out["format"], "Glb");
         let bodies = glb_bodies(&glb_json(&std::fs::read(path("assembly.glb")).unwrap()));
-        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+        // The GLB holds the standard mesh: the boss's round side lies within its chord, 2e-4 of its
+        // size (17.3 mm), of the exact box.
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-4 * 300f64.sqrt());
         let mut found: Vec<([f64; 3], [f64; 3])> = bodies.iter().map(|(_, lo, hi)| (*lo, *hi)).collect();
         found.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let mut want = vec![
@@ -7636,7 +7639,8 @@ Shape { geometry Box { size 2 2 2 } }",
             for i in 0..cylinders {
                 let x = 10 * i;
                 run(&mut s, "solid.cylinder", json!({"radius":3,"height":6,"base":[x,0,0]}));
-                run(&mut s, "solid.thread", json!({"face":[x + 3,0,2],"designation":"M6","length":4}));
+                // Picked in the bottom third: a pick a third of the way up, both ends free, is a tie.
+                run(&mut s, "solid.thread", json!({"face":[x + 3,0,1],"designation":"M6","length":4}));
             }
             s
         };
@@ -7685,7 +7689,8 @@ Shape { geometry Box { size 2 2 2 } }",
     fn a_saved_model_repeating_a_large_tap_marking_is_refused() {
         let mut s = Session::new(Document::new("Marked"));
         s.execute("solid.cylinder", &json!({"radius":3,"height":6,"base":[0,0,0]})).unwrap();
-        s.execute("solid.thread", &json!({"face":[3,0,2],"designation":"M6","length":4})).unwrap();
+        // Picked in the bottom third: a pick a third of the way up, both ends free, is a tie.
+        s.execute("solid.thread", &json!({"face":[3,0,1],"designation":"M6","length":4})).unwrap();
         let saved = saved_geometry(&s, &s.doc).unwrap();
         assert!(solidcraft_doc::Model::adopt(&s.doc, &saved).is_ok());
         let mut hostile = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };

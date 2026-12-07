@@ -1424,8 +1424,10 @@ fn a_box_shape_writes_a_metre_primitive_with_its_origin() {
     let mut s = two_cubes();
     run(&mut s, "body.collision", json!({"component": "B", "shape": "box"}));
     let p = package(&s);
-    assert!(p.xml.contains(r#"<box size="0.01 0.01 0.01"/>"#), "{}", p.xml);
-    let [CollisionGeom::Box { origin, .. }] = collisions_of(&p, "B") else { panic!("{}", p.xml) };
+    assert!(p.xml.contains(r#"<box size="0.01"#), "{}", p.xml);
+    let [CollisionGeom::Box { origin, size }] = collisions_of(&p, "B") else { panic!("{}", p.xml) };
+    // The box is the body's exact box, read to scx's rounding (1e-14 mm here).
+    assert!([size.x, size.y, size.z].iter().all(|s| (s - 10.0).abs() < 1e-9), "{size:?}");
     // The cube at x 20..30, y 0..10, z 0..10 is centred at (25, 5, 5).
     let link = frame_of(&p, &s, "B");
     let at = mat_mul(&link, origin);

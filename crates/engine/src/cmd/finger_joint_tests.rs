@@ -712,3 +712,4 @@ fn finger_joint_leaves_both_bodies_intact_when_it_cannot_apply() {
         assert_eq!((volume(&s, "A"), volume(&s, "B")), (before_a, before_b));
     }
 }
+

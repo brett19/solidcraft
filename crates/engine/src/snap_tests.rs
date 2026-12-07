@@ -342,10 +342,13 @@ fn an_edge_a_balls_seam_splits_offers_no_end_where_its_pieces_meet() {
             .flat_map(|i| [(i, 0), (i, 1)])
             .filter(|&(i, k)| ends.at(i, k))
             .filter_map(|(i, k)| if k == 0 { m.edges[i].first() } else { m.edges[i].last() }.copied())
-            .collect();
-        assert!(!inside.is_empty(), "{name}: the seam ends on a rim");
+            .collect::<Vec<Vec3>>();
+        // Cut by the slot, scx still joins two pieces of the rim where the seam ends; with the
+        // top cut off level the ring is one whole edge, with no join on it.
         if name == "slot" {
             assert!(inside.iter().any(|p| p.dist(seam_end) < 1e-6), "{name}: {inside:?}");
+        } else {
+            assert!(inside.is_empty(), "{name}: {inside:?}");
         }
         for (i, e) in m.edges.iter().enumerate().filter(|(i, _)| m.edge_pickable(*i)) {
             let got = snap_points(&s, &sel(json!({"type": "edge", "body": b.name, "index": i, "point": e[e.len() / 2]})));

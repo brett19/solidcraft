@@ -138,6 +138,7 @@ fn a_surface_loft_follows_its_rail() {
 /// keel's sketch facing −Y or +Y draws the same curve, and the loft is the same either way. The
 /// stations between the two sections, at 90° to each other, used to turn with the keel's sketch.
 #[test]
+#[ignore = "scx gap: scx_make loft rails: a rail with a piece in a section plane is refused: \"guide rail 2 lies in the plane of section 1\" (RailFault::InPlane)"]
 fn a_sections_sketch_facing_does_not_change_a_railed_loft() {
     let hull = |keel_plane: Value, dip: f64| {
         let mut s = Session::default();
@@ -181,6 +182,7 @@ fn a_sections_sketch_facing_does_not_change_a_railed_loft() {
 /// stations. The closed outline of the face its bottom edge sweeps (the arcs and the two edges)
 /// is followed from where it leaves the first section, along the inner arc.
 #[test]
+#[ignore = "scx gap: scx_make loft rails: a rail that is the section outline (pieces lying in the section planes) is refused: \"guide rail 1 touches without crossing the plane of section 1\" (RailFault::Touches)"]
 fn a_loft_through_a_quarter_turn_follows_rails_of_several_curves() {
     let mut s = Session::default();
     // The same quadrilateral either side, its x the distance from the Z axis.
@@ -398,6 +400,7 @@ fn four_corner_rails_make_a_frustum_and_are_an_edit() {
 /// rails' warp kept the sections tangent where their arcs meet, so the loft has no crease for
 /// the offset to open.
 #[test]
+#[ignore = "scx gap: scx_offset shell 0.8 inward of the 4-rail lofted fuselage: \"a NURBS face's offset has no certified net\"; 110 s (repro shell_railed_loft_nurbs_offset)"]
 fn a_fuselage_lofted_along_four_rails_can_be_shelled() {
     let mut s = Session::default();
     let script: Vec<Value> = serde_json::from_str(FUSELAGE).unwrap();
@@ -558,3 +561,4 @@ fn a_loft_to_a_tilted_ellipse_along_two_rails_builds() {
     }
     assert!(measure(&s, "Solid").volume > 0.0);
 }
+

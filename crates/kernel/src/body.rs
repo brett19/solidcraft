@@ -1565,13 +1565,21 @@ impl Body {
             b
         } else {
             let body = self.scx()?;
-            let got = crate::scx::with_cx(|cx| scx_bodyq::tight_body_box(body, cx)).map_err(|e| bodyq_error("exact bounds", e))?;
-            // scx grows the box by the body's resolution: taken off, it still holds the body.
-            let zone = body.resolution().zone().mm();
-            let (lo, hi) = (sp(got.min()), sp(got.max()));
-            let z = Vec3::new(zone, zone, zone);
-            let (lo2, hi2) = (lo + z, hi - z);
-            if lo2.x <= hi2.x && lo2.y <= hi2.y && lo2.z <= hi2.z { Aabb3 { min: lo2, max: hi2 } } else { Aabb3 { min: lo, max: hi } }
+            let got = crate::scx::with_cx(|cx| scx_bodyq::tight_body_boxes(body, cx)).map_err(|e| bodyq_error("exact bounds", e))?;
+            // The box of the values scx reached on the body (within its search tolerance, a
+            // thousandth of the zone): its certified box is grown by the zone and by each
+            // entity's accuracy, up to 1e-6 mm past a cope's curved face.
+            let (lo, hi) = (sp(got.inner.min()), sp(got.inner.max()));
+            if lo.is_finite() && hi.is_finite() && lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z {
+                Aabb3 { min: lo, max: hi }
+            } else {
+                // No value reached: the certified box less the zone it is grown by.
+                let zone = body.resolution().zone().mm();
+                let (lo, hi) = (sp(got.outer.min()), sp(got.outer.max()));
+                let z = Vec3::new(zone, zone, zone);
+                let (lo2, hi2) = (lo + z, hi - z);
+                if lo2.x <= hi2.x && lo2.y <= hi2.y && lo2.z <= hi2.z { Aabb3 { min: lo2, max: hi2 } } else { Aabb3 { min: lo, max: hi } }
+            }
         };
         *slot = Some(b);
         Ok(b)
@@ -1975,7 +1983,21 @@ impl Body {
         let none = || vec![None; indices.len()];
         let (Ok(body), Some(frame)) = (self.scx(), Self::frame_of(plane)) else { return none() };
         let Ok(edges) = indices.iter().map(|&i| self.edge_id(i)).collect::<Result<Vec<_>>>() else { return none() };
-        crate::scx::with_cx(|cx| scx_bodyq::project_edges(body, &frame, &edges, cx)).unwrap_or_else(|e| {
+        // Only an edge in a parallel plane is read (a drawing must not measure a flattened
+        // image), or a cylinder's free-form rim read along its axis.
+        let read = crate::scx::with_cx(|cx| {
+            let mut out = Vec::with_capacity(edges.len());
+            for &e in &edges {
+                if scx_bodyq::edge_has_parallel_projection(body, e, &frame, cx)? {
+                    out.push(scx_bodyq::project_edges(body, &frame, &[e], cx)?.pop().flatten());
+                } else {
+                    let rim = scx_bodyq::cylinder_edge_projection(body, e, &frame);
+                    out.push(rim.map(|segs| segs.into_iter().map(scx_planar::SketchPiece::Seg).collect()));
+                }
+            }
+            Ok::<_, scx_planar::SketchProjectionError>(out)
+        });
+        read.unwrap_or_else(|e| {
             log::warn!("planar edges: {e:?}");
             none()
         })
@@ -1993,7 +2015,8 @@ impl Body {
     }
 
     /// Edge `edge` projected onto `plane` and classified into sketch geometry
-    /// (`scx_bodyq::projected_edge`), each image within `max_coord`, at most `limit` pieces.
+    /// (`scx_bodyq::projected_edge`), each image within `max_coord`, at most `limit` pieces. A
+    /// free-form rim of a cylinder seen along its axis is read first as its circle's arc.
     pub fn projected_edge(
         &self,
         plane: &solidcraft_values::Plane,
@@ -2004,6 +2027,9 @@ impl Body {
         let refused = |why: String| crate::projection::ProjectionRefused(why);
         let (Ok(body), Ok(e)) = (self.scx(), self.edge_id(edge)) else { return Ok(None) };
         let frame = Self::frame_of(plane).ok_or_else(|| refused("the sketch plane is not a frame".into()))?;
+        if let Some(arcs) = scx_bodyq::cylinder_edge_projection(body, e, &frame).filter(|arcs| !arcs.is_empty() && arcs.len() <= limit.max(1)) {
+            return Ok(Some(arcs.into_iter().map(scx_planar::SketchImage::Segment).collect()));
+        }
         crate::scx::with_cx(|cx| scx_bodyq::projected_edge(body, e, &frame, limit, max_coord, cx)).map_err(|e| refused(format!("{e:?}")))
     }
 
@@ -2293,6 +2319,16 @@ impl Body {
         let (mut budget, stop) = work();
         match scx_bodyq::face_normal_angle(body, face, xv(direction), &mut budget, &stop) {
             Ok(interval) => Ok(interval),
+            // A sheet's face has air on both sides, which scx refuses: read it against the
+            // face's own normal.
+            Err(scx_bodyq::BodyqError::Refused(_)) if !body.regions().any(|r| r.is_solid()) => {
+                let Some(f) = body.face(face) else { return Ok(None) };
+                let Some(uv) = f.uv_box() else { return Ok(None) };
+                let mut outside = |cell| f.side_of_cell(cell) == Some(scx_brep::UvSide::Outside);
+                f.surface()
+                    .normal_angle_over(uv, xv(direction), &mut outside, &mut budget, &stop)
+                    .map_err(|e| KernelError::Failed(format!("face normal angle: {e:?}")))
+            }
             Err(scx_bodyq::BodyqError::Refused(_)) => Ok(None),
             Err(e) => Err(bodyq_error("face normal angle", e)),
         }

@@ -1899,7 +1899,11 @@ fn rim(b: &ModelBody, faces: &[usize]) -> Vec<usize> {
     let Ok(brep) = b.body.scx() else { return Vec::new() };
     let face_of = |f: scx_brep::FaceId| b.body.face_index(f);
     let edges = faces.iter().filter_map(|f| b.body.face_id(*f).ok().and_then(|id| brep.face(id))).flat_map(|f| f.uses());
-    let bounds = |e: &scx_brep::Edge<'_>| e.fins().len() < 2 || e.fins().any(|u| !face_of(u.face).is_some_and(|f| faces.contains(&f)));
+    // A pole's collapsed edge has one use but bounds nothing.
+    let bounds = |e: &scx_brep::Edge<'_>| {
+        !matches!(e.shape(), scx_brep::EdgeShape::Collapsed)
+            && (e.fins().len() < 2 || e.fins().any(|u| !face_of(u.face).is_some_and(|f| faces.contains(&f))))
+    };
     let mut rim: Vec<usize> = edges.map(|u| u.edge()).filter(bounds).filter_map(|e| b.body.edge_index(e.id())).collect();
     rim.sort_unstable();
     rim.dedup();

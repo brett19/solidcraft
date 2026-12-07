@@ -2181,7 +2181,8 @@ mod tests {
             .bodies
             .iter()
             .filter(|b| s.doc.model_body_component(b) == comp)
-            .fold(solidcraft_geom::Aabb3::EMPTY, |a, b| a.union(&b.mesh().bounds()));
+            // The exact box: a round part's mesh need not have a vertex at each side.
+            .fold(solidcraft_geom::Aabb3::EMPTY, |a, b| a.union(&b.body.exact_bounds().unwrap()));
         (b.min, b.max)
     }
 
@@ -3159,7 +3160,8 @@ mod tests {
         let st = s.world_state().unwrap();
         let mut seated: Vec<(f64, f64)> = Vec::new();
         for b in st.bodies.iter().filter(|b| s.doc.model_body_component(b) == comp) {
-            let (lo, hi) = (b.mesh().bounds().min, b.mesh().bounds().max);
+            let bb = b.body.exact_bounds().unwrap();
+            let (lo, hi) = (bb.min, bb.max);
             assert!((hi.z - 13.0).abs() < 1e-6 && (lo.z - 2.0).abs() < 1e-6, "{lo:?} {hi:?}");
             seated.push(((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0));
         }
@@ -3225,7 +3227,8 @@ mod tests {
         let st = s.world_state().unwrap();
         let mut seated: Vec<(f64, f64)> = Vec::new();
         for b in st.bodies.iter().filter(|b| s.doc.model_body_component(b) == comp) {
-            let (lo, hi) = (b.mesh().bounds().min, b.mesh().bounds().max);
+            let bb = b.body.exact_bounds().unwrap();
+            let (lo, hi) = (bb.min, bb.max);
             // Head on the top face (3 mm tall), shank 8 mm down the hole.
             assert!((hi.z - 23.0).abs() < 1e-6 && (lo.z - 12.0).abs() < 1e-6, "{lo:?} {hi:?}");
             seated.push(((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0));

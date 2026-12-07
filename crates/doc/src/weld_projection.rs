@@ -416,7 +416,8 @@ fn across(r: [f64; 4], k: usize) -> Vec<(f64, f64)> {
 /// line at `s` across `plane`, found from the face at `face` out along `sense`; the arc runs from
 /// 0 to `end`.
 fn where_at(arc: &scx_curve::Curve, end: f64, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
-    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), [0.0, 0.0, sense], tol).map_err(curve::CurveRefused)?;
+    // Searched far finer than the zone: a cut found only to the zone leaves the profile off the axis.
+    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), [0.0, 0.0, sense], 1e-12).map_err(curve::CurveRefused)?;
     if distance > tol {
         return bad("a dish whose height at a zone's edge was not found");
     }

@@ -458,8 +458,10 @@ fn a_closed_step_is_said_with_its_length_and_the_tolerance() {
     let tol = block.tolerance();
     let block = crate::ModelBody::new("Block".into(), block, 1);
     let stepped = |jog: f64| line(SectionKind::Offset, &[(-1.0, 1.0), (5.0, 1.0), (5.0, 1.0 + jog), (11.0, 1.0 + jog)], ArrowSide::Right).unwrap();
-    let note = block.section_note(&stepped(1e-5)).unwrap().unwrap();
-    assert!(note.contains("step of 1.000e-5 mm") && note.contains(&format!("tolerance ({tol:.3e} mm)")) && note.contains("closed"), "{note}");
+    // scx's tolerance is its fixed zone, 1e-5 mm: a step of half that closes.
+    assert!(tol > 5e-6, "{tol:e}");
+    let note = block.section_note(&stepped(5e-6)).unwrap().unwrap();
+    assert!(note.contains("step of 5.000e-6 mm") && note.contains(&format!("tolerance ({tol:.3e} mm)")) && note.contains("closed"), "{note}");
     assert_eq!(block.section_note(&stepped(1e-3)).unwrap(), None);
     assert_eq!(block.section_note(&full((-1.0, 1.0), (11.0, 1.0), ArrowSide::Right)).unwrap(), None);
 }
@@ -495,7 +497,9 @@ fn a_step_the_kernel_cannot_cut_on_a_large_part_is_refused_in_words() {
             Ok(Some(section)) => {
                 let volume = section.body.volume_at(1e-6).unwrap();
                 let want = size * size * (leg + 0.5 * (upper - leg));
-                assert!((volume - want).abs() <= 1e-9 * want, "size {size}, leg {leg}: {volume} not {want}");
+                // The volume was asked to 1e-6 (scx gives 5000.0000143 for 5000 on the 1e4 part,
+                // 3e-9 off: rounding at coordinates of 1e4).
+                assert!((volume - want).abs() <= 1e-6 * want, "size {size}, leg {leg}: {volume} not {want}");
             }
             Ok(None) => panic!("size {size}, leg {leg}: nothing kept"),
             Err(e) => {
@@ -509,33 +513,33 @@ fn a_step_the_kernel_cannot_cut_on_a_large_part_is_refused_in_words() {
 }
 
 /// Closing is per step, so steps that are each within the tolerance can add up to a longer one,
-/// and the note says so. A box 1 x 0.5 x 0.2 mm (tolerance 2e-5 mm), legs at `y = 0.1` and then
-/// 9, 18 and 27 millionths of a mm above it, at x = 0.25, 0.5 and 0.75, arrows to the right so a
-/// leg keeps `y` from 0 to the leg: the first step (9e-6) closes, the second is then 18e-6 from
-/// the first leg and closes, the third is 27e-6, past the tolerance, and is kept. The kept volume
-/// is `h * (0.75 * 0.1 + 0.25 * (0.1 + 27e-6))`, and the note names the 9e-6 step it closed and
-/// the 27e-6 step that is kept.
+/// and the note says so. A box 1 x 0.5 x 0.2 mm (tolerance 1e-5 mm, scx's fixed zone), legs at
+/// `y = 0.1` and then 4, 8 and 12 millionths of a mm above it, at x = 0.25, 0.5 and 0.75, arrows
+/// to the right so a leg keeps `y` from 0 to the leg: the first step (4e-6) closes, the second is
+/// then 8e-6 from the first leg and closes, the third is 12e-6, past the tolerance, and is kept.
+/// The kept volume is `h * (0.75 * 0.1 + 0.25 * (0.1 + 12e-6))`, and the note names the 4e-6
+/// step it closed and the 12e-6 step that is kept.
 #[test]
 fn a_staircase_of_short_steps_says_the_step_it_adds_up_to() {
     let parent = NamedView::Top.basis();
     let body = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(1.0, 0.5, 0.2)).unwrap();
     let tol = body.tolerance();
-    assert!((18e-6..27e-6).contains(&tol), "9e-6 and 18e-6 close, 27e-6 stays: {tol:e}");
+    assert!((8e-6..12e-6).contains(&tol), "4e-6 and 8e-6 close, 12e-6 stays: {tol:e}");
     let block = crate::ModelBody::new("Block".into(), body, 1);
     let a = 0.1;
     let stairs = line(
         SectionKind::Offset,
-        &[(-0.1, a), (0.25, a), (0.25, a + 9e-6), (0.5, a + 9e-6), (0.5, a + 18e-6), (0.75, a + 18e-6), (0.75, a + 27e-6), (1.1, a + 27e-6)],
+        &[(-0.1, a), (0.25, a), (0.25, a + 4e-6), (0.5, a + 4e-6), (0.5, a + 8e-6), (0.75, a + 8e-6), (0.75, a + 12e-6), (1.1, a + 12e-6)],
         ArrowSide::Right,
     )
     .unwrap();
     let note = block.section_note(&stairs).unwrap().unwrap();
-    assert!(note.contains("step of 9.000e-6 mm") && note.contains("add up to a step of 2.700e-5 mm") && note.contains("kept"), "{note}");
+    assert!(note.contains("step of 4.000e-6 mm") && note.contains("add up to a step of 1.200e-5 mm") && note.contains("kept"), "{note}");
     // One short step alone adds up to nothing.
-    let one = line(SectionKind::Offset, &[(-0.1, a), (0.5, a), (0.5, a + 9e-6), (1.1, a + 9e-6)], ArrowSide::Right).unwrap();
+    let one = line(SectionKind::Offset, &[(-0.1, a), (0.5, a), (0.5, a + 4e-6), (1.1, a + 4e-6)], ArrowSide::Right).unwrap();
     assert!(!block.section_note(&one).unwrap().unwrap().contains("add up"));
     let section = block.offset_section(&stairs, &parent).unwrap().unwrap();
-    let want = 0.2 * (0.75 * a + 0.25 * (a + 27e-6));
+    let want = 0.2 * (0.75 * a + 0.25 * (a + 12e-6));
     let volume = section.body.volume_at(1e-6).unwrap();
     assert!((volume - want).abs() <= 1e-9, "{volume:e} not {want:e}");
 }

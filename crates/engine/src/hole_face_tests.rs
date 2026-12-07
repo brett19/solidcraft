@@ -1357,7 +1357,9 @@ fn a_hole_wider_than_the_part_says_it_removes_all_of_it() {
     run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "name": "Plate"}));
     run(&mut s, "solid.hole", json!({"position": [10, 10, 10], "diameter": "hd", "name": "H1"}));
     assert_eq!(said(&s, "H1"), "");
-    assert_eq!(s.model.state().bodies.len(), 1);
+    // The circle is tangent to the far side at (10, 30): the corner left of it and the rest
+    // meet only along that line, so scx keeps them as two solids.
+    assert_eq!(s.model.state().bodies.len(), 2);
     change(&mut s, "hd", "100 mm");
     assert!(s.model.state().bodies.is_empty());
     assert!(said(&s, "H1").contains("the hole removes all of Body1"), "{}", said(&s, "H1"));
@@ -3027,7 +3029,9 @@ fn a_hole_at_a_cone_apex_beside_another_bodys_face_is_accepted() {
         } else {
             assert!((cut[1] - std::f64::consts::PI * 0.25 * 2.0).abs() < 1e-3, "the block loses the cylinder, direction {dir:?}: {cut:?}");
             assert!(cut[0] > 0.0 && cut[0] < 0.033, "the cone loses a sliver of its tip, direction {dir:?}: {cut:?}");
-            assert!((volume(&mut s) - 300.2).abs() < 0.01, "301.80 - 1.60, direction {dir:?}");
+            let v = volume(&mut s);
+            // 301.80 less the cylinder 1.571 and a tip sliver of at most 0.033 (scx takes 0.015).
+            assert!(v > 300.196 && v < 300.229, "301.80 - 1.60, direction {dir:?}: {v} {cut:?}");
         }
     }
 }

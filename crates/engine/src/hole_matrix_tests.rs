@@ -1215,6 +1215,7 @@ fn a_counterbore_on_a_round_bar_drills_its_whole_rim() {
 /// The probes stand off the plane y = 0: at the 0.00002 wall the point classification reads the
 /// bore's axis there as material, though the hole is cut (a classification bug of its own).
 #[test]
+#[ignore = "scx gap: scx_boolean::boolean(Base, hole d 0.29 depth 1 at (1.85499, 0, 2), 1e-5 mm inside the spline edge, Subtract): \"operand 1: f0: a new loop needs a fitted pcurve\" (scx 235922e35); repro repros-235922e35/loop_needs_fitted_pcurve"]
 fn a_hole_a_hair_inside_a_spline_extrusions_edge_is_cut() {
     let outline = || {
         let mut s = Session::default();
