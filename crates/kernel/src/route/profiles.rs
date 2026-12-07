@@ -3,12 +3,12 @@
 //! profile, and a planar segment's Bézier spans.
 
 use scx_num::extent1d::Extent1d;
-use scx_num::math::Affine;
 use scx_num::frame::{Frame, Sense};
+use scx_num::math::Affine;
 use scx_num::units::Length;
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
-use solidcraft_kernel_api::affine::Matrix;
 use scx_planar::CurveRegion;
+use solidcraft_kernel_api::affine::Matrix;
 use solidcraft_values::Seg2;
 
 pub use solidcraft_kernel_api::profiles::{ProfileCurve, ProfileRefused};
@@ -94,8 +94,8 @@ fn one_region(what: &str, pieces: &[(scx_curve::Curve, Extent1d)], frame: &Frame
 /// The plane `pieces` lie in, as scx proves it (its frame's z the normal).
 fn plane_of(what: &str, pieces: &[(scx_curve::Curve, Extent1d)], cx: &scx_brep::op::Cx<'_>) -> Result<Frame, ProfileRefused> {
     let mut budget = crate::scx::budget();
-    let found = scx_planar::region_of_curves(pieces, cx.doc.resolution(), &mut budget, cx.stop)
-        .map_err(|e| refused(format!("{what}: the profile: {e}")))?;
+    let found =
+        scx_planar::region_of_curves(pieces, cx.doc.resolution(), &mut budget, cx.stop).map_err(|e| refused(format!("{what}: the profile: {e}")))?;
     Ok(found.frame)
 }
 
@@ -166,7 +166,10 @@ pub fn revolve_curves(
             let made = scx_make::revolve_joined(&r.region, &r.joins, &frame, turn, options, cx).map_err(|e| refused(format!("{WHAT}: {e}")))?;
             Ok(made.body)
         } else if r.joins.iter().flatten().any(|j| *j) {
-            Err(not_made(WHAT, "an uncapped part turn of a curve in several spans: scx_make::revolve_sheet takes no joins, so each span would be a wall of its own"))
+            Err(not_made(
+                WHAT,
+                "an uncapped part turn of a curve in several spans: scx_make::revolve_sheet takes no joins, so each span would be a wall of its own",
+            ))
         } else {
             let made = scx_make::revolve_sheet(&r.region, &frame, turn, cx).map_err(|e| refused(format!("{WHAT}: {e}")))?;
             Ok(made.body)
@@ -258,21 +261,15 @@ pub fn ball(center: [f64; 3], radius: f64, place: Option<&Matrix>) -> Result<Bod
 /// scx's refusal: an interval that is not finite and increasing, a curve with no NURBS form (an
 /// intersection curve).
 pub fn curve_pieces(curve: &scx_curve::Curve, interval: [f64; 2]) -> Result<Vec<ProfileCurve>, ProfileRefused> {
-    let over = Extent1d::new(interval[0], interval[1])
-        .filter(|e| e.min() < e.max())
-        .ok_or_else(|| refused("the interval is not finite and increasing"))?;
+    let over =
+        Extent1d::new(interval[0], interval[1]).filter(|e| e.min() < e.max()).ok_or_else(|| refused("the interval is not finite and increasing"))?;
     let arr = |p: Point3| [p.x, p.y, p.z];
     if let scx_curve::Curve::Line(_) = curve {
         return Ok(vec![ProfileCurve::Line { start: arr(curve.point(over.min())), end: arr(curve.point(over.max())) }]);
     }
     let n = curve.nurbs_over(over).map_err(refused)?;
     let weights = n.weights();
-    let points = n
-        .points()
-        .iter()
-        .enumerate()
-        .map(|(i, p)| [p[0], p[1], p[2], weights.and_then(|w| w.get(i).copied()).unwrap_or(1.0)])
-        .collect();
+    let points = n.points().iter().enumerate().map(|(i, p)| [p[0], p[1], p[2], weights.and_then(|w| w.get(i).copied()).unwrap_or(1.0)]).collect();
     Ok(vec![ProfileCurve::Nurbs { degree: n.degree(), points, knots: n.knots().to_vec() }])
 }
 
