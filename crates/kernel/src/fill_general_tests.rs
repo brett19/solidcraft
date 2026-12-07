@@ -308,6 +308,11 @@ fn concave_rims_close_the_cup() {
     ];
     for (name, corners) in shapes {
         let (solid, open, rim) = cup(&corners, Vec2::ZERO);
+        let case = format!("patch_loop_{name}_rim_open_cup");
+        crate::test_repro::dump(&case, &[("open_cup", &open)]);
+        crate::test_repro::note(&case, &format!("rim picks {rim:?}"));
+        let r = patch_edges_report(&open, &rim, &PatchSpec::default());
+        crate::test_repro::note(&case, &format!("patch_edges G0: {:?}", r.as_ref().map(|(b, _)| (b.is_surface(), b.face_count()))));
         let (closed, got) = fill_rim(name, &open, &rim);
         check_volume(name, &solid, &closed, &corners, got);
     }
@@ -583,10 +588,15 @@ fn rim_angle(open: &Body, closed: &Body) -> f64 {
 #[ignore = "scx bug: scx_repair::patch_loop G1 patch of a five-sided window meets a wall at a 4.4 degree kink"]
 fn a_five_sided_window_fills_g1() {
     let (open, rim) = pentagon_window();
+    let case = "patch_loop_g1_five_sided_window";
+    crate::test_repro::dump(case, &[("open", &open)]);
+    crate::test_repro::note(case, &format!("rim picks {rim:?}, continuity G1"));
     let (closed, r) = patch_edges_report(&open, &rim, &spec(Continuity::G1)).unwrap();
     report("pentagon g1", &r);
     check_closed("pentagon g1", &open, &closed);
     let angle = rim_angle(&open, &closed);
+    crate::test_repro::dump(case, &[("patched", &closed)]);
+    crate::test_repro::note(case, &format!("normal along the rim within {angle:.5} deg of the wall's (want < 0.1)"));
     eprintln!("pentagon g1: normal within {angle:.5}° of the wall's");
     assert!(angle < 0.1, "{angle}°");
     let point = Vec3::new(10.5, 0.0, 20.0);

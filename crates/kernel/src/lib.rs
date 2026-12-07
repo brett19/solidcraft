@@ -184,6 +184,8 @@ mod sweeps;
 #[cfg(test)]
 mod sweeps_tests;
 mod swept_volume;
+#[cfg(test)]
+mod test_repro;
 pub use foot_blend::foot_blend_body;
 mod text;
 #[cfg(test)]

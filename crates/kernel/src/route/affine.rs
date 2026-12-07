@@ -399,19 +399,29 @@ pub fn counterclockwise_sweep(center: Vec2, start: Vec2, end: Vec2) -> Option<f6
     Some((atan2(by, bx) - atan2(ay, ax)).rem_euclid(std::f64::consts::TAU))
 }
 
-/// Whether the cubic `piece` is a trimmed interval of the cubic `source`, either way round.
-/// Other segment kinds are not.
+/// Whether the cubic `piece` is a trimmed interval of the cubic `source`, either way round,
+/// within control-point roundoff (`scx_planar::Segment::contains_piece`). Other segment kinds
+/// are not.
 ///
 /// # Errors
 ///
-/// Always, not ported: scx has no test of one cubic lying along another. Its overlap finder,
-/// `scx_planar::crossings`, refuses a pair of Béziers (`Pending::BezierPair`: neither has the
-/// implicit form it needs).
-pub fn cubic_contains(_source: &Seg2, _piece: &Seg2) -> Result<bool, AffineRefused> {
-    Err(refused(super::unported(
-        crate::scx::gaps::Gap::Helper,
-        "cubic_contains: whether one cubic is a trimmed piece of another (scx_planar::crossings refuses a pair of Béziers)",
-    )))
+/// When a control point is not finite.
+pub fn cubic_contains(source: &Seg2, piece: &Seg2) -> Result<bool, AffineRefused> {
+    let cubic = |s: &Seg2| match *s {
+        Seg2::Cubic { p0, p1, p2, p3 } => Some((p0, p1, p2, p3)),
+        _ => None,
+    };
+    let (Some(s), Some(c)) = (cubic(source), cubic(piece)) else {
+        return Ok(false);
+    };
+    let segment = |(p0, p1, p2, p3): (Vec2, Vec2, Vec2, Vec2)| {
+        finite(&[p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y])
+            .then(|| scx_planar::Segment::Cubic { start: pt(p0), c1: pt(p1), c2: pt(p2), end: pt(p3) })
+    };
+    let (Some(source), Some(piece)) = (segment(s), segment(c)) else {
+        return Err(not_finite());
+    };
+    Ok(source.contains_piece(&piece))
 }
 
 /// The circle of a loop of arcs making one directed turn on one stored support: its centre
@@ -421,11 +431,16 @@ pub fn loop_circle(lp: &Loop2) -> Option<(Vec2, f64)> {
     Some((v2(c.centre), c.radius))
 }
 
+/// The resolution [`loop_holds`] classifies at (mm): far below any distance a caller probes at.
+const HOLDS_RESOLUTION: f64 = 1e-9;
+
 /// Whether `lp` holds `p` by the even-odd rule, decided exactly: `None` when `p` is on the
 /// loop or within rounding of it.
 pub fn loop_holds(lp: &Loop2, at: Vec2) -> Option<bool> {
     let loose = scx_profile::Region2::new(loose_loop(lp)?, Vec::new());
-    let region = scx_planar::Region::from_loose(&loose, Resolution::DEFAULT).ok()?;
+    // Classify against a resolution at rounding scale, not the 1e-5 mm default: callers probe
+    // points a millionth of an edge in from a corner.
+    let region = scx_planar::Region::from_loose(&loose, Resolution::new(scx_num::units::Length::from_mm(HOLDS_RESOLUTION))?).ok()?;
     match region.classify(pt(at)).ok()? {
         scx_planar::Place::Inside => Some(true),
         scx_planar::Place::Outside => Some(false),

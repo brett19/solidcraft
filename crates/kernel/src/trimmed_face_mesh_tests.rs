@@ -63,13 +63,20 @@ fn per_face(body: &Body, mesh: &solidcraft_geom::Mesh) -> Vec<(f64, f64)> {
 /// fanned one trimming node to boundary nodes hundreds of millimetres away (Delaunay in raw
 /// parameters on a strip stretched twentyfold), a flat sheet off the surface.
 #[test]
-#[ignore = "scx: runs past 2 min — scx_tess display plan of the six-section ruled loft tube united with a cylinder gives 184 468 triangles at chord 0.6 mm, and reading each triangle's foot runs on"]
+#[ignore = "scx: runs past 2 min — scx_tess display plan of the six-section ruled loft tube united with a cylinder gives 184 468 triangles at chord 0.81 mm (4 s), and reading each triangle's foot then takes 164 s (repro perf_loft_tube_union_cylinder)"]
 fn trimmed_ruled_loft_faces_mesh_on_their_surfaces() {
     let tube = tube();
     let shell = cylinder(Vec3::new(0.0, -36.5, 0.0), Vec3::Y, 23.0, 73.0).unwrap();
-    let joined = boolean(&tube, &shell, BoolOp::Union).unwrap().unwrap();
+    let case = "perf_loft_tube_union_cylinder";
+    crate::test_repro::dump(case, &[("tube", &tube), ("cylinder", &shell)]);
+    let joined = crate::test_repro::timed(case, "boolean union tube + cylinder", || boolean(&tube, &shell, BoolOp::Union).unwrap().unwrap());
+    crate::test_repro::dump(case, &[("joined", &joined)]);
+    crate::test_repro::time_queries(case, "joined", &joined);
     let tol = (joined.size() * 1e-3).max(1e-3);
-    let display = per_face(&joined, &joined.mesh(&crate::MeshTolerance { chord: tol, angle: Some(DISPLAY_ANGLE) }).unwrap());
+    let display_mesh =
+        crate::test_repro::timed(case, &format!("mesh chord {tol:.4} angle DISPLAY_ANGLE"), || joined.mesh(&crate::MeshTolerance { chord: tol, angle: Some(DISPLAY_ANGLE) }).unwrap());
+    crate::test_repro::note(case, &format!("display mesh: {} triangles", display_mesh.triangles.len()));
+    let display = crate::test_repro::timed(case, "per_face (each triangle's foot)", || per_face(&joined, &display_mesh));
     let fine = per_face(&joined, &joined.mesh(&crate::MeshTolerance::chord(tol / 8.0)).unwrap());
     for (fi, ((area, off), (fine_area, _))) in display.iter().zip(&fine).enumerate() {
         // A centroid sags at most about the chord tolerance (the bad sheet was 7 mm off at 0.6).

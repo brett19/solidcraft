@@ -4,7 +4,7 @@ use solidcraft_geom::prelude::*;
 use std::sync::{Arc, OnceLock};
 
 use solidcraft_geom::Mesh;
-use scx_tess::TessPlan;
+use scx_tess_model::TessPlan;
 use solidcraft_kernel::{self as kernel, Body};
 use solidcraft_values::Vec3;
 

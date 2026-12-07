@@ -140,8 +140,8 @@ pub(crate) fn finest_chord(chord: f64, resolution: scx_num::units::Resolution) -
     if chord.is_finite() && chord > 0.0 && chord <= zone { zone * (1.0 + 1e-9) } else { chord }
 }
 
-/// `body`'s display plan at `t` (`scx_tess::display_plan`): every face it meshes, the rest
-/// logged with why (their triangles are left out).
+/// `body`'s display plan at `t` (`scx_tess::display_plan`): every face it meshes. A face or
+/// edge it leaves out is a hole in the display; each is logged as a warning ([`display_notes`]).
 pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::TessPlan> {
     let brep = body.scx()?;
     let spec = spec(body, brep, t)?;
@@ -151,10 +151,46 @@ pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::T
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
     }
-    for f in &stats.unmeshed {
-        log::warn!("display plan: face {:?} left out of the mesh: {}", f.face, f.reason);
+    for note in display_notes(body, &plan, &stats.unmeshed, &stats.unsampled_edges) {
+        log::warn!("display mesh: {note}");
     }
     Ok(plan)
+}
+
+/// A line for each hole in `plan`, a plan of `body`: each live face with no triangles and each
+/// edge not sampled, by the body's indices, with scx's cause where `unmeshed` or `unsampled`
+/// gives one. Empty for a whole plan. The display still shows what meshed; these say what is
+/// missing. (When scx's plan carries its own `unmeshed`, the two lists come from it.)
+pub(crate) fn display_notes(
+    body: &Body,
+    plan: &scx_tess::TessPlan,
+    unmeshed: &[scx_tess::RefusedFace],
+    unsampled: &[scx_tess::RefusedEdge],
+) -> Vec<String> {
+    let Ok(brep) = body.scx() else { return Vec::new() };
+    holes(body, &plan.faces_with_triangles(brep.face_slots()), unmeshed, unsampled)
+}
+
+/// The holes of a mesh of `body` whose faces with triangles are `has` (by face slot): a line
+/// for each live face with none, with its cause from `unmeshed` where named, and for each edge
+/// in `unsampled`.
+fn holes(body: &Body, has: &[bool], unmeshed: &[scx_tess::RefusedFace], unsampled: &[scx_tess::RefusedEdge]) -> Vec<String> {
+    let Some(ids) = body.ids() else { return Vec::new() };
+    let mut out = Vec::new();
+    for (i, &f) in ids.faces.iter().enumerate() {
+        if has.get(f.index()).copied().unwrap_or(false) {
+            continue;
+        }
+        match unmeshed.iter().find(|u| scx_tess::face_id(u.face) == f) {
+            Some(u) => out.push(format!("face {i}: no triangles ({})", u.reason)),
+            None => out.push(format!("face {i}: no triangles")),
+        }
+    }
+    for e in unsampled {
+        let edge = ids.edge_index(scx_tess::edge_id(e.edge)).map_or_else(|| format!("{:?}", e.edge), |i| i.to_string());
+        out.push(format!("edge {edge}: not sampled ({})", e.reason));
+    }
+    out
 }
 
 /// The display mesh of `plan`, a plan of `body` ([`display_plan`]): its nodes as vertices, shared
@@ -181,7 +217,7 @@ pub(crate) fn mesh_with_guides(body: &Body, t: &MeshTolerance, guides: &[scx_tes
 
 /// `body` meshed at `t` for export, no side longer than `size` and shaped to the smallest
 /// angle `min_angle_degrees` where given: watertight (faces share their edges' points), strict: a
-/// face scx cannot mesh is an error naming it.
+/// face with no triangles or an edge not sampled is an error naming each.
 pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min_angle_degrees: Option<f64>) -> Result<(Mesh, scx_tess::PlanStats)> {
     let brep = body.scx()?;
     let mut spec = spec(body, brep, t)?;
@@ -194,30 +230,55 @@ pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(TESS_WORK);
     let (m, stats) = scx_tess::plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
-    if let Some(f) = stats.unmeshed.first() {
-        let index = body.ids().and_then(|ids| ids.face_index(scx_tess::face_id(f.face))).map_or_else(|| format!("{:?}", f.face), |i| i.to_string());
-        return Err(KernelError::Failed(format!("mesh: face {index}: {}", f.reason)));
+    // Strict: a mesh with a hole is never exported.
+    let missing = holes(body, &m.faces_with_triangles(brep.face_slots()), &stats.unmeshed, &stats.unsampled_edges);
+    if !missing.is_empty() {
+        return Err(KernelError::Failed(format!("mesh: {}", missing.join("; "))));
     }
     Ok((of_scx_mesh(body, &m)?, stats))
 }
 
-/// SolidCraft's mesh of scx's mesh of `body`: one normal per point (the first corner's), each
-/// triangle's face by its index in the body.
+/// SolidCraft's mesh of scx's mesh of `body`, each triangle's face by its index in the body. A
+/// point is shared within a face, not across faces: each face has its own normal at a corner it
+/// shares (scx's corner normal), so a crease stays sharp. Each point keeps its index for the first
+/// face that uses it, and its copies for other faces come after all of scx's points, so a weld
+/// by position (STL, 3MF) gives the same vertices in the same order.
 pub(crate) fn of_scx_mesh(body: &Body, m: &scx_tess::Mesh) -> Result<Mesh> {
-    // One normal per point: the first corner's.
+    let mut positions = m.positions.clone();
     let mut normals = vec![scx_num::vector3d::Vec3::ZERO; m.positions.len()];
-    let mut set = vec![false; m.positions.len()];
-    for (tri, ns) in m.triangles.iter().zip(&m.normals) {
-        for (&i, &n) in tri.iter().zip(ns) {
-            if let (Some(slot), Some(done)) = (normals.get_mut(i as usize), set.get_mut(i as usize))
-                && !*done
-            {
-                *slot = n;
-                *done = true;
+    let mut owner: Vec<Option<scx_tess::FaceIndex>> = vec![None; m.positions.len()];
+    let mut copies: std::collections::HashMap<(scx_tess::FaceIndex, u32), u32> = std::collections::HashMap::new();
+    let mut triangles = Vec::with_capacity(m.triangles.len());
+    let lost = || KernelError::Internal("mesh: a triangle past its points".into());
+    for ((tri, ns), &f) in m.triangles.iter().zip(&m.normals).zip(&m.face_of) {
+        let mut out = *tri;
+        for (slot, (&i, &n)) in out.iter_mut().zip(tri.iter().zip(ns)) {
+            let (Some(first), Some(&p)) = (owner.get_mut(i as usize), m.positions.get(i as usize)) else { return Err(lost()) };
+            match *first {
+                None => {
+                    *first = Some(f);
+                    if let Some(k) = normals.get_mut(i as usize) {
+                        *k = n;
+                    }
+                }
+                Some(g) if g == f => {}
+                Some(_) => {
+                    *slot = match copies.get(&(f, i)) {
+                        Some(&c) => c,
+                        None => {
+                            let c = u32::try_from(positions.len()).map_err(|_| lost())?;
+                            positions.push(p);
+                            normals.push(n);
+                            copies.insert((f, i), c);
+                            c
+                        }
+                    };
+                }
             }
         }
+        triangles.push(out);
     }
-    convert(body, &m.positions, &normals, &m.triangles, &m.face_of, m)
+    convert(body, &positions, &normals, &triangles, &m.face_of, m)
 }
 
 /// SolidCraft's mesh of scx's points, normals (one per point), triangles and faces, with the
@@ -317,6 +378,21 @@ fn numbers<I: Copy>(ids: &[I], index: impl Fn(I) -> usize) -> Vec<u32> {
 }
 
 impl Body {
+    /// The plan's name ([`scx_tess::FaceIndex`]) of this body's face `index`.
+    pub fn plan_face_index(&self, index: usize) -> Result<scx_tess::FaceIndex> {
+        Ok(scx_tess::face_index(self.face_id(index)?))
+    }
+
+    /// The plan's name ([`scx_tess::EdgeIndex`]) of this body's edge `index`.
+    pub fn plan_edge_index(&self, index: usize) -> Result<scx_tess::EdgeIndex> {
+        Ok(scx_tess::edge_index(self.edge_id(index)?))
+    }
+
+    /// This body's index of the face a plan or mesh names `f`; `None` when no live face has it.
+    pub fn face_of_plan(&self, f: scx_tess::FaceIndex) -> Option<usize> {
+        self.face_index(scx_tess::face_id(f))
+    }
+
     /// The body's face index of each scx face id a display plan names (`FacePlan::face`,
     /// `TessPlan::edge_faces`), indexed by the id's raw number: scx's ids can have gaps, so a raw
     /// id is not a face index. [`NO_NUMBER`] for a raw id with no live face; empty for a mesh body.

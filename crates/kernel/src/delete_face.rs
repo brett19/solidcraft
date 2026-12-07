@@ -1517,6 +1517,9 @@ mod tests {
             assert_eq!(chamfered.face_count(), flatted.face_count() + 1);
             let bevel = faces_where(&chamfered, |p| (p.x + p.z - (d + 39.0)).abs() < 1e-4);
             assert_eq!(bevel.len(), 1, "{r}: {bevel:?}");
+            let case = format!("delete_faces_shaft_flat_chamfer_r{r}");
+            crate::test_repro::dump(&case, &[("chamfered", &chamfered)]);
+            crate::test_repro::note(&case, &format!("delete face index {bevel:?}: {:?}", delete_faces(&chamfered, &bevel).map(|b| b.face_count())));
             let back = delete_faces(&chamfered, &bevel).unwrap();
             // The shaft's top edge closes the long way round, past the flat's corners: its middle
             // lies on the material's side of the flat, however the edge is parameterised.
@@ -1718,6 +1721,9 @@ mod tests {
             let bevelled = arc_corner_plate(Some(side_top));
             let bevel = faces_where(&bevelled, |p| p.x > 154.0 && p.y > side_top - 1.0 && p.y < 89.0);
             assert_eq!(bevel.len(), 1, "{side_top}: {bevel:?}");
+            let case = format!("delete_faces_sketched_bevel_y{side_top}");
+            crate::test_repro::dump(&case, &[("bevelled", &bevelled)]);
+            crate::test_repro::note(&case, &format!("delete face index {bevel:?}: {:?}", delete_faces(&bevelled, &bevel).map(|b| b.face_count())));
             // The right side runs up to the round and the round back down to it: the gap's
             // corner moves along the cylinder, from the chamfer's end to (160, 80).
             let back = delete_faces(&bevelled, &bevel).unwrap_or_else(|e| panic!("{side_top}: {e}"));

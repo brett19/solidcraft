@@ -135,6 +135,15 @@ fn hole_tangent_inside_a_stepped_boss_cuts_exactly() {
         for (z0, z1, want) in [(-1., 20., 2000. + 1000. - 25. * 15.), (6., 20., 2000. + 1000. - 25. * 9.), (-1., 4., 2000. + 1000. - 25. * 4.)] {
             let what = format!("hole z {z0}…{z1}, turned {turn}, flip {flip}");
             let hole = prism(circle(15., 5.), z0, z1);
+            if turn != 0.0 && z0 == 6. {
+                let case = "stepped_boss_hole_turned_30";
+                crate::test_repro::dump(case, &[("stepped", &stepped), ("hole", &hole)]);
+                if let Ok(Some(res)) = boolean(&stepped, &hole, BoolOp::Cut) {
+                    crate::test_repro::dump(case, &[("cut", &res)]);
+                    crate::test_repro::note(case, &format!("cut mesh at chord 0.01: {:?}", res.mesh(&crate::MeshTolerance::chord(0.01)).map(|m| m.triangles.len())));
+                    crate::test_repro::note(case, &format!("cut validity: {:?}", res.validity()));
+                }
+            }
             let res = boolean(&stepped, &hole, BoolOp::Cut);
             let res = res.unwrap_or_else(|e| panic!("{what}: {e}")).unwrap();
             let v = crate::measure(&res).unwrap_or_else(|e| panic!("{what}: {e}")).volume;

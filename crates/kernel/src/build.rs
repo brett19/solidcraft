@@ -1294,29 +1294,55 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
     if !shape.leaves_default() {
         return Err(loft_shape::refuse_angle_holes());
     }
-    let _ = joins;
     let regions: Vec<Region2> = sections.iter().map(|(_, r)| r.clone()).collect();
     let mut numbered = numbered::number_regions(&regions);
     pair_holes(sections, &mut numbered)?;
-    // Each loop lofted through its own curves in every section (`scx_make::loft::loft_capped_loops`),
-    // hole `k` of each section to hole `k` of the next, capped by the end sections' planes.
-    let mut loops: Vec<Vec<Vec<scx_make::PatchSide>>> = Vec::with_capacity(sections.len());
-    for ((plane, _), r) in sections.iter().zip(&numbered) {
-        let mut of = Vec::with_capacity(holes + 1);
-        for l in r.loops() {
-            of.push(crate::surfaces::patch_sides(&crate::surfaces::chain_curves(plane, &l.lp.segs)?));
+    // Each loop matched across the sections as scx's loft matches it
+    // (`scx_make::loft::matched_sections`), then lofted through the matched segments in every
+    // section (`scx_make::loft::loft_capped_loops`), hole `k` of each section to hole `k` of the
+    // next, capped by the end sections' planes. `from[s][l][j]`: the profile numbers matched
+    // segment `j` of loop `l` in section `s` runs over.
+    let mut loops: Vec<Vec<Vec<scx_make::PatchSide>>> = vec![Vec::with_capacity(holes + 1); sections.len()];
+    let mut from: Vec<Vec<Vec<Vec<usize>>>> = vec![Vec::with_capacity(holes + 1); sections.len()];
+    for l in 0..=holes {
+        let given = sections
+            .iter()
+            .zip(&numbered)
+            .map(|((plane, _), r)| r.loops().nth(l).map(|lp| (*plane, lp)).ok_or_else(|| KernelError::Invalid("missing loft hole".into())))
+            .collect::<Result<Vec<_>>>()?;
+        let scx_sections = given
+            .iter()
+            .map(|(plane, lp)| {
+                let s = loft_shape::section_of(plane, &lp.lp.segs)?;
+                Ok(match joins {
+                    Some(flags) => s.with_joins(
+                        (0..lp.lp.segs.len()).map(|i| lp.numbers(i).first().and_then(|n| flags.get(*n)).copied().unwrap_or(false)).collect(),
+                    ),
+                    None => s,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let matched = crate::scx::with_cx(|cx| scx_make::loft::matched_sections(&scx_sections, &scx_make::loft::Loft::new(), &[], cx))
+            .map_err(|e| loft_error(e, sections.len()))?;
+        if matched.len() != sections.len() {
+            return Err(KernelError::Failed("loft: scx matched another number of sections".into()));
         }
-        loops.push(of);
+        for (s, (m, (_, lp))) in matched.iter().zip(&given).enumerate() {
+            let segs = matched_segs(m)?;
+            let plane = frame_plane(&m.frame)?;
+            loops[s].push(crate::surfaces::patch_sides(&crate::surfaces::chain_curves(&plane, &segs)?));
+            from[s].push(m.sources.iter().map(|given| given.iter().flat_map(|i| lp.numbers(*i).iter().copied()).collect()).collect());
+        }
     }
     let degree = (sections.len() - 1).min(3);
     let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops(&loops, degree, cx)).map_err(|e| loft_error(e, sections.len()))?;
-    // Each wall from the profile segments of the curves it covers, numbered region after region.
+    // Each wall from the profile segments of the matched segments it covers.
     let mut roles: crate::surfaces::Roles = std::collections::HashMap::new();
     let mut name = |face: scx_brep::FaceId, sources: &[scx_make::loft::SectionCurve], l: usize| {
         let list = roles.entry(face).or_default();
         for c in sources {
-            let lp = numbered.get(c.section).and_then(|r| r.loops().nth(l));
-            list.extend(lp.map(|lp| lp.numbers(c.curve)).unwrap_or_default().iter().map(|n| crate::history::FaceOrigin::Profile { segment: *n }));
+            let numbers = from.get(c.section).and_then(|s| s.get(l)).and_then(|lp| lp.get(c.curve));
+            list.extend(numbers.into_iter().flatten().map(|n| crate::history::FaceOrigin::Profile { segment: *n }));
         }
     };
     for w in &made.faces.walls {
@@ -1333,6 +1359,25 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
         }
     }
     Ok(crate::surfaces::fresh(made.body, &roles, &[]))
+}
+
+/// A matched section's segments as SolidCraft's, one each: matching cuts lines, arcs, cubics and
+/// conics into their own kinds, so an ellipse arc (several conics) is not met.
+fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
+    m.segments
+        .iter()
+        .map(|s| match s.to_loose().as_slice() {
+            [one] => Ok(crate::scx_values::of_loose_seg(one)),
+            _ => Err(KernelError::Failed("loft: scx matched a segment SolidCraft holds as more than one".into())),
+        })
+        .collect()
+}
+
+/// The plane of a frame scx's loft reads a section in.
+fn frame_plane(f: &scx_num::frame::Frame) -> Result<Plane> {
+    let v = |u: scx_num::vector3d::Vec3| Vec3::from(u.to_array());
+    Plane::new(Vec3::from(f.origin().to_array()), v(f.x().into()), v(f.y().into()))
+        .ok_or_else(|| KernelError::Failed("loft: a matched section's frame is not a plane".into()))
 }
 
 /// The holes of each section after the first put in the order of the holes they continue: each

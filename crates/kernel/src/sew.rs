@@ -1180,7 +1180,14 @@ mod tests {
             if reverse {
                 faces.reverse();
             }
-            let body = sew(&faces).unwrap();
+            let case = "assembler_two_lumps";
+            crate::test_repro::write_file(case, &format!("faces_reverse_{reverse}.txt"), &format!("{faces:#?}"));
+            let body = sew(&faces);
+            crate::test_repro::note(case, &format!("reverse {reverse}: sew: {:?}", body.as_ref().map(|b| b.shell_count())));
+            if let Ok(b) = &body {
+                crate::test_repro::dump(case, &[(&format!("sewn_reverse_{reverse}"), b)]);
+            }
+            let body = body.unwrap();
             assert_eq!(body.shell_count(), 2);
             assert!(body.validity().is_empty());
             assert!((crate::measure(&body).unwrap().volume - 48.0).abs() < 1e-9);

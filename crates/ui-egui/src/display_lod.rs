@@ -23,7 +23,7 @@ use solidcraft_engine::doc::ModelBody;
 use solidcraft_engine::doc::display_quality::{DisplayQuality, MAX_REFINE, refinement_for};
 use solidcraft_engine::geom::{Aabb3, Mesh};
 use solidcraft_kernel::api::Vec3;
-use scx_tess::TessPlan;
+use scx_tess_model::TessPlan;
 
 /// Most triangles all refined bodies may draw together (on top of the rest of the model).
 pub(crate) const TRIANGLE_BUDGET: usize = 6_000_000;

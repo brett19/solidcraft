@@ -29,6 +29,15 @@ fn ridge_thread(major: f64, pitch: f64, turns: f64) -> Body {
     let ridge = crate::sweep_helix(&plane, &Region2 { outer: section, holes: Vec::new() }, Vec3::ZERO, Vec3::Z, pitch, turns).unwrap();
     let core = Region2 { outer: Loop2::circle(Vec2::ZERO, rc), holes: Vec::new() };
     let core = crate::extrude(&Plane::XY, &[core], 0.0, len).unwrap().pop().unwrap();
+    // Repro for scx (the M10 only): the union's operands, and how long each step takes.
+    if major == 10.0 {
+        let case = "perf_thread_m10_union";
+        crate::test_repro::dump(case, &[("core", &core), ("ridge", &ridge)]);
+        let made = crate::test_repro::timed(case, "boolean union", || crate::boolean(&core, &ridge, crate::BoolOp::Union).unwrap().unwrap());
+        crate::test_repro::dump(case, &[("union", &made)]);
+        crate::test_repro::time_queries(case, "union", &made);
+        return made;
+    }
     crate::boolean(&core, &ridge, crate::BoolOp::Union).unwrap().unwrap()
 }
 
@@ -115,7 +124,7 @@ fn threads() -> Vec<(String, Body, f64, f64, f64)> {
 /// with triangles across the solid. They are now cut along a seam: the display mesh stays on
 /// the surfaces.
 #[test]
-#[ignore = "scx: runs past 2 min — the union of a helical ridge with its core (48 s for M10) and the STEP round trip (40 s more)"]
+#[ignore = "scx: runs past 2 min — passes in 3 to 4 min; the union of the ridge and core takes 0.2 s now, the time is in the STEP round trip and the meshes; scx_bodyq::tight_body_box of the M10 union does not return in 7 min (repro perf_thread_m10_union)"]
 fn thread_display_mesh_stays_on_its_surfaces() {
     for (name, b, d, p, turns) in threads() {
         let tol = tol(&b);
@@ -158,7 +167,7 @@ fn thread_display_mesh_stays_on_its_surfaces() {
 /// Issue 1289: no triangle of the thread's display mesh is degenerate, a sliver or turned
 /// against its surface's normal.
 #[test]
-#[ignore = "scx: runs past 2 min — the union of a helical ridge with its core (48 s for M10) and the STEP round trip (40 s more)"]
+#[ignore = "scx: runs past 2 min — passes in 3 to 4 min; the union of the ridge and core takes 0.2 s now, the time is in the STEP round trip and the meshes; scx_bodyq::tight_body_box of the M10 union does not return in 7 min (repro perf_thread_m10_union)"]
 fn thread_display_mesh_has_no_degenerate_or_flipped_triangles() {
     for (name, b, ..) in threads() {
         let plan = b

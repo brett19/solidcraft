@@ -1185,10 +1185,7 @@ fn export_mesh_sized(b: &solidcraft_kernel::Body, size: f64, quality: MeshQualit
 /// mesh that falls short of its spec is never written silently. `spec` is the spec it was
 /// meshed to.
 fn mesh_notes(body: &solidcraft_kernel::Body, stats: &solidcraft_kernel::PlanStats, spec: &solidcraft_kernel::MeshSpec) -> Vec<String> {
-    let face = |f| {
-        let f = scx_tess::face_id(f);
-        body.face_index(f).map_or_else(|| format!("{f}"), |i| i.to_string())
-    };
+    let face = |f| body.face_of_plan(f).map_or_else(|| format!("{f:?}"), |i| i.to_string());
     let mut notes = Vec::new();
     for u in &stats.unshaped {
         let limits = if u.limits.is_empty() {
@@ -3411,7 +3408,7 @@ mod tests {
         let part = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
         assert!(mesh_notes(&part, &solidcraft_kernel::PlanStats::default(), &spec).is_empty());
         let unshaped = |face: usize, degrees: f64| solidcraft_kernel::Unshaped {
-            face: scx_tess::face_index(part.face_id(face).unwrap()),
+            face: part.plan_face_index(face).unwrap(),
             angle: degrees.to_radians(),
             limits: vec![solidcraft_kernel::ShapeLimit::Rounds],
         };
@@ -3421,6 +3418,40 @@ mod tests {
         assert!(notes[0].starts_with("face 3: smallest angle 18.50°, short of the 25° asked"), "{}", notes[0]);
         assert!(!notes[1].contains("short"), "{}", notes[1]);
         assert!(notes[1].contains("face 5") && notes[1].contains("reached") && notes[1].contains("27.25°"), "{}", notes[1]);
+    }
+
+    /// The export mesh gives each face its own point at a shared corner, a copy after all of scx's
+    /// points, so its corners keep their face's normal (an OBJ box has six normals). Each copy is
+    /// exactly an earlier point: welding it (STL, 3MF) gives the vertices and triangles, and the
+    /// STL bytes, of the mesh with the copies mapped back to the points they copy.
+    #[test]
+    fn export_mesh_copies_weld_to_the_shared_points() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let pin = solidcraft_kernel::cylinder(Vec3::new(5.0, 5.0, -1.0), Vec3::Z, 2.0, 12.0).unwrap();
+        let body = solidcraft_kernel::boolean(&block, &pin, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+        let (mesh, _) = body.export_mesh(&solidcraft_kernel::MeshSpec::chord(0.01)).unwrap();
+        // Each point's first exact equal: a copy maps back to the point it copies.
+        let mut first: std::collections::HashMap<[u64; 3], u32> = std::collections::HashMap::new();
+        let back: Vec<u32> = mesh.positions.iter().enumerate().map(|(i, p)| *first.entry([p.x, p.y, p.z].map(f64::to_bits)).or_insert(i as u32)).collect();
+        let copies = back.iter().enumerate().filter(|(i, b)| **b as usize != *i).count();
+        assert!(copies > 0, "corners shared by faces are copied");
+        let shared = back.iter().enumerate().filter(|(i, b)| **b as usize == *i).count();
+        assert!(back[shared..].iter().all(|&b| (b as usize) < shared), "copies come after every shared point");
+        let old = Mesh {
+            positions: mesh.positions[..shared].to_vec(),
+            triangles: mesh.triangles.iter().map(|t| t.map(|i| back[i as usize])).collect(),
+            ..Mesh::default()
+        };
+        let eps = weld_eps(&body);
+        assert_eq!(weld(&mesh.positions, &mesh.triangles, eps), weld(&old.positions, &old.triangles, eps));
+        assert_eq!(stl_binary(std::slice::from_ref(&mesh), "b"), stl_binary(&[old], "b"));
+        // Each face its own normal at a shared corner: no corner normal leans across a crease.
+        let mut face_of_point: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        for (t, &f) in mesh.triangles.iter().zip(&mesh.tri_face) {
+            for &i in t {
+                assert_eq!(*face_of_point.entry(i).or_insert(f), f, "point {i} shared across faces");
+            }
+        }
     }
 
     /// A closed mesh has no unsealed note; one missing a triangle (a hole) or with a fin on a side

@@ -87,6 +87,10 @@ fn a_helical_rail_twists_a_square() {
         })
         .collect();
     let b = sweep_path_with(&Plane::XY, &square(5.0), &up(), &railed(vec![rail], RailFit::Scale)).unwrap();
+    // Repro for scx: the railed skin; its edges' points (scx_tess) at chord 0.01 fail.
+    let case = "railed_skin_helical_rail";
+    crate::test_repro::dump(case, &[("railed_skin", &b)]);
+    crate::test_repro::note(case, &format!("edges at chord 0.01: {:?}", b.edges(0.01).map(|e| e.len())));
     let m = measure(&b).unwrap();
     assert!(close(m.volume, 4000.0, 2e-3), "volume {}", m.volume);
     assert!((m.bbox.max.x - r).abs() < 0.05 && (m.bbox.max.y - r).abs() < 0.05, "{:?}", m.bbox);

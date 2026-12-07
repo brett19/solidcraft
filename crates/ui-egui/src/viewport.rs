@@ -1837,7 +1837,7 @@ fn drawn_plan(
     app: &SolveApp,
     b: &solidcraft_engine::doc::ModelBody,
     opaque: bool,
-) -> Option<std::sync::Arc<scx_tess::TessPlan>> {
+) -> Option<std::sync::Arc<scx_tess_model::TessPlan>> {
     let shaded = app.ui.visual_style != 2;
     (shaded && opaque && app.viewport.gpu.is_some_and(|g| g.tess))
         .then(|| match refined(app, b) {
@@ -1851,7 +1851,7 @@ fn drawn_plan(
 
 /// Whether `plan`, `b`'s, fits one batch and is one the GPU evaluates, under the body's numbering
 /// of its faces and edges.
-fn plan_fits(b: &solidcraft_engine::doc::ModelBody, plan: &scx_tess::TessPlan) -> bool {
+fn plan_fits(b: &solidcraft_engine::doc::ModelBody, plan: &scx_tess_model::TessPlan) -> bool {
     let (faces, edges) = (b.body.plan_face_numbers(), b.body.plan_edge_numbers());
     let numbered = solidcraft_viewport_gpu::NumberedPlan { plan, faces: &faces, edges: &edges };
     numbered.vertex_count() <= solidcraft_viewport_gpu::MAX_BATCH && solidcraft_viewport_gpu::validate_plan(numbered).is_ok()
@@ -8512,8 +8512,8 @@ struct HoverBlock {
     block: crate::gpu::SceneBlock,
     /// Whole bodies the model draws from their plans: reused like the block when the camera
     /// moves (they are the model's own evaluated triangles, not a copy of them).
-    hover_planned: Vec<std::sync::Arc<scx_tess::TessPlan>>,
-    selected_planned: Vec<std::sync::Arc<scx_tess::TessPlan>>,
+    hover_planned: Vec<std::sync::Arc<scx_tess_model::TessPlan>>,
+    selected_planned: Vec<std::sync::Arc<scx_tess_model::TessPlan>>,
     /// CPU-built bodies: their triangles in the model scene's blocks, reused the same way.
     hover_blocks: Vec<crate::gpu::BlockTris>,
     selected_blocks: Vec<crate::gpu::BlockTris>,
@@ -8545,7 +8545,7 @@ fn highlight_plan(
     app: &SolveApp,
     b: &solidcraft_engine::doc::ModelBody,
     active_bodies: &Option<ActiveBodyNames>,
-) -> Option<std::sync::Arc<scx_tess::TessPlan>> {
+) -> Option<std::sync::Arc<scx_tess_model::TessPlan>> {
     if crate::render_workspace::active(app) {
         return None;
     }
@@ -8560,7 +8560,7 @@ fn highlight_plan(
 fn wireframe_highlight_plan(
     app: &SolveApp,
     b: &solidcraft_engine::doc::ModelBody,
-) -> Option<std::sync::Arc<scx_tess::TessPlan>> {
+) -> Option<std::sync::Arc<scx_tess_model::TessPlan>> {
     if app.ui.visual_style != 2 || crate::render_workspace::active(app) || app.preview.effective_replaced().contains(&b.name) {
         return None;
     }

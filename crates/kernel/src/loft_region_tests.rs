@@ -48,7 +48,7 @@ fn loft_regions_smooth_inner_and_outer_walls_together() {
 }
 
 #[test]
-#[ignore = "scx bug: loft_capped_loops pairs a hole circle on a plane facing the other way a quarter turn off (twisted bore, 2/3 its volume)"]
+#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty), so hole segments 4, 5, 10, 11 name no wall; the bore's twist is fixed by matching each loop with matched_sections"]
 fn loft_regions_match_holes_in_opposite_curve_orders_and_facing_planes() {
     let holes = vec![Loop2::circle(Vec2::new(-8.0, 0.0), 3.0), Loop2::circle(Vec2::new(8.0, 0.0), 5.0)];
     let a = Region2 { outer: square(20.0), holes: holes.clone() };

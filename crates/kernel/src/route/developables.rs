@@ -82,7 +82,7 @@ pub fn chart_jacobian(chart: &Chart, uv: [f64; 2]) -> Result<[[f64; 2]; 2], Deve
 /// [`DevelopRefused::NotFinite`] for a `target` not above 0 and finite, or a segment that is not;
 /// [`DevelopRefused::Unreadable`] for a segment with no length or a bad arc, weight or degree;
 /// [`DevelopRefused::Apex`] where a cone's apex lies within a segment's box;
-/// [`DevelopRefused::NotCertified`] for a segment no spans are proved to follow.
+/// [`DevelopRefused::NotCertified`] for a segment no spans are proved to follow within `target`.
 pub fn flatten_curves(chart: &Chart, curves: &[Seg], target: f64) -> Result<Vec<Followed>, DevelopRefused> {
     let aim = Aim::new(Length::from_mm(target)).ok_or(DevelopRefused::NotFinite)?;
     curves
@@ -92,7 +92,10 @@ pub fn flatten_curves(chart: &Chart, curves: &[Seg], target: f64) -> Result<Vec<
                 SegFault::NotFinite => DevelopRefused::NotFinite,
                 _ => DevelopRefused::Unreadable,
             })?;
-            chart.follow(&seg, aim).map_err(refusal)
+            let followed = chart.follow(&seg, aim).map_err(refusal)?;
+            // scx keeps what it reached when no spans meet the aim (its bound says how close):
+            // a follow past `target` is not proved.
+            if followed.deviation <= target { Ok(followed) } else { Err(DevelopRefused::NotCertified) }
         })
         .collect()
 }
@@ -106,52 +109,67 @@ pub fn ellipse_conics(s: &Segment) -> Option<Vec<Seg2>> {
     }
 }
 
-/// A piece of a curve's parameter over which the curve is smooth ([`smooth_pieces`]).
+/// A piece of a curve's parameter over which the curve is smooth ([`smooth_pieces`]):
+/// `scx_sheetmetal::hermite::Smooth`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Smooth {
-    span: [f64; 2],
-    rates: [f64; 4],
-    slack: f64,
-}
+pub struct Smooth(scx_sheetmetal::hermite::Smooth);
 
 impl Smooth {
     /// The piece of the parameter.
     #[must_use]
     pub fn span(&self) -> [f64; 2] {
-        self.span
+        let s = self.0.span();
+        [s.min(), s.max()]
     }
 
     /// At least the length of each of the curve's first four derivatives anywhere on the piece.
     #[must_use]
     pub fn rates(&self) -> [f64; 4] {
-        self.rates
+        self.0.rates()
     }
 
     /// At most how far a point of the piece lies from the curve at the same parameter.
     #[must_use]
     pub fn slack(&self) -> f64 {
-        self.slack
+        self.0.slack()
     }
 
-    /// The curve's point and first derivative at `t`; `None`: not ported.
+    /// The curve's point and first derivative at `t`, from the piece's own form; `None` where
+    /// it is not finite.
     #[must_use]
-    pub fn at(&self, _t: f64) -> Option<(Vec3, Vec3)> {
-        None
+    pub fn at(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        let (p, d) = self.0.at(t)?;
+        Some((Vec3::new(p.x, p.y, p.z), Vec3::new(d.x, d.y, d.z)))
     }
 }
 
-/// The pieces of `curve` across `span` over which it is smooth, with bounds on their first four
-/// derivatives.
+/// The pieces of `curve` across `span` over which it is smooth, in order, with bounds on their
+/// first four derivatives (`scx_sheetmetal::hermite::smooth_pieces`).
 ///
 /// # Errors
 ///
-/// Always, not ported: `scx_sheetmetal::hermite::rates` bounds the derivatives of a 2-D `Seg`
-/// only, and scx has no form of it over a 3-D curve.
-pub fn smooth_pieces(_curve: &scx_curve::Curve, _span: [f64; 2]) -> crate::Result<Vec<Smooth>> {
-    Err(super::unported(
-        crate::scx::gaps::Gap::Helper,
-        "smooth_pieces: derivative bounds of a 3-D curve's smooth pieces (scx_sheetmetal::hermite::rates takes a 2-D Seg only)",
-    ))
+/// A span not finite and increasing, or past a spline's domain; a spline whose pieces cannot be
+/// had; a bound not finite; a kind of curve with no smooth form.
+pub fn smooth_pieces(curve: &scx_curve::Curve, span: [f64; 2]) -> crate::Result<Vec<Smooth>> {
+    use scx_sheetmetal::hermite::SmoothError;
+    let [a, b] = span;
+    let over = scx_num::extent1d::Extent1d::new(a, b)
+        .filter(|_| a < b)
+        .ok_or_else(|| crate::KernelError::Invalid("smooth pieces: the span is not finite and increasing".into()))?;
+    let pieces = scx_sheetmetal::hermite::smooth_pieces(curve, over).map_err(|e| {
+        crate::KernelError::Invalid(
+            match e {
+                SmoothError::Span => "smooth pieces: the span is not finite and increasing",
+                SmoothError::Pieces => "smooth pieces: the spline's Bézier pieces cannot be had",
+                SmoothError::Uncovered => "smooth pieces: the span runs past the curve's own",
+                SmoothError::Unbounded => "smooth pieces: a derivative bound is not finite",
+                SmoothError::Kind => "smooth pieces: this kind of curve has no smooth form",
+                _ => "smooth pieces: refused",
+            }
+            .into(),
+        )
+    })?;
+    Ok(pieces.into_iter().map(Smooth).collect())
 }
 
 /// A bound on the length of the fourth derivative of a map of a curve.

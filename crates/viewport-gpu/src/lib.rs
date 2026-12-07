@@ -15,7 +15,7 @@
 #![forbid(unsafe_code)]
 use scx_nurbs_surface::ParamAxis;
 use scx_nurbs_surface::parameter_line::homogeneous_net;
-use scx_tess::{FacePlan, PlanSurface, TessPlan};
+use scx_tess_model::{FacePlan, PlanSurface, TessPlan};
 #[cfg(not(target_arch = "wasm32"))]
 use solidcraft_values::Mesh;
 use solidcraft_values::Vec3;
@@ -314,7 +314,7 @@ pub enum GpuError {
     #[error("not supported yet: {0}")]
     Unsupported(String),
     /// The GPU evaluation has no rule for a plan's pole nodes (a node emitted once per incident
-    /// triangle, [`scx_tess::PoleNode`]): such a plan is drawn from its CPU mesh.
+    /// triangle, [`scx_tess_model::PoleNode`]): such a plan is drawn from its CPU mesh.
     #[error("face {face} has pole nodes, which the GPU evaluation does not support yet")]
     PoleNodes { face: u32 },
     #[error("the GPU device was lost (the graphics driver was reset); it can't draw again")]

@@ -2,11 +2,11 @@
 //! scx-tess, so [`crate::ModelBody::gpu_plan_at`] shares the cached
 //! [`crate::ModelBody::display_plan_at`] allocation directly without cloning it.
 
-use scx_tess::TessPlan;
+use scx_tess_model::TessPlan;
 
 /// `plan` in the form the viewport evaluates on the GPU: scx-tess's plan, which the kernel's
 /// already is.
-pub fn gpu_plan(plan: &TessPlan) -> scx_tess::TessPlan {
+pub fn gpu_plan(plan: &TessPlan) -> TessPlan {
     plan.clone()
 }
 

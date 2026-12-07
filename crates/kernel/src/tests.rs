@@ -851,7 +851,7 @@ fn loft_and_sweep() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_make::sweep of a pipe along tangent 3D arcs: the runs through a corner next to an arc piece are not united (a traced loop's turn in uv does not show in its certified area)"]
+#[ignore = "scx bug: scx_make::sweep, the whole chain given as one scx_make::Path: the exact tangent arcs build (case 1), but the chain with a 0.0009 mm bridge line and 6-decimal rounded points (corners of about 1e-3 rad next to arcs, case 2) fails CornerJoin: 'the runs of a sweep through a corner next to an arc piece were not cut and united: operand 0: f1: a traced loop's turn in uv does not show in its certified area'"]
 fn sweep_pipe_along_contiguous_tangent_3d_arcs_in_different_planes() {
     let round6 = |v: Vec3| Vec3::new((v.x * 1e6).round() / 1e6, (v.y * 1e6).round() / 1e6, (v.z * 1e6).round() / 1e6);
     let arc_from_3 = |a: Vec3, mid: Vec3, b: Vec3| -> PathSeg {
@@ -919,7 +919,11 @@ fn sweep_pipe_along_contiguous_tangent_3d_arcs_in_different_planes() {
         arc_from_3(b2, m3, b3),
         PathSeg::Line { a: b3, b: round6(q_out) },
     ];
-    let bridged_body = sweep(&plane, &disc, &bridged).unwrap();
+    let case = "sweep_pipe_bridged_tangent_arcs";
+    crate::test_repro::write_file(case, "profile_and_path.txt", &format!("profile plane {plane:?}\nprofile {disc:?}\npath {bridged:#?}\n"));
+    let made = sweep(&plane, &disc, &bridged);
+    crate::test_repro::note(case, &format!("sweep: {:?}", made.as_ref().map(|b| measure(b).map(|m| m.volume))));
+    let bridged_body = made.unwrap();
     let bridged_vol = PI * pipe_r * pipe_r * (2.0 * lead + bridge_len + bend_r * (ang1 + ang2 + ang3));
     assert!(rel(measure(&bridged_body).unwrap().volume, bridged_vol) < 1e-3, "{} vs {bridged_vol}", measure(&bridged_body).unwrap().volume);
 }
@@ -2415,7 +2419,7 @@ fn fillet_partial_mixed_arc_and_line_perimeter_run() {
 /// `booleans/23570-sector-groove-cut-by-screwed-disc-*`); until it is built (a filed follow-up)
 /// the cut is refused by name, never returned unchanged.
 #[test]
-#[ignore = "scx: runs past 2 min — sweep_helix of a disc r 1 at (10, 0) square to the axis, lead 0.5, 280°, (scx_make::screw) never returns"]
+#[ignore = "scx: runs past 2 min — scx_bodyq::tight_body_box of the groove-cut sector (asked by measure through Body::exact_bounds) does not return in 7 min; the screw sweeps and the cut take milliseconds (repro perf_screwed_disc_groove)"]
 fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged() {
     let (lead, a0, turns) = (0.5, (-140f64).to_radians(), 280.0 / 360.0);
     let lift = lead * a0 / (2.0 * PI);
@@ -2427,8 +2431,19 @@ fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged()
     let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
     let sector = revolve(&xz, &[rect(8.0, 12.0, -1.0, 1.0)], Vec2::ZERO, Vec2::new(0.0, 1.0), PI / 3.0).unwrap().pop().unwrap();
     let section = Plane { origin: Vec3::new(0.0, 0.0, lift), x: turned(Vec3::X), y: Vec3::Z };
-    let groove = sweep_helix(&section, &rect(9.0, 11.0, -0.5, 0.5), Vec3::ZERO, Vec3::Z, lead, turns).unwrap();
-    let cut1 = boolean(&sector, &groove, BoolOp::Cut).unwrap().unwrap();
+    let case = "perf_screwed_disc_groove";
+    let groove = crate::test_repro::timed(case, "sweep_helix groove", || sweep_helix(&section, &rect(9.0, 11.0, -0.5, 0.5), Vec3::ZERO, Vec3::Z, lead, turns).unwrap());
+    crate::test_repro::dump(case, &[("sector", &sector), ("groove", &groove)]);
+    let cut1 = crate::test_repro::timed(case, "boolean cut sector - groove", || boolean(&sector, &groove, BoolOp::Cut).unwrap().unwrap());
+    crate::test_repro::dump(case, &[("cut1", &cut1)]);
+    // The screw sweeps of the disc first: the measure of cut1 below asks its box.
+    for wall in [0.5, -0.5] {
+        let at = Plane { origin: Vec3::new(0.0, 0.0, wall + lift), x: turned(Vec3::X), y: turned(Vec3::Y) };
+        let disc = Region2 { outer: Loop2::circle(Vec2::new(10.0, 0.0), 1.0), holes: Vec::new() };
+        crate::test_repro::write_file(case, &format!("ramp_wall_{wall}_inputs.txt"), &format!("plane {at:?}\nprofile {disc:?}\naxis origin (0,0,0) direction +Z, lead {lead}, turns {turns}\n"));
+        let _ = crate::test_repro::timed(case, &format!("sweep_helix disc at wall {wall} (first)"), || sweep_helix(&at, &disc, Vec3::ZERO, Vec3::Z, lead, turns));
+    }
+    crate::test_repro::time_queries(case, "cut1", &cut1);
     // the screw walls are nets within the sweep's tolerance, 5e-5 (|pitch| 1e-4), of their exact
     // surfaces: about 62.8 mm^2 of them in the sector (helicoids 2 x 20 x pi/3, walls (9 + 11) x 1
     // x pi/3) move the volume by at most 3.1e-3 mm^3, 5e-5 of 20 pi
@@ -2436,8 +2451,10 @@ fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged()
     for wall in [0.5, -0.5] {
         let at = Plane { origin: Vec3::new(0.0, 0.0, wall + lift), x: turned(Vec3::X), y: turned(Vec3::Y) };
         let disc = Region2 { outer: Loop2::circle(Vec2::new(10.0, 0.0), 1.0), holes: Vec::new() };
-        let ramp = sweep_helix(&at, &disc, Vec3::ZERO, Vec3::Z, lead, turns).unwrap();
-        match boolean(&cut1, &ramp, BoolOp::Cut) {
+        let ramp = crate::test_repro::timed(case, &format!("sweep_helix disc at wall {wall}"), || sweep_helix(&at, &disc, Vec3::ZERO, Vec3::Z, lead, turns).unwrap());
+        crate::test_repro::dump(case, &[(&format!("ramp_wall_{wall}"), &ramp)]);
+        crate::test_repro::time_queries(case, &format!("ramp {wall}"), &ramp);
+        match crate::test_repro::timed(case, &format!("boolean cut1 - ramp {wall}"), || boolean(&cut1, &ramp, BoolOp::Cut)) {
             Err(e) => assert!(e.to_string().contains("the intersection loop is left open across the cut"), "wall {wall}: {e}"),
             Ok(r) => {
                 let v = r.map(|b| measure(&b).unwrap().volume);

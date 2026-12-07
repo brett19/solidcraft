@@ -259,13 +259,17 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
 }
 
 #[test]
-#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty)"]
+#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty; still so on scx 99a8896eb for a circle hole)"]
 fn a_loft_through_holed_sections_keeps_the_hole_and_names_its_walls() {
     let ring = |z: f64| {
         let r = Region2 { outer: Loop2::circle(Vec2::ZERO, 20.0), holes: vec![Loop2::circle(Vec2::ZERO, 12.0)] };
         (Plane::XY.offset(z), r)
     };
+    let case = "loft_capped_loops_hole_sources";
+    crate::test_repro::write_json(case, "sections.json", &[ring(0.0), ring(20.0)]);
     let b = crate::loft_regions(&[ring(0.0), ring(20.0)]).unwrap();
+    crate::test_repro::dump(case, &[("tube", &b)]);
+    crate::test_repro::note(case, &format!("face origins {:?}", origins(&b)));
     close(volume(&b), PI * (400.0 - 144.0) * 20.0, 1e-3, "tube");
     let o = origins(&b);
     assert_eq!(b.face_count(), 4, "{o:?}");

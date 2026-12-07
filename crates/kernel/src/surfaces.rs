@@ -1164,11 +1164,36 @@ pub fn loft_section_closed(chain: &[Seg2]) -> bool {
     }
 }
 
-/// An uncapped loft through two closed planar sketch sections with a single G1 end and a crown.
-/// scx's loft takes an end angle and strength, not a crowned tangent end.
+/// An uncapped loft through two closed planar sketch sections with a single G1 end
+/// (`scx_make::loft::loft_sheet_planar_g1`). The given segments are the position constraints and
+/// name the walls, numbered section after section; `tangent_at` selects section 0 or 1, `crown`
+/// (-0.9 to 3) shapes that end, and `faced` sets the side of the sheet as in
+/// [`loft_sheet_with_rails`].
 pub fn loft_sheet_planar_g1(sections: &[(Plane, Vec<Seg2>); 2], tangent_at: usize, crown: f64, faced: bool) -> Result<Body> {
-    let _ = (sections, tangent_at, crown, faced);
-    Err(unported(Gap::Sweeps, "an uncapped two-section loft with a crowned tangent end").into())
+    let at = match tangent_at {
+        0 => scx_make::loft::End::Start,
+        1 => scx_make::loft::End::End,
+        _ => return Err(invalid("a G1 loft's tangent end is its first or last section")),
+    };
+    if !sheet_sections_closed(sections)? {
+        return Err(invalid("a G1 loft's sections must both be closed"));
+    }
+    let [first, last] = [&sections[0], &sections[1]].map(|(plane, chain)| section_of(plane, chain));
+    let (first, last) = (first?, last?);
+    let made = with_cx(|cx| scx_make::loft::loft_sheet_planar_g1(&first, &last, at, crown, faced, cx))
+        .map_err(|e| sheet_loft_error(e, sections.len()))?;
+    // Each wall from the given segments it runs over, numbered section after section.
+    let bases = section_bases(sections.iter().map(|(_, c)| c.len()));
+    let mut roles = Roles::new();
+    for face in &made.faces {
+        let list = roles.entry(face.face).or_default();
+        for c in &face.sources {
+            if let Some(base) = bases.get(c.section) {
+                list.push(FaceOrigin::Profile { segment: base + c.curve });
+            }
+        }
+    }
+    Ok(fresh(made.body, &roles, &[]))
 }
 
 /// Whether a sheet loft's `sections` are all closed (`true`) or all open, checked as a loft takes
@@ -2174,18 +2199,25 @@ mod tests {
     /// Faces that are not planes or cylinders thicken onto fitted surfaces. A sphere's cap above
     /// z = 5 (polar angles to 60°: solid angle π) thickened out by 1 is that sector of the shell
     /// between radii 10 and 11, π/3·(11³ − 10³); a torus patch (a symmetric share of the torus, by its area) thickened out by 1 is that
-    /// share of the shell 2π²R((r+1)² − r²); thickened in past the sphere's centre, refused.
-    /// A sphere cap (radius 10, z > 5) thickened inward by 10 reaches the sphere's centre, where
-    /// its offset collapses to a point: refused.
+    /// share of the shell 2π²R((r+1)² − r²).
+    /// A sphere cap (radius 10, z > 5) thickened inward by its full radius closes at the centre:
+    /// the spherical sector, 2/3·π·R²·h with h = 5 (1047.198), a valid solid. Past the radius
+    /// the offset turns inside out: refused.
+    // scx answered our bug: thickening by exactly the radius gives the sector, which is right.
     #[test]
-    #[ignore = "scx bug: scx's thicken of a sphere cap by its radius inward returns a body instead of refusing the collapsed offset"]
-    fn thicken_a_cap_to_its_centre_is_refused() {
+    fn thicken_a_cap_to_its_centre_is_its_sector() {
         use crate::sphere;
         let ball = sphere(Vec3::ZERO, 10.0).unwrap();
         let caps = crate::split_by_plane(&ball, &Plane::from_normal(Vec3::new(0.0, 0.0, 5.0), Vec3::Z).unwrap()).unwrap();
         let cap = caps.into_iter().find(|b| measure(b).unwrap().bbox.min.z > 5.0 - 1e-6).unwrap();
         let patch = copy_faces(&cap, &[Vec3::new(0.0, 0.0, 10.0)]).unwrap();
-        assert!(thicken(&patch, -10.0, false).is_err());
+        let sector = thicken(&patch, -10.0, false).unwrap();
+        assert!(!sector.is_surface());
+        assert!(crate::validation::failing_check(&sector).unwrap().is_none());
+        let want = 2.0 / 3.0 * std::f64::consts::PI * 100.0 * 5.0;
+        let v = measure(&sector).unwrap().volume;
+        assert!(rel(v, want) < 3e-3, "{v} vs {want}");
+        assert!(thicken(&patch, -10.5, false).is_err(), "past the radius");
     }
 
     #[test]
@@ -2202,8 +2234,7 @@ mod tests {
         let want = PI / 3.0 * (1331.0 - 1000.0);
         let v = measure(&shell).unwrap().volume;
         assert!(rel(v, want) < 3e-3, "{v} vs {want}"); // (measured on meshes)
-        // Thickened by -10 the cap reaches its sphere's centre: refused only under scx's fix
-        // (`thicken_a_cap_to_its_centre_is_refused`).
+        // Thickened by -10 the cap closes at its centre: `thicken_a_cap_to_its_centre_is_its_sector`.
         // A torus patch (R 20, r 5): between the tube radii r and r + 1 over its own angles, θ round
         // the tube and φ round the axis (read off its mesh): the volume is
         // Δφ·[R((r+1)² − r²)/2·Δθ + ((r+1)³ − r³)/3·(sin θ1 − sin θ0)].

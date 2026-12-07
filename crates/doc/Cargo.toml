@@ -42,7 +42,7 @@ scx-nurbs = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 scx-planar = { workspace = true }
 scx-drawing = { workspace = true }
-scx-tess = { workspace = true }
+scx-tess-model = { workspace = true }
 scx-local = { workspace = true }
 scx-bodyq = { workspace = true }
 scx-threads = { workspace = true }

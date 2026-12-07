@@ -38,7 +38,7 @@ solidcraft-views = { workspace = true }
 solidcraft-values = { workspace = true }
 scx-curve = { workspace = true }
 scx-surface = { workspace = true }
-scx-tess = { workspace = true }
+scx-tess-model = { workspace = true }
 scx-brep = { workspace = true }
 scx-bodyq = { workspace = true }
 scx-num = { workspace = true }

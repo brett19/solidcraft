@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use scx_brep::Contact;
-use scx_tess::TessPlan;
+use scx_tess_model::TessPlan;
 use solidcraft_geom::{Mesh, UnitVec3, regions_apart};
 use solidcraft_kernel::{self as kernel, Body, BoolOp};
 use crate::scx_values::{sp, xp, xv};
@@ -643,7 +643,7 @@ impl ModelBody {
     /// The display plan at a given display quality in the form the GPU evaluates
     /// ([`ModelBody::display_plan_at`]): shares the cached plan allocation directly without
     /// cloning it into a second cache (#23914).
-    pub fn gpu_plan_at(&self, q: crate::display_quality::DisplayQuality) -> Option<Arc<scx_tess::TessPlan>> {
+    pub fn gpu_plan_at(&self, q: crate::display_quality::DisplayQuality) -> Option<Arc<scx_tess_model::TessPlan>> {
         self.display_plan_at(q)
     }
 
@@ -847,7 +847,7 @@ impl ModelBody {
         &self,
         q: crate::display_quality::DisplayQuality,
         k: u8,
-    ) -> Option<(Arc<scx_tess::TessPlan>, Arc<Mesh>)> {
+    ) -> Option<(Arc<scx_tess_model::TessPlan>, Arc<Mesh>)> {
         if k == 0 {
             return Some((self.gpu_plan_at(q)?, self.plan_mesh_at(q)?));
         }

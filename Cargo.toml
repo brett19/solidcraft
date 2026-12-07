@@ -145,6 +145,7 @@ scx-local = { path = "../scx/crates/scx-local" }
 scx-planar = { path = "../scx/crates/scx-planar" }
 scx-taper = { path = "../scx/crates/scx-taper" }
 scx-tess = { path = "../scx/crates/scx-tess" }
+scx-tess-model = { path = "../scx/crates/scx-tess-model" }
 scx-mass = { path = "../scx/crates/scx-mass" }
 scx-bodyq = { path = "../scx/crates/scx-bodyq" }
 scx-check = { path = "../scx/crates/scx-check" }

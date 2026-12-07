@@ -907,6 +907,105 @@ pub fn cadmpeg_check(manifests: &[(String, String)], allow: &str) -> Vec<String>
     errors
 }
 
+/// The ratchet of today's dependencies on scx crates beyond its base, outside the scx adapter.
+pub const SCX_BASE_LIST: &str = "xtask/scx-base.txt";
+
+/// scx's base crates (the `[base]` list of scx's `layers.txt`): libraries on no topology,
+/// modelling or file crate. Any SolidCraft crate may depend on them.
+pub const SCX_BASE: &[&str] = &[
+    "scx-num",
+    "scx-nurbs",
+    "scx-nurbs-surface",
+    "scx-algo",
+    "scx-curve",
+    "scx-surface",
+    "scx-p21",
+    "scx-interchange",
+    "scx-cadir-model",
+    "scx-tess-model",
+];
+
+/// The scx adapter: the one package that may depend on any scx crate (its tests and benches are
+/// its own targets, so they may too).
+pub const SCX_ADAPTER: &str = "crates/kernel";
+
+/// Whether a package name is one of scx's crates.
+fn is_scx_name(name: &str) -> bool {
+    name.starts_with("scx-")
+}
+
+/// The scx base rule: outside [`SCX_ADAPTER`], a SolidCraft crate depends (any kind) only on
+/// [`SCX_BASE`] among scx's crates. Every other use must be named in `allow` (lines
+/// `crate-path -> scx-crate  reason`; `#` comments). The list only shrinks: a listed use that is
+/// gone is an error too. Returns the messages, sorted.
+pub fn scx_base_check(crates: &[Crate], allow: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for (n, line) in allow.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut it = line.splitn(2, " -> ");
+        let (Some(from), Some(rest)) = (it.next(), it.next()) else {
+            errors.push(format!("{SCX_BASE_LIST}:{}: expected `crate-path -> scx-crate  reason`", n + 1));
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let (Some(to), Some(_reason)) = (parts.next(), parts.next()) else {
+            errors.push(format!("{SCX_BASE_LIST}:{}: `{line}` needs a one-line reason after the crate name", n + 1));
+            continue;
+        };
+        listed.push((from.trim().to_owned(), to.to_owned()));
+    }
+    let used = scx_beyond_base(crates);
+    for key in &used {
+        if !listed.contains(key) {
+            errors.push(format!(
+                "{} depends on scx crate `{}`: outside the scx adapter ({SCX_ADAPTER}) a crate may use only scx's base crates ({}); ask the kernel for it",
+                key.0,
+                key.1,
+                SCX_BASE.join(", ")
+            ));
+        }
+    }
+    for (from, to) in &listed {
+        if !used.contains(&(from.clone(), to.clone())) {
+            errors.push(format!("{SCX_BASE_LIST}: `{from} -> {to}` is no longer used; remove it from the list"));
+        }
+    }
+    errors.sort();
+    errors.dedup();
+    errors
+}
+
+/// Each (crate path, scx crate) outside [`SCX_ADAPTER`] on an scx crate beyond [`SCX_BASE`], once,
+/// sorted.
+pub fn scx_beyond_base(crates: &[Crate]) -> Vec<(String, String)> {
+    let mut used: Vec<(String, String)> = crates
+        .iter()
+        .filter(|c| c.path != SCX_ADAPTER)
+        .flat_map(|c| c.deps.iter().filter(|d| is_scx_name(&d.name) && !SCX_BASE.contains(&d.name.as_str())).map(|d| (c.path.clone(), d.name.clone())))
+        .collect();
+    used.sort();
+    used.dedup();
+    used
+}
+
+/// The `[base]` section of scx's `layers.txt`, one crate a line, in its order.
+pub fn scx_base_section(layers: &str) -> Vec<String> {
+    let mut on = false;
+    let mut out = Vec::new();
+    for line in layers.lines().map(str::trim) {
+        if line.starts_with('[') {
+            on = line == "[base]";
+        } else if on && !line.is_empty() && !line.starts_with('#') {
+            out.push(line.to_owned());
+        }
+    }
+    out
+}
+
 pub fn describe(class: Option<Class>) -> String {
     match class {
         Some(Class::Layer(l)) => format!("L{l}"),
@@ -1204,6 +1303,35 @@ mod tests {
         assert!(adapter_check(&[app_crate("crates/feature-fabrication", "solidcore", Normal)], list).is_empty());
         let e = adapter_check(&[app_crate("crates/feature-fabrication", "solidcore-record", Normal)], list);
         assert!(e.len() == 1 && e[0].contains("no longer used"), "{e:?}");
+    }
+
+    fn scx_crate(path: &str, dep: &str, kind: DepKind) -> Crate {
+        Crate {
+            name: format!("solidcraft-{}", path.rsplit('/').next().unwrap_or(path)),
+            path: path.into(),
+            deps: vec![Dep { name: dep.into(), kind, workspace: true, from_solidcore: false }],
+        }
+    }
+
+    #[test]
+    fn scx_beyond_its_base_outside_the_adapter_fails_and_the_list_only_shrinks() {
+        for kind in [Normal, Dev, Build] {
+            let e = scx_base_check(&[scx_crate("crates/doc", "scx-brep", kind)], "");
+            assert!(e.len() == 1 && e[0].contains("crates/doc") && e[0].contains("`scx-brep`"), "{e:?}");
+            assert!(scx_base_check(&[scx_crate("crates/doc", "scx-tess-model", kind)], "").is_empty());
+            assert!(scx_base_check(&[scx_crate(SCX_ADAPTER, "scx-brep", kind)], "").is_empty());
+        }
+        let list = "crates/doc -> scx-brep  walks a body\n";
+        assert!(scx_base_check(&[scx_crate("crates/doc", "scx-brep", Normal)], list).is_empty());
+        let gone = scx_base_check(&[scx_crate("crates/doc", "scx-num", Normal)], list);
+        assert!(gone.len() == 1 && gone[0].contains("no longer used"), "{gone:?}");
+        assert_eq!(scx_base_check(&[], "crates/doc -> scx-brep\n").len(), 1, "a line needs a reason");
+    }
+
+    #[test]
+    fn scx_base_section_reads_the_base_list() {
+        let text = "scx-num\nscx-brep\n[family]\nscx-gears\n# c\n[base]\nscx-num\n\nscx-tess-model\n[tool]\nxtask\n";
+        assert_eq!(scx_base_section(text), ["scx-num", "scx-tess-model"]);
     }
 
     #[test]

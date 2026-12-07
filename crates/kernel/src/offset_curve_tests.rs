@@ -67,7 +67,6 @@ fn offset_of_a_discs_rim_is_the_smaller_circle() {
 }
 
 #[test]
-#[ignore = "scx gap: Offsets — scx_surface::geodesic_offset has no fold refusal: a disc's rim offset 12 inward (radius 10) comes back as a curve past the centre"]
 fn offset_past_the_radius_inward_folds_and_is_refused() {
     let body = patch_region(&Plane::XY, &Region2 { outer: Loop2::circle(Vec2::ZERO, 10.0), holes: vec![] }).unwrap();
     let e = offset_on_face(&body, 0, OffsetFrom::Edge(Vec3::new(10.0, 0.0, 0.0)), 12.0, Vec3::ZERO, TOL).unwrap_err();

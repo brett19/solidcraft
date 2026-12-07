@@ -107,15 +107,76 @@ fn asks(kind: Kind, edges: &[EdgeId], sizes: &[f64]) -> Vec<BlendAsk> {
     out.into_iter().map(|(x, edges)| BlendAsk { edges, size: size(kind, f64::from_bits(x)), section: section(kind) }).collect()
 }
 
-/// scx's refusal of a blend as the kernel's error.
-pub(super) fn refusal(what: &str, chamfer_scale: bool, e: &InsertError) -> KernelError {
-    let word = if what.contains("chamfer") {
+/// The radius below which a refused end reaches its side edge ([`scx_blend::GeomError::PastSideEdge`],
+/// [`scx_blend::GeomError::OverflowsSideEdge`]).
+fn side_edge_fit(e: &InsertError) -> Option<f64> {
+    match e {
+        InsertError::Geom {
+            cause: scx_blend::GeomError::PastSideEdge { fits, .. } | scx_blend::GeomError::OverflowsSideEdge { fits, .. }, ..
+        } if *fits > 0.0 && fits.is_finite() => Some(*fits),
+        _ => None,
+    }
+}
+
+/// Any size a refusal names as fitting below it.
+fn any_fit(e: &InsertError) -> Option<f64> {
+    side_edge_fit(e).or(match e {
+        InsertError::Geom { cause: scx_blend::GeomError::PassesOverEndFace { fits, .. }, .. } if *fits > 0.0 && fits.is_finite() => Some(*fits),
+        _ => None,
+    })
+}
+
+/// The size `ask` asks, set to `x` mm: only one constant size.
+fn resized(ask: &BlendAsk, x: f64) -> Option<BlendAsk> {
+    let size = match &ask.size {
+        Size::Radius(_) => Size::Radius(Length::from_mm(x)),
+        Size::ChordWidth(_) => Size::ChordWidth(Length::from_mm(x)),
+        Size::Chamfer(Chamfer::Equal(_)) => Size::Chamfer(Chamfer::Equal(Length::from_mm(x))),
+        _ => return None,
+    };
+    Some(BlendAsk { edges: ask.edges.clone(), size, section: ask.section })
+}
+
+/// Most blends [`side_edge_search`] tries.
+const SIDE_EDGE_TRIES: usize = 4;
+
+/// The largest size below `fits` that builds, of a few tried: each a thousandth below the bound
+/// (rounded down to the micrometre), the next below the bound the last refusal names, or a
+/// tenth less. `None` for more than one size, or where none tried builds.
+fn side_edge_search(brep: &scx_brep::Brep, asks: &[BlendAsk], opts: &BlendOptions, fits: f64) -> Option<f64> {
+    let [ask] = asks else { return None };
+    let mut bound = fits;
+    for _ in 0..SIDE_EDGE_TRIES {
+        let x = (bound * (1.0 - 1e-3) * 1e6).floor() / 1e6;
+        if x.is_nan() || x <= 0.0 {
+            return None;
+        }
+        let tried = [resized(ask, x)?];
+        match crate::scx::with_cx(|cx| scx_blend::blend_with(brep, &tried, opts, cx)) {
+            Ok(done) if !done.made.is_empty() => return Some(x),
+            Ok(_) => bound = x * 0.9,
+            Err(e) => bound = any_fit(&e).filter(|f| *f < x).unwrap_or(x * 0.9),
+        }
+        if crate::watch::cancelled() {
+            return None;
+        }
+    }
+    None
+}
+
+fn size_word(what: &str) -> &'static str {
+    if what.contains("chamfer") {
         "distance"
     } else if what.contains("chord") {
         "chord width"
     } else {
         "radius"
-    };
+    }
+}
+
+/// scx's refusal of a blend as the kernel's error.
+pub(super) fn refusal(what: &str, chamfer_scale: bool, e: &InsertError) -> KernelError {
+    let word = size_word(what);
     match e {
         InsertError::TooLarge { fits, .. } => {
             let note = if chamfer_scale {
@@ -166,8 +227,9 @@ pub(super) fn refusal(what: &str, chamfer_scale: bool, e: &InsertError) -> Kerne
         InsertError::Geom {
             cause: scx_blend::GeomError::PastSideEdge { fits, .. } | scx_blend::GeomError::OverflowsSideEdge { fits, .. }, ..
         } if *fits > 0.0 => KernelError::TooLarge(format!(
-            "the {what} is larger than the faces beside its edges allow: it runs past the side edge of the face it ends on ({e}); {}",
-            crate::blend::largest_fit_note(word, *fits)
+            "the {what} is larger than the faces beside its edges allow: it runs past the side edge of the face it ends on ({e}); \
+             only a {word} below {} mm can end there",
+            crate::blend::trimmed_mm(*fits)
         )),
         _ => {
             let row = e.row().map(|r| format!(", row {r}")).unwrap_or_default();
@@ -192,7 +254,18 @@ pub(super) fn held_result(body: &Body, brep: scx_brep::Brep, changes: &scx_brep:
 /// took away whole.
 fn run(body: &Body, what: &str, chamfer_scale: bool, asks: &[BlendAsk], opts: &BlendOptions) -> Result<(Body, Vec<EdgeId>)> {
     let brep = body.scx()?;
-    let done = crate::scx::with_cx(|cx| scx_blend::blend_with(brep, asks, opts, cx)).map_err(|e| refusal(what, chamfer_scale, &e))?;
+    let done = crate::scx::with_cx(|cx| scx_blend::blend_with(brep, asks, opts, cx)).map_err(|e| {
+        let refused = refusal(what, chamfer_scale, &e);
+        // scx names the radius below which the end reaches the side edge, not one that builds:
+        // the largest a short search builds is the one offered.
+        match (side_edge_fit(&e), &refused) {
+            (Some(fits), KernelError::TooLarge(why)) if !chamfer_scale => match side_edge_search(brep, asks, opts, fits) {
+                Some(found) => KernelError::TooLarge(format!("{why}; {}", crate::blend::largest_fit_note(size_word(what), found))),
+                None => refused,
+            },
+            _ => refused,
+        }
+    })?;
     if done.made.is_empty() {
         return Err(KernelError::Failed(format!("scx made no change: the {what} built no face")));
     }

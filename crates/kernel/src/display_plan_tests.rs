@@ -516,10 +516,21 @@ fn a_modelled_thread_in_a_bore_meshes_inside_its_block() {
 /// grid of ~200 000 points whose triangles zigzagged along the strip (six times the band's area,
 /// and off the surface by more than the tolerance); it is its boundary nodes alone now.
 #[test]
-#[ignore = "scx bug: scx_tess meshes an M10 thread run-out at chord 0.1 with 132 430 triangles (bound 60 000)"]
+#[ignore = "scx bug: scx_tess meshes an M10 thread run-out at chord 0.1 with 136 208 triangles (bound 60 000); and scx_bodyq::tight_body_box of it does not return in 7 min (repro perf_thread_runout_band)"]
 fn a_thread_root_band_running_out_through_an_end_face_lies_on_its_surface() {
     let shaft = ok(crate::cylinder(Vec3::ZERO, Vec3::Z, 5.0, 30.0));
-    let body = cut(&shaft, &groove(iso_groove(1.5, 10.0, 5.0, false), -1.5, 1.5, 11.0));
+    let case = "perf_thread_runout_band";
+    let tool = groove(iso_groove(1.5, 10.0, 5.0, false), -1.5, 1.5, 11.0);
+    crate::test_repro::dump(case, &[("shaft", &shaft), ("groove", &tool)]);
+    let body = crate::test_repro::timed(case, "boolean cut shaft - groove", || cut(&shaft, &tool));
+    crate::test_repro::dump(case, &[("body", &body)]);
+    crate::test_repro::time_queries(case, "body", &body);
+    for tol in [0.1, 0.01] {
+        let n = crate::test_repro::timed(case, &format!("display mesh chord {tol} angle DISPLAY_ANGLE"), || {
+            closed_display_mesh("thread run out", &body, tol).triangles.len()
+        });
+        crate::test_repro::note(case, &format!("display mesh chord {tol}: {n} triangles"));
+    }
     let m = ok(body.mesh(&crate::MeshTolerance::chord(0.01)));
     let (lo, hi) = m
         .positions
@@ -956,4 +967,62 @@ fn an_oblique_clevis_meshes_after_a_step_round_trip() {
         assert!(stats.lenient.is_empty(), "{name}: {:?}", stats.lenient);
         assert_watertight(&export, name);
     }
+}
+
+/// A plan with a face left out (built by hand: the box's own plan less face 2's share) is noted
+/// as a hole naming the face, with scx's cause where the stats give one, and each edge left out
+/// is noted too. A whole plan has no notes, and an export with a hole is refused naming it.
+#[test]
+fn a_plan_with_a_face_left_out_is_noted_as_a_hole() {
+    let body = ok(crate::box_solid(Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0)));
+    let whole = ok(body.mesh_plan(&crate::display_tolerance(body.size())));
+    assert!(crate::mesh_cache::display_notes(&body, &whole, &[], &[]).is_empty());
+    let two = ok(body.plan_face_index(2));
+    let mut holed = whole.clone();
+    holed.faces.retain(|f| f.face != two);
+    assert_eq!(holed.faces.len(), 5);
+    assert_eq!(crate::mesh_cache::display_notes(&body, &holed, &[], &[]), ["face 2: no triangles"]);
+    let refused = scx_tess::RefusedFace { face: two, reason: scx_tess::TessError::Cancelled };
+    let edge = scx_tess::RefusedEdge { edge: ok(body.plan_edge_index(3)), reason: scx_tess::TessError::Cancelled };
+    let notes = crate::mesh_cache::display_notes(&body, &holed, &[refused], &[edge]);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].starts_with("face 2: no triangles (") && notes[0].len() > "face 2: no triangles ()".len(), "{}", notes[0]);
+    assert!(notes[1].starts_with("edge 3: not sampled ("), "{}", notes[1]);
+}
+
+/// Face and edge ids are slots, and a cut leaves dead ones: a box with a hole has more face
+/// slots than faces. Every face of its plan is numbered as the body numbers it, a dead slot is
+/// numbered by none, the mesh has every face's triangles and every edge, and nothing is noted
+/// as a hole.
+#[test]
+fn a_body_with_dead_face_slots_numbers_its_plan_by_live_face() {
+    let block = ok(crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)));
+    let pin = ok(crate::cylinder(Vec3::new(5.0, 5.0, -1.0), Vec3::Z, 2.0, 12.0));
+    let body = cut(&block, &pin);
+    let ids = body.ids().unwrap();
+    let slots = ids.faces.iter().map(|f| f.index() + 1).max().unwrap_or(0);
+    assert!(slots > body.face_count(), "the cut leaves a dead face slot: {slots} slots, {} faces", body.face_count());
+    let plan = ok(body.mesh_plan(&crate::display_tolerance(body.size())));
+    let faces = body.plan_face_numbers();
+    assert_eq!(faces.iter().filter(|&&n| n == crate::mesh_cache::NO_NUMBER).count(), slots - body.face_count());
+    let mut seen = vec![false; body.face_count()];
+    for f in &plan.faces {
+        let n = faces[f.face.index()];
+        assert_eq!(Some(n as usize), body.face_of_plan(f.face));
+        seen[n as usize] = true;
+    }
+    assert!(seen.iter().all(|s| *s), "{seen:?}");
+    let edges = body.plan_edge_numbers();
+    for (slot, line) in plan.edges().iter().enumerate() {
+        if !line.is_empty() {
+            assert!((edges[slot] as usize) < body.edge_count(), "edge slot {slot}");
+        }
+    }
+    let m = ok(body.mesh_of(&plan));
+    let mut on: Vec<u32> = m.tri_face.clone();
+    on.sort_unstable();
+    on.dedup();
+    assert_eq!(on, (0..body.face_count() as u32).collect::<Vec<_>>());
+    assert_eq!(m.edges.len(), body.edge_count());
+    assert!(crate::mesh_cache::display_notes(&body, &plan, &[], &[]).is_empty());
 }

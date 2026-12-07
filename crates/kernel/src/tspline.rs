@@ -271,7 +271,11 @@ mod tests {
             .unwrap();
         let patches = cage.fit_patches(0.02).unwrap();
         let sheets: Vec<_> = patches.patches.iter().map(|surface| super::fitted_nurbs_sheet(surface, 0.0).unwrap().0).collect();
-        let solid = crate::stitch(&sheets.iter().collect::<Vec<_>>(), 1e-7).unwrap();
+        let case = "perf_stitch_thickened_subdivision";
+        let labels: Vec<String> = (0..sheets.len()).map(|i| format!("sheet_{i:02}")).collect();
+        crate::test_repro::dump(case, &labels.iter().map(String::as_str).zip(sheets.iter()).collect::<Vec<_>>());
+        let solid = crate::test_repro::timed(case, "stitch", || crate::stitch(&sheets.iter().collect::<Vec<_>>(), 1e-7).unwrap());
+        crate::test_repro::time_queries(case, "stitched", &solid);
         assert!(!solid.is_surface());
         assert!(solid.validity().is_empty());
         let bbox = crate::measure(&solid).unwrap().bbox;
@@ -373,7 +377,7 @@ mod tests {
     /// An open subdivision face with a corner raised: each patch is sheeted exactly (no added
     /// error), and the sheets sew into one open sheet of 20 faces and 44 edges.
     #[test]
-    #[ignore = "scx bug: scx_stitch leaves shared edges of the 20 fitted subdivision sheets unsewn (52 edges, not 44), in 98 s"]
+    #[ignore = "scx bug: scx_stitch leaves shared edges of the 20 fitted subdivision sheets unsewn (52 edges, not 44), in 10 s (repro stitch_sculpted_subdivision_2)"]
     fn sculpted_open_subdivision_charts_sew_into_one_sheet() {
         use solidcraft_geom::subdivision::primitives::Parameters;
         for picked in [2, 4] {
@@ -387,7 +391,11 @@ mod tests {
                 assert_eq!(deviation, 0.0, "exact pole charts must retain the original fitting error");
                 sheets.push(sheet);
             }
-            let sewn = crate::stitch(&sheets.iter().collect::<Vec<_>>(), 1e-7).unwrap();
+            let case = format!("stitch_sculpted_subdivision_{picked}");
+            let labels: Vec<String> = (0..sheets.len()).map(|i| format!("sheet_{i:02}")).collect();
+            crate::test_repro::dump(&case, &labels.iter().map(String::as_str).zip(sheets.iter()).collect::<Vec<_>>());
+            let sewn = crate::test_repro::timed(&case, "stitch", || crate::stitch(&sheets.iter().collect::<Vec<_>>(), 1e-7).unwrap());
+            crate::test_repro::note(&case, &format!("sewn: faces {} edges {}", sewn.face_count(), sewn.edge_count()));
             assert!(sewn.is_surface());
             assert_eq!(sewn.face_count(), 20);
             assert_eq!(sewn.edge_count(), 44);

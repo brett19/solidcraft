@@ -866,7 +866,12 @@ mod tests {
         }
         assert_eq!(law.eval(1.0), 0.0);
         assert!((law.eval(0.0) - 13.5).abs() < 1e-9);
-        let f = fillet_variable_spline(&wedge, at, t.start, &t.spline).unwrap();
+        let case = "blend_variable_wedge_corner_solve";
+        crate::test_repro::dump(case, &[("wedge", &wedge)]);
+        crate::test_repro::note(case, &format!("edge picked at {at:?}, law starts at {:?}, radius law {:?}", t.start, t.spline));
+        let made = fillet_variable_spline(&wedge, at, t.start, &t.spline);
+        crate::test_repro::note(case, &format!("result: {:?}", made.as_ref().map(|b| measure(b).map(|m| m.volume))));
+        let f = made.unwrap();
         let v = fine_volume(&f);
         assert!(rel(v, 6000.0 - removed(&law, 40.0)) < 1e-4, "{v} vs {}", 6000.0 - removed(&law, 40.0));
         assert!(f.validity().is_empty(), "{:?}", f.validity());

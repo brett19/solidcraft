@@ -459,6 +459,24 @@ fn cmd_layers(base: Option<&str>) -> Result<(), String> {
     violations.extend(layers::standalone_check(&layers::read_solidcore_manifests(&root())?));
     let cadmpeg = std::fs::read_to_string(root().join(layers::CADMPEG_LIST)).map_err(|e| format!("{}: {e}", layers::CADMPEG_LIST))?;
     violations.extend(layers::cadmpeg_check(&layers::read_all_manifests(&root())?, &cadmpeg));
+    let scx_base = std::fs::read_to_string(root().join(layers::SCX_BASE_LIST)).map_err(|e| format!("{}: {e}", layers::SCX_BASE_LIST))?;
+    violations.extend(layers::scx_base_check(&crates, &scx_base));
+    // The base list is scx's: where the sibling checkout is there, the two must agree.
+    if let Ok(scx_layers) = std::fs::read_to_string(root().join("../scx/layers.txt")) {
+        let theirs = layers::scx_base_section(&scx_layers);
+        if !theirs.is_empty() && theirs != layers::SCX_BASE {
+            violations.push(format!("xtask/src/layers.rs SCX_BASE {:?} differs from ../scx/layers.txt [base] {theirs:?}", layers::SCX_BASE));
+        }
+    }
+    println!("\nscx crates beyond its base, outside {} ({}):", layers::SCX_ADAPTER, layers::SCX_BASE_LIST);
+    let beyond = layers::scx_beyond_base(&crates);
+    let mut by_crate: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for (c, d) in &beyond {
+        by_crate.entry(c.as_str()).or_default().push(d.as_str());
+    }
+    for (c, ds) in &by_crate {
+        println!("  {c:<30} {}", ds.join(", "));
+    }
     // One scan of every path into a solidcore crate serves both ratchets: the non-public ones
     // (solidcore-paths.txt) and all of them in app crates (kernel-coupling.txt).
     let all = solidcore_paths::scan(&root(), &solidcore_paths::solidcore_idents(&layers::read_solidcore_manifests(&root())?), &[])?;

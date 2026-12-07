@@ -2721,6 +2721,9 @@ fn nearly_round_spindle_torus_pin_end_in_halves_imports_whole() {
     t += &context(70, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))").replace("LENGTH_MEASURE(1.E-6)", "LENGTH_MEASURE(1.E-5)");
     t += TAIL;
     let (volume, area) = pin_with_cylinder(major, minor);
+    let case = "step_spindle_torus_pin_end";
+    crate::test_repro::write_file(case, "pin_end.step", &t);
+    crate::test_repro::note(case, &format!("step_import: {:?}", step_import(&t).map(|i| i.bodies.len())));
     // The part passes the check (#17706).
     assert_closed_measures(&t, volume, area, &[], false);
 }
@@ -3810,6 +3813,9 @@ fn synthetic_parts_read_back_their_formula_truth() {
 #[ignore = "scx bug: scx_step refuses face #77: 'use 0 passes a pole between two curves tangent there, and whether it turns is not decided'"]
 fn faces_smaller_than_a_coarse_tolerance_read() {
     let text = include_str!("../../../../tests/step-regressions/tiny_rounds_coarse_tolerance.step");
+    let case = "step_tiny_rounds_coarse_tolerance";
+    crate::test_repro::write_file(case, "tiny_rounds_coarse_tolerance.step", text);
+    crate::test_repro::note(case, &format!("step_import: {:?}", step_import(text).map(|i| (i.bodies.len(), i.warnings))));
     let imp = step_import(text).unwrap_or_else(|e| panic!("{e}"));
     assert!(!imp.warnings.iter().any(|w| w.contains("left out") || w.contains("not imported")), "{:?}", imp.warnings);
     assert_eq!(imp.bodies.len(), 1);
@@ -4428,14 +4434,15 @@ fn edges_written_off_their_spline_face_carry_their_gap_as_their_tolerance() {
     assert!(imp.warnings.iter().any(|w| w.contains("4 edges lie off their faces' surfaces")), "{:?}", imp.warnings);
 }
 
+// scx refuses the gap past the body's accuracy (GapPastBody, PF1659), naming the edge and how far.
 #[test]
-#[ignore = "scx bug: scx_step raises an edge's accuracy to any certified gap, 1.5 mm here (a PastRatio note), instead of refusing the face as off its surface"]
 fn edges_written_far_off_their_spline_face_are_refused() {
     // Far off (1.5 mm) is refused, naming the gap.
     let far = step_import(&dome_with_edges_raised(1.5));
+    let names = |w: &str| w.contains("lies up to 1.5") && w.contains("mm off its face");
     let refused = match &far {
-        Ok(i) => i.bodies.is_empty() && i.warnings.iter().any(|w| w.contains("off the face's surface")),
-        Err(e) => e.to_string().contains("off the face's surface"),
+        Ok(i) => i.bodies.is_empty() && i.warnings.iter().any(|w| names(w)),
+        Err(e) => names(&e.to_string()),
     };
     assert!(refused, "{far:?}");
 }
@@ -4629,8 +4636,9 @@ fn can_with_its_lid_at(lid_z: f64) -> String {
 
 /// A file whose only face cannot be made (its circle 1.5 mm off its plane) gives nothing to
 /// open; the error names the face, why and how far, not only that the import failed.
+// scx refuses the gap past the body's accuracy (GapPastBody, PF1659): the error names the edge
+// on the face and how far off it lies.
 #[test]
-#[ignore = "scx bug: scx_step raises an edge's accuracy to any certified gap (the circle 1.5 mm off its plane, a PastRatio note) and builds the face instead of refusing it"]
 fn a_file_whose_only_face_cannot_be_made_names_it_and_how_far_off() {
     let text = format!(
         "{HEAD}
@@ -4655,7 +4663,7 @@ fn a_file_whose_only_face_cannot_be_made_names_it_and_how_far_off() {
 {TAIL}"
     );
     let err = step_import(&text).err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(err.contains("only face, #15") && err.contains("1.5") && err.contains("off the face's surface"), "{err}");
+    assert!(err.contains("edge #8 lies up to 1.5") && err.contains("mm off its face"), "{err}");
 }
 
 /// A face no shell lists (a file of a bare face, as cadmpeg's root fixtures and STEP Tools'
@@ -4706,7 +4714,7 @@ fn a_face_no_shell_lists_is_a_one_face_sheet() {
 /// the bottom and the wall come in sharing their rim, and the existing surface tools close the
 /// can again (the rim patched, the patch stitched on): a solid with the can's volume.
 #[test]
-#[ignore = "scx bug: scx_step raises an edge's accuracy to any certified gap (the lid 1.5 mm off its rim, a PastRatio note) and builds the solid, so no face is refused; and scx gap: StepPartialSolids"]
+#[ignore = "scx gap: StepPartialSolids — scx_step builds a solid whole or not at all: the face off its edges is now refused (GapPastBody, PF1659), but with it the whole solid, not read as surfaces of the faces that build"]
 fn a_refused_solid_comes_in_as_a_surface_body_of_the_faces_that_read() {
     let pi = std::f64::consts::PI;
     let whole = step_import(&can_with_its_lid_at(10.0)).unwrap();
@@ -4768,7 +4776,7 @@ fn hollow_can_with_its_lid_at(lid_z: f64) -> String {
 /// out and named. An engine block and a cylinder head of an assembly, both written with voids,
 /// were lost whole on one face each.
 #[test]
-#[ignore = "scx bug: scx_step raises an edge's accuracy to any certified gap (the lid 1.5 mm off its rim, a PastRatio note) and builds the solid, so no face is refused; and scx gap: StepPartialSolids"]
+#[ignore = "scx gap: StepPartialSolids — scx_step builds a solid whole or not at all: the face off its edges is now refused (GapPastBody, PF1659), but with it the whole solid, not read as surfaces of the faces that build"]
 fn a_refused_solid_with_a_cavity_comes_in_as_surfaces() {
     let pi = std::f64::consts::PI;
     let whole = step_import(&hollow_can_with_its_lid_at(10.0)).unwrap();
@@ -6349,6 +6357,10 @@ fn a_coil_spring_wire_with_its_surface_a_little_off_its_edges_imports_in_bounded
     let control = step_import(&coil_wire_file(pitch, 16, 1.0, cut)).unwrap();
     assert_eq!(control.bodies.len(), 1, "{:?}", control.warnings);
     assert!(control.bodies[0].closed, "{:?}", control.warnings);
+    let case = "mass_coil_wire_control";
+    crate::test_repro::write_file(case, "coil_wire.step", &coil_wire_file(pitch, 16, 1.0, cut));
+    crate::test_repro::dump(case, &[("wire", &control.bodies[0].body)]);
+    crate::test_repro::time_queries(case, "wire", &control.bodies[0].body);
     let volume = measure(&control.bodies[0].body).unwrap().volume;
     assert!(rel(volume, std::f64::consts::PI * 0.55 * 0.55 * length) < 0.02, "{volume}");
     // Then the wire closely wound, its surface 0.2 % small, cut at several angles.
@@ -6400,6 +6412,10 @@ fn a_coil_spring_wire_with_a_surface_off_its_edges_measures_the_wire_below_its_e
     let imported = step_import(&coil_wire_file(pitch, 22, 1.002, z_end / c)).unwrap();
     assert!(imported.bodies.len() <= 1, "{:?}", imported.warnings);
     if let Some(body) = imported.bodies.first() {
+        let case = "mass_coil_wire_below_end_plane";
+        crate::test_repro::write_file(case, "coil_wire.step", &coil_wire_file(pitch, 22, 1.002, z_end / c));
+        crate::test_repro::dump(case, &[("wire", &body.body)]);
+        crate::test_repro::time_queries(case, "wire", &body.body);
         // A body must be the right one (the surface's 0.2 % makes it 0.4 % larger); a refusal
         // that says why is the other answer.
         assert!(body.closed, "{:?}", imported.warnings);
@@ -7010,14 +7026,11 @@ fn a_mapped_item_placed_by_an_operator_without_its_description_comes_in() {
 /// An operator that leaves `axis2` out takes +Y for it, made orthogonal to `axis3` and `axis1`
 /// (ISO 10303-42 `second_proj_axis`), not `axis3` x `axis1`: `axis1` = -X, `axis3` = +Z keeps
 /// +Y (a mirror), so the cube at x = 60 spans x 59..60 and y 0..1, as `axis1` = +Y with
-/// `axis2` = -X (a quarter turn about Z) places it. `axis1` = +Y with no `axis2` leaves nothing of
-/// +Y, where the standard derives no Y: it stays `axis3` x `axis1`, the same quarter turn.
+/// `axis2` = -X (a quarter turn about Z) places it.
 #[test]
-#[ignore = "scx bug: scx_step::products::operator leaves a CARTESIAN_TRANSFORMATION_OPERATOR_3D with axis1 = +Y and no axis2 unplaced (its default +Y squares to zero) where ISO 10303-42 base_axis gives axis3 x axis1"]
 fn a_mapped_item_placed_by_an_operator_without_axis2_takes_the_standard_y() {
     let axes = "#5091=DIRECTION('',(0.,1.,0.));\n#5092=DIRECTION('',(0.,0.,1.));\n#5093=DIRECTION('',(-1.,0.,0.));\n";
-    let ops =
-        ["('','',#5093,$,#5020,1.,#5092)", "('',#5093,$,#5020,1.,#5092)", "('','',#5091,#5093,#5020,1.,#5092)", "('','',#5091,$,#5020,1.,#5092)"];
+    let ops = ["('','',#5093,$,#5020,1.,#5092)", "('',#5093,$,#5020,1.,#5092)", "('','',#5091,#5093,#5020,1.,#5092)"];
     for op in ops {
         let text =
             mapped_cube_row(axes).replace("#5021=AXIS2_PLACEMENT_3D('',#5020,$,$)", &format!("#5021=CARTESIAN_TRANSFORMATION_OPERATOR_3D{op}"));
@@ -7029,6 +7042,22 @@ fn a_mapped_item_placed_by_an_operator_without_axis2_takes_the_standard_y() {
         assert!((placed.min.x - 59.0).abs() < 1e-6 && (placed.max.x - 60.0).abs() < 1e-6, "{op}: {placed:?}");
         assert!(placed.min.y.abs() < 1e-6 && (placed.max.y - 1.0).abs() < 1e-6, "{op}: {placed:?}");
     }
+}
+
+/// `axis1` = +Y with no `axis2`: ISO 10303-42 defaults `axis2` to (0, 1, 0), parallel to `axis1`,
+/// so the operator is degenerate. scx leaves the mapped cube unplaced; the import keeps it at
+/// the origin, as for any placement not known, and warns.
+// scx answered our bug: the standard gives no frame here, so not placing it is right.
+#[test]
+fn a_mapped_item_placed_by_a_degenerate_operator_is_not_placed() {
+    let axes = "#5091=DIRECTION('',(0.,1.,0.));\n#5092=DIRECTION('',(0.,0.,1.));\n";
+    let op = "('','',#5091,$,#5020,1.,#5092)";
+    let text = mapped_cube_row(axes).replace("#5021=AXIS2_PLACEMENT_3D('',#5020,$,$)", &format!("#5021=CARTESIAN_TRANSFORMATION_OPERATOR_3D{op}"));
+    let imp = step_import(&text).unwrap();
+    assert!(imp.warnings.iter().any(|w| w.contains("#5023") && w.contains("placement is not known")), "{:?}", imp.warnings);
+    let mut xs: Vec<f64> = imp.bodies.iter().map(|b| measure(&b.body).unwrap().bbox.min.x).collect();
+    xs.sort_by(f64::total_cmp);
+    assert!(!xs.iter().any(|x| (x - 59.0).abs() < 1e-6 || (x - 60.0).abs() < 1e-6), "not placed at x = 60: {xs:?}");
 }
 
 /// ISO 10303-42 derives an operator's axes orthonormal (`base_axis`): `axis1` and `axis2` given
@@ -7478,6 +7507,9 @@ fn a_spline_tube_whose_top_vertex_is_a_hair_off_its_seam_imports_closed() {
     }
     assert!((area - 314.2472).abs() < 1e-3 && (length - 62.8407).abs() < 1e-3, "{area} {length}");
     let (volume, surface) = (20.0 * area, area + area * (1.0f64 + 0.0025).sqrt() + 20.0 * length);
+    let case = "step_spline_tube_seam";
+    crate::test_repro::write_file(case, "tube.step", &t);
+    crate::test_repro::note(case, &format!("step_import: {:?}", step_import(&t).map(|i| (i.bodies.len(), i.warnings))));
     let imp = step_import(&t).unwrap();
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     // The vertex's gap is kept as its tolerance (a warning says so); nothing is left out.
@@ -7619,7 +7651,7 @@ fn a_part_with_a_solid_not_imported_is_said_not_checked() {
 /// A part whose solid could not be closed, come in as an open surface of the faces that read, is
 /// said not checked against the volume and centre its file states, not left out of them unsaid.
 #[test]
-#[ignore = "scx bug: scx_step raises an edge's accuracy to any certified gap (the lid 1.5 mm off its rim, a PastRatio note) and builds the solid, so no face is refused; and scx gap: StepPartialSolids"]
+#[ignore = "scx gap: StepPartialSolids — scx_step builds a solid whole or not at all: the face off its edges is now refused (GapPastBody, PF1659), but with it the whole solid, not read as surfaces of the faces that build"]
 fn a_part_whose_solid_came_in_open_is_said_not_checked() {
     let v = 1125.0 * std::f64::consts::PI;
     // The bottom face's plane moved 5 mm off its edges: that face is left out.

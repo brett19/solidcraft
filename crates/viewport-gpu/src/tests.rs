@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use scx_num::budget::{Budget, Stop};
-use scx_num::units::{Length, Resolution};
+use scx_num::units::Length;
 use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, Vec3};
 use scx_nurbs::KnotVector;
@@ -9,13 +8,9 @@ use scx_nurbs_surface::{Net, NurbsSurface};
 
 use super::*;
 
-/// The plan of a body with no faces: one to add surfaces and faces to by hand (a plan has no
-/// other public constructor).
+/// A plan with no faces, to add surfaces and faces to by hand.
 fn empty_plan() -> TessPlan {
-    let doc = scx_brep::Document::with_resolution(Resolution::DEFAULT);
-    let (body, _) = ok(scx_brep::Draft::new().finish(&doc));
-    let spec = ok(scx_tess::TessSpec::new(Length::from_mm(0.01), Resolution::DEFAULT));
-    ok(scx_tess::display_plan(&body, &spec, &mut Budget::unlimited(), &Stop::new())).0
+    TessPlan { mesh: Arc::new(scx_tess_model::Mesh::default()), edge_faces: Vec::new(), surfaces: Vec::new(), faces: Vec::new() }
 }
 
 /// Every id its own index: a body whose faces and edges have no gaps.
@@ -27,9 +22,9 @@ fn numbered(plan: &TessPlan) -> NumberedPlan<'_> {
 }
 
 /// Face `id`'s share of a plan on `surface`, at the parameters `uv`.
-fn face_plan(id: u32, surface: Option<u32>, uv: &[[f64; 2]]) -> scx_tess::FacePlan {
-    scx_tess::FacePlan {
-        face: scx_tess::FaceIndex::new(id),
+fn face_plan(id: u32, surface: Option<u32>, uv: &[[f64; 2]]) -> scx_tess_model::FacePlan {
+    scx_tess_model::FacePlan {
+        face: scx_tess_model::FaceIndex::new(id),
         surface,
         uv: uv.iter().map(|&[u, v]| Point2::new(u, v)).collect(),
         index: Vec::new(),
@@ -273,7 +268,7 @@ fn plan_validation_matches_the_packing_refusals() {
         let mut refused = plan.clone();
         let face = &mut refused.faces[0];
         match reason {
-            "pole" => face.poles.push(scx_tess::PoleNode { node: 0, rule: scx_tess::PoleRule::Averaged }),
+            "pole" => face.poles.push(scx_tess_model::PoleNode { node: 0, rule: scx_tess_model::PoleRule::Averaged }),
             "fixed" => face.surface = None,
             _ => face.surface = Some(1),
         }

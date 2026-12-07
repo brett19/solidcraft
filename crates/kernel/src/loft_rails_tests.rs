@@ -570,8 +570,16 @@ fn a_hull_side_follows_a_stem_that_turns_tightly() {
     let keel_plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::new(0.0, 0.0, 1.0) };
     let sections = [(keel_plane, cubics(&KEEL)), (at(1200.0), cubics(&SHEER))];
     let rails = [cubic_rail(&STEM), cubic_rail(&TRANSOM)];
+    let case = "loft_rails_space_stem";
+    crate::test_repro::write_json(case, "sections.json", &sections);
+    crate::test_repro::write_json(case, "rails.json", &rails);
     for fit in [RailFit::Scale, RailFit::Stretch] {
-        let b = loft_sheet_with_rails(&sections, &rails, fit).unwrap();
+        let b = crate::test_repro::timed(case, &format!("loft_sheet_with_rails {fit:?}"), || loft_sheet_with_rails(&sections, &rails, fit)).unwrap();
+        crate::test_repro::dump(case, &[(&format!("loft_{fit:?}"), &b)]);
+        for (name, r) in ["stem", "transom"].iter().zip(&rails) {
+            let (worst, p) = r.iter().map(|p| (off(&b, *p), *p)).fold((0.0, Vec3::ZERO), |a, b| if b.0 > a.0 { b } else { a });
+            crate::test_repro::note(case, &format!("{fit:?}: the {name} is {worst:.3} mm off the loft at {p:?}"));
+        }
         for (name, r) in ["stem", "transom"].iter().zip(&rails) {
             let (worst, p) = r.iter().map(|p| (off(&b, *p), *p)).fold((0.0, Vec3::ZERO), |a, b| if b.0 > a.0 { b } else { a });
             assert!(worst < 0.5, "{fit:?}: the {name} is {worst:.3} mm off the loft at {p:?}");
@@ -968,8 +976,14 @@ fn hull_sections() -> Vec<(Plane, Vec<Seg2>)> {
 fn a_loft_through_one_spline_a_section_is_one_smooth_face() {
     let sections = hull_sections();
     let rails = [cubic_rail(&HULL_SHEER), cubic_rail(&HULL_KEEL)];
+    let case = "loft_rails_space_hull";
+    crate::test_repro::write_json(case, "sections.json", &sections);
+    crate::test_repro::write_json(case, "joins.json", &hull_joins());
+    crate::test_repro::write_json(case, "rails.json", &rails);
     for rails in [&rails[..], &[]] {
-        let b = crate::loft_sheet_with_rails_joined(&sections, &hull_joins(), rails, RailFit::Scale).unwrap();
+        let b = crate::loft_sheet_with_rails_joined(&sections, &hull_joins(), rails, RailFit::Scale);
+        crate::test_repro::note(case, &format!("{} rails, Scale: {:?}", rails.len(), b.as_ref().map(|b| b.face_count())));
+        let b = b.unwrap();
         let crease = worst_crease(&b);
         eprintln!("rails {}: {} faces, worst crease {crease:.3e} deg", rails.len(), b.face_count());
         assert_eq!(b.face_count(), 1, "{} rails", rails.len());

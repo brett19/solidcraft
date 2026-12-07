@@ -504,6 +504,8 @@ fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -
         let carried = crate::boolean(body, &slab, crate::BoolOp::Union).map_err(failed(what))?.ok_or_else(|| nothing(what))?;
         let rounded = blend(&carried).map_err(|_| None)?;
         let what = "cutting the carried-on body from the blended one";
+        #[cfg(test)]
+        crate::test_repro::dump_active(&[("rounded", &rounded), ("carried", &carried)]);
         let fill = crate::boolean(&rounded, &carried, crate::BoolOp::Cut).map_err(failed(what))?.ok_or_else(|| nothing(what))?;
         // the face itself, by its index, for its sheet
         let what = "taking the flat face's sheet";
@@ -2036,8 +2038,11 @@ mod tests {
     /// is refused as too large, saying why and naming a radius under 1/2, where it failed
     /// with status 1001 before ("Fillet Face Creation Error" at 0.5, "Vertex Computation
     /// Failure" at 1 and 2).
+    ///
+    /// At r 2 scx refuses the end as running past its side edge (PastSideEdge), naming 1.5 as
+    /// the bound below which the rail reaches that edge, not a radius that builds; the offer is
+    /// the largest radius a short search builds.
     #[test]
-    #[ignore = "scx bug: at r 2 scx_blend refuses the round as running past the end face's side edge (GeomError::PastSideEdge) naming 1.5 mm as fitting, though every radius from 0.49 on passes over the end face (PassesOverEndFace, as it says at 0.5 and 1)"]
     fn a_round_passing_over_the_face_it_ends_on_names_the_radius_that_fits() {
         let tile = |x: f64| {
             let b = crate::build::box_solid(Vec3::new(x, 0.0, 0.0), Vec3::new(x + 20.0, 20.0, 10.0)).unwrap();
@@ -2056,9 +2061,14 @@ mod tests {
         for r in [0.5, 1.0, 2.0] {
             match fillet(&body, &picks, r) {
                 Err(KernelError::TooLarge(why)) => {
-                    assert!(why.contains("the round passes over the face it ends on"), "{r}: {why}");
+                    assert!(
+                        why.contains("the round passes over the face it ends on") || why.contains("runs past the side edge of the face it ends on"),
+                        "{r}: {why}"
+                    );
                     let fits = named_fit(&why).unwrap_or_else(|| panic!("{r}: no radius named: {why}"));
                     assert!(fits < 0.5 && fits > 0.45, "{r}: {why}");
+                    // The radius offered builds.
+                    assert!(fillet(&body, &picks, fits).is_ok(), "{r}: {why}");
                 }
                 other => panic!("{r}: not refused as too large: {:?}", other.map(|b| crate::measure(&b).map(|m| m.volume))),
             }
@@ -2225,6 +2235,8 @@ mod tests {
         let half = wedge.to_radians() / 2.0;
         let bbox = crate::measure(&body).unwrap().bbox;
         let mut last = before;
+        let case = format!("blend_wall_round_{wedge}deg");
+        crate::test_repro::dump(&case, &[("walled_plate", &body)]);
         for c in [10.01, 10.02, 12.0] {
             let r = c * half.tan();
             let plain = fillet(&body, &[WALL_EDGE], r);
@@ -2251,6 +2263,7 @@ mod tests {
                 20.0 * (section - past)
             };
             let m = crate::measure(&out).unwrap();
+            crate::test_repro::note(&case, &format!("c {c}: round r {r} at {WALL_EDGE:?}: added {} mm3, closed form {full}", m.volume - before));
             assert!(
                 m.shells == 1 && m.volume > last && (full - (m.volume - before)).abs() < 1e-6,
                 "{wedge}°, r {r}: added {} of {full}",
@@ -2610,6 +2623,10 @@ mod tests {
     #[ignore = "scx bug: scx_blend refuses Chamfer::DistanceAngle (5 along the plate's front face, 60°) on boss_on_rounded_plate's BOSS_EDGE: plan_trace says the chamfer's line at the edge never meets the other face (the boss's cylinder, which it does meet)"]
     fn a_distance_and_angle_chamfer_runs_on_past_where_its_face_turns_into_a_round() {
         let body = boss_on_rounded_plate();
+        let case = "chamfer_distance_angle_boss";
+        crate::test_repro::dump(case, &[("boss_on_rounded_plate", &body)]);
+        let r = chamfer_sides(&body, &[BOSS_EDGE], 5.0, ChamferSide::Angle(60f64.to_radians()), false);
+        crate::test_repro::note(case, &format!("chamfer_sides at {BOSS_EDGE:?}, 5 along the first face, 60 deg: {:?}", r.map(|_| "built")));
         let before = crate::measure(&body).unwrap().volume;
         let wedge = ((-10.5_f64 + 14.038301415494109) / 12.90348790056394).acos();
         let section = |d: f64, angle: f64| boss_chamfer_sides_section(d, d * angle.sin() / (wedge + angle).sin());
@@ -2698,7 +2715,7 @@ mod tests {
     /// round a valid solid. (G2 8 was refused while a boolean of the build failed on its face,
     /// #15417; it builds since the curved-strip drop reads a curve's end on the edge it leaves.)
     #[test]
-    #[ignore = "scx bug: the carried-on chord round fails at the Boolean cutting the carried-on body from the blended one: operand 0 v44, a tangent hit of the other operand's e19 is not decided as touch or apart"]
+    #[ignore = "scx bug: the carried-on G2 round (r 5) fails at the Boolean cutting the carried-on body from the blended one: operand 0 v44, a tangent hit of the other operand's e19 is not decided as touch or apart (the chord rounds now build)"]
     fn concave_chord_and_g2_rounds_run_on_past_where_their_face_turns_into_a_round() {
         let body = boss_on_rounded_plate();
         let before = crate::measure(&body).unwrap();
@@ -2721,7 +2738,14 @@ mod tests {
             last = added(&round);
         }
         let plain = added(&fillet_g2(&body, &[BOSS_EDGE], 5.0).unwrap());
-        let carried = concave_overflow_round(&body, BOSS_EDGE, 5.0, |c| crate::scx::ops::blend::fillet_g2(c, &[BOSS_EDGE], 5.0)).unwrap().unwrap();
+        // Repro for scx: the operands of the carried-on G2 round's cut (rounded - carried).
+        let case = "boolean_tangent_hit_carried_g2";
+        crate::test_repro::dump(case, &[("boss_on_rounded_plate", &body)]);
+        let carried = crate::test_repro::active(case, || {
+            concave_overflow_round(&body, BOSS_EDGE, 5.0, |c| crate::scx::ops::blend::fillet_g2(c, &[BOSS_EDGE], 5.0))
+        });
+        crate::test_repro::note(case, &format!("carried-on G2 5: {:?}", carried.as_ref().map(|b| b.as_ref().map(|b| added(b)))));
+        let carried = carried.unwrap().unwrap();
         assert!((added(&carried) - plain).abs() < 1e-6, "G2: carried on {}, plain {plain}", added(&carried));
         // 7, 8 and 8.5 build carried on, on Linux and Windows alike (9 builds on Windows only: a
         // boolean of the build on the G2 face goes either way there)

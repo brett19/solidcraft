@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use scx_num::units::{Length, Resolution};
+use scx_num::units::Length;
 use scx_num::vector2d::Point2;
-use scx_tess::{FacePlan, PlanSurface, TessPlan};
+use scx_tess_model::{FacePlan, PlanSurface, TessPlan};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{Body, BoolOp};
 use solidcraft_kernel_api::Vec3;
@@ -49,13 +49,9 @@ fn same(n: usize) -> Vec<u32> {
     (0..n as u32).collect()
 }
 
-/// A plan with no faces, to add surfaces and faces to by hand (a plan has no other public
-/// constructor).
+/// A plan with no faces, to add surfaces and faces to by hand.
 fn empty_plan() -> TessPlan {
-    let doc = scx_brep::Document::with_resolution(Resolution::DEFAULT);
-    let (body, _) = ok(scx_brep::Draft::new().finish(&doc));
-    let spec = ok(scx_tess::TessSpec::new(Length::from_mm(0.01), Resolution::DEFAULT));
-    ok(scx_tess::display_plan(&body, &spec, &mut scx_num::budget::Budget::unlimited(), &scx_num::budget::Stop::new())).0
+    TessPlan { mesh: Arc::new(scx_tess_model::Mesh::default()), edge_faces: Vec::new(), surfaces: Vec::new(), faces: Vec::new() }
 }
 
 /// The NURBS form of degrees `degrees` on `knots` with `controls` (homogeneous, u fastest).
@@ -85,7 +81,7 @@ fn nurbs_form(degrees: [usize; 2], knots: [Vec<f64>; 2], counts: [usize; 2], con
 /// A face's share of a hand-built plan.
 fn face_plan(face: u32, surface: Option<u32>, uv: Vec<[f64; 2]>) -> FacePlan {
     FacePlan {
-        face: scx_tess::FaceIndex::new(face),
+        face: scx_tess_model::FaceIndex::new(face),
         surface,
         uv: uv.into_iter().map(|[u, v]| Point2::new(u, v)).collect(),
         index: Vec::new(),
@@ -508,6 +504,24 @@ fn rational_sphere_pole_normals_follow_rigid_placements_on_cpu_and_gpu() {
         }
     }
 }
+/// A cut leaves dead face slots (ids are slots, not positions). The body's numbering of the plan
+/// still packs every live face's nodes, as many as the CPU mesh has, and numbers each face of
+/// the plan by the body's index; dead slots number nothing.
+#[test]
+fn a_plan_with_dead_face_slots_packs_every_live_face() {
+    let (_, body) = bodies().into_iter().find(|(name, _)| *name == "box with a hole").unwrap();
+    let plan = Planned::of(&body, &solidcraft_kernel::MeshTolerance::chord(0.01));
+    let dead = plan.faces.iter().filter(|&&n| n == u32::MAX).count();
+    assert!(dead > 0, "the cut leaves a dead face slot: {:?}", plan.faces);
+    assert_eq!(plan.faces.len() - dead, body.face_count());
+    let cpu = plan.cpu();
+    assert_eq!(plan.n().vertex_count(), cpu.positions.len());
+    assert_eq!(ok(PackedPlans::of(&[plan.n()])).count, cpu.positions.len());
+    for f in &plan.plan.faces {
+        assert_eq!(Some(plan.faces[f.face.index()] as usize), body.face_of_plan(f.face));
+    }
+}
+
 #[test]
 fn gpu_evaluation_matches_the_cpu() {
     let Some(gpu) = gpu() else { return };
@@ -802,7 +816,7 @@ fn plans_pack_to_the_same_bytes() {
 fn a_plan_with_pole_nodes_is_refused_by_name() {
     let mut plan = synthetic_plans().remove(0);
     let face = plan.faces.get_mut(1).map(|f| {
-        f.poles.push(scx_tess::PoleNode { node: 0, rule: scx_tess::PoleRule::Averaged });
+        f.poles.push(scx_tess_model::PoleNode { node: 0, rule: scx_tess_model::PoleRule::Averaged });
         f.face.index()
     });
     assert_eq!(face, Some(1));

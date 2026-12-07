@@ -741,7 +741,11 @@ mod tests {
         let base = 10.0 * parabola_arc(10.0);
         assert!(rel(area(&p), base) < 1e-4, "{} vs {base}", area(&p)); // (measured on meshes)
         let edge = [Vec3::new(10.0, 5.0, 5.0)];
-        let nat = extend_surface(&p, &edge, &natural(5.0)).unwrap();
+        let case = "extend_sheet_parabola";
+        crate::test_repro::dump(case, &[("parabola_sheet", &p)]);
+        let nat = extend_surface(&p, &edge, &natural(5.0));
+        crate::test_repro::note(case, &format!("extend_sheet Natural 5 at edge picked {edge:?}: {:?}", nat.as_ref().map(|b| b.face_count())));
+        let nat = nat.unwrap();
         let (mut lo, mut hi) = (10.0, 20.0);
         for _ in 0..100 {
             let m = 0.5 * (lo + hi);

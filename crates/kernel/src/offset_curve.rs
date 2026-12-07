@@ -243,6 +243,12 @@ fn refused(e: GeodesicOffsetError) -> KernelError {
         }
         GeodesicOffsetError::LeavesSurface => KernelError::Invalid("offset curve: a geodesic leaves the surface".into()),
         GeodesicOffsetError::Singular => KernelError::Invalid("offset curve: the surface is singular on the offset's way".into()),
+        GeodesicOffsetError::Folds => KernelError::Invalid(
+            "offset curve: at this distance the offset folds over itself (the distance is past the curve's radius of curvature on the face); use a smaller distance".into(),
+        ),
+        GeodesicOffsetError::Winds => KernelError::Invalid(
+            "offset curve: the distance winds round the face's surface too many times; use a smaller distance".into(),
+        ),
         other => KernelError::Invalid(format!("offset curve: {other:?}")),
     }
 }

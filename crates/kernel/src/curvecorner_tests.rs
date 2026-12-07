@@ -288,6 +288,13 @@ fn corner_blends_hold_at_any_scale() {
         let mut b = body.clone();
         for pts in steps {
             let pts: Vec<Vec3> = pts.iter().map(|p| *p * k).collect();
+            if k == 100.0 {
+                // The first case, tip and arc, is the one refused: the run stops there.
+                let case = "blend_mitre_100x";
+                crate::test_repro::dump(case, &[("body", &b)]);
+                let r = crate::fillet(&b, &pts, 2.0 * k);
+                crate::test_repro::note(case, &format!("fillet r {} at picks {pts:?}: {:?}", 2.0 * k, r.as_ref().map(|_| "built")));
+            }
             b = crate::fillet(&b, &pts, 2.0 * k).unwrap_or_else(|e| panic!("at {k}x: {steps:?}: {e}"));
             assert!(b.validity().is_empty(), "at {k}x: {steps:?}: {:?}", b.validity());
         }
