@@ -6,7 +6,7 @@
 
 use scx_brep::FaceId;
 use scx_num::units::Length;
-use scx_offset::{Join, OffsetError, Thicken};
+use scx_offset::{Join, OffsetError, OffsetUnsupported, Thicken};
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
@@ -36,6 +36,10 @@ fn refused(op: &str, wall: Option<f64>, e: OffsetError) -> KernelError {
         }
         OffsetError::Collapses { .. } | OffsetError::NoSolid => {
             KernelError::Invalid(format!("{op}: the wall is too thick: it leaves no room inside the body"))
+        }
+        OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) if op == "shell" => {
+            let wall = wall.map(|t| format!(" of {} mm", mm(t))).unwrap_or_default();
+            KernelError::Invalid(format!("{op}: a wall{wall} does not fit: the walls offset from this body do not close into a solid"))
         }
         OffsetError::Stopped => KernelError::Failed(format!("{op}: cancelled")),
         OffsetError::Unsupported(why) => KernelError::Failed(format!("not supported yet: {op}: {why}")),
@@ -89,9 +93,27 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     let open = ids(b, &opened)?;
     let brep = b.scx()?;
     let attempt = |t: f64| with_cx(|cx| scx_offset::shell(brep, &open, Length::from_mm(-t), Join::Extend, cx));
-    match attempt(thickness) {
+    let first = attempt(thickness);
+    // The refusal is this call's failure, its code kept with the error whatever its words.
+    if let Err(e) = &first {
+        use solidcraft_kernel_api::runtime::{ErrorClass, FailureCode};
+        let class = match e {
+            OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) => ErrorClass::Refusal,
+            OffsetError::Unsupported(_) => ErrorClass::PortFailure,
+            _ => ErrorClass::Refusal,
+        };
+        crate::route::runtime::record_failure(FailureCode { call: "shell", kind: FailureCode::OPS, operation: shell_error_name(e), class });
+    }
+    match first {
         Ok(done) => result(b, done),
-        Err(e @ (OffsetError::WallTooThin { .. } | OffsetError::Collapses { .. } | OffsetError::NoSolid)) => {
+        // A cavity that vanishes (NoSolid) or walls that part or cross (TopologyChanges) are
+        // scx's intended refusals of the input, as the pin's: the user's error, with a hint.
+        Err(
+            e @ (OffsetError::WallTooThin { .. }
+            | OffsetError::Collapses { .. }
+            | OffsetError::NoSolid
+            | OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. })),
+        ) => {
             let (cause, largest) = shell_cause(&e, thickness);
             let first = refused("shell", Some(thickness), e);
             // A certified run of the same shell follows: its refusal is the one shown, so no
@@ -102,6 +124,19 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
             Err(thinner_shell_hint(thickness, largest, cause, first, |t| attempt(t).is_ok()))
         }
         Err(e) => Err(refused("shell", Some(thickness), e)),
+    }
+}
+
+/// The name of scx's shell error, for its failure code.
+fn shell_error_name(e: &OffsetError) -> &'static str {
+    match e {
+        OffsetError::WallTooThin { .. } => "scx_offset::shell::WallTooThin",
+        OffsetError::Collapses { .. } => "scx_offset::shell::Collapses",
+        OffsetError::NoSolid => "scx_offset::shell::NoSolid",
+        OffsetError::WallsTouch { .. } => "scx_offset::shell::WallsTouch",
+        OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) => "scx_offset::shell::TopologyChanges",
+        OffsetError::Unsupported(_) => "scx_offset::shell::Unsupported",
+        _ => "scx_offset::shell",
     }
 }
 

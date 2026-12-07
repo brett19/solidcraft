@@ -2119,7 +2119,6 @@ mod tests {
     /// slabs of the faces' natural sides, the turn ignored). Both turned, the walls thicken into
     /// the corner's inside, (30·2 + 20·2 − 2·2)·20 = 1920.
     #[test]
-    #[ignore = "scx bug: scx_tess display plan refuses a sheet with one of two neighbouring faces turned over (BrepDraft::turn_over): \"e5: its faces' triangles do not meet along it\""]
     fn a_sheet_turned_in_part_keeps_each_faces_side() {
         let l =
             vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(30.0, 0.0) }, Seg2::Line { a: Vec2::new(30.0, 0.0), b: Vec2::new(30.0, 20.0) }];

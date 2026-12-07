@@ -571,7 +571,7 @@ pub(crate) fn polyline_mid(pts: &[Vec3]) -> (Vec3, f64) {
 
 /// Deflection of the coarse mesh `unmeshed_faces` counts on: coarse enough for a large body,
 /// fine enough that a small one still meshes.
-fn coarse_tolerance(span: f64) -> f64 {
+pub(crate) fn coarse_tolerance(span: f64) -> f64 {
     (span * 0.01).clamp(1e-3, 1.0)
 }
 

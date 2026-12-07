@@ -96,7 +96,6 @@ fn a_rectangle_swept_round_a_mitred_corner() {
 }
 
 #[test]
-#[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
 fn a_twisted_square_keeps_its_volume() {
     // scx holds a twisted wall as a procedural surface.
     let ctl = solidcraft_kernel::SweepControl { twist: PI / 2.0, ..Default::default() };

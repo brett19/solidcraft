@@ -1575,7 +1575,7 @@ mod tests {
     /// different angles: each half closes round over its own flat, but the second half cannot
     /// keep the first half's seam, so it is refused.
     #[test]
-    #[ignore = "scx gap: boolean merges an authored split — keep operand edges"]
+    #[ignore = "scx gap: delete face — the Boolean now keeps the shaft's split (PF1686), but scx_local::delete_faces of the two flats of the split r10 shaft (x = 8 below z = 20, x = 6 above) is Unsupported Delete(Junction { vertex }), where the halves share no seam ruling and it should be refused as the input's (repro delete_two_flats_split_shaft)"]
     fn two_flats_at_different_angles_on_one_cylinder_are_refused() {
         let shaft = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
         // The flat at x = 8 runs the whole height, so neither half of the split shaft goes all
@@ -1596,6 +1596,8 @@ mod tests {
         let flats: Vec<usize> =
             (0..record.face_count()).filter(|i| matches!(surf(*i), Some(crate::offset::Surf::Plane { n, .. }) if n.x.abs() > 0.5)).collect();
         assert_eq!(flats.len(), 2, "{flats:?}");
+        crate::test_repro::dump("delete_two_flats_split_shaft", &[("both", &both)]);
+        crate::test_repro::note("delete_two_flats_split_shaft", &format!("scx_local::delete_faces of faces {flats:?} (the two flats)"));
         let err = delete_faces(&both, &flats).expect_err("refused");
         assert!(format!("{err:?}").contains("do not share a seam ruling"), "{err:?}");
     }

@@ -308,7 +308,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
     fn coil_volume_is_section_times_helix_length() {
         // A 2 mm circle in a plane through the Z axis, 20 mm out, 3 turns, pitch 8: a screw
         // motion of an axial section sweeps π r² · 2πR · turns (spline helix: 4738.1).
@@ -337,7 +336,6 @@ mod tests {
     /// resolution (1e-5) of the axis, so through it, and built as the plane through the axis is,
     /// its turns unioned (solidcore refused it as off the axis).
     #[test]
-    #[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
     fn a_section_plane_5e7_off_the_axis_judged_like_scx_refuses_overlapping_turns() {
         let off = Plane { origin: Vec3::new(0.0, 5e-7, 0.0), x: Vec3::X, y: Vec3::Z };
         let on = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
@@ -349,7 +347,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
     fn a_coil_of_half_turns_plus_a_sliver_builds_the_same_volume_as_the_half_turns() {
         let pl = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
         let region = Region2 {
@@ -377,7 +374,6 @@ mod tests {
     /// pitch, so its turns overlap and the cut removes their union. In the wall (r in [7, 8]) the
     /// groove's width is 5 − 0.55 r, so the groove's volume is (2π/1.6) · 10 · ∫₇⁸ (5 − 0.55 r) r dr.
     #[test]
-    #[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
     fn a_coil_cut_wider_than_its_pitch_removes_the_union_of_its_turns() {
         use std::f64::consts::{PI, TAU};
         let pl = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
@@ -399,12 +395,10 @@ mod tests {
 
     /// #22577: the issue's thread along a whole rod, a V 1 wide at radius 8.5 with its point at
     /// 7.2, on the XZ plane about the X axis from x = -1, 202 turns of pitch 1.25 (the bound was
-    /// 200). Its top line runs along the axis, so its three walls come in 404 half turns, between
-    /// two caps. Pappus gives the volume, off by at most the tolerance (a ten-thousandth of the
-    /// pitch) times the walls' area, each wall at most its line's length times the helix at its
-    /// outer end.
+    /// 200). Its three walls are one face each, between two caps. Pappus gives the volume, off by
+    /// at most the tolerance (a ten-thousandth of the pitch) times the walls' area, each wall at
+    /// most its line's length times the helix at its outer end.
     #[test]
-    #[ignore = "scx: runs past 2 min — scx_mass::mass (volume) on a procedural sweep or screw wall"]
     fn a_coil_of_more_than_200_turns_builds() {
         use std::f64::consts::TAU;
         let pl = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
@@ -412,7 +406,8 @@ mod tests {
         let region = Region2 { outer: v, holes: vec![] };
         let (pitch, turns) = (1.25, 202.0);
         let b = sweep_helix(&pl, &region, Vec3::new(-1.0, 0.0, 0.0), Vec3::X, pitch, turns).unwrap();
-        assert_eq!(b.face_count(), 3 * 404 + 2, "three walls in 404 half turns, two caps");
+        // scx makes each wall one face round all its turns (PF1725): three walls, two caps.
+        assert_eq!(b.face_count(), 3 + 2, "three walls, two caps");
         let want = 0.5 * 1.3 * TAU * (7.2 + 8.5 + 8.5) / 3.0 * turns;
         let bound = pitch * 1e-4 * (1.0 + 2.0 * 0.5f64.hypot(1.3)) * (TAU * 8.5).hypot(pitch) * turns;
         let got = crate::measure(&b).unwrap().volume;

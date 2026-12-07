@@ -151,6 +151,10 @@ pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::T
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
     }
+    // A plan that is not whole names each face it could not mesh; the notes below say which.
+    if !plan.is_whole() {
+        log::warn!("display plan: {} face(s) not meshed", plan.unmeshed.len());
+    }
     for note in display_notes(body, &plan, &plan.unmeshed, &stats.unsampled_edges) {
         log::warn!("display mesh: {note}");
     }

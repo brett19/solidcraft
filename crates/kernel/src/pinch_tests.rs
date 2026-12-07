@@ -123,7 +123,7 @@ fn hole_touching_the_outline_stays_one_piece() {
 /// whose refinement at a 1e-4 chord stops at its point budget with facets 3.4e-3 off the wall
 /// (the plan names it over tolerance), so that mesh's volume does not bound the cut's.
 #[test]
-#[ignore = "scx bug: scx_tess leaves 2 faces with no triangles after the Ø10 hole (z 6 to 20) is cut from the stepped boss turned 30° (unturned it meshes)"]
+#[ignore = "scx bug: scx_tess at the coarse chord 0.585 leaves faces f0 and f1 of the stepped boss turned 30° with the Ø10 hole z 6..20 cut unmeshed ('two boundary points coincide'); at the display chord 0.0585 they mesh (scx 235922e35; repro stepped_boss_hole_turned_30: stepped, hole, cut)"]
 fn hole_tangent_inside_a_stepped_boss_cuts_exactly() {
     use std::f64::consts::PI;
     for (turn, flip) in [(0.0, 1.0), (PI / 6.0, 1.0), (0.0, -1.0)] {
@@ -142,6 +142,11 @@ fn hole_tangent_inside_a_stepped_boss_cuts_exactly() {
                     crate::test_repro::dump(case, &[("cut", &res)]);
                     crate::test_repro::note(case, &format!("cut mesh at chord 0.01: {:?}", res.mesh(&crate::MeshTolerance::chord(0.01)).map(|m| m.triangles.len())));
                     crate::test_repro::note(case, &format!("cut validity: {:?}", res.validity()));
+                    let coarse = crate::MeshTolerance::chord(crate::body::coarse_tolerance(res.size()));
+                    for (what, t) in [("coarse", coarse), ("display", crate::display_tolerance(res.size()))] {
+                        let unmeshed = res.mesh_plan(&t).map(|p| p.unmeshed.iter().map(|u| format!("{:?}: {}", u.face, u.reason)).collect::<Vec<_>>());
+                        crate::test_repro::note(case, &format!("unmeshed at the {what} chord {}: {unmeshed:?}", t.chord));
+                    }
                 }
             }
             let res = boolean(&stepped, &hole, BoolOp::Cut);

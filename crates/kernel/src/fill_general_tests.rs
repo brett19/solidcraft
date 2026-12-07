@@ -675,7 +675,6 @@ fn continuity_analysis(closed: &Body, hole: &[Vec3]) -> Vec<Option<Continuity>> 
 /// each seam G1 at least. G3 and G4 are refused by name (scx's patch builds G0 to G2);
 /// so is G3 on a closed box's edges.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop G2 corner patch between three rounds meets one round only G0"]
 fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
     let solid = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 30.0)).unwrap();
     let up = crate::fillet(&solid, &[Vec3::new(40.0, 40.0, 15.0)], 8.0).unwrap();

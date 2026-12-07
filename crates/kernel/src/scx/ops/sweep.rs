@@ -379,6 +379,22 @@ fn sweep_roles(faces: &scx_make::SweepFaces, region: &Region2) -> Result<Roles, 
             }
         }
     }
+    // Faces made at corners (PF1706): what is left of a lead is its segment's wall; a face on
+    // the mitre plane is named as the cap at the nearer end, as solidcore named a section face.
+    let pieces = faces.walls.len().max(1);
+    for corner in &faces.corners {
+        for (l, leads) in corner.leads.iter().enumerate() {
+            let base = bases.get(l).copied().ok_or_else(|| BackendError::Failed(format!("scx: sweep corner lead of loop {l}, which the profile has not")))?;
+            for (s, lead) in leads.iter().enumerate() {
+                for &f in lead {
+                    roles.wall(f, base + s);
+                }
+            }
+        }
+        for &f in &corner.mitre {
+            roles.cap(Some(f), 2 * corner.piece > pieces);
+        }
+    }
     Ok(roles)
 }
 
