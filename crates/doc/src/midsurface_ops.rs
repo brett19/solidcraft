@@ -301,7 +301,7 @@ pub(crate) fn onto_cylinder(axis_point: [f64; 3], axis: [f64; 3], radius: f64, p
 /// Whether an open circular edge of `sheet` (a rim: an edge one face uses) lies whole on plane
 /// `on`, within the coincidence of `near`.
 pub(crate) fn rim_on_plane(sheet: &scx_brep::Brep, on: &OutwardPlane, near: &Near) -> Result<bool> {
-    for edge in sheet.edges().filter(|e| e.fins().len() == 1) {
+    for edge in solidcraft_kernel::surfaces::open_edges(sheet).into_iter().filter_map(|e| sheet.edge(e)) {
         let scx_brep::EdgeShape::Curve { curve: scx_curve::Curve::Circle(c), .. } = &edge.geometry().shape else { continue };
         let frame = c.frame();
         if bq::circle_on_plane(&on.x(), frame.origin(), frame.x().as_vec(), frame.y().as_vec(), c.radius(), near)? {

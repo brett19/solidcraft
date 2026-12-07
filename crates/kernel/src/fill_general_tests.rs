@@ -583,7 +583,7 @@ fn rim_angle(open: &Body, closed: &Body) -> f64 {
 }
 
 /// A five-sided window in a cylinder's wall patched G1: its normal along the rim within 0.1° of
-/// the wall's. Through a point is refused by name (scx's patch passes through none).
+/// the wall's.
 #[test]
 #[ignore = "scx bug: scx_repair::patch_loop G1 patch of a five-sided window meets a wall at a 4.4 degree kink"]
 fn a_five_sided_window_fills_g1() {
@@ -599,15 +599,9 @@ fn a_five_sided_window_fills_g1() {
     crate::test_repro::note(case, &format!("normal along the rim within {angle:.5} deg of the wall's (want < 0.1)"));
     eprintln!("pentagon g1: normal within {angle:.5}° of the wall's");
     assert!(angle < 0.1, "{angle}°");
-    let point = Vec3::new(10.5, 0.0, 20.0);
-    for g in [Continuity::G0, Continuity::G1] {
-        let spec = PatchSpec { continuity: g, points: vec![point], ..PatchSpec::default() };
-        assert!(unported(&patch_edges_report(&open, &rim, &spec)), "{g:?} through a point");
-    }
 }
 
-/// A hexagonal prism's top cut by a sideways cylinder: six walls meeting at 120°. Through a
-/// point is refused by name. G1 to the walls, where scx builds it, holds more than the plain
+/// A hexagonal prism's top cut by a sideways cylinder: six walls meeting at 120°. G1 to the walls, where scx builds it, holds more than the plain
 /// patch (it bulges to meet the walls' tangents) with its normal within the patch tolerance.
 #[test]
 #[ignore = "scx bug: scx_repair::patch_loop G1 patch of a hexagonal rim is no closer to tangent than the plain patch"]
@@ -615,8 +609,6 @@ fn a_hexagonal_rim_fills_g1_to_walls_meeting_at_angles() {
     let corners = regular(6, 0.3);
     let (_, open, rim) = cup(&corners, Vec2::ZERO);
     let plain = measure(&patch_edges(&open, &rim).unwrap()).unwrap().volume;
-    let point = Vec3::new(0.0, 0.0, 15.0);
-    assert!(unported(&patch_edges_report(&open, &rim, &PatchSpec { points: vec![point], ..PatchSpec::default() })));
     match patch_edges_report(&open, &rim, &spec(Continuity::G1)) {
         Ok((closed, r)) => {
             report("hexagon g1", &r);
@@ -630,6 +622,57 @@ fn a_hexagonal_rim_fills_g1_to_walls_meeting_at_angles() {
             assert!(e.to_string().contains("unported") || e.to_string().contains("cannot patch"), "{e}");
         }
     }
+}
+
+/// Through a point (scx's matched fill, PF1797): the hexagonal cup patched G0 through a point
+/// 3 mm above the middle of the plain patch passes through it and closes the cup on more than
+/// the plain patch holds, as the general fill did before the port.
+#[test]
+fn a_hexagonal_cup_patched_through_a_point_passes_through_it() {
+    let (_, open, rim) = cup(&regular(6, 0.3), Vec2::ZERO);
+    let plain = patch_edges(&open, &rim).unwrap();
+    let (mid, _) = nearest(&Patch::all(&plain), Vec3::new(0.0, 0.0, 12.0));
+    let point = mid + Vec3::Z * 3.0;
+    let (lifted, r) = patch_edges_report(&open, &rim, &PatchSpec { points: vec![point], ..PatchSpec::default() }).unwrap();
+    report("hexagon through a point", &r);
+    check_closed("hexagon through a point", &open, &lifted);
+    let (on, _) = nearest(&Patch::all(&lifted), point);
+    let off = on.dist(point);
+    eprintln!("hexagon through a point: {off:e} off; point gap {:e}; {:.3} against {:.3} plain", r.point_gap, measure(&lifted).unwrap().volume, measure(&plain).unwrap().volume);
+    assert!(off < 1e-3 && r.point_gap < 1e-3, "{off} {}", r.point_gap);
+    assert!(measure(&lifted).unwrap().volume > measure(&plain).unwrap().volume);
+}
+
+/// Forms' Profile::fit as the kernel sees it: a 10 x 10 x 2 box without its top, the four rim
+/// edges patched G0 through (5.7, 4.6, 3.0): the patched body closes the box, and the patch's
+/// own faces sew back to the open box into the same solid.
+#[test]
+fn a_box_top_patched_through_a_point_stitches_to_the_open_box() {
+    let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 2.0)).unwrap();
+    let top = (0..b.face_count())
+        .find(|&i| matches!(crate::face_surface(&b, i), Some(crate::FaceSurface::Plane { point, .. }) if (point.z - 2.0).abs() < 1e-9))
+        .unwrap();
+    let open = crate::remove_faces(&b, &[top]).unwrap();
+    let rim = [Vec3::new(5.0, 0.0, 2.0), Vec3::new(10.0, 5.0, 2.0), Vec3::new(5.0, 10.0, 2.0), Vec3::new(0.0, 5.0, 2.0)];
+    let case = "patch_through_points_form_surface";
+    crate::test_repro::dump(case, &[("open", &open)]);
+    crate::test_repro::note(case, &format!("scx_repair::patch_loop(open, rim edges at {rim:?}, G0, points [(5.7, 4.6, 3.0)], crown 0)"));
+    let spec = PatchSpec { points: vec![Vec3::new(5.7, 4.6, 3.0)], ..PatchSpec::default() };
+    let made = patch_edges_report(&open, &rim, &spec);
+    crate::test_repro::note(case, &format!("patch: {:?}", made.as_ref().map(|(p, r)| (p.face_count(), r.point_gap))));
+    let (patch, r) = made.unwrap();
+    assert!(r.point_gap < 0.01, "{}", r.point_gap);
+    assert!(!patch.is_surface() && patch.shell_count() == 1, "the patch closes the box");
+    // The patch's own faces sewn back to the open box, as Profile::fit sews them: the same solid.
+    let made = patch_faces(&patch);
+    let kept: Vec<usize> = (0..patch.face_count()).filter(|i| !made.contains(i)).collect();
+    let sheet = crate::remove_faces(&patch, &kept).unwrap();
+    crate::test_repro::dump(case, &[("patched", &patch), ("patch_faces", &sheet)]);
+    let solid = crate::stitch(&[&open, &sheet], 0.01);
+    crate::test_repro::note(case, &format!("scx_stitch::stitch([open, patch_faces], 0.01): {:?}", solid.as_ref().map(|s| s.face_count())));
+    let solid = solid.unwrap();
+    assert!(!solid.is_surface() && solid.shell_count() == 1);
+    assert!((measure(&solid).unwrap().volume - measure(&patch).unwrap().volume).abs() < 1e-6);
 }
 
 /// Every edge asking one order: per-edge orders that differ are refused by name (scx's patch

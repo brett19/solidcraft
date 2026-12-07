@@ -52,6 +52,13 @@ impl Roles {
         self.0.entry(f).or_default().push(FaceOrigin::Profile { segment });
     }
 
+    /// A face at a corner of the path that is no wall and no cap (on a mitre plane): made by the
+    /// sweep from no profile segment and no end, so it has no origin, as solidcore's cornered
+    /// sweep recorded it.
+    fn corner(&mut self, f: FaceId) {
+        self.0.entry(f).or_default();
+    }
+
     /// `body` held, with the history of a body made from no operands: each face's role.
     /// A face scx made that no role names is refused: the body is not the sweep's.
     fn held(self, body: scx_brep::Brep) -> Result<Arc<dyn HeldBody>, BackendError> {
@@ -61,10 +68,9 @@ impl Roles {
     fn held_as(self, mut b: ScxBody) -> Result<Arc<dyn HeldBody>, BackendError> {
         let mut faces = Vec::with_capacity(b.ids().faces.len());
         for (i, f) in b.ids().faces.iter().enumerate() {
-            let mut origins = self.0.get(f).cloned().unwrap_or_default();
-            if origins.is_empty() {
+            let Some(mut origins) = self.0.get(f).cloned() else {
                 return Err(BackendError::Failed(format!("scx: face {i} ({f:?}) has no role in scx's record of the faces")));
-            }
+            };
             origins.sort_unstable();
             origins.dedup();
             faces.push((i as u64, FaceProv { origins, change: Change::Generated }));
@@ -272,7 +278,9 @@ fn sweep_on_scx(
         // Along lines and arcs where scx's exact sweep builds the walls: its faces by role name
         // the walls and caps.
         if let Some(pieces) = &exact {
-            let route = scx_make::Path::new(pieces, res).map_err(|e| refused("scx_make::Path::new", e))?;
+            // The path read for this profile: scx smooths short bridge lines and near-tangent
+            // joints only when it knows the profile's reach.
+            let route = scx_make::sweep_path(pieces, &profile, res).map_err(|e| refused("scx_make::sweep_path", e))?;
             if scx_make::has_walls(&route, &frame_kind, res) {
                 let made = scx_make::sweep(&profile, &frame, &route, &frame_kind, cx).map_err(|e| sweep_refused("scx_make::sweep", &e))?;
                 return sweep_roles(&made.faces, region).and_then(|roles| roles.held(made.body));
@@ -380,8 +388,7 @@ fn sweep_roles(faces: &scx_make::SweepFaces, region: &Region2) -> Result<Roles, 
         }
     }
     // Faces made at corners (PF1706): what is left of a lead is its segment's wall; a face on
-    // the mitre plane is named as the cap at the nearer end, as solidcore named a section face.
-    let pieces = faces.walls.len().max(1);
+    // the mitre plane is the corner's, not a cap (the caps are `start` and `end` alone).
     for corner in &faces.corners {
         for (l, leads) in corner.leads.iter().enumerate() {
             let base = bases.get(l).copied().ok_or_else(|| BackendError::Failed(format!("scx: sweep corner lead of loop {l}, which the profile has not")))?;
@@ -392,7 +399,7 @@ fn sweep_roles(faces: &scx_make::SweepFaces, region: &Region2) -> Result<Roles, 
             }
         }
         for &f in &corner.mitre {
-            roles.cap(Some(f), 2 * corner.piece > pieces);
+            roles.corner(f);
         }
     }
     Ok(roles)

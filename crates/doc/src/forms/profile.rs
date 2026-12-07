@@ -433,7 +433,16 @@ impl Profile {
                 points: selected.iter().filter_map(|&i| guides.get(i).copied()).collect(),
                 ..Default::default()
             };
-            let (patch, report) = kernel::patch_edges_report(&open, &picks, &spec)?;
+            let (closed, report) = kernel::patch_edges_report(&open, &picks, &spec)?;
+            // scx's patch is the body with its hole closed; the fit's patch is its new faces
+            // alone, as the general fill made it, sewn to the open body below.
+            let history = closed.history().ok_or_else(|| invalid("the Form Surface patch has no history"))?;
+            let kept: Vec<usize> =
+                history.faces.iter().enumerate().filter(|(_, f)| f.change != kernel::history::Change::Generated).map(|(i, _)| i).collect();
+            if kept.len() == closed.face_count() {
+                return Err(invalid("the Form Surface patch made no face"));
+            }
+            let patch = kernel::remove_faces(&closed, &kept)?;
             if report.gap > tolerance || report.point_gap > tolerance {
                 return Err(invalid("the Form Surface fit exceeds its requested tolerance"));
             }

@@ -188,9 +188,9 @@ fn stop_error(name: &str, e: StopError) -> KernelError {
     }
 }
 
-/// The boundary edges of `b` (used by one face).
+/// The boundary edges of `b`: its open edges, as scx's stitch finds them (used by one face).
 fn boundary_edges(b: &scx_brep::Brep) -> impl Iterator<Item = scx_brep::Edge<'_>> {
-    b.edges().filter(|e| e.uses().len() == 1)
+    scx_stitch::open_edges(b).into_iter().filter_map(|e| b.edge(e))
 }
 
 /// The middle of edge `e`, half-way along its interval.

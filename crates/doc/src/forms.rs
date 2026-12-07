@@ -826,7 +826,7 @@ mod tests {
         assert_eq!(parameter(source, f64::NAN, [low, high]), None);
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
+    #[ignore = "scx gap: scx_repair::patch_loop through points (PF1797) fills the rim with one matched height-field face, so Profile::fit gives one chart where this test exercises the general fill's quilt of several native charts (scx eef7f0719; repro patch_through_points_form_surface)"]
     fn circular_surface_guides_fit_across_the_cad_quilt_and_display_on_its_exact_charts() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -1005,7 +1005,7 @@ mod tests {
         assert!(rim.sample(edge, 0.5).unwrap().is_none());
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
+    #[ignore = "scx gap: scx_repair::patch_loop through points (PF1797) fills the rim with one matched height-field face, so Profile::fit gives one chart (\"the actual density must exercise a quilt\") where this test exercises the general fill's quilt of several native charts (scx eef7f0719; repro patch_through_points_form_surface)"]
     fn circular_surface_default_and_denser_guides_share_the_native_skin_before_and_after_sculpt() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -1081,7 +1081,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn surface_fixed_rim_keeps_more_source_corners_than_logical_boundary_controls() {
         use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let polygon: Vec<_> = (0..9)
@@ -1312,7 +1311,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
+    #[ignore = "scx gap: scx_repair::patch_loop through points (PF1797) fills the rim with one matched height-field face, so Profile::fit gives one chart, and its display guides then fail 'Surface display guide does not have one exact cell-edge identity' (after 168 s) (scx eef7f0719; repro patch_through_points_form_surface)"]
     fn surface_cad_cells_follow_skewed_guides_without_refitting_the_skin() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -1395,7 +1394,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn tall_g1_surface_cells_snap_only_inverse_projection_roundoff_at_stored_knots() {
         use solidcraft_values::Vec3;
         for height in [2.0, 3.0] {
@@ -1417,7 +1415,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn face_profile_keeps_the_cad_rim_and_rebases_interior_offsets_on_source_changes() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -1548,7 +1545,7 @@ mod tests {
         assert_eq!(definition, before);
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
+    #[ignore = "scx gap: Profile::fit patches through its guides (PF1797), then scx_stitch::stitch of the open body and the patch faces refuses: 'operand 0: e1: a proved join or split waits on fit' (scx eef7f0719)"]
     fn moved_circular_surface_quilt_retains_the_resized_source_rim_at_saved_tolerance() {
         use solidcraft_values::Vec3;
         let mut doc = crate::Document::new("Moved circular Surface display");

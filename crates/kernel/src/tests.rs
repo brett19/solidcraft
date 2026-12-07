@@ -850,7 +850,6 @@ fn loft_and_sweep() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_make::sweep, the whole chain given as one scx_make::Path: the exact tangent arcs build (case 1), but the chain with a 0.0009 mm bridge line and 6-decimal rounded points (corners of about 1e-3 rad next to arcs, case 2) fails CornerJoin: 'the runs of a sweep through a corner next to an arc piece were not cut and united: operand 0: f1: a traced loop's turn in uv does not show in its certified area'"]
 fn sweep_pipe_along_contiguous_tangent_3d_arcs_in_different_planes() {
     let round6 = |v: Vec3| Vec3::new((v.x * 1e6).round() / 1e6, (v.y * 1e6).round() / 1e6, (v.z * 1e6).round() / 1e6);
     let arc_from_3 = |a: Vec3, mid: Vec3, b: Vec3| -> PathSeg {

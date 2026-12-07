@@ -40,6 +40,12 @@ impl Body {
     }
 }
 
+/// The open edges of `b` (each used by one face; a seam or a pole is not open), in id order:
+/// scx's own answer (`scx_stitch::open_edges`).
+pub fn open_edges(b: &scx_brep::Brep) -> Vec<scx_brep::EdgeId> {
+    scx_stitch::open_edges(b)
+}
+
 fn invalid(what: impl Into<String>) -> KernelError {
     KernelError::Invalid(what.into())
 }
@@ -1060,7 +1066,8 @@ pub fn sweep_sheet_with(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::Path
             let res = cx.doc.resolution();
             let profile = polycurve(chain, to_frame, res)?;
             if let Some(exact) = &exact {
-                let route = scx_make::Path::new(exact, res).map_err(|e| invalid(format!("sweep path: {e}")))?;
+                // The path read for this chain's reach (scx smooths short bridges only knowing it).
+                let route = scx_make::sweep_path_reaching(exact, scx_make::chain_reach(&profile), res).map_err(|e| invalid(format!("sweep path: {e}")))?;
                 if scx_make::has_walls(&route, &how, res) {
                     let made = scx_make::sweep_open(&profile, &frame, &route, &how, cx).map_err(sheet_sweep_error)?;
                     let mut roles = Roles::new();

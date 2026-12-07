@@ -1699,7 +1699,6 @@ mod tests {
         assert_eq!(form.inspect(), before);
     }
 
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     #[test]
     fn blender_surface_export_evaluates_refinement_matching_profiles_and_staged_forms_without_finishing() {
         use solidcraft_values::Vec3;
@@ -1960,7 +1959,6 @@ mod tests {
         assert_eq!(s.forms_prototype.as_ref().unwrap().definition(), sculpt);
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn form_surface_in_a_placed_component_replaces_the_root_source_in_its_own_frame() {
         use solidcraft_values::Vec3;
         let mut s = Session::default();
@@ -2031,7 +2029,6 @@ mod tests {
         let crate::doc::FeatureKind::Form { definition, .. } = &s.doc.feature(id).unwrap().kind else { panic!("Form fixture") };
         definition.as_ref().clone()
     }
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     #[test]
     fn genuine_suppressed_support_reattachment_finishes_with_new_face_names_and_kept_consumers() {
         for surface in [false, true] {
@@ -2129,7 +2126,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn reattachment_refuses_a_newly_broken_selected_source_face_consumer_atomically() {
         let mut s = Session::default();
         let request = |name| json!({"corner":[-2,-3,-1],"length":4,"width":6,"height":1,"body_name":name,"operation":"new"});
@@ -2179,7 +2175,7 @@ mod tests {
         assert_eq!(serde_json::to_value(s.doc.as_ref()).unwrap(), document);
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
+    #[ignore = "scx: runs past 300 s (long profile) once Profile::fit patches through its guides on scx eef7f0719 (PF1797); not yet narrowed"]
     fn a_moved_legacy_support_certificate_keeps_existing_named_faces_on_noop_finish() {
         let mut s = Session::default();
         let base = s.execute("solid.box", &json!({"length":12,"width":8,"height":2,"body_name":"Support","operation":"new"})).unwrap()["feature"]
@@ -2243,7 +2239,6 @@ mod tests {
         name.push_str("-different-face");
         assert!(form_attachment_changed(&s.doc.feature(id).unwrap().kind, &changed));
     }
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     #[test]
     fn retained_support_repair_is_explicit_cancelable_and_recoverable_without_document_mutation() {
         for surface in [false, true] {
@@ -2321,7 +2316,6 @@ mod tests {
         assert_eq!(reopened.forms_prototype.as_ref().unwrap().definition(), repaired);
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn retained_reattachment_preview_rejects_changed_upstream_source_until_requalified() {
         let (mut s, feature, top) = retained_support_fixture(true);
         s.execute("form.repair", &json!({"feature":feature})).unwrap();
@@ -2345,7 +2339,7 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
+    #[ignore = "scx: runs past 300 s (long profile) once Profile::fit patches through its guides on scx eef7f0719 (PF1797); not yet narrowed"]
     fn retained_surface_all_eight_explicit_mappings_preserve_sculpt_frames_and_cad_cell_identity() {
         use solidcraft_values::Vec3;
         let (mut template, feature, top) = retained_support_fixture(true);
@@ -2458,7 +2452,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn retained_surface_uses_explicit_fixed_density_mapping_and_preserves_both_sculpt_offsets() {
         use solidcraft_values::Vec3;
         let (mut s, feature, top) = retained_support_fixture(true);
@@ -2530,7 +2523,6 @@ mod tests {
         assert_eq!(reopened.forms_prototype.as_ref().unwrap().definition(), repaired);
     }
     #[test]
-    #[ignore = "scx gap: ScxRefuses — Profile::fit patches the opened face through its interior guides; scx_surfacing::fill::patch_edges / scx_repair::patch_loop take no points to pass through (PatchSpec.points refused, Open in 88 PT32). E.g. a 10x10x2 box with its top face removed, the four rim edges picked, G0, through (5.7, 4.6, 3.0): refused. Repro patch_through_points_form_surface"]
     fn form_surface_guides_keep_the_rim_preview_cancel_and_saved_editing() {
         let mut s = Session::default();
         s.execute("solid.box", &json!({"length":10,"width":10,"height":2,"body_name":"Support","operation":"new"})).unwrap();

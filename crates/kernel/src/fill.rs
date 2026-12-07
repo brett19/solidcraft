@@ -3,8 +3,8 @@
 //! otherwise, made tangent to the planes and cylinders round it at G1 and G2). The result is the
 //! body with its hole closed; its history is over `[body]` from scx's changes.
 //!
-//! What the general fill did beyond that (a crown, points to pass through, G3 and G4, orders that
-//! differ edge to edge) scx does not build yet: those are refused as unported.
+//! Points to pass through go to scx as asked. What the general fill did beyond that (a crown,
+//! G3 and G4, orders that differ edge to edge) is refused as unported.
 //!
 //! Singular subdivision charts are recharted on scx's exact pole atlas
 //! (`scx_forms::fill::rechart`).
@@ -243,12 +243,6 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
     if orders.iter().any(|g| *g != order) {
         return Err(KernelError::from(unported(Gap::ScxRefuses, "a patch whose edges ask different continuity (scx_repair::patch_loop takes one order for the loop)")));
     }
-    if !spec.points.is_empty() {
-        return Err(KernelError::from(unported(Gap::ScxRefuses, "a patch through points (scx_repair::patch_loop passes through none)")));
-    }
-    if spec.crown != 0.0 {
-        return Err(KernelError::from(unported(Gap::ScxRefuses, "a crowned patch (scx_repair::patch_loop has no crown)")));
-    }
     let continuity = match order {
         Continuity::G0 => scx_repair::Continuity::G0,
         Continuity::G1 => scx_repair::Continuity::G1,
@@ -257,18 +251,26 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
             return Err(KernelError::from(unported(Gap::ScxRefuses, format!("a {order:?} patch (scx_repair::patch_loop builds G0 to G2)"))));
         }
     };
-    patched(body, &picked, continuity)
+    if spec.crown != 0.0 {
+        return Err(KernelError::from(unported(Gap::ScxRefuses, "a crowned patch (scx_repair::patch_loop's crown, PF1848, is not taken up here yet)")));
+    }
+    let points: Vec<scx_num::vector3d::Point3> = spec.points.iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect();
+    patched(body, &picked, continuity, &points)
 }
 
-/// The hole of `body` bounded by its edges `edges` (indices) patched with `continuity`.
-fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity) -> Result<(Body, PatchReport)> {
+/// The hole of `body` bounded by its edges `edges` (indices) patched with `continuity`, through
+/// `points` (scx refuses what it does not build).
+fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, points: &[scx_num::vector3d::Point3]) -> Result<(Body, PatchReport)> {
     let held = body.scx_held()?;
     let ids = edges.iter().map(|e| body.edge_id(*e)).collect::<Result<Vec<_>>>()?;
-    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, &[], 0.0, cx))
+    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, 0.0, cx))
         .map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {e}")))?;
     let mut report = PatchReport::default();
     for hole in &done.holes {
         report.general |= !matches!(hole.fill, scx_repair::Fill::Plane);
+        if let Some(m) = &hole.matched {
+            report.point_gap = report.point_gap.max(m.points);
+        }
         for j in &hole.jumps {
             let jump = match *j {
                 scx_make::CurvatureJump::Within { jump, .. } => jump,
@@ -285,8 +287,8 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity) -> 
     Ok((Body::held(made), report))
 }
 
-/// [`crate::patch_edges`] with a crown: refused unless `crown` is 0, which is the plain patch
-/// (scx's patch has no crown). Its history is over `[body]`.
+/// [`crate::patch_edges`] with a crown: refused unless `crown` is 0, which is the plain patch.
+/// Its history is over `[body]`.
 pub fn patch_edges_crowned(body: &Body, at: &[Vec3], crown: f64) -> Result<Body> {
     body.require_brep("patch")?;
     if at.is_empty() || at.len() > 10_000 {
@@ -315,7 +317,7 @@ pub(crate) fn matched_patch(body: &Body, chain: &[(usize, bool)], curvature_tol:
         return Err(KernelError::Invalid("a patch needs a loop of two or more edges".into()));
     }
     let edges: Vec<usize> = chain.iter().map(|(e, _)| *e).collect();
-    let (made, report) = patched(body, &edges, scx_repair::Continuity::G2)?;
+    let (made, report) = patched(body, &edges, scx_repair::Continuity::G2, &[])?;
     if let Some(&jump) = report.jumps.get(2)
         && jump > curvature_tol
     {

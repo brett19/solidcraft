@@ -231,7 +231,8 @@ fn atlas_edge_sides(sheet: &kernel::Body, surface: &NurbsSurface) -> Result<BTre
     let (record, ids) = scx_read::indexed(sheet)?;
     let mut incident = BTreeMap::<u32, Vec<(usize, u32)>>::new();
     let mut count = 0;
-    for (index, edge) in record.edges().enumerate().filter(|(_, edge)| edge.fins().len() == 1) {
+    let open = kernel::surfaces::open_edges(record);
+    for (index, edge) in record.edges().enumerate().filter(|(_, edge)| open.binary_search(&edge.id()).is_ok()) {
         let [a, b] = scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("missing quad cap atlas perimeter vertex"))?;
         if a == b {
             return Err(invalid("quad cap atlas perimeter has a closed edge"));
