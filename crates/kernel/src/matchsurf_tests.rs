@@ -74,7 +74,9 @@ fn edge_at(body: &Body, p: Vec3) -> Chain {
 /// rebuilt surface sampled at its own stations, against the original boundary edge's own points.
 fn far_drift(made: &Body, sheet: &Body, far_mid: Vec3) -> f64 {
     let patch = Patch::of(made, 0).unwrap();
-    let ((u0, u1), (_, v1)) = (patch.ranges[0], patch.ranges[1]);
+    // The far row: the v side away from the seam ([`seam_side`]).
+    let ((u0, u1), (v0, v1)) = (patch.ranges[0], patch.ranges[1]);
+    let v1 = if seam_side(made) == Side::V0 { v1 } else { v0 };
     let poly = chain_polyline(sheet, &edge_at(sheet, far_mid)).unwrap();
     let mut worst = 0.0f64;
     for k in 0..=8 {
@@ -88,7 +90,18 @@ fn far_drift(made: &Body, sheet: &Body, far_mid: Vec3) -> f64 {
 /// point, the unit tangent, the curvature vector and the change of that curvature, read off the
 /// finished surface (never from the construction).
 fn seam_at(body: &Body, t: f64) -> (Vec3, Vec3, Vec3, Vec3) {
-    Patch::of(body, 0).unwrap().seam_shape(Side::V0, t).unwrap()
+    Patch::of(body, 0).unwrap().seam_shape(seam_side(body), t).unwrap()
+}
+
+/// The side of the rebuilt sheet's parameters at the seam: the bridge is built from the seam
+/// at `v0`, and a sheet turned over to take the target's sense runs `v` the other way
+/// (scx's `reverse_sheet`: `S'(u, -v) = S(u, v)`), so the seam is the `v` side nearer the
+/// picked line.
+fn seam_side(body: &Body) -> Side {
+    let patch = Patch::of(body, 0).unwrap();
+    let line = at(SEAM_ANGLE, R_TARGET, HEIGHT * 0.5);
+    let near = |side| patch.at(side, 0.5).unwrap().dist(line);
+    if near(Side::V0) <= near(Side::V1) { Side::V0 } else { Side::V1 }
 }
 
 /// The stations a seam is measured at, as fractions of its length.

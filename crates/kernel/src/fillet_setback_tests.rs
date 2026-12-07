@@ -41,7 +41,8 @@ fn a_setback_off_the_rounded_corner_is_refused() {
     let edges = [Vec3::new(30.0, 40.0, 20.0), Vec3::new(60.0, 20.0, 20.0), Vec3::new(60.0, 40.0, 10.0)];
     assert!(fillet_setback(&b, &edges, 5.0, &[(Vec3::new(30.0, 20.0, 10.0), 8.0)]).is_err());
     assert!(fillet_setback(&b, &edges, 5.0, &[(Vec3::new(0.0, 0.0, 0.0), 8.0)]).is_err());
-    assert!(matches!(corner_case(Some(20.0)), Err(KernelError::TooLarge(_))));
+    let whole = corner_case(Some(20.0));
+    assert!(matches!(whole, Err(KernelError::TooLarge(_))), "{:?}", whole.map(|b| crate::measure(&b).map(|m| m.volume)));
 }
 
 /// A setback that does not reach past where the corner's rounds meet without one (on faces square

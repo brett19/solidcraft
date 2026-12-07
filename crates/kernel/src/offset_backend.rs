@@ -13,10 +13,19 @@ use crate::body::Body;
 use crate::scx::{made, point, vector, with_cx};
 use crate::{KernelError, Result};
 
-/// The error for scx's refusal of `op`, in the words of the operation.
-fn refused(op: &str, e: OffsetError) -> KernelError {
+/// The error for scx's refusal of `op`, in the words of the operation; `wall` is its wall's
+/// thickness, where it has one.
+fn refused(op: &str, wall: Option<f64>, e: OffsetError) -> KernelError {
     let mm = crate::blend::trimmed_mm;
     match e {
+        // The walls just meet: thinner they stay apart, thicker they cross and merge.
+        OffsetError::WallsTouch { .. } => {
+            let wall = wall.map(|t| format!(" {} mm", mm(t))).unwrap_or_default();
+            KernelError::Invalid(format!(
+                "{op}: the{wall} walls would meet along a line (between a hole and the side, for example), which leaves no solid there; \
+                 use a thinner or thicker wall, or move the feature ({e})"
+            ))
+        }
         OffsetError::WallTooThin { room, asked, .. } => KernelError::Invalid(format!(
             "{op}: a wall of {} mm does not fit: it leaves no room inside the body; the largest wall that fits is {} mm",
             mm(asked.mm()),
@@ -82,10 +91,9 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     let attempt = |t: f64| with_cx(|cx| scx_offset::shell(brep, &open, Length::from_mm(-t), Join::Extend, cx));
     match attempt(thickness) {
         Ok(done) => result(b, done),
-        Err(e @ OffsetError::WallTooThin { .. }) => Err(refused("shell", e)),
-        Err(e @ (OffsetError::Collapses { .. } | OffsetError::NoSolid)) => {
+        Err(e @ (OffsetError::WallTooThin { .. } | OffsetError::Collapses { .. } | OffsetError::NoSolid)) => {
             let (cause, largest) = shell_cause(&e, thickness);
-            let first = refused("shell", e);
+            let first = refused("shell", Some(thickness), e);
             // A certified run of the same shell follows: its refusal is the one shown, so no
             // thinner wall is tried for this one (each is a whole shell).
             if crate::rigor::certified_retry_follows() {
@@ -93,7 +101,7 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
             }
             Err(thinner_shell_hint(thickness, largest, cause, first, |t| attempt(t).is_ok()))
         }
-        Err(e) => Err(refused("shell", e)),
+        Err(e) => Err(refused("shell", Some(thickness), e)),
     }
 }
 
@@ -102,6 +110,8 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
 pub(crate) fn shell_cause(e: &OffsetError, thickness: f64) -> (&'static str, Option<f64>) {
     match e {
         OffsetError::Collapses { short } => ("the wall's inner side closes up before it reaches that depth", Some(thickness - short)),
+        // `room` is the bound, not a wall proved to build (#20781): the hint tries under it.
+        OffsetError::WallTooThin { room, .. } => ("it leaves no room inside the body", Some(room.mm())),
         _ => ("the walls offset from this body do not close into a solid", None),
     }
 }
@@ -121,7 +131,13 @@ pub(crate) fn thinner_walls(thickness: f64, largest: Option<f64>) -> Vec<f64> {
 /// The refusal of a shell of `thickness` with a hint that has been tried: the first of the
 /// thinner walls that `builds` is the one named, so the wall the message offers does work.
 /// `cause` is the kernel's reason in its words. Where none builds, `first` is kept as it is.
-pub(crate) fn thinner_shell_hint(thickness: f64, largest: Option<f64>, cause: &str, first: KernelError, mut builds: impl FnMut(f64) -> bool) -> KernelError {
+pub(crate) fn thinner_shell_hint(
+    thickness: f64,
+    largest: Option<f64>,
+    cause: &str,
+    first: KernelError,
+    mut builds: impl FnMut(f64) -> bool,
+) -> KernelError {
     let t = crate::blend::trimmed_mm(thickness);
     match thinner_walls(thickness, largest).into_iter().find(|w| builds(*w)) {
         Some(w) => {
@@ -140,7 +156,7 @@ pub(crate) fn offset_faces(b: &Body, chosen: &[usize], distance: f64) -> Result<
     }
     b.require_brep("offset faces")?;
     let asks: Vec<(FaceId, Length)> = ids(b, chosen)?.into_iter().map(|f| (f, Length::from_mm(distance))).collect();
-    let done = with_cx(|cx| scx_offset::offset_faces(b.scx()?, &asks, Join::Extend, cx).map_err(|e| refused("offset faces", e)))?;
+    let done = with_cx(|cx| scx_offset::offset_faces(b.scx()?, &asks, Join::Extend, cx).map_err(|e| refused("offset faces", None, e)))?;
     result(b, done)
 }
 
@@ -182,6 +198,11 @@ pub(crate) fn transform_face(b: &Body, at: Vec3, translate: Vec3, origin: Vec3, 
         }
         now.ok_or_else(|| KernelError::Internal(format!("{NAME}: no motion")))
     })?;
+    // A motion that leaves the face where it was (a plane slid along itself, a face turned
+    // about its own axis) changes nothing: the body as it was, with identity history.
+    if done.changes.is_empty() {
+        return Ok(b.unchanged_step());
+    }
     Ok(result(b, done)?.with_split_lines(b.split_lines().cloned()).inherit_regularization_protection(b))
 }
 
@@ -200,7 +221,7 @@ pub(crate) fn thicken(b: &Body, thickness: f64, symmetric: bool) -> Result<Body>
     } else {
         Thicken::In(Length::from_mm(-thickness))
     };
-    let done = with_cx(|cx| scx_offset::thicken(b.scx()?, how, Join::Extend, cx).map_err(|e| refused("thicken", e)))?;
+    let done = with_cx(|cx| scx_offset::thicken(b.scx()?, how, Join::Extend, cx).map_err(|e| refused("thicken", Some(thickness.abs()), e)))?;
     result(b, done)
 }
 
@@ -212,7 +233,7 @@ pub(crate) fn offset_solid(b: &Body, distance: f64, round: bool) -> Result<Body>
     }
     b.require_brep("offset")?;
     let join = if round { Join::Round } else { Join::Extend };
-    let done = with_cx(|cx| scx_offset::offset_sheet(b.scx()?, Length::from_mm(distance), join, cx).map_err(|e| refused("offset", e)))?;
+    let done = with_cx(|cx| scx_offset::offset_sheet(b.scx()?, Length::from_mm(distance), join, cx).map_err(|e| refused("offset", None, e)))?;
     result(b, done)
 }
 
@@ -233,8 +254,20 @@ pub(crate) fn draft(b: &Body, at: &[Vec3], neutral: &solidcraft_values::Plane, p
     b.require_brep("draft")?;
     let chosen = ids(b, &picked(b, at)?)?;
     let plane = scx_surface::Plane::new(frame);
-    let done = with_cx(|cx| {
-        scx_local::draft_faces(b.scx()?, &chosen, &plane, pull, angle, cx).map_err(|e| KernelError::Failed(format!("draft: {e}")))
-    })?;
+    let done = with_cx(|cx| scx_local::draft_faces(b.scx()?, &chosen, &plane, pull, angle, cx).map_err(draft_refused))?;
     result(b, done)
+}
+
+/// The error for scx's refusal of a draft: a refusal is the input's (`Invalid`), in the
+/// draft's words; anything else is the kernel's failure.
+fn draft_refused(e: scx_local::LocalError) -> KernelError {
+    use scx_local::{LocalError, LocalRefusal, ReplaceRefusal};
+    match e {
+        LocalError::Refused(LocalRefusal::Replace(ReplaceRefusal::ConePastApex { .. })) => {
+            KernelError::Invalid(format!("draft: a drafted cone would close within the face: {}", e))
+        }
+        LocalError::Refused(_) => KernelError::Invalid(format!("draft: {e}")),
+        LocalError::Stopped => KernelError::Failed("draft: cancelled".into()),
+        e => KernelError::Failed(format!("draft: {e}")),
+    }
 }

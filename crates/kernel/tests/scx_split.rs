@@ -1,4 +1,4 @@
-//! Splits on scx through the router, against solidcore and closed forms.
+//! Splits on scx through the router, against closed forms.
 //! `cargo test -p solidcraft-kernel-scx --test split -- --nocapture`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -42,15 +42,6 @@ fn summary(parts: &[Body]) -> Vec<(f64, Vec3, usize)> {
         .collect()
 }
 
-fn same_parts(a: &[(f64, Vec3, usize)], b: &[(f64, Vec3, usize)]) {
-    assert_eq!(a.len(), b.len(), "{a:?} vs {b:?}");
-    for (x, y) in a.iter().zip(b) {
-        assert!(close(x.0, y.0), "volume {} vs {}", x.0, y.0);
-        assert!((x.1.x - y.1.x).abs() < 1e-6 && (x.1.y - y.1.y).abs() < 1e-6 && (x.1.z - y.1.z).abs() < 1e-6, "centroid {:?} vs {:?}", x.1, y.1);
-        assert_eq!(x.2, y.2, "face count");
-    }
-}
-
 /// Every part's faces come from the body or are new (the section), over `[body]`.
 fn history_over_body(parts: &[Body]) {
     for p in parts {
@@ -60,8 +51,8 @@ fn history_over_body(parts: &[Body]) {
     }
 }
 
-/// A body made on scx, split by `tool` on scx and on solidcore: the same parts in the same
-/// order, scx's held by scx.
+/// A body made on scx, split by `tool` on scx: scx holds every part, each carries its history over
+/// the body, and the split ran on scx; the parts' volumes, centroids and face counts, in order.
 fn compare_split(make: impl Fn() -> Body, tool: impl Fn(&Body) -> SplitTool<'static>) -> Vec<(f64, Vec3, usize)> {
     let (ours, fb) = scx(|| {
         let b = make();
@@ -73,13 +64,6 @@ fn compare_split(make: impl Fn() -> Body, tool: impl Fn(&Body) -> SplitTool<'sta
         (summary(&parts), before == held_kernel::unported_counts())
     });
     assert!(fb, "the split ran on scx: {:?}", held_kernel::unported_counts());
-    let b = make();
-    match solidcraft_kernel::split_body(&b, &tool(&b)) {
-        Ok(theirs) => same_parts(&ours, &summary(&theirs)),
-        // Solidcore cannot split some bodies scx can (a hollow box clear of its cavity:
-        // "history: the result's order is no permutation"); the caller checks scx's parts.
-        Err(e) => println!("solidcore refuses this split ({e}); scx's parts: {ours:?}"),
-    }
     ours
 }
 
@@ -182,31 +166,28 @@ fn a_box_split_by_a_sketch_line() {
     assert_eq!(parts.len(), 2);
 }
 
-/// The faces scx split and the body face each came from, against solidcore's.
+/// The faces scx split and the body face each came from: the split keeps the body's volume, and
+/// every face it was not asked to split stays whole (one piece each).
 fn compare_split_faces(make: impl Fn() -> Body, faces: impl Fn(&Body) -> Vec<usize>, tool: &SplitTool<'_>) -> (usize, Vec<usize>) {
-    let (count, map, vol) = scx(|| {
+    scx(|| {
         let b = make();
+        let listed = faces(&b);
         let before = held_kernel::unported_counts();
-        let (s, map) = solidcraft_kernel::split_faces_with_map(&b, &faces(&b), tool).unwrap();
+        let (s, map) = solidcraft_kernel::split_faces_with_map(&b, &listed, tool).unwrap();
         assert!(on_scx(&s));
         assert_eq!(before, held_kernel::unported_counts(), "the split ran on scx");
-        (s.face_count(), map, s.volume_at(1e-9).unwrap())
-    });
-    let b = make();
-    let (s, theirs) = solidcraft_kernel::split_faces_with_map(&b, &faces(&b), tool).unwrap();
-    assert_eq!(count, s.face_count());
-    assert!(close(vol, s.volume_at(1e-9).unwrap()));
-    // The two bodies number their faces differently: compare how many pieces each listed face
-    // gave, and that every other face was kept whole.
-    let pieces = |map: &[usize], listed: &[usize]| {
-        let mut n: Vec<usize> = listed.iter().map(|f| map.iter().filter(|p| *p == f).count()).collect();
-        n.sort_unstable();
-        let whole = map.iter().filter(|p| !listed.contains(p)).count();
-        (n, whole)
-    };
-    let ours_listed = scx(|| faces(&make()));
-    assert_eq!(pieces(&map, &ours_listed), pieces(&theirs, &faces(&b)), "each listed face as many pieces");
-    (count, map)
+        assert!(close(s.volume_at(1e-9).unwrap(), b.volume_at(1e-9).unwrap()), "a face split keeps the volume");
+        assert_eq!(map.len(), s.face_count());
+        for f in 0..b.face_count() {
+            let pieces = map.iter().filter(|p| **p == f).count();
+            if listed.contains(&f) {
+                assert!(pieces >= 1, "face {f} has no piece");
+            } else {
+                assert_eq!(pieces, 1, "face {f} is not split, kept whole");
+            }
+        }
+        (s.face_count(), map)
+    })
 }
 
 fn top_face(b: &Body, z: f64) -> usize {
@@ -234,7 +215,7 @@ fn a_top_face_split_by_a_sketch_circle() {
     assert_eq!(count, 7);
 }
 
-/// A face the tool misses is refused, as solidcore refuses it (solidcore then answers).
+/// A face the tool misses is refused.
 #[test]
 fn a_missed_face_is_refused() {
     scx(|| {

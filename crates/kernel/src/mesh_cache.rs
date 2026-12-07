@@ -127,7 +127,17 @@ fn tess_failed(stage: &str, e: impl std::fmt::Display) -> KernelError {
 
 /// `t` as scx's tolerance, and the spec it makes for `body`.
 fn spec(body: &Body, brep: &Brep, t: &MeshTolerance) -> Result<scx_tess::TessSpec> {
-    scx_tess::MeshTolerance { chord: t.chord, angle: t.angle }.spec(body.size(), brep.resolution()).map_err(|e| tess_failed("mesh tolerance", e))
+    let chord = finest_chord(t.chord, brep.resolution());
+    scx_tess::MeshTolerance { chord, angle: t.angle }.spec(body.size(), brep.resolution()).map_err(|e| tess_failed("mesh tolerance", e))
+}
+
+/// `chord` (mm), raised to just above `resolution`'s zone where it asks for less: two points
+/// closer than the zone are one point, so a finer chord bounds nothing more, and scx refuses
+/// a chord that is not above the zone. A chord that is not finite or not positive is kept, for
+/// scx to refuse.
+pub(crate) fn finest_chord(chord: f64, resolution: scx_num::units::Resolution) -> f64 {
+    let zone = resolution.zone().mm();
+    if chord.is_finite() && chord > 0.0 && chord <= zone { zone * (1.0 + 1e-9) } else { chord }
 }
 
 /// `body`'s display plan at `t` (`scx_tess::display_plan`): every face it meshes, the rest

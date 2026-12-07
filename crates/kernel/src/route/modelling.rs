@@ -12,6 +12,7 @@ use crate::body::Body;
 
 /// The axis-aligned box between two opposite corners.
 pub fn box_solid(a: Vec3, b: Vec3) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "box_solid");
     primitive(&Primitive::Box { a, b })
 }
 
@@ -31,11 +32,17 @@ pub fn torus(center: Vec3, major: f64, minor: f64) -> Result<Body> {
 }
 
 fn primitive(p: &Primitive) -> Result<Body> {
-    let body = Body::held(super::held_kernel::run(OpKind::of_primitive(p).name(), |k| k.primitive(p))?);
-    Ok(match *p {
-        Primitive::Box { a, b } => with_box_sources(body, a, b),
-        _ => body,
-    })
+    let what = OpKind::of_primitive(p).name();
+    // A cylinder, sphere or torus is SolidCraft's own build: its checks (finite, within the
+    // model's size, a ring torus), its history and the cylinder's construction sources, on scx.
+    let body = match *p {
+        Primitive::Box { a, b } => with_box_sources(Body::held(super::held_kernel::run(what, |k| k.primitive(p))?), a, b),
+        Primitive::Cylinder { base, axis, radius, height } => crate::build::cylinder(base, axis, radius, height)?,
+        Primitive::Sphere { center, radius } => crate::build::sphere(center, radius)?,
+        Primitive::Torus { center, major, minor } => crate::build::torus(center, major, minor)?,
+    };
+    // Checked as every step is, as the evaluation's validation mode says.
+    crate::validation::check_step(what, body)
 }
 
 /// The kernel's box from `a` to `b` with the construction sources SolidCraft gives a box's

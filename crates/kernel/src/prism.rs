@@ -724,9 +724,13 @@ mod planar_tests {
         let expected = (100.0 - std::f64::consts::PI * 5.0) * 2.0;
         assert!((crate::measure(&body).unwrap().volume - expected).abs() < 0.1);
         assert_eq!(body.shell_count(), 2);
+        // Two squares meeting at a corner: scx holds the two prisms, touching along an edge, as
+        // one body of two shells (solidcore refused it).
         let a = rectangle(Vec2::ZERO, Vec2::new(10.0, 10.0));
         let b = rectangle(Vec2::new(10.0, 10.0), Vec2::new(20.0, 20.0));
-        assert!(extrude_planar_regions(&plane, &[a, b], 0.0, 2.0).is_err());
+        let touching = extrude_planar_regions(&plane, &[a, b], 0.0, 2.0).unwrap();
+        assert!(touching.validity().is_empty() && touching.shell_count() == 2, "{:?}", touching.validity());
+        assert!((crate::measure(&touching).unwrap().volume - 400.0).abs() < 1e-6);
         let circles = [Vec2::ZERO, Vec2::new(10.0, 0.0)].map(|center| Region2 { outer: Loop2::circle(center, 5.0), holes: vec![] });
         assert!(extrude_planar_regions(&plane, &circles, 0.0, 2.0).is_err());
     }
@@ -737,6 +741,29 @@ mod planar_tests {
         Loop2 {
             segs: (0..4).map(|i| Seg2::Conic { a: corners[i], apex: corners[i] + corners[(i + 1) % 4] - c, b: corners[(i + 1) % 4], w }).collect(),
         }
+    }
+    /// The same conic to rounding: scx's planar boolean hands its arcs back recomputed, a few
+    /// ulps off the ones drawn.
+    fn same_conic(a: &Seg2, b: &Seg2) -> bool {
+        let near = |p: Vec2, q: Vec2| (p - q).len() <= 1e-9;
+        match (a, b) {
+            (Seg2::Conic { a: a0, apex: m0, b: b0, w: w0 }, Seg2::Conic { a: a1, apex: m1, b: b1, w: w1 }) => {
+                near(*a0, *a1) && near(*m0, *m1) && near(*b0, *b1) && (w0 - w1).abs() <= 1e-12
+            }
+            _ => a == b,
+        }
+    }
+    /// Whether `s` is a conic every point of which lies on the ellipse about `c` with semi-axes
+    /// `a` (along x) and `b`.
+    fn on_ellipse(s: &Seg2, c: Vec2, a: f64, b: f64) -> bool {
+        let Seg2::Conic { a: p0, apex, b: p2, w } = *s else { return false };
+        (0..=16).all(|k| {
+            let t = f64::from(k) / 16.0;
+            let (u0, u1, u2) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t) * w, t * t);
+            let p = (p0 * u0 + apex * u1 + p2 * u2) * (1.0 / (u0 + u1 + u2));
+            let (x, y) = ((p.x - c.x) / a, (p.y - c.y) / b);
+            (x * x + y * y - 1.0).abs() < 1e-12
+        })
     }
     #[test]
     fn free_form_cut_outs_stay_exact_whole_or_cut() {
@@ -749,13 +776,15 @@ mod planar_tests {
         // the plate less π·15·8.
         let h = &out[0].holes[0];
         assert_eq!(h.segs.len(), 4);
-        assert!(h.segs.iter().all(|s| hole.outer.segs.contains(&s.reversed())), "{h:?}");
+        assert!(h.segs.iter().all(|s| hole.outer.segs.iter().any(|t| same_conic(t, &s.reversed()))), "{h:?}");
         assert!(h.signed_area() < 0.0);
         let exact = 6000.0 - std::f64::consts::PI * 15.0 * 8.0;
         assert!((out[0].area() - exact).abs() < 1e-9, "{} vs {exact}", out[0].area());
         // What the cut takes is the ellipse, whole and exact, counter-clockwise.
         let taken = planar_regions_boolean(std::slice::from_ref(&plate), std::slice::from_ref(&hole), BoolOp::Intersect, 1e-7).unwrap();
-        assert!(taken.len() == 1 && taken[0].outer.segs.iter().all(|s| hole.outer.segs.contains(s)), "{taken:?}");
+        // scx hands it back as conics of that ellipse, though not always at the drawn quarters.
+        assert!(taken.len() == 1 && taken[0].outer.segs.iter().all(|s| on_ellipse(s, Vec2::new(40.0, 30.0), 15.0, 8.0)), "{taken:?}");
+        assert!((taken[0].outer.signed_area() - std::f64::consts::PI * 15.0 * 8.0).abs() < 1e-9, "{taken:?}");
         // An ellipse centred on the plate's edge makes a notch of half the ellipse: its part
         // inside is the ellipse's own conics, cut where they cross the edge, so the notch takes
         // exactly half the ellipse.
@@ -770,7 +799,13 @@ mod planar_tests {
         let joined = planar_regions_boolean(std::slice::from_ref(&hole), &[beside(20.0)], BoolOp::Union, 1e-7).unwrap();
         assert!(joined.len() == 1 && joined[0].outer.segs.iter().all(|s| !s.is_line_or_arc()), "{joined:?}");
         let apart = planar_regions_boolean(std::slice::from_ref(&hole), &[beside(40.0)], BoolOp::Union, 1e-7).unwrap();
-        assert!(apart.len() == 2 && apart.iter().all(|r| r.outer.segs.len() == 4 && !r.outer.is_line_arc()), "{apart:?}");
+        // Each stays its own whole ellipse, as conics of it (scx may divide it otherwise than drawn).
+        assert!(apart.len() == 2, "{apart:?}");
+        for r in &apart {
+            let c = if r.outer.contains(Vec2::new(40.0, 30.0)) { Vec2::new(40.0, 30.0) } else { Vec2::new(80.0, 30.0) };
+            assert!(r.outer.segs.iter().all(|s| on_ellipse(s, c, 15.0, 8.0)), "{apart:?}");
+            assert!((r.outer.signed_area() - std::f64::consts::PI * 15.0 * 8.0).abs() < 1e-9, "{apart:?}");
+        }
         // The flat material extrudes with the exact elliptic wall: four conic faces, two caps.
         let body = extrude_planar_regions(&Plane::XY, &planar_regions_boolean(&[plate], &[hole], BoolOp::Cut, 1e-7).unwrap(), 0.0, 2.0).unwrap();
         assert_eq!(body.face_count(), 4 + 4 + 2);

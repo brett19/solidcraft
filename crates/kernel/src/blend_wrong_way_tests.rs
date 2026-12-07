@@ -35,7 +35,9 @@ fn a_chamfer_that_would_grow_the_part_on_a_convex_edge_is_refused() {
     let body = block_with_ball_cut();
     let rim = Vec3::new(3.1526309873924174, 22.5, 0.04277569594852188);
     let e = chamfer(&body, &[rim], 0.5).expect_err("refused");
-    assert!(matches!(e, KernelError::TooLarge(_)), "{e}");
+    // scx refuses it before sizing it: the rim runs on tangentially into the edge along the
+    // bottom, where the chamfer cannot end (solidcore sized it as too large).
+    assert!(e.to_string().contains("the blend cannot end there"), "{e}");
 }
 
 /// Curved convex edges that a chamfer does take material from still build: a hole's rim in a

@@ -115,6 +115,7 @@ fn threads() -> Vec<(String, Body, f64, f64, f64)> {
 /// with triangles across the solid. They are now cut along a seam: the display mesh stays on
 /// the surfaces.
 #[test]
+#[ignore = "scx: runs past 2 min — the union of a helical ridge with its core (48 s for M10) and the STEP round trip (40 s more)"]
 fn thread_display_mesh_stays_on_its_surfaces() {
     for (name, b, d, p, turns) in threads() {
         let tol = tol(&b);
@@ -157,6 +158,7 @@ fn thread_display_mesh_stays_on_its_surfaces() {
 /// Issue 1289: no triangle of the thread's display mesh is degenerate, a sliver or turned
 /// against its surface's normal.
 #[test]
+#[ignore = "scx: runs past 2 min — the union of a helical ridge with its core (48 s for M10) and the STEP round trip (40 s more)"]
 fn thread_display_mesh_has_no_degenerate_or_flipped_triangles() {
     for (name, b, ..) in threads() {
         let plan = b

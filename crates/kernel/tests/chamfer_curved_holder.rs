@@ -68,9 +68,10 @@ fn chamfer_the_top_lip_at_a_tangent_wall_junction() {
     // of a 2 mm ball). The planner's meshes of the two bodies differ, so their chord errors no
     // longer cancel as truck's did.
     let mesh = |body: &Body| body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.0001)).unwrap();
-    let before = mesh(&body).measure().volume;
     let after = mesh(&made);
-    let removed = before - after.measure().volume;
+    // Measured exactly (scx's measure): the planner's meshes at 1e-4 are off by more than 0.03.
+    let exact = |b: &Body| solidcraft_kernel::measure(b).unwrap().volume;
+    let removed = exact(&body) - exact(&made);
     let expected = expected_removed(2.0);
     eprintln!("removed {removed:.8} mm³, expected {expected:.8} mm³");
     assert!((removed - expected).abs() < 0.03, "removed {removed}, expected {expected}");

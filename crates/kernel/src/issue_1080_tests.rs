@@ -128,7 +128,10 @@ fn a_round_through_the_wall_into_a_cavity_is_refused_and_a_smaller_one_builds() 
     let b = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 20.0, 20.0)).unwrap();
     let hollow = cut(&b, [30.0, 2.0, 10.0], [38.0, 18.0, 18.0]);
     let why = too_large(crate::fillet(&hollow, &[EDGE], 7.0));
-    assert!(why.contains("into the hollow at (38.000, 10.000, 18.000)"), "{why}");
+    // Where the r 7 round first opens it: its arc, about (33, 13) in the section, crosses the
+    // cavity's top z = 18 at x = 33 + sqrt(7² − 5²) = 37.899, just short of the corner.
+    let x = 33.0 + 24f64.sqrt();
+    assert!(why.contains(&format!("into the hollow at ({x:.3}, 10.000, 18.000)")), "{why}");
     // Well under the radius it opens at it builds, the round removing
     // (1 − π/4) r² of section along the 20 mm edge.
     let r = 5.0;

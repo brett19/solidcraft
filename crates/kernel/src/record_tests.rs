@@ -248,8 +248,8 @@ fn revolve_partial_and_full() {
 }
 
 /// Loops given clockwise, a hole that is a full circle of three arcs: extrude and revolve
-/// number every face by the segments as given. Extruded, the circle's arcs sweep one wall,
-/// made from all three; the rectangle's sides one face each.
+/// number every face by the segments as given. Extruded, each of the circle's arcs sweeps a
+/// wall of its own, as the rectangle's sides do.
 #[test]
 fn clockwise_loops_and_a_circle_of_arcs_keep_their_numbers() {
     let (c, rad) = (Vec2::new(20.0, 10.0), 4.0);
@@ -263,8 +263,12 @@ fn clockwise_loops_and_a_circle_of_arcs_keep_their_numbers() {
     for k in 0..4 {
         assert_eq!(got.iter().filter(|o| **o == [P(k)]).count(), 1, "segment {k}");
     }
-    assert_eq!(got.iter().filter(|o| **o == [P(4), P(5), P(6)]).count(), 1, "the circle's one wall");
-    assert_eq!(got.len(), 7, "four sides, the wall, two caps");
+    // scx extrudes each arc as a wall of its own (one cylinder, three faces), as it does the
+    // rectangle's sides.
+    for k in 4..7 {
+        assert_eq!(got.iter().filter(|o| **o == [P(k)]).count(), 1, "arc {k}: {got:?}");
+    }
+    assert_eq!(got.len(), 9, "four sides, the three arcs' walls, two caps");
     // Revolved, each arc turns into a face of its own, as the rectangle's sides do.
     for angle in [FRAC_PI_2, TAU] {
         let b = crate::revolve(&SIDE, std::slice::from_ref(&r), Vec2::ZERO, Vec2::Y, angle).unwrap().pop().unwrap();
@@ -472,7 +476,9 @@ fn sweeps_along_paths() {
     // along both legs: one L-shaped planar face. The lines at a constant x make two each.
     let holed = Region2 { outer: rect(-3.0, -3.0, 3.0, 3.0), holes: vec![rect(-1.0, -1.0, 1.0, 1.0).reversed()] };
     let b = crate::sweep_path(&Plane::XY, &holed, &[Vec3::ZERO, Vec3::new(0.0, 0.0, 20.0), Vec3::new(20.0, 0.0, 20.0)]).unwrap();
-    check_sweep(&b, &Plane::XY, &holed, Some(&[1, 2, 1, 2, 2, 1, 2, 1]));
+    // scx sweeps each segment along each leg of the path as a face of its own: the lines at a
+    // constant y make two coplanar faces, not one L-shaped face.
+    check_sweep(&b, &Plane::XY, &holed, Some(&[2, 2, 2, 2, 2, 2, 2, 2]));
     // A coil: a smooth wall per segment.
     let side = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
     let ring = Region2 { outer: Loop2::circle(Vec2::new(20.0, 0.0), 2.0), holes: vec![] };
@@ -525,7 +531,8 @@ fn thicken_reports_copies_offsets_and_walls() {
     assert_eq!(h.faces[1].origins, [FaceOrigin::Offset { operand: 0, face: 0 }]);
     // A wall along each free edge of the sheet: the side's two rims, not its seam (an edge the
     // one face meets itself along, no boundary).
-    let free: Vec<usize> = (0..half.edge_count()).filter(|e| half.topology().edge_faces(*e).len() == 1).collect();
+    // (A free edge has one use: the seam has two, both on the one face.)
+    let free: Vec<usize> = half.scx().unwrap().edges().enumerate().filter(|(_, e)| e.uses().len() == 1).map(|(i, _)| i).collect();
     for (i, f) in h.faces.iter().enumerate().skip(2) {
         let [FaceOrigin::Edge { operand: 0, edge }] = f.origins.as_slice() else { panic!("{f:?}") };
         assert_eq!(*edge, nearest_edge(&t, i, &half, &free));

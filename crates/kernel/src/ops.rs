@@ -296,11 +296,7 @@ pub fn join_apart(bodies: &[Body]) -> Result<Option<Body>> {
     }
     let (joined, maps) = joined(bodies)?;
     let counts: Vec<(usize, usize)> = bodies.iter().map(|b| (b.face_count(), b.edge_count())).collect();
-    let operands = bodies
-        .iter()
-        .zip(&maps)
-        .map(|(b, m)| Ok((b.scx_held()?.ids(), Some(m))))
-        .collect::<Result<Vec<_>>>()?;
+    let operands = bodies.iter().zip(&maps).map(|(b, m)| Ok((b.scx_held()?.ids(), Some(m)))).collect::<Result<Vec<_>>>()?;
     let history = crate::history::of_part(joined.scx()?, &operands);
     Ok(Some(joined.with_checked_history(Some(history), &counts)))
 }
@@ -371,12 +367,8 @@ pub fn transform_matrix(body: &Body, m: [[f64; 4]; 4]) -> Result<Body> {
     let [a, b, c] = linear;
     let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
     if det < 0.0 {
-        let sheets: Vec<scx_brep::FaceId> = body
-            .scx()?
-            .faces()
-            .filter(|f| scx_brep::FaceSide::BOTH.iter().all(|&side| !f.shell(side).region().is_solid()))
-            .map(|f| f.id())
-            .collect();
+        let sheets: Vec<scx_brep::FaceId> =
+            body.scx()?.faces().filter(|f| scx_brep::FaceSide::BOTH.iter().all(|&side| !f.shell(side).region().is_solid())).map(|f| f.id()).collect();
         if !sheets.is_empty() {
             draft.turn_over(&doc, &sheets).map_err(|e| KernelError::Failed(format!("transform: turning a mirrored sheet's faces over: {e}")))?;
         }
@@ -452,8 +444,11 @@ pub fn half_space(body: &Body, plane: &solidcraft_values::Plane, positive: bool)
         kept.operands = 2;
         return Ok((Some(body.clone().with_history(kept, &[body, &tool])?), tool));
     }
-    // Through the router, so a second kernel in the build makes the cut too.
-    Ok((crate::route::boolean(body, &tool, BoolOp::Intersect)?, tool))
+    // Through the router, so a second kernel in the build makes the cut too; what the body's
+    // faces stood for (an imported face's identity, its split lines) carried onto the part as an
+    // intersection carries them (the tool's faces stand for nothing).
+    let part = with_operand_roles(body, &tool, BoolOp::Intersect, crate::route::boolean(body, &tool, BoolOp::Intersect))?;
+    Ok((part, tool))
 }
 
 /// The part of `body` inside the extruded section region. The prism is an auxiliary tool, so its

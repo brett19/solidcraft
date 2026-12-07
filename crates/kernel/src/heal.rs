@@ -82,10 +82,14 @@ fn v3(p: scx_num::vector3d::Point3) -> Vec3 {
 /// merged into it), over `[body]`.
 ///
 /// `merge_faces` leaves alone an edge with a fin on a face not asked for, so the faces are
-/// merged in classes: faces joined across edges off the split lines are one group, and groups
+/// merged in classes: faces joined across smooth edges off the split lines are one group, and groups
 /// that meet along a split line are put in different classes, so no class holds both sides of
 /// a split edge. A split line inside one group (one that does not cut its face apart) is not
 /// kept.
+/// The angle (radians) within which two faces' normals across an edge make it smooth: faces on
+/// one surface meet tangent.
+const SMOOTH: f64 = 1e-3;
+
 pub(crate) fn heal(body: &Body, keep: &[Vec<Vec3>]) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "heal");
     let held = body.scx_held()?;
@@ -103,6 +107,11 @@ pub(crate) fn heal(body: &Body, keep: &[Vec<Vec3>]) -> Result<Body> {
         }
         if !keep.is_empty() && on_split_line(&edge_points(brep, e.id()), keep) {
             kept.push((*a, *b));
+        } else if !keep.is_empty()
+            && matches!(scx_bodyq::convex_mid(brep, e.id(), SMOOTH), Ok(scx_bodyq::Convexity::Convex | scx_bodyq::Convexity::Concave))
+        {
+            // Faces meeting at a corner lie on no one surface: they are never merged, and a
+            // group joined through them would hold both sides of a split the corner goes round.
         } else {
             let (ra, rb) = (find(&mut parent, *a), find(&mut parent, *b));
             if let Some(slot) = parent.get_mut(ra.max(rb)) {

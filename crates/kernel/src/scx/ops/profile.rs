@@ -266,12 +266,6 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         }
         let n = numbered(region)?.oriented().map_loops(|l| l.merged_lines(crate::build::continues_straight));
         let loops: Vec<&NumberedLoop> = n.loops().collect();
-        if loops.iter().any(|l| l.lp.segs.iter().any(|s| convert::free_form_degree(s).is_some())) {
-            return Err(unported(
-                Gap::Profiles,
-                "a tapered extrusion of conics or splines: not compared against solidcore's drafted NURBS walls yet (adapter)",
-            ));
-        }
         let map = Map2::turned(0.0);
         let planned = plan(&loops, &map)?;
         let x = plane.x;
@@ -301,16 +295,9 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
             let walls: Vec<Vec<Vec<FaceId>>> = f.walls.iter().map(|l| l.iter().map(|w| vec![*w]).collect()).collect();
             (made.body, f.start, f.ends, walls, f.corners)
         };
-        let end = match ends[..] {
-            [e] => e,
-            [] => {
-                return Err(unported(
-                    Gap::Profiles,
-                    "scx_taper::extrude closed the walls to an apex or ridge below the end: not compared against solidcore",
-                ));
-            }
-            _ => return Err(unported(Gap::Profiles, "scx_taper::extrude split the section into several end caps: not compared against solidcore")),
-        };
+        // No end cap: the walls close to an apex or a ridge below the end. Several: the section
+        // splits on the way; each piece's cap is an end cap.
+        let ends: Vec<FaceId> = ends.to_vec();
         let mut roles = HashMap::new();
         for (l, ws) in walls.iter().enumerate() {
             for (i, faces) in ws.iter().enumerate() {
@@ -325,7 +312,9 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
             }
         }
         roles.insert(start, cap_prov(false));
-        roles.insert(end, cap_prov(true));
+        for end in ends {
+            roles.insert(end, cap_prov(true));
+        }
         // A corner rule's wall comes from no profile segment in solidcore's history.
         for (_, f) in &corners {
             roles.insert(*f, FaceProv { origins: Vec::new(), change: Change::Generated });

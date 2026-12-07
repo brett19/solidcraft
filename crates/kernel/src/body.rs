@@ -1008,7 +1008,7 @@ impl Body {
         if let EdgeShape::Collapsed = edge.shape() {
             return Ok(vec![start]);
         }
-        let spec = scx_tess::TessSpec::new(Length::from_mm(chord.max(1e-6)), b.resolution())
+        let spec = scx_tess::TessSpec::new(Length::from_mm(crate::mesh_cache::finest_chord(chord.max(1e-6), b.resolution())), b.resolution())
             .and_then(|s| s.with_angle(DISPLAY_ANGLE))
             .map_err(|e| KernelError::Invalid(format!("edge points: {e}")))?;
         let (mut budget, stop) = work();
@@ -2556,6 +2556,9 @@ impl Body {
             return Some(0.0);
         }
         let grow = self.ray_tolerance();
+        // In mm along the ray, as a hit's depth is: the direction made unit first (a zero one
+        // is left to the firing to refuse).
+        let dir = dir.normalized().unwrap_or(dir);
         let (o, d) = ([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z]);
         let (lo, hi) = ([bb.min.x - grow, bb.min.y - grow, bb.min.z - grow], [bb.max.x + grow, bb.max.y + grow, bb.max.z + grow]);
         let (mut enter, mut leave) = (f64::NEG_INFINITY, f64::INFINITY);

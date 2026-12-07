@@ -5,9 +5,9 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+use solidcraft_kernel::scx::{NAME, ScxKernel};
 use solidcraft_kernel::{Body, BoolOp, held_kernel};
 use solidcraft_kernel_api::Vec3;
-use solidcraft_kernel::scx::{NAME, ScxKernel};
 
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6 * b.abs().max(1.0)
@@ -57,16 +57,15 @@ fn booleans_run_on_scx_with_history() {
 #[test]
 fn what_scx_does_not_take_is_unported() {
     held_kernel::with(Arc::new(ScxKernel), || {
-        let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(60.0, 40.0, 25.0)).unwrap();
-        let picks = [v(30.0, 0.0, 25.0), v(0.0, 20.0, 25.0), v(0.0, 0.0, 12.5)];
-        let round = solidcraft_kernel::fillet_setback(&block, &picks, 4.0, &[(v(0.0, 0.0, 25.0), 8.0)]);
-        assert!(round.as_ref().is_err_and(|e| e.to_string().contains("unported (wire gap 14 OpenCorners)")), "{:?}", round.map(|_| ()));
+        // A body split by a cylinder's face extended: scx_boolean::split takes a plane only.
+        // (The setback fillet this used to try, scx now builds.)
+        let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(10.0, 20.0, 30.0)).unwrap();
+        let tool = solidcraft_kernel::cylinder(v(5.0, 10.0, -5.0), v(0.0, 0.0, 1.0), 4.0, 40.0).unwrap();
+        let side = tool.faces(0.01).unwrap().iter().position(|f| f.plane_normal.is_none()).unwrap();
+        let split = solidcraft_kernel::split_body(&block, &solidcraft_kernel::SplitTool::Face { body: &tool, face: side });
+        assert!(split.as_ref().is_err_and(|e| e.to_string().contains("unported (wire gap 39 SplitBySurface)")), "{:?}", split.map(|_| ()));
     });
-    assert!(
-        held_kernel::unported_counts().iter().any(|(what, _)| what.starts_with("fillet") || what.contains("fillet")),
-        "{:?}",
-        held_kernel::unported_counts()
-    );
+    assert!(held_kernel::unported_counts().iter().any(|(what, _)| what.to_lowercase().contains("split")), "{:?}", held_kernel::unported_counts());
 }
 
 /// Does a union merge faces on one surface? Two coaxial cylinders stacked,

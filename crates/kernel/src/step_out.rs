@@ -266,7 +266,7 @@ mod tests {
         assert!(text.contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"));
         assert_eq!(text.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE").count(), 2);
         // Shared geometry: the unit Z direction is written once.
-        assert_eq!(text.matches("DIRECTION('',(0.0,0.0,1.0))").count(), 1);
+        assert_eq!(text.matches("DIRECTION('',(0.,0.,1.))").count(), 1);
         let imp = step_import(&text).unwrap();
         assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
         assert_eq!(imp.bodies.len(), 3);

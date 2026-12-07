@@ -284,6 +284,22 @@ pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelEr
         LoftRefusal::OffSection { rail, section: s } => {
             format!("guide rail {} does not meet section {} where the loft can pair it", rail + 1, section(s))
         }
+        LoftRefusal::RailCrossing { rail, at: scx_make::loft::WireAt::Section(s), fault } => {
+            let why = match fault {
+                scx_make::RailFault::Short => "does not reach",
+                scx_make::RailFault::Touches => "touches without crossing the plane of",
+                scx_make::RailFault::Twice => "crosses more than once the plane of",
+                scx_make::RailFault::InPlane => "lies in the plane of",
+                scx_make::RailFault::TooNear => "runs too near to tell where it crosses the plane of",
+                _ => "does not cross once the plane of",
+            };
+            format!("guide rail {} {why} section {}", rail + 1, section(s))
+        }
+        LoftRefusal::CenterlineMissesPlane { section: s } => format!(
+            "the loft's centerline does not reach a section's plane (section {}): it has to cross or touch the plane of every section",
+            section(s)
+        ),
+        LoftRefusal::RailsMeet { section: s } => format!("the guide rails meet a section at the same point (section {})", section(s)),
         LoftRefusal::ConnectorsCoincide { first, second, section: s } => {
             format!("loft connectors {} and {} meet on section {} but not on every section: move one of them", first + 1, second + 1, section(s))
         }
@@ -431,8 +447,6 @@ pub fn profile_curve_fraction(pieces: &[Seg2], point: Vec2, hint: Option<usize>)
     scx_make::loft::profile_fraction(&segs, Point2::new(point.x, point.y), hint).map_err(|e| query_error("curve fraction", e))
 }
 
-/// A guide rail polyline as scx's rail: the degree-1 NURBS curve through its points on their
-/// chord lengths.
 /// The tolerance a railed loft or sweep is held to its rails within: the document's resolution
 /// (its zone), the tightest scx takes (`scx_make::loft::loft_guided` refuses one below it).
 pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>) -> std::result::Result<scx_num::units::Accuracy, scx_make::MakeError> {
@@ -440,10 +454,23 @@ pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>) -> std::result::Result<s
         .ok_or_else(|| scx_make::MakeError::from(scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { section: 0 })))
 }
 
-pub(crate) fn rail_curve(points: &[Vec3]) -> Result<scx_nurbs::NurbsCurve<3>> {
+/// A guide rail polyline as scx's rail: the degree-1 NURBS curve through its points on their
+/// chord lengths.
+///
+/// A rail runs from the first section to the last: one drawn the other way (its end on the first
+/// section's plane, `first`, and its start away from it) is turned round.
+pub(crate) fn rail_curve(points: &[Vec3], first: Option<&Plane>) -> Result<scx_nurbs::NurbsCurve<3>> {
     if points.len() < 2 {
         return Err(KernelError::Invalid("a guide rail needs two points at least".into()));
     }
+    let turned: Vec<Vec3>;
+    let points = match (first, points.first(), points.last()) {
+        (Some(p), Some(a), Some(b)) if p.normal().dot(*b - p.origin).abs() < p.normal().dot(*a - p.origin).abs() => {
+            turned = points.iter().rev().copied().collect();
+            &turned[..]
+        }
+        _ => points,
+    };
     let mut at = vec![0.0];
     for w in points.windows(2) {
         if let [a, b] = w {
@@ -486,7 +513,7 @@ pub fn loft_paired_points(
             Ok(section_of(plane, chain)?.with_joins(flags))
         })
         .collect::<Result<Vec<_>>>()?;
-    let rails = rails.iter().map(|r| rail_curve(r)).collect::<Result<Vec<_>>>()?;
+    let rails = rails.iter().map(|r| rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let how = scx_make::loft::Loft::new().with_connectors(connectors);
     let asked = LoftSectionPoint { segment: point.piece, fraction: point.fraction };
     let paired = crate::scx::with_cx(|cx| scx_make::loft::loft_paired_points(&given, &how, &rails, section, asked, cx))

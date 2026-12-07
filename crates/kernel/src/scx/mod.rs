@@ -19,6 +19,8 @@ mod queries;
 
 use std::sync::Arc;
 
+use solidcraft_kernel_api::history::FaceOrigin;
+
 use scx_brep::op::PlainCx;
 use scx_brep::{Document, EdgeId, FaceId};
 use scx_num::frame::Frame;
@@ -330,13 +332,34 @@ pub(crate) fn arr(v: solidcraft_kernel_api::Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
 
+/// A primitive scx made, held with the history of a body made from nothing: each face from its
+/// role, every edge new. A face no role names is refused: the body is not the primitive's.
+fn primitive_held(body: scx_brep::Brep, roles: &[(FaceId, FaceOrigin)]) -> Result<Arc<dyn HeldBody>, BackendError> {
+    use solidcraft_kernel_api::history::{Change, EdgeOrigin, FaceProv};
+    let mut b = ScxBody::hold(body);
+    let mut faces = Vec::with_capacity(b.ids().faces.len());
+    for (i, f) in b.ids().faces.iter().enumerate() {
+        let origins: Vec<FaceOrigin> = roles.iter().filter(|(g, _)| g == f).map(|(_, o)| *o).collect();
+        if origins.is_empty() {
+            return Err(BackendError::Failed(format!("scx: primitive face {i} ({f:?}) has no role")));
+        }
+        faces.push((i as u64, FaceProv { origins, change: Change::Generated }));
+    }
+    let edges = (0..b.ids().edges.len()).map(|j| (j as u64, Vec::<EdgeOrigin>::new())).collect();
+    b.history = Some(solidcraft_kernel_api::HeldHistory { operands: 0, faces, edges });
+    Ok(held(b))
+}
+
 impl HeldKernel for ScxKernel {
     fn backend(&self) -> BackendId {
         BackendId(NAME)
     }
 
     fn primitive(&self, p: &Primitive) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        let made = with_cx(|cx| -> Result<scx_brep::Brep, BackendError> {
+        // Each face with the role SolidCraft's construction gives it: a box is its base rectangle
+        // (sides -y, +x, +y, -x) extruded, a cylinder its base circle extruded, a sphere a half
+        // disc's arc revolved and a torus a circle revolved.
+        let made = with_cx(|cx| -> Result<(scx_brep::Brep, Vec<(FaceId, FaceOrigin)>), BackendError> {
             let v = |v: solidcraft_kernel_api::Vec3| [v.x, v.y, v.z];
             match *p {
                 Primitive::Box { a, b } => {
@@ -345,7 +368,16 @@ impl HeldKernel for ScxKernel {
                     let size = [(b[0] - a[0]).abs(), (b[1] - a[1]).abs(), (b[2] - a[2]).abs()];
                     let f = frame_along(lo, [0.0, 0.0, 1.0])?;
                     let size = size.map(Length::from_mm);
-                    scx_make::block(&f, size, cx).map(|m| m.body).map_err(|e| failed("block", e))
+                    scx_make::block(&f, size, cx)
+                        .map(|m| {
+                            let s = m.faces.sides;
+                            let mut roles: Vec<(FaceId, FaceOrigin)> =
+                                s.iter().enumerate().map(|(segment, &f)| (f, FaceOrigin::Profile { segment })).collect();
+                            roles.push((m.faces.bottom, FaceOrigin::Cap { end: false }));
+                            roles.push((m.faces.top, FaceOrigin::Cap { end: true }));
+                            (m.body, roles)
+                        })
+                        .map_err(|e| failed("block", e))
                 }
                 Primitive::Cylinder { base, axis, radius, height } => {
                     // SolidCraft's frame for the axis, its x turned to where SolidCraft starts its
@@ -360,21 +392,31 @@ impl HeldKernel for ScxKernel {
                     let start = if height < 0.0 { base + z * height } else { base };
                     let f = Frame::new(point(v(start)), vector(v(z)), vector(v(x)))
                         .ok_or_else(|| BackendError::Invalid("a zero or non-finite axis".into()))?;
+                    // The profile circle is at the base: the cap there is the start, at the
+                    // bottom unless the height runs down the axis.
+                    let down = height < 0.0;
                     scx_make::cylinder(&f, Length::from_mm(radius), Length::from_mm(height.abs()), cx)
-                        .map(|m| m.body)
+                        .map(|m| {
+                            let roles = vec![
+                                (m.faces.wall, FaceOrigin::Profile { segment: 0 }),
+                                (m.faces.bottom, FaceOrigin::Cap { end: down }),
+                                (m.faces.top, FaceOrigin::Cap { end: !down }),
+                            ];
+                            (m.body, roles)
+                        })
                         .map_err(|e| failed("cylinder", e))
                 }
                 Primitive::Sphere { center, radius } => {
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
-                    scx_make::sphere(&f, Length::from_mm(radius), cx).map(|m| m.body).map_err(|e| failed("sphere", e))
+                    scx_make::sphere(&f, Length::from_mm(radius), cx).map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })])).map_err(|e| failed("sphere", e))
                 }
                 Primitive::Torus { center, major, minor } => {
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
-                    scx_make::torus(&f, Length::from_mm(major), Length::from_mm(minor), cx).map(|m| m.body).map_err(|e| failed("torus", e))
+                    scx_make::torus(&f, Length::from_mm(major), Length::from_mm(minor), cx).map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })])).map_err(|e| failed("torus", e))
                 }
             }
         });
-        Some(made.map(|b| held(ScxBody::hold(b))))
+        Some(made.and_then(|(b, roles)| primitive_held(b, &roles)))
     }
 
     fn boolean(&self, a: &dyn HeldBody, b: &dyn HeldBody, op: BoolOp) -> Option<Result<Option<Arc<dyn HeldBody>>, BackendError>> {

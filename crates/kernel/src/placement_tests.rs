@@ -240,8 +240,10 @@ fn a_mirrored_sheet_is_its_image() {
         let direction = |n: Vec3| Vec3::new(n.x, -n.y, n.z);
         let lines = body.edge_polylines(1e-3).unwrap();
         for f in 0..body.face_count() {
-            let corners: Vec<Vec3> =
-                (0..body.edge_count()).filter(|&e| body.topology().edge_faces(e).contains(&f)).filter_map(|e| lines.get(e)?.first().copied()).collect();
+            let corners: Vec<Vec3> = (0..body.edge_count())
+                .filter(|&e| body.topology().edge_faces(e).contains(&f))
+                .filter_map(|e| lines.get(e)?.first().copied())
+                .collect();
             let middle = corners.iter().fold(Vec3::ZERO, |a, &p| a + p) * (1.0 / corners.len() as f64);
             let at = crate::point_closest(middle, &body, crate::Members::Faces(&[f])).unwrap().unwrap().to;
             let normal = body.face_normal_at(f, at).unwrap().unwrap();

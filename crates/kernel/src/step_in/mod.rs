@@ -464,12 +464,16 @@ impl Reading {
         let built: HashMap<u64, &scx_step::Built> = imp.built.iter().map(|b| (b.entity, b)).collect();
         let mut why_not: HashMap<u64, String> = HashMap::new();
         for u in &imp.unbuilt {
-            why_not.insert(u.entity, u.why.to_string());
+            let why = match &u.why {
+                scx_step::BuildError::Malformed(e) => e.one_line().to_string(),
+                other => other.to_string(),
+            };
+            why_not.insert(u.entity, why);
         }
         for s in &imp.read.skipped {
             let why = match &s.why {
                 scx_step::SkipReason::BodyKind(kind) => format!("{kind} bodies are not read"),
-                scx_step::SkipReason::Malformed(e) => e.to_string(),
+                scx_step::SkipReason::Malformed(e) => e.one_line().to_string(),
                 other => format!("{other:?}"),
             };
             why_not.insert(s.entity, why);
@@ -491,27 +495,46 @@ impl Reading {
         let mut slots: Vec<Slot> = Vec::new();
         let mut placed_items: HashSet<u64> = HashSet::new();
         let mut rep_instance: HashMap<u64, (usize, M4)> = HashMap::new();
-        // A root part that is only the template mapped items of another part copy (every body
-        // of it also reached through a mapped item elsewhere) is not a part of its own.
+        // A root part that is only the template mapped items of another part copy is not a part
+        // of its own: each of its bodies is also reached in another part through more mapped
+        // items, the ones it is reached through here among them (the copies place what it
+        // holds).
         let template = |i: usize| {
             products.instances.get(i).is_some_and(|inst| inst.parent.is_none())
                 && !products.instances.iter().any(|c| c.parent == Some(i))
                 && products.bodies_of(i).next().is_some()
-                && products
-                    .bodies_of(i)
-                    .all(|p| products.placed.iter().any(|q| q.instance != i && q.body == p.body && !q.mapped_by.is_empty()))
+                && products.bodies_of(i).all(|p| {
+                    products.placed.iter().any(|q| {
+                        q.instance != i && q.body == p.body && q.mapped_by.len() > p.mapped_by.len() && q.mapped_by.ends_with(&p.mapped_by)
+                    })
+                })
         };
         let mut seen_placements: HashSet<(usize, u64, [[u64; 4]; 4])> = HashSet::new();
         for p in &products.placed {
             if template(p.instance) {
                 continue;
             }
-            let m = p.world.placed().map_or(IDENTITY, matrix_of);
-            // One body placed twice at the same place in one part (two mapped items alike) is
-            // one body there.
-            if !seen_placements.insert((p.instance, p.body, m.map(|c| c.map(f64::to_bits)))) {
-                continue;
-            }
+            let m = match p.world.placed() {
+                Some(a) => {
+                    let m = matrix_of(a);
+                    // One body placed twice at the same place in one part (two mapped items
+                    // alike) is one body there.
+                    if !seen_placements.insert((p.instance, p.body, m.map(|c| c.map(f64::to_bits)))) {
+                        continue;
+                    }
+                    m
+                }
+                None => {
+                    // Said once for the instance when the instance itself is not placed.
+                    if products.instances.get(p.instance).is_some_and(|inst| inst.world.placed().is_some()) {
+                        let label = self.label(p.body);
+                        let through = p.mapped_by.iter().map(|m| format!("#{m}")).collect::<Vec<_>>().join(", ");
+                        let via = if through.is_empty() { String::new() } else { format!(" through mapped item {through}") };
+                        self.note(IssueKind::File, Some(p.body), 0, format!("{label}{via}: its placement is not known; placed at the origin"));
+                    }
+                    IDENTITY
+                }
+            };
             rep_instance.entry(p.representation).or_insert((p.instance, m));
             placed_items.insert(p.body);
             slots.push(Slot { item: p.body, instance: Some(p.instance), m });

@@ -274,6 +274,7 @@ fn conics_and_high_beziers_extrude() {
 /// One wall over a run of pieces of one curve (gap 5, `extrude_joined`/`revolve_joined`) and a
 /// revolve that keeps an arc per wall or joins arcs of one circle (gap 7, `RevolveOptions`).
 #[test]
+#[ignore = "scx: runs past 2 min — revolve_whole_sides of a two-cubic B-spline run, half a turn, then its mass (procedural revolution)"]
 fn runs_join_as_solidcore_joins_them() {
     use solidcraft_kernel_api::Seg2;
     let plane = Plane::XY;

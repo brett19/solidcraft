@@ -1,0 +1,70 @@
+# SolidCraft bugs found during the scx port
+
+SolidCraft bugs (not scx gaps or scx bugs; those are in `docs/scx-gaps.md`) found while porting off
+solidcore and fixing the tests. **Origin** says whether the bug was already on main before the port
+(`pre-existing`) or came in with the port (`port`). Pre-existing bugs may need their own fix on main.
+
+| Area | Bug | Origin | Fix | Tests |
+|---|---|---|---|---|
+| kernel topology | `shell_count` counted 2 shells for a single closed solid | port | counts scx shells of the body once (`topology.rs`) | — |
+| mesh export | `MeshSpec.min_angle` read as radians in one path and degrees in another; `export_mesh` dropped size and min angle | unknown | degrees throughout; `export_mesh` passes both | — |
+| kernel router | shell, thicken, draft, blends and sweeps went straight to scx, skipping SolidCraft's own layers | port | router sends scx-held bodies through the layers (`scx_runs`) | — |
+| kernel tests | old test fixture STEP file with an unknown licence | pre-existing | fixture and its test removed | `discord_fillet_operand_reads_as_one_closed_solid` (deleted) |
+| ray picking | `ray_bounds_entry` assumed a unit direction | unknown | direction normalized | (F5, being confirmed) |
+| STEP import warnings | notes shown as debug dumps (`Fitted {..}`, `TurnedShell {..}`, `Protocol(..)`) and every note treated as a repair | port | notes grouped into worded counts (`notes_said`); doubts use scx's wording | about 8 |
+| STEP mapped items | one body placed twice at the same place came in twice; the mapped template product came in as an extra root | port | placements deduplicated per part; roots reached only through mapped items skipped | 4 |
+| STEP placement | an unplaced mapped body went silently to the origin | port | now warned | — |
+| STEP AP242 tessellated parts | sat at the origin | port | placed through the product definition's shapes | 3 |
+| STEP layers | a layer listing a representation wasn't applied to its bodies | port | falls back to the item's representation | 1 |
+| STEP refusal text | reasons read only "#54" | port | whole error chain (`one_line`) | — |
+| transform errors | an error dumped the whole scx draft (`{e:?}`) | port | Display | — |
+| sew | a solid with a cavity failed "shell s0 is in pieces" | port | cavities found by assembling each shell alone first | 1 |
+| heal | a split line kept on purpose was merged away (groups joined across corner edges) | port | groups join only across smooth edges | 1 |
+| primitives and sweeps (`smlib_sweeps`) | box and extrude failed "box construction source" | port | `renamed`/`revolved_primitive` built bodies with no history, so no face sources; `made_from_nothing` now attaches the kernel history | about 36 |
+| display mesh tolerance | scx refused a mesh chord at or below its 1e-5 mm zone | port | `finest_chord` raises the chord just above the zone | about 3 |
+| blend refusals | oversize blends reported as Failed/unported, not TooLarge | port | scx refusals that carry a fitting size mapped to TooLarge | about 5 |
+| blend setbacks | a setback longer than its edge gave Failed | port | `setback_too_long` → TooLarge naming the most that fits | 1 |
+| blend BreaksThrough | message lost where it breaks through | port | location restored | 1 |
+| delete face refusal | refusal stopped naming the faces | port | names restored | about 2 |
+| blend setbacks | a setback at a corner with no rounded edge silently ignored | port | refused, naming the corner | 1 |
+| fair faces | fairing a sheet failed the exit check | port | refused up front as unported (sheets) | — |
+| primitives and sweeps validation | per-feature validation never deferred for primitives | port | `check_step` added (the old fallback used to do it) | 1 |
+| body history | about 57 failures "operation reports its history", plus `unwrap` on None: bodies from direct scx paths carried no history | port | `Body::held` attaches the held scx history | about 57 across groups |
+| history: blend rails | after a fillet or chamfer, "edge N does not lie along Edge…" (rails reported as pieces of the blended edge) | port | an edge origin dropped when a face of the edge was made along it | about 9 |
+| history: corner patches | "face N has no origin" for corner patches (vertex origins dropped) | port | mapped to the edges at the vertex | 2 |
+| history: kept faces | faces only cut at a new vertex, and copied tool faces, reported Modified | port | geometric `same_region` check plus single-copy rule | 3+ |
+| history: split edge | a split line named as the meeting of a face with itself | port | no origin between pieces of one face | 1 |
+| primitives | box primitive reported no construction history | port | scx_make face roles recorded | 1 |
+| ruled surface | law-extension strip face had no origin | port | stitch operand 0's face mapped to piece 0 | 1 |
+| transform face | an in-plane slide not recognised as no change | port | empty changes give an unchanged step | 1 |
+| delete face wording | refusals lost the "requires planar neighbours / select all the rounds" explanation | port | restored from scx's refusal | 4 |
+| split by a sheet's face | refused (sheet split rules not ported) | port | open: ignored as gap | 0 |
+| booleans export | face sources, regularization protection, cancel and profiler span lost on every boolean | port | `lib.rs` exported raw `route::boolean`; now `ops::boolean` | about 6 |
+| ray picking | entry distance not in mm | port | `ray_bounds_entry` normalizes the direction (confirmed) | 2 |
+| sheet outward normal | errored on sheets (scx's NoMaterialSide) | port | a sheet's front is its natural normal | 3 |
+| face queries | NaN point errored; curvatures answered for points off the face | port | None in both cases | 2 |
+| seam extremes | `stations` argument ignored | port | range validated | 1 |
+| mirrored sheets | a sheet mirrored by a transform faced backwards | port | turned over when the determinant is negative | 1 |
+| smooth edges | a 0.2° crease drawn as smooth | port | crease also decided from scx's G1 refutation and measured angle | 1 |
+| merged topology counts | scx's zero-length pole and apex edges counted | port | skipped | 1+ |
+| screw across the axis | reported as unported | port | plain "profile crosses the axis" refusal | 1 |
+| box profiler span | span dropped | port | restored | — |
+| tapered extrude | conics, splines and closing to an apex refused (leftover port refusal) | port | allowed | 2 |
+| loft rails | every railed loft refused "tolerance not above the resolution" (5e-6 passed where scx needs 1e-5) | port | `loft_shape::rail_tolerance` | about 20 |
+| primitive routing | cylinder, sphere and torus skipped their checks (radius 1e7, major > minor), history and sources | port | routed to `build::*` | about 4 |
+| revolved sheet | a closed curve touching the axis accepted; closed sheets not made solids | port | refusal restored; sewn into a solid | about 3 |
+| loft and sweep refusals | user mistakes (crossing rails, laws) reported as unported scx refusals | port | mapped to Invalid with worded reasons | about 7 |
+| sheet loft, straight section | rail or plane mismatch (old #4056 plane rule dropped) | port | rule restored | about 2 |
+| loft rails | rails drawn last-to-first refused or misplaced | port | rails oriented to the first section | about 3 |
+| controlled sweep | profile drawn part way along the path refused as oblique | port | profile carried back to the path start | about 3 |
+| T-spline sheet | collapsed hostile input hung | port | collapsed or non-finite elements refused | 1 |
+| **revolve** | **partial revolves came out mirrored across the sketch plane** (e.g. XY sketch, axis +Y, profile at +X, +90°); full turns and profiles on the other side were right | port | angle flipped twice (build.rs and `revolve_region`); one flip undone; test pins closed-form boxes for ±90° and both sides | new test |
+| draft refusals | every draft refusal reported as Failed | port | refusals mapped to Invalid in the draft's words | 2 |
+| shell refusals | walls that touch said "the operation failed"; "largest wall" named one that doesn't build | port | wording restored; the named thinner wall is built first | 2 |
+| extend up to a body | law and natural extensions always "never meets" (far edges chosen by midpoint; a face grown in place had no seed) | port | far edges = neither end on the original; `stop_extension_along` | 3 |
+| stop errors | scx gaps reported as invalid input | port | "not supported yet" | 1 |
+| natural extension to a target | a target behind the edge accepted (strip stretched 50×) | port | refused when the far edge survives | 1 |
+| law strips | "cut strip away" wording lost, so the length search didn't shorten; near-fold failure not treated as a fold | port | restored; `strip_folds` | 1 |
+| surface extend | one pick grew the face across a crease | port | crease rule restored | 1 |
+| offset curve | the offset chopped into 3 pieces at the face boundary (fit tolerance not allowed for) | **pre-existing** | allowance added (`inside_within`) | 1 |
+| split by plane | halves lost imported face sources | port | operand roles carried | 1 |

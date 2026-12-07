@@ -43,6 +43,10 @@ pub(crate) const ANGLE: f64 = 0.5 * std::f64::consts::PI / 180.0;
 /// tangent (G1) is a feature line and stays drawn: a fillet meets its plane with a jump from 0
 /// to 1 / radius.
 const BEND: f64 = ANGLE;
+/// The least angle between the faces' normals, in radians, that is measured as a crease: far
+/// above the evaluation's rounding (a tangent join's certified bracket reads 1e-12 or so) and far
+/// below any crease a model means.
+const CREASE: f64 = 1e-9;
 
 /// What scx proves of one edge. The two verdicts are separate: a join can be too close to
 /// tangent to show in the shading (`smooth`) and still be a measured crease (`crease`) — a
@@ -91,7 +95,11 @@ fn join(brep: &Brep, e: EdgeId, length: f64, budget: &mut scx_num::budget::Budge
         curvature_accel: f64::MAX,
     };
     let Ok(c) = scx_bodyq::continuity(brep, e, &tol, budget, stop) else { return Join::default() };
-    let crease = matches!(c.limit, Some(Limit::Refuted { order: Order::G1, .. }));
+    // A crease is any angle past what the evaluation can account for, however small: G1
+    // refuted at [`ANGLE`], or a station's certified angle bracket wholly above [`CREASE`]
+    // (a witness, as a refutation is). Below `ANGLE` it is smooth to the eye and a crease both.
+    let crease = matches!(c.limit, Some(Limit::Refuted { order: Order::G1, .. }))
+        || c.measured.get(1).is_some_and(|m| m.bracket.lo > CREASE);
     let proved = c.proved;
     Join { smooth: proved >= Some(Order::G2), crease, tangent: proved >= Some(Order::G1) }
 }

@@ -49,7 +49,10 @@ pub fn loft_along_centerline(sections: &[(Plane, Loop2)], centerline: &[PathSeg]
     let counts: Vec<usize> = sections.iter().map(|(_, l)| l.segs.len()).collect();
     let made = crate::scx::with_cx(|cx| {
         let path = scx_make::Path::new(&pieces, cx.doc.resolution()).map_err(|e| KernelError::Invalid(format!("a loft's centerline: {e}")))?;
-        scx_make::loft::loft_centerline(&given, &path, cx).map_err(|e| make_error("loft along a centerline", e))
+        scx_make::loft::loft_centerline(&given, &path, cx).map_err(|e| match &e {
+            scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(r)) => crate::loft_shape::refusal(r, sections.len(), false),
+            _ => make_error("loft along a centerline", e),
+        })
     })?;
     crate::loft_shape::loft_body(made, &counts)
 }

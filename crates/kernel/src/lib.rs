@@ -434,6 +434,9 @@ pub use offset_curve::FaceOffset;
 pub use offset_curve::OffsetFrom;
 pub use offset_curve::offset_on_face;
 pub use ops::BoolOp;
+// The boolean with its operands' roles carried over (face sources, regularization protection,
+// split lines), its watch's cancel and its profiler span; it runs `route::boolean` inside.
+pub use ops::boolean;
 pub use ops::apart;
 pub use ops::behind_planes;
 pub use ops::half_space;
@@ -492,7 +495,6 @@ pub use repair::SewnGap;
 pub use repair::repair;
 pub use route::Which;
 pub use route::affine;
-pub use route::boolean;
 pub use route::box_solid;
 pub use route::chamfer;
 pub use route::chamfer_carrying_face;

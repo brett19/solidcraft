@@ -471,7 +471,10 @@ mod direct {
             let contacts = r.region_contacts().unwrap();
             assert_eq!(contacts.len(), 1, "{name}: {contacts:?}");
             assert_eq!(contacts[0].contact, contact, "{name}");
-            assert_eq!((r.face_count(), r.edge_count()), (12, 24), "{name}");
+            // Along a shared edge scx keeps one edge of four uses (two wedges of material), so
+            // the edge contact has the cubes' 24 edges less the one they share.
+            let edges = if contact == scx_brep::Contact::Edge { 23 } else { 24 };
+            assert_eq!((r.face_count(), r.edge_count()), (12, edges), "{name}");
             let v = crate::measure(&r).unwrap().volume;
             assert!((v - 2000.0).abs() < 1e-6 * 2000.0, "{name}: {v}");
             let h = verified(&r, &[&a, &b], 0.02);
@@ -502,7 +505,10 @@ mod direct {
             let b = crate::cylinder(Vec3::new(10.0, 15.0, z0), Vec3::Z, 5.0, depth).unwrap();
             let r = through_scx(&a, &b, BoolOp::Cut);
             assert_eq!(r.shell_count(), 1, "{name}");
-            assert!(r.scx().unwrap().edges().all(|e| e.uses().len() == 2), "{name}");
+            // scx keeps the line the block touches itself along as one edge of four uses (two
+            // wedges of material); every other edge bounds two faces.
+            let uses: Vec<usize> = r.scx().unwrap().edges().map(|e| e.uses().len()).collect();
+            assert!(uses.iter().all(|n| *n == 2 || *n == 4) && uses.iter().filter(|n| **n == 4).count() <= 1, "{name}: {uses:?}");
             let hole = std::f64::consts::PI * 25.0 * (10.0 - z0.max(0.0));
             let v = crate::measure(&r).unwrap().volume;
             assert!((v - (6000.0 - hole)).abs() < 1e-4 * 6000.0, "{name}: {v}");

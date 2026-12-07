@@ -368,8 +368,9 @@ pub fn body_with_history(finished: Finished, assembly: &Assembly, from: &Body, f
 mod tests {
     use super::*;
 
-    /// A sphere's and a cone's poles are point bounds: taken apart they are vertex loops, and
-    /// finished again the body is the one taken apart (its faces and its volume).
+    /// A sphere's and a cone's poles are point bounds: taken apart they are vertex loops or the
+    /// collapsed edges of their loops, and finished again the body is the one taken apart (its
+    /// faces and its volume).
     #[test]
     fn bodies_with_poles_come_apart_and_back() {
         let v = Vec3::new;
@@ -381,7 +382,11 @@ mod tests {
         );
         for body in std::iter::once(sphere).chain(cone.ok()) {
             let asm = Assembly::from_body(body.scx().unwrap()).unwrap();
-            assert!((0..asm.faces.len()).any(|f| !asm.vertex_loops(f).is_empty()), "a pole is a vertex loop");
+            // scx closes a loop at a pole with a collapsed edge (a loop of its own only where
+            // nothing else bounds the face there): taken apart, the pole is a vertex loop or a
+            // collapsed edge the assembly writes again.
+            let collapsed = body.scx().unwrap().edges().any(|e| matches!(e.shape(), EdgeShape::Collapsed));
+            assert!(collapsed || (0..asm.faces.len()).any(|f| !asm.vertex_loops(f).is_empty()), "a pole is a point bound");
             let done = asm.finish().unwrap();
             let again = Body::of_scx(crate::scx::ScxBody::hold(done.body));
             assert_eq!(again.face_count(), body.face_count());

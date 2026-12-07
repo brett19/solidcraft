@@ -1218,7 +1218,7 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
     }
     let given = loft_sections(sections, joins)?;
     let how = loft_how(shape)?;
-    let rails = rails.iter().map(|r| loft_shape::rail_curve(r)).collect::<Result<Vec<_>>>()?;
+    let rails = rails.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let fit = match fit {
         RailFit::Scale => scx_make::RailFit::Scale,
         RailFit::Stretch => scx_make::RailFit::Stretch,

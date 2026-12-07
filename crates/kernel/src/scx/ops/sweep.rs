@@ -80,6 +80,18 @@ fn refused(what: &str, e: impl std::fmt::Display) -> BackendError {
     unported(Gap::ScxRefuses, format!("{what}: {e}"))
 }
 
+/// scx's refusal of a loft: one of the loft's input (a rail that misses, sections it cannot
+/// pair) in the app's words, `count` sections; anything else as [`refused`].
+fn loft_refused(what: &str, e: scx_make::MakeError, count: usize) -> BackendError {
+    if let scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(r)) = &e {
+        return match crate::loft_shape::refusal(r, count, false) {
+            crate::KernelError::Invalid(m) => BackendError::Invalid(m),
+            k => BackendError::Failed(k.to_string()),
+        };
+    }
+    refused(what, e)
+}
+
 /// A sweep path as scx's exact pieces where it is all lines and arcs; `None` where a piece is
 /// free-form (a sketch curve or a Bézier span), which `scx_paths::sweep_point_path` takes.
 pub(crate) fn exact_pieces(path: &[PathSpan]) -> Result<Option<Vec<scx_make::Piece>>, BackendError> {
@@ -117,8 +129,16 @@ pub(crate) fn space_seg(s: &PathSpan) -> Result<scx_paths::PathSeg, BackendError
 /// scx's refusal of a sweep: a profile it does not place (oblique to the path, or off it along a
 /// free-form path or by laws) is the oblique-profile gap; the rest are its own refusals.
 fn sweep_refused(what: &str, e: &scx_make::MakeError) -> BackendError {
-    if matches!(e, scx_make::MakeError::Refused(scx_make::Refusal::Placement { .. })) {
-        return unported(Gap::ObliqueProfile, format!("{what} does not place this profile on the path: {e}"));
+    if let scx_make::MakeError::Refused(scx_make::Refusal::Placement { tilt, .. }) = e {
+        // A tilt of the square root of 2: the profile's normal square to the path, so its plane
+        // holds the path's direction.
+        let along = if (tilt - std::f64::consts::SQRT_2).abs() <= 1e-9 { " (the profile lies along the path where it starts)" } else { "" };
+        return unported(Gap::ObliqueProfile, format!("{what} does not place this profile on the path{along}: {e}"));
+    }
+    // Laws or rails out of range (a rail on the path, rails that stop short or meet): the
+    // sweep's input is refused, in scx's words.
+    if let scx_make::MakeError::Refused(scx_make::Refusal::Law(_)) = e {
+        return BackendError::Invalid(format!("the sweep's guide rails or laws: {e}"));
     }
     refused(what, e)
 }
@@ -217,6 +237,23 @@ fn sweep_on_scx(
         return Err(BackendError::Invalid("scx: the path needs 1…1000 segments".into()));
     }
     let frame_kind = path_frame(options)?;
+    let exact = exact_pieces(path)?;
+    // A profile drawn part way along the path under laws or rails (scx carries a plain one back
+    // itself): carried back to the start as the sweep would carry it forward.
+    let carried;
+    let plane = match &exact {
+        Some(pieces) if frame_kind != scx_make::PathFrame::Shaped(scx_make::Shape::PLAIN) => {
+            let parallel = matches!(options.orientation, SweepOrientation::Parallel) && options.rails.is_empty();
+            match carried_back(plane, region, pieces, parallel)? {
+                Some(p) => {
+                    carried = p;
+                    &carried
+                }
+                None => plane,
+            }
+        }
+        _ => plane,
+    };
     let segs = path.iter().map(space_seg).collect::<Result<Vec<_>, _>>()?;
     let first = segs.first().ok_or_else(|| BackendError::Invalid("scx: the path has no first piece".into()))?;
     let start = first.start();
@@ -229,7 +266,6 @@ fn sweep_on_scx(
     let foot = start - n * (start - section::world(plane, solidcraft_kernel_api::Vec2::ZERO)).dot(n);
     let z = if parallel || n.dot(t0) >= 0.0 { n } else { -n };
     let frame = frame_on(plane, foot, z, region.loops())?;
-    let exact = exact_pieces(path)?;
     with_cx(|cx| {
         let res = cx.doc.resolution();
         let profile = Into2::new(plane, &frame)?.region(region, true, res)?;
@@ -249,6 +285,76 @@ fn sweep_on_scx(
         let made = scx_paths::sweep_point_path(&profile, &frame, &route, &frame_kind, cx, &mut budget).map_err(|e| path_sweep_refused(&e))?;
         Ok(held(ScxBody::hold(made.body)))
     })
+}
+
+/// Steps a path piece is read at to find where it crosses the profile's plane.
+const CROSSING_STEPS: usize = 64;
+
+/// `plane` carried back to the path's start, where the profile's plane misses the start but the
+/// path crosses it: from the crossing nearest the profile's middle (the mean of its segments'
+/// middles), by the inverse of the path's rotation-minimising turn there (only moved, for a
+/// `parallel` profile). The sweep from the start then passes through the profile where it was
+/// drawn, as scx's own plain sweep carries a profile back (`scx_make::sweep`). `None` where the
+/// plane holds the start, or the path never crosses it.
+fn carried_back(plane: &Plane, region: &Region2, pieces: &[scx_make::Piece], parallel: bool) -> Result<Option<Plane>, BackendError> {
+    let res = scx_num::units::Resolution::DEFAULT;
+    let path = scx_make::Path::new(pieces, res).map_err(|e| refused("scx_make::Path::new", e))?;
+    let n = normal(plane).ok_or_else(|| BackendError::Invalid("scx: the profile's plane is degenerate".into()))?;
+    let o = section::world(plane, solidcraft_kernel_api::Vec2::ZERO);
+    let station = |f: f64| -> Result<scx_make::Station, BackendError> {
+        scx_make::frames(&path, &[scx_make::Stop::At(f)])
+            .map_err(|e| refused("scx_make::frames", format!("{e:?}")))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| BackendError::Failed("scx_make::frames gave no station".into()))
+    };
+    let height = |f: f64| station(f).map(|s| (s.at - o).dot(n));
+    let start = station(0.0)?;
+    let zone = res.zone().mm();
+    if (start.at - o).dot(n).abs() <= zone {
+        return Ok(None);
+    }
+    let mids: Vec<Point3> = region.loops().flat_map(|l| l.segs.iter()).map(|s| section::world(plane, solidcraft_geom::Seg2Geom::point_at(s, 0.5))).collect();
+    if mids.is_empty() {
+        return Ok(None);
+    }
+    let mut sum = XVec3::ZERO;
+    for m in &mids {
+        sum += *m - Point3::ORIGIN;
+    }
+    let centre = Point3::ORIGIN + sum * (1.0 / mids.len() as f64);
+    let steps = CROSSING_STEPS * pieces.len();
+    let mut best: Option<(f64, f64)> = None;
+    let mut lo_h = height(0.0)?;
+    for i in 0..steps {
+        let (mut lo, mut hi) = (i as f64 / steps as f64, (i + 1) as f64 / steps as f64);
+        let hi_h = height(hi)?;
+        let (h0, h1) = (lo_h, hi_h);
+        lo_h = hi_h;
+        if h0 * h1 > 0.0 || (h0 == 0.0 && i > 0) {
+            continue;
+        }
+        let rising = h0 < h1;
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if (height(mid)? < 0.0) == rising {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let f = 0.5 * (lo + hi);
+        let d = station(f)?.at.distance(centre);
+        if best.is_none_or(|(_, b)| d < b) {
+            best = Some((f, d));
+        }
+    }
+    let Some((f, _)) = best else { return Ok(None) };
+    let st = station(f)?;
+    let back = if parallel { scx_make::Rotation::IDENTITY } else { st.turn.inverse() };
+    let origin = start.at + back.apply(o - st.at);
+    let v = |x: XVec3| solidcraft_kernel_api::Vec3::new(x.x, x.y, x.z);
+    Ok(Some(Plane { origin: v(origin - Point3::ORIGIN), x: v(back.apply(XVec3::new(plane.x.x, plane.x.y, plane.x.z))), y: v(back.apply(XVec3::new(plane.y.x, plane.y.y, plane.y.z))) }))
 }
 
 /// The roles of an exact sweep's faces: the caps, and each wall from its profile segment.
@@ -366,8 +472,8 @@ pub(crate) fn loft_regions(k: &ScxKernel, sections: &[(Plane, Region2)]) -> Opti
 }
 
 /// Guide rail polylines as scx's rails, and the tolerance a railed loft is held to.
-fn loft_rails(rails: &[Vec<solidcraft_kernel_api::Vec3>]) -> Result<Vec<scx_nurbs::NurbsCurve<3>>, BackendError> {
-    rails.iter().map(|r| crate::loft_shape::rail_curve(r).map_err(|e| BackendError::Invalid(e.to_string()))).collect()
+fn loft_rails(rails: &[Vec<solidcraft_kernel_api::Vec3>], first: &Plane) -> Result<Vec<scx_nurbs::NurbsCurve<3>>, BackendError> {
+    rails.iter().map(|r| crate::loft_shape::rail_curve(r, Some(first)).map_err(|e| BackendError::Invalid(e.to_string()))).collect()
 }
 
 fn rail_fit(fit: solidcraft_kernel_api::RailFit) -> scx_make::RailFit {
@@ -392,14 +498,14 @@ pub(crate) fn loft_to_point(
     let _ = k;
     Some((|| {
         let s = loft_section(plane, section)?;
-        let rails = loft_rails(rails)?;
+        let rails = loft_rails(rails, plane)?;
         with_cx(|cx| {
             let made = if rails.is_empty() {
-                scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx).map_err(|e| refused("scx_make::loft::loft_to_point", e))?
+                scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx).map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
             } else {
-                let tolerance = rail_tolerance(cx).map_err(|e| refused("scx_make::loft::loft_rails_to_point", e))?;
+                let tolerance = rail_tolerance(cx).map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?;
                 scx_make::loft::loft_rails_to_point(&s, p3(apex), &rails, rail_fit(fit), tolerance, cx)
-                    .map_err(|e| refused("scx_make::loft::loft_rails_to_point", e))?
+                    .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
             };
             let mut roles = Roles::default();
             roles.cap(made.faces.start, false);
@@ -420,7 +526,7 @@ pub(crate) fn loft_to_point_tangent(
     Some((|| {
         let s = loft_section(plane, section)?;
         with_cx(|cx| {
-            let made = scx_make::loft::loft_to_point_tangent(&s, p3(apex), cx).map_err(|e| refused("scx_make::loft::loft_to_point_tangent", e))?;
+            let made = scx_make::loft::loft_to_point_tangent(&s, p3(apex), cx).map_err(|e| loft_refused("scx_make::loft::loft_to_point_tangent", e, 1))?;
             let mut roles = Roles::default();
             roles.cap(made.faces.start, false);
             roles.cap(made.faces.end, true);
@@ -439,14 +545,18 @@ pub(crate) fn loft(
     let _ = k;
     Some((|| {
         let made_sections = sections.iter().map(|(p, l)| loft_section(p, l)).collect::<Result<Vec<_>, _>>()?;
-        let rails = loft_rails(rails)?;
+        let rails = match sections.first() {
+            Some((first, _)) => loft_rails(rails, first)?,
+            None => Vec::new(),
+        };
         with_cx(|cx| {
             let how = scx_make::loft::Loft::new();
             let made = if rails.is_empty() {
-                scx_make::loft::loft(&made_sections, &how, cx).map_err(|e| refused("scx_make::loft::loft", e))?
+                scx_make::loft::loft(&made_sections, &how, cx).map_err(|e| loft_refused("scx_make::loft::loft", e, sections.len()))?
             } else {
-                let tolerance = rail_tolerance(cx).map_err(|e| refused("scx_make::loft::loft_rails", e))?;
-                scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx).map_err(|e| refused("scx_make::loft::loft_rails", e))?
+                let tolerance = rail_tolerance(cx).map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?;
+                scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx)
+                    .map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?
             };
             let mut roles = Roles::default();
             roles.cap(made.faces.start, false);

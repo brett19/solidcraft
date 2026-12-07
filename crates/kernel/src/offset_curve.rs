@@ -82,7 +82,14 @@ struct Made {
 
 impl OnSurface<'_> {
     /// `curve` over `range` offset `distance` along the surface to `side`, within `tolerance`.
-    fn offset(&self, curve: &Curve, range: [f64; 2], distance: f64, side: OffsetSide, tolerance: f64) -> std::result::Result<Made, GeodesicOffsetError> {
+    fn offset(
+        &self,
+        curve: &Curve,
+        range: [f64; 2],
+        distance: f64,
+        side: OffsetSide,
+        tolerance: f64,
+    ) -> std::result::Result<Made, GeodesicOffsetError> {
         let interval = Extent1d::new(range[0], range[1]).ok_or(GeodesicOffsetError::Interval)?;
         crate::scx::with_cx(|cx| {
             let mut budget = cx.budget();
@@ -156,7 +163,9 @@ pub fn offset_on_face(body: &Body, face: usize, from: OffsetFrom<'_>, distance: 
         // The offset is on the source's own parameters.
         for (o, range) in offsets {
             out.deviation = out.deviation.max(o.deviation);
-            let (pieces, clipped) = on.cut(&o.curve, range)?;
+            // The offset is a fit within `tolerance` of the geodesics' ends, which lie on the
+            // surface: its points are read on the face with that much room.
+            let (pieces, clipped) = on.cut(&o.curve, range, tolerance)?;
             out.clipped |= clipped;
             out.curves.extend(pieces.into_iter().map(|r| (o.curve.clone(), r)));
         }
@@ -285,7 +294,8 @@ fn edge_source(body: &Body, face: usize, at: Vec3, size: f64) -> Result<(Source,
 /// point within `on` (the face's own tolerance) of the curve lies on it; the step is less than
 /// the point's distance, so a point near the curve still has its side.
 fn curve_side(curve: &Curve, range: [f64; 2], sheet: &OnSurface<'_>, toward: Vec3, distance: f64, size: f64, on: f64) -> Result<OffsetSide> {
-    let here = closest(curve, range, toward).map(|(d, _)| d).ok_or_else(|| KernelError::Failed("offset curve: the curve does not evaluate".into()))?;
+    let here =
+        closest(curve, range, toward).map(|(d, _)| d).ok_or_else(|| KernelError::Failed("offset curve: the curve does not evaluate".into()))?;
     let on_curve = || KernelError::Invalid("offset curve: the side point lies on the curve; pick a point on the side to offset to".into());
     if here <= on {
         return Err(on_curve());
@@ -340,7 +350,12 @@ impl OnFace<'_> {
     }
 
     fn inside(&self, p: Vec3) -> bool {
-        self.trims.uv_of(p, self.accept).is_some_and(|uv| self.trims.contains(uv, self.eps))
+        self.inside_within(p, 0.0)
+    }
+
+    /// [`Self::inside`] for a point that may lie up to `slack` mm further off the surface.
+    fn inside_within(&self, p: Vec3, slack: f64) -> bool {
+        self.trims.uv_of(p, self.accept + slack).is_some_and(|uv| self.trims.contains(uv, self.eps))
     }
 
     /// Refused unless the curve lies on the face at every sample.
@@ -359,10 +374,11 @@ impl OnFace<'_> {
     }
 
     /// The parts of `curve` over `[a, b]` inside the face, each cut where it crosses the face's
-    /// boundary (found by bisection between samples), and whether anything was cut off.
-    fn cut(&self, curve: &Curve, [a, b]: [f64; 2]) -> Result<(Vec<[f64; 2]>, bool)> {
+    /// boundary (found by bisection between samples), and whether anything was cut off. The
+    /// curve lies within `slack` mm of the surface.
+    fn cut(&self, curve: &Curve, [a, b]: [f64; 2], slack: f64) -> Result<(Vec<[f64; 2]>, bool)> {
         let at = |k: usize| a + (b - a) * k as f64 / SAMPLES as f64;
-        let inside = |t: f64| point_at(curve, t).is_some_and(|p| self.inside(p));
+        let inside = |t: f64| point_at(curve, t).is_some_and(|p| self.inside_within(p, slack));
         let valid: Vec<bool> = (0..=SAMPLES).map(|k| inside(at(k))).collect();
         let edge = |out: f64, inn: f64| {
             let (mut out, mut inn) = (out, inn);

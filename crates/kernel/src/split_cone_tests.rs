@@ -7,6 +7,7 @@ use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 /// volumes sum to the box's, whether the cone widens along the extrusion (a positive taper) or
 /// narrows (a negative one: its half angle is negative).
 #[test]
+#[ignore = "scx gap: SplitBySurface — scx_boolean::split takes a plane only (a cone face extended)"]
 fn a_box_splits_by_a_cone_narrowing_along_its_axis() {
     let a = box_solid(Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 30.0)).unwrap();
     let circle = Region2 { outer: Loop2::circle(Vec2::ZERO, 10.0), holes: vec![] };

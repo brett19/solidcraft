@@ -144,7 +144,7 @@ fn numbers_of<'a>(pieces: impl IntoIterator<Item = &'a Piece>) -> Vec<Vec<usize>
 /// The scx body the adapter made, its walls renamed from their place in the profile it was handed
 /// (`Profile { segment: i }`) to the drawn segments `numbers[i]`; with `flip_caps` the start and
 /// end caps change places (a loft built from the section given last).
-fn renamed(made: Arc<dyn HeldBody>, numbers: Option<&[Vec<usize>]>, flip_caps: bool) -> Result<Body> {
+fn renamed(what: &str, made: Arc<dyn HeldBody>, numbers: Option<&[Vec<usize>]>, flip_caps: bool) -> Result<Body> {
     let b = crate::scx::ours(&*made).map_err(KernelError::from)?;
     let mut history = b.history.clone();
     if let Some(h) = &mut history {
@@ -165,17 +165,19 @@ fn renamed(made: Arc<dyn HeldBody>, numbers: Option<&[Vec<usize>]>, flip_caps: b
             prov.origins = out;
         }
     }
-    made_from_nothing(Body::of_scx(ScxBody { body: Arc::clone(b.shared()), history, ids: std::sync::OnceLock::new() }))
+    made_from_nothing(what, Body::of_scx(ScxBody { body: Arc::clone(b.shared()), history, ids: std::sync::OnceLock::new() }))
 }
 
-/// `body`, made from no operands, with the history scx gave it as the body's own
-/// ([`Body::history`]), checked over no operands; a history that does not hold is refused.
-fn made_from_nothing(body: Body) -> Result<Body> {
-    match body.kernel_history(Some(&[])) {
-        Some(Ok(history)) => body.with_history(history, &[]),
-        Some(Err(e)) => Err(e),
-        None => Ok(body),
-    }
+/// `body`, `what` made from no operands, with the history scx gave it as the body's own
+/// ([`Body::history`]), checked over no operands (a history that does not hold is refused),
+/// and the body checked as the evaluation's validation mode says ([`crate::validation`]).
+fn made_from_nothing(what: &str, body: Body) -> Result<Body> {
+    let body = match body.kernel_history(Some(&[])) {
+        Some(Ok(history)) => body.with_history(history, &[])?,
+        Some(Err(e)) => return Err(e),
+        None => body,
+    };
+    crate::validation::check_step(what, body)
 }
 
 /// The history of a body made from no operands: each face's roles, in the body's face order.
@@ -289,10 +291,10 @@ pub(crate) fn cylinder(plane: &Plane, radius: f64, lo: f64, hi: f64, region: &Re
 }
 
 /// A body every face of which comes from segment 0 of the profile a revolved primitive turns.
-fn revolved_primitive(body: scx_brep::Brep) -> Result<Body> {
+fn revolved_primitive(what: &str, body: scx_brep::Brep) -> Result<Body> {
     let roles: HashMap<FaceId, Vec<Origin>> = body.faces().map(|f| (f.id(), vec![Origin::Profile { segment: 0 }])).collect();
     let history = made_history(&body, &roles)?;
-    made_from_nothing(Body::of_scx(ScxBody::hold_with(body, Some(history))))
+    made_from_nothing(what, Body::of_scx(ScxBody::hold_with(body, Some(history))))
 }
 
 /// A frame at `center` with z along the world's Z.
@@ -305,7 +307,7 @@ fn upright(center: Vec3) -> Result<Frame> {
 pub(crate) fn sphere(center: Vec3, radius: f64) -> Result<Body> {
     let frame = upright(center)?;
     let made = with_cx(|cx| scx_make::sphere(&frame, Length::from_mm(radius), cx)).map_err(|e| refused("scx_make::sphere", e))?;
-    revolved_primitive(made.body)
+    revolved_primitive("a sphere", made.body)
 }
 
 /// The torus about the Z axis through `center`, each face swept from the circle (segment 0) a
@@ -313,7 +315,7 @@ pub(crate) fn sphere(center: Vec3, radius: f64) -> Result<Body> {
 pub(crate) fn torus(center: Vec3, major: f64, minor: f64) -> Result<Body> {
     let frame = upright(center)?;
     let made = with_cx(|cx| scx_make::torus(&frame, Length::from_mm(major), Length::from_mm(minor), cx)).map_err(|e| refused("scx_make::torus", e))?;
-    revolved_primitive(made.body)
+    revolved_primitive("a torus", made.body)
 }
 
 /// The profile `pieces` (of `region` as drawn, where given) on `plane`, moved `from` along its
@@ -329,14 +331,14 @@ pub(crate) fn extrude(plane: &Plane, pieces: &[Piece], region: Option<&Region2>,
         let taper =
             solidcraft_kernel_api::Taper { from, to: from + distance, foot: d.foot, dir_sign: sign, angle: d.taper, corner: d.corner };
         let made = adapter(xprofile::extrude_tapered(&k, plane, &drawn, &taper), "a tapered extrusion")?;
-        return renamed(made, numbers.as_deref(), false);
+        return renamed("a tapered extrusion", made, numbers.as_deref(), false);
     }
     let joins = |s: &Seg2, t: &Seg2| pieces.windows(2).any(|w| matches!(w, [a, b] if b.joins_previous && a.seg == *s && b.seg == *t));
     let whole = region.is_some() && pieces.iter().any(|x| x.numbers.len() > 1 || x.joins_previous);
     let sides = if whole { solidcraft_kernel_api::ExtrudeSides::Whole(&joins) } else { solidcraft_kernel_api::ExtrudeSides::AsDrawn };
     let made = xprofile::extrude(&k, plane, std::slice::from_ref(&drawn), from, from + sign * distance, sides)
         .map(|r| r.and_then(|mut v| v.pop().ok_or_else(|| BackendError::Failed("scx: the extrusion made no body".into()))));
-    let body = renamed(adapter(made, "an extrusion")?, numbers.as_deref(), false)?;
+    let body = renamed("an extrusion", adapter(made, "an extrusion")?, numbers.as_deref(), false)?;
     let Some(region) = region.filter(|_| sign > 0.0) else { return Ok(body) };
     let Some(sources) = body.history().map(|h| extrusion_sources(h, plane, pieces, region, from, distance)).transpose()? else { return Ok(body) };
     Ok(body.with_face_sources(Some(Arc::new(sources))))
@@ -472,9 +474,23 @@ pub(crate) fn revolve(plane: &Plane, pieces: &[Piece], origin: Vec3, axis: Vec3,
     let axis2 = solidcraft_kernel_api::Axis2 { origin: local(origin - plane.origin), dir: local(axis) };
     let sides = if join_arcs { solidcraft_kernel_api::RevolveSides::JoinArcs } else { solidcraft_kernel_api::RevolveSides::AsDrawn };
     let region = region_of(pieces)?;
+    // `angle` is already turned toward the sketch normal ([`crate::build`] flips it for a
+    // profile on the side where the axis turns it away): right-handed about `axis`. The held
+    // kernel's revolve takes the angle as drawn and makes that same flip itself, so it is undone
+    // here; flipped twice, a partial revolve would come out mirrored.
+    let far = pieces
+        .iter()
+        .flat_map(|x| [0.0, 0.5, 1.0].map(|t| plane.to_world(x.seg.point_at(t))))
+        .map(|q| {
+            let w = q - origin;
+            w - axis * (w.dot(axis) / axis.dot(axis))
+        })
+        .max_by(|a, b| a.len().total_cmp(&b.len()));
+    let flipped = far.is_some_and(|radial| axis.cross(radial).dot(plane.normal()) < 0.0);
+    let angle = if flipped { -angle } else { angle };
     let made = xprofile::revolve(&ScxKernel, plane, std::slice::from_ref(&region), axis2, angle, false, sides)
         .map(|r| r.and_then(|mut v| v.pop().ok_or_else(|| BackendError::Failed("scx: the revolution made no body".into()))));
-    renamed(adapter(made, "a revolution")?, Some(&numbers_of(pieces)), false)
+    renamed("a revolution", adapter(made, "a revolution")?, Some(&numbers_of(pieces)), false)
 }
 
 fn plain_options(orientation: crate::SweepOrientation) -> SweepOptions {
@@ -497,7 +513,7 @@ pub(crate) fn sweep_controlled(plane: &Plane, region: &NumberedRegion, path: &[c
 fn swept(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], options: &SweepOptions) -> Result<Body> {
     let region = region_of(pieces)?;
     let made = xsweep::sweep(&ScxKernel, plane, &region, &crate::sweep_api::spans(path), options);
-    renamed(adapter(made, "a sweep")?, Some(&numbers_of(pieces)), false)
+    renamed("a sweep", adapter(made, "a sweep")?, Some(&numbers_of(pieces)), false)
 }
 
 /// Refused unless a loft has 1…[`crate::MAX_LOFT_RAILS`] guide rails.
@@ -510,13 +526,13 @@ pub(crate) fn check_rail_count(n: usize) -> Result<()> {
 /// comes from the segment it stands on.
 pub(crate) fn loft_to_point(plane: &Plane, pieces: &[Piece], apex: Vec3) -> Result<Body> {
     let made = xsweep::loft_to_point(&ScxKernel, plane, &loop_of(pieces)?, apex, &[], crate::RailFit::Scale);
-    renamed(adapter(made, "a loft to a point")?, Some(&numbers_of(pieces)), false)
+    renamed("a loft to a point", adapter(made, "a loft to a point")?, Some(&numbers_of(pieces)), false)
 }
 
 /// [`loft_to_point`] with a tangent tip: a dome.
 pub(crate) fn loft_to_point_tangent(plane: &Plane, pieces: &[Piece], apex: Vec3) -> Result<Body> {
     let made = xsweep::loft_to_point_tangent(&ScxKernel, plane, &loop_of(pieces)?, apex);
-    renamed(adapter(made, "a dome loft")?, Some(&numbers_of(pieces)), false)
+    renamed("a dome loft", adapter(made, "a dome loft")?, Some(&numbers_of(pieces)), false)
 }
 
 /// [`loft_to_point`] following one or two guide `rails` (polylines from the section to the apex).
@@ -525,7 +541,7 @@ pub(crate) fn loft_to_point_with_rails(plane: &Plane, pieces: &[Piece], apex: Ve
         return Err(KernelError::Invalid("a loft to a point takes one or two guide rails".into()));
     }
     let made = xsweep::loft_to_point(&ScxKernel, plane, &loop_of(pieces)?, apex, rails, fit);
-    renamed(adapter(made, "a loft to a point along rails")?, Some(&numbers_of(pieces)), false)
+    renamed("a loft to a point along rails", adapter(made, "a loft to a point along rails")?, Some(&numbers_of(pieces)), false)
 }
 
 /// Whether the section's pieces lie in one half-plane through the axis: scx's screw's own test
@@ -534,8 +550,13 @@ pub(crate) fn screw_holds_axis(plane: &Plane, pieces: &[Piece], origin: Vec3, ax
     let frame = frame_of(plane)?;
     with_cx(|cx| {
         let region = scx_region(pieces, cx.doc.resolution())?;
-        scx_make::screw_holds_axis(&region, &frame, scx_make::ScrewAxis { origin: point(origin), direction: vector(axis) })
-            .map_err(|e| refused("scx_make::screw_holds_axis", e))
+        scx_make::screw_holds_axis(&region, &frame, scx_make::ScrewAxis { origin: point(origin), direction: vector(axis) }).map_err(|e| match e {
+            // A section across the axis is the user's to change, not a gap: refused as such.
+            scx_make::MakeError::Refused(scx_make::Refusal::Screw(scx_make::ScrewFault::Axis { .. })) => {
+                KernelError::Invalid(format!("the profile crosses the axis: {e}"))
+            }
+            e => refused("scx_make::screw_holds_axis", e),
+        })
     })
 }
 
@@ -561,7 +582,7 @@ pub(crate) fn screw_radial(
     let region = region_of(pieces)?;
     let helix = solidcraft_kernel_api::Helix { origin, axis, pitch, turns, law: (!law.is_empty()).then_some(law), continuous_flanks };
     let made = xsweep::sweep_helix(&ScxKernel, plane, &region, &helix);
-    renamed(adapter(made, "a screw sweep")?, Some(&numbers_of(pieces)), false)
+    renamed("a screw sweep", adapter(made, "a screw sweep")?, Some(&numbers_of(pieces)), false)
 }
 
 /// Directions of travel read along each path segment, to find the nearest point.

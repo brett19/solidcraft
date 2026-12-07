@@ -465,6 +465,17 @@ pub fn merged_topology(b: &Body) -> Result<TopoCounts> {
             }
             continue;
         }
+        // scx closes an analytic face at a pole or an apex with a zero-length edge there (a
+        // sphere's two poles, a cone's apex): no edge to the eye. The pole stays a vertex where
+        // the seam reaches it; a cone's apex is counted below.
+        if let (Some(g), Some(p0)) = (gs.first(), pts.first())
+            && gs.iter().all(|x| x == g)
+            && faces.surf(*g).is_some()
+            && welded_ends.get(we).is_some_and(|(a, z)| a == z)
+            && pts.iter().all(|p| p.dist(*p0) < tol * 10.0)
+        {
+            continue;
+        }
         let pair = match gs[..] {
             [a, b] if a == b => continue,
             [a, b] => (a.min(b), a.max(b)),

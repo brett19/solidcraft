@@ -105,16 +105,3 @@ fn too_large_is_refused() {
         assert!(e.is_err(), "a 30 mm round on a 40 mm wide top cannot build");
     });
 }
-
-#[test]
-fn setback_corner_runs_on_scx_or_falls_back() {
-    let picks = [v(30.0, 0.0, 25.0), v(0.0, 20.0, 25.0), v(0.0, 0.0, 12.5)];
-    let make = || solidcraft_kernel::fillet_setback(&block(), &picks, 4.0, &[(v(0.0, 0.0, 25.0), 8.0)]);
-    let core = make().map(|b| b.volume_at(1e-9).unwrap());
-    let scx = held_kernel::with(Arc::new(ScxKernel), || make().map(|b| (on_scx(&b), b.volume_at(1e-9).unwrap())));
-    println!("setback: solidcore {core:?}, scx {scx:?}, fallbacks {:?}", held_kernel::unported_counts());
-    if let (Ok(c), Ok((on, s))) = (core, scx) {
-        assert!(!on, "set-back corners stay on solidcore until scx's corner agrees");
-        assert!(close(s, c, 1e-9));
-    }
-}
