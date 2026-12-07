@@ -2514,14 +2514,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx gap: Helper — revolve_curves: scx has no step chaining curves in space into a plane's Region"]
+    #[ignore = "SolidCraft gap: a sheet ∩ solid boolean — ScxKernel::boolean (scx/mod.rs) calls the regularised scx_boolean::boolean, which keeps no sheet faces: the R 50 / 52.5 sphere face (revolve_curves now makes the cap right: volume 2π/3·(1−cos 0.5)·(R1³−R0³)) ∩ the cylinder r 2.655 gives no faces. Needs scx_boolean::combine with Faces::Where keeping the sheet faces inside the solid"]
     fn thicken_a_sphere_patch_across_its_faces_seam() {
         thicken_a_sphere_patch_across_its_seam(52.5);
     }
 
     /// The face of the cap below, R 50 (#23077 found it refused the same way).
     #[test]
-    #[ignore = "scx gap: Helper — revolve_curves: scx has no step chaining curves in space into a plane's Region"]
+    #[ignore = "SolidCraft gap: a sheet ∩ solid boolean — ScxKernel::boolean (scx/mod.rs) calls the regularised scx_boolean::boolean, which keeps no sheet faces: the R 50 / 52.5 sphere face (revolve_curves now makes the cap right: volume 2π/3·(1−cos 0.5)·(R1³−R0³)) ∩ the cylinder r 2.655 gives no faces. Needs scx_boolean::combine with Faces::Where keeping the sheet faces inside the solid"]
     fn thicken_a_sphere_patch_across_the_seam_of_the_face_below() {
         thicken_a_sphere_patch_across_its_seam(50.0);
     }
