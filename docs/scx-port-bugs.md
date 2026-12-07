@@ -83,3 +83,5 @@ solidcore and fixing the tests. **Origin** says whether the bug was already on m
 | KiCad `stroke_region` | a closed stroke drawn clockwise vanished: the right-hand offset (its inside) was taken as the outer loop | pre-existing | the larger loop is the outer one | 2 |
 | `route::tessellate::fill` | a pinched fill outline fed one point twice to the triangulation | port | identical points merged | 1 |
 | `route::tessellate::triangulate_union` | a hole crossing the outline refused; pieces touching at a point got separate point indices and merged | port | outline minus holes by planar Boolean; one index map across pieces | 2 |
+| cadmpeg export (`write_body`) | every Rhino/USD body exported as a mesh | port | `cadir_write.rs` restates `scx_cadir::write`'s model as cadmpeg's, with pcurves | 19 |
+| cadmpeg IGES export | an exact body refused: "only encodes NURBS pcurves" | port | analytic pcurves restated as NURBS for IGES | 1 |

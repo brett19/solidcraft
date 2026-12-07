@@ -23,6 +23,7 @@
 
 mod assembly;
 mod cadir_read;
+mod cadir_write;
 mod decode;
 mod export_build;
 mod export_physics;

@@ -13,7 +13,7 @@
 //! placement that is not a rigid one (a mirror, or a number that is not finite), the bodies are
 //! written where the design shows them, all in that root definition.
 //!
-//! Each body: its exact B-rep (`write_body`, from the body's scx record; refused for now), and the
+//! Each body: its exact B-rep (`write_body`, scx's body restated as CADIR, [`crate::cadir_write`]), and the
 //! mesh the design is drawn with at the export's quality ([`crate::ExportBody::mesh`]) as a
 //! tessellation of it, so the writer writes SolidCraft's mesh rather than meshing again. A mesh
 //! body has the mesh alone, as is every body of an export asked for meshes only
@@ -102,6 +102,9 @@ pub(crate) struct Writes {
     /// Each pcurve states its own parameter range (its coedge's), and each use whether it is
     /// declared isoparametric (never, as that is only a hint), for a writer that must have both.
     pub stated_pcurves: bool,
+    /// Pcurves only as NURBS: a line is restated as the degree-one NURBS over its use's range
+    /// (exact) and any other kind left out, for a writer that takes no other.
+    pub nurbs_pcurves: bool,
     /// The writer names each solid after its body; else a warning says the names are not written.
     pub solid_names: bool,
     /// Whether the writer takes a body's exact shape (the body alone in a model, planned by the
@@ -122,6 +125,7 @@ impl Writes {
         planar_pcurves: true,
         named_bodies: true,
         stated_pcurves: false,
+        nurbs_pcurves: false,
         solid_names: true,
         admit: None,
     };
@@ -322,6 +326,9 @@ impl<'a> Builder<'a> {
         }
         if self.writes.named_bodies {
             self.keep_body_names()?;
+        }
+        if self.writes.nurbs_pcurves {
+            nurbs_pcurves_only(&mut self.ir);
         }
         if self.writes.stated_pcurves {
             with_stated_pcurves(&mut self.ir);
@@ -1117,6 +1124,9 @@ impl<'a> Builder<'a> {
             if !self.writes.planar_pcurves {
                 without_planar_pcurves(&mut alone);
             }
+            if self.writes.nurbs_pcurves {
+                nurbs_pcurves_only(&mut alone);
+            }
             alone.finalize();
             admit(&alone).map_err(|e| format!("cadmpeg's {} writer cannot write it yet ({e})", self.writes.label))?;
         }
@@ -1218,31 +1228,9 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// A body written into CADIR: its body, and each of its faces' CADIR face by the body's face
-/// index (`None` for a face not written).
-pub(crate) struct Written {
-    pub body: BodyId,
-    pub faces: Vec<Option<cadmpeg_ir::ids::FaceId>>,
-    /// The loosest tolerance of what was written (mm).
-    pub tolerance: f64,
-}
-
-/// What [`write_body`] says while an exact shape cannot be written into CADIR.
-pub(crate) const NOT_WRITTEN: &str = "not supported yet: an exact shape written into cadmpeg's model (scx's body restated as \
-     cadmpeg's neutral model, with its pcurves, is not ported)";
-
-/// `body` appended to `model` as one body named `name`, its ids `<id_prefix>:<kind>#<key>`.
-/// Refused for now ([`NOT_WRITTEN`]): scx writes its own neutral model ([`scx_cadir::write`]),
-/// which has no pcurves, and nothing restates it as cadmpeg's yet. The export writes such a body
-/// as its mesh, with a warning naming it.
-pub(crate) fn write_body(
-    _model: &mut cadmpeg_ir::document::Model,
-    _body: &scx_brep::Brep,
-    _id_prefix: &str,
-    _name: Option<&str>,
-) -> Result<Written, String> {
-    Err(NOT_WRITTEN.to_string())
-}
+/// A body written into CADIR ([`crate::cadir_write`]): its body, each of its faces' CADIR face
+/// by the body's face index, and its tolerance.
+pub(crate) use crate::cadir_write::{Written, write_body};
 
 /// `ir` without the pcurves of faces on planes: a writer that makes them from the edges takes no
 /// other ([`Writes::planar_pcurves`]).
@@ -1303,6 +1291,49 @@ pub(crate) fn kept_without_mesh(
         Err(Unmeshed::Failed(e)) => Err(format!("{shown}: {e}")),
         Err(Unmeshed::TooLarge(e)) => Err(e),
         Err(Unmeshed::Wanted) => Ok(None),
+    }
+}
+
+/// `ir`'s pcurves as NURBS alone ([`Writes::nurbs_pcurves`]): a line used once over a range is
+/// the degree-one NURBS through its points at the range's ends, the same curve on the same
+/// parameter; every other pcurve that is not a NURBS one is left out with its uses.
+fn nurbs_pcurves_only(ir: &mut CadIr) {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::math::Point2;
+    use std::collections::HashSet;
+    let mut ranges: HashMap<String, Option<[f64; 2]>> = HashMap::new();
+    for u in ir.model.coedges.iter().flat_map(|c| c.pcurves.iter()) {
+        let range = u.parameter_range.map(|r| {
+            let [a, b] = r.endpoints();
+            [a.min(b), a.max(b)]
+        });
+        ranges.entry(u.pcurve.as_str().to_string()).and_modify(|r| *r = None).or_insert(range);
+    }
+    let mut dropped: HashSet<String> = HashSet::new();
+    for p in &mut ir.model.pcurves {
+        let nurbs = match &p.geometry {
+            PcurveGeometry::Nurbs { .. } => continue,
+            PcurveGeometry::Line(line) => ranges.get(p.id.as_str()).copied().flatten().filter(|[a, b]| a < b).and_then(|[a, b]| {
+                let (o, d) = (line.origin().as_raw(), line.direction().as_raw());
+                let at = |t: f64| Point2::new(o.u + t * d.u, o.v + t * d.v);
+                let poles = PcurveNurbsPoles::Polynomial { points: vec![at(a), at(b)] };
+                PcurveNurbs::new(1, vec![a, a, b, b], poles, false).ok()
+            }),
+            _ => None,
+        };
+        match nurbs {
+            Some(nurbs) => p.geometry = PcurveGeometry::Nurbs { nurbs },
+            None => {
+                dropped.insert(p.id.as_str().to_string());
+            }
+        }
+    }
+    if dropped.is_empty() {
+        return;
+    }
+    ir.model.pcurves.retain(|p| !dropped.contains(p.id.as_str()));
+    for c in &mut ir.model.coedges {
+        c.pcurves.retain(|u| !dropped.contains(u.pcurve.as_str()));
     }
 }
 

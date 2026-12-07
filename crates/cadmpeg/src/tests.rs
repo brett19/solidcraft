@@ -77,19 +77,35 @@ fn the_api_names_no_cadmpeg_type_outside_staged() {
     }
 }
 
-/// Until scx's body can be restated as cadmpeg's neutral model, the staged CADIR writer refuses an
-/// exact shape with words naming that (the export writes such a body as its mesh), and adds
-/// nothing to the model.
+/// The staged CADIR writer restates scx's body as CADIR: a box is one solid of six faces, each
+/// face of the body named, and it reads back as the same box (one whole solid, six faces,
+/// 6000 mm³). A second body under the same prefix is refused and adds nothing.
 #[test]
-fn the_staged_writer_refuses_an_exact_shape_for_now() {
-    use cadmpeg_ir::document::Model;
+fn the_staged_writer_writes_a_box_that_reads_back() {
     use solidcraft_values::Vec3;
     let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
     let record = solidcraft_kernel::brep_record(&block).unwrap();
-    let mut model = Model::default();
-    let refused = export_build::write_body(&mut model, &record, "solidcraft:part-1", Some("box")).err().unwrap();
-    assert_eq!(refused, export_build::NOT_WRITTEN);
-    assert_eq!(model, Model::default());
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let w = export_build::write_body(&mut ir.model, &record, "solidcraft:part-1", Some("box")).unwrap();
+    assert_eq!(w.body.as_str(), "solidcraft:part-1:body#0");
+    assert_eq!(w.faces.iter().flatten().count(), 6);
+    assert_eq!((ir.model.bodies.len(), ir.model.faces.len(), ir.model.edges.len(), ir.model.vertices.len()), (1, 6, 12, 8));
+    assert_eq!(ir.model.bodies[0].kind, cadmpeg_ir::topology::BodyKind::Solid);
+    assert!(w.tolerance > 0.0);
+    let before = ir.model.clone();
+    assert!(export_build::write_body(&mut ir.model, &record, "solidcraft:part-1", None).is_err());
+    assert_eq!(ir.model, before);
+    ir.finalize();
+    let (imported, warnings) = by_records(&ir);
+    let imported = imported.unwrap();
+    let got = built(&imported);
+    assert_eq!(got.len(), 1, "{warnings:?}");
+    let (whole, faces, volume, bbox) = got[0];
+    assert!(whole && faces == 6, "{got:?}");
+    assert!((volume - 6000.0).abs() < 1e-6 * 6000.0, "{volume}");
+    for (g, want) in bbox.iter().zip([0.0, 0.0, 0.0, 10.0, 20.0, 30.0]) {
+        assert!((g - want).abs() < 1e-6, "{bbox:?}");
+    }
 }
 
 #[test]

@@ -71,6 +71,7 @@ const RHINO: Writes = Writes {
     planar_pcurves: false,
     named_bodies: false,
     stated_pcurves: false,
+    nurbs_pcurves: false,
     solid_names: true,
     admit: Some(rhino_admits),
 };
@@ -96,6 +97,7 @@ const STEP: Writes = Writes {
     planar_pcurves: true,
     named_bodies: false,
     stated_pcurves: false,
+    nurbs_pcurves: false,
     solid_names: false,
     admit: None,
 };
@@ -115,6 +117,7 @@ const IGES: Writes = Writes {
     planar_pcurves: true,
     named_bodies: false,
     stated_pcurves: true,
+    nurbs_pcurves: true,
     solid_names: true,
     admit: None,
 };
