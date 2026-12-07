@@ -14,8 +14,8 @@ Short form of `solidcore/docs/layers.md`. Every job lives in one layer; two impl
 3. **Is it state, selection, commands, settings, history or UI?** Then it is SolidCraft (`crates/`, `apps/`), which computes no geometry.
 
 ## What SolidCraft may use
-- `solidcore-ops` (modelling), `solidcore-tess` (display meshes, polylines) and `solidcore-record` (geometry as data), from the adapter `crates/kernel` only. `cargo xtask layers` enforces it: the public API is xtask/solidcore-public.txt, and the exemption lists (xtask/solidcore-seam.txt, kernel-adapter.txt, solidcore-paths.txt) only shrink. It also keeps solidcore/ self-contained (no `solidcraft-*` dependency; CI builds solidcore/ alone).
-- Before writing STEP, meshing, intersections or frames, look for solidcore's: a second implementation is flagged.
+- scx's base crates (`SCX_BASE` in xtask/src/layers.rs, scx's layers.txt `[base]`) from any crate; every other scx crate from the adapter `crates/kernel` only. `cargo xtask layers` enforces it: xtask/scx-base.txt lists today's other uses and only shrinks. No crate depends on solidcore (still vendored for `cad-values`, and kept self-contained: no `solidcraft-*` dependency).
+- Before writing STEP, meshing, intersections or frames, look for scx's: a second implementation is flagged.
 
 ## Lists that only shrink
 - `xtask/mesh-decisions/`: model decisions made from a mesh, one file each (`cargo xtask mesh-decisions`).

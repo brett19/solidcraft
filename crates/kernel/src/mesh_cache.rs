@@ -410,3 +410,112 @@ impl Body {
         self.ids().map_or_else(Vec::new, |ids| numbers(&ids.edges, |e| e.index()))
     }
 }
+
+/// `body`'s display mesh from its own kernel's triangles ([`HeldBody::tessellate`]) when another
+/// kernel (not scx) holds it, so it is drawn and picked without being handed to scx. `None` when
+/// scx holds it, it is a mesh body, or its kernel gives no triangles: it is then meshed by scx.
+///
+/// Faces and edges come in the body's indices. A kernel that gives no topology numbers them so
+/// already; one that does names them by its ids, renamed through the handover's maps (scx's
+/// order is the body's), which then takes the body over to get them. The seam, smooth and sharp
+/// flags are the kernel's, none where it gives none.
+///
+/// [`HeldBody::tessellate`]: solidcraft_kernel_api::HeldBody::tessellate
+pub(crate) fn held_mesh(body: &Body, t: &MeshTolerance) -> Option<Result<Mesh>> {
+    let (held, given) = held_triangles(body, t)?;
+    Some(given.and_then(|m| of_held_mesh(body, held, m)))
+}
+
+/// The triangles another kernel (not scx) gives of `body` at `t`, as it gives them; `None` as
+/// [`held_mesh`] gives none.
+pub(crate) fn held_triangles<'a>(body: &'a Body, t: &MeshTolerance) -> Option<(&'a dyn solidcraft_kernel_api::HeldBody, Result<solidcraft_kernel_api::HeldMesh>)> {
+    let held = body.held_body()?;
+    if held.as_any().downcast_ref::<crate::scx::ScxBody>().is_some() {
+        return None;
+    }
+    Some((held, held.tessellate(t.chord, t.angle)?.map_err(KernelError::from)))
+}
+
+fn of_held_mesh(body: &Body, held: &dyn solidcraft_kernel_api::HeldBody, m: solidcraft_kernel_api::HeldMesh) -> Result<Mesh> {
+    let bad = |what: String| KernelError::Invalid(format!("{} kernel's mesh: {what}", held.backend().0));
+    let n = m.positions.len();
+    if m.normals.len() != n || m.tri_face.len() != m.triangles.len() || m.edge_faces.len() != m.edges.len() {
+        return Err(bad("its normals, faces or edge faces do not match its points, triangles or edges".into()));
+    }
+    if m.triangles.iter().flatten().any(|&i| i as usize >= n) {
+        return Err(bad("a triangle past its points".into()));
+    }
+    for (what, flags) in [("seam", &m.seams), ("smooth", &m.smooth), ("sharp", &m.sharp)] {
+        if !flags.is_empty() && flags.len() != m.edges.len() {
+            return Err(bad(format!("{} {what} flags for {} edges", flags.len(), m.edges.len())));
+        }
+    }
+    let ids = !m.edge_ids.is_empty() || held.topology().is_some();
+    // Each face and edge of the mesh as the body's index, and where each edge goes.
+    let (face_index, edge_slot, edge_count): (std::collections::HashMap<u64, u32>, Vec<usize>, usize) = if ids {
+        if m.edge_ids.len() != m.edges.len() {
+            return Err(bad(format!("{} edge ids for {} edges", m.edge_ids.len(), m.edges.len())));
+        }
+        let taken = body.handed_over(held)?;
+        let scx = taken.body.ids();
+        let one = |what: &str, id: u64, found: Vec<usize>| match found.as_slice() {
+            [i] => u32::try_from(*i).map_err(|_| bad(format!("{what} {id}: too many"))),
+            _ => Err(bad(format!("{what} {id} became {} faces or edges in scx's form", found.len()))),
+        };
+        let mut faces = std::collections::HashMap::new();
+        for &f in m.tri_face.iter().chain(m.edge_faces.iter().flatten()) {
+            if faces.contains_key(&f) {
+                continue;
+            }
+            let found = taken.faces.iter().filter(|(k, _)| *k == f).filter_map(|(_, s)| scx.face_index(*s)).collect();
+            faces.insert(f, one("face", f, found)?);
+        }
+        let mut slots = Vec::with_capacity(m.edges.len());
+        for &e in &m.edge_ids {
+            let found = taken.edges.iter().filter(|(k, _)| *k == e).filter_map(|(_, s)| scx.edge_index(*s)).collect();
+            slots.push(one("edge", e, found)? as usize);
+        }
+        (faces, slots, scx.edges.len())
+    } else {
+        let (faces, edges) = held.counts().map_or((None, None), |(f, e)| (Some(f), Some(e)));
+        if let Some(e) = edges
+            && e != m.edges.len()
+        {
+            return Err(bad(format!("{} edges where the body has {e}", m.edges.len())));
+        }
+        let mut index = std::collections::HashMap::new();
+        for &f in m.tri_face.iter().chain(m.edge_faces.iter().flatten()) {
+            let i = u32::try_from(f).ok().filter(|&i| i != NO_NUMBER && faces.is_none_or(|n| (i as usize) < n));
+            index.insert(f, i.ok_or_else(|| bad(format!("face {f}, where the body has {}", faces.map_or("fewer".into(), |n| n.to_string()))))?);
+        }
+        (index, (0..m.edges.len()).collect(), m.edges.len())
+    };
+    let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+    let mut out = Mesh { positions: m.positions.iter().copied().map(v).collect(), normals: m.normals.iter().copied().map(v).collect(), ..Mesh::default() };
+    for (tri, f) in m.triangles.iter().zip(&m.tri_face) {
+        out.push_triangle(*tri, face_index.get(f).copied().ok_or_else(|| bad(format!("face {f}")))?);
+    }
+    // Edges in the body's order; one the kernel did not draw has no points and no faces.
+    out.edges = vec![Vec::new(); edge_count];
+    out.edge_faces = vec![Vec::new(); edge_count];
+    let flags = |given: &[bool]| if given.is_empty() { Vec::new() } else { vec![false; edge_count] };
+    let (mut seams, mut smooth, mut sharp) = (flags(&m.seams), flags(&m.smooth), flags(&m.sharp));
+    for (k, &slot) in edge_slot.iter().enumerate() {
+        let (Some(points), Some(faces)) = (out.edges.get_mut(slot), m.edge_faces.get(k)) else { return Err(bad(format!("edge {k}"))) };
+        if !points.is_empty() {
+            return Err(bad(format!("two polylines for edge {slot}")));
+        }
+        *points = m.edges[k].iter().copied().map(v).collect();
+        let mut faces: Vec<u32> = faces.iter().filter_map(|f| face_index.get(f).copied()).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        out.edge_faces[slot] = faces;
+        for (to, from) in [(&mut seams, &m.seams), (&mut smooth, &m.smooth), (&mut sharp, &m.sharp)] {
+            if let (Some(to), Some(&from)) = (to.get_mut(slot), from.get(k)) {
+                *to = from;
+            }
+        }
+    }
+    (out.seams, out.smooth_edges, out.sharp_edges) = (seams, smooth, sharp);
+    Ok(out)
+}

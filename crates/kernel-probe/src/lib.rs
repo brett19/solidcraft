@@ -21,7 +21,7 @@ use solidcraft_kernel_api::{Plane, Region2, Seg2, Vec3};
 use solidcraft_kernel_api::{
     BackendError, BackendId, BoolOp, ClassifiedPoint, ExtrudeSides, FaceHit, HeldBody, HeldCurve, HeldCurveKind,
     HeldEdge, HeldFace, HeldHistory, HeldKernel, HeldLoop, HeldMass, HeldMesh, HeldPlane, HeldRegion, HeldShell, HeldSplitTool, HeldSurface,
-    HeldTopology, Primitive, StoredBody, UnitNormal, Validity,
+    HeldTopology, NeutralBody, Primitive, StoredBody, UnitNormal, Validity,
 };
 
 /// The probe kernel's name.
@@ -135,6 +135,76 @@ impl ProbeBox {
     }
 }
 
+impl ProbeBox {
+    /// The box in scx's neutral model: each face, edge and vertex named by the probe's own id.
+    fn neutral(&self) -> Result<NeutralBody, BackendError> {
+        use solidcraft_kernel_api::handover::neutral as n;
+        let all = edges();
+        let face = |f: usize| format!("f{}", face_id(f));
+        let edge = |e: usize| format!("e{}", edge_id(e));
+        let vertex = |v: usize| format!("v{}", vertex_id(v));
+        let mut model = n::Model {
+            units: n::LengthUnit::Millimetre,
+            tolerance: Some(TOLERANCE),
+            bodies: vec![n::Body { id: "b".into(), name: None, kind: n::BodyKind::Solid, regions: vec!["r".into()], placement: None }],
+            regions: vec![n::Region { id: "r".into(), body: "b".into(), shells: vec!["s".into()] }],
+            shells: vec![n::Shell { id: "s".into(), region: "r".into(), faces: (0..6).map(face).collect(), wire_edges: Vec::new(), free_vertices: Vec::new() }],
+            faces: Vec::new(),
+            loops: Vec::new(),
+            coedges: Vec::new(),
+            edges: Vec::new(),
+            vertices: (0..8).map(|v| n::Vertex { id: vertex(v), point: self.corner(v), tolerance: Some(TOLERANCE) }).collect(),
+            curves: Vec::new(),
+            surfaces: Vec::new(),
+        };
+        for (e, &[p, q]) in all.iter().enumerate() {
+            let (a, b) = (self.corner(p), self.corner(q));
+            let d = sub(b, a);
+            let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let direction = unit(d).ok_or_else(|| BackendError::Invalid(format!("edge {} has no length", edge_id(e))))?;
+            let curve = format!("k{}", edge_id(e));
+            model.curves.push(n::Curve { id: curve.clone(), carrier: n::CurveCarrier::Line { origin: a, direction } });
+            model.edges.push(n::Edge {
+                id: edge(e),
+                carrier: n::EdgeCarrier::Bounded { curve, interval: [0.0, length] },
+                start: vertex(p),
+                end: vertex(q),
+                tolerance: Some(TOLERANCE),
+            });
+        }
+        for f in 0..6 {
+            let (origin, x, y) = self.plane(f);
+            let normal = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+            let (surface, lp) = (format!("p{}", face_id(f)), format!("l{}", face_id(f)));
+            model.surfaces.push(n::Surface { id: surface.clone(), carrier: n::SurfaceCarrier::Plane { frame: n::Frame { origin, axis: normal, x } } });
+            let c = face_corners(f);
+            let mut ring = Vec::with_capacity(4);
+            for k in 0..4 {
+                let (p, q) = (c[k], c[(k + 1) % 4]);
+                let e = all.iter().position(|e| *e == [p, q] || *e == [q, p]).ok_or_else(|| BackendError::Failed("a face side with no edge".into()))?;
+                let id = format!("c{}_{k}", face_id(f));
+                let sense = if all.get(e).is_some_and(|x| x[0] == p) { n::Sense::Forward } else { n::Sense::Reversed };
+                model.coedges.push(n::Coedge { id: id.clone(), owner_loop: lp.clone(), edge: edge(e), sense, pcurve: None });
+                ring.push(id);
+            }
+            model.loops.push(n::Loop { id: lp.clone(), face: face(f), boundary: n::Boundary::Ring(ring) });
+            model.faces.push(n::Face {
+                id: face(f),
+                shell: "s".into(),
+                surface,
+                sense: n::Sense::Forward,
+                loops: n::FaceLoops::Classified { outer: lp, inner: Vec::new() },
+                tolerance: Some(TOLERANCE),
+            });
+        }
+        Ok(NeutralBody {
+            model,
+            faces: (0..6).map(|f| (face_id(f), face(f))).collect(),
+            edges: (0..12).map(|e| (edge_id(e), edge(e))).collect(),
+        })
+    }
+}
+
 /// A straight edge of a probe box, on its own parameter from 0 at its start to 1 at its end.
 #[derive(Debug)]
 struct ProbeLine {
@@ -233,6 +303,10 @@ impl HeldBody for ProbeBox {
             return Some(Err(BackendError::Invalid(format!("no edge {edge}"))));
         };
         Some(Ok(Box::new(ProbeLine { start: self.corner(p), end: self.corner(q) })))
+    }
+
+    fn to_neutral(&self) -> Option<Result<NeutralBody, BackendError>> {
+        Some(self.neutral())
     }
 
     fn store(&self) -> Option<Result<StoredBody, BackendError>> {

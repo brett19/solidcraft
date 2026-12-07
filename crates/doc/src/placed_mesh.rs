@@ -397,7 +397,8 @@ mod tests {
     /// when it was set up, handed to scx (an scx box) only if asked.
     #[derive(Debug)]
     struct HeldBox {
-        brep: scx_brep::Brep,
+        /// The scx box it hands over, through scx's own neutral model.
+        solid: Body,
         mesh: kernel::api::HeldMesh,
         bounds: [[f64; 3]; 2],
         counts: (usize, usize),
@@ -407,10 +408,8 @@ mod tests {
         fn backend(&self) -> kernel::api::BackendId {
             kernel::api::BackendId("held box")
         }
-        fn to_scx(&self) -> Option<Result<kernel::api::ScxTakeover, kernel::api::BackendError>> {
-            let faces = self.brep.faces().enumerate().map(|(i, f)| (i as u64, f.id())).collect();
-            let edges = self.brep.edges().enumerate().map(|(i, e)| (i as u64, e.id())).collect();
-            Some(Ok(kernel::api::ScxTakeover { body: self.brep.clone(), faces, edges }))
+        fn to_neutral(&self) -> Option<Result<kernel::api::NeutralBody, kernel::api::BackendError>> {
+            self.solid.held_body()?.to_neutral()
         }
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -445,7 +444,7 @@ mod tests {
             ..Default::default()
         };
         let counts = (solid.face_count(), solid.edge_count());
-        Body::held(Arc::new(HeldBox { brep: solid.scx().unwrap().clone(), mesh, bounds: [[0.0; 3], p(hi)], counts }))
+        Body::held(Arc::new(HeldBox { solid: solid.clone(), mesh, bounds: [[0.0; 3], p(hi)], counts }))
     }
 
     /// A body another kernel holds is drawn and picked as a window draws and picks a body: its

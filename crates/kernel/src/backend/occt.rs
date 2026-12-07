@@ -1,7 +1,7 @@
 //! PARKED: not built. This adapter implemented the record-based `Backend`/`Modelling` traits,
 //! which are gone; it crossed bodies as solidcore STEP. No `mod` line includes it, so the
 //! `backend-occt` feature builds nothing. Porting it means implementing `HeldKernel`/`HeldBody`
-//! for OCCT shapes (with `to_scx` through scx's STEP reader).
+//! for OCCT shapes (handing bodies over with `to_step`/`from_step`, `kernel_api::handover`).
 //!
 //! Open CASCADE (OCCT)'s adapter to SolidCraft's kernel interface: an opt-in experiment that
 //! shows the interface fits a second kernel (`docs/kernel-support.md`). Only builds with the

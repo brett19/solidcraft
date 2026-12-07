@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod gaps;
+pub mod handover;
 pub(crate) mod history;
 pub(crate) mod ops;
 pub(crate) mod picks;
@@ -146,6 +147,14 @@ impl HeldBody for ScxBody {
 
     fn topology(&self) -> Option<Result<HeldTopology, BackendError>> {
         Some(queries::topology(self))
+    }
+
+    fn to_neutral(&self) -> Option<Result<solidcraft_kernel_api::NeutralBody, BackendError>> {
+        Some(handover::to_neutral(self))
+    }
+
+    fn to_step(&self) -> Option<Result<solidcraft_kernel_api::StepBody, BackendError>> {
+        Some(handover::to_step(self))
     }
 
     fn history(&self) -> Option<Result<HeldHistory, BackendError>> {
@@ -355,6 +364,14 @@ impl HeldKernel for ScxKernel {
         BackendId(NAME)
     }
 
+    fn from_neutral(&self, body: &solidcraft_kernel_api::NeutralBody) -> Option<Result<solidcraft_kernel_api::HandedOver, BackendError>> {
+        Some(handover::from_neutral(body).map(handover::handed_over))
+    }
+
+    fn from_step(&self, body: &solidcraft_kernel_api::StepBody) -> Option<Result<solidcraft_kernel_api::HandedOver, BackendError>> {
+        Some(handover::from_step(body).map(handover::handed_over))
+    }
+
     fn primitive(&self, p: &Primitive) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         // Each face with the role SolidCraft's construction gives it: a box is its base rectangle
         // (sides -y, +x, +y, -x) extruded, a cylinder its base circle extruded, a sphere a half
@@ -422,27 +439,22 @@ impl HeldKernel for ScxKernel {
     fn boolean(&self, a: &dyn HeldBody, b: &dyn HeldBody, op: BoolOp) -> Option<Result<Option<Arc<dyn HeldBody>>, BackendError>> {
         Some((|| {
             let (a, b) = (ours(a)?, ours(b)?);
-            let sheet = |x: &ScxBody| !x.body.regions().any(|r| r.is_solid());
-            // scx's Boolean is regularised and drops a sheet's faces: a sheet cut by or
-            // intersected with a solid keeps its pieces outside or inside the solid.
-            let keep_in = match (op, sheet(a), sheet(b)) {
-                (BoolOp::Intersect, true, false) => Some(scx_boolean::Membership::B),
-                (BoolOp::Intersect, false, true) => Some(scx_boolean::Membership::A),
-                (BoolOp::Cut, true, false) => Some(scx_boolean::Membership::NONE),
-                _ => None,
+            let op = match op {
+                BoolOp::Union => scx_boolean::BooleanOp::Union,
+                BoolOp::Cut => scx_boolean::BooleanOp::Subtract,
+                BoolOp::Intersect => scx_boolean::BooleanOp::Intersect,
             };
-            let done = if let Some(cell) = keep_in {
-                let pieces = move |x: scx_boolean::Membership, y: scx_boolean::Membership| x == cell && y == cell;
-                let rule = scx_boolean::Rule { solid: &|_: scx_boolean::Membership| false, faces: scx_boolean::Faces::Where(&pieces) };
-                with_cx(|cx| scx_boolean::combine(&a.body, &b.body, &rule, cx)).map_err(|e| failed("boolean", e))?
-            } else {
-                let op = match op {
-                    BoolOp::Union => scx_boolean::BooleanOp::Union,
-                    BoolOp::Cut => scx_boolean::BooleanOp::Subtract,
-                    BoolOp::Intersect => scx_boolean::BooleanOp::Intersect,
-                };
-                with_cx(|cx| scx_boolean::boolean(&a.body, &b.body, op, cx)).map_err(|e| failed("boolean", e))?
-            };
+            let done = match (pure_sheet(&a.body), pure_sheet(&b.body)) {
+                (false, false) => with_cx(|cx| scx_boolean::boolean(&a.body, &b.body, op, cx)),
+                // Two sheets meet in curves: their intersection has no faces.
+                (true, true) if op == scx_boolean::BooleanOp::Intersect => return Ok(None),
+                (sa, sb) => {
+                    let (solid, faces) = sheet_rule(op, sa, sb);
+                    let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };
+                    with_cx(|cx| scx_boolean::combine(&a.body, &b.body, &rule, cx))
+                }
+            }
+            .map_err(|e| failed("boolean", e))?;
             if done.body.faces().len() == 0 {
                 return Ok(None);
             }
@@ -696,6 +708,43 @@ pub fn scx_of(body: &dyn HeldBody) -> Option<&scx_brep::Brep> {
 #[doc(hidden)]
 pub fn boolean_scx(a: &scx_brep::Brep, b: &scx_brep::Brep) -> Result<scx_brep::Brep, BackendError> {
     with_cx(|cx| scx_boolean::boolean(a, b, scx_boolean::BooleanOp::Subtract, cx)).map(|d| d.body).map_err(|e| failed("boolean", e))
+}
+
+/// A body of sheets only: some face, and no solid region.
+fn pure_sheet(b: &scx_brep::Brep) -> bool {
+    b.faces().len() > 0 && !b.regions().any(scx_brep::Region::is_solid)
+}
+
+type CellTest = Box<dyn Fn(scx_boolean::Membership) -> bool>;
+type FaceTest = Box<dyn Fn(scx_boolean::Membership, scx_boolean::Membership) -> bool>;
+
+/// The cells and faces a boolean with a sheet operand keeps (`sa`, `sb`: which operand is a
+/// sheet), as solidcore's non-manifold boolean kept them: an operand's face stays where it
+/// lies in the other's void (union), in its solid (intersection), or, for a cut, `a`'s faces
+/// in `b`'s void and `b`'s in `a`'s solid. A sheet bounds no volume, so only the solid
+/// operand's bit decides; a sheet's own bit (on one side of its pieces) is ignored.
+fn sheet_rule(op: scx_boolean::BooleanOp, sa: bool, sb: bool) -> (CellTest, FaceTest) {
+    use scx_boolean::{BooleanOp, Membership};
+    let never: CellTest = Box::new(|_| false);
+    if sa && sb {
+        // Union keeps both sheets; a cut keeps `a`'s pieces, the faces with no operand on
+        // either side (a piece of `b` has `b` on one side).
+        return match op {
+            BooleanOp::Union => (never, Box::new(|_, _| true)),
+            _ => (never, Box::new(|m: Membership, o: Membership| m == o)),
+        };
+    }
+    let s = usize::from(sa); // the solid operand
+    let inside: FaceTest = Box::new(move |m, o| m.contains(s) && o.contains(s));
+    let outside: FaceTest = Box::new(move |m, o| !m.contains(s) && !o.contains(s));
+    match op {
+        BooleanOp::Intersect => (never, inside),
+        BooleanOp::Union => (Box::new(move |m| m.contains(s)), outside),
+        // A sheet less a solid: the sheet outside it.
+        BooleanOp::Subtract if sa => (never, outside),
+        // A solid less a sheet: the solid, the sheet inside it kept as walls.
+        BooleanOp::Subtract => (Box::new(move |m| m.contains(s)), inside),
+    }
 }
 
 /// For measurement: the kind of each face's surface of the scx body a held body is.

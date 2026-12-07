@@ -1,7 +1,7 @@
 //! `cargo xtask fmt`: rustfmt over the files `cargo fmt --all` formats, a few at a time.
 //!
 //! `cargo fmt --all` hands the root file of every target of the workspace and of its local path
-//! dependencies (solidcore's crates) to one `rustfmt` process per edition. Here that is several
+//! dependencies to one `rustfmt` process per edition. Here that is several
 //! hundred paths, and Windows starts no process whose command line is longer than 32,767
 //! characters: `The filename or extension is too long. (os error 206)`, before any file is read.
 //! Naming packages (`cargo fmt -p`) does not help, since one package's test files alone can be
@@ -9,7 +9,9 @@
 //!
 //! So this collects the same files the way `cargo fmt --all` does (`cargo metadata --no-deps`,
 //! then the manifest of each path dependency) and runs `rustfmt` on as many at a time as fit,
-//! on every platform.
+//! on every platform. Unlike `cargo fmt --all` it leaves path dependencies outside the
+//! repository alone: scx's crates are a sibling checkout (`../scx`), another repository with
+//! its own formatting, which this must neither rewrite nor fail on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -31,8 +33,11 @@ pub type Roots = BTreeMap<String, BTreeSet<PathBuf>>;
 /// Formats the workspace and its path dependencies, or with `check` only reports what is not
 /// formatted. Every run is made, so one failure does not hide the others.
 pub fn run(root: &Path, check: bool) -> Result<(), String> {
+    let inside = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let roots = roots(&root.join("Cargo.toml"), &mut |manifest| {
-        if !manifest.exists() {
+        // A path dependency outside the repository (scx's sibling checkout) is not ours to format.
+        let within = manifest.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&inside));
+        if !manifest.exists() || !within {
             return Ok(None);
         }
         let mut c = crate::cargo();

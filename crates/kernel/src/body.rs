@@ -10,7 +10,6 @@ use scx_num::units::Length;
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
 
 use crate::history::BodyHistory;
-use crate::scx::gaps::{Gap, unported};
 use crate::{EdgeOnFace, KernelError, OpenStretch, Result, SideEdges};
 
 #[path = "planar_regularize.rs"]
@@ -31,9 +30,9 @@ pub(crate) mod shell_groups;
 pub struct Body {
     /// The body as its kernel holds it. `None` for a mesh body.
     pub(crate) held: Option<std::sync::Arc<dyn HeldBody>>,
-    /// The scx body another kernel's body hands over ([`HeldBody::to_scx`]), taken on first use
-    /// by [`Body::scx_held`] and shared by clones.
-    pub(crate) taken: std::sync::Arc<std::sync::OnceLock<std::result::Result<Taken, Option<String>>>>,
+    /// The scx body another kernel's body hands over ([`crate::scx::handover::take`]), taken on
+    /// first use by [`Body::scx_held`] and shared by clones.
+    pub(crate) taken: std::sync::Arc<std::sync::OnceLock<std::result::Result<Taken, solidcraft_kernel_api::BackendError>>>,
     /// Bounding-box diagonal, measured when the body was made; 0 means "not measured". Every
     /// kernel tolerance is a fraction of it.
     pub(crate) size: f64,
@@ -90,7 +89,11 @@ impl Body {
         // The size from scx's own box (each entity grown by its accuracy): cheap, and what the
         // tolerances scale with. The tight box is measured when asked ([`Body::exact_bounds`]).
         let scx = held.as_deref().and_then(|h| h.as_any().downcast_ref::<crate::scx::ScxBody>());
-        let size = scx.and_then(|b| b.brep().bounding_box()).map_or(0.0, |e| (e.max() - e.min()).length());
+        let size = match scx {
+            Some(b) => b.brep().bounding_box().map_or(0.0, |e| (e.max() - e.min()).length()),
+            // Another kernel's body: the box its kernel gives, so its size needs no handover.
+            None => held.as_deref().and_then(HeldBody::bounds).map_or(0.0, |[lo, hi]| Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length()),
+        };
         Body {
             held,
             taken: std::sync::Arc::default(),
@@ -148,8 +151,9 @@ impl Body {
         self.held.as_deref()
     }
 
-    /// The body as scx holds it, for kernel code that calls scx directly. A mesh body, or a body
-    /// another kernel holds (a test kernel), is refused as unported: there is no fallback.
+    /// The body as scx holds it, for kernel code that calls scx directly. A mesh body is refused.
+    /// A body another kernel holds is handed over to scx through the neutral model, else STEP
+    /// ([`crate::scx::handover::take`]), and refused as unsupported when it gives neither.
     pub fn scx(&self) -> Result<&scx_brep::Brep> {
         self.scx_held().map(crate::scx::ScxBody::brep)
     }
@@ -161,20 +165,17 @@ impl Body {
         if let Some(b) = held.as_any().downcast_ref::<crate::scx::ScxBody>() {
             return Ok(b);
         }
-        let taken = self.taken.get_or_init(|| match held.to_scx() {
-            Some(Ok(t)) => Ok(Taken { body: crate::scx::ScxBody::hold(t.body), faces: t.faces, edges: t.edges }),
-            Some(Err(e)) => Err(Some(e.to_string())),
-            None => Err(None),
-        });
-        match taken {
-            Ok(t) => Ok(&t.body),
-            Err(Some(e)) => Err(KernelError::Failed(e.clone())),
-            Err(None) => Err(unported(Gap::Queries, format!("kernel code that calls scx directly, on a body {} holds", held.backend().0)).into()),
-        }
+        Ok(&self.handed_over(held)?.body)
+    }
+
+    /// `held` (this body's, another kernel's) taken over by scx through the neutral model or
+    /// STEP, once, shared by clones.
+    pub(crate) fn handed_over(&self, held: &dyn HeldBody) -> std::result::Result<&Taken, solidcraft_kernel_api::BackendError> {
+        self.taken.get_or_init(|| crate::scx::handover::take(held)).as_ref().map_err(Clone::clone)
     }
 
     /// The scx body another kernel's body handed over, with its kernel's ids of the faces and
-    /// edges ([`HeldBody::to_scx`]), once [`Body::scx_held`] has taken it.
+    /// edges ([`crate::scx::handover::take`]), once [`Body::scx_held`] has taken it.
     pub fn taken(&self) -> Option<&Taken> {
         self.taken.get().and_then(|t| t.as_ref().ok())
     }
@@ -221,15 +222,38 @@ impl Body {
     }
 }
 
-/// The scx body another kernel's body handed over ([`HeldBody::to_scx`]).
-#[derive(Debug)]
-pub struct Taken {
-    /// The scx body.
-    pub body: crate::scx::ScxBody,
-    /// The other kernel's id of each face, with its scx face.
-    pub faces: Vec<(u64, FaceId)>,
-    /// The other kernel's id of each edge, with its scx edge.
-    pub edges: Vec<(u64, EdgeId)>,
+/// The scx body another kernel's body handed over, with its ids mapped.
+pub use crate::scx::handover::Received as Taken;
+
+/// `given` (another kernel's history, in its ids) in the ids of `taken`'s scx form (face and edge
+/// indices). Each of its faces and edges must have become exactly one: a split one would need its
+/// origins shared, which is not guessed.
+fn foreign_history(given: &solidcraft_kernel_api::HeldHistory, taken: &Taken) -> Result<solidcraft_kernel_api::HeldHistory> {
+    let ids = taken.body.ids();
+    let one = |what: &str, id: u64, found: Vec<usize>| -> Result<u64> {
+        match found.as_slice() {
+            [i] => Ok(*i as u64),
+            [] => Err(KernelError::Failed(format!("handed over: {what} {id} of the history has no counterpart"))),
+            _ => Err(KernelError::Failed(format!("handed over: {what} {id} of the history became {} {what}s", found.len()))),
+        }
+    };
+    let faces = given
+        .faces
+        .iter()
+        .map(|(id, prov)| {
+            let found = taken.faces.iter().filter(|(o, _)| o == id).filter_map(|(_, f)| ids.face_index(*f)).collect();
+            Ok((one("face", *id, found)?, prov.clone()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let edges = given
+        .edges
+        .iter()
+        .map(|(id, origins)| {
+            let found = taken.edges.iter().filter(|(o, _)| o == id).filter_map(|(_, e)| ids.edge_index(*e)).collect();
+            Ok((one("edge", *id, found)?, origins.clone()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(solidcraft_kernel_api::HeldHistory { operands: given.operands, faces, edges })
 }
 
 /// The work one query of a body may do (scx's budget units): generous, yet bounded.
@@ -784,8 +808,26 @@ impl Body {
     /// ([`Body::with_history`] does that).
     pub fn kernel_history(&self, operands: Option<&[&Body]>) -> Option<Result<crate::history::History>> {
         let _ = operands;
-        let given = self.scx_held().ok()?.history.as_ref()?;
-        Some(crate::topology::history_of_held(given, self.topology()))
+        let held = self.held.as_deref()?;
+        if let Some(b) = held.as_any().downcast_ref::<crate::scx::ScxBody>() {
+            return Some(crate::topology::history_of_held(b.history.as_ref()?, self.topology()));
+        }
+        // Another kernel's history, in its ids: renamed to the faces and edges they became in
+        // scx's form. Asked first, so a body with none is never handed over for it.
+        let given = match held.history()? {
+            Ok(h) => h,
+            Err(e) => return Some(Err(e.into())),
+        };
+        let taken = match self.handed_over(held) {
+            Ok(t) => t,
+            // A body scx cannot take has no indices to name its history in: it reports none.
+            Err(solidcraft_kernel_api::BackendError::Unsupported(why)) => {
+                log::debug!("no history: {why}");
+                return None;
+            }
+            Err(e) => return Some(Err(e.into())),
+        };
+        Some(foreign_history(&given, taken).and_then(|h| crate::topology::history_of_held(&h, self.topology())))
     }
 
     /// The very same body (shared data), not just an equal-looking one. Its history (how an
@@ -1651,6 +1693,10 @@ impl Body {
                 return Ok(placed);
             }
         }
+        // Another kernel's body is drawn from its own kernel's triangles where it gives them.
+        if let Some(made) = crate::mesh_cache::held_mesh(self, t) {
+            return made;
+        }
         match self.memo().filter(|memo| memo.meshes) {
             Some(memo) => {
                 let kept: std::sync::Arc<Mesh> = remembered(&memo.made, t, || self.mesh_of(&*self.mesh_plan_shared_untimed(t)?))?;
@@ -1665,8 +1711,10 @@ impl Body {
 
     /// The memo of this body's meshes or plans, when this body keeps one for its scx body.
     pub(crate) fn memo(&self) -> Option<&MeshMemo> {
+        // No memo, no handover: another kernel's body is not taken over just to look.
+        let memo = self.meshes.as_deref()?;
         let body = self.scx_held().ok()?.shared();
-        self.meshes.as_deref().filter(|m| std::sync::Arc::ptr_eq(&m.body, body))
+        std::sync::Arc::ptr_eq(&memo.body, body).then_some(memo)
     }
 
     /// The plan [`Body::mesh`] evaluates: every face's triangulation in its own parameters, each
@@ -1705,6 +1753,11 @@ impl Body {
     fn mesh_plan_untimed(&self, t: &MeshTolerance) -> Result<scx_tess::TessPlan> {
         if self.is_mesh() {
             return Err(KernelError::Invalid("a mesh body has no surfaces to mesh".into()));
+        }
+        // Another kernel's body that gives its own triangles is drawn from them ([`Body::mesh`]):
+        // it has no plan of scx's surfaces, and none is made from its triangles.
+        if crate::mesh_cache::held_triangles(self, t).is_some() {
+            return Err(KernelError::Invalid("drawn from its own kernel's triangles: no display plan".into()));
         }
         // A placed copy is planned as its original, moved (as `Body::mesh` shows the original's
         // mesh): the part is planned once for every copy.

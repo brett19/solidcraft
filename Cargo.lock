@@ -7478,7 +7478,7 @@ dependencies = [
 name = "solidcraft-kernel-api"
 version = "0.54.0"
 dependencies = [
- "scx-brep",
+ "scx-cadir-model",
  "serde",
  "serde_json",
  "solidcraft-values",

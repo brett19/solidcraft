@@ -610,8 +610,9 @@ pub(crate) mod tests {
         assert_eq!(r["hits"][0]["point_index"], 2, "{r}");
     }
 
-    /// A body another kernel holds, in the box `[0..10, 0..10, 15..25]`, that hands scx nothing:
-    /// every query that reads it through scx (`Body::fire_ray`, measuring) is refused.
+    /// A body another kernel holds, in the box `[0..10, 0..10, 15..25]`, that hands scx nothing
+    /// (neither the neutral model nor STEP): every query that reads it through scx
+    /// (`Body::fire_ray`, measuring) is refused as unsupported.
     #[derive(Debug)]
     struct Unreadable;
 
@@ -634,7 +635,7 @@ pub(crate) mod tests {
     }
 
     /// What a query of [`unreadable_body`] is refused with.
-    pub(crate) const UNREADABLE: &str = "kernel code that calls scx directly";
+    pub(crate) const UNREADABLE: &str = "gives neither the neutral model nor STEP";
 
     pub(crate) fn unreadable_body() -> solidcraft_kernel::Body {
         use solidcraft_values::Vec3;

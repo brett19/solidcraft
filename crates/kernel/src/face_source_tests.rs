@@ -364,9 +364,9 @@ fn hollow_tool_booleans_keep_planar_support_certificates() {
 /// source, but that circle is where the cone meets the block, not a construction split: it stays
 /// an edge. By hand: the block's 6 faces, 12 edges and 8 corners, the top's inner disc with its
 /// circle and the circle's one vertex, the cone's wall with its cut edge, its seam, its rim and
-/// their two vertices: 8 faces, 16 edges, 11 vertices.
+/// their two vertices: 8 faces, 16 edges, 11 vertices. On scx the cone's cut edge is the top's
+/// circle itself (one edge, three faces at it), so one edge and one vertex fewer: 15 and 10.
 #[test]
-#[ignore = "scx gap: NURBS booleans — NURBS geometry is not intersected yet (after a foot)"]
 fn union_with_a_surface_crossing_a_certified_face_keeps_the_circle_it_meets_it_along() {
     use std::f64::consts::TAU;
     let block = crate::box_solid(Vec3::new(-20., -20., 0.), Vec3::new(20., 20., 10.)).unwrap().with_box_certificate(42).unwrap();
@@ -374,7 +374,7 @@ fn union_with_a_surface_crossing_a_certified_face_keeps_the_circle_it_meets_it_a
     let top = Plane::new(Vec3::new(0., 0., 100.), Vec3::X, Vec3::Y).unwrap();
     let cone = crate::loft_sheet(&[(Plane::XY, ring(6.)), (top, ring(10.))]).unwrap();
     let r = crate::boolean(&block, &cone, crate::BoolOp::Union).unwrap().unwrap();
-    assert_eq!((r.shell_count(), r.face_count(), r.edge_count(), r.vertex_count()), (2, 8, 16, 11));
+    assert_eq!((r.shell_count(), r.face_count(), r.edge_count(), r.vertex_count()), (2, 8, 15, 10));
     let top_faces = (0..r.face_count())
         .filter(|i| {
             matches!(
@@ -397,7 +397,7 @@ fn union_with_a_surface_crossing_a_certified_face_keeps_the_circle_it_meets_it_a
             })
             .count()
     };
-    assert_eq!((on(10., 6.4), on(100., 10.)), (2, 1));
+    assert_eq!((on(10., 6.4), on(100., 10.)), (1, 1));
 }
 
 #[test]
