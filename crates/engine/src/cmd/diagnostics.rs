@@ -248,7 +248,12 @@ fn profile(_: &mut Session, p: &Value) -> Result<Value> {
     };
     let trace = match p.get("trace") {
         None | Some(Value::Null) => None,
-        Some(_) => Some(str_(p, "trace").filter(|t| !t.trim().is_empty() && t.len() < 4096).ok_or_else(|| bad(cmd, "`trace` must be a file path"))?),
+        // Absolute only: a relative path would land wherever the process happens to run.
+        Some(_) => Some(
+            str_(p, "trace")
+                .filter(|t| !t.trim().is_empty() && t.len() < 4096 && std::path::Path::new(t).is_absolute())
+                .ok_or_else(|| bad(cmd, "`trace` must be an absolute file path"))?,
+        ),
     };
     let report = solidcraft_profile::report();
     let mut out = crate::schema::diagnostics::ProfileReport::new(&report, top);

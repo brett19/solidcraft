@@ -167,7 +167,8 @@ pub fn step_export_bodies_with_face_names(
     }
     let opts = options(header).naming_faces(names);
     let list: Vec<sw::Body> = prepared.iter().map(written_body).collect();
-    let name = if header.file_name.is_empty() { "Part" } else { header.file_name.as_str() };
+    // The part is named after the file without its .step/.stp ending, as before the port.
+    let name = if header.file_name.is_empty() { "Part" } else { strip_suffix(strip_suffix(&header.file_name, ".step"), ".stp") };
     let written = crate::scx::with_cx(|cx| sw::write_bodies(name, &list, &opts, cx)).map_err(kernel_error)?;
     let by_body = written.faces.into_iter().next().ok_or_else(|| KernelError::Failed("STEP export omitted its product face map".into()))?;
     let mut face_ids = Vec::with_capacity(bodies.len());
@@ -182,6 +183,17 @@ pub fn step_export_bodies_with_face_names(
         face_ids.push(out);
     }
     Ok(StepExport { text: written.text, face_ids })
+}
+
+/// `name` without every trailing `suffix`, compared without regard to ASCII case.
+fn strip_suffix<'a>(mut name: &'a str, suffix: &str) -> &'a str {
+    while let Some(cut) = name.len().checked_sub(suffix.len())
+        && let (Some(head), Some(tail)) = (name.get(..cut), name.get(cut..))
+        && tail.eq_ignore_ascii_case(suffix)
+    {
+        name = head;
+    }
+    name
 }
 
 #[cfg(test)]

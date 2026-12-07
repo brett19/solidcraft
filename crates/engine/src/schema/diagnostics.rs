@@ -176,12 +176,12 @@ fn rows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error>
     }
 }
 
-/// A file path, with the handler's message for anything else.
+/// An absolute file path, with the handler's message for anything else.
 fn path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     match Value::deserialize(d)? {
         Value::Null => Ok(None),
-        Value::String(s) if !s.trim().is_empty() && s.len() < 4096 => Ok(Some(s)),
-        _ => Err(serde::de::Error::custom("must be a file path")),
+        Value::String(s) if !s.trim().is_empty() && s.len() < 4096 && std::path::Path::new(&s).is_absolute() => Ok(Some(s)),
+        _ => Err(serde::de::Error::custom("must be an absolute file path")),
     }
 }
 
@@ -198,7 +198,7 @@ pub struct ProfileParams {
     /// How many rows to return, the most self time first (default 20; 0: all of them).
     #[serde(default, deserialize_with = "rows")]
     pub top: Option<u64>,
-    /// Write the recorded spans here as a Chrome trace-event file (chrome://tracing, Perfetto).
+    /// Write the recorded spans here (an absolute path) as a Chrome trace-event file (chrome://tracing, Perfetto).
     #[serde(default, deserialize_with = "path")]
     pub trace: Option<String>,
 }

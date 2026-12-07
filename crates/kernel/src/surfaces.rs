@@ -511,13 +511,46 @@ pub(crate) fn nearest_face(body: &Body, p: Vec3) -> Result<usize> {
     best.map(|(_, f)| f as usize).ok_or_else(|| invalid("no face there"))
 }
 
-/// Close one rim on an existing support surface. scx has no cap that keeps a support
-/// face's surface over a rim of another body's edges.
+/// The cap closing one free rim of `body` (its edges picked by points on them) on face `face` of
+/// `support`: the support face's surface, kept exactly, bounded by the rim, which may stand off it
+/// by up to `tolerance` (`scx_repair::patch_on_face`). The cap comes back alone, as a surface body
+/// of one face sharing the rim's edges; its history is over the closed body scx made.
 pub fn patch_edges_on_face(body: &Body, at: &[Vec3], support: &Body, face: usize, tolerance: f64) -> Result<Body> {
     body.require_brep("supported cap")?;
     support.require_brep("supported cap")?;
-    let _ = (at, face, tolerance);
-    Err(unported(Gap::CurveSheetTools, "a cap on a support face's surface bounded by another body's free rim").into())
+    if at.is_empty() || at.len() > 4096 || at.iter().any(|p| !p.is_finite()) || !tolerance.is_finite() || !(1e-9..=1.0).contains(&tolerance) {
+        return Err(invalid("a supported cap needs 1..4096 finite edge picks and a bounded tolerance"));
+    }
+    let mut edges = Vec::new();
+    for p in at {
+        let e = match body.nearest_edge(*p, (body.size() * 1e-4).max(1e-6))? {
+            Some((e, d)) if d <= tolerance.max(body.size() * 1e-4) => e,
+            _ => return Err(invalid("the supported cap pick is not on a free edge")),
+        };
+        if !edges.contains(&e) {
+            edges.push(e);
+        }
+    }
+    let held = body.scx_held()?;
+    let under = support.scx_held()?;
+    let ids = edges.iter().map(|e| body.edge_id(*e)).collect::<Result<Vec<_>>>()?;
+    let on = support.face_id(face)?;
+    let done = with_cx(|cx| scx_repair::patch_on_face(held.brep(), &ids, under.brep(), on, Length::from_mm(tolerance), cx))
+        .map_err(|e| invalid(format!("cannot cap the rim on the support face: {e}")))?;
+    let closed = Body::held(crate::scx::made(done.done.body, &done.done.changes, &[held]).map_err(KernelError::from)?);
+    // The cap is the one face not from `body`.
+    let history = closed.history().ok_or_else(|| invalid("the capped body has no history"))?;
+    let caps: Vec<usize> = history
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, .. })))
+        .map(|(k, _)| k)
+        .collect();
+    match caps.as_slice() {
+        [cap] => taken(&closed, &[(*cap, false)]),
+        _ => Err(invalid(format!("the capped body has {} new faces, not one", caps.len()))),
+    }
 }
 
 /// The faces picked by points on them (each once, in the order picked); every face when no point
@@ -2683,7 +2716,6 @@ mod tests {
     /// either wall then cuts a box it crosses into two closed bodies, each the box's five faces
     /// it reaches and the two walls' pieces, whose volumes add up to the box.
     #[test]
-    #[ignore = "scx gap: Splits — split body by a face of a surface body (smooth-sheet and whole-sheet rules) is not ported"]
     fn loft_sheet_walls_through_three_sections_share_their_seam() {
         let at = |z: f64| Plane::XY.offset(z);
         // y at the ends and at the join, the join's handles to the left and to the right
