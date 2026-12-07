@@ -43,9 +43,9 @@ pub(super) fn identity() -> Value {
 }
 
 /// The cache identity for `kernel`. scx lives outside this repository, so its source is not in
-/// the evaluation digest; its results epoch (`scx_epoch::KEY`) stands for it.
+/// the evaluation digest; its results epoch ([`solidcraft_kernel::scx_epoch`]) stands for it.
 pub(super) fn identity_for_kernel(kernel: &str) -> Value {
-    identity_with_epoch(kernel, &scx_epoch::KEY.to_string())
+    identity_with_epoch(kernel, &solidcraft_kernel::scx_epoch())
 }
 
 /// [`identity_for_kernel`] with the scx key given, so a test can vary it.

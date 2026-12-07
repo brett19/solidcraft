@@ -3,10 +3,6 @@
 # xtask/src/layers.rs, scx's layers.txt [base]), one a line: `<crate path> -> <scx crate>  <reason>`.
 # `cargo xtask layers` (scx_base_check) fails on a use this list does not name, and on a listed use
 # that is gone: remove its line in the same change. Never add a line: ask solidcraft_kernel.
-crates/cadmpeg -> scx-brep  in use when the scx base rule came in; move it behind the kernel
-crates/cadmpeg -> scx-cadir  in use when the scx base rule came in; move it behind the kernel
-crates/cadmpeg -> scx-record  in use when the scx base rule came in; move it behind the kernel
-crates/cadmpeg -> scx-step  in use when the scx base rule came in; move it behind the kernel
 crates/doc -> scx-bodyq  in use when the scx base rule came in; move it behind the kernel
 crates/doc -> scx-brep  in use when the scx base rule came in; move it behind the kernel
 crates/doc -> scx-drawing  in use when the scx base rule came in; move it behind the kernel
@@ -18,10 +14,6 @@ crates/engine -> scx-brep  in use when the scx base rule came in; move it behind
 crates/engine -> scx-mass  in use when the scx base rule came in; move it behind the kernel
 crates/engine -> scx-planar  in use when the scx base rule came in; move it behind the kernel
 crates/engine -> scx-record  in use when the scx base rule came in; move it behind the kernel
-crates/exchange -> scx-brep  in use when the scx base rule came in; move it behind the kernel
-crates/exchange -> scx-record  in use when the scx base rule came in; move it behind the kernel
-crates/io -> scx-epoch  in use when the scx base rule came in; move it behind the kernel
-crates/io -> scx-planar  in use when the scx base rule came in; move it behind the kernel
 crates/ui-egui -> scx-bodyq  in use when the scx base rule came in; move it behind the kernel
 crates/ui-egui -> scx-brep  in use when the scx base rule came in; move it behind the kernel
 crates/ui-egui -> scx-forms  in use when the scx base rule came in; move it behind the kernel

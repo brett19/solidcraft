@@ -15,12 +15,9 @@ solidcraft-geom = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-values = { workspace = true }
 solidcraft-profile = { workspace = true }
-# CADIR restated as scx's neutral model and read into scx bodies, kept as scx's text records
-# (src/cadir_read.rs).
-scx-brep = { workspace = true }
-scx-cadir = { workspace = true }
-scx-record = { workspace = true }
-scx-step = { workspace = true }
+# CADIR restated as scx's neutral model (src/cadir_read.rs, src/cadir_write.rs), which the
+# kernel reads into scx bodies and writes from them (solidcraft_kernel::cadir).
+scx-cadir-model = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 # cadmpeg (Apache-2.0, pure Rust; native and browser builds): the registry decodes and encodes the

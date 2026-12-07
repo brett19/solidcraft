@@ -84,7 +84,7 @@ fn the_api_names_no_cadmpeg_type_outside_staged() {
 fn the_staged_writer_writes_a_box_that_reads_back() {
     use solidcraft_values::Vec3;
     let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
-    let record = solidcraft_kernel::brep_record(&block).unwrap();
+    let record = solidcraft_kernel::brep_body(&block).unwrap();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let w = export_build::write_body(&mut ir.model, &record, "solidcraft:part-1", Some("box")).unwrap();
     assert_eq!(w.body.as_str(), "solidcraft:part-1:body#0");

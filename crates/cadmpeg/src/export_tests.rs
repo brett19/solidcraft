@@ -26,7 +26,7 @@ fn body(name: &str, body: &solidcraft_kernel::Body) -> ExportBody {
         name: name.into(),
         definition: name.into(),
         is_mesh: body.is_mesh(),
-        record: solidcraft_kernel::shared_brep_record(body).map_err(|e| e.to_string()),
+        record: solidcraft_kernel::brep_body(body).map_err(|e| e.to_string()),
         mesh: Some(mesh_of(body)),
         offset: None,
         source_transform: IDENTITY,

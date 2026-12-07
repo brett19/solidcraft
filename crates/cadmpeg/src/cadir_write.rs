@@ -1,4 +1,5 @@
-//! An scx body written into CADIR, cadmpeg's neutral model: scx's writer ([`scx_cadir::write`])
+//! An scx body written into CADIR, cadmpeg's neutral model: the kernel's writer
+//! ([`solidcraft_kernel::cadir::write`], scx's)
 //! writes it as scx's neutral model, which is restated here field by field as CADIR's, the
 //! inverse of [`crate::cadir_read`]. Both models' topology is STEP's, so the restatement makes no
 //! judgement: senses, loops, tolerances and pcurves go across as scx writes them.
@@ -43,7 +44,7 @@ use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use scx_cadir as x;
+use scx_cadir_model as x;
 
 type W<T> = Result<T, String>;
 
@@ -58,11 +59,8 @@ pub(crate) struct Written {
 
 /// `b` appended to `model` as one body named `name`, its ids `<id_prefix>:<kind>#<n>`. Nothing is
 /// added where any of it cannot be written, and the error says what.
-pub(crate) fn write_body(model: &mut Model, b: &scx_brep::Brep, id_prefix: &str, name: Option<&str>) -> W<Written> {
-    let doc = scx_brep::Document::default();
-    let mut plain = scx_brep::op::PlainCx::new();
-    let mut cx = plain.cx(&doc);
-    let written = x::write(b, &mut cx).map_err(|e| format!("scx's CADIR writer: {e}"))?;
+pub(crate) fn write_body(model: &mut Model, b: &solidcraft_kernel::Body, id_prefix: &str, name: Option<&str>) -> W<Written> {
+    let written = solidcraft_kernel::cadir::write(b)?;
     let mut w = Restate { prefix: id_prefix, out: Model::default(), params: HashMap::new() };
     let body: BodyId = w.id("body", 0)?;
     if model.bodies.iter().any(|x| x.id == body) {
@@ -70,12 +68,10 @@ pub(crate) fn write_body(model: &mut Model, b: &scx_brep::Brep, id_prefix: &str,
     }
     let faces = w.model(&written.model, &body, name)?;
     // The body's face index is the face's place in id order.
-    let mut order: Vec<scx_brep::FaceId> = b.faces().map(|f| f.id()).collect();
-    order.sort_unstable();
-    let mut by_index = vec![None; order.len()];
-    for (f, written_id) in &written.faces {
-        if let (Ok(i), Some(id)) = (order.binary_search(f), faces.get(written_id.as_str()))
-            && let Some(slot) = by_index.get_mut(i)
+    let mut by_index = vec![None; b.face_count()];
+    for (i, written_id) in &written.faces {
+        if let Some(id) = faces.get(written_id.as_str())
+            && let Some(slot) = by_index.get_mut(*i)
         {
             *slot = Some(id.clone());
         }

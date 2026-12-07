@@ -1,6 +1,6 @@
 //! CADIR, cadmpeg's neutral model, read into scx bodies: the model is restated field by field as
-//! scx's own neutral model ([`scx_cadir::Model`]), which scx's reader ([`scx_cadir::read`]) checks
-//! and builds region by region, finishing each as scx's STEP reader finishes a solid. Each region
+//! scx's own neutral model ([`scx_cadir_model::Model`]), which the kernel's reader
+//! ([`solidcraft_kernel::cadir::read`], scx's) checks and builds region by region, finishing each as scx's STEP reader finishes a solid. Each region
 //! read is kept as scx's text record, with the CADIR face each of its faces came from.
 //!
 //! The restatement makes no judgement: ids, senses and numbers go across as the file has them, and
@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, ProceduralSurfaceDefinition, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology as ir;
-use scx_cadir as x;
+use scx_cadir_model as x;
 
 /// Deepest chain of placed carriers followed.
 const MAX_PLACEMENTS: usize = 16;
@@ -65,44 +65,31 @@ pub(crate) struct Bodies {
 pub(crate) fn read_bodies(ir: &CadIr) -> Bodies {
     let model = model_of(ir);
     let mut out = Bodies::default();
-    let doc = scx_brep::Document::default();
-    let mut plain = scx_brep::op::PlainCx::new();
-    let mut cx = plain.cx(&doc);
-    let read = match x::read(&model, x::Gaps::Closing, &mut cx) {
+    let read = match solidcraft_kernel::cadir::read(&model) {
         Ok(read) => read,
         Err(e) => {
-            out.failures.extend(model.bodies.iter().map(|b| Failure { body: b.id.clone(), message: e.to_string() }));
+            out.failures.extend(model.bodies.iter().map(|b| Failure { body: b.id.clone(), message: e.clone() }));
             return out;
         }
     };
-    for body in read.bodies {
-        let read = match body.outcome {
+    for body in read {
+        let (placement, regions) = match body.outcome {
             Ok(read) => read,
-            Err(cause) => {
-                out.failures.push(Failure { body: body.id, message: cause.to_string() });
+            Err(message) => {
+                out.failures.push(Failure { body: body.id, message });
                 continue;
             }
         };
-        let placement = read.placement.and_then(column_major);
-        for region in read.regions {
-            let loaded = match region.outcome {
-                Ok(loaded) => loaded,
-                Err(cause) => {
-                    out.failures.push(Failure { body: body.id.clone(), message: cause.to_string() });
-                    continue;
-                }
-            };
-            match kept(&loaded) {
-                Ok((scx, face_origin)) => {
-                    let opened = (!region.refused.is_empty()).then(|| {
-                        let why: Vec<String> = region.refused.iter().map(|r| format!("face {}: {}", r.face, r.cause)).collect();
-                        why.join("; ")
-                    });
+        let placement = placement.and_then(column_major);
+        for region in regions {
+            match region {
+                Ok(region) => {
+                    let opened = (!region.refused.is_empty()).then(|| region.refused.join("; "));
                     out.read.push(Region {
                         body: body.id.clone(),
-                        scx,
-                        face_origin,
-                        sheet: matches!(loaded.kind, scx_step::SolidOrSheet::Sheet),
+                        scx: region.record,
+                        face_origin: region.face_origin,
+                        sheet: region.sheet,
                         placement,
                         opened,
                     });
@@ -112,25 +99,6 @@ pub(crate) fn read_bodies(ir: &CadIr) -> Bodies {
         }
     }
     out
-}
-
-/// A region built, as its text record and the model face of each of its faces in face id order.
-fn kept(loaded: &x::Loaded) -> Result<(String, Vec<u64>), String> {
-    let text = scx_record::write_text(&loaded.body).map_err(|e| format!("keeping it as a record: {e}"))?;
-    let mut faces = loaded.faces.clone();
-    faces.sort_by_key(|(_, f)| *f);
-    let face_origin: Vec<u64> = faces
-        .iter()
-        .map(|(key, _)| match x::key::entity(*key) {
-            Some((x::Kind::Face, i)) => Some(i as u64),
-            _ => None,
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| "a face of the body read names no face of the file".to_string())?;
-    if face_origin.len() != loaded.body.faces().len() {
-        return Err(format!("{} faces named for a body of {}", face_origin.len(), loaded.body.faces().len()));
-    }
-    Ok((text, face_origin))
 }
 
 /// `[R | t]`'s rows as a column-major 4 × 4 matrix, or `None` at the identity.
