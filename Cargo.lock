@@ -5948,6 +5948,7 @@ dependencies = [
  "scx-boolean",
  "scx-brep",
  "scx-curve",
+ "scx-forms",
  "scx-hlr",
  "scx-num",
  "scx-nurbs",
@@ -6091,6 +6092,7 @@ dependencies = [
  "scx-brep",
  "scx-check",
  "scx-curve",
+ "scx-forms",
  "scx-make",
  "scx-num",
  "scx-nurbs",
@@ -6104,10 +6106,15 @@ name = "scx-sheetmetal"
 version = "0.1.0"
 dependencies = [
  "scx-algo",
+ "scx-brep",
  "scx-curve",
+ "scx-make",
  "scx-num",
  "scx-nurbs",
+ "scx-nurbs-surface",
  "scx-planar",
+ "scx-stitch",
+ "scx-surface",
 ]
 
 [[package]]
@@ -6144,6 +6151,7 @@ dependencies = [
  "scx-nurbs-surface",
  "scx-p21",
  "scx-repair",
+ "scx-ssi",
  "scx-stitch",
  "scx-surface",
 ]

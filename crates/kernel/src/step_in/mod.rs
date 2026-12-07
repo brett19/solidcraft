@@ -359,7 +359,7 @@ fn import_bodies(ex: &Exchange, opts: &scx_step::ReadOptions, workers: usize) ->
         if crate::watch::cancelled() || crate::stop::current().is_some_and(|s| s.is_stopped()) {
             return Err(scx_step::BuildError::Cancelled);
         }
-        let made = crate::scx::with_cx(|cx| build_body(ex, body, opts, cx));
+        let made = crate::scx::with_cx(|cx| scx_step::build_body(ex, body, opts, cx));
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some(w) = &watch {
             w.progress("converting", n, total);
@@ -388,67 +388,6 @@ struct Built {
     read: scx_step::Imported,
     built: Vec<scx_step::Built>,
     unbuilt: Vec<scx_step::Unbuilt>,
-}
-
-/// One body as [`scx_step::import`] builds it under `opts`: gaps closed when asked, a refused
-/// solid as its faces when asked, and healed when its check faults it and asked.
-fn build_body(ex: &Exchange, body: &scx_step::ImportedBody, opts: &scx_step::ReadOptions, cx: &mut scx_brep::op::Cx<'_>) -> std::result::Result<scx_step::Built, scx_step::BuildError> {
-    let made = if opts.close_gaps { scx_step::build_closing_gaps(ex, body, cx) } else { scx_step::build(ex, body, cx) };
-    let made = match made {
-        Err(refused) if opts.surfaces_of_refused => scx_step::build_as_surfaces(ex, body, refused, cx),
-        made => made,
-    };
-    made.map(|b| if opts.heal { healed(b, cx) } else { b })
-}
-
-/// `b`, healed where its import check found faults and the heal leaves fewer, as scx's import
-/// heals it (`scx_step`'s import-time heal, which it keeps to itself): the healed body is kept
-/// only with fewer findings and no more undecided checks, and the file entities' lists follow
-/// the heal's changes.
-fn healed(mut b: scx_step::Built, cx: &mut scx_brep::op::Cx<'_>) -> scx_step::Built {
-    if b.findings.list.is_empty() {
-        return b;
-    }
-    let Ok(done) = scx_repair::heal(&b.body, scx_repair::OnItemFailure::Skip, cx) else {
-        return b;
-    };
-    if done.changes.is_empty() {
-        return b;
-    }
-    let Ok(findings) = scx_check::check(&done.body, cx, scx_check::Scope::Import) else {
-        return b;
-    };
-    let (before, after) = (b.findings.list.len(), findings.list.len());
-    if after >= before || findings.undecided.len() > b.findings.undecided.len() {
-        return b;
-    }
-    b.faces = follow(&done.changes.faces, b.faces);
-    b.edges = follow(&done.changes.edges, b.edges);
-    b.vertices = follow(&done.changes.vertices, b.vertices);
-    b.body = done.body;
-    b.findings = findings;
-    b.notes.push(scx_step::Note::Healed { before, after });
-    b
-}
-
-/// Each file entity's body entities after `changes`: a removed one goes, an absorbed one is its
-/// survivor, a split one each of its pieces.
-fn follow<I: scx_brep::Tracked>(changes: &scx_brep::EntityChanges<I>, list: Vec<(u64, I)>) -> Vec<(u64, I)> {
-    let mut out = Vec::with_capacity(list.len());
-    for (entity, id) in list {
-        if changes.removed.binary_search(&id).is_ok() {
-            continue;
-        }
-        if let Some(m) = changes.merged.iter().find(|m| m.absorbed.contains(&id)) {
-            out.push((entity, m.survivor));
-        } else if let Some(s) = changes.split_of(id) {
-            out.extend(s.pieces.iter().map(|&p| (entity, p)));
-        } else {
-            out.push((entity, id));
-        }
-    }
-    out.dedup();
-    out
 }
 
 /// The file read: the exchange and scx's import of it, with its looks.
@@ -527,7 +466,8 @@ impl Reading {
         let opts = Self::options(heal);
         let ex = self.ex.clone();
         let imp = import_bodies(&ex, &opts, workers);
-        if crate::watch::cancelled() {
+        // Stopped: the bodies stopped part way or never started are the import cancelled.
+        if crate::watch::cancelled() || crate::stop::current().is_some_and(|s| s.is_stopped()) {
             return Err(crate::watch::cancelled_error("STEP import"));
         }
         let imp = imp.map_err(|e| KernelError::Invalid(format!("STEP import: {}", e.one_line())))?;

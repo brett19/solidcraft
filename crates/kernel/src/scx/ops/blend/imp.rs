@@ -325,7 +325,7 @@ fn reblend(body: &Body, what: &str, later: &crate::blend_corner::Later, turn: Fi
         let id = base.edge_id(*e).map_err(|_| KernelError::Failed(format!("{what}: an earlier round's edge is not in the body it was made on")))?;
         ids.push(id);
         radii.push(*r);
-        edge_turns.push(scx_blend::EdgeTurn { edge: id, turn: turn_choice(*edge_turn), group: *group });
+        edge_turns.push(scx_blend::EdgeTurn::new(id, turn_choice(*edge_turn), *group));
     }
     sizes_ok(what, &radii)?;
     let opts = BlendOptions { turn: turn_choice(turn), edge_turns, ..BlendOptions::default() };

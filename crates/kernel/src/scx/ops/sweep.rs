@@ -421,7 +421,6 @@ fn helix_on_scx(plane: &Plane, region: &Region2, helix: &solidcraft_kernel_api::
         pitch: helix.pitch,
         turns: helix.turns,
         law,
-        walls: if helix.continuous_flanks { scx_make::Walls::Joined } else { scx_make::Walls::Pieces },
     };
     let axis = scx_make::ScrewAxis { origin: p3(helix.origin), direction: v3(helix.axis) };
     // Solidcore sweeps the region's outer loop alone.
