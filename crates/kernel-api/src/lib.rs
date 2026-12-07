@@ -5,7 +5,8 @@
 //! application calls. This crate holds the contract only: those traits, the operations
 //! ([`OpKind`]) and their inputs, the typed error every kernel maps its failures into
 //! ([`BackendError`]), the history an operation reports ([`history`]) and simple results. It
-//! computes nothing and names no kernel's types.
+//! computes nothing and names no kernel's types; a body crosses between kernels in scx's neutral
+//! model or as STEP ([`handover`]).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -22,6 +23,7 @@ pub mod dxf;
 pub mod exchange;
 pub mod faces;
 pub mod foot_blend;
+pub mod handover;
 pub mod hatch;
 pub mod held;
 pub mod history;
@@ -47,8 +49,7 @@ pub use developables::DevelopRefused;
 pub use exchange::{StepRefused};
 pub use held::{Certainty, Rigor};
 pub use held::{HeldBody, HeldCurve, HeldCurveKind, HeldEdge, HeldFace, HeldHistory, HeldKernel, HeldLoop, HeldMass, HeldMesh, HeldPlane, HeldRegion, HeldShell, HeldSplitTool, HeldSurface, HeldTopology, StoredBody, Validity};
-#[cfg(feature = "scx")]
-pub use held::ScxTakeover;
+pub use handover::{HandedOver, Handover, NeutralBody, StepBody, hand_over, hand_to};
 pub use modelling::{Axis2, BoolOp, ChamferSide, DraftCorner, ExtrudeSides, FilletTurn, OneCurve, Primitive, RevolveSides, SpaceSeg, SplitTool, SweptCurve, Taper, TrimKeep};
 pub use planar::{PlanarRefused};
 pub use points::{ClassifiedPoint, Distance, PointNormalFace, PointSetSummary, PointsRefused, UnitNormal};

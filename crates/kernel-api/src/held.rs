@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::handover::{HandedOver, NeutralBody, StepBody};
 use crate::history::{EdgeOrigin, FaceProv};
 use crate::{BackendError, BackendId, ClassifiedPoint, FaceHit};
 
@@ -291,18 +292,6 @@ pub enum HeldCurveKind {
     Other,
 }
 
-/// Another kernel's body handed to scx ([`HeldBody::to_scx`]).
-#[cfg(feature = "scx")]
-#[derive(Debug)]
-pub struct ScxTakeover {
-    /// The body as scx holds it.
-    pub body: scx_brep::Brep,
-    /// Each face of the original body, by its id there, with the scx face it became.
-    pub faces: Vec<(u64, scx_brep::FaceId)>,
-    /// Each edge of the original body, by its id there, with the scx edge it became.
-    pub edges: Vec<(u64, scx_brep::EdgeId)>,
-}
-
 /// A body a kernel holds in its own form, object-safe so the router can keep any kernel's body
 /// behind one handle.
 pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
@@ -312,13 +301,15 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
     /// The body's own form, for the kernel's adapter to find its own type again.
     fn as_any(&self) -> &dyn std::any::Any;
 
-    /// The body handed to scx, for an operation this body's kernel does not take: scx's body,
-    /// with each of this body's face and edge ids paired with the scx id it became, so the
-    /// operation's history names this body's faces as they were. `None`: the kernel cannot hand
-    /// its bodies to scx, and the router refuses the operation as unsupported. scx's own bodies
-    /// give `None` (there is nothing to hand over). Only with the `scx` feature.
-    #[cfg(feature = "scx")]
-    fn to_scx(&self) -> Option<Result<ScxTakeover, BackendError>> {
+    /// The body in scx's neutral model, for another kernel to take over ([`crate::handover`]):
+    /// the first way the router tries. `None`: the kernel does not write it.
+    fn to_neutral(&self) -> Option<Result<NeutralBody, BackendError>> {
+        None
+    }
+
+    /// The body as STEP text, for another kernel to take over when the neutral model is not
+    /// given or not read ([`crate::handover`]). `None`: the kernel does not write it.
+    fn to_step(&self) -> Option<Result<StepBody, BackendError>> {
         None
     }
 
@@ -468,10 +459,15 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// The kernel's name, as the bodies it holds give it ([`HeldBody::backend`]).
     fn backend(&self) -> BackendId;
 
-    /// A body scx holds, taken over by this kernel, for an operation routed to it. `None`: the
-    /// kernel cannot take scx's bodies. Only with the `scx` feature.
-    #[cfg(feature = "scx")]
-    fn from_scx(&self, _body: &scx_brep::Brep) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
+    /// Another kernel's body, given in the neutral model ([`HeldBody::to_neutral`]), held by
+    /// this kernel. `None`: the kernel does not read the neutral model.
+    fn from_neutral(&self, _body: &NeutralBody) -> Option<Result<HandedOver, BackendError>> {
+        None
+    }
+
+    /// Another kernel's body, given as STEP text ([`HeldBody::to_step`]), held by this kernel.
+    /// `None`: the kernel does not read STEP.
+    fn from_step(&self, _body: &StepBody) -> Option<Result<HandedOver, BackendError>> {
         None
     }
 

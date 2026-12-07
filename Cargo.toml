@@ -92,6 +92,7 @@ cad-values = { path = "solidcore/crates/cad-values" }
 scx-num = { path = "../scx/crates/scx-num" }
 scx-algo = { path = "../scx/crates/scx-algo" }
 scx-cadir = { path = "../scx/crates/scx-cadir" }
+scx-cadir-model = { path = "../scx/crates/scx-cadir-model" }
 scx-deform = { path = "../scx/crates/scx-deform" }
 scx-drawing = { path = "../scx/crates/scx-drawing" }
 scx-dxf = { path = "../scx/crates/scx-dxf" }
@@ -329,6 +330,8 @@ opt-level = 3
 [profile.web-release.package.scx-brep]
 opt-level = 3
 [profile.web-release.package.scx-cadir]
+opt-level = 3
+[profile.web-release.package.scx-cadir-model]
 opt-level = 3
 [profile.web-release.package.scx-check]
 opt-level = 3

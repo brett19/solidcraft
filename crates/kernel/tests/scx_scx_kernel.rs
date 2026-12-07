@@ -147,3 +147,160 @@ fn a_kept_body_is_checked_by_scx() {
         assert!(solidcraft_kernel::take_check_warnings().is_empty());
     });
 }
+
+/// The outward normal of face `index` of `body`, as scx holds it.
+fn face_normal(body: &Body, index: usize) -> Vec3 {
+    use solidcraft_geom::Vec3Geom;
+    let p = body.planar_face(index).expect("a flat face");
+    p.x.cross(p.y)
+}
+
+/// A non-scx body (the probe kernel's box) handed to scx through the neutral model: the same box,
+/// each probe face named by the scx face that lies where it does.
+#[test]
+fn a_probe_box_is_handed_to_scx_through_the_neutral_model() {
+    use solidcraft_kernel_api::HeldSurface;
+    let probe = solidcraft_kernel_probe::ProbeBox::new([0.0, 0.0, 0.0], [10.0, 20.0, 30.0]).unwrap();
+    let body = Body::held(Arc::new(probe));
+    assert!(body.taken().is_none(), "nothing is handed over before it is asked for");
+    assert_eq!(body.scx().unwrap().faces().count(), 6);
+    assert!(close(body.volume_at(1e-9).unwrap(), 6000.0));
+    let taken = body.taken().expect("handed over");
+    assert_eq!(taken.faces.len(), 6, "each probe face became one scx face");
+    assert_eq!(taken.edges.len(), 12, "each probe edge became one scx edge");
+    let held = body.held_body().unwrap();
+    for &(id, f) in &taken.faces {
+        let index = body.face_index(f).unwrap();
+        assert_eq!(body.face_id(index).unwrap(), f);
+        let Ok(HeldSurface::Plane { normal, .. }) = held.face_surface(id).unwrap() else { panic!("the probe's faces are planes") };
+        assert_eq!(face_normal(&body, index), v(normal[0], normal[1], normal[2]), "probe face {id}");
+    }
+    // A boolean with an scx body runs on scx. Its history names the probe box's faces by the
+    // box's indices (its scx form's), each of which is one probe face.
+    let rod = solidcraft_kernel::cylinder(v(5.0, 10.0, -5.0), v(0.0, 0.0, 1.0), 2.0, 40.0).unwrap();
+    let made = solidcraft_kernel::boolean(&body, &rod, BoolOp::Cut).unwrap().unwrap();
+    assert!(close(made.volume_at(1e-9).unwrap(), 6000.0 - PI * 4.0 * 30.0));
+    let h = made.history().expect("history over both operands");
+    let named: Vec<usize> = h
+        .faces
+        .iter()
+        .flat_map(|f| f.origins.iter())
+        .filter_map(|o| match *o {
+            solidcraft_kernel_api::history::FaceOrigin::Face { operand: 0, face } => Some(face),
+            _ => None,
+        })
+        .collect();
+    let mut probe_faces: Vec<u64> =
+        named.iter().map(|&i| taken.faces.iter().find(|(_, f)| body.face_index(*f) == Some(i)).expect("a probe face").0).collect();
+    probe_faces.sort_unstable();
+    probe_faces.dedup();
+    assert_eq!(probe_faces.len(), 6, "every probe face is named once: {h:#?}");
+}
+
+/// A kernel's body that gives only STEP (an scx box written as STEP, with its own ids being the
+/// box's face indices), or whose neutral model fails.
+#[derive(Debug)]
+struct StepOnly {
+    solid: Body,
+    neutral_fails: bool,
+}
+
+impl solidcraft_kernel_api::HeldBody for StepOnly {
+    fn backend(&self) -> solidcraft_kernel_api::BackendId {
+        solidcraft_kernel_api::BackendId("step only")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn to_neutral(&self) -> Option<Result<solidcraft_kernel_api::NeutralBody, solidcraft_kernel_api::BackendError>> {
+        self.neutral_fails.then(|| Err(solidcraft_kernel_api::BackendError::Failed("no neutral model today".into())))
+    }
+    fn to_step(&self) -> Option<Result<solidcraft_kernel_api::StepBody, solidcraft_kernel_api::BackendError>> {
+        self.solid.held_body()?.to_step()
+    }
+}
+
+/// With no neutral model (or one that fails), the body crosses as STEP, its faces named back.
+#[test]
+fn a_body_with_no_neutral_model_is_handed_over_as_step() {
+    let solid = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(10.0, 20.0, 30.0)).unwrap();
+    for neutral_fails in [false, true] {
+        let body = Body::held(Arc::new(StepOnly { solid: solid.clone(), neutral_fails }));
+        assert!(close(body.volume_at(1e-9).unwrap(), 6000.0), "neutral fails: {neutral_fails}");
+        let taken = body.taken().unwrap();
+        assert_eq!(taken.faces.len(), 6);
+        for &(id, f) in &taken.faces {
+            let index = body.face_index(f).unwrap();
+            assert_eq!(face_normal(&body, index), face_normal(&solid, id as usize), "face {id}");
+        }
+    }
+}
+
+/// A kernel's body that gives no way across.
+#[derive(Debug)]
+struct Mute;
+
+impl solidcraft_kernel_api::HeldBody for Mute {
+    fn backend(&self) -> solidcraft_kernel_api::BackendId {
+        solidcraft_kernel_api::BackendId("mute")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A body that gives neither the neutral model nor STEP is refused as unsupported, never guessed.
+#[test]
+fn a_body_that_gives_no_way_across_is_unsupported() {
+    let body = Body::held(Arc::new(Mute));
+    let e = body.scx().unwrap_err().to_string();
+    assert!(e.contains("not supported") && e.contains("mute"), "{e}");
+    assert!(body.taken().is_none());
+    let rod = solidcraft_kernel::cylinder(v(5.0, 10.0, -5.0), v(0.0, 0.0, 1.0), 2.0, 40.0).unwrap();
+    let e = solidcraft_kernel::boolean(&body, &rod, BoolOp::Cut).unwrap_err().to_string();
+    assert!(e.contains("not supported"), "{e}");
+}
+
+/// Another kernel's history, in its own ids, reaches the body in scx's indices: each face keeps
+/// the origin its kernel gave it.
+#[derive(Debug)]
+struct Storied {
+    probe: solidcraft_kernel_probe::ProbeBox,
+    history: solidcraft_kernel_api::HeldHistory,
+}
+
+impl solidcraft_kernel_api::HeldBody for Storied {
+    fn backend(&self) -> solidcraft_kernel_api::BackendId {
+        solidcraft_kernel_api::BackendId("storied")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn to_neutral(&self) -> Option<Result<solidcraft_kernel_api::NeutralBody, solidcraft_kernel_api::BackendError>> {
+        self.probe.to_neutral()
+    }
+    fn history(&self) -> Option<Result<solidcraft_kernel_api::HeldHistory, solidcraft_kernel_api::BackendError>> {
+        Some(Ok(self.history.clone()))
+    }
+}
+
+#[test]
+fn another_kernels_history_survives_the_handover() {
+    use solidcraft_kernel_api::HeldBody;
+    use solidcraft_kernel_api::history::{Change, FaceOrigin, FaceProv};
+    let probe = solidcraft_kernel_probe::ProbeBox::new([0.0, 0.0, 0.0], [10.0, 20.0, 30.0]).unwrap();
+    let topo = probe.topology().unwrap().unwrap();
+    // Each face a profile segment numbered by its place in the probe's own list.
+    let faces: Vec<(u64, FaceProv)> =
+        topo.faces.iter().enumerate().map(|(k, f)| (f.id, FaceProv { origins: vec![FaceOrigin::Profile { segment: k }], change: Change::Generated })).collect();
+    let edges = topo.edges.iter().map(|e| (e.id, Vec::new())).collect();
+    let given = faces.clone();
+    let body = Body::held(Arc::new(Storied { probe, history: solidcraft_kernel_api::HeldHistory { operands: 0, faces, edges } }));
+    let h = body.history().expect("the probe's history, renamed");
+    let taken = body.taken().unwrap();
+    assert_eq!(h.faces.len(), 6);
+    for (id, prov) in given {
+        let f = taken.faces.iter().find(|(o, _)| *o == id).unwrap().1;
+        assert_eq!(h.faces[body.face_index(f).unwrap()].origins, prov.origins, "probe face {id}");
+    }
+}

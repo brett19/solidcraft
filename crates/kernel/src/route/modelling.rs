@@ -239,7 +239,11 @@ type Held = std::sync::Arc<dyn solidcraft_kernel_api::HeldBody>;
 /// scx holds, the indices themselves. `None` for a face it does not have, or a body of another
 /// kernel (its ids are not known here).
 fn held_face_ids(body: &Body, faces: &[usize]) -> Option<Vec<u64>> {
-    let scx = body.held_body()?.as_any().downcast_ref::<crate::scx::ScxBody>()?;
+    scx_face_ids(body.held_body()?.as_any().downcast_ref::<crate::scx::ScxBody>()?, faces)
+}
+
+/// The scx ids of faces `faces` (indices) of `scx`; `None` when one is past its faces.
+fn scx_face_ids(scx: &crate::scx::ScxBody, faces: &[usize]) -> Option<Vec<u64>> {
     let count = scx.ids().faces.len();
     faces.iter().map(|&f| (f < count).then_some(f as u64)).collect()
 }
@@ -273,75 +277,37 @@ fn held_make_each(op: OpKind, ask: impl FnOnce(&dyn solidcraft_kernel_api::HeldK
 pub(crate) struct On<'a> {
     pub(crate) h: &'a dyn solidcraft_kernel_api::HeldBody,
     body: &'a Body,
-    taken: Option<&'a Taken>,
+    /// The scx form scx took the operand over to, when another kernel holds it.
+    taken: Option<&'a crate::scx::ScxBody>,
 }
 
 impl On<'_> {
     /// The ids, in the running kernel's terms, of the operand's faces `faces` (SolidCraft's
     /// indices). `None` when a face has none.
     pub(crate) fn ids(&self, faces: &[usize]) -> Option<Vec<u64>> {
-        let own = held_face_ids(self.body, faces)?;
         match self.taken {
-            None => Some(own),
-            Some(t) => own.iter().map(|id| t.scx_face(*id)).collect(),
+            None => held_face_ids(self.body, faces),
+            // A taken-over operand's indices are its scx form's ([`Body::scx_held`]).
+            Some(t) => scx_face_ids(t, faces),
         }
-    }
-}
-
-/// A body another kernel holds, taken over by scx ([`solidcraft_kernel_api::ScxTakeover`]) for an
-/// operation that kernel does not take: scx's form of it, and the maps between its ids and the
-/// original's.
-pub(crate) struct Taken {
-    body: crate::scx::ScxBody,
-    faces: std::collections::HashMap<scx_brep::FaceId, u64>,
-    edges: std::collections::HashMap<scx_brep::EdgeId, u64>,
-    face_of: std::collections::HashMap<u64, scx_brep::FaceId>,
-}
-
-impl Taken {
-    fn of(t: solidcraft_kernel_api::ScxTakeover) -> Taken {
-        Taken {
-            faces: t.faces.iter().map(|&(o, f)| (f, o)).collect(),
-            edges: t.edges.iter().map(|&(o, e)| (e, o)).collect(),
-            face_of: t.faces.iter().copied().collect(),
-            body: crate::scx::ScxBody::hold(t.body),
-        }
-    }
-
-    /// The scx index of the original's face `id`.
-    fn scx_face(&self, id: u64) -> Option<u64> {
-        let f = self.face_of.get(&id)?;
-        self.body.ids().face_index(*f).map(|i| i as u64)
-    }
-
-    /// The original's id of scx face index `i`.
-    fn face(&self, i: usize) -> Option<usize> {
-        let f = self.body.ids().faces.get(i)?;
-        self.faces.get(f).and_then(|&o| usize::try_from(o).ok())
-    }
-
-    /// The original's id of scx edge index `i`.
-    fn edge(&self, i: usize) -> Option<usize> {
-        let e = self.body.ids().edges.get(i)?;
-        self.edges.get(e).and_then(|&o| usize::try_from(o).ok())
     }
 }
 
 /// An operand in scx's form: an scx body, or one taken over from the kernel holding it.
 enum ScxForm<'a> {
     Own(&'a crate::scx::ScxBody),
-    Taken(Box<Taken>),
+    Taken(&'a crate::scx::ScxBody),
 }
 
 impl ScxForm<'_> {
     fn held(&self) -> &crate::scx::ScxBody {
         match self {
             ScxForm::Own(b) => b,
-            ScxForm::Taken(t) => &t.body,
+            ScxForm::Taken(t) => t,
         }
     }
 
-    fn taken(&self) -> Option<&Taken> {
+    fn taken(&self) -> Option<&crate::scx::ScxBody> {
         match self {
             ScxForm::Own(_) => None,
             ScxForm::Taken(t) => Some(t),
@@ -357,78 +323,22 @@ fn take_over_or_unsupported<'a>(body: &'a Body, what: &str) -> Result<ScxForm<'a
     if let Some(own) = h.as_any().downcast_ref::<crate::scx::ScxBody>() {
         return Ok(ScxForm::Own(own));
     }
-    match h.to_scx() {
-        Some(Ok(t)) => Ok(ScxForm::Taken(Box::new(Taken::of(t)))),
-        Some(Err(e)) => Err(e.into()),
-        None => Err(solidcraft_kernel_api::BackendError::Unsupported(format!("{what} on {}", h.backend())).into()),
+    match body.handed_over(h) {
+        Ok(t) => Ok(ScxForm::Taken(&t.body)),
+        Err(solidcraft_kernel_api::BackendError::Unsupported(why)) => {
+            Err(solidcraft_kernel_api::BackendError::Unsupported(format!("{what} on {}: {why}", h.backend())).into())
+        }
+        Err(e) => Err(e.into()),
     }
-}
-
-/// `history` over operands some of which scx took over (`taken`, by operand), each origin on
-/// a taken-over operand named by the original body's ids instead of its scx form's; an origin
-/// with no counterpart there is dropped.
-fn history_on_originals(history: &solidcraft_kernel_api::HeldHistory, taken: &[Option<&Taken>]) -> solidcraft_kernel_api::HeldHistory {
-    use solidcraft_kernel_api::history::{EdgeOrigin, FaceOrigin};
-    let face = |o: FaceOrigin| -> Option<FaceOrigin> {
-        let on = |operand: usize| taken.get(operand).copied().flatten();
-        Some(match o {
-            FaceOrigin::Face { operand, face } => match on(operand) {
-                Some(t) => FaceOrigin::Face { operand, face: t.face(face)? },
-                None => o,
-            },
-            FaceOrigin::Offset { operand, face } => match on(operand) {
-                Some(t) => FaceOrigin::Offset { operand, face: t.face(face)? },
-                None => o,
-            },
-            FaceOrigin::Edge { operand, edge } => match on(operand) {
-                Some(t) => FaceOrigin::Edge { operand, edge: t.edge(edge)? },
-                None => o,
-            },
-            other => other,
-        })
-    };
-    let mut out = history.clone();
-    for (_, prov) in &mut out.faces {
-        prov.origins = prov.origins.iter().filter_map(|&o| face(o)).collect();
-    }
-    for (_, origins) in &mut out.edges {
-        *origins = origins
-            .iter()
-            .filter_map(|o| match o {
-                EdgeOrigin::Edge { operand, edge } => match taken.get(*operand).copied().flatten() {
-                    Some(t) => Some(EdgeOrigin::Edge { operand: *operand, edge: t.edge(*edge)? }),
-                    None => Some(o.clone()),
-                },
-                EdgeOrigin::Meet { a, b } => {
-                    let a = a.try_map(|x| face(x).ok_or(())).ok()?;
-                    let b = b.try_map(|x| face(x).ok_or(())).ok()?;
-                    Some(EdgeOrigin::Meet { a, b })
-                }
-            })
-            .collect();
-    }
-    out
-}
-
-/// `made` (an scx result) with its history's origins on taken-over operands named by the
-/// originals' ids.
-fn on_originals(made: Held, taken: &[Option<&Taken>]) -> Held {
-    if taken.iter().all(Option::is_none) {
-        return made;
-    }
-    let Some(b) = made.as_any().downcast_ref::<crate::scx::ScxBody>() else { return made };
-    let history = b.history.as_ref().map(|h| history_on_originals(h, taken));
-    crate::scx::held(crate::scx::ScxBody { body: std::sync::Arc::clone(&b.body), history, ids: b.ids.clone() })
 }
 
 /// `op` on `bodies`: by the active kernel where it holds them all and takes the operation, else
-/// on scx, any operand another kernel holds taken over by scx (its scx form, the result's
-/// history mapped back to the original's ids). The result stays on scx.
+/// on scx, any operand another kernel holds taken over by scx (its scx form, whose indices are
+/// the operand's own, so the result's history needs no renaming). The result stays on scx.
 fn run_on<T>(
     bodies: &[&Body],
     op: OpKind,
     ask: impl Fn(&dyn solidcraft_kernel_api::HeldKernel, &[On<'_>]) -> Asked<T>,
-    remap: impl Fn(T, &[Option<&Taken>]) -> T,
 ) -> Result<T> {
     let what = op.name();
     let kernel = super::held_kernel::active_kernel();
@@ -443,13 +353,10 @@ fn run_on<T>(
     }
     let forms = bodies.iter().map(|b| take_over_or_unsupported(b, what)).collect::<Result<Vec<_>>>()?;
     let ons: Vec<On<'_>> = forms.iter().zip(bodies).map(|(f, b)| On { h: f.held(), body: b, taken: f.taken() }).collect();
-    let taken: Vec<Option<&Taken>> = forms.iter().map(ScxForm::taken).collect();
-    let made = super::held_kernel::run_with(&crate::scx::ScxKernel, what, |k| ask(k, &ons))
-        .unwrap_or_else(|| {
-            super::held_kernel::unported(&format!("{what}: scx does not take it"));
-            Err(crate::KernelError::Failed(format!("unported (scx): {what}: scx does not take it")))
-        })?;
-    Ok(remap(made, &taken))
+    super::held_kernel::run_with(&crate::scx::ScxKernel, what, |k| ask(k, &ons)).unwrap_or_else(|| {
+        super::held_kernel::unported(&format!("{what}: scx does not take it"));
+        Err(crate::KernelError::Failed(format!("unported (scx): {what}: scx does not take it")))
+    })
 }
 
 /// `op` on `body` ([`run_on`]), held, with its history renumbered and checked over `[body]`.
@@ -471,7 +378,6 @@ fn held_one_with<T>(
             [o] => ask(k, o),
             _ => None,
         },
-        |(made, extra), taken| (on_originals(made, taken), extra),
     )?;
     made_from(made, body).map(|b| (b, extra))
 }
@@ -497,7 +403,6 @@ fn held_parts(body: &Body, op: OpKind, ask: impl Fn(&dyn solidcraft_kernel_api::
             [o] => ask(k, o),
             _ => None,
         },
-        |parts, taken| parts.into_iter().map(|m| on_originals(m, taken)).collect(),
     )?;
     made.into_iter().map(|m| made_from(m, body)).collect()
 }
@@ -547,7 +452,6 @@ fn held_boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
             [x, y] => k.boolean(x.h, y.h, op),
             _ => None,
         },
-        |made, taken| made.map(|m| on_originals(m, taken)),
     )?;
     let Some(made) = made else { return Ok(None) };
     let body = Body::held(made);
@@ -743,7 +647,6 @@ pub fn split_body_by_sheet_where_it_cuts(body: &Body, sheet: &Body, face: usize)
             [o] => k.split_body_by_sheet_where_it_cuts(o.h, held_sheet(sheet, o.h)?, held_face_ids(sheet, &[face])?.first().copied()?),
             _ => None,
         },
-        |parts, taken| parts.map(|p| p.into_iter().map(|m| on_originals(m, taken)).collect()),
     )?;
     made.map(|parts| parts.into_iter().map(|m| made_from(m, body)).collect()).transpose()
 }

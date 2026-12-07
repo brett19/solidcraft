@@ -14,14 +14,9 @@ solidcraft-values = { workspace = true }
 # The record's data types only (points, planes, regions, the body record and its history): the body format.
 serde = { workspace = true }
 thiserror = { workspace = true }
-# scx's body type, for handing another kernel's body to scx (HeldBody::to_scx).
-scx-brep = { workspace = true, optional = true }
-
-[features]
-default = ["scx"]
-# The scx takeover hooks (HeldBody::to_scx, HeldKernel::from_scx). Off: a build whose only kernel
-# is another one, where an operation that kernel lacks is refused as unsupported.
-scx = ["dep:scx-brep"]
+# scx's neutral model (a base crate, std only): how one kernel hands a body to another
+# (HeldBody::to_neutral, the handover module).
+scx-cadir-model = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

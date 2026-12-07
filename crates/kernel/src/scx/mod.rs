@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod gaps;
+pub mod handover;
 pub(crate) mod history;
 pub(crate) mod ops;
 pub(crate) mod picks;
@@ -146,6 +147,14 @@ impl HeldBody for ScxBody {
 
     fn topology(&self) -> Option<Result<HeldTopology, BackendError>> {
         Some(queries::topology(self))
+    }
+
+    fn to_neutral(&self) -> Option<Result<solidcraft_kernel_api::NeutralBody, BackendError>> {
+        Some(handover::to_neutral(self))
+    }
+
+    fn to_step(&self) -> Option<Result<solidcraft_kernel_api::StepBody, BackendError>> {
+        Some(handover::to_step(self))
     }
 
     fn history(&self) -> Option<Result<HeldHistory, BackendError>> {
@@ -353,6 +362,14 @@ fn primitive_held(body: scx_brep::Brep, roles: &[(FaceId, FaceOrigin)]) -> Resul
 impl HeldKernel for ScxKernel {
     fn backend(&self) -> BackendId {
         BackendId(NAME)
+    }
+
+    fn from_neutral(&self, body: &solidcraft_kernel_api::NeutralBody) -> Option<Result<solidcraft_kernel_api::HandedOver, BackendError>> {
+        Some(handover::from_neutral(body).map(handover::handed_over))
+    }
+
+    fn from_step(&self, body: &solidcraft_kernel_api::StepBody) -> Option<Result<solidcraft_kernel_api::HandedOver, BackendError>> {
+        Some(handover::from_step(body).map(handover::handed_over))
     }
 
     fn primitive(&self, p: &Primitive) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {

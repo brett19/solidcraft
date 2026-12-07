@@ -34,7 +34,6 @@ crates/geom -> scx-forms  in use when the scx base rule came in; move it behind 
 crates/geom -> scx-mesh  in use when the scx base rule came in; move it behind the kernel
 crates/io -> scx-epoch  in use when the scx base rule came in; move it behind the kernel
 crates/io -> scx-planar  in use when the scx base rule came in; move it behind the kernel
-crates/kernel-api -> scx-brep  in use when the scx base rule came in; move it behind the kernel
 crates/kernel/services -> scx-forms  in use when the scx base rule came in; move it behind the kernel
 crates/sketch -> scx-planar  in use when the scx base rule came in; move it behind the kernel
 crates/ui-egui -> scx-bodyq  in use when the scx base rule came in; move it behind the kernel
