@@ -122,21 +122,23 @@ fn station(body: &kernel::Body, piece: &DisplayGuide, first: bool) -> Result<Vec
     match *point {
         DisplayGuidePoint::Surface(uv) => Ok(scx_read::surface_point(&kernel::face_geometry(body, piece.face as usize)?.surface, uv[0], uv[1])),
         DisplayGuidePoint::Edge { edge, parameter } => {
-            let (record, ids) = scx_read::indexed(body)?;
-            let edge = scx_read::edge(record, ids, edge as usize).ok_or_else(|| DocError::Invalid("missing intrinsic native guide edge".into()))?;
-            let (curve, interval) = scx_read::edge_curve(edge).ok_or_else(|| DocError::Invalid("missing intrinsic native guide edge".into()))?;
+            let view = scx_read::indexed(body)?;
+            let missing = || DocError::Invalid("missing intrinsic native guide edge".into());
+            let edge = edge as usize;
+            let ends = view.ends(edge).ok_or_else(missing)?;
+            let (curve, interval) = view.edge_curve(edge).ok_or_else(missing)?;
             if !parameter.is_finite() || parameter < interval[0] || parameter > interval[1] {
                 return Err(DocError::Invalid("native guide parameter escaped its edge interval".into()));
             }
             let vertex = if parameter == interval[0] {
-                Some(edge.start().point())
+                Some(ends[0])
             } else if parameter == interval[1] {
-                Some(edge.end().point())
+                Some(ends[1])
             } else {
                 None
             };
             if let Some(vertex) = vertex {
-                return Ok(scx_read::p3(vertex));
+                return view.point(vertex).ok_or_else(missing);
             }
             scx_read::curve_point(curve, parameter).ok_or_else(|| DocError::Invalid("intrinsic native guide station does not evaluate".into()))
         }

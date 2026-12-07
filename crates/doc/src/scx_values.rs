@@ -1,98 +1,63 @@
-//! SolidCraft's vectors as scx's and back, and the small reads of an scx body the document
+//! SolidCraft's vectors as scx's and back, and the small reads of an exact body the document
 //! makes where it walks one.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::view::View;
 use solidcraft_values::Vec3;
 
 /// The kernel's converters, by the short names the document uses: scx's point and vector as
 /// SolidCraft's (`sp`, `sv`), SolidCraft's as scx's (`xp`, `xv`).
 pub(crate) use solidcraft_kernel::scx_values::{of_point3 as sp, of_vector3 as sv, point3 as xp, vector3 as xv};
 
-/// An edge's curve and the interval it runs over, `[start, end]`; `None` for a collapsed edge.
-pub(crate) fn edge_curve<'a>(edge: scx_brep::Edge<'a>) -> Option<(&'a scx_curve::Curve, [f64; 2])> {
-    match edge.geometry().shape {
-        scx_brep::EdgeShape::Curve { ref curve, interval } => Some((curve, [interval.min(), interval.max()])),
-        scx_brep::EdgeShape::Collapsed => None,
-    }
-}
-
-/// An scx body with its faces, edges and vertices numbered as SolidCraft numbers them (their
-/// position in id order, as `Body::face_id` and the kernel's `Query` number them).
+/// A body's faces and edges by SolidCraft's indices (the kernel's [`View`]), read as the document
+/// walks them.
 pub(crate) struct Walk<'a> {
-    pub(crate) b: &'a scx_brep::Brep,
-    faces: Vec<scx_brep::FaceId>,
-    edges: Vec<scx_brep::EdgeId>,
+    v: View<'a>,
 }
 
 impl<'a> Walk<'a> {
-    /// `b`, numbered.
-    pub(crate) fn new(b: &'a scx_brep::Brep) -> Walk<'a> {
-        Walk { b, faces: b.faces().map(|f| f.id()).collect(), edges: b.edges().map(|e| e.id()).collect() }
-    }
-
-    /// `body`'s scx body, numbered; `None` for a body with none (a mesh body).
+    /// `body`'s exact body; `None` for a body with none (a mesh body).
     pub(crate) fn of(body: &'a solidcraft_kernel::Body) -> Option<Walk<'a>> {
-        body.scx().ok().map(Walk::new)
+        body.view().ok().map(|v| Walk { v })
     }
 
-    /// The scx body a kernel query reads, numbered.
-    pub(crate) fn of_query(q: &solidcraft_kernel::query::Query<'a>) -> Option<Walk<'a>> {
-        q.brep().map(Walk::new)
+    /// The exact body a kernel query reads.
+    pub(crate) fn of_query(q: &'a solidcraft_kernel::query::Query<'_>) -> Option<Walk<'a>> {
+        q.view().map(|v| Walk { v })
     }
 
     pub(crate) fn face_count(&self) -> usize {
-        self.faces.len()
+        self.v.face_count()
     }
 
-    /// Face `f`.
-    pub(crate) fn face(&self, f: usize) -> Option<scx_brep::Face<'a>> {
-        self.b.face(*self.faces.get(f)?)
-    }
-
-    /// Edge `e`.
-    pub(crate) fn edge(&self, e: usize) -> Option<scx_brep::Edge<'a>> {
-        self.b.edge(*self.edges.get(e)?)
+    /// Face `f`'s surface.
+    pub(crate) fn surface(&self, f: usize) -> Option<&'a scx_surface::Surface> {
+        self.v.surface(f)
     }
 
     /// Edge `e`'s curve and the interval it runs over; `None` for a collapsed edge.
     pub(crate) fn edge_curve(&self, e: usize) -> Option<(&'a scx_curve::Curve, [f64; 2])> {
-        edge_curve(self.edge(e)?)
-    }
-
-    pub(crate) fn edge_index(&self, e: scx_brep::EdgeId) -> Option<usize> {
-        self.edges.binary_search(&e).ok()
+        self.v.edge_curve(e)
     }
 
     /// Face `f`'s loops, outer first, each its uses in order as (edge index, whether the loop runs
     /// with the edge). Uses of collapsed edges are left out, and a loop of nothing else (a pole)
     /// is left out whole. `None` past the faces.
     pub(crate) fn loops(&self, f: usize) -> Option<Vec<Vec<(usize, bool)>>> {
-        let face = self.face(f)?;
-        let mut out = Vec::with_capacity(face.loops().len());
-        for l in face.loops() {
-            let mut uses = Vec::with_capacity(l.len());
-            for u in l.uses() {
-                let rec = u.record();
-                let Some(e) = self.b.edge(rec.edge) else { return None };
-                if matches!(e.geometry().shape, scx_brep::EdgeShape::Collapsed) {
-                    continue;
-                }
-                uses.push((self.edge_index(rec.edge)?, rec.sense == scx_num::frame::Sense::Forward));
-            }
-            if !uses.is_empty() {
-                out.push(uses);
-            }
-        }
-        Some(out)
+        let loops = self.v.loops(f)?;
+        Some(
+            loops
+                .into_iter()
+                .map(|l| l.into_iter().filter(|u| !u.collapsed).map(|u| (u.edge, u.forward)).collect::<Vec<_>>())
+                .filter(|uses| !uses.is_empty())
+                .collect(),
+        )
     }
 
     /// Which way face `f` faces: `true` when its surface's natural normal points out of the
     /// material (as `Body::face_sense`). `None` past the faces.
     pub(crate) fn face_sense(&self, f: usize) -> Option<bool> {
-        let face = self.face(f)?;
-        let solid = |s: scx_brep::ShellId| self.b.shell(s).is_some_and(|s| s.region().is_solid());
-        let [front, back] = face.record().sides;
-        Some(!solid(front) || solid(back))
+        self.v.face_sense(f)
     }
 
     /// Face `f`'s loops as [`Walk::loops`] reads them, or [`crate::DocError::Missing`] past the

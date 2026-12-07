@@ -101,7 +101,7 @@ impl FittedQuadCap {
             }
             CapSupport::PlanarRim(surface) => {
                 let sheet = kernel::nurbs_region_sheet_with_planar_support(&surface, &boundaries)?;
-                let plane = sheet.scx().is_ok_and(|b| b.faces().len() == 1 && b.faces().all(|f| matches!(f.surface(), scx_surface::Surface::Plane(_))));
+                let plane = sheet.view().is_ok_and(|b| b.face_count() == 1 && matches!(b.surface(0), Some(scx_surface::Surface::Plane(_))));
                 if !plane {
                     return Err(invalid("quad cap needs a plane bounded by its four source edges"));
                 }
@@ -163,21 +163,17 @@ fn cap_corners(surface: &NurbsSurface) -> Result<[[f64; 3]; 4]> {
 // Planar support changes only the support and pcurves.
 fn cap_edge_sides(sheet: &kernel::Body, surface: &NurbsSurface) -> Result<[usize; 4]> {
     let corners = cap_corners(surface)?;
-    let (record, ids) = scx_read::indexed(sheet)?;
-    let face = match record.faces().collect::<Vec<_>>()[..] {
-        [face] => face,
-        _ => return Err(invalid("quad cap needs one source face")),
-    };
-    if face.loops().len() != 1 {
-        return Err(invalid("quad cap needs one source wire"));
+    let view = scx_read::indexed(sheet)?;
+    if view.face_count() != 1 {
+        return Err(invalid("quad cap needs one source face"));
     }
+    let loops = view.loops(0).ok_or_else(|| invalid("quad cap lost a source edge"))?;
+    let [face] = loops.as_slice() else { return Err(invalid("quad cap needs one source wire")) };
     let mut sides = [None; 4];
-    for edge_use in face.uses() {
-        let edge = edge_use.edge();
-        let index = ids.edge_index(edge.id()).ok_or_else(|| invalid("quad cap lost a source edge"))?;
-        let a = edge_use.start().point();
-        let b = edge_use.end().point();
-        let (a, b) = ([a.x, a.y, a.z], [b.x, b.y, b.z]);
+    for edge_use in face {
+        let index = edge_use.edge;
+        let point = |v: usize| scx_read::vertex_point(&view, v).ok_or_else(|| invalid("quad cap lost a source edge"));
+        let (a, b) = (point(edge_use.start)?, point(edge_use.end)?);
         let side = (0..4)
             .find(|&side| a == corners[side] && b == corners[(side + 1) % 4])
             .ok_or_else(|| invalid("quad cap edge is not a directed source chart side"))?;
@@ -228,12 +224,11 @@ fn check_cap_seams(body: &kernel::Body, owners: &[usize], source_owners: &[usize
 // the four original corners to assign each restricted edge to its source side.
 fn atlas_edge_sides(sheet: &kernel::Body, surface: &NurbsSurface) -> Result<BTreeMap<usize, usize>> {
     let corners = cap_corners(surface)?;
-    let (record, ids) = scx_read::indexed(sheet)?;
+    let view = scx_read::indexed(sheet)?;
     let mut incident = BTreeMap::<u32, Vec<(usize, u32)>>::new();
     let mut count = 0;
-    let open = kernel::surfaces::open_edges(record);
-    for (index, edge) in record.edges().enumerate().filter(|(_, edge)| open.binary_search(&edge.id()).is_ok()) {
-        let [a, b] = scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("missing quad cap atlas perimeter vertex"))?;
+    for index in view.open_edges() {
+        let [a, b] = scx_read::edge_vertices(&view, index).ok_or_else(|| invalid("missing quad cap atlas perimeter vertex"))?;
         if a == b {
             return Err(invalid("quad cap atlas perimeter has a closed edge"));
         }
@@ -246,7 +241,7 @@ fn atlas_edge_sides(sheet: &kernel::Body, surface: &NurbsSurface) -> Result<BTre
         if edges.len() != 2 {
             return Err(invalid("quad cap atlas perimeter branches or is open"));
         }
-        let point = scx_read::vertex_point(record, ids, vertex as usize).ok_or_else(|| invalid("missing quad cap atlas perimeter vertex"))?;
+        let point = scx_read::vertex_point(&view, vertex as usize).ok_or_else(|| invalid("missing quad cap atlas perimeter vertex"))?;
         if let Some(index) = corners.iter().position(|&corner| corner == point)
             && anchors[index].replace(vertex).is_some()
         {

@@ -1917,8 +1917,8 @@ fn edge_at(part: &Body, edge: usize, piece: &Piece<'_>, along: f64) -> Result<Op
 }
 
 /// The piece of one edge's read when it is a single line or arc.
-fn one_seg(pieces: &[scx_planar::SketchPiece]) -> Option<Seg2> {
-    use scx_planar::{Seg2 as XSeg2, SketchPiece};
+fn one_seg(pieces: &[solidcraft_kernel::projection::SketchPiece]) -> Option<Seg2> {
+    use solidcraft_kernel::projection::{SketchPiece, SketchSeg as XSeg2};
     let v = |p: scx_num::vector2d::Point2| Vec2::new(p.x, p.y);
     match pieces {
         [SketchPiece::Seg(XSeg2::Line { a, b })] => Some(Seg2::Line { a: v(*a), b: v(*b) }),

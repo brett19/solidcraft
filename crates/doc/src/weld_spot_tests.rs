@@ -238,8 +238,9 @@ fn a_spot_is_placed_at_its_point_along_its_normal() {
     let unit = [1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0];
     for style in STYLES {
         for piece in pieces(&SpotWeld { at, normal: [1.0, 2.0, -2.0], ..spot(style) }) {
-            for v in piece.body.scx().unwrap().vertices() {
-                let q = v.point();
+            let view = piece.body.view().unwrap();
+            for v in 0..view.vertex_count() {
+                let q = view.point(v).unwrap();
                 let p = [q.x - at[0], q.y - at[1], q.z - at[2]];
                 let along = dot(p, unit);
                 let off = (dot(p, p) - along * along).max(0.0).sqrt();

@@ -825,10 +825,11 @@ impl Document {
         let b = picker.state.bodies.get(body).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
         let not_straight = || DocError::Invalid(format!("edge {edge} of `{}` isn't straight: give a straight edge", b.name));
         // The model's edges are listed in the body's order, so the pick's index is the body's.
-        let brep = b.body.scx().map_err(|e| DocError::Invalid(e.to_string()))?;
-        let line = b.body.edge_id(edge).ok().and_then(|id| brep.edge(id));
-        let line = line.filter(|e| matches!(crate::scx_values::edge_curve(*e), Some((scx_curve::Curve::Line(_), _)))).ok_or_else(not_straight)?;
-        let (start, end) = (crate::scx_values::sp(line.start().point()), crate::scx_values::sp(line.end().point()));
+        let view = b.body.view().map_err(|e| DocError::Invalid(e.to_string()))?;
+        if !view.is_line(edge) {
+            return Err(not_straight());
+        }
+        let [start, end] = view.ends(edge).and_then(|[a, b]| Some([view.point(a)?, view.point(b)?])).ok_or_else(not_straight)?;
         let frame = self.body_frame_at(b, path)?;
         Ok([apply_point(&frame, start), apply_point(&frame, end)])
     }
@@ -841,15 +842,14 @@ impl Document {
         let (body_name, candidates) = {
             let b = picker.state.bodies.get(body).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
             let gone = || DocError::Invalid(format!("edge {edge} of `{}` no longer exists", b.name));
-            let brep = b.body.scx().map_err(|e| DocError::Invalid(e.to_string()))?;
-            let ends = b.body.edge_id(edge).ok().and_then(|id| brep.edge(id)).ok_or_else(gone)?.ends();
+            let view = b.body.view().map_err(|e| DocError::Invalid(e.to_string()))?;
+            let ends = view.ends(edge).ok_or_else(gone)?;
             if ends[0] == ends[1] {
                 return Err(DocError::Invalid(format!("edge {edge} of `{}` is closed and has no ends", b.name)));
             }
             let named = BodyEdges::new(b);
-            let candidates: [Vec<usize>; 2] = ends.map(|v| {
-                brep.edges().enumerate().filter(|(i, e)| e.ends().contains(&v) && named.name(*i).is_some()).map(|(i, _)| i).collect()
-            });
+            let candidates: [Vec<usize>; 2] =
+                ends.map(|v| (0..view.edge_count()).filter(|&i| view.ends(i).is_some_and(|e| e.contains(&v)) && named.name(i).is_some()).collect());
             (b.name.clone(), candidates)
         };
         let mut last_err = DocError::Invalid(format!("edge {edge} of `{body_name}` has no corner uniquely named by its edges"));
@@ -1496,7 +1496,7 @@ impl<'a> Lookup<'a> {
         let pieces = body.body.planar_edges_within(&local, &[*index], &mut 0).pop().flatten().ok_or_else(face_on)?;
         let not_round = || Status::Unmeasurable(format!("edge `{}` isn't a circle or an arc", edge.name));
         // A spline piece is no arc: only the pieces the kernel gives as segments can be one.
-        let segments = |pieces: Vec<scx_planar::SketchPiece>| -> Option<Vec<Seg2>> {
+        let segments = |pieces: Vec<solidcraft_kernel::projection::SketchPiece>| -> Option<Vec<Seg2>> {
             pieces
                 .iter()
                 .map(|piece| match crate::kernel::PlanarPiece::of(piece)? {
@@ -1508,7 +1508,11 @@ impl<'a> Lookup<'a> {
         // An edge held only as a spline, such as where a countersink meets its bore (#22308), is
         // still the circle of a cylinder it bounds when the view looks along that cylinder's axis:
         // the kernel's certified circular reading of it.
-        let segs = segments(pieces).or_else(|| body.body.cylinder_edge_projection(&local, *index).and_then(|segs| segments(segs.into_iter().map(scx_planar::SketchPiece::Seg).collect())));
+        let segs = segments(pieces).or_else(|| {
+            body.body
+                .cylinder_edge_projection(&local, *index)
+                .and_then(|segs| segments(segs.into_iter().map(solidcraft_kernel::projection::SketchPiece::Seg).collect()))
+        });
         let (radius, points) = segs.as_deref().and_then(one_arc).ok_or_else(not_round)?;
         Ok((radius, points.map(|p| apply_point(&found.frame, local.to_world(p)))))
     }
@@ -1896,15 +1900,16 @@ fn surface_tolerance(b: &ModelBody) -> f64 {
 /// each once. None when the faces close up on their own, as a whole sphere's do: its seam's and
 /// its poles' uses are all its own. Read off the record's topology, so exact.
 fn rim(b: &ModelBody, faces: &[usize]) -> Vec<usize> {
-    let Ok(brep) = b.body.scx() else { return Vec::new() };
-    let face_of = |f: scx_brep::FaceId| b.body.face_index(f);
-    let edges = faces.iter().filter_map(|f| b.body.face_id(*f).ok().and_then(|id| brep.face(id))).flat_map(|f| f.uses());
-    // A pole's collapsed edge has one use but bounds nothing.
-    let bounds = |e: &scx_brep::Edge<'_>| {
-        !matches!(e.shape(), scx_brep::EdgeShape::Collapsed)
-            && (e.fins().len() < 2 || e.fins().any(|u| !face_of(u.face).is_some_and(|f| faces.contains(&f))))
+    let Ok(view) = b.body.view() else { return Vec::new() };
+    let edges = faces.iter().flat_map(|f| view.uses(*f)).map(|(e, _)| e);
+    // A pole's collapsed edge has one use but bounds nothing. A use by a face the body's indices
+    // do not name bounds the faces.
+    let bounds = |e: &usize| {
+        let uses = view.fin_count(*e);
+        let named = view.edge_faces(*e);
+        !view.is_collapsed(*e) && (uses < 2 || named.len() < uses || named.iter().any(|f| !faces.contains(f)))
     };
-    let mut rim: Vec<usize> = edges.map(|u| u.edge()).filter(bounds).filter_map(|e| b.body.edge_index(e.id())).collect();
+    let mut rim: Vec<usize> = edges.filter(bounds).collect();
     rim.sort_unstable();
     rim.dedup();
     rim

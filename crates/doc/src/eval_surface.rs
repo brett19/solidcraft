@@ -1546,14 +1546,8 @@ fn round_seam(
 fn round_the_seam(sewn: &Traced, round: &dyn Fn(&kernel::Body, &[Vec3]) -> Result<kernel::Body>) -> Result<Traced> {
     // Each surface is one face and they are sewn along their seam: the edges two different faces
     // share (not a periodic face's own seam, which has two uses on one face).
-    let seams: Vec<usize> = sewn
-        .body
-        .scx()?
-        .edges()
-        .enumerate()
-        .filter(|(_, e)| matches!(e.adjacency().fins.as_slice(), [u, v] if u.face != v.face))
-        .map(|(k, _)| k)
-        .collect();
+    let view = sewn.body.view()?;
+    let seams: Vec<usize> = (0..view.edge_count()).filter(|&k| matches!(view.edge_faces(k).as_slice(), [u, v] if u != v)).collect();
     if seams.is_empty() {
         return Err(DocError::Invalid("Surface Fillet and Chamfer: the two surfaces don't meet along an edge".into()));
     }

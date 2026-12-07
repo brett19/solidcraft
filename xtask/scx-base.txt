@@ -3,9 +3,3 @@
 # xtask/src/layers.rs, scx's layers.txt [base]), one a line: `<crate path> -> <scx crate>  <reason>`.
 # `cargo xtask layers` (scx_base_check) fails on a use this list does not name, and on a listed use
 # that is gone: remove its line in the same change. Never add a line: ask solidcraft_kernel.
-crates/doc -> scx-bodyq  in use when the scx base rule came in; move it behind the kernel
-crates/doc -> scx-brep  in use when the scx base rule came in; move it behind the kernel
-crates/doc -> scx-drawing  in use when the scx base rule came in; move it behind the kernel
-crates/doc -> scx-local  in use when the scx base rule came in; move it behind the kernel
-crates/doc -> scx-planar  in use when the scx base rule came in; move it behind the kernel
-crates/doc -> scx-threads  in use when the scx base rule came in; move it behind the kernel
