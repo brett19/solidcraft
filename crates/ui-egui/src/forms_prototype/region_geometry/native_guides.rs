@@ -3,17 +3,14 @@
 //! the public exact form adapter, never used as rational spline parameters.
 use super::curve_pieces;
 use super::native_face::{RawSurface, raw_surface};
-use scx_brep::{EdgeId, EdgeShape, FaceId, UseGeom};
 use scx_curve::Curve;
 use solidcraft_engine::{
-    doc::{
-        forms::{DisplayGuidePoint, NativeGuide, NativeGuides},
-        kernel::Body,
-    },
+    doc::forms::{DisplayGuidePoint, NativeGuide, NativeGuides},
     geom::bspline::{CurveN, HPoint},
 };
 #[cfg(test)]
 use solidcraft_kernel::api::Vec3;
+use solidcraft_kernel::view::View;
 use std::collections::{BTreeMap, btree_map::Entry};
 
 type Result<T> = std::result::Result<T, String>;
@@ -60,14 +57,15 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
                 return Err("native Form guide station count exceeds its budget".into());
             }
             spend(remaining, route.points.len())?;
-            let brep = native.body.scx().map_err(|error| error.to_string())?;
-            let face_id = native.body.face_id(route.face as usize).map_err(|_| "native Form guide lost its exact face")?;
-            let face = brep.face(face_id).ok_or("native Form guide lost its exact face")?;
-            if face.loops().len() > 4096 {
+            let view = native.body.view().map_err(|error| error.to_string())?;
+            let face_index = route.face as usize;
+            let face_surface = view.surface(face_index).ok_or("native Form guide lost its exact face")?;
+            let face_loops = view.loops(face_index).ok_or("native Form guide lost its exact face")?;
+            if face_loops.len() > 4096 {
                 return Err("native Form guide face exceeds its loop budget".into());
             }
-            let face_uses = face
-                .loops()
+            let face_uses = face_loops
+                .iter()
                 .try_fold(0_usize, |count, wire| count.checked_add(wire.len()))
                 .ok_or("native Form guide face-use size overflowed")?;
             if face_uses > 4096 {
@@ -76,7 +74,7 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
             let scan_work = route
                 .points
                 .len()
-                .checked_mul(face_uses + face.loops().len())
+                .checked_mul(face_uses + face_loops.len())
                 .and_then(|work| work.checked_mul(4))
                 .ok_or("native Form guide scan size overflowed")?;
             spend(remaining, scan_work)?;
@@ -86,19 +84,22 @@ fn world_beziers(native: &NativeGuides, guides: &[NativeGuide], remaining: &mut 
                     (DisplayGuidePoint::Edge { edge: a_edge, parameter: a }, DisplayGuidePoint::Edge { edge: b_edge, parameter: b })
                         if a_edge == b_edge =>
                     {
-                        let edge_id = native.body.edge_id(*a_edge as usize).map_err(|_| "missing intrinsic Form guide edge")?;
-                        if !face.uses().any(|use_| use_.edge().id() == edge_id) {
+                        let edge_index = *a_edge as usize;
+                        if edge_index >= view.edge_count() {
+                            return Err("missing intrinsic Form guide edge".into());
+                        }
+                        if !face_loops.iter().flatten().any(|use_| use_.edge == edge_index) {
                             return Err("native Form rim station does not belong to its routed face".into());
                         }
-                        intrinsic_edge_pieces(&native.body, edge_id, [*a, *b], remaining)?
+                        intrinsic_edge_pieces(&view, edge_index, [*a, *b], remaining)?
                     }
                     _ => {
                         let surface = match surfaces.entry(route.face) {
                             Entry::Occupied(entry) => entry.into_mut(),
-                            Entry::Vacant(entry) => entry.insert(guide_surface(face.surface(), remaining)?),
+                            Entry::Vacant(entry) => entry.insert(guide_surface(face_surface, remaining)?),
                         };
-                        let a = station_uv(&native.body, face_id, a, remaining)?;
-                        let b = station_uv(&native.body, face_id, b, remaining)?;
+                        let a = station_uv(&view, face_index, a, remaining)?;
+                        let b = station_uv(&view, face_index, b, remaining)?;
                         surface_line(surface, a, b, remaining)?
                     }
                 };
@@ -128,7 +129,7 @@ fn guide_surface(surface: &scx_surface::Surface, remaining: &mut usize) -> Resul
     }
     raw_surface(surface, remaining)
 }
-fn station_uv(body: &Body, face: FaceId, station: &DisplayGuidePoint, remaining: &mut usize) -> Result<[f64; 2]> {
+fn station_uv(view: &View<'_>, face: usize, station: &DisplayGuidePoint, remaining: &mut usize) -> Result<[f64; 2]> {
     match *station {
         DisplayGuidePoint::Surface(point) => {
             if !point[0].is_finite() || !point[1].is_finite() {
@@ -137,24 +138,25 @@ fn station_uv(body: &Body, face: FaceId, station: &DisplayGuidePoint, remaining:
             Ok(point)
         }
         DisplayGuidePoint::Edge { edge, parameter } => {
-            let edge = body.edge_id(edge as usize).map_err(|_| "missing intrinsic Form guide edge")?;
-            let brep = body.scx().map_err(|error| error.to_string())?;
-            let source = brep.face(face).ok_or("missing native Form guide face")?;
-            let native_edge = brep.edge(edge).ok_or("missing intrinsic Form guide edge")?;
-            let EdgeShape::Curve { interval, .. } = native_edge.shape() else { return Err("intrinsic Form guide edge has no curve".into()) };
-            if !parameter.is_finite() || parameter < interval.min() || parameter > interval.max() {
+            let edge = edge as usize;
+            if edge >= view.edge_count() {
+                return Err("missing intrinsic Form guide edge".into());
+            }
+            let source = view.loops(face).ok_or("missing native Form guide face")?;
+            let Some((_, interval)) = view.edge_curve(edge) else { return Err("intrinsic Form guide edge has no curve".into()) };
+            if !parameter.is_finite() || parameter < interval[0] || parameter > interval[1] {
                 return Err("native Form guide station escaped its edge interval".into());
             }
-            let mut uses = source.uses().filter(|use_| use_.edge().id() == edge);
+            let mut uses = source.iter().flatten().filter(|use_| use_.edge == edge);
             let use_ = uses.next().ok_or("native Form edge station does not belong to its face")?;
             if uses.next().is_some() {
                 return Err("native Form edge station has ambiguous seam-side UV provenance".into());
             }
-            let UseGeom::Pcurve { curve, interval } = use_.geom() else {
+            let Some((curve, interval)) = use_.pcurve else {
                 return Err("native Form station pcurve has no interval".into());
             };
             spend(remaining, 64)?;
-            let [a, b] = [interval.min(), interval.max()];
+            let [a, b] = interval;
             if !a.is_finite() || !b.is_finite() || a >= b {
                 return Err("native Form station pcurve has an invalid interval".into());
             }
@@ -197,11 +199,12 @@ fn surface_line(surface: &RawSurface, a: [f64; 2], b: [f64; 2], remaining: &mut 
         }
     }
 }
-fn intrinsic_edge_pieces(body: &Body, edge: EdgeId, range: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
-    let brep = body.scx().map_err(|error| error.to_string())?;
-    let edge = brep.edge(edge).ok_or("missing native Form intrinsic curve")?;
-    let EdgeShape::Curve { curve, interval } = edge.shape() else { return Err("native Form intrinsic edge has no curve".into()) };
-    if range.iter().any(|value| !value.is_finite() || *value < interval.min() || *value > interval.max()) || range[0] == range[1] {
+fn intrinsic_edge_pieces(view: &View<'_>, edge: usize, range: [f64; 2], remaining: &mut usize) -> Result<Vec<Vec<HPoint>>> {
+    if edge >= view.edge_count() {
+        return Err("missing native Form intrinsic curve".into());
+    }
+    let Some((curve, interval)) = view.edge_curve(edge) else { return Err("native Form intrinsic edge has no curve".into()) };
+    if range.iter().any(|value| !value.is_finite() || *value < interval[0] || *value > interval[1]) || range[0] == range[1] {
         return Err("native Form curve restriction has no valid intrinsic interval".into());
     }
     let reversed = range[1] < range[0];
@@ -278,14 +281,12 @@ mod tests {
     #[test]
     fn native_rim_routes_preserve_intrinsic_basis_logical_identity_and_reverse_direction() {
         let body = kernel::cylinder(Vec3::ZERO, Vec3::Z, 4.0, 5.0).unwrap();
-        let brep = body.scx().unwrap();
-        let edge = brep.edges().find(|edge| matches!(edge.shape(), EdgeShape::Curve { curve: Curve::Circle(_), .. })).unwrap();
-        let id = edge.id();
-        let EdgeShape::Curve { curve: expected, interval } = edge.shape() else { unreachable!() };
-        let [a, b] = [interval.min(), interval.max()];
+        let view = body.view().unwrap();
+        let edge = (0..view.edge_count()).find(|&e| matches!(view.edge_curve(e), Some((Curve::Circle(_), _)))).unwrap();
+        let (expected, [a, b]) = view.edge_curve(edge).unwrap();
         let range = [a * 0.83 + b * 0.17, a * 0.23 + b * 0.77];
-        let face = body.face_index(edge.uses().next().unwrap().face().id()).unwrap() as u32;
-        let id = body.edge_index(id).unwrap() as u32;
+        let face = view.edge_faces(edge)[0] as u32;
+        let id = edge as u32;
         for reversed in [false, true] {
             let range = if reversed { [range[1], range[0]] } else { range };
             let source = NativeGuides {
@@ -320,17 +321,15 @@ mod tests {
         )
         .unwrap();
         let body = kernel::nurbs_sheet(&surface).unwrap();
-        let brep = body.scx().unwrap();
-        let face = brep.faces().next().unwrap();
-        let face_id = face.id();
-        let use_ = face.uses().next().expect("native sheet has a boundary");
-        let EdgeShape::Curve { interval, .. } = use_.edge().shape() else { panic!("native sheet edge has a curve") };
-        let parameter = interval.min() * 0.65 + interval.max() * 0.35;
-        let UseGeom::Pcurve { curve: pcurve, .. } = use_.geom() else { panic!("native sheet use has a pcurve") };
+        let view = body.view().unwrap();
+        let use_ = view.loops(0).unwrap().into_iter().flatten().next().expect("native sheet has a boundary");
+        let (_, interval) = view.edge_curve(use_.edge).expect("native sheet edge has a curve");
+        let parameter = interval[0] * 0.65 + interval[1] * 0.35;
+        let (pcurve, _) = use_.pcurve.expect("native sheet use has a pcurve");
         let uv = pcurve.point(parameter);
         let uv = [uv.x, uv.y];
-        let edge_index = body.edge_index(use_.edge().id()).unwrap() as u32;
-        let face_index = body.face_index(face_id).unwrap() as u32;
+        let edge_index = use_.edge as u32;
+        let face_index = 0_u32;
         let target = [0.7, 0.6];
         let source = NativeGuides {
             body,

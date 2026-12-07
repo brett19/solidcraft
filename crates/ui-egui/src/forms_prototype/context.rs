@@ -77,25 +77,23 @@ const BROWSER_LIMIT: &str = "forms.context.browser_limit";
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn browser_simple_body(body: &doc::kernel::Body) -> bool {
-    use scx_brep::{EdgeShape, UseGeom};
     use scx_curve::{Curve, Curve2};
     use scx_surface::Surface;
 
-    let Ok(brep) = body.scx() else { return false };
+    let Ok(view) = body.view() else { return false };
     !body.is_mesh()
-        && brep.faces().len() <= 12
-        && brep.edges().len() <= 32
-        && brep.vertices().len() <= 32
-        && brep.shells().len() <= 2
-        && brep.regions().len() <= 2
-        && brep.faces().all(|face| {
-            matches!(face.surface(), Surface::Plane(_))
-                && face.loops().len() == 1
-                && face.loops().all(|lp| {
-                    lp.len() <= 8 && lp.uses().all(|u| matches!(u.geom(), UseGeom::Pcurve { curve: Curve2::Line(_), .. }))
+        && view.face_count() <= 12
+        && view.edge_count() <= 32
+        && view.vertex_count() <= 32
+        && view.shell_count() <= 2
+        && view.region_count() <= 2
+        && (0..view.face_count()).all(|f| {
+            matches!(view.surface(f), Some(Surface::Plane(_)))
+                && view.loops(f).is_some_and(|loops| {
+                    loops.len() == 1 && loops.iter().all(|lp| lp.len() <= 8 && lp.iter().all(|u| matches!(u.pcurve, Some((Curve2::Line(_), _)))))
                 })
         })
-        && brep.edges().all(|edge| matches!(edge.shape(), EdgeShape::Curve { curve: Curve::Line(_), .. }))
+        && (0..view.edge_count()).all(|e| matches!(view.edge_curve(e), Some((Curve::Line(_), _))))
 }
 
 fn build(session: Session, other: Option<u64>, tolerance: f64, matching: bool) -> Result<Vec<Entry>, String> {

@@ -14,6 +14,3 @@ crates/engine -> scx-brep  in use when the scx base rule came in; move it behind
 crates/engine -> scx-mass  in use when the scx base rule came in; move it behind the kernel
 crates/engine -> scx-planar  in use when the scx base rule came in; move it behind the kernel
 crates/engine -> scx-record  in use when the scx base rule came in; move it behind the kernel
-crates/ui-egui -> scx-bodyq  in use when the scx base rule came in; move it behind the kernel
-crates/ui-egui -> scx-brep  in use when the scx base rule came in; move it behind the kernel
-crates/ui-egui -> scx-forms  in use when the scx base rule came in; move it behind the kernel
