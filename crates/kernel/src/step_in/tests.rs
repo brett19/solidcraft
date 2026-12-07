@@ -3279,7 +3279,6 @@ impl crate::watch::Watch for TestWatch {
 }
 
 #[test]
-#[ignore = "scx gap: StepImportProgress — scx_step::import builds every body in one call, with no per-body progress to report"]
 fn watched_import_reports_progress_and_stops_on_cancel_without_caching() {
     let text = boxes_step(40, "watched import");
     let watch = Arc::new(TestWatch { cancel_after: usize::MAX, reports: Default::default(), last: std::sync::Mutex::new(("", 0, 0)) });

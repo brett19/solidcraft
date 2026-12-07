@@ -341,12 +341,122 @@ struct Slot {
     m: M4,
 }
 
+/// [`scx_step::import`] with its bodies built on up to `workers` threads, each body on a context
+/// of its own ([`crate::scx::with_cx`]: the stop and work budget of the work over the caller's
+/// thread), and the watch told as each body is done ("converting", done of total). scx builds
+/// the bodies one after another in one call, which reads an assembly of a few thousand parts for
+/// an hour with no word of progress; each body is built independently, so the result is the
+/// same, in the read's order.
+fn import_bodies(ex: &Exchange, opts: &scx_step::ReadOptions, workers: usize) -> std::result::Result<Built, scx_step::StepError> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut read = scx_step::read(ex, opts)?;
+    let total = read.bodies.len();
+    let done = AtomicUsize::new(0);
+    let watch = crate::watch::current();
+    let made = crate::par::map_on_threads(&read.bodies, workers.max(1), |body| {
+        // Once the work is stopped no further body is started (scx's own import does the same),
+        // and none is reported done.
+        if crate::watch::cancelled() || crate::stop::current().is_some_and(|s| s.is_stopped()) {
+            return Err(scx_step::BuildError::Cancelled);
+        }
+        let made = crate::scx::with_cx(|cx| build_body(ex, body, opts, cx));
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(w) = &watch {
+            w.progress("converting", n, total);
+        }
+        made
+    });
+    let mut built = Vec::new();
+    let mut unbuilt = Vec::new();
+    for (body, made) in read.bodies.iter().zip(made) {
+        // `None`: the build panicked (caught by the thread's guard): not built.
+        match made.unwrap_or(Err(scx_step::BuildError::Cancelled)) {
+            Ok(b) => {
+                read.report.raised.extend(b.raised.iter().copied());
+                built.push(b);
+            }
+            Err(why) => unbuilt.push(scx_step::Unbuilt { entity: body.entity, why }),
+        }
+    }
+    read.report.raised.sort_by_key(|r| r.entity);
+    Ok(Built { read, built, unbuilt })
+}
+
+/// What [`scx_step::Import`] holds (whose fields we can read but not make): the read, the bodies
+/// built and the bodies not built, each in the read's order.
+struct Built {
+    read: scx_step::Imported,
+    built: Vec<scx_step::Built>,
+    unbuilt: Vec<scx_step::Unbuilt>,
+}
+
+/// One body as [`scx_step::import`] builds it under `opts`: gaps closed when asked, a refused
+/// solid as its faces when asked, and healed when its check faults it and asked.
+fn build_body(ex: &Exchange, body: &scx_step::ImportedBody, opts: &scx_step::ReadOptions, cx: &mut scx_brep::op::Cx<'_>) -> std::result::Result<scx_step::Built, scx_step::BuildError> {
+    let made = if opts.close_gaps { scx_step::build_closing_gaps(ex, body, cx) } else { scx_step::build(ex, body, cx) };
+    let made = match made {
+        Err(refused) if opts.surfaces_of_refused => scx_step::build_as_surfaces(ex, body, refused, cx),
+        made => made,
+    };
+    made.map(|b| if opts.heal { healed(b, cx) } else { b })
+}
+
+/// `b`, healed where its import check found faults and the heal leaves fewer, as scx's import
+/// heals it (`scx_step`'s import-time heal, which it keeps to itself): the healed body is kept
+/// only with fewer findings and no more undecided checks, and the file entities' lists follow
+/// the heal's changes.
+fn healed(mut b: scx_step::Built, cx: &mut scx_brep::op::Cx<'_>) -> scx_step::Built {
+    if b.findings.list.is_empty() {
+        return b;
+    }
+    let Ok(done) = scx_repair::heal(&b.body, scx_repair::OnItemFailure::Skip, cx) else {
+        return b;
+    };
+    if done.changes.is_empty() {
+        return b;
+    }
+    let Ok(findings) = scx_check::check(&done.body, cx, scx_check::Scope::Import) else {
+        return b;
+    };
+    let (before, after) = (b.findings.list.len(), findings.list.len());
+    if after >= before || findings.undecided.len() > b.findings.undecided.len() {
+        return b;
+    }
+    b.faces = follow(&done.changes.faces, b.faces);
+    b.edges = follow(&done.changes.edges, b.edges);
+    b.vertices = follow(&done.changes.vertices, b.vertices);
+    b.body = done.body;
+    b.findings = findings;
+    b.notes.push(scx_step::Note::Healed { before, after });
+    b
+}
+
+/// Each file entity's body entities after `changes`: a removed one goes, an absorbed one is its
+/// survivor, a split one each of its pieces.
+fn follow<I: scx_brep::Tracked>(changes: &scx_brep::EntityChanges<I>, list: Vec<(u64, I)>) -> Vec<(u64, I)> {
+    let mut out = Vec::with_capacity(list.len());
+    for (entity, id) in list {
+        if changes.removed.binary_search(&id).is_ok() {
+            continue;
+        }
+        if let Some(m) = changes.merged.iter().find(|m| m.absorbed.contains(&id)) {
+            out.push((entity, m.survivor));
+        } else if let Some(s) = changes.split_of(id) {
+            out.extend(s.pieces.iter().map(|&p| (entity, p)));
+        } else {
+            out.push((entity, id));
+        }
+    }
+    out.dedup();
+    out
+}
+
 /// The file read: the exchange and scx's import of it, with its looks.
 struct Reading {
     ex: Arc<Exchange>,
     /// What the parse passed over.
     parse_warnings: Vec<scx_p21::Warning>,
-    imp: Option<scx_step::Import>,
+    imp: Option<Built>,
     /// The tessellated items, by item.
     meshes: BTreeMap<u64, std::result::Result<Body, String>>,
     colors: HashMap<u64, [f32; 3]>,
@@ -410,12 +520,13 @@ impl Reading {
         if heal { opts.healing() } else { opts }
     }
 
-    /// Build every body of the file with scx, and read its tessellated items.
-    fn build(&mut self, heal: bool) -> Result<()> {
+    /// Build every body of the file with scx on up to `workers` threads, and read its
+    /// tessellated items.
+    fn build(&mut self, heal: bool, workers: usize) -> Result<()> {
         let _span = solidcraft_profile::span("import", "step.convert");
         let opts = Self::options(heal);
         let ex = self.ex.clone();
-        let imp = crate::scx::with_cx(|cx| scx_step::import(&ex, &opts, cx));
+        let imp = import_bodies(&ex, &opts, workers);
         if crate::watch::cancelled() {
             return Err(crate::watch::cancelled_error("STEP import"));
         }
@@ -1182,8 +1293,9 @@ fn step_import_selection_with_workers(text: &str, workers: usize, body_index: Op
         remember(key, heal, &imp, text.len() <= KEEP_SMALL_BYTES);
         return Ok(imp);
     }
-    let _ = workers;
-    let imp = StepReading::new_selection(text, body_index)?.finish_shared()?;
+    let mut reading = StepReading::new_selection(text, body_index)?;
+    reading.workers = workers.max(1);
+    let imp = reading.finish_shared()?;
     if let Some((store, stored_key)) = stored {
         store::keep_when_checked(store, stored_key, &imp);
     }
@@ -1322,6 +1434,8 @@ pub struct StepReading {
     small: bool,
     /// Heal the parts the checks fault ([`crate::heals_tolerance_defects`] when the read began).
     heal: bool,
+    /// Threads the bodies are built on.
+    workers: usize,
 }
 
 impl StepReading {
@@ -1341,6 +1455,7 @@ impl StepReading {
             key: text_key(text, body_index),
             small: text.len() <= KEEP_SMALL_BYTES,
             heal: crate::heals_tolerance_defects(),
+            workers: part::workers(),
         })
     }
 
@@ -1352,7 +1467,7 @@ impl StepReading {
         }
         self.built = true;
         // A failure is found again, and reported, by `finish`.
-        if self.reading.build(self.heal).is_err() {
+        if self.reading.build(self.heal, self.workers).is_err() {
             self.reading.imp = None;
         }
         true
@@ -1367,7 +1482,7 @@ impl StepReading {
     pub fn finish(mut self) -> Result<StepImport> {
         if !self.built || self.reading.imp.is_none() {
             self.built = true;
-            self.reading.build(self.heal)?;
+            self.reading.build(self.heal, self.workers)?;
         }
         if crate::watch::cancelled() {
             return Err(crate::watch::cancelled_error("STEP import"));
