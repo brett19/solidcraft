@@ -151,7 +151,7 @@ pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::T
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
     }
-    for note in display_notes(body, &plan, &stats.unmeshed, &stats.unsampled_edges) {
+    for note in display_notes(body, &plan, &plan.unmeshed, &stats.unsampled_edges) {
         log::warn!("display mesh: {note}");
     }
     Ok(plan)

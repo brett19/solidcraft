@@ -51,7 +51,7 @@ fn same(n: usize) -> Vec<u32> {
 
 /// A plan with no faces, to add surfaces and faces to by hand.
 fn empty_plan() -> TessPlan {
-    TessPlan { mesh: Arc::new(scx_tess_model::Mesh::default()), edge_faces: Vec::new(), surfaces: Vec::new(), faces: Vec::new() }
+    TessPlan { mesh: Arc::new(scx_tess_model::Mesh::default()), edge_faces: Vec::new(), surfaces: Vec::new(), faces: Vec::new(), unmeshed: Vec::new() }
 }
 
 /// The NURBS form of degrees `degrees` on `knots` with `controls` (homogeneous, u fastest).
