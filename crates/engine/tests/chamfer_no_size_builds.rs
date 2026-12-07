@@ -1,5 +1,5 @@
 //! solidcore#3328: a chamfer refused as too large whose search for a smaller size builds
-//! nothing, the smallest size failing in SMLib, was still refused as "larger than the faces
+//! nothing, the smallest size failing in the old kernel, was still refused as "larger than the faces
 //! beside its edges allow", which sends users after smaller sizes that fail too.
 //!
 //! The part: a 20 mm cube with r 2 rounds on two top edges meeting at a corner, and a chamfer on

@@ -506,7 +506,7 @@ fn a_joint_off_the_world_axes_takes_its_plane_and_mirrors_within_the_allowance()
 
 // ---- the weld ----
 
-/// A body's box (the kernel's, SMLib's tight box, so a test allows it 1e-6 mm), its low and high
+/// A body's box (the kernel's tight box, so a test allows it 1e-6 mm), its low and high
 /// corners.
 fn bounds(b: &Body) -> ([f64; 3], [f64; 3]) {
     let bb = b.exact_bounds().unwrap();

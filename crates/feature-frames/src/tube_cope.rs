@@ -10,7 +10,7 @@
 //! `t = (c*w + sqrt(w^2 + a*(R^2 - r^2))) / a`. The stock beyond the largest such `t` over the
 //! mates survives.
 //!
-//! Upstream: none (not in SMLib).
+//! Upstream: none (not in the kernel).
 //!
 //! | Rust              | Upstream |
 //! |-------------------|----------|

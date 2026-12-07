@@ -1,6 +1,6 @@
 //! `cargo xtask mesh-decisions`: model decisions use exact geometry. What an operation does,
 //! which bodies it touches, which face or edge a point or a name refers to, depths and nearness
-//! are worked out from the exact B-rep (SMLib: `Body::exact_bounds`, `apart` in
+//! are worked out from the exact B-rep (the kernel: `Body::exact_bounds`, `apart` in
 //! `crates/kernel/src/ops.rs`, point classification, projection). A mesh, a body's display
 //! tessellation or an imported mesh body, is for display, export, picking previews and measuring
 //! mesh bodies.
@@ -109,7 +109,7 @@ pub const SKIPPED_FUNCTIONS: &[(&str, &str)] = &[
         "mesh bodies: File > Package without history keeps a body the user chose as a mesh, as the mesh exports write it",
     ),
     ("crates/engine/src/cmd/plugin.rs:mesh", "a plugin's model.mesh export: a bounded copy of a body's display tessellation"),
-    ("crates/kernel/src/body.rs:Body::classify_point", "mesh bodies: its mesh-body branch (a B-rep is classified by SMLib)"),
+    ("crates/kernel/src/body.rs:Body::classify_point", "mesh bodies: its mesh-body branch (a B-rep is classified by the kernel)"),
     ("crates/kernel/src/body.rs:Body::mesh_untimed", "the mesher: a body's tessellation"),
     ("crates/kernel/src/body.rs:Body::retained_bytes", "the evaluation cache's memory estimate"),
     ("crates/kernel/src/body.rs:Body::unmeshed_faces", "the mesher's report of faces it left out"),

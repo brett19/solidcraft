@@ -356,8 +356,8 @@ pub(crate) enum OverlapOutcome {
     /// Checked intersection was empty, or the two bodies' interiors were certified disjoint.
     Empty,
     /// Measured overlap, either from a checked intersection or from a sanity-verified unchecked
-    /// measurement-only fallback when SMLib's `CheckLevel::All` alone refused the temporary
-    /// intersection solid while both operands passed SMLib's check.
+    /// measurement-only fallback when the kernel's full result check alone refused the temporary
+    /// intersection solid while both operands passed the check.
     Measured(solidcraft_kernel::MassMeasure),
     /// Overlap could not be determined safely; caller reports this pair in `unchecked`.
     /// `measure_distance` is `true` when the caller may still compute a non-boolean fallback
@@ -393,8 +393,8 @@ struct OverlapOps<FChecked, FUnchecked, FMeasure, FCheckedBounds, FUncheckedBoun
 /// 3. When both checked orders still fail, retries the checked intersection in recentered and
 ///    rigidly rotated local frames ([`super::clearance::retry_reframed_intersect`]) to resolve
 ///    pose-dependent radial-sector or seam failures.
-/// 4. When a checked order failed solely because SMLib's `CheckLevel::All` rejected the temporary
-///    overlap solid while both operands passed SMLib's check
+/// 4. When a checked order failed solely because the kernel's full result check rejected the temporary
+///    overlap solid while both operands passed the check
 ///    ([`solidcraft_kernel::is_result_only_check_refusal`]), retries that order under
 ///    `Validation::Off` and accepts the temporary measurement only when `accept_unchecked_volume`
 ///    holds and [`unchecked_overlap_invalid`] certifies its volume, area, bounding box, and
@@ -541,8 +541,8 @@ pub(crate) enum UncheckedFallback {
     Cancelled,
 }
 
-/// Retries whichever operand order(s) failed solely because SMLib's `CheckLevel::All` refused the
-/// temporary overlap solid (while both operands passed SMLib's check) under `Validation::Off`,
+/// Retries whichever operand order(s) failed solely because the kernel's full result check refused the
+/// temporary overlap solid (while both operands passed the check) under `Validation::Off`,
 /// accepting the measurement only when `accept_unchecked_volume` holds and
 /// [`unchecked_overlap_invalid`] certifies its volume, area, bounding box, and centroid.
 pub(crate) fn fallback_unchecked_overlap(
@@ -637,7 +637,7 @@ pub(crate) fn impossible_overlap(m: &solidcraft_kernel::MassMeasure, a: &Body, b
         .or_else(|| whole_body_overlap_contradicted(m.volume, &m.bbox, m.centroid, (ma.volume, mb.volume), a, b))
 }
 
-/// Strict sanity check for a temporary overlap measured without SMLib's `CheckLevel::All` gate.
+/// Strict sanity check for a temporary overlap measured without the kernel's full result check.
 /// Unlike [`impossible_overlap`], both operands must measure cleanly with finite positive volumes;
 /// any failure or geometric bound violation returns `Some(reason)` so the caller rejects the
 /// unchecked fallback and keeps the pair in `unchecked`.

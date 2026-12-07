@@ -519,7 +519,7 @@ fn parallel_records_import_preserves_order_geometry_copies_and_placements() {
 }
 
 #[test]
-fn native_records_from_bodies_round_trip_exactly_without_smlib() {
+fn native_records_from_bodies_round_trip_exactly() {
     use solidcraft_values::Vec3;
     let paint = crate::Paint {
         opacity: 0.75,

@@ -169,7 +169,7 @@ mod tests {
         let want = std::f64::consts::PI * 4.0 * len;
         assert!((v - want).abs() < 0.02 * want, "{v} vs {want}");
         // The path is its lines (no wall is fitted through the points): a wall per profile
-        // segment (the circle is one closed arc, one edge in SMLib) along each of the 40 lines,
+        // segment (the circle is one closed arc, one edge) along each of the 40 lines,
         // and two caps.
         assert_eq!(b.faces(0.01).unwrap().len(), 40 + 2, "walls along each line");
         // An L-shaped path (a sharp corner) with a holed square: mitred ruled walls.

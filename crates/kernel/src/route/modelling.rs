@@ -102,7 +102,7 @@ fn extruded(plane: &Plane, regions: &[Region2], start: f64, end: f64, sides: Ext
 
 /// The kernel's extrusion of `regions` (one body per region, in their order), each body
 /// with the construction sources SolidCraft gives an extrusion's faces, read from the
-/// history the kernel gave ([`crate::smlib_sweeps::extrusion_sources`]). A body with no history,
+/// history the kernel gave ([`crate::sweeps::extrusion_sources`]). A body with no history,
 /// or bodies that are not one per region, keep none (logged): sources are never guessed.
 fn with_extrusion_sources(plane: &Plane, regions: &[Region2], start: f64, end: f64, sides: ExtrudeSides<'_>, bodies: Vec<Body>) -> Vec<Body> {
     let one_curve = match sides {
@@ -125,7 +125,7 @@ fn with_extrusion_sources(plane: &Plane, regions: &[Region2], start: f64, end: f
         .zip(plans)
         .map(|(body, x)| {
             let Some(history) = body.history() else { return body };
-            match crate::smlib_sweeps::extrusion_sources(history, plane, &x.pieces, x.region, x.from, x.distance) {
+            match crate::sweeps::extrusion_sources(history, plane, &x.pieces, x.region, x.from, x.distance) {
                 Ok(sources) => body.with_face_sources(Some(std::sync::Arc::new(sources))),
                 Err(e) => {
                     log::warn!("extrude: the kernel's faces have no construction sources ({e})");

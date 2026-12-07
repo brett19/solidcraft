@@ -89,7 +89,7 @@ fn rounds_or_says_why(s: &mut Session, body: &str, params: Value) {
 }
 
 /// A 4 mm round on a block's top edge where a 10 mm boss stands across that edge (its axis 1 mm
-/// inside it) runs along the edge and ends at the boss wall. Today SMLib's corner fails
+/// inside it) runs along the edge and ends at the boss wall. Before the port to scx, the old kernel's corner failed
 /// ("Fillet Corner Error: Corner Geometry Computation Failure", status 1001)
 /// ([T-95](https://tickets.solidcraft.io/t/95), #17590).
 #[test]

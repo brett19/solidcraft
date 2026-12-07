@@ -824,7 +824,7 @@ pub fn fair_faces(body: &Body, faces: &[usize], opts: &FairOptions) -> Result<(B
     let report = FairReport { energy_before: r.energy_before, energy_after: r.energy_after, steps: r.steps, movement: r.movement, energy_trace: r.energy_trace };
     let changes = done.featured.changes;
     let made = done.featured.body.into_body();
-    Ok((crate::blend_smlib::held_result(body, made, &changes)?, report))
+    Ok((crate::scx::ops::blend::held_result(body, made, &changes)?, report))
 }
 
 #[cfg(test)]

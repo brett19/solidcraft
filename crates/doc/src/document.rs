@@ -3875,7 +3875,7 @@ pub enum FeatureKind {
         file: String,
         meshes: Vec<MeshData>,
     },
-    /// Repair Part (#8371): faces SMLib refuses rebuilt on their own surfaces, free edges that
+    /// Repair Part (#8371): faces the kernel refuses rebuilt on their own surfaces, free edges that
     /// pair up within `gap` sewn, and, when `patch_holes`, the loops of free edges left patched
     /// and sewn in (`kernel::repair`).
     Repair {

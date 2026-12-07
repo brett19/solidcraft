@@ -13,7 +13,7 @@ use solidcraft_kernel::{ImportRecords, StepImport};
 
 /// How far a volume or an area may be from the file's figure, as a fraction of it, beyond the
 /// file's own stated error: validation properties are written to a few significant figures, and
-/// SMLib integrates to 1e-8.
+/// the kernel integrates to 1e-8.
 const RELATIVE: f64 = 1e-3;
 
 /// Where a record body came from: its body in the neutral model, and the world placement of the

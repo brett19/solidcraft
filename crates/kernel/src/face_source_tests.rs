@@ -101,7 +101,7 @@ fn construction_planes_follow_reflected_and_sheared_affine_images() {
         [[-1., 0., 0., 0.], [0.4, 2., 0., 0.], [0., 0.3, 1., 0.], [8., 9., 10., 1.]],
     ] {
         let placed = transform_matrix(&body, m).unwrap();
-        // SMLib numbers the placed faces afresh: each is matched with the face its history names.
+        // The kernel numbers the placed faces afresh: each is matched with the face its history names.
         let history = placed.history().unwrap();
         let originals = body.face_sources().unwrap();
         for (f, transformed) in placed.face_sources().unwrap().iter().enumerate() {

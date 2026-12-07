@@ -2282,7 +2282,7 @@ fn placed_profile(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, s
         // A full circle is one arc, and its tube's one wall has its seam where the arc starts. Unmirrored and
         // unturned that is the section's +x, the inside of an outline Auto lays anticlockwise; Mirror or a turn
         // carries it round, to the outside on a mirror or a half turn, where each through tube's flat end touches
-        // the tube fitted to it along that tube's outer side. SMLib's check refuses the fit there ("Face Near
+        // the tube fitted to it along that tube's outer side. the kernel's check refuses the fit there ("Face Near
         // missing Seam"), so under Auto every circle keeps its seam on the section's +x as placed (#4003). Groups
         // share one section: it keeps the first group's.
         regions = regions.iter().map(|r| seamed(r, -turn)).collect();

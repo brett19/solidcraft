@@ -682,7 +682,7 @@ impl CylinderFace {
 
 /// Whether any of `b`'s material lies in the ring between radii `r_in` and `r_out` about the
 /// face's axis, over `along` (an interval of the axis coordinate the face's `start` and `end`
-/// are in): the exact intersection of the body with that ring, by an SMLib boolean.
+/// are in): the exact intersection of the body with that ring, by an scx boolean.
 ///
 /// A thread asks this past a face's end: a free end has nothing there (a cap, a chamfer the
 /// groove runs out through), a shoulder, a head or a blind hole's bottom has.

@@ -110,7 +110,7 @@ fn span_over(plane: &Plane, n: Vec3, lo: Vec3, hi: Vec3) -> (f64, f64) {
 }
 
 /// Where intersection sides `a` and `b` meet, as whole curves ([`join_meeting`]): the edges
-/// SMLib's imprint of one by the other makes, each its exact record curve, its points at the
+/// the kernel's imprint of one by the other makes, each its exact record curve, its points at the
 /// display tolerance. A sketch curve stands in for its extrusion along its sketch's normal, both
 /// ways and as far as the other side reaches: a sheet made here for this alone and never added to
 /// the model (#11048).

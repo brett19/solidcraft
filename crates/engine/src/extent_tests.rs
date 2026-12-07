@@ -370,7 +370,7 @@ fn post_to(r: f64) -> f64 {
     4.0 * (6.0 * 30.0 - under_arc(r))
 }
 
-/// How far a measured volume may lie from its closed form, relative: `volume_mm3` is SMLib's
+/// How far a measured volume may lie from its closed form, relative: `volume_mm3` is the kernel's
 /// exact measure of the B-rep (planes and cylinders here), not of the display mesh, so only its
 /// numerical integration and the kernel's tolerance part them.
 const EXACT: f64 = 1e-6;
@@ -471,7 +471,7 @@ fn a_new_body_to_a_curved_face_with_an_offset_stops_that_far_short() {
 /// that level as for a plane: the extrusion never meets the face, so it is not run through the
 /// part and trimmed back to it. Here the counterbore's ceiling, extruded down to a point 1 mm up
 /// the bore with an offset of -3, fills the counterbore from 1 mm to 3 mm. It used to keep the
-/// whole run-through tool, a post far out of the plate's bottom, and SMLib refused that join on
+/// whole run-through tool, a post far out of the plate's bottom, and the old kernel refused that join on
 /// an imported plate.
 #[test]
 fn a_to_offset_back_across_the_start_from_a_curved_face_ends_at_its_level() {
@@ -750,7 +750,7 @@ fn extrude_to_a_round_along_a_curved_edge_ends_on_it_shelled_or_not() {
 /// outside. Each crescent, extruded as a Join To Object up to the first cylinder's wall, adds the
 /// sliver between them. The seams of the two cylinders end a few hundredths of a millimetre from
 /// the crescents' tips, so each crescent has one very short projected edge; read as a straight
-/// line, it put a flat side 1e-5 mm off the cylinder under the tool, and SMLib's check refused
+/// line, it put a flat side 1e-5 mm off the cylinder under the tool, and the old kernel's check refused
 /// the split (profile 1) or the join (profile 0).
 ///
 /// Before the join the body has 8 faces, 18 edges and 12 vertices. The join takes the crescent's

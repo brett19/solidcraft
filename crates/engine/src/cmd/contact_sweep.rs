@@ -484,7 +484,7 @@ impl ContactGeometry {
                 bad("contact.sweep", format!("whether {} and {} pass into each other could not be decided ({e})", oa.1, ob.1))
             };
             let (pa, pb) = (self.placed_body(*a, &frames, &mut placed)?, self.placed_body(*b, &frames, &mut placed)?);
-            // SMLib's check of the shared part runs here: a part it refuses leaves the pair undecided.
+            // The kernel's check of the shared part runs here: a part it refuses leaves the pair undecided.
             let Some(shared) = solidcraft_kernel::validating(solidcraft_kernel::Validation::EachStep, || {
                 solidcraft_kernel::boolean(&pa, &pb, solidcraft_kernel::BoolOp::Intersect)
             })

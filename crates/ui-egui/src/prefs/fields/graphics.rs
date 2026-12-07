@@ -64,7 +64,7 @@ macro_rules! graphics_preferences {
             /// colour, working out face by face which surface that is. Off: the body is drawn as itself
             /// and nothing is worked out (`preview::Colors::tint_new`).
             preview_tint_new_faces: bool = true, PAGE_GRAPHICS => check_id("prefs.preview_tint_new_faces");
-            /// Record where the time goes (SMLib's calls, kernel operations, features, commands, imports)
+            /// Record where the time goes (kernel calls, kernel operations, features, commands, imports)
             /// for `diagnostics.profile` (docs/perf.md). Off by default: nothing is recorded.
             profile_operations: bool = false, PAGE_GRAPHICS => check_tr("prefs.profile_operations");
             /// The selection's length, area or distance in the view's bottom right corner (#7000). Off by

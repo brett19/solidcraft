@@ -1299,7 +1299,7 @@ fn three_d_sketch_curves() {
     run(&mut s, "sketch.create", json!({"plane": "XY"}));
     let r = run(&mut s, "sketch.project_to_surface", json!({"curves": [{"sketch": src, "curve": l}], "face": [0, 0, 20]}));
     // The line's projection where it first meets the sphere: the arc of the great circle in y = 0
-    // from x = -10 to 10 over the top (z = √(400 − x²)), one wire though SMLib splits it at the
+    // from x = -10 to 10 over the top (z = √(400 − x²)), one wire though the kernel may split it at the
     // pole, and no curve on the far side.
     assert_eq!(r["links"][0]["wires"].as_array().unwrap().len(), 1, "{r}");
     let wid = r["links"][0]["wires"][0].as_str().unwrap().to_string();
@@ -1307,7 +1307,7 @@ fn three_d_sketch_curves() {
     let sk = &st.sketch(s.active_sketch.unwrap()).unwrap().sketch;
     let w = &sk.wires[sk.wire_index(&wid).unwrap()];
     assert!(!w.exact.is_empty());
-    // SMLib makes projected curves to a millionth of the body's size (the sphere's 40 mm box).
+    // The kernel makes projected curves to a millionth of the body's size (the sphere's 40 mm box).
     let tol = 40.0 * 1e-6;
     let ends = [*w.pts.first().unwrap(), *w.pts.last().unwrap()];
     let top = 300f64.sqrt();
@@ -2172,7 +2172,7 @@ fn a_face_sketch_saved_with_fitted_letters_reopens_and_builds_the_same() {
     }
     // The 30 x 20 x 10 block less the "S" 1 deep (its profile's exact area, Sketch2's smaller
     // region) and the r 2 circle 3 deep, clear of the letter: 5916.010767. (The build that saved
-    // it measured 5916.018831, 8e-3 off; SMLib's integral is within 1e-8 of the closed form.)
+    // it measured 5916.018831, 8e-3 off; the kernel's integral is within 1e-8 of the closed form.)
     let letter = s.model.state().sketches.iter().find(|k| k.name == "Sketch2").unwrap().profiles.iter().map(|p| p.area).fold(f64::INFINITY, f64::min);
     let want = 6000.0 - letter - 3.0 * std::f64::consts::PI * 4.0;
     assert!((volume - want).abs() < 1e-8 * 6000.0, "{volume} vs {want}");
@@ -2531,7 +2531,7 @@ fn intersect_keeps_its_exact_cuts() {
         assert!(c.len() == 1 && c[0]["type"] == "circle" && (c[0]["radius"].as_f64().unwrap() - radius).abs() < 1e-4, "{c:?}");
     }
     // The tilted cylinder's cut is an ellipse the section leaves as the mesh's segments, as many
-    // as the tessellation crosses (21 on truck's mesh, 20 on SMLib's): each end on the cylinder
+    // as the tessellation crosses (21 on truck's mesh, 20 on the old kernel's): each end on the cylinder
     // within the section's own reach of the surface, the display tolerance (a thousandth of the
     // mesh's size, doc::project::fit_segments), which the old pin of one end to 1e-4 assumed of
     // one mesh.
@@ -3050,10 +3050,10 @@ fn a_rounded_slot_rim_projects_as_an_arc_of_its_circle() {
 }
 
 /// #12920: a hole of radius 1.7 drilled along X through a round bar, its rim on the bar's wall an
-/// intersection curve SMLib holds only approximately. Projected along the hole's axis the rim
+/// intersection curve the kernel holds only approximately. Projected along the hole's axis the rim
 /// comes in as the hole's circle exactly; fitted to the rim's points it came in 1.3e-6 small and
 /// off centre, and an annulus cut round the hole from it left a wall 1.3e-6 off the hole's,
-/// which SMLib's check refused ("Face Near missing Seam").
+/// which the old kernel's check refused ("Face Near missing Seam").
 #[test]
 fn a_hole_rim_on_a_round_wall_projects_along_the_hole_as_its_circle() {
     use solidcraft_sketch::CurveKind;
@@ -4480,7 +4480,7 @@ fn a_ray_through_a_hole_opening_projects_its_rim() {
     let down = solidcraft_values::Vec3::new(0.0, 0.0, -1.0);
     let rim = solidcraft_doc::project::hole_rim_along_ray(&st, solidcraft_values::Vec3::new(20.0, 15.0, 80.0), down, |_| true)
         .expect("the ray through the opening names the rim");
-    // SMLib holds a full round rim as one edge; a kernel that splits it holds two halves.
+    // A kernel may hold a full round rim as one edge or split it into two halves.
     assert!(matches!(rim.edges.len(), 1 | 2), "{rim:?}");
     assert!(rim.at.dist(solidcraft_values::Vec3::new(20.0, 15.0, 20.0)) < 1e-4, "{rim:?}");
     let angled = solidcraft_values::Vec3::new(0.0, 45.0, -30.0);
@@ -4516,7 +4516,7 @@ fn a_ray_through_a_hole_opening_projects_its_rim() {
     assert!(!msg.contains("no sketch is being edited"), "{msg}");
     let rim =
         solidcraft_doc::project::hole_rim_along_ray(&st, solidcraft_values::Vec3::new(50.0, 50.0, 40.0), down, |_| true).expect("large opening");
-    // SMLib holds a full round rim as one edge; a kernel that splits it holds two halves.
+    // A kernel may hold a full round rim as one edge or split it into two halves.
     assert!(matches!(rim.edges.len(), 1 | 2), "{rim:?}");
     let refs: Vec<Value> = rim.edges.iter().map(|p| json!({"edge": [p.x, p.y, p.z], "body": rim.body})).collect();
     run(&mut wide, "sketch.project", json!({"refs": refs}));

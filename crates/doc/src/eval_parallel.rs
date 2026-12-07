@@ -9,7 +9,7 @@
 //!    payloads and bounding nested solid-conversion workers so total concurrency stays capped.
 //! 2. [`prefetch_components`]: pre-evaluates independent per-component feature chains whose
 //!    features produce valid [`Relative`] changes (verified by [`EvalKey::relative`],
-//!    [`Feature::reads`], and [`ModelState::with_relative`]), including per-feature SMLib checks
+//!    [`Feature::reads`], and [`ModelState::with_relative`]), including per-feature kernel checks
 //!    under [`kernel::Validation::EachFeature`]. Any feature that fails, depends on another
 //!    component, lacks pinned names, or cannot form a [`Relative`] change stops that component's
 //!    speculative chain and falls back to exact inline evaluation in the sequential loop.
@@ -299,7 +299,7 @@ struct ComponentChain<'a> {
 /// Only runs when at least two distinct components have eligible cold non-import features, all
 /// features stay below the naming depth limit, and no sheet-metal or body-transfer features are
 /// present. Each chain runs on an isolated `ModelState` and stops at the first feature that fails,
-/// fails SMLib validation, or cannot form a [`Relative`] change.
+/// fails the kernel's validation, or cannot form a [`Relative`] change.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prefetch_components(
     doc: &Document,

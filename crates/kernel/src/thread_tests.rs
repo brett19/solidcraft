@@ -19,7 +19,7 @@ fn faceted_cut_of_a_helical_groove() {
     let section = [Vec2::new(1.2, -0.06), Vec2::new(1.6, -0.06), Vec2::new(1.6, 0.06), Vec2::new(1.2, 0.06)];
     let groove = sweep_helix_mesh(&plane, &section, base, k, p, 5.0, 48).unwrap();
     let cut = faceted_boolean(&shaft, &groove, BoolOp::Cut, 1e-3).unwrap().unwrap();
-    // The cut's own volume (SMLib's, of its exact faces): a mesh's at 0.01 mm sags inside the
+    // The cut's own volume (the kernel's, of its exact faces): a mesh's at 0.01 mm sags inside the
     // shaft's round wall by 0.18 mm³, five times the 3 % the groove is held to.
     let m = crate::measure(&cut).unwrap();
     // In the shaft from z = 0: the section (r 1.2…1.5, 0.12 tall) for 4 turns, plus the part of
@@ -88,7 +88,7 @@ fn long_thread(turns: u32) {
     let groove = sweep_helix_mesh(&plane, &section, base, k, p, len / p + 2.0, steps as usize).unwrap();
     let cut = faceted_boolean(&shaft, &groove, BoolOp::Cut, p * 0.005).unwrap().unwrap();
     assert!(cut.validity().is_empty(), "{:?}", cut.validity());
-    // The cut's own volume (SMLib's, of its exact faces).
+    // The cut's own volume (the kernel's, of its exact faces).
     let removed = PI * r * r * len - crate::measure(&cut).unwrap().volume;
     // The section scaled by s towards the axis, inside the shaft: height h(ρ) = 0.16 + 1.05 (ρ/s − 3.3)
     // for ρ from 3.3 s to r; turns × 2π∫ρ h(ρ) dρ.

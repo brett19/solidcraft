@@ -48,7 +48,7 @@ const MAX_FACES: usize = 20_000;
 /// Below this, in mm, an edge's ends share a place round the axis (a side) or a height (a
 /// rim): the record's analytic pieces meet exactly, and this only allows for rounding.
 const NEAR: f64 = 1e-6;
-/// A cone joins a wall when their axes are this close, in mm: SMLib places a cone's frame a
+/// A cone joins a wall when their axes are this close, in mm: the kernel may place a cone's frame a
 /// hair off its hole's, and a countersink is one feature with the hole it opens.
 const COAXIAL: f64 = 1e-3;
 /// How far a slot end's two sides may sit from one diameter, in radians: an obround end is cut

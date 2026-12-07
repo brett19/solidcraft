@@ -1363,7 +1363,7 @@ impl crate::ModelBody {
 
 /// The pieces feature `f` (saved before format 14) split a body into, named so the later
 /// features of the design find them. Those builds named the pieces in truck's shell order, which
-/// SMLib's need not follow, and a later feature names the piece it works on (`body`) and keeps
+/// the kernel's need not follow, and a later feature names the piece it works on (`body`) and keeps
 /// the points it picked on it: each name goes to the piece nearest the points the features
 /// naming it picked. Pieces no later feature names keep the order they came in; so do all of
 /// them where the picks do not tell the pieces apart.

@@ -2637,7 +2637,7 @@ fn ring_frame(s: &mut Session) {
 }
 
 /// Mirror (or a half turn) puts a round section's seam on the frame's outer side, where each 600's flat end
-/// touches the 400 fitted to it along the 400's outer side; SMLib's check refused the fitted 400 there ("Face Near
+/// touches the 400 fitted to it along the 400's outer side; the old kernel's check refused the fitted 400 there ("Face Near
 /// missing Seam"). Under Auto each section builds as the unmirrored, unturned one: a picked ring, a round tube and a
 /// rectangular tube, with the values of `auto_rectangle_runs_its_long_sides_through`.
 #[test]
@@ -6476,7 +6476,7 @@ fn end_caps_refuse_bad_picks_and_values_atomically() {
 }
 
 /// Members longer than 810 mm mirrored as bodies measure as their sources, across a named plane
-/// and across a plane by origin and normal: SMLib's mirror gave each straight edge as a B-spline
+/// and across a plane by origin and normal: the old kernel's mirror gave each straight edge as a B-spline
 /// 1,234,567 edge lengths long, which the copy's measure refused ("invalid B-rep record: flat
 /// arrays", #14413, #15379).
 #[test]

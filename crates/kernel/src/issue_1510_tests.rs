@@ -23,7 +23,7 @@ fn plate(width: f64) -> Body {
 fn a_split_in_the_plane_of_a_face_keeps_all_of_the_body() {
     for width in [4.0, 5.0] {
         let b = plate(width);
-        // Exact volumes (SMLib's, to 1e-8): a mesh's at a 1e-3 chord sags round the hole by more
+        // Exact volumes (the kernel's, to 1e-8): a mesh's at a 1e-3 chord sags round the hole by more
         // than the millionth the parts are held to.
         let v = crate::measure(&b).unwrap().volume;
         let plane = Plane::from_normal(Vec3::new(0.0, 0.0, 1.5), Vec3::Z).unwrap();

@@ -19,7 +19,7 @@ fn edge_points(e: scx_brep::Edge<'_>) -> Vec<Vec3> {
 }
 
 fn failed(e: impl crate::Cause) -> KernelError {
-    KernelError::smlib("planar regularization", e)
+    KernelError::step_failure("planar regularization", e)
 }
 
 impl Body {

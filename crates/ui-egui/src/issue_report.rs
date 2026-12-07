@@ -3762,7 +3762,7 @@ mod tests {
     /// ("…Surface Natur"); the whole error stays in the failed operation's details.
     #[test]
     fn ticket_report_error_is_cut_at_a_word_and_kept_whole_in_the_details() {
-        let error = format!("SMLib boolean: SMLib's check refuses the result: {}Surface Natural Boundary", "Face has Coincident Edges; ".repeat(60));
+        let error = format!("scx boolean: the check refuses the result: {}Surface Natural Boundary", "Face has Coincident Edges; ".repeat(60));
         let failing = payload::Failing { command: Some("solid.extrude".into()), error: error.clone(), ..Default::default() };
         let mut app = failing_sample();
         let mut draft = draft_for(&app, None, Some(&error));

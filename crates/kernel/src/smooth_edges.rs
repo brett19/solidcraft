@@ -320,7 +320,7 @@ mod tests {
 
     /// A G2 corner patch's sides are G2 to their rounds except near the faces they end on: each
     /// side is one join, drawn whole (the 20 mm box's r3 corner). Since tangency-labs/solidcore#2988 the
-    /// corner SMLib leaves open is the blend corner's Setback, whose sections are not split, so
+    /// corner the kernel leaves open is the blend corner's Setback, whose sections are not split, so
     /// each side is one edge (the N x N patch before it held each side as two).
     #[test]
     fn a_g2_corner_s_side_to_its_round_is_drawn_whole() {

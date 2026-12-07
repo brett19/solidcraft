@@ -75,7 +75,7 @@ pub fn meeting_edges(a: &Body, a_face: Option<&[usize]>, b: &Body, b_face: Optio
     }
     let (fa, fb) = (face_ids(a, a_face)?, face_ids(b, b_face)?);
     let (sa, sb) = (a.scx()?, b.scx()?);
-    let done = crate::scx::with_cx(|cx| scx_boolean::intersect(sa, sb, cx)).map_err(|e| crate::smlib_boolean::boolean_error("intersection", &e))?;
+    let done = crate::scx::with_cx(|cx| scx_boolean::intersect(sa, sb, cx)).map_err(|e| crate::scx::ops::boolean::boolean_error("intersection", &e))?;
     let on = |set: &Option<BTreeSet<FaceId>>, operand: usize, origins: &[Origin]| -> bool {
         let Some(set) = set else { return true };
         origins.iter().any(|o| match *o {

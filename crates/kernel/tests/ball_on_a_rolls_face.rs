@@ -3,8 +3,8 @@
 //! the sheet's fold builds it (`sheet_surface_fold`: each curved face a `SurfSpec::Revolved` line
 //! the sew makes a record cylinder of, framed at the line, the rims arcs, the rest planes), less
 //! the kernel's sphere r 6 about (0, d, 20) through `boolean`, which checks the result as an
-//! `EachStep` evaluation does (SMLib's own boolean, then `validate_and_update_tolerances`, then
-//! the Level 2 check, every operand imported from its record).
+//! `EachStep` evaluation does (before the port to scx: the old kernel's boolean, then
+//! `validate_and_update_tolerances`, then the Level 2 check, every operand imported from its record).
 //!
 //! At d = 50 both poles of the sphere, (0, 50, 26) and (0, 50, 14), lie on the roll's outside.
 //! The plain-solidcore reproducer (primitive cylinder and sphere, no record round trip, no

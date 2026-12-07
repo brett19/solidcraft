@@ -768,7 +768,7 @@ fn a_sketch_on_a_face_meshes_its_body_once() {
 /// Issue 6720: a face picked by its point alone was refused on a body with many faces. The
 /// search charged the whole mesh once per face, and the 5 000 facets a modelled thread left put a
 /// plain block past the limit. The faces holding the point are asked of the exact body now, and
-/// nothing is meshed. A modelled thread is a few exact helical faces on SMLib, so the many faces
+/// nothing is meshed. A modelled thread is a few exact helical faces, so the many faces
 /// are a block drilled with 256 holes.
 #[test]
 fn a_face_picked_by_point_on_a_block_with_many_faces_is_found() {
@@ -826,7 +826,7 @@ fn a_sketch_on_the_mirrored_half_of_a_combined_body_sits_on_that_half() {
 /// into a ring and a panel. Where the join names the ring after the case's top it rests on, the
 /// lid's cap certificate finds only the panel: the ring is another piece of the same face and takes
 /// a sketch attached by that certificate, as it did before #8278 (#9465, nightly action matrix).
-/// Where the join's history names it a piece of the lid's own start (SMLib), the certificate finds
+/// Where the join's history names it a piece of the lid's own start, the certificate finds
 /// it directly. Either way the ring is the underside piece under the pick, whatever its name.
 #[test]
 fn a_sketch_on_the_ring_of_a_lid_underside_parted_by_its_lip_keeps_the_cap() {

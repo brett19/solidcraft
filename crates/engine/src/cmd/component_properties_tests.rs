@@ -439,7 +439,7 @@ fn tensor(v: &Value) -> [[f64; 3]; 3] {
 /// weighs as with the same hole cut into its flat and folded with it, which the kernel measures
 /// exactly: a hole wholly in the bend's zone, and one across its tangent line. Physical
 /// Properties takes a body's inertia from its tessellation, so its number agrees to 2e-4; the
-/// hole's inertia is checked on SMLib's exact moments of both bodies.
+/// hole's inertia is checked on the kernel's exact moments of both bodies.
 #[test]
 fn perforated_sheet_hole_a_later_fold_runs_through_weighs_as_the_same_hole_cut_and_folded() {
     // A 60 x 40 x 0.8 plate folded 90° at R 8 about x = 30 (its zone about 13 wide), and a hole
@@ -473,7 +473,7 @@ fn perforated_sheet_hole_a_later_fold_runs_through_weighs_as_the_same_hole_cut_a
         tensor_close(&a["total"]["inertia_g_mm2"], tensor(&b["total"]["inertia_g_mm2"]), 2e-4);
         // Exactly: the folded plate's moments less the bent hole are those of the plate with the
         // hole cut and folded, to 1e-4 of the hole's own inertia about its own centre of mass
-        // (SMLib integrates each body to 1e-8 of its own).
+        // (the kernel integrates each body to 1e-8 of its own).
         let (plate, want) = (exact_mass(&perforated), exact_mass(&cut));
         let mut got = plate;
         perforated.model.state().surface_sheets[0].correct_perforation_mass_properties(&mut got, &solidcraft_doc::IDENTITY).unwrap();

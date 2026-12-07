@@ -1620,10 +1620,10 @@ mod unmeasured_tests {
     /// A body with no figures is named with its reason and a warning, not dropped silently.
     #[test]
     fn a_body_with_no_figures_is_reported_with_its_reason() {
-        let bodies = vec![failed_body("Housing", "SMLib: the record is refused"), failed_body("Cover", "  ")];
+        let bodies = vec![failed_body("Housing", "scx: the record is refused"), failed_body("Cover", "  ")];
         let (unmeasured, warnings) = unmeasured_report(&bodies);
         assert_eq!(unmeasured.len(), 2);
-        assert_eq!((unmeasured[0].body.as_str(), unmeasured[0].reason.as_str()), ("Housing", "SMLib: the record is refused"));
+        assert_eq!((unmeasured[0].body.as_str(), unmeasured[0].reason.as_str()), ("Housing", "scx: the record is refused"));
         assert_eq!((unmeasured[1].body.as_str(), unmeasured[1].reason.as_str()), ("Cover", "no reason given"));
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("Housing, Cover") && warnings[0].contains("2 of 2"), "{warnings:?}");

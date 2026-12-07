@@ -37,7 +37,7 @@ fn pressed_volume() -> f64 {
     10.0 * segment
 }
 
-/// The boolean, which must succeed (SMLib's, exact: there is no other).
+/// The boolean, which must succeed (scx's, exact: there is no other).
 fn exact(a: &Body, b: &Body, op: BoolOp) -> Option<Body> {
     boolean(a, b, op).unwrap()
 }

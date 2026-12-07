@@ -124,7 +124,7 @@ fn a_block_joined_across_a_shelled_circle_to_rectangle_loft_builds() {
 
 /// #14182: a region bounded in part by two arcs that cross almost tangentially, 0.44 micron apart,
 /// was found with the lens between the two crossings in it, so its loop used one arc twice and
-/// SMLib's check refused the extrude (Bad Gap). The lens is no part of the region: the extrude builds.
+/// the old kernel's check refused the extrude (Bad Gap). The lens is no part of the region: the extrude builds.
 #[test]
 fn a_region_by_two_arcs_crossing_almost_tangentially_extrudes() {
     let mut s = Session::default();
@@ -150,7 +150,7 @@ fn a_cut_of_regions_split_by_hairline_slivers_takes_the_slivers_along() {
 }
 
 /// #18039: a 360° revolve cut whose sketch is in the same plane as the body it cuts (a body
-/// revolved a whole turn in that plane) was refused: SMLib's boolean split the two seam edges
+/// revolved a whole turn in that plane) was refused: the old kernel's boolean split the two seam edges
 /// the solids of revolution share and left an edge near the seam, which its check refuses ("Face
 /// Near missing Seam"). The tool's seam is turned away from the sketch plane, so the two never
 /// share one, and the cut builds. The design is `revolve-360-cut.sc` (the owner's, with the cut
@@ -169,7 +169,7 @@ fn a_whole_turn_revolve_cut_from_a_whole_turn_revolve_body_builds() {
 }
 
 /// #4704: a 360° revolve joined to a body revolved a whole turn in the same plane about another
-/// axis (two sectors of one disc, each turned about a different diameter) failed SMLib's check
+/// axis (two sectors of one disc, each turned about a different diameter) failed the old kernel's check
 /// ("an edge tolerance over 1 mm"): the tool's seam was turned away from the plane as for #18039,
 /// but the body's seam is on surfaces about another axis, so the turn put the tool's seam across
 /// the body's sphere instead of away from a seam. The tool is turned only when the body's seam is
@@ -221,7 +221,7 @@ fn a_whole_turn_revolve_joined_to_a_body_placed_onto_its_axis_by_an_offset_build
 /// the numbers of the sketch but not in the body's frame, where the join meets it: there the two
 /// solids lie as in the unplaced test above, about two axes 48.67° apart, and the tool's seam
 /// stays where it is. Compared as drawn, the body would hold a seam in the plane on a surface
-/// about the tool's axis, the tool's seam would be turned across the body's sphere, and SMLib's
+/// about the tool's axis, the tool's seam would be turned across the body's sphere, and the old kernel's
 /// check would refuse the join ("an edge tolerance over 1 mm"). The union covers the same solid
 /// angle as there: 6298.80 mm³.
 #[test]
@@ -245,9 +245,9 @@ fn a_whole_turn_revolve_joined_to_a_body_placed_off_its_axis_by_an_offset_builds
 
 /// #14419: solids touching along a line and joined as one body (`touching: one_body`) keep a
 /// copy each of that line and its end points in the record. A later boolean whose tool met the
-/// line sent both copies to SMLib: a tool on one of them could not be related to both ("relate:
+/// line sent both copies to the old kernel: a tool on one of them could not be related to both ("relate:
 /// another entity is already related to the other one"), and a cut through the line left a face
-/// with two coincident vertices. The operand now shares them, as SMLib's union made it.
+/// with two coincident vertices. The operand now shares them, as the kernel's union makes it.
 #[test]
 fn booleans_on_solids_joined_where_they_touch_along_a_line() {
     use std::f64::consts::PI;
@@ -682,7 +682,7 @@ fn ribs_flush_with_a_window_change_nothing_away_from_them() {
         assert!(!result.warning.as_deref().unwrap_or_default().contains("tool displacement"), "{:?}", result.warning);
         let m = measure(&s);
         let n = (i + 1) as f64;
-        // The measure's accuracy: SMLib's mass properties come within 2e-7 of a closed form.
+        // The measure's accuracy: the kernel's mass properties come within 2e-7 of a closed form.
         let (dv, da) = (2e-7 * m.volume, 2e-7 * m.area);
         // 1.6 x 6 x 11.7 less the 1.35 x 6 x 3 inside the skirt.
         assert!((m.volume - (v0 + n * 88.02)).abs() < dv, "rib {}: {}", i + 1, m.volume - v0);
@@ -2706,7 +2706,7 @@ fn cut_that_leaves_a_closed_cavity_says_so() {
 /// The join's boolean union used to be refused by solidcore's boolean check as "Bad Gap:
 /// Edge/Vertex gap across Edgeuse start larger than tol" (offset=7.7878382e-06,
 /// tolerance=7.5978919e-06). Every failing seed of the boolean fuzzer is a reproducible bug,
-/// fixed with a regression test that fails without the fix. Since the move to SMLib the fillet
+/// fixed with a regression test that fails without the fix. Before the port to scx, the old kernel's fillet
 /// before the join failed at its corner (Vertex Computation Failure): the two rounds' rails
 /// cross twice on the back face and the solve took the far crossing (solidcore#3453, #24551).
 #[test]
@@ -2723,7 +2723,7 @@ fn fuzz_seed_73_boolean_join_builds() {
 }
 
 /// Issue #10: fuzzer seed 185. Box, join cylinder, cut cylinder, then rectangular pattern on the
-/// cut cylinder. The pattern's boolean result is refused as "SMLib's result is not a closed
+/// cut cylinder. The pattern's boolean result is refused as "the result is not a closed
 /// solid". Every failing seed of the boolean fuzzer is a reproducible bug, fixed with a
 /// regression test that fails without the fix.
 /// Root cause not yet found — pattern boolean result tolerance, topologically different from
@@ -2742,7 +2742,7 @@ fn fuzz_seed_185_pattern_builds() {
 }
 
 /// Issue #10: fuzzer seed 178. Box, fillet, cut cylinder, cut box, shell, rectangular pattern,
-/// then fillet. The final fillet is refused as "SMLib fillet: SMLib's check refuses the result:
+/// then fillet. The final fillet is refused as "fillet: the check refuses the result:
 /// Tolerance: Edge tolerance relative to brep tolerance (offset=0.083186985, tolerance=0.01)".
 /// Every failing seed of the boolean fuzzer is a reproducible bug, fixed with a regression test
 /// that fails without the fix.
@@ -2993,7 +2993,7 @@ fn fins_meeting_at_the_axis_join_into_their_hub() {
 
 /// #22146, second case: Pipe1, a 5 mm pipe along lines and arcs, and Pipe2 joined to it. Each pipe
 /// builds alone with its volume (Pappus), and the join must give one valid body of both volumes:
-/// the pipes touch without overlapping. The join failed SMLib's check on a torus face of Pipe1 read
+/// the pipes touch without overlapping. The join failed the old kernel's check on a torus face of Pipe1 read
 /// back through the flat arrays ("SmSurfOfRevolution::Test #3 Midpoint").
 #[test]
 fn a_pipe_joined_to_a_pipe_of_lines_and_arcs_builds_one_body_of_both_volumes() {
@@ -3241,7 +3241,7 @@ fn a_loft_of_arches_offset_to_97_and_193_points_runs_foot_to_foot_and_cuts_its_l
 /// Two hollowed twisted vanes crossing at right angles join into one valid body. Each vane is a
 /// 3 mm thickened ruled loft between two 40 mm lines a quarter turn apart, 50 mm apart in z,
 /// shelled 3 mm with both broad faces removed; the second is the first turned a quarter turn
-/// about z. The join itself builds, but SMLib's final check refuses it for tight-curvature
+/// about z. The join itself builds, but the old kernel's final check refused it for tight-curvature
 /// warnings on the intersection curves (Bad CurveCusp, Bad CurveKink)
 /// ([T-69](https://tickets.solidcraft.io/t/69), #14150).
 #[test]
@@ -3417,7 +3417,7 @@ fn two_sided_revolve_cut_tangent_to_a_bore_matches_the_other_order() {
 }
 
 /// #18558: a boss joined to the top of an extruded closed spline outline, with its side a hair
-/// inside the outline's rim, failed SMLib's result check ("Face has partially Coincident Edges").
+/// inside the outline's rim, failed the old kernel's result check ("Face has partially Coincident Edges").
 /// The issue's 4 mm outline and the same outline 600 times larger, each with the boss's side
 /// 1e-4, 1e-5 and 1e-6 mm inside the rim, join into one valid body that holds both volumes.
 #[test]
@@ -3455,7 +3455,7 @@ fn a_boss_a_hair_inside_a_spline_outlines_rim_joins() {
 
 /// #18556: a Ø3.8 notch cut 12.5 mm down into the rim of an extruded closed fit-point spline,
 /// its side passing 0.00001 mm from the point where the periodic spline closes (+X), failed
-/// SMLib's result check ("Bad CurveCusp" on a trim curve). The notch just past, on and just
+/// the old kernel's result check ("Bad CurveCusp" on a trim curve). The notch just past, on and just
 /// across the closing point all cut one valid body that loses about half the notch's disc, and
 /// the three agree.
 #[test]
@@ -3496,7 +3496,7 @@ fn a_notch_beside_an_extruded_splines_closing_point_is_cut() {
 /// #19695: the upper half of a torus (centre circle Ø1000, tube Ø1) with a Ø0.12 notch on the
 /// flat face's outer rim 0.0001 clear of the 0° seam and a Ø0.2 cross cylinder along Y 0.05
 /// above the flat face; the next cut, a Ø0.1 × 0.2 hole in the flat face, failed in 0.45.0 with
-/// "flat arrays: a circle NURBS SMLib's circle test rejects". The hole and its two pattern
+/// "flat arrays: a circle NURBS the circle test rejects". The hole and its two pattern
 /// copies are cut, and the volume is the half torus less exactly what each tool takes: the cross
 /// cylinder's part above the flat face over its 0.8 length, the three holes whole, and the notch
 /// (integrated over its disc against the tube's height).
@@ -3648,7 +3648,7 @@ fn a_box_filling_a_trough_that_touches_the_bottom_joins() {
 /// Expected, from the geometry: the box is B = 178 x 50 x 25; the part of it in the trough is
 /// 50 S (S as in the join above), so the intersection is B - 50 S, the cut the cradle less that,
 /// and the join and the intersection add up to the cradle and the box. The cut leaves the cradle
-/// apart at y 20 and 70 (two pieces); the intersection fills the box's box. Volumes are SMLib's,
+/// apart at y 20 and 70 (two pieces); the intersection fills the box's box. Volumes are the kernel's,
 /// integrated on the exact faces to within 2e-7 of a primitive's closed form
 /// (the kernel's measure accuracy), the bound below.
 #[test]

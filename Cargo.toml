@@ -83,7 +83,7 @@ solidcraft-control-egui = { path = "crates/control-egui" }
 solidcraft-derive = { path = "crates/derive" }
 solidcraft-3dx-client = { path = "crates/threedx-client" }
 solidcraft-bookmarks = { path = "crates/bookmarks" }
-# The Rust port of NVIDIA's SMLib (Apache-2.0), the B-rep kernel behind crates/smlib. Vendored with
+# solidcore (Apache-2.0), the B-rep kernel SolidCraft used before the port to scx. Vendored with
 # `git subtree` at solidcore: that tree is the source of truth, and
 # .github/workflows/solidcore-mirror.yml pushes changes in it back to its own repository (#13153).
 solidcore = { path = "solidcore/crates/solidcore" }
@@ -103,7 +103,7 @@ solidcore-convert = { path = "solidcore/crates/solidcore-convert" }
 # STEP import and export (vendored with solidcore): the Part 21 parser is solidcore-record's.
 solidcore-step = { path = "solidcore/crates/solidcore-step" }
 # scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
-# Only crates/smlib names it, behind its `scx` feature. Not pinned: the prototype tracks scx main.
+# Not pinned: the prototype tracks scx main.
 scx-num = { path = "../scx/crates/scx-num" }
 scx-algo = { path = "../scx/crates/scx-algo" }
 scx-cadir = { path = "../scx/crates/scx-cadir" }
@@ -387,8 +387,6 @@ opt-level = 3
 [profile.web-release.package.solidcraft-geom]
 opt-level = 3
 [profile.web-release.package.solidcraft-math]
-opt-level = 3
-[profile.web-release.package.solidcraft-smlib]
 opt-level = 3
 [profile.web-release.package.solidcraft-render]
 opt-level = 3

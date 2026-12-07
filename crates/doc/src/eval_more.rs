@@ -3272,7 +3272,7 @@ pub(super) fn plastic_eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &F
     let rule = |target: &str| -> Result<Option<crate::plastic::PlasticValues>> {
         doc.plastic_rule_for(target).map(|r| doc.plastic_values(vals, &r)).transpose()
     };
-    // Each tool stands on the face as drawn: SMLib joins and cuts touching faces exactly.
+    // Each tool stands on the face as drawn: the kernel joins and cuts touching faces exactly.
     match &f.kind {
         FeatureKind::Boss {
             position,

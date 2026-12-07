@@ -490,7 +490,7 @@ fn a_step_the_kernel_cannot_cut_on_a_large_part_is_refused_in_words() {
         let stepped =
             line(SectionKind::Offset, &[(-0.1 * size, leg), (0.5 * size, leg), (0.5 * size, upper), (1.1 * size, upper)], ArrowSide::Right).unwrap();
         // Cut exactly, or (where allowed) refused in words; never closed (the step is past the
-        // tolerance), never an SMLib message.
+        // tolerance), never a message of the old kernel's.
         match block.offset_section(&stepped, &parent) {
             Ok(Some(section)) => {
                 let volume = section.body.volume_at(1e-6).unwrap();
@@ -502,7 +502,7 @@ fn a_step_the_kernel_cannot_cut_on_a_large_part_is_refused_in_words() {
                 let why = e.to_string();
                 assert!(refusal_allowed, "size {size}, leg {leg}: a valid line was refused: {why}");
                 assert!(why.contains("step of 1.000e-4 mm") && why.contains("tolerance") && why.contains("across"), "{why}");
-                assert!(!why.contains("SMLib") && !why.contains("imprint"), "{why}");
+                assert!(!why.contains("imprint"), "{why}");
             }
         }
     }

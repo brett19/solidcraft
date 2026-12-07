@@ -193,7 +193,7 @@ impl ImportCache {
         self.prune(0, MAX_ENTRIES)
     }
 
-    /// [`Self::write`], once `finish` has completed the model (SMLib's check of an import's parts,
+    /// [`Self::write`], once `finish` has completed the model (the kernel's check of an import's parts,
     /// which runs on after the import shows): on a thread of its own, so the caller does not
     /// wait. Nothing is written when `finish` says the model no longer stands. A later [`Self::read`] of the entry or [`Self::clear`] waits for it.
     pub fn write_after(

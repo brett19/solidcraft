@@ -1,5 +1,5 @@
 //! Edge fillets and chamfers. scx blends exactly the picked edges in one call
-//! ([`crate::blend_smlib`]): the blend faces, the corners where blends meet and the end faces
+//! ([`crate::scx::ops::blend`]): the blend faces, the corners where blends meet and the end faces
 //! rebuilt round them. A blend whose contact lines would leave the faces it rolls on is scx's
 //! refusal, reported as [`KernelError::TooLarge`]. A tangent chain is the caller's to select
 //! ([`tangent_chain`]).
@@ -309,9 +309,9 @@ pub(crate) fn curve_derivative(c: &scx_curve::Curve, t: f64) -> Option<Vec3> {
     d.is_finite().then_some(d)
 }
 
-/// Curvature-continuous (G2) fillets: each section is SMLib's G2 blend curve between the contact
+/// Curvature-continuous (G2) fillets: each section is scx's G2 blend curve between the contact
 /// lines the round of `radius` has (zero curvature at the contacts on planar faces), not a
-/// circle. A configuration SMLib cannot blend so is refused, never given a circular round. The
+/// circle. A configuration scx cannot blend so is refused, never given a circular round. The
 /// G2 round of a single concave edge whose contact line runs off the flat face it rolls on is
 /// built by carrying that face on ([`or_carried_on`]); a boolean of that build fails on the G2
 /// face at some radii, and the refusal stays there.
@@ -324,15 +324,15 @@ pub fn fillet_g2(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body> {
     if edges.is_empty() || edges.len() > 1000 || edges.iter().any(|p| ![p.x, p.y, p.z].into_iter().all(f64::is_finite)) {
         return Err(KernelError::Invalid("G2 fillet needs 1 to 1000 finite edge points".into()));
     }
-    let plain = crate::blend_smlib::fillet_g2(body, edges, radius).and_then(|b| closed(body, b));
-    or_carried_on(plain, body, edges, radius, |carried| crate::blend_smlib::fillet_g2(carried, edges, radius))
+    let plain = crate::scx::ops::blend::fillet_g2(body, edges, radius).and_then(|b| closed(body, b));
+    or_carried_on(plain, body, edges, radius, |carried| crate::scx::ops::blend::fillet_g2(carried, edges, radius))
 }
 
-/// `plain` (a blend of `edges` as SMLib builds it), and where SMLib refuses the blend of a
+/// `plain` (a blend of `edges` as scx builds it), and where scx refuses the blend of a
 /// single edge as too large or fails it as an operation, the concave blend whose contact line
 /// runs off the flat face it rolls on, built by carrying that face on
 /// ([`concave_overflow_round`]) as [`fillet_removing`] builds such a round; where that does not
-/// apply, SMLib's error, and where a step of it fails, that step's failure (SMLib's refusal
+/// apply, scx's error, and where a step of it fails, that step's failure (scx's refusal
 /// would name a largest size that fits, which a larger one may still beat). `reach` and `blend`
 /// as for [`concave_overflow_round`].
 pub(crate) fn or_carried_on(plain: Result<Body>, body: &Body, edges: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Body> {
@@ -377,26 +377,26 @@ pub fn fillet(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body> {
 pub(crate) fn fillet_turning(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "fillet");
     body.require_brep("fillet")?;
-    crate::blend_smlib::fillet(body, edges, radius, turn).and_then(|b| closed(body, b))
+    crate::scx::ops::blend::fillet(body, edges, radius, turn).and_then(|b| closed(body, b))
 }
 
 /// [`fillet`], its rounds turning at side edges as `turn` says, with the picks whose edges are
 /// gone: where some of the rounds overflow their faces, those are built first, and a picked edge
 /// one of them removes whole is not rounded (the others round what is left of their edges).
-/// Where SMLib refuses the round of a single edge as too large or fails it as an operation, the
+/// Where scx refuses the round of a single edge as too large or fails it as an operation, the
 /// concave round whose contact line runs off the flat face it rolls on is built by carrying that
-/// face on ([`concave_overflow_round`]); where that does not apply, SMLib's error.
+/// face on ([`concave_overflow_round`]); where that does not apply, scx's error.
 pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     let _span = solidcraft_profile::span("kernel", "fillet");
     body.require_brep("fillet")?;
-    match crate::blend_smlib::fillet_removing(body, edges, radius, turn) {
+    match crate::scx::ops::blend::fillet_removing(body, edges, radius, turn) {
         Ok((b, gone)) => Ok((closed(body, b)?, gone)),
-        // Just past the largest round that fits, SMLib fails it as an operation (its status 1001)
-        // rather than sizing it as too large, as it does the chamfer ([`chamfer_carrying_face`]).
+        // Just past the largest round that fits, the kernel may fail it as an operation rather
+        // than size it as too large, as with the chamfer ([`chamfer_carrying_face`]).
         Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))) => match edges {
             [pick] => {
                 let code = crate::failure::code_for(&e);
-                match concave_overflow_round(body, *pick, radius, |carried| crate::blend_smlib::fillet(carried, &[*pick], radius, turn))? {
+                match concave_overflow_round(body, *pick, radius, |carried| crate::scx::ops::blend::fillet(carried, &[*pick], radius, turn))? {
                     Some(b) => Ok((b, Vec::new())),
                     None => Err(crate::failure::remember(e, code)),
                 }
@@ -431,9 +431,9 @@ pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTur
 /// does, and the slab's end leans with it). This only sequences the operations, each recording its
 /// history. `Ok(None)` where it does not apply, or where the blend itself fails on the body
 /// with the face carried on too (carrying the face on does not make room for it): the caller
-/// keeps SMLib's refusal. Where the blend builds there but a later step fails for every face,
+/// keeps the kernel's refusal. Where the blend builds there but a later step fails for every face,
 /// [`KernelError::Failed`] naming that step and why (the first face's, as the kernel lists
-/// them), without a largest size that fits: SMLib's refusal names one for the face as it is, which a larger blend carried on may
+/// them), without a largest size that fits: the kernel's refusal names one for the face as it is, which a larger blend carried on may
 /// still beat. Its steps are checked as they are built whatever the evaluation checks, also
 /// under `Validation::Off`.
 fn concave_overflow_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
@@ -468,7 +468,7 @@ fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -
     use solidcraft_values::{Loop2, Plane, Region2, Vec2};
     // Where it applies: one edge picked, a body scx holds, and a face to carry on
     // (`scx_blend::carried_faces`).
-    let Ok((picked, _)) = crate::blend_smlib::picked_edges(body, &[pick]) else { return Ok(None) };
+    let Ok((picked, _)) = crate::scx::ops::blend::picked_edges(body, &[pick]) else { return Ok(None) };
     let [e] = picked.as_slice() else { return Ok(None) };
     let e = *e;
     let Ok(id) = body.edge_id(e) else { return Ok(None) };
@@ -563,12 +563,12 @@ fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -
 }
 
 /// What a refusal of a setback too short for its corner says before the least that builds (in
-/// mm): SMLib certifies the corner's fill convex only from that setback on ([`fillet_setback`]).
+/// mm): scx certifies the corner's fill convex only from that setback on ([`fillet_setback`]).
 pub const SETBACK_AT_LEAST: &str = "the smallest setback that builds is ";
 
 /// [`fillet`] with corner setbacks: each `(at, distance)` sets back the corner at the vertex
 /// nearest `at`, a vertex where every edge is rounded, so its patch starts `distance` along
-/// each of its edges from the vertex (one distance for all of a corner's edges: SMLib keeps one
+/// each of its edges from the vertex (one distance for all of a corner's edges: the kernel keeps one
 /// per corner). The rounds run whole up to their sections there, and the patch between them
 /// meets each face in a curve from one round's contact line to the next. The distance must reach
 /// past where the rounds would meet without it (past the radius at a square corner); a corner
@@ -578,7 +578,7 @@ pub fn fillet_setback(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec
     let _span = solidcraft_profile::span("kernel", "fillet_setback");
     body.require_brep("fillet")?;
     setbacks_reach(body, edges, radius, setbacks)?;
-    crate::blend_smlib::fillet_setback(body, edges, radius, setbacks).and_then(|b| closed(body, b))
+    crate::scx::ops::blend::fillet_setback(body, edges, radius, setbacks).and_then(|b| closed(body, b))
 }
 
 /// `joined` (the union of `body` and the material a round of its edge `edge` adds, its history
@@ -638,11 +638,11 @@ fn over_body_alone(joined: Body, body: &Body, edge: usize) -> Body {
 
 /// Refuses a setback that does not reach past where its corner's rounds meet without one
 /// ([`setback_minimum`]), naming the least it must exceed, at a corner where every edge is one
-/// of `edges` (the others are SMLib's to refuse). SMLib fails there with its own status
-/// (smlib_blend_setback): its patch does not join contact lines that already cross.
+/// of `edges` (the others are scx's to refuse). Before the port to scx, the old kernel failed
+/// there with its own status: its patch does not join contact lines that already cross.
 fn setbacks_reach(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Result<()> {
     let faces = Faces::of(body)?;
-    let (picked, _) = crate::blend_smlib::picked_edges(body, edges)?;
+    let (picked, _) = crate::scx::ops::blend::picked_edges(body, edges)?;
     let picked: BTreeSet<usize> = picked.into_iter().collect();
     for (at, distance) in setbacks {
         let Some(v) = corner_vertex(body, &faces, *at) else { continue };
@@ -669,7 +669,7 @@ fn setbacks_reach(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f
 /// The least setback the corner at the vertex nearest `at` takes with rounds of `radius`
 /// ([`setback_minimum`]): a setback there must be more than this, or [`fillet_setback`] and
 /// [`fillet_g2_corners`] refuse it. `None` where no vertex is near `at`, or at a corner whose
-/// least SMLib decides (one with a curved face or edge).
+/// least scx decides (one with a curved face or edge).
 pub fn fillet_least_setback(body: &Body, at: Vec3, radius: f64) -> Result<Option<f64>> {
     body.require_brep("fillet")?;
     let faces = Faces::of(body)?;
@@ -689,11 +689,11 @@ fn corner_vertex(body: &Body, faces: &Faces, at: Vec3) -> Option<u32> {
 
 /// The least setback a corner of rounds of `radius` at `vertex` takes: on each face at the
 /// corner, the contact lines (rails) of the two rounded edges beside it cross, and a setback
-/// must reach past that crossing along both edges (smlib_blend_setback). A rail lies
+/// must reach past that crossing along both edges. A rail lies
 /// r tan(psi / 2) from its edge, psi the angle between the outward normals of the edge's two
 /// faces (r on faces square to each other); the rails of edges at angle alpha on a face, d1 and
 /// d2 from them, cross (d2 + d1 cos alpha) / sin alpha along the first edge from the vertex.
-/// Exact for planar faces and straight edges; `None` for a corner with any other (left to SMLib)
+/// Exact for planar faces and straight edges; `None` for a corner with any other (left to scx)
 /// or one it cannot read.
 fn setback_minimum(faces: &Faces, vertex: u32, radius: f64) -> Option<f64> {
     let at: Vec<usize> = faces.edges_at(vertex);
@@ -733,11 +733,11 @@ fn setback_minimum(faces: &Faces, vertex: u32, radius: f64) -> Option<f64> {
 /// [`fillet`] whose corners where three or more rounded edges meet are G2 patches
 /// ([`crate::corner_g2`]): each such corner is set back, `setbacks` naming a corner by a point at
 /// its vertex and the distance its patch starts along each edge there (the others take
-/// [`crate::DEFAULT_SETBACK_FACTOR`] times the radius), SMLib leaves it open, and a patch that
+/// [`crate::DEFAULT_SETBACK_FACTOR`] times the radius), scx leaves it open, and a patch that
 /// meets the rounds and the faces round it to the second order fills it. The faces are sewn
 /// into one solid, convex corners and concave ones alike. Without such a corner this is
 /// [`fillet`]. Refused: a corner where an edge is not rounded, or whose edges are not all of one
-/// convexity (SMLib sets back only corners where all are rounded, alike), a setback that does not reach past
+/// convexity (scx sets back only corners where all are rounded, alike), a setback that does not reach past
 /// where the rounds would meet, a hole that is no height field over its plane or a patch that
 /// does not meet its neighbours within the tolerances.
 pub fn fillet_g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Result<Body> {
@@ -745,7 +745,7 @@ pub fn fillet_g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(
 }
 
 /// [`fillet_g2`] (curvature-continuous sections) whose corners where three or more rounded edges
-/// meet are G2 patches, as [`fillet_g2_corners`] builds them: SMLib's own patch at such a corner
+/// meet are G2 patches, as [`fillet_g2_corners`] builds them: scx's own patch at such a corner
 /// is only tangent to the rounds (its curvature jumps across their seams), which no
 /// curvature-continuous fillet may leave. Without such a corner this is [`fillet_g2`]. Refused
 /// as [`fillet_g2_corners`] is.
@@ -760,7 +760,7 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
     if !(radius.is_finite() && radius > 0.0) {
         return Err(KernelError::Invalid("the blend radius must be finite and positive".into()));
     }
-    let (picked, _) = crate::blend_smlib::picked_edges(body, edges)?;
+    let (picked, _) = crate::scx::ops::blend::picked_edges(body, edges)?;
     let rec = Faces::of(body)?;
     let picked: BTreeSet<usize> = picked.into_iter().collect();
     // Each vertex's edges (a closed edge's one vertex once).
@@ -783,7 +783,7 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
         let p = point(*v).ok_or_else(|| KernelError::Failed("fillet: a vertex reference".into()))?;
         if rounded < around.len() {
             return Err(unsupported(&format!(
-                "a G2 corner at ({:.3}, {:.3}, {:.3}) where an edge is not rounded (the corner is set back, and SMLib sets back only a corner where every edge is)",
+                "a G2 corner at ({:.3}, {:.3}, {:.3}) where an edge is not rounded (the corner is set back, and scx sets back only a corner where every edge is)",
                 p.x, p.y, p.z
             )));
         }
@@ -815,7 +815,7 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
     }
     let set_back: Vec<(Vec3, f64)> = corners.iter().copied().zip(distance).collect();
     setbacks_reach(body, edges, radius, &set_back)?;
-    let open = crate::blend_smlib::fillet_setback_open(body, edges, radius, &set_back, curvature)?;
+    let open = crate::scx::ops::blend::fillet_setback_open(body, edges, radius, &set_back, curvature)?;
     let mut patches = Vec::with_capacity(open.holes.len());
     for hole in &open.holes {
         let (patch, _) = crate::corner_g2::corner_patch(&open.sheet, hole, radius)?;
@@ -834,7 +834,7 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
 
 /// The history of the sewn G2-cornered fillet over `[body]`: the sewing's history (over the
 /// sheet and the patches) carried through the sheet's (over the body); each patch face made from
-/// the edges whose rounds meet at its corner, as SMLib's own corner patch is, each of its edges
+/// the edges whose rounds meet at its corner, as scx's own corner patch is, each of its edges
 /// the sheet's.
 fn corner_history(sewn: &Body, body: &Body, sheet: &Body, patches: &[Body]) -> Option<crate::history::History> {
     use crate::history::{EdgeOrigin, FaceOrigin};
@@ -905,8 +905,8 @@ pub fn chamfer_max_why(body: &Body, edges: &[Vec3], distance: f64, hint: Option<
 /// The largest scale below 1 (to three significant digits) of both of a two-sided chamfer's
 /// sizes at which [`chamfer_sides_carrying_face`] builds, with its result: by distance and
 /// distance both scale, by angle the distance does (the angle stays). Each candidate is a real
-/// chamfer of the edges, as for [`chamfer_max_why`]: where SMLib fails a chamfer too large for
-/// the faces beside its edges inside the blend (status 1001) instead of refusing it as too large,
+/// chamfer of the edges, as for [`chamfer_max_why`]: where the kernel fails a chamfer too large
+/// for the faces beside its edges inside the blend instead of refusing it as too large,
 /// a candidate that builds says it was its size (#18545).
 pub fn chamfer_sides_max_why(body: &Body, edges: &[Vec3], d1: f64, side: ChamferSide, flip: bool) -> Result<FitSearch> {
     let _span = solidcraft_profile::span("kernel", "chamfer_sides_max");
@@ -1094,7 +1094,7 @@ fn largest_that_fits_within(size: f64, hint: Option<f64>, blend: impl Fn(f64) ->
             return Err(crate::watch::cancelled_error("the search for the largest size that fits"));
         }
         tried += 1;
-        // A candidate fits only as a body SMLib's check accepts: each is checked as it is built,
+        // A candidate fits only as a body the kernel's check accepts: each is checked as it is built,
         // whatever the evaluation's validation mode (`crate::validation`).
         let outcome = crate::validation::validating(crate::Validation::EachStep, || blend(n as f64 * q)).0;
         // Cancelled while the candidate ran: its failure says nothing of its size.
@@ -1188,7 +1188,7 @@ pub fn fillet_max_each(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTur
     }
 }
 
-/// The fillet of each edge at its own radius (`radii` in `edges`' order), all in one SMLib
+/// The fillet of each edge at its own radius (`radii` in `edges`' order), all in one scx
 /// blend.
 pub fn fillet_each(body: &Body, edges: &[Vec3], radii: &[f64], turn: FilletTurn) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "fillet_each");
@@ -1199,7 +1199,7 @@ pub fn fillet_each(body: &Body, edges: &[Vec3], radii: &[f64], turn: FilletTurn)
         return fillet_turning(body, edges, *r, turn);
     }
     body.require_brep("fillet")?;
-    crate::blend_smlib::fillet_each(body, edges, radii, turn).and_then(|b| closed(body, b))
+    crate::scx::ops::blend::fillet_each(body, edges, radii, turn).and_then(|b| closed(body, b))
 }
 
 /// The points' edges (each the edge a blend's pick there takes) grouped where they share a face
@@ -1207,7 +1207,7 @@ pub fn fillet_each(body: &Body, edges: &[Vec3], radii: &[f64], turn: FilletTurn)
 /// has no edge near it.
 fn interacting_groups(body: &Body, pts: &[Vec3]) -> Option<Vec<Vec<usize>>> {
     let rec = Faces::of(body).ok()?;
-    let (picked, _) = crate::blend_smlib::picked_edges(body, pts).ok()?;
+    let (picked, _) = crate::scx::ops::blend::picked_edges(body, pts).ok()?;
     // What each point's edge touches: its faces and its ends.
     let mut groups: Vec<(BTreeSet<u32>, BTreeSet<u32>, Vec<usize>)> = Vec::new();
     for (i, idx) in picked.into_iter().enumerate() {
@@ -1246,7 +1246,7 @@ pub fn chamfer(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body> {
     if edges.is_empty() || edges.len() > 1000 {
         return Err(KernelError::Invalid("select 1…1000 edges".into()));
     }
-    crate::blend_smlib::chamfer(body, edges, distance)
+    crate::scx::ops::blend::chamfer(body, edges, distance)
 }
 
 /// A tangent conic fillet with a setback on each adjacent face.
@@ -1258,7 +1258,7 @@ pub fn fillet_two_distances(body: &Body, edges: &[Vec3], distances: [f64; 2], fl
     if edges.is_empty() || edges.len() > 1000 {
         return Err(KernelError::Invalid("select 1…1000 edges".into()));
     }
-    crate::blend_smlib::fillet_two_distances(body, edges, distances, flip)
+    crate::scx::ops::blend::fillet_two_distances(body, edges, distances, flip)
 }
 
 pub use solidcraft_kernel_api::ChamferSide;
@@ -1280,19 +1280,19 @@ pub fn chamfer_sides(body: &Body, edges: &[Vec3], d1: f64, side: ChamferSide, fl
     if edges.is_empty() || edges.len() > 1000 {
         return Err(KernelError::Invalid("select 1…1000 edges".into()));
     }
-    crate::blend_smlib::chamfer_sides(body, edges, d1, side, flip)
+    crate::scx::ops::blend::chamfer_sides(body, edges, d1, side, flip)
 }
 
-/// [`chamfer`], and where SMLib refuses the equal chamfer of a single edge as too large or fails
+/// [`chamfer`], and where scx refuses the equal chamfer of a single edge as too large or fails
 /// it as an operation, the concave chamfer whose contact line runs off the flat face it rolls on,
 /// built by carrying that face on ([`concave_overflow_round`]) as [`fillet_removing`] builds such
-/// a round; where that does not apply, SMLib's error. The search for the largest chamfer that
+/// a round; where that does not apply, scx's error. The search for the largest chamfer that
 /// fits ([`chamfer_max_why`]) uses [`chamfer`], without it. The two-distance and
 /// distance-and-angle forms are carried on by [`chamfer_sides_carrying_face`].
 pub fn chamfer_carrying_face(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body> {
     match (chamfer(body, edges, distance), edges) {
-        // Just past the largest that fits, SMLib fails the chamfer as an operation (its status
-        // 1001) rather than sizing it as too large; the error kinds say no more than that.
+        // Just past the largest that fits, the kernel may fail the chamfer as an operation rather
+        // than size it as too large; the error kinds say no more than that.
         (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), [pick]) => {
             concave_overflow_round(body, *pick, distance, |carried| chamfer(carried, &[*pick], distance))?.ok_or(e)
         }
@@ -1300,33 +1300,33 @@ pub fn chamfer_carrying_face(body: &Body, edges: &[Vec3], distance: f64) -> Resu
     }
 }
 
-/// [`chamfer_sides`], and where SMLib refuses the chamfer of a single edge (by two distances, or
+/// [`chamfer_sides`], and where scx refuses the chamfer of a single edge (by two distances, or
 /// by a distance and an angle) as too large or fails it as an operation, the concave chamfer
 /// whose contact line runs off the flat face it rolls on, built by carrying that face on
 /// ([`concave_overflow_round`]) as [`chamfer_carrying_face`] builds the equal one; where that
-/// does not apply, SMLib's error.
+/// does not apply, scx's error.
 ///
-/// The first distance stays along the face SMLib gives it on the body itself
+/// The first distance stays along the face scx gives it on the body itself
 /// ([`first_face_normal`]), and the angle is from that face: the body with the face carried on
 /// is another body, whose edge may list its two faces the other way round, so there the chamfer
 /// is asked along that face's normal, which only that face leans along.
 pub fn chamfer_sides_carrying_face(body: &Body, edges: &[Vec3], d1: f64, side: ChamferSide, flip: bool) -> Result<Body> {
     match (chamfer_sides(body, edges, d1, side, flip), edges) {
-        // As the equal chamfer: past its face SMLib refuses it as too large, and just past the
-        // largest that fits it fails it as an operation (its status 1001).
+        // As the equal chamfer: past its face scx refuses it as too large, and just past the
+        // largest that fits it may fail it as an operation.
         (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), [pick]) => {
-            // Deliberate: where the first face cannot be told, SMLib's refusal stands.
+            // Deliberate: where the first face cannot be told, scx's refusal stands.
             let Some(first) = first_face_normal(body, *pick, flip) else { return Err(e) };
             // The reach sizes only the slab the flat face is carried on as (four times the
             // body's size and the reach, each way from the edge). By an angle the second side's
             // contact may lie further than any multiple of the first distance: where it lies past
-            // the slab, the chamfer runs off the slab's square end as it ran off the face, SMLib
+            // the slab, the chamfer runs off the slab's square end as it ran off the face, scx
             // refuses it on the carried body too, and its refusal stands.
             let reach = match side {
                 ChamferSide::Distance(d2) => d1.max(d2),
                 ChamferSide::Angle(_) => d1,
             };
-            concave_overflow_round(body, *pick, reach, |carried| crate::blend_smlib::chamfer_sides_along(carried, &[*pick], d1, side, first))?
+            concave_overflow_round(body, *pick, reach, |carried| crate::scx::ops::blend::chamfer_sides_along(carried, &[*pick], d1, side, first))?
                 .ok_or(e)
         }
         (plain, _) => plain,
@@ -1355,7 +1355,7 @@ fn second_face_first(l0: f64, l1: f64) -> Option<bool> {
 /// between two faces, leans that rounding decides), and where the two faces do not lean clearly
 /// apart along that normal ([`LEANS_APART`]), so that it would not single the face out.
 fn first_face_normal(body: &Body, pick: Vec3, flip: bool) -> Option<Vec3> {
-    let (picked, _) = crate::blend_smlib::picked_edges(body, &[pick]).ok()?;
+    let (picked, _) = crate::scx::ops::blend::picked_edges(body, &[pick]).ok()?;
     let [e] = picked.as_slice() else { return None };
     let id = body.edge_id(*e).ok()?;
     let brep = body.scx().ok()?;
@@ -1388,13 +1388,13 @@ fn first_face_normal(body: &Body, pick: Vec3, flip: bool) -> Option<Vec3> {
 /// of its mesh's edges): the nearest, and at a vertex where a seam or a smooth join meets a sharp
 /// edge (a cylinder's seam at its rim), the sharp edge. Picks that find no edge are refused.
 pub fn blend_edges(body: &Body, picks: &[Vec3]) -> Result<Vec<usize>> {
-    crate::blend_smlib::picked_edges(body, picks).map(|(edges, _)| edges)
+    crate::scx::ops::blend::picked_edges(body, picks).map(|(edges, _)| edges)
 }
 
 /// Whether each pick takes a smooth edge, as a blend takes it ([`blend_edges`]): its faces meet
 /// tangentially all along it, so a blend of it is refused (there is nothing to round).
 pub fn smooth_picks(body: &Body, picks: &[Vec3]) -> Result<Vec<bool>> {
-    let (edges, _) = crate::blend_smlib::picked_edges(body, picks)?;
+    let (edges, _) = crate::scx::ops::blend::picked_edges(body, picks)?;
     let rec = Faces::of(body)?;
     edges.into_iter().map(|e| smooth_join(&rec, e)).collect()
 }
@@ -1451,7 +1451,7 @@ pub(crate) fn offset_round_edges(body: &Body, moved: &[usize], grown: bool) -> R
 /// curve, at the middle of its parameter interval. Picks that find no edge are refused.
 pub fn blend_edge_middles(body: &Body, picks: &[Vec3]) -> Result<Vec<Vec3>> {
     let rec = Faces::of(body)?;
-    let (edges, _) = crate::blend_smlib::picked_edges(body, picks)?;
+    let (edges, _) = crate::scx::ops::blend::picked_edges(body, picks)?;
     edges.into_iter().map(|e| edge_middle(&rec, e).ok_or_else(|| KernelError::Failed("a point on a picked edge".into()))).collect()
 }
 
@@ -1512,7 +1512,7 @@ fn picked_chain(body: &Body, picks: &[Vec3]) -> Result<(Faces, Vec<usize>, usize
         return Err(KernelError::Invalid("select 1…1000 edges by finite points".into()));
     }
     let rec = Faces::of(body)?;
-    let (seeds, hidden) = crate::blend_smlib::picked_edges(body, picks)?;
+    let (seeds, hidden) = crate::scx::ops::blend::picked_edges(body, picks)?;
     let mut picked: Vec<usize> = Vec::new();
     for e in seeds {
         if !picked.contains(&e) {
@@ -1646,7 +1646,7 @@ pub(crate) fn unfinished_chain(body: &Body, picks: &[Vec3], edges: &[usize], hid
 }
 
 /// A blend's failure where a picked edge continues tangentially into `next`, an edge left out
-/// ([`unfinished_chain`]): SMLib rounds a tangent chain as one sequence and could not end the
+/// ([`unfinished_chain`]): scx rounds a tangent chain as one sequence and cannot end the
 /// blend there, so the reason and the way out are named.
 pub(crate) fn with_continuation(e: KernelError, next: Option<Vec3>) -> KernelError {
     let Some(p) = next else { return e };
@@ -1683,11 +1683,11 @@ mod tests {
 
     /// The boss's concave base edge on the rounded plate: rounded 5 (its contact line on the
     /// plate's front face stays short of x 32.5, where the face's top edge turns into the r16
-    /// corner's arc) SMLib builds it; rounded 6 and 8 the line runs past there and SMLib
-    /// refuses it (solidcore#3252), and the round is built by carrying the face on: its
+    /// corner's arc) it builds plain; rounded 6 and 8 the line runs past there (before the port to
+    /// scx, the old kernel refused it, solidcore#3252), and the round is built by carrying the face on: its
     /// material is the round's section between the plane and the boss (exact, by integration
     /// below) over the boss's 24 mm, less the sliver past the arc. At 5 the carried-on build
-    /// gives SMLib's volume. Closed, one shell, inside the plate's box.
+    /// gives the plain round's volume. Closed, one shell, inside the plate's box.
     #[test]
     fn a_concave_round_runs_on_past_where_its_face_turns_into_a_round() {
         let body = boss_on_rounded_plate();
@@ -1715,17 +1715,17 @@ mod tests {
             let twice: f64 = pts.iter().zip(pts.iter().cycle().skip(1)).map(|(p, q)| p.0 * q.1 - q.0 * p.1).sum();
             twice.abs() / 2.0
         };
-        let smlib = crate::measure(&fillet(&body, &[pick], 5.0).unwrap()).unwrap().volume;
+        let plain = crate::measure(&fillet(&body, &[pick], 5.0).unwrap()).unwrap().volume;
         let (carried, _) = fillet_removing(&body, &[pick], 5.0, FilletTurn::Mitre).unwrap();
-        assert!((crate::measure(&carried).unwrap().volume - smlib).abs() < 1e-6);
-        assert!((smlib - before.volume - section(5.0) * 24.0).abs() < 1e-3, "{}", smlib - before.volume);
+        assert!((crate::measure(&carried).unwrap().volume - plain).abs() < 1e-6);
+        assert!((plain - before.volume - section(5.0) * 24.0).abs() < 1e-3, "{}", plain - before.volume);
         for r in [6.0, 8.0] {
-            // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+            // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
             assert!((fillet(&body, &[pick], r)).is_ok());
             let (rounded, gone) = fillet_removing(&body, &[pick], r, FilletTurn::Mitre).unwrap_or_else(|e| panic!("r {r}: {e}"));
             assert!(gone.is_empty());
             // its history is a fillet's, over the body alone: a face made in place of the edge
-            let (picked, _) = crate::blend_smlib::picked_edges(&body, &[pick]).unwrap();
+            let (picked, _) = crate::scx::ops::blend::picked_edges(&body, &[pick]).unwrap();
             let h = rounded.history().expect("a history");
             assert_eq!(h.operands, 1);
             assert!(h.faces.iter().any(|f| f.origins == [crate::history::FaceOrigin::Edge { operand: 0, edge: picked[0] }]), "r {r}");
@@ -1750,7 +1750,7 @@ mod tests {
     const BOX_SLACK: f64 = 1e-5;
 
     /// scx's refusal of a blend whose overflow past its face it does not build (row BL16, the
-    /// concave chain): where solidcore's SMLib sized the blend as too large.
+    /// concave chain): where, before the port to scx, the old kernel sized the blend as too large.
     fn scx_overflow_gap(e: &KernelError) -> bool {
         matches!(e, KernelError::Failed(why) if why.contains("row BL16"))
     }
@@ -1789,7 +1789,8 @@ mod tests {
     }
 
     /// The boss's base edge chamfered 8: its contact line on the plate's front face runs past
-    /// x 32.5, where the face's top edge turns into the r16 corner's arc, and SMLib refuses it.
+    /// x 32.5, where the face's top edge turns into the r16 corner's arc (the old kernel refused it
+    /// before the port to scx).
     /// Carried on, the chamfer's contact line on the plate ends on the arc, its top edge meets
     /// the corner at x 32.5, and its material is its section over the boss's 24 mm less the
     /// sliver past the arc (under 0.01 mm³ here). One shell.
@@ -1797,7 +1798,7 @@ mod tests {
     fn a_concave_chamfer_runs_on_past_where_its_face_turns_into_a_round() {
         let body = boss_on_rounded_plate();
         let before = crate::measure(&body).unwrap().volume;
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((chamfer(&body, &[BOSS_EDGE], 8.0)).is_ok());
         let out = chamfer_carrying_face(&body, &[BOSS_EDGE], 8.0).unwrap();
         let m = crate::measure(&out).unwrap();
@@ -1810,10 +1811,10 @@ mod tests {
         }
     }
 
-    /// Chamfered 7 the contact line stays on the plate's face (x 32.4906 < 32.5) and SMLib builds
-    /// it: carrying the face on does not run and the body is SMLib's, its material the section.
+    /// Chamfered 7 the contact line stays on the plate's face (x 32.4906 < 32.5) and it builds
+    /// plain: carrying the face on does not run and the body is the plain one, its material the section.
     #[test]
-    fn a_concave_chamfer_that_fits_its_face_is_smlibs() {
+    fn a_concave_chamfer_that_fits_its_face_is_the_plain_chamfer() {
         let body = boss_on_rounded_plate();
         let plain = chamfer(&body, &[BOSS_EDGE], 7.0).unwrap();
         let out = chamfer_carrying_face(&body, &[BOSS_EDGE], 7.0).unwrap();
@@ -1843,12 +1844,12 @@ mod tests {
         }
     }
 
-    /// Just past the largest chamfer that fits (7.00), SMLib fails it as an operation instead of
-    /// sizing it; carried on it builds, and the chamfer grows with its distance through there.
+    /// Just past the largest chamfer that fits (7.00), the old kernel failed it as an operation
+    /// before the port to scx, instead of sizing it; carried on it builds, and the chamfer grows with its distance through there.
     #[test]
     fn a_concave_chamfer_just_past_its_face_builds() {
         let body = boss_on_rounded_plate();
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((chamfer(&body, &[BOSS_EDGE], 7.02)).is_ok());
         let before = crate::measure(&body).unwrap().volume;
         let mut last = before;
@@ -1862,15 +1863,15 @@ mod tests {
     }
 
     /// A round likewise: rounded 5.29 its contact on the plate's front face stays short of x 32.5
-    /// (at 32.4970) and the body is SMLib's; just past there SMLib fails the round as an
-    /// operation instead of sizing it, and carried on it builds and grows with its radius. Its
+    /// (at 32.4970) and the body is the plain round; just past there the old kernel failed the
+    /// round as an operation before the port to scx, and carried on it builds and grows with its radius. Its
     /// contact reaches under 0.05 past x 32.5, where the round stands under 2e-4 off the plate
     /// and the corner's arc drops under 1e-4: what it leaves out past the arc is far under the
     /// tolerance, and its material is its section over the boss's 24 mm.
     #[test]
     fn a_concave_round_just_past_its_face_builds() {
         let body = boss_on_rounded_plate();
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((fillet(&body, &[BOSS_EDGE], 5.32)).is_ok());
         let (fits, _) = fillet_removing(&body, &[BOSS_EDGE], 5.29, FilletTurn::Mitre).unwrap();
         let plain = fillet(&body, &[BOSS_EDGE], 5.29).unwrap();
@@ -1896,8 +1897,8 @@ mod tests {
     /// An L-shaped prism 40 tall, its notch's faces at x = 8 and y = 8, whose arm ends at x = -22
     /// in a face rounded 18 along its bottom and top edges: the arm's face in the notch (y = 8,
     /// 30 wide) turns into those rounds' arcs 12 from the notch's concave edge, at both caps.
-    /// Rounded 22, the edge's contact line on that face (at x = -14) runs past both arcs, SMLib
-    /// refuses it, and the round is built by carrying the face on. Its material is its section
+    /// Rounded 22, the edge's contact line on that face (at x = -14) runs past both arcs (the old
+    /// kernel refused it before the port to scx), and the round is built by carrying the face on. Its material is its section
     /// r^2 (1 - pi/4) over the edge's 40, less what stands past each arc: u past the contact
     /// line the round stands r - sqrt(r^2 - u^2) off the face and the arc lies
     /// 18 - sqrt(18^2 - (10 - u)^2) off the cap, for u from 0 to 10, where the arc starts (their
@@ -1923,7 +1924,7 @@ mod tests {
         assert_eq!((before.faces, before.edges, before.vertices), (10, 24, 16));
         let pick = Vec3::new(8.0, 8.0, 20.0);
         let (r, corner, reach): (f64, f64, f64) = (22.0, 18.0, 10.0);
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((fillet(&body, &[pick], r)).is_ok());
         let past = |u: f64| (r - (r * r - u * u).sqrt()) * (corner - (corner * corner - (reach - u).powi(2)).sqrt());
         let n = 2000;
@@ -1952,7 +1953,7 @@ mod tests {
     /// its bottom edge and along its edge with that plane. The notch's concave edge now ends on
     /// the sloped plane, at z = 39, which is not square to it. Rounded 22, its contact line on the
     /// arm's face (at x = -14) runs past where that face turns into the bottom round's arc
-    /// (x = -11), so SMLib refuses the round, and it is built by carrying the face on between the
+    /// (x = -11) (the old kernel refused the round before the port to scx), and it is built by carrying the face on between the
     /// bottom and the sloped plane, whose plane holds the face's normal.
     ///
     /// Its material: s from the contact line toward the edge the round stands
@@ -1988,7 +1989,7 @@ mod tests {
         assert_eq!((before.faces, before.edges, before.vertices), (11, 27, 18));
         let pick = Vec3::new(8.0, 8.0, 19.5);
         let (r, corner, reach): (f64, f64, f64) = (22.0, 11.0, 3.0);
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((fillet(&body, &[pick], r)).is_ok());
         let past = |u: f64| (r - (r * r - u * u).sqrt()) * (corner - (corner * corner - (reach - u).powi(2)).sqrt());
         let n = 2000;
@@ -2099,7 +2100,7 @@ mod tests {
 
     /// How many faces of `out` were made in place of the edge `pick` takes on `body`.
     fn faces_from_edge(out: &Body, body: &Body, pick: Vec3) -> usize {
-        let (picked, _) = crate::blend_smlib::picked_edges(body, &[pick]).unwrap();
+        let (picked, _) = crate::scx::ops::blend::picked_edges(body, &[pick]).unwrap();
         let from = [crate::history::FaceOrigin::Edge { operand: 0, edge: picked[0] }];
         out.history().expect("a history").faces.iter().filter(|f| f.origins == from).count()
     }
@@ -2115,7 +2116,7 @@ mod tests {
         let body = boss_on_rounded_plate();
         let before = crate::measure(&body).unwrap().volume;
         for d in [13.0, 14.0, 16.0] {
-            // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+            // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
             assert!((chamfer(&body, &[BOSS_EDGE], d)).is_ok());
             let out = chamfer_carrying_face(&body, &[BOSS_EDGE], d).unwrap_or_else(|e| panic!("{d}: {e}"));
             let (p, q, area) = boss_chamfer_section(d);
@@ -2141,7 +2142,7 @@ mod tests {
     /// `w^2 / 2r`, at most `w^2 / a^2` of its height at x 32.5. The arc drops likewise, between
     /// `v^2 / 32` and `v^2 / a^2` of its drop at the contact, and `w^2 (a - w)^2` integrates to
     /// `a^5 / 30`. The bracket is narrower than what stands over the boss (0.004 against 0.019
-    /// mm³ at 10.5, 0.06 against 1.5 at 14). The section's closed form is SMLib's at radius 5.
+    /// mm³ at 10.5, 0.06 against 1.5 at 14). The section's closed form is the plain round's at radius 5.
     #[test]
     fn a_concave_round_is_whole_where_it_stands_over_the_boss() {
         let body = boss_on_rounded_plate();
@@ -2149,7 +2150,7 @@ mod tests {
         let fits = crate::measure(&fillet(&body, &[BOSS_EDGE], 5.0).unwrap()).unwrap().volume - before;
         assert!((fits - 24.0 * boss_round_section(5.0).2).abs() < 1e-3, "{fits}");
         for r in [10.5, 12.0, 14.0] {
-            // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+            // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
             assert!((fillet(&body, &[BOSS_EDGE], r)).is_ok());
             let (out, gone) = fillet_removing(&body, &[BOSS_EDGE], r, FilletTurn::Mitre).unwrap_or_else(|e| panic!("r {r}: {e}"));
             assert!(gone.is_empty());
@@ -2186,7 +2187,7 @@ mod tests {
     /// Blends of [`walled_plate`]'s inside edge through where they run past the top's end at
     /// x 30. A chamfer `d` is the triangle of its two sides, `d^2 sin(wedge) / 2`, and past the
     /// end it loses its tip there, `d - 10` long and as high as its line stands off the top at
-    /// x 30. Up to 10 it is SMLib's; past it SMLib refuses it and carrying the top on builds it.
+    /// x 30. Up to 10 it is the plain chamfer; past it carrying the top on builds it.
     /// A round whose contacts are `c` from the edge (radius `c tan(wedge / 2)`) is the kite of
     /// the edge, its contacts and its centre less its sector, and loses what stands past x 30:
     /// `r - sqrt(r^2 - w^2)` off the top, `w` from 0 to `c - 10` short of its contact. With its
@@ -2208,7 +2209,7 @@ mod tests {
                 }
                 // scx does not build the concave chain's overflow (BL16): carrying the top on does.
                 Err(e) if d > 10.0 && scx_overflow_gap(&e) => {}
-                other => panic!("{wedge}°, {d}: SMLib gave {:?}", other.map(|_| ())),
+                other => panic!("{wedge}°, {d}: the plain chamfer gave {:?}", other.map(|_| ())),
             }
             let tip = (d - 10.0).max(0.0);
             let full = 20.0 * 0.5 * (d * d * sin - tip * tip * sin / (1.0 - cos));
@@ -2231,11 +2232,11 @@ mod tests {
             let onto_edge = wedge == 60.0 && c == 12.0;
             match &plain {
                 Ok(_) if onto_edge => {}
-                // scx builds the round run on past the top's end itself (SMLib sized it too
-                // large): the body checked below is scx's
+                // scx builds the round run on past the top's end itself (before the port to scx,
+                // the old kernel sized it too large): the body checked below is scx's
                 Ok(_) => {}
                 Err(e) if !onto_edge && scx_overflow_gap(e) => {}
-                other => panic!("{wedge}°, r {r}: SMLib gave {:?}", other.as_ref().map(|_| ())),
+                other => panic!("{wedge}°, r {r}: the plain round gave {:?}", other.as_ref().map(|_| ())),
             }
             let (out, gone) = fillet_removing(&body, &[WALL_EDGE], r, FilletTurn::Mitre).unwrap_or_else(|e| panic!("{wedge}°, r {r}: {e}"));
             assert!(gone.is_empty());
@@ -2288,7 +2289,7 @@ mod tests {
 
     /// With the wall's side leaning back 30° (a wedge of 120°) a blend stands over the wall's
     /// foot, behind the line of the edge, and is whole there: where it runs past the top's end
-    /// it continues the blend SMLib builds below it.
+    /// it continues the plain blend below it.
     #[test]
     #[ignore = "scx bug: (suspected) scx_blend builds the wall round whose contact runs 0.01 past the top's end (walled_plate, WALL_EDGE, c 10.01) plain, adding 1e-3 (90°) / 6e-4 (120°) mm³ less than the closed form (the round cut at x 30)"]
     fn a_blend_in_a_wedge_wider_than_square_is_whole_over_the_other_face() {
@@ -2308,14 +2309,14 @@ mod tests {
     }
 
     /// The boss's base edge is vertical, so its two faces lean alike along up and along down:
-    /// SMLib gives the first distance to the first of the edge's two faces, here the plate's,
-    /// whatever `flip` says. Where the chamfer fits the plate's face, carrying the face on does
-    /// not run and the body is SMLib's, its material the section with the first distance along
-    /// the plate. The face found to be first is the one SMLib takes: the chamfer asked along its
+    /// the first distance goes to the first of the edge's two faces, here the plate's, whatever
+    /// `flip` says. Where the chamfer fits the plate's face, carrying the face on does not run
+    /// and the body is the plain chamfer, its material the section with the first distance along
+    /// the plate. The face found to be first is the one the plain chamfer takes: the chamfer asked along its
     /// normal is that same body (with the other face's normal it would be the other chamfer).
     #[test]
     #[ignore = "scx bug: scx_blend refuses Chamfer::DistanceAngle (5 along the plate's front face, 60°) on boss_on_rounded_plate's BOSS_EDGE: plan_trace says the chamfer's line at the edge never meets the other face (the boss's cylinder, which it does meet)"]
-    fn a_two_sided_chamfer_that_fits_its_face_is_smlibs() {
+    fn a_two_sided_chamfer_that_fits_its_face_is_the_plain_chamfer() {
         let body = boss_on_rounded_plate();
         let before = crate::measure(&body).unwrap().volume;
         let bytes = |b: &Body| crate::encode_native_body(b).unwrap();
@@ -2328,7 +2329,7 @@ mod tests {
                 assert_eq!(bytes(&out), bytes(&plain), "{d1} {side:?} flip {flip}");
                 let first = first_face_normal(&body, BOSS_EDGE, flip).expect("the first face");
                 assert_eq!(first, Vec3::new(0.0, -1.0, 0.0), "the plate's front face");
-                let along = crate::blend_smlib::chamfer_sides_along(&body, &[BOSS_EDGE], d1, side, first).unwrap();
+                let along = crate::scx::ops::blend::chamfer_sides_along(&body, &[BOSS_EDGE], d1, side, first).unwrap();
                 assert_eq!(bytes(&along), bytes(&plain), "{d1} {side:?} flip {flip}: along the first face's normal");
                 if let ChamferSide::Distance(d2) = side {
                     let (p, q, area) = boss_chamfer_sides_section(d1, d2);
@@ -2344,8 +2345,8 @@ mod tests {
 
     /// Past the plate's face the first distance stays along the plate. 9 and 10, 10 and 9, and 8
     /// and 4 each run the contact line on the plate past x 32.5, where the face's top edge turns
-    /// into the r16 corner's arc (to x 33.32, 34.91 and 34.40), and SMLib refuses each as too
-    /// large. Carried on, each is its own chamfer and not the one with the distances the other
+    /// into the r16 corner's arc (to x 33.32, 34.91 and 34.40), where the old kernel refused each
+    /// as too large before the port to scx. Carried on, each is its own chamfer and not the one with the distances the other
     /// way round: its contact line on the plate ends on the arc, its top edge meets the corner
     /// at x 32.5, its contact on the boss is where the second distance puts it, and its material
     /// is its section over the boss's 24 mm less the part past the arc. One shell, within the
@@ -2359,7 +2360,7 @@ mod tests {
         for (d1, d2) in [(9.0, 10.0), (10.0, 9.0), (8.0, 4.0)] {
             for flip in [false, true] {
                 let side = ChamferSide::Distance(d2);
-                // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+                // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
                 assert!((chamfer_sides(&body, &[BOSS_EDGE], d1, side, flip)).is_ok());
                 let out = chamfer_sides_carrying_face(&body, &[BOSS_EDGE], d1, side, flip).unwrap_or_else(|e| panic!("{d1} and {d2}: {e}"));
                 let m = crate::measure(&out).unwrap();
@@ -2392,7 +2393,7 @@ mod tests {
         let boss = Vec3::new((big * big - (yp - cy).powi(2)).sqrt() / big, (yp - cy) / big, 0.0);
         for (first, plate, along_boss) in [(Vec3::new(0.0, -1.0, 0.0), 9.0, 10.0), (boss, 10.0, 9.0)] {
             let out = concave_overflow_round(&body, BOSS_EDGE, 10.0, |carried| {
-                crate::blend_smlib::chamfer_sides_along(carried, &[BOSS_EDGE], 9.0, ChamferSide::Distance(10.0), first)
+                crate::scx::ops::blend::chamfer_sides_along(carried, &[BOSS_EDGE], 9.0, ChamferSide::Distance(10.0), first)
             })
             .expect("carried on")
             .expect("it applies");
@@ -2403,11 +2404,11 @@ mod tests {
     }
 
     /// A box's four upright edges, each between two upright faces that lean alike along up and
-    /// down: on each, for either `flip`, the face found to be first is the one SMLib gives the
-    /// first distance (the chamfer asked along its normal is SMLib's body), and round the box it
+    /// down: on each, for either `flip`, the face found to be first is the one the plain chamfer
+    /// gives the first distance (the chamfer asked along its normal is the plain body), and round the box it
     /// is a face across x on some edges and a face across y on others.
     #[test]
-    fn the_first_face_of_an_upright_edge_is_the_one_smlib_takes() {
+    fn the_first_face_of_an_upright_edge_is_the_one_the_plain_chamfer_takes() {
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
         let bytes = |b: &Body| crate::encode_native_body(b).unwrap();
         let mut across_x = 0;
@@ -2415,7 +2416,7 @@ mod tests {
             for flip in [false, true] {
                 let plain = chamfer_sides(&body, &[edge], 2.0, ChamferSide::Distance(3.0), flip).unwrap();
                 let first = first_face_normal(&body, edge, flip).expect("the first face");
-                let along = crate::blend_smlib::chamfer_sides_along(&body, &[edge], 2.0, ChamferSide::Distance(3.0), first).unwrap();
+                let along = crate::scx::ops::blend::chamfer_sides_along(&body, &[edge], 2.0, ChamferSide::Distance(3.0), first).unwrap();
                 assert_eq!(bytes(&along), bytes(&plain), "{edge:?} flip {flip}");
                 across_x += usize::from(first.x != 0.0);
             }
@@ -2439,17 +2440,17 @@ mod tests {
     }
 
     /// With 5 along the boss, 6.38 along the plate is the largest that fits the plate's face (its
-    /// contact at x 32.4994) and is SMLib's body; 6.4 SMLib fails as an operation and 6.45 it
-    /// refuses as too large. Carried on they build, and the chamfer grows with its first distance
+    /// contact at x 32.4994) and is the plain body; before the port to scx, the old kernel failed
+    /// 6.4 as an operation and refused 6.45 as too large. Carried on they build, and the chamfer grows with its first distance
     /// through there, its material the section less the part past the arc.
     #[test]
     fn a_two_distance_chamfer_just_past_its_face_builds() {
         let body = boss_on_rounded_plate();
         let side = ChamferSide::Distance(5.0);
         let plain = |d: f64| chamfer_sides(&body, &[BOSS_EDGE], d, side, false);
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((plain(6.4)).is_ok());
-        // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+        // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
         assert!((plain(6.45)).is_ok());
         let fits = chamfer_sides_carrying_face(&body, &[BOSS_EDGE], 6.38, side, false).unwrap();
         assert_eq!(crate::encode_native_body(&fits).unwrap(), crate::encode_native_body(&plain(6.38).unwrap()).unwrap());
@@ -2469,8 +2470,8 @@ mod tests {
     /// over the boss there and is whole: 10 and 12, 11 and 13, 12 and 15 (plate and boss) run
     /// past the plate's face, and carried on each is its section over the boss's 24 mm less the
     /// part past the corner's arc, its contact line on the boss runs the boss's height, and it
-    /// is one face. 9 and 12 fits the plate's face and stands over the boss too: SMLib builds
-    /// it, as whole, and 10 and 12 is more.
+    /// is one face. 9 and 12 fits the plate's face and stands over the boss too: it builds
+    /// plain, as whole, and 10 and 12 is more.
     #[test]
     fn a_two_distance_chamfer_is_whole_where_it_stands_over_the_boss() {
         let body = boss_on_rounded_plate();
@@ -2491,10 +2492,10 @@ mod tests {
             assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 2, "{d1} and {d2}");
             added
         };
-        assert!(chamfer_sides(&body, &[BOSS_EDGE], 9.0, ChamferSide::Distance(12.0), false).is_ok(), "SMLib builds 9 and 12");
+        assert!(chamfer_sides(&body, &[BOSS_EDGE], 9.0, ChamferSide::Distance(12.0), false).is_ok(), "9 and 12 builds plain");
         let fits = added(9.0, 12.0);
         for (d1, d2) in [(10.0, 12.0), (11.0, 13.0), (12.0, 15.0)] {
-            // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
+            // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
             assert!((chamfer_sides(&body, &[BOSS_EDGE], d1, ChamferSide::Distance(d2), false)).is_ok());
 
 
@@ -2504,7 +2505,7 @@ mod tests {
     }
 
     /// By a wall the first distance is along the wall's side, for either `flip`. 5 along it and
-    /// 15 along the plate's top runs 5 past the top's end at x 30, which SMLib refuses; carried
+    /// 15 along the plate's top runs 5 past the top's end at x 30, which scx refuses plain; carried
     /// on it is the triangle of its two sides less its tip past x 30, 5 long and as high as its
     /// line stands off the top there, also where the wall leans back and the chamfer stands over
     /// its foot (a wedge of 120°). One face, one shell.
@@ -2521,7 +2522,7 @@ mod tests {
             for flip in [false, true] {
                 let first = first_face_normal(&body, WALL_EDGE, flip).expect("the first face");
                 assert!(first.dist(Vec3::new(sin, -cos, 0.0)) < 1e-12, "{wedge}° flip {flip}: {first:?}");
-                // scx does not build the concave chain's overflow (BL16) where SMLib sized it as too large
+                // scx does not build the concave chain's overflow (BL16) where the old kernel sized it as too large
                 assert!(matches!(chamfer_sides(&body, &[WALL_EDGE], 5.0, side, flip), Err(ref e) if scx_overflow_gap(e)));
                 let out = chamfer_sides_carrying_face(&body, &[WALL_EDGE], 5.0, side, flip).unwrap_or_else(|e| panic!("{wedge}° flip {flip}: {e}"));
                 let m = crate::measure(&out).unwrap();
@@ -2535,7 +2536,7 @@ mod tests {
     /// `flip`: the chamfer's contact on the plate's top is `d sin(angle) / sin(wedge + angle)`
     /// from the edge. 8 at 60° and 5 at 80° by an upright wall (13.86 and 28.36 along the top),
     /// and 8 at 45° by a wall leaning back 30° (21.86, the chamfer standing over the wall's
-    /// foot), run past the top's end at x 30, which SMLib refuses. Carried on, each is the
+    /// foot), run past the top's end at x 30, which scx refuses plain. Carried on, each is the
     /// triangle of its two sides less its tip past x 30, its contact line on the wall is the
     /// distance up it, and its line meets the plane of the top's end as high as the tip is. With
     /// the angle taken from the top instead, 8 at 60° would reach 4.62 along the top and fit.
@@ -2554,7 +2555,7 @@ mod tests {
             for flip in [false, true] {
                 let what = format!("{wedge}°, {d} at {degrees}°, flip {flip}");
                 let side = ChamferSide::Angle(angle);
-                // scx does not build the concave chain's overflow (BL16) where SMLib sized it as too large
+                // scx does not build the concave chain's overflow (BL16) where the old kernel sized it as too large
                 assert!(matches!(chamfer_sides(&body, &[WALL_EDGE], d, side, flip), Err(ref e) if scx_overflow_gap(e)));
                 let out = chamfer_sides_carrying_face(&body, &[WALL_EDGE], d, side, flip).unwrap_or_else(|e| panic!("{what}: {e}"));
                 let m = crate::measure(&out).unwrap();
@@ -2573,10 +2574,10 @@ mod tests {
     /// from the edge. By an upright wall, 5 at 88.6° reaches 204.59 along the top, short of the
     /// slab's end (207.62), and builds: the triangle of its two sides less its tip past x 30.
     /// At 88.7° it would reach 220.33, past the slab: it runs off the slab's end as it ran off
-    /// the top's, and SMLib's refusal stands.
+    /// the top's, and the plain chamfer's refusal stands.
     #[test]
     #[ignore = "scx gap: ScxRefuses — scx_blend does not build the concave chain's overflow (blend_unrolled, row BL16) for the carried-on chamfer at 88.6°"]
-    fn a_distance_and_angle_chamfer_reaching_past_the_carried_on_slab_keeps_smlibs_refusal() {
+    fn a_distance_and_angle_chamfer_reaching_past_the_carried_on_slab_keeps_the_plain_refusal() {
         let body = walled_plate(90.0);
         let before = crate::measure(&body).unwrap().volume;
         let slab = 4.0 * (body.size() + 5.0);
@@ -2596,10 +2597,10 @@ mod tests {
     /// On the boss's base edge the distance is along the plate and the angle is from it:
     /// solidcore turns the angle into the distance along the boss at the edge's wedge,
     /// `d sin(angle) / sin(wedge + angle)`, and the chamfer is the two-distance one
-    /// ([`boss_chamfer_sides_section`]); 5 at 60°, which fits, is SMLib's body and that section.
+    /// ([`boss_chamfer_sides_section`]); 5 at 60°, which fits, is the plain body and that section.
     /// At 45°, 6.43 is the largest that fits the plate's face (its contact at x 32.4942) and is
-    /// SMLib's; 6.45 SMLib fails as an operation, and from 6.5 it refuses as too large, naming
-    /// the part of the sizes that fits. Carried on they build, the chamfer growing with its
+    /// the plain body; before the port to scx, the old kernel failed 6.45 as an operation and
+    /// refused 6.5 on as too large, naming the part of the sizes that fits. Carried on they build, the chamfer growing with its
     /// distance through there, each its section over the boss's 24 mm less the part past the
     /// corner's arc; 8 at 45° has its contact line on the plate ending on the arc, its top edge
     /// meeting the corner at x 32.5, and its contact on the boss. 10 at 60° (12.06 along the
@@ -2654,10 +2655,10 @@ mod tests {
     }
 
     /// 6 along the plate with 12 along the boss, whose contact on the plate fits its face
-    /// (x 28.35): SMLib failed it for the boss's side; scx builds it, its material the section
+    /// (x 28.35): before the port to scx, the old kernel failed it for the boss's side; scx builds it, its material the section
     /// over the boss's 24 mm, and carrying the face on does not run (the body is scx's).
     #[test]
-    fn a_two_sided_chamfer_that_is_not_carried_on_keeps_smlibs_error() {
+    fn a_two_sided_chamfer_that_is_not_carried_on_is_the_plain_chamfer() {
         let body = boss_on_rounded_plate();
         let before = crate::measure(&body).unwrap().volume;
         let side = ChamferSide::Distance(12.0);
@@ -2680,7 +2681,7 @@ mod tests {
     /// The first face is the second of the pair only where it leans more, the first where they
     /// lean alike, and neither where rounding would decide.
     #[test]
-    fn the_first_face_is_chosen_as_smlib_chooses_it_or_not_at_all() {
+    fn the_first_face_is_the_one_leaning_more_or_none_where_rounding_decides() {
         assert_eq!(second_face_first(0.0, 0.0), Some(false));
         assert_eq!(second_face_first(-0.0, 0.0), Some(false));
         assert_eq!(second_face_first(0.0, 0.5), Some(true));
@@ -2691,9 +2692,9 @@ mod tests {
     }
 
     /// The chord round and the G2 round of the boss's base edge are carried on as the constant
-    /// round is. Where SMLib builds them on the face as it is (chord 7, G2 5) the carried-on
-    /// build gives its volume. Past the face (chord 8 and 10, G2 7, 8 and 8.5) SMLib refuses them
-    /// and they are built: one shell, inside the body's box, growing with the size, and each G2
+    /// round is. Where they build plain on the face as it is (chord 7, G2 5) the carried-on
+    /// build gives its volume. Past the face (chord 8 and 10, G2 7, 8 and 8.5) they are built
+    /// carried on: one shell, inside the body's box, growing with the size, and each G2
     /// round a valid solid. (G2 8 was refused while a boolean of the build failed on its face,
     /// #15417; it builds since the curved-strip drop reads a curve's end on the edge it leaves.)
     #[test]
@@ -2708,25 +2709,25 @@ mod tests {
             assert!(m.shells == 1 && added(b) > least, "{what}: added {}", added(b));
             assert!(m.bbox.min.dist(before.bbox.min) < BOX_SLACK && m.bbox.max.dist(before.bbox.max) < BOX_SLACK, "{what}: {:?}", m.bbox);
         };
-        let smlib = added(&crate::fillet_chord(&body, &[BOSS_EDGE], 7.0).unwrap());
-        let carried = concave_overflow_round(&body, BOSS_EDGE, 7.0, |c| crate::blend_smlib::fillet_chord(c, &[BOSS_EDGE], 7.0)).unwrap().unwrap();
-        assert!((added(&carried) - smlib).abs() < 1e-6, "chord: carried on {}, SMLib {smlib}", added(&carried));
-        let mut last = smlib;
+        let plain = added(&crate::fillet_chord(&body, &[BOSS_EDGE], 7.0).unwrap());
+        let carried = concave_overflow_round(&body, BOSS_EDGE, 7.0, |c| crate::scx::ops::blend::fillet_chord(c, &[BOSS_EDGE], 7.0)).unwrap().unwrap();
+        assert!((added(&carried) - plain).abs() < 1e-6, "chord: carried on {}, plain {plain}", added(&carried));
+        let mut last = plain;
         for c in [8.0, 10.0] {
-            // scx builds it plain (solidcore's SMLib refused it), so the carried-on path gives scx's body, checked below
-            assert!((crate::blend_smlib::fillet_chord(&body, &[BOSS_EDGE], c)).is_ok());
+            // scx builds it plain (the old kernel refused it before the port to scx), so the carried-on path gives scx's body, checked below
+            assert!((crate::scx::ops::blend::fillet_chord(&body, &[BOSS_EDGE], c)).is_ok());
             let round = crate::fillet_chord(&body, &[BOSS_EDGE], c).unwrap_or_else(|e| panic!("chord {c}: {e}"));
             grown(&round, last, &format!("chord {c}"));
             last = added(&round);
         }
-        let smlib = added(&fillet_g2(&body, &[BOSS_EDGE], 5.0).unwrap());
-        let carried = concave_overflow_round(&body, BOSS_EDGE, 5.0, |c| crate::blend_smlib::fillet_g2(c, &[BOSS_EDGE], 5.0)).unwrap().unwrap();
-        assert!((added(&carried) - smlib).abs() < 1e-6, "G2: carried on {}, SMLib {smlib}", added(&carried));
+        let plain = added(&fillet_g2(&body, &[BOSS_EDGE], 5.0).unwrap());
+        let carried = concave_overflow_round(&body, BOSS_EDGE, 5.0, |c| crate::scx::ops::blend::fillet_g2(c, &[BOSS_EDGE], 5.0)).unwrap().unwrap();
+        assert!((added(&carried) - plain).abs() < 1e-6, "G2: carried on {}, plain {plain}", added(&carried));
         // 7, 8 and 8.5 build carried on, on Linux and Windows alike (9 builds on Windows only: a
         // boolean of the build on the G2 face goes either way there)
-        let mut last = smlib;
+        let mut last = plain;
         for r in [7.0, 8.0, 8.5] {
-            assert!(matches!(crate::blend_smlib::fillet_g2(&body, &[BOSS_EDGE], r), Err(KernelError::TooLarge(_))), "SMLib refuses G2 {r}");
+            assert!(matches!(crate::scx::ops::blend::fillet_g2(&body, &[BOSS_EDGE], r), Err(KernelError::TooLarge(_))), "scx refuses G2 {r} plain");
             let round = fillet_g2(&body, &[BOSS_EDGE], r).unwrap_or_else(|e| panic!("G2 {r}: {e}"));
             grown(&round, last, &format!("G2 {r}"));
             let valid = crate::validity(&round);
@@ -3197,7 +3198,7 @@ mod tests {
         ];
         for (name, body, picks, expected) in cases {
             let (rec, chain, _) = picked_chain(body, &picks).unwrap();
-            let (seeds, hidden) = crate::blend_smlib::picked_edges(body, &picks).unwrap();
+            let (seeds, hidden) = crate::scx::ops::blend::picked_edges(body, &picks).unwrap();
             let mut unique: Vec<usize> = Vec::new();
             for e in seeds {
                 if !unique.contains(&e) {
@@ -3677,8 +3678,8 @@ mod tests {
 
     /// A round lies r·(sec(δ/2) − 1) inside the crease it replaces (δ the faces' turn): below the
     /// edge's tolerance it changes nothing and is refused as too small, naming the smallest
-    /// radius that rounds. The block's edges are held to 2e-5 mm (SMLib's intersection tolerance
-    /// for a part this size, twice its zone tolerance of 1e-5). At 1° an R0.4 round would lie
+    /// radius that rounds. The block's edges were held to 2e-5 mm before the port to scx (the old
+    /// kernel's intersection tolerance for a part this size, twice its zone tolerance of 1e-5). At 1° an R0.4 round would lie
     /// 0.4 · (sec 0.5° − 1) = 0.015 µm in, under it: the smallest is 2e-5 / (sec 0.5° − 1) =
     /// 0.52523 mm, named rounded up. At 3° the R2 round is 0.685 µm in and builds: one face more,
     /// the top that much lower, removing 20 · r²(tan(δ/2) − δ/2) = 4.786e-4 mm³.
@@ -3688,7 +3689,7 @@ mod tests {
         let turn = 1f64.to_radians();
         let smallest = 2e-5 / (1.0 / (0.5 * turn).cos() - 1.0);
         assert!((smallest - 0.52523).abs() < 1e-5, "{smallest}");
-        // scx holds the block to its resolution, 1e-5 mm, not SMLib's 2e-5: the R0.4 round, 0.0152 µm
+        // scx holds the block to its resolution, 1e-5 mm, not the old kernel's 2e-5: the R0.4 round, 0.0152 µm
         // in, is above it and builds, one face more; an R0.2 round (0.0076 µm in) is under it and
         // refused as too small.
         let e = fillet(&gentle, &[crease], 0.2).unwrap_err().to_string();

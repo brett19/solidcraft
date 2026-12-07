@@ -1,5 +1,5 @@
 //! Convex polyhedra from planes, and the local operations on a body's faces: shell (hollow out
-//! with open faces), draft (tilt faces about a neutral plane) and offset faces, which are SMLib's
+//! with open faces), draft (tilt faces about a neutral plane) and offset faces, which are scx's
 //! ([`crate::offset_backend`]). A polyhedron is scx's, built from the corners its planes meet
 //! at (vertices are triple-plane intersections) and each plane's ring of them.
 
@@ -100,7 +100,7 @@ pub(crate) fn convex_polyhedron_sides(hs: &[HalfSpace]) -> Result<(Body, Vec<usi
     Ok((Body::of_scx(held), sides))
 }
 
-/// Hollow a body: walls of `thickness` inside, open at the faces under `open` (SMLib's shell).
+/// Hollow a body: walls of `thickness` inside, open at the faces under `open` (scx's shell).
 /// The result's history is over `[b]`: the inner walls are offsets of the faces they line. Each
 /// kept planar wall and its inner lining carry the outer and inner shell roles of the face they
 /// came from (face certificates: sketches and press-pulls attach to them), and the body keeps
@@ -111,7 +111,7 @@ pub fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
 }
 
 /// Grow the closed solid `b` by `distance` along its faces' outward normals (negative: shrink it),
-/// SMLib's offset of the whole body: the convex edges are extended until the moved faces meet, or
+/// scx's offset of the whole body: the convex edges are extended until the moved faces meet, or
 /// with `round` rounded with `distance` as the radius, so every point of the result's surface is
 /// `distance` from the body's.
 pub fn offset_solid(b: &Body, distance: f64, round: bool) -> Result<Body> {
@@ -193,7 +193,7 @@ pub fn offset_tool(b: &Body, faces: Option<&[Vec3]>, distance: f64, round: Optio
 }
 
 /// Tilt the faces near `faces` by `angle` about their line on the neutral plane, so that they
-/// lean in (positive angle) going along `pull` (SMLib's draft).
+/// lean in (positive angle) going along `pull` (scx's draft).
 pub fn draft(b: &Body, faces: &[Vec3], neutral: &solidcraft_values::Plane, pull: Vec3, angle: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "draft");
     b.require_brep("draft")?;
@@ -201,7 +201,7 @@ pub fn draft(b: &Body, faces: &[Vec3], neutral: &solidcraft_values::Plane, pull:
 }
 
 /// Move the faces at the given points along their outward normals by `distance` (negative: into
-/// the body), SMLib's offset of faces: the faces around them are extended or trimmed to meet them.
+/// the body), scx's offset of faces: the faces around them are extended or trimmed to meet them.
 pub fn offset_faces(b: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "offset_faces");
     b.require_brep("offset faces")?;

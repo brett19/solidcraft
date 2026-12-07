@@ -679,7 +679,7 @@ mod scx_offset_ops {
     use crate::offset_backend;
 
     /// tangency-labs/solidcore#380: a closed shell whose wall leaves no room inside the body is
-    /// refused before SMLib's offset sees it, by the body's own inradius (the L's legs are 15
+    /// refused before the kernel's offset sees it, by the body's own inradius (the L's legs are 15
     /// wide, the largest ball fits at the inner corner: 15 * sqrt(2) / (1 + sqrt(2)) = 8.79),
     /// never by its box (whose half extent, 10, the old guard used).
     #[test]
@@ -729,7 +729,7 @@ mod scx_offset_ops {
 
     /// A 40 x 40 x 10 plate with an r2 hole 3 from its side, shelled 1.5 open at the top: the
     /// hole's offset just reaches the side's, so the walls would meet along a line. Refused,
-    /// saying so and with the wall, never as SMLib's bare status.
+    /// saying so and with the wall, never as the kernel's bare status.
     #[test]
     fn a_shell_whose_walls_would_meet_is_refused_saying_so() {
         let hole = Loop2::circle(Vec2::new(5.0, 20.0), 2.0);

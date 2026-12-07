@@ -78,13 +78,13 @@ fn blends_crossing_each_other_are_refused_naming_the_largest_that_fits() {
     assert!((volume(&mut s) - 3200.0).abs() < 1e-6, "the part stays as it was");
 }
 
-/// #10849: an oversized `solid.fillet` reports SMLib's largest fitting radius directly in its
+/// #10849: an oversized `solid.fillet` reports the kernel's largest fitting radius directly in its
 /// error payload (without searching by retrying builds), and applying that radius builds cleanly.
 #[test]
-fn oversized_fillet_reports_smlib_fit_size_that_applies_cleanly() {
+fn oversized_fillet_reports_the_fit_size_that_applies_cleanly() {
     use solidcraft_kernel::BlendFit;
 
-    // 14 x 6 x 10 bar, four upright edges: SMLib reports 3 mm directly, and applying 3 mm builds
+    // 14 x 6 x 10 bar, four upright edges: the kernel reports 3 mm directly, and applying 3 mm builds
     // the full round cleanly.
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 14, "width": 6, "height": 10, "corner": [14, 0, 0]}));
@@ -98,7 +98,7 @@ fn oversized_fillet_reports_smlib_fit_size_that_applies_cleanly() {
     let full = 840.0 - (4.0 - std::f64::consts::PI) * 9.0 * 10.0;
     assert!((volume(&mut s) - full).abs() / full < 2e-4, "{} vs {full}", volume(&mut s));
 
-    // 80 x 15 x 20 bar, two upright edges on the 15 mm end: SMLib reports the open-margin fit
+    // 80 x 15 x 20 bar, two upright edges on the 15 mm end: the kernel reports the open-margin fit
     // size just below 7.5 mm directly, and applying it builds cleanly.
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 80, "width": 15, "height": 20}));
@@ -132,7 +132,6 @@ fn shallow_ellipse_boss_on_plate() -> Session {
 
 fn assert_shallow_boss_fillet_refusal(error: &str) {
     assert!(error.contains("the largest radius that fits is 0.3 mm"), "{error}");
-    assert!(!error.contains("SMLib"), "{error}");
 }
 
 /// The contact line on this vertical wall reaches the top when the radius equals the boss height.
@@ -171,7 +170,6 @@ fn shallow_circle_boss_refuses_a_round_above_its_height() {
     // A circular boss already refused through the rail-misses-edge fit, which keeps a margin of
     // a thousand edge tolerances below the 0.3 mm height, so it names 0.29 mm.
     assert!(error.contains("the largest radius that fits is 0.29 mm"), "{error}");
-    assert!(!error.contains("SMLib"), "{error}");
 }
 
 #[test]

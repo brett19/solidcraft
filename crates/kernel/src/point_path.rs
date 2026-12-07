@@ -269,7 +269,7 @@ pub fn project_onto_face(
     let d = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
     let n = plane.x.cross(plane.y);
     let frame = scx_num::frame::Frame::new(p(plane.origin), d(n), d(plane.x)).ok_or_else(|| KernelError::Invalid("curve projection: the sketch plane".into()))?;
-    let segments = segs.iter().map(crate::smlib_sweeps::segment).collect::<Result<Vec<_>>>()?;
+    let segments = segs.iter().map(crate::scx::ops::sweeps::segment).collect::<Result<Vec<_>>>()?;
     let brep = body.scx()?;
     let projection = crate::scx::with_cx(|cx| {
         let mut budget = cx.budget();

@@ -73,7 +73,7 @@ macro_rules! design_preferences {
             /// viewer can move each part on its own (#5296). Off: every body under the root in world
             /// coordinates, named as the model names it, as SolidCraft 0.40 wrote it.
             glb_export_hierarchy: bool = true, PAGE_DESIGN => check_id_help("ui.glb_export_hierarchy", "ui.glb_export_hierarchy_help");
-            /// A STEP part SMLib's check fails is healed of its tolerance-scale defects (edges shorter
+            /// A STEP part the kernel's check fails is healed of its tolerance-scale defects (edges shorter
             /// than their tolerance, slivers between coincident edges, curve pieces of no length) in the
             /// background once it is imported, and Repair heals a part first (#17689). Off: the part
             /// stays as read, with its check's warning, and Repair does not heal first, as before.
@@ -137,7 +137,7 @@ macro_rules! design_preferences {
             /// A design coming back to its tab reads again the linked designs whose files changed since
             /// it last read them. Off: they wait for Update Links, as before.
             update_changed_links: bool = true, PAGE_DESIGN => check_id("settings.update_changed_links");
-            /// When SMLib's full check runs while features are computed (`diagnostics.validation`):
+            /// When the kernel's full check runs while features are computed (`diagnostics.validation`):
             /// `each_feature` (the default) checks the bodies each feature keeps once; `each_step`, as
             /// before, checks after every sweep, boolean and blend; `off` (experimental) never does.
             validation: solidcraft_engine::kernel::Validation = solidcraft_engine::kernel::Validation::EachFeature, PAGE_DESIGN;

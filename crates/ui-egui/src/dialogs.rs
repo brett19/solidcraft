@@ -3353,7 +3353,7 @@ pub(crate) fn fillet_corners(s: &Session, items: &[Sel]) -> Vec<Vec3> {
 /// The least setback the smooth-patch `corners` of a Fillet dialog's edges take with rounds of
 /// `radius`: the largest the kernel names at any of them ([`kernel::fillet_least_setback`]; a
 /// setback must be more than this). `None` where the kernel names none (a corner whose least
-/// SMLib decides). Kept per design revision, radius and corners: the kernel reads the bodies'
+/// the kernel decides). Kept per design revision, radius and corners: the kernel reads the bodies'
 /// faces, and the form asks every frame.
 pub(crate) fn fillet_least_setback(ctx: &egui::Context, s: &Session, items: &[Sel], corners: &[Vec3], radius: f64) -> Option<f64> {
     let mut bodies: Vec<String> = fillet_edge_ids(s, items).into_iter().map(|(b, _)| b).collect();
@@ -5370,7 +5370,7 @@ pub(crate) fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog
         } else {
             // A fillet's refusal reads in plain words, or not at all where its Setback field already
             // says what is wrong; the kernel's own text stays in the hover text, Copy Details and the
-            // issue report. When SMLib reports the largest fitting size, the dialog names it and asks
+            // issue report. When the kernel reports the largest fitting size, the dialog names it and asks
             // the user whether to apply it (#10849).
             let setback_in_field = d.extra.get("setbacks").is_none();
             let single_radius = !matches!(d.extra.get("type").and_then(Value::as_str), Some("variable" | "spline" | "two_distance"));
@@ -5460,7 +5460,7 @@ pub(crate) fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog
 pub(crate) enum FilletRefusal {
     /// In these plain words.
     Plain(String),
-    /// Too large for the faces beside the edges, with SMLib's largest fitting size (mm), so the
+    /// Too large for the faces beside the edges, with the kernel's largest fitting size (mm), so the
     /// dialog names it and asks the user whether to apply it (#10849).
     FitSize { size_mm: f64 },
     /// Not again: the Setback field already flags the value and names the least it takes.
@@ -5468,12 +5468,12 @@ pub(crate) enum FilletRefusal {
 }
 
 /// A fillet's refusal by the kernel in plain words, for the dialog: what happened and what may
-/// help, without SMLib's status codes, its check's test list or the command's parameter names;
+/// help, without the kernel's status codes, its check's test list or the command's parameter names;
 /// a setback short of the least is left to the Setback field (`setback_in_field`: the setback
 /// came from it, so it is flagged there). `None` for a refusal that is no kernel failure (an
 /// expression, a pick), shown as it is.
 pub(crate) fn fillet_plain_error(error: &str, setback_in_field: bool) -> Option<FilletRefusal> {
-    // The kernel's refusals as the timeline records them (`KernelError`, `blend_smlib`).
+    // The kernel's refusals as the timeline records them (`KernelError`, `scx::ops::blend`).
     if setback_in_field && error.contains("the setback must be more than") {
         return Some(FilletRefusal::InField);
     }
@@ -5489,6 +5489,7 @@ pub(crate) fn fillet_plain_error(error: &str, setback_in_field: bool) -> Option<
     let none_fits = too_large && (error.contains("no smaller radius builds either") || error.contains("sizes tried builds"));
     let fit_mm = solidcraft_engine::kernel::named_blend_fit(error).and_then(solidcraft_engine::kernel::BlendFit::length_mm);
     let corner = error.contains("setback") || error.contains("G2 corner") || error.contains("corner patch");
+    // "SMLib": refusals recorded before the port to scx.
     let kernel = error.contains("SMLib")
         || error.contains("the operation failed")
         || error.contains("not supported yet")

@@ -687,7 +687,7 @@ fn split(body: &Body, faces: &[usize], tool: &SplitTool) -> Result<(Body, Vec<us
     let asked: Vec<FaceId> = faces.iter().map(|f| body.face_id(*f)).collect::<Result<_>>()?;
     let done = crate::scx::with_cx(|cx| scx_boolean::split_faces(held.brep(), &asked, &tools, cx)).map_err(|e| match e {
         BooleanError::Refused(BooleanRefusal::Split(SplitRefusal::ToolStopsShort { .. })) => stops_short(tool),
-        e => crate::smlib_boolean::boolean_error(NAME, &e),
+        e => crate::scx::ops::boolean::boolean_error(NAME, &e),
     })?;
     // The body face each face of the result is, or is a piece of.
     let c = &done.changes.faces;
@@ -1231,8 +1231,8 @@ mod tests {
 
     /// A cylinder r 5 along z through a sphere r 15 on its axis, split by the sphere's face:
     /// the core inside the sphere and the two ends outside it. The sphere is closed, so its face
-    /// has no edge to extend past; the split takes the sphere as it is (SMLib refused it with
-    /// status 1001, and Extrude To a sphere fell back to its old trim).
+    /// has no edge to extend past; the split takes the sphere as it is (before the port to scx, the old
+    /// kernel refused it with status 1001, and Extrude To a sphere fell back to its old trim).
     #[test]
     #[ignore = "scx gap: SplitBySurface — scx_boolean::split takes a plane only (a sphere face extended)"]
     fn a_cylinder_through_a_sphere_splits_by_its_face_into_core_and_ends() {

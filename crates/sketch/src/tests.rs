@@ -1371,7 +1371,7 @@ fn merging_adjacent_regions() {
 /// ends at its own corner (#12612, 3e-5 to 6e-5 mm apart). Ends that close are one corner of a
 /// profile ([`ENDPOINT_JOIN_TOL`]), so the arc is a shared boundary and the merged region is the
 /// square without it. Before, the copies were not matched (within 1e-5 mm only) and stayed in the
-/// outline as a slit, out along the arc and back, which SMLib's extrusion refused (status 1005).
+/// outline as a slit, out along the arc and back, which the old kernel's extrusion refused (status 1005).
 #[test]
 fn regions_sharing_an_arc_whose_tangent_end_is_split_merge_without_a_slit() {
     let delta: f64 = 5e-6; // radians on r 10: 5e-5 mm

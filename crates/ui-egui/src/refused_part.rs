@@ -164,6 +164,6 @@ mod tests {
         let flat = RefusedPart { body: "Plate".into(), face: Some(0), surface: Some(SurfaceKind::Plane) };
         let text = message(&flat, None);
         assert_eq!(text, "Couldn't change Plate. One of its flat faces can't be used for modeling.");
-        assert!(!text.contains("SMLib") && !text.contains("SM_ERR"), "{text}");
+        assert!(!text.contains("scx"), "{text}");
     }
 }

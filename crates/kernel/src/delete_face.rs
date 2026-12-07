@@ -942,7 +942,7 @@ mod tests {
     /// leaves the corner 0.27 thick only because the r5 round fills it. Delete Face grew the
     /// inner walls out to the sharp corner and kept the r18 round, so each end face's loop ran
     /// across itself where the walls passed the round: a bow tie with the triangle beyond the
-    /// round turned inside out, shown with its normals flipped. SMLib's check compares two loops
+    /// round turned inside out, shown with its normals flipped. The old kernel's check compared two loops
     /// of a face (test #38), never one loop with itself, so that body passed it. Now the fold is
     /// found and the round's wedge is taken away instead, trimmed against every face: with the
     /// r5 round gone nothing joins the legs past the r18 round, and the bracket is its two legs.

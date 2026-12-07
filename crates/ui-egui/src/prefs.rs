@@ -1369,7 +1369,7 @@ pub fn apply_sketch_limit(p: &Prefs) {
     }
 }
 
-/// The STEP files read from now on heal the parts SMLib's check fails, and Repair heals a part
+/// The STEP files read from now on heal the parts the kernel's check fails, and Repair heals a part
 /// first, as the preference says (Preferences › Design › Imported files). A read already done
 /// keeps what it was read with until the design is evaluated again.
 pub fn apply_tolerance_heal(p: &Prefs) {

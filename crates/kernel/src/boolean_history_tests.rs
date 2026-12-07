@@ -190,7 +190,7 @@ fn faces_of(h: &History) -> Vec<(Change, Vec<FaceOrigin>)> {
 }
 
 /// A boolean with a sphere (no prism, no coincident faces): a box with a corner taken
-/// off by a sphere. The three faces at the corner get a notch, the sphere's one face (SMLib's
+/// off by a sphere. The three faces at the corner get a notch, the sphere's one face (the kernel's
 /// sphere is one periodic face) bounds it inside the box, meeting each notched face along a new
 /// edge.
 #[test]

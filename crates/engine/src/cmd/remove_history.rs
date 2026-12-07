@@ -2,7 +2,7 @@
 //! it is, so it is edited directly from then on (Press Pull, Delete Face, Move Face), as an
 //! imported body is.
 //!
-//! When the body passes SMLib's checks cleanly, the base feature freezes it into native
+//! When the body passes the kernel's checks cleanly, the base feature freezes it into native
 //! `ImportRecords` (`records_from_bodies`, stored as `blobs/*.records`) rather than round-tripping
 //! through STEP, preserving per-edge/per-vertex tolerances (including repairs) and 1-to-1 face
 //! indexing. When the body has a kernel refusal or failing check, it falls back to STEP so the

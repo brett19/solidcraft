@@ -1844,7 +1844,7 @@ fn replaced_side_line(st: &ModelState, name: &str, p: Vec3) -> Option<FaceHit> {
     found
 }
 
-/// A numbered piece of a round face (`F2:side:c1#2`, from the kernel before SMLib) on whichever
+/// A numbered piece of a round face (`F2:side:c1#2`, from an older kernel) on whichever
 /// one body recovers it as its whole face (#13252): see [`recover_numbered_projected_face`] for
 /// when that is safe. `None` when no body, or more than one, does.
 fn recover_numbered_face_in(st: &ModelState, name: &str, p: Vec3, round: bool) -> Option<FaceHit> {

@@ -1446,12 +1446,12 @@ fn parse_zone(expr: &Expr<'_>, warnings: &mut Vec<String>) -> Vec<KicadZone> {
 /// 0.01 mm apart (the default of `kicad-cli pcb export step --min-distance`).
 const OUTLINE_JOIN_DISTANCE: f64 = 0.01;
 
-/// The shortest piece of an outline the kernel extrudes, in millimetres. SMLib refuses a profile
-/// with a shorter edge ("the operation failed: SMLib extrude: SMLib's result is not a closed
-/// solid"): on current main it refuses 0.00001 mm and builds 0.00002 mm. A board KiCad itself
-/// opens can still hold one, because KiCad stores nanometres: its drawing tools leave sliver
-/// lines a nanometre long, and two arcs can end a nanometre apart. A micrometre is far above the
-/// kernel's limit and far below any feature a real board has.
+/// The shortest piece of an outline the kernel extrudes, in millimetres. Before the port to scx,
+/// the old kernel refused a profile with a shorter edge ("not a closed solid"): it refused
+/// 0.00001 mm and built 0.00002 mm. A board KiCad itself opens can still hold one, because KiCad
+/// stores nanometres: its drawing tools leave sliver lines a nanometre long, and two arcs can end
+/// a nanometre apart. A micrometre is far above the kernel's limit and far below any feature a
+/// real board has.
 const OUTLINE_MIN_EDGE: f64 = 0.001;
 
 /// The weld's whole work budget, in segments looked at and shifted. Finding the next short
@@ -1803,7 +1803,7 @@ fn board_bodies(board: &KicadBoard, thickness: f64, plating: bool) -> Result<(Ve
     let loops = outline_loops(board)?;
     let mut notes = Vec::new();
     let regions = regions_from_loops_noted(loops.clone(), Some(&board.drills), &mut notes);
-    // SMLib's check of each extrusion runs here: a board with drills it refuses is built without them.
+    // The kernel's check of each extrusion runs here: a board with drills it refuses is built without them.
     let checked = |regions: &[Region2]| {
         solidcraft_kernel::validating(solidcraft_kernel::Validation::EachStep, || extrude_regions_bodies(regions, 0.0, thickness)).0
     };

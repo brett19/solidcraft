@@ -103,9 +103,9 @@ enum Cancel {
     SketchRefresh,
     /// A delete's check.
     DeleteCheck,
-    /// An import's SMLib check of its parts, or the heal of the parts it failed.
+    /// An import's kernel check of its parts, or the heal of the parts it failed.
     ImportCheck(u64),
-    /// The SMLib checks of the last features' bodies.
+    /// The kernel checks of the last features' bodies.
     FeatureChecks,
     /// A saved design's signature check.
     Verify,
@@ -209,7 +209,7 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
             ..Row::new(format!("insert_read:{}", read.serial), crate::dialogs_insert_drawing::reading_label(&read.name))
         });
     }
-    // An import's SMLib check of its parts, then the heal of the parts it failed: both run
+    // An import's kernel check of its parts, then the heal of the parts it failed: both run
     // beside the window after a large import has shown. One row each, since they are two stages
     // of one background run (the check's row fades as the heal's appears).
     for (id, checks) in app.session.model.running_import_checks() {
@@ -345,7 +345,7 @@ fn import_check_row(id: u64, run: u64, progress: solidcraft_engine::kernel::Impo
     }
 }
 
-/// The operations panel's row for the SMLib checks of the last features' bodies: one row for the
+/// The operations panel's row for the kernel checks of the last features' bodies: one row for the
 /// batch, how many feature checks ended of how many started.
 fn feature_check_row(progress: solidcraft_engine::doc::FeatureChecksProgress) -> Row {
     Row {
@@ -944,7 +944,7 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
         h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 20})).unwrap();
-        // The boxes' own SMLib checks are not the rows this test is about.
+        // The boxes' own kernel checks are not the rows this test is about.
         h.app.session.settle_feature_checks(true);
         assert!(!h.app.session.model.checking_features());
         let features = h.app.session.doc.features.len();
@@ -1068,7 +1068,7 @@ mod tests {
         assert!(one.cancelling && !one.cancellable());
     }
 
-    /// An import's SMLib check of its parts, then the heal of the parts it fails, run beside the
+    /// An import's kernel check of its parts, then the heal of the parts it fails, run beside the
     /// window after a large import has shown: each is a row of the operations panel with its
     /// progress and Cancel, and Cancel stops it without keeping what it found.
     #[test]

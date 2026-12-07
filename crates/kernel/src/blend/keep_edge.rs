@@ -65,7 +65,7 @@ pub fn fillet_keep_edge(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body
     if edges.is_empty() || edges.len() > 1000 || edges.iter().any(|p| ![p.x, p.y, p.z].into_iter().all(f64::is_finite)) {
         return Err(KernelError::Invalid("keep-edge round needs 1 to 1000 finite edge points".into()));
     }
-    let (mut picked, _) = crate::blend_smlib::picked_edges(body, edges)?;
+    let (mut picked, _) = crate::scx::ops::blend::picked_edges(body, edges)?;
     picked.sort_unstable();
     picked.dedup();
     if picked.is_empty() {

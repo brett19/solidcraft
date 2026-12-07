@@ -1,6 +1,6 @@
 //! Fillets beyond a constant radius: a radius that varies along the edge (from one end to the
 //! other) and chord-length fillets (the width across the blend given instead of the radius).
-//! scx builds both ([`crate::blend_smlib`]): a variable round on a B-spline radius law, a chord
+//! scx builds both ([`crate::scx::ops::blend`]): a variable round on a B-spline radius law, a chord
 //! fillet as a constant chord width. On a straight edge between
 //! two planar faces the band a radius law takes from the faces is checked against the faces
 //! first, which also gives a [`taper`] its room along the edge.
@@ -208,7 +208,7 @@ pub fn fillet_variable_points(body: &Body, edge_at: Vec3, start: Vec3, points: &
 
 /// Fillet one edge with the radius `spline` along it, its positions from the end nearest
 /// `start`. One end's radius may be zero. A law whose round would leave the faces beside the
-/// edge is SMLib's refusal ([`KernelError::TooLarge`]).
+/// edge is scx's refusal ([`KernelError::TooLarge`]).
 pub fn fillet_variable_spline(body: &Body, edge_at: Vec3, start: Vec3, spline: &RadiusSpline) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "fillet_variable_spline");
     body.require_brep("fillet")?;
@@ -216,14 +216,14 @@ pub fn fillet_variable_spline(body: &Body, edge_at: Vec3, start: Vec3, spline: &
     if !(edge_at.is_finite() && start.is_finite()) {
         return Err(KernelError::Invalid("the edge pick and the start point must be finite".into()));
     }
-    crate::blend_smlib::fillet_variable(body, edge_at, start, spline)
+    crate::scx::ops::blend::fillet_variable(body, edge_at, start, spline)
 }
 
 /// Fillet the edges at `edges`, one tangent chain (as [`crate::tangent_chain`] gives it), with
 /// one radius `spline` along the whole chain: 0 at the chain's end nearest `start`, 1 at its
 /// other end, each edge taking the part its share of the chain's length gives, so the radius
 /// agrees where two edges meet. One end's radius may be zero. A closed chain, or edges that do
-/// not join end to end, are not supported, and a round SMLib's check refuses is refused.
+/// not join end to end, are not supported, and a round the kernel's check refuses is refused.
 pub fn fillet_variable_spline_chain(body: &Body, edges: &[Vec3], start: Vec3, spline: &RadiusSpline) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "fillet_variable_spline_chain");
     body.require_brep("fillet")?;
@@ -231,7 +231,7 @@ pub fn fillet_variable_spline_chain(body: &Body, edges: &[Vec3], start: Vec3, sp
     if edges.is_empty() || !(edges.iter().all(|p| p.is_finite()) && start.is_finite()) {
         return Err(KernelError::Invalid("the edge picks and the start point must be finite, and at least one edge picked".into()));
     }
-    let made = crate::blend_smlib::fillet_variable_chain(body, edges, start, spline)?;
+    let made = crate::scx::ops::blend::fillet_variable_chain(body, edges, start, spline)?;
     // A law along a chain through a curved edge may leave its round's edges off its surfaces;
     // refused here, so a caller can round the picked edge alone instead
     if let Some(failure) = crate::validation::failing_check(&made)? {
@@ -257,7 +257,7 @@ struct EdgeSetup {
 impl EdgeSetup {
     /// The edge of `body` a pick at `at` takes, as the blend takes it.
     fn new(body: &Body, at: Vec3) -> Result<EdgeSetup> {
-        let (picked, _) = crate::blend_smlib::picked_edges(body, &[at])?;
+        let (picked, _) = crate::scx::ops::blend::picked_edges(body, &[at])?;
         let edge = *picked.first().ok_or_else(|| KernelError::Invalid(format!("no edge at {at}")))?;
         let rec = Faces::of(body)?;
         if !rec.straight(edge) {
@@ -503,7 +503,7 @@ pub fn fillet_tapered(body: &Body, edges: &[Vec3], radius: f64) -> Result<(Body,
 }
 
 /// Chord-length fillet: each edge rounded so that the blend is `chord` wide across, from contact
-/// to contact at every station (SMLib's constant-chord round), its radius following the face
+/// to contact at every station (scx's constant-chord round), its radius following the face
 /// angle along the edge. The chord round of a single concave edge whose contact line runs off
 /// the flat face it rolls on is built by carrying that face on ([`crate::blend::or_carried_on`]).
 pub fn fillet_chord(body: &Body, edges: &[Vec3], chord: f64) -> Result<Body> {
@@ -515,8 +515,8 @@ pub fn fillet_chord(body: &Body, edges: &[Vec3], chord: f64) -> Result<Body> {
     if edges.is_empty() || edges.len() > 1000 {
         return Err(KernelError::Invalid("select 1…1000 edges".into()));
     }
-    let plain = crate::blend_smlib::fillet_chord(body, edges, chord);
-    crate::blend::or_carried_on(plain, body, edges, chord, |carried| crate::blend_smlib::fillet_chord(carried, edges, chord))
+    let plain = crate::scx::ops::blend::fillet_chord(body, edges, chord);
+    crate::blend::or_carried_on(plain, body, edges, chord, |carried| crate::scx::ops::blend::fillet_chord(carried, edges, chord))
 }
 
 #[cfg(test)]

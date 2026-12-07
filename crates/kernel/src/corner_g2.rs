@@ -1,16 +1,16 @@
 //! G2 fillet corners (`corner: G2`): the corner where three or more rounded edges meet, filled
 //! with a patch that meets every face around it to the second order, instead of the rolling
-//! ball's sphere (or SMLib's Coons patch), which is only tangent to the rounds and keeps its own
+//! ball's sphere (or scx's own corner patch), which is only tangent to the rounds and keeps its own
 //! 1 / r across each seam.
 //!
-//! The corner is set back: SMLib runs each round whole to its cross-section a setback from the
-//! vertex and leaves the corner open ([`crate::blend_smlib::fillet_setback_open`]), so the hole's
-//! boundary is the rounds' sections and, on each face between two rounds, SMLib's curve from one
+//! The corner is set back: scx runs each round whole to its cross-section a setback from the
+//! vertex and leaves the corner open ([`crate::scx::ops::blend::fillet_setback_open`]), so the hole's
+//! boundary is the rounds' sections and, on each face between two rounds, scx's curve from one
 //! round's contact line to the next. Each hole is filled with one face
 //! ([`crate::fill::matched_patch`]): a bicubic height field over the hole's plane fitted to every
 //! face beside the hole — its position, its tangent plane and its normal curvature across the
 //! boundary, read off the face's own surface — the rounds and the planes alike, so the patch is
-//! G2 to all of them. The faces are sewn into one solid by SMLib ([`crate::stitch`]).
+//! G2 to all of them. The faces are sewn into one solid ([`crate::stitch`]).
 //!
 //! Without a setback the boundary would be the three sections alone, meeting at points where
 //! two rounds 90° apart ask for different curvatures; with it, the only points where two faces
@@ -25,7 +25,7 @@ use crate::body::Body;
 use crate::{KernelError, Result};
 
 /// A corner's default setback: this times its round's radius along each edge. It must reach
-/// past where the rounds meet without one (the radius, at a square corner), and SMLib's own
+/// past where the rounds meet without one (the radius, at a square corner), and the kernel's own
 /// patch bulges past the faces beyond about twice the radius; one and a half leaves the patch a
 /// side as long as the round's section is wide, with room either way.
 pub const DEFAULT_SETBACK_FACTOR: f64 = 1.5;
@@ -35,7 +35,7 @@ pub const DEFAULT_SETBACK_FACTOR: f64 = 1.5;
 pub const CURVATURE_SHARE: f64 = 5e-3;
 
 /// The patch filling one open corner of `sheet` (a sheet from
-/// [`crate::blend_smlib::fillet_setback_open`]): `hole` its edges in order, each with whether the
+/// [`crate::scx::ops::blend::fillet_setback_open`]): `hole` its edges in order, each with whether the
 /// face beside it runs it forwards; `radius` the corner's round's radius, which sets the
 /// curvature tolerance. The patch is a one-face sheet on the sheet's own edges.
 pub(crate) fn corner_patch(sheet: &Body, hole: &[(usize, bool)], radius: f64) -> Result<(Body, crate::fill::PatchReport)> {

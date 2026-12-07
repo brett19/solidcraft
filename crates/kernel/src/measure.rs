@@ -102,7 +102,7 @@ pub fn measure(b: &Body) -> Result<BodyMeasure> {
 const MEASURE_THREADS: usize = 16;
 
 /// [`measure`]'s volume, area, centre and box alone (for callers that need no topology counts,
-/// such as an interference check). SMLib's `(volume, area, centroid)` integration is cached per
+/// such as an interference check). The kernel's `(volume, area, centroid)` integration is cached per
 /// record so repeated measurements (such as `assembly.bom` followed by `component.properties`)
 /// reuse it without re-integrating.
 pub fn measure_mass(b: &Body) -> Result<MassMeasure> {

@@ -361,7 +361,7 @@ fn a_failed_features_tooltip_shows_its_whole_error_in_the_error_colour_wherever_
     }
 }
 
-/// #17697: SMLib's check of an inserted STEP part runs on after the design shows. When it ends
+/// #17697: the kernel's check of an inserted STEP part runs on after the design shows. When it ends
 /// with a part to repair, the import's History chip warns and the status line says so, once.
 #[test]
 fn a_part_the_check_fails_after_the_import_shows_raises_the_chip_and_the_status_once() {
@@ -384,7 +384,7 @@ fn a_part_the_check_fails_after_the_import_shows_raises_the_chip_and_the_status_
     let (text, _, error) = app.status.clone().expect("the status line says so");
     assert_eq!((text, error), (crate::i18n::tr_diagnostic(&summary), false));
     let details = crate::timeline::feature_message(&app, id).unwrap();
-    assert!(details.contains("solid 'Bloco': needs repair before it can be modelled: SMLib's check fails it: "), "{details}");
+    assert!(details.contains("solid 'Bloco': needs repair before it can be modelled: the check finds "), "{details}");
     app.status = None;
     crate::timeline::tick_import_checks(&mut app, &ctx);
     assert!(app.status.is_none(), "once");

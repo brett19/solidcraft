@@ -85,7 +85,7 @@ fn trim_error(stage: &str, e: &BooleanError) -> KernelError {
         BooleanError::Refused(BooleanRefusal::Trim(TrimRefusal::AmbiguousPick(_))) => {
             KernelError::Invalid("a point to keep lies on a cut: pick inside the part to keep".into())
         }
-        e => crate::smlib_boolean::boolean_error(stage, e),
+        e => crate::scx::ops::boolean::boolean_error(stage, e),
     }
 }
 
@@ -171,7 +171,7 @@ pub fn trim_keep(body: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> 
 fn stop_error(name: &str, e: StopError) -> KernelError {
     match &e.cause {
         StopCause::Cancelled => KernelError::Failed(format!("{name}: cancelled")),
-        StopCause::Imprint { cause, .. } => crate::smlib_boolean::boolean_error(name, cause),
+        StopCause::Imprint { cause, .. } => crate::scx::ops::boolean::boolean_error(name, cause),
         // A body that stops only part of the walls: the walls beside it run on past it, which
         // scx does not split the walls for yet (its kind is `Unsupported`).
         StopCause::PartialShadow(_) => KernelError::Invalid(format!(
@@ -727,7 +727,7 @@ mod tests {
     /// normal would carry the slot onto the wider arc 2R·asin(a/R) instead
     /// ([`a_slot_projected_onto_a_cylinder`]).
     ///
-    /// The areas are SMLib's integrals over the trimmed faces (to a relative 1e-8). The slot's
+    /// The areas are the kernel's integrals over the trimmed faces (to a relative 1e-8). The slot's
     /// straight sides drop onto rulings exactly; its round ends lie within the curve tolerance
     /// (a millionth of the body's size, which is under 45) of their true drop and are no longer
     /// than the arcs they come from, 2πa together: the area is within 45e-6 · 2πa < 1e-3 of the

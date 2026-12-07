@@ -29,12 +29,12 @@ pub(super) fn actual_planes(body: &Body) -> Result<Vec<Option<Plane>>> {
         .collect())
 }
 
-/// The resolution two planar supports are compared at: SMLib's own, by which it calls two planes
-/// coincident (SmPlane::CoincidenceCheck): a distance within the body's intersection tolerance
-/// (the record's `tolerance`, SMLib's XSectTol3d) and normals within the angle that tolerance
-/// makes across the body (`tolerance / size`; SMLib takes the plane's own extent, the body's is
-/// at least as large, so this is no looser), never finer than rounding. Faces SMLib rebuilt
-/// through a boolean lie within it of the plane they were made on (a cut cap at z = 10 came back
+/// The resolution two planar supports are compared at: the old kernel's own before the port to
+/// scx, by which it called two planes coincident (SmPlane::CoincidenceCheck): a distance within
+/// the body's intersection tolerance (the record's `tolerance`) and normals within the angle that
+/// tolerance makes across the body (`tolerance / size`; the old kernel took the plane's own
+/// extent, the body's is at least as large, so this is no looser), never finer than rounding.
+/// Faces rebuilt through a boolean lie within it of the plane they were made on (a cut cap at z = 10 came back
 /// 2.1e-11 off and 1.4e-12 rad turned), not within a few ulps of it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Resolution {
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn rounded_shell_planar_roles_are_exact_distinct_and_transformable() {
-        // Both cups pass SMLib's check as they read back; the 100 × 3 cup failed it (#17705)
+        // Both cups pass the kernel's check as they read back; the 100 × 3 cup failed it (#17705)
         // until the STEP reader covered its vertices' gaps from their faces (solidcore#3508).
         for (width, thickness, read_back_fails_check) in [(80., 2., false), (100., 3., false)] {
             let box_body = box_solid(Vec3::new(-width / 2., -30., 0.), Vec3::new(width / 2., 30., 30.)).unwrap().with_box_certificate(7).unwrap();
@@ -738,7 +738,7 @@ mod tests {
             assert!(display.contains(Vec3::new(width / 2. - thickness / 2., 0., 15.)));
             assert!(!display.contains(Vec3::new(0., 0., 15.)));
             // The rounded box less its inside, the box moved in by the wall with its corners'
-            // rounds at 6 − t, open at the top: exact (SMLib's volume, to 1e-8; the rounds
+            // rounds at 6 − t, open at the top: exact (the kernel's volume, to 1e-8; the rounds
             // are its surfaces).
             let expected = (width * 60. - (4. - std::f64::consts::PI) * 36.) * 30.
                 - ((width - 2. * thickness) * (60. - 2. * thickness) - (4. - std::f64::consts::PI) * (6. - thickness).powi(2)) * (30. - thickness);
@@ -746,7 +746,7 @@ mod tests {
             assert!((v - expected).abs() < 1e-6 * expected, "{v} vs {expected}");
             let imported = crate::step_import(&crate::step_export(&[&cup], "regularized rounded shell").unwrap()).unwrap();
             let copy = &imported.bodies[0].body;
-            // The cup exported passes SMLib's check, and so does each cup as it reads back: it
+            // The cup exported passes the kernel's check, and so does each cup as it reads back: it
             // imports with no warning. A cup that failed it would carry the import's one warning,
             // built from that check.
             assert!(crate::validation::failing_check(&cup).unwrap().is_none(), "the cup exported passes the check");
@@ -754,7 +754,7 @@ mod tests {
             assert_eq!(check.is_some(), read_back_fails_check, "{width} × {thickness}: {check:?}");
             match check {
                 Some(check) => {
-                    assert_eq!(imported.warnings, [format!("solid 'Body1': needs repair before it can be modelled: SMLib's check fails it: {check}")])
+                    assert_eq!(imported.warnings, [format!("solid 'Body1': needs repair before it can be modelled: the kernel's check fails it: {check}")])
                 }
                 None => assert!(imported.warnings.is_empty(), "{:?}", imported.warnings),
             }

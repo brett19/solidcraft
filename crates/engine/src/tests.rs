@@ -801,13 +801,13 @@ fn peg_front_round(from: f64) -> f64 {
     simpson(|y| spandrel(y) * (wall(y) - from), 0.0, 2.0, 20_000)
 }
 
-/// The peg's front top edge rounded r2: SMLib's result holds the upper half of the cylinder's
+/// The peg's front top edge rounded r2: the old kernel's result held the upper half of the cylinder's
 /// wall as a rational spline whose parameter range runs more than a turn round, past the face's
-/// trims (half a turn). Taken as a cylinder over the spline's range (past 360°) SMLib refused it
+/// trims (half a turn). Taken as a cylinder over the spline's range (past 360°) the old kernel refused it
 /// on the way back (SM_ERR_INVALID_INPUT), so the round seemed to build and the body could not
 /// be measured or changed. It goes back as the cylinder over the face's own range: the body
 /// measures, a round of the three edges at the bar's other top corner builds on it, and that
-/// wall comes back from SMLib a cylinder of radius 8.
+/// wall comes back from the kernel a cylinder of radius 8.
 #[test]
 fn rounds_on_a_bar_running_tangent_into_a_cylinder() {
     let mut s = Session::default();
@@ -1131,7 +1131,7 @@ fn revolved_edge_almost_square_to_the_axis_reads_back() {
 
 /// A profile arc that bows out of its chord by less than a micrometre (radius 140, chord 0.01,
 /// sagitta 9e-8) revolves into a body that measures and splits (#15385). Revolve writes its face
-/// as a torus whose NURBS form SMLib's torus test does not find (a tube swept over 4e-3 degrees).
+/// as a torus whose NURBS form the old kernel's torus test did not find (a tube swept over 4e-3 degrees).
 /// The flat reader refused that face ("a NURBS form that is not its analytic surface"), so the
 /// body did not read back and Split Body failed with it; it now reads it back as the arrays' own
 /// torus where the kernel proves it on the form, or as the form itself
@@ -1314,7 +1314,7 @@ fn extrude_of_adjacent_profiles_has_whole_edges() {
     assert_eq!(below.len(), 2, "{si}");
     run(&mut s, "solid.extrude", json!({"sketch": "Holder", "profiles": below, "distance": 23, "body_name": "Holder"}));
     let topo = run(&mut s, "model.faces", json!({"body": "Holder"}));
-    // The arc side (one face: SMLib keeps a cylinder's arc of more than half a turn whole), the
+    // The arc side (one face: the kernel keeps a cylinder's arc of more than half a turn whole), the
     // chord's flat side and the two ends.
     assert_eq!(topo["faces"].as_array().unwrap().len(), 4, "a cut-off cylinder: {topo}");
     let lo = run(&mut s, "inspect.measure", json!({"bodies": ["Holder"]}))["bodies"][0]["bbox"]["min"][1].as_f64().unwrap();
@@ -1683,7 +1683,7 @@ fn hostile_params_never_panic() {
                     while let Some((id, own_keys)) = commands.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                         let id = *id;
                         // A model with a sketch, a body and an active sketch, so most commands get far.
-                        // Built once per command and copied for each call: SMLib serialises every
+                        // Built once per command and copied for each call: the old kernel serialised every
                         // call behind one lock, so building the box for each of the ~3000 calls
                         // ran one after another on every thread (over half an hour in CI).
                         let mut start = Session::default();
@@ -4084,7 +4084,7 @@ fn an_envelope_refuses_a_negative_margin() {
 
 /// A body stretched by a non-uniform `solid.scale` keeps its flat faces flat, so a boolean whose
 /// tool crosses a stretched side wall comes out right (#14409). The faces used to become free-form
-/// surfaces, and then a cylinder standing on the x side wall made the join and the cut fail SMLib's
+/// surfaces, and then a cylinder standing on the x side wall made the join and the cut fail the old kernel's
 /// check and the intersect silently return the whole cylinder segment, twice the volume.
 #[test]
 fn booleans_across_the_walls_of_a_non_uniformly_scaled_body() {
@@ -4292,7 +4292,7 @@ fn a_checkpoint_survives_file_new() {
     let original_bytes = s.doc.to_json();
     let id = run(&mut s, "edit.checkpoint", json!({}))["checkpoint"].as_u64().unwrap();
     run(&mut s, "file.new", json!({"name": "Replacement"}));
-    // The volume as SMLib integrates it, to rounding (a unit box measures 1 + 2e-16).
+    // The volume as the kernel integrates it, to rounding (a unit box measures 1 + 2e-16).
     let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
     run(&mut s, "solid.box", json!({"length": 2.0, "width": 2.0, "height": 2.0}));
     assert!((volume(&mut s) - 8.0).abs() < 1e-12);
@@ -4477,7 +4477,7 @@ fn sample_plate_step_round_trip() {
 
 /// #22579: a bent strip with two cuts whose slanted sides cross 7e-5 mm inside the strip's
 /// outer line (edges about 7e-5 mm long), the lower cut kinked 1.85e-5 mm from the inner arc's
-/// end. The body passes SMLib's full check where it is built; read back from SolidCraft's own
+/// end. The body passes the kernel's full check where it is built; read back from SolidCraft's own
 /// STEP export it must pass it too, not come back as "needs repair".
 #[test]
 fn bent_strip_with_micrometre_cuts_passes_the_check_after_a_step_round_trip() {
@@ -8662,7 +8662,7 @@ fn a_picked_region_whose_outline_folds_back_for_micrometres_extrudes() {
 /// gives the same two bodies, the ring and the tooth. Before, the corner where the side touches
 /// the circle was passed as the rounding of the tangents fell: for 24 of the 40 teeth the merged
 /// outline joined the ring and the tooth at the touching points, and 12 of those failed to
-/// extrude (SMLib status 1001 or 1005) while the others built one body.
+/// extrude (the old kernel's status 1001 or 1005) while the others built one body.
 ///
 /// A sliver is the strip between the line at 120 and the circle over a half side of 3:
 /// s = 3 * 120 - (1.5 * sqrt(120² - 9) + 120²/2 * asin(3/120)). The ring is the annulus less
@@ -9400,7 +9400,7 @@ fn spline_fillet_follows_a_rounded_corner_chain() {
 fn variable_fillet_runs_its_radius_along_a_rounded_corner_chain() {
     // #6473: the same line, R10 quarter arc and line, rounded from R2 at the far end of the first
     // line to R1 at the far end of the second. With tangent_chain the law runs along the whole
-    // chain, so the arc and the second line are rounded too. Where SMLib cannot build that law
+    // chain, so the arc and the second line are rounded too. Where the kernel cannot build that law
     // along the chain, the round takes the picked line alone, as with tangent_chain: false, and
     // the warning says why: following the chain never fails where the picked edge alone builds.
     let round = |tangent_chain: bool| {

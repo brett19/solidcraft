@@ -229,7 +229,7 @@ fn expected_revolution(b: &Body, r: &Region2) -> Vec<Vec<FaceOrigin>> {
 #[test]
 fn revolve_partial_and_full() {
     let r = Region2 { outer: rect(10.0, 0.0, 20.0, 5.0), holes: vec![rect(12.0, 1.0, 14.0, 2.0).reversed()] };
-    // SMLib turns each segment into one face whatever the angle; a full turn has no caps, and
+    // The kernel turns each segment into one face whatever the angle; a full turn has no caps, and
     // its planar faces (from the segments square to the axis) are whole (#726), as a partial
     // turn's are when it is final (`revolve_whole`).
     let segs: Vec<Seg2> = r.outer.segs.iter().chain(r.holes.iter().flat_map(|h| &h.segs)).cloned().collect();
@@ -459,7 +459,7 @@ fn sweeps_along_paths() {
     check_sweep(&b, &Plane::XY, &r, Some(&[2; 4]));
     // Along 41 points of a smooth 3D curve: a point path is the polyline its points make, swept
     // line by line and mitred at each point (43e8b0349), so the circle (one segment, one closed
-    // arc in SMLib) has a wall along each of the 40 lines.
+    // arc) has a wall along each of the 40 lines.
     let curve: Vec<Vec3> = (0..=40)
         .map(|i| {
             let t = i as f64 / 40.0 * FRAC_PI_2;

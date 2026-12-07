@@ -1042,7 +1042,7 @@ fn interference_finds_a_peg_overlapping_a_small_rib() {
 }
 
 /// A pair interference can't check is listed as unchecked, with its reason, instead of passing
-/// as clear. Truck could not intersect an arc revolved up to a post's wall; SMLib does, exactly,
+/// as clear. Truck could not intersect an arc revolved up to a post's wall; the kernel does, exactly,
 /// so the pair that can't be checked is now an imported mesh beside a solid.
 #[test]
 fn interference_lists_a_pair_it_could_not_check() {

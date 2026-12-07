@@ -1,7 +1,7 @@
-//! Issue #12126: a sweep whose profile reaches past the centre of a bend in its path. SMLib
-//! refused it (the arc's piece is a turn about an axis the profile crosses) with only "SMLib
-//! failed (status 1025)", or round a closed path built a body passing through itself. The sweep
-//! now cuts the profile along the bend's axis and turns each side on its own: the result is the
+//! Issue #12126: a sweep whose profile reaches past the centre of a bend in its path. Before the
+//! port to scx, the old kernel refused it (the arc's piece is a turn about an axis the profile
+//! crosses) with only a bare status (1025), or round a closed path built a body passing
+//! through itself. The sweep now cuts the profile along the bend's axis and turns each side on its own: the result is the
 //! swept volume, filled where the sides of a closed path meet.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -193,7 +193,7 @@ fn a_profile_reaching_far_from_where_it_starts_is_swept_whole_round_a_bend() {
 #[test]
 fn a_profile_touching_the_centre_of_a_bend_is_swept_whole() {
     // The square reaches 2 mm towards a 2 mm bend's centre: it touches the axis, crosses nothing,
-    // and SMLib sweeps it in one piece as before (the reference case 50-sweep-tight-bend).
+    // and it is swept in one piece as before (the reference case 50-sweep-tight-bend).
     let b = sweep(&across_start(), &square(4.0), &line_then_bend(2.0)).unwrap();
     close(volume(&b), 320.0 + FRAC_PI_2 / 2.0 * 4.0 * 4.0 * 4.0, "line then bend as tight as the profile");
 }

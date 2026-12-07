@@ -16,7 +16,7 @@ fn corner_case(setback: Option<f64>) -> Result<Body> {
 /// Set back 8 along each edge: outside the corner cube [52, 60] x [32, 40] x [12, 20] the body
 /// is the sphere corner's, and inside it the convex body holds the hull of its points on the
 /// cube's faces (299.0201) and lies within the three rounds' prisms (512 - 225 (1 - pi/4) -
-/// 125 (sqrt 2 - 1)); see capi/tests/ops_kernel.cpp, corner_setback. The patch is SMLib's two
+/// 125 (sqrt 2 - 1)); see capi/tests/ops_kernel.cpp, corner_setback. The patch is two
 /// quadrilaterals per side: 15 faces, 36 edges, 23 vertices; the box stays the box.
 #[test]
 fn a_corner_set_back_8_blends_through_a_larger_patch() {
@@ -46,9 +46,9 @@ fn a_setback_off_the_rounded_corner_is_refused() {
 }
 
 /// A setback that does not reach past where the corner's rounds meet without one (on faces square
-/// to each other, the radius) is refused before SMLib runs, naming that least setback. Past it, a
-/// setback still too short for the corner fill (certified convex only from a setback on, as SMLib
-/// f916a8d's setback corner does) is refused naming the smallest that builds,
+/// to each other, the radius) is refused before scx runs, naming that least setback. Past it, a
+/// setback still too short for the corner fill (certified convex only from a setback on, as the
+/// kernel's setback corner is) is refused naming the smallest that builds,
 /// at most twice the one asked for (the certificate scales the setbacks up to 2); that one builds.
 #[test]
 fn a_setback_not_past_the_radius_is_refused_naming_the_least() {

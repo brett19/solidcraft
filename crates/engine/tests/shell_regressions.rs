@@ -188,7 +188,7 @@ fn a_shell_of_two_sweeps_from_one_circle_meets_past_their_tangent_point() {
 
 /// A box with a curved tunnel lofted through it (from a circle on its side, through a tilted
 /// circle, to a circle on its bottom), shelled 2 mm with its top open. The shell builds but
-/// SMLib's check refuses it ("Face Near missing Seam": an edge close to the seam of the tunnel's
+/// the old kernel's check refused it ("Face Near missing Seam": an edge close to the seam of the tunnel's
 /// wall) ([T-202](https://tickets.solidcraft.io/t/202), solidcore#3318). It must give a valid
 /// body that weighs less than the solid.
 #[test]
@@ -218,7 +218,7 @@ fn shell_of_a_box_with_a_lofted_tunnel() {
 }
 
 /// A cylinder cut through the wall of a closed shell into its void (#20766).
-/// SMLib boolean difference creates cellular decomposition in void space outside
+/// A boolean difference can create cellular decomposition in void space outside
 /// the solid; the export must omit void-void partition faces rather than failing.
 #[test]
 fn cut_into_shelled_spline_extrusion_void() {

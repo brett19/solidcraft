@@ -2381,9 +2381,9 @@ fn three_arc_outline_bridges_every_small_gap() {
 #[test]
 fn an_outline_sliver_shorter_than_the_kernel_extrudes_is_welded_shut() {
     // A tab of two tangent arcs (radii 1 and 3, touching at the origin) with a sliver line a
-    // nanometre long between them, as KiCad's drawing tools leave in a real board. The kernel
-    // refuses a profile with an edge that short ("SMLib extrude: SMLib's result is not a closed
-    // solid"), so the sliver is welded away and the arcs meet where their circles touch.
+    // nanometre long between them, as KiCad's drawing tools leave in a real board. Before the port
+    // to scx, the old kernel refused a profile with an edge that short ("not a closed solid"), so
+    // the sliver is welded away and the arcs meet where their circles touch.
     let curves = vec![
         Seg2::Arc { center: Vec2::new(-10.0, 0.0), radius: 10.0, start: -std::f64::consts::FRAC_PI_2, sweep: std::f64::consts::FRAC_PI_2 },
         Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(0.0, -0.000009) },

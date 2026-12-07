@@ -1921,7 +1921,7 @@ const EDGE_ON: f64 = 1e-6;
 /// `faces` of `b`: its start angle and its sweep, or `None` when none does. The contour is cut where
 /// it crosses the faces' rim `rim` (the kernel's `outline_cuts`: one call for every rim edge, each
 /// cut exact on the surface across it). Between two cuts it is all on the faces or all off them, so
-/// one point classification at its middle (exact, SMLib's) decides, and pieces on them next to each
+/// one point classification at its middle (exact, the kernel's) decides, and pieces on them next to each
 /// other join.
 fn contour_on(b: &ModelBody, seen: &Plane, sphere: &Sphere, faces: &[usize], rim: &[usize]) -> std::result::Result<Option<(f64, f64)>, Status> {
     if rim.len() > MAX_RIM_EDGES {

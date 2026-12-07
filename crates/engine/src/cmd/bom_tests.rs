@@ -1430,7 +1430,7 @@ fn the_bill_of_materials_and_the_physical_properties_weigh_one_measurement() {
 }
 
 /// One pin modelled two ways, as a cylinder and as a revolved rectangle: one part with one mass.
-/// The kernel measures a body on its exact surfaces (`smlib::measure`), and both pins have the same
+/// The kernel measures a body on its exact surfaces (`solidcraft_kernel::measure`), and both pins have the same
 /// cylinder and planes, so they measure exactly alike. A pin 0.1% wider is another part.
 #[test]
 fn equal_parts_modelled_apart_have_one_mass() {

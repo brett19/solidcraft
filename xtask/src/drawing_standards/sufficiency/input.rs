@@ -345,7 +345,7 @@ pub(in crate::drawing_standards) fn gather_model(
             input.unchecked.insert(name, "The body is absent from the model measurements.".into());
             continue;
         };
-        let Some(bbox) = body.bbox.filter(|_| body.measured_by.as_deref() == Some("smlib")) else {
+        let Some(bbox) = body.bbox.filter(|_| body.measured_by.as_deref() == Some("scx")) else {
             input.unchecked.insert(name, body.error.unwrap_or_else(|| "The body has no exact model bounds.".into()));
             continue;
         };

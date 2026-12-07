@@ -5033,7 +5033,7 @@ impl Session {
     /// A copy meets its body exactly when the body reaches the mirror plane: what lies on the
     /// plane stays where it is, in both; a body wholly to one side has its copy wholly to the
     /// other. So no boolean is needed, only how far the body reaches along the plane's normal,
-    /// from its exact box (SMLib's tight one, never a mesh), the body turned first so the normal
+    /// from its exact box (the kernel's tight one, never a mesh), the body turned first so the normal
     /// is an axis unless it is one already. `None` when there is no body to mirror or it isn't
     /// one of the design's own (a feature mirrored, a placed part, a mesh body).
     pub fn mirror_meets(&self, p: &Value) -> Result<Option<bool>> {

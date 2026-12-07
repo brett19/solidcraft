@@ -361,7 +361,7 @@ fn patches_about_a_centre_have_proper_corners_there() {
     }
 }
 
-/// Half a round post's side, as SMLib holds it: its half circles are each two arcs, split at the
+/// Half a round post's side, as the old kernel held it before the port to scx: its half circles are each two arcs, split at the
 /// cylinder's seam (35.12° round), so the loop has six edges but four corners. The seam vertices,
 /// where the loop runs straight on, are not corners of the region: one patch on four sides, each
 /// edge a straight line on its stretch of a side, and no flat corner.

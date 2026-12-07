@@ -1649,7 +1649,7 @@ fn cut_with_flanks(
         (None, Some(r_min)) => narrowed_bore(mb.traced(), &t, &cyl, ease, drill, r_min)?,
         (None, None) => (mb.traced(), cyl.radius),
     };
-    // The exact grooves: SMLib's screw sweeps, cut by one B-rep boolean.
+    // The exact grooves: the kernel's screw sweeps, cut by one B-rep boolean.
     // A taper thread starts at its free end at the major diameter its standard puts there
     // ([`thread_on`]): an internal one's gauge (reference) diameter at its face, an external
     // one's small end's.

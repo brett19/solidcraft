@@ -1324,7 +1324,7 @@ fn rails_space(
     sides: Option<&[Side]>,
     count: usize,
 ) -> Result<Body> {
-    crate::smlib_sweeps::check_rail_count(rails.len())?;
+    crate::sweeps::check_rail_count(rails.len())?;
     let first = planes.first().and_then(Option::as_ref);
     let rails = rails.iter().map(|r| loft_shape::rail_curve(r, first)).collect::<Result<Vec<_>>>()?;
     let made = with_cx(|cx| {
@@ -2207,7 +2207,7 @@ mod tests {
         // A torus patch (R 20, r 5): between the tube radii r and r + 1 over its own angles, θ round
         // the tube and φ round the axis (read off its mesh): the volume is
         // Δφ·[R((r+1)² − r²)/2·Δθ + ((r+1)³ − r³)/3·(sin θ1 − sin θ0)].
-        // SMLib makes a torus one face: the patch is the piece of it with x, y > 0 and z > 1
+        // The kernel makes a torus one face: the patch is the piece of it with x, y > 0 and z > 1
         // (bounded by iso lines both ways: planes through the axis, and z = 1 round the tube).
         let mut ring = torus(Vec3::ZERO, 20.0, 5.0).unwrap();
         for (o, n) in [(Vec3::ZERO, Vec3::X), (Vec3::ZERO, Vec3::Y), (Vec3::new(0.0, 0.0, 1.0), Vec3::Z)] {
@@ -2231,9 +2231,8 @@ mod tests {
     }
 
     /// Three faces of a box meeting at a corner (sharp edges), thickened out by 1: each face's
-    /// offset extended until the offsets meet, as SMLib thickens across a convex sharp edge (and
-    /// other CAD does): three slabs, a 1 × 1 × 10 block along each sharp edge and a unit cube at
-    /// the corner, 3·100 + 3·10 + 1 = 331 = 11³ − 10³; a closed solid that every check accepts.
+    /// offset extended until the offsets meet, as CAD thickens across a convex sharp edge: three
+    /// slabs, a 1 × 1 × 10 block along each sharp edge and a unit cube at the corner, 3·100 + 3·10 + 1 = 331 = 11³ − 10³; a closed solid that every check accepts.
     /// Into the inside corner, and half each way, the same with the offsets trimmed where they
     /// cross.
     #[test]
@@ -2568,7 +2567,7 @@ mod tests {
     /// A quarter turn of a square profile, its faces facing out of it, trimmed and split by the
     /// plane through the axis halfway round: each wall left keeps facing out (#13640, #19447).
     /// Some of its faces are turned over in the record (`forward: false`), which the kernel
-    /// refused before #13640 ("SMLib numbers the body's faces unlike its record").
+    /// refused before #13640 (the faces numbered unlike the record).
     #[test]
     fn a_revolved_profile_trims_and_splits_with_its_walls_facing_out() {
         use std::f64::consts::FRAC_PI_8;

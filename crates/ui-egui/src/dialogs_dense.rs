@@ -3490,7 +3490,7 @@ mod tests {
 
     /// A smooth-patch fillet reopens with its corner and setback, and OK writes them as saved; a
     /// setback list the dialog cannot show as one distance is kept as it is.
-    /// A setback too short for SMLib's corner fill (past the least the field flags) is refused by
+    /// A setback too short for the kernel's corner fill (past the least the field flags) is refused by
     /// the kernel naming the smallest that builds; the dialog says it in plain words, that length
     /// in them.
     #[test]
@@ -3519,11 +3519,11 @@ mod tests {
         );
     }
 
-    /// #10849: an oversized fillet refusal carrying SMLib's largest fitting size names that size
+    /// #10849: an oversized fillet refusal carrying the kernel's largest fitting size names that size
     /// in the Fillet dialog and offers a button to use it; clicking the button updates the radius
     /// field, clears the refusal, and applying the resulting command builds cleanly.
     #[test]
-    fn a_too_large_fillet_names_smlibs_fit_size_and_asks_whether_to_use_it() {
+    fn a_too_large_fillet_names_the_fit_size_and_asks_whether_to_use_it() {
         crate::i18n::install();
         assert_eq!(
             crate::dialogs::fillet_plain_error(
@@ -3569,7 +3569,7 @@ mod tests {
         h.app.dialog = Some(dialog);
         h.frames(3);
 
-        assert!(scenario::handle_at("dialog:use_fit_size").is_some(), "Fillet dialog should offer a button to use SMLib's fit size");
+        assert!(scenario::handle_at("dialog:use_fit_size").is_some(), "Fillet dialog should offer a button to use the kernel's fit size");
         h.step(&json!({"click": {"handle": "dialog:use_fit_size"}})).unwrap();
         h.frames(3);
 

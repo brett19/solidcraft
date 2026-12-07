@@ -46,7 +46,7 @@ fn top_and_hole_names(s: &mut Session) -> (String, Vec<String>) {
 
 /// A 60 x 40 x 10 plate with a hole of radius 5: its top face is a rectangle with a hole in it,
 /// whose centroid (the plate's middle, (30, 20, 10)) is in the hole; the hole's wall is one
-/// whole cylinder (SMLib's, closed on its seam), whose centroid is on its axis, halfway up.
+/// whole cylinder (the kernel's, closed on its seam), whose centroid is on its axis, halfway up.
 #[test]
 fn model_faces_gives_a_point_on_each_face_and_the_hole_axis_and_radius() {
     let mut s = Session::default();
@@ -125,7 +125,7 @@ fn convert_to_sheet_metal_takes_the_plates_face_by_name() {
         assert!(span > 9.8 && span < 10.0 + 1e-6, "{span}");
     }
     // The plate is still 100 x 60 x 2.5 less the hole, which is round: 15000 - π·5²·2.5 =
-    // 14803.65 mm³, within the measure's accuracy (SMLib's mass properties come within 2e-7 of
+    // 14803.65 mm³, within the measure's accuracy (the kernel's mass properties come within 2e-7 of
     // a closed form).
     let (v, round) = (volume(&mut s, "Plate"), 15000.0 - 25.0 * PI * 2.5);
     assert!((v - round).abs() < 2e-7 * round, "{v} vs {round}");
@@ -210,7 +210,7 @@ fn offset_face_takes_the_face_by_name() {
     assert!((volume(&mut s, "Tray") - 100.0 * 60.0 * 35.0).abs() < 1e-6, "{}", volume(&mut s, "Tray"));
 }
 
-/// A cylinder of radius 10 and height 20 has one side face (SMLib's, closed on its seam), which
+/// A cylinder of radius 10 and height 20 has one side face (the kernel's, closed on its seam), which
 /// `model.faces` describes (its axis and radius); drafting it 5 degrees from the base plane makes
 /// a frustum of radius 10 at the base and 10 - 20 tan 5 degrees at the top.
 #[test]

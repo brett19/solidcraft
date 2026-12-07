@@ -313,7 +313,7 @@ pub fn offset_origins(result: &Body, input: &Body, thickness: f64, prov: &mut Hi
 /// they start: the face lying in the profile's plane is the start cap, a face with an edge in
 /// that plane sweeps the profile segment under the edge, and the rest are end caps. That holds
 /// for a tool whose every wall runs the whole path; one swept piece by piece along its path
-/// (SMLib's sweep along lines and arcs, mitred at each corner) has walls starting further on,
+/// (the kernel's sweep along lines and arcs, mitred at each corner) has walls starting further on,
 /// which only the tool's own history names ([`sweep_origins`]).
 pub fn swept_origins(tool: &Body, plane: &Plane, regions: &[Region2]) -> Result<Vec<FaceOrigin>> {
     let size = tool.size().max(1e-9);

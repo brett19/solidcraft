@@ -3081,11 +3081,11 @@ fn letters(s: &Session) -> Vec<solidcraft_values::Region2> {
 
 /// A text joined onto a block with a taper: its letters are spline and conic outlines whose
 /// sides slope, standing on the block's face or hanging over its edge. An outward taper grows
-/// every letter, the t too (SMLib drafted it inward: its loop's normal, summed from the cross
+/// every letter, the t too (before the port to scx it was drafted inward: its loop's normal, summed from the cross
 /// products of its chords, pointed down). Each letter's section at height z is its outline
 /// offset by e = z tan a, by the Round rule of area A + P e + C e² while the offset trims
 /// nothing (Steiner, [`steiner`]), so the letter is A h + P k h²/2 + C k² h³/3 (k = tan a). That
-/// holds exactly for the t at 3° and for s, l and o at 3° and 15°, each extruded alone (SMLib
+/// holds exactly for the t at 3° and for s, l and o at 3° and 15°, each extruded alone (the kernel
 /// measures them to 1e-9 of it). The concave joins of r, n, g and e are tighter than e already
 /// at 3°, their swallowtails trimmed, the t's arms meet the trim by 15°, and the letters grow
 /// into each other on the block: the whole word is checked for what holds exactly, one closed
@@ -5890,7 +5890,7 @@ fn a_dome_keeps_other_flat_faces_attachable_for_print_face_and_sketch() {
 
 /// A 3° draft on a pocket wall whose vertical corners carry 4 mm rounds drafts the wall with the
 /// rounds following, or refuses and says what to do; never a bare kernel status. With sharp
-/// corners it builds; with the rounds it is "SMLib failed (status 1001)" today
+/// corners it builds; with the rounds it was "failed (status 1001)" before the port to scx
 /// ([T-97](https://tickets.solidcraft.io/t/97), #17592).
 #[test]
 fn a_draft_on_a_pocket_wall_beside_rounds_never_fails_with_a_bare_status() {
@@ -5967,7 +5967,7 @@ fn a_cylinders_side_drafts_under_its_rounded_top_edge() {
 
 /// #22807: drafting an Ø20 x 100 mm cylinder by 6° about XY closes the cone to a point at
 /// z = 10 / tan(6°) ≈ 95.14 mm < 100 mm. The refusal explains that the cone would close within
-/// the face instead of saying "not supported yet: SMLib draft for this geometry", and leaves the
+/// the face instead of saying "not supported yet: draft for this geometry", and leaves the
 /// body unchanged.
 #[test]
 fn a_cylinder_drafted_until_it_closes_is_refused_with_the_reason() {

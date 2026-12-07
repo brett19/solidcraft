@@ -444,7 +444,7 @@ impl HeldKernel for ScxKernel {
         radius: f64,
         turn: solidcraft_kernel_api::FilletTurn,
     ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::fillet(self, body, edges, radius, turn)
+        ops::blend::held::fillet(self, body, edges, radius, turn)
     }
     fn fillet_removing(
         &self,
@@ -453,7 +453,7 @@ impl HeldKernel for ScxKernel {
         radius: f64,
         turn: solidcraft_kernel_api::FilletTurn,
     ) -> Option<Result<(Arc<dyn HeldBody>, Vec<solidcraft_kernel_api::Vec3>), BackendError>> {
-        ops::blend::fillet_removing(self, body, edges, radius, turn)
+        ops::blend::held::fillet_removing(self, body, edges, radius, turn)
     }
     fn fillet_each(
         &self,
@@ -462,7 +462,7 @@ impl HeldKernel for ScxKernel {
         radii: &[f64],
         turn: solidcraft_kernel_api::FilletTurn,
     ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::fillet_each(self, body, edges, radii, turn)
+        ops::blend::held::fillet_each(self, body, edges, radii, turn)
     }
     fn chamfer_sides(
         &self,
@@ -472,7 +472,7 @@ impl HeldKernel for ScxKernel {
         side: solidcraft_kernel_api::ChamferSide,
         flip: bool,
     ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::chamfer_sides(self, body, edges, d1, side, flip)
+        ops::blend::held::chamfer_sides(self, body, edges, d1, side, flip)
     }
     fn fillet_setback(
         &self,
@@ -481,7 +481,7 @@ impl HeldKernel for ScxKernel {
         radius: f64,
         setbacks: &[(solidcraft_kernel_api::Vec3, f64)],
     ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::fillet_setback(self, body, edges, radius, setbacks)
+        ops::blend::held::fillet_setback(self, body, edges, radius, setbacks)
     }
     fn chamfer_carrying_face(
         &self,
@@ -489,7 +489,7 @@ impl HeldKernel for ScxKernel {
         edges: &[solidcraft_kernel_api::Vec3],
         distance: f64,
     ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::chamfer_carrying_face(self, body, edges, distance)
+        ops::blend::held::chamfer_carrying_face(self, body, edges, distance)
     }
     fn chamfer_sides_carrying_face(
         &self,
@@ -499,10 +499,10 @@ impl HeldKernel for ScxKernel {
         side: solidcraft_kernel_api::ChamferSide,
         flip: bool,
     ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::chamfer_sides_carrying_face(self, body, edges, d1, side, flip)
+        ops::blend::held::chamfer_sides_carrying_face(self, body, edges, d1, side, flip)
     }
     fn chamfer(&self, body: &dyn HeldBody, edges: &[solidcraft_kernel_api::Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-        ops::blend::chamfer(self, body, edges, distance)
+        ops::blend::held::chamfer(self, body, edges, distance)
     }
     fn shell(&self, body: &dyn HeldBody, open: &[solidcraft_kernel_api::Vec3], thickness: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
         ops::offset::shell(self, body, open, thickness)

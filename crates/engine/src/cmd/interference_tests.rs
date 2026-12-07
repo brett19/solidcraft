@@ -463,7 +463,7 @@ fn unchecked_overlap_sanity_accepts_bounded_overlap_and_rejects_corrupted_result
     );
 }
 
-/// When SMLib's `CheckLevel::All` alone refuses a temporary intersection solid (both operands
+/// When the kernel's full result check alone refuses a temporary intersection solid (both operands
 /// valid), `resolve_overlap_with` recovers a sanity-checked overlap via `Validation::Off`, while
 /// keeping operand-invalid refusals, boolean operation errors, corrupted unchecked volumes, and
 /// below-threshold unchecked results safely in `unchecked`.

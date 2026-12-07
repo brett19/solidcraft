@@ -20,7 +20,6 @@ pub mod scx;
 pub mod scx_values;
 mod blend;
 mod blend_corner;
-mod blend_smlib;
 mod blend_variable;
 #[cfg(test)]
 mod blend_wrong_way_tests;
@@ -158,10 +157,6 @@ pub mod route;
 mod seam_faces_tests;
 pub mod services;
 mod sew;
-mod smlib_boolean;
-mod smlib_sweeps;
-#[cfg(test)]
-mod smlib_sweeps_tests;
 mod smooth_edges;
 #[cfg(test)]
 mod sphere_area_tests;
@@ -185,6 +180,9 @@ mod sweep_api;
 mod sweep_path;
 #[cfg(test)]
 mod sweep_rails_tests;
+mod sweeps;
+#[cfg(test)]
+mod sweeps_tests;
 mod swept_volume;
 pub use foot_blend::foot_blend_body;
 mod text;
@@ -898,7 +896,7 @@ impl KernelError {
     /// A kernel step's failure, `context` before its cause: a caught panic stays an internal
     /// error ([`KernelError::Internal`]), so the engine reports it as one; any other cause is the
     /// operation's failure in its words.
-    pub(crate) fn smlib(context: impl std::fmt::Display, e: impl Cause) -> KernelError {
+    pub(crate) fn step_failure(context: impl std::fmt::Display, e: impl Cause) -> KernelError {
         match e.panic() {
             Some(m) => KernelError::Internal(format!("{context}: {m}")),
             None => KernelError::Failed(format!("{context}: {e}")),

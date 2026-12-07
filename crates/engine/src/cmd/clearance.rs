@@ -1047,7 +1047,7 @@ fn intersect_pair(
         }
     };
 
-    // A pair whose shared part can't be worked out is reported, not passed as clear. SMLib's
+    // A pair whose shared part can't be worked out is reported, not passed as clear. The kernel's
     // check of the shared part runs here: a part it refuses is reported unless a sanity-checked
     // measurement-only fallback recovers a valid overlap when both operands passed the kernel's check.
     match run_intersect(ka, kb) {

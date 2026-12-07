@@ -1208,7 +1208,7 @@ fn a_counterbore_on_a_round_bar_drills_its_whole_rim() {
 
 /// A Ø0.29 × 1 blind hole drilled down beside the edge of a 2 mm extrusion of a spline outline,
 /// its side 0.00004 mm to 0 inside the outline's point at X = 2. 0.43.0 refused the 0.00002 wall
-/// with "it would remove all of `Base`" and the 0.00001 wall with SMLib's check (#18293). Each
+/// with "it would remove all of `Base`" and the 0.00001 wall with the old kernel's check (#18293). Each
 /// builds one closed valid solid, the hole stops at its depth, and the material taken is the
 /// bore within the outline: a hair short of the whole bore, because the outline leans across the
 /// hole's outer side, and a hair less with each step out.

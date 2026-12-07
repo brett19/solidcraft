@@ -427,7 +427,7 @@ fn surfaces_in_separate_groups_remain_separate_parts() {
 /// The box of [`trimmed_surfaces_sew_into_a_solid`] with its edge (0, 0, 0)–(0, 20, 0) stopping
 /// 0.01 mm short of its corner in both faces that use it, its next pieces starting at the
 /// corner. The pieces of a trim curve run on from one another, so the edge ends at the corner the
-/// other three edges there agree on, exactly: a closed box SMLib finds valid. The edge was left
+/// other three edges there agree on, exactly: a closed box the kernel finds valid. The edge was left
 /// short with the gap on the vertex's tolerance, 2000 times the file's resolution (#3845).
 #[test]
 fn trim_pieces_that_miss_their_corner_are_closed_onto_it() {

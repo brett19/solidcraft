@@ -1,6 +1,6 @@
-//! SMLib's check of a feature's bodies beside the features after it.
+//! The kernel's check of a feature's bodies beside the features after it.
 //!
-//! Under [`kernel::Validation::EachFeature`] a feature ends with SMLib's full check of the bodies
+//! Under [`kernel::Validation::EachFeature`] a feature ends with the kernel's full check of the bodies
 //! it keeps, and the next feature used to wait for it: a third to a half of an evaluation went to
 //! those checks, on one core. [`Checks`] detaches each check from the bodies it reads
 //! ([`kernel::detach_kept`]) and runs it on a thread of its own while the evaluation goes on. What the features after it produce stands only once it passes: their
@@ -178,7 +178,7 @@ pub(super) struct Checks {
     cancel: Arc<CheckCancel>,
 }
 
-/// Most feature checks running beside the evaluation at once. Leaving one slot of SMLib's
+/// Most feature checks running beside the evaluation at once. Leaving one slot of the
 /// 8-kernel pool for the evaluation thread prevents high-core machines from multiplying peak live
 /// B-rep memory and thrashing the kernel pool by dropping warm `CheckMemo` instances.
 const MAX_OVERLAP_CHECKS: usize = 7;
@@ -714,7 +714,7 @@ mod tests {
         assert_eq!((again.id, again.key), (101, 11));
     }
 
-    /// A design whose join SMLib's check refuses: a box joined to an imported block with one
+    /// A design whose join the kernel's check refuses: a box joined to an imported block with one
     /// edge off its face (the block already fails the check).
     fn refused_join() -> crate::Document {
         let mut doc = crate::Document::new("refused join");

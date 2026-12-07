@@ -4918,7 +4918,7 @@ fn circular_pattern_of_a_groove_and_its_fillet_rounds_every_copy_alike() {
 /// ring, and a circular pattern of the rib and the round. Every copy is the original turned a
 /// quarter, apart from the others, so from the second rib on each one splits the ring's faces as
 /// the second did: four ribs have the faces of two plus twice what the second added. At count 4
-/// SMLib's check refused the round of the last copy (Bad SpeedPt, Bad CurveCusp on a 2D curve):
+/// The old kernel's check refused the round of the last copy (Bad SpeedPt, Bad CurveCusp on a 2D curve):
 /// the pattern joins its three rib copies in one union, and the round at the last of them fails
 /// there, while the same copies joined one at a time round.
 #[test]

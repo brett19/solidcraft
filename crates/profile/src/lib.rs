@@ -1,6 +1,5 @@
-//! Where SolidCraft spends its time: nested, timed spans on every thread, for SMLib's C API
-//! calls (timed by the C API itself), kernel operations, feature evaluation, commands and the
-//! stages of a STEP or IGES import.
+//! Where SolidCraft spends its time: nested, timed spans on every thread, for kernel calls,
+//! kernel operations, feature evaluation, commands and the stages of a STEP or IGES import.
 //!
 //! - **Compiled in** with the `enabled` feature, which every app turns on by default (its own
 //!   `profile` feature), so a release can be profiled; a build without it records nothing and
@@ -78,7 +77,7 @@ impl Report {
         rows
     }
 
-    /// Self time per category, the most first: where the time went (SMLib or SolidCraft).
+    /// Self time per category, the most first: where the time went (the kernel or SolidCraft).
     pub fn by_category(&self) -> Vec<(&'static str, Duration)> {
         let mut out: Vec<(&'static str, Duration)> = Vec::new();
         for r in &self.rows {
@@ -230,7 +229,7 @@ pub fn scope<T>(category: &'static str, name: &'static str, f: impl FnOnce() -> 
     f()
 }
 
-/// Record a span that just ended after `took`, timed by someone else (SMLib's C API times its
+/// Record a span that just ended after `took`, timed by someone else (a library that times its
 /// own calls): a child of the span running on this thread.
 #[inline]
 pub fn record(category: &'static str, name: &'static str, took: Duration) {
@@ -243,7 +242,7 @@ pub fn record(category: &'static str, name: &'static str, took: Duration) {
 }
 
 /// `name` as a name a span can take, kept for the rest of the run (at most [`MAX_NAMES`]
-/// distinct ones; after that [`OTHER`]). For names only known at run time, such as SMLib's C
+/// distinct ones; after that [`OTHER`]). For names only known at run time, such as a library's
 /// function names; spans named in code use literals.
 pub fn intern(name: &str) -> &'static str {
     #[cfg(any(feature = "enabled", test))]

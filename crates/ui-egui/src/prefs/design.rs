@@ -105,7 +105,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 });
             }
         });
-        // When SMLib's full check runs while features are computed (`diagnostics.validation`).
+        // When the kernel's full check runs while features are computed (`diagnostics.validation`).
         ui_kit::settings_section(ui, "validation", tr!(app, "prefs.validation"), |ui| {
             use solidcraft_engine::kernel::Validation;
             let label = |v: &Validation| match v {

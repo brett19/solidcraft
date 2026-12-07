@@ -690,7 +690,7 @@ mod planar_tests {
     }
     #[test]
     fn a_ledge_shorter_than_the_record_tolerance_reads_back_as_one_region() {
-        // A plate with a ledge 0.0001 tall along part of its lower edge: SMLib's record holds a
+        // A plate with a ledge 0.0001 tall along part of its lower edge: the record holds a
         // tolerance of 2e-5 mm, so the ledge's short side has both ends within ten times that.
         // Read back, its outline is one loop of six lines, not split into a loop of one line.
         let ledged = Region2 {

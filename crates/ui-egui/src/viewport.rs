@@ -20139,7 +20139,7 @@ mod tests {
 
     /// A Ø20 × 20 cylinder from a circle drawn as two half arcs, extruded: the arcs on one
     /// circle sweep one full-turn wall with its seam edge, and each rim is one closed edge, as
-    /// SMLib's own cylinder has (a rim or wall in pieces now comes only from an import).
+    /// the kernel's own cylinder has (a rim or wall in pieces now comes only from an import).
     fn arcs_cylinder_app() -> SolveApp {
         let mut s = solidcraft_engine::Session::default();
         s.execute("sketch.create", &json!({"plane": "XY"})).unwrap();

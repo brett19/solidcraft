@@ -174,7 +174,7 @@ fn over_the_planes(f: &MatchedFill, r: f64, s: f64) -> f64 {
 
 /// Set back from 1.5 to 3 times the radius the G2 fill stays under the planes it meets, but by
 /// under a thousandth where it passes from a round's curvature to the plane's at the hole's
-/// corners (SMLib's own setback patch rises past them beyond about twice the radius, by 0.002 at
+/// corners (the old kernel's own setback patch rose past them beyond about twice the radius, by 0.002 at
 /// 2.2 r and 0.25 at 3 r).
 #[test]
 fn a_setback_g2_fill_stays_under_its_planes() {

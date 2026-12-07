@@ -8166,7 +8166,7 @@ fn two_angles_at_a_corner(front: f64, right: f64, front_first: bool) -> Session 
 /// either listed first. Along the rip the 90° wall reaches a little past the 60° one, and the rip's
 /// cut leaves it through its top: its end is one straight line up to there. Before, its side
 /// stepped in past its top and ran back down the rip's cut, and the flat could not be made
-/// ("trimming panel 1: ... SMLib failed").
+/// ("trimming panel 1: ... failed").
 #[test]
 fn walls_at_90_and_60_degrees_close_their_corner_either_way_round() {
     let (t, r, k, g) = (2.5, 2.5, 0.44, 2.5);
@@ -11939,8 +11939,8 @@ fn flange_segments_stored_bounds_outside_the_partition_are_refused() {
 /// x = 0 and y = 100 edges; a cut in the YZ plane tapers the first flange from its mitre corner,
 /// y = 98 − √2 at z = 30, down to z = 10 at y = 0. With the cut's corner 0.00001 to 0.0001 mm
 /// along the top edge from the flange's corner, or its taper passing that close to the corner,
-/// SMLib's 2D boolean took the two for one point and the flange's outline came back open ("sew:
-/// the faces do not close"), or with an edge that short, which SMLib refused.
+/// The old kernel's 2D boolean took the two for one point and the flange's outline came back open ("sew:
+/// the faces do not close"), or with an edge that short, which it refused.
 ///
 /// On a sheet made from surfaces (#6748) no cut is moved onto a corner: a cut through the corner,
 /// or clear of it by the body's working tolerance (10⁻⁶ of its size, at least 10⁻⁵ mm), builds and

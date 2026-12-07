@@ -1294,7 +1294,7 @@ fn a_sheets_views_prepare_each_body_once() {
 /// A mirrored copy of a plate with a hole is drawn from its own record, not the mesh: from the top,
 /// its outline and rim are the original's mirrored about the plane. The original's pieces and both
 /// rims are analytic. The copy's straight edges come from the kernel as splines (a mirror isn't a
-/// rigid move, so SMLib transforms the body), which `hlr` samples; they lie within 1e-12 of the line.
+/// rigid move, so the kernel transforms the body), which `hlr` samples; they lie within 1e-12 of the line.
 #[test]
 fn a_mirrored_body_is_drawn_exact() {
     let mut s = plate();

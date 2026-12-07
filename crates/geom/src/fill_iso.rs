@@ -30,7 +30,7 @@
 //!   patch: the fill works on homogeneous control points `(w·P, w)`. An edge's homogeneous points
 //!   may be scaled by a constant without changing its curve or its parameter, so each edge is
 //!   scaled for the weights at the loop's corners to agree; that is possible exactly when the
-//!   product of the edges' end-to-start weight ratios round the loop is one (SMLib's conics have
+//!   product of the edges' end-to-start weight ratios round the loop is one (the kernel's conics have
 //!   weight one at their ends), and refused otherwise. Inside, the weights are the Coons blend of
 //!   the boundary's and stay fixed, so the surface `S = Σ R_ij P_ij`, `R_ij = w_ij N_i N_j / W`,
 //!   is linear in the free points and everything below is a linear least-squares problem.

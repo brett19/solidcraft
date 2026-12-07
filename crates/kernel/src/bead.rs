@@ -82,7 +82,7 @@ fn joint_error(e: &scx_weld::JointError) -> KernelError {
 /// A point on no edge, or a mesh body.
 pub fn edges_at(body: &Body, points: &[[f64; 3]]) -> Result<Vec<usize>> {
     let picks: Vec<Vec3> = points.iter().map(|&p| Vec3::from(p)).collect();
-    guard(WHAT, || crate::blend_smlib::picked_edges(body, &picks).map(|(edges, _)| edges))
+    guard(WHAT, || crate::scx::ops::blend::picked_edges(body, &picks).map(|(edges, _)| edges))
 }
 
 /// The inside corners a bead can lie in at edge `edge` of `body`, as pairs of face indices

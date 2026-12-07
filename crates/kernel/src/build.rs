@@ -1,5 +1,5 @@
 //! Building bodies: extrude and revolve planar regions, primitives, lofts and sweeps, each
-//! through [`crate::smlib_sweeps`]; a profile face as an scx sheet ([`planar_face_record`]).
+//! through [`crate::sweeps`]; a profile face as an scx sheet ([`planar_face_record`]).
 
 use solidcraft_geom::prelude::*;
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
@@ -95,7 +95,7 @@ fn free_form_degree(s: &Seg2) -> Option<u8> {
 
 fn extrude_with(plane: &Plane, regions: &[Region2], start: f64, end: f64, one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>) -> Result<Vec<Body>> {
     extrusion_plans(plane, regions, start, end, one_curve, |x| {
-        crate::smlib_sweeps::extrude(plane, &x.pieces, Some(x.region), x.from, x.distance, 1.0, None)
+        crate::sweeps::extrude(plane, &x.pieces, Some(x.region), x.from, x.distance, 1.0, None)
     })
 }
 
@@ -103,7 +103,7 @@ fn extrude_with(plane: &Plane, regions: &[Region2], start: f64, end: f64, one_cu
 /// joined and runs of one curve marked where the caller asks), from `from` along the plane's
 /// normal for `distance`.
 pub(crate) struct ExtrusionPlan<'a> {
-    pub pieces: Vec<crate::smlib_sweeps::Piece>,
+    pub pieces: Vec<crate::sweeps::Piece>,
     pub region: &'a Region2,
     pub from: f64,
     pub distance: f64,
@@ -138,13 +138,13 @@ pub(crate) fn extrusion_plans<'a, T>(
             let pieces = oriented(r)?;
             let plan = |pieces| ExtrusionPlan { pieces, region: r, from: lo, distance: hi - lo };
             let Some(one_curve) = one_curve else {
-                return each(plan(crate::smlib_sweeps::region_pieces(&pieces, &pieces)));
+                return each(plan(crate::sweeps::region_pieces(&pieces, &pieces)));
             };
             // Pieces of one curve: free-form segments of one degree that the caller says are one
             // curve. Each loop starts where such a run starts, so no run wraps round its end.
             let joins = |s: &Seg2, t: &Seg2| free_form_degree(s).is_some_and(|d| free_form_degree(t) == Some(d)) && one_curve(s, t);
             let numbered = pieces.map_loops(|l| l.merged_lines(continues_straight).starting_a_run(joins));
-            let mut swept = crate::smlib_sweeps::region_pieces(&numbered, &pieces);
+            let mut swept = crate::sweeps::region_pieces(&numbered, &pieces);
             let mut k = 0;
             for l in numbered.loops() {
                 for i in 1..l.lp.segs.len() {
@@ -204,7 +204,7 @@ pub fn revolve_about_axis(at: Vec3, dir: Vec3, pts: &[[f64; 2]]) -> Vec<Body> {
 }
 
 /// [`revolve`] for bodies that are final (new bodies, not a boolean's tools), with each planar
-/// face whole (#726): SMLib's revolution makes one face of each profile segment and of each
+/// face whole (#726): scx's revolution makes one face of each profile segment and of each
 /// cap, so this is [`revolve`].
 pub fn revolve_whole(plane: &Plane, regions: &[Region2], axis_origin: Vec2, axis_dir: Vec2, angle: f64) -> Result<Vec<Body>> {
     let _span = solidcraft_profile::span("kernel", "revolve_whole");
@@ -244,7 +244,7 @@ enum RevolveProfile<'a> {
     JoinFreeForm(&'a dyn Fn(&Seg2, &Seg2) -> bool),
 }
 
-/// Each region revolved through SMLib ([`crate::smlib_sweeps::revolve`]).
+/// Each region revolved through scx ([`crate::sweeps::revolve`]).
 fn revolve_regions(
     plane: &Plane,
     regions: &[Region2],
@@ -255,7 +255,7 @@ fn revolve_regions(
 ) -> Result<Vec<Body>> {
     let join_arcs = matches!(profile, RevolveProfile::JoinArcs);
     revolved(plane, regions, axis_origin, axis_dir, angle, profile, |x| {
-        crate::smlib_sweeps::revolve(plane, &x.pieces, x.origin, x.axis, x.angle, join_arcs)
+        crate::sweeps::revolve(plane, &x.pieces, x.origin, x.axis, x.angle, join_arcs)
     })
 }
 
@@ -263,7 +263,7 @@ fn revolve_regions(
 /// of one curve marked where the caller asks), turned by `angle` about the axis through `origin`
 /// along `axis` (world coordinates; the angle's sign turns it toward the sketch normal).
 pub(crate) struct RevolutionPlan {
-    pub pieces: Vec<crate::smlib_sweeps::Piece>,
+    pub pieces: Vec<crate::sweeps::Piece>,
     pub origin: Vec3,
     pub axis: Vec3,
     pub angle: f64,
@@ -364,7 +364,7 @@ fn revolved<T>(
         let radial = (c - o) - axis * (c - o).dot(axis);
         let angle = if axis.cross(radial).dot(plane.normal()) < 0.0 { -angle } else { angle };
         let RevolveProfile::JoinFreeForm(one_curve) = profile else {
-            let pieces = crate::smlib_sweeps::pieces(given.oriented().loops());
+            let pieces = crate::sweeps::pieces(given.oriented().loops());
             out.push(each(RevolutionPlan { pieces, origin: o, axis, angle })?);
             continue;
         };
@@ -372,7 +372,7 @@ fn revolved<T>(
         // starts where such a run starts, so no run wraps round its end.
         let joins = |s: &Seg2, t: &Seg2| free_form_degree(s).is_some_and(|d| free_form_degree(t) == Some(d)) && one_curve(s, t);
         let numbered = given.oriented().map_loops(|l| l.starting_a_run(joins));
-        let mut swept = crate::smlib_sweeps::pieces(numbered.loops());
+        let mut swept = crate::sweeps::pieces(numbered.loops());
         let mut k = 0;
         for l in numbered.loops() {
             for i in 1..l.lp.segs.len() {
@@ -447,7 +447,7 @@ pub(crate) const SEAM_ANGLE: f64 = 0.6131;
 pub fn cylinder(base: Vec3, axis: Vec3, radius: f64, height: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "cylinder");
     let c = cylinder_plan(base, axis, radius, height)?;
-    crate::smlib_sweeps::cylinder(&c.plane, c.radius, c.lo, c.hi, &c.region)
+    crate::sweeps::cylinder(&c.plane, c.radius, c.lo, c.hi, &c.region)
 }
 
 /// A cylinder as [`cylinder`] builds it: its base plane, radius, the span along the axis and the
@@ -483,7 +483,7 @@ pub(crate) fn cylinder_plan(base: Vec3, axis: Vec3, radius: f64, height: f64) ->
     Ok(CylinderPlan { plane, radius, lo, hi, region })
 }
 
-/// Sphere: SMLib's own (smlib_make_sphere), each face swept from the arc (segment 0) of the half
+/// Sphere: scx's own (`scx_make::sphere`), each face swept from the arc (segment 0) of the half
 /// disc a sphere revolves.
 pub fn sphere(center: Vec3, radius: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "sphere");
@@ -491,7 +491,7 @@ pub fn sphere(center: Vec3, radius: f64) -> Result<Body> {
     if radius <= 1e-6 || !center.is_finite() || center.len() >= 1e7 {
         return Err(KernelError::Invalid("radius must be positive".into()));
     }
-    crate::smlib_sweeps::sphere(center, radius)
+    crate::scx::ops::sweeps::sphere(center, radius)
 }
 
 /// Torus about the Z axis through `center`.
@@ -504,7 +504,7 @@ pub fn torus(center: Vec3, major: f64, minor: f64) -> Result<Body> {
     if !(minor > 1e-6 && major > minor) {
         return Err(KernelError::Invalid("torus needs major > minor > 0".into()));
     }
-    crate::smlib_sweeps::torus(center, major, minor)
+    crate::scx::ops::sweeps::torus(center, major, minor)
 }
 
 /// Offset every segment of a loop to its right by `d` (outward for a region's outer loop and
@@ -1010,16 +1010,16 @@ pub fn extrude_tapered_between(
         return Err(KernelError::Invalid("taper must be between −90° and 90°".into()));
     }
     region_ok(region)?;
-    smlib_tapered(plane, region, from, to, foot, dir_sign.signum(), taper, corner)
+    drafted_extrusion(plane, region, from, to, foot, dir_sign.signum(), taper, corner)
 }
 
-/// [`extrude_tapered_between`] through SMLib's draft extrusion, its section at `from` the
-/// profile offset by the taper, after any straight foot. SMLib's draft extrusion takes one loop:
+/// [`extrude_tapered_between`] through the draft extrusion, its section at `from` the
+/// profile offset by the taper, after any straight foot. The draft extrusion takes one loop:
 /// a region with holes is its outer loop drafted, less each hole drafted the other way (every
 /// wall leaning by the taper on the material's side), refused only where the taper would make a
 /// hole meet the outer wall or another hole within the extrusion.
 #[allow(clippy::too_many_arguments)]
-fn smlib_tapered(plane: &Plane, region: &Region2, from: f64, to: f64, foot: f64, sign: f64, taper: f64, corner: DraftCorner) -> Result<Body> {
+fn drafted_extrusion(plane: &Plane, region: &Region2, from: f64, to: f64, foot: f64, sign: f64, taper: f64, corner: DraftCorner) -> Result<Body> {
     let joined = oriented(region)?.map_loops(|l| l.merged_lines(continues_straight));
     // A loop's section `at` along the extrusion: counter-clockwise, grown by `taper` (a hole's
     // the other way, as the wall of the material round it leans).
@@ -1029,13 +1029,13 @@ fn smlib_tapered(plane: &Plane, region: &Region2, from: f64, to: f64, foot: f64,
             return Ok(ccw);
         }
         let segs: Option<Vec<Seg2>> = offset_loop(&ccw.lp, at * taper.tan())?.into_iter().collect();
-        let segs = segs.ok_or_else(|| crate::smlib_sweeps::refuse("draft extrusion that starts before its profile where the taper closes a side"))?;
+        let segs = segs.ok_or_else(|| crate::sweeps::refuse("draft extrusion that starts before its profile where the taper closes a side"))?;
         Ok(NumberedLoop { lp: Loop2 { segs }, from: ccw.from })
     };
     let outer = section(&joined.outer, from, taper)?;
-    let draft = (taper != 0.0).then_some(crate::smlib_sweeps::Draft { taper, foot, corner });
+    let draft = (taper != 0.0).then_some(crate::sweeps::Draft { taper, foot, corner });
     if joined.holes.is_empty() {
-        return crate::smlib_sweeps::extrude(plane, &crate::smlib_sweeps::pieces([&outer]), Some(region), from * sign, to - from, sign, draft);
+        return crate::sweeps::extrude(plane, &crate::sweeps::pieces([&outer]), Some(region), from * sign, to - from, sign, draft);
     }
     let Some(draft) = draft else {
         return Err(KernelError::Invalid("a tapered extrusion needs a taper".into()));
@@ -1069,11 +1069,11 @@ fn smlib_tapered(plane: &Plane, region: &Region2, from: f64, to: f64, foot: f64,
         }
     }
     let all: Vec<NumberedLoop> = std::iter::once(outer.clone()).chain(holes.iter().map(|h| h.oriented(true))).collect();
-    crate::smlib_sweeps::extrude_drafted_with_holes(
+    crate::sweeps::extrude_drafted_with_holes(
         plane,
-        &crate::smlib_sweeps::pieces([&outer]),
-        &holes.iter().map(|h| crate::smlib_sweeps::pieces([h])).collect::<Vec<_>>(),
-        &crate::smlib_sweeps::pieces(all.iter()),
+        &crate::sweeps::pieces([&outer]),
+        &holes.iter().map(|h| crate::sweeps::pieces([h])).collect::<Vec<_>>(),
+        &crate::sweeps::pieces(all.iter()),
         from * sign,
         to - from,
         sign,
@@ -1210,7 +1210,7 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
     refuse_shape_unjoined(joins, shape)?;
     loft_sections_ok(sections)?;
     if !rails.is_empty() {
-        crate::smlib_sweeps::check_rail_count(rails.len())?;
+        crate::sweeps::check_rail_count(rails.len())?;
         shape.refuse_leave_with_rails(rails.len())?;
         if rails.len() > 2 && !shape.connectors.is_empty() {
             return Err(loft_shape::refuse_many_rails());
@@ -1577,14 +1577,14 @@ impl PathSeg {
     /// Which segment of `path` holds the point nearest `q`, and how far (0…1) along it: the one
     /// search a sweep uses to start where its profile is. `None` for no segments.
     pub fn nearest(path: &[PathSeg], q: Vec3) -> Option<(usize, f64)> {
-        crate::smlib_sweeps::nearest_on_chain(path, q)
+        crate::sweeps::nearest_on_chain(path, q)
     }
 
     /// The unit normal of a plane the whole path lies in, within `tol` radians of its size
     /// (`scx_curve::plane_of`, proved from the segments' hulls). `None` for a path that leaves
     /// every plane, has no direction, or is straight (it lies in many planes).
     pub fn plane_normal(path: &[PathSeg], tol: f64) -> Option<Vec3> {
-        let curves: Vec<(scx_curve::Curve, [f64; 2])> = path.iter().map(crate::smlib_sweeps::path_curve).collect::<Result<_>>().ok()?;
+        let curves: Vec<(scx_curve::Curve, [f64; 2])> = path.iter().map(crate::scx::ops::sweeps::path_curve).collect::<Result<_>>().ok()?;
         let pieces: Vec<(&scx_curve::Curve, scx_num::extent1d::Extent1d)> =
             curves.iter().map(|(c, [a, b])| scx_num::extent1d::Extent1d::new(*a, *b).map(|e| (c, e))).collect::<Option<_>>()?;
         let start = path.first()?.start();
@@ -1618,11 +1618,11 @@ pub(crate) fn rotate_about(p: Vec3, center: Vec3, k: Vec3, angle: f64) -> Vec3 {
     center + v * c + k.cross(v) * s + k * (k.dot(v) * (1.0 - c))
 }
 
-/// [`sweep_with`] through SMLib: its curve sweep for the profile turning with the path or only
+/// [`sweep_with`] through scx: its curve sweep for the profile turning with the path or only
 /// moving along it (orientation parallel), the walls meeting in mitres at the path's corners; a
 /// twist, an end scale, guide rails or an orientation direction place the profile at stations
-/// along a path without corners ([`crate::smlib_sweeps::sweep_controlled`]).
-fn smlib_sweep(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
+/// along a path without corners ([`crate::sweeps::sweep_controlled`]).
+fn swept_with(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
     ctl.check()?;
     region_ok(region)?;
     if path.is_empty() || path.len() > 1000 {
@@ -1632,12 +1632,12 @@ fn smlib_sweep(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::S
         return Err(KernelError::Invalid("a path segment has no direction".into()));
     }
     let translate = match ctl.orientation {
-        _ if ctl.varies() => return crate::smlib_sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
+        _ if ctl.varies() => return crate::sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
         crate::SweepOrientation::Perpendicular => false,
         crate::SweepOrientation::Parallel => true,
-        crate::SweepOrientation::Direction(_) => return crate::smlib_sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
+        crate::SweepOrientation::Direction(_) => return crate::sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
     };
-    crate::smlib_sweeps::sweep(plane, &crate::smlib_sweeps::pieces(oriented(region)?.loops()), path, translate)
+    crate::sweeps::sweep(plane, &crate::sweeps::pieces(oriented(region)?.loops()), path, translate)
 }
 
 /// The path as a polyline: its first point, then each segment's points (arcs within 0.01 mm of
@@ -1656,7 +1656,7 @@ pub fn path_polyline(path: &[PathSeg]) -> Result<Vec<Vec3>> {
 /// scale, guide rails or an orientation direction place the profile at stations along the path.
 pub fn sweep_with(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "sweep_with");
-    smlib_sweep(plane, region, path, ctl)
+    swept_with(plane, region, path, ctl)
 }
 
 /// `n·m` and `m` (`plane`'s normal), refused where the sign of `n·m` is within its rounding:

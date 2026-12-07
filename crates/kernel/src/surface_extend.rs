@@ -15,7 +15,7 @@
 //!
 //! A body of several faces grows as scx grows it, the sides next to a picked edge (a seam shared
 //! with the face beside it, a straight or conic neighbour) carried along. Up to a target, the face is extended
-//! past it and trimmed back where the target meets it ([`crate::trim_keep`]: SMLib's exact
+//! past it and trimmed back where the target meets it ([`crate::trim_keep`]: scx's exact
 //! intersection). Up to a whole body, it is cut where it first runs into the body's faces as they
 //! are, bounded where they end ([`crate::surface_trim::stop_extension`]). Back to the bounds is the face untrimmed to its surface's box
 //! ([`crate::untrim`]). A plane's straight edges pushed out with their neighbours lengthened

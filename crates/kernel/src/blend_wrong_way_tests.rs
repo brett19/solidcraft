@@ -29,7 +29,7 @@ fn block_with_ball_cut() -> Body {
 /// The ball's rim on the back face dips to 0.04 mm above the bottom: a 0.5 mm chamfer of it
 /// would run off the back face, and what was built grew the part (by 0.65 mm³, more with other
 /// edge orders). On a convex edge a chamfer takes material away, so it is refused, as too large
-/// (SMLib's NO_ROOM).
+/// (before the port to scx, the old kernel's NO_ROOM).
 #[test]
 fn a_chamfer_that_would_grow_the_part_on_a_convex_edge_is_refused() {
     let body = block_with_ball_cut();

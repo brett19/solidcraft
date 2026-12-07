@@ -11,7 +11,7 @@ use crate::{Body, Result};
 pub(super) fn cut(_base: &Body, _opening: usize, _skin: &Body, _contacts: &BTreeMap<usize, Vec<usize>>, _tolerance: f64) -> Result<Option<Body>> {
     Err(unported(
         Gap::FormWallContacts,
-        "surface replace: a skin face coincident with a base wall (the wall's planar difference was solidcore record surgery and SMLib's boolean2d)",
+        "surface replace: a skin face coincident with a base wall (the wall's planar difference was solidcore record surgery and a planar boolean before the port to scx)",
     )
     .into())
 }

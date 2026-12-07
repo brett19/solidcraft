@@ -434,7 +434,7 @@ fn the_acceptance_stiffened_panel_pairs_its_drafted_walls_and_reports_its_lofts(
     // lofts the 30 x 20 rectangle to the circle of radius 8, so each long side pairs with an arc
     // of 180 - 2 atan(10 / 15) = 112.6 degrees: two rational spans meeting at a double knot, where
     // the arc's weight turns and the line's does not. The loft used to skin that arc as it was
-    // and SMLib parted the wall at the knot (six lug walls, seven such faces, 69 faces). The loft
+    // and the old kernel parted the wall at the knot (six lug walls, seven such faces, 69 faces). The loft
     // is now as smooth as its sections (#17014): the arc is reparametrized to be smooth there, so
     // each side is one wall: five such faces, and the body has 67.
     assert_eq!(reason("not_plane_or_cylinder"), 5, "{a}");

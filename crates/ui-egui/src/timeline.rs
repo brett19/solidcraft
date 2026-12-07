@@ -986,7 +986,7 @@ pub(crate) fn import_warning_status(app: &SolveApp, reply: &Value) -> Option<Str
     })
 }
 
-/// The window shows a design's results without waiting for SMLib's check of the bodies its last
+/// The window shows a design's results without waiting for the kernel's check of the bodies its last
 /// features keep: the checks end beside the window, and a check that refuses a feature's bodies
 /// fails that feature, as it would have failed had the evaluation waited
 /// ([`solidcraft_engine::Session::set_background_checks`]). A frame is asked for while a check
@@ -999,7 +999,7 @@ pub(crate) fn tick_feature_checks(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
-/// SMLib's check of an import's parts runs on after the design shows (#17697). When it ends,
+/// The kernel's check of an import's parts runs on after the design shows (#17697). When it ends,
 /// what it found joins the import's result, so its History chip warns, and a part to repair is
 /// said on the status line, once per import, in history order.
 ///
@@ -2027,13 +2027,13 @@ mod tests {
                     IssueKind::Refused,
                     Some(7),
                     0,
-                    "solid #7: not imported: pcurves failed on 1 of 122 faces; first: face #9: SMLib pcurves: an edge lies 13.73370504071075 mm off the face's surface",
+                    "solid #7: not imported: pcurves failed on 1 of 122 faces; first: face #9: scx pcurves: an edge lies 13.73370504071075 mm off the face's surface",
                 ),
                 issue(
                     IssueKind::FaceLeftOut,
                     Some(7),
                     1,
-                    "solid #7: not shown: face #9: SMLib pcurves: SMLib rejected the input (SM_ERR_INVALID_INPUT)",
+                    "solid #7: not shown: face #9: scx pcurves: scx rejected the input (INVALID_INPUT)",
                 ),
                 issue(IssueKind::ImportedAsSurfaces, Some(8), 0, "solid #8: imported as surfaces: …"),
                 issue(IssueKind::FaceLeftOut, Some(8), 1, "solid #8: left out: face #11: …"),
@@ -2054,7 +2054,7 @@ mod tests {
              Small flaws were repaired in 2 parts. There was 1 other problem with the file. \
              Exporting these parts again from the program that made them may fix this. Copy Warning Message has the details."
         );
-        assert!(!summary.contains('#') && !summary.contains("SMLib"), "{summary}");
+        assert!(!summary.contains('#') && !summary.contains("scx"), "{summary}");
         // Only repairs: no advice, and a part alone has no "of" count.
         let repaired = ImportReport {
             parts: 1,

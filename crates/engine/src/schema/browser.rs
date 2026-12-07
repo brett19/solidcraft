@@ -15,7 +15,7 @@ use super::types::{CameraParam, FeatureCommon, LengthExpr, feature_common, prese
 use crate::browser_find::{Kind, MAX_PATTERN_CHARS, Pattern, Search};
 
 /// Repair a part the modelling kernel refuses, or an open part that should be a solid: faces
-/// SMLib refuses on their own are rebuilt on their own surfaces (geometry unchanged), free edges
+/// the kernel refuses on their own are rebuilt on their own surfaces (geometry unchanged), free edges
 /// that pair up within `gap` are sewn (each sewn edge carries its own gap as its tolerance; the
 /// body's and the other edges' stay), and with `patch_holes` the loops of free edges left (missing
 /// faces) are patched and sewn in. One undoable feature; refused, with why, when nothing applies.
@@ -37,14 +37,14 @@ pub struct RepairParams {
     pub common: FeatureCommon,
 }
 
-/// A face rebuilt on its own surface, or one SMLib still refuses.
+/// A face rebuilt on its own surface, or one the kernel still refuses.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RepairFace {
     /// The face's index in the part's face order before the repair (from 0).
     pub face: usize,
     /// Its surface: plane, cylinder, cone, sphere, torus or freeform.
     pub surface: String,
-    /// What SMLib said about it.
+    /// What the kernel said about it.
     pub why: String,
 }
 
@@ -79,7 +79,7 @@ pub struct RepairHole {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RepairDone {
     pub rebuilt: Vec<RepairFace>,
-    /// Faces SMLib refuses that could not be rebuilt (the part may still be taken as a whole).
+    /// Faces the kernel refuses that could not be rebuilt (the part may still be taken as a whole).
     pub refused: Vec<RepairFace>,
     pub sewn: Vec<RepairSewn>,
     pub holes: Vec<RepairHole>,
@@ -93,7 +93,7 @@ pub struct RepairDone {
     pub modelling: bool,
     /// Its volume, mm³, when it is a closed solid.
     pub volume: Option<f64>,
-    /// The tolerance-scale defects SMLib's check fails that were healed first (edges shorter
+    /// The tolerance-scale defects the kernel's check fails that were healed first (edges shorter
     /// than their tolerance, sliver faces between coincident edges, curve pieces of no length),
     /// in a line; face indices in the rest of the report are the healed part's.
     #[serde(default, skip_serializing_if = "Option::is_none")]

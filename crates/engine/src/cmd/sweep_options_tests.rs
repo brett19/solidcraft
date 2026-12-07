@@ -355,7 +355,7 @@ fn a_sweep_round_a_closed_body_edge_path_starts_where_the_profile_is() {
 /// rim (r60 at z30) is four quarter turns from (60, 0); a 12 x 24 rectangle on its rim at 90°,
 /// 180° and 270°, square to it, swept round once; then the same model ten times larger, where the
 /// crossing's error (about 2e-6 mm) is past the 1e-6 mm the edge's ends were tested at. Before,
-/// the split left a piece of 2e-7 mm at the joint and SMLib's check refused the ring (9 failed
+/// the split left a piece of 2e-7 mm at the joint and the old kernel's check refused the ring (9 failed
 /// tests). Pappus: the rectangle's area 288 s² times the path of its centre, r 54 s,
 /// V = 2π·54·288·s³, integrated on the exact faces to the kernel's measure accuracy (1e-9 relative);
 /// the ring is two cylinders and two flat rings. Its corners are where the profile stands (the
@@ -568,7 +568,7 @@ fn a_sweep_along_each_edge_of_a_coil_is_its_closed_form_or_refused() {
     let before = s.doc.features.len();
     for pick in [[18.0, 0.0, 0.0], [20.0, 0.0, 0.0], [22.0, 0.0, 4.0], [18.0, 0.0, 4.0]] {
         let e = along(&mut s, "OnXZ", pick, "Flat").unwrap_err();
-        assert!(e.contains("the profile lies along the path") && !e.contains("SMLib"), "{pick:?}: {e}");
+        assert!(e.contains("the profile lies along the path"), "{pick:?}: {e}");
         assert_eq!(s.doc.features.len(), before, "{pick:?}");
     }
 }

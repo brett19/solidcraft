@@ -5,7 +5,7 @@ use solidcraft_values::Vec3;
 
 use super::hole_stacks;
 
-/// A hole of a body mirrored in SMLib is still a bore, where the mirror puts it: its wall's NURBS
+/// A hole of a body mirrored in the kernel is still a bore, where the mirror puts it: its wall's NURBS
 /// form runs against its cylinder, and the shell's side is read as the cylinder's.
 #[test]
 fn a_mirrored_hole_is_still_a_bore() {

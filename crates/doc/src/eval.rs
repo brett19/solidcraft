@@ -956,7 +956,7 @@ pub struct SketchCopy {
 /// large for the geometry around them is reduced where it doesn't fit, to the largest that works
 /// for each group of edges sharing a face; the radius per edge is returned. With
 /// [`FilletFit::Taper`](crate::FilletFit::Taper) it tapers along each edge it doesn't fit. With
-/// the exact fit a radius too large is refused directly with the largest size SMLib reports
+/// the exact fit a radius too large is refused directly with the largest size the kernel reports
 /// without searching by retrying builds (#10849).
 /// Also the picks whose edges a round overflowing its faces removed whole ([`kernel::fillet_removing`]).
 fn fillet_fitted(
@@ -973,7 +973,7 @@ fn fillet_fitted(
     }
     match kernel::fillet_removing(body, edges, r, turn) {
         Ok((b, gone)) => Ok((b, None, gone)),
-        // SMLib's refusal already computes the largest fitting radius from the cause's own
+        // The kernel's refusal already computes the largest fitting radius from the cause's own
         // geometry (never by retrying builds): return it directly instead of running a search,
         // dropping any fit note naming a radius at or above the one just refused (#431).
         Err(kernel::KernelError::TooLarge(why)) if fit == crate::FilletFit::Exact => {
@@ -1187,7 +1187,7 @@ fn tapered_note(tapers: &[Option<kernel::Taper>]) -> Option<String> {
 /// chain an earlier pick took is that chain, rounded once. A pick whose chain closes on itself,
 /// which has no end for the law to start from, and every pick of a round without
 /// `tangent_chain` take the picked edge alone. A chain the kernel cannot round with the law
-/// (SMLib refuses some laws that vary along a chain through a curved edge) also takes the
+/// (the kernel refuses some laws that vary along a chain through a curved edge) also takes the
 /// picked edge alone, as before chains were followed, and `warning` says so with the reason.
 fn law_by_law(
     input: Traced,
@@ -2611,7 +2611,7 @@ impl FeatureResult {
 /// must not flash over the view after every edit.
 const FEATURE_CHECK_ROW_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// How far a window's SMLib checks of the last features' bodies are ([`Model::running_feature_checks`]).
+/// How far a window's kernel checks of the last features' bodies are ([`Model::running_feature_checks`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureChecksProgress {
     /// Names the run's operations-panel row.
@@ -2630,14 +2630,14 @@ pub struct Model {
     /// Only shows a state another build computed ([`Model::showing`]): never evaluated, never
     /// current, never saved.
     shown_only: bool,
-    /// Imports whose SMLib check found a part to repair after they were shown, not yet taken by
+    /// Imports whose kernel check found a part to repair after they were shown, not yet taken by
     /// a window ([`Model::take_import_notices`]), in the order their checks were settled.
     import_notices: Vec<u64>,
     /// The import check runs this model has put in `import_notices`, by feature.
     told_imports: Vec<(u64, kernel::ImportChecks)>,
     /// Import heals were settled into the model that no evaluation has brought in yet.
     import_heals_owed: bool,
-    /// The reads of the imports whose SMLib check of their parts has not been settled yet
+    /// The reads of the imports whose kernel check of their parts has not been settled yet
     /// ([`HeldReads`]).
     held_reads: HeldReads,
     /// Source slots of the STEP assemblies in `results`. Geometry stays in its feature result.
@@ -2681,7 +2681,7 @@ pub struct Model {
     prepared_meshes: Option<(u64, PreparedMeshImport)>,
     /// Shared with copies of this evaluator; states hold only a weak reference.
     frame_bodies: Arc<std::sync::Mutex<FrameBodies>>,
-    /// When SMLib's check runs on the features this model evaluates ([`Model::set_validation`]).
+    /// When the kernel's check runs on the features this model evaluates ([`Model::set_validation`]).
     validation: kernel::Validation,
     /// The last `evaluate` ran with the tolerance heal preference off
     /// ([`kernel::heals_tolerance_defects`]; [`Model::heals`]).
@@ -2697,7 +2697,7 @@ pub struct Model {
     poses: std::collections::HashMap<u64, u64>,
     /// The reached-component digest each feature was last evaluated at, by feature id.
     component_keys: std::collections::HashMap<u64, u64>,
-    /// `evaluate` returns without waiting for the SMLib checks of its last features still running
+    /// `evaluate` returns without waiting for the kernel checks of its last features still running
     /// ([`Model::set_background_checks`]).
     background_checks: bool,
     /// The checks the last `evaluate` left running ([`Model::settle_feature_checks`]).
@@ -2815,7 +2815,7 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
     h.finish()
 }
 
-/// The reads of a model's imports whose SMLib check of their parts runs on after the import
+/// The reads of a model's imports whose kernel check of their parts runs on after the import
 /// shows, by import feature, held until the model has settled what the check found
 /// ([`Model::settle_import_checks`]). A check that heals parts makes the import its healed
 /// bodies, and the evaluation that brings them in takes the read held here from the cache of
@@ -2978,7 +2978,7 @@ impl ImportLayout {
 /// The healed state of an import feature in [`ImportDigests`].
 #[derive(Clone, Debug)]
 enum ImportHeal {
-    /// Healed bodies in memory, produced by SMLib's background check in this process.
+    /// Healed bodies in memory, produced by the kernel's background check in this process.
     Bodies(Arc<kernel::ImportHeals>),
     /// Only the heal digest, restored from a saved model cache. The adopted states already hold
     /// the healed bodies; if the import feature itself must be evaluated again, this entry is
@@ -3012,7 +3012,7 @@ struct ImportDigests {
     /// An import kept as records: its records and their digest, computed once per records.
     records: std::collections::HashMap<u64, (kernel::SharedRecords, u64)>,
     meshes: std::collections::HashMap<u64, Vec<MeshDigest>>,
-    /// The parts SMLib's checks of an import healed once they ended (after the import was
+    /// The parts the kernel's checks of an import healed once they ended (after the import was
     /// first shown: [`Model::settle_import_checks`]), by import feature, with the digest of the
     /// text they were read from: the import is then its healed bodies, and its fingerprint (and
     /// so every fingerprint after it) says so. Kept while the feature's text is the same.
@@ -3921,7 +3921,7 @@ impl<'a> ShapeIndex<'a> {
     }
 }
 
-/// SMLib's check of every body a feature made or changed (in `after`, not in `before`, the
+/// The kernel's check of every body a feature made or changed (in `after`, not in `before`, the
 /// state it started from), once its steps left their checks to its end: the first that fails is
 /// the feature's error, naming the body.
 fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<()> {
@@ -3969,12 +3969,12 @@ fn replaced(before: &ModelState, after: &ModelState) -> Vec<(String, Body, bool)
 
 /// The feature's error when the check of body `name`, which it keeps, refused it (`e`): naming
 /// the bodies among `inputs` that went into it (its own former self, by name, and the bodies the
-/// feature used up) whose SMLib form, as the feature took them, fails SMLib's check
+/// feature used up) whose form, as the feature took them, fails the kernel's check
 /// ([`kernel::failing_check`]), since the result's check reports their defects too. Checked only
 /// here, once the result is refused.
 ///
 /// That is a check of each input as it is now: an imported STEP part or a body built under
-/// `Validation::Off` can enter a feature already failing SMLib's check, so the message says what
+/// `Validation::Off` can enter a feature already failing the kernel's check, so the message says what
 /// was checked — the body as it was before this feature.
 fn kept_refused(name: &str, e: &kernel::KernelError, inputs: &[(String, Body, bool)]) -> kernel::KernelError {
     let failing: Vec<&str> = inputs
@@ -3985,10 +3985,10 @@ fn kept_refused(name: &str, e: &kernel::KernelError, inputs: &[(String, Body, bo
         .collect();
     let before = match failing.as_slice() {
         [] => String::new(),
-        [only] if *only == name => " (SMLib's check fails it as it was before this feature)".to_string(),
-        [only] => format!(" (SMLib's check fails body `{only}` as it was before this feature)"),
+        [only] if *only == name => " (the kernel's check fails it as it was before this feature)".to_string(),
+        [only] => format!(" (the kernel's check fails body `{only}` as it was before this feature)"),
         many => format!(
-            " (SMLib's check fails bodies {} as they were before this feature)",
+            " (the kernel's check fails bodies {} as they were before this feature)",
             many.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
         ),
     };
@@ -7044,7 +7044,7 @@ impl Model {
         Model::default()
     }
 
-    /// Let `evaluate` return without waiting for the SMLib checks of the bodies its last features
+    /// Let `evaluate` return without waiting for the kernel checks of the bodies its last features
     /// keep (the checks under [`kernel::Validation::EachFeature`] that run beside the features
     /// after them): the results show at once and the checks end beside the caller, which settles
     /// them ([`Model::settle_feature_checks`]). Off (the default), `evaluate` waits for every
@@ -7056,13 +7056,13 @@ impl Model {
         self.background_checks = on;
     }
 
-    /// The SMLib checks the last evaluation left running have not been settled yet
+    /// The kernel checks the last evaluation left running have not been settled yet
     /// ([`Model::settle_feature_checks`]).
     pub fn checking_features(&self) -> bool {
         self.feature_checks.is_some()
     }
 
-    /// How far the SMLib checks the last evaluation left running are: the operations panel's
+    /// How far the kernel checks the last evaluation left running are: the operations panel's
     /// row. `None` when no check is running.
     pub fn running_feature_checks(&self) -> Option<FeatureChecksProgress> {
         let (serial, done, total, cancelling, elapsed) = self.feature_checks.as_ref()?.progress()?;
@@ -7070,7 +7070,7 @@ impl Model {
         (elapsed >= FEATURE_CHECK_ROW_AFTER).then_some(FeatureChecksProgress { serial, done, total, cancelling })
     }
 
-    /// Ask the SMLib checks the last evaluation left running to stop at their next check (the
+    /// Ask the kernel checks the last evaluation left running to stop at their next check (the
     /// operations panel's Cancel). Their features are checked again by the next evaluation;
     /// nothing a stopped check found is kept. `false` when no check is running.
     pub fn cancel_feature_checks(&self) -> bool {
@@ -7095,7 +7095,7 @@ impl Model {
         end
     }
 
-    /// Settle the SMLib checks the last evaluation left running ([`Model::set_background_checks`])
+    /// Settle the kernel checks the last evaluation left running ([`Model::set_background_checks`])
     /// once they have ended, or, with `wait`, after waiting for them. Their held results go into
     /// the cache as the checks before them pass. A check that refused a feature's bodies marks
     /// that feature and every result after it stale (keeping their geometry until the next
@@ -7136,7 +7136,7 @@ impl Model {
         self.feature_refusal_owed
     }
 
-    /// An import's SMLib check of its parts is still running ([`kernel::ImportReport::checks`]).
+    /// An import's kernel check of its parts is still running ([`kernel::ImportReport::checks`]).
     pub fn checking_imports(&self) -> bool {
         self.results.iter().any(|r| r.import_report.as_ref().is_some_and(|i| i.checking()))
     }
@@ -7160,7 +7160,7 @@ impl Model {
             })
     }
 
-    /// The imports whose SMLib check of their parts is still running, by feature, with how far
+    /// The imports whose kernel check of their parts is still running, by feature, with how far
     /// each is: the operations panel's rows ([`kernel::ImportChecks::progress`]).
     pub fn running_import_checks(&self) -> impl Iterator<Item = (u64, kernel::ImportChecks)> + '_ {
         self.results.iter().filter_map(|r| {
@@ -7169,7 +7169,7 @@ impl Model {
         })
     }
 
-    /// Ask import `id`'s SMLib check of its parts to stop at its next check (the operations
+    /// Ask import `id`'s kernel check of its parts to stop at its next check (the operations
     /// panel's Cancel): the import stays as read and nothing the check found is kept.
     pub fn cancel_import_check(&self, id: u64) -> bool {
         let Some(checks) = self.results.iter().find(|r| r.id == id).and_then(|r| r.import_report.as_ref()).map(|r| &r.checks) else {
@@ -7204,7 +7204,7 @@ impl Model {
         self.settle_import_checks_under(kernel::heals_tolerance_defects())
     }
 
-    /// Call `wake` once the SMLib check of each import's parts still running ends
+    /// Call `wake` once the kernel check of each import's parts still running ends
     /// ([`kernel::ImportChecks::on_end`]): a window asks for the frame the result needs when it
     /// lands, instead of asking [`Self::checking_imports`] every frame while the checks run.
     /// Every check that ends in the meantime calls it at once; a model with none running wakes
@@ -7707,7 +7707,7 @@ impl Model {
         self.placement_inputs = None;
     }
 
-    /// When SMLib's check runs on the features this model evaluates.
+    /// When the kernel's check runs on the features this model evaluates.
     pub fn validation(&self) -> kernel::Validation {
         self.validation
     }
@@ -7853,7 +7853,7 @@ impl Model {
         let mut moved: Vec<(u64, Vec<ModelBody>)> = Vec::new();
         // The features that failed so far in this pass, by id: their names and errors (#9075).
         let mut failed: std::collections::HashMap<u64, (String, String)> = std::collections::HashMap::new();
-        // SMLib's check of a feature's bodies runs on another thread while the features after it
+        // The kernel's check of a feature's bodies runs on another thread while the features after it
         // are evaluated ([`overlap`]). Their results, and the cache entries held until every
         // check before them passed, stand only once those checks pass; a refusal takes the pass
         // back to the refused feature, which then fails with the check's error, as it would have.
@@ -9517,8 +9517,9 @@ mod largest_fit_tests {
         assert!(e.contains("a smaller radius fails otherwise: "), "{e}");
     }
 
-    /// #18545, #25053: a two-sided chamfer SMLib fails inside the blend (its status 1001) instead
-    /// of refusing it as too large is refused naming the scale of its sizes that builds. The
+    /// #18545, #25053: a two-sided chamfer that failed inside the blend (status 1001) before the
+    /// port to scx, instead of being refused as too large, is refused naming the scale of its
+    /// sizes that builds. The
     /// chamfer is 6 mm along the plate and 12 mm along the boss at the boss's base edge of a plate
     /// with a 16 mm round and a boss (the kernel's `boss_on_rounded_plate`): its contact on the
     /// boss reaches past the rails, and carrying the plate's face on does not change that.
@@ -11277,7 +11278,7 @@ fn join(state: &mut ModelState, tools: Vec<Traced>, target_idx: &[usize]) -> Res
 /// one group. The groups that hold the material of the body before the feature (the first group
 /// where that is not known) stay in it, each unless it touches one already kept; every other
 /// group that touches another along an edge or at a point (as the record says, or on the exact
-/// geometry where SMLib left the contact out) becomes a body of its own, named as a cut's pieces
+/// geometry where the kernel left the contact out) becomes a body of its own, named as a cut's pieces
 /// are; groups that touch nothing stay in the joined body, which keeps its name. How
 /// the pieces split off touched, when any were (a sheet metal or mesh body keeps its pieces).
 /// Two lumps of a body that meet, by their positions among its lumps, and the most they share.
@@ -11345,7 +11346,7 @@ fn separate_touching(state: &mut ModelState, name: &str) -> Result<Option<KeptSe
         }
         most = most.max(Some(if c.contact == Contact::Vertex { KeptSeparate::AtPoint } else { KeptSeparate::AlongEdge }));
     }
-    // Groups the record has apart may still touch where SMLib left the contact out of the
+    // Groups the record has apart may still touch where the kernel left the contact out of the
     // topology (a face tangent to another along a line).
     if groups.len() > 1 {
         for [a, b] in unrecorded_touches(&mb.body.parts(&groups)?, &touches)? {
@@ -12133,7 +12134,7 @@ fn boxes_overlap(a_min: Vec3, a_max: Vec3, b_min: Vec3, b_max: Vec3, slack: f64)
 }
 
 /// How far from an edge of a body this big a pick still means it: matches the kernel's
-/// `blend_smlib::pick_tolerance` and the engine command's `features::edge_reach`.
+/// pick tolerance (`scx::ops::blend`) and the engine command's `features::edge_reach`.
 fn blend_edge_reach(size: f64) -> f64 {
     size * 0.05 + 1e-3
 }
@@ -13030,7 +13031,7 @@ fn chain_beyond_picks(body: &Body, picks: &[Vec3]) -> kernel::Result<Vec<Vec<Vec
 /// edge of `beyond` ([`chain_beyond_picks`]) is left sharp when any of its points still lies on
 /// the boundary of the result `blended`, decided exactly. A blended edge's points are no longer
 /// on it (a round or a bevel cut them away or filled them in), so the pieces a seam splits a rim
-/// into, which SMLib blends with any one of them, are not counted. A round that runs on past the
+/// into, which the kernel blends with any one of them, are not counted. A round that runs on past the
 /// end of its edge takes part of the next edge and leaves the rest sharp, so the middle alone
 /// does not tell. Without the note the result looks right: the volume changes a little and
 /// nothing says the rest of the visible edge stayed sharp. The note does not promise a way to
@@ -13133,7 +13134,7 @@ fn blend_raw(
             let d2 = val(vals, distance2, Kind::Length)?;
             (kernel::fillet_two_distances(&mb.body, edges, [r, d2], *flip)?, input)
         }
-        // A curvature-continuous fillet's corners are G2 patches, whatever `corner` says: SMLib's
+        // A curvature-continuous fillet's corners are G2 patches, whatever `corner` says: the kernel's
         // own corner patch is only tangent to its rounds.
         FeatureKind::Fillet { style: crate::FilletStyle::Curvature, setbacks, .. } => {
             let mut corners = Vec::with_capacity(setbacks.len());
@@ -15184,8 +15185,8 @@ fn bridge_tools(plane: &Plane, r: f64, rc: f64, dc: f64, bottom: f64, layer: f64
 }
 
 /// The turn a whole turn's tool is turned by about the revolve axis, so that its seam is not in
-/// the profile plane: a body revolved in that plane has its own seam there, and SMLib's boolean
-/// leaves an edge near the seam when it splits the two (#18039). The solid is the same (a whole
+/// the profile plane: a body revolved in that plane has its own seam there, and before the port
+/// to scx the old kernel's boolean left an edge near the seam when it split the two (#18039). The solid is the same (a whole
 /// turn is the same whatever angle it starts at).
 const SEAM_TURN: f64 = 0.5;
 
@@ -15193,8 +15194,9 @@ const SEAM_TURN: f64 = 0.5;
 /// through `origin` along `axis`: an edge of its B-rep that is a seam of a curved surface, lies
 /// in the plane, and is on a cylinder, cone, sphere, torus or revolution about that line. Two
 /// solids of revolution about the same axis, revolved in the same plane, hold their seams in that
-/// plane, on surfaces that meet along them, and SMLib's boolean splits both where the cut crosses
-/// them and leaves an edge near the seam, which its check refuses (#18039). A seam on a surface
+/// plane, on surfaces that meet along them, and before the port to scx the old kernel's boolean
+/// split both where the cut crossed them and left an edge near the seam, which its check refused
+/// (#18039). A seam on a surface
 /// about another axis (a body revolved in the plane about another line) is not the tool's: the
 /// two seams only cross, which the boolean takes, and turning the tool would lay its seam across
 /// that body's surface instead (#4704).
@@ -15746,7 +15748,7 @@ thread_local! {
 /// picked profiles taken along ([`solidcraft_sketch::with_slivers_between`], #11924). A circle and
 /// an arc drawn almost on it split the regions beside them into halves with slivers a micron
 /// wide between; picked without them, the extrude would leave walls that thin, which the
-/// kernel refuses ("SMLib failed (status 1005)", "not a closed solid"). Only after a failure,
+/// kernel refuses ("not a closed solid"). Only after a failure,
 /// so a design that builds keeps its result. `None` when that does not apply (not a plain
 /// extrude, a failure outside the kernel, a cancelled evaluation, no sliver beside the
 /// profiles): the first failure then stands.
@@ -16854,10 +16856,10 @@ fn feature_tools_with_constructor(
                     let turn = region_extent.start;
                     let m = crate::rigid(Vec3::ZERO, origin_w, rotation_axis, turn);
                     // A whole turn's tool has the seam of its surface of revolution in the profile
-                    // plane. A body that holds a seam in that plane (a body revolved in it) makes
-                    // SMLib's boolean split both and leave an edge near the seam, which its check
-                    // refuses (#18039): the tool's seam is turned away from the plane then, the
-                    // solid being the same.
+                    // plane. With a body that holds a seam in that plane (a body revolved in it),
+                    // the old kernel's boolean split both and left an edge near the seam, which its
+                    // check refused (#18039): the tool's seam is turned away from the plane then,
+                    // the solid being the same.
                     let turn_it = operation != Operation::NewBody
                         && (region_extent.sweep.abs() - std::f64::consts::TAU).abs() <= 1e-9
                         && bodies_hold_a_seam_in_plane(st, f, &ss.plane, origin_w, rotation_axis)?;
@@ -26162,7 +26164,7 @@ fn eval_feature_kind(
             }
             // Each edge is found on its own body (picked over several bodies, the edges of each
             // are blended on it), all against the bodies as they were before this feature.
-            // Corner setbacks likewise: SMLib sets back the corners of constant-radius rounds.
+            // Corner setbacks likewise: the kernel sets back the corners of constant-radius rounds.
             if let FeatureKind::Fillet { setbacks, style, fit, .. } = &f.kind
                 && !setbacks.is_empty()
                 && (!matches!(style, crate::FilletStyle::Constant) || !matches!(fit, crate::FilletFit::Exact))
@@ -26976,7 +26978,7 @@ fn eval_feature_kind(
             let repaired = repaired.with_color(source.body.color());
             let result = ModelBody::new(source.name.clone(), repaired, source.feature);
             let mut left: Vec<String> =
-                report.refused.iter().map(|r| format!("SMLib still refuses face {} ({:?}): {}", r.face + 1, r.surface, r.why)).collect();
+                report.refused.iter().map(|r| format!("the kernel still refuses face {} ({:?}): {}", r.face + 1, r.surface, r.why)).collect();
             left.extend(
                 report
                     .holes
@@ -27055,7 +27057,7 @@ fn eval_feature_kind(
                 }
                 st.bodies.push(ModelBody::traced_new(name, b, f.id));
             }
-            // SMLib's check of the parts may still be running: the report holds it, and what it
+            // The kernel's check of the parts may still be running: the report holds it, and what it
             // finds joins the warning when it ends ([`Model::settle_import_checks`]).
             *warning = import_warning(&imp.warnings);
             if warning.is_some() || !imp.report.checks.is_empty() {
@@ -29126,7 +29128,7 @@ mod chain_tests {
     /// quarter, a half and a quarter. A round or a chamfer of the rim with tangent_chain: false,
     /// picked halfway along the first quarter, blends that quarter alone and says that the 2 arcs
     /// it runs on into are still sharp (#18827). A sphere joined on the plate's top face has a rim
-    /// split by the sphere's seam, which SMLib rounds whole from one pick: no note.
+    /// split by the sphere's seam, which the kernel rounds whole from one pick: no note.
     #[test]
     fn a_blend_without_tangent_propagation_says_which_smooth_continuations_it_left_sharp() {
         use std::f64::consts::FRAC_1_SQRT_2;
@@ -29671,7 +29673,7 @@ mod named_face_lookup_tests {
 mod kept_refused_tests {
     use super::*;
 
-    /// #17689: a refused result names the inputs that already failed SMLib's check: its own
+    /// #17689: a refused result names the inputs that already failed the kernel's check: its own
     /// former self and the bodies the feature used up, never another body the same feature
     /// changed beside it.
     #[test]
@@ -29686,11 +29688,11 @@ mod kept_refused_tests {
         // Both moved by one feature: the box's result is not blamed on the block.
         let both = [("Bloco".to_string(), bad.clone(), false), ("Box1".to_string(), good.clone(), false)];
         assert!(!msg("Box1", &both).contains("before this feature"), "{}", msg("Box1", &both));
-        assert!(msg("Bloco", &both).contains("body `Bloco` (SMLib's check fails it as it was before this feature)"), "{}", msg("Bloco", &both));
+        assert!(msg("Bloco", &both).contains("body `Bloco` (the kernel's check fails it as it was before this feature)"), "{}", msg("Bloco", &both));
         // The block used up by a join into the box: named.
         let joined = [("Bloco".to_string(), bad, true), ("Box1".to_string(), good, false)];
         assert!(
-            msg("Box1", &joined).contains("body `Box1` (SMLib's check fails body `Bloco` as it was before this feature)"),
+            msg("Box1", &joined).contains("body `Box1` (the kernel's check fails body `Bloco` as it was before this feature)"),
             "{}",
             msg("Box1", &joined)
         );
@@ -29702,8 +29704,8 @@ mod kept_refused_tests {
     fn a_panic_in_the_check_stays_internal() {
         let good = kernel::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
         let inputs = [("Box1".to_string(), good, false)];
-        let internal = kept_refused("Box1", &kernel::KernelError::Internal("SMLib copy: boom".into()), &inputs);
-        assert!(matches!(&internal, kernel::KernelError::Internal(m) if m == "body `Box1`: SMLib copy: boom"), "{internal:?}");
+        let internal = kept_refused("Box1", &kernel::KernelError::Internal("kernel copy: boom".into()), &inputs);
+        assert!(matches!(&internal, kernel::KernelError::Internal(m) if m == "body `Box1`: kernel copy: boom"), "{internal:?}");
         let refused = kept_refused("Box1", &kernel::KernelError::Failed("refused".into()), &inputs);
         assert!(matches!(refused, kernel::KernelError::Failed(_)), "{refused:?}");
     }
@@ -30082,11 +30084,11 @@ mod blend_failing_edge_diagnostic_tests {
     #[test]
     fn parses_edge_point_from_blend_failure_message() {
         let p = parse_edge_point(
-            "SMLib chamfer: operation: the blend failed (status 1001): failed: a blend past its faces does not sew into the body along its creases and rails, at the edge at (-60.000, 4.000, 0.000)",
+            "chamfer: operation: the blend failed (status 1001): failed: a blend past its faces does not sew into the body along its creases and rails, at the edge at (-60.000, 4.000, 0.000)",
         )
         .unwrap();
         assert!((p.x - (-60.0)).abs() < 1e-12 && (p.y - 4.0).abs() < 1e-12 && p.z.abs() < 1e-12);
-        assert!(parse_edge_point("SMLib chamfer: operation: the blend failed (status 1001)").is_none());
+        assert!(parse_edge_point("chamfer: operation: the blend failed (status 1001)").is_none());
         assert!(parse_edge_point("at the edge at (1.0, 2.0)").is_none());
     }
 
@@ -30130,7 +30132,7 @@ mod blend_failing_edge_diagnostic_tests {
     fn annotates_failing_pick_index_from_kernel_edge_point() {
         let plate = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 20.0, 10.0)).unwrap();
         let picks = [Vec3::new(20.0, 0.0, 10.0), Vec3::new(40.0, 10.0, 10.0), Vec3::new(20.0, 20.0, 10.0)];
-        let msg = "SMLib chamfer: operation: the blend failed (status 1001): failed: a blend past its faces does not sew into the body along its creases and rails, at the edge at (40.000, 10.000, 10.000)";
+        let msg = "chamfer: operation: the blend failed (status 1001): failed: a blend past its faces does not sew into the body along its creases and rails, at the edge at (40.000, 10.000, 10.000)";
         let annotated = annotate_failing_pick(msg, &plate, &picks).unwrap();
         assert!(annotated.contains("[pick #2/3 at (40.000, 10.000, 10.000)]"), "{annotated}");
     }

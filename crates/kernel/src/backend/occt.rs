@@ -212,7 +212,7 @@ impl Modelling for Occt {
             Primitive::Cylinder { base, axis, radius, height } => {
                 // solidcore's own circle (its seam where solidcore puts it), extruded here.
                 let c = crate::build::cylinder_plan(base, axis, radius, height).map_err(refused)?;
-                let (circle, n) = crate::smlib_sweeps::cylinder_circle(&c.plane, c.radius, c.lo);
+                let (circle, n) = crate::sweeps::cylinder_circle(&c.plane, c.radius, c.lo);
                 Shape::prism_profile(&encode_profile(std::slice::from_ref(&circle))?, n, c.hi - c.lo).map_err(failed)
             }
             Primitive::Sphere { center, radius } => {
@@ -236,7 +236,7 @@ impl Modelling for Occt {
             ExtrudeSides::Whole(f) => Some(f),
         };
         let plans = crate::build::extrusion_plans(plane, regions, start, end, one_curve, |x| {
-            crate::smlib_sweeps::extrusion_curves(plane, &x.pieces, x.from).map(|c| (c, x.distance))
+            crate::sweeps::extrusion_curves(plane, &x.pieces, x.from).map(|c| (c, x.distance))
         })
         .map_err(refused)?;
         plans.into_iter().map(|((curves, dir), distance)| Shape::prism_profile(&encode_profile(&curves)?, dir, distance).map_err(failed)).collect()
@@ -269,7 +269,7 @@ impl Modelling for Occt {
             .iter()
             .map(|x| {
                 let (curves, origin, k, turn) =
-                    crate::smlib_sweeps::revolution_curves(plane, &x.pieces, x.origin, x.axis, x.angle).map_err(refused)?;
+                    crate::sweeps::revolution_curves(plane, &x.pieces, x.origin, x.axis, x.angle).map_err(refused)?;
                 // Pieces of one circle joined as solidcore joins them before it turns them.
                 let curves = if join_arcs {
                     solidcore_ops::sweep::join_profile_arcs(&curves)
@@ -445,7 +445,7 @@ impl Modelling for Occt {
             return unsupported("a loft through more than two sections or along rails");
         }
         let (pieces, _) = crate::build::loft_plan(sections).map_err(refused)?;
-        let curves = crate::smlib_sweeps::loft_curves_of(&pieces).map_err(refused)?;
+        let curves = crate::sweeps::loft_curves_of(&pieces).map_err(refused)?;
         // A ruled skin pairs its curves' points by parameter. Lines and like arcs (one sweep)
         // pair alike on both kernels; a line against an arc, or arcs of different sweeps, pair
         // by each kernel's own parametrisation, which differ.
@@ -480,7 +480,7 @@ impl Modelling for Occt {
         // solidcore plans the section (checked, wound away from the apex); OCCT rules exactly
         // those curves to the apex, as solidcore's loft does.
         let pieces = crate::helix::loft_to_point_plan(plane, section, apex).map_err(refused)?;
-        let curves = crate::smlib_sweeps::section_curves(plane, &pieces).map_err(refused)?;
+        let curves = crate::sweeps::section_curves(plane, &pieces).map_err(refused)?;
         Shape::loft_to_point(&encode_profile(&curves)?, xyz(apex)).map_err(failed)
     }
 

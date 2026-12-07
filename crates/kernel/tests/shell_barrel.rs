@@ -45,7 +45,7 @@ fn check_volume(body: &Body, lo: f64, hi: f64) {
 #[ignore = "scx: runs past 2 min — scx_mass::mass (volume) of the barrel's rational surface of revolution"]
 fn shell_of_a_revolved_barrel() {
     let barrel = barrel();
-    // The side is the inner (lemon) zone of a spindle torus: SMLib's torus describes only its
+    // The side is the inner (lemon) zone of a spindle torus: a torus surface describes only its
     // outer zone, so the side is the exact rational surface of revolution of the arc. Two flat
     // caps and that side; the solid is the closed-form barrel, 14 mm round at mid height (`contains` asks the display mesh, so a margin round it).
     assert_eq!(barrel.face_count(), 3);

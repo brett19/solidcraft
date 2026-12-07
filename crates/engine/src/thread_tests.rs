@@ -455,7 +455,7 @@ fn a_modelled_tapped_hole_sets_its_wall_to_the_threads_minor_diameter() {
 
 /// Modelled M4x0.7 threads with a face each turn, one Thread feature per hole through an 11 mm
 /// plate, all build, to the volume the same threads have with continuous flanks. Through 11 mm
-/// the first groove leaves a face SMLib finds no point inside, and setting a later hole's wall to
+/// the first groove left a face the old kernel found no point inside, and setting a later hole's wall to
 /// size asks for a point inside that wall alone.
 #[test]
 fn flat_flank_threads_on_holes_beside_each_other_all_build() {
@@ -940,7 +940,7 @@ fn hex_nut(hole: f64) -> Session {
 
 /// Issue 602: rounding the edges of a hex boss on a threaded shaft froze the app. The thread's
 /// thousands of facets were healed pair by pair, once per feature after it, and the fillet's
-/// preview then compared each of them with the whole old body. With SMLib the thread is exact (a
+/// preview then compared each of them with the whole old body. The thread is exact now (a
 /// few dozen faces). The 4 mm thread starts at the shaft's free bottom end: the hex's corners
 /// (2.31 mm out, past the M5 root at 2.07 mm) stand in the groove's way at the top end.
 #[test]
@@ -1036,7 +1036,7 @@ fn ext_turn_at(d: f64, p: f64, rs: f64, angle: f64) -> f64 {
     2.0 * PI * (f(rs) - f(root))
 }
 
-/// The SMLib volume of a body (exact surfaces), for closed-form checks.
+/// The kernel's volume of a body (exact surfaces), for closed-form checks.
 fn exact_volume(s: &Session, b: &str) -> f64 {
     let st = s.model.state();
     st.body(b).map(|mb| solidcraft_kernel::measure(&mb.body).unwrap().volume).unwrap_or(0.0)

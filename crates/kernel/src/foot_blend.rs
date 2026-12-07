@@ -40,7 +40,7 @@ pub fn foot_blend_body(body: &Body, edge: Vec3, legs: [f64; 2], sagitta: f64) ->
     if !legs.iter().all(|l| l.is_finite() && *l > 0.0) || !sagitta.is_finite() {
         return Err(KernelError::Invalid(format!("{WHAT}: a leg that is not a positive number or a sagitta that is no number")));
     }
-    let (picked, _) = crate::blend_smlib::picked_edges(body, &[edge])?;
+    let (picked, _) = crate::scx::ops::blend::picked_edges(body, &[edge])?;
     let [e] = picked.as_slice() else {
         return Err(KernelError::Invalid(format!("{WHAT}: the pick takes no edge")));
     };

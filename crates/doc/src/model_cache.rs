@@ -755,7 +755,7 @@ impl Model {
     /// re-evaluates only them and reproduces their exact errors (#18815). Works out the face names
     /// not asked for yet (a saved model keeps them as worked out).
     ///
-    /// An import whose SMLib check of its parts is still running is saved with what the check
+    /// An import whose kernel check of its parts is still running is saved with what the check
     /// found: this waits for it ([`Self::saved_now`] does not). `None` when the check healed a
     /// part: the states are of the import as first shown ([`PendingChecks::settle`]).
     pub fn saved(&self, doc: &Document) -> Option<SavedModel> {
@@ -763,7 +763,7 @@ impl Model {
         pending.settle(&mut saved).then_some(saved)
     }
 
-    /// [`Self::saved`] when no import's SMLib check of its parts is still running
+    /// [`Self::saved`] when no import's kernel check of its parts is still running
     /// ([`Self::checking_imports`]); `None` while one is, without waiting for it (#20133). A
     /// check can take many times as long as the import's read, and what it finds (a warning, a
     /// healed part) is part of the model a design keeps: a model kept before the check ends
@@ -812,7 +812,7 @@ impl Model {
     /// [`Self::saved`] without waiting for the imports' checks: the records hold what each import
     /// found before its check, and [`PendingChecks::settle`] adds what the check finds.
     pub fn saved_now(&self, doc: &Document) -> Option<(SavedModel, PendingChecks)> {
-        // Nor while the SMLib checks of features still run ([`Model::set_background_checks`]): a
+        // Nor while the kernel checks of features still run ([`Model::set_background_checks`]): a
         // model kept before they pass would open with results no check has passed.
         let has_errors = self.results.iter().any(|r| r.error.is_some());
         if self.results.is_empty()
@@ -893,7 +893,7 @@ impl Model {
     }
 }
 
-/// Imports of a saved model ([`Model::saved_now`]) whose SMLib check of their parts may still
+/// Imports of a saved model ([`Model::saved_now`]) whose kernel check of their parts may still
 /// be running: by feature record, the heal digest already evaluated into the model (if any),
 /// and the report that holds the check.
 pub struct PendingChecks(Vec<(usize, Option<u64>, Arc<kernel::ImportReport>)>);

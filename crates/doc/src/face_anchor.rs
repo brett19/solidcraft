@@ -373,7 +373,7 @@ impl Document {
     }
 
     /// A sketch attached by 0.30.1 to the cap of an extrude (an `extrude_cap` certificate), whose
-    /// cap the SMLib kernel no longer marks as that extrude's after a join (#13323): the attachment
+    /// cap the kernel no longer marks as that extrude's after a join (#13323): the attachment
     /// also stores the cap's history name, a point on it and the plane the sketch was in. The sketch
     /// keeps that plane when exactly that face is still there: the name finds the face, made by
     /// the extrude the certificate names, on a body whose certified cap is nowhere else, a saved

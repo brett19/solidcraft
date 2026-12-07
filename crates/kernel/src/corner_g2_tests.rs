@@ -96,7 +96,7 @@ fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbo
     assert!(clear <= CURVATURE_SHARE / 5.0, "{clear}");
 }
 
-/// Set back 8, as SMLib's own setback test: outside the corner cube [52, 60] x [32, 40] x
+/// Set back 8, as the kernel's own setback test: outside the corner cube [52, 60] x [32, 40] x
 /// [12, 20] the body is the sphere corner's, and inside it the convex body holds the hull of its
 /// points on the cube's faces (299.0201, by a hull of them sampled) and lies within the three
 /// rounds' prisms (`fillet_setback_tests`).
@@ -256,7 +256,7 @@ fn past_the_box(body: &Body, face: usize) -> (f64, f64, [f64; 2]) {
     (lo, hi.max(lo), at)
 }
 
-/// Long setbacks, where SMLib's own patch bulges past the faces (beyond about 2 r, by 0.25 at
+/// Long setbacks, where the kernel's own patch bulges past the faces (beyond about 2 r, by 0.25 at
 /// 3 r): the G2 patch is fitted to the faces' own planes along their curves and stays inside the
 /// box, G2 clear of the hole's corners. The body is convex (a box with its edges and corner
 /// rounded), and a convex face lies on the inner side of every tangent plane: the patch meets
@@ -357,8 +357,8 @@ fn a_concave_corner_takes_the_g2_patch_too() {
     assert!(clear <= CURVATURE_SHARE / 5.0 && ball_clear > 0.19, "{clear} {ball_clear}");
 }
 
-/// The notch's outer corner, two convex rounds and a concave one: SMLib sets back only a corner
-/// of one convexity, so the G2 corner is refused as not supported (the rolling ball builds).
+/// The notch's outer corner, two convex rounds and a concave one: scx sets back only a corner
+/// where blended edges meet, so the G2 corner is refused as not supported (the rolling ball builds).
 #[test]
 fn a_mixed_convexity_corner_is_refused() {
     let body = notched();
@@ -372,26 +372,25 @@ fn a_mixed_convexity_corner_is_refused() {
 }
 
 /// Curvature-continuous rounds (`fillet_g2`, equivalent radius 5) of the three edges at the box
-/// corner: SMLib's own corner between them is its setback corner, whose fill for curvature
-/// sections meets the rounds and faces curvature-continuously (SmBlendSetback.h: G2 for an order
-/// 2 section), as the G2 patch filled between the curvature rounds' setback sections does: each
+/// corner: the kernel's own corner between them is its setback corner, whose fill for curvature
+/// sections meets the rounds and faces curvature-continuously (G2 for an order 2 section), as the G2 patch filled between the curvature rounds' setback sections does: each
 /// one closed valid solid, curvature-continuous across every seam round the corner clear of the
 /// hole's corners.
 #[test]
 #[ignore = "scx gap: ScxRefuses — scx_repair::patch_loop is tangent only to planes and cylinders; the curvature rounds' faces are NURBS"]
 fn curvature_rounds_meet_at_a_g2_corner() {
     let (body, edges) = box_corner();
-    let smlib_corner = fillet_g2(&body, &edges, 5.0).unwrap();
+    let own_corner = fillet_g2(&body, &edges, 5.0).unwrap();
     let g2 = fillet_g2_with_g2_corners(&body, &edges, 5.0, &[]).unwrap();
     assert!(g2.validity().is_empty(), "{:?}", g2.validity());
     let v = crate::validity::validity(&g2);
     assert!(v.ok(), "{:?}", v);
     let (_, clear, n) = corner_seams(&g2, 0.15);
-    let (_, smlib_clear, smlib_n) = corner_seams(&smlib_corner, 0.15);
+    let (_, own_clear, own_n) = corner_seams(&own_corner, 0.15);
     assert!(n > 0 && clear <= CURVATURE_SHARE / 5.0, "{clear} over {n} stations");
-    assert!(smlib_n > 0 && smlib_clear <= CURVATURE_SHARE / 5.0, "SMLib's own corner: {smlib_clear} over {smlib_n} stations");
+    assert!(own_n > 0 && own_clear <= CURVATURE_SHARE / 5.0, "the kernel's own corner: {own_clear} over {own_n} stations");
     // Both differ only within the setback cube (side 1.5 r = 7.5) at the corner.
-    let (a, b) = (measure(&g2).unwrap().volume, measure(&smlib_corner).unwrap().volume);
+    let (a, b) = (measure(&g2).unwrap().volume, measure(&own_corner).unwrap().volume);
     assert!((a - b).abs() < 7.5f64.powi(3), "{a} vs {b}");
 }
 
@@ -399,7 +398,7 @@ fn curvature_rounds_meet_at_a_g2_corner() {
 /// the 40 x 30 x 20 box's corner (40, 30, 20), its three edges rounded r3, set back 3.5. The
 /// plain fill refuses that setback, naming the least that builds it; the G2 patch replaces that
 /// fill, so a refusal of the G2 corner must not claim that a setback builds it (#14427). scx's
-/// open corner leaves no fill to certify, so the G2 corner may build (SMLib's could not).
+/// open corner leaves no fill to certify, so the G2 corner may build (before the port to scx, the old kernel's could not).
 ///
 /// scx's open corner (`scx_blend::blend_open`) builds each corner's fill and takes it off, so
 /// the fill's least setback is the G2 corner's too: a refusal naming it tells the truth, and

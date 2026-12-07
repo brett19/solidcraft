@@ -1,9 +1,9 @@
 //! Offset surfaces (Surface › Offset): faces of a body copied out at a signed distance along
-//! their normals, as a new surface body. Each face goes onto its surface's offset, SMLib's exact
-//! offset (`smlib_offset_sheet`) of the face on its own; the offsets are then stitched where they
+//! their normals, as a new surface body. Each face goes onto its surface's exact
+//! offset, the face on its own; the offsets are then stitched where they
 //! meet within the tolerance, so neighbouring faces moved to the same place along their shared
 //! edge (meeting smoothly) keep sharing it, and across a sharp edge they come apart. Faces that
-//! close up make a solid. An offset SMLib cannot make (one that would fold a face over) is its
+//! close up make a solid. An offset scx cannot make (one that would fold a face over) is its
 //! error, never a fitted surface.
 
 use crate::body::Body;

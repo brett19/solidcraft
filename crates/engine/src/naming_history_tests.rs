@@ -893,7 +893,7 @@ fn named_at(faces: &[(String, bool, [f64; 3])], at: [f64; 3]) -> String {
 
 /// #1209: an arm with a boss at each end (each boss the radius of the arm's round end under it)
 /// and a square cut through one. The arm's round end and the boss over it lie on one cylinder,
-/// which SMLib keeps one face, named for the arm's end it began as: every face keeps exact
+/// which the kernel keeps one face, named for the arm's end it began as: every face keeps exact
 /// history, so the cut's walls are its own four faces and the boss's outer cylinder keeps its
 /// name, through the fillets on the bore's corners too.
 #[test]
@@ -951,7 +951,7 @@ fn grooved_disc() -> Value {
 }
 
 /// #3902: a torus with a closed, twisted square sweep cut inside it split the sweep's walls into
-/// pieces truck returned in a different order on each evaluation (SMLib keeps those walls
+/// pieces truck returned in a different order on each evaluation (the kernel keeps those walls
 /// whole), and a grooved disc's top is two pieces of one name. Pieces are numbered by where they
 /// lie, so every fresh evaluation gives each face the same name.
 #[test]

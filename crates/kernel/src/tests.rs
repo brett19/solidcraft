@@ -381,8 +381,8 @@ fn fillet_consuming_a_side_face_makes_a_full_round() {
     let c = fillet(&post, &corners, 3.0).unwrap();
     assert!(rel(measure(&c).unwrap().volume, PI * 9.0 * 10.0) < 2e-4, "{}", measure(&c).unwrap().volume);
     assert!(c.validity().is_empty());
-    // Past the limit the two rounds on each 6 mm end would cross: still refused as too large
-    // (SMLib's NO_ROOM), the body unchanged.
+    // Past the limit the two rounds on each 6 mm end would cross: still refused as too large,
+    // the body unchanged.
     for r in [3.0 + 1e-3, 3.5] {
         let e = fillet(&b, &mids, r).unwrap_err();
         assert!(matches!(e, KernelError::TooLarge(_)), "{r}: {e}");
@@ -1965,7 +1965,7 @@ fn overlapping_holes_and_mirror_joins() {
     let both = boolean(&half, &other, BoolOp::Union).unwrap().unwrap();
     let v = measure(&half).unwrap().volume;
     let mb = measure(&both).unwrap();
-    // Both volumes are SMLib's integrals, each good to its relative accuracy (1e-8,
+    // Both volumes are the kernel's integrals, each good to its relative accuracy (1e-8,
     // measure::ACCURACY): they agree to the two together.
     assert!(rel(mb.volume, 2.0 * v) < 2e-8, "{} vs {}", mb.volume, 2.0 * v);
     // One body: the shared face is gone and the faces either side of it merged.
@@ -2033,7 +2033,7 @@ fn fillet_an_open_curved_edge() {
     };
     let b = extrude(&Plane::XY, &[Region2 { outer: d, holes: vec![] }], 0.0, 15.0).unwrap().pop().unwrap();
     let f = fillet(&b, &[Vec3::new(0.0, 10.0, 15.0)], 2.0).unwrap();
-    // Exact volumes (SMLib's, to 1e-8): the difference of two mesh volumes magnifies their sag.
+    // Exact volumes (the kernel's, to 1e-8): the difference of two mesh volumes magnifies their sag.
     let removed = measure(&b).unwrap().volume - measure(&f).unwrap().volume;
     // Pappus: the corner's cross-section r²(1 − π/4), its centroid 0.2234 r in from the wall.
     let r = 2.0;
@@ -2152,7 +2152,7 @@ fn fillet_sharp_arc_and_arc_loop() {
             (area(10.0) - area(10.0 - 0.5 * (1.0 - theta.cos()))) * 0.5 * theta.cos() * dt
         })
         .sum();
-    // Exact volumes (SMLib's, to 1e-8): the difference of two mesh volumes magnifies their sag.
+    // Exact volumes (the kernel's, to 1e-8): the difference of two mesh volumes magnifies their sag.
     let removed = measure(&body).unwrap().volume - measure(&blended).unwrap().volume;
     assert!(rel(removed, want) < 1e-3, "{removed} vs {want}");
 }
@@ -2273,7 +2273,7 @@ fn fillet_tabbed_plate_outer_loop_and_partial_selection_after_hole() {
         let picks: Vec<_> = edges.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, p)| *p).collect();
         let blended = fillet(&inner, &picks, r).unwrap_or_else(|e| panic!("{picks:?}: {e}"));
         assert!(blended.validity().is_empty(), "{picks:?}: {:?}", blended.validity());
-        // Exact volumes (SMLib's, to 1e-8); the blend's surfaces are SMLib's fits.
+        // Exact volumes (the kernel's, to 1e-8); the blend's surfaces are its fits.
         let got = holed - measure(&blended).unwrap().volume;
         assert!(rel(got, want) < 1e-5, "arc {arc}, tab {tab}: removed {got}, expected {want}");
     }
@@ -2367,8 +2367,8 @@ fn fillet_mixed_arc_and_line_removed_volume_converges() {
             assert!((want - 2.715578447526581).abs() < 1e-7, "{want}");
         }
         let blended = fillet(&body, &[Vec3::new(0.0, 10.0, 15.0), Vec3::new(5.0, 0.0, 15.0)], r).unwrap();
-        // The removal from the exact volumes (SMLib's, to 1e-8): the reference to a hundred
-        // thousandth (the blend's surfaces are SMLib's fits; the rig's
+        // The removal from the exact volumes (the kernel's, to 1e-8): the reference to a hundred
+        // thousandth (the blend's surfaces are its fits; the rig's
         // fillets/485-fillet-d-prism-top-outline-arc-and-flat grades the same round).
         let done = measure(&blended).unwrap();
         let exact = source.volume - done.volume;
@@ -2449,7 +2449,7 @@ fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged()
 }
 
 /// Issue #23809: a coil whose section has an edge on the axis (a 4 x 2 rectangle from the axis
-/// out, pitch 8, 3 turns) was refused with "SMLib failed (status 1001)". It builds, its walls
+/// out, pitch 8, 3 turns) was refused with a bare status (1001) before the port to scx. It builds, its walls
 /// meeting along the axis, with Pappus' volume `2 pi * 3 * 8 * 2 = 96 pi` (the geometry is
 /// solidcore's test `a_section_with_an_edge_on_the_axis_builds_its_coil`): here the coil also
 /// takes its names and passes the check a feature's body passes.
@@ -2539,8 +2539,8 @@ fn fillet_three_edges_at_a_corner() {
     let a = r * r * (1.0 - PI / 4.0);
     let want = a * (40.0 + 30.0 + 20.0) - 3.0 * a * r + (r * r * r - PI * r * r * r / 6.0);
     assert!(rel(removed, want) < 2e-3, "removed {removed} vs {want}");
-    // The corner is one face: SMLib builds it as a rational patch exactly on the ball's sphere
-    // (a ball patch, not SMLib's sphere), between the three cylinders and the six planes; the
+    // The corner is one face: the kernel builds it as a rational patch exactly on the ball's
+    // sphere (a ball patch, not a sphere face), between the three cylinders and the six planes; the
     // record keeps its sphere, so it counts as one.
     let m = measure(&f).unwrap().merged;
     assert_eq!(
@@ -3663,7 +3663,7 @@ fn a_foot_round_wider_than_a_narrow_concave_round_on_its_chain_is_refused_naming
 
 /// Issue #19602: Boolean cut of a block with a 3.6° tilted jamb less a cylinder.
 /// When the cylinder cut creates partition faces in void space outside the material
-/// solid, SMLib export must omit void-void boundary faces without error.
+/// solid, export must omit void-void boundary faces without error.
 #[test]
 fn test_issue_19602_tilted_jamb_block_cylinder_cut() {
     let planes = [

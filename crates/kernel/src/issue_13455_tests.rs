@@ -81,7 +81,7 @@ fn a_web_between_two_walls_with_tangent_sides_joins_both() {
     assert!((m.volume - v).abs() < v * 1e-6, "{} vs {v}", m.volume);
 }
 
-/// The web joined to the ring first: the face SMLib deletes, the web's arc on the ring's wall,
+/// The web joined to the ring first: the face the boolean deletes, the web's arc on the ring's wall,
 /// has the outside on one side and the web on the other, with the ring just across it.
 #[test]
 fn a_web_joined_to_the_ring_first_joins() {

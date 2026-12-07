@@ -197,7 +197,7 @@ pub fn emboss_project_pieces(body: &Body, face: usize, at: Vec3, plane: &Plane, 
             if d + overlap >= r {
                 return Err(refuse("the depth must stay below the cylinder's radius"));
             }
-            // SMLib does not thicken a whole wall, so the slab is the exact ring between the
+            // The kernel does not thicken a whole wall, so the slab is the exact ring between the
             // offsets' radii, as long as the selected face along the axis (the body where the
             // face's edges do not bound it).
             let (r_in, r_out) = if convex { (r + lo, r + hi) } else { (r - hi, r - lo) };

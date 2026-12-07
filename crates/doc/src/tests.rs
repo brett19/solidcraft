@@ -1797,7 +1797,7 @@ fn a_round_is_not_kept_without_the_note_of_a_body_added_by_its_pick() {
     same_as_opened(&m, &doc, "a rail added by the pick");
 }
 
-/// The design whose join SMLib's check refuses: an imported block with an edge off its face, and a
+/// The design whose join the kernel's check refuses: an imported block with an edge off its face, and a
 /// box joined to it.
 fn block_with_a_refused_join() -> Document {
     let mut doc = Document::new("refused join");

@@ -3,7 +3,7 @@ use solidcraft_geom::prelude::*;
 
 /// Sketch1 (a stadium) and Extrude1, Sketch2 on Extrude1's bottom cap and Extrude2 joined from it,
 /// then Sketch3 on the same cap, as 0.30.1 saved them (#13323): the attachments carry an
-/// `extrude_cap` certificate, which the SMLib kernel's join no longer marks the cap with.
+/// `extrude_cap` certificate, which the kernel's join no longer marks the cap with.
 fn old_doc(edit: impl FnOnce(&mut serde_json::Value)) -> Document {
     let mut fixture: serde_json::Value = serde_json::from_str(include_str!("old_cap_anchor_fixture.json")).unwrap();
     edit(&mut fixture["features"]);

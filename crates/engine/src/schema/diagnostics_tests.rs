@@ -185,7 +185,7 @@ fn validation_defaults_to_each_feature_and_round_trips_through_the_command() {
     assert_eq!(s.validation(), Validation::Off);
 }
 
-/// A feature whose body SMLib's check refuses fails under each_feature as under each_step (once
+/// A feature whose body the kernel's check refuses fails under each_feature as under each_step (once
 /// at its end instead of at the step), with the check's reason; off keeps the body. The bar's
 /// top edge rounded into the boss's round (kernel case
 /// fillets/1207-fillet-bar-top-edge-after-boss-arc-round-r0-5, refused by the check on this

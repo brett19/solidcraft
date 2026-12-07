@@ -458,9 +458,9 @@ mod tests {
     #[test]
     fn the_gate_passes_listed_failures_and_fails_on_a_new_failure_or_a_fixed_test() {
         let list = "# today\n\
-            solidcraft-kernel::tests::fails SMLib status 1001\n\
+            solidcraft-kernel::tests::fails kernel status 1001\n\
             solidcraft-kernel::tests::not_run_here volume 1e-4 off (#2422)\n\
-            solidcraft-kernel::tests::times_out SMLib hangs on the corner\n";
+            solidcraft-kernel::tests::times_out the kernel hangs on the corner\n";
         let ok = grade(list, &outcomes(REPORT)).unwrap();
         assert_eq!(ok, "known-failing: 5 ran, 3 pass, 2 known failing, 1 listed did not run here; no regression");
 
@@ -469,7 +469,7 @@ mod tests {
         assert!(err.contains("FIXED, remove it from the known-failing list: solidcraft-kernel::tests::times_out"), "{err}");
         assert!(err.starts_with("known-failing: 5 ran, 4 pass, 1 known failing"), "{err}");
 
-        let shorter = list.replace("solidcraft-kernel::tests::fails SMLib status 1001\n", "");
+        let shorter = list.replace("solidcraft-kernel::tests::fails kernel status 1001\n", "");
         let err = grade(&shorter, &outcomes(REPORT)).unwrap_err();
         assert!(err.contains("REGRESSION, failed and not on the known-failing list: solidcraft-kernel::tests::fails"), "{err}");
         assert!(!err.contains("FIXED"), "{err}");

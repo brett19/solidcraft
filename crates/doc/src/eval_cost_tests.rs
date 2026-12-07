@@ -4951,7 +4951,7 @@ fn an_imports_healed_parts_replace_its_bodies_once_its_checks_end() {
         paths: Vec::new(),
         faces: 0,
         times: 1,
-        detail: "healed SMLib's check failures".into(),
+        detail: "healed the kernel's check failures".into(),
     };
     let healed = kernel::box_solid(Vec3::ZERO, Vec3::new(3.0, 3.0, 3.0)).unwrap();
     let face_origin = vec![0; healed.face_count()];
@@ -5066,7 +5066,7 @@ fn a_heal_the_next_read_finds_again_is_told_once() {
         paths: Vec::new(),
         faces: 0,
         times: 1,
-        detail: "healed SMLib's check failures".into(),
+        detail: "healed the kernel's check failures".into(),
     };
     // A run of the import's checks that healed its first part (each run its own, as each read
     // starts one).
@@ -5098,7 +5098,7 @@ fn a_heal_the_next_read_finds_again_is_told_once() {
     assert_eq!(model.results.iter().map(|r| r.fingerprint).collect::<Vec<_>>(), fingerprints);
 }
 
-/// #20133: a save while an import's SMLib check of its parts runs does not wait for it. The
+/// #20133: a save while an import's kernel check of its parts runs does not wait for it. The
 /// model is left out of the save (the design is rebuilt when it opens), since what the check
 /// finds is part of the model; once the check ends, the model is kept with what it found.
 #[test]
@@ -5120,14 +5120,14 @@ fn a_save_while_an_import_is_checked_keeps_no_model_and_does_not_wait() {
         paths: Vec::new(),
         faces: 0,
         times: 1,
-        detail: "fails SMLib's check".into(),
+        detail: "fails the kernel's check".into(),
     };
     end(vec![issue]);
     assert!(!model.checking_imports());
     let saved = model.saved_if_checked(&doc).expect("the model once the check has ended");
     let feature = &saved.records["features"][0];
-    assert_eq!(feature["warning"], serde_json::json!(crate::eval::import_warning(&["fails SMLib's check"])));
-    assert_eq!(feature["import_report"]["issues"][0]["detail"], "fails SMLib's check", "kept with what the check found");
+    assert_eq!(feature["warning"], serde_json::json!(crate::eval::import_warning(&["fails the kernel's check"])));
+    assert_eq!(feature["import_report"]["issues"][0]["detail"], "fails the kernel's check", "kept with what the check found");
     assert_eq!(saved.records, model.saved(&doc).unwrap().records, "as a save that waited keeps it");
 }
 
@@ -5182,7 +5182,7 @@ fn a_short_feature_check_does_not_show_a_row() {
     drop(end);
 }
 
-/// The operations panel's Cancel of the SMLib checks of the last features' bodies: the batch
+/// The operations panel's Cancel of the kernel checks of the last features' bodies: the batch
 /// stops, its held results are dropped, and the features are marked stale to be checked again,
 /// so no model is kept until then.
 #[test]
@@ -5299,7 +5299,7 @@ fn a_heal_that_ends_after_the_preference_turned_off_leaves_no_healed_note() {
         paths: Vec::new(),
         faces: 0,
         times: 1,
-        detail: "healed SMLib's check failures".into(),
+        detail: "healed the kernel's check failures".into(),
     };
     let healed = kernel::box_solid(Vec3::ZERO, Vec3::new(3.0, 3.0, 3.0)).unwrap();
     let n = healed.face_count();
@@ -5343,7 +5343,7 @@ fn a_healed_import_keeps_its_model_cache_across_save_and_open() {
         paths: Vec::new(),
         faces: 0,
         times: 1,
-        detail: "healed SMLib's check failures".into(),
+        detail: "healed the kernel's check failures".into(),
     };
     let healed = kernel::box_solid(Vec3::ZERO, Vec3::new(3.0, 3.0, 3.0)).unwrap();
     let healed_vol = healed.volume_at(1e-6).unwrap();
@@ -5362,7 +5362,7 @@ fn a_healed_import_keeps_its_model_cache_across_save_and_open() {
     // Settle the heal and evaluate so the model carries the healed body.
     assert!(model.settle_import_checks_under(true));
     model.evaluate(&doc);
-    // That evaluation reads the import again with its heal, which starts a fresh SMLib check of
+    // That evaluation reads the import again with its heal, which starts a fresh kernel check of
     // its parts on a kernel thread; a save keeps no model while one runs (#20133). Wait for it
     // to end, as a save once the check ends would.
     for r in &model.results {
@@ -5638,11 +5638,11 @@ fn the_round_of_every_edge_of_a_cube_holed_along_each_axis_builds() {
     assert!((removed - 19.73339).abs() < 0.02, "{removed}");
 }
 
-/// A round the kernel refuses naming SMLib's largest fitting radius reports that size directly
+/// A round the kernel refuses naming its largest fitting radius reports that size directly
 /// without searching by retrying builds (#10849), and applying that reported radius builds.
 #[test]
 fn a_refused_round_that_names_a_radius_to_try_searches_for_it() {
-    // A 10 mm box with a 6 mm round of all its edges: the radius is too large and SMLib
+    // A 10 mm box with a 6 mm round of all its edges: the radius is too large and the kernel
     // names the largest that fits (5 mm less its open margin, ~4.99 mm) without retrying builds.
     let mut doc = Document::new("a box");
     block(&mut doc, "A", Vec3::ZERO, [10.0, 10.0, 10.0]);
@@ -5661,7 +5661,7 @@ fn a_refused_round_that_names_a_radius_to_try_searches_for_it() {
     // One refused blend and zero iterative fit searches.
     assert_eq!(work.blends, 1, "{work:?}");
     assert_eq!(work.fit_searches, 0, "{work:?}");
-    // Applying SMLib's reported fitting radius succeeds cleanly.
+    // Applying the kernel's reported fitting radius succeeds cleanly.
     if let FeatureKind::Fillet { radius, .. } = &mut doc.feature_mut(fillet).unwrap().kind {
         *radius = format!("{fit} mm").into();
     }

@@ -79,8 +79,8 @@ fn a_loft_between_equal_squares_is_a_prism_of_planes() {
 /// A loft between two equal 20 x 10 rectangles on planes 45° apart that share one of their long
 /// sides on the planes' common line (the x axis) is a ruled wedge: each cross-section across x
 /// is the triangle (0, 0), (10, 0), 10·(cos 45°, sin 45°), so the volume is 20 · ½ · 10 · 10 ·
-/// sin 45° mm³. It may also be refused in words, but today it fails with a bare "SMLib failed
-/// (status 1001)" ([T-156](https://tickets.solidcraft.io/t/156)). With the rectangles 5 mm off
+/// sin 45° mm³. It may also be refused in words, but before the port to scx it failed with a bare
+/// "failed (status 1001)" ([T-156](https://tickets.solidcraft.io/t/156)). With the rectangles 5 mm off
 /// the line it builds.
 #[test]
 fn a_loft_between_sections_sharing_an_edge_on_their_planes_common_line_is_a_wedge() {

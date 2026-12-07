@@ -72,7 +72,7 @@ fn screw_speed_range(plane: &Plane, axis_origin: Vec3, axis: Vec3, pitch: f64, p
 fn region_holds_axis(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: Vec3) -> Result<bool> {
     let numbered = crate::numbered::number_regions(std::slice::from_ref(region)).pop().ok_or_else(|| KernelError::Invalid("profile".into()))?;
     let profile = numbered.outer.oriented(false);
-    crate::smlib_sweeps::screw_holds_axis(plane, &crate::smlib_sweeps::pieces([&profile]), axis_origin, axis)
+    crate::scx::ops::sweeps::screw_holds_axis(plane, &crate::sweeps::pieces([&profile]), axis_origin, axis)
 }
 
 /// Sweep a planar region's outer loop along a helix about `axis` through `axis_origin`:
@@ -83,7 +83,7 @@ pub fn sweep_helix(plane: &Plane, region: &Region2, axis_origin: Vec3, axis: Vec
     let _span = solidcraft_profile::span("kernel", "sweep_helix");
     let (k, profile) = helix_profile(region, axis_origin, axis, pitch, turns)?;
     check_turns(plane, &profile, axis_origin, k, pitch, turns, true)?;
-    crate::smlib_sweeps::screw(plane, &crate::smlib_sweeps::pieces([&profile]), axis_origin, k, pitch, turns)
+    crate::sweeps::screw(plane, &crate::sweeps::pieces([&profile]), axis_origin, k, pitch, turns)
 }
 
 /// [`sweep_helix`] with the profile moved off the axis as it turns: at turn t it first moves
@@ -109,7 +109,7 @@ pub fn sweep_helix_radial(
         return Err(KernelError::Invalid("helix: the radial law's turns must ascend within the sweep's turns".into()));
     }
     check_turns(plane, &profile, axis_origin, k, pitch, turns, law.is_empty())?;
-    crate::smlib_sweeps::screw_radial(plane, &crate::smlib_sweeps::pieces([&profile]), axis_origin, k, pitch, turns, law, continuous_flanks)
+    crate::sweeps::screw_radial(plane, &crate::sweeps::pieces([&profile]), axis_origin, k, pitch, turns, law, continuous_flanks)
 }
 
 /// A helical sweep's axis and profile (the region's outer loop), checked: finite turns and
@@ -138,7 +138,7 @@ fn check_turns(
     turns: f64,
     may_meet: bool,
 ) -> Result<()> {
-    if may_meet && crate::smlib_sweeps::screw_holds_axis(plane, &crate::smlib_sweeps::pieces([profile]), axis_origin, k)? {
+    if may_meet && crate::scx::ops::sweeps::screw_holds_axis(plane, &crate::sweeps::pieces([profile]), axis_origin, k)? {
         return Ok(());
     }
     check_turns_clear(plane, &profile.lp, axis_origin, k, pitch, turns)
@@ -236,7 +236,7 @@ fn apex_above(plane: &Plane, apex: Vec3) -> Result<bool> {
 /// scx's loft to a point.
 pub fn loft_to_point(plane: &Plane, lp: &Loop2, apex: Vec3) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "loft_to_point");
-    crate::smlib_sweeps::loft_to_point(plane, &loft_to_point_plan(plane, lp, apex)?, apex)
+    crate::sweeps::loft_to_point(plane, &loft_to_point_plan(plane, lp, apex)?, apex)
 }
 
 /// [`loft_to_point`] with a tangent tip (#12195): the loft closes in a dome instead of a point.
@@ -245,19 +245,19 @@ pub fn loft_to_point(plane: &Plane, lp: &Loop2, apex: Vec3) -> Result<Body> {
 /// Its volume is 2/3 of the loop's area times the apex's height over `plane`.
 pub fn loft_to_point_tangent(plane: &Plane, lp: &Loop2, apex: Vec3) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "loft_to_point_tangent");
-    crate::smlib_sweeps::loft_to_point_tangent(plane, &loft_to_point_plan(plane, lp, apex)?, apex)
+    crate::sweeps::loft_to_point_tangent(plane, &loft_to_point_plan(plane, lp, apex)?, apex)
 }
 
 /// [`loft_to_point`]'s section, checked and wound so its normal points away from the apex, as
 /// the pieces it lofts: what another kernel lofts, and what names its faces after.
-pub(crate) fn loft_to_point_plan(plane: &Plane, lp: &Loop2, apex: Vec3) -> Result<Vec<crate::smlib_sweeps::Piece>> {
+pub(crate) fn loft_to_point_plan(plane: &Plane, lp: &Loop2, apex: Vec3) -> Result<Vec<crate::sweeps::Piece>> {
     if !apex.is_finite() || lp.segs.is_empty() || lp.segs.len() > 10_000 {
         return Err(KernelError::Invalid("loft to a point: bad section or apex".into()));
     }
     // Wind the base so its normal points away from the apex.
     let above = apex_above(plane, apex)?;
     let base = crate::numbered::number_loops([lp]).pop().ok_or_else(|| KernelError::Invalid("loft to a point: bad section".into()))?.oriented(above);
-    Ok(crate::smlib_sweeps::pieces([&base]))
+    Ok(crate::sweeps::pieces([&base]))
 }
 
 /// [`loft_to_point`] following one or two guide `rails` (polylines from the loop to the apex),
@@ -273,7 +273,7 @@ pub fn loft_to_point_with_rails(plane: &Plane, lp: &Loop2, apex: Vec3, rails: &[
     }
     let above = apex_above(plane, apex)?;
     let base = crate::numbered::number_loops([lp]).pop().ok_or_else(|| KernelError::Invalid("loft to a point: bad section".into()))?.oriented(above);
-    crate::smlib_sweeps::loft_to_point_with_rails(plane, &crate::smlib_sweeps::pieces([&base]), apex, rails, fit)
+    crate::sweeps::loft_to_point_with_rails(plane, &crate::sweeps::pieces([&base]), apex, rails, fit)
 }
 
 #[cfg(test)]

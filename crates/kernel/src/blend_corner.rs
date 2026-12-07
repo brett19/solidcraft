@@ -1,4 +1,4 @@
-//! Fillets with a radius per edge. SMLib rounds every picked edge at its own radius in one
+//! Fillets with a radius per edge. scx rounds every picked edge at its own radius in one
 //! blend, with the corners where the rounds meet: an end in the face beyond, two rounds trimming
 //! each other, or a corner patch where three meet.
 //!
@@ -7,7 +7,7 @@
 //! the mitre gone. A body made by constant-radius rounds keeps what they were made on and which
 //! edges they rounded at which radius ([`Rounds`]); a later round reaching such a corner
 //! ([`later_corners`]) blends the earlier rounds' edges, from the earliest of the rounds that
-//! meet there on, with the new edges in one SMLib blend of the body before them, and the result's
+//! meet there on, with the new edges in one scx blend of the body before them, and the result's
 //! history is put over the body the later round was given ([`rebase`]): an earlier round's face
 //! is that face, trimmed anew; the corner patch, and every face the new edges make, is the later
 //! round's. The mitre's seam is no edge to round on its own: picked (a tangent chain reaches it
@@ -450,7 +450,7 @@ pub fn fillet_radii(body: &Body, edges: &[(Vec3, f64)]) -> Result<Body> {
         return Err(KernelError::Invalid("fillet size must be positive".into()));
     }
     let (points, radii): (Vec<Vec3>, Vec<f64>) = edges.iter().copied().unzip();
-    crate::blend_smlib::fillet_each(body, &points, &radii, crate::FilletTurn::Mitre)
+    crate::scx::ops::blend::fillet_each(body, &points, &radii, crate::FilletTurn::Mitre)
 }
 
 #[cfg(test)]
@@ -680,7 +680,7 @@ mod tests {
         assert!(r.validity().is_empty(), "{:?}", r.validity());
         assert!((vol(&r) - sphere).abs() < 1e-11 * sphere, "{} vs {sphere}", vol(&r));
         assert!(kink(&r) < 0.01);
-        // Different radii: SMLib's setback corner (SmBlendSetback.h). Each round runs whole up to
+        // Different radii: the kernel's setback corner. Each round runs whole up to
         // its section square to its edge at its setback, the owner's rule's (at least 1.5 r, more
         // where the rails beside it cross later, scaled to the least at which the corner's G1 fill
         // is certified convex), and the hole between the three sections is filled by the setback
@@ -880,14 +880,14 @@ mod tests {
 
         // 1. Fillet1 = Mitre, then Fillet2..4 = Auto: Corner B stays Mitred and every step matches
         //    its exact closed-form volume and face count.
-        let f1 = crate::blend_smlib::fillet(&block, &top_edges, r, crate::FilletTurn::Mitre).unwrap();
+        let f1 = crate::scx::ops::blend::fillet(&block, &top_edges, r, crate::FilletTurn::Mitre).unwrap();
         assert_eq!(f1.face_count(), 14);
         assert!((vol(&f1) - (6750.0 - dv_loop_mitre)).abs() < 1e-6);
         assert!(has_face_at(&f1, top_mitre_pt) && !has_face_at(&f1, top_swept_pt));
 
         let mut cur = f1.clone();
         for (step, &edge) in [corner_c, corner_d, corner_a].iter().enumerate() {
-            cur = crate::blend_smlib::fillet(&cur, &[edge], r, crate::FilletTurn::Auto).unwrap();
+            cur = crate::scx::ops::blend::fillet(&cur, &[edge], r, crate::FilletTurn::Auto).unwrap();
             let k = (step + 1) as f64;
             let want = 6750.0 - dv_loop_mitre - k * dv_vert_top;
             assert!(cur.validity().is_empty(), "step {}: {:?}", step + 2, cur.validity());
@@ -898,14 +898,14 @@ mod tests {
         }
 
         // 2. Reverse direction: Fillet1 = Auto (Swept Corner B), then Fillet2..4 = Mitre.
-        let g1 = crate::blend_smlib::fillet(&block, &top_edges, r, crate::FilletTurn::Auto).unwrap();
+        let g1 = crate::scx::ops::blend::fillet(&block, &top_edges, r, crate::FilletTurn::Auto).unwrap();
         assert_eq!(g1.face_count(), 15);
         assert!((vol(&g1) - (6750.0 - dv_loop_swept)).abs() < 1e-6);
         assert!(has_face_at(&g1, top_swept_pt) && !has_face_at(&g1, top_mitre_pt));
 
         let mut cur = g1;
         for (step, &edge) in [corner_c, corner_d, corner_a].iter().enumerate() {
-            cur = crate::blend_smlib::fillet(&cur, &[edge], r, crate::FilletTurn::Mitre).unwrap();
+            cur = crate::scx::ops::blend::fillet(&cur, &[edge], r, crate::FilletTurn::Mitre).unwrap();
             let k = (step + 1) as f64;
             let want = 6750.0 - dv_loop_swept - k * dv_vert_top;
             assert!(cur.validity().is_empty(), "rev step {}: {:?}", step + 2, cur.validity());
@@ -919,7 +919,7 @@ mod tests {
         //    plus the bottom loop (exact closed-form volume, 24 faces).
         let mut h2_picks = vec![corner_c];
         h2_picks.extend_from_slice(&bot_edges);
-        let h2 = crate::blend_smlib::fillet(&f1, &h2_picks, r, crate::FilletTurn::Auto).unwrap();
+        let h2 = crate::scx::ops::blend::fillet(&f1, &h2_picks, r, crate::FilletTurn::Auto).unwrap();
         let want_h2 = 6750.0 - dv_loop_mitre - dv_loop_swept - dv_vert_both;
         assert!(h2.validity().is_empty(), "{:?}", h2.validity());
         assert!(h2.history().is_some(), "h2 must keep rebased history over f1");
@@ -934,20 +934,20 @@ mod tests {
         let bx = box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
         let bx_top = [Vec3::new(15.0, 0.0, 10.0), Vec3::new(30.0, 10.0, 10.0), Vec3::new(15.0, 20.0, 10.0), Vec3::new(0.0, 10.0, 10.0)];
         let (v1, v2, v3, v4) = (Vec3::new(30.0, 0.0, 5.0), Vec3::new(30.0, 20.0, 5.0), Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 20.0, 5.0));
-        let s1 = crate::blend_smlib::fillet(&bx, &bx_top, 2.0, crate::FilletTurn::Mitre).unwrap();
-        let s2 = crate::blend_smlib::fillet(&s1, &[v1], 3.0, crate::FilletTurn::Auto).unwrap();
+        let s1 = crate::scx::ops::blend::fillet(&bx, &bx_top, 2.0, crate::FilletTurn::Mitre).unwrap();
+        let s2 = crate::scx::ops::blend::fillet(&s1, &[v1], 3.0, crate::FilletTurn::Auto).unwrap();
         assert!(s2.validity().is_empty() && s2.history().is_some());
         assert_eq!(s2.face_count(), 17);
-        let s3 = crate::blend_smlib::fillet(&s2, &[v2], 3.0, crate::FilletTurn::Auto).unwrap();
+        let s3 = crate::scx::ops::blend::fillet(&s2, &[v2], 3.0, crate::FilletTurn::Auto).unwrap();
         assert!(s3.validity().is_empty() && s3.history().is_some());
         assert_eq!(s3.face_count(), 24);
-        let s4 = crate::blend_smlib::fillet(&s3, &[v3, v4], 2.0, crate::FilletTurn::Auto).unwrap();
+        let s4 = crate::scx::ops::blend::fillet(&s3, &[v3, v4], 2.0, crate::FilletTurn::Auto).unwrap();
         assert!(s4.validity().is_empty() && s4.history().is_some());
         assert_eq!(s4.face_count(), 28);
         assert!(kink(&s4) < 0.01);
         let mut bx_all: Vec<Vec3> = bx_top.to_vec();
         bx_all.extend([v1, v2, v3, v4]);
-        let bx_oracle = crate::blend_smlib::fillet_each(&bx, &bx_all, &[2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 2.0, 2.0], crate::FilletTurn::Mitre).unwrap();
+        let bx_oracle = crate::scx::ops::blend::fillet_each(&bx, &bx_all, &[2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 2.0, 2.0], crate::FilletTurn::Mitre).unwrap();
         assert_eq!(s4.face_count(), bx_oracle.face_count());
         assert!((vol(&s4) - vol(&bx_oracle)).abs() < 1e-6, "{} vs {}", vol(&s4), vol(&bx_oracle));
     }

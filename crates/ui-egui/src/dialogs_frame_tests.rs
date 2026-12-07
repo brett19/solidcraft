@@ -174,7 +174,7 @@ fn a_whole_sketch_section_stays_whole_through_an_edit() {
     let c = apply_commands(&app, &e).unwrap();
     assert!(c[0].1["params"].get("profiles").is_none(), "{}", c[0].1);
     run_all(&mut app, c);
-    // To the accuracy SMLib measures at (1e-4 relative, the finest it takes: kernel
+    // To the accuracy the kernel measures at (1e-4 relative, the finest it takes: kernel
     // `measure::ACCURACY`); the ring's exact π (20² − 17²) 600 = 209230.07 mm³ came out
     // 209229.86 before the turn and 209230.43 after it. The filled circle would be 3.6 times it.
     let after = volume(&mut app);

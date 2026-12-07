@@ -960,7 +960,7 @@ fn resolve_uncached(
             let name = st.bodies.get(bi).map(|b| b.name.clone()).unwrap_or_else(|| body.clone());
             source = LinkSource::OnSurface { sketch: *sketch, curve: curve.clone(), body: name, at: q };
             match st.bodies.get(bi).filter(|b| !b.body.is_mesh()) {
-                // A solid's face: SMLib's projection of the sketch curve itself.
+                // A solid's face: the kernel's projection of the sketch curve itself.
                 Some(target) => {
                     let segs = ss.sketch.exact_segs(ci).unwrap_or_else(|| ss.sketch.segs(ci));
                     (wires, exact) = projected_wires(target, q, ss, &segs, plane.normal(), size)?;
@@ -974,7 +974,7 @@ fn resolve_uncached(
             Vec::new()
         }
         LinkSource::Intersection { a, b } => {
-            // Where the bodies, faces or other sketches' curves meet, as the edges SMLib's imprint
+            // Where the bodies, faces or other sketches' curves meet, as the edges the kernel's imprint
             // of one by the other makes: each its exact record curve, its points at the display
             // tolerance.
             for (pts, curves) in crate::project3d::meeting(st, a, b)? {
@@ -1241,7 +1241,7 @@ fn edge_section(body: &crate::ModelBody, e: usize, plane: &Plane) -> Result<Edge
 }
 
 /// The sketch segments `segs` of `ss` projected along the sketch normal `normal` (turned toward
-/// the face) onto the face of `target` at `at`: SMLib's projection, the side of the face the
+/// the face) onto the face of `target` at `at`: the kernel's projection, the side of the face the
 /// projection meets first ([`first_hits`]), the pieces that meet end to end joined into one wire
 /// each, every wire its points (for display) and its exact curves.
 fn projected_wires(
@@ -1259,7 +1259,7 @@ fn projected_wires(
 }
 
 /// Of the curves a parallel projection along `toward` made on a face of `target`, the ones the
-/// projection meets first: SMLib gives every curve where the projecting lines cross the face
+/// projection meets first: the kernel gives every curve where the projecting lines cross the face
 /// (both sides of a sphere), and a projection onto a surface is where they first hit it. A curve
 /// is kept when the first hit along the line through its middle, on the body's mesh, is the
 /// curve itself (within the mesh's chord tolerance, a few times over), not a point of the body
@@ -1810,7 +1810,7 @@ fn projected_edges_owned(body: &crate::ModelBody, mesh: &Mesh, plane: &Plane, ed
 /// Edge `e`'s exact pieces `g` with their outer ends on the edge's vertices, where they lie
 /// within the edge's and the reading's tolerance of them. An edge's curve need only pass within
 /// its tolerance of its vertices, and an arc is read off a NURBS within the planar-edge
-/// tolerance: one SMLib made (a shell's offset corner) ended 2e-6 mm from the line it meets, and
+/// tolerance: one the old kernel made before the port to scx (a shell's offset corner) ended 2e-6 mm from the line it meets, and
 /// the two ends, not taken for one point, left the loop open, so an offset of one curve found
 /// no chain to follow. The vertex is the point both edges share.
 fn at_vertices(body: &crate::ModelBody, plane: &Plane, e: usize, g: &mut [LinkGeom]) {

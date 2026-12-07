@@ -68,3 +68,5 @@ solidcore and fixing the tests. **Origin** says whether the bug was already on m
 | surface extend | one pick grew the face across a crease | port | crease rule restored | 1 |
 | offset curve | the offset chopped into 3 pieces at the face boundary (fit tolerance not allowed for) | **pre-existing** | allowance added (`inside_within`) | 1 |
 | split by plane | halves lost imported face sources | port | operand roles carried | 1 |
+| drawing-standards sufficiency (xtask) | never found exact bounds: checked `measured_by == "smlib"`, but the kernel now reports `"scx"` | port | checks `"scx"` | — |
+| engine tests (profiler) | test runs leave Chrome-trace files named after hostile parameter strings (`w = w`, `a = = 3`, 57 MB) in `crates/engine/` while `a_step_import_reports_its_profile…` has the global profiler on | unknown | open: files removed; a test or command writes its profile to a path taken from a parameter | — |

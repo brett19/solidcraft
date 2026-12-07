@@ -1,6 +1,6 @@
 //! Booleans of a body with a closed triangle mesh: the mesh becomes a polyhedral solid (each
 //! run of coplanar triangles joined across their shared edges one planar face, sewn), which
-//! SMLib's boolean takes with the body as it is. The result's history is over the body and the
+//! scx's boolean takes with the body as it is. The result's history is over the body and the
 //! mesh, the mesh's faces being its triangles.
 
 use solidcraft_geom::prelude::*;

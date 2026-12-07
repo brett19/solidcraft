@@ -621,7 +621,7 @@ fn spread(s: f64, d: f64) -> f64 {
 
 /// Across the tangency: a ball's centre stepped through the roll's outside face, where its fold
 /// comes to touch that face, is cut each time as the closed form says. (A step 1e-4 past the
-/// face SMLib's own boolean refuses; 2e-4 and 1e-3 past it are read within 1.5e-5 of the cut,
+/// face the old kernel's own boolean refused; 2e-4 and 1e-3 past it are read within 1.5e-5 of the cut,
 /// short of this test's 1e-5: the curve through the fold's points guesses its ends' tangents.)
 #[test]
 fn a_ball_stepped_through_a_rolls_face_is_cut_alike_either_side() {
@@ -1219,7 +1219,7 @@ fn cut_past_a_walls_end(gap: f64, z0: f64, z1: f64) {
 
 /// A notch down through a wall's top, from x 70 to the next wall's inside face, past the wall's
 /// end where one flange feature closed their corner with the rule's gap: the wall loses it to its
-/// end. At gaps 0.25 and 0.4 its reading failed in the kernel ("SMLib failed (status 1001)").
+/// end. At gaps 0.25 and 0.4 its reading failed in the kernel ("failed (status 1001)").
 /// By hand (see `corner_volume`), z 15..35: at g 0.25, c = 1.1767767, the sheet holds
 /// 9204 + 33 · 197.6464466 + 147π = 16188.1469 and the notch is 48.8232233 x 20 = 976.4645,
 /// leaving 15211.6824 mm³; at g 0.4, c = 1.2828427, 16181.1465 less 48.7171573 x 20 = 974.3431,
@@ -2076,7 +2076,7 @@ fn slots_cut_from_a_plane_a_hair_off_square_go_through_the_wall_as_from_a_square
 
 /// #23744: an R8 corner round whose arc runs tangent a hair inside the plate's edge leaves a step
 /// that short along the edge. Where the step was shorter than half the sewn body's tolerance
-/// (1.2e-4 mm here, so from about 2e-5 to 6e-5 mm), SMLib's check refused the cut; a plain solid
+/// (1.2e-4 mm here, so from about 2e-5 to 6e-5 mm), the old kernel's check refused the cut; a plain solid
 /// plate took it. The corner is rounded at every offset, and the body takes a later hole.
 #[test]
 fn a_corner_round_tangent_a_hair_inside_the_edge_cuts_and_takes_a_later_hole() {

@@ -529,7 +529,7 @@ mod tests {
         }
     }
 
-    /// An outside lip on a shelled cylinder of radius 40 (#20625) left a body SMLib's check
+    /// An outside lip on a shelled cylinder of radius 40 (#20625) left a body the old kernel's check
     /// refused ("Edge endpoints within face domain"), so the next join failed. The join under
     /// the floor builds and adds its 20 × 10 × 1.
     #[test]

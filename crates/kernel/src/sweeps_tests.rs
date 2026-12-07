@@ -1,4 +1,4 @@
-//! The sweeps of profile pieces ([`crate::smlib_sweeps`]): analytic volumes, and the history and
+//! The sweeps of profile pieces ([`crate::sweeps`]): analytic volumes, and the history and
 //! construction sources the builders' vocabulary gives each face.
 
 use solidcraft_geom::prelude::*;
@@ -10,7 +10,7 @@ use crate::FaceSource;
 use crate::body::Body;
 use crate::history::{FaceOrigin, History};
 use crate::numbered::number_regions;
-use crate::smlib_sweeps::{self, Draft, Piece};
+use crate::sweeps::{self, Draft, Piece};
 
 fn region(outer: Loop2) -> Region2 {
     Region2 { outer, holes: Vec::new() }
@@ -18,7 +18,7 @@ fn region(outer: Loop2) -> Region2 {
 
 fn pieces_of(r: &Region2) -> Vec<Piece> {
     let n = number_regions(std::slice::from_ref(r)).pop().unwrap().oriented();
-    smlib_sweeps::pieces(n.loops())
+    sweeps::pieces(n.loops())
 }
 
 /// Measured on the body's mesh: curved faces come out within about 1e-3.
@@ -49,7 +49,7 @@ fn cap(end: bool) -> String {
 #[test]
 fn an_extrusion_names_its_caps_and_walls_and_keeps_their_sources() {
     let r = region(Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 6.0), Vec2::new(0.0, 6.0)]));
-    let b = smlib_sweeps::extrude(&Plane::XY, &pieces_of(&r), Some(&r), 2.0, 5.0, 1.0, None).unwrap();
+    let b = sweeps::extrude(&Plane::XY, &pieces_of(&r), Some(&r), 2.0, 5.0, 1.0, None).unwrap();
     close(volume(&b), 300.0, 1e-9, "prism");
     let mut want = vec![cap(false), cap(true), profile(0), profile(1), profile(2), profile(3)];
     want.sort();
@@ -61,7 +61,7 @@ fn an_extrusion_names_its_caps_and_walls_and_keeps_their_sources() {
     // A drafted disc: a frustum, its wall the circle's.
     let disc = region(Loop2::circle(Vec2::ZERO, 5.0));
     let taper = -5f64.to_radians();
-    let b = smlib_sweeps::extrude(
+    let b = sweeps::extrude(
         &Plane::XY,
         &pieces_of(&disc),
         Some(&disc),
@@ -83,7 +83,7 @@ fn a_screw_whose_turns_overlap_names_every_trimmed_wall_by_its_profile_segment()
     // trimmed by their neighbours: each keeps the segment it comes from, and no wall is generated.
     let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
     let section = region(Loop2::polygon(&[Vec2::new(8.0, -0.3), Vec2::new(8.0, 0.3), Vec2::new(6.0, 0.85), Vec2::new(6.0, -0.85)]));
-    let b = smlib_sweeps::screw(&xz, &pieces_of(&section), Vec3::ZERO, Vec3::Z, 1.6, 8.0).unwrap();
+    let b = sweeps::screw(&xz, &pieces_of(&section), Vec3::ZERO, Vec3::Z, 1.6, 8.0).unwrap();
     let mut want = vec![cap(false), cap(true)];
     want.extend((0..4).map(profile));
     want.sort();
@@ -112,7 +112,7 @@ fn an_extrusion_of_one_curve_drawn_in_many_pieces_names_every_piece_on_its_wall(
     let ellipse = region(Loop2 { segs });
     let mut pieces = pieces_of(&ellipse);
     pieces.iter_mut().skip(1).for_each(|x| x.joins_previous = true);
-    let body = smlib_sweeps::extrude(&Plane::XY, &pieces, Some(&ellipse), 0.0, 3.0, 1.0, None).unwrap();
+    let body = sweeps::extrude(&Plane::XY, &pieces, Some(&ellipse), 0.0, 3.0, 1.0, None).unwrap();
     let every = format!("{:?}", (0..n).map(|segment| FaceOrigin::Profile { segment }).collect::<Vec<_>>());
     let mut want = vec![cap(false), cap(true), every];
     want.sort();
@@ -129,12 +129,12 @@ fn a_revolution_names_its_walls_by_segment_and_skips_the_axis() {
         ],
     };
     let r = region(half);
-    let b = smlib_sweeps::revolve(&Plane::XY, &pieces_of(&r), Vec3::ZERO, Vec3::Y, TAU, false).unwrap();
+    let b = sweeps::revolve(&Plane::XY, &pieces_of(&r), Vec3::ZERO, Vec3::Y, TAU, false).unwrap();
     close(volume(&b), 4.0 / 3.0 * PI * 125.0, 1e-3, "sphere (measured on a mesh)");
     assert!(origins(&b).iter().all(|o| *o == profile(1)), "{:?}", origins(&b));
     // A quarter turn of a square off the axis: two caps and four walls.
     let sq = region(Loop2::polygon(&[Vec2::new(6.0, 0.0), Vec2::new(8.0, 0.0), Vec2::new(8.0, 2.0), Vec2::new(6.0, 2.0)]));
-    let b = smlib_sweeps::revolve(&Plane::XY, &pieces_of(&sq), Vec3::ZERO, Vec3::Y, PI / 2.0, false).unwrap();
+    let b = sweeps::revolve(&Plane::XY, &pieces_of(&sq), Vec3::ZERO, Vec3::Y, PI / 2.0, false).unwrap();
     close(volume(&b), PI / 2.0 * 7.0 * 4.0, 1e-3, "quarter ring");
     let mut want = vec![cap(false), cap(true), profile(0), profile(1), profile(2), profile(3)];
     want.sort();
@@ -166,7 +166,7 @@ fn a_loft_and_a_screw_sweep_name_their_ends() {
     // A 0.4 mm square tooth at radius 4 in the xz plane, three turns of pitch 1 about z.
     let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
     let tooth = region(Loop2::polygon(&[Vec2::new(4.0, 0.0), Vec2::new(4.4, 0.0), Vec2::new(4.4, 0.4), Vec2::new(4.0, 0.4)]));
-    let b = smlib_sweeps::screw(&xz, &pieces_of(&tooth), Vec3::ZERO, Vec3::Z, 1.0, 3.0).unwrap();
+    let b = sweeps::screw(&xz, &pieces_of(&tooth), Vec3::ZERO, Vec3::Z, 1.0, 3.0).unwrap();
     close(volume(&b), 0.16 * TAU * 4.2 * 3.0, 1e-3, "screw");
     let o = origins(&b);
     assert!(o.contains(&cap(false)) && o.contains(&cap(true)), "{o:?}");
@@ -178,7 +178,7 @@ fn a_sweep_keeps_a_profile_off_its_path_where_it_lies() {
     let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
     let disc = region(Loop2::circle(Vec2::new(5.0, 0.0), 2.0));
     let path = [crate::PathSeg::Arc { a: Vec3::ZERO, center: Vec3::new(-20.0, 0.0, 0.0), axis: -Vec3::Y, angle: PI / 2.0 }];
-    let b = smlib_sweeps::sweep(&plane, &pieces_of(&disc), &path, false).unwrap();
+    let b = sweeps::sweep(&plane, &pieces_of(&disc), &path, false).unwrap();
     close(volume(&b), PI * 4.0 * (PI / 2.0 * 25.0), 1e-3, "bent tube");
 }
 
@@ -194,7 +194,7 @@ fn a_sweep_twists_scales_and_follows_rails_through_stations() {
     // Turning about the section's centre keeps its area: V = 100 * 40, the caps and the four
     // walls named.
     let ctl = crate::SweepControl { twist: PI / 2.0, ..Default::default() };
-    let b = smlib_sweeps::sweep_controlled(&Plane::XY, &numbered(&square), &up, &ctl).unwrap();
+    let b = sweeps::sweep_controlled(&Plane::XY, &numbered(&square), &up, &ctl).unwrap();
     close(volume(&b), 4000.0, 1e-3, "twisted square");
     let o = origins(&b);
     assert!(o.contains(&cap(false)) && o.contains(&cap(true)) && (0..4).all(|k| o.contains(&profile(k))), "{o:?}");
@@ -203,11 +203,11 @@ fn a_sweep_twists_scales_and_follows_rails_through_stations() {
     let frustum = |h: f64| h / 3.0 * PI * (25.0 + 100.0 + 50.0);
     let short = [crate::PathSeg::Line { a: Vec3::ZERO, b: Vec3::new(0.0, 0.0, 30.0) }];
     let ctl = crate::SweepControl { scale: 2.0, ..Default::default() };
-    close(volume(&smlib_sweeps::sweep_controlled(&Plane::XY, &numbered(&disc), &short, &ctl).unwrap()), frustum(30.0), 1e-3, "end scale");
+    close(volume(&sweeps::sweep_controlled(&Plane::XY, &numbered(&disc), &short, &ctl).unwrap()), frustum(30.0), 1e-3, "end scale");
     let rails = [vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 30.0)], vec![Vec3::new(-5.0, 0.0, 0.0), Vec3::new(-10.0, 0.0, 30.0)]];
     for n in 1..=2 {
         let ctl = crate::SweepControl { rails: rails[..n].to_vec(), ..Default::default() };
-        close(volume(&smlib_sweeps::sweep_controlled(&Plane::XY, &numbered(&disc), &short, &ctl).unwrap()), frustum(30.0), 1e-3, "rails");
+        close(volume(&sweeps::sweep_controlled(&Plane::XY, &numbered(&disc), &short, &ctl).unwrap()), frustum(30.0), 1e-3, "rails");
     }
 }
 
@@ -223,7 +223,7 @@ fn a_sweep_round_a_corner_meets_in_a_mitre_and_names_every_wall() {
         crate::PathSeg::Line { a: Vec3::ZERO, b: Vec3::new(0.0, 0.0, 30.0) },
         crate::PathSeg::Line { a: Vec3::new(0.0, 0.0, 30.0), b: Vec3::new(40.0, 0.0, 30.0) },
     ];
-    let b = smlib_sweeps::sweep(&Plane::XY, &pieces_of(&bar_section()), &path, false).unwrap();
+    let b = sweeps::sweep(&Plane::XY, &pieces_of(&bar_section()), &path, false).unwrap();
     close(volume(&b), 2800.0, 1e-9, "mitred bar");
     // Each leg's four walls (the side walls in the bend's plane are one face round the corner,
     // flat as they are) from the four segments; the start and the end cap.
@@ -252,7 +252,7 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
     path.push(crate::PathSeg::Line { a: c[0], b: start });
     let plane = Plane { origin: start, x: Vec3::X, y: Vec3::Z };
     let sq = region(Loop2::polygon(&[Vec2::new(-2.0, -1.0), Vec2::new(2.0, -1.0), Vec2::new(2.0, 1.0), Vec2::new(-2.0, 1.0)]));
-    let b = smlib_sweeps::sweep(&plane, &pieces_of(&sq), &path, false).unwrap();
+    let b = sweeps::sweep(&plane, &pieces_of(&sq), &path, false).unwrap();
     close(volume(&b), 8.0 * 160.0, 1e-9, "square frame");
     let o = origins(&b);
     assert!(o.iter().all(|x| x.contains("Profile")), "no caps round a closed path: {o:?}");
@@ -321,7 +321,7 @@ fn a_drafted_extrusion_stands_on_a_straight_foot() {
     // the prism 100 and the frustum from 10 to 10 + 2 x 10 tan 5 over 9.
     let sq = region(Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)]));
     let taper = 5f64.to_radians();
-    let b = smlib_sweeps::extrude(
+    let b = sweeps::extrude(
         &Plane::XY,
         &pieces_of(&sq),
         Some(&sq),
@@ -374,17 +374,17 @@ fn a_twisted_sweep_round_a_closed_path_joins_its_ends() {
         crate::PathSeg::Arc { a: -a, center: Vec3::ZERO, axis: Vec3::Z, angle: PI },
     ];
     let ctl = crate::SweepControl { twist: PI / 2.0, ..Default::default() };
-    let b = smlib_sweeps::sweep_controlled(&xz, &numbered(&square), &round, &ctl).unwrap();
+    let b = sweeps::sweep_controlled(&xz, &numbered(&square), &round, &ctl).unwrap();
     close(volume(&b), 64.0 * TAU * 30.0, 1e-3, "twisted ring");
     assert!(origins(&b).iter().all(|o| o.contains("Profile")), "{:?}", origins(&b));
     // A twist that does not bring the square back onto itself cannot close.
     let ctl = crate::SweepControl { twist: PI / 3.0, ..Default::default() };
-    assert!(smlib_sweeps::sweep_controlled(&xz, &numbered(&square), &round, &ctl).is_err());
+    assert!(sweeps::sweep_controlled(&xz, &numbered(&square), &round, &ctl).is_err());
 }
 
 /// Turning with the path, a profile keeps its angle to the path all the way, so one whose
 /// plane holds the path's direction where it starts sweeps no volume, round a circle in its own
-/// plane or with a twist: SMLib can only make a flat solid, and the refusal says why. The same
+/// plane or with a twist: it can only make a flat solid, and the refusal says why. The same
 /// square across the path sweeps A L (an 8 x 8 square round a circle of radius 30).
 #[test]
 fn a_profile_lying_along_the_path_is_refused_when_it_turns_with_it() {
@@ -397,15 +397,15 @@ fn a_profile_lying_along_the_path_is_refused_when_it_turns_with_it() {
         crate::PathSeg::Arc { a: -a, center: Vec3::ZERO, axis: Vec3::Y, angle: PI },
     ];
     let along = |e: crate::KernelError| assert!(e.to_string().contains("the profile lies along the path"), "{e}");
-    along(smlib_sweeps::sweep(&xz, &pieces_of(&square), &flat, false).unwrap_err());
+    along(sweeps::sweep(&xz, &pieces_of(&square), &flat, false).unwrap_err());
     let ctl = crate::SweepControl { twist: PI / 2.0, ..Default::default() };
-    along(smlib_sweeps::sweep_controlled(&xz, &numbered(&square), &flat, &ctl).unwrap_err());
+    along(sweeps::sweep_controlled(&xz, &numbered(&square), &flat, &ctl).unwrap_err());
     // Round the Z axis the path crosses the square's plane square to it.
     let round = [
         crate::PathSeg::Arc { a, center: Vec3::ZERO, axis: Vec3::Z, angle: PI },
         crate::PathSeg::Arc { a: -a, center: Vec3::ZERO, axis: Vec3::Z, angle: PI },
     ];
-    close(volume(&smlib_sweeps::sweep(&xz, &pieces_of(&square), &round, false).unwrap()), 64.0 * TAU * 30.0, 1e-3, "ring");
+    close(volume(&sweeps::sweep(&xz, &pieces_of(&square), &round, false).unwrap()), 64.0 * TAU * 30.0, 1e-3, "ring");
 }
 
 /// A profile whose plane holds the path's direction at the start but that sits off the path still
@@ -424,12 +424,12 @@ fn a_profile_off_the_path_in_a_plane_holding_its_direction_still_sweeps() {
         crate::PathSeg::Arc { a: -a, center: Vec3::ZERO, axis: Vec3::Z, angle: PI },
     ];
     let want = 88.0 * PI;
-    close(volume(&smlib_sweeps::sweep(&yz, &pieces_of(&rect), &round, false).unwrap()), want, 1e-3, "ring");
+    close(volume(&sweeps::sweep(&yz, &pieces_of(&rect), &round, false).unwrap()), want, 1e-3, "ring");
     // A rectangle a thousandth off the path (its corner at local 0.001, 0.001) is off it too: its
     // points turn at radius sqrt(30^2 + y^2), so V = 2 pi h (b^2 - a^2) / 2 with h = 2, a = 0.001
     // and b = 2.001, which is 8.008 pi.
     let near = region(Loop2::polygon(&[Vec2::new(0.001, 0.001), Vec2::new(2.001, 0.001), Vec2::new(2.001, 2.001), Vec2::new(0.001, 2.001)]));
-    close(volume(&smlib_sweeps::sweep(&yz, &pieces_of(&near), &round, false).unwrap()), 8.008 * PI, 1e-3, "near ring");
+    close(volume(&sweeps::sweep(&yz, &pieces_of(&near), &round, false).unwrap()), 8.008 * PI, 1e-3, "near ring");
 }
 
 #[test]
@@ -439,12 +439,12 @@ fn a_sweep_follows_a_free_form_path_as_a_curve() {
     let seg = Seg2::Cubic { p0: Vec2::new(0.0, 0.0), p1: Vec2::new(0.0, 20.0), p2: Vec2::new(20.0, 20.0), p3: Vec2::new(20.0, 40.0) };
     let path = [crate::PathSeg::Curve { plane: xz, seg }];
     let sq = region(Loop2::polygon(&[Vec2::new(-2.0, -2.0), Vec2::new(2.0, -2.0), Vec2::new(2.0, 2.0), Vec2::new(-2.0, 2.0)]));
-    let b = smlib_sweeps::sweep(&Plane::XY, &pieces_of(&sq), &path, false).unwrap();
+    let b = sweeps::sweep(&Plane::XY, &pieces_of(&sq), &path, false).unwrap();
     close(volume(&b), 16.0 * 46.220575543, 1e-3, "square along a Bézier");
     assert_eq!(b.face_count(), 6, "four smooth walls and two caps");
     // Twisted along it, through stations placed by length along the curve: the area is kept.
     let ctl = crate::SweepControl { twist: PI / 2.0, ..Default::default() };
-    let b = smlib_sweeps::sweep_controlled(&Plane::XY, &numbered(&sq), &path, &ctl).unwrap();
+    let b = sweeps::sweep_controlled(&Plane::XY, &numbered(&sq), &path, &ctl).unwrap();
     close(volume(&b), 16.0 * 46.220575543, 1e-3, "twisted square along a Bézier");
 }
 
@@ -528,18 +528,18 @@ fn a_sweep_follows_the_whole_path_from_a_profile_drawn_part_way_along_it() {
         let turn = |v: Vec3| v * a.cos() + k.cross(v) * a.sin() + k * (k.dot(v) * (1.0 - a.cos()));
         Plane { origin: c + turn(pl.origin - c), x: turn(pl.x), y: turn(pl.y) }
     };
-    let want = smlib_sweeps::sweep(&at(-15.0), &tri, &path, false).unwrap();
+    let want = sweeps::sweep(&at(-15.0), &tri, &path, false).unwrap();
     let want_box = want.exact_bounds().unwrap();
     for (what, plane) in [("half way up the line", at(0.0)), ("half way round the arc", mid_arc)] {
-        let got = smlib_sweeps::sweep(&plane, &tri, &path, false).unwrap();
+        let got = sweeps::sweep(&plane, &tri, &path, false).unwrap();
         close(volume(&got), volume(&want), 1e-6, what);
         let b = got.exact_bounds().unwrap();
         assert!(b.min.dist(want_box.min) < 1e-6 && b.max.dist(want_box.max) < 1e-6, "{what}: {b:?} vs {want_box:?}");
     }
     // Moving without turning (along the line: the arc ends along the profile's plane), the
     // profile half way up is carried straight back to the start.
-    let want = smlib_sweeps::sweep(&at(-15.0), &tri, &path[..1], true).unwrap().exact_bounds().unwrap();
-    let b = smlib_sweeps::sweep(&at(0.0), &tri, &path[..1], true).unwrap().exact_bounds().unwrap();
+    let want = sweeps::sweep(&at(-15.0), &tri, &path[..1], true).unwrap().exact_bounds().unwrap();
+    let b = sweeps::sweep(&at(0.0), &tri, &path[..1], true).unwrap().exact_bounds().unwrap();
     assert!(b.min.dist(want.min) < 1e-6 && b.max.dist(want.max) < 1e-6, "moved only: {b:?} vs {want:?}");
 }
 
@@ -557,7 +557,7 @@ fn a_profile_beside_the_path_travels_beside_it() {
     // arc a point (a, 5) from its centre (a from -7 to -3) turns to (a cos t + 5 sin t, 5 cos t -
     // a sin t): x reaches -15 + 5, y at most 15 + sqrt(7^2 + 5^2).
     let beside = Plane { origin: Vec3::new(-10.0, 0.0, 0.0), x: -Vec3::Y, y: Vec3::Z };
-    let b = smlib_sweeps::sweep(&beside, &tri, &path, false).unwrap().exact_bounds().unwrap();
+    let b = sweeps::sweep(&beside, &tri, &path, false).unwrap().exact_bounds().unwrap();
     let (min, max) = (Vec3::new(-22.0, -10.0, 0.0), Vec3::new(-10.0, 15.0 + 74f64.sqrt(), 4.0));
     assert!(b.min.dist(min) < 1e-3 && b.max.dist(max) < 1e-3, "beside the path: {b:?} vs {min:?}..{max:?}");
 }
@@ -576,8 +576,8 @@ fn a_controlled_sweep_takes_a_profile_drawn_part_way_along_its_path_as_its_start
     let twist = crate::SweepControl { twist: PI / 3.0, ..Default::default() };
     let scale = crate::SweepControl { scale: 1.5, ..Default::default() };
     for (what, path, ctl) in [("twisted", &smooth[..], &twist), ("scaled", &smooth[..], &scale), ("scaled round a corner", &cornered[..], &scale)] {
-        let want = smlib_sweeps::sweep_controlled(&at(-15.0), &tri, path, ctl).unwrap();
-        let got = smlib_sweeps::sweep_controlled(&at(0.0), &tri, path, ctl).unwrap();
+        let want = sweeps::sweep_controlled(&at(-15.0), &tri, path, ctl).unwrap();
+        let got = sweeps::sweep_controlled(&at(0.0), &tri, path, ctl).unwrap();
         close(volume(&got), volume(&want), 1e-6, what);
         let (b, w) = (got.exact_bounds().unwrap(), want.exact_bounds().unwrap());
         assert!(b.min.dist(w.min) < 1e-6 && b.max.dist(w.max) < 1e-6, "{what}: {b:?} vs {w:?}");
@@ -601,9 +601,9 @@ fn a_sweep_run_that_curls_back_behind_its_mitre_keeps_its_end() {
     ];
     let want = 2.25 * (30.0 + 10.0 * PI);
     let (min, max) = (Vec3::new(-8.75, 0.0, -0.75), Vec3::new(12.75, 28.75, 0.75));
-    let plain = smlib_sweeps::sweep(&start_plane, &pieces_of(&square), &path, false).unwrap();
+    let plain = sweeps::sweep(&start_plane, &pieces_of(&square), &path, false).unwrap();
     let ctl = crate::SweepControl::default();
-    let controlled = smlib_sweeps::sweep_controlled(&start_plane, &numbered(&square), &path, &ctl).unwrap();
+    let controlled = sweeps::sweep_controlled(&start_plane, &numbered(&square), &path, &ctl).unwrap();
     // The controlled sweep runs through stations along the path: within 1e-3, as elsewhere.
     for (what, b, tol) in [("plain", &plain, 1e-6), ("controlled", &controlled, 1e-3)] {
         close(volume(b), want, 1e-3, what);
@@ -617,8 +617,8 @@ fn a_sweep_run_that_curls_back_behind_its_mitre_keeps_its_end() {
 fn an_extrusion_of_a_cubic_whose_control_points_fold_back_passes_the_check() {
     // #13243, #12107: a smooth cubic whose control polygon runs 6 left, steps 0.02 back to the
     // right and runs 4 left again (the handles of an imported outline pulled past each other).
-    // Its wall's control net turned back by 174 degrees and SMLib's check refused the extrusion
-    // ("Bad NonMonotonic CPts"); the curve itself has no cusp.
+    // Its wall's control net turned back by 174 degrees and, before the port to scx, the old
+    // kernel's check refused the extrusion ("Bad NonMonotonic CPts"); the curve itself has no cusp.
     let top = Seg2::Cubic { p0: Vec2::new(10.0, 10.0), p1: Vec2::new(4.0, 10.0), p2: Vec2::new(4.02, 10.002), p3: Vec2::new(0.0, 10.0) };
     let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
     let segs = vec![
@@ -628,7 +628,7 @@ fn an_extrusion_of_a_cubic_whose_control_points_fold_back_passes_the_check() {
         line(Vec2::new(0.0, 10.0), Vec2::new(0.0, 0.0)),
     ];
     let r = region(Loop2 { segs });
-    let b = smlib_sweeps::extrude(&Plane::XY, &pieces_of(&r), Some(&r), 0.0, 3.0, 1.0, None).unwrap();
+    let b = sweeps::extrude(&Plane::XY, &pieces_of(&r), Some(&r), 0.0, 3.0, 1.0, None).unwrap();
     assert_eq!(b.validity(), Vec::<String>::new());
     // The area under the cubic, by Green's theorem on a fine polyline of it.
     let at = |t: f64| {
@@ -708,9 +708,9 @@ fn an_extrusion_of_one_closed_curve_with_a_sharp_seam_passes_the_check() {
     // A section with a sharp trailing edge drawn as one closed spline: cubic pieces tangent
     // through every joint but the one where the curve closes on itself, which the extrusion
     // takes as one curve. Its wall's control net turns back there by 180 degrees less the edge's
-    // angle, and with the edge sharper than 10 degrees SMLib's check refused the extrusion ("Bad
-    // NonMonotonic CPts", the fold #13243 unfolds within a piece). Such a curve goes in as two
-    // walls, split half-way round; a blunter edge keeps its one wall. The pieces' area is exact
+    // angle. Before the port to scx, with the edge sharper than 10 degrees, the old kernel's
+    // check refused the extrusion ("Bad NonMonotonic CPts", the fold #13243 unfolds within a
+    // piece), so such a curve went in as two walls, split half-way round. The pieces' area is exact
     // (Green's theorem on the cubics) and the volume is measured on the exact faces, so the two
     // agree to rounding: 1e-6.
     let (c, n, depth) = (100.0, 24usize, 10.0);
@@ -718,7 +718,7 @@ fn an_extrusion_of_one_closed_curve_with_a_sharp_seam_passes_the_check() {
     let (blunt, blunt_area) = wedge_section(c, 10.5f64.to_radians(), n);
     for (what, section, analytic, walls) in
         // scx extrudes each run as one wall, however sharp the seam: the split in two was
-        // solidcore's way past SMLib's check, so every section keeps its one wall.
+        // the old kernel's way past its check, so every section keeps its one wall.
         [("6 degree wedge", wedge, Some(wedge_area), 1), ("cusp", cusp_section(c, n), None, 1), ("10.5 degree wedge", blunt, Some(blunt_area), 1)]
     {
         let area = section.signed_area();
@@ -749,9 +749,9 @@ fn an_extrusion_of_one_closed_curve_with_a_sharp_seam_passes_the_check() {
 fn an_extrusion_of_one_closed_curve_turning_back_mid_run_passes_the_check_as_it_is() {
     // The same sharp section with its pieces starting a third of the way round, so the curve
     // closes where it is smooth and turns back at the trailing edge between two of its pieces.
-    // SMLib takes that turn (only the one across a closed wall's seam is refused), so the run is
-    // not broken (half-way round would not be at the edge): the extrusion is valid as it is,
-    // its walls meeting at the edge.
+    // Before the port to scx the old kernel took that turn (only the one across a closed wall's
+    // seam was refused), so the run is not broken (half-way round would not be at the edge): the
+    // extrusion is valid as it is, its walls meeting at the edge.
     let (c, n, depth) = (100.0, 24usize, 10.0);
     let (wedge, area) = wedge_section(c, 6f64.to_radians(), n);
     let mut segs = wedge.segs;
@@ -779,7 +779,7 @@ fn an_extrusion_of_one_closed_curve_turning_back_mid_run_passes_the_check_as_it_
 #[test]
 fn a_ring_swept_round_a_cylinders_rim_edge_keeps_its_hole_empty() {
     // The rim of a cylinder r10 is a closed path of rational Bézier spans, so the sweep goes
-    // through SMLib's curve sweep. A ring (outer radius 2, bore 1) square to the rim where it
+    // through the curve sweep. A ring (outer radius 2, bore 1) square to the rim where it
     // starts: Pappus, V = 2π·10·π(2² − 1²). The hole's tube is taken away, not added
     // (986.96 before), and the solid ring stays 2π·10·π·2².
     let cyl = crate::cylinder(Vec3::ZERO, Vec3::Z, 10.0, 5.0).unwrap();
@@ -789,11 +789,11 @@ fn a_ring_swept_round_a_cylinders_rim_edge_keeps_its_hole_empty() {
     let start = path[0].start();
     let (t, _) = path[0].tangents().unwrap();
     let plane = Plane::from_normal(start, t).unwrap();
-    let b = smlib_sweeps::sweep(&plane, &pieces_of(&ring(2.0, 1.0)), &path, false).unwrap();
+    let b = sweeps::sweep(&plane, &pieces_of(&ring(2.0, 1.0)), &path, false).unwrap();
     close(volume(&b), 2.0 * PI * PI * 10.0 * 3.0, 1e-6, "ring round the rim");
     let o = origins(&b);
     assert!(o.contains(&profile(0)) && o.contains(&profile(1)) && o.iter().all(|x| x.contains("Profile")), "{o:?}");
-    let disc = smlib_sweeps::sweep(&plane, &pieces_of(&region(Loop2::circle(Vec2::ZERO, 2.0))), &path, false).unwrap();
+    let disc = sweeps::sweep(&plane, &pieces_of(&region(Loop2::circle(Vec2::ZERO, 2.0))), &path, false).unwrap();
     close(volume(&disc), 2.0 * PI * PI * 10.0 * 4.0, 1e-6, "solid ring round the rim");
 }
 
@@ -991,7 +991,7 @@ fn a_loft_through_joined_spans_is_the_body_its_spans_alone_give() {
     }
 }
 
-/// A piece that goes to SMLib in halves keeps them where its tangent joint is matched. Each
+/// A piece that goes to the kernel in halves keeps them where its tangent joint is matched. Each
 /// section is a rectangle whose bottom steps up by 0.2 mm along an S cubic, (0, 0), (10, 0),
 /// (0, 0.2), (10, 0.2), after a line tangent to it, 10 mm long in the first section and 20 mm in
 /// the second, and before a corner. The cubic's control polygon turns back by 178.9°, past 160°,
@@ -999,7 +999,7 @@ fn a_loft_through_joined_spans_is_the_body_its_spans_alone_give() {
 /// the joint is matched and the cubic recomposed with its far end free: one Bézier at degree 6.
 /// In the second section that is the cubic raised to degree 6, control points (0, 0), (5, 0),
 /// (6, 0.04), (5, 0.1), (4, 0.16), (5, 0.2), (10, 0.2), whose polygon turns back by 174.3°, past
-/// SMLib's 170°. The column goes in as given instead: no curve turns back past 160°, and the loft
+/// the old kernel's 170° (before the port to scx). The column goes in as given instead: no curve turns back past 160°, and the loft
 /// is the one its pieces alone give.
 #[test]
 fn a_piece_in_halves_stays_in_halves_at_a_matched_tangent_joint() {
@@ -1020,7 +1020,7 @@ fn a_piece_in_halves_stays_in_halves_at_a_matched_tangent_joint() {
     assert!(joined.validity().is_empty(), "{:?}", joined.validity());
     assert_eq!(joined.face_count(), alone.face_count());
     let (a, b) = (crate::measure(&joined).unwrap(), crate::measure(&alone).unwrap());
-    // scx pairs a joined section's spans by its own rule (not SMLib's halves), so the cubic's
+    // scx pairs a joined section's spans by its own rule (not the old kernel's halves), so the cubic's
     // ruled wall pairs its points a little differently: the two lofts' volumes agree to about
     // 1.3e-6 and their areas to about 1.6e-5.
     close(a.volume, b.volume, 1e-5, "volume");
@@ -1116,9 +1116,9 @@ fn closed_path_with_arcs_and_corners_and_out_of_plane_profile_keeps_whole_body()
     let straight_len = 165.0 + 330.0 + 306.5 + 339.0 + 141.5;
     let want_vol = area * straight_len + PI * (4.5 * area + first_moment) + 4.0 * first_moment;
 
-    let plain = smlib_sweeps::sweep(&profile_plane, &pieces_of(&profile), &path, false).unwrap();
+    let plain = sweeps::sweep(&profile_plane, &pieces_of(&profile), &path, false).unwrap();
     let ctl = crate::SweepControl::default();
-    let controlled = smlib_sweeps::sweep_controlled(&profile_plane, &numbered(&profile), &path, &ctl).unwrap();
+    let controlled = sweeps::sweep_controlled(&profile_plane, &numbered(&profile), &path, &ctl).unwrap();
 
     for (what, body, vol_tol, sym_tol, bb_tol) in [("plain", &plain, 1e-3, 1e-5, 1e-2), ("controlled", &controlled, 5e-2, 5e-2, 0.25)] {
         assert_eq!(body.validity(), Vec::<String>::new(), "{what}: valid solid");
@@ -1153,7 +1153,7 @@ fn closed_path_with_inside_offset_and_out_of_plane_profile_mitres_cleanly() {
     let area = 16.0;
     let want_vol = area * (200.0 + PI * 8.0 - 8.0);
 
-    let plain = smlib_sweeps::sweep(&profile_plane, &pieces_of(&profile), &path, false).unwrap();
+    let plain = sweeps::sweep(&profile_plane, &pieces_of(&profile), &path, false).unwrap();
     assert_eq!(plain.validity(), Vec::<String>::new());
     let m = crate::measure(&plain).unwrap();
     close(m.volume, want_vol, 1e-3, "inside-offset closed sweep");
@@ -1178,7 +1178,7 @@ fn non_coplanar_arc_corner_trims_cleanly_along_corner_axis() {
     // volume equals 1.6 * (20 + 10 * PI / 2).
     let want_vol = 1.6 * (20.0 + 5.0 * PI);
 
-    let body = smlib_sweeps::sweep(&profile_plane, &pieces_of(&profile), &path, false).unwrap();
+    let body = sweeps::sweep(&profile_plane, &pieces_of(&profile), &path, false).unwrap();
     assert_eq!(body.validity(), Vec::<String>::new());
     let m = crate::measure(&body).unwrap();
     close(m.volume, want_vol, 1e-3, "non-coplanar arc corner volume");
@@ -1370,7 +1370,7 @@ fn corner_swept_round_the_strip(arcs: u32, leg: f64) -> Result<Body, crate::Kern
     };
     let path: Vec<crate::PathSeg> =
         half(Vec3::new(0.0, 1.25, 12.0), Vec3::new(0.0, 0.0, 12.0)).chain(half(Vec3::new(0.0, -1.25, 12.0), Vec3::new(0.0, -0.11, 12.0))).collect();
-    smlib_sweeps::sweep(&plane, &pieces_of(&tri), &path, false)
+    sweeps::sweep(&plane, &pieces_of(&tri), &path, false)
 }
 
 #[test]

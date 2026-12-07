@@ -1007,7 +1007,7 @@ fn a_round_on_a_revolved_rational_circle_imports_as_a_torus() {
 /// SolidCraft's export of a valid bent strip whose cuts leave edges 6.955e-5 mm long (#22579). The
 /// file states the strip's largest tolerance, 9.17e-5 mm, so the part is read again at a quarter
 /// of its shortest edge, 1.739e-5 mm. One vertex lies 1.427e-5 mm off its line edge's end. The
-/// kernel keeps half of a record's tolerance as the vertex's zone, and SMLib's check passes a
+/// kernel keeps half of a record's tolerance as the vertex's zone, and the kernel's check passes a
 /// vertex only when its gap to an edge's end is at most half that zone, so the read must give it
 /// at least four times its gap. Then the strip comes in closed, with its 9 faces, and passes the
 /// full check, as it does where it was built.
@@ -1239,7 +1239,7 @@ fn shelled_three_quarter_tube_round_trips() {
 /// two flat ends) whose torus the file places 5 nm off the rest, well within the file's
 /// accuracy: the torus face's boundary then projects a hair past both ends of its half of the
 /// tube, and its NURBS form once took the quarter past each end too, going round the whole tube,
-/// which SMLib does not take for a torus: the part came in as a mesh of its faces.
+/// which the old kernel did not take for a torus before the port to scx: the part came in as a mesh of its faces.
 #[test]
 fn half_tube_a_hair_off_its_torus_imports_as_a_solid() {
     use solidcraft_values::Seg2;
@@ -1437,12 +1437,12 @@ fn planar_lens(len: f64, width: f64) -> String {
 }
 
 #[test]
-fn a_sliver_planar_face_passes_smlibs_check() {
+fn a_sliver_planar_face_passes_the_check() {
     // A lens 0.77 mm long and 1e-5 mm wide (#12757: such a face on an imported part). A plane
     // is unbounded, so the face's parameter box is the reader's to choose: kept to its pcurves,
-    // padded 1e-6, its two sides across the lens lay within SMLib's tolerance of each other,
-    // and SMLib refused the body ("Bad Surf Coincidence at Seam: Open surface has partially
-    // coincident boundaries").
+    // padded 1e-6, its two sides across the lens lay within the old kernel's tolerance of each
+    // other, and before the port to scx it refused the body ("Bad Surf Coincidence at Seam: Open
+    // surface has partially coincident boundaries").
     let imp = step_import(&planar_lens(0.77, 1e-5)).unwrap();
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     crate::validation::check_kept(&imp.bodies[0].body).unwrap_or_else(|e| panic!("{e}"));
@@ -1529,7 +1529,7 @@ fn bezier_block(span: &str, split: f64) -> String {
 #[test]
 fn a_micro_edge_on_a_bezier_with_a_tiny_knot_span_keeps_the_block() {
     // At 1.283 nm on the knots (0, 1.02e-7) the micro edge lies on [0, 6.549e-15] of the file's
-    // parameter, below SMLib's knot resolution (1e-12); the reader rescales such a curve's
+    // parameter, below the old kernel's knot resolution (1e-12); the reader rescales such a curve's
     // parameter exactly (#16441), so that block too is the closed 20 × 30 × 10 = 6000 mm³ block.
     for span in ["20.", "1.020781457822E-07"] {
         for split in [1.26e-3, 1.283e-6] {
@@ -1548,7 +1548,7 @@ fn a_micro_edge_on_a_bezier_with_a_tiny_knot_span_keeps_the_block() {
 
 /// [`bezier_block`] (split at 1 µm) with its first edge's curve, which the micro edge and the
 /// rest of that edge share, lifted `lift` mm off the bottom face's plane: the reader gives both
-/// edges the gap as their tolerance, which SMLib takes as a part, but its check refuses those
+/// edges the gap as their tolerance, which the kernel takes as a part, but its check refuses those
 /// tolerances against the body's.
 pub(super) fn lifted_bezier_block(lift: f64) -> String {
     bezier_block("20.", 1e-3)
@@ -1562,7 +1562,7 @@ pub(super) fn lifted_bezier_block(lift: f64) -> String {
 
 /// A tetrahedron whose spline face's control net steps back 0.5 µm along each of its sides
 /// (tests/step-regressions/net_steps_back_within_tolerance.step): the steps are taken out when it
-/// is read, so SMLib's check takes the part. As written the check failed it on "Bad NonMonotonic
+/// is read, so the kernel's check takes the part. As written the check failed it on "Bad NonMonotonic
 /// CPts", and every cut, join or fillet on it was refused (a Fusion 360 export's surface and edge
 /// curve did the same, by 0.4 to 0.9 µm).
 #[test]
@@ -1606,7 +1606,7 @@ fn a_block_with_an_edge_lifted_off_its_face_reads_as_written() {
 }
 
 /// A read for a caller that only meshes what it reads ([`step_import_unchecked`]) runs no check:
-/// the part SMLib's check fails comes in as the file writes it, with no repair asked for.
+/// the part the kernel's check fails comes in as the file writes it, with no repair asked for.
 #[test]
 #[ignore = "scx bug: scx_step raises an edge's accuracy to its 2e-3 mm lift, then refuses its own body: edge e4 is 1e-3 mm long, no longer than its accuracy (lifted_bezier_block(2e-3))"]
 fn a_read_without_the_check_keeps_the_part_its_check_fails_as_read() {
@@ -1785,8 +1785,8 @@ fn bezier_prism(knots: [f64; 2], lead: f64) -> String {
 
 /// A spline edge whose knots run from 5e-12 to 2.5e-4 (a file may write knots in metres) and whose
 /// start vertex lies 4e-12 past the first knot, 0.29 nm along the curve, between a plane that
-/// uses it against its direction and a B-spline face. SMLib starts the plane's trim on the curve's
-/// first knot; the trim, reversed onto the edge as t ↦ a + b − t, came back with its start
+/// uses it against its direction and a B-spline face. Before the port to scx, the old kernel started the plane's
+/// trim on the curve's first knot; the trim, reversed onto the edge as t ↦ a + b − t, came back with its start
 /// (a + b) − b rounded 2e-20 below that knot, off the curve, so it was not found at a point of the
 /// edge and the solid came in as no body. It imports as the closed prism it is: section 171/5 mm²
 /// (∫ x dy along the Bézier), 4 mm high.
@@ -1873,10 +1873,10 @@ fn a_surface_models_closed_shell_beside_a_sheet_is_a_solid_of_its_own() {
 
 /// A surface model whose shells are all OPEN_SHELLs, one of them closed all the same (a unit
 /// cube) beside a sheet of two faces, the first used against its plane (as SolidWorks 2011 wrote
-/// a vendor part): SMLib's export walks that face as its plane faces and numbers the edges and
+/// a vendor part): the old kernel's export walked that face as its plane faces and numbers the edges and
 /// vertices otherwise than the reader, its faces still in the reader's order. The model comes in
-/// as one body of all its faces, each the file's face it was; it once came in as nothing ("SMLib
-/// renumbered the solid's faces"), and the file with it.
+/// as one body of all its faces, each the file's face it was; it once came in as nothing (the old
+/// kernel renumbered the solid's faces), and the file with it.
 #[test]
 fn a_surface_model_of_open_shells_one_closed_beside_a_turned_sheet_imports() {
     let mut t = String::from(HEAD);
@@ -2599,7 +2599,7 @@ fn torus_capped_cylinder(torus: &str, major: f64, minor: f64, tip: Tip) -> Strin
 }
 
 /// The one closed body of `text`, its volume and area against the closed forms; `warnings`
-/// the import's warnings. `fails_check`: SMLib's full check fails the body, and the import's
+/// the import's warnings. `fails_check`: the kernel's full check fails the body, and the import's
 /// last warning is the one that says so, built from that check; otherwise the check passes.
 fn assert_closed_measures(text: &str, volume: f64, area: f64, warnings: &[&str], fails_check: bool) {
     let imp = step_import(text).unwrap();
@@ -2609,7 +2609,7 @@ fn assert_closed_measures(text: &str, volume: f64, area: f64, warnings: &[&str],
     let mut warnings: Vec<String> = warnings.iter().map(|w| (*w).to_string()).collect();
     if let Some(check) = check {
         let name = &imp.bodies[0].name;
-        warnings.push(format!("solid '{name}': needs repair before it can be modelled: SMLib's check fails it: {check}"));
+        warnings.push(format!("solid '{name}': needs repair before it can be modelled: the kernel's check fails it: {check}"));
     }
     assert_eq!(imp.warnings, warnings, "{:?}", imp.warnings);
     assert!(imp.bodies[0].closed);
@@ -2946,10 +2946,9 @@ fn a_face_winding_two_turns_round_its_cylinder_imports_whole() {
     let ruled_area = |r: f64| 0.5 * (r * (r * r + c * c).sqrt() + c * c * (r + (r * r + c * c).sqrt()).ln());
     let volume = height * (outer * outer - inner * inner) / 2.0 * angle;
     let area = (outer + inner) * height * angle + 2.0 * (outer - inner) * height + 2.0 * angle * (ruled_area(outer) - ruled_area(inner));
-    // SMLib's check fails the part as the reader makes it (#17706): the import says so.
-    // SMLib's check failed the strips; scx's check passes the solid. Its helix edges lie up to
-    // 4.2e-5 mm off their strips (the cubic pieces' own error), past the file's stated 1e-6 mm,
-    // and the import says so.
+    // Before the port to scx, the old kernel's check failed the strips (#17706); scx's check
+    // passes the solid. Its helix edges lie up to 4.2e-5 mm off their strips (the cubic pieces'
+    // own error), past the file's stated 1e-6 mm, and the import says so.
     let off = "solid 'Wire': 4 edges lie off their faces' surfaces, by up to 4.165e-5 mm: read with that as their tolerance";
     assert_closed_measures(&t, volume, area, &[off], false);
 }
@@ -3411,9 +3410,9 @@ fn periodic_knot_tube(first: u64, x: f64, r: f64, h: f64) -> (String, u64) {
 /// Two such tubes far apart in one body: the body's size sets a chord tolerance coarse beside
 /// the tubes, and meshing a face at it divided the surface's whole parameter box, whose
 /// corners lay outside the domain. The division never converged there (#1374's recursion),
-/// and the import grew by gigabytes without end. The sheet comes in as SMLib's B-rep of its two
-/// faces, each the file's face (SMLib lists the seam edges in another canonical order than the
-/// file, and keeps the file's own order), each a cylinder's side.
+/// and the import grew by gigabytes without end. The sheet comes in as a B-rep of its two faces,
+/// each the file's face (the seam edges listed in another canonical order than the file, the
+/// file's own order kept), each a cylinder's side.
 #[test]
 fn periodic_knot_tube_faces_import_and_mesh() {
     let t0 = std::time::Instant::now();
@@ -3430,7 +3429,7 @@ fn periodic_knot_tube_faces_import_and_mesh() {
     assert_eq!(tubes.face_origin, vec![fa, fb], "{:?}", imp.warnings);
     // Each face is the file's quadratic circle of radius r (corner weights √2/2 to 12 digits,
     // a radius off by under 1e-12 of r) moved straight along its axis by h: a cylinder's side,
-    // 2π r h. SMLib integrates to 1e-8.
+    // 2π r h. The kernel integrates to 1e-8.
     let m = measure(&tubes.body).unwrap();
     let area = 2.0 * std::f64::consts::TAU * r * h;
     assert!(rel(m.area, area) < 1e-6, "area {} (expected {area})", m.area);
@@ -4362,8 +4361,8 @@ fn a_swept_tube_wall_with_its_seam_on_the_knots_start_reads_whole() {
 
 /// A domed cubic patch 30 mm across whose four edges, cubic B-splines on its boundary rows,
 /// are written `dz` mm above it, in a file that states 1e-6 mm: an intersection curve written
-/// looser than its context. The patch has no closed-form pcurves for them, so SMLib makes them,
-/// on the surface, and they lie `dz` from their edges.
+/// looser than its context. The patch has no closed-form pcurves for them, so the kernel makes
+/// them, on the surface, and they lie `dz` from their edges.
 fn dome_with_edges_raised(dz: f64) -> String {
     patch_with_edges_raised(dz, false)
 }
@@ -4446,7 +4445,7 @@ fn spline_edges_off_their_plane_by_less_than_the_file_states_get_their_closed_fo
     // 0.8e-6 mm off, inside the file's 1e-6 mm but past the half of it a closed-form pcurve is
     // checked within: each edge's distance from the plane, measured first, is its tolerance
     // (with margin), and the face reads with its pcurves the edges' projections. A plane has no
-    // parameter box for SMLib to make pcurves in, so without them the face is refused.
+    // parameter box to make pcurves in, so without them the face is refused.
     let imp = step_import(&patch_with_edges_raised(0.8e-6, true)).unwrap();
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     // Within the file's stated 1e-6 mm, scx raises no accuracy, so no warning tells of the gap.
@@ -4703,7 +4702,7 @@ fn a_face_no_shell_lists_is_a_one_face_sheet() {
 /// A solid no B-rep can be made of comes in as an open surface body of its exact faces, the
 /// faces that make it refused left out and named, as Poppy Humanoid's stock head (a face around
 /// an open surface of revolution with one bound) and Congé19 (an edge further off its face than
-/// any tolerance SMLib takes) do. A can whose lid lies 1.5 mm off its rim: the lid is left out,
+/// any tolerance the kernel takes) do. A can whose lid lies 1.5 mm off its rim: the lid is left out,
 /// the bottom and the wall come in sharing their rim, and the existing surface tools close the
 /// can again (the rim patched, the patch stitched on): a solid with the can's volume.
 #[test]
@@ -4919,7 +4918,7 @@ fn cylinder_sector(start: f64, sweep: f64) -> String {
 
 /// A round face of less than one turn that does not start on a quarter line of its frame (a
 /// 300° sector of a cylinder from 75°, or 350° from 200°) needed a fifth quarter on the frame's quarter grid, so its
-/// form ran past one turn and SMLib refused the solid (it came in as surfaces, an edge "12 mm off
+/// form ran past one turn and the old kernel refused the solid (it came in as surfaces, an edge "12 mm off
 /// the face's surface"). Its frame is turned about its axis to start on a quarter line: the same
 /// cylinder, a form of four quarters, and the solid with its exact volume and area. One that fits
 /// in four quarters as it is (300° from 37°) keeps its frame.
@@ -5264,7 +5263,7 @@ fn torus_part(tube: Option<(f64, f64)>, (start, sweep): (f64, f64)) -> String {
 
 /// A torus face round most of its tube off the tube's quarter lines (326° of the tube from
 /// −113.8°, as an exhaust collector has it) needed a fifth quarter along the tube: its form ran
-/// past a full turn of the tube and SMLib refused the solid. Its tube start moves to where the
+/// past a full turn of the tube and the old kernel refused the solid. Its tube start moves to where the
 /// face's tube begins: the same torus, a form of four quarters along the tube, and the solid with
 /// its exact volume and area. A face round the whole tube (300° about the axis from 75°, which
 /// turns its frame instead) keeps its tube start and its four quarters.
@@ -5782,7 +5781,7 @@ fn an_unknown_ap242_edition_is_read_with_a_warning() {
 
 /// A plate 4 µm thick in a file that states 0.01 mm, as exporters do beside geometry far finer:
 /// taken as the solid's tolerance, the plate's 4 µm edges are shorter than the tolerance can
-/// tell from a point, and SMLib's full check refuses the body. The reader reads such a solid
+/// tell from a point, and the kernel's full check refuses the body. The reader reads such a solid
 /// again at a quarter of its shortest edge and says so; the body then passes the check.
 #[test]
 fn a_solid_with_edges_shorter_than_the_stated_tolerance_is_read_at_its_own() {
@@ -5977,7 +5976,7 @@ fn cube_with_short_edge_on_spline_top(knots: (f64, f64)) -> String {
     let p5 = corner(5);
     // The net's row at y = 0 is straight at z = 10, with x running linearly in the first
     // parameter. The two inner control points lie `LIFT` above it, so the edge runs up to 1.5e-3 mm off
-    // the face: further than SMLib tolerates, which is when it gives the edge's trim on [0, 1]
+    // the face: further than the old kernel tolerated, which is when it gave the edge's trim on [0, 1]
     // whatever the edge's own knot range is.
     const LIFT: f64 = 2e-3;
     let on_row = |t: f64, lift: f64| [q[0] + (p5[0] - q[0]) * t, 0.0, l + lift];
@@ -6044,7 +6043,7 @@ fn cube_with_short_edge_on_spline_top(knots: (f64, f64)) -> String {
 }
 
 /// A short edge on a spline face is kept whatever knot range its curve is written on: the part
-/// of the edge SMLib gives its trim for is the same, so the face is not left out because the
+/// of the edge the trim is given for is the same, so the face is not left out because the
 /// trim's unit range differs from the edge's parameters (#20530). The raised interior control
 /// points add 2 mm · 0.9 · 0.91667 · 100 mm² to the 1000 mm³ cube.
 #[test]
@@ -6086,11 +6085,11 @@ fn shaft_with_flat_cone_shoulder(eps: f64) -> String {
     with_file_tolerance(w.solid(&faces))
 }
 
-/// A shoulder whose cone is flatter and narrower than SMLib names a cone (a drop of 5e-7 mm over
+/// A shoulder whose cone is flatter and narrower than the old kernel named a cone (a drop of 5e-7 mm over
 /// 0.01 mm) is kept, as its exact NURBS form: the shaft closes with its volume of revolution
 /// (the two cylinders; the shoulder's sliver is below the check's accuracy) (#20530).
 #[test]
-fn a_shoulder_cone_flatter_than_smlib_names_a_cone_imports_closed() {
+fn a_shoulder_cone_too_flat_to_name_a_cone_imports_closed() {
     let pi = std::f64::consts::PI;
     let volume = pi * (36.0 * 10.0 + 5.99 * 5.99 * 10.0);
     assert_closed_solid(&shaft_with_flat_cone_shoulder(1e-3), 5, volume);
@@ -7188,7 +7187,7 @@ fn cylinder_with_bottom_vertices_shifted(shift: f64) -> String {
 /// A cylinder whose bottom circle's start vertices sit 7e-8 mm round the axis from the top
 /// circle's: the seam between them is the ruling through the top's vertex, and the bottom's
 /// vertex is put on it. Run between the two points, the seam slanted across the surface's seam by
-/// that hair, and SMLib's check failed the solid ("Face Near missing Seam"), so every boolean on
+/// that hair, and the old kernel's check failed the solid ("Face Near missing Seam"), so every boolean on
 /// it was refused (a salad fork from a public corpus did this).
 #[test]
 fn a_cylinder_whose_circles_start_a_hair_apart_gets_a_seam_that_passes_the_check() {
@@ -8058,7 +8057,7 @@ const STEPPED_BLOCK_WIDE_LENS: &str = include_str!("../../../../tests/step-regre
 
 /// #25731: a face between two edges on the same two vertices that lie within the file's
 /// uncertainty of each other (the arc bulges R − √(R² − h²) = 1.54e-9 mm off the line, h the
-/// half chord of 5e-5) imported as it was, and SMLib's check failed it (Face tests #33, #34), so
+/// half chord of 5e-5) imported as it was, and the old kernel's check failed it (Face tests #33, #34), so
 /// every split of the body failed. It is left out as the file is read: the body is the plain
 /// block's, 8 faces and 150 mm³, its check passes, and it splits at y = 5 (into 5 × 1 × 10 = 50
 /// and 5 × 2 × 10 = 100 mm³), y = 2.5 (25 and 125), x = 2 (15 × 2 = 30 and 15 × 8 = 120),

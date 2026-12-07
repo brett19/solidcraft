@@ -32,7 +32,7 @@ pub(crate) struct Options {
     out: PathBuf,
     /// `--known-failing FILE`: run as a regression gate against that baseline (see [`gate`]).
     known_failing: Option<PathBuf>,
-    /// `--validation MODE`: when SMLib's full check runs on the cases' features (each_step,
+    /// `--validation MODE`: when the kernel's full check runs on the cases' features (each_step,
     /// each_feature, off; the CLI's default, each_feature, when not given).
     validation: Option<String>,
     /// `--export DIR`: each case's corpus entry for solidcore's rig into DIR (`solidcraft-cli
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn route_and_kernel_are_refused() {
         assert!(options(&["--route", "boolean=solidcore"], "x").is_err());
-        assert!(options(&["--kernel", "smlib"], "x").is_err());
+        assert!(options(&["--kernel", "scx"], "x").is_err());
         assert!(options(&["--kernel", "solidcore", "--known-failing", "/k"], "x").is_err());
         let dir = std::env::current_dir().unwrap();
         let known = dir.join("known.txt");
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn the_gate_fails_on_a_regression_and_on_a_fixed_case_still_listed() {
-        let list = "# today\na-case SMLib refuses the corner\nb-case G1 at the corner point\n";
+        let list = "# today\na-case the kernel refuses the corner\nb-case G1 at the corner point\n";
         assert!(gate_on(list, &[("a-case", "fail"), ("b-case", "crash"), ("c-case", "pass")]).is_ok());
         let regression = gate_on(list, &[("a-case", "fail"), ("b-case", "fail"), ("c-case", "hang")]).unwrap_err();
         assert!(regression.contains("REGRESSION (hang): c-case"), "{regression}");
