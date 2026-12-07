@@ -197,6 +197,35 @@ fn a_probe_box_is_handed_to_scx_through_the_neutral_model() {
     assert_eq!(probe_faces.len(), 6, "every probe face is named once: {h:#?}");
 }
 
+/// The probe box is drawn from the probe's own triangles, not scx's: two a face. The probe names
+/// its faces and edges by its ids, renamed through the handover's maps into the body's indices,
+/// so each triangle lies on the face of its index and each edge on the planes of its two faces.
+/// It has no display plan (none is made from triangles).
+#[test]
+fn a_probe_box_is_drawn_from_its_own_triangles_in_the_body_s_indices() {
+    use solidcraft_geom::Vec3Geom;
+    let probe = solidcraft_kernel_probe::ProbeBox::new([0.0, 0.0, 0.0], [10.0, 20.0, 30.0]).unwrap();
+    let body = Body::held(Arc::new(probe));
+    let m = body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.01)).unwrap();
+    assert_eq!((m.triangles.len(), m.positions.len()), (12, 24), "the probe's triangles, two a face");
+    assert!(body.taken().is_some(), "its ids are renamed through the handover");
+    for (tri, &f) in m.triangles.iter().zip(&m.tri_face) {
+        let [a, b, c] = tri.map(|i| m.positions[i as usize]);
+        let n = (b - a).cross(c - a).normalized().unwrap();
+        assert_eq!(n, face_normal(&body, f as usize), "triangle on face {f}");
+    }
+    assert_eq!(m.edges.len(), 12);
+    for (e, (line, faces)) in m.edges.iter().zip(&m.edge_faces).enumerate() {
+        assert_eq!((line.len(), faces.len()), (2, 2), "edge {e}");
+        for &f in faces {
+            let p = body.planar_face(f as usize).unwrap();
+            assert!(line.iter().all(|q| (*q - p.origin).dot(p.x.cross(p.y)).abs() < 1e-9), "edge {e} on face {f}");
+        }
+    }
+    assert!(m.seams.is_empty() && m.smooth_edges.is_empty() && m.sharp_edges.is_empty(), "the probe flags none");
+    assert!(body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(0.01)).is_err());
+}
+
 /// A kernel's body that gives only STEP (an scx box written as STEP, with its own ids being the
 /// box's face indices), or whose neutral model fails.
 #[derive(Debug)]

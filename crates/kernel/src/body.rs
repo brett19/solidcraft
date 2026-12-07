@@ -89,7 +89,11 @@ impl Body {
         // The size from scx's own box (each entity grown by its accuracy): cheap, and what the
         // tolerances scale with. The tight box is measured when asked ([`Body::exact_bounds`]).
         let scx = held.as_deref().and_then(|h| h.as_any().downcast_ref::<crate::scx::ScxBody>());
-        let size = scx.and_then(|b| b.brep().bounding_box()).map_or(0.0, |e| (e.max() - e.min()).length());
+        let size = match scx {
+            Some(b) => b.brep().bounding_box().map_or(0.0, |e| (e.max() - e.min()).length()),
+            // Another kernel's body: the box its kernel gives, so its size needs no handover.
+            None => held.as_deref().and_then(HeldBody::bounds).map_or(0.0, |[lo, hi]| Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length()),
+        };
         Body {
             held,
             taken: std::sync::Arc::default(),
@@ -1681,6 +1685,10 @@ impl Body {
                 return Ok(placed);
             }
         }
+        // Another kernel's body is drawn from its own kernel's triangles where it gives them.
+        if let Some(made) = crate::mesh_cache::held_mesh(self, t) {
+            return made;
+        }
         match self.memo().filter(|memo| memo.meshes) {
             Some(memo) => {
                 let kept: std::sync::Arc<Mesh> = remembered(&memo.made, t, || self.mesh_of(&*self.mesh_plan_shared_untimed(t)?))?;
@@ -1695,8 +1703,10 @@ impl Body {
 
     /// The memo of this body's meshes or plans, when this body keeps one for its scx body.
     pub(crate) fn memo(&self) -> Option<&MeshMemo> {
+        // No memo, no handover: another kernel's body is not taken over just to look.
+        let memo = self.meshes.as_deref()?;
         let body = self.scx_held().ok()?.shared();
-        self.meshes.as_deref().filter(|m| std::sync::Arc::ptr_eq(&m.body, body))
+        std::sync::Arc::ptr_eq(&memo.body, body).then_some(memo)
     }
 
     /// The plan [`Body::mesh`] evaluates: every face's triangulation in its own parameters, each
@@ -1735,6 +1745,11 @@ impl Body {
     fn mesh_plan_untimed(&self, t: &MeshTolerance) -> Result<scx_tess::TessPlan> {
         if self.is_mesh() {
             return Err(KernelError::Invalid("a mesh body has no surfaces to mesh".into()));
+        }
+        // Another kernel's body that gives its own triangles is drawn from them ([`Body::mesh`]):
+        // it has no plan of scx's surfaces, and none is made from its triangles.
+        if crate::mesh_cache::held_triangles(self, t).is_some() {
+            return Err(KernelError::Invalid("drawn from its own kernel's triangles: no display plan".into()));
         }
         // A placed copy is planned as its original, moved (as `Body::mesh` shows the original's
         // mesh): the part is planned once for every copy.
