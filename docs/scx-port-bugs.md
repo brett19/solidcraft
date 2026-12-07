@@ -74,7 +74,6 @@ solidcore and fixing the tests. **Origin** says whether the bug was already on m
 | mesh export holes | only the first unmeshed face refused; a face scx didn't list could be exported as a hole | port | export refuses any face without triangles or unsampled edge, naming all | new test |
 | xtask layers | `cargo xtask layers` failed on 9 stale solidcore ratchet lines | port | lines removed | — |
 | OBJ export normals | a box's OBJ has 5 normals, not 6: creases smoothed because faces shared one normal per point | port | each face gets its own copy of a shared point with scx's corner normal; welded STL/3MF unchanged | 1 + new test |
-| STEP export name | a read-back name comes back as `t.step` where `t` is expected (`exports_write_design_properties`) | unknown | open | — |
 | point-in-loop (`affine::loop_holds`) | `None` for a point ~7e-6 mm inside a corner; sheet-metal slits unwrapped it | port | classify at 1e-9 mm, not scx's default 1e-5 zone | 3 |
 | sheet-metal flat (`flatten_curves`) | a cone spiral accepted with degenerate cubics ~2e10 mm out | port | refuse when scx's reported deviation exceeds the target | 1 |
 | loft through holed sections | bore (and outline) twisted when a section plane faces the other way: 2/3 of the volume | port | each loop matched with scx's `matched_sections` before `loft_capped_loops` | geometry fixed (test still ignored for scx's hole-wall sources) |
