@@ -782,6 +782,11 @@ pub const SCX_BASE: &[&str] = &[
 /// its own targets, so they may too).
 pub const SCX_ADAPTER: &str = "crates/kernel";
 
+/// The scx adapter's packages: [`SCX_ADAPTER`] and its services package below the geometry
+/// foundation (`solidcraft-kernel-services`, which only `crates/geom` and the adapter take; see
+/// [`no_solidcore_check`]), which hands `crates/geom` scx's forms and mesh services.
+pub const SCX_ADAPTER_PACKAGES: &[&str] = &[SCX_ADAPTER, "crates/kernel/services"];
+
 /// Whether a package name is one of scx's crates.
 fn is_scx_name(name: &str) -> bool {
     name.starts_with("scx-")
@@ -832,12 +837,12 @@ pub fn scx_base_check(crates: &[Crate], allow: &str) -> Vec<String> {
     errors
 }
 
-/// Each (crate path, scx crate) outside [`SCX_ADAPTER`] on an scx crate beyond [`SCX_BASE`], once,
-/// sorted.
+/// Each (crate path, scx crate) outside [`SCX_ADAPTER_PACKAGES`] on an scx crate beyond
+/// [`SCX_BASE`], once, sorted.
 pub fn scx_beyond_base(crates: &[Crate]) -> Vec<(String, String)> {
     let mut used: Vec<(String, String)> = crates
         .iter()
-        .filter(|c| c.path != SCX_ADAPTER)
+        .filter(|c| !SCX_ADAPTER_PACKAGES.contains(&c.path.as_str()))
         .flat_map(|c| {
             c.deps.iter().filter(|d| is_scx_name(&d.name) && !SCX_BASE.contains(&d.name.as_str())).map(|d| (c.path.clone(), d.name.clone()))
         })
@@ -1154,6 +1159,8 @@ mod tests {
             assert!(e.len() == 1 && e[0].contains("crates/doc") && e[0].contains("`scx-brep`"), "{e:?}");
             assert!(scx_base_check(&[scx_crate("crates/doc", "scx-tess-model", kind)], "").is_empty());
             assert!(scx_base_check(&[scx_crate(SCX_ADAPTER, "scx-brep", kind)], "").is_empty());
+            assert!(scx_base_check(&[scx_crate("crates/kernel/services", "scx-forms", kind)], "").is_empty());
+            assert_eq!(scx_base_check(&[scx_crate("crates/kernel/other", "scx-forms", kind)], "").len(), 1);
         }
         let list = "crates/doc -> scx-brep  walks a body\n";
         assert!(scx_base_check(&[scx_crate("crates/doc", "scx-brep", Normal)], list).is_empty());

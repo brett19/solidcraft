@@ -80,6 +80,11 @@ impl<'a> Query<'a> {
         self.body
     }
 
+    /// The ids its indices name, for a [`crate::view::View`] of the same body.
+    pub(crate) fn view_ids(&self) -> &Ids {
+        self.ids()
+    }
+
     fn ids(&self) -> &Ids {
         match &self.ids {
             HeldIds::Body(ids) => ids,

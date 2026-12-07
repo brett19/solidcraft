@@ -8,8 +8,8 @@ pub mod export {
     use scx_num::vector2d::{Point2, Vec2};
 
     pub use scx_planar::{
-        Bounds, BoundsRefusal, BulgeError, MAX_PATH_ITEMS, PathCause, PathRefusal, PathShape, PathStyle, PieceRef, PlanarPath, ScalarEncoding,
-        Seg2, Vertex,
+        Bezier, Bounds, BoundsRefusal, BulgeError, Loop2, MAX_PATH_ITEMS, PathCause, PathRefusal, PathShape, PathStyle, PieceRef, PlanarPath,
+        ScalarEncoding, Seg2, Vertex,
     };
 
     /// One exact export shape.

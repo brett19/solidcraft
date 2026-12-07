@@ -140,6 +140,23 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
     Ok(MassMeasure { volume, area, centroid, bbox: b.exact_bounds()?, measured_by: "scx", notes: Vec::new() })
 }
 
+/// The volume, centre and inertia about the centre at unit density of `b`'s exact body,
+/// integrated to the relative `accuracy` with `work` budget units, uncached and unstoppable (for
+/// checking other measures against).
+///
+/// # Errors
+/// A mesh body, a bad accuracy, scx's refusal, or a body with no volume.
+pub fn exact_mass_properties(b: &Body, accuracy: f64, work: u64) -> Result<solidcraft_geom::MassProperties> {
+    let failed = |e: &dyn std::fmt::Display| crate::KernelError::Failed(format!("mass properties: {e}"));
+    let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(accuracy).map_err(|e| failed(&e))?);
+    let mut budget = scx_num::budget::Budget::new(work);
+    let m = scx_mass::mass(b.scx()?, &spec, &mut scx_brep::op::Scratch::new(), &mut budget, &scx_num::budget::Stop::new()).map_err(|e| failed(&e))?;
+    let no_volume = || crate::KernelError::Failed("mass properties: a body with no volume".into());
+    let (c, i) = (m.centroid().ok_or_else(no_volume)?, m.inertia().ok_or_else(no_volume)?);
+    let inertia = [[i.xx, i.xy, i.zx], [i.xy, i.yy, i.yz], [i.zx, i.yz, i.zz]];
+    Ok(solidcraft_geom::MassProperties { volume: m.volume, centroid: Vec3::new(c.x, c.y, c.z), inertia })
+}
+
 /// Measure every body in `bodies` in parallel on desktop (serially in the browser build or for a
 /// single body), returning results in the exact input order. Each body is measured identically to
 /// [`measure`], so results are bit-for-bit identical to measuring sequentially.

@@ -11,7 +11,12 @@ workspace = true
 
 [dependencies]
 # The forms' kernel services (cage, curves, fill, match, pipe, subdivision, view queries), the
-# exact spline restrictions and rim proofs, and the ordered solves: scx's.
+# exact spline restrictions and rim proofs, the ordered solves and the display levels of detail
+# (scx-mesh, which welds under an scx-brep Document): scx's. This package is part of the scx
+# adapter (SCX_ADAPTER_PACKAGES in xtask/src/layers.rs).
+scx-brep = { workspace = true }
 scx-forms = { workspace = true }
+scx-mesh = { workspace = true }
 scx-num = { workspace = true }
 scx-nurbs-surface = { workspace = true }
+solidcraft-values = { workspace = true }

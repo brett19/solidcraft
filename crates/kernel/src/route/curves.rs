@@ -20,6 +20,9 @@ pub use scx_curve::cubic::{CubicPiece, CubicStanding};
 pub use scx_curve::planar_closest::PlanarClosest;
 pub use scx_curve::{Foot, RayNearest};
 pub use scx_nurbs::fit::FitSplineBounds;
+/// The round of the corner between two 3D lines: where the arc leaves each, its middle and the
+/// length it takes off each; or why the lines have no corner to round.
+pub use scx_planar::wire3d::{CornerRefusal, round_corner};
 pub use solidcraft_kernel_api::curves::{CurveRefused, CurveSample};
 
 
