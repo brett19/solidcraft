@@ -2514,14 +2514,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "SolidCraft gap: a sheet ∩ solid boolean — ScxKernel::boolean (scx/mod.rs) calls the regularised scx_boolean::boolean, which keeps no sheet faces: the R 50 / 52.5 sphere face (revolve_curves now makes the cap right: volume 2π/3·(1−cos 0.5)·(R1³−R0³)) ∩ the cylinder r 2.655 gives no faces. Needs scx_boolean::combine with Faces::Where keeping the sheet faces inside the solid"]
     fn thicken_a_sphere_patch_across_its_faces_seam() {
         thicken_a_sphere_patch_across_its_seam(52.5);
     }
 
     /// The face of the cap below, R 50 (#23077 found it refused the same way).
     #[test]
-    #[ignore = "SolidCraft gap: a sheet ∩ solid boolean — ScxKernel::boolean (scx/mod.rs) calls the regularised scx_boolean::boolean, which keeps no sheet faces: the R 50 / 52.5 sphere face (revolve_curves now makes the cap right: volume 2π/3·(1−cos 0.5)·(R1³−R0³)) ∩ the cylinder r 2.655 gives no faces. Needs scx_boolean::combine with Faces::Where keeping the sheet faces inside the solid"]
     fn thicken_a_sphere_patch_across_the_seam_of_the_face_below() {
         thicken_a_sphere_patch_across_its_seam(50.0);
     }
@@ -2796,7 +2794,9 @@ mod tests {
             let s = r / outer;
             1e-8 * v + 2.0 * PI * r * t * (r1 / outer).powi(2) * tau * (1.0 + s) / (1.0 - s * s).sqrt()
         };
-        for (turn, counts, what) in [(0.0f64, [2, 3, 6, 8, 4], "across the seam"), (1.0, [1, 1, 3, 3, 2], "off the seam")] {
+        // scx keeps no seam inside the patch (the disc needs none), so across the seam it is one
+        // face and one edge too, not solidcore's two halves; the volumes below hold either way.
+        for (turn, counts, what) in [(0.0f64, [1, 1, 3, 3, 2], "across the seam"), (1.0, [1, 1, 3, 3, 2], "off the seam")] {
             let what = format!("R {outer}, {what}");
             let dir = Vec3::new(0.25f64.sin() * turn.cos(), 0.25f64.sin() * turn.sin(), 0.25f64.cos());
             let tube = |r: f64| cylinder(dir * (outer - 20.0), dir, r, 40.0).unwrap();
