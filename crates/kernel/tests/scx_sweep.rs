@@ -113,11 +113,6 @@ fn a_twisted_square_keeps_its_volume() {
     assert!((vol - 3000.0).abs() <= 1e-6 * 3000.0, "{vol}");
 }
 
-/// `r` is the unported error tagged `tag`.
-fn unported(r: Result<(), solidcraft_kernel::KernelError>, tag: &str) {
-    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("unported") && e.to_string().contains(tag)), "{r:?}");
-}
-
 #[test]
 fn a_helix_is_made() {
     let xz = Plane::XZ;
@@ -143,8 +138,11 @@ fn a_loft_to_a_point_is_a_pyramid() {
     assert!((made.volume_at(1e-9).unwrap() - 500.0).abs() < 1e-6 * 500.0);
 }
 
+/// A profile with a cubic side swept straight: a prism of the profile's area times the run,
+/// with a face per segment and two caps. The area (Green's theorem, exact): the 10 × 8
+/// rectangle and the cubic's bulge of 0.3, so 80.3 × 30 = 2409.
 #[test]
-fn a_profile_with_a_cubic_is_unported() {
+fn a_profile_with_a_cubic_sweeps_into_its_prism() {
     let lp = Loop2 {
         segs: vec![
             Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0) },
@@ -154,9 +152,11 @@ fn a_profile_with_a_cubic_is_unported() {
         ],
     };
     let made = held_kernel::with(Arc::new(ScxKernel), || {
-        solidcraft_kernel::sweep(&Plane::XY, &region(lp.clone()), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }])
+        same("cubic profile along a line", Some(80.3 * 30.0), || {
+            solidcraft_kernel::sweep(&Plane::XY, &region(lp.clone()), &[PathSeg::Line { a: v(0.0, 0.0, 0.0), b: v(0.0, 0.0, 30.0) }]).unwrap()
+        })
     });
-    unported(made.map(|_| ()), "unported");
+    assert_eq!(made.face_count(), 6);
 }
 
 /// A loft between sections of different segment counts (a square to a triangle): scx pairs
