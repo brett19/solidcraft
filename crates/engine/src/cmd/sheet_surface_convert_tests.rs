@@ -305,7 +305,6 @@ fn thin_block(s: &mut Session) {
 /// apart, 2·386.459714 + 4·12.946720 = 824.706309 mm²; folded, each panel is its flat 0.1 thick,
 /// 0.1 × 824.706309 = 82.470631 mm³.
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so sheet.convert of a thin block into six panels parted by rips (six closed groups of 6 faces) fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn a_thin_block_converts_to_six_panels_parted_by_rips() {
     let (t, gap) = (0.1, 0.1);
     let mut s = Session::default();
@@ -338,7 +337,6 @@ fn a_thin_block_converts_to_six_panels_parted_by_rips() {
 /// - 0.6 thick with the material outside the faces, the top's is z 1 … 1.6 and the bottom's
 ///   −0.6 … 0: two panels, 2 × 20 × 20 × 0.6 = 480 mm³.
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so sheet.convert of a block ripped into panels (closed pieces) fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn panels_whose_material_would_overlap_are_refused_naming_them() {
     let sides = [[10.0, 0.0, 0.5], [20.0, 10.0, 0.5], [10.0, 20.0, 0.5], [0.0, 10.0, 0.5]];
     let mut s = Session::default();
@@ -683,7 +681,6 @@ fn ends(e: &solidcraft_kernel::EdgeSpec) -> (Vec3, Vec3) {
 /// arcs: the flat is the base with the walls round it, and the lid. The same metal drawn from inside, its cavity
 /// converted with the material outside, unfolds and folds alike.
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so sheet.convert of a tombstone ripped into panels (closed pieces) fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn a_tombstone_rips_along_its_round_as_along_its_sides() {
     let rule = ConvertRule {
         thickness: 2.5,

@@ -799,7 +799,6 @@ fn a_hole_across_a_tangent_line_is_cut_from_the_plate_and_the_bend() {
 /// each where the bend held it. A ring that leaves an island of the bend joined to neither panel
 /// is refused: nothing says where it lies.
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so a cut that takes a whole bend of a converted sheet, leaving two pieces, fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn a_cut_that_takes_a_whole_bend_leaves_two_pieces_and_an_island_of_a_bend_is_refused() {
     let f = Flanged::new();
     let (w, (v0, _)) = (f.width, f.cut(Vec::new()));

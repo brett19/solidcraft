@@ -2543,7 +2543,6 @@ mod threads {
     }
 
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn a_plate_with_a_modelled_thread_through_it_is_recognized_with_a_plain_hole() {
         let mut s = Session::default();
         rule(&mut s, T);
@@ -2555,7 +2554,6 @@ mod threads {
     }
 
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn a_plate_with_a_modelled_thread_through_it_converts_with_a_plain_hole() {
         let mut s = Session::default();
         rule(&mut s, T);
@@ -2565,7 +2563,6 @@ mod threads {
     }
 
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn a_threaded_plate_read_back_from_step_is_recognized_with_a_plain_hole() {
         let path = std::env::temp_dir().join(format!("solidcraft-sheet-thread-{}.step", std::process::id()));
         let mut made = Session::default();
@@ -2583,7 +2580,6 @@ mod threads {
     /// An L 3 thick and 25 long, its base 60 and its leg 40 to the sharp corner outside, with the
     /// threaded hole through the base: the bend is bent and the hole is plain.
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn a_bent_plate_with_a_modelled_thread_through_it_is_recognized_with_a_plain_hole() {
         let mut s = Session::default();
         rule(&mut s, T);
@@ -2626,7 +2622,6 @@ mod threads {
     /// The sheet's faces are named from the design body's faces they were, as a plain-hole plate's
     /// are: the plain body read in the threaded plate's place is not the design body.
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn a_threaded_plates_sheet_names_its_faces_from_the_plates_faces() {
         let mut threaded = Session::default();
         rule(&mut threaded, T);
@@ -2647,7 +2642,6 @@ mod threads {
     /// the sheet reads the threaded plate's hole at D1 = 3.2422 mm, not the 3.3 mm drill: the plain
     /// plate it is held to is drilled at D1.
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn a_flange_on_a_threaded_plates_sheet_follows_a_parameter_change() {
         let d1 = 4.0 - 1.25 * 3f64.sqrt() / 2.0 * 0.7;
         let flow = |threaded: bool| {

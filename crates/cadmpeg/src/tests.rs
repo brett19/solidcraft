@@ -372,7 +372,6 @@ const KERNEL_CASES: [&str; 2] = ["3208-extruded-ellipse-face-over-parameter-seam
 const WAITS_PCURVE_FIT: &str = "4006-plane-written-as-cone-of-nearly-right-angle";
 
 #[test]
-#[ignore = "scx gap: a plane written as a CONICAL_SURFACE of nearly 90 deg semi-angle (tests/kernel-cases/import/4006-plane-written-as-cone-of-nearly-right-angle/input.step) is refused by both routes as 'needs step_waits_pcurve_fit, not built yet': scx_step::build through solidcraft_kernel::step_import ('item #74: not imported: #48 needs step_waits_pcurve_fit'), and scx_cadir::read (Gaps::Closing) of cadmpeg's neutral model ('the finishing step refuses the region: … needs step_waits_pcurve_fit'); expected one whole body as expected.json gives (scx 235922e35)"]
 fn a_plane_written_as_a_cone_of_nearly_a_right_angle_reads() {
     let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/kernel-cases/import").join(WAITS_PCURVE_FIT);
     let expected: serde_json::Value = serde_json::from_slice(&std::fs::read(case.join("expected.json")).unwrap()).unwrap();

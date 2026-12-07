@@ -437,7 +437,6 @@ fn combine_cut_with_rounded_rod_tongue_tab_certifies_and_matches_mirror() {
 /// round (`1.8 mm`) rolls cleanly onto the concave torus instead of failing with a corner
 /// geometry error.
 #[test]
-#[ignore = "scx gap: scx_blend::blend_with refuses the r 0.6 round of the shaft shoulder edge at (0, 4.49475, 0) after the r 1.8 round (blend_unrolled, row BL16): \"the overflow is not built: the face the round is off runs on smoothly across the edge\" (repro fillet_overflow_smooth_face_bl16)"]
 fn revolved_shaft_shoulder_round_rolls_over_narrow_annulus_onto_torus() {
     let mut s = Session::default();
     run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));

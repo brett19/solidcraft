@@ -1630,7 +1630,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn sculpted_dimensions_use_exact_cad_extents_independently_of_preview_quality() {
         let mut results = Vec::new();
         for levels in [0, 3] {
@@ -1657,7 +1656,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn sculpted_dimensions_follow_the_placed_forms_local_axes() {
         use solidcraft_values::Vec3;
         let mut session = sculpted_dimension_fixture(1);
@@ -2786,7 +2784,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn matched_dimensions_install_the_qualified_source_and_preserve_the_fixed_seam() {
         fn fixed_seam(body: &crate::kernel::Body) {
             let edges: std::collections::BTreeSet<_> = (0..body.face_count())
@@ -4989,7 +4986,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn hierarchical_loop_mirrors_disjoint_regular_strips_in_the_placed_local_frame() {
         use solidcraft_values::Vec3;
         for axis in 0..3 {
@@ -6597,7 +6593,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn trimmed_edge_drag_preserves_stencil_edits_rim_and_finishes_after_reopen() {
         use solidcraft_values::Vec3;
 

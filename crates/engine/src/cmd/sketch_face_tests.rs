@@ -1007,7 +1007,6 @@ fn top_of_a_block_with_a_modeled_thread_and_rounded_corners_keeps_its_attachment
 }
 
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn the_square_end_of_a_modeled_threads_groove_takes_a_sketch_that_follows_the_thread_length() {
     // A thread shorter than its shaft stops inside the face: its groove ends in a small flat face,
     // the groove's own end, which the groove's history names exactly (#6578).

@@ -48,7 +48,6 @@ fn loft_regions_smooth_inner_and_outer_walls_together() {
 }
 
 #[test]
-#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty), so hole segments 4, 5, 10, 11 name no wall (still so on scx 235922e35; the volume and bore are right now, PF1705)"]
 fn loft_regions_match_holes_in_opposite_curve_orders_and_facing_planes() {
     let holes = vec![Loop2::circle(Vec2::new(-8.0, 0.0), 3.0), Loop2::circle(Vec2::new(8.0, 0.0), 5.0)];
     let a = Region2 { outer: square(20.0), holes: holes.clone() };
@@ -146,7 +145,6 @@ fn faces_of(body: &Body, kind: &str) -> usize {
 /// 100 at z 0, 60 and 120) is one tapered duct with four flat walls. The skin through three
 /// sections made each wall a B-spline surface ("other"), which Convert to Sheet Metal refuses.
 #[test]
-#[ignore = "scx gap: scx_make::loft::loft keeps a flat wall through three sections as a B-spline surface, not a plane"]
 fn a_loft_through_three_squares_in_line_has_planar_walls() {
     let secs: Vec<(Plane, Region2)> = [(0.0, 55.0), (60.0, 77.5), (120.0, 100.0)]
         .iter()
@@ -174,7 +172,6 @@ fn a_loft_through_three_squares_out_of_line_keeps_curved_walls() {
 /// A loft between two D shapes (three lines and a half circle), the top one 0.6 times the
 /// bottom: the three walls on the lines are flat, the one on the arcs is not.
 #[test]
-#[ignore = "scx gap: scx_make::loft::loft keeps the flat walls between parallel lines as B-spline surfaces when a section has an arc"]
 fn a_loft_of_lines_and_an_arc_has_planar_walls_on_the_lines() {
     let d = |k: f64| {
         let (w, h) = (30.0 * k, 20.0 * k);

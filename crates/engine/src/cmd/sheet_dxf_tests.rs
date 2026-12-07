@@ -1264,7 +1264,6 @@ fn a_round_notch_over_a_junctions_far_edge_ends_the_cut_on_the_arc() {
 /// again from y = -10 to y = -15; cutting only the first left the second bridge joined, so the
 /// folded part did not separate (FR-7 #5932).
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so sheet.refold of a sheet whose junction cuts leave pieces fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn every_surviving_bridge_of_a_junction_is_cut() {
     let mut s = plate_in(sheet_of_2mm(), &[]);
     run(

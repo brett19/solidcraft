@@ -2967,7 +2967,6 @@ fn built(doc: &Document) -> Model {
 
 /// Every modelled copy of a tapped hole on one plate shares one thread boolean.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_pattern_of_modelled_tapped_holes_cuts_each_body_once() {
     let mut doc = tapped_plate();
     let hole = doc.add_feature(m8_hole(Vec3::new(10.0, 10.0, 10.0), true), None).unwrap();
@@ -3405,7 +3404,6 @@ fn a_modelled_thread_reuses_its_successful_shoulder_check() {
 
 /// A tip boolean creates another result; the shoulder's success cannot validate that result.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_chamfered_thread_still_checks_its_changed_output() {
     let work = shoulder_thread_checks(crate::thread_forms::ThreadTip::Both, false);
     assert_eq!(work.kept_checks + work.detached_checks, 2, "check the shoulder and the later chamfered result");
@@ -3414,7 +3412,6 @@ fn a_chamfered_thread_still_checks_its_changed_output() {
 
 /// Continuous flanks cut the chamfer first, so the checked shoulder result includes the tip.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_continuous_chamfered_thread_reuses_its_final_shoulder_check() {
     let work = shoulder_thread_checks(crate::thread_forms::ThreadTip::Both, true);
     assert_eq!(work.kept_checks, 1);

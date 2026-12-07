@@ -30,7 +30,6 @@ fn case_volume(s: &mut Session) -> f64 {
 /// The design rebuilds as saved, and at 2.4 and 2.6 mm, with both pleats and every round; the
 /// case grows with the wall between them.
 #[test]
-#[ignore = "scx bug: the loft join PleatNear into Case at 2.5 mm builds a body scx's own check refuses: \"TrimShape { face 41, edge 158, fault: Slow }\" (scx 235922e35); repro repros-235922e35/trimshape_slow_after_join"]
 fn the_pleats_join_at_every_wall_from_2_4_to_2_6_mm() {
     let mut s = open();
     assert_eq!(errors(&s), Vec::new(), "as saved, at 2.5 mm");

@@ -1503,7 +1503,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: scx_local::delete_faces refuses NoMeet deleting a 1 mm chamfer between a shaft's flat (x = 8, shaft r 10) and its top, where the flat, top and cylinder meet"]
     fn deleting_a_chamfer_on_a_shaft_flat_gives_the_flatted_shaft() {
         // At radius 9.8 the top rim's form runs on another parameter than its circle: the circle
         // at the form's middle parameter lies over the flat, on the wrong side of the chord.
@@ -1714,7 +1713,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: scx_local::delete_faces refuses NoMeet deleting the sketched bevel ending at y 65 beside the r32.5 corner arc of arc_corner_plate (the side runs up to the round: the gap's corner moves along the cylinder)"]
     fn deleting_a_sketched_chamfer_beside_a_round_corner_gives_the_sharp_corner() {
         let plain = arc_corner_plate(None);
         // At 65 the side's end lies nearer (160, 55), where the side's line meets the round's

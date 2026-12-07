@@ -563,7 +563,6 @@ fn a_tube_whose_windows_together_cover_every_angle_imports_closed() {
 /// per band, each gets a ruling seam, and the shaft imports as one closed solid of 7 faces, 9
 /// edges and 6 vertices, with volume π·10²·16 + π·6²·4 = 1744π and area 696π.
 #[test]
-#[ignore = "scx gap: StepSeamless — scx_step refuses a face that winds round its periodic surface with no seam (step_waits_seamless, not built yet)"]
 fn a_grooved_shaft_with_two_lands_in_one_cylinder_face_imports_closed() {
     use std::f64::consts::PI;
     let imp = step_import(include_str!("../../../../tests/step-regressions/grooved_shaft_one_cylinder_face.step")).unwrap();
@@ -580,7 +579,6 @@ fn a_grooved_shaft_with_two_lands_in_one_cylinder_face_imports_closed() {
 /// four use FACE_BOUND, so the reader has no outer-bound hint. The waist and the two lands give
 /// volume π·(8²·6 + 5²·3) = 459π. The three walls, two end disks and two shoulders give area 332π.
 #[test]
-#[ignore = "scx gap: StepSeamless — scx_step refuses a face that winds round its periodic surface with no seam (step_waits_seamless, not built yet)"]
 fn a_multi_band_cylinder_face_without_an_outer_bound_imports_closed() {
     use std::f64::consts::PI;
 
@@ -6346,7 +6344,6 @@ fn coil_wire_file(pitch: f64, spans: usize, scale: f64, cut: f64) -> String {
 /// a body or as a refusal that says why, and the control (the surface on its edges) is closed and
 /// measures the volume of the wire.
 #[test]
-#[ignore = "scx bug: scx_mass::mass gives up on the imported spring wire's face f1 ('the step control gave up before the accuracy was met') at 1e-9 relative"]
 fn a_coil_spring_wire_with_its_surface_a_little_off_its_edges_imports_in_bounded_work() {
     // The wire on its own surface is closed and measures about what a tube of its length does
     // (the fitted surface is a little smaller than the tube).
@@ -6402,7 +6399,6 @@ fn coil_wire_volume_below(pitch: f64, z_end: f64) -> f64 {
 /// and not less: about 67.7 mm³ (the control with another pitch and cut is a different wire, so
 /// its 81 mm³ is not this one's).
 #[test]
-#[ignore = "scx bug: scx_mass::mass gives up on the imported spring wire's face f1 ('the step control gave up before the accuracy was met') at 1e-9 relative"]
 fn a_coil_spring_wire_with_a_surface_off_its_edges_measures_the_wire_below_its_end_plane() {
     let (pitch, z_end) = (1.125_f64, 1.7_f64);
     let c = pitch / (2.0 * std::f64::consts::PI);
@@ -7421,7 +7417,6 @@ fn gauss_legendre_16() -> ([f64; 16], [f64; 16]) {
 /// section's centroid on the axis (so the tilted top averages to height 20):
 /// volume 20 A; area A (bottom) + A √(1 + 0.05²) (top) + 20 L (side).
 #[test]
-#[ignore = "scx bug: scx_step builds the tube's spline face over more than one period in u and refuses it ('face f0 covers a place twice across a period in u')"]
 fn a_spline_tube_whose_top_vertex_is_a_hair_off_its_seam_imports_closed() {
     let k = 0.5522847498 * 10.0;
     let section: [[f64; 2]; 13] = [

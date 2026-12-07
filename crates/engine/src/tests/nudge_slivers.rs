@@ -69,7 +69,6 @@ fn a_round_far_from_the_joined_loft_works() {
 
 /// A round that does cross faces is still refused, joined loft or not (#871's check stands).
 #[test]
-#[ignore = "scx bug: solid.loft Pleat (Bottom to Top) joined to Wall builds a body scx's own check refuses: \"TrimShape { face 2, fault: Slow }\" (scx 235922e35); repro repros-235922e35/trimshape_slow_after_join"]
 fn rounds_that_overlap_are_still_refused() {
     let mut s = slab_with_pleat(3.5);
     // Both long top edges of the 3.5 mm slab with a radius over half its thickness.

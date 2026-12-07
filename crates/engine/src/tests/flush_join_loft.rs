@@ -68,7 +68,6 @@ fn flange(s: &mut Session, over: f64) {
 }
 
 #[test]
-#[ignore = "scx bug: extrude JoinFlange (10 mm, negative) joined to Tube builds a body scx's own check refuses: \"TrimShape { face 11, edge 3, fault: Slow, at: 1.0, value: 5.7e-14, tol: 0.0033 }\" (scx 235922e35); repro repros-235922e35/trimshape_slow_after_join"]
 fn a_flange_flush_with_the_end_of_a_bent_tapered_tube_joins() {
     // The flange's face, the half annulus, has this area.
     let (r_in, r_out) = (R1 + LAND_IN, R1 + WALL + LAND_OUT);

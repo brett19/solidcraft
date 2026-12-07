@@ -1172,7 +1172,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: scx_step::assemble::Assembler gives every Outer shell of a solid the one outside shell, so a solid of two lumps fails 'shell s0 is in pieces'"]
     fn disconnected_closed_faces_keep_every_material_component() {
         let mut faces = box_faces(Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0));
         faces.extend(box_faces(Vec3::X * 10.0, Vec3::new(2.0, 3.0, 4.0)));

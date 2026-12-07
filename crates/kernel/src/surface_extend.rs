@@ -735,7 +735,6 @@ mod tests {
     /// naturally: the parabola itself continues, 5 mm of arc further (to x* where its arc
     /// length grows by 5): area 10 · (s(10) + 5), reaching z = x*²/20.
     #[test]
-    #[ignore = "scx bug: scx_local::extend_sheet Natural 5 mm past x = 10 of the B-spline sheet z = x²/20 (0..10 square) fails its own pcurve stage: defect 'edge e2 has no exact pcurve: it needs a fitted one'"]
     fn a_bspline_extended_naturally() {
         let p = parabola();
         let base = 10.0 * parabola_arc(10.0);

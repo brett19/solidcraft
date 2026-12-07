@@ -562,7 +562,6 @@ fn exact_reads_colours_as_srgb() {
 /// Mutations of a text layer, binary layer and package holding B-reps each give a result or an
 /// error through the exact route, never a panic; what cannot be read is refused naming the file.
 #[test]
-#[ignore = "scx bug: scx_cadir::read is slow on a rational line with a huge weight. Repro: scx_cadir::write a 10x20x30 mm box (scx_make box), set every coedge pcurve to None, put edge e0 (0,0,0)->(0,20,0) on a new curve Nurbs { degree: 1, knots: [0, 0, 20, 20], points: [[0,0,0],[0,20,0]], weights: Some([1e20, 1]), periodic: false } over interval [0, 20], then scx_cadir::read(&model, Gaps::Closing, cx): it takes 1.5 s CPU (about 10 ms with weights [1, 1]) and refuses the region (the volume enclosure still holds zero). Fuzz case 2937 of fuzz.usda (one such weight on the galvanometer's Frame body) takes 2.5-4.5 s, past the 2 s budget"]
 fn hostile_usd_through_exact_never_panics() {
     use solidcraft_testkit::{mutations, survives};
     let read =

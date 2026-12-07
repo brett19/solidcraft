@@ -3469,7 +3469,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx gap: ScxRefuses — scx_blend does not build a G2 round's overflow past its faces (blend_unrolled, row BL16: the ask is not a circular round of a radius)"]
     fn a_g2_fillet_wider_than_its_faces_is_cut_over_the_cliffs() {
         let body = crate::build::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap();
         let edge = [Vec3::new(20.0, 0.0, 10.0)];

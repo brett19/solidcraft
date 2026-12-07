@@ -76,7 +76,6 @@ fn a_scaling_rail_grows_a_square_both_ways() {
 /// radius, twists the square a quarter turn: the volume stays 4000, halfway up the corners stand
 /// on the axes (the box reaches 5√2), and at the top the corner is at (−5, 5).
 #[test]
-#[ignore = "scx bug: scx_tess edge points of a railed skin's edge: the derivative enclosures bound no count"]
 fn a_helical_rail_twists_a_square() {
     let r = 50f64.sqrt();
     let rail: Vec<Vec3> = (0..=200)

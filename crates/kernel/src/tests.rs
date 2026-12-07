@@ -1223,7 +1223,6 @@ fn chamfer_top_loop_mitres() {
 /// and a crease meets that arc, so it takes 1.568 too. The side faces are ruled, so the chamfer
 /// has no closed volume: one valid lump, strictly less than the loft, is the whole check.
 #[test]
-#[ignore = "scx bug: the square rim's chamfers build now (PF1703), but scx_blend refuses the 1.568 chamfer of a crease (the edge from (-20, 20, 0) to the circle at 135°, picked at its middle): blend_trim: the edge at the vertex cannot be trimmed back to a rail's end (scx 235922e35; repro chamfer_square_to_circle_loft_creases)"]
 fn chamfer_square_to_circle_loft() {
     let sq = Loop2::polygon(&[Vec2::new(-20.0, -20.0), Vec2::new(20.0, -20.0), Vec2::new(20.0, 20.0), Vec2::new(-20.0, 20.0)]);
     let body = loft(&[(Plane::XY, sq), (Plane::XY.offset(40.0), Loop2::circle(Vec2::ZERO, 10.0))]).unwrap();
@@ -1278,7 +1277,6 @@ fn chamfer_square_to_circle_loft() {
 /// still starts at its tip. Two edges that meet at one point are the tangent bore
 /// seam (`fillets/14283-chamfer-tangent-bore-edges`), which starts at the regular end.
 #[test]
-#[ignore = "scx bug: scx_blend refuses chamfering the square-to-circle loft's crease edges together at 1.568 (blend_trim: the edge at the vertex cannot be trimmed back to a rail's end; scx 235922e35; repro chamfer_square_to_circle_loft_creases)"]
 fn chamfer_square_to_circle_loft_creases_together() {
     let sq = Loop2::polygon(&[Vec2::new(-20.0, -20.0), Vec2::new(20.0, -20.0), Vec2::new(20.0, 20.0), Vec2::new(-20.0, 20.0)]);
     let body = loft(&[(Plane::XY, sq), (Plane::XY.offset(40.0), Loop2::circle(Vec2::ZERO, 10.0))]).unwrap();

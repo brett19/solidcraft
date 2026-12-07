@@ -4276,7 +4276,6 @@ fn crossing_only_disconnecting_cut_preserves_all_material_states() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so solid.extrude cutting sketch BlankSplit through the unfolded sheet, parting it in two, fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn splitting_an_unfolded_flanged_sheet_preserves_both_bent_pieces() {
     let mut s = Session::default();
     base(&mut s, 100.0, 60.0);
@@ -10018,7 +10017,6 @@ fn renamed(before: &SheetFaces, after: &SheetFaces, cut: &[String]) -> Vec<Strin
 }
 
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so solid.extrude cutting sketch Slot across the flange, parting it in two, fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn a_slot_across_a_flange_beside_its_bend_leaves_two_pieces_folded_or_flat() {
     // A slot across the flange beside its bend (flat y −3 to −1.5) parts the sheet in two: the
     // plate with its bend and a strip of the flange, and the flange past the slot with any return
@@ -10090,7 +10088,6 @@ fn a_ring_over_a_flange_keeps_the_piece_of_its_inside() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so solid.extrude cutting sketch Strip through the sheet, parting it in two, fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn cuts_that_split_a_sheet_leave_its_pieces_each_with_its_flat() {
     // Unfolded, a strip across tray and flange (x 70 to 74) leaves two pieces. A box over the
     // right one's plate and bend and the flange down to flat y = −3 then leaves that flange's end
@@ -10197,7 +10194,6 @@ fn reordering_two_flanges_moves_neither_the_flat_nor_a_face_name() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_step::assemble::Assembler (kernel sew of a solid's faces) gives every Outer shell of a solid the one outside shell, so solid.extrude cutting away the tray's plate, leaving its two flanges, fails 'sew: the body is not valid: shell s0 is in pieces' (scx 235922e35; repro assembler_two_lumps)"]
 fn cutting_away_a_trays_plate_leaves_its_two_flanges_as_pieces() {
     // A 100 x 60 tray (2.5 mm, R 2.5, K 0.44) with a 20 high flange on each of its edges y = 0
     // and y = 60. Unfolded, the plate lies between the bends' tangent lines, s = R + T = 5 in from
@@ -10427,7 +10423,6 @@ fn a_fillet_on_a_sheet_corner_is_an_arc_of_its_outline_kept_by_a_later_flange() 
 /// material the flat pattern lacks, so it is refused like a fillet, and so is a later sheet
 /// feature that would rebuild the body without it (#18292).
 #[test]
-#[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); a modelled thread in the sheet's hole (solid.thread modeled), the modelled-thread build family of repro perf_thread_m10_union (not timed here)"]
 fn a_modelled_thread_in_a_sheet_hole_is_refused_but_a_cosmetic_one_is_not() {
     let mut s = Session::default();
     base(&mut s, 100.0, 60.0);

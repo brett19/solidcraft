@@ -257,7 +257,6 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
 }
 
 #[test]
-#[ignore = "scx bug: loft_capped_loops gives a hole's walls no sources (LoftCapped::holes[k].faces[j].sources is empty; still so on scx 235922e35 for a circle hole, though the bore no longer twists, PF1705)"]
 fn a_loft_through_holed_sections_keeps_the_hole_and_names_its_walls() {
     let ring = |z: f64| {
         let r = Region2 { outer: Loop2::circle(Vec2::ZERO, 20.0), holes: vec![Loop2::circle(Vec2::ZERO, 12.0)] };
@@ -564,7 +563,6 @@ fn a_profile_beside_the_path_travels_beside_it() {
 }
 
 #[test]
-#[ignore = "scx gap: ScxRefuses — scx_make::sweep of the triangle (-22,0) (-18,0) (-22,4) on the x-z plane at y = -15, scaled 1.5 along the line (-20,-15,0)-(-20,15,0) then the quarter arc about (-15,15,0), axis -Z: 'path piece 1's arc of radius 5 mm is too tight: the profile reaches 6.708 mm towards its axis'. 6.708 is 1.5 times the profile's whole reach (4.472); towards the arc's axis it reaches at most 2 x 1.5 = 3 mm (the twisted case builds and its mass is fast now)"]
 fn a_controlled_sweep_takes_a_profile_drawn_part_way_along_its_path_as_its_start() {
     // Twisted, and scaled, along a line and an arc (smooth), and scaled along two lines meeting
     // square (a corner): a triangle drawn half way up the first line is carried back unchanged and

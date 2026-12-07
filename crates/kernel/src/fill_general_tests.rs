@@ -585,7 +585,6 @@ fn rim_angle(open: &Body, closed: &Body) -> f64 {
 /// A five-sided window in a cylinder's wall patched G1: its normal along the rim within 0.1° of
 /// the wall's.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop G1 patch of a five-sided window meets a wall at a 4.4 degree kink"]
 fn a_five_sided_window_fills_g1() {
     let (open, rim) = pentagon_window();
     let case = "patch_loop_g1_five_sided_window";
@@ -604,7 +603,6 @@ fn a_five_sided_window_fills_g1() {
 /// A hexagonal prism's top cut by a sideways cylinder: six walls meeting at 120°. G1 to the walls, where scx builds it, holds more than the plain
 /// patch (it bulges to meet the walls' tangents) with its normal within the patch tolerance.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop G1 patch of a hexagonal rim is no closer to tangent than the plain patch"]
 fn a_hexagonal_rim_fills_g1_to_walls_meeting_at_angles() {
     let corners = regular(6, 0.3);
     let (_, open, rim) = cup(&corners, Vec2::ZERO);
