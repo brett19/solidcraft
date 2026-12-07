@@ -79,3 +79,7 @@ solidcore and fixing the tests. **Origin** says whether the bug was already on m
 | sheet-metal flat (`flatten_curves`) | a cone spiral accepted with degenerate cubics ~2e10 mm out | port | refuse when scx's reported deviation exceeds the target | 1 |
 | loft through holed sections | bore (and outline) twisted when a section plane faces the other way: 2/3 of the volume | port | each loop matched with scx's `matched_sections` before `loft_capped_loops` | geometry fixed (test still ignored for scx's hole-wall sources) |
 | blend fit-size offer | PastSideEdge offered `fits` as "the largest radius that fits", and that radius fails | port | names the bound only; offers a radius only after a short search builds it | 1 |
+| KiCad outline | an Edge.Cuts outline that touches itself was taken whole; solidcore gave its signed area (365.31 where 456.64 is right) | pre-existing | the outline is cut into loops at its pinches before `Region::new` | 3 |
+| KiCad `stroke_region` | a closed stroke drawn clockwise vanished: the right-hand offset (its inside) was taken as the outer loop | pre-existing | the larger loop is the outer one | 2 |
+| `route::tessellate::fill` | a pinched fill outline fed one point twice to the triangulation | port | identical points merged | 1 |
+| `route::tessellate::triangulate_union` | a hole crossing the outline refused; pieces touching at a point got separate point indices and merged | port | outline minus holes by planar Boolean; one index map across pieces | 2 |

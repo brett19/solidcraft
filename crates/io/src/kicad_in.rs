@@ -2567,10 +2567,117 @@ fn outline_loops(board: &KicadBoard) -> Result<Vec<Loop2>> {
             loops.push(l);
         }
     }
+    // scx refuses a loop that touches itself, so an outline pinched at a point is cut there into
+    // the loops it is made of.
+    let loops: Vec<Loop2> = loops.into_iter().flat_map(split_outline_pinches).collect();
     if loops.is_empty() {
         return Err(IoError::Invalid("KiCad board has no closed Edge.Cuts outline".into()));
     }
     Ok(loops)
+}
+
+/// How near a corner of an outline must come to another part of it to touch it there (mm): ten
+/// times scx's resolution (1e-5 mm), the gap below which scx_planar refuses a loop as touching
+/// itself.
+const OUTLINE_TOUCH: f64 = 1e-4;
+
+/// The pinch split's whole work budget, in pairs of corners and pieces looked at. Past it the
+/// outline is kept whole, and scx refuses it as before.
+const MAX_OUTLINE_PINCH_WORK: usize = 50_000_000;
+
+/// `outline` cut where it touches itself into the loops it is made of. A corner on the middle of
+/// a line splits the line there; then two corners at one place split the loop in two there. A
+/// piece with no area (a slit run out and back) is dropped. Only corners are looked at: two
+/// pieces crossing between their corners are left for scx to refuse.
+fn split_outline_pinches(outline: Loop2) -> Vec<Loop2> {
+    let mut work = 0usize;
+    let Some(split) = split_lines_at_corners(&outline, &mut work) else { return vec![outline] };
+    let mut done = Vec::new();
+    let mut todo = vec![split];
+    while let Some(segs) = todo.pop() {
+        let n = segs.len();
+        let starts: Vec<Vec2> = segs.iter().map(|s| s.start()).collect();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|a, b| starts[*a].x.total_cmp(&starts[*b].x));
+        // The first pair of corners, not next to each other, at one place.
+        let mut pinch = None;
+        'find: for (k, &i) in order.iter().enumerate() {
+            for &j in &order[k + 1..] {
+                work = work.saturating_add(1);
+                if work > MAX_OUTLINE_PINCH_WORK {
+                    return vec![outline];
+                }
+                if starts[j].x - starts[i].x > OUTLINE_TOUCH {
+                    break;
+                }
+                let (lo, hi) = (i.min(j), i.max(j));
+                if hi - lo >= 2 && n - (hi - lo) >= 2 && starts[i].dist(starts[j]) <= OUTLINE_TOUCH {
+                    pinch = Some((lo, hi));
+                    break 'find;
+                }
+            }
+        }
+        let Some((lo, hi)) = pinch else {
+            done.push(Loop2 { segs });
+            continue;
+        };
+        for mut piece in [segs[lo..hi].to_vec(), segs[hi..].iter().chain(&segs[..lo]).copied().collect::<Vec<_>>()] {
+            // Close the piece exactly at its first corner: a line ending there takes up the move.
+            let first = piece.first().map(|s| s.start());
+            if let (Some(first), Some(Seg2::Line { b, .. })) = (first, piece.last_mut()) {
+                *b = first;
+            }
+            let area = Loop2 { segs: piece.clone() }.signed_area().abs();
+            if area.is_finite() && area > OUTLINE_TOUCH * OUTLINE_TOUCH {
+                todo.push(piece);
+            }
+        }
+    }
+    done
+}
+
+/// `outline`'s pieces with each line cut at the corners of the outline that lie on its middle,
+/// those corners exactly. `None` when the work budget runs out.
+fn split_lines_at_corners(outline: &Loop2, work: &mut usize) -> Option<Vec<Seg2>> {
+    let mut by_x: Vec<Vec2> = outline.segs.iter().map(|s| s.start()).collect();
+    by_x.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let mut out = Vec::with_capacity(outline.segs.len());
+    for seg in &outline.segs {
+        let Seg2::Line { a, b } = *seg else {
+            out.push(*seg);
+            continue;
+        };
+        let d = b - a;
+        let len2 = d.x * d.x + d.y * d.y;
+        let from = by_x.partition_point(|p| p.x < a.x.min(b.x) - OUTLINE_TOUCH);
+        let mut on: Vec<(f64, Vec2)> = Vec::new();
+        for p in by_x[from..].iter().take_while(|p| p.x <= a.x.max(b.x) + OUTLINE_TOUCH) {
+            *work = work.saturating_add(1);
+            if *work > MAX_OUTLINE_PINCH_WORK {
+                return None;
+            }
+            if len2 <= 0.0 || p.dist(a) <= OUTLINE_TOUCH || p.dist(b) <= OUTLINE_TOUCH {
+                continue;
+            }
+            let t = ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / len2;
+            if t > 0.0 && t < 1.0 && (a + d * t).dist(*p) <= OUTLINE_TOUCH {
+                on.push((t, *p));
+            }
+        }
+        if on.is_empty() {
+            out.push(*seg);
+            continue;
+        }
+        on.sort_by(|x, y| x.0.total_cmp(&y.0));
+        on.dedup_by(|x, y| x.1.dist(y.1) <= OUTLINE_TOUCH);
+        let mut from = a;
+        for (_, p) in on {
+            out.push(Seg2::Line { a: from, b: p });
+            from = p;
+        }
+        out.push(Seg2::Line { a: from, b });
+    }
+    Some(out)
 }
 
 fn clean_loop(points: &[[f64; 2]]) -> Option<Loop2> {
@@ -3165,11 +3272,15 @@ fn stroke_region(points: &[[f64; 2]], width: f64, closed: bool) -> Option<Region
     }
     if closed {
         // The outer edge with the inner edge as its hole: no seam to leave a gap at.
-        let inner = Loop2::polygon(&left);
+        // Which side is outside depends on the way the stroke runs: the larger loop is.
+        let (mut inner, mut outer) = (Loop2::polygon(&left), Loop2::polygon(&right));
+        if inner.signed_area().abs() > outer.signed_area().abs() {
+            std::mem::swap(&mut inner, &mut outer);
+        }
         if inner.signed_area().abs() < 1e-9 {
             return None;
         }
-        return Some(Region2 { outer: Loop2::polygon(&right), holes: vec![inner] });
+        return Some(Region2 { outer, holes: vec![inner] });
     }
     right.reverse();
     left.extend(right);

@@ -323,9 +323,18 @@ mod tests {
     /// corner the kernel leaves open is the blend corner's Setback, whose sections are not split, so
     /// each side is one edge (the N x N patch before it held each side as two).
     #[test]
+    #[ignore = "scx bug: scx_repair::patch_loop(open corner sheet, its 9 rim edges e18..e26, Continuity::G2) on the 20 mm box's r3 setback corner (set back 4.5 at (20, 20, 20); the sheet is scx_blend's open setback blend of the three edges there) patches, but its Hole::jumps say a curvature jump of 1.9e9 /mm (Unbounded, sampled) across the rim, where the G2 corner allows 1.7e-3 /mm; as corner_g2_tests' setback-corner bug. Repro patch_loop_g2_box_corner_r3"]
     fn a_g2_corner_s_side_to_its_round_is_drawn_whole() {
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(20., 20., 20.)).unwrap();
         let picks = [Vec3::new(20., 20., 10.), Vec3::new(20., 10., 20.), Vec3::new(10., 20., 20.)];
+        // The open corner and its rim, as fillet_g2_corners hands them to scx_repair::patch_loop.
+        let case = "patch_loop_g2_box_corner_r3";
+        let set_back = [(Vec3::new(20., 20., 20.), crate::corner_g2::DEFAULT_SETBACK_FACTOR * 3.)];
+        let open = crate::scx::ops::blend::fillet_setback_open(&body, &picks, 3., &set_back, false).unwrap();
+        crate::test_repro::dump(case, &[("box", &body), ("open_corner", &open.sheet)]);
+        crate::test_repro::note(case, &format!("rim edges (index, forward) of open_corner: {:?}", open.holes));
+        let patched = crate::fill::matched_patch(&open.sheet, &open.holes[0], f64::INFINITY);
+        crate::test_repro::note(case, &format!("patch_loop G2: {:?}", patched.as_ref().map(|(_, r)| r.jumps)));
         let g2 = crate::fillet_g2_corners(&body, &picks, 3., &[]).unwrap();
         let mesh = g2.mesh(&crate::MeshTolerance::chord(0.02)).unwrap();
         let faces: Vec<Surface> = g2.scx().unwrap().faces().map(|f| f.surface().clone()).collect();
