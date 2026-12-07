@@ -2462,8 +2462,11 @@ fn a_board_file_with_a_nanometre_sliver_in_its_outline_opens_as_a_solid() {
     let (bodies, holes_lost, _) = board_bodies(&board, board.thickness, false).unwrap();
     assert!(!bodies.is_empty() && !holes_lost);
     let measured = bodies.iter().map(|b| solidcraft_kernel::measure(b).unwrap().volume).sum::<f64>();
-    // The tab's area is 228.318530 mm² (two tangent-arc flanks and a closing line), so 1.6 mm thick.
-    assert!((measured - 365.309648).abs() < 1e-2, "{measured}");
+    // The closing line runs through the arcs' touch point, so the tab is two lobes pinched there:
+    // circular segments of radius 10 and 30 over a quarter turn, (π/4 - 1/2)(100 + 900) =
+    // 285.398163 mm², 1.6 mm thick. (Before the port the expectation was their difference, a
+    // signed area that counted the clockwise lobe as negative.)
+    assert!((measured - 456.637061).abs() < 1e-2, "{measured}");
 }
 
 #[test]

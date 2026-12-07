@@ -20,15 +20,30 @@ fn loop_points(lp: &[[f64; 2]]) -> &[[f64; 2]] {
 fn fill(loops: &[&[[f64; 2]]]) -> Result<PlanarFill, TessRefused> {
     let mut points = Vec::new();
     let mut segments = Vec::new();
+    let mut index: std::collections::HashMap<(u64, u64), u32> = std::collections::HashMap::new();
     for lp in loops {
         let lp = loop_points(lp);
         if lp.len() < 3 {
             return Err(TessRefused(format!("a boundary of {} points: a fill needs at least three", lp.len())));
         }
-        let base = u32::try_from(points.len()).map_err(|_| TessRefused("too many points".into()))?;
-        let n = u32::try_from(lp.len()).map_err(|_| TessRefused("too many points".into()))?;
-        points.extend(lp.iter().map(|&[x, y]| Point2::new(x, y)));
-        segments.extend((0..n).map(|i| [base + i, base + (i + 1) % n]));
+        // A loop that passes one place twice (a pinch) names that point once: scx's
+        // triangulation refuses two points at the same coordinates.
+        let mut ids = Vec::with_capacity(lp.len());
+        for &[x, y] in lp {
+            let key = (x.to_bits(), y.to_bits());
+            let id = match index.get(&key) {
+                Some(id) => *id,
+                None => {
+                    let id = u32::try_from(points.len()).map_err(|_| TessRefused("too many points".into()))?;
+                    points.push(Point2::new(x, y));
+                    index.insert(key, id);
+                    id
+                }
+            };
+            ids.push(id);
+        }
+        let n = ids.len();
+        segments.extend((0..n).map(|i| [ids[i], ids[(i + 1) % n]]).filter(|[a, b]| a != b));
     }
     let mut budget = crate::scx::budget();
     let triangles = scx_tess::cdt::triangulate(&points, &segments, &mut budget).map_err(|e| TessRefused(e.to_string()))?;
@@ -71,8 +86,26 @@ pub fn triangulate_union(regions: &[Vec<Vec<[f64; 2]>>]) -> Result<PlanarFill, T
         if loop_points(outer).len() < 3 || holes.iter().any(|h| loop_points(h).len() < 3) {
             return Err(TessRefused("a boundary of fewer than three points".into()));
         }
-        let made = Region::new(polygon(outer), holes.iter().map(|h| polygon(h)).collect(), res).map_err(|e| TessRefused(e.to_string()))?;
-        checked.push(made);
+        let stop = crate::scx::call_stop();
+        let mut budget = crate::scx::budget();
+        match Region::new(polygon(outer), holes.iter().map(|h| polygon(h)).collect(), res) {
+            Ok(made) => checked.push(made),
+            // Holes that cross the outline or each other make no region (scx_planar refuses
+            // them by design): the region is then its outline less its holes, by the Boolean.
+            Err(_) if !holes.is_empty() => {
+                let outline = Region::new(polygon(outer), Vec::new(), res).map_err(|e| TessRefused(e.to_string()))?;
+                let cuts = holes
+                    .iter()
+                    .map(|h| Region::new(polygon(h), Vec::new(), res))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| TessRefused(e.to_string()))?;
+                let cuts: Vec<&Region> = cuts.iter().collect();
+                let left =
+                    scx_planar::boolean(&[&outline], &cuts, RegionOp::Subtract, res, &mut budget, &stop).map_err(|e| TessRefused(e.to_string()))?;
+                checked.extend(left.into_iter().map(|piece| piece.region));
+            }
+            Err(e) => return Err(TessRefused(e.to_string())),
+        }
     }
     let operands: Vec<&Region> = checked.iter().collect();
     let stop = crate::scx::call_stop();
@@ -80,6 +113,7 @@ pub fn triangulate_union(regions: &[Vec<Vec<[f64; 2]>>]) -> Result<PlanarFill, T
     let pieces = scx_planar::boolean(&operands, &[], RegionOp::Union, res, &mut budget, &stop).map_err(|e| TessRefused(e.to_string()))?;
     let mut points: Vec<[f64; 2]> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
+    let mut index: std::collections::HashMap<(u64, u64), u32> = std::collections::HashMap::new();
     for piece in &pieces {
         let loops: Vec<Vec<[f64; 2]>> = std::iter::once(piece.region.outer())
             .chain(piece.region.holes())
@@ -87,9 +121,24 @@ pub fn triangulate_union(regions: &[Vec<Vec<[f64; 2]>>]) -> Result<PlanarFill, T
             .collect();
         let loops: Vec<&[[f64; 2]]> = loops.iter().map(Vec::as_slice).collect();
         let (p, t) = fill(&loops)?;
-        let base = u32::try_from(points.len()).map_err(|_| TessRefused("too many points".into()))?;
-        points.extend(p);
-        triangles.extend(t.into_iter().map(|[a, b, c]| [a + base, b + base, c + base]));
+        // Pieces that touch at a point share that point, as one triangulation of them all would.
+        let mut ids = Vec::with_capacity(p.len());
+        for [x, y] in p {
+            let id = match index.get(&(x.to_bits(), y.to_bits())) {
+                Some(id) => *id,
+                None => {
+                    let id = u32::try_from(points.len()).map_err(|_| TessRefused("too many points".into()))?;
+                    points.push([x, y]);
+                    index.insert((x.to_bits(), y.to_bits()), id);
+                    id
+                }
+            };
+            ids.push(id);
+        }
+        let id = |k: u32| ids.get(k as usize).copied().ok_or_else(|| TessRefused("a triangle names a point not given".into()));
+        for [a, b, c] in t {
+            triangles.push([id(a)?, id(b)?, id(c)?]);
+        }
     }
     Ok((points, triangles))
 }
