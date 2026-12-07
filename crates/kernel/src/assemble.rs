@@ -296,7 +296,7 @@ impl Assembly {
                         asm.copy_use(u64::from(u.edge), sense);
                         uses.push((*id, sense));
                     }
-                    bounds.push(BoundSpec { uses, outer: li == 0 });
+                    bounds.push(BoundSpec { uses, outer: li == 0, pcurves: Vec::new() });
                 }
                 let points = self.vertex_loops.get(&i).into_iter().flatten().filter_map(|v| corners.get(*v as usize)).map(|c| c.id()).collect();
                 let shell = shell_at.get(&f.shell).copied().unwrap_or(0);

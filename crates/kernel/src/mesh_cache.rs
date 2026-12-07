@@ -195,7 +195,7 @@ pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min
     let mut budget = scx_num::budget::Budget::new(TESS_WORK);
     let (m, stats) = scx_tess::plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
     if let Some(f) = stats.unmeshed.first() {
-        let index = body.ids().and_then(|ids| ids.face_index(f.face)).map_or_else(|| format!("{:?}", f.face), |i| i.to_string());
+        let index = body.ids().and_then(|ids| ids.face_index(scx_tess::face_id(f.face))).map_or_else(|| format!("{:?}", f.face), |i| i.to_string());
         return Err(KernelError::Failed(format!("mesh: face {index}: {}", f.reason)));
     }
     Ok((of_scx_mesh(body, &m)?, stats))
@@ -227,7 +227,7 @@ fn convert(
     positions: &[scx_num::vector3d::Point3],
     normals: &[scx_num::vector3d::Vec3],
     triangles: &[[u32; 3]],
-    face_of: &[scx_brep::FaceId],
+    face_of: &[scx_tess::FaceIndex],
     lines: &scx_tess::Mesh,
 ) -> Result<Mesh> {
     let held = body.scx_held()?;
@@ -239,6 +239,7 @@ fn convert(
     // outside), whichever way its surface faces.
     let mut agree: std::collections::HashMap<scx_brep::FaceId, f64> = std::collections::HashMap::new();
     for (tri, &f) in triangles.iter().zip(face_of) {
+        let f = scx_tess::face_id(f);
         let p = |k: usize| tri.get(k).and_then(|&i| positions.get(i as usize)).copied();
         let (Some(a), Some(b), Some(c)) = (p(0), p(1), p(2)) else { return Err(lost()) };
         let w = (b - a).cross(c - a);
@@ -246,7 +247,8 @@ fn convert(
         *agree.entry(f).or_insert(0.0) += along;
     }
     let mut flip = vec![false; positions.len()];
-    for (tri, f) in triangles.iter().zip(face_of) {
+    for (tri, &f) in triangles.iter().zip(face_of) {
+        let f = &scx_tess::face_id(f);
         let index = ids.face_index(*f).ok_or_else(|| KernelError::Internal("display mesh: a face the body does not have".into()))?;
         let index = u32::try_from(index).map_err(|_| lost())?;
         let turned = agree.get(f).copied().unwrap_or(0.0) < 0.0;
@@ -280,7 +282,8 @@ fn convert(
         }
     }
     // Edges by index in the body's edge order.
-    let by_edge: std::collections::HashMap<scx_brep::EdgeId, &scx_tess::EdgePolyline> = lines.edges.iter().map(|l| (l.edge, l)).collect();
+    let by_edge: std::collections::HashMap<scx_brep::EdgeId, &scx_tess::EdgePolyline> =
+        lines.edges.iter().map(|l| (scx_tess::edge_id(l.edge), l)).collect();
     for &e in &ids.edges {
         let points = match by_edge.get(&e) {
             Some(line) => line.points.iter().map(|&i| lines.positions.get(i as usize).map(|&p| v(p))).collect::<Option<Vec<_>>>().ok_or_else(lost)?,

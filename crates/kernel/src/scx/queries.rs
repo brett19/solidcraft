@@ -137,6 +137,7 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
         // its triangles' winding.
         let mut agree: HashMap<FaceId, f64> = HashMap::new();
         for ((tri, normals), &f) in m.triangles.iter().zip(&m.normals).zip(&m.face_of) {
+            let f = scx_tess::face_id(f);
             let corner = |i: usize| tri.get(i).and_then(|&p| m.positions.get(p as usize)).copied();
             let (Some(a), Some(b2), Some(c)) = (corner(0), corner(1), corner(2)) else { continue };
             let w = (b2 - a).cross(c - a);
@@ -144,6 +145,7 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
         }
         let mut signs: HashMap<FaceId, (f64, u64)> = HashMap::new();
         for ((tri, normals), &f) in m.triangles.iter().zip(&m.normals).zip(&m.face_of) {
+            let f = scx_tess::face_id(f);
             let (sign, face) = match signs.get(&f) {
                 Some(&s) => s,
                 None => {
@@ -192,8 +194,9 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
             }
         }
         for line in &m.edges {
-            let Some(index) = b.ids().edge_index(line.edge) else { continue };
-            let edge = b.body.edge(line.edge).ok_or_else(|| invalid("an edge scx's body does not have"))?;
+            let id = scx_tess::edge_id(line.edge);
+            let Some(index) = b.ids().edge_index(id) else { continue };
+            let edge = b.body.edge(id).ok_or_else(|| invalid("an edge scx's body does not have"))?;
             let faces = edge_faces(b, edge).ok_or_else(|| invalid("an edge of a face the body does not have"))?;
             let points = line
                 .points

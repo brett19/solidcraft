@@ -30,6 +30,8 @@ scx-p21 = { workspace = true }
 # DXF geometry in scx's planar types (src/dxf_out).
 scx-num = { workspace = true }
 scx-planar = { workspace = true }
+# Mesh notes name faces by scx-tess's face index (src/lib.rs, mesh_notes).
+scx-tess = { workspace = true }
 # The scx results epoch the model cache is keyed by (src/design/native_cache.rs).
 scx-epoch = { workspace = true }
 solidcraft-doc = { workspace = true }

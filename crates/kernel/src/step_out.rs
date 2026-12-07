@@ -62,9 +62,23 @@ fn options(h: &StepHeader) -> WriteOptions {
 
 /// A colour as the writer takes it; a colour's name is cleaned as an imported one is
 /// ([`colour_name`]).
-fn colour(rgb: [f32; 3], opacity: f32, name: Option<&str>) -> Result<Colour> {
+fn colour(rgb: [f32; 3], opacity: f32, name: Option<&str>, what: &str) -> Result<Colour> {
     Colour::new(rgb.map(f64::from), f64::from(opacity), name.and_then(colour_name).unwrap_or_default())
-        .map_err(|e| KernelError::Invalid(format!("STEP export: a colour that is not from 0 to 1: {e:?}")))
+        .map_err(|e| KernelError::Invalid(format!("{what}: a colour that is not from 0 to 1: {e:?}")))
+}
+
+/// A body's colour and its faces' own colours, as the STEP and IGES writers take them.
+pub(crate) fn export_colours(b: &ExportBody, what: &str) -> Result<(Option<Colour>, Vec<(scx_brep::FaceId, Colour)>)> {
+    let paint = b.body.paint();
+    let body_colour = match b.color {
+        Some(c) => Some(colour(c, paint.map_or(1.0, |p| p.opacity), paint.and_then(|p| p.name.as_deref()), what)?),
+        None => None,
+    };
+    let mut faces = Vec::new();
+    for f in paint.map(|p| p.faces.as_slice()).unwrap_or_default() {
+        faces.push((b.body.face_id(f.face)?, colour(f.color, f.opacity, f.name.as_deref(), what)?));
+    }
+    Ok((body_colour, faces))
 }
 
 /// What the writer needs of one body, owned: its scx body, colour, face colours and layer.
@@ -79,15 +93,8 @@ struct Prepared<'a> {
 fn prepare<'a>(b: &'a ExportBody<'a>) -> Result<Prepared<'a>> {
     b.body.require_brep("STEP export")?;
     let brep = b.body.scx()?;
+    let (body_colour, faces) = export_colours(b, "STEP export")?;
     let paint = b.body.paint();
-    let body_colour = match b.color {
-        Some(c) => Some(colour(c, paint.map_or(1.0, |p| p.opacity), paint.and_then(|p| p.name.as_deref()))?),
-        None => None,
-    };
-    let mut faces = Vec::new();
-    for f in paint.map(|p| p.faces.as_slice()).unwrap_or_default() {
-        faces.push((b.body.face_id(f.face)?, colour(f.color, f.opacity, f.name.as_deref())?));
-    }
     let layer = paint.and_then(|p| p.layer.clone()).unwrap_or_default();
     Ok(Prepared { name: &b.name, brep, colour: body_colour, faces, layer })
 }

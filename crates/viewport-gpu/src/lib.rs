@@ -734,10 +734,17 @@ fn face_surface(plan: &TessPlan, number: u32, face: &FacePlan) -> Result<u32> {
         return Err(GpuError::PoleNodes { face: number });
     }
     let surface = face.surface.ok_or_else(|| GpuError::Unsupported("a face without an evaluable surface".into()))?;
-    if surface as usize >= plan.surfaces.len() {
-        return Err(GpuError::Failed("surface index out of range".into()));
+    match plan.surfaces.get(surface as usize) {
+        None => Err(GpuError::Failed("surface index out of range".into())),
+        Some(PlanSurface::Revolved { .. }) => Err(revolved()),
+        Some(_) => Ok(surface),
     }
-    Ok(surface)
+}
+
+/// The shader has no revolved form, so a plan with one stays on the mesh path, as a face
+/// without a form does. scx's own plans never hold one.
+fn revolved() -> GpuError {
+    GpuError::Unsupported("a revolved surface the GPU does not evaluate".into())
 }
 
 fn word(x: usize) -> Result<u32> {
@@ -799,6 +806,7 @@ fn pack(plans: &[NumberedPlan<'_>]) -> Result<PackedPlans> {
                 head[7] = word(data.len())?;
                 data.extend(ctrl.iter().flat_map(|h| h.map(|x| x as f32)));
             }
+            PlanSurface::Revolved { .. } => return Err(revolved()),
         }
         surfaces.extend(head);
     }

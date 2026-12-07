@@ -1118,7 +1118,7 @@ fn assemble_as(
                     asm.copy_use(u64::from(u.edge), sense);
                     uses.push((*id, sense));
                 }
-                bounds.push(BoundSpec { uses, outer: li == 0 });
+                bounds.push(BoundSpec { uses, outer: li == 0, pcurves: Vec::new() });
             }
             let shell = if only.is_some() { 0 } else { group_of.get(fi).copied().unwrap_or(0) };
             asm.add_face(AsmFace { entity: fi as u64, shell, surface: f.surface.clone(), natural: f.forward, bounds, points: Vec::new() });

@@ -15,8 +15,9 @@ use std::f64::consts::{PI, TAU};
 
 use scx_num::frame::Sense;
 use scx_num::vector2d::Point2;
+use scx_planar::Segment;
 use scx_sheetmetal::{Chart, Material, RollNeutral, Seg};
-use solidcraft_kernel::developables::{DevelopRefused, chart, chart_jacobian, chart_param, chart_point, flatten_curves};
+use solidcraft_kernel::developables::{DevelopRefused, chart, chart_jacobian, chart_param, chart_point, ellipse_conics, flatten_curves};
 use solidcraft_math::prelude::*;
 use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 
@@ -132,8 +133,10 @@ impl Flatten {
         let (mut segs, mut origins) = (Vec::new(), Vec::new());
         for (f, &i) in followed.iter().zip(&from) {
             for seg in &f.segs {
-                segs.push(of_seg(seg).ok_or(PanelRefusal::ChartRefused)?);
-                origins.push(i);
+                for piece in of_segment(seg).ok_or(PanelRefusal::ChartRefused)? {
+                    segs.push(piece);
+                    origins.push(i);
+                }
             }
         }
         Ok((segs, origins))
@@ -177,12 +180,21 @@ fn to_segs(s: &Seg2) -> Option<Vec<Seg>> {
     })
 }
 
+/// A segment of the kernel's flat as the sheet's: an ellipse arc (a conic below weight 1, as the
+/// kernel holds it) as its conic arcs, any other kind as [`of_seg`].
+fn of_segment(s: &Segment) -> Option<Vec<Seg2>> {
+    match s {
+        Segment::Ellipse { .. } => ellipse_conics(s),
+        _ => of_seg(s).map(|s| vec![s]),
+    }
+}
+
 /// A segment of the kernel's flat as the sheet's. `None` for a kind the sheet has no segment
 /// for, or a Bézier of more control points than the sheet's holds.
-pub(crate) fn of_seg(s: &Seg) -> Option<Seg2> {
+pub(crate) fn of_seg(s: &Segment) -> Option<Seg2> {
     Some(match s {
-        Seg::Line { start, end } => Seg2::Line { a: v2(*start), b: v2(*end) },
-        Seg::Arc { centre, start, end, sense } => {
+        Segment::Line { start, end } => Seg2::Line { a: v2(*start), b: v2(*end) },
+        Segment::Arc { centre, start, end, sense } => {
             let (c, a, b) = (v2(*centre), v2(*start) - v2(*centre), v2(*end) - v2(*centre));
             let (a0, a1) = (a.y.atan2(a.x), b.y.atan2(b.x));
             let turn = (a1 - a0).rem_euclid(TAU);
@@ -192,9 +204,10 @@ pub(crate) fn of_seg(s: &Seg) -> Option<Seg2> {
             };
             Seg2::Arc { center: c, radius: a.len(), start: a0, sweep }
         }
-        Seg::Conic { start, apex, end, weight } => Seg2::Conic { a: v2(*start), apex: v2(*apex), b: v2(*end), w: *weight },
-        Seg::Cubic { points: [p0, p1, p2, p3] } => Seg2::Cubic { p0: v2(*p0), p1: v2(*p1), p2: v2(*p2), p3: v2(*p3) },
-        Seg::Bezier { points } => {
+        Segment::Conic { start, apex, end, weight } => Seg2::Conic { a: v2(*start), apex: v2(*apex), b: v2(*end), w: *weight },
+        Segment::Cubic { start, c1, c2, end } => Seg2::Cubic { p0: v2(*start), p1: v2(*c1), p2: v2(*c2), p3: v2(*end) },
+        Segment::Bezier(b) => {
+            let points = b.controls();
             let mut p = [Vec2::ZERO; solidcraft_values::profile::MAX_BEZIER_CTRL];
             if points.is_empty() || points.len() > p.len() {
                 return None;

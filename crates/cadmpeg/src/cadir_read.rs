@@ -300,6 +300,8 @@ pub(crate) fn model_of(cad: &CadIr) -> x::Model {
                 owner_loop: c.owner_loop.as_str().to_string(),
                 edge: c.edge.as_str().to_string(),
                 sense: sense(c.sense),
+                // None: the reader makes its own, as before.
+                pcurve: None,
             })
             .collect(),
         edges: m

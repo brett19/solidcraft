@@ -85,7 +85,7 @@ fn nurbs_form(degrees: [usize; 2], knots: [Vec<f64>; 2], counts: [usize; 2], con
 /// A face's share of a hand-built plan.
 fn face_plan(face: u32, surface: Option<u32>, uv: Vec<[f64; 2]>) -> FacePlan {
     FacePlan {
-        face: scx_brep::FaceId::from_raw(face),
+        face: scx_tess::FaceIndex::new(face),
         surface,
         uv: uv.into_iter().map(|[u, v]| Point2::new(u, v)).collect(),
         index: Vec::new(),

@@ -180,7 +180,7 @@ pub(crate) mod loose {
                     .collect()
             }
             Segment::Cubic { start, c1, c2, end } => vec![Seg2::Cubic { p0: v(start), p1: v(c1), p2: v(c2), p3: v(end) }],
-            Segment::Hyperbola { start, apex, end, weight } => vec![Seg2::Conic { a: v(start), apex: v(apex), b: v(end), w: weight }],
+            Segment::Conic { start, apex, end, weight } => vec![Seg2::Conic { a: v(start), apex: v(apex), b: v(end), w: weight }],
             Segment::Bezier(b) => vec![bezier(b.controls())?],
             _ => return Err(KernelError::Failed(format!("a {} segment", s.kind()))),
         })

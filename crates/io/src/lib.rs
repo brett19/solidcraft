@@ -1185,7 +1185,10 @@ fn export_mesh_sized(b: &solidcraft_kernel::Body, size: f64, quality: MeshQualit
 /// mesh that falls short of its spec is never written silently. `spec` is the spec it was
 /// meshed to.
 fn mesh_notes(body: &solidcraft_kernel::Body, stats: &solidcraft_kernel::PlanStats, spec: &solidcraft_kernel::MeshSpec) -> Vec<String> {
-    let face = |f| body.face_index(f).map_or_else(|| format!("{f}"), |i| i.to_string());
+    let face = |f| {
+        let f = scx_tess::face_id(f);
+        body.face_index(f).map_or_else(|| format!("{f}"), |i| i.to_string())
+    };
     let mut notes = Vec::new();
     for u in &stats.unshaped {
         let limits = if u.limits.is_empty() {
@@ -3408,7 +3411,7 @@ mod tests {
         let part = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
         assert!(mesh_notes(&part, &solidcraft_kernel::PlanStats::default(), &spec).is_empty());
         let unshaped = |face: usize, degrees: f64| solidcraft_kernel::Unshaped {
-            face: part.face_id(face).unwrap(),
+            face: scx_tess::face_index(part.face_id(face).unwrap()),
             angle: degrees.to_radians(),
             limits: vec![solidcraft_kernel::ShapeLimit::Rounds],
         };

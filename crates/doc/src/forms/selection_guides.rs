@@ -33,13 +33,14 @@ pub(super) fn mesh_with_guides(body: &kernel::Body, tolerance: &kernel::MeshTole
                 .map(|point| {
                     Ok(match *point {
                         DisplayGuidePoint::Surface([u, v]) => kernel::DisplayGuidePoint::Surface(scx_num::vector2d::Point2::new(u, v)),
-                        DisplayGuidePoint::Edge { edge, parameter } => {
-                            kernel::DisplayGuidePoint::Edge { edge: body.edge_id(edge as usize).map_err(|_| missing())?, parameter }
-                        }
+                        DisplayGuidePoint::Edge { edge, parameter } => kernel::DisplayGuidePoint::Edge {
+                            edge: scx_tess::edge_index(body.edge_id(edge as usize).map_err(|_| missing())?),
+                            parameter,
+                        },
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(kernel::DisplayGuide { face: body.face_id(guide.face as usize).map_err(|_| missing())?, points })
+            Ok(kernel::DisplayGuide { face: scx_tess::face_index(body.face_id(guide.face as usize).map_err(|_| missing())?), points })
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(body.mesh_with_guides(tolerance, &guides)?)

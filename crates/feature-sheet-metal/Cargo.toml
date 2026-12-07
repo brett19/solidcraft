@@ -17,6 +17,7 @@ serde = { workspace = true }
 scx-curve = { workspace = true }
 scx-num = { workspace = true }
 scx-nurbs = { workspace = true }
+scx-planar = { workspace = true }
 scx-sheetmetal = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-values = { workspace = true }

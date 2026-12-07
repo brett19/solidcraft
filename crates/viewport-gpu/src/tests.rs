@@ -29,7 +29,7 @@ fn numbered(plan: &TessPlan) -> NumberedPlan<'_> {
 /// Face `id`'s share of a plan on `surface`, at the parameters `uv`.
 fn face_plan(id: u32, surface: Option<u32>, uv: &[[f64; 2]]) -> scx_tess::FacePlan {
     scx_tess::FacePlan {
-        face: scx_brep::FaceId::from_raw(id),
+        face: scx_tess::FaceIndex::new(id),
         surface,
         uv: uv.iter().map(|&[u, v]| Point2::new(u, v)).collect(),
         index: Vec::new(),

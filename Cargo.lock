@@ -5782,15 +5782,21 @@ name = "scx-cadir"
 version = "0.1.0"
 dependencies = [
  "scx-brep",
+ "scx-cadir-model",
  "scx-check",
  "scx-curve",
  "scx-mass",
  "scx-num",
+ "scx-nurbs",
  "scx-p21",
  "scx-step",
  "scx-stitch",
  "scx-surface",
 ]
+
+[[package]]
+name = "scx-cadir-model"
+version = "0.1.0"
 
 [[package]]
 name = "scx-check"
@@ -6098,7 +6104,9 @@ name = "scx-sheetmetal"
 version = "0.1.0"
 dependencies = [
  "scx-algo",
+ "scx-curve",
  "scx-num",
+ "scx-nurbs",
  "scx-planar",
 ]
 
@@ -6215,8 +6223,21 @@ dependencies = [
 name = "scx-tess"
 version = "0.1.0"
 dependencies = [
+ "scx-algo",
  "scx-brep",
  "scx-curve",
+ "scx-interchange",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+ "scx-tess-model",
+]
+
+[[package]]
+name = "scx-tess-model"
+version = "0.1.0"
+dependencies = [
  "scx-interchange",
  "scx-num",
  "scx-nurbs",
@@ -7243,6 +7264,7 @@ dependencies = [
  "scx-curve",
  "scx-num",
  "scx-nurbs",
+ "scx-planar",
  "scx-sheetmetal",
  "serde",
  "serde_json",
@@ -7362,6 +7384,7 @@ dependencies = [
  "scx-num",
  "scx-p21",
  "scx-planar",
+ "scx-tess",
  "serde",
  "serde_bytes",
  "serde_json",

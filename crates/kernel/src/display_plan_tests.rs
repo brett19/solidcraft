@@ -626,7 +626,7 @@ fn guided_display_refuses_unqualified_chart_routes_without_changing_the_ordinary
     let tolerance = crate::MeshTolerance::chord(0.01);
     let before = ok(body.mesh_plan(&tolerance));
     let guides = [crate::DisplayGuide {
-        face: ok(body.face_id(0)),
+        face: scx_tess::face_index(ok(body.face_id(0))),
         points: vec![
             crate::DisplayGuidePoint::Surface(scx_num::vector2d::Point2::new(0.25, 0.25)),
             crate::DisplayGuidePoint::Surface(scx_num::vector2d::Point2::new(0.75, 0.75)),

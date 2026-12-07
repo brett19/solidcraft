@@ -4,8 +4,9 @@
 
 use scx_num::units::Length;
 use scx_num::vector2d::{Point2, Vec2 as XVec2};
-use scx_sheetmetal::{Aim, Chart, Followed, PanelRefusal, RollNeutral, Seg};
-use solidcraft_values::{Vec2, Vec3};
+use scx_planar::Segment;
+use scx_sheetmetal::{Aim, Chart, Followed, PanelRefusal, RollNeutral, Seg, SegFault};
+use solidcraft_values::{Seg2, Vec2, Vec3};
 
 pub use solidcraft_kernel_api::developables::DevelopRefused;
 
@@ -78,12 +79,31 @@ pub fn chart_jacobian(chart: &Chart, uv: [f64; 2]) -> Result<[[f64; 2]; 2], Deve
 /// kind, else by cubic spans each proved within `target` of it.
 ///
 /// # Errors
-/// [`DevelopRefused::NotFinite`] for a `target` not above 0 and finite;
+/// [`DevelopRefused::NotFinite`] for a `target` not above 0 and finite, or a segment that is not;
+/// [`DevelopRefused::Unreadable`] for a segment with no length or a bad arc, weight or degree;
 /// [`DevelopRefused::Apex`] where a cone's apex lies within a segment's box;
 /// [`DevelopRefused::NotCertified`] for a segment no spans are proved to follow.
 pub fn flatten_curves(chart: &Chart, curves: &[Seg], target: f64) -> Result<Vec<Followed>, DevelopRefused> {
     let aim = Aim::new(Length::from_mm(target)).ok_or(DevelopRefused::NotFinite)?;
-    curves.iter().map(|c| chart.follow(c, aim).map_err(refusal)).collect()
+    curves
+        .iter()
+        .map(|c| {
+            let seg = c.to_segment().map_err(|e| match e {
+                SegFault::NotFinite => DevelopRefused::NotFinite,
+                _ => DevelopRefused::Unreadable,
+            })?;
+            chart.follow(&seg, aim).map_err(refusal)
+        })
+        .collect()
+}
+
+/// An ellipse arc of the flat as SolidCraft's conic arcs, each at most a quarter turn; `None`
+/// for any other kind or an arc whose angles are not had.
+pub fn ellipse_conics(s: &Segment) -> Option<Vec<Seg2>> {
+    match s {
+        Segment::Ellipse { .. } => crate::prism::loose::segment(s).ok(),
+        _ => None,
+    }
 }
 
 /// A piece of a curve's parameter over which the curve is smooth ([`smooth_pieces`]).
@@ -158,7 +178,7 @@ pub fn nodes(off: impl Fn(f64, f64) -> Option<f64>, span: [f64; 2], tol: f64) ->
 
 /// The cubic from `p0`, leaving it at the rate `d0`, to `p3`, reaching it at the rate `d3`, over
 /// a step `h` of the parameter.
-pub fn cubic(p0: Vec2, d0: Vec2, p3: Vec2, d3: Vec2, h: f64) -> Seg {
+pub fn cubic(p0: Vec2, d0: Vec2, p3: Vec2, d3: Vec2, h: f64) -> Segment {
     let p = |v: Vec2| Point2::new(v.x, v.y);
     let d = |v: Vec2| XVec2::new(v.x, v.y);
     scx_sheetmetal::hermite::cubic(p(p0), d(d0), p(p3), d(d3), h)
