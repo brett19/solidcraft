@@ -81,7 +81,7 @@ fn parallel_angle(s: &Session, plane: &PlaneRef, member: &end_cap::Member, targe
     let normal = picked.normal();
     let v = |v: solidcraft_values::Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
     // A side's normal may lean off square by a millionth (1e-6 mm over 1 mm), as before.
-    let near = scx_bodyq::Near::new(scx_num::units::Length::from_mm(1e-6), scx_num::units::Length::from_mm(1.0))
+    let near = solidcraft_kernel::Near::new(scx_num::units::Length::from_mm(1e-6), scx_num::units::Length::from_mm(1.0))
         .map_err(|e| bad(cmd, e.to_string()))?;
     let delta = turn_to_parallel(v(axis), v(normal), v(line), &near).map_err(|e| match e {
         ParallelTurnError::NotASide => bad(cmd, "The member's face must be a flat side"),

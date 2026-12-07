@@ -9,8 +9,3 @@ crates/doc -> scx-drawing  in use when the scx base rule came in; move it behind
 crates/doc -> scx-local  in use when the scx base rule came in; move it behind the kernel
 crates/doc -> scx-planar  in use when the scx base rule came in; move it behind the kernel
 crates/doc -> scx-threads  in use when the scx base rule came in; move it behind the kernel
-crates/engine -> scx-bodyq  in use when the scx base rule came in; move it behind the kernel
-crates/engine -> scx-brep  in use when the scx base rule came in; move it behind the kernel
-crates/engine -> scx-mass  in use when the scx base rule came in; move it behind the kernel
-crates/engine -> scx-planar  in use when the scx base rule came in; move it behind the kernel
-crates/engine -> scx-record  in use when the scx base rule came in; move it behind the kernel
