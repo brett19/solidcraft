@@ -2131,7 +2131,6 @@ fn fillet_rounded_rectangle_with_tiny_end_edges() {
 }
 
 #[test]
-#[ignore = "scx gap: ScxRefuses — scx_blend refuses the vertex blend at a mitre turn between rounds not between two planes (blend_via_setback, row BL14g)"]
 fn fillet_sharp_arc_and_arc_loop() {
     use solidcraft_values::Seg2;
     // The intersection of two radius-10 disks whose centres are 10 mm apart.

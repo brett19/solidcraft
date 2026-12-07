@@ -348,7 +348,6 @@ fn grid_small_sphere_thin_box_union_is_sound() {
 /// A sphere and a box apart from each other: moved 1e5 mm away, their union is refused ("a NURBS
 /// form that is not its analytic surface"), where at the origin it is the two solids.
 #[test]
-#[ignore = "kernel bug, solidcore#3131"]
 fn disjoint_sphere_box_union_moved_far() {
     let a = Prim::Sph { at: [0.0, 0.0, 10.0], r: 2.5 }.body();
     let b = Prim::Box { at: [0.0, 0.0, 0.0], size: [5.0, 5.0, 5.0] }.body();

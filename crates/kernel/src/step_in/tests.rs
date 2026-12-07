@@ -2093,7 +2093,6 @@ fn hand_written_assembly() {
 /// (HOOPS Exchange), or both items listed in the assembly. Each places the part the same way,
 /// with each item read in the units of the representation that lists it.
 #[test]
-#[ignore = "scx bug: an ITEM_DEFINED_TRANSFORMATION listing both items in the assembly's representation (#81,#84) is placed inverted and scaled by the unit ratio (translation 0,1000,0 instead of 100,0,0)"]
 fn assembly_placement_items_in_any_order() {
     let usual = two_instance_assembly();
     let expected = step_import(&usual).unwrap().tree[0].children[1].transform;

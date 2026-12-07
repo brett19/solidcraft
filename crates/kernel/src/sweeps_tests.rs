@@ -617,7 +617,6 @@ fn a_sweep_run_that_curls_back_behind_its_mitre_keeps_its_end() {
 }
 
 #[test]
-#[ignore = "scx gap: ScxRefuses — scx_planar::Region::new refuses a cubic it does not prove turns less than a half turn"]
 fn an_extrusion_of_a_cubic_whose_control_points_fold_back_passes_the_check() {
     // #13243, #12107: a smooth cubic whose control polygon runs 6 left, steps 0.02 back to the
     // right and runs 4 left again (the handles of an imported outline pulled past each other).

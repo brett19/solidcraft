@@ -704,7 +704,6 @@ mod scx_offset_ops {
     /// wall (kernel-cases shell/4010). The cavity is the plate inset by 2.5 less the hole's
     /// cylinder, open to the hole.
     #[test]
-    #[ignore = "scx bug: scx_offset::shell's Changes name Operand(1) faces (its own inner body) though the shell has one operand, so the inner walls have no origin"]
     fn shell_open_at_a_hole_wall_opens_the_whole_wall() {
         let hole = Loop2::circle(Vec2::new(20.0, 15.0), 5.0);
         let plate = extrude(&Plane::XY, &[Region2 { outer: square(0.0, 0.0, 40.0, 30.0), holes: vec![hole] }], 0.0, 12.5).unwrap().pop().unwrap();

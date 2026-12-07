@@ -130,7 +130,6 @@ fn a_ball_with_its_poles_inside_a_rolls_metal_is_cut() {
 
 /// The engine's case: the poles on the roll's outside.
 #[test]
-#[ignore = "solidcore: the trace leaves coincident control points at a sphere pole on a cylinder; #6748 follow-up"]
 fn a_ball_with_its_poles_on_a_rolls_face_is_cut() {
     let failed: Vec<(String, String)> = Frame::all().into_iter().filter_map(|f| cut(f, 50.0).map(|e| (f.name(), e))).collect();
     assert!(failed.is_empty(), "{failed:#?}");

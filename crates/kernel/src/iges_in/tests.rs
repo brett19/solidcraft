@@ -27,7 +27,6 @@ fn round_trip(b: &Body) -> crate::StepImport {
 }
 
 #[test]
-#[ignore = "scx gap: IgesColours — scx_iges::write_bodies writes no colour (no 314 Color Definition)"]
 fn primitives_round_trip_through_iges() {
     round_trip(&box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap());
     round_trip(&cylinder(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), 5.0, 12.0).unwrap());
@@ -36,7 +35,6 @@ fn primitives_round_trip_through_iges() {
 }
 
 #[test]
-#[ignore = "scx gap: IgesColours — scx_iges::write_bodies writes no colour (no 314 Color Definition)"]
 fn features_round_trip_through_iges() {
     let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
     let pin = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 5.0, 12.0).unwrap();
@@ -50,7 +48,6 @@ fn features_round_trip_through_iges() {
 /// (§2.2.4.4.9, §4.76), and its unnamed CNAME is omitted rather than written as `0H` (a
 /// Hollerith count is at least one). Two colours, read back unchanged.
 #[test]
-#[ignore = "scx gap: IgesColours — scx_iges::write_bodies writes no colour (no 314 Color Definition)"]
 fn colour_definitions_are_unnamed_independent_definitions() {
     let a = box_solid(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)).unwrap();
     let b = box_solid(Vec3::new(5.0, 0.0, 0.0), Vec3::new(6.0, 1.0, 1.0)).unwrap();
@@ -468,7 +465,6 @@ fn trim_pieces_that_miss_their_corner_are_closed_onto_it() {
 }
 
 #[test]
-#[ignore = "scx gap: IgesColours — scx_iges::write_bodies writes no colour (no 314 Color Definition)"]
 fn a_drill_point_round_trips_through_iges() {
     // A blind hole with a cone tip: the tip's face closes at its apex (its seam runs out to the
     // apex and straight back).
@@ -752,7 +748,6 @@ fn a_trim_without_a_parameter_curve_whose_first_piece_is_reversed_keeps_its_face
 }
 
 #[test]
-#[ignore = "scx gap: IgesColours — scx_iges::write_bodies writes no colour (no 314 Color Definition)"]
 fn the_global_sections_native_system_becomes_the_originating_system() {
     let imp = round_trip(&box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap());
     assert_eq!(imp.system, "SolidCraft");
