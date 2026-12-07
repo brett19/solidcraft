@@ -461,12 +461,15 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
 
     /// Another kernel's body, given in the neutral model ([`HeldBody::to_neutral`]), held by
     /// this kernel. `None`: the kernel does not read the neutral model.
+    // The kernel reads it: `from_` names the body's way in, as `to_neutral` names its way out.
+    #[allow(clippy::wrong_self_convention)]
     fn from_neutral(&self, _body: &NeutralBody) -> Option<Result<HandedOver, BackendError>> {
         None
     }
 
     /// Another kernel's body, given as STEP text ([`HeldBody::to_step`]), held by this kernel.
     /// `None`: the kernel does not read STEP.
+    #[allow(clippy::wrong_self_convention)]
     fn from_step(&self, _body: &StepBody) -> Option<Result<HandedOver, BackendError>> {
         None
     }
