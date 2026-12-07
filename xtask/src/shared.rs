@@ -7,9 +7,9 @@
 //! the crate and the shared crates it depends on (transitively) into a scratch workspace under
 //! `target/xtask-shared/<crate>/`, whose root manifest keeps this workspace's package fields,
 //! lints, profiles, patches (made absolute) and external dependencies but none of its path
-//! dependencies except the copied shared crates and the vendored solidcore kernel's crates (under
-//! `solidcore/`, made absolute: shared crates may depend on solidcore, which is published on its
-//! own), and runs `cargo test --profile ci -p <crate>` there with the repository's Cargo.lock. A
+//! dependencies except the copied shared crates, the kernel's crates (scx's, in the sibling
+//! checkout `../scx`) and the vendored solidcore tree's (`solidcore/`, for `cad-values`), made
+//! absolute: shared crates may depend on those, which are published on their own, and runs `cargo test --profile ci -p <crate>` there with the repository's Cargo.lock. A
 //! dependency on any other workspace crate is then simply missing, so the build fails, which is
 //! the point. Only the crate itself is tested there, since each shared crate copied along with it
 //! is tested in a scratch workspace of its own, and with the `ci` profile, the one the rest of
@@ -26,8 +26,11 @@ use crate::layers::{self, Class};
 const SCRATCH: &str = "target/xtask-shared";
 /// One target directory for every scratch workspace, so their builds share artefacts.
 const SCRATCH_TARGET: &str = "target/xtask-shared-target";
-/// The vendored solidcore tree, whose crates a shared crate may depend on.
+/// The vendored solidcore tree, whose crates a shared crate may depend on (`cad-values`).
 const SOLIDCORE: &str = "solidcore";
+/// The scx checkout beside this repository, whose crates a shared crate may depend on (the
+/// layers check keeps those to scx's base crates).
+const SCX: &str = "../scx";
 
 /// `cargo xtask shared`: every shared crate, its tests built and run (CI's "Shared crates build
 /// on their own" job).
@@ -183,6 +186,7 @@ fn scratch_manifest(root: &Path, src: &toml::Table, members: &[String], shared_d
         }
     }
     let solidcore = canonical(&root.join(SOLIDCORE)).ok();
+    let scx = canonical(&root.join(SCX)).ok();
     let mut deps = toml::Table::new();
     for (key, value) in ws.get("dependencies").and_then(toml::Value::as_table).unwrap_or(&empty) {
         let Some(path) = path_of(value) else {
@@ -190,13 +194,13 @@ fn scratch_manifest(root: &Path, src: &toml::Table, members: &[String], shared_d
             continue;
         };
         // Path dependencies stay only when they are shared crates, pointed at their copies, or
-        // solidcore's crates, pointed at the vendored tree.
+        // scx's or solidcore's crates, pointed at their trees.
         let Ok(dir) = canonical(&root.join(path)) else { continue };
         let mut entry = value.as_table().cloned().unwrap_or_default();
         // Only the copied ones: a shared crate outside this closure has no directory here.
         if let Some(pkg) = shared_dirs.get(&dir).filter(|pkg| members.iter().any(|m| m == layers::short_name(pkg))) {
             entry.insert("path".into(), toml::Value::String(layers::short_name(pkg).to_string()));
-        } else if solidcore.as_ref().is_some_and(|s| dir.starts_with(s)) {
+        } else if [&solidcore, &scx].into_iter().flatten().any(|s| dir.starts_with(s)) {
             let abs = dir.to_str().ok_or_else(|| format!("dependency {key}: path {} is not UTF-8", dir.display()))?;
             entry.insert("path".into(), toml::Value::String(abs.to_string()));
         } else {
@@ -485,14 +489,17 @@ mod tests {
     }
 
     #[test]
-    fn scratch_manifest_keeps_external_shared_and_solidcore_dependencies_only() {
-        let root = std::env::temp_dir().join(format!("xtask-shared-test-{}", std::process::id()));
+    fn scratch_manifest_keeps_external_shared_scx_and_solidcore_dependencies_only() {
+        let base = std::env::temp_dir().join(format!("xtask-shared-test-{}", std::process::id()));
+        let root = base.join("repo");
         let shared_dir = root.join("crates/ui-registry");
         let other_dir = root.join("crates/engine");
         let solidcore_dir = root.join("solidcore/crates/solidcore-tess");
-        std::fs::create_dir_all(&shared_dir).unwrap();
-        std::fs::create_dir_all(&other_dir).unwrap();
-        std::fs::create_dir_all(&solidcore_dir).unwrap();
+        let scx_dir = base.join("scx/crates/scx-num");
+        let elsewhere = base.join("elsewhere/crates/x");
+        for d in [&shared_dir, &other_dir, &solidcore_dir, &scx_dir, &elsewhere] {
+            std::fs::create_dir_all(d).unwrap();
+        }
         let src: toml::Table = toml::from_str(
             r#"
             [workspace]
@@ -504,6 +511,8 @@ mod tests {
             solidcraft-ui-registry = { path = "crates/ui-registry" }
             solidcraft-engine = { path = "crates/engine" }
             solidcore-tess = { path = "solidcore/crates/solidcore-tess" }
+            scx-num = { path = "../scx/crates/scx-num" }
+            other = { path = "../elsewhere/crates/x" }
             [workspace.lints.rust]
             unsafe_code = "forbid"
             [profile.ci]
@@ -515,11 +524,13 @@ mod tests {
         .unwrap();
         let shared_dirs = BTreeMap::from([(std::fs::canonicalize(&shared_dir).unwrap(), "solidcraft-ui-registry")]);
         let m = scratch_manifest(&root, &src, &["ui-registry".into()], &shared_dirs).unwrap();
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&base);
         let ws = m["workspace"].as_table().unwrap();
         assert_eq!(ws["resolver"].as_str(), Some("3"));
         let deps = ws["dependencies"].as_table().unwrap();
-        assert!(deps.contains_key("serde") && !deps.contains_key("solidcraft-engine"));
+        assert!(deps.contains_key("serde") && !deps.contains_key("solidcraft-engine") && !deps.contains_key("other"));
+        let num = path_of(&deps["scx-num"]).unwrap();
+        assert!(Path::new(num).is_absolute() && Path::new(num).ends_with("scx/crates/scx-num"), "{num}");
         assert_eq!(path_of(&deps["solidcraft-ui-registry"]), Some("ui-registry"));
         let tess = path_of(&deps["solidcore-tess"]).unwrap();
         // By components: on Windows the path reads `\?\C:\...\solidcore\crates\solidcore-tess`.

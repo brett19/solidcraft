@@ -20,8 +20,8 @@ pub enum Class {
     /// Binaries and build tooling: exempt from the rules.
     Exempt,
     /// Crates other front ends use too, kept extractable while they live here: they may depend
-    /// on other shared crates and on external crates (UI toolkits included) only. solidcore and
-    /// solidcore-record are git dependencies, not workspace members, so they count as external.
+    /// on other shared crates and on external crates (UI toolkits included) only. scx's crates
+    /// are path dependencies outside the workspace, so they count as external.
     /// Any crate may depend on a shared crate; `cargo xtask shared` builds each on its own.
     Shared,
 }
@@ -47,7 +47,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("math", Class::Layer(0)),
     ("geom", Class::Layer(0)),
     ("kernel-services", Class::Layer(0)),
-    // the kernel interface: the trait a kernel's adapter implements (docs/design/kernel-layer.md); solidcore-record only
+    // the kernel interface: the trait a kernel's adapter implements (docs/design/kernel-layer.md)
     ("kernel-api", Class::Layer(0)),
     // a tiny kernel of its own built against kernel-api alone, proving an adapter outside the tree can hold bodies (PROBE_CRATES); tests only
     ("kernel-probe", Class::Testkit),
@@ -80,7 +80,6 @@ pub const TABLE: &[(&str, Class)] = &[
     ("feature-plastic", Class::Layer(1)),
     // weld symbols and their drawing, on geom's shapes
     ("feature-weld", Class::Layer(1)),
-    // the older wrapper over solidcore, which the adapter still calls for the families not yet on solidcore-ops
     // STEP (ISO 10303) exchange structure and geometry, no modelling backend
     ("step", Class::Layer(1)),
     ("kernel", Class::Layer(1)),
@@ -538,35 +537,8 @@ pub fn from_metadata(meta: &Value, root: Option<&std::path::Path>) -> Result<Vec
 /// Crates kept in the solidcore subtree that belong to no kernel (docs/design/kernel-layer.md §3,
 /// "The neutral crate"): plain values a kernel and the app both name. They live there only so
 /// solidcore's mirror builds on its own; any crate may depend on them, and they are not solidcore
-/// dependencies for the seam, adapter or coupling rules.
+/// dependencies for the no-solidcore rule.
 pub const NEUTRAL_CRATES: &[&str] = &["cad-values"];
-
-/// The allowlist of today's direct uses of solidcore's inner crates.
-pub const SEAM_LIST: &str = "xtask/solidcore-seam.txt";
-
-/// The solidcore crates apps may use, one a line (solidcore docs/layers.md §1). After vendoring
-/// solidcore owns the list at `solidcore/public-crates.txt`; the rule reads that first and falls
-/// back to the xtask copy, so cutover changes no code.
-pub const SEAM_PUBLIC: &[&str] = &["solidcore/public-crates.txt", "xtask/solidcore-public.txt"];
-
-/// The crate names in a public-crates file (`#` comments, blank lines skipped).
-pub fn parse_public(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| l.split_whitespace().next().unwrap_or(l).to_owned())
-        .collect()
-}
-
-/// The public-crates text under `root`: the first of [`SEAM_PUBLIC`] that exists.
-pub fn read_public(root: &std::path::Path) -> Result<String, String> {
-    for p in SEAM_PUBLIC {
-        if let Ok(t) = std::fs::read_to_string(root.join(p)) {
-            return Ok(t);
-        }
-    }
-    Err(format!("none of {SEAM_PUBLIC:?} exists"))
-}
 
 /// Package names that are solidcore's, whichever way they come in. Anything else from
 /// tangency-labs/solidcore is caught by its source (`Dep::from_solidcore`).
@@ -574,147 +546,28 @@ pub fn is_solidcore_name(name: &str) -> bool {
     name == "solidcore" || name.starts_with("solidcore-") || name.starts_with("step-")
 }
 
-/// The seam rule: SolidCraft crosses into solidcore only through the public crates ([`SEAM_PUBLIC`]). Every other
-/// solidcore crate, in any dependency kind, must be named in `allow` (lines
-/// `crate-path -> solidcore-crate  reason`; `#` comments). The list only shrinks: a listed use
-/// that is gone is an error too. Returns the messages, sorted.
-pub fn seam_check(crates: &[Crate], allow: &str, public: &str) -> Vec<String> {
-    let public = parse_public(public);
+/// The no-solidcore rule: SolidCraft runs on scx, so no SolidCraft crate depends on a solidcore
+/// crate, in any dependency kind ([`NEUTRAL_CRATES`] are not solidcore's). It replaced the seam,
+/// adapter and kernel-coupling rules, which let the app use solidcore through a shrinking list.
+/// Also: only `crates/geom` and the kernel itself take `solidcraft-kernel-services` directly; the
+/// others take it from `solidcraft_kernel::services`. Returns the messages, sorted.
+pub fn no_solidcore_check(crates: &[Crate]) -> Vec<String> {
     let mut errors = Vec::new();
-    let mut listed: Vec<(String, String)> = Vec::new();
-    for (n, line) in allow.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut it = line.splitn(2, " -> ");
-        let (Some(from), Some(rest)) = (it.next(), it.next()) else {
-            errors.push(format!("{SEAM_LIST}:{}: expected `crate-path -> solidcore-crate  reason`", n + 1));
-            continue;
-        };
-        let mut parts = rest.split_whitespace();
-        let (Some(to), Some(_reason)) = (parts.next(), parts.next()) else {
-            errors.push(format!(
-                "{SEAM_LIST}:{}: `{line}` needs a one-line reason after the crate name, naming the solidcore issue or plan step that removes it",
-                n + 1
-            ));
-            continue;
-        };
-        listed.push((from.trim().to_owned(), to.to_owned()));
-    }
-    let mut used: Vec<(String, String)> = Vec::new();
     for c in crates {
-        // After vendoring, solidcore's own crates are workspace members; their rules are its own.
-        if is_solidcore_name(&c.name) {
+        // The vendored tree's own crates, should they be members, keep their own rules.
+        if is_solidcore_name(&c.name) || c.path.starts_with("solidcore/") {
             continue;
         }
         for d in &c.deps {
-            if !(is_solidcore_name(&d.name) || d.from_solidcore) || public.contains(&d.name) {
-                continue;
-            }
-            let key = (c.path.clone(), d.name.clone());
-            if used.contains(&key) {
-                continue;
-            }
-            used.push(key.clone());
-            if !listed.contains(&key) {
-                errors.push(format!(
-                    "{} ({}) uses solidcore crate `{}` [{:?}]: call solidcore-ops or solidcore-tess instead (solidcore docs/layers.md; `Order` comes via solidcore_ops::Order, not solidcore-convert)",
-                    c.path, c.name, d.name, d.kind
-                ));
-            }
-        }
-    }
-    for (from, to) in &listed {
-        if !used.contains(&(from.clone(), to.clone())) {
-            errors.push(format!("{SEAM_LIST}: `{from} -> {to}` is no longer used; remove it from the list"));
-        }
-    }
-    errors.sort();
-    errors.dedup();
-    errors
-}
-
-/// The list of crates other than the kernel adapter that still depend on solidcore crates beyond
-/// the record's data types, each with the reason and the step that removes it.
-pub const ADAPTER_LIST: &str = "xtask/kernel-adapter.txt";
-
-/// The SolidCraft crates that are solidcore's adapter to the kernel interface
-/// (docs/design/kernel-layer.md): only they may depend on solidcore crates beyond
-/// `solidcore-record`.
-pub const ADAPTER_CRATES: &[&str] = &["crates/kernel"];
-
-/// The cadmpeg boundary (RFC 0021 §3.2): `crates/cadmpeg` is the one caller of `solidcore-cadir`,
-/// which reads CADIR into B-rep records and writes records into CADIR. That use is the boundary's
-/// and not an app crate's coupling to a kernel, so the adapter rule and the kernel-coupling ratchet
-/// pass it; any other solidcore use in `crates/cadmpeg` is judged as in any app crate.
-pub const CADIR_BOUNDARY: (&str, &str) = ("crates/cadmpeg", "solidcore-cadir");
-
-/// Whether `crate_path` using solidcore crate `dep` is the cadmpeg boundary's use ([`CADIR_BOUNDARY`]).
-pub fn is_cadir_boundary(crate_path: &str, dep: &str) -> bool {
-    (crate_path, dep) == CADIR_BOUNDARY
-}
-
-/// The solidcore crate every SolidCraft crate may use: the record's data types, the body format.
-const RECORD: &str = "solidcore-record";
-
-/// The adapter rule: a SolidCraft crate reaches solidcore through the kernel adapter
-/// ([`ADAPTER_CRATES`]), taking solidcore's services from `solidcraft_kernel::services`. Any other
-/// crate's dependency, of any kind, on a solidcore crate other than [`RECORD`] must be named in
-/// `allow` (lines `crate-path -> solidcore-crate  reason`; `#` comments). The list only shrinks: a
-/// listed use that is gone is an error too. Returns the messages, sorted.
-pub fn adapter_check(crates: &[Crate], allow: &str) -> Vec<String> {
-    let mut errors = Vec::new();
-    let mut listed: Vec<(String, String)> = Vec::new();
-    for (n, line) in allow.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut it = line.splitn(2, " -> ");
-        let (Some(from), Some(rest)) = (it.next(), it.next()) else {
-            errors.push(format!("{ADAPTER_LIST}:{}: expected `crate-path -> solidcore-crate  reason`", n + 1));
-            continue;
-        };
-        let mut parts = rest.split_whitespace();
-        let (Some(to), Some(_reason)) = (parts.next(), parts.next()) else {
-            errors.push(format!("{ADAPTER_LIST}:{}: `{line}` needs a one-line reason after the crate name, naming the step that removes it", n + 1));
-            continue;
-        };
-        listed.push((from.trim().to_owned(), to.to_owned()));
-    }
-    let mut used: Vec<(String, String)> = Vec::new();
-    for c in crates {
-        if is_solidcore_name(&c.name) || c.path.starts_with("solidcore/") || ADAPTER_CRATES.contains(&c.path.as_str()) {
-            continue;
-        }
-        for d in &c.deps {
-            // The record-only adapter is below geom. Its only backend is the public ops API.
-            if c.path == "crates/kernel/services" && d.name == "solidcore-ops" && d.kind == DepKind::Normal {
-                continue;
-            }
-            if d.name == "solidcraft-kernel-services" && c.path != "crates/geom" {
+            if d.name == "solidcraft-kernel-services" && !["crates/geom", SCX_ADAPTER].contains(&c.path.as_str()) {
                 errors.push(format!("{} must use solidcraft_kernel::services", c.path));
             }
-            if !(is_solidcore_name(&d.name) || d.from_solidcore) || d.name == RECORD || is_cadir_boundary(&c.path, &d.name) {
-                continue;
-            }
-            let key = (c.path.clone(), d.name.clone());
-            if used.contains(&key) {
-                continue;
-            }
-            used.push(key.clone());
-            if !listed.contains(&key) {
+            if is_solidcore_name(&d.name) || d.from_solidcore {
                 errors.push(format!(
-                    "{} ({}) uses solidcore crate `{}` [{:?}]: only the kernel adapter (crates/kernel) may; take it from solidcraft_kernel::services, or the operation from solidcraft_kernel (docs/design/kernel-layer.md)",
+                    "{} ({}) depends on solidcore crate `{}` [{:?}]: SolidCraft runs on scx and no longer uses solidcore; call solidcraft_kernel instead (docs/design/kernel-layer.md)",
                     c.path, c.name, d.name, d.kind
                 ));
             }
-        }
-    }
-    for (from, to) in &listed {
-        if !used.contains(&(from.clone(), to.clone())) {
-            errors.push(format!("{ADAPTER_LIST}: `{from} -> {to}` is no longer used; remove it from the list"));
         }
     }
     errors.sort();
@@ -985,7 +838,9 @@ pub fn scx_beyond_base(crates: &[Crate]) -> Vec<(String, String)> {
     let mut used: Vec<(String, String)> = crates
         .iter()
         .filter(|c| c.path != SCX_ADAPTER)
-        .flat_map(|c| c.deps.iter().filter(|d| is_scx_name(&d.name) && !SCX_BASE.contains(&d.name.as_str())).map(|d| (c.path.clone(), d.name.clone())))
+        .flat_map(|c| {
+            c.deps.iter().filter(|d| is_scx_name(&d.name) && !SCX_BASE.contains(&d.name.as_str())).map(|d| (c.path.clone(), d.name.clone()))
+        })
         .collect();
     used.sort();
     used.dedup();
@@ -1246,31 +1101,6 @@ mod tests {
         }
     }
 
-    const PUB: &str = "# public\nsolidcore-ops\nsolidcore-tess\nsolidcore-record\n";
-
-    fn seam_crate(dep: &str, kind: DepKind, from_solidcore: bool) -> Crate {
-        Crate {
-            name: "solidcraft-wrapper".into(),
-            path: "crates/wrapper".into(),
-            deps: vec![Dep { name: dep.into(), kind, workspace: false, from_solidcore }],
-        }
-    }
-
-    #[test]
-    fn seam_direct_kernel_use_fails() {
-        for kind in [Normal, Dev, Build] {
-            let e = seam_check(&[seam_crate("solidcore", kind, true)], "", PUB);
-            assert_eq!(e.len(), 1, "{kind:?}");
-            assert!(e[0].contains("crates/wrapper") && e[0].contains("`solidcore`"), "{}", e[0]);
-            assert!(e[0].contains("call solidcore-ops or solidcore-tess instead (solidcore docs/layers.md") && e[0].contains("solidcore_ops::Order"));
-        }
-        for dep in ["solidcore-convert", "solidcore-ssi", "step-import", "step-reader"] {
-            assert_eq!(seam_check(&[seam_crate(dep, Normal, false)], "", PUB).len(), 1, "{dep}");
-        }
-        // a solidcore crate with a name this list does not know, found by where it comes from
-        assert_eq!(seam_check(&[seam_crate("brand-new-kernel-crate", Normal, true)], "", PUB).len(), 1);
-    }
-
     fn app_crate(path: &str, dep: &str, kind: DepKind) -> Crate {
         Crate {
             name: format!("solidcraft-{}", path.rsplit('/').next().unwrap_or(path)),
@@ -1280,29 +1110,33 @@ mod tests {
     }
 
     #[test]
-    fn adapter_direct_ops_use_outside_the_adapter_fails() {
+    fn any_solidcore_dependency_fails() {
         for kind in [Normal, Dev, Build] {
-            for dep in ["solidcore-ops", "solidcore-tess", "solidcore-step", "solidcore-cadir", "solidcore"] {
-                let e = adapter_check(&[app_crate("crates/doc", dep, kind)], "");
-                assert_eq!(e.len(), 1, "{dep} {kind:?}");
-                assert!(
-                    e[0].contains("crates/doc") && e[0].contains(&format!("`{dep}`")) && e[0].contains("solidcraft_kernel::services"),
-                    "{}",
-                    e[0]
-                );
+            for dep in ["solidcore", "solidcore-ops", "solidcore-record", "solidcore-tess", "solidcore-cadir", "step-import"] {
+                for path in ["crates/doc", "crates/kernel", "crates/cadmpeg", "crates/kernel/services"] {
+                    let e = no_solidcore_check(&[app_crate(path, dep, kind)]);
+                    assert_eq!(e.len(), 1, "{path} {dep} {kind:?}");
+                    assert!(e[0].contains(path) && e[0].contains(&format!("`{dep}`")) && e[0].contains("no longer uses solidcore"), "{}", e[0]);
+                }
             }
         }
+        // a solidcore crate with a name this rule does not know, found by where it comes from
+        assert_eq!(no_solidcore_check(&[app_crate("crates/doc", "brand-new-kernel-crate", Normal)]).len(), 1);
+        // the vendored tree's own crates are its own
+        assert!(no_solidcore_check(&[app_crate("solidcore/crates/solidcore-ops", "solidcore", Normal)]).is_empty());
     }
 
     #[test]
-    fn adapter_feature_crates_reach_solidcore_through_the_record_only() {
-        let ops = adapter_check(&[app_crate("crates/feature-holes", "solidcore-ops", Normal)], "");
-        assert!(ops.len() == 1 && ops[0].contains("crates/feature-holes") && ops[0].contains("`solidcore-ops`"), "{ops:?}");
-        assert!(adapter_check(&[app_crate("crates/feature-holes", "solidcore-record", Normal)], "").is_empty());
-        let list = "crates/feature-fabrication -> solidcore  stage A\n";
-        assert!(adapter_check(&[app_crate("crates/feature-fabrication", "solidcore", Normal)], list).is_empty());
-        let e = adapter_check(&[app_crate("crates/feature-fabrication", "solidcore-record", Normal)], list);
-        assert!(e.len() == 1 && e[0].contains("no longer used"), "{e:?}");
+    fn only_geom_takes_the_kernel_services_directly() {
+        let services = |path: &str| Crate {
+            name: "x".into(),
+            path: path.into(),
+            deps: vec![Dep { name: "solidcraft-kernel-services".into(), kind: Normal, workspace: true, from_solidcore: false }],
+        };
+        assert!(no_solidcore_check(&[services("crates/geom")]).is_empty());
+        assert!(no_solidcore_check(&[services(SCX_ADAPTER)]).is_empty());
+        let e = no_solidcore_check(&[services("crates/doc")]);
+        assert!(e.len() == 1 && e[0].contains("crates/doc must use solidcraft_kernel::services"), "{e:?}");
     }
 
     fn scx_crate(path: &str, dep: &str, kind: DepKind) -> Crate {
@@ -1335,102 +1169,22 @@ mod tests {
     }
 
     #[test]
-    fn adapter_record_and_the_adapter_itself_pass() {
-        assert!(adapter_check(&[app_crate("crates/doc", "solidcore-record", Normal)], "").is_empty());
-        assert!(adapter_check(&[app_crate("crates/kernel/services", "solidcore-ops", Normal)], "").is_empty());
-        assert_eq!(adapter_check(&[app_crate("crates/kernel/services", "solidcore", Normal)], "").len(), 1);
-        for path in ADAPTER_CRATES {
-            assert!(adapter_check(&[app_crate(path, "solidcore-ops", Normal)], "").is_empty(), "{path}");
-        }
-        assert!(adapter_check(&[app_crate("solidcore/crates/solidcore-ops", "solidcore", Normal)], "").is_empty());
-    }
-
-    #[test]
-    fn adapter_cadir_boundary_passes_only_for_crates_cadmpeg_and_solidcore_cadir() {
-        assert!(adapter_check(&[app_crate("crates/cadmpeg", "solidcore-cadir", Normal)], "").is_empty());
-        assert_eq!(adapter_check(&[app_crate("crates/cadmpeg", "solidcore-ops", Normal)], "").len(), 1);
-        assert_eq!(adapter_check(&[app_crate("crates/cadmpeg", "solidcore-step", Normal)], "").len(), 1);
-        assert_eq!(adapter_check(&[app_crate("crates/io", "solidcore-cadir", Normal)], "").len(), 1);
-    }
-
-    #[test]
-    fn adapter_listed_use_passes_and_a_gone_one_must_leave() {
-        let list = "# exceptions\ncrates/viewport -> solidcore-tess  shared display crate\n";
-        assert!(adapter_check(&[app_crate("crates/viewport", "solidcore-tess", Normal)], list).is_empty());
-        // listing one crate does not cover another
-        assert_eq!(adapter_check(&[app_crate("crates/viewport", "solidcore-ops", Normal)], list).len(), 2);
-        let e = adapter_check(&[], list);
-        assert!(e.len() == 1 && e[0].contains("no longer used"), "{e:?}");
-        let e = adapter_check(&[app_crate("crates/viewport", "solidcore-tess", Normal)], "crates/viewport -> solidcore-tess\n");
-        assert!(e.iter().any(|m| m.contains("needs a one-line reason")), "{e:?}");
-    }
-
-    #[test]
-    fn seam_public_crates_pass() {
-        for dep in ["solidcore-ops", "solidcore-tess", "solidcore-record"] {
-            assert!(seam_check(&[seam_crate(dep, Normal, true)], "", PUB).is_empty(), "{dep}");
-        }
-    }
-
-    #[test]
-    fn seam_allowlisted_use_passes() {
-        let list = "# today\ncrates/wrapper -> solidcore  the kernel wrapper, until the switch\n";
-        assert!(seam_check(&[seam_crate("solidcore", Normal, true)], list, PUB).is_empty());
-        // listing one crate does not cover another solidcore crate
-        assert_eq!(seam_check(&[seam_crate("solidcore-convert", Normal, true)], list, PUB).len(), 2);
-    }
-
-    #[test]
-    fn seam_removed_use_must_leave_the_list() {
-        let list = "crates/wrapper -> solidcore  the kernel wrapper\n";
-        let e = seam_check(&[seam_crate("solidcore-ops", Normal, true)], list, PUB);
-        assert_eq!(e.len(), 1);
-        assert!(e[0].contains("remove it from the list"), "{}", e[0]);
-    }
-
-    #[test]
-    fn seam_public_list_is_data() {
-        // a crate added to the public list passes; one left off it fails
-        let c = [seam_crate("solidcore-newthing", Normal, true)];
-        assert_eq!(seam_check(&c, "", PUB).len(), 1);
-        assert!(seam_check(&c, "", "solidcore-newthing  # ops gained it\n").is_empty());
-    }
-
-    #[test]
-    fn seam_public_list_prefers_solidcore_copy() {
-        let dir = std::env::temp_dir().join(format!("seam-public-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("solidcore")).unwrap();
-        std::fs::create_dir_all(dir.join("xtask")).unwrap();
-        std::fs::write(dir.join("xtask/solidcore-public.txt"), "old\n").unwrap();
-        assert_eq!(read_public(&dir).unwrap(), "old\n");
-        std::fs::write(dir.join("solidcore/public-crates.txt"), "new\n").unwrap();
-        assert_eq!(read_public(&dir).unwrap(), "new\n");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn seam_list_lines_need_a_reason() {
-        let e = seam_check(&[seam_crate("solidcore", Normal, true)], "crates/wrapper -> solidcore\n", PUB);
-        assert!(e.iter().any(|m| m.contains("needs a one-line reason")), "{e:?}");
-    }
-
-    #[test]
-    fn seam_matches_by_package_name_not_source() {
+    fn solidcore_is_found_by_package_name_and_by_source() {
         let meta: Value = serde_json::from_str(
             r#"{"packages":[{"name":"solidcraft-wrapper","manifest_path":"/w/crates/wrapper/Cargo.toml","dependencies":[
                 {"name":"solidcore","kind":null,"path":"/w/solidcore/crates/solidcore"},
-                {"name":"solidcore-ops","kind":null,"source":"git+https://github.com/tangency-labs/solidcore?rev=abc"}]}]}"#,
+                {"name":"renamed","kind":null,"source":"git+https://github.com/tangency-labs/solidcore?rev=abc"}]}]}"#,
         )
         .unwrap();
         let g = from_metadata(&meta, Some(std::path::Path::new("/w"))).unwrap();
         assert_eq!(g[0].path, "crates/wrapper");
-        let e = seam_check(&g, "", PUB);
-        assert_eq!(e.len(), 1, "{e:?}");
-        assert!(e[0].contains("`solidcore`"));
+        let e = no_solidcore_check(&g);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e[0].contains("`renamed`") && e[1].contains("`solidcore`"), "{e:?}");
     }
 
     /// A kernel-neutral crate in the solidcore subtree (cad-values) is no solidcore dependency:
-    /// an app crate may name it without a seam line.
+    /// an app crate may name it.
     #[test]
     fn a_neutral_crate_in_the_solidcore_subtree_is_not_solidcore() {
         let meta: Value = serde_json::from_str(
@@ -1441,7 +1195,7 @@ mod tests {
         .unwrap();
         let g = from_metadata(&meta, Some(std::path::Path::new("/w"))).unwrap();
         assert_eq!(g[0].deps.iter().map(|d| (d.name.as_str(), d.from_solidcore)).collect::<Vec<_>>(), [("cad-values", false), ("other", true)]);
-        let e = seam_check(&g, "", PUB);
+        let e = no_solidcore_check(&g);
         assert!(e.len() == 1 && e[0].contains("`other`"), "{e:?}");
     }
 

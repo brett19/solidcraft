@@ -1,5 +1,5 @@
-//! `cargo xtask kernel-cases [--ladder] --export DIR`: the kernel rig as a corpus for solidcore's
-//! own rig. Each case's process writes its entry (`solidcraft-cli kernel-cases --export`,
+//! `cargo xtask kernel-cases [--ladder] --export DIR`: the kernel rig as a corpus for the
+//! kernel's own rig (scx's). Each case's process writes its entry (`solidcraft-cli kernel-cases --export`,
 //! `DIR/<area>/<case>.json`: the kernel operations that made its result, their operand records,
 //! the fix set, its expected values and the rig's result). This writes what that leaves out:
 //! an entry for each case whose process left none (a hang or a crash, so no trace), each ladder
@@ -66,8 +66,13 @@ fn split_records(entry: &mut Value, to: &Path) -> Result<(), String> {
 
 /// What `git args` prints in this checkout.
 fn git(args: &[&str]) -> String {
+    git_in(&root(), args)
+}
+
+/// What `git args` prints in the checkout at `dir`.
+fn git_in(dir: &Path, args: &[&str]) -> String {
     std::process::Command::new("git")
-        .current_dir(root())
+        .current_dir(dir)
         .args(args)
         .output()
         .ok()
@@ -75,19 +80,16 @@ fn git(args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// The SolidCore commit the vendored tree came from: the second parent of the latest subtree
-/// merge under `solidcore`. `git subtree add`/`pull` make that merge, and its second
-/// parent is the SolidCore commit whose tree the prefix holds. Empty outside a git checkout
-/// (a source tarball), where the manifest names no provenance instead of a wrong one.
-fn solidcore_pin() -> String {
-    solidcore_commit(&git(&["log", "--merges", "-1", "--format=%P", "--", "solidcore"])).unwrap_or_default().to_string()
-}
-
-/// The SolidCore commit in a `%P` parent list of a subtree merge, when the merge is one.
-fn solidcore_commit(parents: &str) -> Option<&str> {
-    let mut parents = parents.split_whitespace();
-    let _mainline = parents.next()?;
-    parents.next()
+/// The scx commit the kernel was built from: the HEAD of the sibling checkout `../scx` the
+/// workspace's scx path dependencies point into. Empty where there is no such git checkout,
+/// where the manifest names no provenance instead of a wrong one.
+fn scx_commit() -> String {
+    let dir = root().join("../scx");
+    if !dir.is_dir() {
+        return String::new();
+    }
+    let head = git_in(&dir, &["rev-parse", "HEAD"]);
+    if head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()) { head } else { String::new() }
 }
 
 /// Completes the corpus in `dir` after a run with `results` (each with its `path` under
@@ -174,7 +176,8 @@ pub(crate) fn manifest(dir: &Path, results: &[Value], golden: Option<&Value>) ->
     let m = json!({
         // A copy without git (synced to a build machine) names no commit: say so, never "".
         "solidcraft": Some(git(&["rev-parse", "HEAD"])).filter(|c| !c.is_empty()),
-        "solidcore": solidcore_pin(),
+        // Some(..) as for solidcraft: no checkout names no commit.
+        "scx": Some(scx_commit()).filter(|c| !c.is_empty()),
         // No per-area totals: the corpus test counts the case files, so a stored copy would
         // only make every pull request that adds a case edit the same lines. They are printed.
         "not_expressible": not,
@@ -193,17 +196,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_vendored_commit_is_a_subtree_merges_second_parent() {
-        assert_eq!(solidcore_commit("mainline solidcore"), Some("solidcore"));
-        assert_eq!(solidcore_commit("mainline"), None);
-        assert_eq!(solidcore_commit(""), None);
-    }
-
-    #[test]
-    fn the_export_names_the_commit_the_vendored_tree_came_from() {
-        // A source tarball has no git history, so it names nothing (the manifest says so);
-        // otherwise the vendored commit is a full object id.
-        let pin = solidcore_pin();
+    fn the_export_names_the_scx_commit() {
+        // No sibling checkout names nothing (the manifest says so); otherwise a full object id.
+        let pin = scx_commit();
         assert!(pin.is_empty() || (pin.len() == 40 && pin.bytes().all(|b| b.is_ascii_hexdigit())), "{pin}");
     }
 

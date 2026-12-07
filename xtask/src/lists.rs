@@ -10,7 +10,7 @@
 //! - `tests/QUARANTINED_TESTS`: flaky tests, `<test> <issue> <date added> [why]`, sorted, an issue
 //!   on every line, none older than 14 days (checked only).
 //! - `tests/kernel-cases/CASES`: every kernel rig case, sorted; it only shrinks, since new kernel
-//!   cases go to solidcore's corpus (checked only).
+//!   cases go to scx's tests (checked only).
 //! - The `keys` in the engine's `hostile_params_never_panic` test: sorted, each parameter once
 //!   (checked only, so comments stay with their entries).
 //! - Growing Rust lists: no written array lengths on more than ten lines of entries.

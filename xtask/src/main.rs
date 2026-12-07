@@ -17,7 +17,6 @@ mod i18n;
 mod icons;
 mod kernel_cases;
 mod kernel_corpus;
-mod kernel_coupling;
 mod kernel_ladder;
 mod known_failing;
 mod layers;
@@ -34,7 +33,6 @@ mod render_assets;
 mod rustfmt;
 mod shared;
 mod skills;
-mod solidcore_paths;
 mod symbols;
 mod test;
 mod test_nextest;
@@ -54,14 +52,9 @@ usage: cargo xtask <command>
 
 commands:
   ui-containers   enforce the universal container for all UI hosts and the kit's tooltips
-  layers          enforce the crate dependency layering (plan/architecture.md §3)
-                  and the per-crate count of paths into solidcore internals (xtask/solidcore-paths.txt);
-                  `layers --paths [crate]` lists those paths; also the kernel-coupling ratchet: no app
-                  crate gains a solidcore dependency or reference over the merge base with origin/main,
-                  or with REF for `layers --base REF` (on main it only warns; with no git history, over
-                  xtask/kernel-coupling.txt);
-                  `layers --kernel-coupling-shrink` lowers that file's lines to today's counts,
-                  `layers --kernel-coupling-print` prints today's coupling in its format
+  layers          enforce the crate dependency layering (plan/architecture.md §3), that no crate
+                  depends on solidcore (SolidCraft runs on scx), and that outside crates/kernel
+                  crates use only scx's base crates (xtask/scx-base.txt)
   shared          check that each shared crate (layers' Shared class) has workspace lints, a licence,
                   a README and no includes from outside its directory, then build and test it in a
                   scratch workspace holding only it and the shared crates it uses
@@ -236,10 +229,8 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     let result = match args.first().map(String::as_str) {
         Some("layers") => match rest.first() {
-            Some(&"--paths") => cmd_solidcore_paths(rest.get(1).copied()),
-            Some(&"--kernel-coupling-shrink") => cmd_kernel_coupling(true),
-            Some(&"--kernel-coupling-print") => cmd_kernel_coupling(false),
-            _ => kernel_coupling::parse_base(&rest).and_then(cmd_layers),
+            None => cmd_layers(),
+            Some(other) => Err(format!("unknown argument `{other}`: `cargo xtask layers` takes none")),
         },
         Some("shared") => shared::run(&root()),
         Some("ui-containers") => ui_containers::run(&root()),
@@ -429,8 +420,8 @@ fn cmd_action_matrix(bless: bool, results: Option<&str>, from: Option<&str>) -> 
     run(c, "cargo test --profile ci -p solidcraft-cli --test action_matrix action_matrix_all")
 }
 
-/// `cargo xtask layers [--base REF]`; `base` is the ref the kernel-coupling ratchet judges against.
-fn cmd_layers(base: Option<&str>) -> Result<(), String> {
+/// `cargo xtask layers`.
+fn cmd_layers() -> Result<(), String> {
     let meta = metadata()?;
     let crates = layers::from_metadata(&meta, Some(&root()))?;
     println!("Dependency layering (plan/architecture.md §3)\n");
@@ -452,10 +443,7 @@ fn cmd_layers(base: Option<&str>) -> Result<(), String> {
         println!("{:<28} {:<14} {}", c.name, layers::describe(layers::classify(&c.name)), ws.join(", "));
     }
     let mut violations: Vec<String> = layers::check(&crates).iter().map(ToString::to_string).collect();
-    let allow = std::fs::read_to_string(root().join(layers::SEAM_LIST)).map_err(|e| format!("{}: {e}", layers::SEAM_LIST))?;
-    violations.extend(layers::seam_check(&crates, &allow, &layers::read_public(&root())?));
-    let adapter = std::fs::read_to_string(root().join(layers::ADAPTER_LIST)).map_err(|e| format!("{}: {e}", layers::ADAPTER_LIST))?;
-    violations.extend(layers::adapter_check(&crates, &adapter));
+    violations.extend(layers::no_solidcore_check(&crates));
     violations.extend(layers::standalone_check(&layers::read_solidcore_manifests(&root())?));
     let cadmpeg = std::fs::read_to_string(root().join(layers::CADMPEG_LIST)).map_err(|e| format!("{}: {e}", layers::CADMPEG_LIST))?;
     violations.extend(layers::cadmpeg_check(&layers::read_all_manifests(&root())?, &cadmpeg));
@@ -477,27 +465,9 @@ fn cmd_layers(base: Option<&str>) -> Result<(), String> {
     for (c, ds) in &by_crate {
         println!("  {c:<30} {}", ds.join(", "));
     }
-    // One scan of every path into a solidcore crate serves both ratchets: the non-public ones
-    // (solidcore-paths.txt) and all of them in app crates (kernel-coupling.txt).
-    let all = solidcore_paths::scan(&root(), &solidcore_paths::solidcore_idents(&layers::read_solidcore_manifests(&root())?), &[])?;
-    let public = layers::parse_public(&layers::read_public(&root())?);
-    let paths: std::collections::BTreeMap<String, usize> = all
-        .iter()
-        .map(|(c, sites)| (c.clone(), sites.iter().filter(|s| !solidcore_paths::is_public(&s.path, &public)).count()))
-        .filter(|(_, n)| *n > 0)
-        .collect();
-    let baseline = std::fs::read_to_string(root().join(solidcore_paths::BASELINE)).map_err(|e| format!("{}: {e}", solidcore_paths::BASELINE))?;
-    println!("\nPaths into solidcore internals, by crate ({}):", solidcore_paths::BASELINE);
-    for (c, n) in &paths {
-        println!("  {c:<26} {n}");
-    }
-    violations.extend(solidcore_paths::check(&paths, &baseline));
-    let coupling = kernel_coupling::measure(&crates, &solidcore_paths::counts(&kernel_coupling::without_boundary(&all)));
-    violations.extend(kernel_coupling_verdict(&coupling, &all, base)?);
-    violations.extend(kernel_coupling::renamed(&meta, &root()));
     println!();
     if violations.is_empty() {
-        println!("OK: {} crates, no layering or solidcore seam violations.", crates.len());
+        println!("OK: {} crates, no layering, solidcore or scx base violations.", crates.len());
         Ok(())
     } else {
         println!("{} violation(s):", violations.len());
@@ -506,101 +476,6 @@ fn cmd_layers(base: Option<&str>) -> Result<(), String> {
         }
         Err(format!("{} layering violation(s)", violations.len()))
     }
-}
-
-/// The kernel-coupling ratchet (xtask/src/kernel_coupling.rs): against the merge base with
-/// origin/main, or with `base_ref` (`--base REF`), so main's drift since a branch started never
-/// fails it; on main itself it only warns; with no git history, against the allowlist. Returns the
-/// failures.
-fn kernel_coupling_verdict(
-    coupling: &kernel_coupling::Coupling,
-    all: &std::collections::BTreeMap<String, Vec<solidcore_paths::Site>>,
-    base_ref: Option<&str>,
-) -> Result<Vec<String>, String> {
-    let root = root();
-    println!(
-        "\nApp crates' coupling to solidcore: {} direct dependencies, {} references in {} crates",
-        coupling.deps.len(),
-        coupling.refs.values().sum::<usize>(),
-        coupling.refs.len()
-    );
-    let on_main = std::env::var("GITHUB_REF").is_ok_and(|r| r == "refs/heads/main");
-    let Some(base) = kernel_coupling::find_base(&root, on_main, base_ref)? else {
-        println!("no git base: judging against {}", kernel_coupling::ALLOWLIST);
-        let allowlist = std::fs::read_to_string(root.join(kernel_coupling::ALLOWLIST)).map_err(|e| format!("{}: {e}", kernel_coupling::ALLOWLIST))?;
-        let verdict = kernel_coupling::check(coupling, &allowlist);
-        if !verdict.shrunk.is_empty() {
-            println!("the coupling fell below {} (`cargo xtask layers --kernel-coupling-shrink` lowers it):", kernel_coupling::ALLOWLIST);
-            for s in &verdict.shrunk {
-                println!("  - {s}");
-            }
-        }
-        return Ok(verdict.errors);
-    };
-    let idents = solidcore_paths::solidcore_idents(&layers::read_solidcore_manifests(&root)?);
-    let (files, manifests) = kernel_coupling::touched(&root, &base.rev, &idents, all)?;
-    let verdict = kernel_coupling::judge(coupling, &files, &manifests);
-    println!("judging what this tree adds to {} ({})", &base.rev[..base.rev.len().min(10)], base.how);
-    for s in &verdict.shrunk {
-        println!("  coupling fell: {s}");
-    }
-    if base.mode == kernel_coupling::Mode::Warn {
-        let gha = std::env::var_os("GITHUB_ACTIONS").is_some();
-        for e in &verdict.errors {
-            if gha {
-                // One annotation line: GitHub ends a workflow command at the first newline.
-                println!("::warning title=Kernel coupling rose on main::{}", e.replace('\n', "%0A"));
-            } else {
-                println!("warning (main, not a failure): {e}");
-            }
-        }
-        return Ok(Vec::new());
-    }
-    Ok(verdict.errors)
-}
-
-/// `cargo xtask layers --kernel-coupling-shrink`: lower xtask/kernel-coupling.txt to today's
-/// coupling (never adds or raises a line). `--kernel-coupling-print`: print today's coupling in the
-/// allowlist's format, without writing.
-fn cmd_kernel_coupling(write: bool) -> Result<(), String> {
-    let meta = metadata()?;
-    let crates = layers::from_metadata(&meta, Some(&root()))?;
-    let all = solidcore_paths::scan(&root(), &solidcore_paths::solidcore_idents(&layers::read_solidcore_manifests(&root())?), &[])?;
-    let now = kernel_coupling::measure(&crates, &solidcore_paths::counts(&kernel_coupling::without_boundary(&all)));
-    if !write {
-        print!("{}", kernel_coupling::render(&now));
-        return Ok(());
-    }
-    let path = root().join(kernel_coupling::ALLOWLIST);
-    let old = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", kernel_coupling::ALLOWLIST))?;
-    let new = kernel_coupling::shrink(&now, &old);
-    if new == old {
-        println!("{} is already at today's coupling", kernel_coupling::ALLOWLIST);
-    } else {
-        std::fs::write(&path, new).map_err(|e| format!("{}: {e}", kernel_coupling::ALLOWLIST))?;
-        println!("lowered {}", kernel_coupling::ALLOWLIST);
-    }
-    Ok(())
-}
-
-/// `cargo xtask layers --paths [crate path]`: every path into solidcore internals the layers check
-/// counts, `file:line path`, for one crate or all.
-fn cmd_solidcore_paths(only: Option<&str>) -> Result<(), String> {
-    let sites = solidcore_paths::scan(
-        &root(),
-        &solidcore_paths::solidcore_idents(&layers::read_solidcore_manifests(&root())?),
-        &layers::parse_public(&layers::read_public(&root())?),
-    )?;
-    for (c, list) in &sites {
-        if only.is_some_and(|o| o.trim_end_matches('/') != c) {
-            continue;
-        }
-        println!("{c}: {}", list.len());
-        for s in list {
-            println!("  {}:{} {}", s.file, s.line, s.path);
-        }
-    }
-    Ok(())
 }
 
 /// Features with no reference case yet, and the tests that check them against hand-computed

@@ -83,25 +83,10 @@ solidcraft-control-egui = { path = "crates/control-egui" }
 solidcraft-derive = { path = "crates/derive" }
 solidcraft-3dx-client = { path = "crates/threedx-client" }
 solidcraft-bookmarks = { path = "crates/bookmarks" }
-# solidcore (Apache-2.0), the B-rep kernel SolidCraft used before the port to scx. Vendored with
-# `git subtree` at solidcore: that tree is the source of truth, and
-# .github/workflows/solidcore-mirror.yml pushes changes in it back to its own repository (#13153).
-solidcore = { path = "solidcore/crates/solidcore" }
-# The kernel crates behind the facade (solidcore/layers.toml); only solidcore names them.
-solidcore-kernel = { path = "solidcore/crates/solidcore-kernel" }
-# Plain CAD values no kernel owns (points, planes, profiles): kernel-neutral, kept in the solidcore
-# subtree so its mirror builds on its own (docs/design/kernel-layer.md §3, "The neutral crate").
+# Plain CAD values no kernel owns (points, planes, profiles): kernel-neutral, kept in the vendored
+# solidcore subtree (solidcore/, the kernel SolidCraft used before scx) so its mirror builds on its
+# own (docs/design/kernel-layer.md §3, "The neutral crate"). The one crate of that tree still used.
 cad-values = { path = "solidcore/crates/cad-values" }
-# Geometry as data (solidcore's layers §1, "Record"): the B-rep record, its structural validation
-# and the native body file. Vendored with solidcore, in the same subtree.
-solidcore-record = { path = "solidcore/crates/solidcore-record" }
-# The modelling layer (solidcore's layers §1, "Ops"): the record-level calls SolidCraft makes into the
-# kernel, converting through solidcore-convert.
-solidcore-ops = { path = "solidcore/crates/solidcore-ops" }
-# Records to kernel bodies and back (solidcore's layers §1, "Convert"): stage A, the feature crates' converters name it.
-solidcore-convert = { path = "solidcore/crates/solidcore-convert" }
-# STEP import and export (vendored with solidcore): the Part 21 parser is solidcore-record's.
-solidcore-step = { path = "solidcore/crates/solidcore-step" }
 # scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
 # Not pinned: the prototype tracks scx main.
 scx-num = { path = "../scx/crates/scx-num" }
@@ -154,12 +139,6 @@ scx-epoch = { path = "../scx/crates/scx-epoch" }
 scx-nurbs = { path = "../scx/crates/scx-nurbs" }
 scx-forms = { path = "../scx/crates/scx-forms" }
 scx-mesh = { path = "../scx/crates/scx-mesh" }
-# CADIR (cadmpeg's neutral CAD model) read into B-rep records, as the STEP reader assembles them.
-solidcore-cadir = { path = "solidcore/crates/solidcore-cadir" }
-# Geometry made drawable (solidcore's layers §3): the one mesher, SolidCraft's, moved into the
-# subtree (RFC 0003, item 1.1), with the display mesh and its levels of detail, the types
-# SolidCraft's meshes are. Vendored with solidcore, in the same subtree.
-solidcore-tess = { path = "solidcore/crates/solidcore-tess" }
 # test tooling: a dev-dependency only (xtask/src/layers.rs)
 solidcraft-testkit = { path = "crates/testkit" }
 
@@ -338,27 +317,94 @@ opt-level = "s"
 # writes is 304 MB instead of 1.08 GB, and the link needs about 5 GB less memory.
 debug = false
 
-[profile.web-release.package.solidcore]
+# The kernel: scx's crates.
+[profile.web-release.package.scx-algo]
 opt-level = 3
-[profile.web-release.package.solidcore-kernel]
+[profile.web-release.package.scx-blend]
 opt-level = 3
-[profile.web-release.package.solidcore-sweep]
+[profile.web-release.package.scx-bodyq]
 opt-level = 3
-[profile.web-release.package.solidcore-blend]
+[profile.web-release.package.scx-boolean]
 opt-level = 3
-[profile.web-release.package.solidcore-offset]
+[profile.web-release.package.scx-brep]
 opt-level = 3
-[profile.web-release.package.solidcore-cadir]
+[profile.web-release.package.scx-cadir]
 opt-level = 3
-[profile.web-release.package.solidcore-convert]
+[profile.web-release.package.scx-check]
 opt-level = 3
-[profile.web-release.package.solidcore-ops]
+[profile.web-release.package.scx-curve]
 opt-level = 3
-[profile.web-release.package.solidcore-record]
+[profile.web-release.package.scx-deform]
 opt-level = 3
-[profile.web-release.package.solidcore-step]
+[profile.web-release.package.scx-drawing]
 opt-level = 3
-[profile.web-release.package.solidcore-tess]
+[profile.web-release.package.scx-epoch]
+opt-level = 3
+[profile.web-release.package.scx-forms]
+opt-level = 3
+[profile.web-release.package.scx-frames]
+opt-level = 3
+[profile.web-release.package.scx-hlr]
+opt-level = 3
+[profile.web-release.package.scx-iges]
+opt-level = 3
+[profile.web-release.package.scx-import-sc]
+opt-level = 3
+[profile.web-release.package.scx-interchange]
+opt-level = 3
+[profile.web-release.package.scx-local]
+opt-level = 3
+[profile.web-release.package.scx-make]
+opt-level = 3
+[profile.web-release.package.scx-mass]
+opt-level = 3
+[profile.web-release.package.scx-mesh]
+opt-level = 3
+[profile.web-release.package.scx-num]
+opt-level = 3
+[profile.web-release.package.scx-nurbs]
+opt-level = 3
+[profile.web-release.package.scx-nurbs-surface]
+opt-level = 3
+[profile.web-release.package.scx-offset]
+opt-level = 3
+[profile.web-release.package.scx-p21]
+opt-level = 3
+[profile.web-release.package.scx-paths]
+opt-level = 3
+[profile.web-release.package.scx-planar]
+opt-level = 3
+[profile.web-release.package.scx-profile]
+opt-level = 3
+[profile.web-release.package.scx-record]
+opt-level = 3
+[profile.web-release.package.scx-repair]
+opt-level = 3
+[profile.web-release.package.scx-sheetmetal]
+opt-level = 3
+[profile.web-release.package.scx-sketch]
+opt-level = 3
+[profile.web-release.package.scx-ssi]
+opt-level = 3
+[profile.web-release.package.scx-step]
+opt-level = 3
+[profile.web-release.package.scx-stitch]
+opt-level = 3
+[profile.web-release.package.scx-surface]
+opt-level = 3
+[profile.web-release.package.scx-surfacing]
+opt-level = 3
+[profile.web-release.package.scx-taper]
+opt-level = 3
+[profile.web-release.package.scx-teeth]
+opt-level = 3
+[profile.web-release.package.scx-tess]
+opt-level = 3
+[profile.web-release.package.scx-tess-model]
+opt-level = 3
+[profile.web-release.package.scx-threads]
+opt-level = 3
+[profile.web-release.package.scx-weld]
 opt-level = 3
 [profile.web-release.package.solidcraft-kernel]
 opt-level = 3
