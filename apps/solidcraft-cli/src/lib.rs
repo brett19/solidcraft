@@ -247,15 +247,17 @@ pub fn compiled_kernels() -> Vec<std::sync::Arc<dyn solidcraft_engine::kernel::a
 }
 
 /// Registers the kernel `SOLIDCRAFT_KERNEL` names, of [`compiled_kernels`]: the one place a
-/// binary picks its kernel. Called once at start by the window and the CLI.
+/// binary picks its kernel. Called once at start by the window and the CLI. Its name when the
+/// environment named one, for the run's report of unported steps; `None` for the default.
 ///
-/// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore; `SOLIDCRAFT_KERNEL=solidcore`
+/// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore and nothing is reported (a
+/// command's output, and its empty stderr, stay as they were); `SOLIDCRAFT_KERNEL=solidcore`
 /// runs solidcore alone, for comparison.
 pub fn install_kernel() -> Option<&'static str> {
     use solidcraft_engine::kernel::held_kernel;
     if std::env::var_os(held_kernel::KERNEL_ENV).is_none() {
         held_kernel::register(std::sync::Arc::new(solidcraft_engine::kernel::scx::ScxKernel));
-        return Some(solidcraft_engine::kernel::scx::NAME);
+        return None;
     }
     held_kernel::install(compiled_kernels())
 }
