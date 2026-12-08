@@ -77,7 +77,7 @@ fn corner_seams(body: &Body, share: f64) -> (f64, f64, usize) {
 /// seam of the patch the curvature jump, a fifth per mm on the rolling ball's, is under
 /// `CURVATURE_SHARE / r` clear of the hole's corners.
 #[test]
-#[ignore = "port gap: the jump clear of the hole's corners needs each seam's stations, and seam_diagnostics has none since scx_bodyq::continuity gives each order's worst drop only (continuity.rs `stations: Vec::new()`); the rest of the test passes"]
+#[ignore = "scx gap: the G2 corner builds; its seam check needs per-station seam measures in scx_bodyq::continuity (PF2214, pending; scx ebf96d678)"]
 fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours() {
     let (body, edges) = box_corner();
     let ball = fillet(&body, &edges, 5.0).unwrap();
@@ -117,7 +117,7 @@ fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbo
 /// points on the cube's faces (299.0201, by a hull of them sampled) and lies within the three
 /// rounds' prisms (`fillet_setback_tests`).
 #[test]
-#[ignore = "port gap: the jump clear of the hole's corners needs each seam's stations, and seam_diagnostics has none since scx_bodyq::continuity gives each order's worst drop only (continuity.rs `stations: Vec::new()`); the rest of the test passes"]
+#[ignore = "scx gap: the G2 corner builds; its seam check needs per-station seam measures in scx_bodyq::continuity (PF2214, pending; scx ebf96d678)"]
 fn set_back_8_the_g2_corner_lies_between_the_hull_and_the_prisms() {
     let pi = std::f64::consts::PI;
     let (body, edges) = box_corner();
@@ -280,7 +280,7 @@ fn past_the_box(body: &Body, face: usize) -> (f64, f64, [f64; 2]) {
 /// up to rounding (1e-9 mm, the patch's seams lie on the planes to 1e-13). Measured on the
 /// patch's exact surface within its trim ([`past_the_box`]), not on a mesh of it.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop's G2 corner patch on a convex corner reaches past the box planes it meets tangentially, by up to 1.3e-3 mm (scx eef7f0719; repro g2_corner_long_setback)"]
+#[ignore = "scx bug: the long-setback G2 fill reaches past the box planes (PF2211, pending), and its seam check needs per-station seam measures (PF2214, pending) (scx ebf96d678; repro g2_corner_long_setback)"]
 fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
     let (body, edges) = box_corner();
     let mut wrong = Vec::new();
@@ -303,7 +303,6 @@ fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
 
 /// Every edge of a box rounded: eight corners, each set back and filled, one closed solid.
 #[test]
-#[ignore = "scx gap: scx_repair::patch_loop on the last of eight G2 corners refuses 'f0: the closed sheet's volume sign waits on undecided' (scx eef7f0719; PF2025; repro g2_corner_eight_corners)"]
 fn a_box_with_every_edge_rounded_has_eight_g2_corners() {
     let body = box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
     let mut edges = Vec::new();
@@ -395,7 +394,7 @@ fn a_mixed_convexity_corner_is_refused() {
 /// one closed valid solid, curvature-continuous across every seam round the corner clear of the
 /// hole's corners.
 #[test]
-#[ignore = "scx gap: patch — scx_repair::patch_loop on the curvature rounds' corner refuses: operand 0: f0: the closed sheet's volume sign waits on undecided (scx 235922e35)"]
+#[ignore = "scx bug: scx_repair::patch_loop(G2) on the curvature rounds' 9-edge corner hole refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided' (scx ebf96d678; repro patch_loop_curvature_rounds_sign_undecided)"]
 fn curvature_rounds_meet_at_a_g2_corner() {
     let (body, edges) = box_corner();
     let own_corner = fillet_g2(&body, &edges, 5.0).unwrap();
@@ -414,28 +413,20 @@ fn curvature_rounds_meet_at_a_g2_corner() {
 
 /// fillets/every-box-corner-three-edges-r3-curvature-setback-3-5 (tangency-labs/solidcraft#13913):
 /// the 40 x 30 x 20 box's corner (40, 30, 20), its three edges rounded r3, set back 3.5. The
-/// plain fill refuses that setback, naming the least that builds it; the G2 patch replaces that
-/// fill, so a refusal of the G2 corner must not claim that a setback builds it (#14427). scx's
-/// open corner leaves no fill to certify, so the G2 corner may build (before the port to scx, the old kernel's could not).
-///
-/// scx's open corner (`scx_blend::blend_open`) builds each corner's fill and takes it off, so
-/// the fill's least setback is the G2 corner's too: a refusal naming it tells the truth, and
-/// the G2 corner builds there.
+/// refusal names the least setback the corner's fill needs, but the G2 patch replaces that
+/// fill, so it must not claim that the setback builds the G2 corner (#14427): scx's patch, like
+/// the pin's, refuses setbacks 3.5595 to 3.7 (`patch_match_short`) and builds from 3.8 (PF2026).
 #[test]
-#[ignore = "scx gap: patch — scx_repair::patch_loop on the short setback's 9-edge hole is Unsupported patch_match_short (scx 235922e35), where SolidCraft expects the G2 corner refused by name or built"]
 fn a_setback_too_short_for_the_fill_does_not_claim_to_build_the_g2_corner() {
     let body = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0)).unwrap();
     let edges = [Vec3::new(20.0, 30.0, 20.0), Vec3::new(40.0, 15.0, 20.0), Vec3::new(40.0, 30.0, 10.0)];
     let corner = Vec3::new(40.0, 30.0, 20.0);
-    match fillet_g2_corners(&body, &edges, 3.0, &[(corner, 3.5)]) {
-        Ok(g2) => assert!(g2.validity().is_empty(), "{:?}", g2.validity()),
-        Err(e) => {
-            let short = e.to_string();
-            assert!(short.contains("1.017 times them builds it"), "{short}");
-            let g2 = fillet_g2_corners(&body, &edges, 3.0, &[(corner, 3.5 * 1.02)]).unwrap();
-            assert!(g2.validity().is_empty(), "{:?}", g2.validity());
-        }
-    }
+    // Test change: the port's version expected scx's "1.017 times them builds it" and a G2
+    // corner built at 3.57; scx and the pin both refuse the patch there (PF2026). Back to
+    // main's contract: the fill's need, named, and no claim that it builds.
+    let short = fillet_g2_corners(&body, &edges, 3.0, &[(corner, 3.5)]).unwrap_err().to_string();
+    assert!(short.contains("is too short for its corner's fill: the fill needs a setback of at least 3.5595 mm"), "{short}");
+    assert!(!short.contains("builds"), "{short}");
 }
 
 /// The corner (25, 17.5, 10) of the 53.5 x 37.5 x 10 box of #20961, its three edges rounded r4
@@ -455,7 +446,7 @@ fn issue_20961_corner() -> Body {
 /// the face's least radius: on the face, near where a round's section ends on the side, the
 /// patch bends to about 1.46).
 #[test]
-#[ignore = "scx: runs past 300 s on scx eef7f0719: the G2 corner builds in 13 s, then scx_offset's shell of it (bottom face open, wall 1.25) does not finish (repro shell_under_g2_corner)"]
+#[ignore = "scx gap: scx_offset's shell of the G2 corner (bottom face open, wall 1.25) refuses \"not supported yet: shell: a NURBS face's offset has no certified net\" (PF2212, pending; scx ebf96d678; repro shell_under_g2_corner)"]
 fn a_shell_under_a_g2_corner_is_sized_by_the_patch_on_its_face() {
     let t = std::time::Instant::now();
     let g2 = issue_20961_corner();

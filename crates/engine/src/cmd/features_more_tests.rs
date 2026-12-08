@@ -1093,7 +1093,6 @@ fn emboss_on_a_picked_round_with_the_profile_on_the_flat_top_beside_it_takes_the
 }
 
 #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
 fn emboss_with_no_face_on_a_tangent_plane_beside_a_drilled_wall_is_refused_not_raised_flat() {
     // #21195: a wall the wrap cannot take (a hole through it, so not two arcs and two lines) is
     // still the wall the sketch touches. With no flat face under the profile, the emboss is

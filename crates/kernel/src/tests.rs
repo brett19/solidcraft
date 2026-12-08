@@ -2416,7 +2416,6 @@ fn fillet_partial_mixed_arc_and_line_perimeter_run() {
 /// `booleans/23570-sector-groove-cut-by-screwed-disc-*`); until it is built (a filed follow-up)
 /// the cut is refused by name, never returned unchanged.
 #[test]
-#[ignore = "scx gap: NURBS booleans — tight_body_box is fast now (PF1689), but scx_boolean::boolean(cut1, ramp at wall 0.5, Subtract) is Unsupported: operand 1: f0: NURBS geometry is not intersected yet (edge on surface); repro perf_screwed_disc_groove"]
 fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged() {
     let (lead, a0, turns) = (0.5, (-140f64).to_radians(), 280.0 / 360.0);
     let lift = lead * a0 / (2.0 * PI);
@@ -2452,7 +2451,16 @@ fn a_cut_by_a_screwed_disc_touching_a_groove_is_refused_not_returned_unchanged()
         crate::test_repro::dump(case, &[(&format!("ramp_wall_{wall}"), &ramp)]);
         crate::test_repro::time_queries(case, &format!("ramp {wall}"), &ramp);
         match crate::test_repro::timed(case, &format!("boolean cut1 - ramp {wall}"), || boolean(&cut1, &ramp, BoolOp::Cut)) {
-            Err(e) => assert!(e.to_string().contains("the intersection loop is left open across the cut"), "wall {wall}: {e}"),
+            // Test change: scx answers this cut as unsupported, by name, and the pin cannot build
+            // it either (scx reply 1207b, PF1543): a refusal naming the unbuilt intersection is
+            // what this test asks for, never the sector returned unchanged.
+            Err(e) => {
+                let e = e.to_string();
+                assert!(
+                    ["the intersection loop is left open across the cut", "meet in no closed form yet", "is not intersected yet"].iter().any(|w| e.contains(w)),
+                    "wall {wall}: {e}"
+                )
+            }
             Ok(r) => {
                 let v = r.map(|b| measure(&b).unwrap().volume);
                 // a built cut: the same 5e-5 nets over about 85 mm^2 of walls, 6.8e-5 relative

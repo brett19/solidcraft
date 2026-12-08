@@ -640,7 +640,7 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_check::check(recharted subdivision sheet, Scope::Full) in kernel fill.rs is still running at the 300 s cap, after 8 s stitches (repro perf_stitch_forms_cad)"]
+    #[ignore = "scx bug: too slow: still past the 300 s cap on scx ebf96d678 after PF2024's stitch fix (repro perf_stitch_forms_cad)"]
     fn ngon_source_edge_curves_retain_original_ids_over_first_step_quad_charts() {
         use solidcraft_values::Vec3;
         let parameters = Parameters::default();
@@ -765,7 +765,6 @@ mod tests {
         assert!(second.points.iter().any(|p| p.x > 34.9));
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn network_pipe_cages_fit_closed_cad_at_junctions_and_closed_paths() {
         use solidcraft_geom::subdivision::pipe_network::{Network, PathEdge, PipeSettings};
         use solidcraft_values::Vec3;
@@ -1089,6 +1088,7 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "scx bug: scx_repair::patch_loop replaces the hole's 9 rim edges with new edges whose changes say Free (no origin, no merge record), so the Form's quilt cannot read a rim edge back to its source curve: 'native rim requires one original operand edge' (scx ebf96d678; repro patch_loop_rim_edges_lose_their_history)"]
     fn surface_fixed_rim_keeps_more_source_corners_than_logical_boundary_controls() {
         use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let polygon: Vec<_> = (0..9)
@@ -1842,7 +1842,6 @@ mod tests {
         assert_eq!(crate::appearance::face_index_at(support, support_center), Some(face));
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn adjacent_matching_follows_neighboring_wall_jets_and_sews_the_same_conditions() {
         use solidcraft_values::Vec3;
         let source = crate::kernel::box_solid(Vec3::new(-1.0, -1.0, -2.0), Vec3::new(1.0, 1.0, 0.0)).unwrap();
@@ -2958,7 +2957,6 @@ mod tests {
         assert_eq!(serde_json::from_value::<Definition>(old).unwrap(), before);
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn disjoint_quad_caps_replay_and_reshape_independently_with_stable_ids() {
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
         use solidcraft_values::Vec3;
@@ -3161,7 +3159,6 @@ mod tests {
         assert_eq!(after.hierarchy.as_ref().unwrap().details, hierarchy.details);
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn a_basic_extruded_face_finishes_as_a_valid_cad_solid() {
         let parameters = Parameters::default();
         let cage = parameters.build().unwrap().extrude_faces(&[0], solidcraft_values::Vec3::X * 8.0).unwrap();
@@ -3226,7 +3223,6 @@ mod tests {
         assert_eq!(reopened.feature(id), document.feature(id));
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn refined_plane_extrusion_compacts_only_preview_sheets_and_keeps_logical_routes() {
         use std::collections::{BTreeMap, BTreeSet};
 
@@ -3337,7 +3333,7 @@ mod tests {
         assert!(report.patch_roots.iter().filter(|&&root| root == 22).count() > 1);
     }
     #[test]
-    #[ignore = "scx bug: too slow: many scx_stitch::stitch(fitted NURBS cells, Want::Closed) calls of about 14 s each pass the 300 s cap together (repro perf_stitch_forms_cad)"]
+    #[ignore = "scx bug: the Form's stitch now finishes, but its display plan refuses 'f1: a chord of its triangles is another face's too' (scx ebf96d678; repro to make: the display plan runs in doc, outside the kernel's call capture)"]
     fn sculpted_open_form_preserves_logical_owners_and_the_total_cad_fit_budget() {
         for picked in [2, 4] {
             let parameters = Parameters { kind: "face".into(), dimensions: [10.0; 3], segments: [2; 3], ..Default::default() };
@@ -3393,7 +3389,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
+    #[ignore = "scx bug: too slow: still past the 300 s cap on scx ebf96d678 after PF2024's stitch fix (repro perf_stitch_forms_cad)"]
     fn sphere_converts_at_tight_tolerance_without_losing_source_faces() {
         let parameters = Parameters { kind: "sphere".into(), dimensions: [10.0; 3], segments: [4, 4, 2], ..Default::default() };
         let definition = Definition {
@@ -3419,7 +3415,7 @@ mod tests {
     /// A Form with over a thousand patches still sews to one closed solid.
     /// 6x6x1 is 1,104 patches; 8x6x1 is 1,472.
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
+    #[ignore = "scx bug: too slow: still past the 300 s cap on scx ebf96d678 after PF2024's stitch fix (repro perf_stitch_forms_cad)"]
     fn sphere_with_more_patches_than_the_record_shell_cap_finishes() {
         const MAX_SHELLS: usize = 1_000;
         for segments in [[6, 6, 1], [8, 6, 1]] {
@@ -3544,7 +3540,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn a_box_forms_seams_ending_at_its_corners_are_flagged_and_its_creases_are_not() {
         // The 3×3×3 box cage: its eight corners have three edges (star points), every other point
         // four, and Finish makes one patch per cage face. Of its 108 edges, 24 end at a corner

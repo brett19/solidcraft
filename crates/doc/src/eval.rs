@@ -29682,7 +29682,7 @@ mod kept_refused_tests {
     /// former self and the bodies the feature used up, never another body the same feature
     /// changed beside it.
     #[test]
-    #[ignore = "scx bug: scx_step raises an edge's accuracy to its 2e-3 mm lift, then refuses its own body: edge e4 is 1e-3 mm long, no longer than its accuracy (repro step_block_edge_lifted_2um)"]
+    #[ignore = "open (product question): scx now imports the lifted-edge block as a valid solid and reports the repair (CollapsedWithinAccuracy, PF2030), so this fixture no longer fails the check; scx refuses by name any import that would (scx ebf96d678)"]
     fn a_refusal_names_only_the_results_own_inputs_that_failed_the_check() {
         let text = solidcraft_kernel::STEP_BLOCK_EDGE_OFF_ITS_FACE;
         let bad = kernel::step_import(text).unwrap().bodies.remove(0).body;

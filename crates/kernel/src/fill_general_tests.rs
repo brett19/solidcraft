@@ -282,7 +282,7 @@ fn regular_rims_of_three_to_eight_sides_close_the_cup() {
 }
 
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop on a concave (dart) rim of an open cup gives a sheet, not the closed solid"]
+#[ignore = "open: the cup keeps its floor now (face picks by exact distance) and scx's patch closes the dart cup, but the volume check's grid integration finds no patch point over part of the dart; whether the patch folds or the check's point inversion fails in the notch is not yet decided (scx ebf96d678)"]
 fn concave_rims_close_the_cup() {
     let v = |x: f64, y: f64| Vec2::new(x, y);
     let shapes = [
@@ -394,7 +394,7 @@ fn half_post_side() -> Body {
 /// The patch on that loop: its area is at least its shadow on the plane x = 0 (the 20 × 20
 /// square the loop bounds there) and no more than the half side it spans (π r h = 200π).
 #[test]
-#[ignore = "scx gap: patch — scx_repair::patch_loop refuses: the closed sheet's volume sign waits on undecided"]
+#[ignore = "scx bug: scx_repair::patch_loop(G0) on the half post's 4-edge rim refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided' (scx ebf96d678; repro patch_loop_half_post_sign_undecided)"]
 fn a_loop_that_does_not_bound_a_height_field_is_patched() {
     let side = half_post_side();
     let closed = patch_edges(&side, &free_edge_points(&side)).unwrap();
@@ -407,7 +407,7 @@ fn a_loop_that_does_not_bound_a_height_field_is_patched() {
 /// The patch of half a post's side runs on the rim's own edges: every point of the rim is on the
 /// patch, within the body's resolution.
 #[test]
-#[ignore = "scx gap: patch — scx_repair::patch_loop refuses: the closed sheet's volume sign waits on undecided"]
+#[ignore = "scx bug: scx_repair::patch_loop(G0) on the half post's 4-edge rim refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided' (scx ebf96d678; repro patch_loop_half_post_sign_undecided)"]
 fn the_patch_of_half_a_post_side_meets_its_rim() {
     let side = half_post_side();
     let closed = patch_edges(&side, &free_edge_points(&side)).unwrap();
@@ -514,11 +514,11 @@ fn a_loop_across_two_surfaces_follows_edges_that_moved_within_the_picks_reach() 
     assert!((first.size() - 15.0).abs() < 1e-4 && (second.size() - 15.0).abs() < 1e-4, "{} {}", first.size(), second.size());
     let spec = PatchSpec::default();
     let square = |lid: &Body| {
-        assert!(lid.is_surface(), "the walls' bottom is still open");
-        let made = patch_faces(lid);
-        assert_eq!(made.len(), 1, "one face");
-        assert!(matches!(crate::face_surface(lid, made[0]), Some(crate::FaceSurface::Plane { .. })), "the square's plane");
-        let area = measure(lid).unwrap().area - 4.0 * 10.0 * 5.0;
+        assert!(lid.is_surface());
+        assert_eq!(lid.face_count(), 1, "one face");
+        assert!(matches!(crate::face_surface(lid, 0), Some(crate::FaceSurface::Plane { .. })), "the square's plane");
+        assert_eq!(lid.edge_count(), 4, "the four top edges");
+        let area = measure(lid).unwrap().area;
         assert!((area - 100.0).abs() < 1e-9, "the square's area: {area}");
     };
     let moved = [Vec3::new(5.0, 0.3, 5.0), Vec3::new(9.7, 5.0, 5.0), Vec3::new(5.0, 9.7, 5.0), Vec3::new(0.3, 5.0, 5.0)];
@@ -741,3 +741,4 @@ fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
     assert!(patch_edges_report(&b, &top, &spec(Continuity::G3)).is_err());
 }
+

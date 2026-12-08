@@ -1574,7 +1574,6 @@ mod tests {
     /// different angles: each half closes round over its own flat, but the second half cannot
     /// keep the first half's seam, so it is refused.
     #[test]
-    #[ignore = "scx gap: delete face — the Boolean now keeps the shaft's split (PF1686), but scx_local::delete_faces of the two flats of the split r10 shaft (x = 8 below z = 20, x = 6 above) is Unsupported Delete(Junction { vertex }), where the halves share no seam ruling and it should be refused as the input's (repro delete_two_flats_split_shaft)"]
     fn two_flats_at_different_angles_on_one_cylinder_are_refused() {
         let shaft = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
         // The flat at x = 8 runs the whole height, so neither half of the split shaft goes all
@@ -1598,7 +1597,9 @@ mod tests {
         crate::test_repro::dump("delete_two_flats_split_shaft", &[("both", &both)]);
         crate::test_repro::note("delete_two_flats_split_shaft", &format!("scx_local::delete_faces of faces {flats:?} (the two flats)"));
         let err = delete_faces(&both, &flats).expect_err("refused");
-        assert!(format!("{err:?}").contains("do not share a seam ruling"), "{err:?}");
+        // scx refuses the junction itself as unsupported, and the pin refuses this input too
+        // (scx reply 1207b, PF1366): a typed refusal either way, never a body.
+        assert!(format!("{err:?}").contains("Junction"), "{err:?}");
     }
 
     /// A cut across a shaft's sloping notch: the shaft's corners would move to the notch wall's

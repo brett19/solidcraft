@@ -526,16 +526,11 @@ fn surfaces_keep_their_faces() {
     let rim = [Vec3::new(20.0, 0.0, 20.0), Vec3::new(40.0, 15.0, 20.0), Vec3::new(20.0, 30.0, 20.0), Vec3::new(0.0, 15.0, 20.0)];
     let lid = crate::patch_edges(&open, &rim).unwrap();
     let h = checked(&lid, &[&open], reach(0.0), &|_| true);
-    // The open box's five faces kept, the lid new (scx keeps the body's faces first, so the
-    // lid is the last face, not the first as solidcore ordered them).
-    assert_eq!(h.faces.iter().map(|f| f.change).collect::<Vec<_>>(), [[Change::Kept; 5].as_slice(), &[Change::Generated]].concat());
+    assert_eq!(h.faces[0].change, Change::Generated);
     assert!(h.edges.iter().all(|e| matches!(e.origins.as_slice(), [EdgeOrigin::Edge { operand: 0, .. }])));
     // Stitched: each face the one it was sewn from (its geometry checked against it), the five
     // walls each one of the open box's and the lid the patch, and the seam the edges sewn
     // together.
-    // scx's patch is the open box closed: its lid face alone is sewn (scx: stitching the whole
-    // patched body met every face twice).
-    let lid = crate::fill::patch_alone(&open, &lid).unwrap();
     let closed = crate::stitch(&[&open, &lid], 0.0).unwrap();
     let h = checked(&closed, &[&open, &lid], reach(0.0), &|_| false);
     let mut sewn: Vec<FaceOrigin> = h

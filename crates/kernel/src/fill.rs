@@ -140,9 +140,11 @@ pub struct PatchReport {
 }
 
 /// [`crate::patch_edges`] meeting the faces beside the loop with the continuity `spec` asks for;
-/// a plain spec is exactly [`patch_edges_crowned`]. Its history is over `[body]`.
+/// a plain spec is exactly [`patch_edges_crowned`]. The patch alone, as a sheet on `body`'s
+/// edges ([`patch_alone`]): its history is over `[body]`, its faces new, its edges `body`'s.
 pub fn patch_edges_with(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<Body> {
-    patch_edges_report(body, at, spec).map(|(b, _)| b)
+    let (closed, _) = patch_edges_report(body, at, spec)?;
+    patch_alone(body, &closed)
 }
 
 /// [`patch_edges_with`] on a loop whose picks may lie on several surfaces (each surface of a ring
@@ -207,7 +209,8 @@ fn picked_edge(body: &Body, p: Vec3) -> Result<usize> {
     }
 }
 
-/// [`patch_edges_with`] and what the fill achieved.
+/// The fill of [`patch_edges_with`] and what it achieved, as `body` with its hole closed
+/// (scx's `patch_loop` edits the sheet it is given): [`patch_alone`] takes the patch out of it.
 pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<(Body, PatchReport)> {
     if at.is_empty() || at.len() > scx_surfacing::fill::MAX_PICKS {
         return Err(KernelError::Invalid("pick the edges of a closed loop".into()));
@@ -300,10 +303,9 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
 }
 
 /// The patch's own faces of `closed` (a body [`patched`] from `body`), as a sheet on `body`'s
-/// edges, for the tests that sew a lid to an open sheet (scx's `patch_loop` returns `body` with
-/// its hole closed). Its history is over `[body]`: its faces new, its edges `body`'s.
-#[cfg(test)]
-pub(crate) fn patch_alone(body: &Body, closed: &Body) -> Result<Body> {
+/// edges: what the patch commands make (scx's `patch_loop` returns `body` with its hole closed).
+/// Its history is over `[body]`: its faces new, its edges `body`'s.
+pub fn patch_alone(body: &Body, closed: &Body) -> Result<Body> {
     let history = closed.history().ok_or_else(|| KernelError::Failed("the patch has no history".into()))?;
     let kept: Vec<usize> = history
         .faces
@@ -337,7 +339,7 @@ pub fn patch_edges_crowned(body: &Body, at: &[Vec3], crown: f64) -> Result<Body>
 /// The patch on the closed loop of `body`'s edges picked by `at`, crowned by `crown`: what
 /// `crate::patch_edges` makes with `crown` 0.
 pub(crate) fn patch_loop(body: &Body, at: &[Vec3], crown: f64) -> Result<Body> {
-    patch_edges_report(body, at, &PatchSpec { crown, ..PatchSpec::default() }).map(|(b, _)| b)
+    patch_edges_with(body, at, &PatchSpec { crown, ..PatchSpec::default() })
 }
 
 /// The patch filling the hole of `body` bounded by `chain` (its edges, each with whether the face

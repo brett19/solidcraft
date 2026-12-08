@@ -8732,7 +8732,6 @@ fn what_the_design_hides_leaves_an_open_sketch_alone() {
 /// shorter than 1e-3 mm, and each view must still draw a straight edge longer than 5 mm. The
 /// sheet border is outside the view groups, so it does not count.
 #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
 fn odd_angle_cross_bores_export_no_sub_micron_stroke() {
     let mut cases = Vec::new();
     for degrees in [0.0_f64, 15.0, 30.0, 45.0, 60.0, 77.0, 89.5, 89.999] {

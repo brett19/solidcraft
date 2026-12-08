@@ -5940,7 +5940,7 @@ mod workspace_menu_tests {
     }
 
     #[test]
-    #[ignore = "scx bug: scx_step raises an edge's accuracy to its 2e-3 mm lift, then refuses its own body: edge e4 is 1e-3 mm long, no longer than its accuracy (repro step_block_edge_lifted_2um)"]
+    #[ignore = "open (product question): scx now imports the lifted-edge block as a valid solid and reports the repair (CollapsedWithinAccuracy, PF2030), and it refuses by name any import that would fail its check, so no STEP fixture gives an imported part that fails the check (scx ebf96d678)"]
     fn body_menu_shows_repair_part_when_import_warns_needs_repair() {
         let dir = std::env::temp_dir().join(format!("solidcraft-ui-repair-menu-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -2311,7 +2311,7 @@ mod tests {
     /// foot, behind the line of the edge, and is whole there: where it runs past the top's end
     /// it continues the plain blend below it.
     #[test]
-    #[ignore = "scx bug: (suspected) scx_blend builds the wall round whose contact runs 0.01 past the top's end (walled_plate, WALL_EDGE, c 10.01) plain, adding 1e-3 (90°) / 6e-4 (120°) mm³ less than the closed form (the round cut at x 30)"]
+    #[ignore = "scx: the wall round falls short of the closed form by about 10·e² mm³ (e = c − 10) just past the face end, a route difference from the pin; scx may align it (PF1798; scx ebf96d678)"]
     fn a_blend_in_a_wedge_wider_than_square_is_whole_over_the_other_face() {
         wall_blends_run_on_past_the_tops_end(120.0);
     }
@@ -2321,7 +2321,7 @@ mod tests {
     /// they did, but for the 60° round 12 from the edge, whose ball rolls on the top's sharp
     /// end ([`wall_round_on_the_tops_end`]).
     #[test]
-    #[ignore = "scx bug: (suspected) scx_blend builds the wall round whose contact runs 0.01 past the top's end (walled_plate, WALL_EDGE, c 10.01) plain, adding 1e-3 (90°) / 6e-4 (120°) mm³ less than the closed form (the round cut at x 30)"]
+    #[ignore = "scx: the wall round falls short of the closed form by about 10·e² mm³ (e = c − 10) just past the face end, a route difference from the pin; scx may align it (PF1798; scx ebf96d678)"]
     fn a_blend_in_a_wedge_up_to_square_runs_on_past_its_face() {
         for wedge in [90.0, 60.0] {
             wall_blends_run_on_past_the_tops_end(wedge);
@@ -2627,7 +2627,7 @@ mod tests {
     /// boss) has its contact on the boss behind the edge's line and is whole there. One face,
     /// one shell.
     #[test]
-    #[ignore = "scx bug: scx_blend refuses Chamfer::DistanceAngle (5 along the plate's front face, 60°) on boss_on_rounded_plate's BOSS_EDGE: plan_trace says the chamfer's line at the edge never meets the other face (the boss's cylinder, which it does meet)"]
+    #[ignore = "open (decision): scx measures the angle to the boss's cylinder and refuses 60° from 5 mm (the line misses by 0.41 mm); SolidCraft and solidcore measure it on the edge's tangent-plane wedge (Distances(5, 6.028) is the pin's body) (scx reply 1207b; scx ebf96d678)"]
     fn a_distance_and_angle_chamfer_runs_on_past_where_its_face_turns_into_a_round() {
         let body = boss_on_rounded_plate();
         let case = "chamfer_distance_angle_boss";

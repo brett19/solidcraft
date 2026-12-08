@@ -851,7 +851,6 @@ mod tests {
     /// inner loop) the isocurves are the surface's own rows and columns and stay inside the face's
     /// loops.
     #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
     fn isocurves_of_a_trimmed_spline_face_stay_inside_it() {
         let mut s = Session::default();
         s.execute("sketch.create", &json!({"plane": "XY"})).unwrap();

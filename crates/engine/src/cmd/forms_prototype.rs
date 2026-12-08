@@ -1368,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
+    #[ignore = "scx bug: too slow: still past the 300 s cap on scx ebf96d678 after PF2024's stitch fix (repro perf_stitch_forms_cad)"]
     fn form_checking_reports_fit_and_independent_coverage_without_authoring_or_checkpoint_capture() {
         for primitive in ["face", "box", "sphere", "tube", "pipe"] {
             let mut s = Session::default();
@@ -1432,7 +1432,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
+    #[ignore = "scx bug: too slow: still past the 300 s cap on scx ebf96d678 after PF2024's stitch fix (repro perf_stitch_forms_cad)"]
     fn browser_form_check_uses_the_canonical_report_and_keeps_authored_state() {
         use crate::forms_prototype::validation::BrowserCheck;
         for primitive in ["face", "box", "sphere", "torus"] {
@@ -1513,7 +1513,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn form_checking_resolves_matched_support_and_rebuilt_surface_without_installing_them() {
         let (mut matched, _, _) = matched_extrusion_case(0, false);
         let before = crate::recovery::capture_bytes(&matched).unwrap();
@@ -1570,7 +1569,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn immutable_form_check_keeps_staged_scope_hierarchy_tolerance_and_pre_feature_state() {
         let mut s = Session::default();
         s.execute("form.prototype.create", &json!({"primitive":"face","segments":[2,2,1],"levels":0})).unwrap();
@@ -1836,7 +1834,6 @@ mod tests {
         std::fs::remove_dir(folder).unwrap();
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn pipe_sources_and_rigid_offsets_use_the_author_component_frame_once() {
         use solidcraft_values::Vec3;
         let mut s = Session::default();
@@ -1886,7 +1883,6 @@ mod tests {
         assert!(form.pipe.as_ref().unwrap().follow_path);
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn pipe_path_preview_saved_recompute_sculpt_freeze_and_regeneration_are_undoable() {
         use solidcraft_values::Vec3;
         let mut s = Session::default();
@@ -2559,7 +2555,6 @@ mod tests {
         assert!(s.model.state().bodies[0].body.same_shape(&base));
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn matched_open_tools_cap_for_join_and_cut_and_reopen_without_changing_the_source_cage() {
         use solidcraft_values::Vec3;
         for operation in ["join", "cut"] {
@@ -3038,7 +3033,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn matched_form_reopen_and_finish_resolve_saved_and_staged_fit_tolerances() {
         let (mut session, _, _) = matched_extrusion_case(0, false);
         let id = session.execute("form.prototype.commit", &json!({"tolerance":0.05})).unwrap()["feature"].as_u64().unwrap();
@@ -3163,7 +3157,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn matched_extrusion_rejects_opening_changes_atomically_and_keeps_its_source_after_reopen() {
         use solidcraft_values::Vec3;
         let (mut s, interior, rim) = matched_extrusion_case(1, true);
@@ -3457,7 +3450,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn refined_unweld_previews_two_exact_skins_and_finishes_one_independent_split() {
         use crate::doc::forms::{Definition, Placement};
         use crate::doc::{Document, FeatureKind};
@@ -5776,7 +5768,6 @@ mod tests {
         panic!("fixture has no supported opposite-edge insertion route")
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn exact_insert_points_ignore_preview_quality_and_keep_reverse_parameter_undo_and_reopen() {
         use solidcraft_values::Vec3;
         let mut outputs = Vec::new();
@@ -5918,7 +5909,6 @@ mod tests {
         assert_eq!(s.forms_prototype.as_ref().unwrap().inspect(), dissolved, "ordinary n-gon source queries must not broaden Insert Point topology");
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn exact_insert_points_follow_support_recompute_before_insertion_and_after_saved_reopen() {
         let (mut s, face, _) = matched_extrusion_case(1, false);
         let support = s.model.state().bodies[0].feature;
@@ -6035,7 +6025,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn oblique_surface_extrusion_retains_coarse_box_cap_profile_and_converts_to_cad() {
         use solidcraft_values::Vec3;
         use std::collections::BTreeSet;
@@ -6773,7 +6762,6 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx bug: too slow: scx_stitch::stitch(the Form's fitted NURBS cells, Want::Closed) takes 30-258 s per call and is still running at the 300 s cap (repro perf_stitch_forms_cad)"]
     fn sculpted_face_fits_to_cad_at_default_tolerance_and_failed_fits_are_atomic() {
         let mut s = Session::default();
         s.execute("form.prototype.create", &json!({})).unwrap();

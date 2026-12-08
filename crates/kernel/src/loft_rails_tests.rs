@@ -972,7 +972,7 @@ fn hull_sections() -> Vec<(Plane, Vec<Seg2>)> {
 /// between the sections where their spans' speed ratios differ, and the hull came out in three
 /// faces meeting at 10.5° and 16.7°.
 #[test]
-#[ignore = "scx bug: loft_rails_space on the hull's sections and rails refuses: sampled at 1e-3 mm the keel misses the mid section by more than the resolution (OffSection), sampled at 2e-6 mm a station on span 0 \"would shrink to nothing\" though the rails never meet"]
+#[ignore = "open (decision): the keel rail misses the mid section by 4.1e-5 mm; scx, like the pin, needs a planar section's crossing within 1e-5, where main's own rail loft took size × 1e-4 (about 1 mm here); with exact points scx refuses Shrinks on span 0 (PF1775) (scx ebf96d678)"]
 fn a_loft_through_one_spline_a_section_is_one_smooth_face() {
     let sections = hull_sections();
     let rails = [cubic_rail(&HULL_SHEER), cubic_rail(&HULL_KEEL)];

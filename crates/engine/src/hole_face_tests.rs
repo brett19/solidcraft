@@ -2074,7 +2074,6 @@ fn an_axis_crossing_an_edge_is_not_said_to_run_along_it() {
 /// cylinder's piece of the wall, the integral over its disc of the wall's length along its axis
 /// (the drill point is in the air past the tube), and the tube keeps 4 + 2 faces.
 #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
 fn holes_drilled_out_from_a_tubes_axis_start_on_its_bore() {
     let (ro, ri, r, len) = (30.0_f64, 28.5_f64, 2.0_f64, 900.0_f64);
     // Over the disc w² + z² <= r², the wall's length along the axis at w; w = r sin t.

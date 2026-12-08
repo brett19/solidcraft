@@ -493,8 +493,9 @@ pub(crate) fn mass(b: &ScxBody) -> Option<Result<HeldMass, BackendError>> {
 }
 
 pub(crate) fn check(b: &ScxBody, faces: Option<&[u64]>, rigor: Rigor) -> Option<Result<Validity, BackendError>> {
-    // scx's one full check (`Scope::Full`, the pin's `CheckLevel::All`), at every rigor: a check
-    // of some faces only is the whole body's.
+    // scx's one full check (`Scope::Full`, the pin's `CheckLevel::All`), at every rigor: scx has
+    // no fast mode, so "Certify geometry" has no effect on scx (scx-reply-eef.md §3). A check of
+    // some faces only is the whole body's.
     let _ = (faces, rigor);
     let found = match with_cx(|cx| scx_check::check(&b.body, cx, scx_check::Scope::Full)) {
         Ok(found) => found,
@@ -535,12 +536,35 @@ fn validity(found: &scx_check::Findings) -> Validity {
 }
 
 pub(crate) fn prove(b: &ScxBody, faces: Option<&[u64]>) -> Option<Result<Vec<(u64, Certainty)>, BackendError>> {
-    // scx builds no face by sampling: every face it holds is exact or proved as built.
+    // scx proves as it builds, at every rigor, and has no call that proves later (its answer to
+    // "Certify geometry", scx-reply-eef.md §3). Where a build kept a sampled answer, the edge or
+    // vertex carries a Sampled accuracy record (`scx_brep::op::sampled_warnings`): each face on
+    // one is Unchecked; every other face is Proved.
+    let ids = b.ids();
+    let mut sampled = std::collections::BTreeSet::new();
+    let mut edge_faces = |e: scx_brep::EdgeId| {
+        if let Some(edge) = b.body.edge(e) {
+            sampled.extend(edge.fins().filter_map(|fin| ids.face_index(fin.face)));
+        }
+    };
+    for w in scx_brep::op::sampled_warnings(&b.body) {
+        match w.entity {
+            Entity::Edge(e) => edge_faces(e),
+            Entity::Vertex(v) => {
+                let edges: Vec<scx_brep::EdgeId> = b.body.vertex(v).map(|x| x.edges().map(|e| e.id()).collect()).unwrap_or_default();
+                for e in edges {
+                    edge_faces(e);
+                }
+            }
+            _ => {}
+        }
+    }
     let all: Vec<u64> = match faces {
         Some(f) => f.to_vec(),
-        None => (0..b.ids().faces.len() as u64).collect(),
+        None => (0..ids.faces.len() as u64).collect(),
     };
-    Some(Ok(all.into_iter().map(|f| (f, Certainty::Proved)).collect()))
+    let certainty = |f: u64| if usize::try_from(f).is_ok_and(|f| sampled.contains(&f)) { Certainty::Unchecked } else { Certainty::Proved };
+    Some(Ok(all.into_iter().map(|f| (f, certainty(f))).collect()))
 }
 
 /// The model cache's form of an scx body: scx's own record (`scx_record`) under a header that

@@ -2056,7 +2056,6 @@ fn extend_to_face_on_a_ridge_edge_is_not_taken_for_either_slope() {
 /// the integral of 10 - (2 - r) over the post x 3 to 5, y -0.5 to 0.5 from z = 10 (Simpson's rule), not flat at
 /// the pick's level (28.24).
 #[test]
-#[ignore = "scx gap/bug: scx_bodyq prism_part is Undecided on a split edge lying on the cone To face (repro prism_part_cone_undecided)"]
 fn to_on_the_edge_of_a_wall_along_the_extrusion_ends_on_the_face_that_ends_the_cut() {
     let want = simpson(|x, y| 8.0 + (x * x + y * y).sqrt(), [3.0, 5.0], [-0.5, 0.5], 100);
     for (to, extend) in [([6.0, 0.0, -4.0], false), ([-6.0, 0.0, -4.0], false), ([6.0, 0.0, -4.0], true)] {
@@ -2076,7 +2075,6 @@ fn to_on_the_edge_of_a_wall_along_the_extrusion_ends_on_the_face_that_ends_the_c
 /// a pick on the wall, whose own level ends the post: the 2 x 1 profile from z = 10 down to z = -4 - d, so
 /// 2 * (14 + d). Ten times `t` read the second as on the edge too.
 #[test]
-#[ignore = "scx gap/bug: scx_bodyq prism_part is Undecided on a split edge lying on the cone To face (repro prism_part_cone_undecided)"]
 fn an_edge_pick_reaches_the_bodys_own_tolerance_and_no_farther() {
     let on_cone = simpson(|x, y| 8.0 + (x * x + y * y).sqrt(), [3.0, 5.0], [-0.5, 0.5], 100);
     let outline = [[0.0, -10.0], [10.0, -10.0], [10.0, 0.0], [2.0, 0.0], [6.0, -4.0], [6.0, -8.0], [0.0, -8.0]];

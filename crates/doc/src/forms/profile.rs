@@ -442,7 +442,9 @@ impl Profile {
             if kept.len() == closed.face_count() {
                 return Err(invalid("the Form Surface patch made no face"));
             }
-            let patch = kernel::remove_faces(&closed, &kept)?;
+            // Its history over `[open]`, as the quilt's rim lookup reads it (remove_faces alone
+            // gives one over `[closed]`).
+            let patch = kernel::patch_alone(&open, &closed)?;
             if report.gap > tolerance || report.point_gap > tolerance {
                 return Err(invalid("the Form Surface fit exceeds its requested tolerance"));
             }

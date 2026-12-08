@@ -10144,7 +10144,6 @@ fn cope_refusals_name_the_condition_that_failed() {
 }
 
 #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
 fn a_bent_tubes_far_end_wraps_right_handed_about_its_inward_axis() {
     // An oblique mate makes the cut asymmetric about the seam, so the end's y = axis × x (the wrap
     // direction) and its inward axis both show in every profile point: a y turned over, or an axis

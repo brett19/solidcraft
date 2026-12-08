@@ -1231,7 +1231,6 @@ fn a_plug_across_a_through_holes_mouth_closes_its_start_and_gives_no_depth() {
 }
 
 #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
 fn material_at_a_through_holes_exit_off_its_axis_reads_the_exit_not_the_start() {
     let exit = "a later feature closes part of the hole's exit";
     // Slabs under the plate's bottom (the exit, z = 0) from x up: the bore runs x 12..18. Over
@@ -1385,7 +1384,7 @@ fn many_blind_copies_read_in_a_pattern_of_two_hundred() {
 }
 
 #[test]
-#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
+#[ignore = "open (ours?): the cross bore now passes scx's check (PF2054); four copies at 90° read as one bore and one unlike ('Ø6.00 THRU', unlike 1) where the two coaxial bores are 2×: the callout's reading of a bore split by the crossing bore is not yet checked (scx ebf96d678)"]
 fn through_copies_whose_rims_are_not_circles_count() {
     // Radial through holes in an R20 cylinder of axis Z, turned about it: each copy is the same cut
     // turned about the cylinder's own axis. Three at 120 degrees are three bores; four at 90 degrees

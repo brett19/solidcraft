@@ -2398,7 +2398,6 @@ mod tests {
     /// the opening and stitching gives back a box of the same volume. By default the gap still
     /// heals (here it can't: refused); deleting every face is refused.
     #[test]
-    #[ignore = "scx gap: scx_stitch::stitch of a 10 mm box with its top deleted (face.delete heal false: 5 faces, a sheet) and the patch of its 4 rim edges (surface.patch, the flat lid) refuses 'operand 0: e2: a proved join or split waits on radial' (scx 235922e35; repro stitch_open_box_and_lid)"]
     fn delete_face_without_healing_leaves_an_open_surface() {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Box"}));

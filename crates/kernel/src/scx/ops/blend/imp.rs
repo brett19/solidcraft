@@ -442,6 +442,25 @@ fn setback_too_short(brep: &scx_brep::Brep, what: &str, opts: &BlendOptions, e: 
     )))
 }
 
+/// A setback too short for its corner's fill, where the corner is left open for a patch: the
+/// least setback the fill needs, named without claiming that it builds the corner, since the
+/// patch that replaces the fill has its own reach (#14427; scx PF2026).
+fn fill_setback_too_short(brep: &scx_brep::Brep, what: &str, opts: &BlendOptions, e: &InsertError) -> Option<KernelError> {
+    let InsertError::Fill { vertex, cause: scx_blend::FillError::SetbackTooShort { builds: Some(k), .. }, .. } = e else {
+        return None;
+    };
+    let asked = opts.setbacks.iter().filter(|s| s.vertex == Some(*vertex)).map(|s| s.distance.mm()).fold(0.0, f64::max);
+    let least = k * asked;
+    if !(least.is_finite() && least > 0.0) {
+        return None;
+    }
+    let at = brep.vertex(*vertex).map(|v| v3(v.point())).map(|p| format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
+    Some(KernelError::Invalid(format!(
+        "the setback{at} of the {what} is too short for its corner's fill: the fill needs a setback of at least {} mm",
+        crate::blend::trimmed_mm(least)
+    )))
+}
+
 /// A setback longer than the room along its edge (scx's `SetbackError::TooLong`): too large,
 /// naming the most that fits.
 fn setback_too_long(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Option<KernelError> {
@@ -490,7 +509,7 @@ pub(super) fn blend_setback_open(body: &Body, kind: Kind, edges: &[Vec3], sizes:
     }
     let open = open
         .map_err(|e| match e {
-            scx_blend::OpenError::Blend(e) => refusal(what, false, &e),
+            scx_blend::OpenError::Blend(e) => fill_setback_too_short(brep, what, &opts, &e).unwrap_or_else(|| refusal(what, false, &e)),
             e => KernelError::Failed(format!("scx refuses the {what}: {e:?}")),
         })
         .map_err(|e| crate::blend::with_continuation(e, next))?;

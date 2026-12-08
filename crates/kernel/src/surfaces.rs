@@ -503,18 +503,14 @@ pub(crate) fn picked_chain(body: &Body, at: &[Vec3]) -> Result<(Chain, bool)> {
 
 // ---- Faces of a body --------------------------------------------------------------------
 
-/// Index of the face nearest a point (over its mesh triangles).
+/// Index of the face nearest a point, by the exact distance to each trimmed face (a tie goes
+/// to the first face). A display mesh's vertices miss a face whose triangles have none near the
+/// point, such as a concave floor picked inside its notch.
 pub(crate) fn nearest_face(body: &Body, p: Vec3) -> Result<usize> {
-    let m = body.mesh(&crate::MeshTolerance::chord(body.size() * 2e-3))?;
-    let mut best: Option<(f64, u32)> = None;
-    for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-        let Some([a, b, c]) = m.tri(t) else { continue };
-        let d = ((a + b + c) / 3.0).dist(p).min(a.dist(p)).min(b.dist(p)).min(c.dist(p));
-        if best.is_none_or(|(x, _)| d < x) {
-            best = Some((d, *f));
-        }
+    if !p.is_finite() {
+        return Err(invalid("no face there"));
     }
-    best.map(|(_, f)| f as usize).ok_or_else(|| invalid("no face there"))
+    body.nearest_face(p).map(|(_, f)| f).ok_or_else(|| invalid("no face there"))
 }
 
 /// The cap closing one free rim of `body` (its edges picked by points on them) on face `face` of
@@ -2251,9 +2247,7 @@ mod tests {
         assert!(rel(measure(&open).unwrap().area, 500.0) < 1e-9);
         let lid = patch_edges(&open, &[Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)])
             .unwrap();
-        // scx's patch is the box closed again; its lid face alone sews to the open box.
-        assert!(!lid.is_surface() && rel(measure(&lid).unwrap().volume, 1000.0) < 1e-9);
-        let lid = crate::fill::patch_alone(&open, &lid).unwrap();
+        assert!(lid.is_surface() && lid.face_count() == 1);
         let back = stitch(&[&open, &lid], 1e-6).unwrap();
         assert!(!back.is_surface() && rel(measure(&back).unwrap().volume, 1000.0) < 1e-9);
         assert!(remove_faces(&b, &(0..6).collect::<Vec<_>>()).is_err());
@@ -2578,8 +2572,6 @@ mod tests {
         let lid =
             patch_edges(&open, &[Vec3::new(5.0, 0.0, 30.0), Vec3::new(10.0, 10.0, 30.0), Vec3::new(5.0, 20.0, 30.0), Vec3::new(0.0, 10.0, 30.0)])
                 .unwrap();
-        // scx's patch is the box closed; its lid face alone sews to the open box.
-        let lid = crate::fill::patch_alone(&open, &lid).unwrap();
         let closed = stitch(&[&open, &lid], 0.0).unwrap();
         assert!(!closed.is_surface());
         assert!(rel(measure(&closed).unwrap().volume, 6000.0) < 1e-9);
