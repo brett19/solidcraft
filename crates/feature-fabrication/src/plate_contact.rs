@@ -25,7 +25,6 @@
 //! | [`pair_at`]            | none     |
 
 use crate::{Refused, Result};
-use crate::brep_view::View;
 use solidcraft_kernel::affine::{LoopPlacement, loop_holds, loop_placement, region_extent_along, segment_crossings};
 use solidcraft_kernel::{Body, KernelError, extrude, faces_closest, planar_faces_on, plane_section_regions, regions_overlap};
 use solidcraft_math::prelude::*;
@@ -638,11 +637,11 @@ struct FaceRead {
 /// Every face of `b` read over `frame` ([`FaceRead`]) from the body's record; nothing is changed
 /// and no region is built.
 fn read_faces(b: &Body, frame: &SketchPlane) -> Result<Vec<FaceRead>> {
-    let record = View::new(b.scx().map_err(|e| Refused::from_kernel(OP, e))?);
-    let mut out = Vec::with_capacity(record.faces.len());
-    for (index, face) in record.faces.iter().enumerate() {
+    let record = b.view().map_err(|e| Refused::from_kernel(OP, e))?;
+    let mut out = Vec::with_capacity(record.face_count());
+    for index in 0..record.face_count() {
         let (mut high, mut start_low, mut at) = (f64::NEG_INFINITY, f64::INFINITY, None);
-        for (e, _) in record.uses(*face) {
+        for (e, _) in record.uses(index) {
             let Some(ends) = record.ends(e) else {
                 continue;
             };

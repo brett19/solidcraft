@@ -180,21 +180,13 @@ fn on_planar_face(body: &solidcraft_kernel::Body, face: usize, p: Vec3) {
     let x = if normal.cross(Vec3::X).len() > 0.5 { normal.cross(Vec3::X).normalized().unwrap() } else { normal.cross(Vec3::Y).normalized().unwrap() };
     let y = normal.cross(x);
     let local = |q: Vec3| ((q - p).dot(x), (q - p).dot(y));
-    let brep = body.scx().unwrap();
-    let point = |v: scx_brep::VertexId| {
-        let q = brep.vertex(v).unwrap().point();
-        Vec3::new(q.x, q.y, q.z)
-    };
+    let view = body.view().unwrap();
+    let point = |v: usize| view.point(v).unwrap();
     // Crossings of the ray from `p` along +x with the face's boundary.
     let mut crossings = 0;
-    for u in brep.face(body.face_id(face).unwrap()).unwrap().uses() {
-        let edge = brep.edge(u.record().edge).unwrap();
-        let shape = edge.shape();
-        assert!(
-            matches!(shape, scx_brep::EdgeShape::Curve { curve: scx_curve::Curve::Line(_), .. }),
-            "an edge of face {face} is not a line: {shape:?}"
-        );
-        let [a, b] = edge.ends().map(|v| local(point(v)));
+    for (edge, _) in view.uses(face) {
+        assert!(view.is_line(edge), "an edge of face {face} is not a line: {:?}", view.edge_curve(edge));
+        let [a, b] = view.ends(edge).unwrap().map(|v| local(point(v)));
         let distance = {
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let t = (-(a.0 * dx + a.1 * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);

@@ -20,7 +20,6 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use scx_brep::{Brep, EdgeShape};
 use scx_num::frame::Frame;
 use scx_num::vector3d::{Point3 as XPoint3, Vec3 as XVec3};
 use solidcraft_doc::ModelState;
@@ -413,29 +412,6 @@ fn xvec(v: Vec3) -> XVec3 {
     XVec3::new(v.x, v.y, v.z)
 }
 
-/// The hidden-line drawing of `bodies` under `view`, leaving out `omissions`, within `budget` work
-/// (less when the work over this thread sets less) and under that work's stop.
-fn hidden_lines(bodies: &[(&Brep, Frame)], view: &hlr::View, omissions: &Omissions, budget: u64) -> std::result::Result<Drawing, HlrError> {
-    let doc = scx_brep::Document::default();
-    let stop = Arc::new(scx_num::budget::Stop::new());
-    let over = solidcraft_kernel::stop::current();
-    let hook: solidcraft_kernel::stop::StopHook = {
-        let stop = Arc::clone(&stop);
-        Arc::new(move || stop.set())
-    };
-    let limit = over.as_ref().and_then(|s| s.work_limit()).map_or(budget, |limit| limit.min(budget));
-    if let Some(over) = &over {
-        over.on_stop(&hook);
-        if over.is_stopped() {
-            stop.set();
-        }
-    }
-    let mut plain = scx_brep::op::PlainCx::with_budget(limit);
-    let mut cx = plain.cx_stopping(&doc, &stop);
-    let scene = hlr::prepare(bodies, &mut cx)?;
-    scene.hidden_lines_without(view, omissions, &mut cx)
-}
-
 /// What a view's `hlr` calls share.
 struct Calls<'a> {
     groups: &'a [std::result::Result<Group, Fallback>],
@@ -470,9 +446,9 @@ impl Calls<'_> {
         self.placed.get(i).and_then(|item| self.groups.get(item.group)).and_then(|g| g.as_ref().ok())
     }
 
-    /// The exact body of group `g`'s first body.
-    fn brep(&self, g: &Group) -> Option<&Brep> {
-        self.placed.get(g.first).and_then(|item| item.body.body.scx().ok())
+    /// Group `g`'s first body, when it has an exact body.
+    fn brep(&self, g: &Group) -> Option<&solidcraft_kernel::Body> {
+        self.placed.get(g.first).map(|item| &item.body.body).filter(|body| body.view().is_ok())
     }
 
     /// Where shown body `i` is: its group's first body moved by its transform, as a frame.
@@ -532,7 +508,7 @@ impl Calls<'_> {
     fn draw(&self, members: &[usize], of_reference: bool, cancel: &(dyn Fn() -> bool + Sync), exact: &mut Exact) -> Option<()> {
         let keep: Vec<bool> =
             (0..self.placed.len()).map(|i| self.reference.get(i) == Some(&of_reference) && exact.drawn.get(i).is_some_and(Result::is_ok)).collect();
-        let mut scene: Vec<(&Brep, Frame)> = Vec::new();
+        let mut scene: Vec<(&solidcraft_kernel::Body, Frame)> = Vec::new();
         let mut omissions = Omissions::default();
         let mut shown_at = Vec::new();
         let mut unread = Vec::new();
@@ -581,7 +557,7 @@ impl Calls<'_> {
             Some(found) => found,
             None => {
                 let started = web_time::Instant::now();
-                let found = match hidden_lines(&scene, &self.view, &omissions, self.budget) {
+                let found = match hlr::hidden_lines_within(&scene, &self.view, &omissions, self.budget) {
                     Ok(found) => Arc::new(found),
                     Err(HlrError::Stopped) => return None,
                     Err(_) => {
@@ -646,7 +622,7 @@ impl Calls<'_> {
         let clip = self.clip.filter(|_| of_reference);
         for line in &found.lines {
             let Some(&i) = shown_at.get(line.body).filter(|i| keep.get(**i) == Some(&true)) else { continue };
-            let (Some(g), Some((brep, place))) = (self.group(i), scene.get(line.body)) else { continue };
+            let (Some(g), Some((_, place))) = (self.group(i), scene.get(line.body)) else { continue };
             let Some(body) = self.placed.get(g.first).map(|item| &item.body.body) else { continue };
             let (source, curve) = match &line.source {
                 hlr::Source::Edge(id) => {
@@ -654,7 +630,7 @@ impl Calls<'_> {
                     if g.drawn.get(edge) != Some(&true) {
                         continue;
                     }
-                    let Some(EdgeShape::Curve { curve, .. }) = brep.edge(*id).map(|e| e.geometry().shape.clone()) else { continue };
+                    let Some((curve, _)) = body.edge_exact(edge) else { continue };
                     (Source::Edge { edge, tangent: g.tangent.get(edge) == Some(&true) }, Drawn::Edge(curve))
                 }
                 hlr::Source::Silhouette { face, curve } => {
@@ -910,11 +886,7 @@ fn prepare(
         let known = match index.and_then(|index| prepared.bodies.get(&index)) {
             Some(known) => *known,
             None => {
-                let made = if body.is_mesh() {
-                    Err(Fallback::MeshBody)
-                } else {
-                    body.scx().map(|_| ()).map_err(|_| Fallback::Unread)
-                };
+                let made = if body.is_mesh() { Err(Fallback::MeshBody) } else { body.view().map(|_| ()).map_err(|_| Fallback::Unread) };
                 if let Some(index) = index {
                     prepared.bodies.insert(index, made);
                 }
@@ -1216,7 +1188,7 @@ mod tests {
     fn an_uncertain_piece_is_drawn_visible_and_counted() {
         use hlr::Visibility as Seen;
         let mut uncertain = 0;
-        let hidden_by = Seen::Hidden { body: 0, face: scx_brep::FaceId::from_raw(0) };
+        let hidden_by = Seen::Hidden { body: 0, face: hlr::FaceId::from_raw(0) };
         let mut drawn = |visibility, hidden| shown_as(visibility, hidden, &mut uncertain);
         assert_eq!(drawn(Seen::Uncertain, false), Some(Visibility::Visible));
         assert_eq!(drawn(Seen::Uncertain, true), Some(Visibility::Visible));

@@ -206,19 +206,16 @@ impl Scene {
         }
         // pick's depth is along the unit direction; the range is along `direction`.
         let scale = direction.len();
-        let o = scx_num::vector3d::Point3::new(origin.x, origin.y, origin.z);
-        let d = scx_num::vector3d::Vec3::new(direction.x, direction.y, direction.z);
-        let mut budget = scx_num::budget::Budget::new(RAY_WORK);
-        let stop = scx_num::budget::Stop::new();
+        let mut crosser = solidcraft_kernel::face_cross::FaceCrosser::new(RAY_WORK);
         let mut hits: Vec<(f64, f64, Target)> = Vec::new();
         let bodies = std::iter::once((&self.edited, true)).chain(self.context.iter().map(|b| (b, false)));
         for (body, edited) in bodies {
-            let Ok(brep) = body.scx() else { return Ok(Answer::Unresolved) };
-            let picked = match scx_bodyq::pick(brep, o, d, scx_brep::EntityKind::Face, scx_num::units::Length::from_mm(0.0), &mut budget, &stop) {
+            use solidcraft_kernel::face_cross::{CrossError, Crossed};
+            let picked = match crosser.crossings(body, origin, direction) {
                 Ok(picked) => picked,
-                Err(scx_bodyq::BodyqError::Exhausted { .. }) => return Err(ProofError::WorkExhausted.into()),
-                Err(scx_bodyq::BodyqError::Refused(_)) => return Err(FrontError::InvalidRay),
-                Err(_) => return Ok(Answer::Unresolved),
+                Err(CrossError::NoBrep | CrossError::Undecided) => return Ok(Answer::Unresolved),
+                Err(CrossError::Exhausted) => return Err(ProofError::WorkExhausted.into()),
+                Err(CrossError::Refused) => return Err(FrontError::InvalidRay),
             };
             let tie = body.tolerance().max(0.0);
             for p in picked {
@@ -227,8 +224,12 @@ impl Scene {
                     continue;
                 }
                 let target = if edited {
-                    let scx_brep::Entity::Face(face) = p.entity else { continue };
-                    match body.face_index(face).and_then(|i| self.owners.get(i)) {
+                    let face = match p.what {
+                        Crossed::Face(face) => Some(face),
+                        Crossed::UnindexedFace => None,
+                        Crossed::Other => continue,
+                    };
+                    match face.and_then(|i| self.owners.get(i)) {
                         Some(Some(owner)) => Target::Owned(*owner),
                         Some(None) => Target::Foreign,
                         None => return Err(FrontError::InvalidOwnerMap),

@@ -15,11 +15,10 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use serde::{Deserialize, Serialize};
-use scx_brep::Contact;
 use scx_tess_model::TessPlan;
+use serde::{Deserialize, Serialize};
 use solidcraft_geom::{Mesh, UnitVec3, regions_apart};
-use solidcraft_kernel::{self as kernel, Body, BoolOp};
+use solidcraft_kernel::{self as kernel, Body, BoolOp, Contact};
 use crate::scx_values::{sp, xp, xv};
 use solidcraft_sketch::{CurveKind, Profile, SolveReport, find_profiles};
 use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
@@ -11297,14 +11296,7 @@ fn separate_touching(state: &mut ModelState, name: &str) -> Result<Option<KeptSe
     }
     // Pieces sharing a face are one solid: each group is listed under its least piece.
     // Each contact by its lumps' positions among the body's lumps (the order `parts` takes).
-    let lumps: Vec<scx_brep::RegionId> = mb.body.scx()?.lumps().collect();
-    let at = |r: scx_brep::RegionId| lumps.iter().position(|&l| l == r);
-    let contacts: Vec<LumpContact> = mb
-        .body
-        .region_contacts()?
-        .into_iter()
-        .filter_map(|c| Some(LumpContact { regions: [at(c.regions[0])?, at(c.regions[1])?], contact: c.contact }))
-        .collect();
+    let contacts: Vec<LumpContact> = mb.body.lump_contacts()?.into_iter().map(|(regions, contact)| LumpContact { regions, contact }).collect();
     let mut root: Vec<usize> = (0..n).collect();
     let find = |root: &[usize], mut k: usize| {
         while let Some(&r) = root.get(k).filter(|&&r| r != k) {
@@ -11444,12 +11436,8 @@ fn unrecorded_touches(pieces: &[Body], touches: &[Vec<usize>]) -> Result<Vec<[us
 /// body's lineage is not known.
 fn groups_from_body(mb: &ModelBody, groups: &[Vec<usize>]) -> Option<Vec<bool>> {
     let from = mb.lineage()?.faces_from_body(&mb.name);
-    let brep = mb.body.scx().ok()?;
-    let regions: Vec<scx_brep::RegionId> = brep.lumps().collect();
-    let holds = |k: usize| {
-        let Some(region) = regions.get(k).and_then(|&r| brep.region(r)) else { return false };
-        region.shells().any(|s| s.faces().any(|(f, _)| mb.body.face_index(f.id()).is_some_and(|i| from.get(i) == Some(&true))))
-    };
+    let lumps = mb.body.lump_faces()?;
+    let holds = |k: usize| lumps.get(k).is_some_and(|faces| faces.iter().any(|&i| from.get(i) == Some(&true)));
     Some(groups.iter().map(|g| g.iter().any(|&k| holds(k))).collect())
 }
 
@@ -24760,7 +24748,7 @@ fn reconstruct_mesh(
 ) -> Result<(Body, solidcraft_feature_mesh_fit::ops::mesh::ReconstructionKind)> {
     let result = solidcraft_feature_mesh_fit::ops::mesh::reconstruct_mesh(positions, triangles, tolerance)
         .map_err(|error| DocError::Invalid(error.to_string()))?;
-    Ok((Body::of_brep(result.body), result.kind))
+    Ok((result.body, result.kind))
 }
 
 /// The centre of the exact bounding box of a Scale's bodies, as the features before it leave
@@ -25430,8 +25418,8 @@ fn eval_feature_kind(
             let index =
                 crate::appearance::face_index_at(&mb, face.0).ok_or_else(|| DocError::Invalid("the dome's face is not on the body".into()))?;
             let shape = match shape {
-                crate::DomeShape::Elliptical => kernel::DomeShape::Outward(scx_local::Profile::Elliptical),
-                crate::DomeShape::Spherical => kernel::DomeShape::Outward(scx_local::Profile::Spherical),
+                crate::DomeShape::Elliptical => kernel::DomeShape::Outward(kernel::DomeProfile::Elliptical),
+                crate::DomeShape::Spherical => kernel::DomeShape::Outward(kernel::DomeProfile::Spherical),
             };
             let nb = Traced::step(solidcraft_kernel::dome(&mb.body, index, h, shape, *reverse)?, &[&mb.traced()]);
             if let Some(slot) = st.bodies.get_mut(i) {

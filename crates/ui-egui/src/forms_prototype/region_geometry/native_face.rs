@@ -47,45 +47,45 @@ impl PreparedFace {
     /// Read canonical native IDs and stored pcurves. FaceGeometry's display
     /// parameterization is deliberately not mixed with these raw record trims.
     pub(super) fn prepare(body: &Body, native_face: usize, remaining: &mut usize) -> Result<Self> {
-        let brep = body.scx().map_err(|error| error.to_string())?;
-        let face = body.face_id(native_face).ok().and_then(|id| brep.face(id)).ok_or("Form face identity is outside its exact body")?;
+        let view = body.view().map_err(|error| error.to_string())?;
+        let face_surface = view.surface(native_face).ok_or("Form face identity is outside its exact body")?;
+        let loops = view.loops(native_face).ok_or("Form trim lost its native edge")?;
         let domain = solidcraft_engine::doc::kernel::face_parameter_span(body, native_face).map_err(|error| error.to_string())?;
         if domain.iter().any(|range| !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1]) {
             return Err("Form face has no finite raw parameter domain".into());
         }
-        if face.loops().len() == 0 || face.loops().len() > 4096 {
+        if loops.is_empty() || loops.len() > 4096 {
             return Err("Form face exceeds its trim-loop budget".into());
         }
-        spend(remaining, face.loops().len())?;
-        let surface = raw_surface(face.surface(), remaining)?;
+        spend(remaining, loops.len())?;
+        let surface = raw_surface(face_surface, remaining)?;
         let (tiles, spline) = surface_tiles(&surface, domain, remaining)?;
         let mut trims = Vec::new();
         let mut joins = Vec::new();
         let mut trim_controls = 0_usize;
-        let vertex = |id: scx_brep::VertexId| -> Result<(Vec3, f64)> {
-            let point = brep.vertex(id).ok_or("Form trim lost its shared native vertex")?.point();
-            let tolerance = body.vertex_index(id).and_then(|index| body.vertex_tolerance(index)).ok_or("Form trim vertex has no tolerance")?;
-            Ok((Vec3::new(point.x, point.y, point.z), tolerance))
+        let vertex = |index: usize| -> Result<(Vec3, f64)> {
+            let point = view.point(index).ok_or("Form trim lost its shared native vertex")?;
+            let tolerance = body.vertex_tolerance(index).ok_or("Form trim vertex has no tolerance")?;
+            Ok((point, tolerance))
         };
-        for wire in face.loops() {
+        for wire in &loops {
             if wire.is_empty() || wire.len() > 4096 {
                 return Err("Form face trim loop exceeds its edge budget".into());
             }
             let mut first = None;
             let mut previous = None;
-            for use_ in wire.uses() {
-                let edge = use_.edge();
-                let edge_tolerance =
-                    body.edge_index(edge.id()).and_then(|index| body.edge_tolerance(index)).ok_or("Form trim lost its native edge")?;
-                let forward = use_.sense() == scx_num::frame::Sense::Forward;
-                let (mut pieces, ends) = match use_.geom() {
-                    scx_brep::UseGeom::Pcurve { curve, interval } => {
-                        let pieces = pcurve_pieces(curve, [interval.min(), interval.max()], remaining)?;
+            for use_ in wire {
+                let edge_tolerance = body.edge_tolerance(use_.edge).ok_or("Form trim lost its native edge")?;
+                let forward = use_.forward;
+                let (mut pieces, ends) = match (use_.pcurve, use_.uv_point) {
+                    (Some((curve, interval)), _) => {
+                        let pieces = pcurve_pieces(curve, interval, remaining)?;
                         let ends = [uv_endpoint(&pieces, true)?, uv_endpoint(&pieces, false)?];
                         (pieces, ends)
                     }
                     // A collapsed edge's use is one point in uv.
-                    scx_brep::UseGeom::Point(p) => (Vec::new(), [[p.x, p.y]; 2]),
+                    (None, Some(p)) => (Vec::new(), [p; 2]),
+                    (None, None) => return Err("Form trim lost its native edge".into()),
                 };
                 let [a, b] = if forward { ends } else { [ends[1], ends[0]] };
                 if !forward {
@@ -94,7 +94,7 @@ impl PreparedFace {
                         piece.reverse();
                     }
                 }
-                let [start, end] = if forward { edge.ends() } else { [edge.ends()[1], edge.ends()[0]] };
+                let [start, end] = [use_.start, use_.end];
                 if let Some((point, vertex_id, previous_tolerance)) = previous {
                     if vertex_id != start {
                         return Err("Form trim loop does not retain one native vertex at its join".into());

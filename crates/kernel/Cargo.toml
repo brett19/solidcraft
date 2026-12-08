@@ -34,6 +34,7 @@ scx-record = { workspace = true }
 scx-epoch = { workspace = true }
 scx-algo = { workspace = true }
 scx-cadir = { workspace = true }
+scx-cadir-model = { workspace = true }
 scx-deform = { workspace = true }
 scx-drawing = { workspace = true }
 scx-forms = { workspace = true }

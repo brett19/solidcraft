@@ -25,8 +25,7 @@
 //! sequences.
 
 use solidcraft_geom::prelude::*;
-#[path = "midsurface_ops.rs"]
-mod ops;
+use solidcraft_kernel::midsurface_ops as ops;
 use ops::{
     CylinderFace, DraftedPlanes, Frame, JointCircle, Near, OutwardPlane, PlaneCylinder, Wall, along_axis_to_plane, axial_range_in, drafted_contact_offset,
     drafted_planes, drafted_thickness, drafted_thickness_gradient, ellipse_in_frame, facing_cylinders, facing_planes, inset, join_on_circles,
@@ -2478,8 +2477,8 @@ fn carry_ends(
 /// `plane`: the kernel's exact bound (`mid_joint::rim_on_plane`), no points sampled. A rim the
 /// kernel cannot read (input it refuses) does not count as on the plane: the end is not carried.
 fn rim_on(sheet: &Body, plane: &OutwardPlane, tol: f64) -> bool {
-    let (Ok(b), Ok(near)) = (sheet.scx(), ops::near(tol, sheet.size())) else { return false };
-    rim_on_plane(b, plane, &near).is_ok_and(|on| on)
+    let Ok(near) = ops::near(tol, sheet.size()) else { return false };
+    rim_on_plane(sheet, plane, &near).is_ok_and(|on| on)
 }
 
 /// The widest a hole is: the largest distance between two points of its outline, whatever way

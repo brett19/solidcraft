@@ -220,6 +220,29 @@ impl Body {
     pub fn is_mesh(&self) -> bool {
         self.mesh.is_some()
     }
+
+    /// The body with `tol` (mm) stated as the accuracy of every edge and vertex, as an import
+    /// states its file's tolerance (the body's resolution stays the default document's).
+    pub fn with_stated_tolerance(&self, tol: f64) -> Result<Body> {
+        use scx_num::cert::{Basis, Recorded};
+        use scx_num::units::{Accuracy, Length};
+        let brep = self.scx()?;
+        let acc = Accuracy::new(Length::from_mm(tol)).ok_or_else(|| KernelError::Invalid(format!("no accuracy of {tol} mm")))?;
+        let stated = std::sync::Arc::new(Recorded { acc, basis: Basis::Stated });
+        let mut draft = brep.edit();
+        for e in brep.edges().map(|e| e.id()).collect::<Vec<_>>() {
+            if let Some(g) = draft.edge_mut(e) {
+                g.accuracy = Some(std::sync::Arc::clone(&stated));
+            }
+        }
+        for v in brep.vertices().map(|v| v.id()).collect::<Vec<_>>() {
+            if let Some(r) = draft.vertex_mut(v) {
+                r.accuracy = Some(std::sync::Arc::clone(&stated));
+            }
+        }
+        let (done, _) = draft.finish(&scx_brep::Document::default()).map_err(|e| KernelError::Invalid(format!("stated tolerance: {e}")))?;
+        Ok(Body::of_brep(done))
+    }
 }
 
 /// The scx body another kernel's body handed over, with its ids mapped.
@@ -1646,6 +1669,12 @@ impl Body {
         Ok(volume)
     }
 
+    /// A faceted solid's volume, exactly (`scx_mass::faceted_volume`: every face flat, every
+    /// edge straight, closed shells).
+    pub fn faceted_volume(&self) -> Result<f64> {
+        scx_mass::faceted_volume(self.scx()?).map_err(|e| KernelError::Invalid(format!("faceted volume: {e}")))
+    }
+
     /// The volume a check of this body compares: a faceted solid's exactly
     /// (`scx_mass::faceted_volume`: every face flat, every edge straight, closed shells), else
     /// [`Body::measured_volume`] (#18458).
@@ -2739,6 +2768,31 @@ impl Body {
             return Ok(Vec::new());
         }
         Ok(self.scx()?.region_contacts())
+    }
+
+    /// How the body's lumps meet, each pair by the lumps' positions among them (the order
+    /// [`Body::parts`] takes) and the most they share; a contact of a region that is not a lump
+    /// is left out. None for a mesh body.
+    pub fn lump_contacts(&self) -> Result<Vec<([usize; 2], scx_brep::Contact)>> {
+        if self.is_mesh() {
+            return Ok(Vec::new());
+        }
+        let b = self.scx()?;
+        let lumps: Vec<scx_brep::RegionId> = b.lumps().collect();
+        let at = |r: scx_brep::RegionId| lumps.iter().position(|&l| l == r);
+        Ok(b.region_contacts().into_iter().filter_map(|c| Some(([at(c.regions[0])?, at(c.regions[1])?], c.contact))).collect())
+    }
+
+    /// The faces (indices) of each of the body's lumps, in the order [`Body::parts`] takes them,
+    /// shell after shell; `None` for a mesh body.
+    pub fn lump_faces(&self) -> Option<Vec<Vec<usize>>> {
+        let b = self.scx().ok()?;
+        let faces = |r: scx_brep::RegionId| -> Vec<usize> {
+            b.region(r).map_or_else(Vec::new, |region| {
+                region.shells().flat_map(|s| s.faces().filter_map(|(f, _)| self.face_index(f.id())).collect::<Vec<_>>()).collect()
+            })
+        };
+        Some(b.lumps().map(faces).collect())
     }
 
     /// The bodies of `groups` of the body's lumps (each lump by its position among them), each

@@ -899,7 +899,7 @@ fn class_of(designation: &str, name: &str, internal: bool) -> Option<ThreadClass
     let thread = kernel_threads::find(designation).ok()?;
     let listed = thread.classes().into_iter().find(|c| c.side() == side && c.name() == name);
     listed.or_else(|| {
-        let metric = scx_threads::metric::Class::from_name(name).map(ThreadClass::Metric)?;
+        let metric = kernel_threads::metric_class(name)?;
         (metric.side() == side && metric.name() == name).then_some(metric)
     })
 }

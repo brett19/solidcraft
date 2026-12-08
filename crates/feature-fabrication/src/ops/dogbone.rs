@@ -14,9 +14,8 @@
 
 use crate::dogbone as k;
 use crate::{Refused, Result};
-use crate::brep_view::{View, is_line, shell_forward};
-use scx_brep::Brep;
 use solidcraft_kernel::Body;
+use solidcraft_kernel::view::View;
 use solidcraft_math::Vec3;
 
 const OP: &str = "dogbone";
@@ -108,13 +107,12 @@ pub struct Plan {
 /// # Errors
 /// [`Refused::argument(OP)`] for an index past the body's edges or faces, more than [`MAX_PICKS`]
 /// of either, or options the kernel refuses; the kernel's refusal of a point that is not finite.
-pub fn plan(body: &Brep, edges: &[usize], faces: &[usize], options: &BodyOptions) -> Result<Plan> {
-    let body = &View::new(body);
+pub fn plan(body: &View<'_>, edges: &[usize], faces: &[usize], options: &BodyOptions) -> Result<Plan> {
     let relief = options.relief.checked().map_err(|_| Refused::argument(OP))?;
     if edges.len() > MAX_PICKS || faces.len() > MAX_PICKS {
         return Err(Refused::argument(OP));
     }
-    if edges.iter().any(|e| *e >= body.edges.len()) || faces.iter().any(|f| *f >= body.faces.len()) {
+    if edges.iter().any(|e| *e >= body.edge_count()) || faces.iter().any(|f| *f >= body.face_count()) {
         return Err(Refused::argument(OP));
     }
     let along = options.along.map(Vec3::from);
@@ -195,10 +193,10 @@ fn relieve(body: &View<'_>, e: usize, along: Option<Vec3>, options: &Options, ou
     let skip = |why: Why, out: &mut Plan| {
         out.skipped.push(Skipped { edge: Some(e), face: None, at, why });
     };
-    let Some(edge) = body.edge(e) else {
+    if e >= body.edge_count() {
         return Err(Refused::argument(OP));
-    };
-    if !is_line(edge) {
+    }
+    if !body.is_line(e) {
         skip(Why::NotStraight, out);
         return Ok(());
     }
@@ -249,7 +247,7 @@ fn wall<'a>(body: &View<'_>, f: usize, e: usize, sides: &'a [k::Edge]) -> Result
     let Some(outward) = face_outward(body, f)? else {
         return Ok(None);
     };
-    let (Some(shell_forward), Some(loop_forward)) = (body.face(f).and_then(shell_forward), loop_sense(body, f, e)) else {
+    let (Some(shell_forward), Some(loop_forward)) = (body.shell_forward(f), loop_sense(body, f, e)) else {
         return Ok(None);
     };
     // Loops run counter-clockwise about the natural normal, the face on their left; the outward
@@ -260,21 +258,21 @@ fn wall<'a>(body: &View<'_>, f: usize, e: usize, sides: &'a [k::Edge]) -> Result
 /// Face `f`'s outward unit normal ([`k::outward`]), if it is planar and bounds the material on
 /// one side.
 fn face_outward(body: &View<'_>, f: usize) -> Result<Option<Vec3>> {
-    let Some(face) = body.face(f) else {
+    let Some(surface) = body.surface(f) else {
         return Err(Refused::argument(OP));
     };
-    let Some(forward) = shell_forward(face) else {
+    let Some(forward) = body.shell_forward(f) else {
         return Ok(None);
     };
-    Ok(k::outward(face.surface(), forward))
+    Ok(k::outward(surface, forward))
 }
 
 /// Whether face `f`'s loop runs along edge `e` from its start to its end; `None` when the face
 /// doesn't use it, or uses it twice (a seam).
 fn loop_sense(body: &View<'_>, f: usize, e: usize) -> Option<bool> {
-    let face = body.face(f)?;
+    body.surface(f)?;
     let mut found = None;
-    for (edge, forward) in body.uses(face) {
+    for (edge, forward) in body.uses(f) {
         if edge == e {
             if found.is_some() {
                 return None;
@@ -289,12 +287,12 @@ fn loop_sense(body: &View<'_>, f: usize, e: usize) -> Option<bool> {
 /// edges along the floor and the top): the kernel takes the wall's length beside `e` from them.
 fn wall_sides(body: &View<'_>, f: usize, e: usize) -> Vec<k::Edge> {
     let mut out = Vec::new();
-    let (Some(vertices), Some(face)) = (body.ends(e), body.face(f)) else {
+    let (Some(vertices), Some(_)) = (body.ends(e), body.surface(f)) else {
         return out;
     };
-    for (other, _) in body.uses(face).into_iter().filter(|(o, _)| *o != e) {
+    for (other, _) in body.uses(f).into_iter().filter(|(o, _)| *o != e) {
         let meets = body.ends(other).is_some_and(|ends| ends.iter().any(|v| vertices.contains(v)));
-        if !meets || !body.edge(other).is_some_and(is_line) {
+        if !meets || !body.is_line(other) {
             continue;
         }
         if let Some(side) = ends(body, other) {
@@ -320,8 +318,8 @@ fn end_faces(body: &View<'_>, v: usize, walls: [usize; 2]) -> Result<Vec<Option<
 /// The faces with an edge ending at vertex `v`, each once.
 fn faces_at_vertex(body: &View<'_>, v: usize) -> Vec<usize> {
     let mut out = Vec::new();
-    for (i, face) in body.faces.iter().enumerate() {
-        let touches = body.uses(*face).iter().any(|(e, _)| body.ends(*e).is_some_and(|ends| ends.contains(&v)));
+    for i in 0..body.face_count() {
+        let touches = body.uses(i).iter().any(|(e, _)| body.ends(*e).is_some_and(|ends| ends.contains(&v)));
         if touches {
             out.push(i);
         }
@@ -332,23 +330,23 @@ fn faces_at_vertex(body: &View<'_>, v: usize) -> Vec<usize> {
 /// The straight edges along `axis` with a vertex on face `f`, not on it: the corners of a
 /// pocket's walls on its floor, or of a slot's through a plate's face.
 fn face_corners(body: &View<'_>, f: usize, axis: Vec3) -> Result<Vec<usize>> {
-    let Some(face) = body.face(f) else {
+    if body.surface(f).is_none() {
         return Err(Refused::argument(OP));
-    };
+    }
     let mut own: Vec<usize> = Vec::new();
     let mut vertices: Vec<usize> = Vec::new();
-    for (e, _) in body.uses(face) {
+    for (e, _) in body.uses(f) {
         own.push(e);
         if let Some(ends) = body.ends(e) {
             vertices.extend(ends);
         }
     }
     let mut out = Vec::new();
-    for (i, ed) in body.edges.iter().enumerate() {
+    for i in 0..body.edge_count() {
         if own.contains(&i) || !body.ends(i).is_some_and(|ends| ends.iter().any(|v| vertices.contains(v))) {
             continue;
         }
-        if !is_line(*ed) {
+        if !body.is_line(i) {
             continue;
         }
         let Some(line) = ends(body, i) else {
@@ -363,7 +361,7 @@ fn face_corners(body: &View<'_>, f: usize, axis: Vec3) -> Result<Vec<usize>> {
 
 /// A point of face `f` to name it by: its first use's start vertex's.
 fn face_point(body: &View<'_>, f: usize) -> [f64; 3] {
-    let first = body.face(f).and_then(|face| face.uses().next()).and_then(|u| body.vertex_index(u.start().id()));
+    let first = body.loops(f).and_then(|loops| loops.into_iter().flatten().next()).map(|u| u.start);
     first.and_then(|v| body.point(v)).map_or([0.0; 3], <[f64; 3]>::from)
 }
 

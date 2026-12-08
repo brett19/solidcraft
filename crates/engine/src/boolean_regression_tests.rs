@@ -3199,9 +3199,9 @@ fn a_loft_of_arches_offset_to_97_and_193_points_runs_foot_to_foot_and_cuts_its_l
         assert!(body.validity().is_empty() && m.shells == 1, "{case}: {:?}", body.validity());
         // Each foot of the small arch joins the same foot of the far one: the outer foot, and the
         // offset's end the short line runs to from it.
-        let r = body.scx().unwrap();
-        let point = |k: scx_brep::VertexId| r.vertex(k).map(|v| v.point()).map(|p| Vec3::new(p.x, p.y, p.z)).unwrap();
-        let ends: Vec<(Vec3, Vec3)> = r.edges().map(|e| e.ends()).map(|[a, b]| (point(a), point(b))).collect();
+        let r = body.view().unwrap();
+        let point = |k: usize| r.point(k).unwrap();
+        let ends: Vec<(Vec3, Vec3)> = (0..r.edge_count()).map(|e| r.ends(e).unwrap()).map(|[a, b]| (point(a), point(b))).collect();
         let joined = |p: Vec3, plane: f64| -> Vec<Vec3> {
             let others = ends.iter().filter_map(|&(a, b)| {
                 if a.dist(p) < 1e-7 {

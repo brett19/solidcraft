@@ -6,7 +6,7 @@ use scx_num::budget::Budget;
 use scx_num::units::Resolution;
 use solidcraft_values::{Region2, Vec2};
 
-pub use scx_drawing::line_family::{Dash, HatchError, LineFamily, LineFamilyError, MAX_DASHES, MAX_FAMILIES, Mark};
+pub use scx_drawing::line_family::{Dash, HatchError, LineFamily, LineFamilyError, MAX_ANGLE, MAX_DASHES, MAX_FAMILIES, MAX_LENGTH, Mark};
 
 /// Each family's lines clipped, in turn, to `region` under one work budget, or refused without
 /// partial geometry.

@@ -41,7 +41,7 @@ fn holed(hole: Loop2, z0: f64, z1: f64) -> Body {
 
 /// The bores of `body`.
 fn bores_of(body: &Body) -> Vec<Bore> {
-    bores(body.scx().unwrap()).unwrap_or_default()
+    bores(&body.view().unwrap()).unwrap_or_default()
 }
 
 /// A bore's wall's extent in world z, low to high (each fixture's axis is along z).

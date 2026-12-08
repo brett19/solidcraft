@@ -24,7 +24,6 @@ solidcraft-values = { workspace = true }
 scx-curve = { workspace = true }
 scx-num = { workspace = true }
 scx-nurbs = { workspace = true }
-scx-planar = { workspace = true }
 # An old intersection curve's surfaces, kept as saved (src/exact_curve.rs).
 serde_json = { workspace = true }
 serde_with = { workspace = true }

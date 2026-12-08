@@ -497,10 +497,11 @@ fn the_record_comes_when_asked_numbered_as_the_body() {
     let s = design.snapshot(&Options::default().with_record(true)).unwrap();
     let b = &s.bodies[0];
     let r = b.record.as_ref().unwrap();
-    let read = scx_record::read_text(r, &scx_brep::Document::default(), scx_record::Limits::DEFAULT).unwrap();
-    assert_eq!((read.faces().count(), read.edges().count(), read.vertices().count()), (b.faces.len(), b.edges.len(), b.vertices.len()));
-    for (v, rv) in b.vertices.iter().zip(read.vertices()) {
-        let p = rv.point();
+    let read = solidcraft_kernel::body_of_scx_record_text(r).unwrap();
+    assert_eq!((read.face_count(), read.edge_count(), read.vertex_count()), (b.faces.len(), b.edges.len(), b.vertices.len()));
+    let view = read.view().unwrap();
+    for (i, v) in b.vertices.iter().enumerate() {
+        let p = view.point(i).unwrap();
         assert_eq!(v.point.0, [p.x + 0.0, p.y + 0.0, p.z + 0.0]);
     }
     let back = from_json(&to_json(&s).unwrap()).unwrap();

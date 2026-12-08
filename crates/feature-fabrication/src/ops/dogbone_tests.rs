@@ -1,6 +1,5 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
-use crate::brep_view::{View, is_line};
 use scx_surface::Surface;
 
 use super::*;
@@ -44,46 +43,53 @@ fn volume(b: &Body) -> f64 {
     solidcraft_kernel::measure_mass(b).unwrap().volume
 }
 
-fn record(b: &Body) -> Brep {
-    b.scx().unwrap().clone()
+fn record(b: &Body) -> Body {
+    b.clone()
+}
+
+/// [`super::plan`] on `r` read by index.
+fn plan(r: &Body, edges: &[usize], faces: &[usize], options: &BodyOptions) -> Result<Plan> {
+    super::plan(&r.view().unwrap(), edges, faces, options)
 }
 
 /// Vertex `v`'s point.
-fn point(r: &Brep, v: usize) -> [f64; 3] {
-    View::new(r).point(v).unwrap().into()
+fn point(r: &Body, v: usize) -> [f64; 3] {
+    r.view().unwrap().point(v).unwrap().into()
 }
 
 /// Edge `e`'s ends' points, start then end.
-fn edge_ends(r: &Brep, e: usize) -> ([f64; 3], [f64; 3]) {
-    let [a, b] = View::new(r).ends(e).unwrap();
+fn edge_ends(r: &Body, e: usize) -> ([f64; 3], [f64; 3]) {
+    let [a, b] = r.view().unwrap().ends(e).unwrap();
     (point(r, a), point(r, b))
 }
 
 /// How many edges and faces `r` has.
-fn counts(r: &Brep) -> (usize, usize) {
-    (r.edges().len(), r.faces().len())
+fn counts(r: &Body) -> (usize, usize) {
+    {
+        let v = r.view().unwrap();
+        (v.edge_count(), v.face_count())
+    }
 }
 
 /// Whether edge `e` is a straight line.
-fn straight(r: &Brep, e: usize) -> bool {
-    View::new(r).edge(e).is_some_and(is_line)
+fn straight(r: &Body, e: usize) -> bool {
+    r.view().unwrap().is_line(e)
 }
 
 /// Whether face `f` is planar.
-fn planar(r: &Brep, f: usize) -> bool {
-    View::new(r).face(f).is_some_and(|face| matches!(face.surface(), Surface::Plane(_)))
+fn planar(r: &Body, f: usize) -> bool {
+    matches!(r.view().unwrap().surface(f), Some(Surface::Plane(_)))
 }
 
 /// The points of the ends of every edge face `f` uses.
-fn face_vertices(r: &Brep, f: usize) -> Vec<[f64; 3]> {
-    let v = View::new(r);
-    let face = v.face(f).unwrap();
-    v.uses(face).into_iter().flat_map(|(e, _)| v.ends(e).unwrap()).map(|x| point(r, x)).collect()
+fn face_vertices(r: &Body, f: usize) -> Vec<[f64; 3]> {
+    let v = r.view().unwrap();
+    v.uses(f).into_iter().flat_map(|(e, _)| v.ends(e).unwrap()).map(|x| point(r, x)).collect()
 }
 
 /// The straight edges along z with both ends at one (x, y) in `corners` (a sloped rim edge from
 /// one corner to the next is not one).
-fn vertical_edges(r: &Brep, corners: &[[f64; 2]]) -> Vec<usize> {
+fn vertical_edges(r: &Body, corners: &[[f64; 2]]) -> Vec<usize> {
     let at = |p: [f64; 3]| corners.iter().any(|c| (p[0] - c[0]).abs() < 1e-9 && (p[1] - c[1]).abs() < 1e-9);
     (0..counts(r).0)
         .filter(|&i| {
@@ -94,7 +100,7 @@ fn vertical_edges(r: &Brep, corners: &[[f64; 2]]) -> Vec<usize> {
 }
 
 /// The planar face whose every vertex lies at height `z` inside the box `lo`–`hi` (x, y).
-fn flat_face(r: &Brep, z: f64, lo: [f64; 2], hi: [f64; 2]) -> usize {
+fn flat_face(r: &Body, z: f64, lo: [f64; 2], hi: [f64; 2]) -> usize {
     let found: Vec<usize> = (0..counts(r).1)
         .filter(|&f| {
             planar(r, f)
@@ -460,9 +466,9 @@ fn hostile_plans_are_refused() {
 }
 
 /// The face of `r` on a cylinder.
-fn cylinder_face(r: &Brep) -> usize {
-    let v = View::new(r);
-    let found: Vec<usize> = (0..counts(r).1).filter(|&f| v.face(f).is_some_and(|face| matches!(face.surface(), Surface::Cylinder(_)))).collect();
+fn cylinder_face(r: &Body) -> usize {
+    let v = r.view().unwrap();
+    let found: Vec<usize> = (0..counts(r).1).filter(|&f| matches!(v.surface(f), Some(Surface::Cylinder(_)))).collect();
     assert_eq!(found.len(), 1, "{found:?}");
     found[0]
 }

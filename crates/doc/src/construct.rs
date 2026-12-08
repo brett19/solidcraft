@@ -786,13 +786,12 @@ fn face_edge_middles(st: &ModelState, of: &GeoRef) -> Option<Vec<Vec3>> {
     let tol = 1e-6 * (1.0 + b.body.size());
     let mut middles = Vec::new();
     for e in kernel::face_edge_indices(&b.body, fi) {
-        let brep = b.body.scx().ok()?;
-        let edge = b.body.edge_id(e).ok().and_then(|id| brep.edge(id));
-        if edge.is_some_and(|ed| ed.ends()[0] == ed.ends()[1]) {
+        let view = b.body.view().ok()?;
+        if view.ends(e).is_some_and(|[a, b]| a == b) {
             continue;
         }
         let mid = kernel::edge_path(&b.body, e).ok().and_then(|segs| kernel::along_path(&segs, 0.5).ok().map(|(p, _)| p)).or_else(|| {
-            let (c, [t0, t1]) = crate::scx_values::edge_curve(edge?)?;
+            let (c, [t0, t1]) = view.edge_curve(e)?;
             Some(crate::scx_values::sp(c.point((t0 + t1) * 0.5))).filter(|p| p.is_finite())
         });
         if let Some(p) = mid

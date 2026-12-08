@@ -1415,7 +1415,7 @@ fn a_face_extrude_is_lost_when_a_cut_put_before_it_only_touches_the_face_and_the
     assert!(failed.contains("is lost"), "{failed}");
 }
 
-/// The body's scx record bytes: equal for bodies of the same topology and geometry.
+/// The body's scx record: equal for bodies of the same topology and geometry.
 fn record(body: &solidcraft_kernel::Body) -> Vec<u8> {
-    scx_record::encode(body.scx().unwrap()).unwrap()
+    solidcraft_kernel::scx_record_text(body).unwrap().into_bytes()
 }

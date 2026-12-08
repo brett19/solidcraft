@@ -3119,16 +3119,15 @@ fn an_open_hole_rim_on_a_round_wall_projects_along_the_hole_as_an_arc_of_its_cir
             d(a).total_cmp(&d(b))
         })
         .unwrap();
-    let brep = body.scx().unwrap();
-    let vertex = |v: scx_brep::VertexId| {
-        let p = brep.vertex(v).unwrap().point();
-        Vec3::new(p.x, p.y, p.z)
-    };
-    let [v0, v1] = brep.edge(body.edge_id(rim.index).unwrap()).unwrap().ends();
+    let view = body.view().unwrap();
+    let vertex = |v: usize| view.point(v).unwrap();
+    let [v0, v1] = view.ends(rim.index).unwrap();
     assert!(v0 != v1, "the rim edge closes on itself");
     let plane = solidcraft_values::Plane { origin: Vec3::new(-20., 0., 0.), x: Vec3::Y, y: Vec3::Z };
     let pieces = body.planar_edges(&plane, &[rim.index]).remove(0);
-    let Some([scx_planar::SketchPiece::Seg(scx_planar::Seg2::Arc { centre, radius, start, sweep })]) = pieces.as_deref() else {
+    let Some([solidcraft_kernel::projection::SketchPiece::Seg(solidcraft_kernel::projection::SketchSeg::Arc { centre, radius, start, sweep })]) =
+        pieces.as_deref()
+    else {
         panic!("the open rim projects as {pieces:?}")
     };
     let (center, radius, start, sweep) = (Vec2::new(centre.x, centre.y), *radius, *start, *sweep);
@@ -3173,7 +3172,9 @@ fn an_edge_winding_a_full_turn_projects_as_no_arc_of_its_remainder() {
     for e in &edges {
         let pieces = body.planar_edges(&plane, &[e.index]).remove(0);
         let turns = winding(e).abs() / std::f64::consts::TAU;
-        if let Some([scx_planar::SketchPiece::Seg(scx_planar::Seg2::Arc { radius, sweep, .. })]) = pieces.as_deref() {
+        if let Some([solidcraft_kernel::projection::SketchPiece::Seg(solidcraft_kernel::projection::SketchSeg::Arc { radius, sweep, .. })]) =
+            pieces.as_deref()
+        {
             assert!(turns < 1.01, "edge {} winds {turns} turns and projects as an arc of sweep {sweep}", e.index);
             assert!(
                 (sweep.abs() * radius - e.length).abs() < 0.05 * e.length.max(1.0),
@@ -4925,21 +4926,14 @@ fn a_sketch_on_a_filleted_spline_walls_top_face_gets_the_rim_as_one_spline() {
     let st = s.model.state();
     let ss = st.sketches.last().unwrap();
     let body = st.bodies.iter().find(|b| b.name == "Blob").unwrap();
-    let brep = body.body.scx().unwrap();
-    let on_top = |e: scx_brep::Edge<'_>| e.ends().iter().all(|v| (brep.vertex(*v).unwrap().point().z - 10.0).abs() < 1e-6);
-    let (curve, interval) = brep
-        .edges()
+    let view = body.body.view().unwrap();
+    let on_top = |e: usize| view.ends(e).unwrap().iter().all(|v| (view.point(*v).unwrap().z - 10.0).abs() < 1e-6);
+    let (curve, [t0, t1]) = (0..view.edge_count())
         .filter(|e| on_top(*e))
-        .find_map(|e| match e.shape() {
-            scx_brep::EdgeShape::Curve { curve, interval } if !matches!(curve, scx_curve::Curve::Line(_)) => Some((curve, interval)),
-            _ => None,
-        })
+        .find_map(|e| view.edge_curve(e).filter(|(curve, _)| !matches!(curve, scx_curve::Curve::Line(_))))
         .unwrap();
-    let (t0, t1) = (interval.min(), interval.max());
-    let line: Vec<_> = (0..=200_000)
-        .map(|i| curve.point(t0 + (t1 - t0) * f64::from(i) / 200_000.0))
-        .map(|p| solidcraft_values::Vec3::new(p.x, p.y, p.z))
-        .collect();
+    let line: Vec<_> =
+        (0..=200_000).map(|i| curve.point(t0 + (t1 - t0) * f64::from(i) / 200_000.0)).map(|p| solidcraft_values::Vec3::new(p.x, p.y, p.z)).collect();
     let ci = ss.sketch.curve_index(lc[0]["id"].as_str().unwrap()).unwrap();
     let mut worst = 0.0_f64;
     for seg in ss.sketch.exact_segs(ci).unwrap() {

@@ -112,7 +112,7 @@ fn engaged_length(screw: &ThreadInfo, hole: &ThreadInfo) -> Result<f64> {
     }
     let axis = |t: &ThreadInfo| {
         let (p, d) = (t.axis_point, t.axis.vec());
-        scx_bodyq::AxisSpan {
+        solidcraft_kernel::AxisSpan {
             origin: scx_num::vector3d::Point3::new(p.x, p.y, p.z),
             dir: scx_num::vector3d::Vec3::new(d.x, d.y, d.z),
             span: (t.start, t.end),

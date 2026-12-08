@@ -11,13 +11,7 @@
 //!
 //! Deviations: none (no upstream counterpart). No recursion.
 
-use std::f64::consts::{PI, TAU};
-
-use scx_num::frame::Sense;
-use scx_num::vector2d::Point2;
-use scx_planar::Segment;
-use scx_sheetmetal::{Chart, Material, RollNeutral, Seg};
-use solidcraft_kernel::developables::{DevelopRefused, chart, chart_jacobian, chart_param, chart_point, ellipse_conics, flatten_curves};
+use solidcraft_kernel::developables::{Chart, DevelopRefused, Rolled, chart_jacobian, chart_param, chart_point, flatten_loop, rolled_chart};
 use solidcraft_math::prelude::*;
 use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 
@@ -49,14 +43,13 @@ impl Flatten {
     /// The chart of a panel on `surface` of `sheet`. A roll or a cone with no chart (its
     /// radius, its neutral radius, its half angle) is refused.
     pub(crate) fn of(surface: &Surface, sheet: &Sheet) -> Result<Flatten, PanelRefusal> {
-        let material = |inward: bool| if inward { Material::Inside } else { Material::Outside };
-        let placed = match *surface {
+        let rolled = match *surface {
             Surface::Plane => return Ok(Flatten::Same),
             Surface::Cylinder { radius, material_inward } => {
                 if !radius.is_finite() {
                     return Err(PanelRefusal::NotFinite);
                 }
-                scx_sheetmetal::Surface::Cylinder { radius: scx_num::units::Length::from_mm(radius), material: material(material_inward) }
+                Rolled::Cylinder { radius, material_inward }
             }
             Surface::Cone { half_angle, material_inward } => {
                 if !half_angle.is_finite() {
@@ -65,11 +58,10 @@ impl Flatten {
                 if !(half_angle > 0.0) {
                     return Err(PanelRefusal::ConeHalfAngle);
                 }
-                scx_sheetmetal::Surface::Cone { half_angle, material: material(material_inward) }
+                Rolled::Cone { half_angle, material_inward }
             }
         };
-        let roll = RollNeutral::new(ROLL_K).map_err(|_| PanelRefusal::ChartRefused)?;
-        chart(&placed, sheet.thickness, roll).map(Flatten::Rolled).map_err(refusal)
+        rolled_chart(rolled, sheet.thickness, ROLL_K).map(Flatten::Rolled).map_err(refusal)
     }
 
     /// The flat point of the panel's parameters `p`.
@@ -116,109 +108,13 @@ impl Flatten {
 
     /// One loop laid flat, with the index of the segment each flat segment came from: every
     /// segment (an arc in pieces of at most half a turn) laid by the kernel in one call
-    /// ([`flatten_curves`]).
+    /// ([`flatten_loop`]).
     fn lay(&self, lp: &Loop2) -> Result<(Vec<Seg2>, Vec<usize>), PanelRefusal> {
-        let chart = match self {
-            Flatten::Same => return Ok((lp.segs.clone(), (0..lp.segs.len()).collect())),
-            Flatten::Rolled(c) => c,
-        };
-        let (mut curves, mut from) = (Vec::new(), Vec::new());
-        for (i, s) in lp.segs.iter().enumerate() {
-            for seg in to_segs(s).ok_or(PanelRefusal::ChartRefused)? {
-                curves.push(seg);
-                from.push(i);
-            }
+        match self {
+            Flatten::Same => Ok((lp.segs.clone(), (0..lp.segs.len()).collect())),
+            Flatten::Rolled(c) => flatten_loop(c, lp, FOLLOW_TOL).map_err(refusal),
         }
-        let followed = flatten_curves(chart, &curves, FOLLOW_TOL).map_err(refusal)?;
-        let (mut segs, mut origins) = (Vec::new(), Vec::new());
-        for (f, &i) in followed.iter().zip(&from) {
-            for seg in &f.segs {
-                for piece in of_segment(seg).ok_or(PanelRefusal::ChartRefused)? {
-                    segs.push(piece);
-                    origins.push(i);
-                }
-            }
-        }
-        Ok((segs, origins))
     }
-}
-
-fn pt(v: Vec2) -> Point2 {
-    Point2::new(v.x, v.y)
-}
-
-fn v2(p: Point2) -> Vec2 {
-    Vec2::new(p.x, p.y)
-}
-
-/// A segment of the sheet's parameters as the kernel's segments: an arc in pieces of at most
-/// half a turn (the kernel's arc is less than a whole one). `None` for an arc of no sweep or
-/// radius, or one that is not finite.
-fn to_segs(s: &Seg2) -> Option<Vec<Seg>> {
-    Some(match *s {
-        Seg2::Line { a, b } => vec![Seg::Line { start: pt(a), end: pt(b) }],
-        Seg2::Arc { center, radius, start, sweep } => {
-            if !(radius > 0.0 && radius.is_finite() && start.is_finite() && sweep.is_finite() && sweep != 0.0) {
-                return None;
-            }
-            // At most 64 half turns: past that the arc is not a profile's.
-            let count = (1..=64u32).find(|k| f64::from(*k) * PI >= sweep.abs())?;
-            let n = f64::from(count);
-            let at = |a: f64| pt(center + Vec2::from_angle(a) * radius);
-            let sense = if sweep > 0.0 { Sense::Forward } else { Sense::Reversed };
-            (0..count)
-                .map(|k| {
-                    let a0 = start + sweep * f64::from(k) / n;
-                    let a1 = start + sweep * f64::from(k + 1) / n;
-                    Seg::Arc { centre: pt(center), start: at(a0), end: at(a1), sense }
-                })
-                .collect()
-        }
-        Seg2::Cubic { p0, p1, p2, p3 } => vec![Seg::Cubic { points: [pt(p0), pt(p1), pt(p2), pt(p3)] }],
-        Seg2::Conic { a, apex, b, w } => vec![Seg::Conic { start: pt(a), apex: pt(apex), end: pt(b), weight: w }],
-        Seg2::Bezier { n, p } => vec![Seg::Bezier { points: p.iter().take(usize::from(n) + 1).copied().map(pt).collect() }],
-    })
-}
-
-/// A segment of the kernel's flat as the sheet's: an ellipse arc (a conic below weight 1, as the
-/// kernel holds it) as its conic arcs, any other kind as [`of_seg`].
-fn of_segment(s: &Segment) -> Option<Vec<Seg2>> {
-    match s {
-        Segment::Ellipse { .. } => ellipse_conics(s),
-        _ => of_seg(s).map(|s| vec![s]),
-    }
-}
-
-/// A segment of the kernel's flat as the sheet's. `None` for a kind the sheet has no segment
-/// for, or a Bézier of more control points than the sheet's holds.
-pub(crate) fn of_seg(s: &Segment) -> Option<Seg2> {
-    Some(match s {
-        Segment::Line { start, end } => Seg2::Line { a: v2(*start), b: v2(*end) },
-        Segment::Arc { centre, start, end, sense } => {
-            let (c, a, b) = (v2(*centre), v2(*start) - v2(*centre), v2(*end) - v2(*centre));
-            let (a0, a1) = (a.y.atan2(a.x), b.y.atan2(b.x));
-            let turn = (a1 - a0).rem_euclid(TAU);
-            let sweep = match sense {
-                Sense::Forward => turn,
-                Sense::Reversed => turn - TAU,
-            };
-            Seg2::Arc { center: c, radius: a.len(), start: a0, sweep }
-        }
-        Segment::Conic { start, apex, end, weight } => Seg2::Conic { a: v2(*start), apex: v2(*apex), b: v2(*end), w: *weight },
-        Segment::Cubic { start, c1, c2, end } => Seg2::Cubic { p0: v2(*start), p1: v2(*c1), p2: v2(*c2), p3: v2(*end) },
-        Segment::Bezier(b) => {
-            let points = b.controls();
-            let mut p = [Vec2::ZERO; solidcraft_values::profile::MAX_BEZIER_CTRL];
-            if points.is_empty() || points.len() > p.len() {
-                return None;
-            }
-            for (q, c) in p.iter_mut().zip(points) {
-                *q = v2(*c);
-            }
-            Seg2::Bezier { n: u8::try_from(points.len() - 1).ok()?, p }
-        }
-        _ => return None,
-    })
 }
 
 /// The sheet's refusal for the kernel's.

@@ -39,12 +39,9 @@ solidcraft-values = { workspace = true }
 scx-curve = { workspace = true }
 scx-surface = { workspace = true }
 scx-tess-model = { workspace = true }
-scx-brep = { workspace = true }
-scx-bodyq = { workspace = true }
 scx-num = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 scx-nurbs = { workspace = true }
-scx-forms = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-engine = { workspace = true }
 solidcraft-control = { workspace = true }

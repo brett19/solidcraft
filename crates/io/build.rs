@@ -2,7 +2,7 @@
 //! design's model is computed from: the `doc` crate and every workspace crate it is built from,
 //! the patched dependencies, the locked versions of all others, the workspace's build settings
 //! and the cache's own reader. The scx kernel lives outside this repository (path dependencies at
-//! `../scx`), so its source is not hashed here: the cache identity carries `scx_epoch::KEY`, the
+//! `../scx`), so its source is not hashed here: the cache identity carries scx's results epoch (`solidcraft_kernel::scx_epoch`), the
 //! digest scx keeps of its own kernel source (src/design/native_cache.rs). A cache is only the result of evaluating
 //! its design when that source computed it, and an update that changed none of it (only the
 //! interface, the commands or the other file formats, or the version number) computes the same
