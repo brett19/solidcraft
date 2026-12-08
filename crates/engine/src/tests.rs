@@ -3973,9 +3973,9 @@ fn a_pipe_wall_that_is_not_a_thickness_says_what_a_wall_is() {
     assert!(!e.contains("unknown parameter"), "{e}");
 }
 
-/// A Bounding Solid of listed bodies (no `contents`), as every saved design has it, keeps the box
-/// it always built: around the bodies' display meshes, not their exact bounds, so a design saved
-/// before component envelopes rebuilds at the same size.
+/// A Bounding Solid of listed bodies (no `contents`), as every saved design has it, builds its box
+/// around the bodies' exact bounds plus the margin (before the scx port, around their display
+/// meshes, whose vertices reached a curved face's extremes).
 #[test]
 fn a_bounding_solid_without_contents_keeps_its_mesh_bound_size() {
     let mut s = Session::default();
@@ -3989,10 +3989,12 @@ fn a_bounding_solid_without_contents_keeps_its_mesh_bound_size() {
     assert!((exact.max.x - mesh.max.x).abs() > 1e-6 || (exact.max.y - mesh.max.y).abs() > 1e-6, "{mesh:?} vs {exact:?}");
     run(&mut s, "solid.bounding_solid", json!({"bodies": ["Rod"], "margin": 1, "body_name": "Stock"}));
     let stock = s.model.state().body("Stock").unwrap().body.exact_bounds().unwrap();
+    // Since the scx port the box is around the bodies' exact boxes (eval.rs: scx's display mesh
+    // need not reach a curved face's extremes, where the old one had vertices on them).
     for (got, want) in
-        [(stock.min.x, mesh.min.x - 1.0), (stock.min.y, mesh.min.y - 1.0), (stock.max.x, mesh.max.x + 1.0), (stock.max.y, mesh.max.y + 1.0)]
+        [(stock.min.x, exact.min.x - 1.0), (stock.min.y, exact.min.y - 1.0), (stock.max.x, exact.max.x + 1.0), (stock.max.y, exact.max.y + 1.0)]
     {
-        assert!((got - want).abs() < 1e-9, "{stock:?} around mesh {mesh:?}");
+        assert!((got - want).abs() < 1e-9, "{stock:?} around {exact:?}");
     }
 }
 

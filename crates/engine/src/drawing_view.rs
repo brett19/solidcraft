@@ -1389,7 +1389,8 @@ mod tests {
         assert!(choice.evaluates(), "model-keyed study should require evaluation");
         let copy = copy_for(&s, &choice).unwrap();
         assert_eq!(copy.session.doc.param("len").map(|p| p.expr.as_str()), Some("20 mm"));
-        let bounds = copy.session.model.state().bodies[0].outline_bounds();
+        // The exact box: outline_bounds is grown by each entity's accuracy.
+        let bounds = copy.session.model.state().bodies[0].body.exact_bounds().unwrap();
         assert!((bounds.max.x - bounds.min.x - 20.0).abs() < 1e-6, "expected 20 mm rebuilt box, got {bounds:?}");
 
         s.execute("drawing.view.edit", &serde_json::json!({"view": view_str, "set": {"pose": {"study": "NoModel", "step": 5}}})).unwrap();
