@@ -471,10 +471,17 @@ fn part(body: &Brep, keep: RegionId, doc: &Document) -> Result<Brep, BackendErro
     }
     let mut d = body.edit();
     let mut shell_for: BTreeMap<ShellId, ShellId> = BTreeMap::new();
+    // A shell of `keep` that meets the outside nowhere while another of its shells does is a
+    // cavity of it (a ball the other side holds inside `keep`): its turned faces bound a new void.
+    let meets_outside = outer_of.values().any(Option::is_some);
     for (&kept, outer) in &outer_of {
         if turned.iter().any(|t| t.2 == kept) {
             let s = match outer {
                 Some(s) => *s,
+                None if meets_outside => {
+                    let void = d.add_region(false).map_err(|e| failed(stage, format!("{e:?}")))?;
+                    d.add_shell(ShellRecord::new(void)).map_err(|e| failed(stage, format!("{e:?}")))?
+                }
                 None => d.add_shell(ShellRecord::new(RegionId::OUTSIDE)).map_err(|e| failed(stage, format!("{e:?}")))?,
             };
             shell_for.insert(kept, s);

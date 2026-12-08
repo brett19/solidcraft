@@ -881,7 +881,9 @@ fn section_edges(part: &Body) -> Result<Vec<scx_brep::EdgeId>> {
             continue;
         }
         let Some(f) = part.face_id(face).ok().and_then(|id| b.face(id)) else { continue };
-        edges.extend(f.uses().map(|u| u.edge().id()));
+        // A collapsed edge (a sphere's or cone's pole) is a point, not a curve to prove on
+        // the face; prism_part takes curves only.
+        edges.extend(f.uses().map(|u| u.edge()).filter(|e| !matches!(e.shape(), scx_brep::EdgeShape::Collapsed)).map(|e| e.id()));
     }
     Ok(edges.into_iter().collect())
 }
