@@ -23555,7 +23555,9 @@ fn face_at(st: &ModelState, p: Vec3, normal: Option<Vec3>) -> Option<(usize, usi
 /// past the whole body and try to trim it, even when the tool never intersects that body.
 /// Only settle a distance tie; a nearby plane must not steal a pick on another face.
 fn nearest_object_face(b: &ModelBody, p: Vec3, normal: Option<Vec3>) -> Option<(f64, usize)> {
-    let nearest = crate::appearance::nearest_face(b, p)?;
+    // On the exact trimmed faces, not the display mesh, whose chords near a rim can lie nearer a
+    // neighbouring face than the face a pick is on.
+    let nearest = b.body.nearest_face(p)?;
     let Some(n) = normal else { return Some(nearest) };
     if nearest.0 > crate::appearance::pick_tolerance(b) {
         return Some(nearest);

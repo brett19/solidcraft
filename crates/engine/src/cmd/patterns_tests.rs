@@ -6779,15 +6779,14 @@ fn pattern_coordinate_ceiling_reports_the_rectangular_threaded_shaft_refusal() {
 fn pattern_coordinate_ceiling_covers_the_rectangular_and_circular_cap_origins() {
     let mut s = shaft_for_coordinate_ceiling_patterns();
     let ceiling = PATTERN_COORDINATE_CEILING;
-    let inside = ceiling - 10.0;
-    let outside = ceiling - 8.0;
     let state = s.model.state();
-    let shaft = state.body("Shaft").unwrap().body.scx().unwrap();
-    // The shaft lies within radius 4 of its axis. The stored cap plane origin can lie
-    // outside the cap. Compare both offsets with the source record to prove that the
-    // outside case crosses the ceiling at a cap origin while the vertices still fit.
-    assert!(shaft.vertices().all(|v| (v.point().x + outside).abs() <= ceiling));
+    let shaft = &state.body("Shaft").unwrap().body;
+    // The premise was solidcore's cap plane origin 8 to 10 mm off the axis; scx stores it on the
+    // axis, so the offsets come from how far scx's box of the shaft (caps included) reaches along +x.
+    let reach = shaft.scx().unwrap().bounding_box().unwrap().max().x;
     let cap_x = shaft
+        .scx()
+        .unwrap()
         .faces()
         .filter_map(|face| match face.surface() {
             scx_surface::Surface::Plane(plane) => Some(plane.frame().origin().x),
@@ -6795,7 +6794,9 @@ fn pattern_coordinate_ceiling_covers_the_rectangular_and_circular_cap_origins() 
         })
         .max_by(f64::total_cmp)
         .unwrap();
-    assert!(cap_x + inside < ceiling && cap_x + outside > ceiling, "{cap_x}");
+    assert!(cap_x <= reach, "{cap_x} {reach}");
+    let inside = ceiling - reach - 1.0;
+    let outside = ceiling - reach + 1.0;
 
     let row = |offset: f64| shaft_pattern_row(json!(offset.to_string()), json!(2));
     let placed = run(&mut s, "solid.pattern.rectangular", row(inside));
