@@ -262,6 +262,16 @@ impl Assembly {
                 *slot = true;
             }
         }
+        // The vertices those edges end and the kept faces' point bounds: a vertex nothing uses
+        // (left by a face taken away) is no part of the body.
+        let mut used_vertex = vec![false; self.vertices.len()];
+        let edge_ends = self.edges.iter().zip(&used).filter(|(_, u)| **u).flat_map(|(e, _)| e.vertices);
+        let point_bounds = kept.iter().filter_map(|i| self.vertex_loops.get(i)).flatten().copied();
+        for v in edge_ends.chain(point_bounds) {
+            if let Some(slot) = used_vertex.get_mut(v as usize) {
+                *slot = true;
+            }
+        }
         let failed = |e: &dyn std::fmt::Display| invalid(e);
         let (body, said) = crate::scx::with_cx(|cx| {
             let shells = roles.iter().enumerate().map(|(k, role)| ShellSpec { entity: k as u64, role: *role, reversed: false }).collect();
@@ -270,7 +280,11 @@ impl Assembly {
             let mut budget = cx.budget();
             let mut corners = Vec::with_capacity(self.vertices.len());
             for (i, p) in self.vertices.iter().enumerate() {
-                corners.push(asm.add_vertex(i as u64, Point3::new(p[0], p[1], p[2])).map_err(|e| failed(&e))?);
+                if !used_vertex.get(i).copied().unwrap_or(false) {
+                    corners.push(None);
+                    continue;
+                }
+                corners.push(Some(asm.add_vertex(i as u64, Point3::new(p[0], p[1], p[2])).map_err(|e| failed(&e))?));
             }
             let mut edges: Vec<Option<(EdgeId, Sense)>> = Vec::with_capacity(self.edges.len());
             for (i, e) in self.edges.iter().enumerate() {
@@ -279,7 +293,7 @@ impl Assembly {
                     continue;
                 }
                 let [s, t] = e.vertices;
-                let (Some(start), Some(end)) = (corners.get(s as usize), corners.get(t as usize)) else {
+                let (Some(Some(start)), Some(Some(end))) = (corners.get(s as usize), corners.get(t as usize)) else {
                     return Err(invalid("vertex reference"));
                 };
                 let spec = EdgeSpec { entity: i as u64, curve_entity: i as u64, curve: e.curve.clone(), start: *start, end: *end, same_sense: true };
@@ -298,7 +312,7 @@ impl Assembly {
                     }
                     bounds.push(BoundSpec { uses, outer: li == 0, pcurves: Vec::new() });
                 }
-                let points = self.vertex_loops.get(&i).into_iter().flatten().filter_map(|v| corners.get(*v as usize)).map(|c| c.id()).collect();
+                let points = self.vertex_loops.get(&i).into_iter().flatten().filter_map(|v| corners.get(*v as usize).and_then(Option::as_ref)).map(|c| c.id()).collect();
                 let shell = shell_at.get(&f.shell).copied().unwrap_or(0);
                 asm.add_face(FaceSpec { entity: i as u64, shell, surface: f.surface.clone(), natural: f.natural_out, bounds, points });
             }
