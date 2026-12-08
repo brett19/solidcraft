@@ -386,7 +386,8 @@ fn a_pattern_before_the_feature_it_copies_follows_that_features_parameter() {
     run(&mut s, "timeline.rollback", json!({"position": 0}));
     run(&mut s, "solid.pattern.rectangular", json!({"features": ["Box1"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 30}));
     let lengths = |st: &solidcraft_doc::ModelState| {
-        st.bodies.iter().map(|b| (b.name.clone(), b.body.outline_bounds())).map(|(n, bb)| (n, bb.max.x - bb.min.x)).collect::<Vec<_>>()
+        // The exact box: outline_bounds is grown by each entity's accuracy (1e-5 mm a side).
+        st.bodies.iter().map(|b| (b.name.clone(), b.body.exact_bounds().unwrap())).map(|(n, bb)| (n, bb.max.x - bb.min.x)).collect::<Vec<_>>()
     };
     let fresh = |s: &Session| {
         let mut m = solidcraft_doc::Model::new();
