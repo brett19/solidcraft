@@ -55,3 +55,24 @@ impl Rigid {
         [[r[0][0], r[1][0], r[2][0], 0.0], [r[0][1], r[1][1], r[2][1], 0.0], [r[0][2], r[1][2], r[2][2], 0.0], [t[0], t[1], t[2], 1.0]]
     }
 }
+
+/// SolidCraft's own ceiling on a coordinate: finite, at most 1e12 mm from the origin along each
+/// axis (the limit designs were built under before the scx port; past it a double holds a position
+/// no finer than about 1e-4 mm, coarser than the modelling resolution).
+pub(crate) const COORDINATE_CEILING: f64 = 1e12;
+
+/// Whether `body` moved by the column-major affine matrix `m` stays within
+/// [`COORDINATE_CEILING`]: each corner of scx's box of the body (every face, edge and vertex grown
+/// by its accuracy) moved by `m`. The moved box holds the moved body, so a body this passes fits.
+/// A body that reaches infinity does not fit; an empty body does.
+pub(crate) fn within_coordinate_ceiling(body: &scx_brep::Brep, m: &[[f64; 4]; 4]) -> bool {
+    let Some(b) = body.bounding_box() else { return body.vertices().next().is_none() && body.faces().next().is_none() };
+    let (lo, hi) = (b.min(), b.max());
+    (0..8).all(|c: u8| {
+        let p = [if c & 1 == 0 { lo.x } else { hi.x }, if c & 2 == 0 { lo.y } else { hi.y }, if c & 4 == 0 { lo.z } else { hi.z }];
+        (0..3).all(|r| {
+            let x = m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r];
+            x.is_finite() && x.abs() <= COORDINATE_CEILING
+        })
+    })
+}
