@@ -171,6 +171,8 @@ pub mod splitface;
 mod step;
 mod step_in;
 mod step_out;
+#[cfg(test)]
+mod step_probe_tests;
 mod stitch_split;
 pub mod stop;
 mod surface_extend;

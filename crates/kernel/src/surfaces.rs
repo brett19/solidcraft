@@ -694,7 +694,28 @@ pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
         return Err(invalid("nothing to stitch"));
     }
     let breps = bodies.iter().map(|b| b.require_brep("stitch").and_then(|()| b.scx())).collect::<Result<Vec<_>>>()?;
-    let s = with_cx(|cx| scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx)).map_err(|e| scx_err("stitch", e))?;
+    let s = with_cx(|cx| scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx));
+    #[cfg(test)]
+    {
+        let labels: Vec<String> = (0..breps.len()).map(|i| format!("sheet{i}")).collect();
+        let files: Vec<(&str, &scx_brep::Brep)> = labels.iter().map(String::as_str).zip(breps.iter().copied()).collect();
+        let answer = match &s {
+            Ok(s) => format!("Ok: {} faces; report {:#?}", s.done.body.faces().count(), s.report),
+            Err(e) => format!("Err: {e}\n{e:#?}"),
+        };
+        crate::test_repro::call(
+            "stitch",
+            &files,
+            &format!(
+                "scx_stitch::stitch(&[sheet0 .. sheet{}], Want::Closed, cx) on with_cx (PlainCx::with_budget(work_budget()))\n{answer}\n",
+                breps.len() - 1
+            ),
+        );
+        if let Ok(s) = &s {
+            crate::test_repro::call("stitch-result", &[("stitched", &s.done.body)], "the body scx_stitch::stitch returned\n");
+        }
+    }
+    let s = s.map_err(|e| scx_err("stitch", e))?;
     made_body(s.done.body, &s.done.changes, bodies)
 }
 

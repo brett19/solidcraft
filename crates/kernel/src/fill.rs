@@ -263,8 +263,20 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
 fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, points: &[scx_num::vector3d::Point3]) -> Result<(Body, PatchReport)> {
     let held = body.scx_held()?;
     let ids = edges.iter().map(|e| body.edge_id(*e)).collect::<Result<Vec<_>>>()?;
-    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, 0.0, cx))
-        .map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {e}")))?;
+    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, 0.0, cx));
+    #[cfg(test)]
+    crate::test_repro::call(
+        "patch_loop",
+        &[("body", held.brep())],
+        &format!(
+            "scx_repair::patch_loop(body, &edges, {continuity:?}, &points, 0.0, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedges = {ids:?}\npoints = {points:?}\n{}\n",
+            match &done {
+                Ok(d) => format!("Ok: {} faces; holes {:#?}", d.done.body.faces().count(), d.holes),
+                Err(e) => format!("Err: {e}\n{e:#?}"),
+            }
+        ),
+    );
+    let done = done.map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {e}")))?;
     let mut report = PatchReport::default();
     for hole in &done.holes {
         report.general |= !matches!(hole.fill, scx_repair::Fill::Plane);
