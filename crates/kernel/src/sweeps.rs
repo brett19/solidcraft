@@ -188,8 +188,13 @@ pub(crate) fn extrude(
         None => (region_of(pieces)?, Some(numbers_of(pieces))),
     };
     if let Some(d) = draft {
+        // Starting off the profile's plane, `pieces` are the section where the solid starts
+        // (`crate::build`'s draft extrusion offsets the profile there), so that section is the
+        // region on the plane moved there, numbered as the pieces are.
+        let (base, drawn, numbers, from) =
+            if from == 0.0 { (*plane, drawn, numbers, 0.0) } else { (plane.offset(from), region_of(pieces)?, Some(numbers_of(pieces)), 0.0) };
         let taper = solidcraft_kernel_api::Taper { from, to: from + distance, foot: d.foot, dir_sign: sign, angle: d.taper, corner: d.corner };
-        let made = xsweeps::extrude_tapered(plane, &drawn, &taper)?;
+        let made = xsweeps::extrude_tapered(&base, &drawn, &taper)?;
         return renamed("a tapered extrusion", made, numbers.as_deref(), false);
     }
     let joins = |s: &Seg2, t: &Seg2| pieces.windows(2).any(|w| matches!(w, [a, b] if b.joins_previous && a.seg == *s && b.seg == *t));

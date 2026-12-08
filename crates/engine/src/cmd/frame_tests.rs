@@ -1208,8 +1208,9 @@ fn references_on_the_pieces_of_split_tubes_follow_them_when_they_move() {
 }
 
 /// Edit Feature keeps how a Frame Member names its faces (#23812): one made now keeps `section_face_order` and its
-/// tubes' own names when a setting changes, and one of an older design keeps neither, so its stored names keep their
-/// meaning.
+/// tubes' own names when a setting changes. One of an older design keeps its unmarked setting; its old names were
+/// solidcore's face order, which can't be rebuilt, so it too names its tubes' faces their own way and asks for them to
+/// be picked again.
 #[test]
 fn edit_feature_keeps_a_frame_members_face_naming() {
     let mut s = Session::default();
@@ -1222,13 +1223,15 @@ fn edit_feature_keeps_a_frame_members_face_naming() {
         built(s).1.values().flatten().all(|n| n.strip_prefix("F2:").is_some_and(|r| !r.starts_with("face:") && !r.starts_with("corner_")))
     };
     assert!(marked(&s) && own_names(&mut s));
-    assert!(!marked(&older) && !own_names(&mut older));
+    assert!(!marked(&older) && own_names(&mut older));
+    assert_legacy_face_names_repair(&older);
     for s in [&mut s, &mut older] {
         run(s, "timeline.edit", json!({"feature": "Member1", "set": {"corner": "butt"}}));
         assert_eq!(errors(s), Vec::<(String, String)>::new());
     }
     assert!(marked(&s) && own_names(&mut s));
-    assert!(!marked(&older) && !own_names(&mut older));
+    assert!(!marked(&older) && own_names(&mut older));
+    assert_legacy_face_names_repair(&older);
     // Saved and opened again, each keeps it.
     for (s, mark) in [(&s, true), (&older, false)] {
         let reopened = Session::new(solidcraft_doc::format::read(&s.doc.to_json()).unwrap());
@@ -1237,8 +1240,9 @@ fn edit_feature_keeps_a_frame_members_face_naming() {
 }
 
 /// A frame member given whole to `timeline.add` without `section_face_order` (a replay of a design an older
-/// build made, as in #23812) keeps the kernel's face numbering, which the face names stored with it mean: a sketch
-/// on one of its tubes still finds its face, and the tubes' faces keep their names.
+/// build made, as in #23812) stays unmarked and builds as the design it replays: a sketch made on one of its tubes
+/// still finds its face, and the tubes' faces keep their names (each tube's own, as solidcore's face order can't be
+/// rebuilt).
 #[test]
 fn an_older_frame_member_given_to_timeline_add_keeps_its_face_names() {
     let mut made = Session::default();
@@ -1252,7 +1256,7 @@ fn an_older_frame_member_given_to_timeline_add_keeps_its_face_names() {
     let features = file["features"].as_array().unwrap();
     assert!(features.iter().all(|f| f.get("section_face_order").is_none()), "{file}");
     let on_tube = features.iter().find(|f| f["name"] == "OnTube").unwrap();
-    assert!(on_tube.to_string().contains("F2:face:"), "the sketch keeps its face by name: {on_tube}");
+    assert!(on_tube.to_string().contains(":face:") && on_tube.to_string().contains("F2:"), "the sketch keeps its face by name: {on_tube}");
     let mut replayed = Session::default();
     for f in features {
         run(&mut replayed, "timeline.add", json!({"feature": f}));
@@ -3686,9 +3690,14 @@ fn assert_stage_one_mitre_rectangle(s: &mut Session) {
     lines.sort();
     lines.dedup();
     assert_eq!(lines.len(), 4, "{lines:?}");
-    // Recorded before #23812, the names of a design saved then: the kernel's face order.
-    let (got_older, faces) = built(&mut as_older_design(s));
+    // A design saved before #23812 named its faces by solidcore's face order, which came from solidcore's stitcher
+    // and can't be rebuilt from the saved design: it builds alike, its faces named as a new one's, and the feature
+    // asks for its faces to be picked again rather than giving the old numbers to other faces.
+    let mut older = as_older_design(s);
+    let (got_older, older_faces) = built(&mut older);
     assert_eq!(got_older, got);
+    assert_eq!(older_faces, faces);
+    assert_legacy_face_names_repair(&older);
     let want = [
         ("Rect Tube 40x40x3", 252_493.801_996_584_55, [-20.0, -20.0, -20.0], [620.0, 20.0, 20.0]),
         ("Rect Tube 40x40x3 (2)", 168_329.201_030_185_65, [580.0, -20.0, -20.0], [620.0, 420.0, 20.0]),
@@ -3696,14 +3705,22 @@ fn assert_stage_one_mitre_rectangle(s: &mut Session) {
         ("Rect Tube 40x40x3 (4)", 168_329.201_030_186_87, [-20.0, -20.0, -20.0], [20.0, 420.0, 20.0]),
     ];
     assert_eq!(got.len(), 4, "{got:?}");
-    // Its two mitred ends named for the ends they finish, and the tube's own faces.
-    let mut names: Vec<String> = ["corner_end", "corner_start"].iter().map(|n| format!("F2:{n}")).collect();
-    names.extend([0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].iter().map(|k| format!("F2:face:{k}")));
-    names.sort();
     for (name, v, lo, hi) in want {
         let (gv, glo, ghi) = got[name];
         assert!(rel(gv, v) < 1e-8 && near3(glo, lo) && near3(ghi, hi), "{name}: {:?}", got[name]);
-        assert_eq!(faces[name], names, "{name}");
+    }
+}
+
+/// The Frame Members of `s`, all saved before #23812, each carry the repair that asks for their faces to be picked
+/// again, naming the feature.
+fn assert_legacy_face_names_repair(s: &Session) {
+    let members: Vec<&solidcraft_doc::Feature> =
+        s.doc.features.iter().filter(|f| matches!(f.kind, solidcraft_doc::FeatureKind::FrameMember { .. })).collect();
+    assert!(!members.is_empty());
+    for f in members {
+        let r = s.model.results.iter().find(|r| r.id == f.id).unwrap();
+        let warning = r.warning.as_deref().unwrap_or_default();
+        assert!(warning.starts_with(&format!("{}: needs re-pick", f.name)), "{}: {warning:?}", f.name);
     }
 }
 
@@ -4832,16 +4849,20 @@ fn frames_without_overlaps_are_unchanged() {
     run(&mut s, "frame.member", json!({"sketch": "Tower", "profile": tube(), "corner": "auto"}));
     designs.push(("auto 3d sketch", s));
     // Recorded before #23812: the face names of designs saved then, which keep the kernel's face order.
-    let got: Vec<(&str, Vec<String>, String)> =
-        designs.into_iter().map(|(what, s)| (what, as_older_design(&s))).map(|(what, mut s)| (what, exactly(&mut s), face_digest(&mut s))).collect();
-    let faces = [
-        ("auto x brace", "244e5f6024b03c47 74"),
-        ("mitre cross-member", "9f808806e6399040 90"),
-        ("mitred pairs", "68889f4fe43671b7 42"),
-        ("fitted to an earlier frame", "90810e5c064aefa0 90"),
-        ("none x brace", "582487ac99a6847a 108"),
-        ("auto 3d sketch", "d5435c6b5cc36dc5 36"),
-    ];
+    // Their face names were solidcore's face order, which came from solidcore's stitcher and can't be rebuilt from the
+    // saved design: such a design names its faces as a new one does (no longer the digests recorded at c522549e9),
+    // and each of its Frame Members asks for its faces to be picked again.
+    let got: Vec<(&str, Vec<String>, String)> = designs
+        .into_iter()
+        .map(|(what, mut s)| {
+            let now = face_digest(&mut s);
+            let mut older = as_older_design(&s);
+            let got = (what, exactly(&mut older), face_digest(&mut older));
+            assert_eq!(got.2, now, "{what}: face names");
+            assert_legacy_face_names_repair(&older);
+            got
+        })
+        .collect();
     let want: &[(&str, &[&str])] = &[
         (
             "auto x brace",
@@ -4903,15 +4924,14 @@ fn frames_without_overlaps_are_unchanged() {
         ),
     ];
     assert_eq!(got.len(), want.len(), "{got:#?}");
-    for (((what, g, digest), (w_what, w)), (f_what, f)) in got.iter().zip(want).zip(faces) {
-        assert_eq!((what, what), (w_what, &f_what));
+    for ((what, g, _), (w_what, w)) in got.iter().zip(want) {
+        assert_eq!(what, w_what);
         let (g, w): (Vec<_>, Vec<_>) = (g.iter().map(|l| volume_apart(l)).collect(), w.iter().map(|l| volume_apart(l)).collect());
         assert_eq!(g.iter().map(|l| &l.0).collect::<Vec<_>>(), w.iter().map(|l| &l.0).collect::<Vec<_>>(), "{what}");
         for (a, b) in g.iter().zip(&w) {
             assert!(rel(a.1, b.1) < 1e-8, "{what}: {} volume {} vs {}", a.0, a.1, b.1);
             assert!(a.2.len() == b.2.len() && a.2.iter().zip(&b.2).all(|(x, y)| (x - y).abs() < 1e-9), "{what}: {} box {:?} vs {:?}", a.0, a.2, b.2);
         }
-        assert_eq!(digest, f, "{what}: face names");
     }
 }
 

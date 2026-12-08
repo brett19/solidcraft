@@ -524,13 +524,105 @@ pub(crate) fn curve_closest(curve: &scx_curve::Curve, over: Extent1d, body: &Bre
         Err(scx_bodyq::ContactError::Query(e)) => return Err(failed(&e)),
     };
     let w = gap.witness.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest points".into()))?;
-    let (from, to) = (v3(w.on_curve), v3(w.on_body.point));
+    let (from, to) = polished(curve, over, body, &w).unwrap_or((w.on_curve, w.on_body.point));
+    let (from, to) = (v3(from), v3(to));
     Ok(BodyDistance { distance: from.dist(to), from, to, exact: true })
 }
 
-/// How fine a contact search brackets the distance: a millionth of the bodies' size.
+/// Most Newton steps of [`polished`].
+const POLISH_STEPS: usize = 50;
+
+/// `t`, a parameter of `c`, as the parameter of the same point nearest `over`: a closed curve's
+/// (a circle's, an ellipse's) turned by whole turns toward it, then held to it.
+fn into_interval(c: &scx_curve::Curve, t: f64, over: Extent1d) -> f64 {
+    let turn = std::f64::consts::TAU;
+    let t = if matches!(c, scx_curve::Curve::Circle(_) | scx_curve::Curve::Ellipse(_)) && t.is_finite() {
+        let below = over.min() + ((t - over.min()) / turn).floor() * turn;
+        // The two turns of `t` either side of the interval's start: the one in it, or nearer it.
+        let (a, b) = (below, below + turn);
+        let gap = |x: f64| if x < over.min() { over.min() - x } else if x > over.max() { x - over.max() } else { 0.0 };
+        if gap(a) <= gap(b) { a } else { b }
+    } else {
+        t
+    };
+    t.clamp(over.min(), over.max())
+}
+
+/// The witness `w` of a curve contact settled onto the exact closest points near it, where the
+/// body's point is on an edge or a vertex: the contact search brackets the distance, but where
+/// the distance is flat (two curves running nearly parallel) its witness can sit well off the
+/// closest points. To a vertex: the curve's foot on it (its inversion, or an end of its
+/// interval); to an edge: the pair of curve parameters where the squared distance is least
+/// (Newton's method from the witness, each parameter held to its interval). Kept only when no
+/// farther apart than the witness, so it is a witness too. `None` (the witness stands) for a
+/// face's point, a curve scx cannot invert, a step that does not settle, or a farther pair.
+fn polished(c1: &scx_curve::Curve, i1: Extent1d, body: &Brep, w: &scx_bodyq::CurveWitness) -> Option<(Point3, Point3)> {
+    use scx_nurbs::Approach;
+    let d0 = w.on_curve.distance(w.on_body.point);
+    let found = match w.on_body.entity {
+        scx_brep::Entity::Vertex(v) => {
+            let q = body.vertex(v)?.point();
+            let foot = c1.invert(q, Some(&i1)).ok()?;
+            let mut feet = vec![c1.point(i1.min()), c1.point(i1.max())];
+            if let scx_num::invert::Inversion::Inside(f) = foot {
+                feet.push(f.point);
+            }
+            let p = feet.into_iter().min_by(|a, b| a.distance(q).total_cmp(&b.distance(q)))?;
+            (p, q)
+        }
+        scx_brep::Entity::Edge(e) => {
+            let EdgeShape::Curve { curve: c2, interval: i2 } = body.edge(e)?.shape() else { return None };
+            let (c2, i2) = (c2, *i2);
+            let s0 = c2.invert(w.on_body.point, Some(&i2)).ok()?.foot().at;
+            let (mut t, mut s) = (into_interval(c1, w.at, i1), into_interval(c2, s0, i2));
+            let mut settled = false;
+            for _ in 0..POLISH_STEPS {
+                let (a, b) = (c1.jet::<2>(t, Approach::Above), c2.jet::<2>(s, Approach::Above));
+                let d = a.point - b.point;
+                let (a1, a2, b1, b2) = (a.d[0], a.d[1], b.d[0], b.d[1]);
+                // The gradient and Hessian of |C1(t) - C2(s)|^2 / 2.
+                let (gt, gs) = (d.dot(a1), -d.dot(b1));
+                let (htt, hss, hts) = (a1.dot(a1) + d.dot(a2), b1.dot(b1) - d.dot(b2), -a1.dot(b1));
+                let det = htt * hss - hts * hts;
+                if !(det > 0.0 && htt > 0.0) {
+                    return None;
+                }
+                let (nt, ns) = (t - (hss * gt - hts * gs) / det, s - (htt * gs - hts * gt) / det);
+                let held = |x: f64, i: Extent1d| x < i.min() || x > i.max();
+                // A parameter the step takes past its interval stays at the end; the other
+                // takes its own step along its curve alone.
+                let (nt, ns) = match (held(nt, i1), held(ns, i2)) {
+                    (false, false) => (nt, ns),
+                    (true, false) => (nt.clamp(i1.min(), i1.max()), s - gs / hss),
+                    (false, true) => (t - gt / htt, ns.clamp(i2.min(), i2.max())),
+                    (true, true) => (nt, ns),
+                };
+                let (nt, ns) = (nt.clamp(i1.min(), i1.max()), ns.clamp(i2.min(), i2.max()));
+                let moved = (nt - t).abs().max((ns - s).abs());
+                (t, s) = (nt, ns);
+                if moved <= 1e-15 * (1.0 + t.abs().max(s.abs())) {
+                    settled = true;
+                    break;
+                }
+            }
+            if !settled {
+                return None;
+            }
+            (c1.point(t), c2.point(s))
+        }
+        _ => return None,
+    };
+    // No farther than the witness, but for the rounding of its own distance (a few ulps of the
+    // coordinates): the witness's pair can come out a hair nearer than the exact one.
+    let d = found.0.distance(found.1);
+    let scale = [found.0, found.1, w.on_curve, w.on_body.point].iter().map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs())).fold(1.0, f64::max);
+    (d.is_finite() && d <= d0 + 64.0 * f64::EPSILON * scale).then_some(found)
+}
+
+/// How fine a contact search brackets the distance: 1e-13 of the bodies' size (a few hundred
+/// ulps of their coordinates); a search that can cut no finer ends short with what it reached.
 fn aim(size: f64) -> scx_surface::Aim {
-    scx_surface::Aim::Width(1e-9 * size.max(1.0))
+    scx_surface::Aim::Width(1e-13 * size.max(1.0))
 }
 
 /// The closest points between trimmed faces of two B-rep bodies, including their exact

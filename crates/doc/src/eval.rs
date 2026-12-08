@@ -18332,6 +18332,9 @@ fn mirror_matrix(pl: &Plane) -> Mat {
 pub const MAX_PATTERN_INSTANCES: usize = 10_000;
 const MAX_INSTANCES: usize = MAX_PATTERN_INSTANCES;
 
+/// The repair a Frame Member saved before its faces were named by section segment asks for
+/// (see `FeatureKind::FrameMember` in `evaluate_kind`).
+pub(crate) const LEGACY_FRAME_FACE_NAMES: &str = "needs re-pick: this Frame Member was saved when its faces were numbered in the old kernel's order, which can't be rebuilt; its faces are now numbered by section segment, so re-pick any face a later feature took from it by number";
 const PATTERN_SPACING_COORDINATE_RANGE: &str = "A pattern copy would lie beyond the supported coordinate range. Reduce the spacing or count.";
 const PATTERN_CIRCULAR_COORDINATE_RANGE: &str = "A pattern copy would lie beyond the supported coordinate range. Adjust the axis, angle, or count.";
 
@@ -23555,7 +23558,9 @@ fn face_at(st: &ModelState, p: Vec3, normal: Option<Vec3>) -> Option<(usize, usi
 /// past the whole body and try to trim it, even when the tool never intersects that body.
 /// Only settle a distance tie; a nearby plane must not steal a pick on another face.
 fn nearest_object_face(b: &ModelBody, p: Vec3, normal: Option<Vec3>) -> Option<(f64, usize)> {
-    let nearest = crate::appearance::nearest_face(b, p)?;
+    // On the exact trimmed faces, not the display mesh, whose chords near a rim can lie nearer a
+    // neighbouring face than the face a pick is on.
+    let nearest = b.body.nearest_face(p)?;
     let Some(n) = normal else { return Some(nearest) };
     if nearest.0 > crate::appearance::pick_tolerance(b) {
         return Some(nearest);
@@ -26768,7 +26773,16 @@ fn eval_feature_kind(
         }
         FeatureKind::FrameMemberTurn { .. } => frame_member::check_turn(doc, vals, f, st),
         FeatureKind::FrameGusset { .. } => crate::gusset::evaluate(doc, vals, f, st),
-        FeatureKind::FrameMember { .. } => frame_member::evaluate(doc, vals, f, st),
+        FeatureKind::FrameMember { .. } => {
+            frame_member::evaluate(doc, vals, f, st)?;
+            // Saved before #23812, its faces were named by the old kernel's face order, which came
+            // from that kernel's stitcher and can't be rebuilt from the saved design: they are
+            // named by section segment now, and what picked them by the old numbers needs picking again.
+            if !f.section_face_order && warning.is_none() {
+                *warning = Some(format!("{}: {LEGACY_FRAME_FACE_NAMES}", f.name));
+            }
+            Ok(())
+        }
         FeatureKind::FrameTrim { .. } => frame_member::trim(doc, vals, f, st, warning),
         FeatureKind::FrameCope { .. } => frame_member::cope(doc, f, st),
         FeatureKind::FramePlate { .. } => crate::frame_plate::evaluate(doc, vals, f, st),

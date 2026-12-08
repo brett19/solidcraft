@@ -801,7 +801,9 @@ fn join_up_to_a_cylinder_from_a_face_it_cuts_adds_the_sliver_between() {
         let to = [-14.931150677683434, -78.64377441378278, -0.7504228399786044];
         let r = s.execute("solid.extrude", &json!({"to": to, "direction": "positive", "operation": "join", "profiles": [profile]}));
         assert!(r.is_ok() && s.model.results.iter().all(|r| r.error.is_none()), "profile {profile}: {r:?} {:?}", s.model.results);
-        assert_eq!(topology(&s), (1, 7, 18, 13, 1), "profile {profile}: bodies, faces, edges, vertices, shells");
+        // scx, with no seams: the end face's two edges go and the two ellipse arcs come, one vertex
+        // more (where they cross): 6 faces, 15 edges, 11 vertices for the 7, 18, 13 above.
+        assert_eq!(topology(&s), (1, 6, 15, 11, 1), "profile {profile}: bodies, faces, edges, vertices, shells");
         assert!(touch(&s, x) && !touch(&s, -x), "profile {profile}: the new vertex is where the walls touch on its side");
         let (added, want) = (volume(&s) - before, 8.346_715_6);
         assert!((added - want).abs() < want * 1e-5, "profile {profile}: added {added}, want {want}");

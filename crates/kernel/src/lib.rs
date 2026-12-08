@@ -457,6 +457,7 @@ pub use ops::place_matrix;
 pub use ops::split_by_plane;
 pub use ops::transform;
 pub use ops::transform_matrix;
+pub use placement::COORDINATE_CEILING;
 pub use ops::union_all;
 pub use ops::union_apart;
 pub use point_path::EdgeLine;

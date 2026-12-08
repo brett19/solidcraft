@@ -349,6 +349,10 @@ pub fn transform_matrix(body: &Body, m: [[f64; 4]; 4]) -> Result<Body> {
         let history = History::identity(&placed);
         return placed.with_history(history, &[body]);
     }
+    // SolidCraft's own sanity limit, checked before the motion reaches scx.
+    if !crate::placement::within_coordinate_ceiling(body.scx()?, &m) {
+        return Err(KernelError::CoordinateCeiling);
+    }
     let sources = body.transformed_sources(m)?;
     let splits = body.transformed_split_lines(&m);
     // A rigid motion keeps what the body measured (its volume, face areas) and its display.
