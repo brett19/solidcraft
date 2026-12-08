@@ -3041,7 +3041,6 @@ fn a_modelled_thread_on_holes_apart_cuts_their_grooves_once() {
 /// The holes threaded by one feature match the same holes threaded one feature each, with either
 /// flank style.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_modelled_thread_on_holes_apart_matches_one_thread_per_hole() {
     for continuous in [true, false] {
         let mut together = holed_plate();
@@ -3331,7 +3330,6 @@ fn overlapping_grouped_thread_tool_boxes_keep_the_sequential_cutter() {
 
 /// EachStep explicitly retains the existing per-face sequence and its shoulder checks.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn grouped_thread_batching_does_not_change_explicit_each_step_validation() {
     let (work, _, _) = grouped_thread_work(kernel::Validation::EachStep, false, false);
     assert_eq!(work.thread_cuts, 4);
@@ -6089,7 +6087,6 @@ fn cold_model(doc: &Document) -> Model {
 /// Editing a threaded body or moving an unread body to overlap it must recompute cleanly and stay
 /// identical to a cold evaluation.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn unrelated_earlier_edits_and_deletes_skip_downstream_modeled_threads() {
     let mut doc = Document::new("modeled thread cache");
     doc.set_param("A_h", "10 mm", None, None).unwrap();

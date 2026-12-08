@@ -15,12 +15,13 @@ pub mod export {
     /// One exact export shape.
     pub type Shape = PathShape;
 
-    /// Whether the path can be written in `style`.
+    /// Whether the path's pieces can be written: the input budget and each piece's source
+    /// geometry. The style is the caller's to check (scx's PF2321).
     ///
     /// # Errors
     /// scx's refusal, naming the piece.
-    pub fn admit_path(path: PlanarPath<'_>, style: PathStyle) -> Result<(), PathRefusal> {
-        scx_planar::admit_path(path, style)
+    pub fn admit_path(path: PlanarPath<'_>) -> Result<(), PathRefusal> {
+        scx_planar::admit_path(path)
     }
 
     /// Whether piece `index` of `total` can be written.
@@ -211,7 +212,7 @@ mod tests {
     fn dxf_geometry_is_scxs() {
         let p = Point2::new;
         let segs = [export::Seg2::Line { a: p(0.0, 0.0), b: p(4.0, 0.0) }, export::Seg2::Line { a: p(4.0, 0.0), b: p(4.0, 3.0) }];
-        assert!(export::admit_path(export::PlanarPath::Open(&segs), export::PathStyle::Polyline).is_ok());
+        assert!(export::admit_path(export::PlanarPath::Open(&segs)).is_ok());
         let v = export::Vertex { at: p(0.0, 0.0), bulge: 1.0 };
         assert!(export::bulge_arc(v, p(2.0, 0.0)).is_ok());
         assert_eq!(import::scale_point(p(1.5, 2.0), 2.0), p(3.0, 4.0));

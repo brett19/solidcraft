@@ -391,7 +391,6 @@ fn a_mixed_convexity_corner_is_refused() {
 /// one closed valid solid, curvature-continuous across every seam round the corner clear of the
 /// hole's corners.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop(G2) on the curvature rounds' 9-edge corner hole refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided', still after PF2210 (scx 0b747d470; repro patch_loop_curvature_rounds_sign_undecided)"]
 fn curvature_rounds_meet_at_a_g2_corner() {
     let (body, edges) = box_corner();
     let own_corner = fillet_g2(&body, &edges, 5.0).unwrap();

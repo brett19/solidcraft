@@ -276,7 +276,6 @@ fn blend_one_edge(body: &Body, p: Vec3, r: f64, round: bool) -> Result<Body> {
 /// one after the other, the body is each alone less the corner the two take together (volumes
 /// integrated over the swept corners).
 #[test]
-#[ignore = "scx gap: ScxRefuses — on scx 235922e35 scx_blend refuses the R2 fillet of the #851 part's top front edge after its arc top edge is filleted R2 (geom_past_face: a rail end of the round lies past the far end of the end face's other edge; the edge continues tangentially into the edge at (40.581, -21.000, 9.414), not blended with it); repro issue_851_fillet_arc_then_front"]
 fn blend_the_arc_top_edge_and_the_top_front_edge() {
     let body = part();
     let before = planned_volume(&body);

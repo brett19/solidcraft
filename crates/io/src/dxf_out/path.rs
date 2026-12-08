@@ -154,9 +154,9 @@ fn parts(path: DxfPath<'_>) -> (&[Seg2], bool) {
 
 /// Check original source geometry, style and budget before recognition or wire rounding.
 pub fn admit_path(path: DxfPath<'_>, style: DxfPathStyle) -> Result<()> {
-    let style = style.kernel()?;
+    style.kernel()?;
     let segs = scx_segs(parts(path).0)?;
-    geometry::admit_path(geometry::PlanarPath::Open(&segs), style).map_err(refusal)
+    geometry::admit_path(geometry::PlanarPath::Open(&segs)).map_err(refusal)
 }
 
 /// Convert a bounded path without dropping, reordering or modifying its pieces, except that the

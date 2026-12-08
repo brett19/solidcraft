@@ -146,7 +146,6 @@ fn notched_half_ring_rounded(major: f64) -> Body {
 /// from (c, 0) round to T, S = r² θ / 2 − c ρ / 2 − ρ² (π/2 + θ) / 2 = 0.00063462 mm². So
 /// the Ø1000 body is 400 a more than the Ø200 one.
 #[test]
-#[ignore = "scx gap: ScxRefuses — fillet (blend_via_setback, row BL14g): a mitre-turn corner at the vertex"]
 fn a_small_round_on_a_large_thin_ring_is_not_refused_as_crossed() {
     use std::f64::consts::{FRAC_PI_2, PI};
     let (r, rho) = (0.5f64, 0.05f64);

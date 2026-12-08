@@ -2924,7 +2924,6 @@ fn a_hole_open_along_the_thread_is_not_filled_in() {
 /// 1.082532 P (ISO 724), and cuts the thread there, with no warning. It was refused as though the
 /// face move had missed the bore.
 #[test]
-#[ignore = "scx bug: the thread's Cut gives a body whose face 55, a thread flank (procedural sweep), scx_tess gives no triangles (scx 0b747d470; repro thread_counterbore_cut)"]
 fn a_thread_below_a_counterbore_in_a_part_with_a_rounded_rim_sets_its_bore_to_size() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"radius": 20, "height": 30, "body_name": "Part"}));

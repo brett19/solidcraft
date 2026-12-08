@@ -2229,7 +2229,6 @@ fn trays_of_its_own_sheet_metal_convert_back() {
 /// its cylinder between the slots are all bent, and the slots come back as cut-outs across it.
 /// The tray is read back from STEP, so Recognize reads it (#6748).
 #[test]
-#[ignore = "scx gap: scx_planar::boolean_chorded at the body's resolution refuses the flat of a bend split by slots (tear, one piece picked; 233 s): 'planar boolean: a meet or a point test is undecided' (scx 235922e35; repro planar_undecided_sheet_cuts)"]
 fn a_bend_split_by_slots_across_it_converts_as_one_bend() {
     // Two slots across the long bend at y = 0, one across the short bend at x = 120, from the
     // base into the walls of the unfolded tray.
