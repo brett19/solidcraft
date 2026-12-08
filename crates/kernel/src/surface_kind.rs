@@ -1119,18 +1119,20 @@ mod tests {
         assert!(common_axis(&[(&left, 99)]).is_err());
     }
 
-    /// A tube's land (a plane square to its axis) cut by a plane through the axis: scx sections
-    /// only surfaces of revolution, so the land is refused by name; `axial_face_section` still
-    /// leaves planes to its caller, and a plane through the land's own plane gives none.
+    /// A tube's land (a plane square to its axis) cut by a plane through the axis:
+    /// `axial_face_section` leaves planes to its caller, `revolved_face_section` cuts the land
+    /// along the line the two planes share (its contract since planes were taken, 511ab09792),
+    /// and a plane through the land's own plane gives none.
     #[test]
-    fn a_plane_face_square_to_the_axis_is_refused() {
+    fn a_plane_face_square_to_the_axis_is_cut_along_the_shared_line() {
         let (left, _) = v_tubes(0.0);
         let land = (0..left.face_count())
             .find(|&f| matches!(face_surface(&left, f), Some(FaceSurface::Plane { point, normal }) if (point.dot(normal.vec()).abs() - 1.0).abs() < 1e-9))
             .unwrap();
         let plane = solidcraft_values::Plane::XY;
         assert!(axial_face_section(&left, land, &plane).unwrap().is_none());
-        assert!(revolved_face_section(&left, land, &plane).is_err());
+        let cut = revolved_face_section(&left, land, &plane).unwrap();
+        assert!(cut.as_ref().is_some_and(|pieces| !pieces.is_empty()), "{cut:?}");
         let along = solidcraft_values::Plane { origin: Vec3::new(-1.0, 0.0, 0.0), x: Vec3::new(0.0, 1.0, 0.0), y: Vec3::new(0.0, 0.0, 1.0) };
         assert!(revolved_face_section(&left, land, &along).unwrap().is_none());
     }
