@@ -25,5 +25,13 @@ pub fn dome(b: &Body, face: usize, height: f64, shape: DomeShape, reverse: bool)
         scx_local::LocalError::Refused(scx_local::LocalRefusal::Dome(refusal)) => KernelError::Dome(refusal),
         e => KernelError::Failed(format!("dome: {e}")),
     }))?;
-    Ok(Body::held(made(done.body, &done.changes, &[b.scx_held()?])?))
+    let domed = Body::held(made(done.body, &done.changes, &[b.scx_held()?])?);
+    // Every face kept keeps its construction source; the dome, reshaped, is no longer what
+    // its face's source describes (a plane), so it has none.
+    let sources = domed.history().map(|h| {
+        let carried = crate::history::BodyHistory::face_sources(h, &[b]);
+        let kept = h.faces.iter().map(|f| f.change == crate::history::Change::Kept);
+        std::sync::Arc::new(carried.into_iter().zip(kept).map(|(s, k)| s.filter(|_| k)).collect())
+    });
+    Ok(domed.with_face_sources(sources))
 }
