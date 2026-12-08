@@ -1229,7 +1229,6 @@ mod tests {
     /// has no edge to extend past; the split takes the sphere as it is (before the port to scx, the old
     /// kernel refused it with status 1001, and Extrude To a sphere fell back to its old trim).
     #[test]
-    #[ignore = "scx gap: SplitBySurface — scx_boolean::split takes a plane only (a sphere face extended)"]
     fn a_cylinder_through_a_sphere_splits_by_its_face_into_core_and_ends() {
         let rod = cylinder(Vec3::new(0.0, 0.0, -30.0), Vec3::Z, 5.0, 60.0).unwrap();
         let ball = crate::sphere(Vec3::ZERO, 15.0).unwrap();
@@ -1259,7 +1258,7 @@ mod tests {
     /// [1, 2]. Both splits were refused (#23158): "the split tool's surface: not supported yet:
     /// a blend's label".
     #[test]
-    #[ignore = "scx gap: SplitBySurface — scx_boolean::split takes a plane only (the round is an exact torus)"]
+    #[ignore = "open question: scx_boolean::split by the round's torus extended cuts the tube where the whole torus crosses it, 3 parts (25.04 below, 986.6 inside, 1061.8 above); solidcore took the round's half and made 2 (scx eef7f0719, split now wired)"]
     fn a_tube_splits_by_a_round_on_a_cylinder_rim_and_by_the_round_of_its_shell() {
         let pi = std::f64::consts::PI;
         let disc = cylinder(Vec3::ZERO, Vec3::Z, 20.0, 20.0).unwrap();
@@ -1298,7 +1297,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx gap: SplitBySurface — scx_boolean::split takes a plane only (a cylinder face extended)"]
     fn split_body_by_plane_and_by_a_face() {
         let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
         let pl = Plane::new(Vec3::new(4.0, 0.0, 0.0), Vec3::Y, Vec3::Z).unwrap();
