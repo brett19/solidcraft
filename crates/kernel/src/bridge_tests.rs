@@ -448,3 +448,23 @@ fn a_blend_between_offset_tubes_reads_stations_on_the_walls_seams() {
         assert!(gap < 1e-3, "{orders:?}: {gap}");
     }
 }
+
+/// #764's stitched blend: two boxes, a blend sheet from an edge of one to an edge of the other,
+/// sewn to both. Each sewn edge is a box edge already shared by two faces, so the sewn body has
+/// three faces on it (non-manifold), which scx_stitch does not build yet (`EdgePending::Radial`).
+/// The repro dump holds the two boxes and the unsewn blend sheet.
+#[test]
+#[ignore = "scx gap: scx_stitch::stitch of two boxes and a blend sheet on their edges waits on radial (an edge of three faces; EdgePending::Radial, not built yet) (scx eef7f0719; repro stitch_blend_sheet_to_box_edges)"]
+fn a_blend_stitched_to_two_boxes_edges_is_one_body() {
+    let a = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 10.0, 10.0)).unwrap();
+    let b = crate::box_solid(Vec3::new(0.0, 20.0, 5.0), Vec3::new(40.0, 30.0, 15.0)).unwrap();
+    let orders = [Continuity::G2, Continuity::G1];
+    let (pa, pb) = ([Vec3::new(20.0, 10.0, 10.0)], [Vec3::new(20.0, 20.0, 15.0)]);
+    let (sheet, _) = blend_between(&a, &pa, &b, &pb, orders, [0.5, 0.0], None, None, 41, false).unwrap();
+    let case = "stitch_blend_sheet_to_box_edges";
+    crate::test_repro::dump(case, &[("box_a", &a), ("box_b", &b), ("blend_sheet", &sheet)]);
+    let sewn = crate::stitch(&[&a, &b, &sheet], 1e-6);
+    crate::test_repro::note(case, &format!("scx_stitch::stitch([box_a, box_b, blend_sheet], Want::Closed): {:?}", sewn.as_ref().map(|s| s.face_count())));
+    let sewn = sewn.unwrap();
+    assert_eq!(sewn.face_count(), 13);
+}

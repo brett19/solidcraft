@@ -1,5 +1,5 @@
 //! Qualify one refined free-edge collapse against the original native charts.
-use super::{Definition, FittedSource, convert_source, stitched_roots};
+use super::{Definition, FittedSource, convert_source, passes_check, stitched_roots};
 use crate::{DocError, Result, kernel};
 use solidcraft_geom::Vec3Geom;
 use solidcraft_geom::subdivision::hierarchy::BoundaryCollapse;
@@ -77,13 +77,13 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
     }
     let original = kernel::stitch(&source.sheets.iter().collect::<Vec<_>>(), 1e-7)?;
     let original_owners = stitched_roots(&original, &source.sheets, owners)?;
-    if !original.is_surface() || original.shell_count() != 1 || !kernel::validity(&original).ok() {
+    if !original.is_surface() || original.shell_count() != 1 || !passes_check(&original) {
         return Err(invalid("refined Collapse requires one valid open native skin"));
     }
     *source.sheets.get_mut(operand).ok_or_else(|| invalid("missing Collapse sheet slot"))? = triangle;
     let body = kernel::stitch(&source.sheets.iter().collect::<Vec<_>>(), 1e-7)?;
     let face_owners = stitched_roots(&body, &source.sheets, owners)?;
-    if !body.is_surface() || body.shell_count() != 1 || !kernel::validity(&body).ok() || face_owners.len() != original_owners.len() {
+    if !body.is_surface() || body.shell_count() != 1 || !passes_check(&body) || face_owners.len() != original_owners.len() {
         return Err(invalid("refined Collapse did not retain one valid open native skin"));
     }
     let expected: BTreeSet<_> = original_owners.iter().copied().collect();

@@ -818,37 +818,45 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
     let set_back: Vec<(Vec3, f64)> = corners.iter().copied().zip(distance).collect();
     setbacks_reach(body, edges, radius, &set_back)?;
     let open = crate::scx::ops::blend::fillet_setback_open(body, edges, radius, &set_back, curvature)?;
-    let mut patches = Vec::with_capacity(open.holes.len());
+    // scx's patch is the sheet with the hole closed, its ids kept: each hole is patched in the
+    // body the last left, and the last is the closed solid.
+    let mut solid = open.sheet.clone();
+    let mut over_sheet: Option<crate::history::History> = None;
     for hole in &open.holes {
-        // scx's patch is the sheet with the hole closed: its new face alone is sewn below.
-        let (closed, _) = crate::corner_g2::corner_patch(&open.sheet, hole, radius)?;
-        patches.push(crate::fill::patch_alone(&open.sheet, &closed)?);
+        let mut at = Vec::with_capacity(hole.len());
+        for (e, forward) in hole {
+            let id = open.sheet.edge_id(*e)?;
+            let now = solid.edge_index(id).ok_or_else(|| KernelError::Failed("fillet: a G2 corner's edge is gone from the patched sheet".into()))?;
+            at.push((now, *forward));
+        }
+        let (next, _) = crate::corner_g2::corner_patch(&solid, &at, radius)?;
+        let step = next.history().ok_or_else(|| KernelError::Failed("fillet: the G2 corner patch has no history".into()))?.clone();
+        over_sheet = Some(match over_sheet {
+            None => step,
+            Some(before) => step.substituted(0, &before)?,
+        });
+        solid = next;
     }
-    let mut parts: Vec<&Body> = vec![&open.sheet];
-    parts.extend(patches.iter());
-    let sewn = crate::stitch(&parts, 0.0)?;
-    let open_shells = sewn.validity();
+    let open_shells = solid.validity();
     if !open_shells.is_empty() {
         return Err(KernelError::Failed(format!("fillet: the G2 corners do not close the body: {}", open_shells.join("; "))));
     }
-    let history = corner_history(&sewn, body, &open.sheet, &patches);
-    closed(body, sewn.with_checked_history(history, &[(body.face_count(), body.edge_count())]))
+    let history = over_sheet.and_then(|h| corner_history(h, &solid, body, &open.sheet));
+    closed(body, solid.with_checked_history(history, &[(body.face_count(), body.edge_count())]))
 }
 
-/// The history of the sewn G2-cornered fillet over `[body]`: the sewing's history (over the
-/// sheet and the patches) carried through the sheet's (over the body); each patch face made from
-/// the edges whose rounds meet at its corner, as scx's own corner patch is, each of its edges
-/// the sheet's.
-fn corner_history(sewn: &Body, body: &Body, sheet: &Body, patches: &[Body]) -> Option<crate::history::History> {
+/// The history of the G2-cornered fillet over `[body]`: the patching's history (`over_sheet`,
+/// over the sheet) carried through the sheet's (over the body); each patch face made from the
+/// edges whose rounds meet at its corner (those of the sheet's faces around it), as scx's own
+/// corner patch is.
+fn corner_history(over_sheet: crate::history::History, solid: &Body, body: &Body, sheet: &Body) -> Option<crate::history::History> {
     use crate::history::{EdgeOrigin, FaceOrigin};
-    let outer = sewn.history()?.clone();
     let inner = sheet.history()?;
-    let mut parts = vec![inner.clone()];
-    for patch in patches {
-        let own = patch.history()?;
-        // The patch's face comes from the rounded edges the sheet's faces beside it come from.
+    let mut h = over_sheet;
+    let patches: Vec<usize> = (0..h.faces.len()).filter(|i| h.faces.get(*i).is_some_and(|f| f.change == crate::history::Change::Generated)).collect();
+    for fi in patches {
         let mut origins: BTreeSet<FaceOrigin> = BTreeSet::new();
-        for e in &own.edges {
+        for e in h.edges.iter().filter(|e| e.faces.contains(&fi)) {
             for o in &e.origins {
                 let EdgeOrigin::Edge { edge, .. } = o else { continue };
                 for f in inner.edges.get(*edge).map(|x| x.faces.as_slice()).unwrap_or_default() {
@@ -857,14 +865,12 @@ fn corner_history(sewn: &Body, body: &Body, sheet: &Body, patches: &[Body]) -> O
                 }
             }
         }
-        let mut h = own.clone().substituted(0, inner).ok()?;
-        for f in &mut h.faces {
-            *f = crate::history::FaceProv { origins: origins.iter().copied().collect(), change: crate::history::Change::Generated };
+        if let Some(slot) = h.faces.get_mut(fi) {
+            slot.origins = origins.into_iter().collect();
         }
-        parts.push(h);
     }
-    let h = outer.over(&parts.iter().collect::<Vec<_>>()).ok()?;
-    h.check_counts((sewn.face_count(), sewn.edge_count()), &[(body.face_count(), body.edge_count())]).ok()?;
+    let h = h.substituted(0, inner).ok()?;
+    h.check_counts((solid.face_count(), solid.edge_count()), &[(body.face_count(), body.edge_count())]).ok()?;
     Some(h)
 }
 

@@ -1711,8 +1711,12 @@ fn a_batch_that_leaves_a_feature_failing_is_an_error_that_names_it() {
         assert_eq!(r["result"]["isError"], true, "{r}");
         let content = r["result"]["content"].as_array().unwrap();
         let first = content[0]["text"].as_str().unwrap().to_string();
+        // scx names the largest wall that fits (WallTooThin), so the refusal says the 30 mm wall does
+        // not fit and offers one that builds (4.75 mm: the 10 mm wide box holds walls under 5 mm).
         assert!(
-            first.starts_with("features fail after this batch that did not fail before it: Hollow (invalid input: shell: the wall is too thick"),
+            first.starts_with(
+                "features fail after this batch that did not fail before it: Hollow (invalid input: shell: a wall of 30 mm does not fit: it leaves no room inside the body; a wall of 4.75 mm builds"
+            ),
             "{first}"
         );
         let body: Value = serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap();
@@ -1736,7 +1740,7 @@ fn a_batch_that_leaves_a_feature_failing_is_an_error_that_names_it() {
     // Kept as built: the shell fails and the box is whole.
     assert!(rel(volume(&mut s), 1200.0) < 1e-9);
     let d = tool(&mut s, "inspect_design", json!({"measure": false, "sketches": false, "timeline": "summary"}));
-    assert!(d["timeline"][1]["error"].as_str().is_some_and(|e| e.contains("too thick")), "{d}");
+    assert!(d["timeline"][1]["error"].as_str().is_some_and(|e| e.contains("does not fit")), "{d}");
     // The shell failed before the next batch, which changes nothing it needs: no error.
     let r = raw_tool(&mut s, "batch", json!({"commands": [{"command": "solid.sphere", "params": {"radius": 2, "center": [50, 0, 0]}}]}));
     assert_ne!(r["result"]["isError"], true, "{r}");
@@ -1789,7 +1793,7 @@ fn a_batch_that_opens_a_design_with_a_failing_feature_names_nothing() {
     let body: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert!(body["ok"] == true && body.get("failing").is_none(), "{body}");
     let d = tool(&mut s, "inspect_design", json!({"measure": false, "sketches": false, "timeline": "summary"}));
-    assert!(d["timeline"][1]["error"].as_str().is_some_and(|e| e.contains("too thick")), "the opened shell fails: {d}");
+    assert!(d["timeline"][1]["error"].as_str().is_some_and(|e| e.contains("a wall of 30 mm does not fit")), "the opened shell fails: {d}");
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -3510,7 +3514,7 @@ fn compact_reply_counts_repeated_mesh_warnings() {
 }
 
 /// #18831: with `verbose: false`, a batch that adds parameters, builds a part and exports it
-/// replies with each step's new values and the export's warnings counted, and a script written
+/// replies with each step's new values and the export's size, and a script written
 /// to a file is not repeated in the reply; with `verbose: true` everything stays.
 #[test]
 fn compact_batch_reply_of_parameters_export_and_script() {
@@ -3542,14 +3546,13 @@ fn compact_batch_reply_of_parameters_export_and_script() {
     assert_eq!(full["results"][0]["display_value"], json!(20.0), "{full}");
     assert_eq!(r["results"][0], json!({"name": "R", "unit": "mm", "value": 20.0}), "{r}");
     assert!(r["results"][2].get("warning").is_none() && full["results"][2]["warning"].is_null(), "a null warning is left out: {r}");
-    // The rounded hole rims leave three faces whose shaping stopped at a bound: one line in the
-    // compact reply.
+    // scx meshes every face of the part, rounded rims too, within the tolerance: the export
+    // warns of nothing (the old mesher stopped at a bound on three faces). Repeated warnings
+    // made one line are checked in mesh_warnings' tests.
     let export = &r["results"][7];
-    let n = full["results"][7]["warnings"].as_array().map_or(0, Vec::len);
-    assert!(n >= 2, "the part should give the export several warnings: {full}");
-    assert_eq!(export["warning_count"], json!(n), "{r}");
-    assert_eq!(export["warnings"].as_array().map(Vec::len), Some(1), "{r}");
-    assert!(export["warnings"][0].as_str().is_some_and(|w| w.starts_with(&format!("{n} faces "))), "{r}");
+    assert!(full["results"][7].get("warnings").is_none(), "{full}");
+    assert!(export.get("warnings").is_none() && export.get("warning_count").is_none(), "{r}");
+    assert!(export["bytes"].as_u64().is_some_and(|b| b > 0), "{r}");
     let exported = &r["results"][8];
     assert!(full["results"][8]["script"].is_object(), "{full}");
     assert!(exported.get("script").is_none(), "{r}");

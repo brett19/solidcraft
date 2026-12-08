@@ -12,9 +12,10 @@ fn qualify_refined_thicken(body: &Body) -> Result<()> {
     if body.is_surface() || body.is_mesh() {
         return Err(DocError::Invalid("Thicken did not produce a closed solid from the refined Form".into()));
     }
-    match kernel::validity(body).check {
-        Ok(()) => Ok(()),
-        Err(error) => Err(DocError::Invalid(format!("Thicken produced an invalid solid from the refined Form ({error})"))),
+    // The check as evaluation rules it: definite findings fail, undecided ones pass with a warning.
+    match kernel::failing_check(body)? {
+        None => Ok(()),
+        Some(failure) => Err(DocError::Invalid(format!("Thicken produced an invalid solid from the refined Form ({failure})"))),
     }
 }
 

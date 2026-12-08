@@ -50,7 +50,8 @@ fn check_kept(result: &Body, input: &Body) {
     let (rf, inf) = (result.faces(1e-3).unwrap(), input.faces(1e-3).unwrap());
     for (f, p) in rf.iter().zip(&h.faces) {
         if let (Change::Kept, [FaceOrigin::Face { operand: 0, face }]) = (p.change, p.origins.as_slice()) {
-            assert!(f.centroid.dist(inf[*face].centroid) < 1e-6, "face {}", f.index);
+            // Centres of meshes at 1e-3, which scx makes to suit each body: within that, not 1e-6.
+            assert!(f.centroid.dist(inf[*face].centroid) < 1e-3, "face {}: {:?} from {:?}", f.index, f.centroid, inf[*face].centroid);
         }
     }
     let (re, ie) = (result.edges(1e-3).unwrap(), input.edges(1e-3).unwrap());
@@ -123,9 +124,9 @@ fn emboss_reports_kept_trimmed_and_profile_faces() {
 }
 
 /// #25861: a dome replaces only the picked face, so every other face of the body is reported as
-/// kept from its original face index and the new cap face is generated.
+/// kept from its original face index and the cap is the picked face, modified or split.
 #[test]
-fn dome_reports_kept_and_generated_faces() {
+fn dome_reports_kept_and_modified_faces() {
     let cyl = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 13.0, 14.0).unwrap();
     let bottom = cyl.faces(1e-3).unwrap().iter().find(|f| f.centroid.z.abs() < 1e-6).unwrap().index;
     let domed_cyl =
@@ -133,13 +134,18 @@ fn dome_reports_kept_and_generated_faces() {
     check_kept(&domed_cyl, &cyl);
     let h = domed_cyl.history().unwrap();
     assert_eq!(h.faces.iter().filter(|f| f.change == Change::Kept).count(), cyl.face_count() - 1);
-    assert_eq!(h.faces.iter().filter(|f| f.change == Change::Generated && f.origins.is_empty()).count(), 1);
+    // scx's dome reshapes the picked face: the dome is that face Modified, or Split into the
+    // pieces of a cap on a rectangle (solidcore made it new).
+    let dome_of = |f: &solidcraft_kernel::history::FaceProv, picked: usize| {
+        matches!(f.change, Change::Modified | Change::Split) && f.origins == [FaceOrigin::Face { operand: 0, face: picked }]
+    };
+    assert_eq!(h.faces.iter().filter(|f| dome_of(f, bottom)).count(), 1, "{:?}", h.faces);
     let cyl_sources = cyl.face_sources().unwrap();
     let domed_cyl_sources = domed_cyl.face_sources().unwrap();
     for (prov, src) in h.faces.iter().zip(domed_cyl_sources) {
         match (prov.change, prov.origins.as_slice()) {
             (Change::Kept, [FaceOrigin::Face { operand: 0, face }]) => assert_eq!(src, &cyl_sources[*face]),
-            (Change::Generated, []) => assert!(src.is_none()),
+            (Change::Modified | Change::Split, [FaceOrigin::Face { operand: 0, face }]) => assert!(*face == bottom && src.is_none()),
             other => panic!("unexpected dome face provenance: {other:?}"),
         }
     }
@@ -152,13 +158,13 @@ fn dome_reports_kept_and_generated_faces() {
     check_kept(&domed_box, &bx);
     let hb = domed_box.history().unwrap();
     assert_eq!(hb.faces.iter().filter(|f| f.change == Change::Kept).count(), bx.face_count() - 1);
-    assert!(hb.faces.iter().any(|f| f.change == Change::Generated && f.origins.is_empty()));
+    assert!(hb.faces.iter().any(|f| dome_of(f, box_bottom)), "{:?}", hb.faces);
     let box_sources = bx.face_sources().unwrap();
     let domed_box_sources = domed_box.face_sources().unwrap();
     for (prov, src) in hb.faces.iter().zip(domed_box_sources) {
         match (prov.change, prov.origins.as_slice()) {
             (Change::Kept, [FaceOrigin::Face { operand: 0, face }]) => assert_eq!(src, &box_sources[*face]),
-            (Change::Generated, []) => assert!(src.is_none()),
+            (Change::Modified | Change::Split, [FaceOrigin::Face { operand: 0, face }]) => assert!(*face == box_bottom && src.is_none()),
             other => panic!("unexpected dome face provenance: {other:?}"),
         }
     }

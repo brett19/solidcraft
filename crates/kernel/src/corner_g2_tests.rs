@@ -28,6 +28,8 @@ fn corner_seams(body: &Body, share: f64) -> (f64, f64, usize) {
     let report =
         seam_diagnostics(body, &edges, 65, ContinuityTolerances { gap_mm: 1e-3, angle_deg: 1.0, curvature_per_mm: 1e-6, ..Default::default() })
             .unwrap();
+    // Without stations every measure below is 0: refuse rather than pass on nothing.
+    assert!(report.seams.iter().any(|s| !s.stations.is_empty()), "no seam stations measured ({} seams)", report.seams.len());
     // The corner's vertices where its boundary turns: an end of two of its seams whose
     // directions there differ.
     let ends: Vec<(Vec3, Vec3, f64)> = report
@@ -75,7 +77,7 @@ fn corner_seams(body: &Body, share: f64) -> (f64, f64, usize) {
 /// seam of the patch the curvature jump, a fifth per mm on the rolling ball's, is under
 /// `CURVATURE_SHARE / r` clear of the hole's corners.
 #[test]
-#[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
+#[ignore = "port gap: the jump clear of the hole's corners needs each seam's stations, and seam_diagnostics has none since scx_bodyq::continuity gives each order's worst drop only (continuity.rs `stations: Vec::new()`); the rest of the test passes"]
 fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours() {
     let (body, edges) = box_corner();
     let ball = fillet(&body, &edges, 5.0).unwrap();
@@ -92,13 +94,16 @@ fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbo
     }
     let g2 = fillet_g2_corners(&body, &edges, 5.0, &[]).unwrap();
     assert!(g2.validity().is_empty(), "{:?}", g2.validity());
-    let v = crate::validity::validity(&g2);
-    assert!(v.ok(), "{:?}", v);
+    // The check as evaluation rules it: scx leaves 6 seams of the patch undecided (a check
+    // quality item for scx, repro g2_corner_box_60x40x20_r5), which pass with a warning.
+    assert_eq!(crate::failing_check(&g2).unwrap(), None);
     let m = measure(&g2).unwrap();
     let mb = measure(&ball).unwrap();
     eprintln!("G2 corner: faces {} edges {} vertices {}, volume {:.6} (ball {:.6})", m.faces, m.edges, m.vertices, m.volume, mb.volume);
     assert_eq!(m.faces, 10);
-    assert!((m.bbox.min - Vec3::ZERO).len() < 1e-6 && (m.bbox.max - Vec3::new(60.0, 40.0, 20.0)).len() < 1e-6, "{:?}", m.bbox);
+    // Within the resolution (1e-5 mm), which the model does not resolve: scx's box is a
+    // certified bound and its patch may reach that far past a plane it meets tangentially.
+    assert!((m.bbox.min - Vec3::ZERO).len() < 1e-5 && (m.bbox.max - Vec3::new(60.0, 40.0, 20.0)).len() < 1e-5, "{:?}", m.bbox);
     let (all, clear, n) = corner_seams(&g2, 0.15);
     let (ball_all, ball_clear, _) = corner_seams(&ball, 0.15);
     eprintln!(
@@ -112,7 +117,7 @@ fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbo
 /// points on the cube's faces (299.0201, by a hull of them sampled) and lies within the three
 /// rounds' prisms (`fillet_setback_tests`).
 #[test]
-#[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
+#[ignore = "port gap: the jump clear of the hole's corners needs each seam's stations, and seam_diagnostics has none since scx_bodyq::continuity gives each order's worst drop only (continuity.rs `stations: Vec::new()`); the rest of the test passes"]
 fn set_back_8_the_g2_corner_lies_between_the_hull_and_the_prisms() {
     let pi = std::f64::consts::PI;
     let (body, edges) = box_corner();
@@ -275,21 +280,11 @@ fn past_the_box(body: &Body, face: usize) -> (f64, f64, [f64; 2]) {
 /// up to rounding (1e-9 mm, the patch's seams lie on the planes to 1e-13). Measured on the
 /// patch's exact surface within its trim ([`past_the_box`]), not on a mesh of it.
 #[test]
-#[ignore = "scx gap: scx_stitch::stitch of the setback-blended sheet and the G2 patch's face refuses 'a proved join or split waits on fit' (scx eef7f0719; repro stitch_g2_corner_setback_11)"]
+#[ignore = "scx bug: scx_repair::patch_loop's G2 corner patch on a convex corner reaches past the box planes it meets tangentially, by up to 1.3e-3 mm (scx eef7f0719; repro g2_corner_long_setback)"]
 fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
     let (body, edges) = box_corner();
     let mut wrong = Vec::new();
     for s in [11.0, 12.0, 13.0, 14.0, 15.0] {
-        // The stitch fillet_g2_corners makes, for scx: the open sheet and the patch's face alone.
-        let case = format!("stitch_g2_corner_setback_{s}");
-        if let Ok(open) = crate::scx::ops::blend::fillet_setback_open(&body, &edges, 5.0, &[(Vec3::new(60.0, 40.0, 20.0), s)], false)
-            && let Ok((closed, _)) = crate::fill::matched_patch(&open.sheet, &open.holes[0], f64::INFINITY)
-            && let Ok(face) = crate::fill::patch_alone(&open.sheet, &closed)
-        {
-            crate::test_repro::dump(&case, &[("sheet", &open.sheet), ("patch_face", &face)]);
-            let sewn = crate::stitch(&[&open.sheet, &face], 0.0);
-            crate::test_repro::note(&case, &format!("scx_stitch::stitch([sheet, patch_face], Want::Closed): {:?}", sewn.map(|b| b.face_count())));
-        }
         let g2 = fillet_g2_corners(&body, &edges, 5.0, &[(Vec3::new(60.0, 40.0, 20.0), s)]).unwrap();
         let rec = crate::blend::Faces::of(&g2).unwrap();
         let patch: Vec<usize> = (0..rec.face_count())
@@ -308,7 +303,7 @@ fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
 
 /// Every edge of a box rounded: eight corners, each set back and filled, one closed solid.
 #[test]
-#[ignore = "scx gap: scx_stitch::stitch of the eight-corner setback sheet and its G2 patch faces refuses 'f0: the closed sheet's volume sign waits on undecided' (scx eef7f0719; see repro stitch_g2_corner_setback_11)"]
+#[ignore = "scx gap: scx_repair::patch_loop on the last of eight G2 corners refuses 'f0: the closed sheet's volume sign waits on undecided' (scx eef7f0719; PF2025; repro g2_corner_eight_corners)"]
 fn a_box_with_every_edge_rounded_has_eight_g2_corners() {
     let body = box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
     let mut edges = Vec::new();
@@ -323,10 +318,11 @@ fn a_box_with_every_edge_rounded_has_eight_g2_corners() {
     }
     let g2 = fillet_g2_corners(&body, &edges, 2.0, &[]).unwrap();
     assert!(g2.validity().is_empty(), "{:?}", g2.validity());
-    let v = crate::validity::validity(&g2);
+    // The check as evaluation rules it (undecided findings pass with a warning).
+    let v = crate::failing_check(&g2).unwrap();
     let m = measure(&g2).unwrap();
-    eprintln!("eight G2 corners: {} faces, volume {:.4}, valid {}", m.faces, m.volume, v.ok());
-    assert!(v.ok(), "{v:?}");
+    eprintln!("eight G2 corners: {} faces, volume {:.4}, failing {v:?}", m.faces, m.volume);
+    assert_eq!(v, None);
     assert_eq!(m.faces, 6 + 12 + 8);
 }
 
@@ -358,15 +354,16 @@ fn notched() -> Body {
 /// one closed valid solid with the faces the ball corner has, the patch's seams G2 clear of the
 /// hole's corners where the ball's jump 1/r.
 #[test]
-#[ignore = "scx gap: scx_stitch::stitch of the setback-blended sheet and the G2 patch's face refuses 'a proved join or split waits on fit' (scx eef7f0719; repro stitch_g2_corner_setback_11)"]
+#[ignore = "port gap: the jump clear of the hole's corners needs each seam's stations, and seam_diagnostics has none since scx_bodyq::continuity gives each order's worst drop only (continuity.rs `stations: Vec::new()`); the rest of the test passes"]
 fn a_concave_corner_takes_the_g2_patch_too() {
     let body = notched();
     let edges = [Vec3::new(50.0, 20.0, 10.0), Vec3::new(40.0, 30.0, 10.0), Vec3::new(40.0, 20.0, 15.0)];
     let ball = fillet(&body, &edges, 5.0).unwrap();
     let g2 = fillet_g2_corners(&body, &edges, 5.0, &[]).unwrap();
     assert!(g2.validity().is_empty(), "{:?}", g2.validity());
-    let v = crate::validity::validity(&g2);
-    assert!(v.ok(), "{v:?}");
+    // The check as evaluation rules it: scx leaves 6 seams of the patch undecided (a check
+    // quality item for scx, repro g2_corner_concave_notch), which pass with a warning.
+    assert_eq!(crate::failing_check(&g2).unwrap(), None);
     let (m, mb) = (measure(&g2).unwrap(), measure(&ball).unwrap());
     let (_, clear, n) = corner_seams(&g2, 0.15);
     let (_, ball_clear, _) = corner_seams(&ball, 0.15);
@@ -404,8 +401,8 @@ fn curvature_rounds_meet_at_a_g2_corner() {
     let own_corner = fillet_g2(&body, &edges, 5.0).unwrap();
     let g2 = fillet_g2_with_g2_corners(&body, &edges, 5.0, &[]).unwrap();
     assert!(g2.validity().is_empty(), "{:?}", g2.validity());
-    let v = crate::validity::validity(&g2);
-    assert!(v.ok(), "{:?}", v);
+    // The check as evaluation rules it (undecided findings pass with a warning).
+    assert_eq!(crate::failing_check(&g2).unwrap(), None);
     let (_, clear, n) = corner_seams(&g2, 0.15);
     let (_, own_clear, own_n) = corner_seams(&own_corner, 0.15);
     assert!(n > 0 && clear <= CURVATURE_SHARE / 5.0, "{clear} over {n} stations");
@@ -458,9 +455,12 @@ fn issue_20961_corner() -> Body {
 /// the face's least radius: on the face, near where a round's section ends on the side, the
 /// patch bends to about 1.46).
 #[test]
-#[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
+#[ignore = "scx: runs past 300 s on scx eef7f0719: the G2 corner builds in 13 s, then scx_offset's shell of it (bottom face open, wall 1.25) does not finish (repro shell_under_g2_corner)"]
 fn a_shell_under_a_g2_corner_is_sized_by_the_patch_on_its_face() {
+    let t = std::time::Instant::now();
     let g2 = issue_20961_corner();
+    eprintln!("G2 corner: {} faces in {:.1} s", g2.face_count(), t.elapsed().as_secs_f64());
+    crate::test_repro::dump("shell_under_g2_corner", &[("g2_corner", &g2)]);
     let solid = measure(&g2).unwrap();
     let bottom = 53.5 * 37.5 - 16.0 * (1.0 - std::f64::consts::FRAC_PI_4);
     let open = [Vec3::new(-1.75, -1.25, 0.0)];

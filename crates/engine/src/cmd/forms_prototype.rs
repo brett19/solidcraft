@@ -3539,7 +3539,7 @@ mod tests {
         reopened.refresh();
         let st = reopened.model.state();
         assert_eq!(st.bodies.len(), 2);
-        assert!(st.bodies.iter().all(|body| body.body.is_surface() && crate::doc::kernel::validity(&body.body).ok()));
+        assert!(st.bodies.iter().all(|body| body.body.is_surface() && crate::doc::kernel::failing_check(&body.body).is_ok_and(|f| f.is_none())));
         for (id, count) in [(first, 8), (second, 20)] {
             let FeatureKind::Form { definition, tolerance, .. } = &reopened.doc.feature(id).unwrap().kind else { panic!("saved Form part") };
             assert_eq!(tolerance.as_str(), "0.05 mm");

@@ -913,9 +913,9 @@ impl Form {
         if report.solid || !body.is_surface() || report.patch_roots.iter().copied().collect::<BTreeSet<_>>() != owners {
             return Err(error("removing the quad cap did not leave the expected open Form skin"));
         }
-        let validity = crate::doc::kernel::validity(&body);
-        if !validity.ok() {
-            return Err(error(format!("the uncapped Form failed native validation: {validity:?}")));
+        // The check as evaluation rules it: definite findings fail, undecided ones pass with a warning.
+        if let Some(failure) = crate::doc::kernel::failing_check(&body).map_err(error)? {
+            return Err(error(format!("the uncapped Form failed native validation: {failure}")));
         }
         let next = candidate.hierarchy.take().ok_or_else(|| error("missing uncapped Form source"))?;
         self.adopt_hierarchy(next, true)

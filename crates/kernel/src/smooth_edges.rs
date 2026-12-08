@@ -323,7 +323,6 @@ mod tests {
     /// corner the kernel leaves open is the blend corner's Setback, whose sections are not split, so
     /// each side is one edge (the N x N patch before it held each side as two).
     #[test]
-    #[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
     fn a_g2_corner_s_side_to_its_round_is_drawn_whole() {
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(20., 20., 20.)).unwrap();
         let picks = [Vec3::new(20., 20., 10.), Vec3::new(20., 10., 20.), Vec3::new(10., 20., 20.)];

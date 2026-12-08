@@ -916,7 +916,12 @@ fn a_rib_under_a_plate_inside_the_mark_leaves_no_seam_under_the_root() {
 /// both picked, against the right plate's one: the walls coincide, so no groove, with both seams.
 #[test]
 fn a_square_end_split_into_coplanar_faces_still_has_no_groove() {
-    let left = plate(&[(-40.0, 0.0), (-40.0, -6.0), (0.0, -6.0), (0.0, -2.0), (0.0, 0.0)]);
+    // scx's extrude makes a straight run of the outline one face, so the end is split at 2 deep.
+    let whole = plate(&[(-40.0, 0.0), (-40.0, -6.0), (0.0, -6.0), (0.0, 0.0)]);
+    let end = facing(&whole, [1.0, 0.0, 0.0]);
+    use solidcraft_geom::prelude::*;
+    let at = Plane::from_normal(Vec3::new(0.0, -2.0, 0.0), Vec3::Y).unwrap();
+    let (left, _) = solidcraft_kernel::split_faces_with_map(&whole, &end, &solidcraft_kernel::SplitTool::Plane(at)).unwrap();
     let right = plate(&[(0.0, 0.0), (0.0, -6.0), (40.0, -6.0), (40.0, 0.0)]);
     let (lf, rf) = (facing(&left, [1.0, 0.0, 0.0]), facing(&right, [-1.0, 0.0, 0.0]));
     assert_eq!((lf.len(), rf.len()), (2, 1), "{lf:?} {rf:?}");
