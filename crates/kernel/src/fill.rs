@@ -300,8 +300,9 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
 }
 
 /// The patch's own faces of `closed` (a body [`patched`] from `body`), as a sheet on `body`'s
-/// edges: what a caller that sews the patch to `body` itself takes (scx's `patch_loop` returns
-/// `body` with its hole closed). Its history is over `[body]`: its faces new, its edges `body`'s.
+/// edges, for the tests that sew a lid to an open sheet (scx's `patch_loop` returns `body` with
+/// its hole closed). Its history is over `[body]`: its faces new, its edges `body`'s.
+#[cfg(test)]
 pub(crate) fn patch_alone(body: &Body, closed: &Body) -> Result<Body> {
     let history = closed.history().ok_or_else(|| KernelError::Failed("the patch has no history".into()))?;
     let kept: Vec<usize> = history

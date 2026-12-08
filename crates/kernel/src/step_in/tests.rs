@@ -1435,7 +1435,7 @@ fn planar_lens(len: f64, width: f64) -> String {
 }
 
 #[test]
-#[ignore = "scx refuses: its check takes the lens's two edges, 1e-5 mm apart at most, as within coincidence (allowed 2e-5 mm); solidcore passed it (#12757) (scx eef7f0719; repro step_planar_lens_sliver)"]
+#[ignore = "scx: by design until PF2031 decides whether heal removes the sliver (its check takes the lens's two edges, 1e-5 mm apart at most, as one edge: EdgesWithinCoincidence) (scx eef7f0719; repro step_planar_lens_sliver)"]
 fn a_sliver_planar_face_passes_the_check() {
     // A lens 0.77 mm long and 1e-5 mm wide (#12757: such a face on an imported part). A plane
     // is unbounded, so the face's parameter box is the reader's to choose: kept to its pcurves,
