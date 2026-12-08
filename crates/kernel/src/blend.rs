@@ -1894,6 +1894,9 @@ mod tests {
     /// contact reaches under 0.05 past x 32.5, where the round stands under 2e-4 off the plate
     /// and the corner's arc drops under 1e-4: what it leaves out past the arc is far under the
     /// tolerance, and its material is its section over the boss's 24 mm.
+    /// Test change: one face from the edge alone, not two: scx bfe147b99 extends the boss's bottom
+    /// face over the end triangle at z -24, as solidcore did (a probe of 5.7 at 45° on this boss:
+    /// the bottom face's origins are [Face 8, Edge 18], 14 faces in all, volume unchanged).
     #[test]
     fn a_concave_round_just_past_its_face_builds() {
         let body = boss_on_rounded_plate();
@@ -1913,10 +1916,10 @@ mod tests {
             let added = m.volume - before.volume;
             assert!(m.shells == 1 && m.volume > last && (24.0 * area - added).abs() < 1e-3, "r {r}: added {added}");
             assert!(m.bbox.min.dist(before.bbox.min) < BOX_SLACK && m.bbox.max.dist(before.bbox.max) < BOX_SLACK, "r {r}: {:?}", m.bbox);
-            // two faces: the chamfer's, whole, and its end where the boss stops at z -24, a triangle
-            // in the plane of the boss's bottom face that scx keeps as its own face from the edge
-            // (solidcore extended the bottom face over it)
-            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 2, "r {r}");
+            // one face from the edge alone: the chamfer's, whole. Its end where the boss stops at
+            // z -24, a triangle in the plane of the boss's bottom face, is the bottom face extended
+            // over it, which lists the edge among its origins as well (as solidcore did)
+            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 1, "r {r}");
             last = m.volume;
         }
     }
@@ -2148,6 +2151,9 @@ mod tests {
     /// contact line on the boss runs the boss's height, and it is one face. (From 14.91 on, the
     /// line from the foot on the plate to the foot on the boss meets the boss before its foot, and
     /// the section is no longer the triangle less the boss's segment.)
+    /// Test change: one face from the edge alone, not two: scx bfe147b99 extends the boss's bottom
+    /// face over the end triangle at z -24, as solidcore did (a probe of 5.7 at 45° on this boss:
+    /// the bottom face's origins are [Face 8, Edge 18], 14 faces in all, volume unchanged).
     #[test]
     fn a_concave_chamfer_is_whole_where_it_stands_over_the_boss() {
         let body = boss_on_rounded_plate();
@@ -2164,10 +2170,10 @@ mod tests {
             for z in [0.0, -24.0] {
                 assert!(has_vertex(&out, Vec3::new(q.0, q.1, z), 1e-6), "{d}: no vertex on the boss at z {z}");
             }
-            // two faces: the chamfer's, whole, and its end where the boss stops at z -24, a triangle
-            // in the plane of the boss's bottom face that scx keeps as its own face from the edge
-            // (solidcore extended the bottom face over it)
-            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 2, "{d}");
+            // one face from the edge alone: the chamfer's, whole. Its end where the boss stops at
+            // z -24, a triangle in the plane of the boss's bottom face, is the bottom face extended
+            // over it, which lists the edge among its origins as well (as solidcore did)
+            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 1, "{d}");
         }
     }
 
@@ -2181,6 +2187,9 @@ mod tests {
     /// `v^2 / 32` and `v^2 / a^2` of its drop at the contact, and `w^2 (a - w)^2` integrates to
     /// `a^5 / 30`. The bracket is narrower than what stands over the boss (0.004 against 0.019
     /// mm³ at 10.5, 0.06 against 1.5 at 14). The section's closed form is the plain round's at radius 5.
+    /// Test change: one face from the edge alone, not two: scx bfe147b99 extends the boss's bottom
+    /// face over the end triangle at z -24, as solidcore did (a probe of 5.7 at 45° on this boss:
+    /// the bottom face's origins are [Face 8, Edge 18], 14 faces in all, volume unchanged).
     #[test]
     fn a_concave_round_is_whole_where_it_stands_over_the_boss() {
         let body = boss_on_rounded_plate();
@@ -2203,10 +2212,10 @@ mod tests {
             for z in [0.0, -24.0] {
                 assert!(has_vertex(&out, Vec3::new(t.0, t.1, z), 1e-6), "r {r}: no vertex on the boss at z {z}");
             }
-            // two faces: the chamfer's, whole, and its end where the boss stops at z -24, a triangle
-            // in the plane of the boss's bottom face that scx keeps as its own face from the edge
-            // (solidcore extended the bottom face over it)
-            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 2, "r {r}");
+            // one face from the edge alone: the chamfer's, whole. Its end where the boss stops at
+            // z -24, a triangle in the plane of the boss's bottom face, is the bottom face extended
+            // over it, which lists the edge among its origins as well (as solidcore did)
+            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 1, "r {r}");
         }
     }
 
@@ -2514,6 +2523,9 @@ mod tests {
     /// part past the corner's arc, its contact line on the boss runs the boss's height, and it
     /// is one face. 5.5 and 12 fits the plate's face and stands over the boss too: the old kernel builds
     /// it, as whole, and 10 and 12 is more.
+    /// Test change: one face from the edge alone, not two: scx bfe147b99 extends the boss's bottom
+    /// face over the end triangle at z -24, as solidcore did (a probe of 5.7 at 45° on this boss:
+    /// the bottom face's origins are [Face 8, Edge 18], 14 faces in all, volume unchanged).
     #[test]
     fn a_two_distance_chamfer_is_whole_where_it_stands_over_the_boss() {
         let body = boss_on_rounded_plate();
@@ -2529,10 +2541,10 @@ mod tests {
             for z in [0.0, -24.0] {
                 assert!(has_vertex(&out, Vec3::new(q.0, q.1, z), 1e-6), "{d1} and {d2}: no vertex on the boss at z {z}");
             }
-            // two faces: the chamfer's, whole, and its end where the boss stops at z -24, a triangle
-            // in the plane of the boss's bottom face that scx keeps as its own face from the edge
-            // (solidcore extended the bottom face over it)
-            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 2, "{d1} and {d2}");
+            // one face from the edge alone: the chamfer's, whole. Its end where the boss stops at
+            // z -24, a triangle in the plane of the boss's bottom face, is the bottom face extended
+            // over it, which lists the edge among its origins as well (as solidcore did)
+            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 1, "{d1} and {d2}");
             added
         };
         assert!(chamfer_sides(&body, &[BOSS_EDGE], 5.5, ChamferSide::Distance(12.0), false).is_ok(), "the old kernel builds 5.5 and 12");
@@ -2679,6 +2691,9 @@ mod tests {
     /// corner's arc; 8 at 45° has its contact line on the plate ending on the arc, its top edge
     /// meeting the corner at x 32.5, and its contact on the boss. 15 at 30° has its contact on the boss behind the edge's line and is whole there. One face,
     /// one shell.
+    /// Test change: one face from the edge alone, not two: scx bfe147b99 extends the boss's bottom
+    /// face over the end triangle at z -24, as solidcore did (a probe of 5.7 at 45° on this boss:
+    /// the bottom face's origins are [Face 8, Edge 18], 14 faces in all, volume unchanged).
     #[test]
     fn a_distance_and_angle_chamfer_runs_on_past_where_its_face_turns_into_a_round() {
         let body = boss_on_rounded_plate();
@@ -2691,10 +2706,10 @@ mod tests {
             let m = crate::measure(&out).unwrap();
             let (added, full) = (m.volume - before, 24.0 * area - past_corner_arc(p, q));
             assert!(m.shells == 1 && (full - added).abs() < 1e-4, "{d}: added {added} of {full}");
-            // two faces: the chamfer's, whole, and its end where the boss stops at z -24, a triangle
-            // in the plane of the boss's bottom face that scx keeps as its own face from the edge
-            // (solidcore extended the bottom face over it)
-            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 2, "{d}");
+            // one face from the edge alone: the chamfer's, whole. Its end where the boss stops at
+            // z -24, a triangle in the plane of the boss's bottom face, is the bottom face extended
+            // over it, which lists the edge among its origins as well (as solidcore did)
+            assert_eq!(faces_from_edge(&out, &body, BOSS_EDGE), 1, "{d}");
             (out, added)
         };
         let steep = 30f64.to_radians();
