@@ -167,7 +167,8 @@ pub(crate) mod loose {
                 let (phi, sweep) = s.ellipse_angles().ok_or_else(|| KernelError::Failed("an ellipse arc's angles".into()))?;
                 let minor = scx_num::vector2d::Vec2::new(-major.y, major.x) * ratio;
                 let at = |t: f64, scale: f64| v(centre + (major * t.cos() + minor * t.sin()) * scale);
-                let n = (sweep.abs() / FRAC_PI_2).ceil().max(1.0) as usize;
+                // A quarter turn read back a hair over (its angles rounded) is still one conic.
+                let n = (sweep.abs() / FRAC_PI_2 - 1e-9).ceil().max(1.0) as usize;
                 let step = sweep / n as f64;
                 let w = (step * 0.5).cos();
                 (0..n)
