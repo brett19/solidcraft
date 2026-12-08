@@ -447,11 +447,48 @@ pub fn profile_curve_fraction(pieces: &[Seg2], point: Vec2, hint: Option<usize>)
     scx_make::loft::profile_fraction(&segs, Point2::new(point.x, point.y), hint).map_err(|e| query_error("curve fraction", e))
 }
 
-/// The tolerance a railed loft or sweep is held to its rails within: the document's resolution
-/// (its zone), the tightest scx takes (`scx_make::loft::loft_guided` refuses one below it).
-pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>) -> std::result::Result<scx_num::units::Accuracy, scx_make::MakeError> {
-    scx_num::units::Accuracy::new(cx.doc.resolution().zone())
+/// The tolerance a railed loft or sweep is held to its rails within: 10⁻⁴ of the loft's `size`
+/// (the diagonal of its sections' points, [`sections_size`]), the rule SolidCraft held its
+/// solidcore lofts to, but never below the document's resolution (its zone), the tightest scx
+/// takes (`scx_make::loft::loft_guided` refuses one below it).
+pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>, size: f64) -> std::result::Result<scx_num::units::Accuracy, scx_make::MakeError> {
+    let zone = cx.doc.resolution().zone();
+    let asked = if size.is_finite() { (size * 1e-4).max(zone.mm()) } else { f64::NAN };
+    scx_num::units::Accuracy::new(scx_num::units::Length::from_mm(asked))
         .ok_or_else(|| scx_make::MakeError::from(scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { section: 0 })))
+}
+
+/// The diagonal of the box around `points`: a loft's size for [`rail_tolerance`]. Zero for none.
+pub(crate) fn points_size(points: impl IntoIterator<Item = Vec3>) -> f64 {
+    let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in points {
+        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    if lo.x > hi.x { 0.0 } else { (hi - lo).len() }
+}
+
+/// The size of a loft through `sections` for [`rail_tolerance`]: the diagonal of their control
+/// points (an arc's the box of its whole circle), as solidcore sized a railed loft.
+pub(crate) fn sections_size<'a>(sections: impl IntoIterator<Item = (&'a Plane, &'a [Seg2])>) -> f64 {
+    let mut points = Vec::new();
+    for (plane, segs) in sections {
+        let at = |p: Vec2| plane.origin + plane.x * p.x + plane.y * p.y;
+        for seg in segs {
+            match seg {
+                Seg2::Line { a, b } => points.extend([at(*a), at(*b)]),
+                Seg2::Arc { center, radius, .. } => {
+                    let r = Vec2::new(*radius, *radius);
+                    points.extend([at(*center - r), at(*center + r)]);
+                }
+                Seg2::Cubic { p0, p1, p2, p3 } => points.extend([*p0, *p1, *p2, *p3].map(at)),
+                Seg2::Conic { a, apex, b, .. } => points.extend([*a, *apex, *b].map(at)),
+                Seg2::Bezier { n, p } => points.extend(p.iter().take(usize::from(*n) + 1).map(|&q| at(q))),
+            }
+        }
+    }
+    points_size(points)
 }
 
 /// A guide rail polyline as scx's rail: the degree-1 NURBS curve through its points on their

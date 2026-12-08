@@ -1227,7 +1227,8 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
         if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
-            let tolerance = loft_shape::rail_tolerance(cx)?;
+            let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
+            let tolerance = loft_shape::rail_tolerance(cx, size)?;
             scx_make::loft::loft_rails(&given, &how, &rails, fit, tolerance, cx)
         }
     })
