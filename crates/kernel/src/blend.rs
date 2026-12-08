@@ -820,8 +820,9 @@ fn g2_corners(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]
     let open = crate::scx::ops::blend::fillet_setback_open(body, edges, radius, &set_back, curvature)?;
     let mut patches = Vec::with_capacity(open.holes.len());
     for hole in &open.holes {
-        let (patch, _) = crate::corner_g2::corner_patch(&open.sheet, hole, radius)?;
-        patches.push(patch);
+        // scx's patch is the sheet with the hole closed: its new face alone is sewn below.
+        let (closed, _) = crate::corner_g2::corner_patch(&open.sheet, hole, radius)?;
+        patches.push(crate::fill::patch_alone(&open.sheet, &closed)?);
     }
     let mut parts: Vec<&Body> = vec![&open.sheet];
     parts.extend(patches.iter());
