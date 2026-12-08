@@ -420,6 +420,7 @@ fn section_between(r: f64, h: f64, x0: f64, x1: f64) -> f64 {
 }
 
 #[test]
+#[ignore = "scx bug: a boolean's intersection edge fails scx's own check (CurveShape InnerPoles; repro cross_bore_inner_poles)"]
 fn keep_edge_round_is_cut_by_a_hole_in_the_floor() {
     for r in [1.25, 3.0] {
         let h = 1.0;
