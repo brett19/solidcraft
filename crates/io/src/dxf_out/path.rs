@@ -41,6 +41,10 @@ impl DxfPathStyle {
             DxfPathStyle::Exact => geometry::PathStyle::Exact,
             DxfPathStyle::Polyline => geometry::PathStyle::Polyline,
             DxfPathStyle::Arcs { tolerance_mm } => {
+                // The writer's precision is 1e-9 mm: a finer tolerance cannot be written.
+                if !(tolerance_mm.is_finite() && tolerance_mm >= 1e-9) {
+                    return Err(invalid("arc fitting tolerance must be finite and at least 1e-9 mm"));
+                }
                 let tolerance = scx_num::units::Resolution::new(scx_num::units::Length::from_mm(tolerance_mm))
                     .ok_or_else(|| invalid("arc fitting tolerance must be finite and positive"))?;
                 geometry::PathStyle::Arcs { tolerance }
@@ -78,6 +82,11 @@ fn scx_seg(seg: &Seg2, piece: Piece) -> Result<geometry::Seg2> {
         Seg2::Cubic { p0, p1, p2, p3 } => X::Cubic { p0: xp(p0), p1: xp(p1), p2: xp(p2), p3: xp(p3) },
         Seg2::Conic { a, apex, b, w } => X::Conic { a: xp(a), apex: xp(apex), b: xp(b), w },
         Seg2::Bezier { n, p } => {
+            // The stored degree is checked before the points are read: lower degrees have their
+            // own pieces, and one past the storage would be clamped to the points there are.
+            if !(4..=solidcraft_values::MAX_BEZIER_CTRL - 1).contains(&usize::from(n)) {
+                return Err(piece.invalid(format_args!("unsupported Bezier degree {n}")));
+            }
             let controls: Vec<_> = p.iter().take(usize::from(n) + 1).map(|q| xp(*q)).collect();
             X::Bezier(geometry::Bezier::new(&controls).map_err(|e| piece.invalid(e))?)
         }
