@@ -2169,7 +2169,6 @@ mod tests {
         assert_eq!(serde_json::to_value(s.doc.as_ref()).unwrap(), document);
     }
     #[test]
-    #[ignore = "scx: runs past 300 s (long profile) once Profile::fit patches through its guides on scx eef7f0719 (PF1797); not yet narrowed"]
     fn a_moved_legacy_support_certificate_keeps_existing_named_faces_on_noop_finish() {
         let mut s = Session::default();
         let base = s.execute("solid.box", &json!({"length":12,"width":8,"height":2,"body_name":"Support","operation":"new"})).unwrap()["feature"]
@@ -6407,7 +6406,6 @@ mod tests {
         assert!(s.model.result(id).unwrap().error.is_none());
     }
 
-    #[ignore = "scx gap: scx_stitch::stitch(fitted NURBS cells of a refined subdivision Form, Want::Closed) on commit refuses: a proved join or split waits on nurbs_foot (Unsupported Edges NurbsFoot) (repro stitch_nurbs_foot_form_drag)"]
     #[test]
     fn hierarchical_boundary_drag_preserves_old_controls_and_reopens_from_design() {
         let mut s = Session::default();
@@ -6458,7 +6456,6 @@ mod tests {
         assert!(s.model.result(id).unwrap().error.is_none());
     }
 
-    #[ignore = "scx gap: scx_stitch::stitch(fitted NURBS cells of a refined subdivision Form, Want::Closed) on commit refuses: a proved join or split waits on nurbs_foot (Unsupported Edges NurbsFoot) (repro stitch_nurbs_foot_form_drag)"]
     #[test]
     fn symmetric_hierarchical_face_drag_reflects_the_picked_side_and_reopens() {
         use solidcraft_values::Vec3;
@@ -6533,7 +6530,6 @@ mod tests {
         assert!(s.model.result(id).unwrap().error.is_none());
     }
 
-    #[ignore = "scx gap: scx_stitch::stitch(fitted NURBS cells of a refined subdivision Form, Want::Closed) on commit refuses: a proved join or split waits on nurbs_foot (Unsupported Edges NurbsFoot) (repro stitch_nurbs_foot_form_drag)"]
     #[test]
     fn mirrored_boundary_drag_preserves_reflection_and_reopens_from_design() {
         let mut s = Session::default();

@@ -332,7 +332,7 @@ fn measure(body: &Body, edges: &[usize], samples: usize, tolerances: ContinuityT
         budget -= samples;
         let mut work = scx_num::budget::Budget::new(SEAM_WORK);
         match scx_bodyq::continuity(brep, edge, &tol, &mut work, &stop) {
-            Ok(c) => match seam(brep, index, edge, &c, samples) {
+            Ok(c) => match seam(brep, index, edge, &c, samples, &stop) {
                 Some(report) => seams.push(report),
                 None => unmeasured += 1,
             },
@@ -344,8 +344,9 @@ fn measure(body: &Body, edges: &[usize], samples: usize, tolerances: ContinuityT
 }
 
 /// One edge's report from scx's continuity `c`: its proved order and its worst drops, with
-/// `samples` points along the edge.
-fn seam(brep: &Brep, index: usize, edge: EdgeId, c: &scx_bodyq::Continuity, samples: usize) -> Option<SeamReport> {
+/// `samples` points along the edge and the drops measured at each (`scx_bodyq::seam_stations`,
+/// spread evenly over the edge's parameter, ends included).
+fn seam(brep: &Brep, index: usize, edge: EdgeId, c: &scx_bodyq::Continuity, samples: usize, stop: &scx_num::budget::Stop) -> Option<SeamReport> {
     let EdgeShape::Curve { curve, interval } = brep.edge(edge)?.shape() else { return None };
     let (t0, t1) = (interval.min(), interval.max());
     let point = |t: f64| {
@@ -380,9 +381,31 @@ fn seam(brep: &Brep, index: usize, edge: EdgeId, c: &scx_bodyq::Continuity, samp
         order,
         verdict: SeamVerdict::of(order),
         points,
-        // scx gives each order's worst drop, not the drops at every station.
-        stations: Vec::new(),
+        stations: stations(brep, edge, samples, (t0, t1), stop),
     })
+}
+
+/// The drops at `samples` stations along `edge` (scx's measure, not a proof), each as the
+/// worst drops read: a bracket's middle, and infinite where scx has no measure there. Empty
+/// when scx measures none (out of work, or stopped).
+fn stations(brep: &Brep, edge: EdgeId, samples: usize, (t0, t1): (f64, f64), stop: &scx_num::budget::Stop) -> Vec<SeamStation> {
+    let mut work = scx_num::budget::Budget::new(SEAM_WORK);
+    let Ok(found) = scx_bodyq::seam_stations(brep, edge, samples, &mut work, stop) else { return Vec::new() };
+    let read = |drops: &[scx_num::interval::Ivl; 5], k: usize, scale: f64| {
+        let v = drops.get(k).map_or(f64::NAN, |d| d.mid() * scale);
+        if v.is_finite() { v } else { f64::INFINITY }
+    };
+    found
+        .iter()
+        .map(|s| SeamStation {
+            edge_fraction: if t1 > t0 { ((s.at - t0) / (t1 - t0)).clamp(0.0, 1.0) } else { 0.0 },
+            gap_mm: read(&s.drops, 0, 1.0),
+            normal_angle_deg: read(&s.drops, 1, 180.0 / std::f64::consts::PI),
+            curvature_jump_per_mm: read(&s.drops, 2, 1.0),
+            curvature_change_jump_per_mm2: read(&s.drops, 3, 1.0),
+            curvature_change_rate_jump_per_mm3: read(&s.drops, 4, 1.0),
+        })
+        .collect()
 }
 
 #[cfg(test)]

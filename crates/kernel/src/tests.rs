@@ -719,7 +719,6 @@ fn tapered_extrude_swallows_a_short_tip() {
 /// A taper from below the profile, with a foot: the sides stand straight for the foot's height,
 /// then slope on to the top, and the section at the profile's plane is the profile.
 #[test]
-#[ignore = "scx gap: TaperFromFoot — scx_taper::extrude takes the section at the span's start (Taper.from != 0)"]
 fn tapered_extrude_between_with_a_foot() {
     let a = 10f64.to_radians();
     let sq = Region2 {

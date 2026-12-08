@@ -3812,7 +3812,7 @@ fn synthetic_parts_read_back_their_formula_truth() {
 /// not lie on its surface"); the step-conformance files all state 1e-6 mm or less and never met
 /// it.
 #[test]
-#[ignore = "scx bug: scx_step refuses face #77: 'loop 0: use 0 passes a pole between two curves tangent there, and whether it turns is not decided'; scx's reply 1207b reports this file importing as 1 body of 3 faces (scx ebf96d678; repro step_tiny_rounds_coarse_tolerance)"]
+#[ignore = "scx bug: scx_step refuses face #77: 'loop 0: use 0 passes a pole between two curves tangent there, and whether it turns is not decided'; scx's reply 1207b reports this file importing as 1 body of 3 faces (scx 0b747d470; repro step_tiny_rounds_coarse_tolerance)"]
 fn faces_smaller_than_a_coarse_tolerance_read() {
     let text = include_str!("../../../../tests/step-regressions/tiny_rounds_coarse_tolerance.step");
     let case = "step_tiny_rounds_coarse_tolerance";

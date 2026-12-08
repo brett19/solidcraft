@@ -931,7 +931,6 @@ fn the_copies_a_pattern_makes_of_a_hole_are_counted() {
 }
 
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_modeled_thread_hole_that_a_pattern_or_mirror_copies_is_refused_naming_the_thread() {
     // The thread's groove is cut into the wall, so the copies' faces are not the bore's alone:
     // the callout says that, not that it could not check the face the hole starts on.

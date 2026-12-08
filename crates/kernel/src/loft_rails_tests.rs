@@ -972,7 +972,7 @@ fn hull_sections() -> Vec<(Plane, Vec<Seg2>)> {
 /// between the sections where their spans' speed ratios differ, and the hull came out in three
 /// faces meeting at 10.5° and 16.7°.
 #[test]
-#[ignore = "open (decision): the keel rail misses the mid section by 4.1e-5 mm; scx, like the pin, needs a planar section's crossing within 1e-5, where main's own rail loft took size × 1e-4 (about 1 mm here); with exact points scx refuses Shrinks on span 0 (PF1775) (scx ebf96d678)"]
+#[ignore = "scx gap: the keel rail misses the mid section by 4.1e-5 mm; SolidCraft passes loft_guided its tolerance, size x 1e-4, but the rail-crossing check holds a crossing to the document's resolution (scx-make loft/rails.rs Railed::new); requested in scx-answers-0b7, and with exact points scx refuses Shrinks (PF1775)"]
 fn a_loft_through_one_spline_a_section_is_one_smooth_face() {
     let sections = hull_sections();
     let rails = [cubic_rail(&HULL_SHEER), cubic_rail(&HULL_KEEL)];

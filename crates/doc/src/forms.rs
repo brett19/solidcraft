@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(parameter(source, f64::NAN, [low, high]), None);
     }
     #[test]
-    #[ignore = "scx gap: scx_repair::patch_loop through points (PF1797) fills the rim with one matched height-field face, so Profile::fit gives one chart where this test exercises the general fill's quilt of several native charts (scx eef7f0719; repro patch_through_points_form_surface)"]
+    #[ignore = "scx bug: scx_repair::patch_loop reports the hole's rim edges as new (origins [Free], no merge), so the Form's quilt cannot read a rim edge back to its source curve: 'native rim requires one original operand edge' (scx 0b747d470; repro patch_loop_rim_edges_lose_their_history)"]
     fn circular_surface_guides_fit_across_the_cad_quilt_and_display_on_its_exact_charts() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -1012,7 +1012,7 @@ mod tests {
         assert!(rim.sample(edge, 0.5).unwrap().is_none());
     }
     #[test]
-    #[ignore = "scx gap: scx_repair::patch_loop through points (PF1797) fills the rim with one matched height-field face, so Profile::fit gives one chart (\"the actual density must exercise a quilt\") where this test exercises the general fill's quilt of several native charts (scx eef7f0719; repro patch_through_points_form_surface)"]
+    #[ignore = "scx bug: scx_repair::patch_loop reports the hole's rim edges as new (origins [Free], no merge), so the Form's quilt cannot read a rim edge back to its source curve: 'native rim requires one original operand edge' (scx 0b747d470; repro patch_loop_rim_edges_lose_their_history)"]
     fn circular_surface_default_and_denser_guides_share_the_native_skin_before_and_after_sculpt() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -1088,7 +1088,7 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "scx bug: scx_repair::patch_loop replaces the hole's 9 rim edges with new edges whose changes say Free (no origin, no merge record), so the Form's quilt cannot read a rim edge back to its source curve: 'native rim requires one original operand edge' (scx ebf96d678; repro patch_loop_rim_edges_lose_their_history)"]
+    #[ignore = "scx bug: scx_repair::patch_loop reports the hole's 9 rim edges as new (origins [Free], no merge), so the Form's quilt cannot read a rim edge back to its source curve: 'native rim requires one original operand edge' (scx 0b747d470; repro patch_loop_rim_edges_lose_their_history)"]
     fn surface_fixed_rim_keeps_more_source_corners_than_logical_boundary_controls() {
         use solidcraft_values::{Loop2, Plane, Region2, Vec2};
         let polygon: Vec<_> = (0..9)
@@ -1319,7 +1319,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx gap: scx_repair::patch_loop through points (PF1797) fills the rim with one matched height-field face, so Profile::fit gives one chart, and its display guides then fail 'Surface display guide does not have one exact cell-edge identity' (after 168 s) (scx eef7f0719; repro patch_through_points_form_surface)"]
     fn surface_cad_cells_follow_skewed_guides_without_refitting_the_skin() {
         use solidcraft_values::Vec3;
         let mut state = crate::ModelState::default();
@@ -2789,7 +2788,7 @@ mod tests {
         assert!(!SelectionFrames::from_faces(&authored, &fitted).faces.contains_key(&face));
     }
     #[test]
-    #[ignore = "scx bug: the cap scx fits and stitches fails scx_check with a definite TrimShape (scx eef7f0719; repro forms_quad_cap_trimshape)"]
+    #[ignore = "scx bug: scx_check still finds a definite TrimShape (face 131, edge 73, Sharp) on the repro's own body after PF2216 (scx 0b747d470; repro forms_quad_cap_trimshape)"]
     fn nonplanar_cap_on_original_rounded_rim_keeps_one_logical_owner() {
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;
         use solidcraft_values::Vec3;
@@ -3105,7 +3104,6 @@ mod tests {
         }
     }
 
-    #[ignore = "scx gap: scx_stitch::stitch(fitted NURBS cells of a refined subdivision Form, Want::Closed) on commit refuses: a proved join or split waits on nurbs_foot (Unsupported Edges NurbsFoot) (repro stitch_nurbs_foot_form_drag)"]
     #[test]
     fn refined_erase_and_fill_replaces_a_real_fine_sculpt_with_a_native_cap() {
         use solidcraft_geom::subdivision::hierarchy::Hierarchy;

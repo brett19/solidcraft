@@ -4815,7 +4815,6 @@ mod tests {
     /// so it reports them as one-sided and skips them; the patch's exact-drift test covers the
     /// crown-vanishes-on-the-loop claim for the surfaces this item owns.)
     #[test]
-    #[ignore = "scx gap: scx_stitch::stitch of box A (40 x 10 x 10 at the origin) and the G1 surface.blend from its top rim at y 10 to box B's (corner [0, 20, 5]) refuses 'operand 0: e6: a proved join or split waits on radial' (surface.blend stitch: true; scx 235922e35; repro stitch_open_box_and_lid)"]
     fn a_crowned_blend_keeps_its_rims() {
         let sewn = |bulge: f64| {
             let mut s = Session::default();
@@ -4863,7 +4862,6 @@ mod tests {
     /// tangentially. The bridge leaves both top faces flat, so it is the sheet between them; the
     /// replies and the timeline carry it, undo takes it back, and `stitch` sews it on.
     #[test]
-    #[ignore = "scx gap: scx_stitch::stitch of box A (40 x 10 x 10 at the origin) and the G1 surface.blend bridge from its top rim at y 10 to box B's (corner [0, 20, 0]) refuses 'operand 0: e6: a proved join or split waits on radial' (surface.blend stitch: true; scx 235922e35; repro stitch_open_box_and_lid)"]
     fn surface_blend_bridges_two_box_rims() {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 40, "width": 10, "height": 10, "corner": [0, 0, 0], "body_name": "A"}));

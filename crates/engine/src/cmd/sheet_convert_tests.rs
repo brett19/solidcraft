@@ -2669,7 +2669,6 @@ mod threads {
 
     /// Bodies whose free-form faces are no thread through a plate are read as they are.
     #[test]
-    #[ignore = "scx: runs past 5 min on scx 235922e35 (nextest long profile's cap); the time is in solid.thread modeled M4 through the 60 x 25 x 3 plate's 3.3 mm hole (over 30 s before sheet.convert starts; probe of this run), the same modelled-thread build family as repro perf_thread_m10_union"]
     fn only_a_thread_through_a_plate_is_made_plain() {
         let plain_of = |s: &Session, name: &str| {
             let body = s.model.state().bodies.iter().find(|b| b.name == name).map(|b| b.body.clone()).unwrap();

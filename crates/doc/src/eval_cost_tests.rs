@@ -2812,7 +2812,6 @@ fn a_pattern_replays_every_grouped_thread_pick_on_its_named_body() {
 
 /// A pattern replays the continuous-flank group and reuses only its final exact output.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_patterned_modelled_thread_reuses_its_final_check() {
     let (mut doc, id) = grouped_thread_document(true);
     if let FeatureKind::Thread { additional_faces, target_bodies, continuous_flanks, .. } = &mut doc.feature_mut(id).unwrap().kind {
@@ -2988,7 +2987,6 @@ fn a_pattern_of_modelled_tapped_holes_cuts_each_body_once() {
 
 /// The patterned plate matches four separate modelled holes at the same spots.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_pattern_of_modelled_tapped_holes_matches_separate_holes() {
     let mut patterned = tapped_plate();
     let hole = patterned.add_feature(m8_hole(Vec3::new(10.0, 10.0, 10.0), true), None).unwrap();
@@ -3031,7 +3029,6 @@ fn m4_thread_on(spots: &[Vec3], continuous: bool) -> FeatureKind {
 /// grooves once, as a pattern of tapped holes does: each wall set on a body that already had the
 /// earlier grooves made the feature's time grow with the square of its faces.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_modelled_thread_on_holes_apart_cuts_their_grooves_once() {
     for continuous in [true, false] {
         let mut doc = holed_plate();
@@ -3089,7 +3086,6 @@ fn an_oversized_grouped_thread_is_refused() {
 
 /// A body-qualified modelled group cuts every selected shaft within one timeline feature.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_grouped_modelled_thread_cuts_every_selected_shaft() {
     let (mut doc, id) = grouped_thread_document(true);
     if let FeatureKind::Thread { target_bodies, .. } = &mut doc.feature_mut(id).unwrap().kind {
@@ -3187,7 +3183,6 @@ fn a_grouped_modelled_thread_cuts_and_checks_each_target_once() {
 
 /// A refused grouped trim returns to the existing per-face square-stop fallback.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_grouped_thread_keeps_the_established_shoulder_fallback() {
     let (work, model, id) = grouped_thread_work(kernel::Validation::EachFeature, true, false);
     assert_eq!(work.grouped_thread_fallbacks, 1);
@@ -3199,7 +3194,6 @@ fn a_grouped_thread_keeps_the_established_shoulder_fallback() {
 
 /// A later replay step must still see the target in its component before feature-end stamping.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn modelled_thread_batching_and_fallback_keep_the_targets_component() {
     for refuse_trim in [false, true] {
         let (mut doc, id) = grouped_thread_document(true);
@@ -3242,7 +3236,6 @@ fn modelled_thread_batching_and_fallback_keep_the_targets_component() {
 
 /// Explicit Off mode keeps the original sequential orchestration and shoulder checks.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn grouped_thread_batching_does_not_change_explicit_off_validation() {
     let (work, _, _) = grouped_thread_work(kernel::Validation::Off, false, false);
     assert_eq!(work.thread_cuts, 4);
@@ -3273,7 +3266,6 @@ fn custom_grouped_thread_work(mut doc: Document, faces: &[Vec3]) -> (Counts, Mod
 
 /// Distinct target bodies each keep one final cut and one complete native-result check.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_grouped_modelled_thread_cuts_and_checks_each_of_two_bodies_once() {
     let mut doc = Document::new("two threaded bodies");
     let mut faces = Vec::new();
@@ -3310,7 +3302,6 @@ fn a_grouped_modelled_thread_cuts_and_checks_each_of_two_bodies_once() {
 
 /// Overlapping exact boxes are not proof that two diagonally separated grooves can be joined.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn overlapping_grouped_thread_tool_boxes_keep_the_sequential_cutter() {
     let mut doc = Document::new("diagonal threads");
     block(&mut doc, "Part", Vec3::new(-10.0, -10.0, 0.0), [25.0, 25.0, 2.0]);
@@ -3387,7 +3378,6 @@ fn shoulder_thread_checks(tip: crate::thread_forms::ThreadTip, continuous_flanks
 
 /// A successful shoulder check already satisfies EachFeature's native-result check contract.
 #[test]
-#[ignore = "scx bug: on scx 235922e35 a modelled thread's cut does not finish in 300 s: the groove sweep (0.3 s) and scx_boolean cut (2.4 s) end, then the feature check, which meshes the body, runs on (scx_tess meshes a thread run-out with about 5.7 M triangles, as display_plan_tests says); repro perf_thread_runout_band"]
 fn a_modelled_thread_reuses_its_successful_shoulder_check() {
     for continuous_flanks in [false, true] {
         let work = shoulder_thread_checks(crate::thread_forms::ThreadTip::None, continuous_flanks);

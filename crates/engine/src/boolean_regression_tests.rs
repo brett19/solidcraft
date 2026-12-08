@@ -4129,7 +4129,6 @@ fn exec(s: &mut Session, command: &str, params: Value) -> Value {
 /// edges are at most 5e-5 mm apart). Their join failed (status 1001). It joins into one closed
 /// body, and as the prisms only touch along that plane, the join's volume is the sum of the two.
 #[test]
-#[ignore = "scx gap: scx_boolean::boolean(A, B, Unite) of two spline prisms touching along near-coincident spline edges: \"operand 0 f1 (NURBS surface) and operand 1 f1 (NURBS surface) meet in no closed form yet: a region of size 9.5e-6 at (16, 0, 10) is neither proved apart nor loop-free\" (scx 235922e35); repro repros-235922e35/nurbs_nurbs_touch_no_closed_form"]
 fn two_prisms_touching_along_near_coincident_spline_edges_join() {
     let mut s = Session::default();
     for (offset, middle, name) in [(0.0, 9.0, "A"), (10.0, 9.0001, "B")] {

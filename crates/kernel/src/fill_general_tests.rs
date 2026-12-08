@@ -394,7 +394,7 @@ fn half_post_side() -> Body {
 /// The patch on that loop: its area is at least its shadow on the plane x = 0 (the 20 × 20
 /// square the loop bounds there) and no more than the half side it spans (π r h = 200π).
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop(G0) on the half post's 4-edge rim refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided' (scx ebf96d678; repro patch_loop_half_post_sign_undecided)"]
+#[ignore = "scx bug: scx_repair::patch_loop(G0) on the half post's 4-edge rim refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided', still after PF2210 (scx 0b747d470; repro patch_loop_half_post_sign_undecided)"]
 fn a_loop_that_does_not_bound_a_height_field_is_patched() {
     let side = half_post_side();
     let closed = patch_edges(&side, &free_edge_points(&side)).unwrap();
@@ -407,7 +407,7 @@ fn a_loop_that_does_not_bound_a_height_field_is_patched() {
 /// The patch of half a post's side runs on the rim's own edges: every point of the rim is on the
 /// patch, within the body's resolution.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop(G0) on the half post's 4-edge rim refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided' (scx ebf96d678; repro patch_loop_half_post_sign_undecided)"]
+#[ignore = "scx bug: scx_repair::patch_loop(G0) on the half post's 4-edge rim refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided', still after PF2210 (scx 0b747d470; repro patch_loop_half_post_sign_undecided)"]
 fn the_patch_of_half_a_post_side_meets_its_rim() {
     let side = half_post_side();
     let closed = patch_edges(&side, &free_edge_points(&side)).unwrap();

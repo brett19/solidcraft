@@ -454,7 +454,6 @@ fn a_blend_between_offset_tubes_reads_stations_on_the_walls_seams() {
 /// three faces on it (non-manifold), which scx_stitch does not build yet (`EdgePending::Radial`).
 /// The repro dump holds the two boxes and the unsewn blend sheet.
 #[test]
-#[ignore = "scx gap: scx_stitch::stitch of two boxes and a blend sheet on their edges waits on radial (an edge of three faces; EdgePending::Radial, not built yet) (scx eef7f0719; repro stitch_blend_sheet_to_box_edges)"]
 fn a_blend_stitched_to_two_boxes_edges_is_one_body() {
     let a = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 10.0, 10.0)).unwrap();
     let b = crate::box_solid(Vec3::new(0.0, 20.0, 5.0), Vec3::new(40.0, 30.0, 15.0)).unwrap();

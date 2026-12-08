@@ -444,17 +444,20 @@ impl HeldKernel for ScxKernel {
                 BoolOp::Cut => scx_boolean::BooleanOp::Subtract,
                 BoolOp::Intersect => scx_boolean::BooleanOp::Intersect,
             };
-            let done = match (pure_sheet(&a.body), pure_sheet(&b.body)) {
-                (false, false) => with_cx(|cx| scx_boolean::boolean(&a.body, &b.body, op, cx)),
-                // Two sheets meet in curves: their intersection has no faces.
-                (true, true) if op == scx_boolean::BooleanOp::Intersect => return Ok(None),
-                (sa, sb) => {
-                    let (solid, faces) = sheet_rule(op, sa, sb);
-                    let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };
-                    with_cx(|cx| scx_boolean::combine(&a.body, &b.body, &rule, cx))
-                }
+            let (sheet_a, sheet_b) = (pure_sheet(&a.body), pure_sheet(&b.body));
+            // Two sheets meet in curves: their intersection has no faces.
+            if sheet_a && sheet_b && op == scx_boolean::BooleanOp::Intersect {
+                return Ok(None);
             }
-            .map_err(|e| failed("boolean", e))?;
+            let done = with_cx(|cx| {
+                let (sa, sb) = squeezed_operands(&a.body, &b.body, cx).map_err(|e| failed("boolean: squeezing the operands", e))?;
+                if !sheet_a && !sheet_b {
+                    return scx_boolean::boolean(&sa, &sb, op, cx).map_err(|e| failed("boolean", e));
+                }
+                let (solid, faces) = sheet_rule(op, sheet_a, sheet_b);
+                let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };
+                scx_boolean::combine(&sa, &sb, &rule, cx).map_err(|e| failed("boolean", e))
+            })?;
             if done.body.faces().len() == 0 {
                 return Ok(None);
             }
@@ -704,10 +707,29 @@ pub fn scx_of(body: &dyn HeldBody) -> Option<&scx_brep::Brep> {
     body.as_any().downcast_ref::<ScxBody>().map(ScxBody::brep)
 }
 
-/// For measurement: `a` minus `b` on scx alone.
+/// For measurement: `a` minus `b` on scx alone, its operands squeezed as every Boolean's are.
 #[doc(hidden)]
 pub fn boolean_scx(a: &scx_brep::Brep, b: &scx_brep::Brep) -> Result<scx_brep::Brep, BackendError> {
-    with_cx(|cx| scx_boolean::boolean(a, b, scx_boolean::BooleanOp::Subtract, cx)).map(|d| d.body).map_err(|e| failed("boolean", e))
+    with_cx(|cx| {
+        let (sa, sb) = squeezed_operands(a, b, cx).map_err(|e| failed("boolean: squeezing the operands", e))?;
+        scx_boolean::boolean(&sa, &sb, scx_boolean::BooleanOp::Subtract, cx).map(|d| d.body).map_err(|e| failed("boolean", e))
+    })
+}
+
+/// A Boolean's operands as scx's caller contract has them (PF1853; the pin tidied them inside
+/// its Boolean, scx leaves it to the caller): `b`'s edges lying wholly within a vertex accuracy
+/// of `a` squeezed into one vertex each, then `a`'s against that `b`
+/// (`scx_repair::squeezed_into`). Each comes back as it came when nothing of it is squeezed.
+/// The squeeze removes the squeezed edges and keeps the ids of every face and edge it keeps,
+/// so the Boolean's history still names the operands as they came.
+pub(crate) fn squeezed_operands(
+    a: &scx_brep::Brep,
+    b: &scx_brep::Brep,
+    cx: &mut scx_brep::op::Cx<'_>,
+) -> std::result::Result<(scx_brep::Brep, scx_brep::Brep), scx_repair::RepairError> {
+    let b = scx_repair::squeezed_into(b, a, cx)?.body;
+    let a = scx_repair::squeezed_into(a, &b, cx)?.body;
+    Ok((a, b))
 }
 
 /// A body of sheets only: some face, and no solid region.

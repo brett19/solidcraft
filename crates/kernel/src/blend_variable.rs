@@ -824,7 +824,7 @@ mod tests {
     /// tapered fillet keeps it; against the wall the plate's R3 has no room at the narrow end
     /// and tapers.
     #[test]
-    #[ignore = "open (decision): scx builds a rolling-ball variable round only for linear laws and refuses this one at the corner; LawRound::CrossSection builds, but SolidCraft's variable fillet means the balls' envelope (removed_by_balls) (scx reply 1207b; scx ebf96d678)"]
+    #[ignore = "scx gap: a rolling-ball variable round whose radius runs to 0 at a corner vertex (the wedge's tip) is refused RollingBallLaw, 'built only open and cut by an end face at each end' (rows BL56c, PF1092); SolidCraft keeps the rolling ball (maintainer's ruling 2026-12-08), requested in scx-answers-0b7 (repro blend_variable_wedge_corner_solve)"]
     fn taper_follows_the_room_along_the_edge() {
         let (at, start) = (Vec3::new(20.0, 0.0, 15.0), Vec3::new(0.0, 0.0, 15.0));
         let plate = ledge();

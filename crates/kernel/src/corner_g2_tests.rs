@@ -77,7 +77,6 @@ fn corner_seams(body: &Body, share: f64) -> (f64, f64, usize) {
 /// seam of the patch the curvature jump, a fifth per mm on the rolling ball's, is under
 /// `CURVATURE_SHARE / r` clear of the hole's corners.
 #[test]
-#[ignore = "scx gap: the G2 corner builds; its seam check needs per-station seam measures in scx_bodyq::continuity (PF2214, pending; scx ebf96d678)"]
 fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours() {
     let (body, edges) = box_corner();
     let ball = fillet(&body, &edges, 5.0).unwrap();
@@ -117,7 +116,6 @@ fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbo
 /// points on the cube's faces (299.0201, by a hull of them sampled) and lies within the three
 /// rounds' prisms (`fillet_setback_tests`).
 #[test]
-#[ignore = "scx gap: the G2 corner builds; its seam check needs per-station seam measures in scx_bodyq::continuity (PF2214, pending; scx ebf96d678)"]
 fn set_back_8_the_g2_corner_lies_between_the_hull_and_the_prisms() {
     let pi = std::f64::consts::PI;
     let (body, edges) = box_corner();
@@ -280,7 +278,7 @@ fn past_the_box(body: &Body, face: usize) -> (f64, f64, [f64; 2]) {
 /// up to rounding (1e-9 mm, the patch's seams lie on the planes to 1e-13). Measured on the
 /// patch's exact surface within its trim ([`past_the_box`]), not on a mesh of it.
 #[test]
-#[ignore = "scx bug: the long-setback G2 fill reaches past the box planes (PF2211, pending), and its seam check needs per-station seam measures (PF2214, pending) (scx ebf96d678; repro g2_corner_long_setback)"]
+#[ignore = "scx parity (known solidcore bug g2-fill-bulges-past-planes, PF2211): at setbacks 11 to 15 the G2 fill reaches past the box planes inside its trim (5.9e-4 mm at 11), as the pin's does; a fix is tracked in scx after the swap (scx 0b747d470; repro g2_corner_long_setback)"]
 fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
     let (body, edges) = box_corner();
     let mut wrong = Vec::new();
@@ -353,7 +351,6 @@ fn notched() -> Body {
 /// one closed valid solid with the faces the ball corner has, the patch's seams G2 clear of the
 /// hole's corners where the ball's jump 1/r.
 #[test]
-#[ignore = "port gap: the jump clear of the hole's corners needs each seam's stations, and seam_diagnostics has none since scx_bodyq::continuity gives each order's worst drop only (continuity.rs `stations: Vec::new()`); the rest of the test passes"]
 fn a_concave_corner_takes_the_g2_patch_too() {
     let body = notched();
     let edges = [Vec3::new(50.0, 20.0, 10.0), Vec3::new(40.0, 30.0, 10.0), Vec3::new(40.0, 20.0, 15.0)];
@@ -394,7 +391,7 @@ fn a_mixed_convexity_corner_is_refused() {
 /// one closed valid solid, curvature-continuous across every seam round the corner clear of the
 /// hole's corners.
 #[test]
-#[ignore = "scx bug: scx_repair::patch_loop(G2) on the curvature rounds' 9-edge corner hole refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided' (scx ebf96d678; repro patch_loop_curvature_rounds_sign_undecided)"]
+#[ignore = "scx bug: scx_repair::patch_loop(G2) on the curvature rounds' 9-edge corner hole refuses 'operand 0: f0: the closed sheet's volume sign waits on undecided', still after PF2210 (scx 0b747d470; repro patch_loop_curvature_rounds_sign_undecided)"]
 fn curvature_rounds_meet_at_a_g2_corner() {
     let (body, edges) = box_corner();
     let own_corner = fillet_g2(&body, &edges, 5.0).unwrap();
