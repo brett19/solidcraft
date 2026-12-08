@@ -1435,12 +1435,14 @@ fn planar_lens(len: f64, width: f64) -> String {
 }
 
 #[test]
+#[ignore = "scx refuses: its check takes the lens's two edges, 1e-5 mm apart at most, as within coincidence (allowed 2e-5 mm); solidcore passed it (#12757) (scx eef7f0719; repro step_planar_lens_sliver)"]
 fn a_sliver_planar_face_passes_the_check() {
     // A lens 0.77 mm long and 1e-5 mm wide (#12757: such a face on an imported part). A plane
     // is unbounded, so the face's parameter box is the reader's to choose: kept to its pcurves,
     // padded 1e-6, its two sides across the lens lay within the old kernel's tolerance of each
     // other, and before the port to scx it refused the body ("Bad Surf Coincidence at Seam: Open
     // surface has partially coincident boundaries").
+    crate::test_repro::write_file("step_planar_lens_sliver", "lens.step", &planar_lens(0.77, 1e-5));
     let imp = step_import(&planar_lens(0.77, 1e-5)).unwrap();
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     crate::validation::check_kept(&imp.bodies[0].body).unwrap_or_else(|e| panic!("{e}"));

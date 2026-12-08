@@ -36,7 +36,10 @@ fn primitive(p: &Primitive) -> Result<Body> {
     // A cylinder, sphere or torus is SolidCraft's own build: its checks (finite, within the
     // model's size, a ring torus), its history and the cylinder's construction sources, on scx.
     let body = match *p {
-        Primitive::Box { a, b } => with_box_sources(Body::held(super::held_kernel::run(what, |k| k.primitive(p))?), a, b),
+        Primitive::Box { a, b } => {
+            crate::build::box_size_ok(a, b)?;
+            with_box_sources(Body::held(super::held_kernel::run(what, |k| k.primitive(p))?), a, b)
+        }
         Primitive::Cylinder { base, axis, radius, height } => crate::build::cylinder(base, axis, radius, height)?,
         Primitive::Sphere { center, radius } => crate::build::sphere(center, radius)?,
         Primitive::Torus { center, major, minor } => crate::build::torus(center, major, minor)?,

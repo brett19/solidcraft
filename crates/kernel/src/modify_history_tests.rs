@@ -493,7 +493,6 @@ fn split_a_body() {
 }
 
 #[test]
-#[ignore = "scx gap: scx_stitch::stitch refuses: a proved join or split waits on radial"]
 fn surfaces_keep_their_faces() {
     let b = cube();
     let top = Vec3::new(20.0, 15.0, 20.0);
@@ -534,11 +533,10 @@ fn surfaces_keep_their_faces() {
     // Stitched: each face the one it was sewn from (its geometry checked against it), the five
     // walls each one of the open box's and the lid the patch, and the seam the edges sewn
     // together.
-    let case = "stitch_open_box_and_lid";
-    crate::test_repro::dump(case, &[("open_box", &open), ("lid", &lid)]);
-    let closed = crate::stitch(&[&open, &lid], 0.0);
-    crate::test_repro::note(case, &format!("stitch tolerance 0: {:?}", closed.as_ref().map(|b| b.face_count())));
-    let closed = closed.unwrap();
+    // scx's patch is the open box closed: its lid face alone is sewn (scx: stitching the whole
+    // patched body met every face twice).
+    let lid = crate::fill::patch_alone(&open, &lid).unwrap();
+    let closed = crate::stitch(&[&open, &lid], 0.0).unwrap();
     let h = checked(&closed, &[&open, &lid], reach(0.0), &|_| false);
     let mut sewn: Vec<FaceOrigin> = h
         .faces

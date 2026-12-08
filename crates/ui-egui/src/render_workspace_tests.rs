@@ -8937,7 +8937,7 @@ fn live_navigation_uses_the_shaded_preview_with_custom_environment_lighting() {
     h.app.cam.yaw += 0.3;
     live::hold_navigation(&mut h.app);
     let rect = h.app.viewport.rect.unwrap();
-    let frame = h.ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| show(&mut h.app, ui));
+    let frame = crate::test_support::frame(&h.ctx, egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| show(&mut h.app, ui));
     assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Callback(cb)
         if cb.callback.downcast_ref::<egui_wgpu::Callback>().and_then(|cb| cb.downcast_ref::<solidcraft_viewport_egui::ViewportCallback>()).is_some())));
 }

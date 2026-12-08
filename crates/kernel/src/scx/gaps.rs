@@ -44,8 +44,6 @@ pub(crate) enum Gap {
     LoftHoles,
     /// 38: sheet tools built from curves.
     CurveSheetTools,
-    /// 39: split by a non-plane surface (`scx_boolean::split` takes quadrics and NURBS now).
-    SplitBySurface,
     /// 42: a trim that keeps a side.
     TrimKeep,
     /// scx's own refusal of this input, by its message: not yet sorted into a numbered gap.
@@ -85,7 +83,6 @@ impl Gap {
             Self::ObliqueProfile => 21,
             Self::LoftHoles => 25,
             Self::CurveSheetTools => 38,
-            Self::SplitBySurface => 39,
             Self::TrimKeep => 42,
             Self::ScxRefuses
             | Self::SheetsAndWires
@@ -113,8 +110,7 @@ impl Gap {
             Self::CarriedFace
             | Self::OpenCorners
             | Self::ChamferSides
-            | Self::LoftHoles
-            | Self::SplitBySurface => Owner::Wire,
+            | Self::LoftHoles => Owner::Wire,
             Self::TaperFromFoot
             | Self::CurveSheetTools
             | Self::TrimKeep
