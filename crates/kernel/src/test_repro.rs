@@ -122,3 +122,25 @@ pub(crate) fn write_json(name: &str, file: &str, value: &impl serde::Serialize) 
     }
     write_file(name, file, &serde_json::to_string_pretty(value).unwrap());
 }
+
+/// The folder for the next scx call a test records: `$SC_REPRO_DIR/$SC_REPRO_CALLS/<n>-<op>`,
+/// numbered in call order; `None` unless both are set. For one test run at a time.
+fn call_dir(op: &str) -> Option<std::path::PathBuf> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    let root = std::env::var_os("SC_REPRO_DIR")?;
+    let case = std::env::var_os("SC_REPRO_CALLS")?;
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::path::Path::new(&root).join(case).join(format!("{n:02}-{op}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    Some(dir)
+}
+
+/// Records one scx call: each body as `<label>.scx.txt` and `call.txt` (the call, its other
+/// inputs and what scx answered). Only with `SC_REPRO_DIR` and `SC_REPRO_CALLS` set.
+pub(crate) fn call(op: &str, bodies: &[(&str, &scx_brep::Brep)], text: &str) {
+    let Some(dir) = call_dir(op) else { return };
+    for (label, brep) in bodies {
+        std::fs::write(dir.join(format!("{label}.scx.txt")), scx_record::write_text(brep).unwrap()).unwrap();
+    }
+    std::fs::write(dir.join("call.txt"), text).unwrap();
+}

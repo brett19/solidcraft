@@ -3175,13 +3175,8 @@ fn a_grouped_modelled_thread_cuts_and_checks_each_target_once() {
         assert_eq!(work.grouped_thread_fallbacks, 0);
         let state = model.state();
         assert_eq!(state.bodies.len(), 1);
-        let flanks = state.bodies[0]
-            .body
-            .scx()
-            .unwrap()
-            .faces()
-            .filter(|f| matches!(f.surface(), Surface::Nurbs(_) | Surface::Procedural(_)))
-            .count();
+        let view = state.bodies[0].body.view().unwrap();
+        let flanks = (0..view.face_count()).filter(|&f| matches!(view.surface(f), Some(Surface::Nurbs(_) | Surface::Procedural(_)))).count();
         if continuous_flanks {
             assert_eq!(flanks, 8, "two whole flank faces on each of the four shafts");
         } else {

@@ -469,7 +469,7 @@ pub struct ExportBody {
     pub is_mesh: bool,
     /// Its B-rep record (the error says why it has none): in the world for
     /// [`ExportModel::shown`], in its component's frame for [`Structure::parts`].
-    pub record: Result<std::sync::Arc<scx_brep::Brep>, String>,
+    pub record: Result<solidcraft_kernel::Body, String>,
     /// The mesh the design is drawn with at the export's quality, for the same geometry (the
     /// error says why it was not made): `None` when io was not asked to make it ([`needs`]).
     pub mesh: Option<Result<solidcraft_geom::Mesh, String>>,

@@ -874,7 +874,7 @@ mod tests {
                 .iter()
                 .map(|&edge| rim.stations(edge).unwrap().into_iter().map(|t| rim.sample(edge, t).unwrap()).collect::<Vec<_>>())
                 .collect();
-            let native_before = fit.patch.scx().unwrap().clone();
+            let native_before = fit.patch.clone();
             let tolerance = crate::kernel::MeshTolerance::chord(0.01);
             let cached = fit.patch.keeping_meshes();
             let ordinary_before = cached.mesh_plan(&tolerance).unwrap();
@@ -891,7 +891,7 @@ mod tests {
                 ordinary_mesh_before,
                 "guided display must not replace the ordinary tolerance-only mesh memo"
             );
-            assert!(crate::forms::scx_read::same_brep(fit.patch.scx().unwrap(), &native_before), "display constraints must not author CAD edges or faces");
+            assert!(fit.patch.same_exact(&native_before), "display constraints must not author CAD edges or faces");
             let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
             let side = |a: Vec3, b: Vec3| {
                 let (a, b) = (key(a), key(b));
@@ -1015,7 +1015,7 @@ mod tests {
         for segments in [[2, 2], [4, 4]] {
             let (mut profile, cage) = Profile::seed(&state.bodies[0], top, segments, 0).unwrap();
             profile.partition = false;
-            let immutable = (serde_json::to_value((&profile, &cage)).unwrap(), state.bodies[0].body.scx().unwrap().clone());
+            let immutable = (serde_json::to_value((&profile, &cage)).unwrap(), state.bodies[0].body.clone());
             let boundary = profile.boundary();
             let centre = (0..cage.points.len())
                 .filter(|id| !boundary.contains(id))
@@ -1034,7 +1034,7 @@ mod tests {
                     .fit(&state, &edited, &Placement::default(), 0.01)
                     .unwrap_or_else(|error| panic!("{segments:?} sculpt={sculpt} fit: {error}"));
                 assert!(fit.patch.face_count() > 1, "the actual density must exercise a quilt");
-                let native = fit.patch.scx().unwrap().clone();
+                let native = fit.patch.clone();
                 let rim = super::profile::QuiltRim::new(&profile, &edited, &Placement::default(), &state.bodies[0].body, top).unwrap();
                 let edges = edited.edges().unwrap();
                 let original = super::profile::quilt_guide_edges(&fit.patch, &edited, &Placement::default(), &edges, &rim).unwrap();
@@ -1073,11 +1073,11 @@ mod tests {
                         }
                     }
                 }
-                assert!(crate::forms::scx_read::same_brep(fit.patch.scx().unwrap(), &native));
+                assert!(fit.patch.same_exact(&native));
                 assert_eq!(serde_json::to_value((&profile, &edited)).unwrap(), authored);
             }
             assert_eq!(serde_json::to_value((&profile, &cage)).unwrap(), immutable.0);
-            assert!(crate::forms::scx_read::same_brep(state.bodies[0].body.scx().unwrap(), &immutable.1));
+            assert!(state.bodies[0].body.same_exact(&immutable.1));
         }
     }
     #[test]
@@ -1137,7 +1137,7 @@ mod tests {
         let fit = display_profile.fit(&state, &cage, &Placement::default(), 0.01).unwrap();
         solidcraft_geom::note!("nine-corner Surface fixture: {} native patch faces", fit.patch.face_count());
         if fit.patch.face_count() > 1 {
-            let native = fit.patch.scx().unwrap().clone();
+            let native = fit.patch.clone();
             let edges = cage.edges().unwrap();
             let original = super::profile::quilt_guide_edges(&fit.patch, &cage, &Placement::default(), &edges, &rim).unwrap();
             let sampled = super::profile::quilt::display(&fit.patch, &fit.open, &source.body, &edges, &rim, &original, 0.01).unwrap();
@@ -1205,7 +1205,7 @@ mod tests {
                     "co-discretization must retain every original polygon corner"
                 );
             }
-            assert!(crate::forms::scx_read::same_brep(fit.patch.scx().unwrap(), &native));
+            assert!(fit.patch.same_exact(&native));
         }
         assert_eq!(serde_json::to_value((&profile, &cage)).unwrap(), before);
     }
@@ -1341,8 +1341,8 @@ mod tests {
             assert!(curve.last().unwrap().dist(cage.points[edge[1]]) < 0.01);
         }
         let authored = serde_json::to_value((&legacy, &cage)).unwrap();
-        let original_patch = old.patch.scx().unwrap().clone();
-        let original_solid = old.solid.scx().unwrap().clone();
+        let original_patch = old.patch.clone();
+        let original_solid = old.solid.clone();
         let (legacy_mesh, legacy_report) = legacy.display(&state, &cage, &Placement::default(), 0.01).unwrap();
         assert_surface_guides_are_triangle_edges(&legacy_mesh);
         assert_eq!(legacy_mesh.edges.len(), cage.edges().unwrap().len());
@@ -1351,8 +1351,8 @@ mod tests {
         assert_eq!(legacy_report.patch_roots, vec![0; old.patch.face_count()]);
         assert_eq!(serde_json::to_value((&legacy, &cage)).unwrap(), authored);
         let after_display = legacy.fit(&state, &cage, &Placement::default(), 0.01).unwrap();
-        assert!(crate::forms::scx_read::same_brep(after_display.patch.scx().unwrap(), &original_patch));
-        assert!(crate::forms::scx_read::same_brep(after_display.solid.scx().unwrap(), &original_solid));
+        assert!(after_display.patch.same_exact(&original_patch));
+        assert!(after_display.solid.same_exact(&original_solid));
         for (up, segments, continuity) in [(true, [2, 2], 1), (true, [3, 2], 0), (false, [2, 2], 0)] {
             let source = &state.bodies[0];
             let face = (0..source.body.face_count())
@@ -1695,7 +1695,7 @@ mod tests {
         let rim = super::profile::QuiltRim::new(profile, &definition.cage, &definition.placement, &state.bodies[0].body, top).unwrap();
         let edges = definition.cage.edges().unwrap();
         let guides = super::profile::quilt_guide_edges(&fit.patch, &definition.cage, &definition.placement, &edges, &rim).unwrap();
-        let native_before = [&fit.patch, &fit.open, &state.bodies[0].body].map(|body| body.scx().unwrap().clone());
+        let native_before = [&fit.patch, &fit.open, &state.bodies[0].body].map(|body| body.clone());
         let cached = fit.patch.keeping_meshes();
         let mesh_tolerance = crate::kernel::MeshTolerance::chord(tolerance);
         let memo_before = serde_json::to_value(cached.mesh(&mesh_tolerance).unwrap()).unwrap();
@@ -1737,7 +1737,7 @@ mod tests {
             }
         }
         assert_eq!(serde_json::to_value(&definition).unwrap(), before);
-        assert!([&fit.patch, &fit.open, &state.bodies[0].body].iter().zip(&native_before).all(|(body, before)| crate::forms::scx_read::same_brep(body.scx().unwrap(), before)));
+        assert!([&fit.patch, &fit.open, &state.bodies[0].body].iter().zip(&native_before).all(|(body, before)| body.same_exact(before)));
         assert_eq!(serde_json::to_value(cached.mesh(&mesh_tolerance).unwrap()).unwrap(), memo_before);
         assert_eq!(cached.mesh_plan(&mesh_tolerance).unwrap(), plan_before);
     }
@@ -2510,7 +2510,7 @@ mod tests {
         let FeatureKind::Form { definition, .. } = &reopened.feature(id).unwrap().kind else { panic!("expected saved Form") };
         assert_eq!(definition.as_ref(), &saved);
         let (body, reopened_report) = convert(definition, 0.05).unwrap();
-        assert!(crate::forms::scx_read::same_brep(native.scx().unwrap(), body.scx().unwrap()));
+        assert!(native.same_exact(&body));
         assert_eq!(report.patch_roots, reopened_report.patch_roots);
         let mut forged = serde_json::to_value(&saved).unwrap();
         forged["hierarchy"]["boundary_collapse"]["site"]["retained_neighbor"] = serde_json::json!(1);

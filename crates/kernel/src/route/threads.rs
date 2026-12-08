@@ -24,6 +24,13 @@ fn mm(x: f64) -> Length {
     Length::from_mm(x)
 }
 
+/// The ISO 965-1 class named `name` (`6H`, `6g`, …), any the metric series works out limits for,
+/// whether or not a thread lists it; `None` for any other name.
+#[must_use]
+pub fn metric_class(name: &str) -> Option<ThreadClass> {
+    scx_threads::metric::Class::from_name(name).map(ThreadClass::Metric)
+}
+
 /// Every item of the catalogue, in its order: the standards' series, then `Custom` alone in the
 /// last group. Each item names itself, its group, its family of series, its sides, its unit and
 /// its profile.

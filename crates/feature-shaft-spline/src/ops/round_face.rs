@@ -143,8 +143,8 @@ pub fn beside_clear(body: &Body, seat: &SeatFrame, radius: f64, within: f64) -> 
 /// [`RoundFaceRefusal::Number`] and [`RoundFaceRefusal::Seat`] for a radius or a seat the kernel
 /// refuses.
 pub fn whole_band(body: &Body, seat: &SeatFrame, radius: f64) -> std::result::Result<bool, RoundFaceRefusal> {
-    let held = body.scx_held().map_err(|_| RoundFaceRefusal::Faces)?;
-    let mut faces = convert::band_faces(held.brep(), held.ids());
+    let view = body.view().map_err(|_| RoundFaceRefusal::Faces)?;
+    let mut faces = convert::band_faces(&view);
     for face in faces.iter_mut().filter(|f| f.cylinder.is_some()) {
         for edge in face.edges.iter_mut().filter(|e| e.circle.is_none() && !e.line) {
             edge.points = edge_points(body, edge.index, BAND_EDGE_POINTS).ok_or(RoundFaceRefusal::Faces)?;

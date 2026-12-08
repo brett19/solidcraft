@@ -15,6 +15,8 @@ use scx_planar::ControlSpline;
 use scx_planar::spline::Closure;
 use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
+/// A sketch piece's line, arc or single free-form segment (scx's planar segment).
+pub use scx_planar::Seg2 as SketchSeg;
 pub use scx_planar::{PlaneRelation, SketchImage, SketchPiece};
 pub use solidcraft_kernel_api::projection::ProjectionRefused;
 

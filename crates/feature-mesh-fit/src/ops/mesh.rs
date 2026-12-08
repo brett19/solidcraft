@@ -1,5 +1,5 @@
 //! The mesh reconstruction and repair operations at the crate boundary: positions in, the
-//! reconstructed solid (an scx body) or the repaired mesh out.
+//! reconstructed solid (a kernel body) or the repaired mesh out.
 
 pub use crate::mesh_reconstruction::{FACE_ORDER_VERSION, ReconstructionKind};
 use crate::mesh_reconstruction::{MAX_TRIANGLES, ReconstructionError, reconstruct};
@@ -29,7 +29,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug)]
 pub struct MeshReconstruction {
     /// The reconstructed solid.
-    pub body: scx_brep::Brep,
+    pub body: solidcraft_kernel::Body,
     /// The representation certified by the kernel.
     pub kind: ReconstructionKind,
 }
@@ -105,17 +105,17 @@ mod tests {
             [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
         let analytic = reconstruct_mesh(&positions, &triangles, 0.05).unwrap();
         assert_eq!(analytic.kind, ReconstructionKind::Analytic);
-        assert_eq!(analytic.body.faces().len(), 6);
-        let body = solidcraft_kernel::Body::of_brep(analytic.body);
+        assert_eq!(analytic.body.face_count(), 6);
+        let body = analytic.body;
         assert!(body.validity().is_empty(), "{:?}", body.validity());
         assert!((solidcraft_kernel::measure_mass(&body).unwrap().volume - 24.).abs() < 1e-7);
         let points = [[1., 0., 0.], [0., 1., 0.], [-1., 0., 0.], [0., -1., 0.], [0., 0., 1.], [0., 0., -1.]].map(|[x, y, z]| Vec3::new(x, y, z));
         let triangles = [[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0], [5, 1, 0], [5, 2, 1], [5, 3, 2], [5, 0, 3]];
         let faceted = reconstruct_mesh(&points, &triangles, 0.05).unwrap();
         assert_eq!(faceted.kind, ReconstructionKind::Faceted);
-        assert_eq!(faceted.body.faces().len(), 8);
-        assert!((scx_mass::faceted_volume(&faceted.body).unwrap() - 4. / 3.).abs() < 1e-10);
-        let body = solidcraft_kernel::Body::of_brep(faceted.body);
+        assert_eq!(faceted.body.face_count(), 8);
+        assert!((faceted.body.faceted_volume().unwrap() - 4. / 3.).abs() < 1e-10);
+        let body = faceted.body;
         assert!(body.validity().is_empty(), "{:?}", body.validity());
         assert!((solidcraft_kernel::measure_mass(&body).unwrap().volume - 4. / 3.).abs() < 1e-7);
     }

@@ -16,17 +16,17 @@ fn planar_normal(body: &kernel::Body) -> Option<scx_num::vector3d::Vec3> {
     if !body.is_surface() || body.is_mesh() {
         return None;
     }
-    let record = body.scx().ok()?;
-    if record.edges().len() > MAX_EDGES || !super::scx_read::one_sheet_shell(record) {
+    let view = body.view().ok()?;
+    if view.edge_count() > MAX_EDGES || !view.one_sheet_shell() {
         return None;
     }
     let mut spline_boundary = false;
     let mut free = 0;
-    for edge in record.edges() {
-        match edge.fins().len() {
-            1 if edge.ends()[0] != edge.ends()[1] => {
+    for edge in 0..view.edge_count() {
+        match view.fin_count(edge) {
+            1 if view.ends(edge).is_some_and(|[a, b]| a != b) => {
                 free += 1;
-                match super::scx_read::edge_curve(edge)?.0 {
+                match view.edge_curve(edge)?.0 {
                     Curve::Line(_) => {}
                     Curve::Nurbs(_) => spline_boundary = true,
                     _ => return None,
@@ -65,8 +65,7 @@ pub(crate) fn build(body: &kernel::Body, thickness: f64, symmetric: bool) -> Res
     let mut remaining = MAX_CONTROLS;
     let mut side_edges = Vec::new();
     let mut sides = Vec::new();
-    let open = kernel::surfaces::open_edges(body.scx()?);
-    for (index, _) in body.scx()?.edges().enumerate().filter(|(_, edge)| open.binary_search(&edge.id()).is_ok()) {
+    for index in body.view()?.open_edges() {
         let edge = kernel::edge_geometry(body, &[index])?.into_iter().next().ok_or_else(|| invalid("missing planar Form boundary"))?;
         sides.push(edge.planar_wall_strip(offsets, &mut remaining)?);
         side_edges.push(index);

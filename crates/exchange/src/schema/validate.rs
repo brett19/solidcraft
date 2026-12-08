@@ -48,8 +48,8 @@ fn body(b: &Body) -> Result {
     }
     if let Some(text) = &b.record {
         // The record read back as a body (scx's own checks), numbered as the body's lists are.
-        let r = scx_record::read_text(text, &scx_brep::Document::default(), scx_record::Limits::DEFAULT).map_err(|e| format!("its record: {e}"))?;
-        let (rf, re, rv) = (r.faces().count(), r.edges().count(), r.vertices().count());
+        let r = solidcraft_kernel::body_of_scx_record_text(text).map_err(|e| format!("its record: {e}"))?;
+        let (rf, re, rv) = (r.face_count(), r.edge_count(), r.vertex_count());
         check((rf, re, rv) == (nf, ne, nv), || format!("its record has {rf} faces, {re} edges and {rv} corners, not {nf}, {ne} and {nv}"))?;
     }
     Ok(())

@@ -464,7 +464,30 @@ pub(super) fn blend_setback_open(body: &Body, kind: Kind, edges: &[Vec3], sizes:
     let what = "fillet with open setback corners";
     let (asks, opts, next) = setback_plan(body, what, kind, edges, sizes, setbacks)?;
     let brep = body.scx()?;
-    let open = crate::scx::with_cx(|cx| scx_blend::blend_open(brep, &asks, &opts, cx))
+    let open = crate::scx::with_cx(|cx| scx_blend::blend_open(brep, &asks, &opts, cx));
+    #[cfg(test)]
+    {
+        let ends = |e: EdgeId| {
+            brep.edge(e).map(|x| x.ends().map(|v| brep.vertex(v).map(|p| v3(p.point())))).map_or_else(|| "?".to_owned(), |e| format!("{e:?}"))
+        };
+        let asked: Vec<String> = asks.iter().flat_map(|a| a.edges.iter().map(|e| format!("  {e:?}: ends {}", ends(*e)))).collect();
+        let answer = match &open {
+            Ok(o) => format!("Ok: sheet of {} faces; holes {:#?}; made {:#?}; removed {:?}", o.done.body.faces().count(), o.holes, o.made, o.removed),
+            Err(e) => format!("Err: {e:#?}"),
+        };
+        crate::test_repro::call(
+            "blend_open",
+            &[("body", brep)],
+            &format!(
+                "scx_blend::blend_open(body, &asks, &opts, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedge picks {edges:?}, sizes {sizes:?}, setbacks (corner point, mm) {setbacks:?}\nasked edges:\n{}\nasks = {asks:#?}\nopts = {opts:#?}\n{answer}\n",
+                asked.join("\n"),
+            ),
+        );
+        if let Ok(o) = &open {
+            crate::test_repro::call("blend_open-result", &[("sheet", &o.done.body)], "the sheet scx_blend::blend_open returned\n");
+        }
+    }
+    let open = open
         .map_err(|e| match e {
             scx_blend::OpenError::Blend(e) => refusal(what, false, &e),
             e => KernelError::Failed(format!("scx refuses the {what}: {e:?}")),

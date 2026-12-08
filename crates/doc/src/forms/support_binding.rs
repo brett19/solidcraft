@@ -62,9 +62,8 @@ impl IntrinsicCurve {
     fn capture(body: &ModelBody, curve: &crate::kernel::CurveGeometry, index: usize) -> Result<Self> {
         let inverse = crate::kernel::affine::inverse(&body.support_frame()).map_err(|_| invalid("support source transform is singular"))?;
         let inverse = scx_num::math::Affine::try_from(inverse).map_err(|_| invalid("support source transform is singular"))?;
-        let (record, ids) = scx_read::indexed(&body.body)?;
-        let source = scx_read::edge(record, ids, index).ok_or_else(|| invalid("missing intrinsic source edge"))?;
-        let (source_curve, interval) = scx_read::edge_curve(source).ok_or_else(|| invalid("missing intrinsic source edge"))?;
+        let view = scx_read::indexed(&body.body)?;
+        let (source_curve, interval) = view.edge_curve(index).ok_or_else(|| invalid("missing intrinsic source edge"))?;
         let extent = scx_num::extent1d::Extent1d::new(interval[0], interval[1]).ok_or_else(|| invalid("invalid intrinsic knot interval"))?;
         // The rational form over the edge, as the kernel reads the edge's controls.
         let form = curve.curve.nurbs_form(extent).map_err(|_| invalid("periodic support requires a bounded exact rational parameterization"))?;
@@ -209,19 +208,19 @@ impl BoundaryBinding {
     pub(crate) fn capture(body: &ModelBody, support: &BoundarySupport) -> Result<Self> {
         // Existing topological names are the same contract ordinary named edge references use.
         // Curve positions never choose which source edge a persisted binding follows.
-        let (record, ids) = scx_read::indexed(&body.body)?;
-        if record.vertices().len() > 100_000 || record.edges().len() > 100_000 {
+        let view = scx_read::indexed(&body.body)?;
+        if view.vertex_count() > 100_000 || view.edge_count() > 100_000 {
             return Err(invalid("support edge identity budget exceeded"));
         }
         let names = crate::naming::edge_names(body);
-        if names.len() != record.edges().len() {
+        if names.len() != view.edge_count() {
             return Err(invalid("support names disagree with exact edge identities"));
         }
         // Keep indices while visiting the body: cloning long names into every
         // incident vertex would multiply untrusted record storage before validation.
-        let mut vertices: Vec<Vec<usize>> = vec![Vec::new(); record.vertices().len()];
-        for (index, edge) in record.edges().enumerate() {
-            for vertex in scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("support edge has no endpoint"))? {
+        let mut vertices: Vec<Vec<usize>> = vec![Vec::new(); view.vertex_count()];
+        for index in 0..view.edge_count() {
+            for vertex in scx_read::edge_vertices(&view, index).ok_or_else(|| invalid("support edge has no endpoint"))? {
                 let key = vertices.get_mut(vertex as usize).ok_or_else(|| invalid("support edge has no endpoint"))?;
                 if !key.contains(&index) {
                     if key.len() >= 64 {
@@ -252,8 +251,10 @@ impl BoundaryBinding {
             .iter()
             .zip(&support.curves)
             .map(|(&index, curve)| {
-                let edge = scx_read::edge(record, ids, index).ok_or_else(|| invalid("missing exact bound edge"))?;
-                let interval = scx_read::edge_curve(edge).ok_or_else(|| invalid("missing exact bound edge"))?.1;
+                if index >= view.edge_count() {
+                    return Err(invalid("missing exact bound edge"));
+                }
+                let interval = view.edge_curve(index).ok_or_else(|| invalid("missing exact bound edge"))?.1;
                 let forward = if curve.range == interval {
                     true
                 } else if curve.range == [interval[1], interval[0]] {
@@ -261,7 +262,7 @@ impl BoundaryBinding {
                 } else {
                     return Err(invalid("support curve interval lost its edge orientation"));
                 };
-                let vertices = scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("support edge has no endpoint"))?;
+                let vertices = scx_read::edge_vertices(&view, index).ok_or_else(|| invalid("support edge has no endpoint"))?;
                 let start = vertices[usize::from(!forward)];
                 let end = vertices[usize::from(forward)];
                 let start_key = endpoint_key(start)?;

@@ -1882,7 +1882,7 @@ fn follow(s: &Seg2, frame: &JointFrame, map: &BendMap, on_b: bool) -> Option<Vec
         for w in nodes.windows(2) {
             let [t0, t1] = [*w.first()?, *w.get(1)?];
             let ((p0, d0), (p3, d3)) = (carried_at(t0)?, carried_at(t1)?);
-            let cubic = super::chart::of_seg(&hermite::cubic(p0, d0, p3, d3, t1 - t0))?;
+            let cubic = hermite::cubic_seg(p0, d0, p3, d3, t1 - t0)?;
             // Its control points are read with the rounding of a few operations on the numbers
             // they are made of: the segment's points, the joint's frame they are measured from
             // (carried points are taken off its origin and put back on it) and the control

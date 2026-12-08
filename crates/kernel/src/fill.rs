@@ -263,8 +263,20 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
 fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, points: &[scx_num::vector3d::Point3]) -> Result<(Body, PatchReport)> {
     let held = body.scx_held()?;
     let ids = edges.iter().map(|e| body.edge_id(*e)).collect::<Result<Vec<_>>>()?;
-    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, 0.0, cx))
-        .map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {e}")))?;
+    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, 0.0, cx));
+    #[cfg(test)]
+    crate::test_repro::call(
+        "patch_loop",
+        &[("body", held.brep())],
+        &format!(
+            "scx_repair::patch_loop(body, &edges, {continuity:?}, &points, 0.0, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedges = {ids:?}\npoints = {points:?}\n{}\n",
+            match &done {
+                Ok(d) => format!("Ok: {} faces; holes {:#?}", d.done.body.faces().count(), d.holes),
+                Err(e) => format!("Err: {e}\n{e:#?}"),
+            }
+        ),
+    );
+    let done = done.map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {e}")))?;
     let mut report = PatchReport::default();
     for hole in &done.holes {
         report.general |= !matches!(hole.fill, scx_repair::Fill::Plane);
@@ -285,6 +297,26 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
     }
     let made = crate::scx::made(done.done.body, &done.done.changes, &[held]).map_err(KernelError::from)?;
     Ok((Body::held(made), report))
+}
+
+/// The patch's own faces of `closed` (a body [`patched`] from `body`), as a sheet on `body`'s
+/// edges: what a caller that sews the patch to `body` itself takes (scx's `patch_loop` returns
+/// `body` with its hole closed). Its history is over `[body]`: its faces new, its edges `body`'s.
+pub(crate) fn patch_alone(body: &Body, closed: &Body) -> Result<Body> {
+    let history = closed.history().ok_or_else(|| KernelError::Failed("the patch has no history".into()))?;
+    let kept: Vec<usize> = history
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.change != crate::history::Change::Generated)
+        .map(|(i, _)| i)
+        .collect();
+    if kept.len() == closed.face_count() {
+        return Err(KernelError::Failed("the patch made no face".into()));
+    }
+    let faces = crate::surfaces::remove_faces(closed, &kept)?;
+    let over = faces.history().ok_or_else(|| KernelError::Failed("the patch's faces have no history".into()))?.clone().substituted(0, history)?;
+    faces.with_history(over, &[body])
 }
 
 /// [`crate::patch_edges`] with a crown: refused unless `crown` is 0, which is the plain patch.

@@ -40,10 +40,7 @@ impl PreparedRefinedWeld {
     /// unchanged producers. This check binds the history indices to the
     /// actual native operands, including the canonical ordering.
     pub fn matches_operands(&self, operands: [&kernel::Body; 2]) -> bool {
-        self.operands
-            .iter()
-            .zip(operands)
-            .all(|(expected, actual)| !actual.is_mesh() && (expected.same(actual) || scx_read::same_body(expected, actual)))
+        self.operands.iter().zip(operands).all(|(expected, actual)| !actual.is_mesh() && (expected.same(actual) || expected.same_exact(actual)))
     }
 }
 
@@ -142,19 +139,19 @@ impl<'a> Rim<'a> {
         if body.is_mesh() || !body.is_surface() {
             return Err(skins());
         }
-        let record = body.scx()?;
-        if !scx_read::one_sheet_shell(record)
+        let view = scx_read::indexed(body)?;
+        if !view.one_sheet_shell()
             || body.face_count() != operand.owners.len()
             || body.face_count() > MAX_TOPOLOGY
             || body.edge_count() > MAX_TOPOLOGY
-            || record.vertices().len() > MAX_TOPOLOGY
+            || view.vertex_count() > MAX_TOPOLOGY
             || !(3..=256).contains(&side_count)
         {
             return Err(skins());
         }
         let mut free = Vec::with_capacity(side_count);
-        for (id, edge) in record.edges().enumerate() {
-            match edge.fins().len() {
+        for id in 0..view.edge_count() {
+            match view.fin_count(id) {
                 1 if free.len() < side_count => free.push(id),
                 1 => return Err(invalid("refined Weld requires exactly one native coedge per side and no other free edges")),
                 2 => {}
@@ -177,19 +174,21 @@ impl<'a> Rim<'a> {
     ) -> Result<usize> {
         let x = |p: Vec3| scx_num::vector3d::Point3::new(p.x, p.y, p.z);
         let targets = [x(curve.at(0.0)?), x(curve.at(1.0)?)];
-        let (record, ids) = scx_read::indexed(&self.operand.body)?;
+        let view = scx_read::indexed(&self.operand.body)?;
         let point = |vertex: u32| {
-            let p = scx_read::vertex_point(record, ids, vertex as usize).ok_or_else(|| invalid("missing native Weld vertex"))?;
+            let p = scx_read::vertex_point(&view, vertex as usize).ok_or_else(|| invalid("missing native Weld vertex"))?;
             Ok::<_, DocError>(scx_num::vector3d::Point3::new(p[0], p[1], p[2]))
         };
         let mut found = None;
         for &id in &self.free {
-            let edge = scx_read::edge(record, ids, id).ok_or_else(|| invalid("missing native Weld edge"))?;
-            let [face] = scx_read::edge_faces(ids, edge)[..] else { return Err(invalid("refined Weld edge is no longer free")) };
+            if id >= view.edge_count() {
+                return Err(invalid("missing native Weld edge"));
+            }
+            let [face] = view.edge_faces(id)[..] else { return Err(invalid("refined Weld edge is no longer free")) };
             if self.operand.owners.get(face) != Some(&side.owner) {
                 continue;
             }
-            let [a, b] = scx_read::edge_vertices(ids, edge).ok_or_else(|| invalid("missing native Weld vertex"))?;
+            let [a, b] = scx_read::edge_vertices(&view, id).ok_or_else(|| invalid("missing native Weld vertex"))?;
             let ends = [point(a)?, point(b)?];
             let [forward, backward] = kernel::form_curves::endpoint_directions(ends, targets, MAP_TOLERANCE);
             if !forward && !backward {
@@ -198,7 +197,7 @@ impl<'a> Rim<'a> {
             if forward && backward {
                 return Err(invalid("refined Weld cannot distinguish the native coedge endpoints"));
             }
-            let (curve, interval) = scx_read::edge_curve(edge).ok_or_else(|| invalid("refined Weld requires bounded native spline coedges"))?;
+            let (curve, interval) = view.edge_curve(id).ok_or_else(|| invalid("refined Weld requires bounded native spline coedges"))?;
             let native = native_curve(curve, interval)?;
             if rational_rim_to_native_gap(fitted, &native, [false, backward], MAP_TOLERANCE, work).map_err(invalid)?.is_none() {
                 continue;
@@ -266,20 +265,19 @@ fn check_history(
     if body.is_mesh() {
         return Err(invalid("refined Weld did not produce one closed native shell"));
     }
-    let (record, ids) = scx_read::indexed(body)?;
-    let shell = scx_read::one_solid_shell(record).ok_or_else(|| invalid("refined Weld did not produce one closed native shell"))?;
+    let view = scx_read::indexed(body)?;
+    let shell = view.one_solid_shell().ok_or_else(|| invalid("refined Weld did not produce one closed native shell"))?;
     if body.is_surface()
         || body.face_count() > 2 * MAX_TOPOLOGY
         || body.edge_count() > 2 * MAX_TOPOLOGY
-        || record.vertices().len() > 2 * MAX_TOPOLOGY
-        || shell.faces().count() != body.face_count()
+        || view.vertex_count() > 2 * MAX_TOPOLOGY
+        || shell.len() != body.face_count()
     {
         return Err(invalid("refined Weld did not produce one bounded closed native shell"));
     }
     // Each face's sense in the shell: whether its surface's normal points out of the material.
     let mut senses = vec![None; body.face_count()];
-    for (face, _) in shell.faces() {
-        let index = ids.face_index(face.id()).ok_or_else(|| invalid("missing sewn Weld shell face"))?;
+    for &index in &shell {
         let sense = senses.get_mut(index).ok_or_else(|| invalid("missing sewn Weld shell face"))?;
         if sense.replace(body.face_sense(index).ok_or_else(|| invalid("missing sewn Weld shell face"))?).is_some() {
             return Err(invalid("sewn Weld shell repeated a face"));
@@ -313,15 +311,16 @@ fn check_history(
     let mut joined = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for (id, provenance) in history.edges.iter().enumerate() {
-        let output = scx_read::edge(record, ids, id).ok_or_else(|| invalid("missing sewn Weld edge"))?;
-        let [a, b] = output.fins().collect::<Vec<_>>()[..] else { return Err(invalid("sewn Weld edge is not manifold")) };
+        if id >= view.edge_count() {
+            return Err(invalid("missing sewn Weld edge"));
+        }
+        let [a, b] = view.edge_uses(id)[..] else { return Err(invalid("sewn Weld edge is not manifold")) };
         // A use runs along the material's outward orientation where its sense agrees with its
         // face's.
-        let side = |fin: scx_brep::Fin| {
-            let face = ids.face_index(fin.face).ok_or_else(|| invalid("missing sewn Weld edge face"))?;
+        let side = |(face, forward): (usize, bool)| {
             let source = *output_sources.get(face).ok_or_else(|| invalid("missing sewn Weld edge face"))?;
             let sense = senses.get(face).copied().flatten().ok_or_else(|| invalid("missing sewn Weld coedge orientation"))?;
-            Ok::<_, DocError>((source, scx_read::forward(fin.sense) == sense))
+            Ok::<_, DocError>((source, forward == sense))
         };
         let (a, first_forward) = side(a)?;
         let (b, second_forward) = side(b)?;
@@ -332,8 +331,8 @@ fn check_history(
             operands
                 .get(operand)
                 .and_then(|body| {
-                    let (record, ids) = scx_read::indexed(body).ok()?;
-                    Some(scx_read::edge_faces(ids, scx_read::edge(record, ids, edge)?))
+                    let view = scx_read::indexed(body).ok()?;
+                    (edge < view.edge_count()).then(|| view.edge_faces(edge))
                 })
                 .ok_or_else(|| invalid("sewn Weld lost the source edge uses"))
         };

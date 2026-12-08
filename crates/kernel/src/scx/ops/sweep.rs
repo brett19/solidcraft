@@ -505,8 +505,8 @@ fn rail_fit(fit: solidcraft_kernel_api::RailFit) -> scx_make::RailFit {
     }
 }
 
-fn rail_tolerance(cx: &scx_brep::op::Cx<'_>) -> Result<scx_num::units::Accuracy, scx_make::MakeError> {
-    crate::loft_shape::rail_tolerance(cx)
+fn rail_tolerance(cx: &scx_brep::op::Cx<'_>, sections: &[(&Plane, &Loop2)]) -> Result<scx_num::units::Accuracy, scx_make::MakeError> {
+    crate::loft_shape::rail_tolerance(cx, crate::loft_shape::sections_size(sections.iter().map(|(p, l)| (*p, l.segs.as_slice()))))
 }
 
 pub(crate) fn loft_to_point(
@@ -525,7 +525,7 @@ pub(crate) fn loft_to_point(
             let made = if rails.is_empty() {
                 scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx).map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
             } else {
-                let tolerance = rail_tolerance(cx).map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?;
+                let tolerance = rail_tolerance(cx, &[(plane, section)]).map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?;
                 scx_make::loft::loft_rails_to_point(&s, p3(apex), &rails, rail_fit(fit), tolerance, cx)
                     .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
             };
@@ -576,7 +576,8 @@ pub(crate) fn loft(
             let made = if rails.is_empty() {
                 scx_make::loft::loft(&made_sections, &how, cx).map_err(|e| loft_refused("scx_make::loft::loft", e, sections.len()))?
             } else {
-                let tolerance = rail_tolerance(cx).map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?;
+                let given: Vec<(&Plane, &Loop2)> = sections.iter().map(|(p, l)| (p, l)).collect();
+                let tolerance = rail_tolerance(cx, &given).map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?;
                 scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx)
                     .map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?
             };

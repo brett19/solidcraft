@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 use solidcraft_geom::Mesh;
 use solidcraft_sketch::{CurveKind, Link, LinkGeom, LinkKind, LinkPlacement, LinkSource, Sketch, WireCurve};
+use solidcraft_kernel::view::LoopUse;
 use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::eval::ModelState;
@@ -1692,7 +1693,7 @@ fn projection_links(geometry: Vec<solidcraft_kernel::projection::SketchImage>) -
         .into_iter()
         .map(|g| {
             Ok(match g {
-                SketchImage::Segment(s) => match solidcraft_kernel::PlanarPiece::of(&scx_planar::SketchPiece::Seg(s)) {
+                SketchImage::Segment(s) => match solidcraft_kernel::PlanarPiece::of(&solidcraft_kernel::projection::SketchPiece::Seg(s)) {
                     Some(solidcraft_kernel::PlanarPiece::Seg(seg)) => LinkGeom::from_seg(&seg).ok_or_else(unsupported)?,
                     _ => return Err(unsupported()),
                 },
@@ -3349,9 +3350,8 @@ fn planar_faces(body: &solidcraft_kernel::Body) -> Option<Vec<Option<Plane>>> {
 /// winding distinguishes holes from material: outer loops are CCW, inner loops CW in the face's
 /// natural B-rep frame. Neither a display triangle nor a display polyline decides this.
 fn hole_edges(body: &solidcraft_kernel::Body, face: usize, at: Vec3) -> Option<Vec<Vec3>> {
-    let brep = body.scx().ok()?;
-    let f = brep.face(body.face_id(face).ok()?)?;
-    let scx_surface::Surface::Plane(plane) = f.surface() else { return None };
+    let view = body.view().ok()?;
+    let scx_surface::Surface::Plane(plane) = view.surface(face)? else { return None };
     // The plane's own uv, the one its pcurves are drawn in: along its frame's x and y.
     let d = crate::scx_values::xp(at) - plane.frame().origin();
     let (u, v) = (d.dot(*plane.frame().x()), d.dot(*plane.frame().y()));
@@ -3360,8 +3360,7 @@ fn hole_edges(body: &solidcraft_kernel::Body, face: usize, at: Vec3) -> Option<V
     }
     let mut loops = Vec::new();
     let mut work = 0usize;
-    for lp in f.loops() {
-        let uses: Vec<scx_brep::Use<'_>> = lp.uses().collect();
+    for uses in view.loops(face)? {
         work = work.checked_add(uses.len())?;
         if work > HOLE_MAX_EDGES || uses.is_empty() || uses.len() > HOLE_MAX_LOOP_EDGES {
             return None;
@@ -3376,7 +3375,7 @@ fn hole_edges(body: &solidcraft_kernel::Body, face: usize, at: Vec3) -> Option<V
     // material is. This also allows nested holes and islands without relying on loop order.
     loops.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
     let material = loops.last()?.0.signum();
-    let containing: Vec<(f64, &[scx_brep::Use<'_>])> =
+    let containing: Vec<(f64, &[LoopUse<'_>])> =
         loops.iter().filter(|(_, uses)| loop_contains(uses, u, v)).map(|(area, uses)| (*area, uses.as_slice())).collect();
     let (&(area, uses), enclosing) = containing.split_first()?;
     if area.signum() == material || enclosing.first().is_none_or(|(outer_area, _)| outer_area.signum() != material) {
@@ -3385,29 +3384,21 @@ fn hole_edges(body: &solidcraft_kernel::Body, face: usize, at: Vec3) -> Option<V
 
     uses.iter()
         .map(|used| {
-            let (curve, [t0, t1]) = crate::scx_values::edge_curve(used.edge())?;
+            let (curve, [t0, t1]) = view.edge_curve(used.edge)?;
             Some(crate::scx_values::sp(curve.point(t0.midpoint(t1)))).filter(|p| p.is_finite())
         })
         .collect::<Option<Vec<_>>>()
         .filter(|points| !points.is_empty())
 }
 
-/// A use's pcurve and the interval it runs over, start to end in the edge's own direction.
-fn use_pcurve<'a>(used: &scx_brep::Use<'a>) -> Option<(&'a scx_curve::Curve2, [f64; 2])> {
-    match used.geom() {
-        scx_brep::UseGeom::Pcurve { curve, interval } => Some((curve, [interval.min(), interval.max()])),
-        scx_brep::UseGeom::Point(_) => None,
-    }
-}
-
 /// Signed area of an ordered B-rep loop, integrated on its exact pcurves (½(x y' − y x') by
 /// bounded Gauss–Legendre quadrature over each pcurve's pieces), never on the display mesh.
-fn loop_area(uses: &[scx_brep::Use<'_>]) -> Option<f64> {
+fn loop_area(uses: &[LoopUse<'_>]) -> Option<f64> {
     let mut work = HOLE_MAX_AREA_WORK;
     let mut area = 0.0;
     for used in uses {
-        let oriented = if used.sense() == scx_num::frame::Sense::Forward { 1.0 } else { -1.0 };
-        let (curve, [t0, t1]) = use_pcurve(used)?;
+        let oriented = if used.forward { 1.0 } else { -1.0 };
+        let (curve, [t0, t1]) = used.pcurve?;
         area += oriented * pcurve_area(curve, t0, t1, &mut work)?;
     }
     (area != 0.0 && area.is_finite()).then_some(area)
@@ -3445,10 +3436,10 @@ fn pcurve_area(curve: &scx_curve::Curve2, lo: f64, hi: f64, work: &mut usize) ->
 
 /// Exact B-rep pcurve crossing containment. This follows the kernel's isoparametric face clipping:
 /// samples only bracket crossings; bisection then solves each one on the pcurve itself.
-fn loop_contains(uses: &[scx_brep::Use<'_>], u: f64, v: f64) -> bool {
+fn loop_contains(uses: &[LoopUse<'_>], u: f64, v: f64) -> bool {
     let mut cuts = Vec::new();
     for used in uses {
-        let Some((curve, [t0, t1])) = use_pcurve(used) else { return false };
+        let Some((curve, [t0, t1])) = used.pcurve else { return false };
         let samples = pcurve_levels(curve, t0, t1);
         for pair in samples.windows(2) {
             let (Some(a), Some(b)) = (pair.first().copied(), pair.last().copied()) else { return false };

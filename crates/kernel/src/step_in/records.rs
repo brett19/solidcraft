@@ -249,6 +249,13 @@ pub fn scx_record_text(body: &crate::Body) -> Result<String> {
     super::part::scx_text(body)
 }
 
+/// The body scx's text record `text` holds ([`scx_record_text`] read back, under scx's checks
+/// and default limits), numbered as it was written; `Err` in scx's words.
+pub fn body_of_scx_record_text(text: &str) -> std::result::Result<crate::Body, String> {
+    let brep = scx_record::read_text(text, &scx_brep::Document::default(), scx_record::Limits::DEFAULT).map_err(|e| e.to_string())?;
+    Ok(crate::Body::of_brep(brep))
+}
+
 /// The bodies an import kept as records makes, with its tree and warnings: what a STEP import
 /// gives, so a design uses either the same way.
 pub fn records_import(records: &ImportRecords) -> Result<StepImport> {

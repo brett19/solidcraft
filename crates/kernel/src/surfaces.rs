@@ -694,7 +694,28 @@ pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
         return Err(invalid("nothing to stitch"));
     }
     let breps = bodies.iter().map(|b| b.require_brep("stitch").and_then(|()| b.scx())).collect::<Result<Vec<_>>>()?;
-    let s = with_cx(|cx| scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx)).map_err(|e| scx_err("stitch", e))?;
+    let s = with_cx(|cx| scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx));
+    #[cfg(test)]
+    {
+        let labels: Vec<String> = (0..breps.len()).map(|i| format!("sheet{i}")).collect();
+        let files: Vec<(&str, &scx_brep::Brep)> = labels.iter().map(String::as_str).zip(breps.iter().copied()).collect();
+        let answer = match &s {
+            Ok(s) => format!("Ok: {} faces; report {:#?}", s.done.body.faces().count(), s.report),
+            Err(e) => format!("Err: {e}\n{e:#?}"),
+        };
+        crate::test_repro::call(
+            "stitch",
+            &files,
+            &format!(
+                "scx_stitch::stitch(&[sheet0 .. sheet{}], Want::Closed, cx) on with_cx (PlainCx::with_budget(work_budget()))\n{answer}\n",
+                breps.len() - 1
+            ),
+        );
+        if let Ok(s) = &s {
+            crate::test_repro::call("stitch-result", &[("stitched", &s.done.body)], "the body scx_stitch::stitch returned\n");
+        }
+    }
+    let s = s.map_err(|e| scx_err("stitch", e))?;
     made_body(s.done.body, &s.done.changes, bodies)
 }
 
@@ -1432,7 +1453,8 @@ fn rails_space(
             };
             given.push(scx_make::loft::CurveSection { curve, plane });
         }
-        let tolerance = crate::loft_shape::rail_tolerance(cx).map_err(|_| invalid("the loft's tolerance"))?;
+        let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
+        let tolerance = crate::loft_shape::rail_tolerance(cx, size).map_err(|_| invalid("the loft's tolerance"))?;
         scx_make::loft::loft_rails_space(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, cx)
             .map_err(|e| sheet_loft_error(e, count))
     })?;
@@ -1501,7 +1523,8 @@ fn lofted_sheet(
         if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
-            let tolerance = crate::loft_shape::rail_tolerance(cx)?;
+            let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
+            let tolerance = crate::loft_shape::rail_tolerance(cx, size)?;
             scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx)
         }
     })
@@ -2220,7 +2243,6 @@ mod tests {
     /// A box's top taken away without healing: a five-face surface; patching the opening and
     /// stitching closes the same box. Every face, or none, is refused.
     #[test]
-    #[ignore = "scx gap: scx_stitch::stitch refuses: a proved join or split waits on radial"]
     fn remove_faces_leaves_the_gap_open() {
         let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
         let top = nearest_face(&b, Vec3::new(5.0, 5.0, 10.0)).unwrap();
@@ -2229,6 +2251,9 @@ mod tests {
         assert!(rel(measure(&open).unwrap().area, 500.0) < 1e-9);
         let lid = patch_edges(&open, &[Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)])
             .unwrap();
+        // scx's patch is the box closed again; its lid face alone sews to the open box.
+        assert!(!lid.is_surface() && rel(measure(&lid).unwrap().volume, 1000.0) < 1e-9);
+        let lid = crate::fill::patch_alone(&open, &lid).unwrap();
         let back = stitch(&[&open, &lid], 1e-6).unwrap();
         assert!(!back.is_surface() && rel(measure(&back).unwrap().volume, 1000.0) < 1e-9);
         assert!(remove_faces(&b, &(0..6).collect::<Vec<_>>()).is_err());
@@ -2532,7 +2557,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx gap: scx_stitch::stitch refuses: a proved join or split waits on radial"]
     fn stitch_six_faces_into_a_box_and_patch_a_hole() {
         let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
         let pts = [
@@ -2554,6 +2578,8 @@ mod tests {
         let lid =
             patch_edges(&open, &[Vec3::new(5.0, 0.0, 30.0), Vec3::new(10.0, 10.0, 30.0), Vec3::new(5.0, 20.0, 30.0), Vec3::new(0.0, 10.0, 30.0)])
                 .unwrap();
+        // scx's patch is the box closed; its lid face alone sews to the open box.
+        let lid = crate::fill::patch_alone(&open, &lid).unwrap();
         let closed = stitch(&[&open, &lid], 0.0).unwrap();
         assert!(!closed.is_surface());
         assert!(rel(measure(&closed).unwrap().volume, 6000.0) < 1e-9);

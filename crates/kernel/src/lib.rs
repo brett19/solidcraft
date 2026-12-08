@@ -29,6 +29,7 @@ mod boundary;
 mod boundary_network;
 mod bridge;
 pub mod build;
+pub mod cadir;
 #[cfg(test)]
 mod chamfer_sides_curved_tests;
 mod continuity;
@@ -46,6 +47,7 @@ mod distance;
 mod draft_corners;
 pub use scx_algo::geom::endpoint_incidence;
 mod eval_geometry;
+pub mod face_cross;
 #[cfg(test)]
 mod face_source_tests;
 mod faces_solid;
@@ -56,6 +58,7 @@ mod fill;
 mod fillet_setback_tests;
 pub mod rigor;
 pub use scx_forms::curves as form_curves;
+pub mod form_queries;
 mod freeform;
 pub mod fuzz;
 mod heal;
@@ -108,7 +111,9 @@ mod matchsurf;
 mod measure;
 mod memory;
 mod mesh_cache;
+pub mod mesh_fit;
 mod meshbody;
+pub mod midsurface_ops;
 #[cfg(test)]
 mod modify_history_tests;
 pub mod native;
@@ -166,6 +171,8 @@ pub mod splitface;
 mod step;
 mod step_in;
 mod step_out;
+#[cfg(test)]
+mod step_probe_tests;
 mod stitch_split;
 pub mod stop;
 mod surface_extend;
@@ -203,6 +210,7 @@ mod untouched_faces_tests;
 mod validation;
 mod validity;
 mod vertex_chamfer;
+pub mod view;
 pub mod watch;
 
 pub use blend::BlendFit;
@@ -410,6 +418,7 @@ pub use matchsurf::seam_continuity;
 pub use measure::BodyMeasure;
 pub use measure::MassMeasure;
 pub use measure::box_levels;
+pub use measure::exact_mass_properties;
 pub use measure::levels_along;
 pub use measure::levels_along_direction;
 pub use measure::line_meets_box;
@@ -424,6 +433,7 @@ pub use meshbody::MAX_TRIANGLES;
 pub use meshbody::mesh_body;
 pub use meshbody::mesh_body_with_normals;
 pub use meshbody::reduce_mesh;
+pub use native::brep_body;
 pub use native::brep_record;
 pub use native::decode_native_body;
 pub use native::encode_native_body;
@@ -565,13 +575,17 @@ pub use sew::SurfSpec;
 pub use sew::sew;
 pub use sew::sew_touching;
 pub use sew::sew_touching_traced;
+pub use scx_bodyq::AxisSpan;
 pub use scx_bodyq::MaterialSides;
+pub use scx_bodyq::Near;
 pub use scx_bodyq::ParallelTurnError;
 pub use scx_bodyq::coaxial_overlap;
 pub use scx_bodyq::turn_to_parallel;
 pub use scx_bodyq::{EdgeOnFace, FlushEdges, OpenStretch, flush_edges};
 pub use scx_bodyq::{Straight, StraightBy};
-pub use scx_local::{DomeRefusal, DomeShape};
+/// The most two lumps of a body share ([`Body::lump_contacts`]).
+pub use scx_brep::Contact;
+pub use scx_local::{DomeRefusal, DomeShape, Profile as DomeProfile};
 pub use scx_tess::DisplayGuide;
 pub use scx_tess::DisplayGuidePoint;
 
@@ -651,6 +665,7 @@ pub use step_in::records::records_import_shared;
 pub use step_in::records::records_import_shared_with_workers;
 pub use step_in::records::records_noted;
 pub use step_in::records::records_text;
+pub use step_in::records::body_of_scx_record_text;
 pub use step_in::records::scx_record_text;
 pub use step_in::set_import_store;
 pub use step_in::step_cache_alive;
@@ -1064,6 +1079,13 @@ mod trimmed_face_mesh_tests;
 // A second kernel compiled in beside scx, for measurement (`backend-occt`): choosing it.
 #[cfg(feature = "backend-occt")]
 pub use route::foreign;
+
+/// scx's results epoch (`scx_epoch::KEY`): the digest scx keeps of its own kernel source, which
+/// keys caches of its results.
+#[must_use]
+pub fn scx_epoch() -> String {
+    scx_epoch::KEY.to_string()
+}
 
 /// The selected geometry backend for this process, including the opt-in measurement backend: its
 /// bodies are stored in its own form, so the caches it writes are its own.

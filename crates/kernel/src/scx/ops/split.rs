@@ -183,14 +183,19 @@ fn body_tool(tool: &HeldSplitTool<'_>) -> Result<Surface, BackendError> {
                 // A sheet's face: its surface, front its normal's side.
                 return Ok(f.surface().clone());
             }
-            // The face's surface extended (scx takes a plane, a quadric, a ring or horn torus, or a
-            // NURBS or procedural sheet, and says which it does not); the tool's front is the face's
-            // outside: the surface's normal where the front of the face is void.
-            if f.shell(FaceSide::Front).region().is_solid() {
-                Ok(f.surface().reversed(scx_nurbs_surface::ParamAxis::U).0)
-            } else {
-                Ok(f.surface().clone())
-            }
+            // The tool's front is the face's outside: the surface's normal side where the front
+            // of the face is void, else the surface turned. scx_boolean::split takes planes,
+            // quadrics and NURBS (its own SplitUnsupported::Surface for the rest).
+            let outside_in_front = !f.shell(FaceSide::Front).region().is_solid();
+            Ok(match f.surface() {
+                Surface::Plane(p) if !outside_in_front => {
+                    let fr = p.frame();
+                    let flipped = Frame::new(fr.origin(), -fr.z().as_vec(), fr.x().as_vec()).ok_or_else(|| failed("split body", "a face's frame"))?;
+                    Surface::Plane(XPlane::new(flipped))
+                }
+                surface if outside_in_front => surface.clone(),
+                surface => surface.reversed(scx_nurbs_surface::ParamAxis::U).0,
+            })
         }
         HeldSplitTool::Curves { plane, curves, along } => {
             let sweep = sweep_of(plane, *along)?;

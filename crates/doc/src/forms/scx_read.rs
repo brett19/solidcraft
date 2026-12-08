@@ -1,15 +1,13 @@
-//! Reads of an scx body for the Forms code: its faces, edges and vertices by body index, and
+//! Reads of an exact body for the Forms code: its faces, edges and vertices by body index, and
 //! its curves and surfaces evaluated in SolidCraft's vectors.
 use crate::{DocError, Result, kernel};
-use scx_brep::{Brep, EdgeShape};
 use scx_curve::Curve;
 use scx_num::budget::{Budget, Stop};
 use scx_num::domain::ParamDomain;
-use scx_num::frame::Sense;
 use scx_num::vector2d::Point2;
 use scx_nurbs::Approach;
 use scx_surface::Surface;
-use solidcraft_kernel::scx::Ids;
+use solidcraft_kernel::view::View;
 use solidcraft_values::Vec3;
 
 /// The work one parameter search may do (scx's budget units).
@@ -17,83 +15,21 @@ const WORK: u64 = 1 << 24;
 
 pub(crate) use solidcraft_kernel::scx_values::{of_point3 as p3, of_vector3 as v3, point3 as xp};
 
-/// The scx body and its ids in body order; refused for a mesh body.
-pub(crate) fn indexed(body: &kernel::Body) -> Result<(&Brep, &Ids)> {
-    let brep = body.scx()?;
-    let ids = body.ids().ok_or_else(|| DocError::Invalid("the body has no B-rep ids".into()))?;
-    Ok((brep, ids))
-}
-
-/// Edge `index` of the body.
-pub(crate) fn edge<'a>(brep: &'a Brep, ids: &Ids, index: usize) -> Option<scx_brep::Edge<'a>> {
-    brep.edge(*ids.edges.get(index)?)
+/// The body read by index; refused for a mesh body.
+pub(crate) fn indexed(body: &kernel::Body) -> Result<View<'_>> {
+    Ok(body.view()?)
 }
 
 /// The point of vertex `index`.
-pub(crate) fn vertex_point(brep: &Brep, ids: &Ids, index: usize) -> Option<[f64; 3]> {
-    let p = brep.vertex(*ids.vertices.get(index)?)?.point();
+pub(crate) fn vertex_point(view: &View<'_>, index: usize) -> Option<[f64; 3]> {
+    let p = view.point(index)?;
     Some([p.x, p.y, p.z])
 }
 
-/// An edge's start and end vertices, by body index.
-pub(crate) fn edge_vertices(ids: &Ids, edge: scx_brep::Edge<'_>) -> Option<[u32; 2]> {
-    let [a, b] = edge.ends();
-    Some([u32::try_from(ids.vertex_index(a)?).ok()?, u32::try_from(ids.vertex_index(b)?).ok()?])
-}
-
-/// The face (by body index) of each use of an edge, in radial order.
-pub(crate) fn edge_faces(ids: &Ids, edge: scx_brep::Edge<'_>) -> Vec<usize> {
-    edge.fins().filter_map(|fin| ids.face_index(fin.face)).collect()
-}
-
-/// An edge's curve and its interval `[min, max]`; `None` for a collapsed edge.
-pub(crate) fn edge_curve<'a>(edge: scx_brep::Edge<'a>) -> Option<(&'a Curve, [f64; 2])> {
-    match &edge.geometry().shape {
-        EdgeShape::Curve { curve, interval } => Some((curve, [interval.min(), interval.max()])),
-        EdgeShape::Collapsed => None,
-    }
-}
-
-/// Whether the body has exactly one shell of faces and no wire edge or lone vertex: an open
-/// sheet's one shell.
-pub(crate) fn one_sheet_shell(brep: &Brep) -> bool {
-    let bare = brep.shells().all(|s| s.record().wires.is_empty() && s.record().lone_vertices.is_empty());
-    bare && brep.shells().filter(|s| s.faces().next().is_some()).count() == 1
-}
-
-/// The one shell bounding material (a closed solid's), with no wire edge or lone vertex
-/// anywhere; `None` otherwise.
-pub(crate) fn one_solid_shell(brep: &Brep) -> Option<scx_brep::Shell<'_>> {
-    if !brep.shells().all(|s| s.record().wires.is_empty() && s.record().lone_vertices.is_empty()) {
-        return None;
-    }
-    let mut solid = brep.shells().filter(|s| s.region().is_solid());
-    let shell = solid.next()?;
-    solid.next().is_none().then_some(shell)
-}
-
-/// Whether two bodies hold the same topology and geometry, entity by entity.
-pub(crate) fn same_brep(a: &Brep, b: &Brep) -> bool {
-    a.regions().len() == b.regions().len()
-        && a.shells().len() == b.shells().len()
-        && a.faces().len() == b.faces().len()
-        && a.edges().len() == b.edges().len()
-        && a.vertices().len() == b.vertices().len()
-        && a.regions().zip(b.regions()).all(|(x, y)| x.id() == y.id() && x.record() == y.record())
-        && a.shells().zip(b.shells()).all(|(x, y)| x.id() == y.id() && x.record() == y.record())
-        && a.faces().zip(b.faces()).all(|(x, y)| x.id() == y.id() && x.surface() == y.surface() && x.record().sides == y.record().sides && x.record().loops == y.record().loops)
-        && a.edges().zip(b.edges()).all(|(x, y)| x.id() == y.id() && x.geometry() == y.geometry() && x.adjacency() == y.adjacency())
-        && a.vertices().zip(b.vertices()).all(|(x, y)| x.id() == y.id() && x.record() == y.record())
-}
-
-/// Whether two bodies' B-reps are the same ([`same_brep`]); a mesh body matches nothing.
-pub(crate) fn same_body(a: &kernel::Body, b: &kernel::Body) -> bool {
-    matches!((a.scx(), b.scx()), (Ok(a), Ok(b)) if same_brep(a, b))
-}
-
-/// Whether a use runs along its edge's direction.
-pub(crate) fn forward(sense: Sense) -> bool {
-    matches!(sense, Sense::Forward)
+/// Edge `index`'s start and end vertices, by body index.
+pub(crate) fn edge_vertices(view: &View<'_>, index: usize) -> Option<[u32; 2]> {
+    let [a, b] = view.ends(index)?;
+    Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?])
 }
 
 /// The kind of a curve, in the words a saved support certificate names it.
@@ -233,38 +169,33 @@ impl RecEdge<'_> {
 
 /// `body` read in body indices; refused for a mesh body.
 pub(crate) fn rec(body: &kernel::Body) -> Result<Rec<'_>> {
-    let (brep, ids) = indexed(body)?;
+    let view = indexed(body)?;
     let missing = || DocError::Invalid("an scx body names an entity it does not have".into());
-    let at = |i: Option<usize>| i.and_then(|i| u32::try_from(i).ok()).ok_or_else(missing);
-    let vertices = brep.vertices().map(|v| v.point()).map(|p| [p.x, p.y, p.z]).collect();
-    let mut edges = brep
-        .edges()
+    let at = |i: usize| u32::try_from(i).map_err(|_| missing());
+    let vertices = (0..view.vertex_count()).map(|v| vertex_point(&view, v).ok_or_else(missing)).collect::<Result<Vec<_>>>()?;
+    let mut edges = (0..view.edge_count())
         .map(|e| {
-            let (curve, interval) = match edge_curve(e) {
+            let (curve, interval) = match view.edge_curve(e) {
                 Some((c, i)) => (Some(c), i),
                 None => (None, [0.0, 0.0]),
             };
-            Ok(RecEdge { vertices: edge_vertices(ids, e).ok_or_else(missing)?, interval, curve, uses: Vec::new() })
+            Ok(RecEdge { vertices: edge_vertices(&view, e).ok_or_else(missing)?, interval, curve, uses: Vec::new() })
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut faces = Vec::with_capacity(brep.faces().len());
-    for (fi, face) in brep.faces().enumerate() {
-        let mut loops = Vec::with_capacity(face.loops().len());
-        for (li, lp) in face.loops().enumerate() {
+    let mut faces = Vec::with_capacity(view.face_count());
+    for fi in 0..view.face_count() {
+        let face_loops = view.loops(fi).ok_or_else(missing)?;
+        let mut loops = Vec::with_capacity(face_loops.len());
+        for (li, lp) in face_loops.iter().enumerate() {
             let mut run = Vec::with_capacity(lp.len());
-            for (position, u) in lp.uses().enumerate() {
-                let index = ids.edge_index(u.record().edge).ok_or_else(missing)?;
-                let pcurve = match u.geom() {
-                    scx_brep::UseGeom::Pcurve { curve, .. } => Some(curve),
-                    _ => None,
-                };
-                run.push(RecUse { edge: at(Some(index))?, pcurve });
-                let edge = edges.get_mut(index).ok_or_else(missing)?;
-                edge.uses.push(RecEdgeUse { face: at(Some(fi))?, r#loop: at(Some(li))?, position: at(Some(position))? });
+            for (position, u) in lp.iter().enumerate() {
+                run.push(RecUse { edge: at(u.edge)?, pcurve: u.pcurve.map(|(curve, _)| curve) });
+                let edge = edges.get_mut(u.edge).ok_or_else(missing)?;
+                edge.uses.push(RecEdgeUse { face: at(fi)?, r#loop: at(li)?, position: at(position)? });
             }
             loops.push(run);
         }
-        faces.push(RecFace { surface: face.surface(), loops });
+        faces.push(RecFace { surface: view.surface(fi).ok_or_else(missing)?, loops });
     }
     Ok(Rec { vertices, edges, faces })
 }

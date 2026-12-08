@@ -52,20 +52,21 @@ fn booleans_run_on_scx_with_history() {
     println!("fallbacks: {:?}", held_kernel::unported_counts());
 }
 
-/// An operation scx does not take yet (a set-back corner fillet) is the step's error, unported
-/// and counted.
+/// A body split by a cylinder's face extended is scx's own split now (`scx_boolean::split` takes
+/// quadrics): two parts, nothing unported. (This test used to show an operation scx did not take
+/// being counted unported; the setback fillet and then this split it tried are both scx's now,
+/// and the count itself is `held_kernel`'s `unported_counts_are_per_thread`.)
 #[test]
-fn what_scx_does_not_take_is_unported() {
+fn a_split_by_a_cylinder_face_extended_is_scx_s_own() {
     held_kernel::with(Arc::new(ScxKernel), || {
-        // A body split by a cylinder's face extended: scx_boolean::split takes a plane only.
-        // (The setback fillet this used to try, scx now builds.)
         let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(10.0, 20.0, 30.0)).unwrap();
         let tool = solidcraft_kernel::cylinder(v(5.0, 10.0, -5.0), v(0.0, 0.0, 1.0), 4.0, 40.0).unwrap();
         let side = tool.faces(0.01).unwrap().iter().position(|f| f.plane_normal.is_none()).unwrap();
-        let split = solidcraft_kernel::split_body(&block, &solidcraft_kernel::SplitTool::Face { body: &tool, face: side });
-        assert!(split.as_ref().is_err_and(|e| e.to_string().contains("unported (wire gap 39 SplitBySurface)")), "{:?}", split.map(|_| ()));
+        let before = held_kernel::unported_counts().iter().map(|(_, n)| n).sum::<u64>();
+        let parts = solidcraft_kernel::split_body(&block, &solidcraft_kernel::SplitTool::Face { body: &tool, face: side }).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(held_kernel::unported_counts().iter().map(|(_, n)| n).sum::<u64>(), before);
     });
-    assert!(held_kernel::unported_counts().iter().any(|(what, _)| what.to_lowercase().contains("split")), "{:?}", held_kernel::unported_counts());
 }
 
 /// Does a union merge faces on one surface? Two coaxial cylinders stacked,

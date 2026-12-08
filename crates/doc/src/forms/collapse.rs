@@ -59,7 +59,8 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
     }
     let operand = owners.iter().position(|&face| face == site.face).ok_or_else(|| invalid("missing exact Collapse sheet owner"))?;
     let old = source.sheets.get(operand).ok_or_else(|| invalid("missing exact Collapse sheet"))?;
-    if old.scx()?.faces().any(|face| !matches!(face.surface(), Surface::Plane(_))) {
+    let old_view = scx_read::indexed(old)?;
+    if (0..old_view.face_count()).any(|f| !matches!(old_view.surface(f), Some(Surface::Plane(_)))) {
         return Err(invalid("refined Collapse currently requires an exact planar leaf"));
     }
     if old.face_count() != 1 {
@@ -67,9 +68,11 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
     }
     let support = source.fit.patches.get(site.root).ok_or_else(|| invalid("missing original Collapse support"))?;
     let triangle = kernel::nurbs_region_sheet_with_planar_support(support, &[site.parameters.to_vec()])?;
-    let new = triangle.scx()?.faces().collect::<Vec<_>>();
-    let [new] = new.as_slice() else { return Err(invalid("refined Collapse did not create one native triangle")) };
-    if !matches!(new.surface(), Surface::Plane(_)) {
+    let new = scx_read::indexed(&triangle)?;
+    if new.face_count() != 1 {
+        return Err(invalid("refined Collapse did not create one native triangle"));
+    }
+    if !matches!(new.surface(0), Some(Surface::Plane(_))) {
         return Err(invalid("refined Collapse could not retain exact planar support"));
     }
     let original = kernel::stitch(&source.sheets.iter().collect::<Vec<_>>(), 1e-7)?;
@@ -99,14 +102,10 @@ pub(super) fn stitch(source: &mut FittedSource, site: BoundaryCollapse) -> Resul
         return Err(invalid("refined Collapse did not retain the original opposite seam"));
     }
     let local = apex(source, site)?;
-    let (record, ids) = scx_read::indexed(&body)?;
+    let view = scx_read::indexed(&body)?;
     let apex_uses = boundary
         .iter()
-        .filter(|edge| {
-            scx_read::edge(record, ids, edge.edge).is_some_and(|edge| {
-                [edge.start().point(), edge.end().point()].into_iter().any(|p| local.dist(scx_read::p3(p)) <= 1e-7)
-            })
-        })
+        .filter(|edge| view.ends(edge.edge).is_some_and(|ends| ends.into_iter().filter_map(|v| view.point(v)).any(|p| local.dist(p) <= 1e-7)))
         .count();
     if apex_uses != 2 {
         return Err(invalid("refined Collapse lost the original midpoint station"));
@@ -122,9 +121,9 @@ fn apex(source: &FittedSource, site: BoundaryCollapse) -> Result<Vec3> {
 
 fn connections(body: &kernel::Body, owners: &[usize]) -> Result<BTreeMap<[usize; 2], usize>> {
     let mut result = BTreeMap::new();
-    let (record, ids) = scx_read::indexed(body)?;
-    for edge in record.edges() {
-        match scx_read::edge_faces(ids, edge)[..] {
+    let view = scx_read::indexed(body)?;
+    for edge in 0..view.edge_count() {
+        match view.edge_faces(edge)[..] {
             [_] => {}
             [a, b] => {
                 let owner = |id: usize| owners.get(id).copied().ok_or_else(|| invalid("missing Collapse edge face owner"));

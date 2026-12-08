@@ -79,7 +79,7 @@ fn scx_seg(seg: &Seg2, piece: Piece) -> Result<geometry::Seg2> {
         Seg2::Conic { a, apex, b, w } => X::Conic { a: xp(a), apex: xp(apex), b: xp(b), w },
         Seg2::Bezier { n, p } => {
             let controls: Vec<_> = p.iter().take(usize::from(n) + 1).map(|q| xp(*q)).collect();
-            X::Bezier(scx_planar::Bezier::new(&controls).map_err(|e| piece.invalid(e))?)
+            X::Bezier(geometry::Bezier::new(&controls).map_err(|e| piece.invalid(e))?)
         }
     })
 }
@@ -157,7 +157,7 @@ pub fn path_shapes(path: DxfPath<'_>, style: DxfPathStyle) -> Result<Vec<DxfShap
     admit_path(path, style)?;
     let kernel_style = style.kernel()?;
     let (segs, closed) = parts(path);
-    let scx = scx_planar::Loop2 { segs: scx_segs(segs)? };
+    let scx = geometry::Loop2 { segs: scx_segs(segs)? };
     let planar = if closed { geometry::PlanarPath::Closed(&scx) } else { geometry::PlanarPath::Open(&scx.segs) };
     if let Some(shape) = geometry::recognized_path(planar, kernel_style, ENCODING).map_err(refusal)? {
         return Ok(vec![shape_record(shape)?]);

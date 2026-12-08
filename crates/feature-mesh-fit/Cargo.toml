@@ -17,9 +17,7 @@ solidcraft-kernel-api = { workspace = true }
 solidcraft-math = { workspace = true }
 solidcraft-values = { workspace = true }
 serde = { workspace = true }
-scx-brep = { workspace = true }
 scx-interchange = { workspace = true }
-scx-mesh = { workspace = true }
 scx-num = { workspace = true }
 # the Untessellator module's work spread over rayon's threads (in the pool the caller runs it in); without it, on
 # the calling thread
@@ -27,7 +25,6 @@ rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
 spade = { workspace = true }
-scx-mass = { workspace = true }
 scx-surface = { workspace = true }
 
 [features]

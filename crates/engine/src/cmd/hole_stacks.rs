@@ -93,12 +93,12 @@ fn hole_stacks(s: &mut Session, p: &Value) -> Result<Value> {
     // Standard parts already placed (a washer's or nut's hole) are not part of the assembly's
     // stacks unless asked for by name.
     let mut names: Vec<String> = Vec::new();
-    let mut records: Vec<&scx_brep::Brep> = Vec::new();
+    let mut records: Vec<solidcraft_kernel::view::View<'_>> = Vec::new();
     for b in &st.bodies {
         let take = if o.bodies.is_empty() { !s.doc.parts.contains_key(&s.doc.model_body_component(b)) } else { o.bodies.contains(&b.name) };
         // A mesh body has no holes to stack.
         if take && !b.body.is_mesh() {
-            records.push(b.body.scx().map_err(|e| bad(cmd, format!("body `{}`: {e}", b.name)))?);
+            records.push(b.body.view().map_err(|e| bad(cmd, format!("body `{}`: {e}", b.name)))?);
             names.push(b.name.clone());
         }
     }

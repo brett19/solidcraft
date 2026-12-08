@@ -76,16 +76,11 @@ solidcraft-control = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-sketch = { workspace = true }
 solidcraft-kernel = { workspace = true }
-# scx: the kernel's bodies and geometry, read directly where the engine walks a body.
+# scx base crates: the geometry the kernel hands back.
 scx-num = { workspace = true }
-scx-bodyq = { workspace = true }
-scx-brep = { workspace = true }
 scx-curve = { workspace = true }
 scx-surface = { workspace = true }
 scx-nurbs = { workspace = true }
-scx-planar = { workspace = true }
-scx-mass = { workspace = true }
-scx-record = { workspace = true }
 solidcraft-feature-cam = { workspace = true }
 solidcraft-doc = { workspace = true }
 solidcraft-dynamics = { workspace = true }

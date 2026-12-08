@@ -6885,10 +6885,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-registry",
  "png",
- "scx-brep",
- "scx-cadir",
- "scx-record",
- "scx-step",
+ "scx-cadir-model",
  "serde_json",
  "solidcraft-color",
  "solidcraft-doc",
@@ -6973,18 +6970,12 @@ name = "solidcraft-doc"
 version = "0.54.0"
 dependencies = [
  "log",
- "scx-bodyq",
- "scx-brep",
  "scx-curve",
- "scx-drawing",
- "scx-local",
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",
- "scx-planar",
  "scx-surface",
  "scx-tess-model",
- "scx-threads",
  "serde",
  "serde_json",
  "serde_with",
@@ -7045,14 +7036,9 @@ dependencies = [
  "rustc-demangle",
  "rustls",
  "schemars",
- "scx-bodyq",
- "scx-brep",
  "scx-curve",
- "scx-mass",
  "scx-num",
  "scx-nurbs",
- "scx-planar",
- "scx-record",
  "scx-surface",
  "semver",
  "serde",
@@ -7105,10 +7091,8 @@ dependencies = [
 name = "solidcraft-exchange"
 version = "0.54.0"
 dependencies = [
- "scx-brep",
  "scx-curve",
  "scx-nurbs-surface",
- "scx-record",
  "scx-surface",
  "serde",
  "serde_json",
@@ -7156,7 +7140,6 @@ dependencies = [
 name = "solidcraft-feature-fabrication"
 version = "0.54.0"
 dependencies = [
- "scx-brep",
  "scx-curve",
  "scx-num",
  "scx-surface",
@@ -7187,7 +7170,6 @@ dependencies = [
 name = "solidcraft-feature-holes"
 version = "0.54.0"
 dependencies = [
- "scx-brep",
  "scx-curve",
  "scx-num",
  "scx-surface",
@@ -7206,10 +7188,7 @@ name = "solidcraft-feature-mesh-fit"
 version = "0.54.0"
 dependencies = [
  "rayon",
- "scx-brep",
  "scx-interchange",
- "scx-mass",
- "scx-mesh",
  "scx-num",
  "scx-surface",
  "serde",
@@ -7226,7 +7205,6 @@ name = "solidcraft-feature-plastic"
 version = "0.54.0"
 dependencies = [
  "scx-curve",
- "scx-local",
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",
@@ -7251,7 +7229,6 @@ dependencies = [
 name = "solidcraft-feature-shaft-spline"
 version = "0.54.0"
 dependencies = [
- "scx-brep",
  "scx-curve",
  "scx-num",
  "scx-surface",
@@ -7272,8 +7249,6 @@ dependencies = [
  "scx-curve",
  "scx-num",
  "scx-nurbs",
- "scx-planar",
- "scx-sheetmetal",
  "serde",
  "serde_json",
  "serde_with",
@@ -7309,9 +7284,6 @@ dependencies = [
 name = "solidcraft-geom"
 version = "0.54.0"
 dependencies = [
- "scx-brep",
- "scx-forms",
- "scx-mesh",
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",
@@ -7387,10 +7359,8 @@ dependencies = [
  "rustix 1.1.6",
  "ruzstd",
  "same-file",
- "scx-epoch",
  "scx-num",
  "scx-p21",
- "scx-planar",
  "serde",
  "serde_bytes",
  "serde_json",
@@ -7430,6 +7400,7 @@ dependencies = [
  "scx-boolean",
  "scx-brep",
  "scx-cadir",
+ "scx-cadir-model",
  "scx-check",
  "scx-curve",
  "scx-deform",
@@ -7504,9 +7475,12 @@ dependencies = [
 name = "solidcraft-kernel-services"
 version = "0.54.0"
 dependencies = [
+ "scx-brep",
  "scx-forms",
+ "scx-mesh",
  "scx-num",
  "scx-nurbs-surface",
+ "solidcraft-values",
 ]
 
 [[package]]
@@ -7619,7 +7593,6 @@ dependencies = [
  "scx-curve",
  "scx-num",
  "scx-nurbs",
- "scx-planar",
  "serde",
  "serde_json",
  "serde_with",
@@ -7679,10 +7652,7 @@ dependencies = [
  "pollster 0.4.0",
  "proc-macro2",
  "quote",
- "scx-bodyq",
- "scx-brep",
  "scx-curve",
- "scx-forms",
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",

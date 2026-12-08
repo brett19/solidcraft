@@ -103,7 +103,8 @@ pub fn find_joints(parts: [&Body; 2], reach: f64) -> Result<Vec<FoundJoint>> {
     for x in 0..2 {
         for j in parts[1 - x].edges_on_faces(&sides[x], reach, tol)? {
             // The same two faces already found from the other part's edge: one corner.
-            let (face, rising, edge) = (face_index(parts[1 - x], j.face)?, face_index(parts[x], j.rising)?, edge_index(parts[x], j.edge)?);
+            let (face, rising, edge) =
+                (face_index(parts[1 - x].face_index(j.face))?, face_index(parts[x].face_index(j.rising))?, edge_index(parts[x].edge_index(j.edge))?);
             let (on, rising) = (PartFace { part: 1 - x, face }, PartFace { part: x, face: rising });
             if found.iter().any(|f: &FoundJoint| f.faces == [rising, on]) {
                 continue;
@@ -116,8 +117,11 @@ pub fn find_joints(parts: [&Body; 2], reach: f64) -> Result<Vec<FoundJoint>> {
     for j in flush {
         found.push(FoundJoint {
             kind: JointKind::Flush,
-            faces: [PartFace { part: 0, face: face_index(parts[0], j.flush[0])? }, PartFace { part: 1, face: face_index(parts[1], j.flush[1])? }],
-            edge: (0, edge_index(parts[0], j.edges[0])?),
+            faces: [
+                PartFace { part: 0, face: face_index(parts[0].face_index(j.flush[0]))? },
+                PartFace { part: 1, face: face_index(parts[1].face_index(j.flush[1]))? },
+            ],
+            edge: (0, edge_index(parts[0].edge_index(j.edges[0]))?),
             path: run(j.run),
             gap: j.gap,
             air: unit(j.air),
@@ -162,14 +166,14 @@ pub fn find_joints_among(parts: &[&Body], reach: f64) -> Result<Vec<PickedJoint>
     Ok(out)
 }
 
-/// The index of scx face `f` in `part`.
-fn face_index(part: &Body, f: scx_brep::FaceId) -> Result<usize> {
-    part.face_index(f).ok_or_else(|| KernelError::Invalid("a joint face the part does not have".into()))
+/// A joint face's index in its part (`Body::face_index`), or the error that it has none.
+fn face_index(index: Option<usize>) -> Result<usize> {
+    index.ok_or_else(|| KernelError::Invalid("a joint face the part does not have".into()))
 }
 
-/// The index of scx edge `e` in `part`.
-fn edge_index(part: &Body, e: scx_brep::EdgeId) -> Result<usize> {
-    part.edge_index(e).ok_or_else(|| KernelError::Invalid("a joint edge the part does not have".into()))
+/// A joint edge's index in its part (`Body::edge_index`), or the error that it has none.
+fn edge_index(index: Option<usize>) -> Result<usize> {
+    index.ok_or_else(|| KernelError::Invalid("a joint edge the part does not have".into()))
 }
 
 /// A run's two ends as plain points.

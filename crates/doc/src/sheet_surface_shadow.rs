@@ -377,13 +377,18 @@ pub(crate) fn reached(q: &Query, folded: &Folded, walls: &[usize], sag: f64) -> 
 
 /// Whether faces `a` and `b` lie on one surface within `tol` inside `region`
 /// ([`solidcraft_kernel::same_surface`] for analytic surfaces,
-/// [`solidcraft_kernel::same_face_record_surface`] for spline and blend surfaces): a cut leaves
+/// [`solidcraft_kernel::same_exact_surface`] for spline and blend surfaces): a cut leaves
 /// the faces it didn't make on the surfaces they had, even when a boolean shifts operands far from
 /// the origin and back to the last few units of floating-point rounding.
-fn same_surface(a: (Option<FaceSurface>, Option<scx_brep::Face>), b: (Option<FaceSurface>, Option<scx_brep::Face>), tol: f64, region: &solidcraft_geom::Aabb3) -> bool {
+fn same_surface(
+    a: (Option<FaceSurface>, Option<&scx_surface::Surface>),
+    b: (Option<FaceSurface>, Option<&scx_surface::Surface>),
+    tol: f64,
+    region: &solidcraft_geom::Aabb3,
+) -> bool {
     match (a, b) {
         ((Some(x), _), (Some(y), _)) => solidcraft_kernel::same_surface(&x, &y, tol, region),
-        ((None, Some(x)), (None, Some(y))) => solidcraft_kernel::same_face_record_surface(x, y, tol),
+        ((None, Some(x)), (None, Some(y))) => solidcraft_kernel::same_exact_surface(x, y, tol),
         _ => false,
     }
 }
@@ -401,11 +406,11 @@ pub(crate) fn walls(was: &Body, now: &Body, tol: f64) -> Vec<usize> {
     let bounds = |b: &Body| b.exact_bounds().unwrap_or_else(|_| b.outline_bounds());
     let region = bounds(was).union(&bounds(now));
     let edges_of = |loops: &[Vec<(usize, bool)>]| -> Vec<usize> { loops.iter().flatten().map(|&(e, _)| e).collect() };
-    let old: Vec<((Option<FaceSurface>, Option<scx_brep::Face>), Vec<Vec<(usize, bool)>>)> =
-        (0..ra.face_count()).map(|f| ((face_surface(was, f), ra.face(f)), ra.loops(f).unwrap_or_default())).collect();
+    let old: Vec<((Option<FaceSurface>, Option<&scx_surface::Surface>), Vec<Vec<(usize, bool)>>)> =
+        (0..ra.face_count()).map(|f| ((face_surface(was, f), ra.surface(f)), ra.loops(f).unwrap_or_default())).collect();
     (0..rb.face_count())
         .filter(|f| {
-            let here = (face_surface(now, *f), rb.face(*f));
+            let here = (face_surface(now, *f), rb.surface(*f));
             let under: Vec<(usize, &[Vec<(usize, bool)>])> = old
                 .iter()
                 .enumerate()
@@ -780,7 +785,7 @@ pub(crate) fn shadow(
     let rec = crate::scx_values::Walk::of_query(q).ok_or_else(|| format!("{name} has no B-rep to read"))?;
     let mine: BTreeSet<usize> = walls.iter().copied().collect();
     let wall = |f: usize| -> Option<Wall> {
-        let surface = SurfaceEval(rec.face(f)?.surface().clone());
+        let surface = SurfaceEval(rec.surface(f)?.clone());
         // Its side from a point of its edges where the body's own normal is had.
         let sign = rec.loops(f)?.iter().find_map(|edges| {
             edges.iter().find_map(|&(e, _)| {

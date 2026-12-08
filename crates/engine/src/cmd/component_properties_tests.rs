@@ -500,13 +500,7 @@ fn perforated_sheet_hole_a_later_fold_runs_through_weighs_as_the_same_hole_cut_a
 /// integrated by scx on its exact faces (to a relative 1e-8).
 fn exact_mass(s: &Session) -> solidcraft_geom::MassProperties {
     let state = s.model.state();
-    let brep = state.bodies[0].body.scx().unwrap();
-    let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(1e-8).unwrap());
-    let mut budget = scx_num::budget::Budget::new(1 << 32);
-    let m = scx_mass::mass(brep, &spec, &mut scx_brep::op::Scratch::new(), &mut budget, &scx_num::budget::Stop::new()).unwrap();
-    let (c, i) = (m.centroid().unwrap(), m.inertia().unwrap());
-    let inertia = [[i.xx, i.xy, i.zx], [i.xy, i.yy, i.yz], [i.zx, i.yz, i.zz]];
-    solidcraft_geom::MassProperties { volume: m.volume, centroid: Vec3::new(c.x, c.y, c.z), inertia }
+    solidcraft_kernel::exact_mass_properties(&state.bodies[0].body, 1e-8, 1 << 32).unwrap()
 }
 
 /// A U plate folded across one arm, with a field on the other arm at the fold's height: its holes

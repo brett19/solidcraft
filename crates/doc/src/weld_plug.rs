@@ -489,7 +489,7 @@ fn domed(body: &Body, face: usize, height: f64, shape: Option<DomeShape>) -> Res
 
 /// The kernel's dome out of the face with meridian `shape`.
 fn outward(shape: DomeShape) -> solidcraft_kernel::DomeShape {
-    use scx_local::Profile;
+    use solidcraft_kernel::DomeProfile as Profile;
     solidcraft_kernel::DomeShape::Outward(match shape {
         DomeShape::Elliptical => Profile::Elliptical,
         DomeShape::Spherical => Profile::Spherical,

@@ -202,8 +202,8 @@ fn is_closed(triangles: &[[u32; 3]]) -> bool {
 
 /// Edge `i`'s start and end corners (indices in the body's corner order).
 fn edge_ends(body: &solidcraft_kernel::Body, i: usize) -> Option<[usize; 2]> {
-    let ends = body.scx().ok()?.edge(body.edge_id(i).ok()?)?.ends();
-    Some([body.vertex_index(ends[0])?, body.vertex_index(ends[1])?])
+    let [a, b] = body.topology().edge_vertices(i)?;
+    Some([a as usize, b as usize])
 }
 
 /// Face `i`'s surface: analytic, else its NURBS patch, else other.

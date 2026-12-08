@@ -2729,7 +2729,7 @@ fn picked_geometry_list_resolves_only_visible_labels() {
         format!("Face {index}")
     };
     for expanded in [false, true] {
-        let _ = h.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = crate::test_support::frame(&h.ctx, egui::RawInput::default(), |ui| {
             let mut outcome = PickOutcome::default();
             let pick = GeometryPick {
                 label: "Faces",

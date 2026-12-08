@@ -17,9 +17,9 @@ use solidcraft_kernel::hatch::{Dash, clip_line_family};
 use solidcraft_values::{Region2, Vec2};
 
 /// The largest stored coordinate, delta or dash magnitude, in millimetres.
-pub const MAX_LENGTH_MM: f64 = scx_drawing::line_family::MAX_LENGTH;
+pub const MAX_LENGTH_MM: f64 = solidcraft_kernel::hatch::MAX_LENGTH;
 /// The largest stored angle magnitude, in radians.
-pub const MAX_ANGLE_RAD: f64 = scx_drawing::line_family::MAX_ANGLE;
+pub const MAX_ANGLE_RAD: f64 = solidcraft_kernel::hatch::MAX_ANGLE;
 
 /// One family of parallel lines and its repeating dash sequence, as saved: lengths in
 /// millimetres, angles in radians. With tangent `u` at its angle and left normal `n`, member `k`

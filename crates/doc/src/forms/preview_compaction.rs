@@ -83,7 +83,7 @@ pub(super) fn stitch(definition: &Definition, source: &FittedSource, tolerance: 
 }
 
 fn is_plane(body: &Body) -> bool {
-    body.scx().is_ok_and(|b| b.faces().len() == 1 && b.faces().all(|face| matches!(face.surface(), scx_surface::Surface::Plane(_))))
+    body.view().is_ok_and(|b| b.face_count() == 1 && matches!(b.surface(0), Some(scx_surface::Surface::Plane(_))))
 }
 
 /// Concatenate four cubic Bezier pieces, oriented in root UV. A degree-three

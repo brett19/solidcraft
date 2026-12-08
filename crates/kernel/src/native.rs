@@ -170,6 +170,17 @@ pub fn brep_record(body: &Body) -> Result<scx_brep::Brep> {
     Ok(body.scx()?.clone())
 }
 
+/// The body as a B-rep record export reads it: the scx body it holds (another kernel's handed
+/// over), shared rather than copied, with no history; refused for a mesh body as
+/// [`brep_record`] refuses it.
+pub fn brep_body(body: &Body) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "brep_record");
+    if body.mesh.is_some() {
+        return Err(invalid("mesh bodies are source blobs, not B-rep"));
+    }
+    Ok(body.scx_held()?.as_body())
+}
+
 /// [`brep_record`] shared with the body rather than copied: the scx body it holds.
 pub fn shared_brep_record(body: &Body) -> Result<std::sync::Arc<scx_brep::Brep>> {
     let _span = solidcraft_profile::span("kernel", "brep_record");

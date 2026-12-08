@@ -20,7 +20,7 @@ fn built(s: &Session) -> Vec<String> {
     st.bodies
         .iter()
         .map(|b| {
-            let record = scx_record::write_text(b.body.scx().unwrap()).unwrap();
+            let record = solidcraft_kernel::scx_record_text(&b.body).unwrap();
             format!("{} {} {record}", b.name, b.mesh().triangles.len())
         })
         .collect()

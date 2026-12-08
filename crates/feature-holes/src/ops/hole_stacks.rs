@@ -6,7 +6,7 @@
 use crate::Refused;
 use crate::hole_stacks as k;
 use crate::hole_stacks_api::HoleStacksRefused;
-use scx_brep::Brep;
+use solidcraft_kernel::view::View;
 
 /// What [`hole_stacks`] names in its refusals.
 const OP: &str = "hole_stacks";
@@ -26,7 +26,7 @@ pub use crate::hole_stacks_data::{Layer, Lone, Options, Slot, Stack, Stacks};
 /// The refusal, in its words: the records hold more than [`MAX_HOLES`] holes between them, a
 /// body has too many faces to read, or there are too many nearly-coaxial holes to compare.
 /// Narrow the call with fewer bodies or diameter ranges.
-pub fn hole_stacks(records: &[&Brep], o: &Options) -> Result<Stacks, HoleStacksRefused> {
+pub fn hole_stacks(records: &[View<'_>], o: &Options) -> Result<Stacks, HoleStacksRefused> {
     let refused = |e: Refused| HoleStacksRefused(e.to_string());
     let mut bodies: Vec<Vec<k::Bore>> = Vec::new();
     let mut count = 0usize;

@@ -95,22 +95,20 @@ pub fn seam_continuity(definition: &Definition, body: &crate::kernel::Body, patc
 
 /// Each record edge's kind; `None` for an edge that is not a seam between two faces.
 fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: Option<&[usize]>) -> Result<Vec<Option<SeamKind>>> {
-    let (record, ids) = super::scx_read::indexed(body)?;
-    let ends: Vec<[u32; 2]> = record
-        .edges()
-        .map(|edge| super::scx_read::edge_vertices(ids, edge).ok_or_else(|| DocError::Invalid("a seam edge has no vertex".into())))
+    let view = super::scx_read::indexed(body)?;
+    let ends: Vec<[u32; 2]> = (0..view.edge_count())
+        .map(|edge| super::scx_read::edge_vertices(&view, edge).ok_or_else(|| DocError::Invalid("a seam edge has no vertex".into())))
         .collect::<Result<_>>()?;
-    let faces: Vec<Vec<u32>> = record
-        .edges()
+    let faces: Vec<Vec<u32>> = (0..view.edge_count())
         .map(|edge| {
-            let mut faces: Vec<u32> = super::scx_read::edge_faces(ids, edge).into_iter().filter_map(|f| u32::try_from(f).ok()).collect();
+            let mut faces: Vec<u32> = view.edge_faces(edge).into_iter().filter_map(|f| u32::try_from(f).ok()).collect();
             faces.sort_unstable();
             faces.dedup();
             faces
         })
         .collect();
     // Per vertex: the edges that meet there, and whether one of them is on an open boundary.
-    let mut meets = vec![(0_usize, false); record.vertices().len()];
+    let mut meets = vec![(0_usize, false); view.vertex_count()];
     for (edge, faces) in ends.iter().zip(&faces) {
         let [start, end] = *edge;
         for vertex in if start == end { vec![start] } else { vec![start, end] } {
@@ -121,7 +119,7 @@ fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: 
         }
     }
     let star = |vertex: u32| meets.get(vertex as usize).is_some_and(|&(edges, boundary)| if boundary { edges > 3 } else { edges != 4 });
-    let mut star_face = vec![false; record.faces().len()];
+    let mut star_face = vec![false; view.face_count()];
     for (edge, faces) in ends.iter().zip(&faces) {
         if edge.iter().any(|&v| star(v)) {
             for &face in faces {

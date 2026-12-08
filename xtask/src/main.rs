@@ -456,7 +456,7 @@ fn cmd_layers() -> Result<(), String> {
             violations.push(format!("xtask/src/layers.rs SCX_BASE {:?} differs from ../scx/layers.txt [base] {theirs:?}", layers::SCX_BASE));
         }
     }
-    println!("\nscx crates beyond its base, outside {} ({}):", layers::SCX_ADAPTER, layers::SCX_BASE_LIST);
+    println!("\nscx crates beyond its base, outside {} ({}):", layers::SCX_ADAPTER_PACKAGES.join(", "), layers::SCX_BASE_LIST);
     let beyond = layers::scx_beyond_base(&crates);
     let mut by_crate: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
     for (c, d) in &beyond {

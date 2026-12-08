@@ -75,7 +75,7 @@ fn corner_seams(body: &Body, share: f64) -> (f64, f64, usize) {
 /// seam of the patch the curvature jump, a fifth per mm on the rolling ball's, is under
 /// `CURVATURE_SHARE / r` clear of the hole's corners.
 #[test]
-#[ignore = "scx gap: scx_repair::patch_loop's G2 corner patch now meets its rounds (jumps all 0, PF1704), but scx_stitch::stitch of the setback-blended box (open_corner) and the patch refuses: 'a proved join or split waits on radial' (scx 235922e35; repro g2_corner_box_60x40x20_r5: box, open_corner, patched)"]
+#[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
 fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours() {
     let (body, edges) = box_corner();
     let ball = fillet(&body, &edges, 5.0).unwrap();
@@ -112,7 +112,7 @@ fn the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbo
 /// points on the cube's faces (299.0201, by a hull of them sampled) and lies within the three
 /// rounds' prisms (`fillet_setback_tests`).
 #[test]
-#[ignore = "scx gap: scx_repair::patch_loop's G2 corner patch now meets its rounds (jumps all 0, PF1704), but scx_stitch::stitch of the setback-blended box (open_corner) and the patch refuses: 'a proved join or split waits on radial' (scx 235922e35; repro g2_corner_box_60x40x20_r5: box, open_corner, patched)"]
+#[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
 fn set_back_8_the_g2_corner_lies_between_the_hull_and_the_prisms() {
     let pi = std::f64::consts::PI;
     let (body, edges) = box_corner();
@@ -275,11 +275,21 @@ fn past_the_box(body: &Body, face: usize) -> (f64, f64, [f64; 2]) {
 /// up to rounding (1e-9 mm, the patch's seams lie on the planes to 1e-13). Measured on the
 /// patch's exact surface within its trim ([`past_the_box`]), not on a mesh of it.
 #[test]
-#[ignore = "scx gap: scx_repair::patch_loop's G2 corner patch now meets its rounds (jumps all 0, PF1704), but scx_stitch::stitch of the setback-blended box (open_corner) and the patch refuses: 'a proved join or split waits on radial' (scx 235922e35; repro g2_corner_box_60x40x20_r5: box, open_corner, patched)"]
+#[ignore = "scx gap: scx_stitch::stitch of the setback-blended sheet and the G2 patch's face refuses 'a proved join or split waits on fit' (scx eef7f0719; repro stitch_g2_corner_setback_11)"]
 fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
     let (body, edges) = box_corner();
     let mut wrong = Vec::new();
     for s in [11.0, 12.0, 13.0, 14.0, 15.0] {
+        // The stitch fillet_g2_corners makes, for scx: the open sheet and the patch's face alone.
+        let case = format!("stitch_g2_corner_setback_{s}");
+        if let Ok(open) = crate::scx::ops::blend::fillet_setback_open(&body, &edges, 5.0, &[(Vec3::new(60.0, 40.0, 20.0), s)], false)
+            && let Ok((closed, _)) = crate::fill::matched_patch(&open.sheet, &open.holes[0], f64::INFINITY)
+            && let Ok(face) = crate::fill::patch_alone(&open.sheet, &closed)
+        {
+            crate::test_repro::dump(&case, &[("sheet", &open.sheet), ("patch_face", &face)]);
+            let sewn = crate::stitch(&[&open.sheet, &face], 0.0);
+            crate::test_repro::note(&case, &format!("scx_stitch::stitch([sheet, patch_face], Want::Closed): {:?}", sewn.map(|b| b.face_count())));
+        }
         let g2 = fillet_g2_corners(&body, &edges, 5.0, &[(Vec3::new(60.0, 40.0, 20.0), s)]).unwrap();
         let rec = crate::blend::Faces::of(&g2).unwrap();
         let patch: Vec<usize> = (0..rec.face_count())
@@ -298,7 +308,7 @@ fn a_long_setback_keeps_the_g2_patch_inside_the_box() {
 
 /// Every edge of a box rounded: eight corners, each set back and filled, one closed solid.
 #[test]
-#[ignore = "scx: runs past 30 s on scx 235922e35 (eight G2 corners; each single corner's stitch refuses 'a proved join or split waits on radial', repro g2_corner_box_60x40x20_r5)"]
+#[ignore = "scx gap: scx_stitch::stitch of the eight-corner setback sheet and its G2 patch faces refuses 'f0: the closed sheet's volume sign waits on undecided' (scx eef7f0719; see repro stitch_g2_corner_setback_11)"]
 fn a_box_with_every_edge_rounded_has_eight_g2_corners() {
     let body = box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
     let mut edges = Vec::new();
@@ -348,7 +358,7 @@ fn notched() -> Body {
 /// one closed valid solid with the faces the ball corner has, the patch's seams G2 clear of the
 /// hole's corners where the ball's jump 1/r.
 #[test]
-#[ignore = "scx gap: scx_repair::patch_loop's G2 corner patch now meets its rounds (jumps all 0, PF1704), but scx_stitch::stitch of the setback-blended box (open_corner) and the patch refuses: 'a proved join or split waits on radial' (scx 235922e35; repro g2_corner_box_60x40x20_r5: box, open_corner, patched)"]
+#[ignore = "scx gap: scx_stitch::stitch of the setback-blended sheet and the G2 patch's face refuses 'a proved join or split waits on fit' (scx eef7f0719; repro stitch_g2_corner_setback_11)"]
 fn a_concave_corner_takes_the_g2_patch_too() {
     let body = notched();
     let edges = [Vec3::new(50.0, 20.0, 10.0), Vec3::new(40.0, 30.0, 10.0), Vec3::new(40.0, 20.0, 15.0)];
@@ -448,7 +458,7 @@ fn issue_20961_corner() -> Body {
 /// the face's least radius: on the face, near where a round's section ends on the side, the
 /// patch bends to about 1.46).
 #[test]
-#[ignore = "scx gap: scx_repair::patch_loop's G2 corner patch now meets its rounds (jumps all 0, PF1704), but scx_stitch::stitch of the setback-blended box (open_corner) and the patch refuses: 'a proved join or split waits on radial' (scx 235922e35; repro g2_corner_box_60x40x20_r5: box, open_corner, patched)"]
+#[ignore = "scx: runs past 300 s on scx eef7f0719 in fillet_g2_corners (patch_loop G2, then scx_stitch::stitch of the sheet and the patch face; repro stitch_g2_corner_setback_11)"]
 fn a_shell_under_a_g2_corner_is_sized_by_the_patch_on_its_face() {
     let g2 = issue_20961_corner();
     let solid = measure(&g2).unwrap();
