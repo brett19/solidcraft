@@ -69,6 +69,7 @@ fn inputs_ok(what: What, edges: &[Vec3], sizes: &[f64]) -> Result<(), BackendErr
 
 /// scx's refusal of a blend as SolidCraft's kind of refusal.
 fn refusal(what: What, e: &InsertError) -> BackendError {
+    crate::failure::record_blend(e);
     let word = what.word();
     match e {
         InsertError::TooLarge { fits, .. } => {

@@ -52,6 +52,44 @@ impl std::fmt::Display for ErrorCode {
     }
 }
 
+/// scx's kind of failure as a code's kind: its `ErrorKind` numbered in declared order from 1
+/// (refused 1, unsupported 2, exhausted 3, cancelled 4, defect 5), so a code from scx is never
+/// [`FailureCode::OPS`](solidcraft_kernel_api::runtime::FailureCode::OPS).
+pub(crate) const fn scx_kind(kind: scx_num::error::ErrorKind) -> u16 {
+    use scx_num::error::ErrorKind;
+    match kind {
+        ErrorKind::Refused => 1,
+        ErrorKind::Unsupported => 2,
+        ErrorKind::Exhausted => 3,
+        ErrorKind::Cancelled => 4,
+        ErrorKind::Defect => 5,
+    }
+}
+
+/// scx's kind of failure as the error class a code carries.
+pub(crate) const fn scx_class(kind: scx_num::error::ErrorKind) -> solidcraft_kernel_api::runtime::ErrorClass {
+    use scx_num::error::ErrorKind;
+    use solidcraft_kernel_api::runtime::ErrorClass;
+    match kind {
+        ErrorKind::Refused => ErrorClass::Refusal,
+        ErrorKind::Unsupported => ErrorClass::PortFailure,
+        ErrorKind::Defect => ErrorClass::Defect,
+        ErrorKind::Exhausted | ErrorKind::Cancelled => ErrorClass::Unclassed,
+    }
+}
+
+/// Records scx's refusal of a blend as this thread's last failed call (`blend`, its kind, scx's
+/// name for the error).
+pub(crate) fn record_blend(e: &scx_blend::InsertError) {
+    let kind = e.kind();
+    crate::route::runtime::record_failure(solidcraft_kernel_api::runtime::FailureCode {
+        call: "blend",
+        kind: scx_kind(kind),
+        operation: e.name(),
+        class: scx_class(kind),
+    });
+}
+
 /// Forgets the last failed call on this thread: before the work whose failure [`code_in`] is
 /// asked about.
 pub fn clear() {

@@ -176,6 +176,7 @@ fn size_word(what: &str) -> &'static str {
 
 /// scx's refusal of a blend as the kernel's error.
 pub(super) fn refusal(what: &str, chamfer_scale: bool, e: &InsertError) -> KernelError {
+    crate::failure::record_blend(e);
     let word = size_word(what);
     match e {
         InsertError::TooLarge { fits, .. } => {
