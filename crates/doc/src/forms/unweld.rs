@@ -1,5 +1,5 @@
 //! Native qualification for a non-destructive split of refined Form material.
-use super::{Definition, FittedSource, convert_source, weld_native};
+use super::{Definition, FittedSource, convert_source, passes_check, weld_native};
 use crate::{DocError, FeatureId, Result, kernel};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ pub fn prepare_refined_unweld(definition: &Definition, edges: &[[usize; 2]], tol
     let hierarchy = definition.hierarchy.as_ref().ok_or_else(|| invalid("refined Unweld requires a retained hierarchy"))?;
     let split = hierarchy.split_logical_seam(edges).map_err(invalid)?;
     let (original, report, fitted) = convert_source(definition, tolerance)?;
-    if !report.trimmed_roots || original.is_surface() || original.shell_count() != 1 || !kernel::validity(&original).ok() {
+    if !report.trimmed_roots || original.is_surface() || original.shell_count() != 1 || !passes_check(&original) {
         return Err(invalid("refined Unweld requires one closed native solid with fitted leaf charts"));
     }
     let old_sheets = sheets(&fitted)?;
@@ -26,7 +26,7 @@ pub fn prepare_refined_unweld(definition: &Definition, edges: &[[usize; 2]], tol
     });
     let qualify_half = |part: &Definition, index: usize| {
         let (body, report, source) = convert_source(part, tolerance)?;
-        if !report.trimmed_roots || source.fit.patches != fitted.fit.patches || !body.is_surface() || !kernel::validity(&body).ok() {
+        if !report.trimmed_roots || source.fit.patches != fitted.fit.patches || !body.is_surface() || !passes_check(&body) {
             return Err(invalid("refined Unweld changed a retained surface or did not produce a valid open skin"));
         }
         let available = sheets(&source)?;

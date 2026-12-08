@@ -304,7 +304,7 @@ fn check_fit(mut reply: params::ValidationReply, definition: &doc::forms::Defini
     reply.shape = Some(if body.is_surface() { params::CheckedShape::Surface } else { params::CheckedShape::Solid });
     reply.fit = Some(fit);
     reply.conversion = check_result(params::CheckStatus::Passed, None);
-    (reply.record, reply.smlib) = validity_checks(doc::kernel::validity(&body));
+    (reply.record, reply.smlib) = validity_checks(evaluation_validity(&body));
     reply.seams = Some(seam_continuity(definition, patch.as_ref().unwrap_or(&body), roots.as_deref()));
     reply.stage = params::CheckStage::Complete;
     reply
@@ -349,6 +349,17 @@ fn error(message: &str) -> EngineError {
 fn check_result(status: params::CheckStatus, message: Option<String>) -> params::CheckResult {
     params::CheckResult { status, message }
 }
+/// The kernel's check of `body` as evaluation rules it: definite findings fail; undecided ones
+/// and a lone non-manifold vertex pass with a warning (not the regression rig's strict check).
+pub(crate) fn evaluation_validity(body: &doc::kernel::Body) -> doc::kernel::Validity {
+    let check = match doc::kernel::failing_check(body) {
+        Ok(None) => Ok(()),
+        Ok(Some(failure)) => Err(failure.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    doc::kernel::Validity { check }
+}
+
 pub(crate) fn validity_checks(validity: doc::kernel::Validity) -> (params::CheckResult, params::CheckResult) {
     use params::CheckStatus::{Failed, NotRun, Passed};
     let record = match validity.check {

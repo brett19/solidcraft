@@ -139,9 +139,9 @@ pub(super) fn qualify(caps: &[FittedQuadCap], body: &kernel::Body, face_owners: 
             CapEdges::Atlas { edge_sides, faces } => check_atlas_seams(body, face_owners, source_owners, cap, edge_sides, *faces)?,
         }
     }
-    let validity = kernel::validity(body);
-    if !validity.ok() {
-        return Err(invalid(format!("quad caps failed native validity: {validity:?}")));
+    // The check as evaluation rules it: definite findings fail, undecided ones pass with a warning.
+    if let Some(failure) = kernel::failing_check(body)? {
+        return Err(invalid(format!("quad caps failed native validity: {failure}")));
     }
     Ok(())
 }

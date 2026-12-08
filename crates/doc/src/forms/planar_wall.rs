@@ -1,5 +1,6 @@
 //! Planar Form walls assembled from the exact native sheet and its boundary curves.
 use crate::kernel::history::{BodyHistory, Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History};
+use super::passes_check;
 use crate::{DocError, Result, kernel};
 use scx_curve::Curve;
 use solidcraft_values::Vec3;
@@ -76,7 +77,7 @@ pub(crate) fn build(body: &kernel::Body, thickness: f64, symmetric: bool) -> Res
         || wall.shell_count() != 1
         || wall.material_region_count() != 1
         || wall.face_count() != parts.iter().map(|part| part.face_count()).sum::<usize>()
-        || !kernel::validity(&wall).ok()
+        || !passes_check(&wall)
     {
         return Err(invalid("Thicken could not join the planar Form's complete wall into one valid solid"));
     }

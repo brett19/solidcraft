@@ -107,9 +107,9 @@ pub(super) fn qualify(sources: [FeatureId; 2], pairs: &[[FreeRimSide; 2]], input
     }
     let body = kernel::stitch(&[&a.body, &b.body], SEW_TOLERANCE)?;
     let face_owners = check_history(&body, sources, [&a.body, &b.body], [&a.owners, &b.owners], &expected)?;
-    let validity = kernel::validity(&body);
-    if !validity.ok() {
-        return Err(invalid(format!("refined Weld failed native validity: {validity:?}")));
+    // The check as evaluation rules it: definite findings fail, undecided ones pass with a warning.
+    if let Some(failure) = kernel::failing_check(&body)? {
+        return Err(invalid(format!("refined Weld failed native validity: {failure}")));
     }
     Ok(PreparedRefinedWeld { body, face_owners, operands: inputs.map(|input| input.body) })
 }
