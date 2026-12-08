@@ -401,14 +401,21 @@ pub(crate) fn box_face_source(axis: u8, high: bool, lo: Vec3, hi: Vec3) -> crate
     crate::FaceSource::Box { producer: None, axis, high, plane }
 }
 
-/// Axis-aligned box between two corners.
-pub fn box_solid(a: Vec3, b: Vec3) -> Result<Body> {
-    let _span = solidcraft_profile::span("kernel", "box_solid");
-    let (lo, hi) = (a.min(b), a.max(b));
-    let s = hi - lo;
+/// Refused unless the box between corners `a` and `b` has a positive, finite size within the
+/// model's in x, y and z: SolidCraft's own check, before any kernel sees the box.
+pub(crate) fn box_size_ok(a: Vec3, b: Vec3) -> Result<()> {
+    let s = a.max(b) - a.min(b);
     if !(s.x > 1e-6 && s.y > 1e-6 && s.z > 1e-6 && s.is_finite() && s.len() < 1e7) {
         return Err(KernelError::Invalid("box needs a positive size in x, y and z".into()));
     }
+    Ok(())
+}
+
+/// Axis-aligned box between two corners.
+pub fn box_solid(a: Vec3, b: Vec3) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "box_solid");
+    box_size_ok(a, b)?;
+    let (lo, hi) = (a.min(b), a.max(b));
     let r = Region2 {
         outer: Loop2::polygon(&[Vec2::new(lo.x, lo.y), Vec2::new(hi.x, lo.y), Vec2::new(hi.x, hi.y), Vec2::new(lo.x, hi.y)]),
         holes: vec![],
