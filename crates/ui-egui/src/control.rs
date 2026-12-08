@@ -5017,7 +5017,8 @@ pub(crate) mod tests {
             (&json!("Hollow"), &json!("ShellFeature"), &json!(false)),
             "{v}"
         );
-        assert!(failing[0]["error"].as_str().is_some_and(|e| e.contains("too thick")), "{v}");
+        // scx names the largest wall that fits, so the refusal is "a wall of N mm does not fit".
+        assert!(failing[0]["error"].as_str().is_some_and(|e| e.contains("does not fit")), "{v}");
         // The shell already failed: a batch that leaves it so names nothing.
         let v = batch(&mut h, json!({"commands": [{"command": "solid.sphere", "params": {"radius": 2, "center": [50, 0, 0]}}]}));
         assert!(v["result"]["completed"] == 1 && v["result"].get("failing").is_none(), "{v}");
