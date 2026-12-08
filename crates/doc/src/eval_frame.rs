@@ -263,7 +263,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
     // Only an Auto frame builds by Auto's rules; an Auto override elsewhere is the frame's own type (corner_ends).
     // The cut ends each member is built with ([`frame_ends`] gives the same), for the tools of tubes that overlap others.
     let (mut cut, dropped, ends, coped_at) = if let Some(plan) = plan {
-        auto_members(&segments, &regions, (&placed, &unreversed), plan, (sketch_x, &drawn), (coped, !f.section_face_order), gap)?
+        auto_members(&segments, &regions, (&placed, &unreversed), plan, (sketch_x, &drawn), (coped, false), gap)?
     } else if corner.is_none() && corners.is_empty() {
         // A frame with no corners to finish is built exactly as it always was.
         (Vec::new(), Vec::new(), Vec::new(), HashSet::new())
@@ -272,7 +272,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
         let overrides = (corners.as_slice(), overlap_overrides.as_slice());
         let ((ends, copes), fits) = corner_ends(&segments, &regions, &placed, (*corner, *flip, gap), overrides, tie, crossing.as_ref(), coped)?;
         let coped_at = coped_ends(&copes, &segments);
-        let mut cut = cut_members(&segments, &regions, (&placed, &|_, _| None), &ends, copes, !f.section_face_order)?;
+        let mut cut = cut_members(&segments, &regions, (&placed, &|_, _| None), &ends, copes, false)?;
         let mut dropped = vec![false; segments.len()];
         fit_members(&segments, &regions, &placed, &ends, &fits, (&mut cut, &crossed, &mut dropped), (coped, gap))?;
         (cut, dropped, ends, coped_at)
@@ -291,7 +291,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
         let (x, y) = axes.get(m).copied().ok_or_else(|| DocError::Invalid(format!("line `{id}` has no length")))?;
         let at = ats.get(m).copied().unwrap_or(at);
         let plane = Plane::new(*a - x * at.x - y * at.y, x, y).ok_or_else(|| DocError::Invalid(format!("line `{id}`: no plane square to it")))?;
-        made.push(Some(member_body(plane, unreversed(m, *a), &regions, *b - *a, (0.0, a.dist(*b)), (id, !f.section_face_order))?));
+        made.push(Some(member_body(plane, unreversed(m, *a), &regions, *b - *a, (0.0, a.dist(*b)), (id, false))?));
     }
     // A point in the section's material (a tube's wall, not its bore), half way along member m.
     let inside = regions.first().map(|r| r.interior_point()).ok_or_else(|| DocError::Invalid("the member profile has no area".into()))?;
@@ -312,7 +312,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
         let plane = placed(m, *a);
         let length = a.dist(*b);
         let span = if at_start { (-reach, 0.0) } else { (length, length + reach) };
-        let more = member_body(plane, unreversed(m, *a), &regions, *b - *a, span, (id, !f.section_face_order))?;
+        let more = member_body(plane, unreversed(m, *a), &regions, *b - *a, span, (id, false))?;
         Ok(match kernel::boolean(&member.body, &more.body, BoolOp::Union)? {
             Some(joined) => Traced::step(joined, &[member, &more]),
             None => member.clone(),
@@ -425,9 +425,11 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
 /// every role the feature gave a face (`face:<k>`, `corner_start`, `corner_end:<member>:face:<k>`, …) is prefixed with
 /// the member's line or piece id (`F2:l3:face:13`). The members of one feature are built alike, so without it each
 /// tube's faces have the same names as the others', and a reference to one finds its tube only by its stored point,
-/// which a resize moves off it. A member without the mark keeps the names older builds gave.
-fn own_names(f: &Feature, id: &str, t: Traced) -> Traced {
-    if f.section_face_order { t.with_own_prefix(id) } else { t }
+/// which a resize moves off it. A member without the mark was numbered in the old kernel's face order, which can't be
+/// rebuilt (it came from that kernel's stitcher): it is named the same way, and the feature asks for its faces to be
+/// picked again (`LEGACY_FRAME_FACE_NAMES` in eval.rs).
+fn own_names(_f: &Feature, id: &str, t: Traced) -> Traced {
+    t.with_own_prefix(id)
 }
 
 /// Adds `recorded` to Frame Member `feature`'s members' ends ([`ModelState::member_ends`]): a group's build adds its own

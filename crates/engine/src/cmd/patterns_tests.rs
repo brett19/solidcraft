@@ -6624,14 +6624,14 @@ fn circular_patterns_repeat_modelled_tapered_holes_with_lead_in() {
     check_modelled_tapered_hole_patterns(true, true);
 }
 
-/// A spacing expression that places a copy past the brep coordinate ceiling is an error,
-/// and the design stays as it was. `Brep::validate_built` rejects a vertex with absolute value
-/// above 1e12. This shaft's radius is 4, so a spacing of 1e12 cannot fit; a spacing of 1e9 plus
-/// a few millimetres of the body is still below 1e12.
+/// A spacing expression that places a copy past the coordinate ceiling is an error, and the
+/// design stays as it was. The kernel refuses a body moved past [`solidcraft_kernel::COORDINATE_CEILING`]
+/// (1e10 mm). This shaft's radius is 4, so a spacing of 1e12 cannot fit; a spacing of 1e9 plus
+/// a few millimetres of the body is still below the ceiling.
 #[test]
 fn a_rectangular_pattern_spacing_expression_past_the_coordinate_ceiling_is_refused() {
-    // `Brep::validate_built`'s coordinate ceiling.
-    const CEILING: f64 = 1e12;
+    // The kernel's coordinate ceiling.
+    const CEILING: f64 = solidcraft_kernel::COORDINATE_CEILING;
 
     fn fresh() -> Session {
         let mut s = Session { param_check: crate::schema::ParamCheck::Strict, ..Default::default() };
@@ -6685,7 +6685,7 @@ fn a_rectangular_pattern_spacing_expression_past_the_coordinate_ceiling_is_refus
         assert!(listed.iter().filter(|t| t["body"] == copy).all(axis_within_ceiling), "{listed:?}");
     }
 
-    // 1e9 mm along X plus this body's extent (radius 4, height 8) is still under 1e12.
+    // 1e9 mm along X plus this body's extent (radius 4, height 8) is still under the ceiling.
     {
         let mut s = fresh();
         let reply = run(&mut s, "solid.pattern.rectangular", pattern(json!("1e9"), 2));
@@ -6694,7 +6694,7 @@ fn a_rectangular_pattern_spacing_expression_past_the_coordinate_ceiling_is_refus
         let body = state.body(&copy).unwrap_or_else(|| panic!("copy {copy} was not stored: {reply}"));
         let vertices: Vec<[f64; 3]> = body.body.scx().unwrap().vertices().map(|v| v.point()).map(|p| [p.x, p.y, p.z]).collect();
         assert!(!vertices.is_empty(), "{copy} has no vertices to read");
-        // The spacing is applied: some coordinate is far past the shaft, and none crosses 1e12.
+        // The spacing is applied: some coordinate is far past the shaft, and none crosses the ceiling.
         assert!(
             vertices.iter().any(|point| point.iter().any(|coordinate| coordinate.abs() > 1e8)),
             "{copy} vertices were not placed at the 1e9 spacing: {vertices:?}"
@@ -6732,7 +6732,7 @@ fn a_rectangular_pattern_spacing_expression_past_the_coordinate_ceiling_is_refus
         refused(json!(spacing), 2);
     }
 }
-const PATTERN_COORDINATE_CEILING: f64 = 1e12;
+const PATTERN_COORDINATE_CEILING: f64 = solidcraft_kernel::COORDINATE_CEILING;
 
 fn shaft_for_coordinate_ceiling_patterns() -> Session {
     let mut s = Session { param_check: crate::schema::ParamCheck::Strict, ..Default::default() };
@@ -6771,7 +6771,7 @@ fn assert_pattern_coordinate_message(message: &str, adjustment: &str) {
 #[test]
 fn pattern_coordinate_ceiling_reports_the_rectangular_threaded_shaft_refusal() {
     let mut s = shaft_for_coordinate_ceiling_patterns();
-    let error = reject_pattern_without_changing_design(&mut s, "solid.pattern.rectangular", &shaft_pattern_row(json!("999999999996"), json!(2)));
+    let error = reject_pattern_without_changing_design(&mut s, "solid.pattern.rectangular", &shaft_pattern_row(json!((PATTERN_COORDINATE_CEILING - 4.0).to_string()), json!(2)));
     assert_pattern_coordinate_message(&error, "spacing");
 }
 

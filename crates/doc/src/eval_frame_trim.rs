@@ -501,7 +501,9 @@ pub(super) fn trim(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             runs.push((c, run));
         }
-        let kernel_order = doc.feature(rec.feature).is_none_or(|f| !f.section_face_order);
+        // Every Frame Member now numbers its faces by section segment, a member saved before #23812 too: the
+        // old kernel's order it was saved under can't be rebuilt (`LEGACY_FRAME_FACE_NAMES` in eval.rs).
+        let kernel_order = false;
         // An unjointed member is its stock: rebuilt between its ends. A jointed one is cut where it
         // is, end by end, so what its frame cut elsewhere stays.
         let mut body = if doc.feature(rec.feature).is_some_and(|mf| unjointed(&mf.kind, &rec.line)) {

@@ -56,10 +56,11 @@ impl Rigid {
     }
 }
 
-/// SolidCraft's own ceiling on a coordinate: finite, at most 1e12 mm from the origin along each
-/// axis (the limit designs were built under before the scx port; past it a double holds a position
-/// no finer than about 1e-4 mm, coarser than the modelling resolution).
-pub(crate) const COORDINATE_CEILING: f64 = 1e12;
+/// SolidCraft's own ceiling on a coordinate: finite, at most 1e10 mm from the origin along each
+/// axis. At 1e12 (solidcore's record limit) the gap between neighbouring doubles is 1.2e-4 mm,
+/// coarser than the kernel's 1e-5 mm resolution, so a curved body cannot be held there; at 1e10
+/// the gap is 1.9e-6 mm.
+pub const COORDINATE_CEILING: f64 = 1e10;
 
 /// Whether `body` moved by the column-major affine matrix `m` stays within
 /// [`COORDINATE_CEILING`]: each corner of scx's box of the body (every face, edge and vertex grown
