@@ -267,9 +267,11 @@ impl<'a> Query<'a> {
         out
     }
 
-    /// Where the ray from `o` along `d` meets the faces ahead of `o`, no further than `reach`
+    /// Where the ray from `o` along `d` meets the faces ahead of `o`, further than `accept` (a
+    /// meeting nearer than that is the face the ray starts on) and no further than `reach`
     /// (`f64::INFINITY` for the whole ray): each meeting's distance, face and point, nearest first.
-    /// scx meets every kind of face exactly, so no face is left untested.
+    /// A `reach` no further than `accept` holds no meeting. scx meets every kind of face exactly,
+    /// so no face is left untested.
     ///
     /// # Errors
     /// Never on an scx body; kept for callers that read an untested face.
@@ -283,7 +285,8 @@ impl<'a> Query<'a> {
         let Some(b) = self.body else { return (Vec::new(), None) };
         let dir = XVec3::new(d.x, d.y, d.z);
         let len = dir.length();
-        if !(len.is_finite() && len > 0.0) {
+        // No distance lies past `accept` and within `reach` (a NaN bound holds none either).
+        if !(len.is_finite() && len > 0.0) || reach.is_nan() || accept.is_nan() || reach <= accept {
             return (Vec::new(), None);
         }
         let aperture = Length::from_mm(accept.max(b.resolution().zone().mm()));
@@ -292,7 +295,7 @@ impl<'a> Query<'a> {
         };
         let mut hits: Vec<(f64, usize, Vec3)> = picked
             .into_iter()
-            .filter(|p| p.distance <= aperture.mm() && p.depth >= 0.0 && p.depth <= reach)
+            .filter(|p| p.distance <= aperture.mm() && p.depth > accept && p.depth <= reach)
             .filter_map(|p| match p.entity {
                 Entity::Face(f) => Some((p.depth, self.ids().face_index(f)?, v3(p.at))),
                 _ => None,
