@@ -452,10 +452,15 @@ impl Reading {
         })
     }
 
-    /// The read options: millimetres and radians where a context names none, gaps closed, and
-    /// the import's check healing a part it faults when `heal`.
+    /// The read options: millimetres and radians where a context names none, gaps closed, each
+    /// gap proved to the file's own stated accuracy (`ProvedTo::Source`: what the file's
+    /// uncertainty already covers is not searched tighter, as solidcore read a file to its
+    /// uncertainty), and the import's check healing a part it faults when `heal`.
     fn options(heal: bool) -> scx_step::ReadOptions {
-        let opts = scx_step::ReadOptions::default().assuming_units(scx_p21::units::Units::default()).closing_gaps();
+        let opts = scx_step::ReadOptions::default()
+            .assuming_units(scx_p21::units::Units::default())
+            .closing_gaps()
+            .proving_to(scx_step::ProvedTo::Source);
         if heal { opts.healing() } else { opts }
     }
 
