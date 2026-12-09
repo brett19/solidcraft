@@ -8,7 +8,6 @@ use solidcraft_sketch::{
     Analysis, Budget, ConstraintKind, CurveKind, Hold, PointExprs, Sketch, SolveReport, TwoCircles, axis_supports, line_on_support, mirror_target,
     seed_distance, solve, solve_with,
 };
-use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::drawing_dimension::tolerance_in;
 use super::{CommandSpec, in_sketch};

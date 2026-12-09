@@ -11,7 +11,6 @@ use solidcraft_doc::joints::{self, JointKind};
 use solidcraft_doc::motion::{ContactSet, ExplodedView, MotionStudy, StudyKey};
 use solidcraft_geom::{Aabb3, Bvh};
 use solidcraft_kernel::Body;
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use super::joints::{cannot_move, effective_values, joint_id, occurrence_id, place_grounded, value};

@@ -21,7 +21,6 @@ use solidcraft_doc::frame::{
 };
 use solidcraft_doc::{Feature, FeatureKind, ModelState, SketchId};
 use solidcraft_sketch::Sketch;
-use solidcraft_values::{Loop2, Seg2, Vec2};
 
 use super::features::{add_feature, check_expr, sketch_id};
 use super::sketch::edit;

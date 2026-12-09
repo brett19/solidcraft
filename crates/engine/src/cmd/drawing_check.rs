@@ -22,7 +22,6 @@ use solidcraft_doc::{ModelState, ids};
 use solidcraft_geom::paper::text::Font;
 use solidcraft_geom::paper::{Group, Item, MAX_RECORDS, ObjectKind, Scene};
 use solidcraft_geom::{Aabb2, EPS};
-use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::drawing_dimension_paper::{path_over, shares_area};

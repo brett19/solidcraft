@@ -39,7 +39,6 @@ use solidcraft_doc::Expr;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::Vec3;
 use solidcraft_sketch::PatternAlignment;
-use solidcraft_values::Vec2;
 
 use super::check::whole;
 use super::motion::require;

@@ -1032,7 +1032,7 @@ const EDGE_FLOOR_LARGEST: f64 = 1e100;
 /// holds every point its edges are sampled at, so every segment, between two points of one
 /// record, lies in one of them). `None` (the body is read) without them or without a floor.
 fn edge_floor(body: &solidcraft_doc::kernel::Body, at: Vec3) -> Option<f64> {
-    let [moved, own] = body.edge_point_bounds()?; // SCX-MERGE: Body::edge_point_bounds (main's moved and own edge-point boxes) has no scx equivalent
+    let [moved, own] = body.edge_point_bounds()?;
     Some(box_floor(&moved, at)?.min(box_floor(&own, at)?))
 }
 

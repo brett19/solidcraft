@@ -23,7 +23,6 @@ use std::path::Path;
 use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_doc::{DesignLink, Document, FeatureKind, ModelBody, ModelState};
-use solidcraft_values::Vec3;
 
 use super::{
     absolute, component_key, file_sha256, inherit_properties, link_mesh_feature, link_refused, link_target, reply, resolve, session_bodies, stored,
@@ -243,7 +242,7 @@ fn has_a_lie(body: &ModelBody, face: usize) -> bool {
 /// when they are alike); 0 for other surfaces. A cylinder and a cone on one axis agree fully.
 fn surface_agreement(old: &ModelBody, old_face: usize, new: &ModelBody, new_face: usize) -> f64 {
     use solidcraft_kernel::FaceSurface;
-    let cosine = |a: [f64; 3], b: [f64; 3]| solidcraft_kernel::direction_cosine(a, b).unwrap_or(0.0);
+    let cosine = |a: [f64; 3], b: [f64; 3]| solidcraft_math::vector::direction_cosine(a, b, 1e-9).unwrap_or(0.0);
     match (solidcraft_kernel::face_surface(&old.body, old_face), solidcraft_kernel::face_surface(&new.body, new_face)) {
         (Some(FaceSurface::Plane { normal: a, .. }), Some(FaceSurface::Plane { normal: b, .. })) => {
             let (a, b) = (a.vec(), b.vec());

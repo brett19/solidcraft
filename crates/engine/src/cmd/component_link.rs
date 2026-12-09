@@ -3043,18 +3043,9 @@ fn session_bodies(part: &Session, shown: &str, structure: bool, joints: bool) ->
                 .collect();
             if !issues.iter().any(|issue| issue.kind == solidcraft_kernel::IssueKind::NeedsRepair) {
                 let kind_word = if body.is_surface() { "surface" } else { "solid" };
-                if let Some(refusal) = body.smlib_refusal() { // SCX-MERGE: Body::smlib_refusal (SMLib refusing the body) has no scx equivalent
-                    let at = refusal.face.map(|f| format!(" (face {})", f + 1)).unwrap_or_default();
-                    issues.push(solidcraft_kernel::ImportIssue {
-                        kind: solidcraft_kernel::IssueKind::NeedsRepair,
-                        item: None,
-                        part: body_name.clone(),
-                        paths: Vec::new(),
-                        faces: usize::from(refusal.face.is_some()),
-                        times: 1,
-                        detail: format!("{kind_word} '{body_name}': needs repair before it can be modelled: {}{at}", refusal.why),
-                    });
-                } else if has_repair
+                // SMLib's refusal of the body has no scx counterpart: scx takes every body it
+                // holds, so what flags it is the kernel's check, on a part that has a repair.
+                if has_repair
                     && !body.is_mesh()
                     && let Ok(Some(check)) = solidcraft_kernel::failing_check(body)
                 {
@@ -3069,7 +3060,7 @@ fn session_bodies(part: &Session, shown: &str, structure: bool, joints: bool) ->
                     });
                 }
             }
-            solidcraft_kernel::NativeRecordBody { name: body_name.clone(), body, issues } // SCX-MERGE: our NativeRecordBody has no `issues` field (main carries import defects through a link)
+            solidcraft_kernel::NativeRecordBody { name: body_name.clone(), body, issues }
         })
         .collect();
     let mut feature = solidcraft_io::native_records_import_feature(&name, &inputs, shown).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?;

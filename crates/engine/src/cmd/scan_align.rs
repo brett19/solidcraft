@@ -12,7 +12,6 @@ use solidcraft_doc::joints::AxisRef;
 use solidcraft_doc::{IDENTITY, Mat, mat_inverse, mat_mul};
 use solidcraft_feature_mesh_fit::ops::scan_align::{DEFAULT_TOL, DirectionInput, Frame3D, PlaneInput, compose_column_major, solve_alignment};
 use solidcraft_geom::PlaneGeom;
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, direction3, vec3};

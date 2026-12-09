@@ -117,6 +117,7 @@ pub mod midsurface_ops;
 #[cfg(test)]
 mod modify_history_tests;
 pub mod native;
+pub mod nets;
 pub mod numbered;
 pub mod offset;
 mod offset_backend;
@@ -717,7 +718,9 @@ pub use step_pmi::PmiTolerance;
 pub use step_pmi::PmiToleranceKind;
 pub use step_pmi::PmiVertex;
 pub use step_pmi::PmiZone;
+pub use step_pmi::ReadPmi;
 pub use step_pmi::StepPmi;
+pub use step_pmi::step_read_pmi;
 pub use step_out::step_export_bodies_with_pmi;
 pub use step_out::ExportBody;
 pub use step_out::ExportProduct;

@@ -147,6 +147,9 @@ pub enum Construction {
     Match,
     /// A sketch blend curve (`sketch.blend_curve`): one Bézier through G1 … G4.
     BlendCurve,
+    /// A loft's ends: free (G0), or square or drafted to the end section's plane fixing one to
+    /// three derivatives across it (`scx_make::loft::LoftEnd`, up to its `SQUARE_MOST_ORDER`).
+    LoftEnds,
 }
 
 impl Construction {
@@ -158,6 +161,7 @@ impl Construction {
             Construction::Network => (Continuity::G0, Continuity::G2),
             Construction::Match => (Continuity::G1, Construction::Bridge.orders().1),
             Construction::BlendCurve => (Continuity::G1, Continuity::G4),
+            Construction::LoftEnds => (Continuity::G0, Continuity::G3),
         }
     }
 
@@ -180,6 +184,7 @@ impl Construction {
             Construction::Network => "a curve network",
             Construction::Match => "a match surface",
             Construction::BlendCurve => "a blend curve",
+            Construction::LoftEnds => "a loft's ends",
         }
     }
 }

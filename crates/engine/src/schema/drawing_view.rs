@@ -22,7 +22,6 @@ use solidcraft_geom::paper::line::LineGroup;
 use solidcraft_geom::paper::{MAX_DASH_MM, ObjectKind};
 use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_render::VisualStyle;
-use solidcraft_values::Seg2;
 
 use crate::drawing_view::{CHORD_MM, CHORD_RANGE, Stats};
 

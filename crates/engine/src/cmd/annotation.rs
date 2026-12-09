@@ -19,7 +19,7 @@ use solidcraft_doc::drawing::gdt::{Attention, check_letters, choices};
 use solidcraft_doc::expr::Expr;
 use solidcraft_doc::{Document, PlaneRef};
 use solidcraft_geom::gdt::{Characteristic, DatumReference, Feature, Standard, Zone, ZoneShape};
-use solidcraft_kernel::api::record::{Plane, Vec3};
+use solidcraft_values::{Plane, Vec3};
 
 use super::CommandSpec;
 use super::drawing_dimension::status_words;

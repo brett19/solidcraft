@@ -3,7 +3,7 @@
 //! changes the design or takes an undo step.
 
 use serde_json::Value;
-use solidcraft_kernel::api::record::Vec3;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::kernel::nets::{FaceNet, GapTrend, KnotCheck, MAX_NET_POINTS, NetCheck, NetDirection, NetRefused, RemovedKnot};

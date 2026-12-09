@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use solidcraft_geom::MeshGeom;
 use solidcraft_kernel::fuzz::Rng;
 pub use solidcraft_kernel::fuzz::{BoolCase, boolean_case, boolean_shapes};
-use solidcraft_values::Vec3;
 
 use crate::{EngineError, Session};
 

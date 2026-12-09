@@ -16,7 +16,6 @@ use solidcraft_doc::{FeatureKind, SketchId};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::affine;
 use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch};
-use solidcraft_values::Vec2;
 
 use super::sketch::{add_c, coincident_points, edit};
 use super::sketch_store;

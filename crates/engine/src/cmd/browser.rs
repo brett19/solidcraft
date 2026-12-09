@@ -2253,8 +2253,9 @@ fn repair_body(s: &mut Session, p: &Value) -> Result<Value> {
         volume,
         healed: report.healed.as_ref().map(solidcraft_kernel::ToleranceHeal::summary),
         gap_repaired: report.gap_repaired.as_ref().map(solidcraft_kernel::GapRepair::summary),
-        cusp_healed: report.cusp_healed.as_ref().map(solidcraft_kernel::CurveCuspHeal::summary),
-        seam_healed: report.seam_healed.as_ref().map(solidcraft_kernel::SeamHeal::summary),
+        // The scx repair has no curve-cusp or periodic-seam heal (SMLib's): it never does either.
+        cusp_healed: None,
+        seam_healed: None,
         heal_failed: report.heal_failed.clone(),
         reoriented: report.reoriented,
     };
@@ -3188,7 +3189,9 @@ mod tests {
             "expected partial repair to leave check failures: {partial}"
         );
         let partial_warning = partial["warning"].as_str().expect("partial repair feature warning");
-        assert!(partial_warning.contains("SMLib's check still fails it:"), "{partial_warning}"); // SCX-MERGE: warning text from main's partial-repair flow names SMLib; match the wording crates/doc/src/eval.rs settles on
+        // Test change: the kernel that checks is scx, so the warning names "the kernel's check"
+        // (crates/doc/src/eval.rs `repair_outcome_notes`) where main's named SMLib's.
+        assert!(partial_warning.contains("the kernel's check still fails it:"), "{partial_warning}");
 
         let partial_inspect = run(&mut s, "document.inspect", json!({"timeline": "summary", "bodies": "names"}));
         let partial_defects = partial_inspect["defects"].as_array().cloned().unwrap_or_default();

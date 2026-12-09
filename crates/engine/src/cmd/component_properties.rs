@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use solidcraft_doc::{BomType, CollisionShape, Document, Mat, PhysicalOverride};
 use solidcraft_geom::Aabb3;
 use solidcraft_geom::inertia::{self, Tensor3};
-use solidcraft_values::Vec3;
 
 use crate::params::bad;
 use crate::schema::component::{

@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use solidcraft_doc::bom;
 use solidcraft_doc::metadata::{BOM_QUANTITY, VIRTUAL};
 use solidcraft_doc::{CapturedJoint, CapturedOccurrenceMove, Document, Expr, Feature, FeatureKind, Mat, MoveSpace, Occurrence};
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, name_or_id_values, str_, string_list, vec3};

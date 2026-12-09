@@ -10,7 +10,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::{ModelState, PrintFace};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, str_, string_list};

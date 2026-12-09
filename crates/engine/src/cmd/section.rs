@@ -5,7 +5,6 @@
 use solidcraft_values::{Plane, Vec3};
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::{Plane, Vec3};
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, expr, str_};

@@ -14,7 +14,7 @@ mod projected_curve;
 const MAX_ELEMENTS: usize = 262_144;
 const PREPARATION_WORK: usize = 64_000_000;
 const QUERY_WORK: usize = 64_000_000;
-use solidcraft_kernel::services::forms_view_queries::native_face::CANCELLED;
+const CANCELLED: &str = "Form selection cancelled";
 
 #[cfg(test)]
 #[derive(Clone, Debug)]
@@ -144,6 +144,11 @@ impl Query {
     fn visible(&self, point: Vec3, work: &mut usize) -> Result<bool, String> {
         self.check_running()?;
         self.visibility.visible(point, work)
+    }
+
+    fn occludes_hull(&self, controls: &[HPoint], work: &mut usize) -> Result<bool, String> {
+        self.check_running()?;
+        self.visibility.occludes_hull(controls, work)
     }
 
     fn edges(&self, work: &mut usize, selected: &mut BTreeSet<Element>) -> Result<(), String> {
@@ -403,16 +408,16 @@ impl Query {
         let mut uncertain = None;
         for &native_face in native {
             self.check_running()?;
-            match native_face::prepare(&self.exact.body, native_face, work) {
+            match native_face::PreparedFace::prepare(&self.exact.body, native_face, work) {
                 Ok(face) => {
                     if face.native_face != native_face {
                         return Err("the exact Form preview changed native face identity".into());
                     }
                     if window {
-                        match face.takes(&super::curves::projection(&self.projection), &self.region, work) {
+                        match face.takes(&self.projection, &self.region, work) {
                             Ok(false) => return Ok(false),
                             Ok(true) => {}
-                            Err(error) => uncertain = Some(error.to_string()),
+                            Err(error) => uncertain = Some(error),
                         }
                     }
                     prepared.push(face);
@@ -442,34 +447,13 @@ impl Query {
             );
             return uncertain.map_or(Ok(false), Err);
         }
-        // A horizontal or vertical crossing can lie between every representable
-        // witness. Intersect eligible traces with that exact screen line first.
-        if self.region.crossing && self.region.lasso.is_empty() && (self.region.rect.width() == 0.0 || self.region.rect.height() == 0.0) {
-            let proj = super::curves::projection(&self.projection);
-            for face in &prepared {
-                self.check_running()?;
-                let hit = face.visible_line_crossing(&proj, &self.region, work, &mut |world, budget| {
-                    if self.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed)) {
-                        return Err(native_face::QueryError::Cancelled);
-                    }
-                    self.visibility.box_visible(world, budget).map_err(native_face::QueryError::Callback)
-                });
-                match hit {
-                    Ok(true) => return Ok(true),
-                    Ok(false) => {}
-                    Err(error @ (native_face::QueryError::Cancelled | native_face::QueryError::Budget)) => return Err(error.to_string()),
-                    Err(error) => uncertain = Some(error.to_string()),
-                }
-            }
-        }
-        let visibility = native_face::group_has_visible(
+        let visibility = native_face::PreparedFace::group_has_visible(
             &prepared,
             &self.projection,
             &self.region,
             work,
-            || self.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed)),
-            &mut |point, budget| self.visibility.visible(point, budget),
-            &mut |controls, budget| self.visibility.occludes_hull(controls, budget),
+            &mut |point, budget| self.visible(point, budget),
+            &mut |controls, budget| self.occludes_hull(controls, budget),
         );
         #[cfg(test)]
         if visibility.is_err() {
@@ -488,12 +472,11 @@ impl Query {
                 return visibility;
             }
             let mut fresh = QUERY_WORK;
-            let replay = native_face::group_has_visible(
+            let replay = native_face::PreparedFace::group_has_visible(
                 &prepared,
                 &self.projection,
                 &self.region,
                 &mut fresh,
-                || false,
                 &mut |point, budget| self.visibility.visible(point, budget),
                 &mut |controls, budget| self.visibility.occludes_hull(controls, budget),
             );
@@ -509,8 +492,7 @@ impl Query {
                 for face in &prepared {
                     solidcraft_engine::geom::note!(
                         "region face visibility diagnostic: {}",
-                        native_face::diagnostic(
-                            face,
+                        face.visibility_diagnostic(
                             &self.projection,
                             &self.region,
                             QUERY_WORK,

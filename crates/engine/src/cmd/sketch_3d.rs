@@ -16,7 +16,6 @@ use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{
     Axis, CurveKind, OriginPlane, PointExprs3, WireConstraintKind, WireEnd, WireFrame, WirePick, WirePoint, WireSpace, WireTrimOutcome,
 };
-use solidcraft_values::{Vec2, Vec3};
 
 use super::sketch::edit;
 use super::sketch_store;

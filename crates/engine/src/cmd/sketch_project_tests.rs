@@ -5131,15 +5131,15 @@ fn a_sketch_on_a_filleted_spline_walls_top_face_gets_the_rim_as_one_spline() {
 #[test]
 fn a_filleted_spline_walls_rim_is_the_profiles_offset_as_one_compact_spline() {
     use solidcraft_kernel::api::eval::CurveEval as _; // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-    use solidcraft_kernel::api::record::brep::Curve as RecCurve; // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
+    use solidcraft_values::brep::Curve as RecCurve; // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
     let mut s = Session::default();
     filleted_spline_blob(&mut s);
     let st = s.model.state();
     let body = st.bodies.iter().find(|b| b.name == "Blob").unwrap();
     let record = body.body.record(); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
     let at_height =
-        |e: &solidcraft_kernel::api::record::brep::Edge, z: f64| e.vertices.iter().all(|v| (record.vertices[*v as usize].point[2] - z).abs() < 1e-6); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-    let spline_points = |e: &solidcraft_kernel::api::record::brep::Edge| match &e.curve { // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
+        |e: &solidcraft_values::brep::Edge, z: f64| e.vertices.iter().all(|v| (record.vertices[*v as usize].point[2] - z).abs() < 1e-6); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
+    let spline_points = |e: &solidcraft_values::brep::Edge| match &e.curve { // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
         RecCurve::Spline { points, .. } => Some(points.len()),
         RecCurve::RationalSpline { homogeneous, .. } => Some(homogeneous.len()),
         _ => None,
@@ -5149,7 +5149,7 @@ fn a_filleted_spline_walls_rim_is_the_profiles_offset_as_one_compact_spline() {
     let rim_points = spline_points(rim).unwrap();
     // at least three times fewer than the traced rail's 536
     assert!(rim_points < 536 / 3, "the rim holds {rim_points} control points");
-    let eval = |e: &solidcraft_kernel::api::record::brep::Edge| solidcraft_kernel::record_curve(e.parameters()).unwrap(); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
+    let eval = |e: &solidcraft_values::brep::Edge| solidcraft_kernel::record_curve(e.parameters()).unwrap(); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
     let (rim_curve, base_curve) = (eval(rim), eval(base));
     let [b0, b1] = base.interval;
     let line: Vec<_> = (0..=200_000).map(|i| base_curve.point(b0 + (b1 - b0) * f64::from(i) / 200_000.0).unwrap()).collect();

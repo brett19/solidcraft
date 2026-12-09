@@ -252,7 +252,7 @@ fn face_points(body: &solidcraft_kernel::Body, face: usize, edges_of: &[Vec<usiz
     let rim: Vec<[f64; 3]> = edges_of.get(face).into_iter().flatten().flat_map(|e| edge_points(body, *e)).collect();
     let inside: Vec<[f64; 3]> = on_surface(body, face, edges_of, true)
         .into_iter()
-        .filter_map(|p| body.point_lies_on_face(face, solidcraft_kernel::api::record::Vec3::new(p[0], p[1], p[2]), tol).ok().flatten())
+        .filter_map(|p| body.point_lies_on_face(face, solidcraft_values::Vec3::new(p[0], p[1], p[2]), tol).ok().flatten())
         .map(|p| [p.x, p.y, p.z])
         .collect();
     if inside.is_empty() { rim } else { inside }
@@ -289,7 +289,8 @@ fn on_surface(body: &solidcraft_kernel::Body, face: usize, edges_of: &[Vec<usize
             guesses.push(between(*p, *q, 0.5));
         }
     }
-    let Ok(surface) = solidcraft_kernel::query::FaceSurface::of(body.record(), face) else { return Vec::new() };
+    let Ok(brep) = body.scx() else { return Vec::new() };
+    let Ok(surface) = solidcraft_kernel::query::FaceSurface::of(brep, face) else { return Vec::new() };
     let [[u0, u1], [v0, v1]] = surface.domain();
     let mid = [0.5 * (u0 + u1), 0.5 * (v0 + v1)];
     guesses.iter().filter_map(|g| surface.closest_point(*g, mid).ok()).map(|on| on.point).collect()
@@ -419,7 +420,7 @@ fn changed_face(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body, tol: f
             // holds this face's points spread over it, on its surface and inside its loops, by the
             // kernel's exact query (its edges are already known to be the other body's).
             let mine = from.face_exact(i);
-            let v = |p: [f64; 3]| solidcraft_kernel::api::record::Vec3::new(p[0], p[1], p[2]);
+            let v = |p: [f64; 3]| solidcraft_values::Vec3::new(p[0], p[1], p[2]);
             let spread: Vec<[f64; 3]> =
                 on_surface(from, i, from_edges, false).into_iter().filter(|p| from_on.query.face_contains(i, v(*p), tol)).collect();
             let mark = from_on.samples.get(i).and_then(|ps| ps.last().copied());

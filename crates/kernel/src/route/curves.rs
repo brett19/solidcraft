@@ -584,6 +584,30 @@ pub fn spline(degree: usize, knots: &[f64], control: &[[f64; 2]]) -> Result<Spli
     NurbsCurve::new(kv, control.to_vec(), None).map_err(refused)
 }
 
+/// Planar Bézier `pieces` of one degree, each starting where the one before ends, joined into
+/// one spline (each joint a knot of multiplicity `degree`: the same curve) with the joints it
+/// does not need taken out, each point within `tolerance` of where it was
+/// (`scx_nurbs::NurbsCurve::without_smooth_joints`).
+///
+/// # Errors
+/// No pieces, pieces of different degrees, and scx's refusal of the spline or the tolerance.
+pub fn join_bezier_pieces(pieces: &[Vec<[f64; 2]>], tolerance: f64) -> Result<Spline, CurveRefused> {
+    let Some(first) = pieces.first() else { return Err(refused("no pieces to join")) };
+    let degree = first.len().saturating_sub(1);
+    if degree == 0 || pieces.iter().any(|p| p.len() != degree + 1) {
+        return Err(refused("the pieces are not all Bézier spans of one degree"));
+    }
+    let mut points: Vec<[f64; 2]> = first.clone();
+    let mut knots: Vec<f64> = vec![0.0; degree + 1];
+    for (i, piece) in pieces.iter().enumerate().skip(1) {
+        knots.extend(std::iter::repeat_n(i as f64, degree));
+        points.extend(piece.iter().skip(1).copied());
+    }
+    knots.extend(std::iter::repeat_n(pieces.len() as f64, degree + 1));
+    let joined = spline(degree, &knots, &points)?;
+    joined.without_smooth_joints(tolerance).map(|r| r.curve).map_err(refused)
+}
+
 /// The spline's degree.
 #[must_use]
 pub fn spline_degree(s: &Spline) -> usize {

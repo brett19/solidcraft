@@ -80,8 +80,6 @@ use solidcraft_io::paper::MAX_PICTURE_DPI;
 use crate::drawing_view::Visibility;
 use solidcraft_kernel::{affine, planar};
 use solidcraft_render::VisualStyle;
-use solidcraft_values::Plane;
-use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::drawing_dimension_paper::{BAND_MM, ROW_MM};

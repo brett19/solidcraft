@@ -6,7 +6,7 @@ use serde_json::Value;
 use solidcraft_doc::occurrence_mirror::{self, OccurrenceMirror};
 use solidcraft_doc::{BodyName, FeatureKind, PlaneRef};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Plane, Vec3};
+use solidcraft_values::{Plane, Vec3};
 
 use crate::params::{bad, bool_, string_list};
 use crate::schema::component::{MirrorComponentsResult, MirroredOccurrence};

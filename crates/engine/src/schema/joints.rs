@@ -11,7 +11,6 @@ use serde_json::{Map, Value, json};
 use solidcraft_doc::joints::cam::MAX_PROFILE_EDGES;
 use solidcraft_doc::joints::{Constraint, Coupling, JointExprs, JointKind, Snap};
 use solidcraft_geom::Vec3Geom;
-use solidcraft_values::Vec3;
 
 use super::check::whole;
 use super::component::OccurrencePath;

@@ -394,9 +394,7 @@ fn compact(at: &[Vec2], degree: usize, knots: Vec<f64>) -> (Vec<Vec2>, Vec<f64>)
     let pieces: Vec<Vec<[f64; 2]>> =
         if degree == 0 { Vec::new() } else { at.windows(degree + 1).step_by(degree).map(|w| w.iter().map(|q| [q.x, q.y]).collect()).collect() };
     match solidcraft_kernel::curves::join_bezier_pieces(&pieces, 1e-9 * size) {
-        Ok(RecordCurve::Spline { knots, points }) if !pieces.is_empty() && points.len() <= at.len() => {
-            (points.iter().map(|p| Vec2::new(p[0], p[1])).collect(), knots)
-        }
+        Ok(s) if s.points().len() <= at.len() => (s.points().iter().map(|p| Vec2::new(p[0], p[1])).collect(), s.knots().to_vec()),
         _ => (at.to_vec(), knots),
     }
 }

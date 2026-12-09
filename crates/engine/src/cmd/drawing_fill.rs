@@ -8,7 +8,6 @@ use serde_json::Value;
 use solidcraft_doc::drawing::hatch::Pattern;
 use solidcraft_doc::drawing::{Drawing, FillPaint, FillRegionStatus, PatternSnapshot, ResolvedSketchFill, SketchFill};
 use solidcraft_doc::ids;
-use solidcraft_values::Region2;
 
 use super::CommandSpec;
 use crate::params::bad;

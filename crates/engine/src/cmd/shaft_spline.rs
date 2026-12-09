@@ -18,7 +18,6 @@ use solidcraft_doc::shaft_spline::{
     MasterArc, SplineCorner, SplineForm, SplineMake, SplineMaster as MasterKind, SplineNumbers, SplinePlan, ToothOutline, outline_points, plan,
 };
 use solidcraft_doc::{Expr, FacePick, FeatureKind};
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use super::features::add_feature;

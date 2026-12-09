@@ -16,7 +16,7 @@ use solidcraft_geom::paper::text::Font;
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_io::export_stamp::{ExportStamp, StampedKind};
 use solidcraft_io::{DesignStampFacts, ProvenanceStatus};
-use solidcraft_kernel::api::record::Vec2;
+use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::params::bad;

@@ -13,7 +13,6 @@
 use solidcraft_values::Vec3;
 use serde_json::{Map, Value, json};
 use solidcraft_doc::expr::{Kind, definition};
-use solidcraft_values::Vec3;
 
 use crate::{
     Result, Session,

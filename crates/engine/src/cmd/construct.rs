@@ -10,7 +10,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::construct::{AxisDef, DatumItem, GeoRef, PointDef};
 use solidcraft_doc::{FeatureKind, PlaneRef};
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use super::features::{add_feature, check_expr, plane_param, sketch_id};

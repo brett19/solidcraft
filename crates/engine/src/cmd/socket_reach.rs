@@ -8,7 +8,6 @@ use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::affine;
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, num, string_list};

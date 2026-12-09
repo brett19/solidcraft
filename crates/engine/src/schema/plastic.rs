@@ -19,7 +19,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use solidcraft_doc::plastic::{PlasticRule, PlasticValues};
 use solidcraft_geom::Vec3Geom as _;
-use solidcraft_values::Vec3;
 
 use super::check::whole;
 use super::config::NameList;

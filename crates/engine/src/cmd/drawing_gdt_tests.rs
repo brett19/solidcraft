@@ -703,7 +703,7 @@ fn step_export_with_pmi_writes_datums_and_frames_on_edges_on_their_edge_curves()
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((reply["pmi"]["datums"].as_u64(), reply["pmi"]["tolerances"].as_u64()), (Some(1), Some(1)), "{reply}");
     assert!(reply["pmi"].get("not_written").is_none(), "nothing is left out: {reply}");
-    let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
     let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
     let items = |aspect: u64| -> Vec<u64> {
         named("GEOMETRIC_ITEM_SPECIFIC_USAGE")
@@ -744,7 +744,7 @@ fn step_export_with_pmi_writes_what_a_dimension_measures_now() {
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(1), "{reply}");
-    let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
     let nominal: Vec<f64> = ex
         .entities
         .values()
@@ -822,7 +822,7 @@ fn step_export_with_pmi_writes_an_angle_between_two_model_edges() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(1), "{reply}");
     assert!(reply["pmi"].get("not_written").is_none(), "{reply}");
-    let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
     let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
     let angles = named("ANGULAR_LOCATION");
     let [(angle, location)] = angles.as_slice() else { panic!("one angle\n{text}") };
@@ -906,7 +906,7 @@ fn step_export_with_pmi_writes_plane_dimensions_on_their_faces_and_edges() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(3), "{reply}");
     assert!(reply["pmi"].get("not_written").is_none(), "{reply}");
-    let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
     let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
     // The entity each shape aspect's usage identifies.
     let items = |aspect: u64| -> Vec<String> {
@@ -994,7 +994,7 @@ fn step_export_with_pmi_writes_a_distance_from_a_hole_s_centre_on_its_axis() {
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(2), "{reply}");
-    let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
     let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
     let centres = named("CENTRE_OF_SYMMETRY");
     let [(centre, _)] = centres.as_slice() else { panic!("one centre\n{text}") };
@@ -1044,7 +1044,7 @@ fn step_export_with_pmi_writes_a_counted_diameter_on_a_pattern_of_like_holes() {
     run(&mut s, "sketch.dimension_tolerance", json!({"sketch": plane, "dimension": id, "count": 2}));
     let (reply, text) = export(&mut s);
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(1), "{reply}");
-    let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
     let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
     let groups = named("COMPOSITE_GROUP_SHAPE_ASPECT");
     let [(group, g)] = groups.as_slice() else { panic!("one pattern\n{text}") };

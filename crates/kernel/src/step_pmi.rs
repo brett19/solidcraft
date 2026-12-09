@@ -257,3 +257,22 @@ impl StepPmi {
         self.datums.is_empty() && self.tolerances.is_empty() && self.dimensions.is_empty()
     }
 }
+
+/// The PMI a STEP file holds, on the imported bodies, and what of it was not read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReadPmi {
+    /// Items are indices into the bodies given to [`step_read_pmi`] and their records.
+    pub pmi: StepPmi,
+    /// One line for each record left out, saying which and why.
+    pub not_read: Vec<String>,
+}
+
+/// The semantic PMI of `text`, the STEP file `bodies` were imported from. Refused: scx-step reads
+/// no PMI entities ([`crate::scx::gaps::Gap::StepPmi`]).
+///
+/// # Errors
+/// The unported refusal.
+pub fn step_read_pmi(text: &str, bodies: &[crate::ImportedBody]) -> crate::Result<ReadPmi> {
+    let _ = (text, bodies);
+    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::StepPmi, "reading AP242 semantic PMI (datums, geometric tolerances, dimensions) from a STEP file").into())
+}

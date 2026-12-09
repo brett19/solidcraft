@@ -10,7 +10,6 @@ use solidcraft_doc::{
 use solidcraft_doc::{BodyName, FeatureName, ObjectRef, SketchId, SplitSheet};
 use solidcraft_doc::{Dir, FacePick, Position};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use crate::params::{

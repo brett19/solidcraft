@@ -21,7 +21,6 @@ use solidcraft_doc::drawing::{ByNumber, Drawing, kept_by_number};
 use solidcraft_doc::ids;
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::prelude::*;
-use solidcraft_values::{Vec2, Vec3};
 
 use solidcraft_geom::paper::Scene;
 use solidcraft_sketch::PaperFonts;
@@ -1177,7 +1176,7 @@ impl Outline {
     /// line across it; the add says why when the two make no distance otherwise.
     pub fn sides(&self, other: &Outline) -> Option<[SilhouetteSide; 2]> {
         let across = self.seen.way;
-        let gap = solidcraft_kernel::direction_cosine((other.seen.cylinder.origin - self.seen.cylinder.origin).into(), across.into())?;
+        let gap = solidcraft_math::vector::direction_cosine((other.seen.cylinder.origin - self.seen.cylinder.origin).into(), across.into(), 1e-9)?;
         let toward = if gap > 0.0 {
             across
         } else if gap < 0.0 {
@@ -1185,7 +1184,7 @@ impl Outline {
         } else {
             return None;
         };
-        let side = |way: Vec3, toward: Vec3| match solidcraft_kernel::direction_cosine(way.into(), toward.into()) {
+        let side = |way: Vec3, toward: Vec3| match solidcraft_math::vector::direction_cosine(way.into(), toward.into(), 1e-9) {
             Some(cos) if cos > 0.0 => Some(SilhouetteSide::Near),
             Some(_) => Some(SilhouetteSide::Far),
             None => None,
@@ -1217,7 +1216,7 @@ pub fn outline(s: &Session, view: u64, body: &str, face: usize, path: &[u64], at
         [true, true] => {
             let axis = on.frame.to_paper(c.origin);
             let (out, at) = (on.frame.to_paper(c.origin + seen.way * c.radius) - axis, at_mm - (on.centre + axis));
-            if solidcraft_kernel::direction_cosine([out.x, out.y, 0.0], [at.x, at.y, 0.0])? > 0.0 { seen.way } else { -seen.way }
+            if solidcraft_math::vector::direction_cosine([out.x, out.y, 0.0], [at.x, at.y, 0.0], 1e-9)? > 0.0 { seen.way } else { -seen.way }
         }
     };
     Some(Outline { seen, way })

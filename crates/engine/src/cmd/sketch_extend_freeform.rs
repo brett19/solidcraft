@@ -12,7 +12,7 @@
 
 use solidcraft_geom::bspline::{self, HPoint};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel::api::record::{Seg2, Vec2, Vec3};
+use solidcraft_values::{Seg2, Vec2, Vec3};
 use solidcraft_sketch::{CurveKind, Nurbs, Sketch};
 
 use crate::Result;
@@ -170,8 +170,8 @@ fn piece(b: &[Vec2], t: f64) -> Option<Seg2> {
     let n = whole.len().checked_sub(1)?;
     let seg = match whole[..] {
         [p0, p1, p2, p3] => Seg2::Cubic { p0, p1, p2, p3 },
-        _ if (1..=solidcraft_kernel::api::record::MAX_BEZIER_DEGREE).contains(&n) => {
-            let mut p = [Vec2::ZERO; solidcraft_kernel::api::record::MAX_BEZIER_DEGREE + 1];
+        _ if (1..=solidcraft_values::MAX_BEZIER_DEGREE).contains(&n) => {
+            let mut p = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_DEGREE + 1];
             p[..=n].copy_from_slice(&whole);
             Seg2::Bezier { n: n as u8, p }
         }

@@ -10,7 +10,6 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use solidcraft_doc::{Expr, OffsetEdges, Operation, ThinSide, Touching};
-use solidcraft_values::{Vec2, Vec3};
 
 use super::check::{keyed, whole};
 use crate::params;

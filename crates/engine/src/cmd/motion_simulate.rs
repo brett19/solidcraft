@@ -20,7 +20,6 @@ use solidcraft_doc::joints::{self, Coupling, JointDynamics, JointKind};
 use solidcraft_doc::{Mat, mat_inverse, mat_mul};
 use solidcraft_dynamics as dyn_;
 use solidcraft_dynamics::{Body, Coord, Link, Marker, Mat3, Model, Quat, STANDARD_GRAVITY, Settings, Stop};
-use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use super::mass_properties::assembly;

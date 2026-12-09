@@ -149,6 +149,20 @@ pub struct StepImport {
     pub preprocessor: String,
     /// FILE_DESCRIPTION text.
     pub description: String,
+    /// FILE_NAME author(s), joined with `"; "`.
+    pub author: String,
+    /// FILE_NAME organization(s), joined with `"; "`.
+    pub organization: String,
+    /// FILE_NAME authors, as written.
+    pub authors: Vec<String>,
+    /// FILE_NAME organizations, as written.
+    pub organizations: Vec<String>,
+    /// FILE_NAME name.
+    pub file_name: String,
+    /// FILE_NAME time stamp.
+    pub time_stamp: String,
+    /// FILE_NAME authorization.
+    pub authorization: String,
 }
 
 /// What an import warning is about, so a window can word a summary of them (the warning's
@@ -901,6 +915,13 @@ impl Reading {
             system: file_name.originating_system,
             preprocessor: file_name.preprocessor_version,
             description,
+            author: file_name.author.join("; "),
+            organization: file_name.organization.join("; "),
+            authors: file_name.author,
+            organizations: file_name.organization,
+            file_name: file_name.name,
+            time_stamp: file_name.time_stamp,
+            authorization: file_name.authorization,
         })
     }
 

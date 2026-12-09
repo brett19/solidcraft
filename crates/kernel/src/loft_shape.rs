@@ -193,7 +193,7 @@ impl LoftShape {
         }
         let mut ends = [LoftEnd::Free; 2];
         for ((end, g), angle) in ends.iter_mut().zip(self.continuity).zip(self.draft) {
-            let g = crate::continuity_order::built_by(g, crate::Construction::Bridge)?;
+            let g = crate::continuity_order::built_by(g, crate::Construction::LoftEnds)?;
             if !angle.is_finite() {
                 return Err(KernelError::Invalid("a loft end's draft is not finite".into()));
             }
