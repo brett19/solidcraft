@@ -2416,6 +2416,21 @@ impl Body {
         }
     }
 
+    /// Read the surface and trims of face `face` while holding the body once (scx-bodyq's
+    /// `trimmed_face`): inside `measure`, the supplied face answers without reentering the
+    /// kernel. `None` for a mesh body, a face past the body's, and a face with material on both
+    /// sides (no outward use).
+    pub fn with_trimmed_face<R>(&self, face: usize, measure: impl FnOnce(&mut dyn solidcraft_kernel_api::TrimmedFace) -> R) -> Result<Option<R>> {
+        let (Ok(body), Ok(id)) = (self.scx(), self.face_id(face)) else { return Ok(None) };
+        let trimmed = match scx_bodyq::trimmed_face(body, id) {
+            Ok(t) => t,
+            Err(scx_bodyq::BodyqError::Refused(_)) => return Ok(None),
+            Err(e) => return Err(bodyq_error("trimmed face", e)),
+        };
+        let (budget, stop) = work();
+        Ok(Some(measure(&mut TrimmedFace { face: trimmed, budget, stop })))
+    }
+
     /// Every face the ray from `origin` along `direction` crosses, nearest first.
     pub fn face_hits_by_ray(&self, origin: [f64; 3], direction: [f64; 3]) -> Result<Vec<solidcraft_kernel_api::FaceHit>> {
         let finite = origin.iter().chain(&direction).all(|v| v.is_finite());
@@ -3026,4 +3041,36 @@ mod regularization_protection_tests;
 pub fn straight_direction(faces: &[(&Body, usize)]) -> Result<crate::Straight> {
     let reads = faces.iter().map(|(b, f)| Ok((b.scx()?, b.face_id(*f)?))).collect::<Result<Vec<_>>>()?;
     crate::scx::with_cx(|cx| scx_bodyq::straight_direction(&reads, cx)).map_err(|e| bodyq_error("straight direction", e))
+}
+
+/// A face read on its surface and trims ([`Body::with_trimmed_face`]), with the work allowance
+/// and stop its line cuts spend.
+struct TrimmedFace<'a> {
+    face: scx_bodyq::TrimmedFace<'a>,
+    budget: scx_num::budget::Budget,
+    stop: crate::scx::CallStop,
+}
+
+impl solidcraft_kernel_api::TrimmedFace for TrimmedFace<'_> {
+    fn uv_bounds(&self) -> [[f64; 2]; 2] {
+        let b = self.face.uv_bounds();
+        let (lo, hi) = (b.min(), b.max());
+        [[lo.x, hi.x], [lo.y, hi.y]]
+    }
+
+    fn v_spans(&mut self, u: f64) -> Option<Vec<[f64; 2]>> {
+        let spans = self.face.v_spans(u, &mut self.budget, &self.stop).ok()?;
+        Some(spans.into_iter().map(|s| [s.min(), s.max()]).collect())
+    }
+
+    fn sample(&self, uv: [f64; 2]) -> Option<solidcraft_kernel_api::FaceSurfaceSample> {
+        let s = self.face.sample(scx_num::vector2d::Point2::new(uv[0], uv[1])).ok()?;
+        let n = s.normal?.as_vec();
+        Some(solidcraft_kernel_api::FaceSurfaceSample { point: [s.point.x, s.point.y, s.point.z], normal: [n.x, n.y, n.z], jacobian: s.jacobian })
+    }
+
+    fn boundary_samples(&mut self, samples_per_curve: u16) -> Option<Vec<[f64; 2]>> {
+        let points = self.face.boundary_samples(samples_per_curve, &self.stop).ok()?;
+        Some(points.into_iter().map(|p| [p.x, p.y]).collect())
+    }
 }
