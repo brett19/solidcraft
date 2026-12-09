@@ -405,7 +405,7 @@ impl Laid {
                 let ro = self.radii()[3];
                 let arc =
                     curve::arc_through([plane.at(-ro, face + sense * rim), plane.at(0.0, face + sense * middle), plane.at(ro, face + sense * rim)])?;
-                let Some(end) = crate::scx_values::arc_end(&arc, plane.at(ro, face + sense * rim)) else {
+                let Some(end) = curve::arc_end(&arc, plane.at(ro, face + sense * rim)) else {
                     return bad("a dish whose arc has no end");
                 };
                 let (ta, za) = where_at(&arc, end, plane, a, face, sense, self.tol)?;
@@ -433,7 +433,7 @@ fn across(r: [f64; 4], k: usize) -> Vec<(f64, f64)> {
 /// 0 to `end`.
 fn where_at(arc: &scx_curve::Curve, end: f64, plane: Plane, s: f64, face: f64, sense: f64, tol: f64) -> Result<(f64, f64)> {
     // Searched far finer than the zone: a cut found only to the zone leaves the profile off the axis.
-    let (t, point, distance) = crate::scx_values::arc_nearest_ray(arc, end, plane.at(s, face), [0.0, 0.0, sense], 1e-12).map_err(curve::CurveRefused)?;
+    let (t, point, distance) = curve::arc_nearest_ray(arc, end, plane.at(s, face), [0.0, 0.0, sense], 1e-12).map_err(curve::CurveRefused)?;
     if distance > tol {
         return bad("a dish whose height at a zone's edge was not found");
     }

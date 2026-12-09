@@ -556,7 +556,7 @@ pub fn seam_site_curved(sheets: &[&Body], picked: usize, face: usize, start: [f6
     };
     for (i, piece) in path.iter().enumerate() {
         let to = piece.to();
-        if on.face_normal_at(face, solidcraft_kernel::api::record::Vec3::new(to[0], to[1], to[2]))?.is_none() {
+        if on.face_normal_at(face, solidcraft_values::Vec3::new(to[0], to[1], to[2]))?.is_none() {
             return Err(SeamRefusal::AtJoint { joint: i + 1, why: SpotRefusal::PointOffFace });
         }
     }
@@ -760,7 +760,7 @@ fn under(sheet: &Body, column: &Body, u: [f64; 3]) -> Result<Under> {
         };
         // a point inside the edge: its middle polyline point, or a straight edge's middle
         let mid = match along[..] {
-            [a, b] => solidcraft_kernel::api::record::Vec3::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0),
+            [a, b] => solidcraft_values::Vec3::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0),
             [] | [_] => continue,
             _ => along[along.len() / 2],
         };

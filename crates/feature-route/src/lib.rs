@@ -1,12 +1,13 @@
 //! Measurements on the anchors of SolidCraft cable and hose routes. The engine places the
 //! anchors and checks against parts; this crate computes only on the placed points.
 
+pub mod arc_fit;
 pub mod shape;
 
 use std::f64::consts::PI;
 
-use cad_geom::vector::{EFF_ZERO_SQ, angle_between}; // SCX-MERGE: no scx/solidcraft_math equivalent of cad_geom::vector::angle_between (main moved it into cad-geom); cad-geom dropped from Cargo.toml
 use solidcraft_math::Vec3Geom;
+use solidcraft_math::vector::{EFF_ZERO_SQ, angle_between};
 use solidcraft_values::Vec3;
 
 /// A cable's maximum change of direction at an intermediate anchor, and the size of a bend
@@ -391,7 +392,7 @@ pub fn laid_arcs(pose: &[Vec3], corners: &[(usize, f64)]) -> Result<Vec<shape::P
             line_to(&mut out, from, arc.from);
             // The corner's arc: leaving where it meets the incoming span, along it, to where it meets
             // the outgoing one.
-            out.push(cad_geom::arc_fit::arc_leaving(arc.from, arc.along, arc.to)); // SCX-MERGE: no scx/solidcraft_math equivalent of cad_geom::arc_fit::arc_leaving
+            out.push(arc_fit::arc_leaving(arc.from, arc.along, arc.to));
             from = arc.to;
             continue;
         }

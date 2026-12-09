@@ -685,7 +685,7 @@ impl Dish {
     fn of(face: f64, sense: f64, ro: f64, rim: f64, middle: f64, radii: &[f64; 4], tol: f64) -> Result<Self> {
         let (zr, zm) = (face + sense * rim, face + sense * middle);
         let arc = curve::arc_through([[-ro, 0.0, zr], [0.0, 0.0, zm], [ro, 0.0, zr]])?;
-        let Some(end) = crate::scx_values::arc_end(&arc, [ro, 0.0, zr]) else {
+        let Some(end) = curve::arc_end(&arc, [ro, 0.0, zr]) else {
             return bad("a dish whose arc has no end");
         };
         let (mut at, mut heights) = ([0.0; 4], [0.0; 4]);
@@ -713,7 +713,7 @@ fn where_at(arc: &scx_curve::Curve, end: f64, rho: f64, face: f64, sense: f64, t
     // The arc crosses the axis at its middle: that side of the centre.
     let side = if arc.point(end / 2.0).z >= o.z { 1.0 } else { -1.0 };
     let z = o.z + side * (r * r - rho * rho).max(0.0).sqrt();
-    let Some(t) = crate::scx_values::arc_end(arc, [rho, 0.0, z]) else {
+    let Some(t) = curve::arc_end(arc, [rho, 0.0, z]) else {
         return bad("a dish whose height at a zone's radius was not found");
     };
     Ok((t.min(end), z))
@@ -736,7 +736,7 @@ fn pin(r: f64, t_u: f64, t_l: f64, upper: Option<f64>, lower: Option<f64>, tol: 
     // an end dished `c` into the face at `face`, from the axis out to the pin's wall
     let dished = |face: f64, sense: f64, c: f64| -> Result<Vec<Curve>> {
         let arc = curve::arc_through([[-r, 0.0, face], [0.0, 0.0, face - sense * c], [r, 0.0, face]])?;
-        let Some(end) = crate::scx_values::arc_end(&arc, [r, 0.0, face]) else {
+        let Some(end) = curve::arc_end(&arc, [r, 0.0, face]) else {
             return bad("a pin's dish whose arc has no end");
         };
         let (t, _) = where_at(&arc, end, 0.0, face, -sense, tol)?;

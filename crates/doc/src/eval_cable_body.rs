@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::routes::{CableRoute, RouteAnchor};
-use solidcraft_feature_route::shape::{Hold, ShapeAnchor, ShapeError, ShapeOptions, shape};
+use solidcraft_feature_route::shape::{Hold, PathSpan, ShapeAnchor, ShapeError, ShapeOptions, shape};
 use solidcraft_feature_route::{LaidError, RoundedOutcome, Unrounded, laid_arcs};
 
 /// How far the cable turns between two points the swept arcs pass through, radians. Exact arcs
@@ -102,9 +102,18 @@ fn solved(route: &CableRoute, placed: &[(Vec3, Option<Vec3>)], lengths: &[f64]) 
         )),
         ShapeError::Unsettled { .. } => invalid(format!("the shape of the cable of route `{}` did not settle where the parts are now", route.name)),
     })?;
-    solved
+    let arcs = solved
         .arcs(TURN_PER_ARC_PAIR)
-        .ok_or_else(|| invalid(format!("the shape of the cable of route `{}` turns too sharply to sweep where the parts are now", route.name)))
+        .ok_or_else(|| invalid(format!("the shape of the cable of route `{}` turns too sharply to sweep where the parts are now", route.name)))?;
+    Ok(arcs.iter().map(path_seg).collect())
+}
+
+/// A route's line or arc as the kernel's sweep path segment, field for field.
+fn path_seg(span: &PathSpan) -> kernel::PathSeg {
+    match *span {
+        PathSpan::Line { a, b } => kernel::PathSeg::Line { a, b },
+        PathSpan::Arc { a, center, axis, angle } => kernel::PathSeg::Arc { a, center, axis, angle },
+    }
 }
 
 /// The cable along its placed anchors: straight between them, round at each corner it rounds.
@@ -114,7 +123,7 @@ fn laid(route: &CableRoute, placed: &[(Vec3, Option<Vec3>)]) -> Result<Vec<kerne
     let pose: Vec<Vec3> = placed.iter().map(|&(p, _)| p).collect();
     let corners: Vec<(usize, f64)> = route.anchors.iter().enumerate().filter_map(|(i, a)| a.round.then_some((i, a.radius?))).collect();
     let name = &route.name;
-    laid_arcs(&pose, &corners).map_err(|e| match e {
+    let laid = laid_arcs(&pose, &corners).map_err(|e| match e {
         LaidError::Invalid => invalid(format!("cable route `{name}` needs two anchors apart, and its rounded corners between them")),
         LaidError::Sharp { corner } => invalid(format!(
             "cable route `{name}` turns at anchor {} without rounding it, which a swept cable cannot follow: round that corner, or give the route its cable's lengths",
@@ -139,5 +148,6 @@ fn laid(route: &CableRoute, placed: &[(Vec3, Option<Vec3>)]) -> Result<Vec<kerne
             }
             RoundedOutcome::Fits(_) => format!("cable route `{name}`'s rounded corners"),
         }),
-    })
+    })?;
+    Ok(laid.iter().map(path_seg).collect())
 }

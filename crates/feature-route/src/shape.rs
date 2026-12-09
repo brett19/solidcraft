@@ -10,9 +10,9 @@
 //! What the shape is then checked for: its tightest bends against the cable's minimum radius,
 //! and parts of it that come nearer each other than the cable's diameter (self-contact).
 
-use cad_geom::arc_fit::biarc;
-pub use cad_geom::path::PathSpan;
-use cad_geom::vector::{EFF_ZERO_SQ, angle_between};
+pub use crate::arc_fit::PathSpan;
+use crate::arc_fit::biarc;
+use solidcraft_math::vector::{EFF_ZERO_SQ, angle_between};
 use solidcraft_values::Vec3;
 use solidcraft_math::Vec3Geom;
 
@@ -126,7 +126,7 @@ pub enum ShapeError {
 }
 
 /// Circular arcs (and lines where straight) through `points`, leaving each along its
-/// `directions` entry (unit): a biarc between each pair ([`cad_geom::arc_fit::biarc`]). Points
+/// `directions` entry (unit): a biarc between each pair ([`biarc`]). Points
 /// that coincide are skipped. `None` where a pair's directions are alike and lead away from the
 /// next point (no biarc joins them).
 pub fn biarcs(points: &[Vec3], directions: &[Vec3]) -> Option<Vec<PathSpan>> {

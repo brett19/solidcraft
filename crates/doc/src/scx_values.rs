@@ -81,35 +81,9 @@ pub(crate) fn circle(centre: Vec3, x: Vec3, y: Vec3, radius: f64) -> Option<scx_
     Some(scx_curve::Curve::Circle(circle))
 }
 
-/// The angle at which the circle `arc` (as `solidcraft_kernel::curves::arc_through` makes it,
-/// `t = 0` at its first point) reaches `end`, in `(0, 2π]`; `None` for a curve that is not a
-/// circle or a point off its plane's centre.
-pub(crate) fn arc_end(arc: &scx_curve::Curve, end: [f64; 3]) -> Option<f64> {
-    let scx_curve::Curve::Circle(c) = arc else { return None };
-    let f = c.frame();
-    let d = scx_num::vector3d::Point3::new(end[0], end[1], end[2]) - f.origin();
-    let (x, y) = (d.dot(f.x().as_vec()), d.dot(f.y().as_vec()) * c.sense().sign());
-    if x == 0.0 && y == 0.0 {
-        return None;
-    }
-    let t = y.atan2(x).rem_euclid(std::f64::consts::TAU);
-    Some(if t == 0.0 { std::f64::consts::TAU } else { t })
-}
-
-/// The point of the arc of circle `arc` from angle 0 to `end` nearest the half-line from `origin`
-/// along `direction`, within `tol`: its angle and point. Only the arc is searched, never the rest
-/// of its circle. `Err` names what scx refused.
-pub(crate) fn arc_nearest_ray(arc: &scx_curve::Curve, end: f64, origin: [f64; 3], direction: [f64; 3], tol: f64) -> Result<(f64, [f64; 3], f64), String> {
-    let over = scx_num::extent1d::Extent1d::new(0.0, end).ok_or("an arc with no extent")?;
-    let o = scx_num::vector3d::Point3::new(origin[0], origin[1], origin[2]);
-    let d = scx_num::vector3d::Vec3::new(direction[0], direction[1], direction[2]);
-    let ray = scx_curve::Line::new(o, d).map_err(|e| format!("{e:?}"))?;
-    let tol = if tol.is_finite() && tol > 0.0 { tol } else { scx_num::consts::ZONE_DEFAULT };
-    let mut budget = scx_num::budget::Budget::new(1 << 24);
-    let stop = scx_num::budget::Stop::new();
-    let r = arc.nearest_to_ray(over, &ray, tol, &mut budget, &stop).map_err(|e| format!("{e:?}"))?;
-    Ok((r.at, [r.point.x, r.point.y, r.point.z], r.distance))
-}
+/// The arc's end angle and its nearest point to a ray, as the kernel's curves give them (shared
+/// with feature-weld's spot projection).
+pub(crate) use solidcraft_kernel::curves::{arc_end, arc_nearest_ray};
 
 /// scx's curves of saved sketch pieces, each over its interval; `None` when one has no scx form
 /// (an older design's intersection curve, or numbers that make no curve).

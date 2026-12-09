@@ -256,6 +256,34 @@ pub fn arc_through(points: [[f64; 3]; 3]) -> Result<Curve, CurveRefused> {
     Ok(Curve::Circle(circle))
 }
 
+/// The angle at which the circle `arc` (as [`arc_through`] makes it, `t = 0` at its first point)
+/// reaches `end`, in `(0, 2π]`; `None` for a curve that is not a circle or a point at its centre.
+pub fn arc_end(arc: &Curve, end: [f64; 3]) -> Option<f64> {
+    let Curve::Circle(c) = arc else { return None };
+    let f = c.frame();
+    let d = Point3::new(end[0], end[1], end[2]) - f.origin();
+    let (x, y) = (d.dot(f.x().as_vec()), d.dot(f.y().as_vec()) * c.sense().sign());
+    if x == 0.0 && y == 0.0 {
+        return None;
+    }
+    let t = y.atan2(x).rem_euclid(std::f64::consts::TAU);
+    Some(if t == 0.0 { std::f64::consts::TAU } else { t })
+}
+
+/// The point of the arc of circle `arc` from angle 0 to `end` nearest the half-line from `origin`
+/// along `direction`, within `tol`: its angle, point and distance. Only the arc is searched,
+/// never the rest of its circle. `Err` names what scx refused.
+pub fn arc_nearest_ray(arc: &Curve, end: f64, origin: [f64; 3], direction: [f64; 3], tol: f64) -> Result<(f64, [f64; 3], f64), String> {
+    let over = Extent1d::new(0.0, end).ok_or("an arc with no extent")?;
+    let o = Point3::new(origin[0], origin[1], origin[2]);
+    let d = XVec3::new(direction[0], direction[1], direction[2]);
+    let ray = scx_curve::Line::new(o, d).map_err(|e| format!("{e:?}"))?;
+    let tol = if tol.is_finite() && tol > 0.0 { tol } else { ZONE };
+    let (mut budget, stop) = work();
+    let r = arc.nearest_to_ray(over, &ray, tol, &mut budget, &stop).map_err(|e| format!("{e:?}"))?;
+    Ok((r.at, [r.point.x, r.point.y, r.point.z], r.distance))
+}
+
 /// The point of `curve` nearest the ray from `origin` along `direction`, within `tolerance`;
 /// `None` for a curve with no ends.
 pub fn closest_to_ray(curve: &Curve, origin: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<Option<RayNearest>, CurveRefused> {

@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 solidcraft-kernel = { workspace = true }
+# scx base crate: the circle a spot dish profile is cut on, as the kernel hands it back.
+scx-curve = { workspace = true }
 thiserror = { workspace = true }
 solidcraft-math = { workspace = true }
 solidcraft-values = { workspace = true }
