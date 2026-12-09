@@ -48,7 +48,6 @@ use solidcraft_geom::drawing_view::{NamedView, ProjectedSide, Scale, is_paper_co
 use solidcraft_geom::paper::MAX_SIDE_MM;
 use solidcraft_geom::paper::line::LineGroup;
 use solidcraft_render::VisualStyle;
-use solidcraft_values::{Plane, Vec2, Vec3};
 
 use super::cutting_line::CuttingLine;
 use super::dimension::{DimensionKind, ModelEdge, check_edge};

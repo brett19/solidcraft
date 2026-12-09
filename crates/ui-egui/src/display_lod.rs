@@ -210,11 +210,12 @@ impl Lod {
             return Some(source.clone());
         }
         let mut moved = self.moved.borrow_mut();
-        let (_, plan, mesh) = moved.entry((id, q, k)).or_insert_with(|| {
-            let (plan, mesh) = b.refined_in_place(source);
-            (holder, plan, mesh)
-        });
-        Some((plan.clone(), mesh.clone()))
+        if let Some((_, plan, mesh)) = moved.get(&(id, q, k)) {
+            return Some((plan.clone(), mesh.clone()));
+        }
+        let (plan, mesh) = b.refined_in_place(source)?;
+        moved.insert((id, q, k), (holder, plan.clone(), mesh.clone()));
+        Some((plan, mesh))
     }
 
     /// The tolerance (mm) `b`'s edges are simplified to, or 0 to draw them as meshed.

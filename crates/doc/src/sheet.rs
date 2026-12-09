@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb2, Ring};
 use solidcraft_values::wire::Arr;
-use solidcraft_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 
 use crate::expr::{self, Kind, Value};
 use crate::{DocError, Document, Result};

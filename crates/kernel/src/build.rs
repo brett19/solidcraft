@@ -232,6 +232,21 @@ pub fn revolve_whole_sides(
     revolve_regions(plane, regions, axis_origin, axis_dir, angle, RevolveProfile::JoinFreeForm(one_curve))
 }
 
+/// [`revolve_joining_arcs`] and [`revolve_whole_sides`] at once: contiguous pieces of one circle
+/// joined, and each run of free-form segments that `one_curve` says are pieces of one curve turned
+/// as that curve into one face. For the Revolve feature.
+pub fn revolve_joining_arcs_and_curves(
+    plane: &Plane,
+    regions: &[Region2],
+    axis_origin: Vec2,
+    axis_dir: Vec2,
+    angle: f64,
+    one_curve: &dyn Fn(&Seg2, &Seg2) -> bool,
+) -> Result<Vec<Body>> {
+    let _span = solidcraft_profile::span("kernel", "revolve_joining_arcs_and_curves");
+    revolve_regions(plane, regions, axis_origin, axis_dir, angle, RevolveProfile::JoinArcsAndFreeForm(one_curve))
+}
+
 /// How near the axis (mm) a profile corner between two lines goes onto it when revolved. A sketch
 /// leaves a corner 0.00001 mm off the axis line when no constraint holds it there. Revolved, that
 /// corner made a cone face too thin to see, which broke STEP files and booleans (#17528). One
@@ -242,6 +257,8 @@ enum RevolveProfile<'a> {
     AsDrawn,
     JoinArcs,
     JoinFreeForm(&'a dyn Fn(&Seg2, &Seg2) -> bool),
+    /// Both at once: arcs of one circle joined, and runs of one free-form curve turned whole.
+    JoinArcsAndFreeForm(&'a dyn Fn(&Seg2, &Seg2) -> bool),
 }
 
 /// Each region revolved through scx ([`crate::sweeps::revolve`]).
@@ -253,7 +270,7 @@ fn revolve_regions(
     angle: f64,
     profile: RevolveProfile<'_>,
 ) -> Result<Vec<Body>> {
-    let join_arcs = matches!(profile, RevolveProfile::JoinArcs);
+    let join_arcs = matches!(profile, RevolveProfile::JoinArcs | RevolveProfile::JoinArcsAndFreeForm(_));
     revolved(plane, regions, axis_origin, axis_dir, angle, profile, |x| {
         crate::sweeps::revolve(plane, &x.pieces, x.origin, x.axis, x.angle, join_arcs)
     })
@@ -363,7 +380,7 @@ fn revolved<T>(
         let c = plane.to_world(far.1);
         let radial = (c - o) - axis * (c - o).dot(axis);
         let angle = if axis.cross(radial).dot(plane.normal()) < 0.0 { -angle } else { angle };
-        let RevolveProfile::JoinFreeForm(one_curve) = profile else {
+        let (RevolveProfile::JoinFreeForm(one_curve) | RevolveProfile::JoinArcsAndFreeForm(one_curve)) = profile else {
             let pieces = crate::sweeps::pieces(given.oriented().loops());
             out.push(each(RevolutionPlan { pieces, origin: o, axis, angle })?);
             continue;
@@ -409,6 +426,29 @@ pub(crate) fn box_size_ok(a: Vec3, b: Vec3) -> Result<()> {
         return Err(KernelError::Invalid("box needs a positive size in x, y and z".into()));
     }
     Ok(())
+}
+
+/// The wedge of the axis-aligned box `size` from `corner`: its face at y = `size.y` spans x in
+/// `top_x` and z in `top_z` (`[low, high]`, from `corner`; a span past the box flares the face),
+/// built of exact planes by scx (`scx_make::wedge`, the port of the same routine).
+///
+/// # Errors
+/// [`KernelError::Invalid`] for a number that is not finite, a size not above zero, a span not
+/// ordered, or both spans collapsed (an apex); [`KernelError::Failed`] for a body scx could not
+/// finish.
+pub(crate) fn wedge(corner: Vec3, size: Vec3, top_x: [f64; 2], top_z: [f64; 2]) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "wedge");
+    if !(corner.is_finite() && size.is_finite()) {
+        return Err(KernelError::Invalid("wedge: a corner or size that is not finite".into()));
+    }
+    use scx_num::units::Length;
+    let origin = scx_num::vector3d::Point3::new(corner.x, corner.y, corner.z);
+    let frame = scx_num::frame::Frame::new(origin, scx_num::vector3d::Vec3::new(0.0, 0.0, 1.0), scx_num::vector3d::Vec3::new(1.0, 0.0, 0.0))
+        .ok_or_else(|| KernelError::Failed("wedge: no frame".into()))?;
+    let mm = |v: f64| Length::from_mm(v);
+    let made = crate::scx::with_cx(|cx| scx_make::wedge(&frame, [mm(size.x), mm(size.y), mm(size.z)], top_x.map(mm), top_z.map(mm), cx))
+        .map_err(|e| loft_shape::make_error("wedge", e))?;
+    Ok(Body::of_brep(made.body))
 }
 
 /// Axis-aligned box between two corners.
@@ -1691,6 +1731,43 @@ fn swept_with(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::Sw
         crate::SweepOrientation::Direction(_) => return crate::sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
     };
     crate::sweeps::sweep(plane, &crate::sweeps::pieces(oriented(region)?.loops()), path, translate)
+}
+
+/// [`sweep_with`] with each run of lines that carry on one another in a straight line one wall,
+/// and each run of free-form segments that `one_curve` says are pieces of one curve swept as that
+/// curve into one wall, as [`extrude_whole_sides`] makes an extrusion's sides. The lines are
+/// joined in the profile; a run of one free-form curve is refused as unported, since scx has no
+/// joined sweep ([`crate::scx::gaps::Gap::SweepJoined`]).
+pub fn sweep_whole_sides(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::SweepControl, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "sweep_whole_sides");
+    ctl.check()?;
+    region_ok(region)?;
+    if path.is_empty() || path.len() > 1000 {
+        return Err(KernelError::Invalid("the path needs 1…1000 segments".into()));
+    }
+    if path.iter().any(|s| s.tangents().is_none()) {
+        return Err(KernelError::Invalid("a path segment has no direction".into()));
+    }
+    let drawn = oriented(region)?;
+    let merged = drawn.map_loops(|l| l.merged_lines(continues_straight));
+    let joins = |s: &Seg2, t: &Seg2| free_form_degree(s).is_some_and(|d| free_form_degree(t) == Some(d)) && one_curve(s, t);
+    let runs = merged.loops().any(|l| {
+        let n = l.lp.segs.len();
+        n > 1 && (0..n).any(|i| matches!((l.lp.segs.get((i + n - 1) % n), l.lp.segs.get(i)), (Some(s), Some(t)) if joins(s, t)))
+    });
+    if runs {
+        return Err(crate::route::unported(
+            crate::scx::gaps::Gap::SweepJoined,
+            "a sweep's wall over the spans of one curve (scx_make has no joined sweep)",
+        ));
+    }
+    let pieces = crate::sweeps::region_pieces(&merged, &drawn);
+    match ctl.orientation {
+        _ if ctl.varies() => crate::sweeps::sweep_pieces_controlled(plane, &pieces, path, ctl),
+        crate::SweepOrientation::Perpendicular => crate::sweeps::sweep(plane, &pieces, path, false),
+        crate::SweepOrientation::Parallel => crate::sweeps::sweep(plane, &pieces, path, true),
+        crate::SweepOrientation::Direction(_) => crate::sweeps::sweep_pieces_controlled(plane, &pieces, path, ctl),
+    }
 }
 
 /// The path as a polyline: its first point, then each segment's points (arcs within 0.01 mm of

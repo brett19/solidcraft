@@ -67,6 +67,9 @@ pub(crate) enum Gap {
     Helper,
     /// A surface replaced by a skin face on a base wall: scx gives no contacts of the form's walls.
     FormWallContacts,
+    /// A sweep's wall over a run of one free-form curve's spans: scx_make has `extrude_joined`
+    /// and `revolve_joined`, and no joined sweep.
+    SweepJoined,
 }
 
 impl Gap {
@@ -93,7 +96,8 @@ impl Gap {
             | Self::Queries
             | Self::RefusalWords
             | Self::Helper
-            | Self::FormWallContacts => return None,
+            | Self::FormWallContacts
+            | Self::SweepJoined => return None,
         })
     }
 
@@ -106,7 +110,8 @@ impl Gap {
             | Self::ObliqueProfile
             | Self::ScxRefuses
             | Self::Helper
-            | Self::FormWallContacts => Owner::Scx,
+            | Self::FormWallContacts
+            | Self::SweepJoined => Owner::Scx,
             Self::CarriedFace
             | Self::OpenCorners
             | Self::ChamferSides

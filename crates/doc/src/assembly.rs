@@ -11,7 +11,6 @@
 use solidcraft_values::{Plane, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::{Plane, Vec3};
 
 use crate::{DocError, Document, FeatureKind, PlaneRef, Result};
 

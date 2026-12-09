@@ -18,7 +18,6 @@ use solidcraft_geom::drawing_view::ProjectedSide;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::validate_plane;
 use solidcraft_values::wire::Arr;
-use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
 
 use super::require;
 use crate::{DocError, Result};

@@ -942,7 +942,7 @@ impl ModelBody {
         if k == 0 {
             return Some((self.display_plan_at(q)?, self.plan_mesh_at(q)?));
         }
-        Some(self.refined_in_place(&self.refined_source(q, k)?))
+        self.refined_in_place(&self.refined_source(q, k)?)
     }
 
     /// [`ModelBody::refined_display`] `k` steps finer than `q`, made each call in the frame of
@@ -961,11 +961,18 @@ impl ModelBody {
     }
 
     /// A refinement [`ModelBody::refined_source`] made, in this body's place: moved by its
-    /// placement, or the very same plan and mesh for a body that is its own definition.
-    pub fn refined_in_place(&self, (plan, mesh): &(Arc<TessPlan>, Arc<Mesh>)) -> (Arc<TessPlan>, Arc<Mesh>) {
+    /// placement, or the very same plan and mesh for a body that is its own definition. `None`
+    /// when the kernel cannot move the plan.
+    pub fn refined_in_place(&self, (plan, mesh): &(Arc<TessPlan>, Arc<Mesh>)) -> Option<(Arc<TessPlan>, Arc<Mesh>)> {
         match self.mesh_placement.as_deref() {
-            Some(placed) => (Arc::new(solidcraft_kernel::transformed_plan(plan, placed.transform())), Arc::new(placed.moved(mesh))),
-            None => (plan.clone(), mesh.clone()),
+            Some(placed) => match solidcraft_kernel::transformed_plan(plan, placed.transform()) {
+                Ok(moved) => Some((Arc::new(moved), Arc::new(placed.moved(mesh)))),
+                Err(e) => {
+                    log::debug!("{}: refined display plan not moved ({e})", self.name);
+                    None
+                }
+            },
+            None => Some((plan.clone(), mesh.clone())),
         }
     }
 
@@ -22543,7 +22550,7 @@ fn wrap_along(d: f64, total: f64) -> f64 {
 
 /// How far along `segs` the point nearest `q` is (#22097).
 fn nearest_along(segs: &[kernel::PathSeg], q: Vec3) -> f64 {
-    let Some((i, f)) = kernel::path_nearest(segs, q) else { return 0.0 };
+    let Some((i, f)) = kernel::PathSeg::nearest(segs, q) else { return 0.0 };
     let before: f64 = segs.iter().take(i).map(seg_len).sum();
     let at = before + f.clamp(0.0, 1.0) * segs.get(i).map_or(0.0, seg_len);
     if at.is_finite() { at } else { 0.0 }

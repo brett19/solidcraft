@@ -745,3 +745,13 @@ mod tests {
         assert!((near.distance - 1.0).abs() < 1e-9);
     }
 }
+
+/// `curve` with the joints it runs through smoothly taken out, each point within `tolerance` of
+/// where it was (`scx_nurbs::NurbsCurve::without_smooth_joints`): the same curve on fewer control
+/// points. Refused for a curve that is not a clamped NURBS curve.
+pub fn without_smooth_joints(curve: &Curve, tolerance: f64) -> Result<Curve, CurveRefused> {
+    match curve {
+        Curve::Nurbs(c) => c.without_smooth_joints(tolerance).map(|r| Curve::Nurbs(Arc::new(r.curve))).map_err(refused),
+        _ => Err(refused("only a NURBS curve has joints to take out")),
+    }
+}

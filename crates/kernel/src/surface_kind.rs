@@ -1154,3 +1154,24 @@ mod tests {
         }
     }
 }
+
+/// The draft a loft end on the planar face `face` of `b` follows the faces beside it with
+/// (#20545): `Some(Some(a))` when they are all straight walls square to it (`a` 0) or all planes
+/// and cones about its normal leaning by one angle `a` (radians; positive outward from the face on
+/// the way out of the material), the drafted extrusion of its outline that a drafted loft end
+/// meets with G1, G2 and G3 exactly; `Some(None)` when they are not, or scx cannot read a wall.
+/// scx decides (`scx_bodyq::walls_draft`). `None` when `face` is not a plane (or out of range,
+/// or of a mesh body).
+pub fn walls_draft_to(b: &Body, face: usize) -> Option<Option<f64>> {
+    if b.is_mesh() {
+        return None;
+    }
+    let (brep, id) = (b.scx().ok()?, b.face_id(face).ok()?);
+    let (mut budget, stop) = crate::body::work();
+    match scx_bodyq::walls_draft(brep, id, &mut budget, &stop) {
+        Ok(scx_bodyq::Draft::Along { angle }) => Some(Some(angle)),
+        Ok(_) => Some(None),
+        Err(scx_bodyq::BodyqError::Refused(scx_bodyq::BodyqRefusal::WrongSurface { .. } | scx_bodyq::BodyqRefusal::NoEntity { .. })) => None,
+        Err(_) => Some(None),
+    }
+}

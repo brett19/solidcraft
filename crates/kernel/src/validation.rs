@@ -62,6 +62,23 @@ pub(crate) struct Scope {
     mode: Validation,
     /// A step's check was left for the end of the feature ([`Validation::EachFeature`]).
     deferred: AtomicBool,
+    /// Under [`Validation::Off`]: each step's check is left as [`Validation::EachFeature`] leaves
+    /// it, unchecked ([`validating_recorded`]).
+    record: bool,
+    /// Under a recording [`Validation::Off`]: the work is not the one [`Validation::EachFeature`]
+    /// would have done ([`not_recordable`]).
+    diverged: AtomicBool,
+}
+
+/// What work under a recording [`Validation::Off`] left ([`validating_recorded`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// A step left its check to the end of the feature: under [`Validation::EachFeature`] the
+    /// bodies the feature keeps are checked ([`check_kept`]).
+    pub deferred: bool,
+    /// The work is not what [`Validation::EachFeature`] would have done: the caller said so
+    /// ([`not_recordable`]). Its bodies are not [`Validation::EachFeature`]'s, checked or not.
+    pub diverged: bool,
 }
 
 thread_local! {
@@ -72,9 +89,40 @@ thread_local! {
 /// gives whether a step's check was left for later under [`Validation::EachFeature`]: the
 /// caller then checks the bodies it keeps ([`check_kept`]).
 pub fn validating<R>(mode: Validation, f: impl FnOnce() -> R) -> (R, bool) {
-    let scope = Arc::new(Scope { mode, deferred: AtomicBool::new(false) });
+    let (r, recorded) = validating_recorded(mode, false, f);
+    (r, recorded.deferred)
+}
+
+/// [`validating`], and with `record` under [`Validation::Off`], each step leaves its check as
+/// under [`Validation::EachFeature`], unchecked: the bodies kept can be checked later
+/// ([`check_kept`], [`detach_kept`]) with the verdict [`Validation::EachFeature`] gives, when
+/// [`Recorded::diverged`] is not set. A live preview builds so, and OK takes its build and only
+/// checks it. Outside [`Validation::Off`], `record` changes nothing. (The check here is of the
+/// whole body a feature keeps, so a recorded build's bodies are checked exactly as
+/// [`Validation::EachFeature`] checks its own.)
+pub fn validating_recorded<R>(mode: Validation, record: bool, f: impl FnOnce() -> R) -> (R, Recorded) {
+    let record = record && mode == Validation::Off;
+    let scope = Arc::new(Scope { mode, deferred: AtomicBool::new(false), record, diverged: AtomicBool::new(false) });
     let r = within(Some(scope.clone()), f);
-    (r, scope.deferred.load(Ordering::Relaxed))
+    (r, Recorded { deferred: scope.deferred.load(Ordering::Relaxed), diverged: scope.diverged.load(Ordering::Relaxed) })
+}
+
+/// The work under way does what [`Validation::EachFeature`] does otherwise: under a recording
+/// [`Validation::Off`] ([`validating_recorded`]) its result is no longer
+/// [`Validation::EachFeature`]'s ([`Recorded::diverged`]). For the caller's own decisions by the
+/// mode (a refusal searched further, a check it makes itself only under one mode).
+pub fn not_recordable() {
+    CURRENT.with(|c| {
+        if let Some(s) = c.borrow().as_deref().filter(|s| s.record) {
+            s.diverged.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
+/// Whether [`check_kept`] of `body` would still judge it as the step that made it left it. The
+/// check here is always of the whole body, which no earlier check takes, so it always would.
+pub fn kept_check_intact(_body: &Body) -> bool {
+    true
 }
 
 /// The scope this thread's work runs in, to hand to the worker threads it starts.
@@ -123,6 +171,11 @@ pub(crate) fn step() -> Step {
         Some(s @ Scope { mode: Validation::EachFeature, .. }) => {
             s.deferred.store(true, Ordering::Relaxed);
             Step::Defer
+        }
+        // A recording `Off` leaves the check as `EachFeature` does, and runs none.
+        Some(s @ Scope { mode: Validation::Off, record: true, .. }) => {
+            s.deferred.store(true, Ordering::Relaxed);
+            Step::Skip
         }
         None | Some(Scope { mode: Validation::Off, .. }) => Step::Skip,
     })

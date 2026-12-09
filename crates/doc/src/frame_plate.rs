@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::expr::{Kind, Value};
 use crate::{DocError, Document, Expr, Feature, FeatureKind, ModelState, Result};

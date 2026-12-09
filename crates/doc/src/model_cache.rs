@@ -652,7 +652,7 @@ impl Writer {
                 solidcraft_kernel::FilletTurn::Mitre => "mitre",
                 solidcraft_kernel::FilletTurn::Swept => "swept",
                 solidcraft_kernel::FilletTurn::Auto => "auto",
-                solidcraft_kernel::FilletTurn::MitreFirst => "mitre_first", // SCX-MERGE: our kernel FilletTurn has no MitreFirst
+                solidcraft_kernel::FilletTurn::MitreFirst => "mitre_first",
             };
             self.rounds.push(json!({"body": of, "before": i, "edges": edges, "turn": turn}));
             if !new {
@@ -1464,7 +1464,7 @@ impl SavedModel {
                     Some("mitre") => solidcraft_kernel::FilletTurn::Mitre,
                     Some("swept") => solidcraft_kernel::FilletTurn::Swept,
                     Some("auto") => solidcraft_kernel::FilletTurn::Auto,
-                    Some("mitre_first") => solidcraft_kernel::FilletTurn::MitreFirst, // SCX-MERGE: no FilletTurn::MitreFirst
+                    Some("mitre_first") => solidcraft_kernel::FilletTurn::MitreFirst,
                     _ => return Err(refused()),
                 },
             };
@@ -2522,7 +2522,7 @@ mod tests {
         let orig = st.bodies.first().expect("filleted block");
         let (_, orig_edges, orig_turn) = orig.body.rounds().expect("rounds recorded on filleted body");
         // Auto is the kernel's mitre-first turn, saved as `mitre_first`
-        assert_eq!(orig_turn, solidcraft_kernel::FilletTurn::MitreFirst); // SCX-MERGE: no FilletTurn::MitreFirst
+        assert_eq!(orig_turn, solidcraft_kernel::FilletTurn::MitreFirst);
 
         let saved = model.saved(&doc).expect("saved model");
         let adopted = Model::adopt(&doc, &saved).expect("adopt with turn");

@@ -28,6 +28,19 @@ impl Rigid2 {
     /// The motion that moves nothing.
     pub const IDENTITY: Rigid2 = Rigid2 { cos: 1.0, sin: 0.0, shift: Vec2::ZERO };
 
+    /// The pure shift by `by`, no turn.
+    #[must_use]
+    pub fn shifted(by: Vec2) -> Rigid2 {
+        Rigid2 { cos: 1.0, sin: 0.0, shift: by }
+    }
+
+    /// The turn that takes the x axis to the unit direction `dir`, then the shift `shift`. `dir`
+    /// must have length one: its parts become the turn's cosine and sine as they are.
+    #[must_use]
+    pub fn along_unit(dir: Vec2, shift: Vec2) -> Rigid2 {
+        Rigid2 { cos: dir.x, sin: dir.y, shift }
+    }
+
     /// The turn by `angle` radians about the origin.
     #[must_use]
     pub fn turn(angle: f64) -> Rigid2 {

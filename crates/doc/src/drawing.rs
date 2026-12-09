@@ -64,7 +64,6 @@ use solidcraft_geom::drawing_sheet::{self, DrawingBorderProfile};
 use solidcraft_geom::paper::line::LineGroup;
 use solidcraft_geom::revision::RevisionRecord;
 use solidcraft_geom::title_block::{TitleBlock, TitleBlockLayout};
-use solidcraft_values::Vec2;
 
 use crate::format::{CheckNumbers as _, DRAWING};
 use crate::ids::{self, IdSource};

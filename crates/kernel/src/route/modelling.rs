@@ -31,6 +31,13 @@ pub fn torus(center: Vec3, major: f64, minor: f64) -> Result<Body> {
     primitive(&Primitive::Torus { center, major, minor })
 }
 
+/// The wedge of the axis-aligned box `size` from `corner`: its face at y = `size.y` spans x in
+/// `top_x` and z in `top_z` (`[low, high]`, from `corner`; a span past the box flares the face),
+/// of exact planes; checked as every step is.
+pub fn wedge(corner: Vec3, size: Vec3, top_x: [f64; 2], top_z: [f64; 2]) -> Result<Body> {
+    crate::validation::check_step("wedge", crate::build::wedge(corner, size, top_x, top_z)?)
+}
+
 fn primitive(p: &Primitive) -> Result<Body> {
     let what = OpKind::of_primitive(p).name();
     // A cylinder, sphere or torus is SolidCraft's own build: its checks (finite, within the
@@ -202,6 +209,23 @@ pub fn revolve_whole_sides(
     one_curve: &dyn Fn(&Seg2, &Seg2) -> bool,
 ) -> Result<Vec<Body>> {
     revolved(plane, regions, axis_origin, axis_dir, angle, false, RevolveSides::JoinFreeForm(one_curve))
+}
+
+/// [`revolve_joining_arcs`] and [`revolve_whole_sides`] at once: contiguous pieces of one circle
+/// joined, and each run of free-form segments that `one_curve` says are pieces of one curve turned
+/// as that curve into one face. For the Revolve feature.
+///
+/// # Errors
+/// As [`revolve`].
+pub fn revolve_joining_arcs_and_curves(
+    plane: &Plane,
+    regions: &[Region2],
+    axis_origin: Vec2,
+    axis_dir: Vec2,
+    angle: f64,
+    one_curve: &dyn Fn(&Seg2, &Seg2) -> bool,
+) -> Result<Vec<Body>> {
+    crate::build::revolve_joining_arcs_and_curves(plane, regions, axis_origin, axis_dir, angle, one_curve)
 }
 
 fn revolved(plane: &Plane, regions: &[Region2], origin: Vec2, dir: Vec2, angle: f64, whole: bool, sides: RevolveSides<'_>) -> Result<Vec<Body>> {
@@ -667,6 +691,16 @@ pub fn trim_keep(body: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> 
 /// the path; at sharp corners the walls meet in mitres.
 pub fn sweep(plane: &Plane, region: &Region2, path: &[PathSeg]) -> Result<Body> {
     sweep_with(plane, region, path, &SweepControl::default())
+}
+
+/// [`sweep_with`] with each run of lines that carry on one another in a straight line one wall,
+/// and each run of free-form segments that `one_curve` says are pieces of one curve swept as that
+/// curve into one wall ([`crate::build::sweep_whole_sides`]).
+///
+/// # Errors
+/// As [`sweep`]; unported for a run of one free-form curve.
+pub fn sweep_whole_sides(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &SweepControl, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Result<Body> {
+    crate::build::sweep_whole_sides(plane, region, path, ctl, one_curve)
 }
 
 /// [`sweep`] with sweep options. The default options are exactly [`sweep`]; a twist, an end

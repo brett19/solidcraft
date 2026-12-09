@@ -169,7 +169,16 @@ pub(crate) fn meeting(st: &ModelState, a: &LinkSource, b: &LinkSource) -> crate:
 /// where the kernel refuses it (an unclamped spline, a line): the piece is kept as it is, so an
 /// intersection or projection that was made is never refused for it.
 pub(crate) fn without_smooth_joints(curve: &solidcraft_sketch::ExactCurve, tolerance: f64) -> solidcraft_sketch::ExactCurve {
-    crate::kernel::curves::without_smooth_joints(curve, tolerance).unwrap_or_else(|_| curve.clone()) // SCX-MERGE: solidcraft_kernel has no curves::without_smooth_joints (a curve's smooth knots removed within a tolerance)
+    curve
+        .to_scx()
+        .and_then(|c| crate::kernel::curves::without_smooth_joints(&c, tolerance).ok())
+        .and_then(|c| solidcraft_sketch::ExactCurve::of_scx(&c))
+        .unwrap_or_else(|| curve.clone())
+}
+
+/// [`without_smooth_joints`] of a kernel curve.
+pub(crate) fn without_smooth_joints_scx(curve: &scx_curve::Curve, tolerance: f64) -> scx_curve::Curve {
+    crate::kernel::curves::without_smooth_joints(curve, tolerance).unwrap_or_else(|_| curve.clone())
 }
 
 /// The kernel body a side is intersected as: its model body (and face patch), or the curve's `sheet`.

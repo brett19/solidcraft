@@ -381,6 +381,11 @@ pub(crate) fn sweep_controlled(plane: &Plane, region: &NumberedRegion, path: &[c
     swept(plane, &pieces(region.loops()), path, &crate::sweep_api::options(ctl))
 }
 
+/// The profile `pieces` on `plane` swept along `path` by the sweep options `ctl`.
+pub(crate) fn sweep_pieces_controlled(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
+    swept(plane, pieces, path, &crate::sweep_api::options(ctl))
+}
+
 fn swept(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], options: &SweepOptions) -> Result<Body> {
     let region = region_of(pieces)?;
     let made = xsweeps::sweep(plane, &region, &crate::sweep_api::spans(path), options)?;

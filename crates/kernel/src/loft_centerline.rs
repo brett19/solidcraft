@@ -56,3 +56,13 @@ pub fn loft_along_centerline(sections: &[(Plane, Loop2)], centerline: &[PathSeg]
     })?;
     crate::loft_shape::loft_body(made, &counts)
 }
+
+/// Whether `rail` (a polyline) runs through the middle of every one of `sections` (closed loops
+/// on their planes, in loft order) rather than along their outlines (T-5169): scx's
+/// (`scx_make::loft::rail_through_middles`). Such a rail cannot guide the loft, as it touches no
+/// section, but it is the loft's centerline. `false` for a section scx cannot take.
+pub fn loft_rail_runs_through_middles(sections: &[(Plane, Loop2)], rail: &[solidcraft_values::Vec3]) -> bool {
+    let Ok(given) = sections.iter().map(|(p, l)| section_of(p, &l.segs)).collect::<Result<Vec<_>>>() else { return false };
+    let rail: Vec<_> = rail.iter().map(|p| xp(*p)).collect();
+    scx_make::loft::rail_through_middles(&given, &rail)
+}

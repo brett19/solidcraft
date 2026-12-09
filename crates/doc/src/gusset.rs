@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use solidcraft_feature_frames::frame_data::{self as geometry, SupportData};
 use solidcraft_feature_frames::frames_api::GussetFailure;
 use solidcraft_kernel::KernelError;
-use solidcraft_values::Plane;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(deny_unknown_fields)]

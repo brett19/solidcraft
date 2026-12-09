@@ -36,7 +36,6 @@ use solidcraft_geom::drawing_view::is_paper_coordinate;
 use solidcraft_geom::paper::line::LineKind;
 use solidcraft_geom::paper::{self, MAX_SIDE_MM};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Seg2;
 
 use super::by_id::Record;
 use super::dimension::Lookup;

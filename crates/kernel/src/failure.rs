@@ -90,6 +90,14 @@ pub(crate) fn record_blend(e: &scx_blend::InsertError) {
     });
 }
 
+/// A fillet or chamfer whose corner the kernel could not compute: scx's blend refusing a corner
+/// no builder takes (`blend_corner`) or one whose closed form does not close
+/// (`blend_corner_solve`), told by the failed call's code, never its words.
+#[must_use]
+pub fn corner_edges_not_computed(code: &ErrorCode) -> bool {
+    code.call == "blend" && matches!(code.operation.as_str(), "blend_corner" | "blend_corner_solve")
+}
+
 /// Forgets the last failed call on this thread: before the work whose failure [`code_in`] is
 /// asked about.
 pub fn clear() {

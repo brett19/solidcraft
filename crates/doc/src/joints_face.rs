@@ -663,7 +663,7 @@ fn alignment_edge<'a>(doc: &Document, st: &'a ModelState, component: u64, name: 
     }
     let body = owning.ok_or_else(|| DocError::Invalid("alignment edge has no incident face".into()))?;
     let topology = body.body.topology();
-    let mut found = (0..body.body.edge_count()).map(|e| (e, ())).filter(|&(e, _)| {
+    let mut found = (0..body.body.edge_count()).filter(|&e| {
         let mut uses: Vec<_> = topology.edge_uses(e).into_iter().flatten().map(|u| u.face as usize).collect();
         uses.sort_unstable();
         uses.dedup();

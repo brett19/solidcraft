@@ -6,7 +6,6 @@ use solidcraft_values::{Plane, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Plane;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

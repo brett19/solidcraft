@@ -32,6 +32,9 @@ pub enum FilletTurn {
     /// Each turn swept where it is built, as [`FilletTurn::Swept`], and mitred where it is not:
     /// decided per corner before anything is built, so never refused where a mitre is made.
     Auto,
+    /// Every turn mitred, as [`FilletTurn::Mitre`]; only where that does not build, each turn as
+    /// [`FilletTurn::Auto`] turns it. Where the mitre builds it is the mitre, as fast.
+    MitreFirst,
 }
 
 /// The second side of an unequal chamfer: a distance along the other face, or the angle the
@@ -42,6 +45,28 @@ pub enum ChamferSide {
     Distance(f64),
     /// The angle the chamfer makes with the first face, in radians.
     Angle(f64),
+}
+
+/// The chamfer of a thread's end, as the thread knows it: the cone through the circle
+/// `distance` in from the crest's circle on the end's flat face (out from it in a `bore`) and the
+/// circle `depth` down the crest's wall. Millimetres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EndChamfer {
+    /// The crest's circle's centre, on the end's flat face.
+    pub centre: Vec3,
+    /// The end face's outward normal: the way out of the part along the thread's axis.
+    pub axis: Vec3,
+    /// The crest's radius at the end: a shaft's major, a hole's minor.
+    pub radius: f64,
+    /// How far the chamfer's foot on the end face lies in from the crest (out from it in a bore).
+    pub distance: f64,
+    /// How far down the crest's wall the chamfer reaches from the end face.
+    pub depth: f64,
+    /// Whether the thread is a hole's (the material outside the crest), not a shaft's.
+    pub bore: bool,
+    /// How far the crest's wall runs on from the end face, along the axis (`f64::INFINITY` where
+    /// it does not matter): the cone's cut stays within it, short of a shallow hole's bottom.
+    pub wall: f64,
 }
 
 /// A primitive solid, in millimetres.

@@ -3,7 +3,7 @@
 
 use crate::placement::Rigid;
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
+use solidcraft_values::{Vec2, Vec3};
 
 use crate::body::Body;
 use crate::history::{BodyHistory, History};
@@ -537,3 +537,60 @@ pub(crate) fn half_box(body: &Body, plane: &solidcraft_values::Plane, positive: 
 #[cfg(test)]
 #[path = "placement_tests.rs"]
 mod placement_tests;
+
+pub use solidcraft_kernel_api::EndChamfer;
+
+/// A thread's end chamfered ([`EndChamfer`]): `body` cut by the ring of material beyond the
+/// chamfer's cone, the cone through the circle `distance` in from the crest on the end face (out
+/// from it in a bore) and the circle `depth` down the crest's wall. The ring is the cone's
+/// section turned a whole turn about the axis (`scx_make::revolve`) and cut from the body
+/// (`scx_boolean`). Past the end face it reaches half the depth out (a free end has nothing
+/// there); down the wall it runs a quarter of the depth past the crest, short of `wall`, so the
+/// teeth past the crest's circle are cut through and nothing past the wall is touched.
+///
+/// # Errors
+/// Sizes not positive and finite, a cone that reaches the axis, a wall no deeper than the
+/// chamfer, and what the revolve and the cut refuse; a cut that leaves nothing.
+pub fn chamfer_end(body: &Body, end: &EndChamfer) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "chamfer_end");
+    let ok = |x: f64| x.is_finite() && x > 1e-6 && x < 1e6;
+    if !(ok(end.radius) && ok(end.distance) && ok(end.depth)) || !(end.centre.is_finite() && end.axis.is_finite()) || end.wall.is_nan() {
+        return Err(KernelError::Invalid("a chamfered end's radius, distance and depth must be positive".into()));
+    }
+    if !(end.wall > end.depth) {
+        return Err(KernelError::TooLarge("the chamfer runs past the thread's wall".into()));
+    }
+    let k = end.axis.normalized().ok_or_else(|| KernelError::Invalid("a chamfered end's axis has no direction".into()))?;
+    let u = k.cross(if k.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) });
+    let u = u.normalized().ok_or_else(|| KernelError::Invalid("a chamfered end's axis has no direction".into()))?;
+    // In the plane through the axis: x radial, y out of the part along the axis from the end.
+    let plane = solidcraft_values::Plane { origin: end.centre, x: u, y: k };
+    let slope = end.distance / end.depth;
+    let deep = (1.25_f64 * end.depth).min(end.depth + 0.5 * (end.wall - end.depth));
+    let pts = if end.bore {
+        // The cone opens out of the part: its radius `foot + y slope`; the hole is empty inside.
+        let foot = end.radius + end.distance;
+        let low = foot - deep * slope;
+        let out = 0.5 * end.depth;
+        if !(low > 1e-6) {
+            return Err(KernelError::TooLarge("the chamfer's cone reaches the thread's axis".into()));
+        }
+        let inner = 0.5 * low;
+        [Vec2::new(foot + out * slope, out), Vec2::new(low, -deep), Vec2::new(inner, -deep), Vec2::new(inner, out)]
+    } else {
+        // The cone narrows out of the part: its radius `foot - y slope`; nothing lies outside
+        // the crest's circle but the teeth.
+        let foot = end.radius - end.distance;
+        if !(foot > 1e-6) {
+            return Err(KernelError::TooLarge("the chamfer's cone reaches the thread's axis".into()));
+        }
+        let out = (0.5_f64 * end.depth).min(0.5 * foot / slope);
+        let high = foot + deep * slope;
+        let outer = high + end.distance + 0.1 * end.radius;
+        [Vec2::new(foot - out * slope, out), Vec2::new(high, -deep), Vec2::new(outer, -deep), Vec2::new(outer, out)]
+    };
+    let region = solidcraft_values::Region2 { outer: solidcraft_values::Loop2::polygon(&pts), holes: Vec::new() };
+    let mut ring = crate::build::revolve(&plane, &[region], Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), std::f64::consts::TAU)?;
+    let ring = ring.pop().ok_or_else(|| KernelError::Failed("a chamfered end: the cone's ring was not made".into()))?;
+    boolean(body, &ring, BoolOp::Cut)?.ok_or_else(|| KernelError::TooLarge("the chamfer removed everything".into()))
+}

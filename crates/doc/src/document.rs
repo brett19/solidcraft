@@ -5,7 +5,6 @@ use solidcraft_kernel::Continuity;
 pub use solidcraft_kernel::SharedRecords;
 use solidcraft_sketch::Sketch;
 use solidcraft_values::wire::Arr;
-use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::construct::{AxisDef, GeoRef, PointDef};
 use crate::expr::{self, Expr, Kind};
@@ -4247,7 +4246,7 @@ impl FilletTurn {
         match self {
             FilletTurn::Mitre => solidcraft_kernel::FilletTurn::Mitre,
             FilletTurn::Swept => solidcraft_kernel::FilletTurn::Auto,
-            FilletTurn::Auto => solidcraft_kernel::FilletTurn::MitreFirst, // SCX-MERGE: our kernel FilletTurn has no MitreFirst (mitre every turn, sweep only where the mitre fails)
+            FilletTurn::Auto => solidcraft_kernel::FilletTurn::MitreFirst,
         }
     }
 }

@@ -849,6 +849,31 @@ fn polycurve(chain: &[Seg2], f: impl Fn(Vec2) -> Vec2 + Copy, res: scx_num::unit
 /// surface body with no caps. Its history has no operands: each face is new, from the segment it
 /// was swept from (numbered on across the chains).
 pub fn extrude_sheet(plane: &Plane, chains: &[Vec<Seg2>], start: f64, end: f64) -> Result<Body> {
+    extruded_sheet(plane, chains, start, end, None)
+}
+
+/// [`extrude_sheet`] with each run of segments that `one_curve` says are pieces of one curve
+/// swept into one face (`scx_make::extrude_sheet_joined`).
+pub fn extrude_sheet_whole_curves(plane: &Plane, chains: &[Vec<Seg2>], start: f64, end: f64, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Result<Body> {
+    extruded_sheet(plane, chains, start, end, Some(one_curve))
+}
+
+/// Which segments of `chain` go on the curve of the one before them: `one_curve` of each
+/// neighbouring pair, a closed chain's first after its last; none without `one_curve`.
+fn chain_joins(chain: &[Seg2], one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>) -> Vec<bool> {
+    let Some(one_curve) = one_curve else { return Vec::new() };
+    let n = chain.len();
+    let closed = matches!((chain.first(), chain.last()), (Some(a), Some(b)) if n > 1 && a.start().dist(b.end()) <= 1e-6);
+    (0..n)
+        .map(|i| match i {
+            0 if closed => chain.last().zip(chain.first()).is_some_and(|(s, t)| one_curve(s, t)),
+            0 => false,
+            _ => chain.get(i - 1).zip(chain.get(i)).is_some_and(|(s, t)| one_curve(s, t)),
+        })
+        .collect()
+}
+
+fn extruded_sheet(plane: &Plane, chains: &[Vec<Seg2>], start: f64, end: f64, one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>) -> Result<Body> {
     if !crate::build::frame_ok(plane) {
         return Err(invalid("extrude frame is not finite and orthonormal"));
     }
@@ -868,9 +893,10 @@ pub fn extrude_sheet(plane: &Plane, chains: &[Vec<Seg2>], start: f64, end: f64) 
     let up = plane.normal() * lo;
     for chain in chains {
         sides.extend(sides_of(plane, chain, base, false, |v, point| if point { v + up } else { v }));
+        let joins = chain_joins(chain, one_curve);
         let made = with_cx(|cx| {
             let profile = polycurve(chain, |p| p, cx.doc.resolution())?;
-            scx_make::extrude_sheet(&profile, &frame, span, cx).map_err(|e| make_error("surface extrude", e))
+            scx_make::extrude_sheet_joined(&profile, &joins, &frame, span, cx).map_err(|e| make_error("surface extrude", e))
         })?;
         let mut roles = Roles::new();
         wall_roles(&mut roles, made.faces.walls.iter().copied().enumerate(), base);
@@ -943,16 +969,39 @@ pub fn extrude_sheet_tapered(plane: &Plane, regions: &[Region2], corners: &[crat
 /// The walls form one surface body with no caps; its history has no operands: every face is new,
 /// from the segment it was swept from.
 pub fn revolve_sheet(plane: &Plane, chains: &[Vec<Seg2>], axis_origin: Vec2, axis_dir: Vec2, start: f64, sweep: f64) -> Result<Body> {
-    revolved_sheet(plane, chains, (axis_origin, axis_dir), start, sweep, true)
+    revolved_sheet(plane, chains, (axis_origin, axis_dir), start, sweep, true, None)
+}
+
+/// [`revolve_sheet`] with each run of segments that `one_curve` says are pieces of one curve
+/// turned into one face (`scx_make::revolve_open`'s joins).
+#[allow(clippy::too_many_arguments)]
+pub fn revolve_sheet_whole_curves(
+    plane: &Plane,
+    chains: &[Vec<Seg2>],
+    axis_origin: Vec2,
+    axis_dir: Vec2,
+    start: f64,
+    sweep: f64,
+    one_curve: &dyn Fn(&Seg2, &Seg2) -> bool,
+) -> Result<Body> {
+    revolved_sheet(plane, chains, (axis_origin, axis_dir), start, sweep, true, Some(one_curve))
 }
 
 /// [`revolve_sheet`] as designs saved before it faced its faces built it: each face as scx
 /// builds it, whichever way the curve runs.
 pub fn revolve_sheet_legacy_sides(plane: &Plane, chains: &[Vec<Seg2>], axis_origin: Vec2, axis_dir: Vec2, start: f64, sweep: f64) -> Result<Body> {
-    revolved_sheet(plane, chains, (axis_origin, axis_dir), start, sweep, false)
+    revolved_sheet(plane, chains, (axis_origin, axis_dir), start, sweep, false, None)
 }
 
-fn revolved_sheet(plane: &Plane, chains: &[Vec<Seg2>], (axis_origin, axis_dir): (Vec2, Vec2), start: f64, sweep: f64, face: bool) -> Result<Body> {
+fn revolved_sheet(
+    plane: &Plane,
+    chains: &[Vec<Seg2>],
+    (axis_origin, axis_dir): (Vec2, Vec2),
+    start: f64,
+    sweep: f64,
+    face: bool,
+    one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>,
+) -> Result<Body> {
     use std::f64::consts::TAU;
     if !crate::build::frame_ok(plane) || !axis_origin.is_finite() || !axis_dir.is_finite() {
         return Err(invalid("revolve frame is not finite and orthonormal"));
@@ -1006,9 +1055,10 @@ fn revolved_sheet(plane: &Plane, chains: &[Vec<Seg2>], (axis_origin, axis_dir): 
             let w = plane.to_world(p) - o;
             Vec2::new(w.dot(x), w.dot(y))
         };
+        let joins = chain_joins(chain, one_curve);
         let made = with_cx(|cx| {
             let profile = polycurve(chain, to_frame, cx.doc.resolution())?;
-            let mut made = scx_make::revolve_open(&profile, &[], &frame, turn, cx).map_err(|e| make_error("surface revolve", e))?;
+            let mut made = scx_make::revolve_open(&profile, &joins, &frame, turn, cx).map_err(|e| make_error("surface revolve", e))?;
             // A sheet that closes on itself (a half circle with its ends on the axis, a closed
             // curve turned a whole turn) bounds a solid: it is one, outward, its faces' ids kept.
             if scx_stitch::open_edges(&made.body).is_empty() {
@@ -1128,6 +1178,27 @@ pub fn sweep_sheet_points_with(plane: &Plane, chains: &[Vec<Seg2>], path: &[Vec3
 /// ([`crate::PointPath`]).
 pub fn sweep_sheet_point_path_with(plane: &Plane, chains: &[Vec<Seg2>], path: &crate::PointPath, ctl: &crate::SweepControl) -> Result<Body> {
     sweep_sheet_with(plane, chains, &path.segs()?, ctl)
+}
+
+/// [`sweep_sheet_with`] with each run of segments that `one_curve` says are pieces of one curve
+/// swept into one wall. Chains with no such run are [`sweep_sheet_with`]'s; a run is refused as
+/// unported, since scx has no joined sweep ([`Gap::SweepJoined`]).
+pub fn sweep_sheet_whole_curves(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::PathSeg], ctl: &crate::SweepControl, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Result<Body> {
+    if chains.iter().any(|c| chain_joins(c, Some(one_curve)).contains(&true)) {
+        return Err(unported(Gap::SweepJoined, "a surface sweep's wall over the spans of one curve (scx_make has no joined sweep)").into());
+    }
+    sweep_sheet_with(plane, chains, path, ctl)
+}
+
+/// [`sweep_sheet_whole_curves`] along a path through 3D sketch curves.
+pub fn sweep_sheet_point_path_whole_curves(
+    plane: &Plane,
+    chains: &[Vec<Seg2>],
+    path: &crate::PointPath,
+    ctl: &crate::SweepControl,
+    one_curve: &dyn Fn(&Seg2, &Seg2) -> bool,
+) -> Result<Body> {
+    sweep_sheet_whole_curves(plane, chains, &path.segs()?, ctl, one_curve)
 }
 
 // ---- Sheet lofts -----------------------------------------------------------------------------
@@ -1525,11 +1596,17 @@ fn lofted_sheet(
         }
     })
     .map_err(|e| sheet_loft_error(e, sections.len()))?;
+    capless_sheet(made, &bases, &counts, sides.as_deref())
+}
+
+/// The walls of a closed sections' solid loft, its caps left out: each face from the section
+/// segments it runs over.
+fn capless_sheet(made: scx_make::Made<scx_make::loft::LoftFaces>, bases: &[usize], counts: &[usize], sides: Option<&[Side]>) -> Result<Body> {
     // The solid's walls, its caps left out.
     let caps: Vec<FaceId> = [made.faces.start, made.faces.end].into_iter().flatten().collect();
     let mut roles = Roles::new();
     for (j, f) in made.faces.walls.iter().enumerate() {
-        for ((on, base), _) in made.faces.sources.iter().zip(&bases).zip(&counts) {
+        for ((on, base), _) in made.faces.sources.iter().zip(bases).zip(counts) {
             for s in on.get(j).into_iter().flatten() {
                 roles.entry(*f).or_default().push(FaceOrigin::Profile { segment: base + s });
             }
@@ -1542,8 +1619,68 @@ fn lofted_sheet(
         let roles = carried(&r.done.body, &r.done.changes, &[&roles]);
         (r.done.body, roles)
     };
-    let (brep, roles) = faced(brep, roles, sides.as_deref())?;
+    let (brep, roles) = faced(brep, roles, sides)?;
     Ok(fresh(brep, &roles, &[]))
+}
+
+/// Whether a planar sketch chain spans a plane of its own: a section [`loft_sheet_square_ends`]
+/// can be square to. A straight chain spans none (`scx_curve::plane_of` finds no single plane).
+#[must_use]
+pub fn loft_section_spans_plane(chain: &[Seg2]) -> bool {
+    let Some(xy) = Plane::new(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)) else { return false };
+    let path: Vec<crate::PathSeg> = chain.iter().map(|s| crate::PathSeg::Curve { plane: xy, seg: *s }).collect();
+    !path.is_empty() && crate::PathSeg::plane_normal(&path, 1e-9).is_some()
+}
+
+/// [`loft_sheet_shaped`] whose ends meet the straight extrusion of their section square to its
+/// plane (#20545), as a solid loft's do: `continuity[e]` `g0` passes through that section, `g1`
+/// leaves it square to its plane, `g2` also with no bend across it, `g3` also with no change of
+/// that bend, all exactly (`scx_make::loft::LoftEnd::Square`). `crown[e]` (−0.9 to 3) scales how
+/// fast a square end leaves: 0 at the speed of the straight way to the next section. Closed
+/// sections are lofted as the solid loft is and its caps left out; open ones through
+/// `scx_make::loft::loft_sheet_with_ends`, their curves as given. At least one end is above `g0`.
+///
+/// # Errors
+/// Both ends `g0`, an end past `g3`, a crown outside −0.9 to 3, and what scx refuses.
+pub fn loft_sheet_square_ends(
+    sections: &[(Plane, Vec<Seg2>)],
+    joins: &[Vec<bool>],
+    faced: bool,
+    continuity: [crate::Continuity; 2],
+    crown: [f64; 2],
+) -> Result<Body> {
+    use scx_make::loft::LoftEnd;
+    if continuity == [crate::Continuity::G0; 2] {
+        return Err(invalid("a surface loft with square ends needs an end above g0"));
+    }
+    let mut ends = [LoftEnd::Free; 2];
+    for ((end, g), c) in ends.iter_mut().zip(continuity).zip(crown) {
+        let g = crate::continuity_order::built_by(g, crate::Construction::Bridge)?;
+        if !(-0.9..=3.0).contains(&c) {
+            return Err(invalid("a surface loft's crown must be within -0.9 and 3"));
+        }
+        if g != crate::Continuity::G0 {
+            *end = LoftEnd::Square { weight: 1.0 + c, order: g.order() };
+        }
+    }
+    let all_closed = sheet_sections_closed(sections)?;
+    let sides = match sections.first() {
+        Some((plane, segs)) if faced => Some(first_section_sides(plane, segs, all_closed)),
+        _ => None,
+    };
+    let bases = section_bases(sections.iter().map(|(_, c)| c.len()));
+    let counts: Vec<usize> = sections.iter().map(|(_, c)| c.len()).collect();
+    if all_closed {
+        let given = scx_sections(sections, Some(joins).filter(|j| !j.is_empty()), true)?;
+        let [a, b] = ends;
+        let how = scx_make::loft::Loft::new().with_ends(a, b);
+        let made = with_cx(|cx| scx_make::loft::loft(&given, &how, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
+        return capless_sheet(made, &bases, &counts, sides.as_deref());
+    }
+    let curves = sections.iter().map(|(p, c)| chain_curves(p, c)).collect::<Result<Vec<_>>>()?;
+    let patches: Vec<Vec<scx_make::PatchSide>> = curves.iter().map(|c| patch_sides(c)).collect();
+    let made = with_cx(|cx| scx_make::loft::loft_sheet_with_ends(&patches, ends, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
+    open_sheet(made, &bases, sides.as_deref())
 }
 
 /// scx's refusal of a sheet loft in the app's words.

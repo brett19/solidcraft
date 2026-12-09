@@ -184,6 +184,34 @@ impl Construction {
     }
 }
 
+/// `g` if `by` builds it, else the refusal naming the orders it does build
+/// ([`Continuity::built_by`]): never built lower.
+pub fn built_by(g: Continuity, by: Construction) -> Result<Continuity> {
+    g.built_by(by)
+}
+
+/// A construction's orders as methods of a trait, for callers that name them so.
+pub trait Builds {
+    /// The lowest and the highest order it builds.
+    fn orders(self) -> (Continuity, Continuity);
+    /// Whether it builds `g`.
+    fn builds(self, g: Continuity) -> bool;
+    /// The orders it builds, from its lowest up: what a dialog offers.
+    fn offered(self) -> Vec<Continuity>;
+}
+
+impl Builds for Construction {
+    fn orders(self) -> (Continuity, Continuity) {
+        Construction::orders(self)
+    }
+    fn builds(self, g: Continuity) -> bool {
+        Construction::builds(self, g)
+    }
+    fn offered(self) -> Vec<Continuity> {
+        Construction::offered(self)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

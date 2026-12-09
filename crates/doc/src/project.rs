@@ -1510,7 +1510,7 @@ fn projected_wires(
     // points (the projection gives its rational pieces in Bézier form), the moves within rounding
     // of the body's size, as an intersection curve's pieces are.
     let tolerance = 1e-9 * size.max(1.0);
-    let curves = curves.into_iter().map(|(c, interval)| (crate::project3d::without_smooth_joints(&c, tolerance), interval)).collect();
+    let curves = curves.into_iter().map(|(c, interval)| (crate::project3d::without_smooth_joints_scx(&c, tolerance), interval)).collect();
     joined_wires(first_hits(target, curves, toward)?, size * 1e-6)
 }
 

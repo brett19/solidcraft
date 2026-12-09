@@ -7,7 +7,6 @@ use crate::{
 use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use solidcraft_render::transmission::{Transmission, subsurface::Subsurface};
-use solidcraft_values::Vec3;
 use solidcraft_viewport::surface::OpaqueSurface;
 use std::collections::BTreeSet;
 

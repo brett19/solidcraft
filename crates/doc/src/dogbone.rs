@@ -13,7 +13,6 @@ use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use solidcraft_feature_fabrication::dogbone_body as db;
 use solidcraft_kernel as kernel;
-use solidcraft_values::Vec3;
 
 use crate::expr::{Kind, Value};
 use crate::{DocError, Document, Feature, FeatureKind, ModelState, Operation, Result};

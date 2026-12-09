@@ -137,7 +137,7 @@ fn encode_profile(curves: &[Curve]) -> Result<Vec<f64>, BackendError> {
 /// two picked edges meet (it only chooses a swept turn where two rounds meet at a side edge).
 fn mitred_turns(body: &Shape, points: &[[f64; 3]], turn: FilletTurn) -> Result<(), BackendError> {
     match turn {
-        FilletTurn::Mitre => Ok(()),
+        FilletTurn::Mitre | FilletTurn::MitreFirst => Ok(()),
         FilletTurn::Auto if !body.picked_edges_meet(points).map_err(failed)? => Ok(()),
         FilletTurn::Auto => unsupported("automatic turns where picked edges meet"),
         FilletTurn::Swept => unsupported("swept fillet turns"),

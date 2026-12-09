@@ -142,6 +142,7 @@ fn turn_choice(turn: FilletTurn) -> TurnChoice {
         FilletTurn::Mitre => TurnChoice::Mitre,
         FilletTurn::Swept => TurnChoice::Swept,
         FilletTurn::Auto => TurnChoice::Auto,
+        FilletTurn::MitreFirst => TurnChoice::MitreFirst,
     }
 }
 

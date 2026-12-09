@@ -391,6 +391,15 @@ impl DisplayShare {
     }
 }
 
+/// `plan` moved by the rotation and translation `m` (by columns, the translation in `m[3]`):
+/// scx-tess-model's `TessPlan::transformed`, so a part placed many times is planned once.
+///
+/// # Errors
+/// What scx refuses: a motion that does not move one of the plan's forms.
+pub fn transformed_plan(plan: &scx_tess::TessPlan, m: &[[f64; 4]; 4]) -> Result<scx_tess::TessPlan> {
+    plan.transformed(&affine_of(m)).map_err(|e| KernelError::Failed(format!("moved display plan: {e:?}")))
+}
+
 /// The rigid matrix `t` (by columns, translation in `t[3]`) as scx's affine map.
 pub(crate) fn affine_of(t: &[[f64; 4]; 4]) -> scx_num::math::Affine {
     let col = |j: usize| XVec3::new(t[j][0], t[j][1], t[j][2]);

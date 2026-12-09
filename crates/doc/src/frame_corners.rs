@@ -12,7 +12,6 @@ use std::f64::consts::PI;
 use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::{DocError, Expr, FeatureName, Result};
 
