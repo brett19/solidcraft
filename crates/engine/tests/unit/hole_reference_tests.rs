@@ -12,7 +12,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::FeatureKind;
-use solidcraft_values::Vec3;
 
 use crate::{EngineError, Session};
 

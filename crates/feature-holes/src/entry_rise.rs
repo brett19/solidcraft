@@ -1364,8 +1364,13 @@ mod tests {
             k
         };
         let z = |i: usize, j: usize| if (i, j) == (1, 1) { 0.5 } else { 0.0 };
-        let points = (0..=su).map(|i| (0..=sv).map(|j| [step * i as f64, step * j as f64, z(i, j)]).collect()).collect();
-        let surface = Surface::Spline { u_knots: knots(su), v_knots: knots(sv), points };
+        // Control point (i, j) at j * (su + 1) + i: u fastest.
+        let points: Vec<Vec3> = (0..=sv).flat_map(|j| (0..=su).map(move |i| Vec3::new(step * i as f64, step * j as f64, z(i, j)))).collect();
+        let weights = vec![1.0; points.len()];
+        let spline = solidcraft_geom::bspline::NurbsSurface::new([1, 1], [knots(su), knots(sv)], &points, &weights).expect("a degree-1 plate");
+        // The surface as the kernel holds it: the face of a sheet on the spline.
+        let sheet = solidcraft_kernel::nurbs_sheet(&spline).expect("a sheet on the plate");
+        let surface = sheet.face_exact(0).expect("the sheet's face");
         let eval = probe::surface_eval(&surface).expect("evaluable spline");
         let up = [0.0, 0.0, 1.0];
         let rise = spline_face_entry_rise(&eval, &mut WholeFaceProbe, 0, [[0.0, 1.0], [0.0, 1.0]], [0.6, 0.4, 0.0], up, up, 0.8, 1e-4);

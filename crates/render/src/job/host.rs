@@ -3265,7 +3265,6 @@ mod retained_request_tests {
         use solidcraft_values::Vec3;
         use image::ImageEncoder;
         use solidcraft_geom::Mesh;
-        use solidcraft_values::Vec3;
         let mut encoded = Vec::new();
         image::codecs::png::PngEncoder::new(&mut encoded).write_image(&[128, 64, 255, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
         if corrupt {

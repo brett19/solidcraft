@@ -2334,7 +2334,6 @@ pub(crate) mod param_rows_tests {
     use solidcraft_values::Vec3;
     use serde_json::json;
     use solidcraft_sketch::{Link, Sketch};
-    use solidcraft_values::Vec3;
 
     use super::{ParamRow, thread_size_references};
     use crate::expr::{self, Expr, Kind};

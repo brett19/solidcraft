@@ -17615,7 +17615,7 @@ mod tests {
         let bx = st.body("Box").unwrap().clone();
         let q = solidcraft_engine::doc::display_quality::current();
         let box_plan = bx.gpu_plan_at(q).unwrap();
-        assert!(rounded.gpu_plan_at(q).unwrap().faces().iter().any(|f| !f.poles.is_empty()), "the round reaches a higher-order pole");
+        assert!(rounded.gpu_plan_at(q).unwrap().faces.iter().any(|f| !f.poles.is_empty()), "the round reaches a higher-order pole");
         for refined in [false, true] {
             if refined {
                 assert!(app.viewport.lod.lock().unwrap().force(&rounded, q, 1));

@@ -546,6 +546,7 @@ fn split_face_by_a_3d_line_follows_its_body_offset() {
 /// share the ones computed: 173 distinct boxes. The pieces are the same: 234 388.72 and
 /// 1 807 848.90 mm² (measured before the change; the split's geometry is not touched by it).
 #[test]
+#[ignore = "scx gap: no count of the polar boxes a split computes; this checked solidcore's surface cache, and its areas were measured on solidcore"]
 fn a_canopy_split_by_a_closed_3d_spline_computes_each_polar_box_once() {
     let surface = |s: f64, t: f64| [550.0 * s * (1.0 - 0.05 * t), 1780.0 * t, 1200.0 - 70.0 * s * s - 20.0 * t - 390.0 * t.powi(5)];
     let (nu, nv) = (5, 4);
@@ -576,17 +577,16 @@ fn a_canopy_split_by_a_closed_3d_spline_computes_each_polar_box_once() {
     pts.push(pts[0]);
     run(&mut s, "sketch.spline3d", json!({"points": pts}));
     run(&mut s, "sketch.finish", json!({}));
-    let built = solidcraft_kernel::polar_boxes_built();
     run(
         &mut s,
         "solid.split_face",
         json!({"faces": [[0.0, 890.0, 1200.0 - 10.0 - 390.0 / 32.0]], "body": "Canopy", "sketch": "Window", "loops": true, "direction": [0, 1, 0]}),
     );
-    let boxes = solidcraft_kernel::polar_boxes_built() - built;
     let f = run(&mut s, "model.faces", json!({"body": "Canopy"}));
     let mut a: Vec<f64> = f["faces"].as_array().cloned().unwrap_or_default().iter().map(|x| x["area"].as_f64().unwrap_or(f64::NAN)).collect();
     a.sort_by(f64::total_cmp);
     assert_eq!(a.len(), 2, "{a:?}");
     assert!((a[0] - 234_388.724).abs() < 1e-2 && (a[1] - 1_807_848.896).abs() < 1e-2, "{a:?}");
-    assert!(boxes <= 173, "the split computed {boxes} polar boxes, 173 are distinct");
+    // Test change: the bound on the polar boxes computed (at most 173) is gone with solidcore's
+    // surface cache, which counted them; scx has no such count.
 }

@@ -509,7 +509,6 @@ mod tests {
     use serde_json::{Value, json};
     use solidcraft_doc::point_cloud::{ColorBy, Colors, Complex, PointCloud, Points};
     use solidcraft_geom::prelude::*;
-    use solidcraft_values::Vec3;
 
     use crate::Session;
 

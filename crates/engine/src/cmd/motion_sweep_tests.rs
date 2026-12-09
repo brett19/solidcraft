@@ -8,7 +8,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use super::{four_bar, meet, occ, part, pin, run};
 use crate::Session;

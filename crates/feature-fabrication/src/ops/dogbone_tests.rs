@@ -1,8 +1,6 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
 use scx_surface::Surface;
-// SCX-MERGE: no record types on our side; main's record-mutation tests below alter a record's edge uses and senses
-use solidcraft_kernel::api::record::brep::{Brep, Loop};
 
 use super::*;
 use crate::RefusedKind;
@@ -381,32 +379,37 @@ fn an_edge_between_two_faces_of_one_plane_is_smooth() {
 }
 
 #[test]
+#[ignore = "scx gap: no way to build an scx body whose edge one face, three uses or one face twice bound; main altered a record's edge uses"]
 fn an_edge_not_between_two_faces_is_skipped() {
-    // SCX-MERGE: needs a View built from an altered body (record clone, edge-use edits, plan_read/Read::of_record)
-    // A pocket corner, relieved as the record is; then its uses altered.
-    let body = pocketed();
-    let r = record(&body);
-    let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
-    assert_eq!(plan(&body, &[e], &[], &options(Style::Normal)).unwrap().tools.len(), 1);
-    let why = |b: &Brep| {
-        let p = plan_read(&Read::of_record(b), &[e], &[], &options(Style::Normal)).unwrap(); // SCX-MERGE: no plan_read/Read on our side
-        assert_eq!(p.tools, []);
-        assert_eq!(p.skipped.len(), 1, "{:?}", p.skipped);
-        (p.skipped[0].edge, p.skipped[0].why)
-    };
-    // A sheet's edge: one face uses it.
-    let mut sheet = r.clone();
-    sheet.edges[e].uses.truncate(1);
-    assert_eq!(why(&sheet), (Some(e), Why::NotTwoFaces));
-    // Three uses of it.
-    let mut three = r.clone();
-    let u = three.edges[e].uses[0];
-    three.edges[e].uses.push(u);
-    assert_eq!(why(&three), (Some(e), Why::NotTwoFaces));
-    // A seam: one face uses it twice.
-    let mut seam = r;
-    seam.edges[e].uses[1].face = seam.edges[e].uses[0].face;
-    assert_eq!(why(&seam), (Some(e), Why::NotTwoFaces));
+    // Main's body, kept as it was: it plans on a B-rep record it edits by hand, which the
+    // record-free design has no counterpart for, so it is not compiled.
+    #[cfg(any())]
+    {
+        // A pocket corner, relieved as the record is; then its uses altered.
+        let body = pocketed();
+        let r = record(&body);
+        let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
+        assert_eq!(plan(&body, &[e], &[], &options(Style::Normal)).unwrap().tools.len(), 1);
+        let why = |b: &Brep| {
+            let p = plan_read(&Read::of_record(b), &[e], &[], &options(Style::Normal)).unwrap();
+            assert_eq!(p.tools, []);
+            assert_eq!(p.skipped.len(), 1, "{:?}", p.skipped);
+            (p.skipped[0].edge, p.skipped[0].why)
+        };
+        // A sheet's edge: one face uses it.
+        let mut sheet = r.clone();
+        sheet.edges[e].uses.truncate(1);
+        assert_eq!(why(&sheet), (Some(e), Why::NotTwoFaces));
+        // Three uses of it.
+        let mut three = r.clone();
+        let u = three.edges[e].uses[0];
+        three.edges[e].uses.push(u);
+        assert_eq!(why(&three), (Some(e), Why::NotTwoFaces));
+        // A seam: one face uses it twice.
+        let mut seam = r;
+        seam.edges[e].uses[1].face = seam.edges[e].uses[0].face;
+        assert_eq!(why(&seam), (Some(e), Why::NotTwoFaces));
+    }
 }
 
 /// The four corners of a 20 x 20 pocket in a 40 x 40 x 10 plate, counter-clockwise about +z.
@@ -442,38 +445,43 @@ fn a_t_bone_bites_every_corner_of_a_square_pocket_the_same_way_round() {
 }
 
 #[test]
+#[ignore = "scx gap: no way to reverse one edge of an scx body; main reversed it in a record"]
 fn an_edge_is_relieved_alike_either_way_round() {
-    // SCX-MERGE: needs a View built from an altered body (record clone, edge reversal, plan_read/Read::of_record)
-    let body = pocketed();
-    let r = record(&body);
-    let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
-    // The same record with edge `e` running the other way: its ends swapped, each loop using it
-    // the other way along it.
-    let mut flipped = r.clone();
-    flipped.edges[e].vertices.reverse();
-    for face in &mut flipped.faces {
-        for lp in &mut face.loops {
-            if let Loop::Edges { edges } = lp {
-                for oe in edges.iter_mut().filter(|oe| oe.edge as usize == e) {
-                    oe.forward = !oe.forward;
+    // Main's body, kept as it was: it plans on a B-rep record it edits by hand, which the
+    // record-free design has no counterpart for, so it is not compiled.
+    #[cfg(any())]
+    {
+        let body = pocketed();
+        let r = record(&body);
+        let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
+        // The same record with edge `e` running the other way: its ends swapped, each loop using it
+        // the other way along it.
+        let mut flipped = r.clone();
+        flipped.edges[e].vertices.reverse();
+        for face in &mut flipped.faces {
+            for lp in &mut face.loops {
+                if let Loop::Edges { edges } = lp {
+                    for oe in edges.iter_mut().filter(|oe| oe.edge as usize == e) {
+                        oe.forward = !oe.forward;
+                    }
                 }
             }
         }
-    }
-    let span = |c: Cylinder| {
-        if c.axis[2] > 0.0 { (c.base[2], c.base[2] + c.height) } else { (c.base[2] - c.height, c.base[2]) }
-    };
-    for style in [Style::Normal, Style::Minimal { gap: 0.25 }, Style::TBone { side: Side::Longer }, Style::TBone { side: Side::Shorter }] {
-        let a = plan(&body, &[e], &[], &options(style)).unwrap();
-        let b = plan_read(&Read::of_record(&flipped), &[e], &[], &options(style)).unwrap(); // SCX-MERGE: no plan_read/Read on our side
-        assert_eq!((a.tools.len(), b.tools.len()), (1, 1), "{a:?} {b:?}");
-        let (ca, cb) = (a.tools[0].cylinder, b.tools[0].cylinder);
-        assert!(near([ca.base[0], ca.base[1], 0.0], [cb.base[0], cb.base[1], 0.0]), "{ca:?} {cb:?}");
-        let (sa, sb) = (span(ca), span(cb));
-        // Blind at the floor (z = 4), open at the top (z = 10), whichever way the edge runs.
-        assert!((sa.0 - 4.0).abs() < 1e-9 && (sa.1 - (10.0 + R)).abs() < 1e-9, "{ca:?}");
-        assert!((sb.0 - 4.0).abs() < 1e-9 && (sb.1 - (10.0 + R)).abs() < 1e-9, "{cb:?}");
-        assert_eq!(cb.radius, R);
+        let span = |c: Cylinder| {
+            if c.axis[2] > 0.0 { (c.base[2], c.base[2] + c.height) } else { (c.base[2] - c.height, c.base[2]) }
+        };
+        for style in [Style::Normal, Style::Minimal { gap: 0.25 }, Style::TBone { side: Side::Longer }, Style::TBone { side: Side::Shorter }] {
+            let a = plan(&body, &[e], &[], &options(style)).unwrap();
+            let b = plan_read(&Read::of_record(&flipped), &[e], &[], &options(style)).unwrap();
+            assert_eq!((a.tools.len(), b.tools.len()), (1, 1), "{a:?} {b:?}");
+            let (ca, cb) = (a.tools[0].cylinder, b.tools[0].cylinder);
+            assert!(near([ca.base[0], ca.base[1], 0.0], [cb.base[0], cb.base[1], 0.0]), "{ca:?} {cb:?}");
+            let (sa, sb) = (span(ca), span(cb));
+            // Blind at the floor (z = 4), open at the top (z = 10), whichever way the edge runs.
+            assert!((sa.0 - 4.0).abs() < 1e-9 && (sa.1 - (10.0 + R)).abs() < 1e-9, "{ca:?}");
+            assert!((sb.0 - 4.0).abs() < 1e-9 && (sb.1 - (10.0 + R)).abs() < 1e-9, "{cb:?}");
+            assert_eq!(cb.radius, R);
+        }
     }
 }
 
@@ -514,7 +522,8 @@ fn a_relief_runs_past_a_sloped_open_end_by_more_than_the_radius() {
 
 #[test]
 fn hostile_plans_are_refused() {
-    let r = record(&pocketed());
+    let body = pocketed();
+    let r = record(&body);
     assert_eq!(plan(&r, &[counts(&r).0], &[], &options(Style::Normal)).map_err(|e| e.kind), Err(RefusedKind::Argument));
     assert_eq!(plan(&r, &[], &[counts(&r).1], &options(Style::Normal)).map_err(|e| e.kind), Err(RefusedKind::Argument));
     for radius in [0.0, -1.0, f64::NAN, f64::INFINITY] {

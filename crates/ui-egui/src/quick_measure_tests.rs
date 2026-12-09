@@ -5,7 +5,6 @@ use solidcraft_values::Vec3;
 use serde_json::json;
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::scenario::Harness;
 

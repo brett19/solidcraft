@@ -3224,6 +3224,11 @@ impl Session {
     /// to release: the tab's bodies stay as they are. Kept for the app's idle-tab hook.
     pub fn release_background_forms(&mut self) {}
 
+    /// Release the kernel forms of bodies no state holds any more (superseded results, a stale
+    /// world cache). An scx body's form is its B-rep, let go with the body itself, so there is
+    /// nothing to release here.
+    pub fn release_left(&mut self) {}
+
     /// The model placed in the world through component occurrences (and uncaptured moves): what
     /// to display, measure, pick and export. The same as `model.state()` without components.
     /// An error when the model cannot be placed (see [`solidcraft_doc::world_state`]).

@@ -23,7 +23,6 @@ use solidcraft_doc::naming::{edge_names, face_names};
 use solidcraft_geom::drawing_sheet::{Orientation, PaperSize, Sheet};
 use solidcraft_geom::drawing_view::{NamedView, ProjectedSide};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::Session;
 

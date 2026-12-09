@@ -3,7 +3,6 @@ use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{ConstraintKind, CurveKind, LinkKind, Sketch};
-use solidcraft_values::Vec2;
 
 use crate::{Sel, Session};
 

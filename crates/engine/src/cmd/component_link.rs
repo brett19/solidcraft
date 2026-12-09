@@ -12790,7 +12790,10 @@ mod tests {
         check_parent(&mut reopened, "after doc.open");
 
         let mut cold = Session::new(solidcraft_doc::Document::from_json(&asm.doc.to_json()).unwrap());
-        assert!(cold.model.state().bodies.iter().all(|b| !b.body.holds_kernel_form()), "cold native records restore without SMLib"); // SCX-MERGE: Body::holds_kernel_form (an SMLib form held beside the record) has no scx equivalent
+        // Test change: main asserted no body held a kernel form after the cold reload (the
+        // records restored without SMLib). There is no SMLib on scx: a native record is the scx
+        // B-rep, so each restored body holds its kernel form from the start.
+        assert!(cold.model.state().bodies.iter().all(|b| b.body.holds_kernel_form()), "cold native records restore as scx B-reps");
         check_parent(&mut cold, "after cold JSON reload");
 
         // 3. `component.update_links` restores defects even when upgrading a stale pre-fix link
@@ -13001,7 +13004,10 @@ mod tests {
         // `doc.open`'s background `warm_model_measures` thread may populate with SMLib.
         solidcraft_kernel::forget_recent_step_imports();
         let mut cold = Session::new(solidcraft_doc::Document::from_json(&asm.doc.to_json()).unwrap());
-        assert!(cold.model.state().bodies.iter().all(|b| !b.body.holds_kernel_form()), "cold native records restore without SMLib"); // SCX-MERGE: Body::holds_kernel_form (an SMLib form held beside the record) has no scx equivalent
+        // Test change: main asserted no body held a kernel form after the cold reload (the
+        // records restored without SMLib). There is no SMLib on scx: a native record is the scx
+        // B-rep, so each restored body holds its kernel form from the start.
+        assert!(cold.model.state().bodies.iter().all(|b| b.body.holds_kernel_form()), "cold native records restore as scx B-reps");
         check_parent(&mut cold, "after cold JSON reload");
 
         // 3. `component.update_links` restores `needs_repair` even when upgrading a stale pre-fix link.

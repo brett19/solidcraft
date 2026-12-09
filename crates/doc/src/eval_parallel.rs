@@ -747,7 +747,6 @@ mod tests {
                 sheet: false,
                 copy_of: None,
                 mesh: None,
-                unchecked_faces: Vec::new(),
             }],
             vec![kernel::StepNode {
                 name: name.into(),

@@ -9,7 +9,6 @@ use solidcraft_values::Vec3;
 use serde_json::json;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::{Sel, doc};
-use solidcraft_values::Vec3;
 
 /// Opens Move/Copy on the component placed at `path` from its Browser menu.
 fn open_move(h: &mut Harness, path: Vec<u64>) {

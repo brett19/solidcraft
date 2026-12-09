@@ -1164,7 +1164,7 @@ fn old_interference(s: &mut Session, p: &Value) -> Result<Value> {
         |h| (h.overlap.a.as_str(), h.overlap.b.as_str()),
         ignore_engaged,
         &mut thread_engagements,
-    );
+    )?;
     let reply = InterferenceResult {
         count: hits.len(),
         thread_engagements,

@@ -2,7 +2,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::joints::JointKind;
-use solidcraft_values::Vec3;
 
 use super::{
     AsBuiltJointParams, CamParams, CamResult, CouplingResult, CreateConstraintParams, CreateJointParams, DeleteJointParams, DeleteJointResult,

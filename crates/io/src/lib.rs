@@ -2611,7 +2611,6 @@ mod tests {
     use super::*;
     use solidcraft_values::Vec3;
     use solidcraft_doc::{FeatureKind, Model, Operation, point_expr};
-    use solidcraft_values::Vec3;
 
     #[test]
     fn blend_editable_cages_preserve_units_faces_creases_and_multiple_objects() {

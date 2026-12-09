@@ -10,7 +10,6 @@ use solidcraft_geom::paper::{Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::title_block::CellLayout;
 use solidcraft_sketch::paper_lines;
-use solidcraft_values::Vec2;
 
 use super::*;
 use crate::Session;

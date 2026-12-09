@@ -7,7 +7,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::Session;
 
@@ -1114,7 +1113,7 @@ fn model_faces_reuses_exact_areas_until_a_blind_hole_changes_the_body() {
     run(&mut s, "solid.box", json!({"length": 600, "width": 560, "height": 18, "body_name": "Plate"}));
     run(&mut s, "solid.hole", json!({"position": [37, 37, 18], "diameter": 5, "depth": 12}));
     let original = s.model.state().body("Plate").unwrap().body.clone();
-    let count = original.record().faces.len();
+    let count = original.face_count();
     assert!((0..count).all(|f| !original.has_kept_face_area(f)));
 
     let first = faces(&mut s, "Plate");
@@ -1137,9 +1136,9 @@ fn model_faces_reuses_exact_areas_until_a_blind_hole_changes_the_body() {
     assert!((before - (600.0 * 560.0 - PI * 2.5 * 2.5)).abs() < 1e-6);
     run(&mut s, "solid.hole", json!({"position": [563, 37, 18], "diameter": 5, "depth": 12}));
     let changed = s.model.state().body("Plate").unwrap().body.clone();
-    assert!((0..changed.record().faces.len()).all(|f| !changed.has_kept_face_area(f)));
+    assert!((0..changed.face_count()).all(|f| !changed.has_kept_face_area(f)));
     let after = faces(&mut s, "Plate");
     assert!((top_area(&after) - (before - PI * 2.5 * 2.5)).abs() < 1e-6);
-    assert!((0..changed.record().faces.len()).all(|f| changed.has_kept_face_area(f)));
+    assert!((0..changed.face_count()).all(|f| changed.has_kept_face_area(f)));
     assert_eq!(faces(&mut s, "Plate"), after);
 }

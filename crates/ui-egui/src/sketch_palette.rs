@@ -387,7 +387,7 @@ const BLEND_CURVE: &str = "sketch.blend_curve";
 /// The levels a sketch blend curve offers: what the active kernel builds for one
 /// (`Construction::BlendCurve`), Tangent (G1) to Smooth curvature change (G4) in solidcore.
 pub(crate) fn blend_curve_levels() -> crate::ui_kit::continuity::Levels {
-    use solidcraft_engine::kernel::{Builds as _, Construction};
+    use solidcraft_engine::kernel::Construction;
     crate::dialogs_surface::levels(&Construction::BlendCurve.offered())
 }
 

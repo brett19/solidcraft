@@ -261,6 +261,7 @@ pub use blend_variable::fillet_variable_spline;
 pub use blend_variable::fillet_variable_spline_chain;
 pub use blend_variable::taper;
 pub use body::Body;
+pub use body::KernelForms;
 pub use body::COLOUR_NAME_MAX;
 pub use body::CapSignature;
 pub use body::WeakBodyIdentity;
@@ -675,6 +676,7 @@ pub use step_in::forget_recent_step_imports;
 pub use step_in::p21::check_memory as step_check_memory;
 /// The largest STEP text the importer parses; `solidcraft_io::limits` keeps it at the limit in force (#13329).
 pub use step_in::p21::max_bytes as step_max_bytes;
+pub use step_in::p21::parse as step_parse_p21;
 pub use step_in::p21::memory_to_spare as step_memory_to_spare;
 pub use step_in::p21::set_max_bytes as set_step_max_bytes;
 pub use step_in::p21::with_memory_to_spare as step_with_memory_to_spare;

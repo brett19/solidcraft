@@ -30,6 +30,7 @@ fn kept(text: &str) -> ImportRecords {
         })
         .collect();
     let tree = vec![StepNode {
+        metadata: Default::default(),
         name: "part".into(),
         transform: IDENTITY,
         bodies: (0..bodies.len()).collect(),
@@ -464,6 +465,7 @@ fn parallel_records_import_preserves_order_geometry_copies_and_placements() {
         RecordBody { name: "WasherIdentity7".into(), brep: None, scx: None, face_origin: Vec::new(), copy_of: Some(0), placement: Some(IDENTITY), ..b0.clone() };
 
     let tree = vec![StepNode {
+        metadata: Default::default(),
         name: "Asm".into(),
         transform: IDENTITY,
         bodies: (0..8).collect(),
@@ -529,7 +531,7 @@ fn native_records_from_bodies_round_trip_exactly() {
     };
     let bx = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap().with_color(Some([0.2, 0.4, 0.6])).with_paint(Some(paint));
     let cyl = crate::cylinder(Vec3::new(40.0, 0.0, 0.0), Vec3::Z, 5.0, 12.0).unwrap();
-    let inputs = [super::NativeRecordBody { name: "Plate".into(), body: &bx }, super::NativeRecordBody { name: "Pin".into(), body: &cyl }];
+    let inputs = [super::NativeRecordBody { name: "Plate".into(), body: &bx, issues: Vec::new() }, super::NativeRecordBody { name: "Pin".into(), body: &cyl, issues: Vec::new() }];
     let (records, imp) = super::records_from_bodies("Bracket", &inputs).unwrap();
     assert!(records.native);
     assert_eq!(records.bodies.len(), 2);
@@ -608,6 +610,7 @@ fn parallel_records_import_matches_serial_and_respects_cancellation() {
     combined.bodies.push(broken);
     indices.push(broken_idx);
     combined.tree.push(StepNode {
+        metadata: Default::default(),
         name: "assembly".into(),
         transform: IDENTITY,
         bodies: indices,

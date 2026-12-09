@@ -1,7 +1,9 @@
 //! Exact points on the fitted CAD representation, with source chart provenance.
 use super::*;
 use solidcraft_feature_forms::fitting::{EdgeChart, PatchChart};
-use solidcraft_geom::bspline::{CurveN, NurbsSurface};
+use solidcraft_geom::bspline::NurbsSurface;
+#[cfg(test)]
+use solidcraft_geom::bspline::CurveN;
 use solidcraft_values::Vec3;
 use std::sync::Arc;
 

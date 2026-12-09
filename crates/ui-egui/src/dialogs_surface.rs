@@ -11,7 +11,7 @@ use solidcraft_engine::Sel;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::{AxisRef, Direction, ExtendTo, FaceAt, FeatureKind, Mat, PlaneRef, Position, ProfileSel, RuledCorners, RuledMode};
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_engine::kernel::{Builds as _, Construction, Continuity};
+use solidcraft_engine::kernel::{Construction, Continuity};
 use solidcraft_panel_layout::continuity::{self, Levels};
 pub(crate) use solidcraft_values::Vec3;
 

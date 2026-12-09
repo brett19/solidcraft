@@ -1259,7 +1259,7 @@ mod tests {
             &json!({"commands": [{"command": "solid.box", "params": {"corner": [0, 0, 0], "length": 10, "width": 10, "height": 10}}]}),
         );
         std::fs::write(format!("{dir}/expected.json"), json!({"source": "analytic", "volume_mm3": 1000.0, "faces": 6}).to_string()).unwrap();
-        let r = check_case(&dir, None, solidcraft_engine::kernel::Validation::default(), None);
+        let r = check_case(&dir, solidcraft_engine::kernel::Validation::default());
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(r["status"], "pass", "{r}");
         assert_eq!(r["mesh"]["triangles"], 12, "{r}");
@@ -1285,7 +1285,7 @@ mod tests {
                 &json!({"commands": [{"command": "solid.cylinder", "params": {"base": [0, 0, 0], "radius": 20, "height": 10}}]}),
             );
             std::fs::write(format!("{dir}/expected.json"), want.to_string()).unwrap();
-            let r = check_case(&dir, None, solidcraft_engine::kernel::Validation::default(), None);
+            let r = check_case(&dir, solidcraft_engine::kernel::Validation::default());
             assert_eq!(r["mesh"]["open_edges"], 0, "{r}");
             r["mesh"]["triangles"].as_u64().unwrap()
         };

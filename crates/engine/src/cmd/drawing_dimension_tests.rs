@@ -1676,7 +1676,7 @@ fn an_outline_on_the_sheet_reads_its_cylinder_and_side() {
     // At 1:1 the part's box (x 0..80, z 0..22) is centred on (200, 150).
     let mut outline_at = |at: Vec2| {
         let hit = crate::drawing_scene::line_at(&mut s, sheet, at, 1.0).unwrap().unwrap_or_else(|| panic!("nothing at {at:?}"));
-        let solidcraft_kernel::hlr::Source::Silhouette { face } = hit.source else { panic!("not an outline at {at:?}: {:?}", hit.source) };
+        let crate::drawing_view::Source::Silhouette { face } = hit.source else { panic!("not an outline at {at:?}: {:?}", hit.source) };
         (face, outline(&s, view, &hit.body.body, face, &hit.body.path, at).unwrap_or_else(|| panic!("no outline at {at:?}")))
     };
     let ((left_face, left), (_, right), (_, boss)) =
@@ -1716,7 +1716,7 @@ fn an_outline_of_a_tiny_cylinder_is_the_side_picked() {
     // The box's middle (500, 250) is at (200, 150), so the pins' axes are at x = 195 and 205.
     let mut face_at = |x: f64| {
         let hit = crate::drawing_scene::line_at(&mut s, sheet, Vec2::new(x, 150.0), 0.5).unwrap().unwrap();
-        let solidcraft_kernel::hlr::Source::Silhouette { face } = hit.source else { panic!("not an outline: {:?}", hit.source) };
+        let crate::drawing_view::Source::Silhouette { face } = hit.source else { panic!("not an outline: {:?}", hit.source) };
         (hit.body.body, face)
     };
     let pins = [face_at(195.0), face_at(205.0)];

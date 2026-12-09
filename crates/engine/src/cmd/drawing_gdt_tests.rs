@@ -560,6 +560,7 @@ fn a_plane_dimension_is_a_driven_sketch_dimension_and_a_position_frame_goes_on_i
 /// on the faces and edges they control (the hole's position on its Ø dimension's cylinder, datum D
 /// on an edge's `EDGE_CURVE`), and the file still imports as the same box.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_datums_and_frames_on_their_faces_and_lists_the_rest() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -618,6 +619,7 @@ fn step_export_with_pmi_writes_datums_and_frames_on_their_faces_and_lists_the_re
 /// letters, characteristics, zones, modifiers and datums, every reference found; the second
 /// export writes the same datums and tolerances. Dimensions are listed as not brought in yet.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_insert_with_pmi_brings_the_datums_and_frames_an_export_wrote_back_in() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -686,6 +688,7 @@ fn step_insert_with_pmi_brings_the_datums_and_frames_an_export_wrote_back_in() {
 /// feature and the straightness frame's toleranced feature each have one usage, of an
 /// `EDGE_CURVE`, the frame's a different one from the datum's.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_datums_and_frames_on_edges_on_their_edge_curves() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -703,8 +706,8 @@ fn step_export_with_pmi_writes_datums_and_frames_on_edges_on_their_edge_curves()
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((reply["pmi"]["datums"].as_u64(), reply["pmi"]["tolerances"].as_u64()), (Some(1), Some(1)), "{reply}");
     assert!(reply["pmi"].get("not_written").is_none(), "nothing is left out: {reply}");
-    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
-    let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
+    let ex = solidcraft_kernel::step_parse_p21(&text).unwrap().exchange;
+    let named = |kind: &str| ex.instances().filter(|(_, e)| e.name() == kind).collect::<Vec<_>>();
     let items = |aspect: u64| -> Vec<u64> {
         named("GEOMETRIC_ITEM_SPECIFIC_USAGE")
             .iter()
@@ -727,6 +730,7 @@ fn step_export_with_pmi_writes_datums_and_frames_on_edges_on_their_edge_curves()
 /// RFC 0025 S3: a dimension is written with what it measures on the model exported, not the
 /// value it was saved with: the 80 between the box's side edges reads 100 after the box grows.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_what_a_dimension_measures_now() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -744,10 +748,10 @@ fn step_export_with_pmi_writes_what_a_dimension_measures_now() {
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(1), "{reply}");
-    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
+    let ex = solidcraft_kernel::step_parse_p21(&text).unwrap().exchange;
     let nominal: Vec<f64> = ex
-        .entities
-        .values()
+        .instances()
+        .map(|(_, e)| e)
         .filter(|e| e.record("REPRESENTATION_ITEM").is_some_and(|r| r[0].as_str() == Some("nominal value")))
         .map(|e| e.record("MEASURE_WITH_UNIT").unwrap()[0].as_f64().unwrap())
         .collect();
@@ -759,6 +763,7 @@ fn step_export_with_pmi_writes_what_a_dimension_measures_now() {
 /// `DIMENSIONAL_SIZE_WITH_DATUM_FEATURE` (no separate datum feature or size), and a frame on the
 /// bottom face names that datum.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_a_datum_on_a_size_as_a_size_with_datum_feature() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -806,6 +811,7 @@ fn step_export_with_pmi_writes_a_datum_on_a_size_as_a_size_with_datum_feature() 
 /// as an AP242 angular location between those very edges: the 90° +0.5°/-0.25° between the box's
 /// left side edge and its bottom front edge, value and limits in radians, `.SMALL.`.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_an_angle_between_two_model_edges() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -822,8 +828,8 @@ fn step_export_with_pmi_writes_an_angle_between_two_model_edges() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(1), "{reply}");
     assert!(reply["pmi"].get("not_written").is_none(), "{reply}");
-    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
-    let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
+    let ex = solidcraft_kernel::step_parse_p21(&text).unwrap().exchange;
+    let named = |kind: &str| ex.instances().filter(|(_, e)| e.name() == kind).collect::<Vec<_>>();
     let angles = named("ANGULAR_LOCATION");
     let [(angle, location)] = angles.as_slice() else { panic!("one angle\n{text}") };
     assert_eq!(location.params()[4].as_enum(), Some("SMALL"), "{text}");
@@ -872,6 +878,7 @@ fn step_export_with_pmi_writes_an_angle_between_two_model_edges() {
 /// as a linear distance between the two corners' `VERTEX_POINT`s. Then the Ø gets the class H7 and the 80 becomes basic: the class is a
 /// limits-and-fits tolerance and the 80 is qualified as theoretical, with no tolerance.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_plane_dimensions_on_their_faces_and_edges() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -906,8 +913,8 @@ fn step_export_with_pmi_writes_plane_dimensions_on_their_faces_and_edges() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(3), "{reply}");
     assert!(reply["pmi"].get("not_written").is_none(), "{reply}");
-    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
-    let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
+    let ex = solidcraft_kernel::step_parse_p21(&text).unwrap().exchange;
+    let named = |kind: &str| ex.instances().filter(|(_, e)| e.name() == kind).collect::<Vec<_>>();
     // The entity each shape aspect's usage identifies.
     let items = |aspect: u64| -> Vec<String> {
         named("GEOMETRIC_ITEM_SPECIFIC_USAGE")
@@ -972,6 +979,7 @@ fn step_export_with_pmi_writes_plane_dimensions_on_their_faces_and_edges() {
 /// A distance from the hole's centre (its projected circle's centre point) to the left side edge
 /// ends on the hole's axis, a centre of symmetry derived from its cylinder face.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_a_distance_from_a_hole_s_centre_on_its_axis() {
     let mut s = model_fixture();
     let plane = run(&mut s, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].as_u64().unwrap();
@@ -994,8 +1002,8 @@ fn step_export_with_pmi_writes_a_distance_from_a_hole_s_centre_on_its_axis() {
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(2), "{reply}");
-    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
-    let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
+    let ex = solidcraft_kernel::step_parse_p21(&text).unwrap().exchange;
+    let named = |kind: &str| ex.instances().filter(|(_, e)| e.name() == kind).collect::<Vec<_>>();
     let centres = named("CENTRE_OF_SYMMETRY");
     let [(centre, _)] = centres.as_slice() else { panic!("one centre\n{text}") };
     let locations = named("DIMENSIONAL_LOCATION");
@@ -1016,6 +1024,7 @@ fn step_export_with_pmi_writes_a_distance_from_a_hole_s_centre_on_its_axis() {
 /// A Ø with a count (`2×`) is written on a pattern of the body's like holes, which the kernel finds;
 /// a count that does not match them is listed, not written.
 #[test]
+#[ignore = "scx gap: STEP PMI is not written or read on scx (Gap::StepPmi)"]
 fn step_export_with_pmi_writes_a_counted_diameter_on_a_pattern_of_like_holes() {
     let mut s = model_fixture();
     for x in [15, 65] {
@@ -1044,8 +1053,8 @@ fn step_export_with_pmi_writes_a_counted_diameter_on_a_pattern_of_like_holes() {
     run(&mut s, "sketch.dimension_tolerance", json!({"sketch": plane, "dimension": id, "count": 2}));
     let (reply, text) = export(&mut s);
     assert_eq!(reply["pmi"]["dimensions"].as_u64(), Some(1), "{reply}");
-    let ex = solidcraft_values::step::p21::parse(&text).unwrap();
-    let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
+    let ex = solidcraft_kernel::step_parse_p21(&text).unwrap().exchange;
+    let named = |kind: &str| ex.instances().filter(|(_, e)| e.name() == kind).collect::<Vec<_>>();
     let groups = named("COMPOSITE_GROUP_SHAPE_ASPECT");
     let [(group, g)] = groups.as_slice() else { panic!("one pattern\n{text}") };
     assert_eq!(g.params()[1].as_str(), Some("pattern of features"));

@@ -7,7 +7,6 @@ use solidcraft_doc::{
     config::{Column, FaceCertificate},
 };
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 fn run(session: &mut Session, command: &str, params: Value) -> Value {
     session.execute(command, &params).unwrap_or_else(|error| panic!("{command} {params}: {error}"))

@@ -15,7 +15,6 @@ pub fn view_bounds(b: &Aabb3) -> Bounds {
 mod tests {
     use solidcraft_values::Vec3;
     use solidcraft_geom::Aabb3;
-    use solidcraft_values::Vec3;
 
     #[test]
     fn a_model_box_keeps_its_corners_and_an_empty_one_stays_empty() {

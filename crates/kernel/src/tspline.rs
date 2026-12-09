@@ -279,7 +279,7 @@ mod tests {
     }
     #[test]
     fn sharp_thickened_subdivision_sheet_sews_without_singular_planar_supports() {
-        use solidcraft_geom::subdivision::primitives::Parameters;
+        use solidcraft_feature_forms::primitives::Parameters;
         let cage = Parameters { kind: "face".into(), dimensions: [10.0; 3], segments: [2; 3], ..Default::default() }
             .build()
             .unwrap()
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn fitted_planar_tensor_sheets_lie_on_their_plane() {
         use solidcraft_geom::bspline::HPoint;
-        use solidcraft_geom::subdivision::primitives::Parameters;
+        use solidcraft_feature_forms::primitives::Parameters;
         let cage = Parameters { kind: "plane".into(), dimensions: [10.0; 3], segments: [1; 3], ..Default::default() }.build().unwrap();
         let fitted = cage.fit_patches(0.05).unwrap().patches.remove(0);
         let controls = fitted
@@ -394,7 +394,7 @@ mod tests {
     #[test]
     #[ignore = "scx bug: scx_stitch leaves shared edges of the 20 fitted subdivision sheets unsewn (52 edges, not 44), in 10 s (repro stitch_sculpted_subdivision_2)"]
     fn sculpted_open_subdivision_charts_sew_into_one_sheet() {
-        use solidcraft_geom::subdivision::primitives::Parameters;
+        use solidcraft_feature_forms::primitives::Parameters;
         for picked in [2, 4] {
             let mut cage = Parameters { kind: "face".into(), dimensions: [10.0; 3], segments: [2; 3], ..Default::default() }.build().unwrap();
             cage.points[picked].z = 2.0;
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     #[ignore = "scx gap: SheetsAndWires — a subdivision patch's NURBS sheet with a collapsed (pole) row fails scx's validation (DegenerateRow, owed SurfaceHealth)"]
     fn dissolved_subdivision_cusps_close_as_cad() {
-        use solidcraft_geom::subdivision::primitives::Parameters;
+        use solidcraft_feature_forms::primitives::Parameters;
         let cube = Parameters { segments: [1; 3], dimensions: [10.0; 3], ..Default::default() }.build().unwrap();
         let cage = cube.dissolve_edge([cube.faces[0][0], cube.faces[0][1]]).unwrap();
         assert!(cage.faces.iter().any(|face| face.len() > 4));
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     #[ignore = "scx gap: Helper — a fitted regular chart over a singular subdivision chart's rim (scx_forms rechart Source::fit)"]
     fn recharted_leaf_trims_stay_within_their_budget() {
-        use solidcraft_geom::subdivision::primitives::Parameters;
+        use solidcraft_feature_forms::primitives::Parameters;
         let mut cage = Parameters { kind: "face".into(), dimensions: [10.0; 3], segments: [2; 3], ..Default::default() }.build().unwrap();
         cage.points[2].z = 2.0;
         let source = cage.fit_patches(0.05).unwrap().patches.remove(0);

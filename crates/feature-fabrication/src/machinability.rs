@@ -800,8 +800,10 @@ fn cell_of(n: Vec3) -> [i64; 3] {
 }
 
 /// Counts of the thin-wall and gap passes' work, for tests: the pairs [`wall_between`] was asked
-/// about, whether the index (not the full scan) ran, and the rays the gap pass cast.
+/// about, whether the index (not the full scan) ran, and the rays the gap pass cast. The readers
+/// serve the face-soup tests, which are not compiled on scx (`machinability_tests::soups`).
 #[cfg(test)]
+#[allow(dead_code)]
 mod probe {
     use std::cell::Cell;
 

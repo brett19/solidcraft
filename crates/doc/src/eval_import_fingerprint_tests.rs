@@ -94,8 +94,9 @@ fn add_imported_part(doc: &mut Document, part_name: &str, body_name: &str, origi
 
 /// A box kept as B-rep records (copied from the parallel evaluation tests).
 fn records_box(origin: Vec3, size: Vec3, name: &str) -> kernel::SharedRecords {
-    let brep = kernel::box_solid(origin, origin + size).unwrap().record().clone();
-    let face_origin = (0..brep.faces.len() as u64).collect();
+    let solid = kernel::box_solid(origin, origin + size).unwrap();
+    let scx = kernel::scx_record_text(&solid).unwrap();
+    let face_origin = (0..solid.face_count() as u64).collect();
     kernel::SharedRecords::new(kernel::ImportRecords::new(
         vec![kernel::RecordBody {
             name: name.into(),
@@ -105,12 +106,12 @@ fn records_box(origin: Vec3, size: Vec3, name: &str) -> kernel::SharedRecords {
             paint: None,
             hidden: false,
             placement: None,
-            brep: Some(brep),
+            brep: None,
+            scx: Some(scx),
             face_origin,
             sheet: false,
             copy_of: None,
             mesh: None,
-            unchecked_faces: Vec::new(),
         }],
         vec![step_node(name)],
         Vec::new(),

@@ -1773,7 +1773,6 @@ mod contribution_tests {
     use serde_json::json;
     use solidcraft_engine::geom::MeshGeom;
     use solidcraft_engine::{Sel, Session};
-    use solidcraft_values::Vec3;
     fn hole() -> (SolveApp, Dialog) {
         let mut app = SolveApp::new(Session::default(), Services::default());
         app.run("solid.box", json!({"length":20,"width":20,"height":10,"body_name":"Plate"})).unwrap();

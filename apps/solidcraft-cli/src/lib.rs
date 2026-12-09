@@ -290,9 +290,9 @@ pub fn run() -> ExitCode {
         args.remove(0);
     }
     logger::init(&mut args);
-    // SCX-MERGE: main's leading `--kernel NAME`, `--kernel-route SPEC` and `--kernel-fallback
-    // solidcore|refuse` flags (its router's held_kernel::install_with / fallback_of) are not ported;
-    // the kernel comes from SOLIDCRAFT_KERNEL alone (install_kernel).
+    // The kernel comes from SOLIDCRAFT_KERNEL alone (install_kernel). There are no `--kernel`,
+    // `--kernel-route` or `--kernel-fallback` flags: the router runs one kernel for every
+    // operation and never falls back.
     // Each design's work runs with its own "Certify geometry", as in the app; the kernel rig's
     // cases always certify unless `--certify=off` asks (`kernel_cases::run`).
     if args.first().map(String::as_str) != Some("kernel-cases") {

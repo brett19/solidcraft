@@ -8,6 +8,9 @@ mod optical_components;
 #[path = "../src/wavefront/retained_separation.rs"]
 #[allow(dead_code)]
 mod retained_separation;
+#[path = "../src/wavefront/retained_triangle.rs"]
+#[allow(dead_code)]
+mod retained_triangle;
 mod core {
     pub(super) type V3 = [f32; 3];
 }

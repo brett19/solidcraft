@@ -974,7 +974,7 @@ mod tests {
     #[test]
     fn a_fillet_weld_between_two_parts_is_its_triangle_along_each_corner_and_leaves_both() {
         let (web, base) = web_and_base();
-        let before = (web.record().clone(), base.record().clone());
+        let before = (solidcraft_kernel::encode_native_body(&web).unwrap(), solidcraft_kernel::encode_native_body(&base).unwrap());
         let leg = 6.0;
         let one = 0.5 * leg * leg * 100.0;
         let left = FilletPick::Faces([[45.0, 50.0, 30.0], [30.0, 50.0, 10.0]]);
@@ -990,7 +990,7 @@ mod tests {
             close(got.body.volume_at(1e-9).unwrap(), want, &format!("{picks:?} {size:?}"));
             assert!(got.notices.is_empty(), "{:?}", got.notices);
         }
-        assert!(web.record() == &before.0 && base.record() == &before.1, "a part changed");
+        assert!(solidcraft_kernel::encode_native_body(&web).unwrap() == before.0 && solidcraft_kernel::encode_native_body(&base).unwrap() == before.1, "a part changed");
     }
 
     /// Between two parts, unequal legs run their first leg along the first face picked: legs 3 and 6
@@ -1051,7 +1051,7 @@ mod tests {
     fn a_fillet_weld_past_a_part_s_end_stops_there_with_a_notice() {
         let web = box_solid(Vec3::new(45.0, -20.0, 10.0), Vec3::new(55.0, 120.0, 60.0)).unwrap();
         let base = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 10.0)).unwrap();
-        let before = (web.record().clone(), base.record().clone());
+        let before = (solidcraft_kernel::encode_native_body(&web).unwrap(), solidcraft_kernel::encode_native_body(&base).unwrap());
         let mut w = weld(&web, vec![FilletPick::Faces([[45.0, 50.0, 30.0], [30.0, 50.0, 10.0]])], FilletSize::Legs([6.0, 6.0]), FilletFace::Flat);
         w.others = vec![&base];
         let got = fillet_weld(&w).unwrap();
@@ -1063,7 +1063,7 @@ mod tests {
             "{:?}",
             got.notices
         );
-        assert!(web.record() == &before.0 && base.record() == &before.1, "a part changed");
+        assert!(solidcraft_kernel::encode_native_body(&web).unwrap() == before.0 && solidcraft_kernel::encode_native_body(&base).unwrap() == before.1, "a part changed");
         // spans that stop short of both ends the base cuts: no notice
         w.spans = vec![[0.25, 0.75]];
         let got = fillet_weld(&w).unwrap();
@@ -1081,14 +1081,14 @@ mod tests {
     fn a_fillet_weld_round_a_rod_on_a_plate_follows_its_foot() {
         let rod = solidcraft_kernel::cylinder(Vec3::new(50.0, 50.0, 10.0), Vec3::new(0.0, 0.0, 1.0), 15.0, 50.0).unwrap();
         let plate = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 10.0)).unwrap();
-        let before = (rod.record().clone(), plate.record().clone());
+        let before = (solidcraft_kernel::encode_native_body(&rod).unwrap(), solidcraft_kernel::encode_native_body(&plate).unwrap());
         let mut w = weld(&rod, vec![FilletPick::Faces([[65.0, 50.0, 35.0], [30.0, 50.0, 10.0]])], FilletSize::Legs([6.0, 6.0]), FilletFace::Flat);
         w.others = vec![&plate];
         let got = fillet_weld(&w).unwrap();
         let pappus = 18.0 * std::f64::consts::TAU * 17.0;
         let v = got.body.volume_at(1e-9).unwrap();
         assert!((v - pappus).abs() <= 1e-3 * pappus, "{v} against {pappus}");
-        assert!(rod.record() == &before.0 && plate.record() == &before.1, "a part changed");
+        assert!(solidcraft_kernel::encode_native_body(&rod).unwrap() == before.0 && solidcraft_kernel::encode_native_body(&plate).unwrap() == before.1, "a part changed");
     }
 
     /// How far a plate leans over its base in [`leaning`] (degrees), T207's very sharp angle; its
@@ -1157,7 +1157,7 @@ mod tests {
     #[test]
     fn fillet_welds_at_20_and_160_degrees_between_parts_build_with_the_angle_notice() {
         let (plate, base) = leaning();
-        let before = (plate.record().clone(), base.record().clone());
+        let before = (solidcraft_kernel::encode_native_body(&plate).unwrap(), solidcraft_kernel::encode_native_body(&base).unwrap());
         for (degrees, _, side, on_base) in leaning_joints() {
             let t = degrees.to_radians();
             for (size, area) in [
@@ -1179,7 +1179,7 @@ mod tests {
                 );
             }
         }
-        assert!(plate.record() == &before.0 && base.record() == &before.1, "a part changed");
+        assert!(solidcraft_kernel::encode_native_body(&plate).unwrap() == before.0 && solidcraft_kernel::encode_native_body(&base).unwrap() == before.1, "a part changed");
     }
 
     /// T207: the leaning plate and its base as one part, each foot edge picked alone: the bead in

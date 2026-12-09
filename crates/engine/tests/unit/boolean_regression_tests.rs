@@ -2909,21 +2909,13 @@ fn fuzz_seed_141_sphere_cut_curve_goes_round_once() {
     let rim = 2.0 * std::f64::consts::PI * 22.5;
     assert!(lap.length > 50.0 && lap.length < rim, "the closed edge must go round once: {} long", lap.length);
     let exact = b.body.edge_exact(lap.index).expect("the closed edge has a curve");
-    // the parameter range of the curve the edge's interval is in, and its point count
-    fn range(c: &solidcraft_kernel::api::record::brep::Curve) -> Option<(f64, f64, usize)> { // SCX-MERGE: Body::edge_exact gives scx_curve::Curve, not a record edge with parameters()/interval; knot range and point count need scx's NURBS accessors
-        use solidcraft_kernel::api::record::brep::Curve;
-        match c {
-            Curve::Spline { knots, points } => Some((*knots.first()?, *knots.last()?, points.len())),
-            Curve::RationalSpline { knots, homogeneous } => Some((*knots.first()?, *knots.last()?, homogeneous.len())),
-            Curve::Polyline { points } => Some((0.0, points.len().checked_sub(1)? as f64, points.len())),
-            Curve::SurfaceIntersection { leader, .. } => range(leader),
-            Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } => None,
-        }
-    }
-    let Some((c0, c1, count)) = range(exact.parameters()) else {
-        panic!("the sphere's curve on the wall is a traced curve: {:?}", exact.curve);
+    // the parameter range of the curve the edge's interval is in, and its point count: a
+    // traced curve is a NURBS curve, its range its knots' domain
+    let (curve, [t0, t1]) = exact;
+    let scx_curve::Curve::Nurbs(n) = &curve else {
+        panic!("the sphere's curve on the wall is a traced curve: {curve:?}");
     };
-    let [t0, t1] = exact.interval;
+    let (c0, c1, count) = (n.domain().min(), n.domain().max(), n.points().len());
     let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + t1.abs());
     assert!(near(c0, t0) && near(c1, t1), "the curve must end where the closed edge does: curve {c0}..{c1}, edge {t0}..{t1}, {count} points");
 }

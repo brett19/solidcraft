@@ -350,7 +350,6 @@ fn design_with_sheet_sketches() -> Document {
     use solidcraft_values::Vec2;
     use solidcraft_doc::drawing::{Owner, SheetSketch, Units};
     use solidcraft_doc::sketch::{ConstraintKind, PointExprs, Sketch};
-    use solidcraft_values::Vec2;
 
     let mut doc = plate();
     let mut ids = IdSource::seeded(7082);

@@ -530,7 +530,6 @@ mod tests {
     use solidcraft_engine::Sel;
     use solidcraft_engine::doc::{apply_point, joints};
     use solidcraft_engine::geom::prelude::*;
-    use solidcraft_values::Vec3;
 
     use crate::scenario::Harness;
     use crate::test_support::play;

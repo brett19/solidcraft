@@ -11,7 +11,6 @@ use serde_json::json;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::FeatureKind;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::dialogs::Kind;
 use crate::scenario::Harness;

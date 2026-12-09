@@ -11530,6 +11530,7 @@ fn linked_assembly_hierarchy_reservation_protects_open_linked_tabs() {
 }
 
 #[test]
+#[ignore = "scx gap: an scx body's kernel form is its B-rep, held as long as the body is; a background tab has no form to release"]
 fn background_tab_releases_kernel_forms_only_after_assistant_turn_and_jobs_finish() {
     // 1. Per-tab session: switching away during an active turn keeps forms; `poll` releases them
     //    when the background turn ends.

@@ -24,6 +24,13 @@ fn recent_step_lookups_survive_more_than_four_live_imports() {
             system: String::new(),
             preprocessor: String::new(),
             description: String::new(),
+            author: String::new(),
+            organization: String::new(),
+            authors: Vec::new(),
+            organizations: Vec::new(),
+            file_name: String::new(),
+            time_stamp: String::new(),
+            authorization: String::new(),
         })
     };
     let mut cache = Vec::new();

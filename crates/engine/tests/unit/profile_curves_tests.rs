@@ -659,7 +659,7 @@ fn twin_regions_picked_by_a_mixed_list_follow_a_change_of_the_regions() {
         let first = {
             let st = s.model.state();
             let profiles = &st.sketch(id).unwrap().profiles;
-            solidcraft_sketch::profile_at_point(profiles, solidcraft_kernel::api::record::Vec2::new(TWIN_PICKS[0][0], TWIN_PICKS[0][1])).unwrap()
+            solidcraft_sketch::profile_at_point(profiles, solidcraft_values::Vec2::new(TWIN_PICKS[0][0], TWIN_PICKS[0][1])).unwrap()
         };
         let profiles = json!([first, {"point": TWIN_PICKS[1]}, {"point": TWIN_PICKS[2]}, {"point": TWIN_PICKS[3]}, {"point": ELLIPSE_PICK}]);
         run(&mut s, "solid.extrude", json!({"sketch": "s", "profiles": profiles, "distance": 2, "name": "E"}));

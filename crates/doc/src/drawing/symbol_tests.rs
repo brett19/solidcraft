@@ -5,7 +5,6 @@ use std::sync::Arc;
 use solidcraft_values::Vec2;
 use serde_json::{Value, json};
 use solidcraft_geom::drawing_sheet::{self, Orientation, PaperSize};
-use solidcraft_values::Vec2;
 
 use super::*;
 use crate::format::{DRAWING, MAX_REAL};

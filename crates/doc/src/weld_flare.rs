@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn a_rod_lying_on_a_plate_gets_a_flush_flare_bevel_on_the_side_picked() {
         let (rod, plate) = rod_and_plate(0.0, 60.0);
-        let before = (rod.record().clone(), plate.record().clone());
+        let before = (solidcraft_kernel::encode_native_body(&rod).unwrap(), solidcraft_kernel::encode_native_body(&plate).unwrap());
         let want = 25.0 * (1.0 - std::f64::consts::FRAC_PI_4) * 80.0;
         for (at, ys) in [(PLUS_Y, [30.0, 35.0]), (MINUS_Y, [25.0, 30.0])] {
             let bead = rod_on_plate(&rod, at, &plate, ON_PLATE, &FLUSH).unwrap();
@@ -387,7 +387,7 @@ mod tests {
             assert!((b.min.z - 10.0).abs() < 1e-6 && (b.max.z - 15.0).abs() < 1e-6, "{b:?}");
             assert!((b.min.y - ys[0]).abs() < 1e-6 && (b.max.y - ys[1]).abs() < 1e-6, "{at:?}: {b:?}");
         }
-        assert!(rod.record() == &before.0 && plate.record() == &before.1, "a part changed");
+        assert!(solidcraft_kernel::encode_native_body(&rod).unwrap() == before.0 && solidcraft_kernel::encode_native_body(&plate).unwrap() == before.1, "a part changed");
     }
 
     /// A rod lifted 1 mm off the plate, a plate too narrow for the toe (it ends at y = 33, the

@@ -4,6 +4,9 @@
 //! [`crate::step_export_bodies_with_pmi`] refuses any that are not empty.
 
 #![allow(missing_docs)]
+// The STEP words and entity rules below are what a PMI writer will use; nothing writes PMI on
+// scx yet (Gap::StepPmi).
+#![allow(dead_code)]
 
 
 /// A face the export wrote: input body index and the body's record face index.

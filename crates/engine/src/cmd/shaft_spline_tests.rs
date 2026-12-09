@@ -20,7 +20,6 @@ use solidcraft_doc::shaft_spline::{
     OutlinePiece as Piece, SplineForm, SplineMaster, SplineNumbers, SplinePlan, ToothOutline as Outline, bezier_pieces, plan,
 };
 use solidcraft_kernel::PointClass;
-use solidcraft_values::Vec3;
 
 use super::{SplinePart, shaft_spline_preview};
 use crate::{EngineError, Session};

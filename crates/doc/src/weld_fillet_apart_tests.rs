@@ -189,18 +189,18 @@ fn a_tab_through_a_slot_is_welded_round_on_top_in_one_piece() {
     // top are one ring wrapped round the tab's corners; the parts unchanged.
     for c in [0.0, 0.3] {
         let p = tab_in_slot(c);
-        let (ra, rb) = (p[0].record().clone(), p[1].record().clone());
+        let (ra, rb) = (solidcraft_kernel::encode_native_body(&p[0]).unwrap(), solidcraft_kernel::encode_native_body(&p[1]).unwrap());
         let top: Vec<FoundJoint> =
             find_joints([&p[0], &p[1]], DEFAULT_REACH_MM).unwrap().into_iter().filter(|j| j.path.iter().all(|q| q[2].abs() < 1e-6)).collect();
         assert_eq!(top.len(), 4, "clearance {c}: {top:?}");
         let w = fillet_weld_between_joints([&p[0], &p[1]], &top, 2.5, &flat(), &iso(), Level::C).unwrap();
         let v = validity(&w.body);
-        assert!(v.record.is_ok() && matches!(v.smlib, Some(SmlibCheck::Valid)), "clearance {c}: {v:?}");
+        assert!(v.ok(), "clearance {c}: {v:?}");
         let got = w.body.volume_at(1e-9).unwrap();
         assert!((got - RING).abs() <= 1e-6 * RING, "clearance {c}: volume {got} against {RING}");
         assert_eq!(w.body.lumps().unwrap().len(), 1, "clearance {c}: one piece");
         assert!(w.notices.is_empty(), "clearance {c}: {:?}", w.notices);
-        assert_eq!((p[0].record(), p[1].record()), (&ra, &rb), "clearance {c}: a part changed");
+        assert_eq!((solidcraft_kernel::encode_native_body(&p[0]).unwrap(), solidcraft_kernel::encode_native_body(&p[1]).unwrap()), (ra, rb), "clearance {c}: a part changed");
     }
     // one joint alone is the bead fillet_weld_between builds
     let p = tab_in_slot(0.3);

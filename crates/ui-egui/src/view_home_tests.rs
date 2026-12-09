@@ -4,7 +4,6 @@ use solidcraft_values::Vec3;
 use serde_json::json;
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 use solidcraft_viewport::StandardView;
 
 /// A block drawn at the origin and extruded, then moved 500 mm along X: its sketch stays at the

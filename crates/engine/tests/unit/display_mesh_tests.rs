@@ -9,7 +9,6 @@ use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::Mesh;
 use solidcraft_kernel::{DISPLAY_ANGLE, FaceSurface, face_surface};
-use solidcraft_values::Vec3;
 
 use crate::Session;
 

@@ -4,7 +4,6 @@ use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use super::tests::{occ, run};
 use crate::Session;

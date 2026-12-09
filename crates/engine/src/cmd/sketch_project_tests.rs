@@ -5130,33 +5130,33 @@ fn a_sketch_on_a_filleted_spline_walls_top_face_gets_the_rim_as_one_spline() {
 /// sketch's spline, drawn as 200000 chords) to within a tenth of the round's tolerance.
 #[test]
 fn a_filleted_spline_walls_rim_is_the_profiles_offset_as_one_compact_spline() {
-    use solidcraft_kernel::api::eval::CurveEval as _; // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-    use solidcraft_values::brep::Curve as RecCurve; // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
     let mut s = Session::default();
     filleted_spline_blob(&mut s);
     let st = s.model.state();
-    let body = st.bodies.iter().find(|b| b.name == "Blob").unwrap();
-    let record = body.body.record(); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-    let at_height =
-        |e: &solidcraft_values::brep::Edge, z: f64| e.vertices.iter().all(|v| (record.vertices[*v as usize].point[2] - z).abs() < 1e-6); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-    let spline_points = |e: &solidcraft_values::brep::Edge| match &e.curve { // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-        RecCurve::Spline { points, .. } => Some(points.len()),
-        RecCurve::RationalSpline { homogeneous, .. } => Some(homogeneous.len()),
+    let body = &st.bodies.iter().find(|b| b.name == "Blob").unwrap().body;
+    let topology = body.topology();
+    let at_height = |e: usize, z: f64| topology.edge_vertices(e).is_some_and(|vs| vs.iter().all(|v| (body.vertex_point(*v as usize).unwrap().z - z).abs() < 1e-6));
+    // An edge on a NURBS curve: the curve, its interval and how many control points it holds.
+    let spline = |e: usize| match body.edge_exact(e) {
+        Some((scx_curve::Curve::Nurbs(n), interval)) => {
+            let count = n.points().len();
+            Some((scx_curve::Curve::Nurbs(n), interval, count))
+        }
         _ => None,
     };
-    let rim = record.edges.iter().find(|e| at_height(e, 10.0) && spline_points(e).is_some()).unwrap();
-    let base = record.edges.iter().find(|e| at_height(e, 0.0) && spline_points(e).is_some()).unwrap();
-    let rim_points = spline_points(rim).unwrap();
+    let find = |z: f64| (0..body.edge_count()).find(|&e| at_height(e, z) && spline(e).is_some()).and_then(spline).unwrap();
+    let (rim_curve, [r0, r1], rim_points) = find(10.0);
+    let (base_curve, [b0, b1], _) = find(0.0);
     // at least three times fewer than the traced rail's 536
     assert!(rim_points < 536 / 3, "the rim holds {rim_points} control points");
-    let eval = |e: &solidcraft_values::brep::Edge| solidcraft_kernel::record_curve(e.parameters()).unwrap(); // SCX-MERGE: body edge records (vertices, spline control points, record_curve) have no scx equivalent here
-    let (rim_curve, base_curve) = (eval(rim), eval(base));
-    let [b0, b1] = base.interval;
-    let line: Vec<_> = (0..=200_000).map(|i| base_curve.point(b0 + (b1 - b0) * f64::from(i) / 200_000.0).unwrap()).collect();
-    let [r0, r1] = rim.interval;
+    let at = |c: &scx_curve::Curve, t: f64| {
+        let p = c.point(t);
+        solidcraft_values::Vec3::new(p.x, p.y, p.z)
+    };
+    let line: Vec<_> = (0..=200_000).map(|i| at(&base_curve, b0 + (b1 - b0) * f64::from(i) / 200_000.0)).collect();
     let mut worst = 0.0_f64;
     for i in 0..=400 {
-        let p = rim_curve.point(r0 + (r1 - r0) * f64::from(i) / 400.0).unwrap();
+        let p = at(&rim_curve, r0 + (r1 - r0) * f64::from(i) / 400.0);
         let mut flat = p;
         flat.z = 0.0;
         let d = line

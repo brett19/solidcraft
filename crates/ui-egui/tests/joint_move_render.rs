@@ -9,7 +9,6 @@ use solidcraft_ui_egui::{
     scenario::{self, Harness},
     viewport,
 };
-use solidcraft_values::Vec3;
 use std::collections::HashMap;
 
 fn bearing(kind: &str) -> (Harness, u64) {

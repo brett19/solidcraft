@@ -205,7 +205,8 @@ pub struct ModelBody {
 }
 
 /// Show a face only when it resolves exactly on the original body, not the refused result.
-// SCX-MERGE: scx's KernelError has no GrazingCut (SMLib's near-tangent cut refusal), so main's naming of the grazed face, and its grazing_cut_face_tests, have nothing to name yet
+// scx's KernelError has no GrazingCut (SMLib's near-tangent cut refusal): an scx refusal names
+// no grazed face, so there is nothing to name and the error passes through as it is.
 fn name_grazing_cut_face<'a>(error: kernel::KernelError, _inputs: impl IntoIterator<Item = &'a ModelBody>) -> kernel::KernelError {
     error
 }

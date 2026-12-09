@@ -283,7 +283,7 @@ fn breaking_an_offset_keeps_a_mixed_list_that_picks_its_loop() {
     let (mut session, sketch, _, association) = rounded_offset(2.);
     let inner = solidcraft_sketch::profile_at_point(
         &session.model.state().sketch(sketch).unwrap().profiles,
-        solidcraft_kernel::api::record::Vec2::new(0., 0.),
+        solidcraft_values::Vec2::new(0., 0.),
     )
     .unwrap();
     let extrusion = run(&mut session, "solid.extrude", json!({"sketch":sketch,"profiles":[inner, {"point": [38.3, 0]}],"distance":2,"name":"Mixed"}))

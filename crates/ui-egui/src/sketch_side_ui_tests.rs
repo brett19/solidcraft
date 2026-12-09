@@ -6,7 +6,6 @@ use solidcraft_values::{Plane, Vec3};
 use serde_json::json;
 use solidcraft_engine::doc::{FeatureKind, PlaneRef};
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::{Plane, Vec3};
 
 fn sketch_from(yaw: f64, pitch: f64, name: &str) -> (Harness, Vec3, Plane) {
     let mut h = Harness::new();

@@ -19,6 +19,20 @@ mod planar_sources;
 #[path = "shell_groups.rs"]
 pub(crate) mod shell_groups;
 
+/// A body's kernel form ([`Body::kernel_forms`]) without the body: it keeps neither. An exact
+/// body's form is its scx B-rep, shared by the body's clones.
+#[derive(Clone, Debug)]
+pub struct KernelForms {
+    held: Option<std::sync::Weak<dyn HeldBody>>,
+}
+
+impl KernelForms {
+    /// Whether the form is gone: no body keeps it any more (always, for a mesh body's).
+    pub fn gone(&self) -> bool {
+        self.held.as_ref().is_none_or(|w| w.strong_count() == 0)
+    }
+}
+
 /// A solid or sheet body as its kernel holds it, or a mesh body (triangles only, like an imported
 /// 3MF or STL: it renders, measures and exports, but B-rep features cannot use it). Cheap to
 /// clone; never mutated in place.
@@ -1656,6 +1670,26 @@ impl Body {
         out.history = Some(self.kept_identity());
         out.display_of = display_of;
         Some(out)
+    }
+
+    /// The body's kernel form without the body ([`KernelForms`]): what tells, later, whether
+    /// anything still keeps the body.
+    pub fn kernel_forms(&self) -> KernelForms {
+        KernelForms { held: self.held.as_ref().map(std::sync::Arc::downgrade) }
+    }
+
+    /// For tests: whether the body keeps a kernel form now. An exact body's form is its scx B-rep,
+    /// held for as long as the body is and never let go apart from it; a mesh body has none.
+    #[doc(hidden)]
+    pub fn holds_kernel_form(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// For tests: whether this body is a placed copy whose moved B-rep is still to be made. scx
+    /// moves a placed body when it is placed, so never.
+    #[doc(hidden)]
+    pub fn has_pending_lazy_record(&self) -> bool {
+        false
     }
 
     /// Identity of the solid: clones of a body (and bodies a feature passed through unchanged)

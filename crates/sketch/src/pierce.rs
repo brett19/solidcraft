@@ -150,7 +150,6 @@ mod tests {
     use super::{pierce_point, pierce_point_world, pierce_points, pierce_points_world};
     use solidcraft_values::{Plane, Vec2, Vec3};
     use solidcraft_geom::prelude::*;
-    use solidcraft_values::{Plane, Vec2, Vec3};
 
     fn v(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)

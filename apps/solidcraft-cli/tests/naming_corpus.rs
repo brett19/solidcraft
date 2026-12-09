@@ -438,7 +438,8 @@ fn kernel_report(results: &[(String, Result<(Build, Build), String>)]) -> Option
     // `NAMING_CORPUS_KERNEL_ROUTE=fillet=<name>`: only the operations the route names on the
     // kernel (`SOLIDCRAFT_KERNEL_ROUTE`), every other one on scx; several routes apart
     // (`fillet=<name>;boolean=<name>`) are a run each, all against this one scx build.
-    // SCX-MERGE: our held_kernel reads no SOLIDCRAFT_KERNEL_ROUTE (main's router routes); a route runs all on scx.
+    // The router reads no SOLIDCRAFT_KERNEL_ROUTE (it runs one kernel for every operation), so a
+    // route's run is the named kernel's whole run.
     let routes: Vec<Option<String>> = match std::env::var("NAMING_CORPUS_KERNEL_ROUTE") {
         Ok(spec) if !spec.trim().is_empty() => spec.split(';').map(str::trim).filter(|r| !r.is_empty()).map(|r| Some(r.to_owned())).collect(),
         _ => vec![None],

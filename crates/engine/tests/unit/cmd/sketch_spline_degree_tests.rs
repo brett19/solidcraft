@@ -5,7 +5,6 @@ use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::MeshGeom;
 use solidcraft_sketch::{CurveKind, Sketch};
-use solidcraft_values::Vec2;
 
 use crate::{EngineError, Session};
 

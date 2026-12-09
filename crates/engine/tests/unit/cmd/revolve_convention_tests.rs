@@ -6,7 +6,6 @@ use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::{Document, FeatureKind, RevolveConvention};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::Vec3;
 use std::f64::consts::{FRAC_PI_2, PI, SQRT_2};
 
 fn run(s: &mut Session, cmd: &str, p: Value) -> Value {

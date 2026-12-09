@@ -6036,7 +6036,7 @@ mod tests {
                             smooth_picks(body, &[m]).is_ok_and(|s| s.first() == Some(&true))
                         });
                         let radius = 0.5 * (inner + outer);
-                        let met = plane_meets_cylinder(&pf.mid, axis_point, axis, radius);
+                        let met = q.near().and_then(|near| plane_meets_cylinder(&pf.mid, axis_point, axis, radius, near));
                         let kind = match (&met, tangent) {
                             (_, true) => JointKind::Tangent,
                             // A circle joint needs a wall that goes all the way round: `whole` says
@@ -6064,7 +6064,7 @@ mod tests {
                         if let (JointKind::Circle { .. }, Some(m)) = (&kind, middle)
                             && round_face == round.sheet_face
                         {
-                            let distance = along_axis_to_plane(&pf.mid, array(m), axis).ok().flatten();
+                            let distance = q.near().and_then(|near| along_axis_to_plane(&pf.mid, array(m), axis, near)).ok().flatten();
                             let at = onto_cylinder(axis_point, axis, radius, array(m)).ok();
                             // One end per flat wall: two flat pairs sharing the face on this edge (a
                             // plate stepped underneath) each keep theirs, and the build carries the

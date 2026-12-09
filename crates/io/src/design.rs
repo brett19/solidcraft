@@ -3765,7 +3765,6 @@ mod tests {
             sheet: false,
             copy_of: None,
             mesh: None,
-            unchecked_faces: Vec::new(),
         };
         let tree = vec![solidcraft_kernel::StepNode {
             name: "block".into(),
@@ -4243,7 +4242,6 @@ mod tests {
     fn opening_adopts_the_model_with_a_large_point_clouds_properties() {
         use solidcraft_values::Vec3;
         use solidcraft_doc::point_cloud::{ColorBy, Colors, Column, Complex, Floats, On, PointCloud, Points};
-        use solidcraft_values::Vec3;
 
         let mut doc = Document::new("With a scan");
         doc.add_feature(FeatureKind::MeshImport { file: "reference.obj".into(), meshes: vec![mesh()] }, None).unwrap();
@@ -5232,7 +5230,6 @@ mod tests {
             sheet: false,
             copy_of: None,
             mesh: None,
-            unchecked_faces: Vec::new(),
         };
         let records = Arc::new(solidcraft_kernel::ImportRecords::new(vec![body], Vec::new(), Vec::new(), String::new()));
         let mut doc = document();
@@ -5355,7 +5352,6 @@ mod tests {
             mesh: None,
             copy_of: None,
             sheet: false,
-            unchecked_faces: Vec::new(),
         };
         solidcraft_kernel::ImportRecords::new(vec![tiny; count], Vec::new(), Vec::new(), system.into())
     }

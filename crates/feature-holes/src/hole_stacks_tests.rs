@@ -337,7 +337,11 @@ fn too_many_nearly_coaxial_holes_refuse() {
 
 /// Main's tests on hand-built records: the faces and rims each bore names, keyway pieces, the
 /// rim-circle extent.
-// SCX-MERGE: no record types on our side; these fixtures build `Brep` records by hand and call `bores` on them, which takes a View here. Needs a way to build a View from loose faces, or a port onto real bodies.
+///
+/// scx gap: they build B-rep records by hand, which the record-free design has no counterpart for
+/// (`bores` reads a body's view). Kept as they were and not compiled until they are ported onto
+/// real bodies or scx can build a body from loose faces.
+#[cfg(any())]
 mod records {
     use solidcraft_kernel::api::record::brep::{Brep, Curve, Curve2, Edge, Face, Frame, Loop, OrientedEdge, OrientedFace, Shell, Surface};
     use solidcraft_values::Vec3;
