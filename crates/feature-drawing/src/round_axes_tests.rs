@@ -1,21 +1,97 @@
+//! Test change: main built these bodies as solidcore records by hand; the scan now reads a
+//! [`RoundBody`], so the same bodies are built in a small stand-in for the record (faces on a
+//! cylinder frame, circle and straight edges, vertices) that answers it as the kernel does: a
+//! circle's semi-axes from its frame, its inside points at the quarters of its interval or, when it
+//! is held on a NURBS form, that form's control points. The bodies and expectations are main's.
 use super::*;
-use solidcraft_kernel_api::record::brep::{Curve2, Face, OrientedEdge, Vertex};
 
 const L: f64 = 80.0;
 const R: f64 = 10.0;
 
 /// A frame at `origin` whose axis is X.
+#[derive(Clone, Copy)]
+struct Frame {
+    origin: [f64; 3],
+    x_axis: [f64; 3],
+    y_axis: [f64; 3],
+}
+
 fn frame(origin: [f64; 3]) -> Frame {
     Frame { origin, x_axis: [0.0, 1.0, 0.0], y_axis: [0.0, 0.0, 1.0] }
 }
 
-fn edge(curve: Curve, interval: [f64; 2], vertices: [u32; 2]) -> Edge {
-    Edge { curve, nurbs: None, interval, vertices, tolerance: 1e-7, uses: Vec::new() }
+#[derive(Clone)]
+enum Curve {
+    Circle { frame: Frame, radius: f64 },
+    Line,
 }
 
-fn uses(edges: &[u32]) -> Loop {
-    let pcurve = Curve2::Spline { knots: Vec::new(), points: Vec::new() };
-    Loop::Edges { edges: edges.iter().map(|&edge| OrientedEdge { edge, forward: true, pcurve: pcurve.clone() }).collect() }
+#[derive(Clone)]
+struct Edge {
+    curve: Curve,
+    nurbs: Option<Vec<[f64; 3]>>,
+    interval: [f64; 2],
+    vertices: [u32; 2],
+}
+
+#[derive(Clone)]
+struct Face {
+    frame: Frame,
+    radius: f64,
+    loop_edges: Vec<u32>,
+}
+
+#[derive(Clone)]
+struct Brep {
+    tolerance: f64,
+    faces: Vec<Face>,
+    edges: Vec<Edge>,
+    vertices: Vec<[f64; 3]>,
+}
+
+impl RoundBody for Brep {
+    fn face_count(&self) -> usize {
+        self.faces.len()
+    }
+    fn tolerance(&self) -> f64 {
+        self.tolerance
+    }
+    fn round_axis(&self, face: usize) -> Option<(Vec3, Vec3)> {
+        let f = self.faces.get(face)?;
+        (f.radius.is_finite() && f.radius > 0.0)
+            .then(|| (Vec3::from(f.frame.origin), Vec3::from(f.frame.x_axis).cross(Vec3::from(f.frame.y_axis))))
+    }
+    fn edge_uses(&self, face: usize) -> Vec<(usize, usize)> {
+        let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
+        for e in self.faces.get(face).map(|f| f.loop_edges.as_slice()).unwrap_or_default() {
+            *uses.entry(*e as usize).or_insert(0) += 1;
+        }
+        uses.into_iter().collect()
+    }
+    fn edge(&self, edge: usize) -> Option<RoundEdge> {
+        let e = self.edges.get(edge)?;
+        let ends = e.vertices.iter().filter_map(|v| self.vertices.get(*v as usize)).map(|p| Vec3::from(*p)).collect();
+        let curve = match e.curve {
+            Curve::Circle { frame, radius } => {
+                let (c, x, y) = (Vec3::from(frame.origin), Vec3::from(frame.x_axis) * radius, Vec3::from(frame.y_axis) * radius);
+                let [t0, t1] = e.interval;
+                let inside = match &e.nurbs {
+                    Some(points) => points.iter().map(|p| Vec3::from(*p)).collect(),
+                    None if t0.is_finite() && t1.is_finite() => {
+                        (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| c + x * t.cos() + y * t.sin()).collect()
+                    }
+                    None => Vec::new(),
+                };
+                RimCurve::Conic { centre: c, semi: [x, y], circle: true, inside }
+            }
+            Curve::Line => RimCurve::Line,
+        };
+        Some(RoundEdge { ends, curve })
+    }
+}
+
+fn edge(curve: Curve, interval: [f64; 2], vertices: [u32; 2]) -> Edge {
+    Edge { curve, nurbs: None, interval, vertices }
 }
 
 /// A cylinder face of radius `r` on the X axis from `x0` to `x1`, `sweep` radians round from +Y,
@@ -23,28 +99,24 @@ fn uses(edges: &[u32]) -> Loop {
 fn add_round(b: &mut Brep, x0: f64, x1: f64, r: f64, sweep: f64) {
     let v = b.vertices.len() as u32;
     let e = b.edges.len() as u32;
-    let at = |x: f64, t: f64| Vertex { point: [x, r * t.cos(), r * t.sin()], tolerance: 1e-7 };
+    let at = |x: f64, t: f64| [x, r * t.cos(), r * t.sin()];
     let whole = sweep >= TAU;
     b.vertices.extend([at(x0, 0.0), at(x0, sweep), at(x1, 0.0), at(x1, sweep)]);
     let rim = |x: f64| Curve::Circle { frame: frame([x, 0.0, 0.0]), radius: r };
-    let line = |a: u32, c: u32| Curve::Line { start: b.vertices[a as usize].point, end: b.vertices[c as usize].point };
     let (low, high) = if whole { ([v, v], [v + 2, v + 2]) } else { ([v, v + 1], [v + 2, v + 3]) };
-    let mut edges =
-        vec![edge(rim(x0), [0.0, sweep.min(TAU)], low), edge(rim(x1), [0.0, sweep.min(TAU)], high), edge(line(v, v + 2), [0.0, 1.0], [v, v + 2])];
+    let mut edges = vec![edge(rim(x0), [0.0, sweep.min(TAU)], low), edge(rim(x1), [0.0, sweep.min(TAU)], high), edge(Curve::Line, [0.0, 1.0], [v, v + 2])];
     let loop_edges = if whole {
         vec![e, e + 2, e + 1, e + 2]
     } else {
-        edges.push(edge(line(v + 1, v + 3), [0.0, 1.0], [v + 1, v + 3]));
+        edges.push(edge(Curve::Line, [0.0, 1.0], [v + 1, v + 3]));
         vec![e, e + 3, e + 1, e + 2]
     };
     b.edges.append(&mut edges);
-    let surface = Surface::Cylinder { frame: frame([x0, 0.0, 0.0]), radius: r };
-    b.faces.push(Face { surface, nurbs: None, domain: [[0.0, sweep], [0.0, x1 - x0]], loops: vec![uses(&loop_edges)] });
+    b.faces.push(Face { frame: frame([x0, 0.0, 0.0]), radius: r, loop_edges });
 }
 
 fn round(sweep: f64) -> Brep {
-    let mut b =
-        Brep { version: 1, tolerance: 1e-7, regions: Vec::new(), shells: Vec::new(), faces: Vec::new(), edges: Vec::new(), vertices: Vec::new() };
+    let mut b = Brep { tolerance: 1e-7, faces: Vec::new(), edges: Vec::new(), vertices: Vec::new() };
     add_round(&mut b, 0.0, L, R, sweep);
     b
 }
@@ -101,10 +173,10 @@ fn coaxial_faces_share_one_axis() {
     let mut apart = round(TAU);
     add_round(&mut apart, 0.0, L, R, TAU);
     for v in apart.vertices.iter_mut().skip(4) {
-        v.point[2] += 40.0;
+        v[2] += 40.0;
     }
-    if let Some(Face { surface: Surface::Cylinder { frame, .. }, .. }) = apart.faces.get_mut(1) {
-        frame.origin[2] += 40.0;
+    if let Some(f) = apart.faces.get_mut(1) {
+        f.frame.origin[2] += 40.0;
     }
     assert_eq!(side_on_axes(&apart, FRONT).unwrap().len(), 2);
 }
@@ -115,7 +187,7 @@ fn a_rim_on_its_nurbs_form_is_read_by_its_control_points() {
     let mut b = round(1.5 * PI);
     let points = (0..=6).map(|k| f64::from(k) * 0.25 * PI).map(|t| [0.0, R * t.cos(), R * t.sin()]).collect();
     if let Some(e) = b.edges.get_mut(0) {
-        e.nurbs = Some(Curve::Spline { knots: Vec::new(), points });
+        e.nurbs = Some(points);
         e.interval = [f64::NAN, f64::NAN];
     }
     if let Some(e) = b.edges.get_mut(1) {
@@ -129,8 +201,8 @@ fn a_rim_on_its_nurbs_form_is_read_by_its_control_points() {
 #[test]
 fn hostile_records_never_panic() {
     let mut b = round(TAU);
-    if let Some(Face { surface: Surface::Cylinder { frame, .. }, .. }) = b.faces.get_mut(0) {
-        frame.origin[0] = f64::NAN;
+    if let Some(f) = b.faces.get_mut(0) {
+        f.frame.origin[0] = f64::NAN;
     }
     assert!(side_on_axes(&b, FRONT).unwrap().is_empty());
     for n in [Vec3::new(0.0, 0.0, 0.0), Vec3::new(f64::NAN, 1.0, 0.0), Vec3::new(f64::INFINITY, 0.0, 0.0)] {
@@ -138,7 +210,7 @@ fn hostile_records_never_panic() {
     }
     let mut huge = round(TAU);
     for v in &mut huge.vertices {
-        v.point = v.point.map(|c| c * 1e300);
+        *v = v.map(|c| c * 1e300);
     }
     huge.edges.iter_mut().for_each(|e| e.vertices = [99, 99]);
     let _ = side_on_axes(&huge, FRONT).unwrap();

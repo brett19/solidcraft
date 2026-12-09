@@ -214,17 +214,17 @@ pub struct LineCandidate {
 
 /// The centre lines of one placed body's round features (its cylinder and cone faces on one axis,
 /// more than half a turn round it) that the view through `basis` sees from the side, read from the
-/// body's record ([`solidcraft_feature_drawing::round_axes`]); arguments as [`circular_edges`]'s.
+/// body's exact surfaces and curves ([`solidcraft_feature_drawing::round_axes`]); arguments as
+/// [`circular_edges`]'s.
 /// A line whose rims have no name is still drawn and cannot be excluded.
 pub fn axis_lines(body: &ModelBody, path: &[u64], basis: &Plane) -> Result<Vec<LineCandidate>> {
     check_scan(body, path, basis)?;
-    // SCX-MERGE: round_axes::side_on_axes reads a solidcore record (Body::try_record); no record-free form of it on our side
-    let axes = solidcraft_feature_drawing::round_axes::side_on_axes(body.body.try_record()?, basis.normal())
+    let axes = solidcraft_feature_drawing::round_axes::side_on_axes(&KernelRounds(&body.body), basis.normal())
         .map_err(|e| DocError::Invalid(e.to_string()))?;
     if axes.is_empty() {
         return Ok(Vec::new());
     }
-    // The record's edge indices are the mesh's, as `circular_edges` reads them.
+    // The kernel's edge indices are the mesh's, as `circular_edges` reads them.
     let named = BodyEdges::new(body);
     let mut out = Vec::with_capacity(axes.len());
     for axis in axes {
@@ -241,6 +241,91 @@ pub fn axis_lines(body: &ModelBody, path: &[u64], basis: &Plane) -> Result<Vec<L
         out.push(LineCandidate { ends: axis.ends, indices, sources, exact });
     }
     Ok(out)
+}
+
+/// A body's faces and edges as the round-feature scan reads them, from the kernel's exact
+/// surfaces and curves.
+struct KernelRounds<'a>(&'a crate::kernel::Body);
+
+impl solidcraft_feature_drawing::round_axes::RoundBody for KernelRounds<'_> {
+    fn face_count(&self) -> usize {
+        self.0.topology().face_count()
+    }
+
+    fn tolerance(&self) -> f64 {
+        self.0.tolerance()
+    }
+
+    fn round_axis(&self, face: usize) -> Option<(Vec3, Vec3)> {
+        match crate::kernel::face_surface(self.0, face)? {
+            crate::kernel::FaceSurface::Cylinder { origin, axis, radius } if radius.is_finite() && radius > 0.0 => Some((origin, axis.vec())),
+            crate::kernel::FaceSurface::Cone { apex, axis, half_angle } if half_angle.is_finite() => Some((apex, axis.vec())),
+            _ => None,
+        }
+    }
+
+    fn edge_uses(&self, face: usize) -> Vec<(usize, usize)> {
+        let mut uses: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        for (edge, _) in self.0.topology().face_edge_loops(face).unwrap_or_default().into_iter().flatten() {
+            *uses.entry(edge as usize).or_insert(0) += 1;
+        }
+        uses.into_iter().collect()
+    }
+
+    fn edge(&self, edge: usize) -> Option<solidcraft_feature_drawing::round_axes::RoundEdge> {
+        use scx_curve::Curve;
+        use solidcraft_feature_drawing::round_axes::{RimCurve, RoundEdge};
+        let p3 = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+        let v3 = |v: scx_num::vector3d::Vec3| Vec3::new(v.x, v.y, v.z);
+        let ends = self.0.topology().edge_vertices(edge)?.iter().filter_map(|v| self.0.vertex_point(*v as usize)).collect();
+        let Some((curve, [t0, t1])) = self.0.edge_exact(edge) else { return Some(RoundEdge { ends, curve: RimCurve::Line }) };
+        // Points strictly inside the edge's arc: at its quarters, on the curve's own parameter.
+        let inside = |c: &Curve| -> Vec<Vec3> {
+            if !(t0.is_finite() && t1.is_finite()) {
+                return Vec::new();
+            }
+            (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| p3(c.point(t))).collect()
+        };
+        let curve = match &curve {
+            Curve::Line(_) => RimCurve::Line,
+            Curve::Circle(c) => {
+                let (f, r) = (c.frame(), c.radius().mm());
+                RimCurve::Conic { centre: p3(f.origin()), semi: [v3(f.x().as_vec()) * r, v3(f.y().as_vec()) * r], circle: true, inside: inside(&curve) }
+            }
+            Curve::Ellipse(e) => {
+                let f = e.frame();
+                let semi = [v3(f.x().as_vec()) * e.semi_x().mm(), v3(f.y().as_vec()) * e.semi_y().mm()];
+                RimCurve::Conic { centre: p3(f.origin()), semi, circle: false, inside: inside(&curve) }
+            }
+            Curve::Nurbs(n) => {
+                // The control points (a rational curve's with a positive weight) hold the curve.
+                let weights = n.weights();
+                let points = n
+                    .points()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| weights.is_none_or(|w| w.get(*i).is_some_and(|w| w.is_finite() && *w > 0.0)))
+                    .map(|(_, p)| Vec3::new(p[0], p[1], p[2]))
+                    .collect();
+                RimCurve::Hull { points, pad: 0.0 }
+            }
+            // A parabola's or a hyperbola's arc lies in the triangle of its ends and where their
+            // tangents meet (its rational quadratic form's control points).
+            other => {
+                let (a, b) = (other.jet::<1>(t0, scx_nurbs::Approach::Above), other.jet::<1>(t1, scx_nurbs::Approach::Below));
+                let (p0, p2, d0, d1) = (p3(a.point), p3(b.point), v3(a.d[0]), v3(b.d[0]));
+                let w = p0 - p2;
+                let (aa, bb, cc, dd, ee) = (d0.dot(d0), d0.dot(d1), d1.dot(d1), d0.dot(w), d1.dot(w));
+                let denom = aa * cc - bb * bb;
+                let mut points = vec![p0, p2];
+                if denom.is_finite() && denom > 1e-12 * aa * cc {
+                    points.push(p0 + d0 * ((bb * ee - cc * dd) / denom));
+                }
+                RimCurve::Hull { points, pad: 0.0 }
+            }
+        };
+        Some(RoundEdge { ends, curve })
+    }
 }
 
 /// Maximum circular edges accepted by one grouping operation. Grouping performs pairwise

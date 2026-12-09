@@ -1,14 +1,14 @@
 //! The axes of a body's round features that a view sees from the side, for its automatic centre
 //! lines (#27227). A round feature is the body's cylinder and cone faces on one axis line (a stepped
 //! shaft, a counterbored hole, a chamfered pin) that together go more than half a turn round it, so
-//! a fillet's quarter round, a bend or a slot's end has none. Read from the body record's analytic
-//! labels and its edges' own curves, so no mesh decides it. The caller names the rims and draws.
+//! a fillet's quarter round, a bend or a slot's end has none. Read from the body's exact surfaces
+//! and its edges' own curves ([`RoundBody`], which the caller answers from the kernel), so no mesh
+//! decides it. The caller names the rims and draws.
 
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 use solidcraft_values::Vec3;
-use solidcraft_kernel_api::record::brep::{Brep, Curve, Edge, Frame, Loop, Surface};
 use solidcraft_math::prelude::*;
 
 /// The most faces a body may have to be scanned (hole stacks' bound).
@@ -28,9 +28,9 @@ const OVER_HALF: f64 = 1e-6;
 /// One round feature's axis.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoundAxis {
-    /// The axis from the faces' lowest reach along it to their highest, in the record's frame.
+    /// The axis from the faces' lowest reach along it to their highest, in the body's frame.
     pub ends: [Vec3; 2],
-    /// The record's faces on the axis, ascending.
+    /// The body's faces on the axis, ascending.
     pub faces: Vec<usize>,
     /// Their edges that are circles round the axis, ascending: the rims a side view sees edge-on.
     pub rims: Vec<usize>,
@@ -41,28 +41,61 @@ pub struct RoundAxis {
 #[error("automatic centre lines: {0}")]
 pub struct Refused(pub &'static str);
 
-/// The round features of `record` whose axes a view looking along `view_normal` sees from the
+/// What the scan reads of one edge's curve.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RimCurve {
+    /// A circle (`circle`) or an ellipse at `centre` with the semi-axis vectors `semi` (the
+    /// curve is `centre + semi[0] cos t + semi[1] sin t`), and points on the edge strictly inside
+    /// its arc, so the angle it covers round an axis is known.
+    Conic { centre: Vec3, semi: [Vec3; 2], circle: bool, inside: Vec<Vec3> },
+    /// A curve held within the hull of `points` (a spline's control points), its points within
+    /// `pad` of that hull.
+    Hull { points: Vec<Vec3>, pad: f64 },
+    /// A straight edge: its ends are its vertices.
+    Line,
+}
+
+/// One edge as the scan reads it: its vertices' points and its curve.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoundEdge {
+    pub ends: Vec<Vec3>,
+    pub curve: RimCurve,
+}
+
+/// The body the scan reads, by face and edge index (the kernel's order, which is the display
+/// mesh's).
+pub trait RoundBody {
+    /// How many faces the body has.
+    fn face_count(&self) -> usize;
+    /// The body's tolerance (mm); a value that is not positive and finite reads as none.
+    fn tolerance(&self) -> f64;
+    /// A cylinder or cone face's axis: a point on it and its direction. `None` for a face of
+    /// another kind, or one whose surface is not finite.
+    fn round_axis(&self, face: usize) -> Option<(Vec3, Vec3)>;
+    /// The edges the face's loops use, each with how many times they use it (a seam twice).
+    fn edge_uses(&self, face: usize) -> Vec<(usize, usize)>;
+    /// An edge, `None` past the body's edges.
+    fn edge(&self, edge: usize) -> Option<RoundEdge>;
+}
+
+/// The round features of `body` whose axes a view looking along `view_normal` sees from the
 /// side, in the order of their first faces. A face whose surface or curves are not finite is left
 /// out; the bounds above are refused.
 ///
 /// The ends are exact where the faces end on circles square to the axis or on straight sides, and
 /// a bound (the control points' hull) where they end on a spline.
-pub fn side_on_axes(record: &Brep, view_normal: Vec3) -> Result<Vec<RoundAxis>, Refused> {
-    if record.faces.len() > MAX_FACES {
+pub fn side_on_axes(body: &impl RoundBody, view_normal: Vec3) -> Result<Vec<RoundAxis>, Refused> {
+    if body.face_count() > MAX_FACES {
         return Err(Refused("a body of more than 20000 faces"));
     }
     let normal = view_normal.normalized().filter(|n| n.is_finite()).ok_or(Refused("the view's direction is zero or not finite"))?;
-    let tol = if record.tolerance.is_finite() && record.tolerance > 0.0 { record.tolerance.clamp(1e-9, 1e-3) * 10.0 } else { 1e-5 };
+    let tolerance = body.tolerance();
+    let tol = if tolerance.is_finite() && tolerance > 0.0 { tolerance.clamp(1e-9, 1e-3) * 10.0 } else { 1e-5 };
     let mut rounds = 0;
-    // Each axis line: a point on it, its unit direction, and its faces in record order.
+    // Each axis line: a point on it, its unit direction, and its faces in face order.
     let mut groups: Vec<(Vec3, Vec3, Vec<usize>)> = Vec::new();
-    for (face, f) in record.faces.iter().enumerate() {
-        let frame = match &f.surface {
-            Surface::Cylinder { frame, radius } if radius.is_finite() && *radius > 0.0 => frame,
-            Surface::Cone { frame, radius_at_origin, half_angle } if radius_at_origin.is_finite() && half_angle.is_finite() => frame,
-            _ => continue,
-        };
-        let Some((point, axis)) = axis_of(frame) else { continue };
+    for face in 0..body.face_count() {
+        let Some((point, axis)) = body.round_axis(face).and_then(|(p, a)| axis_of(p, a)) else { continue };
         rounds += 1;
         if rounds > MAX_ROUND_FACES {
             return Err(Refused("a body of more than 4096 cylinder and cone faces"));
@@ -76,7 +109,7 @@ pub fn side_on_axes(record: &Brep, view_normal: Vec3) -> Result<Vec<RoundAxis>, 
     let mut out = Vec::new();
     for (point, axis, faces) in groups {
         if axis.dot(normal).abs() <= EDGE_ON
-            && let Some(found) = reach(record, point, axis, faces, tol, &mut budget)?
+            && let Some(found) = reach(body, point, axis, faces, tol, &mut budget)?
         {
             out.push(found);
         }
@@ -84,10 +117,9 @@ pub fn side_on_axes(record: &Brep, view_normal: Vec3) -> Result<Vec<RoundAxis>, 
     Ok(out)
 }
 
-/// A frame's axis: its origin and its unit z, when both are finite.
-fn axis_of(frame: &Frame) -> Option<(Vec3, Vec3)> {
-    let point = Vec3::from(frame.origin);
-    let axis = Vec3::from(frame.x_axis).cross(Vec3::from(frame.y_axis)).normalized()?;
+/// An axis: its point and its direction made unit, when both are finite.
+fn axis_of(point: Vec3, direction: Vec3) -> Option<(Vec3, Vec3)> {
+    let axis = direction.normalized()?;
     (point.is_finite() && axis.is_finite()).then_some((point, axis))
 }
 
@@ -99,62 +131,44 @@ fn off_line(p: Vec3, q: Vec3, axis: Vec3) -> f64 {
 
 /// The round feature `faces` make on the axis through `point` along `axis`: none when together
 /// they go no more than half a turn round it, or reach no length along it.
-fn reach(record: &Brep, point: Vec3, axis: Vec3, faces: Vec<usize>, tol: f64, budget: &mut usize) -> Result<Option<RoundAxis>, Refused> {
+fn reach(body: &impl RoundBody, point: Vec3, axis: Vec3, faces: Vec<usize>, tol: f64, budget: &mut usize) -> Result<Option<RoundAxis>, Refused> {
     let Some(x) = axis.any_perp().normalized() else { return Ok(None) };
     let y = axis.cross(x);
     let mut seen = Seen { point, axis, x, y, tol, span: (f64::INFINITY, f64::NEG_INFINITY), angles: Vec::new(), budget };
     let mut whole = false;
     let mut rims = Vec::new();
     for &face in &faces {
-        let Some(f) = record.faces.get(face) else { continue };
-        let mut uses: BTreeMap<u32, usize> = BTreeMap::new();
-        for l in &f.loops {
-            if let Loop::Edges { edges } = l {
-                for u in edges {
-                    *uses.entry(u.edge).or_insert(0) += 1;
-                }
-            }
-        }
+        let uses = body.edge_uses(face);
         // A seam, used twice by the face's loops, closes it round the axis.
-        whole |= uses.values().any(|n| *n >= 2);
+        whole |= uses.iter().any(|(_, n)| *n >= 2);
+        let uses: BTreeMap<usize, usize> = uses.into_iter().collect();
         for &e in uses.keys() {
-            let Some(edge) = record.edges.get(e as usize) else { continue };
-            for v in edge.vertices {
-                if let Some(vertex) = record.vertices.get(v as usize).filter(|v| Vec3::from(v.point).is_finite()) {
-                    seen.at(Vec3::from(vertex.point), true)?;
-                }
+            let Some(edge) = body.edge(e) else { continue };
+            for p in edge.ends.iter().filter(|p| p.is_finite()) {
+                seen.at(*p, true)?;
             }
             match &edge.curve {
-                Curve::Circle { frame, radius } => {
-                    let (c, cx, cy) = (Vec3::from(frame.origin), Vec3::from(frame.x_axis), Vec3::from(frame.y_axis));
-                    seen.conic(c, [cx * *radius, cy * *radius]);
-                    if axis_of(frame).is_some_and(|(_, n)| n.dot(axis).abs() > SAME_WAY) && off_line(c, point, axis) <= tol {
-                        rims.push(e as usize);
+                RimCurve::Conic { centre, semi, circle, inside } => {
+                    seen.conic(*centre, *semi);
+                    if *circle
+                        && axis_of(*centre, semi[0].cross(semi[1])).is_some_and(|(_, n)| n.dot(axis).abs() > SAME_WAY)
+                        && off_line(*centre, point, axis) <= tol
+                    {
+                        rims.push(e);
                     }
-                    for p in inside_arc(edge, c, cx * *radius, cy * *radius) {
-                        seen.at(p, false)?;
-                    }
-                }
-                Curve::Ellipse { frame, radii } => {
-                    let (c, cx, cy) = (Vec3::from(frame.origin), Vec3::from(frame.x_axis) * radii[0], Vec3::from(frame.y_axis) * radii[1]);
-                    seen.conic(c, [cx, cy]);
-                    for p in inside_arc(edge, c, cx, cy) {
-                        seen.at(p, false)?;
+                    for p in inside.iter().filter(|p| p.is_finite()) {
+                        seen.at(*p, false)?;
                     }
                 }
-                Curve::SurfaceIntersection { leader, tolerance, .. } => {
-                    for p in hull(leader) {
-                        seen.at(p, true)?;
+                RimCurve::Hull { points, pad } => {
+                    for p in points.iter().filter(|p| p.is_finite()) {
+                        seen.at(*p, true)?;
                     }
-                    if tolerance.is_finite() && *tolerance >= 0.0 {
-                        seen.span = (seen.span.0 - tolerance, seen.span.1 + tolerance);
-                    }
-                }
-                curve => {
-                    for p in hull(curve) {
-                        seen.at(p, true)?;
+                    if pad.is_finite() && *pad >= 0.0 {
+                        seen.span = (seen.span.0 - pad, seen.span.1 + pad);
                     }
                 }
+                RimCurve::Line => {}
             }
         }
     }
@@ -207,35 +221,6 @@ impl Seen<'_> {
         if mid.is_finite() && half.is_finite() {
             self.span = (self.span.0.min(mid - half), self.span.1.max(mid + half));
         }
-    }
-}
-
-/// Points on a circle or ellipse edge strictly inside its arc, so the angle it covers round an axis
-/// is known: three, at its quarters, on its own parameter (the angle); or the control points of the
-/// NURBS form it is held on, which lie within the arc's sector.
-fn inside_arc(edge: &Edge, centre: Vec3, x: Vec3, y: Vec3) -> Vec<Vec3> {
-    if let Some(form) = &edge.nurbs {
-        return hull(form);
-    }
-    let [t0, t1] = edge.interval;
-    if !(t0.is_finite() && t1.is_finite()) {
-        return Vec::new();
-    }
-    (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| centre + x * t.cos() + y * t.sin()).collect()
-}
-
-/// The points whose hull holds `curve`: a polyline's or spline's points, a rational spline's with a
-/// positive weight. None for a line (its ends are the edge's vertices) or a conic.
-fn hull(curve: &Curve) -> Vec<Vec3> {
-    match curve {
-        Curve::Polyline { points } | Curve::Spline { points, .. } => points.iter().map(|p| Vec3::from(*p)).filter(|p| p.is_finite()).collect(),
-        Curve::RationalSpline { homogeneous, .. } => homogeneous
-            .iter()
-            .filter(|h| h[3].is_finite() && h[3] > 0.0)
-            .map(|h| Vec3::new(h[0] / h[3], h[1] / h[3], h[2] / h[3]))
-            .filter(|p| p.is_finite())
-            .collect(),
-        _ => Vec::new(),
     }
 }
 
