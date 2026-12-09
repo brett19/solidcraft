@@ -13,6 +13,7 @@
 mod aabb2;
 mod chain;
 pub mod interval;
+pub mod tangent_chain;
 pub mod planar;
 mod plane;
 mod profile;

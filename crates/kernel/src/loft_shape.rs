@@ -140,17 +140,69 @@ impl LoftLeave {
 }
 
 /// A loft's shape control: its connectors, each one point on every section in the order the
-/// sections are given, and how it leaves its first and arrives at its last section given.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// sections are given, how it leaves its first and arrives at its last section given, and how
+/// smoothly it meets each end section's extrusion (`continuity`, `g0` at both ends: as without
+/// it).
+#[derive(Clone, Debug, PartialEq)]
 pub struct LoftShape {
     pub connectors: Vec<Vec<LoftPoint>>,
     pub leave: [LoftLeave; 2],
+    pub continuity: [crate::Continuity; 2],
+    /// The draft (radians) each end above `g0` leaves along: 0 square to the section's plane,
+    /// otherwise along the section's extrusion drafted by it, outward from its inside when
+    /// positive (a body's drafted walls, where the section is its face).
+    pub draft: [f64; 2],
+}
+
+impl Default for LoftShape {
+    fn default() -> Self {
+        Self { connectors: Vec::new(), leave: [LoftLeave::default(); 2], continuity: [crate::Continuity::G0; 2], draft: [0.0; 2] }
+    }
 }
 
 impl LoftShape {
-    /// Whether it changes nothing: no connector and both ends at their default.
+    /// Whether it changes nothing: no connector, both ends at their default and at `g0`.
     pub fn is_plain(&self) -> bool {
-        self.connectors.is_empty() && self.leaves_default()
+        self.connectors.is_empty() && self.leaves_default() && self.free_ends()
+    }
+
+    /// Whether both ends only pass through their sections (`g0`).
+    pub fn free_ends(&self) -> bool {
+        self.continuity == [crate::Continuity::G0; 2]
+    }
+
+    /// The ends above `g0` as scx takes them, in the order the loft is built (as
+    /// [`Self::leaves`]): `g1` to `g3` square to the section's plane
+    /// (`scx_make::loft::LoftEnd::Square`), or along its extrusion drafted by [`Self::draft`]
+    /// (`LoftEnd::Drafted`), with that many derivatives across it, at the straight row's speed.
+    /// `None` with both ends free. Refused past `g3`, and beside an end angle or strength or
+    /// connectors, which measure against the free loft.
+    pub(crate) fn ends(&self, reversed: bool) -> Result<Option<[scx_make::loft::LoftEnd; 2]>> {
+        use scx_make::loft::LoftEnd;
+        if self.free_ends() {
+            return Ok(None);
+        }
+        if !self.leaves_default() {
+            return Err(KernelError::Invalid(
+                "an end angle or strength needs both ends of the loft at g0: set the continuity to g0, or set both ends back to angle 0 and strength 1"
+                    .into(),
+            ));
+        }
+        if !self.connectors.is_empty() {
+            return Err(KernelError::Invalid("not supported yet: loft connectors on a loft whose ends are above g0".into()));
+        }
+        let mut ends = [LoftEnd::Free; 2];
+        for ((end, g), angle) in ends.iter_mut().zip(self.continuity).zip(self.draft) {
+            let g = crate::continuity_order::built_by(g, crate::Construction::Bridge)?;
+            if !angle.is_finite() {
+                return Err(KernelError::Invalid("a loft end's draft is not finite".into()));
+            }
+            if g != crate::Continuity::G0 {
+                *end = if angle == 0.0 { LoftEnd::Square { weight: 1.0, order: g.order() } } else { LoftEnd::Drafted { angle, weight: 1.0, order: g.order() } };
+            }
+        }
+        let [a, b] = ends;
+        Ok(Some(if reversed { [b, a] } else { [a, b] }))
     }
 
     /// Whether both ends leave as the loft without them does.
@@ -181,6 +233,9 @@ impl LoftShape {
                 "a loft that follows guide rails takes no end angle or strength: remove the rails, or set both ends back to angle 0 and strength 1"
                     .into(),
             ));
+        }
+        if rails > 0 && !self.free_ends() {
+            return Err(KernelError::Invalid("not supported yet: guide rails on a loft whose ends are above g0".into()));
         }
         Ok(())
     }

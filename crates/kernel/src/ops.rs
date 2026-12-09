@@ -594,3 +594,32 @@ pub fn chamfer_end(body: &Body, end: &EndChamfer) -> Result<Body> {
     let ring = ring.pop().ok_or_else(|| KernelError::Failed("a chamfered end: the cone's ring was not made".into()))?;
     boolean(body, &ring, BoolOp::Cut)?.ok_or_else(|| KernelError::TooLarge("the chamfer removed everything".into()))
 }
+
+/// Whether the material of the B-rep solids `parts`, already placed in one frame, is its own
+/// mirror image in the plane through `origin` square to `normal`: the parts joined, less their
+/// mirror image ([`transform_matrix`] by the reflection), leaves nothing (`scx_boolean`). A
+/// reflection keeps volume, so one difference is enough. `Ok(None)` for no parts or a plane
+/// that is not one; a mesh body is refused.
+pub fn mirror_symmetric(parts: &[&Body], origin: Vec3, normal: Vec3) -> Result<Option<bool>> {
+    let Some(n) = normal.normalized().filter(|_| origin.is_finite()) else { return Ok(None) };
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    if parts.iter().any(|b| b.is_mesh()) {
+        return Err(KernelError::Invalid("a mesh body has no exact symmetry".into()));
+    }
+    let whole = match parts {
+        [one] => (*one).clone(),
+        _ => union_all(parts)?,
+    };
+    // x - 2 ((x - o)·n) n: the linear part I - 2 n nᵀ (symmetric, so its columns are its
+    // rows), the shift 2 (o·n) n, as column-major columns.
+    let d = 2.0 * origin.dot(n);
+    let column = |i: usize, ni: f64| {
+        let e = |j: usize| f64::from(u8::from(i == j));
+        [e(0) - 2.0 * ni * n.x, e(1) - 2.0 * ni * n.y, e(2) - 2.0 * ni * n.z, 0.0]
+    };
+    let m = [column(0, n.x), column(1, n.y), column(2, n.z), [d * n.x, d * n.y, d * n.z, 1.0]];
+    let image = transform_matrix(&whole, m)?;
+    Ok(Some(boolean(&whole, &image, BoolOp::Cut)?.is_none()))
+}

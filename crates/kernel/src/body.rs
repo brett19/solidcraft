@@ -655,6 +655,89 @@ pub(crate) fn planar_edges_tolerance_at(size: f64) -> f64 {
 }
 
 /// Equal shared values: the same allocation (a clone of the body), else equal contents.
+/// What [`Body::nearest_in_section`] finds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SectionNearest {
+    /// Each face's point in the section, within `tol` of its plane, and their distance, settled
+    /// to `tol`.
+    Found {
+        /// The first face's point, then the second's.
+        points: [[f64; 3]; 2],
+        /// Their distance.
+        gap: f64,
+    },
+    /// A face with no nearest point, or no normal at one.
+    NoAnswer,
+    /// A face that does not reach the section: parallel to it off it, or trimmed short of it.
+    OffSection,
+    /// The distance not settled to `tol`.
+    Unsettled,
+}
+
+/// A weak identity for a [`Body`] ([`Body::weak_identity`]): matches only the very same body
+/// ([`Body::same`], by shared data) without keeping its scx body, mesh, paint, splits or face
+/// sources alive, while preventing pointer reuse (ABA) as long as this key lives.
+#[derive(Clone, Debug)]
+pub struct WeakBodyIdentity {
+    shape: WeakShape,
+    color: Option<[f32; 3]>,
+    paint: Option<std::sync::Weak<Paint>>,
+    splits: Option<std::sync::Weak<Vec<Vec<Vec3>>>>,
+    face_sources: Option<std::sync::Weak<Vec<Option<FaceSource>>>>,
+    regularization_protected: bool,
+}
+
+/// What a [`WeakBodyIdentity`] holds of the body's shape: the shared scx body, another held body,
+/// or the mesh.
+#[derive(Clone, Debug)]
+enum WeakShape {
+    Scx(std::sync::Weak<scx_brep::Brep>),
+    Held(std::sync::Weak<dyn HeldBody>),
+    Mesh(std::sync::Weak<crate::meshbody::TriMesh>),
+    None,
+}
+
+impl WeakBodyIdentity {
+    /// Whether the referenced body's geometry (scx body or mesh) is still alive anywhere.
+    pub fn is_alive(&self) -> bool {
+        match &self.shape {
+            WeakShape::Scx(w) => w.strong_count() > 0,
+            WeakShape::Held(w) => w.strong_count() > 0,
+            WeakShape::Mesh(w) => w.strong_count() > 0,
+            WeakShape::None => true,
+        }
+    }
+
+    /// Whether `body` is the very same body as the one this identity came from: its shape, paint,
+    /// splits and face sources shared (by pointer), its colour and protection equal.
+    pub fn matches(&self, body: &Body) -> bool {
+        fn same<T: ?Sized>(w: &Option<std::sync::Weak<T>>, a: &Option<std::sync::Arc<T>>) -> bool {
+            match (w, a) {
+                (Some(w), Some(a)) => std::ptr::addr_eq(w.as_ptr(), std::sync::Arc::as_ptr(a)),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        let shape = match (&self.shape, &body.held, &body.mesh) {
+            (WeakShape::Scx(w), Some(h), _) => {
+                h.as_any().downcast_ref::<crate::scx::ScxBody>().is_some_and(|b| std::ptr::eq(w.as_ptr(), std::sync::Arc::as_ptr(b.shared())))
+            }
+            (WeakShape::Held(w), Some(h), _) => {
+                h.as_any().downcast_ref::<crate::scx::ScxBody>().is_none() && std::ptr::addr_eq(w.as_ptr(), std::sync::Arc::as_ptr(h))
+            }
+            (WeakShape::Mesh(w), None, Some(m)) => std::ptr::eq(w.as_ptr(), std::sync::Arc::as_ptr(m)),
+            (WeakShape::None, None, None) => true,
+            _ => false,
+        };
+        shape
+            && self.color == body.color
+            && same(&self.paint, &body.paint)
+            && same(&self.splits, &body.splits)
+            && same(&self.face_sources, &body.face_sources)
+            && self.regularization_protected == body.regularization_protected
+    }
+}
+
 fn same_shared<T: PartialEq>(a: &Option<std::sync::Arc<T>>, b: &Option<std::sync::Arc<T>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
@@ -872,6 +955,27 @@ impl Body {
             && same_shared(&self.splits, &other.splits)
             && same_shared(&self.face_sources, &other.face_sources)
             && self.regularization_protected == other.regularization_protected
+    }
+
+    /// A weak identity for caches ([`WeakBodyIdentity`]) that matches only this very body without
+    /// keeping its scx body, mesh or shared parts alive.
+    pub fn weak_identity(&self) -> WeakBodyIdentity {
+        let shape = match (&self.held, &self.mesh) {
+            (Some(h), _) => match h.as_any().downcast_ref::<crate::scx::ScxBody>() {
+                Some(b) => WeakShape::Scx(std::sync::Arc::downgrade(b.shared())),
+                None => WeakShape::Held(std::sync::Arc::downgrade(h)),
+            },
+            (None, Some(m)) => WeakShape::Mesh(std::sync::Arc::downgrade(m)),
+            (None, None) => WeakShape::None,
+        };
+        WeakBodyIdentity {
+            shape,
+            color: self.color,
+            paint: self.paint.as_ref().map(std::sync::Arc::downgrade),
+            splits: self.splits.as_ref().map(std::sync::Arc::downgrade),
+            face_sources: self.face_sources.as_ref().map(std::sync::Arc::downgrade),
+            regularization_protected: self.regularization_protected,
+        }
     }
 
     /// The very same shape (shared scx body or mesh), whatever its colour, paint or face splits.
@@ -1808,6 +1912,14 @@ impl Body {
         crate::mesh_cache::display_plan(self, t)
     }
 
+    /// [`Body::mesh_plan_shared`] at `t` and the mesh it gives ([`Body::mesh_of`]): the plan
+    /// made once for both.
+    pub fn mesh_plan_and_mesh(&self, t: &MeshTolerance) -> Result<(std::sync::Arc<scx_tess::TessPlan>, Mesh)> {
+        let plan = self.mesh_plan_shared(t)?;
+        let mesh = self.mesh_of(&plan)?;
+        Ok((plan, mesh))
+    }
+
     /// The mesh of `plan`, a plan [`Body::mesh_plan`] made of this body: what [`Body::mesh`]
     /// gives at the plan's tolerance.
     pub fn mesh_of(&self, plan: &scx_tess::TessPlan) -> Result<Mesh> {
@@ -2144,6 +2256,45 @@ impl Body {
         scx_bodyq::cylinder_edge_projection(body, e, &Self::frame_of(plane)?)
     }
 
+    /// Edge `edge`, lying in a plane parallel to `plane` and held as a free-form curve, as the
+    /// arc of the circle its ends and the directions it leaves them in give
+    /// (`scx_bodyq::end_tangent_circle_projection`): the end of a variable round, read as the
+    /// circle of the ball it ends on. `None` for a mesh body, an edge not in a plane parallel to
+    /// `plane`, an analytic curve, and an edge that is no such arc.
+    pub fn end_tangent_circle_projection(&self, plane: &solidcraft_values::Plane, edge: usize) -> Option<Vec<scx_planar::SketchPiece>> {
+        let (body, e, frame) = (self.scx().ok()?, self.edge_id(edge).ok()?, Self::frame_of(plane)?);
+        let read = crate::scx::with_cx(|cx| {
+            if !scx_bodyq::edge_has_parallel_projection(body, e, &frame, cx)? {
+                return Ok(None);
+            }
+            scx_bodyq::end_tangent_circle_projection(body, e, &frame, cx)
+        });
+        read.ok().flatten().map(|seg| vec![scx_planar::SketchPiece::Seg(seg)])
+    }
+
+    /// The nearest points of face `face` of this body and face `other_face` of `other` held to
+    /// the plane through `origin` square to `along` (a section across a path at `origin`), and
+    /// their distance: each face's exact nearest point slid along the face back into that plane,
+    /// by turns until the distance stops shrinking by more than `tol`
+    /// (`scx_bodyq::faces_nearest_in_section`). A face that does not reach the plane, and a
+    /// distance not settled to `tol`, are said so ([`SectionNearest`]), never a distance.
+    ///
+    /// # Errors
+    /// An index past either body's faces, inputs not finite, a zero `along`, a `tol` not finite
+    /// and positive, a mesh body, and scx's refusals.
+    pub fn nearest_in_section(&self, face: usize, other: &Body, other_face: usize, origin: [f64; 3], along: [f64; 3], tol: f64) -> Result<SectionNearest> {
+        let faces = [(self.scx()?, self.face_id(face)?), (other.scx()?, other.face_id(other_face)?)];
+        let (mut budget, stop) = work();
+        let found = scx_bodyq::faces_nearest_in_section(faces, crate::scx::point(origin), XVec3::new(along[0], along[1], along[2]), tol, &mut budget, &stop)
+            .map_err(|e| bodyq_error("nearest points in a section", e))?;
+        Ok(match found {
+            scx_bodyq::SectionNearest::Found { points, gap, .. } => SectionNearest::Found { points: points.map(|p| [p.x, p.y, p.z]), gap },
+            scx_bodyq::SectionNearest::NoAnswer => SectionNearest::NoAnswer,
+            scx_bodyq::SectionNearest::OffSection => SectionNearest::OffSection,
+            scx_bodyq::SectionNearest::Unsettled => SectionNearest::Unsettled,
+        })
+    }
+
     /// Each face's area, centroid and plane normal (when flat), from its mesh at `tol`.
     pub fn faces(&self, tol: f64) -> Result<Vec<FaceInfo>> {
         let m = self.mesh(&MeshTolerance::chord(tol))?;
@@ -2267,6 +2418,27 @@ impl Body {
             }
         }
         Ok(Some(area))
+    }
+
+    /// The area of face `face_index` and the centroid of that area, from its exact surface and
+    /// trim: the face alone as a sheet ([`crate::surfaces::face_sheet`]), its area and first
+    /// moment of area integrated by `scx_mass::mass` at [`FACE_AREA_ACCURACY`]; no mesh. `None`
+    /// for a mesh body, an index out of range or a face of no area.
+    ///
+    /// # Errors
+    /// scx's failure to integrate the face.
+    pub fn face_centroid(&self, face_index: usize) -> Result<Option<(f64, Vec3)>> {
+        if self.is_mesh() || face_index >= self.face_count() {
+            return Ok(None);
+        }
+        let sheet = crate::surfaces::face_sheet(self, face_index)?;
+        let body = sheet.scx()?;
+        let accuracy = scx_mass::RelAccuracy::new(FACE_AREA_ACCURACY).map_err(|e| KernelError::Internal(format!("face centroid: {e:?}")))?;
+        let (mut budget, stop) = work();
+        let mut scratch = scx_brep::op::Scratch::new();
+        let m = scx_mass::mass(body, &scx_mass::MassSpec::new(accuracy), &mut scratch, &mut budget, &stop)
+            .map_err(|e| KernelError::Failed(format!("face centroid: {e:?}")))?;
+        Ok(m.area_centroid().filter(|_| m.area > 0.0).map(|c| (m.area, sp(c))))
     }
 
     fn kept_face_area(&self, face_index: usize) -> Option<f64> {
@@ -2562,6 +2734,13 @@ impl Body {
     pub fn side_edges(&self, tol: f64) -> Result<SideEdges> {
         let body = self.scx()?;
         crate::scx::with_cx(|cx| scx_bodyq::side_edges(body, Length::from_mm(tol), cx)).map_err(|e| bodyq_error("straight edges", e))
+    }
+
+    /// This body's circular edges between a planar face and a cylinder about the circle's axis
+    /// (`scx_bodyq::side_arcs`), for [`scx_bodyq::flush_arcs`].
+    pub fn side_arcs(&self, tol: f64) -> Result<Vec<scx_bodyq::SideArc>> {
+        let body = self.scx()?;
+        scx_bodyq::side_arcs(body, Length::from_mm(tol)).map_err(|e| bodyq_error("circular edges", e))
     }
 
     /// Which of another body's straight `edges` lie on this body's faces within `reach`

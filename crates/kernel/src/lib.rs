@@ -157,6 +157,7 @@ pub mod provenance;
 mod ray_pick;
 pub mod record;
 mod repair;
+pub mod result_versions;
 pub mod route;
 #[cfg(test)]
 mod seam_faces_tests;
@@ -217,6 +218,7 @@ pub use blend::BlendFit;
 pub use blend::ChamferSide;
 pub use ops::EndChamfer;
 pub use ops::chamfer_end;
+pub use ops::mirror_symmetric;
 pub use blend::FilletTurn;
 pub use blend::FitSearch;
 pub use blend::SETBACK_AT_LEAST;
@@ -259,6 +261,8 @@ pub use blend_variable::taper;
 pub use body::Body;
 pub use body::COLOUR_NAME_MAX;
 pub use body::CapSignature;
+pub use body::WeakBodyIdentity;
+pub use body::SectionNearest;
 pub use body::DISPLAY_ANGLE;
 pub use body::DisplayShare;
 pub use body::EdgeCurve;
@@ -342,6 +346,7 @@ pub use corner_g2::DEFAULT_SETBACK_FACTOR;
 pub use curvature_comb::CombTooth;
 pub use curvature_comb::MAX_COMB_TEETH;
 pub use curvature_comb::MIN_COMB_TEETH;
+pub use curvature_comb::edge_middle_offset;
 pub use curvature_comb::comb_edge_near;
 pub use curvature_comb::edge_comb;
 pub use curvature_comb::edge_distance;
@@ -439,6 +444,7 @@ pub use measure::reaches_past_plane;
 pub use meshbody::MAX_TRIANGLES;
 pub use meshbody::mesh_body;
 pub use meshbody::mesh_body_with_normals;
+pub use meshbody::mesh_body_with_fan_diagonals;
 pub use meshbody::reduce_mesh;
 pub use native::brep_body;
 pub use native::brep_record;
@@ -592,7 +598,8 @@ pub use scx_bodyq::Near;
 pub use scx_bodyq::ParallelTurnError;
 pub use scx_bodyq::coaxial_overlap;
 pub use scx_bodyq::turn_to_parallel;
-pub use scx_bodyq::{EdgeOnFace, FlushEdges, OpenStretch, flush_edges};
+pub use scx_bodyq::{EdgeOnFace, FlushArcs, FlushEdges, OpenStretch, SideArc, flush_arcs, flush_edges};
+pub use bead::RunArc;
 pub use scx_bodyq::{Straight, StraightBy};
 /// The most two lumps of a body share ([`Body::lump_contacts`]).
 pub use scx_brep::Contact;
@@ -1119,6 +1126,56 @@ pub fn active_backend() -> &'static str {
     #[cfg(not(feature = "backend-occt"))]
     {
         "scx"
+    }
+}
+
+/// Which kernels make this process's bodies, as a bug report, a crash report and the
+/// diagnostics record it (`docs/design/kernel-layer.md` §5): so triage knows which kernel made
+/// a body.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct KernelRoute {
+    /// The route in words: "all scx" on the route every build we ship runs.
+    pub route: String,
+    /// Each kernel on the route by name, with its version (the app's: the kernels are built in;
+    /// the commit the report gives names their source).
+    pub versions: std::collections::BTreeMap<String, String>,
+}
+
+impl KernelRoute {
+    /// One line of a report's text: `Kernel: all scx (scx 0.59.0)`.
+    pub fn line(&self) -> String {
+        let versions: Vec<String> = self.versions.iter().map(|(name, version)| format!("{name} {version}")).collect();
+        format!("Kernel: {} ({})", self.route, versions.join(", "))
+    }
+}
+
+/// This process's [`KernelRoute`]: the backend it runs ([`active_backend`]), which makes every
+/// body.
+pub fn kernel_route() -> KernelRoute {
+    let backend = active_backend();
+    let versions = std::collections::BTreeMap::from([(backend.to_owned(), env!("CARGO_PKG_VERSION").to_owned())]);
+    KernelRoute { route: format!("all {backend}"), versions }
+}
+
+/// The route this process runs, as a design records it (`docs/design/kernel-layer.md` §5): each
+/// operation not on solidcore by name, `*` for the kernel asked first for the rest. Every
+/// operation runs on [`active_backend`] (scx unless a measurement backend is chosen), so it is
+/// `*` for that backend: a design built here records that it was not built on solidcore.
+pub fn route_spelling() -> std::collections::BTreeMap<String, String> {
+    std::collections::BTreeMap::from([("*".to_owned(), active_backend().to_owned())])
+}
+
+/// A route a design records ([`route_spelling`]) in words, for what a report says: `all
+/// solidcore` for an empty one (a design that records no route was built on solidcore), `all
+/// <kernel>` for one kernel asked first for everything, else the operations each kernel runs.
+pub fn route_spelling_words(spelling: &std::collections::BTreeMap<String, String>) -> String {
+    let first = spelling.get("*");
+    let ops: Vec<String> = spelling.iter().filter(|(o, _)| o.as_str() != "*").map(|(o, k)| format!("{o} on {k}")).collect();
+    match (first, ops.is_empty()) {
+        (None, true) => "all solidcore".to_owned(),
+        (Some(k), true) => format!("all {k}"),
+        (Some(k), false) => format!("{}, {k} the rest", ops.join(", ")),
+        (None, false) => format!("{}, solidcore the rest", ops.join(", ")),
     }
 }
 

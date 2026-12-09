@@ -1473,7 +1473,7 @@ fn sketch_chain_ids(st: &ModelState, sketch: u64, curve: &str) -> Result<Vec<Str
 }
 
 /// The order a chain of sketch curves is walked from curve `i` ([`chain_order`] for sketch
-/// curves), as [`cad_geom::chain::tangent_chain_order`] walks it, within
+/// curves), as [`solidcraft_math::tangent_chain::tangent_chain_order`] walks it, within
 /// [`solidcraft_geom::TANGENT_CHAIN`] — the angle Fillet's Tangent chain allows — and
 /// [`point_tolerance`]. Two things differ from the kernel: an `i` the slice has not got is an
 /// error here, where the kernel answers `None`; and a chain that branches, meaning two curves
@@ -1483,12 +1483,11 @@ fn sketch_chain_order(curves: &[CurveEnds], i: usize) -> Result<Option<Vec<(usiz
     if curves.get(i).is_none() {
         return Err(bad("pick an edge or sketch curve as the path"));
     }
-    // SCX-MERGE: no tangent_chain_order for sketch curves on our side (main's cad_geom::chain::{CurveEnds, tangent_chain_order})
-    let ends: Vec<cad_geom::chain::CurveEnds> = curves
+    let ends: Vec<solidcraft_math::tangent_chain::CurveEnds> = curves
         .iter()
-        .map(|c| cad_geom::chain::CurveEnds { start: (c.start.0.into(), c.start.1.into()), end: (c.end.0.into(), c.end.1.into()) })
+        .map(|c| solidcraft_math::tangent_chain::CurveEnds { start: (c.start.0.into(), c.start.1.into()), end: (c.end.0.into(), c.end.1.into()) })
         .collect();
-    cad_geom::chain::tangent_chain_order(&ends, i, solidcraft_geom::TANGENT_CHAIN.cos(), |p| point_tolerance(p.into())).map_err(|_| {
+    solidcraft_math::tangent_chain::tangent_chain_order(&ends, i, solidcraft_geom::TANGENT_CHAIN.cos(), |p| point_tolerance(p.into())).map_err(|_| {
         bad(
             "the tangent chain branches at a point, so it has no one way round: turn Tangent chain off or pick a curve of a chain that doesn't branch",
         )
@@ -1639,7 +1638,6 @@ fn lying_along(run: &PathRun, t: f64, p: Vec3, tangent: Vec3) -> Result<Plane> {
     // A position the path refuses has no direction to read and is left out; any other failure
     // (a cancel, the kernel's own error) is the plane's.
     let mut failed = None;
-    // SCX-MERGE: no kernel::datum::plane_along_path in solidcraft_kernel (main's Lie along plane, #26900)
     let plane = kernel::datum::plane_along_path(p, tangent, &walls, |s| match path_at(run, s) {
         Ok((_, d)) => Some(d),
         Err(DocError::Invalid(_)) => None,

@@ -293,3 +293,19 @@ pub fn with_sense_of(v: [f64; 3], like: [f64; 3], zero_sq: f64) -> Option<[f64; 
     let anti = parallel_sense(scale(v), scale(like), 0.0, zero_sq).1?;
     Some(if anti { [-v[0], -v[1], -v[2]] } else { v })
 }
+
+/// The cosine of the angle between two directions, each longer than `min_length`. `None` for a
+/// length not finite or at most `min_length`, and a `min_length` negative or not finite.
+#[must_use]
+pub fn direction_cosine(a: [f64; 3], b: [f64; 3], min_length: f64) -> Option<f64> {
+    if !min_length.is_finite() || min_length < 0.0 {
+        return None;
+    }
+    let (la, a) = length_and_unit(a)?;
+    let (lb, b) = length_and_unit(b)?;
+    if !la.is_finite() || !lb.is_finite() || la <= min_length || lb <= min_length {
+        return None;
+    }
+    let cosine = dot(a, b);
+    cosine.is_finite().then_some(cosine)
+}

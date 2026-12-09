@@ -226,3 +226,283 @@ pub fn weld(body: &Body, runs: &[Run], sagitta: f64, spans: &[[f64; 2]], ends: [
     }
     out.ok_or_else(|| KernelError::Failed(format!("{WHAT}: scx made no bead")))
 }
+
+/// The edge of `body` at `point`, picked as [`edges_at`] picks it, or `None` where no edge is
+/// near the point: for a caller looking a point up on several parts.
+///
+/// # Errors
+/// A mesh body, the kernel's other failures (only a pick near no edge is `None`).
+pub fn edge_near(body: &Body, point: [f64; 3]) -> Result<Option<usize>> {
+    brep_of(body)?;
+    match edges_at(body, &[point]) {
+        Ok(edges) => Ok(edges.first().copied()),
+        Err(KernelError::Invalid(m)) if m.starts_with(crate::scx::ops::blend::NO_EDGE_NEAR) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// A joint between two parts found from the parts: face `faces[0]` of `parts[0]` and face
+/// `faces[1]` of `parts[1]` (each by its part's face index) along each edge of one of the faces
+/// that lies on the other in an inside corner, straight or curved (`scx_weld::joints_found_between`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Meet {
+    /// The two parts' places in `parts`, the first leg's part first.
+    pub parts: [usize; 2],
+    /// The two faces, each by its part's face index, the first leg's first.
+    pub faces: [usize; 2],
+    /// The bead's size on each of the joints.
+    pub size: Size,
+}
+
+/// One joint of [`weld_among`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placed {
+    /// An edge of one part, as [`weld`]'s runs.
+    Run {
+        /// The part's place in `parts`.
+        part: usize,
+        /// The edge, its faces and its size, by the part's indices.
+        run: Run,
+    },
+    /// Two faces of two parts along every edge of one that lies on the other ([`Meet`]).
+    Meet(Meet),
+}
+
+/// A joint of a [`Meet`] cut short where a part ends (`scx_weld::CutShort`).
+pub use scx_weld::CutShort;
+
+/// What [`meet_read`] reads of a [`Meet`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeetRead {
+    /// The angle (radians) between the two faces at the middle of the first joint found.
+    pub angle: f64,
+    /// The first joint's point at the middle of its interval, where [`MeetRead::angle`] is read.
+    pub middle: [f64; 3],
+    /// The joints found that are cut short where a part ends, in the joints' order.
+    pub cut_short: Vec<CutShort>,
+    /// The first joint's start and end, in the order its spans count from.
+    pub ends: [[f64; 3]; 2],
+    /// The first joint's length along its own curve, between [`MeetRead::ends`].
+    pub length: f64,
+    /// How many joints the faces meet along.
+    pub joints: usize,
+}
+
+/// The scx bodies of `parts`, each a B-rep.
+fn breps_of<'a>(parts: &[&'a Body]) -> Result<Vec<&'a scx_brep::Brep>> {
+    parts.iter().map(|b| brep_of(b)).collect()
+}
+
+/// The two parts and faces of a joint between two parts, checked against `parts`.
+fn pair_of<'a>(parts: &[&'a Body], bodies: [usize; 2], faces: [usize; 2]) -> Result<([&'a scx_brep::Brep; 2], [FaceId; 2])> {
+    let part = |i: usize| parts.get(i).copied().ok_or_else(|| KernelError::Invalid(format!("{WHAT}: there is no part {i}")));
+    let (a, b) = (part(bodies[0])?, part(bodies[1])?);
+    Ok(([brep_of(a)?, brep_of(b)?], [face_of(a, faces[0])?, face_of(b, faces[1])?]))
+}
+
+/// [`meet_read`]'s angle: the angle (radians) between the two faces of `meet` among `parts` at
+/// the middle of the first joint found between them (`scx_weld::meet_angle`), or `None` where
+/// they meet along no edge of either.
+///
+/// # Errors
+/// An index past its list, a mesh part, scx's errors.
+pub fn meet_angle(parts: &[&Body], meet: &Meet) -> Result<Option<f64>> {
+    let (breps, faces) = pair_of(parts, meet.parts, meet.faces)?;
+    crate::scx::with_cx(|cx| scx_weld::meet_angle(breps, faces, cx)).map_err(|e| joint_error(&e))
+}
+
+/// The angle of `meet` ([`meet_angle`]) and the joints of it cut short where a part ends, the
+/// first joint's middle, ends and length, and how many joints there are (`scx_weld::meet_read`);
+/// `None` where the faces meet along no edge of either.
+///
+/// # Errors
+/// As [`meet_angle`]'s.
+pub fn meet_read(parts: &[&Body], meet: &Meet) -> Result<Option<MeetRead>> {
+    let (breps, faces) = pair_of(parts, meet.parts, meet.faces)?;
+    let found = crate::scx::with_cx(|cx| {
+        let read = scx_weld::meet_read(breps, faces, cx)?;
+        let first = scx_weld::joints_between(breps, faces, cx)?.into_iter().next();
+        Ok::<_, scx_weld::JointError>(read.zip(first))
+    })
+    .map_err(|e| joint_error(&e))?;
+    let Some((read, first)) = found else { return Ok(None) };
+    let m = first.curve.point(first.interval.mid());
+    let p = |q: scx_num::vector3d::Point3| [q.x, q.y, q.z];
+    Ok(Some(MeetRead {
+        angle: read.angle,
+        middle: [m.x, m.y, m.z],
+        cut_short: read.cut_short,
+        ends: read.ends.map(p),
+        length: read.length,
+        joints: read.joints,
+    }))
+}
+
+/// Whether face `faces[0]` of `parts[bodies[0]]` and face `faces[1]` of `parts[bodies[1]]` (one
+/// part twice for a joint of one body) meet at `at`, a point of both within `reach`, as a T
+/// joint: one part's foot ends inside the other's face, either way round (`scx_weld::is_tee`).
+/// Read on the parts' exact faces and material, no mesh.
+///
+/// # Errors
+/// An index past its list, a mesh part, scx's errors.
+pub fn is_tee(parts: &[&Body], bodies: [usize; 2], faces: [usize; 2], at: [f64; 3], reach: f64) -> Result<bool> {
+    let (breps, faces) = pair_of(parts, bodies, faces)?;
+    let at = crate::scx::point(at);
+    crate::scx::with_cx(|cx| scx_weld::is_tee(breps, faces, at, Length::from_mm(reach), cx)).map_err(|e| joint_error(&e))
+}
+
+/// The legs and the throat of a bead of `size` in a corner of `angle` radians with the profile
+/// `sagitta` (`> 0` convex, `< 0` concave): equal legs for a throat (`scx_weld::Legs::for_throat`),
+/// the throat of given legs (`scx_weld::Section::throat`). `None` where the bead has none (a
+/// size not positive, a toe not acute, a sagitta past its bound).
+pub fn legs_and_throat(size: Size, angle: f64, sagitta: f64) -> Option<([f64; 2], f64)> {
+    let positive = |l: f64| l.is_finite() && l > 0.0;
+    let crown = crown_of(sagitta);
+    match size {
+        Size::Throat(a) => match scx_weld::Legs::for_throat(Length::from_mm(a), angle, crown).ok()? {
+            scx_weld::Legs::Distances([l, _]) if positive(a) && positive(l.mm()) => Some(([l.mm(); 2], a)),
+            _ => None,
+        },
+        Size::Legs([a, b]) => {
+            let legs = scx_weld::Legs::Distances([Length::from_mm(a), Length::from_mm(b)]);
+            let throat = scx_weld::Section::new(legs, angle, crown, Length::ZERO).ok()?.throat();
+            positive(throat).then_some(([a, b], throat))
+        }
+    }
+}
+
+/// The crown of the profile `sagitta`: `> 0` convex, `< 0` concave, `0` flat.
+fn crown_of(sagitta: f64) -> scx_weld::Crown {
+    if sagitta > 0.0 {
+        scx_weld::Crown::Convex(Length::from_mm(sagitta))
+    } else if sagitta < 0.0 {
+        scx_weld::Crown::Concave(Length::from_mm(-sagitta))
+    } else {
+        scx_weld::Crown::Flat
+    }
+}
+
+/// One weld's beads among the separate `parts`, as one body (`scx_weld::beads`): edges of one
+/// part ([`Placed::Run`]) and joints between two parts' faces found from the parts
+/// ([`Placed::Meet`], each joint `scx_weld::joints_between` finds), the parts named by their
+/// places in `parts`; `sagitta`, `spans` and `ends` as [`weld`]'s. Every part is left as it was.
+///
+/// # Errors
+/// As [`weld`]'s, for each joint; a mesh part; a meet whose faces meet along no edge.
+pub fn weld_among(parts: &[&Body], joints: &[Placed], sagitta: f64, spans: &[[f64; 2]], ends: [End; 2]) -> Result<Body> {
+    let breps = breps_of(parts)?;
+    let ok = |l: f64| l.is_finite() && l > 0.0 && l <= MAX_SIZE;
+    let sized = |s: Size| match s {
+        Size::Legs(legs) => legs.into_iter().all(ok),
+        Size::Throat(a) => ok(a),
+    };
+    let size_of = |p: &Placed| match p {
+        Placed::Run { run, .. } => run.size,
+        Placed::Meet(m) => m.size,
+    };
+    if joints.is_empty() || !sagitta.is_finite() || !joints.iter().all(|p| sized(size_of(p))) || !spans.iter().flatten().all(|v| v.is_finite()) {
+        return Err(KernelError::Invalid(format!("{WHAT}: joints, sizes and spans must be finite and positive")));
+    }
+    let crown = crown_of(sagitta);
+    let legs_at = |size: Size, wedge: f64| -> Result<scx_weld::Legs> {
+        match size {
+            Size::Legs([a, b]) => Ok(scx_weld::Legs::Distances([Length::from_mm(a), Length::from_mm(b)])),
+            Size::Throat(a) => scx_weld::Legs::for_throat(Length::from_mm(a), wedge, crown)
+                .map_err(|_| KernelError::Invalid(format!("{WHAT}: the throat gives no leg at that angle"))),
+        }
+    };
+    let part = |i: usize| parts.get(i).copied().ok_or_else(|| KernelError::Invalid(format!("{WHAT}: there is no part {i}")));
+    let mut out = Vec::with_capacity(joints.len());
+    for p in joints {
+        match p {
+            Placed::Run { part: at, run } => {
+                let body = part(*at)?;
+                let brep = brep_of(body)?;
+                let edge = edge_of(body, run.edge)?;
+                let pair = match run.faces {
+                    Some([f, g]) => Some([face_of(body, f)?, face_of(body, g)?]),
+                    None => None,
+                };
+                let legs = match run.size {
+                    Size::Legs(_) => legs_at(run.size, 0.0)?,
+                    Size::Throat(_) => {
+                        let wedge = crate::scx::with_cx(|cx| scx_weld::pair_angle(brep, edge, pair, cx)).map_err(|e| joint_error(&e))?;
+                        legs_at(run.size, wedge)?
+                    }
+                };
+                let joint = scx_weld::Joint { edge, legs, along: pair.map(|[f, _]| f), across: pair.map(|[_, g]| g) };
+                out.push(scx_weld::BeadJoint::Edge { part: *at, joint });
+            }
+            Placed::Meet(m) => {
+                let (pair, faces) = pair_of(parts, m.parts, m.faces)?;
+                let found = crate::scx::with_cx(|cx| {
+                    let found = scx_weld::joints_between(pair, faces, cx)?;
+                    let mut sized = Vec::with_capacity(found.len());
+                    for j in found {
+                        let wedge = match m.size {
+                            Size::Legs(_) => 0.0,
+                            Size::Throat(_) => scx_weld::between_angle(pair, faces, &j, cx)?,
+                        };
+                        sized.push((j, wedge));
+                    }
+                    Ok::<_, scx_weld::JointError>(sized)
+                })
+                .map_err(|e| joint_error(&e))?;
+                if found.is_empty() {
+                    return Err(KernelError::Invalid(format!("{WHAT}: the two faces meet along no edge of either")));
+                }
+                for (j, wedge) in found {
+                    out.push(scx_weld::BeadJoint::Faces { parts: m.parts, faces, legs: legs_at(m.size, wedge)?, curve: j.curve, interval: j.interval });
+                }
+            }
+        }
+    }
+    let end = |e: End| match e {
+        End::Square => scx_weld::BeadEnd::Square,
+        End::Taper => scx_weld::BeadEnd::Taper,
+        End::Round => scx_weld::BeadEnd::Round,
+    };
+    let run = if spans.is_empty() && ends == [End::Square; 2] {
+        scx_weld::BeadRun::whole()
+    } else {
+        let spans: Vec<(f64, f64)> = if spans.is_empty() { vec![(0.0, 1.0)] } else { spans.iter().map(|&[a, b]| (a, b)).collect() };
+        scx_weld::BeadRun::new(&spans, ends.map(end)).map_err(|e| KernelError::Invalid(format!("{WHAT}: {e}")))?
+    };
+    let welds = guard(WHAT, || crate::scx::with_cx(|cx| scx_weld::beads(&breps, &out, crown, &run, cx)).map_err(|e| beads_error(&e)))?;
+    let mut made: Option<Body> = None;
+    for w in welds {
+        let body = match w {
+            scx_weld::Weld::Alone { bead, .. } => bead.done.body,
+            scx_weld::Weld::Corners { done, .. } => done.body,
+        };
+        let body = Body::of_scx(crate::scx::ScxBody::hold(body));
+        made = Some(match made {
+            None => body,
+            Some(joined) => crate::boolean(&joined, &body, crate::BoolOp::Union)?
+                .ok_or_else(|| KernelError::Failed(format!("{WHAT}: joining the weld's beads gave no body")))?,
+        });
+    }
+    made.ok_or_else(|| KernelError::Failed(format!("{WHAT}: scx made no bead")))
+}
+
+/// The arc a flush run turns along round a bend: from the run's first end round `axis`
+/// (right-hand rule) by `sweep` to its second, on the circle about `centre` of `radius`
+/// (`scx_bodyq::RunArc`, in plain coordinates).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunArc {
+    /// The circle's centre.
+    pub centre: [f64; 3],
+    /// The unit axis it turns about.
+    pub axis: [f64; 3],
+    /// The circle's radius.
+    pub radius: f64,
+    /// The angle it turns through, radians, more than 0 and less than a whole turn.
+    pub sweep: f64,
+}
+
+impl From<scx_bodyq::RunArc> for RunArc {
+    fn from(a: scx_bodyq::RunArc) -> Self {
+        let (c, k) = (a.centre, a.axis.as_vec());
+        RunArc { centre: [c.x, c.y, c.z], axis: [k.x, k.y, k.z], radius: a.radius, sweep: a.sweep }
+    }
+}

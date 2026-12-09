@@ -32,7 +32,7 @@
 //! The search is the kernel's ([`Body::side_edges`], [`Body::edges_on_faces`], [`flush_edges`]
 //! and [`Body::open_stretches`], which also cuts an inside corner's run
 //! set off its corner), and where a kept stretch lies along its run, and how far and where the run
-//! is set off its corner, is solidcore's maths ([`run::fractions`],
+//! is set off its corner, is the weld feature's maths ([`run::fractions`],
 //! [`run::corner_standoff`], [`run::off_corner`]): this module only names what they find, as apps
 //! compute no geometry.
 //!
@@ -42,11 +42,11 @@
 //! round the same corner, with their [`FoundJoint::arc`]); tubes and pipes are not yet, and a mesh
 //! part has no joints.
 
-use cad_geom::run; // SCX-MERGE: no run maths (fractions, cut, beside, corner_standoff, off_corner, joined) on our side: main's cad_geom::run
+use solidcraft_feature_weld::run;
 use scx_num::units::Length;
 use scx_num::vector3d::{Point3, UnitVec3};
-use solidcraft_kernel::RunArc; // SCX-MERGE: no RunArc (a flush run's arc round a bend) in solidcraft_kernel
-use solidcraft_kernel::{Body, KernelError, Result, flush_edges};
+use solidcraft_kernel::RunArc;
+use solidcraft_kernel::{Body, KernelError, Result, flush_arcs, flush_edges};
 use solidcraft_values::Vec3;
 
 use crate::weld::{WeldPick, WeldSettings};
@@ -314,7 +314,6 @@ pub fn find_joints(parts: [&Body; 2], reach: f64) -> Result<Vec<FoundJoint>> {
     let tol = tolerance(&parts);
     // The contacts between the parts, from the kernel's edge queries: inside corners (part 0's
     // edges, then part 1's), then flush joints.
-    // SCX-MERGE: flush joints round a bend (FoundJoint::arc) need main's Body::contacts_with; our kernel finds straight runs only
     let mut contacts: Vec<FoundJoint> = Vec::new();
     let sides = [parts[0].side_edges(tol)?, parts[1].side_edges(tol)?];
     for x in 0..2 {
@@ -349,6 +348,26 @@ pub fn find_joints(parts: [&Body; 2], reach: f64) -> Result<Vec<FoundJoint>> {
             edge: (0, edge_index(parts[0].edge_index(j.edges[0]))?),
             path: plain_run(j.run),
             arc: None,
+            gap: j.gap,
+            air: unit(j.air),
+        });
+    }
+    // Flush joints round a bend: circular edges of the two parts side by side with their flat
+    // faces flush (`scx_bodyq::flush_arcs`), each run its arc.
+    let arcs = [parts[0].side_arcs(tol)?, parts[1].side_arcs(tol)?];
+    let bends = flush_arcs(&arcs[0], &arcs[1], Length::from_mm(reach), Length::from_mm(tol))
+        .map_err(|e| KernelError::Failed(format!("flush arcs: {e:?}")))?;
+    for j in bends {
+        let (c, k) = (j.centre, j.axis.as_vec());
+        contacts.push(FoundJoint {
+            kind: JointKind::Flush,
+            faces: [
+                PartFace { part: 0, face: face_index(parts[0].face_index(j.flush[0]))? },
+                PartFace { part: 1, face: face_index(parts[1].face_index(j.flush[1]))? },
+            ],
+            edge: (0, edge_index(parts[0].edge_index(j.edges[0]))?),
+            path: plain_run(j.run),
+            arc: Some(RunArc { centre: [c.x, c.y, c.z], axis: [k.x, k.y, k.z], radius: j.radius, sweep: j.sweep }),
             gap: j.gap,
             air: unit(j.air),
         });

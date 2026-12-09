@@ -1020,7 +1020,7 @@ impl Document {
         let way = local(if vertical { basis.y } else { basis.x })?;
         let view = local(basis.normal())?;
         // How nearly `a` runs along `b`, either way (the kernel's cosine).
-        let along = |a: Vec3, b: [f64; 3]| solidcraft_kernel::direction_cosine(a.into(), b).map(f64::abs);
+        let along = |a: Vec3, b: [f64; 3]| solidcraft_math::vector::direction_cosine(a.into(), b, 1e-9).map(f64::abs);
         let pick = |index: usize| EdgePick::Index { body: b.name.clone(), index };
         let mut lookup = Lookup::new(self, model);
         for f in 0..b.body.face_count() {
@@ -1853,7 +1853,6 @@ impl<'a> Lookup<'a> {
         // read, so also for a spline the kernel gives as one free-form segment.
         let read = |segs: Option<Vec<Seg2>>| segs.as_deref().and_then(one_arc);
         let (radius, points) = read(segs)
-            // SCX-MERGE: solidcraft_kernel has no Body::end_tangent_circle_projection (the certified circle of an edge's exact ends and end directions)
             .or_else(|| read(body.body.end_tangent_circle_projection(&local, *index).and_then(segments)))
             .ok_or_else(not_round)?;
         Ok((radius, points.map(|p| apply_point(&found.frame, local.to_world(p)))))

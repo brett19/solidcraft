@@ -57,7 +57,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use solidcraft_geom::PlaneGeom;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
 use solidcraft_values::Plane;
-use solidcraft_kernel::{Body, BoolOp, KernelError, PointClass, SectionNearest, affine, half_space}; // SCX-MERGE: solidcraft_kernel has no SectionNearest (main's kernel answer for Body::nearest_in_section)
+use solidcraft_kernel::{Body, BoolOp, KernelError, PointClass, SectionNearest, affine, half_space};
 
 use crate::weld_joints::FoundJoint;
 use crate::weld_seam::{add, len, scale, sub};
@@ -435,7 +435,7 @@ fn dome(joint: &TackJoint, path: &Path, i: usize, s: f64, length: f64, r: f64, t
         }
     }
     let [(a, face_a), (b, face_b)] = joint.faces;
-    let (feet, gap) = match a.nearest_in_section(face_a, b, face_b, on, t, tol)? { // SCX-MERGE: Body::nearest_in_section (faces' nearest points held in a section) is missing in solidcraft_kernel
+    let (feet, gap) = match a.nearest_in_section(face_a, b, face_b, on, t, tol)? {
         SectionNearest::Found { points, gap } => (points, gap),
         SectionNearest::NoAnswer => return Err(TackRefusal::NoNormal { tack: i }),
         SectionNearest::OffSection => return Err(TackRefusal::OffSection { tack: i }),

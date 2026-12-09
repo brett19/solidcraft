@@ -94,6 +94,23 @@ pub fn edge_middle(body: &Body, edge: usize) -> Result<Option<Vec3>> {
     Ok(scx_bodyq::edge_middle(held.brep(), id).map(|p| Vec3::new(p.x, p.y, p.z)))
 }
 
+/// How far the middle of edge `edge` of `body` ([`edge_middle`]) lies from `other`: the exact
+/// distance to `other`'s nearest face however far it lies (`scx_bodyq::closest_to_point` over
+/// every face). `None` for an edge that is not there, or a mesh body on either side.
+pub fn edge_middle_offset(body: &Body, edge: usize, other: &Body) -> Result<Option<f64>> {
+    if body.is_mesh() || other.is_mesh() {
+        return Ok(None);
+    }
+    let Some(p) = edge_middle(body, edge)? else { return Ok(None) };
+    let brep = other.scx()?;
+    let faces: Vec<_> = brep.faces().map(|f| f.id()).collect();
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    let near = scx_bodyq::closest_to_point(brep, &faces, &[], crate::scx::point([p.x, p.y, p.z]), &mut budget, &stop)
+        .map_err(|e| crate::body::bodyq_error("edge middle offset", e))?;
+    Ok(near.map(|n| n.distance.mm()))
+}
+
 /// The comb of edge `edge` of `body` (its index in the body's edge order): `density` teeth at
 /// even steps of the edge curve's parameter over the edge, ends included, each with the curve's
 /// exact curvature vector (`scx_bodyq::edge_comb`).

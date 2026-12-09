@@ -3712,7 +3712,6 @@ mod tests {
         use solidcraft_values::Vec3;
         // A quad as two triangles with its fan diagonal marked, as an OBJ's reader marks it
         // (#26924): a design reopened from its cache shows the same edges as before saving.
-        // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
         let body = solidcraft_kernel::mesh_body_with_fan_diagonals(
             &[Vec3::ZERO, Vec3::new(1., 0., 0.), Vec3::new(1., 1., 0.), Vec3::new(0., 1., 0.)],
             &[[0, 1, 2], [0, 2, 3]],
@@ -3724,7 +3723,6 @@ mod tests {
         let doc = document();
         let bytes = write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&model)).unwrap();
         let read = DesignContainerReader::new(Cursor::new(&bytes)).unwrap().geometry().unwrap();
-        // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
         assert_eq!(read.bodies[0].fan_diagonals().unwrap(), &[[0, 2]]);
     }
 

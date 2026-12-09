@@ -168,6 +168,18 @@ pub fn plane_at_angle(p: &Plane, axis: Pair, angle: f64) -> Result<Plane> {
     od::plane_at_angle(&frame(p)?, &line(axis)?, angle).map(of_frame).map_err(|e| err("plane_at_angle", e))
 }
 
+/// The plane that lies along a path at `origin`, where the path runs along `tangent`: it holds
+/// the tangent (its x axis), stands square to the plane the path turns in and faces out of the
+/// path's turn, or the side of the one of `walls` (outward face normals at `origin`) nearest its
+/// normal (`scx_algo::geom::datum::plane_along_path`). `direction_at(s)` is the path's direction
+/// `s` (0 to 1) of the way along it (`scx_algo::geom::datum::path_directions` reads it).
+pub fn plane_along_path(origin: Vec3, tangent: Vec3, walls: &[Vec3], direction_at: impl FnMut(f64) -> Option<Vec3>) -> Result<Plane> {
+    let mut direction_at = direction_at;
+    let directions = od::path_directions(|s| direction_at(s).map(vector));
+    let walls: Vec<XVec3> = walls.iter().map(|w| vector(*w)).collect();
+    od::plane_along_path(point(origin), vector(tangent), &walls, &directions, &tol()).map(of_frame).map_err(|e| err("plane_along_path", e))
+}
+
 /// The point of a face's analytic surface nearest `p`, and its unit normal there.
 pub fn surface_foot_and_normal(s: FaceSurface, p: Vec3) -> Result<Pair> {
     sd::foot_and_normal(&analytic(s)?, point(p), &tol())

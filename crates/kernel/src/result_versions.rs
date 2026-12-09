@@ -1,0 +1,135 @@
+//! What each family of the kernel's modelling operations makes, numbered, as a saved result's
+//! tag keeps it: a build whose number for each family a feature used is the same made the same
+//! result, so a saved model another build computed holds for every feature before the first one
+//! whose tag differs.
+//!
+//! Every family's number is scx's results epoch (`scx_epoch::EPOCH`, the digest scx keeps of its
+//! own kernel source), its first eight hex digits: any change to scx's source gives every family
+//! another number, so a saved result holds only from a build of the same scx. The adapter does
+//! not mark which families each operation belongs to, so every feature counts as using every
+//! family ([`take_used`]): never a result kept from a build that may make another, at the cost of
+//! replaying a feature that used no kernel operation when scx changes.
+
+/// A family of modelling operations whose results are numbered together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Family {
+    /// Primitives, extrusions, revolutions, sweeps and lofts.
+    Make,
+    /// Joins, cuts and intersections.
+    Boolean,
+    /// Fillets and chamfers.
+    Blend,
+    /// Shells, thickening, face offsets and moves, drafts.
+    Offset,
+    /// Splits.
+    Split,
+    /// Reading and writing exchange files (STEP).
+    Exchange,
+}
+
+impl Family {
+    /// Every family.
+    pub const ALL: [Family; 6] = [Family::Make, Family::Boolean, Family::Blend, Family::Offset, Family::Split, Family::Exchange];
+
+    /// The family's stable name, as a saved tag writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Family::Make => "make",
+            Family::Boolean => "boolean",
+            Family::Blend => "blend",
+            Family::Offset => "offset",
+            Family::Split => "split",
+            Family::Exchange => "exchange",
+        }
+    }
+
+    /// The family a saved tag names `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Family> {
+        Family::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// This build's number for `family`: the first eight hex digits of scx's results epoch.
+#[must_use]
+pub fn version(_family: Family) -> u32 {
+    scx_epoch::EPOCH.get(..8).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0)
+}
+
+/// The families some work used, as [`take_used`] gives them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Used(u8);
+
+impl Used {
+    /// Whether no numbered family was used.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether `family` was used.
+    #[must_use]
+    pub const fn has(self, family: Family) -> bool {
+        self.0 & family.bit() != 0
+    }
+
+    /// These and `family`.
+    #[must_use]
+    pub const fn with(self, family: Family) -> Used {
+        Used(self.0 | family.bit())
+    }
+
+    /// The families used, in [`Family::ALL`] order.
+    pub fn families(self) -> impl Iterator<Item = Family> {
+        Family::ALL.into_iter().filter(move |f| self.has(*f))
+    }
+}
+
+/// The families used on this thread since the last call: every family, since the adapter does not
+/// mark them per operation (module notes).
+#[must_use]
+pub fn take_used() -> Used {
+    Family::ALL.into_iter().fold(Used::default(), Used::with)
+}
+
+/// `used` with this build's number for each family: what a saved result keeps as its tag.
+#[must_use]
+pub fn tag(used: Used) -> Vec<(&'static str, u32)> {
+    used.families().map(|f| (f.name(), version(f))).collect()
+}
+
+/// The families a saved tag names, when every number in it is this build's: a result this build
+/// makes the same. `None` when a family is not this build's number or not known to it.
+#[must_use]
+pub fn from_tag<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>) -> Option<Used> {
+    let mut used = Used::default();
+    for (name, number) in tag {
+        let family = Family::named(name)?;
+        if u64::from(version(family)) != number {
+            return None;
+        }
+        used = used.with(family);
+    }
+    Some(used)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_holds_only_with_this_builds_numbers() {
+        let used = take_used();
+        assert_eq!(used.families().count(), Family::ALL.len());
+        let saved: Vec<(&str, u64)> = tag(used).into_iter().map(|(f, v)| (f, u64::from(v))).collect();
+        assert_eq!(from_tag(saved.iter().copied()), Some(used));
+        assert_eq!(from_tag([("offset", u64::from(version(Family::Offset)) + 1)]), None, "another number");
+        assert_eq!(from_tag([("warp", 1)]), None, "a family this build does not know");
+        assert_eq!(from_tag([]), Some(Used::default()));
+    }
+}

@@ -45,8 +45,8 @@ pub(super) fn resolve(body: &Body, picks: &[Vec3]) -> Result<Picked> {
     })
     .map_err(|e| match e {
         scx_bodyq::BodyqError::Refused(scx_bodyq::BodyqRefusal::PickNone { point, .. }) => match picks.get(point) {
-            Some(p) => KernelError::Invalid(format!("no edge near the pick at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)),
-            None => KernelError::Invalid("no edge near a pick".into()),
+            Some(p) => KernelError::Invalid(format!("{} the pick at ({:.3}, {:.3}, {:.3})", super::NO_EDGE_NEAR, p.x, p.y, p.z)),
+            None => KernelError::Invalid(format!("{} a pick", super::NO_EDGE_NEAR)),
         },
         e => KernelError::Failed(format!("picking the edges to blend: {e}")),
     })?;

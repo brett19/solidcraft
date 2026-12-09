@@ -327,7 +327,7 @@ fn skip_matches(stored: &[usize], live: &std::collections::BTreeSet<usize>) -> b
 /// lives in [`CACHE`], without keeping dead bodies alive after their owning [`crate::Model`] drops.
 struct BodyIdentity {
     name: String,
-    body: solidcraft_kernel::WeakBodyIdentity, // SCX-MERGE: solidcraft_kernel has no WeakBodyIdentity (a weak body key for the projection cache)
+    body: solidcraft_kernel::WeakBodyIdentity,
     sheet: bool,
     mesh_cell: std::sync::Weak<std::sync::OnceLock<std::sync::Arc<Mesh>>>,
     names_cell: std::sync::Weak<std::sync::OnceLock<std::sync::Arc<crate::history_names::Names>>>,
@@ -338,7 +338,7 @@ impl BodyIdentity {
     fn of(b: &crate::ModelBody) -> Self {
         Self {
             name: b.name.clone(),
-            body: b.body.weak_identity(), // SCX-MERGE: solidcraft_kernel::Body has no weak_identity()
+            body: b.body.weak_identity(),
             sheet: b.sheet,
             mesh_cell: b.mesh_cell(),
             names_cell: b.names.names_cell(),

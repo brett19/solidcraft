@@ -1393,7 +1393,9 @@ fn rail_fit(fit: crate::RailFit) -> scx_make::RailFit {
 fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
     let mut how = scx_make::loft::Loft::new().with_connectors(connectors);
-    if !shape.leaves_default() {
+    if let Some([a, b]) = shape.ends(false)? {
+        how = how.with_ends(a, b);
+    } else if !shape.leaves_default() {
         let [a, b] = shape.leaves(false)?;
         how = how.with_ends(scx_make::loft::LoftEnd::Leave(a), scx_make::loft::LoftEnd::Leave(b));
     }
@@ -1564,6 +1566,9 @@ fn lofted_sheet(
     let bases = section_bases(sections.iter().map(|(_, c)| c.len()));
     let counts: Vec<usize> = sections.iter().map(|(_, c)| c.len()).collect();
     if !all_closed {
+        if !shape.free_ends() {
+            return Err(invalid("a surface loft of open sections takes its square ends from loft_sheet_square_ends, not its shape"));
+        }
         if !rails.is_empty() || !shape.leaves_default() {
             if !shape.connectors.is_empty() {
                 return Err(invalid("a surface loft of open sections along guide rails, or with end angles, takes no connectors: remove them"));

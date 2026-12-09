@@ -128,6 +128,9 @@ pub(crate) fn held_result(body: &Body, brep: scx_brep::Brep, changes: &scx_brep:
     imp::held_result(body, brep, changes)
 }
 
+/// How a pick near no edge is refused: the start of its message.
+pub(crate) const NO_EDGE_NEAR: &str = "no edge near";
+
 #[derive(Clone, Copy)]
 enum Kind {
     /// Constant-radius rounds, turning at side edges as the [`FilletTurn`] says.

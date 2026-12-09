@@ -386,7 +386,6 @@ const MAX_MESH_HEADER: usize = 16 << 20;
 fn encode_mesh_body(body: &solidcraft_kernel::Body) -> Option<Vec<u8>> {
     let (positions, triangles) = body.triangle_mesh()?;
     let normals = body.triangle_corner_normals()?;
-    // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
     let diagonals = body.fan_diagonals()?;
     let header =
         serde_json::to_vec(&json!({"positions": positions.len(), "triangles": triangles.len(), "corner_normals": normals.len(), "fan_diagonals": diagonals.len(), "color": body.color(), "paint": body.paint()}))
@@ -481,7 +480,6 @@ fn decode_mesh_body(bytes: &[u8]) -> Option<solidcraft_kernel::Body> {
     if color.is_some_and(|c| c.iter().any(|x| !x.is_finite())) {
         return None;
     }
-    // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
     Some(solidcraft_kernel::mesh_body_with_fan_diagonals(&positions, &triangles, &normals, &diagonals).ok()?.with_color(color).with_paint(paint))
 }
 
@@ -496,7 +494,6 @@ fn same_mesh(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> bool {
     ta == tb
         && bits(pa) == bits(pb)
         && normals(a) == normals(b)
-        // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
         && a.fan_diagonals().unwrap_or_default() == b.fan_diagonals().unwrap_or_default()
         && a.color() == b.color()
         && a.paint() == b.paint()

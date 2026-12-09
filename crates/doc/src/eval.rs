@@ -560,10 +560,7 @@ impl ModelBody {
             return Ok(m.clone());
         }
         // A placement: the measure of the body it places, moved (no integration of its own).
-        // A placement that already carries its own measure (one opened from saved records) reads
-        // that instead, as before #27247: nothing to work out.
-        let saved = self.body.cached_measure_bits().0.is_some();
-        if !saved && let Some(m) = self.measure_placement.as_deref().and_then(|placed| placed.measure(&self.body)) {
+        if let Some(m) = self.measure_placement.as_deref().and_then(|placed| placed.measure(&self.body)) {
             let m = m?;
             let _ = self.measured.set((self.body.clone(), m.clone()));
             return Ok(m);
@@ -9768,7 +9765,7 @@ impl Model {
                 // A live preview's round or chamfer, recorded for an `each_feature` evaluation
                 // to take and only check ([`UncheckedBuild`]), and what its steps left.
                 let records = validation == kernel::Validation::Off && self.records_unchecked && takes_unchecked_build(f);
-                let mut recorded: Option<kernel::Recorded> = None; // SCX-MERGE: solidcraft_kernel has no Recorded (the steps an unchecked Validation::Off build kept, #27101)
+                let mut recorded: Option<kernel::Recorded> = None;
                 let mut r = match frame_error.or(bad_param) {
                     _ if cached.is_some() => Ok(()),
                     Some(e) => Err(kernel::KernelError::Failed(e)),
@@ -9805,7 +9802,7 @@ impl Model {
                                     if let Ok(mut c) = self.cache.lock() {
                                         c.built += 1;
                                     }
-                                    let (r, steps) = kernel::validating_recorded(validation, records, || { // SCX-MERGE: solidcraft_kernel has no validating_recorded (validating that records each step for a later check, #27101)
+                                    let (r, steps) = kernel::validating_recorded(validation, records, || {
                                         IMPORT_HEALS.with(|h| *h.borrow_mut() = self.import_digests.heals(f.id).cloned());
                                         let meshes = prepared_meshes.as_ref().filter(|(id, _)| *id == f.id).map(|(_, meshes)| meshes);
                                         let r = eval_feature(
@@ -9857,9 +9854,6 @@ impl Model {
                                     }
                                 })
                             });
-                            // A refusal the fast run worded by its rigor (a shell's thinner-wall
-                            // hint) is not the certified run's, whatever its kind.
-                            let settled = settled && !retried.worded_by_rigor();
                             drop(retried);
                             let again = r.is_err()
                                 && !settled
@@ -16391,21 +16385,6 @@ fn hole_run_on_clearing(st: &ModelState, plane: &Plane, reach: f64, top: f64, ri
             && solidcraft_feature_holes::entry_rise_body::box_all_corners_below(bb.min, bb.max, o, n, 2.0 * slack)
         {
             continue;
-        }
-        // Per-face clearance (#2974): when a distant feature (such as cylindrical lugs 15 mm away)
-        // lifts the whole body's box above the entry plane, check each face individually before
-        // running a 3D intersection boolean. When every face is proved clear of the run-on column
-        // above `2 * slack` and a point inside that upper column classifies outside the body, the
-        // column holds no material of this body.
-        let plane_limit = 2.0 * slack;
-        if top > plane_limit
-            && let Some(cbox) = column_box
-            && b.body.faces_clear_above_plane_in_box(o, n, reach, top, cbox, plane_limit, slack)
-        {
-            let probe = o + n * (0.5 * (plane_limit + top));
-            if matches!(b.body.classify_point(probe), Ok(kernel::PointClass::Outside)) {
-                continue;
-            }
         }
         // The same in the hole's frame, where the box is tight about its axis: a convex face (a
         // radial hole into a round bar) has all its body below the face's plane. Much cheaper
@@ -29616,24 +29595,13 @@ fn retarget_repair_issue(issue: &Arc<kernel::ImportIssue>, from_name: &str, to_n
 /// The feature warning and unresolved `NeedsRepair` body defect left after a [`FeatureKind::Repair`].
 fn repair_outcome_notes(name: &str, repaired: &Body, report: &kernel::RepairReport) -> (Option<String>, Option<Arc<kernel::ImportIssue>>) {
     let mut refusal_notes: Vec<String> =
-        report.refused.iter().map(|r| format!("SMLib still refuses face {} ({:?}): {}", r.face + 1, r.surface, r.why)).collect();
+        report.refused.iter().map(|r| format!("the kernel still refuses face {} ({:?}): {}", r.face + 1, r.surface, r.why)).collect();
     if !report.modelling && refusal_notes.is_empty() {
-        refusal_notes
-            .push(repaired.smlib_refused().map_or_else(|| "SMLib still refuses it".to_string(), |r| format!("SMLib still refuses it: {}", r.why)));
+        refusal_notes.push("the kernel still refuses it".to_string());
     }
     let kind_word = if repaired.is_surface() { "surface" } else { "solid" };
-    let issue = if let Some(check) = &report.check {
-        Some(Arc::new(kernel::ImportIssue {
-            kind: kernel::IssueKind::NeedsRepair,
-            item: None,
-            part: name.to_string(),
-            paths: Vec::new(),
-            faces: 0,
-            times: 1,
-            detail: format!("{kind_word} '{name}': needs repair before it can be modelled: SMLib's check fails it: {check}"),
-        }))
-    } else if !report.modelling {
-        Some(Arc::new(kernel::ImportIssue {
+    let issue = (!report.modelling).then(|| {
+        Arc::new(kernel::ImportIssue {
             kind: kernel::IssueKind::NeedsRepair,
             item: None,
             part: name.to_string(),
@@ -29641,15 +29609,10 @@ fn repair_outcome_notes(name: &str, repaired: &Body, report: &kernel::RepairRepo
             faces: report.refused.len(),
             times: 1,
             detail: format!("{kind_word} '{name}': needs repair before it can be modelled: {}", refusal_notes.join("; ")),
-        }))
-    } else {
-        None
-    };
+        })
+    });
 
     let mut left = refusal_notes;
-    if let Some(check) = &report.check {
-        left.push(format!("SMLib's check still fails it: {check}"));
-    }
     left.extend(
         report
             .holes

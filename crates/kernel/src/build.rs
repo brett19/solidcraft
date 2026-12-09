@@ -1219,7 +1219,9 @@ fn loft_sections(sections: &[(Plane, Loop2)], joins: LoftJoins) -> Result<Vec<sc
 pub(crate) fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
     let mut how = scx_make::loft::Loft::new().with_connectors(connectors);
-    if !shape.leaves_default() {
+    if let Some([a, b]) = shape.ends(false)? {
+        how = how.with_ends(a, b);
+    } else if !shape.leaves_default() {
         let [a, b] = shape.leaves(false)?;
         how = how.with_ends(scx_make::loft::LoftEnd::Leave(a), scx_make::loft::LoftEnd::Leave(b));
     }
@@ -1341,6 +1343,9 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
     }
     if !shape.leaves_default() {
         return Err(loft_shape::refuse_angle_holes());
+    }
+    if !shape.free_ends() {
+        return Err(KernelError::Invalid("not supported yet: an end above g0 on a loft whose sections have holes: set both ends to g0".into()));
     }
     let regions: Vec<Region2> = sections.iter().map(|(_, r)| r.clone()).collect();
     let mut numbered = numbered::number_regions(&regions);
