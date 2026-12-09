@@ -7338,6 +7338,7 @@ dependencies = [
 name = "solidcraft-feature-weld"
 version = "0.59.0"
 dependencies = [
+ "scx-curve",
  "serde",
  "serde_json",
  "solidcraft-geom",
