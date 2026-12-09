@@ -14,7 +14,6 @@ use solidcraft_engine::geom::{
     paper::{Dashes, Item},
 };
 use solidcraft_feature_weld::symbol_drawing as weld;
-use solidcraft_values::Seg2;
 
 /// A uniform paper-to-screen placement, centred in a target rectangle.
 #[derive(Clone, Copy, Debug)]

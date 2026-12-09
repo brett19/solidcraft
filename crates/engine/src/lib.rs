@@ -3219,6 +3219,11 @@ impl Session {
         Ok(self.world_state()?.bodies.iter().filter(|b| self.body_visible(&b.name)).map(|b| b.name.clone()).collect())
     }
 
+    /// Release what a background tab holds beside its bodies for the kernel. An scx body holds no
+    /// kernel form apart from itself (SMLib's forms are gone with solidcore), so there is nothing
+    /// to release: the tab's bodies stay as they are. Kept for the app's idle-tab hook.
+    pub fn release_background_forms(&mut self) {}
+
     /// The model placed in the world through component occurrences (and uncaptured moves): what
     /// to display, measure, pick and export. The same as `model.state()` without components.
     /// An error when the model cannot be placed (see [`solidcraft_doc::world_state`]).

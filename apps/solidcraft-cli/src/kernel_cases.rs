@@ -111,7 +111,7 @@ impl std::io::Write for Fnv {
 /// Each feature's result, in timeline order, for the result-version check of the speed and quality
 /// gate (xtask/src/kernel_perf.rs): its name, its fingerprint (its inputs), its tag (the kernel
 /// families it used, with this build's number for each; `null` when not known) and `digest`, a
-/// digest of the bodies after it (their records, exactly). Read from the results the commands
+/// digest of the bodies after it (their exact forms, as the native cache encodes them). Read from the results the commands
 /// already computed: nothing is evaluated again. A body shared by several features' states is
 /// digested once.
 fn feature_results(s: &solidcraft_engine::Session) -> Value {
@@ -123,12 +123,14 @@ fn feature_results(s: &solidcraft_engine::Session) -> Value {
         .map(|r| {
             let mut h = Fnv(Fnv::START);
             for b in &r.state.bodies {
-                let record = b.body.record(); // SCX-MERGE: no record to digest; needs a digest of the scx body
-                let one = *bodies.entry(std::ptr::from_ref(record).addr()).or_insert_with(|| {
+                // The body's exact form as the native cache writes it (`encode_native_body`).
+                let one = *bodies.entry(b.body.solid_id()).or_insert_with(|| {
                     let mut one = Fnv(Fnv::START);
                     one.add(&[u8::from(b.body.is_mesh())]);
-                    // A record that does not serialize digests as its kind alone: it still compares.
-                    let _ = serde_json::to_writer(&mut one, record);
+                    // A body that does not encode digests as its kind alone: it still compares.
+                    if let Ok(bytes) = solidcraft_engine::kernel::encode_native_body(&b.body) {
+                        one.add(&bytes);
+                    }
                     one.0
                 });
                 h.add(&one.to_le_bytes());
@@ -842,25 +844,12 @@ fn check_case(dir: &str, validation: solidcraft_engine::kernel::Validation) -> V
     let recording = solidcraft_engine::profile::enabled();
     solidcraft_engine::profile::set_enabled(true);
     let mark = solidcraft_engine::profile::mark();
-    // The fallbacks counted before this case: the process counts across every case it runs.
-    // SCX-MERGE: no `held_kernel::fallbacks()` (the router's per-kind fallback counts) on our side.
-    let fell_before: std::collections::BTreeMap<String, u64> = solidcraft_engine::kernel::held_kernel::fallbacks().into_iter().collect();
     let clock = std::time::Instant::now();
     let ran = s.run_script(&commands);
     // The commands' own time, without process start or grading: the ladder's timing golden.
     out["seconds"] = json!(clock.elapsed().as_secs_f64());
-    // On another kernel, what of the commands' work fell back to scx, by kind (the rig's
-    // `--strict` grades on it); nothing on scx.
-    let fallbacks: std::collections::BTreeMap<String, u64> = solidcraft_engine::kernel::held_kernel::fallbacks()
-        .into_iter()
-        .filter_map(|(what, n)| {
-            let own = n.saturating_sub(fell_before.get(&what).copied().unwrap_or(0));
-            (own > 0).then_some((what, own))
-        })
-        .collect();
-    if !fallbacks.is_empty() {
-        out["fallbacks"] = json!(fallbacks);
-    }
+    // The router has no fallback (`held_kernel`): an operation the kernel does not take is the
+    // step's error, so a case records no fallbacks.
     // Grading is not the commands' work: recording stops here unless it was on before the case.
     let spent = mark.report();
     solidcraft_engine::profile::set_enabled(recording);
@@ -919,9 +908,9 @@ fn check_case(dir: &str, validation: solidcraft_engine::kernel::Validation) -> V
     };
     out["features"] = feature_results(&s);
     // This build's number for every family, which a saved tag's numbers are held against.
-    out["result_versions"] = solidcraft_engine::kernel::result_versions::RESULT_VERSIONS
+    out["result_versions"] = solidcraft_engine::kernel::result_versions::Family::ALL
         .iter()
-        .map(|(f, v)| (f.name().to_string(), json!(v)))
+        .map(|f| (f.name().to_string(), json!(solidcraft_engine::kernel::result_versions::version(*f))))
         .collect::<serde_json::Map<_, _>>()
         .into();
     let mut bodies = Vec::new();
@@ -947,7 +936,6 @@ fn check_case(dir: &str, validation: solidcraft_engine::kernel::Validation) -> V
             .chain((0..b.body.vertex_count()).filter_map(|v| b.body.vertex_tolerance(v)));
         worst_tolerance = declared.filter(|t| t.is_finite()).fold(worst_tolerance, f64::max);
         if !b.body.is_mesh() {
-            // SCX-MERGE: no `kernel::largest_gap` (the shared check's largest measured gap) on our side.
             worst_gap = match solidcraft_engine::kernel::largest_gap(&b.body) {
                 Ok(gap) => worst_gap.map(|w| gap.map_or(w, |g| if g.is_nan() { f64::INFINITY } else { w.max(g) })),
                 Err(_) => None,

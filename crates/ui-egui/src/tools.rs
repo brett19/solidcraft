@@ -1523,7 +1523,7 @@ fn run_pick(app: &mut SolveApp, t: &Tool) -> bool {
                 // then fits any role, as before.
                 solidcraft_engine::sketch_selection::symmetry_args_with(&k, active.and_then(|id| state.sketch(id)).map(|ss| &ss.sketch), &|id| {
                     let (n, m) = (normal(active?)?, normal(id)?);
-                    let parallel = solidcraft_kernel::directions_aligned(n.into(), m.into(), 1.0 - 1e-12, true);
+                    let parallel = solidcraft_math::vector::directions_aligned(n.into(), m.into(), 1.0 - 1e-12, true);
                     state.sketch(id).filter(|_| parallel).map(|ss| &ss.sketch)
                 })
             };

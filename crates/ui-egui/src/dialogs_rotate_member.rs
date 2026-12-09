@@ -20,7 +20,6 @@ use solidcraft_engine::{
     },
     geom::prelude::*,
 };
-use solidcraft_values::Vec3;
 
 const COMMAND: &str = "frame.rotate_member";
 

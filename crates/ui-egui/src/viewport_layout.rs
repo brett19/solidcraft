@@ -3,7 +3,6 @@ use solidcraft_values::Vec3;
 use egui::{Pos2, Rect, pos2, vec2};
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 use solidcraft_viewport::Camera;
 
 #[derive(Clone, Debug, PartialEq)]

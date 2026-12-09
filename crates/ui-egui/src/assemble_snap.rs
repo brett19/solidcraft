@@ -117,7 +117,7 @@ pub fn gather(app: &SolveApp, path: &[u64], group: &[Vec<u64>], body: &str, face
         } else {
             &mut left
         };
-        let faces = b.body.record().faces.len().min(*budget);
+        let faces = b.body.face_count().min(*budget);
         *budget -= faces;
         // The face's point only says where it was picked; its points come from its exact shape.
         let found = (0..faces).flat_map(|f| face_points(app, &b.name, f, Vec3::ZERO));

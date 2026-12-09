@@ -14,7 +14,6 @@ use egui::{Painter, Pos2, Stroke};
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::snap::{SnapKind, SnapPoint};
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::viewport::{Hit, Proj};

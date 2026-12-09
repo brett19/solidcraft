@@ -365,7 +365,7 @@ impl PreparedFace {
         }
         let Some(projected) = project_tile(proj, tile)? else { return Ok(FaceVisibilityNode::Hidden) };
         let bbox = bounds(&projected)?;
-        if projected_curve::visibility_outside(region, bbox) {
+        if solidcraft_kernel::services::forms_view_queries::native_face::visibility_outside(region, bbox) {
             return Ok(FaceVisibilityNode::Hidden);
         }
         let mut material = false;
@@ -577,7 +577,7 @@ impl PreparedFace {
                 .collect();
             let Some(projected) = projected_curve::project_controls(proj, &corners).map_err(str::to_owned)? else { continue };
             let box_ = bounds(&projected)?;
-            if !region_contains_box(region, box_) && !projected_curve::visibility_outside(region, box_) {
+            if !region_contains_box(region, box_) && !solidcraft_kernel::services::forms_view_queries::native_face::visibility_outside(region, box_) {
                 return Err("selection boundary crosses a native Form vertex's recorded trim uncertainty".into());
             }
         }

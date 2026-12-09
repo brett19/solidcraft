@@ -18,7 +18,6 @@ use std::sync::Arc;
 use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::geom::{Mesh, Vec3Geom};
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::context_menu::act;

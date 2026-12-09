@@ -309,3 +309,26 @@ pub fn direction_cosine(a: [f64; 3], b: [f64; 3], min_length: f64) -> Option<f64
     let cosine = dot(a, b);
     cosine.is_finite().then_some(cosine)
 }
+
+/// The cosine of the angle between the planar directions `a` and `b`, `a·b / (|a| |b|)` held to
+/// `[-1, 1]`. `None` when either has no length, a coordinate is not finite or a length overflows.
+#[must_use]
+pub fn direction_cosine_2d(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+    if ![a[0], a[1], b[0], b[1]].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (la, lb) = (a[0].hypot(a[1]), b[0].hypot(b[1]));
+    if !la.is_finite() || !lb.is_finite() || la == 0.0 || lb == 0.0 {
+        return None;
+    }
+    Some(((a[0] * b[0] + a[1] * b[1]) / la / lb).clamp(-1.0, 1.0))
+}
+
+/// Whether two directions agree within cosine threshold `min_cos`: `a·b >= min_cos`, or
+/// `|a·b| >= min_cos` when `unsigned` (the directions are taken as given, not made unit).
+#[must_use]
+pub fn directions_aligned(a: [f64; 3], b: [f64; 3], min_cos: f64, unsigned: bool) -> bool {
+    let d = dot(a, b);
+    let score = if unsigned { d.abs() } else { d };
+    score >= min_cos
+}

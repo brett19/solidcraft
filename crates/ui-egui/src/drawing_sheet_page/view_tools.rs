@@ -11,7 +11,6 @@ use solidcraft_engine::{
     geom::{Aabb2, paper::ObjectKind},
 };
 use solidcraft_theme::Tokens;
-use solidcraft_values::Vec2;
 
 use super::{HOVER_BAND, OnScreen};
 use crate::{SolveApp, drawing_workspace};

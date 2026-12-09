@@ -11,7 +11,6 @@ use solidcraft_engine::geom::paper::Scene;
 use solidcraft_engine::render::VisualStyle;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_text::tr_by_id;
-use solidcraft_values::Vec2;
 
 use crate::{SolveApp, drawing_sheet_page::Marks, ui_kit};
 

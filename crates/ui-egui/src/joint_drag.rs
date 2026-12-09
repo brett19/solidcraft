@@ -33,7 +33,6 @@ use solidcraft_engine::doc::joints::JointKind;
 use solidcraft_engine::doc::{Document, Mat, ModelState, apply_point, apply_vector, joints, mat_inverse, mat_mul};
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::viewport::Proj;

@@ -21,7 +21,6 @@ use solidcraft_engine::doc::joints::{self, JointKind};
 use solidcraft_engine::doc::{Mat, apply_point, apply_vector, is_identity, mat_inverse, mat_mul, rigid};
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};

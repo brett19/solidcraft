@@ -11,7 +11,6 @@ use solidcraft_values::Vec3;
 use egui::Pos2;
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Kind, planar_face};

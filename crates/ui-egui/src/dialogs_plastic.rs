@@ -11,7 +11,6 @@ use solidcraft_engine::doc::FeatureKind;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::plastic::PlasticRule;
 use solidcraft_engine::geom::prelude::*;
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Kind, face_sel, shown_expr};

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use solidcraft_values::{Seg2, Vec3};
 use serde_json::Value;
 use solidcraft_engine::{Sel, doc::Document, geom::Aabb3};
-use solidcraft_values::{Seg2, Vec3};
 
 use crate::{
     SolveApp,

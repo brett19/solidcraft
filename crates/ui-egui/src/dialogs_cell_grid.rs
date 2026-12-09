@@ -16,7 +16,6 @@ use solidcraft_engine::{
     geom::Vec3Geom as _,
 };
 use solidcraft_feature_cell_grid::data::{CellShape, Clip, DotGrid};
-use solidcraft_values::Vec3;
 
 /// The command's keywords, in the order of the choice rows.
 const SHAPES: [&str; 7] = ["hexagon", "square", "triangle", "circle", "polygon", "sketch", "voronoi"];

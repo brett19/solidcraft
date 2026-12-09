@@ -7771,6 +7771,7 @@ dependencies = [
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-look",
+ "solidcraft-math",
  "solidcraft-panel-layout",
  "solidcraft-space-mouse",
  "solidcraft-theme",

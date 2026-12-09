@@ -18,6 +18,8 @@ pub use scx_forms::pipe as form_pipe;
 pub use scx_forms::subdivision as form_subdivision;
 /// View queries for the forms workspace (scx-forms `view_queries`).
 pub use scx_forms::view_queries as forms_view_queries;
+/// What a forms service refuses (scx-forms).
+pub use scx_forms::FormsError;
 /// Display levels of detail for triangle meshes (scx-mesh `levels`).
 pub mod mesh_levels;
 /// Ordered banded and block solves (scx-num).

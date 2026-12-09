@@ -14,7 +14,6 @@ use std::cell::RefCell;
 use solidcraft_values::Vec3;
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, vec2};
 use solidcraft_engine::geom::Ring;
-use solidcraft_values::Vec3;
 
 use crate::viewport::{Proj, projected_polygon};
 use solidcraft_theme::Tokens;

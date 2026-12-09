@@ -40,6 +40,7 @@ solidcraft-viewport-gpu = { workspace = true }
 solidcraft-viewport = { workspace = true }
 solidcraft-views = { workspace = true }
 solidcraft-values = { workspace = true }
+solidcraft-math = { workspace = true }
 scx-curve = { workspace = true }
 scx-surface = { workspace = true }
 scx-tess-model = { workspace = true }

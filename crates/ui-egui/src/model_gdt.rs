@@ -408,7 +408,7 @@ fn planes(app: &SolveApp, component: u64) -> Vec<(On, String, Plane)> {
 /// The plane the view looks at most squarely: a plane the design has, before a new one as square.
 fn facing(app: &SolveApp, offered: &[(On, String, Plane)]) -> Option<On> {
     let back = app.cam.back();
-    let square = |p: &Plane| solidcraft_kernel::direction_cosine(back.into(), p.normal().into()).map_or(0.0, f64::abs);
+    let square = |p: &Plane| solidcraft_math::vector::direction_cosine(back.into(), p.normal().into(), 1e-9).map_or(0.0, f64::abs);
     let mut best: Option<(On, f64)> = None;
     for (on, _, plane) in offered {
         let s = square(plane);

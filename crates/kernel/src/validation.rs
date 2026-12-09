@@ -263,6 +263,18 @@ fn verdict(what: &str, check: Result<Checked>) -> Result<()> {
     }
 }
 
+/// The largest distance between two points of `body` that should coincide (an edge's end and
+/// its vertex, a use's curve and its edge), as the shared check measures it
+/// (`scx_check::largest_gap`, from a fixed set of samples: a lower bound on the true largest gap);
+/// `None` for a body with no edge.
+///
+/// # Errors
+/// A mesh body, which has no exact edges.
+pub fn largest_gap(body: &Body) -> std::result::Result<Option<f64>, String> {
+    let brep = body.scx().map_err(|e| e.to_string())?;
+    Ok(scx_check::largest_gap(brep).map(|g| g.gap))
+}
+
 /// The kernel's check of a body: what it fails, or `None` when it passes or there is nothing to
 /// check (a mesh body). A check that cannot run is the error why. The token over this thread's
 /// work stops it.

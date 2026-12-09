@@ -17,7 +17,6 @@ use solidcraft_engine::doc::{CornerJoinKind, FeatureKind, FoldSide, ModelState, 
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::io::{DxfExportProfile, DxfLinetype, DxfRole, DxfRoleStyle};
 use solidcraft_panel_layout::form::Quantity;
-use solidcraft_values::{Vec2, Vec3};
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, HOLE_FACES, Kind, edge_sel, edge_sel_on, face_sel, profile_indices};

@@ -11,7 +11,6 @@ use solidcraft_values::Vec2;
 use egui::Stroke;
 use serde_json::{Value, json};
 use solidcraft_engine::sketch::{ConstraintKind, CurveKind, Sketch};
-use solidcraft_values::Vec2;
 
 use crate::SolveApp;
 use crate::viewport::Proj;

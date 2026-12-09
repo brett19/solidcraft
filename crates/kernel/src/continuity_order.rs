@@ -150,6 +150,15 @@ pub enum Construction {
     /// A loft's ends: free (G0), or square or drafted to the end section's plane fixing one to
     /// three derivatives across it (`scx_make::loft::LoftEnd`, up to its `SQUARE_MOST_ORDER`).
     LoftEnds,
+    /// A constant radius fillet's section (`solid.fillet`): the circular round meets its faces
+    /// tangent (G1), the curvature continuous one (`type: curvature`) at G2.
+    Fillet,
+    /// A fillet's corners where three or more rounded edges meet (`solid.fillet` `corner`): a
+    /// rolling ball (G1) or a smooth patch set back along each edge (`corner: g2`).
+    FilletCorner,
+    /// A surface extension that continues its surface (`surface.extend` `mode`): tangent (G1) or
+    /// curvature continuous (G2). A natural extension (the surface itself) is not an order.
+    Extend,
 }
 
 impl Construction {
@@ -162,6 +171,7 @@ impl Construction {
             Construction::Match => (Continuity::G1, Construction::Bridge.orders().1),
             Construction::BlendCurve => (Continuity::G1, Continuity::G4),
             Construction::LoftEnds => (Continuity::G0, Continuity::G3),
+            Construction::Fillet | Construction::FilletCorner | Construction::Extend => (Continuity::G1, Continuity::G2),
         }
     }
 
@@ -185,6 +195,9 @@ impl Construction {
             Construction::Match => "a match surface",
             Construction::BlendCurve => "a blend curve",
             Construction::LoftEnds => "a loft's ends",
+            Construction::Fillet => "a fillet",
+            Construction::FilletCorner => "a fillet's corners",
+            Construction::Extend => "a surface extension",
         }
     }
 }

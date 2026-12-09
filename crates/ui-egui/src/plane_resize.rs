@@ -9,7 +9,6 @@ use serde_json::json;
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_theme::Tokens;
-use solidcraft_values::{Plane, Vec2, Vec3};
 
 use crate::SolveApp;
 use crate::viewport::Proj;

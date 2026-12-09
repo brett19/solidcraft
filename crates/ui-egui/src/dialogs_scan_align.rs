@@ -21,7 +21,6 @@ use solidcraft_engine::schema::scan_align::ScanAlignResult;
 use solidcraft_engine::{Sel, Session};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_kit as ui_kit;
-use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};

@@ -41,7 +41,6 @@ use solidcraft_engine::geom::paper::{Clip, Dashes, Group, Item, ObjectKind, Prep
 use solidcraft_engine::geom::pixel_grid::{GridWindow, PixelGrid};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::geom::{Aabb2, Region2Geom, Seg2Geom};
-use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_viewport::Camera;
 
 use crate::SolveApp;

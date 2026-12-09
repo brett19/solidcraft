@@ -329,7 +329,7 @@ pub(crate) fn hit(app: &SolveApp, proj: &Proj, at: Pos2) -> Option<(u64, Kind)> 
 /// from 25° off edge-on, fading to nothing within 10° of edge-on, where what lies in the plane can't
 /// be read. A plane seen square on, from either side, shows fully.
 pub(crate) fn edge_on_fade(proj: &Proj, plane: &solidcraft_values::Plane) -> f32 {
-    let Some(cos) = solidcraft_kernel::direction_cosine(proj.cam.back().into(), plane.normal().into()) else { return 1.0 };
+    let Some(cos) = solidcraft_math::vector::direction_cosine(proj.cam.back().into(), plane.normal().into(), 1e-9) else { return 1.0 };
     let off_edge_on = cos.abs().min(1.0).asin().to_degrees();
     ((off_edge_on - FADE_GONE_DEG) / (FADE_FULL_DEG - FADE_GONE_DEG)).clamp(0.0, 1.0) as f32
 }
