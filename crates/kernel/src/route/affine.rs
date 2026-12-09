@@ -523,6 +523,16 @@ pub fn points_along_segment(a: Vec2, b: Vec2, points: &[Vec2], tol: f64) -> Vec<
     ts
 }
 
+/// Where the ends of `mate`, running against the straight `support`, cut it: each mate end's
+/// foot on the support (clamped to its ends) and, for a foot inside the support clear of its
+/// ends, of `existing` cuts and of the first end's cut by `tol`, that cut as a fraction along
+/// it. `None` when there is nothing to cut, or for a `tol` that is not positive and finite or a
+/// coordinate that is no number (scx's `line_split::opposed_segment_splits`).
+pub fn opposed_segment_splits(support: [Vec2; 2], mate: [Vec2; 2], existing: &[f64], tol: f64) -> Option<([Vec2; 2], [Option<f64>; 2])> {
+    let splits = scx_planar::line_split::opposed_segment_splits(support.map(pt), mate.map(pt), existing, tol).ok()??;
+    Some((splits.feet.map(v2), splits.cuts))
+}
+
 /// How far `p` is from `seg`, exactly, for a line or a circular arc: the foot clamped to a
 /// line's ends; on an arc the radial distance where `p` is within its angles, else the
 /// distance to the nearer end. `None` for a free-form segment or a point that is no number.

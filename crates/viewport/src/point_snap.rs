@@ -5,7 +5,7 @@
 //! model. A moving point with an axis also slides onto a fixed point's parallel axis, a weaker
 //! pull that wins only where no point is near. Which points take part is the caller's choice.
 
-use cad_geom::vector::{distance_along, dot, unit, unit_ortho_vectors};
+use solidcraft_math::vector::{distance_along, dot, unit, unit_ortho_vectors};
 use solidcraft_values::Vec3;
 
 /// A point taking part in a snap, in world coordinates: whether it snaps as a point, and its

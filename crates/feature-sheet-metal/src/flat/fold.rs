@@ -232,7 +232,7 @@ impl Fold {
         tolerance: f64,
     ) -> Option<[Option<f64>; 2]> {
         let bend = self.bends.get(joint)?.as_ref()?;
-        let (feet, cuts) = affine::opposed_segment_splits(panel_edge, bend_edge, existing, tolerance)?; // SCX-MERGE: solidcraft_kernel::affine has no opposed_segment_splits (main added it to its router)
+        let (feet, cuts) = affine::opposed_segment_splits(panel_edge, bend_edge, existing, tolerance)?;
         let xyz = |p: Vec3| [p.x, p.y, p.z];
         bend_edge
             .into_iter()

@@ -73,6 +73,12 @@ impl Rigid2 {
         }
     }
 
+    /// This motion, then a shift by `by`.
+    #[must_use]
+    pub fn then_shift(&self, by: Vec2) -> Rigid2 {
+        Rigid2 { shift: self.shift + by, ..*self }
+    }
+
     /// The motion undone.
     #[must_use]
     pub fn inverse(&self) -> Rigid2 {

@@ -16,7 +16,8 @@ default = ["mesh-convert"]
 # solidcraft-feature-mesh-fit's `mesh-convert`). The workspace dependency leaves it off; the app
 # roots turn it on (through solidcraft-engine's `mesh-convert`), and the kernel stub build does
 # not, where Convert Mesh refuses those two and keeps its Reconstruct method.
-mesh-convert = ["solidcraft-feature-mesh-fit/mesh-convert"]
+# Convert Mesh's Standard method: on scx it needs no extra crate, so this turns nothing on.
+mesh-convert = []
 
 [dependencies]
 serde_with = { workspace = true }

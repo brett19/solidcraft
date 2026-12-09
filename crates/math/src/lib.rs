@@ -19,6 +19,7 @@ mod profile;
 pub mod rigid;
 mod unit_vec3;
 mod vec;
+pub mod vector;
 
 pub use aabb2::Aabb2;
 pub use chain::*;
