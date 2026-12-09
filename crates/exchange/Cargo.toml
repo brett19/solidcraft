@@ -9,7 +9,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-cad-values = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-values = { workspace = true }

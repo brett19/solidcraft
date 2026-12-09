@@ -131,7 +131,7 @@ pub fn probe_bonded_native_hits(glass: &[[V3; 3]], carrier: &[[V3; 3]], cancel: 
             if (f64::from([x, y, z][axis]) - plane).abs() < 0.1 {
                 continue;
             }
-            let Some(normal) = cad_geom::retained_triangle::triangle_unit_normal([a, b, c]) else {
+            let Some(normal) = super::retained_triangle::triangle_unit_normal([a, b, c]) else {
                 continue;
             };
             let origin = centre - normal * 0.02;

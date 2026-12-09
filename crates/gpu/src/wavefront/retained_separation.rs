@@ -73,7 +73,7 @@ pub(super) fn certify_pair(
                 if forbidden_contact(source, target, false) {
                     return Err(scene_error("Penumbra rejects touching or overlapping surfaces"));
                 }
-                if !cad_geom::retained_triangle::triangle_gap_exceeds_clearance(source, target, clearance) {
+                if !super::retained_triangle::triangle_gap_exceeds_clearance(source, target, clearance) {
                     return Err(scene_error("Penumbra cannot certify sufficient optical clearance"));
                 }
             }

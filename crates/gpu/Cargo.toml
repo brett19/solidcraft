@@ -22,7 +22,6 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# SCX-MERGE: main's cad-geom dependency dropped; src/wavefront uses cad_geom::{retained_triangle, mesh_qualification}, which have no scx-base home yet.
 robust = { workspace = true }
 pollster = { workspace = true }
 rayon = { workspace = true }

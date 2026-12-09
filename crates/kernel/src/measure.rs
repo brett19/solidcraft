@@ -101,6 +101,34 @@ pub fn measure(b: &Body) -> Result<BodyMeasure> {
 /// Maximum worker threads used by [`measure_many`] and [`measure_mass_many`].
 const MEASURE_THREADS: usize = 16;
 
+/// The inertia tensor of `b` about its centre of mass at unit density (mm⁵; world axes, row by
+/// row; the off-diagonal terms are the negated products of inertia), integrated on the exact
+/// surfaces by `scx_mass::mass` about the middle of the body's box (`scx_mass::Mass::inertia`).
+/// `None` for a mesh body. A body with no material (a sheet), or whose tensor is not finite, is an
+/// error.
+pub fn measure_inertia(b: &Body) -> Result<Option<[[f64; 3]; 3]>> {
+    let _span = solidcraft_profile::span("kernel", "measure_inertia");
+    if b.is_mesh() {
+        return Ok(None);
+    }
+    let brep = b.scx()?;
+    let failed = |e: &dyn std::fmt::Display| crate::KernelError::Failed(format!("inertia: {e}"));
+    let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(ACCURACY).map_err(|e| failed(&e))?);
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(MASS_WORK);
+    let mut scratch = scx_brep::op::Scratch::new();
+    let m = scx_mass::mass(brep, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
+    let i = m
+        .inertia()
+        .filter(|_| m.volume > 0.0)
+        .ok_or_else(|| crate::KernelError::Failed("the body has no inertia: it has no material".into()))?;
+    let tensor = [[i.xx, i.xy, i.zx], [i.xy, i.yy, i.yz], [i.zx, i.yz, i.zz]];
+    if !tensor.iter().flatten().all(|x| x.is_finite()) {
+        return Err(crate::KernelError::Failed("the body's inertia is not finite".into()));
+    }
+    Ok(Some(tensor))
+}
+
 /// [`measure`]'s volume, area, centre and box alone (for callers that need no topology counts,
 /// such as an interference check). The kernel's `(volume, area, centroid)` integration is cached per
 /// record so repeated measurements (such as `assembly.bom` followed by `component.properties`)

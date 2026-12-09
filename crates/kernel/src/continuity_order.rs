@@ -184,6 +184,21 @@ impl Construction {
     }
 }
 
+/// The orders a construction builds, lowest and highest, as [`continuity_levels`] gives them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ContinuityLevels {
+    /// The lowest order it builds.
+    pub lowest: Continuity,
+    /// The highest order it builds.
+    pub highest: Continuity,
+}
+
+/// The orders `by` builds ([`Construction::orders`]): the one table, every construction on scx.
+pub fn continuity_levels(by: Construction) -> ContinuityLevels {
+    let (lowest, highest) = by.orders();
+    ContinuityLevels { lowest, highest }
+}
+
 /// `g` if `by` builds it, else the refusal naming the orders it does build
 /// ([`Continuity::built_by`]): never built lower.
 pub fn built_by(g: Continuity, by: Construction) -> Result<Continuity> {

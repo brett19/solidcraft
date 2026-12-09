@@ -219,7 +219,6 @@ impl Page {
     /// conic as ([`solidcraft_kernel::curves::conic_ellipse_arc`]). None for anything else.
     fn elliptic_arc(&self, s: &Seg2) -> Option<String> {
         let Seg2::Conic { a, apex, b, w } = *s else { return None };
-        // SCX-MERGE: solidcraft_kernel::curves has no conic_ellipse_arc
         let arc = solidcraft_kernel::curves::conic_ellipse_arc(a, apex, b, w)?;
         let rx = arc.major.len();
         let sweep = arc.end - arc.start;

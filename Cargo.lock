@@ -7144,7 +7144,6 @@ dependencies = [
 name = "solidcraft-exchange"
 version = "0.59.0"
 dependencies = [
- "cad-values",
  "scx-curve",
  "scx-nurbs-surface",
  "scx-surface",
@@ -7184,9 +7183,9 @@ dependencies = [
 name = "solidcraft-feature-contact"
 version = "0.59.0"
 dependencies = [
- "cad-values",
  "solidcraft-kernel",
  "solidcraft-math",
+ "solidcraft-values",
 ]
 
 [[package]]
@@ -7428,7 +7427,6 @@ dependencies = [
 name = "solidcraft-io"
 version = "0.59.0"
 dependencies = [
- "cad-values",
  "cavalier_contours",
  "chardetng",
  "ciborium",

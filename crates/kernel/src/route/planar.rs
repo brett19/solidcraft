@@ -116,6 +116,15 @@ pub(crate) fn frame(plane: &Plane) -> Option<Frame> {
 
 // ---- Sketch arcs ----
 
+/// The middle of the shorter piece the circle about `c` of radius `r` is cut into by a crossing `x`
+/// and its mirror image across the line from `c` towards `toward`: the piece that faces `toward`
+/// when the crossings lie within a right angle of it, else the one facing away
+/// (`scx_num::math::shorter_piece_middle_2d`). `None` where `toward` is on `c`.
+#[must_use]
+pub fn shorter_piece_middle(c: [f64; 2], r: f64, toward: [f64; 2], x: [f64; 2]) -> Option<[f64; 2]> {
+    scx_num::math::shorter_piece_middle_2d(c, r, toward, x).ok()
+}
+
 /// The unit direction from `from` to `to`; `None` where they coincide or are not finite.
 #[must_use]
 pub fn unit_between(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {

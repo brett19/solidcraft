@@ -1175,3 +1175,34 @@ pub fn walls_draft_to(b: &Body, face: usize) -> Option<Option<f64>> {
         Err(_) => Some(None),
     }
 }
+
+/// A whole round hole or boss of a body, as [`like_features`] groups them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoundFeature {
+    /// Its faces (the body's face indices), ascending.
+    pub faces: Vec<usize>,
+    /// The axis point at its lower level along `axis`.
+    pub origin: Vec3,
+    /// The unit axis.
+    pub axis: Vec3,
+    /// The radius (its first wall's).
+    pub radius: f64,
+    /// The distance between its two levels.
+    pub length: f64,
+    /// A hole (its walls face the axis) rather than a boss.
+    pub inward: bool,
+}
+
+/// The whole round holes and bosses of `b`, grouped into like features (same way, radius and
+/// length within the body's tolerance). Refused: scx has no like-feature query
+/// ([`crate::scx::gaps::Gap::LikeFeatures`]).
+///
+/// # Errors
+///
+/// [`KernelError::Failed`] for a mesh body; the unported refusal otherwise.
+pub fn like_features(b: &Body) -> Result<Vec<Vec<RoundFeature>>> {
+    if b.is_mesh() {
+        return Err(KernelError::Failed("like features: a mesh body".into()));
+    }
+    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::LikeFeatures, "like features: whole round holes and bosses grouped by way, radius and length").into())
+}

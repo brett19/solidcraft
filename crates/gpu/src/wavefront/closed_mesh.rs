@@ -441,7 +441,7 @@ fn certify_retained_topology(
     for (f, p) in input.enumerate() {
         cancel.check()?;
         let [a, b, c] = p?;
-        let (area2, signed_volume6) = cad_geom::retained_triangle::area_and_signed_volume6([a, b, c], center);
+        let (area2, signed_volume6) = super::retained_triangle::area_and_signed_volume6([a, b, c], center);
         if area2 <= 1e-8 {
             return Err(invalid("degenerate or undersized retained triangle"));
         }

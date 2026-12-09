@@ -206,6 +206,27 @@ fn check_owners(root: &Path, entries: &BTreeSet<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// The commit the inventory is judged against: the merge base with `base_ref` (`--base REF`), which
+/// must exist; without it the merge base with origin/main, else HEAD~1; `None` with neither (no git
+/// history) or when the merge base is HEAD itself and there is no parent.
+fn find_base(root: &Path, base_ref: Option<&str>) -> Result<Option<String>, String> {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git").arg("-C").arg(root).args(args).stderr(std::process::Stdio::null()).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()).filter(|s| !s.is_empty())
+    };
+    let Some(head) = git(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]) else { return Ok(None) };
+    let parent = git(&["rev-parse", "--verify", "-q", "HEAD~1^{commit}"]);
+    let against = base_ref.unwrap_or("origin/main");
+    let merge_base = git(&["merge-base", "HEAD", against]);
+    if merge_base.is_none() && base_ref.is_some() {
+        return Err(format!("ui-modules: `git merge-base HEAD {against}` found no merge base: is `{against}` a commit git has (fetched)?"));
+    }
+    Ok(match merge_base {
+        Some(mb) if mb != head => Some(mb),
+        _ => parent,
+    })
+}
+
 pub fn run(root: &Path, base: Option<&str>) -> Result<(), String> {
     check_modules(&root.join("crates/ui-egui/src/modules"))?;
     let source = fs::read_to_string(root.join(INVENTORY)).map_err(|e| format!("{INVENTORY}: {e}"))?;
@@ -214,8 +235,8 @@ pub fn run(root: &Path, base: Option<&str>) -> Result<(), String> {
         return Err(format!("{INVENTORY} may only shrink: {} entries exceed the original {INITIAL_SURFACES}", current.len()));
     }
     check_revision(root, "HEAD", &current)?;
-    if let Some(base) = crate::kernel_coupling::find_base(root, false, base)? {
-        check_revision(root, &base.rev, &current)?;
+    if let Some(base) = find_base(root, base)? {
+        check_revision(root, &base, &current)?;
     }
     check_owners(root, &current)?;
     println!("ui-modules: toolkit-free modules, {} in-situ surfaces", current.len());

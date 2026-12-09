@@ -85,6 +85,23 @@ pub fn edge_distance(body: &Body, edge: usize, at: Vec3) -> Result<Option<f64>> 
     Ok(scx_bodyq::edge_distance(brep, id, crate::scx::point([at.x, at.y, at.z]), &mut budget, &stop).ok().map(|d| d.mm()))
 }
 
+/// The point of edge `edge` of `body` (its index in the body's edge order) closest to `at`, exactly
+/// (`scx_bodyq::edge_closest_point`, the foot on the edge's own curve over its interval, ends
+/// included); `None` when the edge is not there, is collapsed, or cannot be measured.
+pub fn edge_closest_point(body: &Body, edge: usize, at: Vec3) -> Result<Option<Vec3>> {
+    if !at.is_finite() {
+        return Err(KernelError::Invalid("the point must be finite".into()));
+    }
+    let held = body.scx_held()?;
+    let Some(&id) = held.ids().edges.get(edge) else { return Ok(None) };
+    let mut budget = Budget::new(WORK);
+    let stop = crate::scx::call_stop();
+    Ok(scx_bodyq::edge_closest_point(held.brep(), id, crate::scx::point([at.x, at.y, at.z]), &mut budget, &stop)
+        .ok()
+        .map(|c| Vec3::new(c.point.x, c.point.y, c.point.z))
+        .filter(|p| p.is_finite()))
+}
+
 /// The point of edge `edge` of `body` (its index in the body's edge order) at the middle of its
 /// parameter interval, on the edge's own curve (`scx_bodyq::edge_middle`). `None` for an edge
 /// that is not there or whose curve does not evaluate.

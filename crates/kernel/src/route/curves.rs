@@ -755,3 +755,33 @@ pub fn without_smooth_joints(curve: &Curve, tolerance: f64) -> Result<Curve, Cur
         _ => Err(refused("only a NURBS curve has joints to take out")),
     }
 }
+
+/// The elliptical arc a rational quadratic conic runs on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EllipseArc {
+    /// The centre.
+    pub center: Vec2,
+    /// The major semi-axis, as a vector from the centre.
+    pub major: Vec2,
+    /// The minor semi-axis's length over the major's.
+    pub ratio: f64,
+    /// The starting parameter in radians.
+    pub start: f64,
+    /// The ending parameter in radians, keeping the direction.
+    pub end: f64,
+}
+
+/// The elliptical arc the rational quadratic conic from `a` over `apex` to `b` with apex weight
+/// `w` runs on (`scx_planar::conic_ellipse`), or `None` for a conic that is not an ellipse's arc
+/// or whose ellipse is not read within rounding.
+pub fn conic_ellipse_arc(a: Vec2, apex: Vec2, b: Vec2, w: f64) -> Option<EllipseArc> {
+    let p = |v: Vec2| Point2::new(v.x, v.y);
+    let e = scx_planar::conic_ellipse(p(a), p(apex), p(b), w)?;
+    Some(EllipseArc {
+        center: Vec2::new(e.centre.x, e.centre.y),
+        major: Vec2::new(e.major.x, e.major.y),
+        ratio: e.ratio,
+        start: e.start,
+        end: e.end,
+    })
+}

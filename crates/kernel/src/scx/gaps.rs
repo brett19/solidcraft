@@ -70,6 +70,13 @@ pub(crate) enum Gap {
     /// A sweep's wall over a run of one free-form curve's spans: scx_make has `extrude_joined`
     /// and `revolve_joined`, and no joined sweep.
     SweepJoined,
+    /// AP242 semantic PMI written into a STEP export: scx-step writes no PMI entities and gives
+    /// no way to add them on the entities it wrote.
+    StepPmi,
+    /// Like features: whole round holes and bosses of a body, with their faces, grouped by way,
+    /// radius and length (`scx_bodyq::bores` gives holes and slots without their faces, and no
+    /// bosses).
+    LikeFeatures,
 }
 
 impl Gap {
@@ -97,7 +104,9 @@ impl Gap {
             | Self::RefusalWords
             | Self::Helper
             | Self::FormWallContacts
-            | Self::SweepJoined => return None,
+            | Self::SweepJoined
+            | Self::StepPmi
+            | Self::LikeFeatures => return None,
         })
     }
 
@@ -111,7 +120,9 @@ impl Gap {
             | Self::ScxRefuses
             | Self::Helper
             | Self::FormWallContacts
-            | Self::SweepJoined => Owner::Scx,
+            | Self::SweepJoined
+            | Self::StepPmi
+            | Self::LikeFeatures => Owner::Scx,
             Self::CarriedFace
             | Self::OpenCorners
             | Self::ChamferSides

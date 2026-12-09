@@ -15,9 +15,11 @@ mod core;
 mod film;
 pub use automatic::automatic_host;
 mod hdr_environment;
+mod mesh_qualification;
 pub use film::{FilmPlan, render_linear_scanlines, tiled_final_host};
 mod preview_capture;
 mod prism;
+mod retained_triangle;
 mod textured;
 use core::{Device, Light, Run, Studio, Triangle, V3, cross, dot, sub, vec4};
 #[doc(hidden)]
@@ -659,8 +661,8 @@ impl BrushedAppearance {
         b.turn_center = Some(center);
         Ok(b)
     }
-    fn turned_cap(&self, center: V3) -> cad_geom::mesh_qualification::PlanarCap {
-        use cad_geom::mesh_qualification::{PlanarCap, PlanarCapTolerance};
+    fn turned_cap(&self, center: V3) -> mesh_qualification::PlanarCap {
+        use mesh_qualification::{PlanarCap, PlanarCapTolerance};
         PlanarCap::new(
             center,
             self.axis,
@@ -669,7 +671,7 @@ impl BrushedAppearance {
     }
 
     fn validate_turned_cap(&self, coupon: &solidcraft_render::ProductMesh, center: [f64; 3], origin: Vec3) -> Result<()> {
-        use cad_geom::mesh_qualification::PlanarCapError;
+        use mesh_qualification::PlanarCapError;
         let c = bounded(Vec3::new(center[0], center[1], center[2]) - origin)?;
         self.turned_cap(c)
             .certify_indexed_face(coupon.mesh.triangle_indices(), &coupon.mesh.tri_face, 16384, |id| {
@@ -1166,7 +1168,7 @@ fn optical_volume(scene: &ProductScene, index: usize, request: &ImageRequest, o:
     })
 }
 fn stable_narrow_triangle<T: Copy>(p: [V3; 3], capture: [Vec3; 3], indices: [T; 3]) -> Option<([V3; 3], [T; 3], V3)> {
-    let (order, normal) = cad_geom::retained_triangle::stable_packed_winding(p, capture)?;
+    let (order, normal) = retained_triangle::stable_packed_winding(p, capture)?;
     Some((order.map(|i| p[i]), order.map(|i| indices[i]), normal))
 }
 
@@ -1428,7 +1430,7 @@ fn certify_finite_slab_fixture(scene: &ProductScene, request: &ImageRequest, gla
     let (right, up, back) = camera.basis();
     let height = (camera.fov * 0.5).tan();
     let horizontal = height * f64::from(request.width) / f64::from(request.height);
-    if eye[2] - lo[2] < pad || g.lo[2] - eye[2] < pad || cad_geom::mesh_qualification::frustum_reaches_upper_z(right, up, back, horizontal, height) {
+    if eye[2] - lo[2] < pad || g.lo[2] - eye[2] < pad || mesh_qualification::frustum_reaches_upper_z(right, up, back, horizontal, height) {
         return Err(scene_error("Penumbra finite slab fixture camera must stay between receiver and slab and look toward receiver"));
     }
     Ok(())

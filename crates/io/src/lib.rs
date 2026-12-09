@@ -1350,7 +1350,6 @@ fn weld_eps(b: &solidcraft_kernel::Body) -> f64 {
 /// Use the kernel's exact integral when available. Mesh bodies and bodies held by a kernel
 /// without an inertia integral use their welded mesh.
 pub fn inertia_properties(b: &solidcraft_kernel::Body) -> Result<Option<MassProperties>> {
-    // SCX-MERGE: solidcraft_kernel has no measure_inertia (exact inertia integral)
     if let Some(inertia) = solidcraft_kernel::measure_inertia(b)? {
         // The same integration cached the volume and centroid.
         let m = solidcraft_kernel::measure_mass(b)?;
@@ -1773,10 +1772,8 @@ fn export_step_bodies(
             let (pmi, report) = step_pmi::step_pmi(annotations, units, &bodies);
             (pmi, Some(report))
         }
-        // SCX-MERGE: solidcraft_kernel has no StepPmi (AP242 semantic PMI)
         None => (solidcraft_kernel::StepPmi::default(), None),
     };
-    // SCX-MERGE: solidcraft_kernel has no step_export_bodies_with_pmi (only step_export_bodies)
     let out = solidcraft_kernel::step_export_bodies_with_pmi(
         &exported,
         &header,

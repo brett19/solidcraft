@@ -66,11 +66,47 @@ pub struct ImportedBody {
 }
 
 /// One product occurrence in the file's assembly tree.
+/// Product metadata a STEP file gives a product (part number, description, revision, material,
+/// finish, free properties), mapped to SolidCraft's names. The scx reader does not read it yet
+/// (scx-step's products give a definition's id and description only, and no
+/// `PROPERTY_DEFINITION`s), so an import's nodes carry it empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepMetadata {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub part_number: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub finish: String,
+    /// Free properties, by name, including `drawing_number`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, String>,
+}
+
+impl StepMetadata {
+    pub fn is_empty(&self) -> bool {
+        self.part_number.is_empty()
+            && self.description.is_empty()
+            && self.revision.is_empty()
+            && self.material.is_empty()
+            && self.finish.is_empty()
+            && self.properties.is_empty()
+    }
+}
+
+/// One product occurrence in the file's assembly tree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StepNode {
     pub name: String,
     /// Placement in the parent (column-major 4×4, millimetres).
     pub transform: [[f64; 4]; 4],
+    /// Product metadata the file gives this product ([`StepMetadata`]); empty from the scx reader.
+    #[serde(default, skip_serializing_if = "StepMetadata::is_empty")]
+    pub metadata: StepMetadata,
     /// Indices into [`StepImport::bodies`] of this product's own bodies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<usize>,
@@ -769,6 +805,7 @@ impl Reading {
                 StepNode {
                     name: products.parts.get(inst.part).map(part_name).unwrap_or_else(|| "Import".into()),
                     transform: mat_mul(&placement_inverse(&parent), &own),
+                    metadata: StepMetadata::default(),
                     bodies: Vec::new(),
                     items: Vec::new(),
                     left_out: Vec::new(),
@@ -779,6 +816,7 @@ impl Reading {
         let mut loose = StepNode {
             name: "Import".into(),
             transform: IDENTITY,
+            metadata: StepMetadata::default(),
             bodies: Vec::new(),
             items: Vec::new(),
             left_out: Vec::new(),

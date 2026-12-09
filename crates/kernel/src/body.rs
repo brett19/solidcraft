@@ -1719,6 +1719,82 @@ impl Body {
         b
     }
 
+    /// Whether [`Body::exact_bounds`] has a populated tight bounding box cache entry.
+    #[doc(hidden)]
+    pub fn has_cached_exact_bounds(&self) -> bool {
+        self.bounds.lock().ok().is_some_and(|g| g.is_some())
+    }
+
+    /// Whether [`crate::measure_mass`] has a populated mass-properties cache entry.
+    #[doc(hidden)]
+    pub fn has_cached_mass(&self) -> bool {
+        self.mass.lock().ok().is_some_and(|g| g.is_some())
+    }
+
+    /// Cached mass properties (`[volume, area, cx, cy, cz]`) and tight bounds (`[min_x, min_y,
+    /// min_z, max_x, max_y, max_z]`) as exact IEEE-754 bit patterns, for local persistent caches.
+    /// Neither for a mesh body.
+    #[doc(hidden)]
+    pub fn cached_measure_bits(&self) -> (Option<[u64; 5]>, Option<[u64; 6]>) {
+        if self.is_mesh() {
+            return (None, None);
+        }
+        let mass = self.mass.lock().ok().and_then(|g| *g).map(|(v, a, c)| [v.to_bits(), a.to_bits(), c.x.to_bits(), c.y.to_bits(), c.z.to_bits()]);
+        let bounds = self
+            .bounds
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .map(|b| [b.min.x.to_bits(), b.min.y.to_bits(), b.min.z.to_bits(), b.max.x.to_bits(), b.max.y.to_bits(), b.max.z.to_bits()]);
+        (mass, bounds)
+    }
+
+    /// Validates and seeds cached mass properties and tight bounds from exact IEEE-754 bit
+    /// patterns ([`Body::cached_measure_bits`] of the same body, as a persistent cache kept them).
+    /// `false`, seeding nothing, if any supplied bit pattern is not finite, has negative area, or
+    /// forms an inverted box, or for a mesh body given either.
+    #[doc(hidden)]
+    pub fn seed_cached_measure_bits(&self, mass_bits: Option<[u64; 5]>, bounds_bits: Option<[u64; 6]>) -> bool {
+        if self.is_mesh() && (mass_bits.is_some() || bounds_bits.is_some()) {
+            return false;
+        }
+        let mass = match mass_bits {
+            Some([v, a, cx, cy, cz]) => {
+                let (volume, area, centroid) =
+                    (f64::from_bits(v), f64::from_bits(a), Vec3::new(f64::from_bits(cx), f64::from_bits(cy), f64::from_bits(cz)));
+                if !(volume.is_finite() && area.is_finite() && area >= 0.0 && centroid.is_finite()) {
+                    return false;
+                }
+                Some((volume, area, centroid))
+            }
+            None => None,
+        };
+        let bounds = match bounds_bits {
+            Some([lx, ly, lz, hx, hy, hz]) => {
+                let (min, max) = (
+                    Vec3::new(f64::from_bits(lx), f64::from_bits(ly), f64::from_bits(lz)),
+                    Vec3::new(f64::from_bits(hx), f64::from_bits(hy), f64::from_bits(hz)),
+                );
+                if !(min.is_finite() && max.is_finite() && min.x <= max.x && min.y <= max.y && min.z <= max.z) {
+                    return false;
+                }
+                Some(Aabb3 { min, max })
+            }
+            None => None,
+        };
+        if let Some(m) = mass
+            && let Ok(mut slot) = self.mass.lock()
+        {
+            *slot = Some(m);
+        }
+        if let Some(b) = bounds
+            && let Ok(mut slot) = self.bounds.lock()
+        {
+            *slot = Some(b);
+        }
+        true
+    }
+
     /// Whether [`Body::exact_bounds`] is already cached for this body.
     pub(crate) fn has_cached_bounds(&self) -> bool {
         self.is_mesh() || self.bounds.lock().ok().is_some_and(|g| g.is_some())
@@ -2143,6 +2219,26 @@ impl Body {
     /// Every edge as a polyline within `tol` of its curve.
     pub fn edge_polylines(&self, tol: f64) -> Result<Vec<Vec<Vec3>>> {
         self.each_edge(tol, |_, _, points| points)
+    }
+
+    /// Two boxes, one of which holds every point [`Body::edges`] and [`Body::edge_polylines`]
+    /// give, up to the rounding of evaluating them, read from scx's edge boxes (each edge grown by
+    /// its accuracy and the body's resolution) without sampling the edges. The same box twice: an
+    /// scx body is never placed lazily. `None` for a mesh body or an edge scx cannot enclose. A
+    /// body with no edge has empty boxes.
+    pub fn edge_point_bounds(&self) -> Option<[Aabb3; 2]> {
+        if self.mesh.is_some() {
+            return None;
+        }
+        let body = self.scx().ok()?;
+        let mut b = Aabb3::EMPTY;
+        for edge in body.edges() {
+            let e = edge.bounding_box()?;
+            let (lo, hi) = (e.min(), e.max());
+            b.add(Vec3::new(lo.x, lo.y, lo.z));
+            b.add(Vec3::new(hi.x, hi.y, hi.z));
+        }
+        Some([b, b])
     }
 
     fn each_edge<T>(&self, tol: f64, mut make: impl FnMut(usize, Option<scx_brep::Edge<'_>>, Vec<Vec3>) -> T) -> Result<Vec<T>> {
