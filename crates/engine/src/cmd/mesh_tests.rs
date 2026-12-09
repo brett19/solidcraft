@@ -1,6 +1,7 @@
 //! Section Stack: the planes' spacing and the slabs' heights, and the command on mesh bodies
 //! made from kernel solids, measured against values derived by hand.
 
+use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::{Document, FeatureKind, MeshData};
@@ -49,6 +50,7 @@ fn mesh_session(solids: &[solidcraft_kernel::Body]) -> Session {
                 triangles: triangles.into(),
                 color: None,
                 corner_normals: Default::default(),
+                fan_diagonals: Default::default(),
             }],
         },
         Some("Imported mesh"),

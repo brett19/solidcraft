@@ -1,5 +1,6 @@
 //! Review the real Move overlay and its readouts over the app's headless model render.
 use crate::raster;
+use solidcraft_values::Vec3;
 use egui::{ColorImage, Event, PointerButton, Pos2, Rect, TextureId, vec2};
 use serde_json::json;
 use solidcraft_engine::Sel;

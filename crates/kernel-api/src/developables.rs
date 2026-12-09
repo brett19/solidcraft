@@ -23,5 +23,7 @@ pub enum DevelopRefused {
     /// A surface or curve the chart does not read: not a plane, a cylinder or a cone, or a curve
     /// that is not a B-spline of its parameters.
     Unreadable,
+    /// The build has no kernel to answer (the stub build, `docs/design/kernel-layer.md` §3).
+    NoKernel,
 }
 

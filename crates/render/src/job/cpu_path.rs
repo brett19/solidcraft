@@ -26,6 +26,7 @@ impl CpuPathOptions {
 /// by a single closest-emitter label with separate per-emitter NEE. Refuse before
 /// capture, rather than lose radiance or add an inconsistent MIS estimator.
 pub(crate) fn validate_emitters(lights: &[super::RectangleLightOptions]) -> Result<()> {
+    use solidcraft_values::Vec3;
     use solidcraft_geom::prelude::*;
     use solidcraft_values::Vec3;
     let invalid = || {

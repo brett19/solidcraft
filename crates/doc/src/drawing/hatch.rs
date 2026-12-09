@@ -11,10 +11,10 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use solidcraft_values::{Region2, Vec2};
 use serde::{Deserialize, Serialize};
 pub use solidcraft_kernel::hatch::{MAX_DASHES, MAX_FAMILIES};
 use solidcraft_kernel::hatch::{Dash, clip_line_family};
-use solidcraft_values::{Region2, Vec2};
 
 /// The largest stored coordinate, delta or dash magnitude, in millimetres.
 pub const MAX_LENGTH_MM: f64 = solidcraft_kernel::hatch::MAX_LENGTH;

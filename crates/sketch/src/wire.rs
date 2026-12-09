@@ -2,10 +2,9 @@
 //! planar geometry — included 3D edges, curves projected onto surfaces, intersection curves.
 //! They are reference geometry: drawn and usable as paths, not part of profiles or the solver.
 
+use solidcraft_values::{Plane, Vec2, Vec3, wire::Arr};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
-use solidcraft_values::{Plane, Vec2, Vec3};
-use solidcraft_values::wire::Arr;
 
 use crate::exact_curve::ExactCurve;
 use crate::link::{Link, LinkGeom, LinkKind, LinkSource};

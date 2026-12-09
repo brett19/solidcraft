@@ -4,6 +4,7 @@ use crate::{
     DocError, Result,
     render_surface::{RenderBodyTarget, bounded_sequence},
 };
+use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use solidcraft_render::transmission::{Transmission, subsurface::Subsurface};
 use solidcraft_values::Vec3;

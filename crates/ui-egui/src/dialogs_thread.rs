@@ -1237,15 +1237,17 @@ pub(crate) fn rows(
 
     let extents: Vec<&str> = EXTENTS.iter().map(|x| x.0).collect();
     let extent = o.extent;
-    render(host, [Field::choice("thread_extent", "Extent", &mut o.extent, &extents)]);
+    render(host, [Field::choice("thread_extent", "Extent", &mut o.extent, &extents).reveals(&[UP_TO])]);
     if o.extent == LENGTH {
         if extent != LENGTH && length.trim().is_empty() {
             *length = "10 mm".into();
         }
         enter |= render(host, [Field::expr("length", "Length", length, "")]);
     }
-    // How far in from the end it starts at the thread starts: a plain stretch at that end.
-    enter |= render(host, [Field::positive("offset", "Offset", &mut o.offset, "")]);
+    // How far in from the end it starts at the thread starts: a plain stretch at that end. The end
+    // to start from, shown for an extent, an offset, a chamfer or a fade, stands under it: the last
+    // of those rows above the Ends.
+    enter |= render(host, [Field::positive("offset", "Offset", &mut o.offset, "").reveals(&[START_END])]);
 
     // Cosmetic threads cannot cut a runout, even when the Ends section is closed.
     if !*modeled {
@@ -1644,8 +1646,9 @@ pub(crate) fn reopen(d: &mut Dialog, s: &Session, feature: &Feature) {
         chamfer_angle,
         chamfer_depth,
         steep_flank,
-        // Kept by the edit itself (`timeline.redefine`), not a dialog option.
+        // Kept by the edit itself (`timeline.redefine`), not dialog options.
         old_auto_size: _,
+        cone_tip: _,
         // Not a dialog option either, and dropped by the edit: the edited thread is made at the
         // thread's size.
         face_as_drawn: _,
@@ -1766,6 +1769,7 @@ mod contribution_tests {
         Services, SolveApp,
         dialogs::{Dialog, Kind, apply_commands},
     };
+    use solidcraft_values::Vec3;
     use serde_json::json;
     use solidcraft_engine::geom::MeshGeom;
     use solidcraft_engine::{Sel, Session};

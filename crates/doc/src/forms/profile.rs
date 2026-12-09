@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{DocError, ModelBody, ModelState, Result, kernel};
 use serde::{Deserialize, Serialize};
+use solidcraft_feature_forms::Cage;
 use solidcraft_geom::prelude::*;
-use solidcraft_geom::subdivision::Cage;
 use super::scx_read;
 use solidcraft_values::Vec3;
 use solidcraft_values::wire::Arr;
@@ -73,7 +73,7 @@ fn is_false(value: &bool) -> bool {
 impl Profile {
     /// Guide geometry while an exact CAD fit is pending. These are interpolation
     /// guides, so subdivision shrinkage must never move the boundary handles.
-    pub fn preview(&self, cage: &Cage) -> Result<solidcraft_geom::subdivision::SurfacePreview> {
+    pub fn preview(&self, cage: &Cage) -> Result<solidcraft_feature_forms::SurfacePreview> {
         self.validate(cage)?;
         let mut mesh = solidcraft_geom::Mesh { positions: cage.points.clone(), ..Default::default() };
         for (id, face) in cage.faces.iter().enumerate() {
@@ -97,7 +97,7 @@ impl Profile {
             .map(|edge| (edge, vec![cage.points[edge[0]], cage.points[edge[1]]]))
             .collect();
         let index = solidcraft_geom::MeshIndex::new(&mesh);
-        Ok(solidcraft_geom::subdivision::SurfacePreview { mesh, vertices: cage.points.clone(), boundaries, index })
+        Ok(solidcraft_feature_forms::SurfacePreview { mesh, vertices: cage.points.clone(), boundaries, index })
     }
     /// CAD display and editable guide edges evaluated on the same filled surface.
     pub fn display(
@@ -135,7 +135,7 @@ impl Profile {
                 let uv = surface.parameters(point, None, tolerance)?;
                 maximum = maximum.max(scx_read::surface_point(&surface.surface, uv[0], uv[1]).dist(point));
             }
-            exact_guides = super::SelectionGuides::Native(guides.exact);
+            exact_guides = super::SelectionGuides::Native(Box::new(guides.exact));
             guides.samples
         } else if roots.is_none() && patch.face_count() > 1 {
             let (source, face) = self.resolve(state)?;
@@ -144,7 +144,7 @@ impl Profile {
             match quilt::display_routed(&patch, &fit.open, &source.body, &edges, &rim, &original, tolerance) {
                 Ok(sampled) => {
                     mesh = sampled.sampled.mesh;
-                    exact_guides = super::SelectionGuides::Native(sampled.exact);
+                    exact_guides = super::SelectionGuides::Native(Box::new(sampled.exact));
                     sampled.sampled.guides
                 }
                 Err(reason) => {

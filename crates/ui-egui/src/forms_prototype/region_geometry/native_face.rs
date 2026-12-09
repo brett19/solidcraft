@@ -1,3 +1,4 @@
+// SCX-MERGE: main moved this query into the record kernel (services::forms_view_queries::native_face, called with body.record()) and region_geometry.rs now calls native_face::prepare / group_has_visible (with a cancel callback) / diagnostic / QueryError and PreparedFace::visible_line_crossing; this scx implementation offers PreparedFace::prepare / group_has_visible / visibility_diagnostic methods and no line-crossing query, and solidcraft_kernel has no prepare-from-Body over scx_forms::view_queries.
 //! Trim-aware region queries over a native edited face's raw parameterization.
 //! Preparation belongs on the CAD worker; queries share a bounded work budget.
 use super::{curve_pieces, projected_curve};

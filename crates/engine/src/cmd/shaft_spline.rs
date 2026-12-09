@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 
+use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::expr::{Kind, is_bare_number};
 use solidcraft_doc::shaft_spline::{

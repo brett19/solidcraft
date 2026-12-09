@@ -518,7 +518,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     // Features after a rolled-back marker count too (#3471), except during a
     // sketch-only edit: Finish Sketch reports those failures (#24256).
     let broken = if sketch_only {
-        super::edit::newly_broken(&before, &s.model, false)
+        super::edit::newly_broken(&before, &s.model, &|_| false)
     } else {
         super::edit::newly_broken_in_history(&before_doc, &before, &s.doc, &s.model)
     };
@@ -989,6 +989,7 @@ mod tests {
             settings: ViewOverrides::default(),
             reference_shown_percent: 0.0,
             centre_marks: None,
+            breaks: None,
             label: None,
             rotation: 0.0,
         };
@@ -1084,6 +1085,7 @@ mod tests {
             settings: ViewOverrides::default(),
             reference_shown_percent: 0.0,
             centre_marks: None,
+            breaks: None,
             label: None,
             rotation: 0.0,
         };

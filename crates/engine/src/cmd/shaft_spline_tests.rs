@@ -12,6 +12,7 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::FeatureKind;

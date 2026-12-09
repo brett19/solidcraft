@@ -12,6 +12,7 @@
 
 mod analysis;
 pub mod app_icon;
+pub mod arcball;
 mod camera;
 pub mod clear_coat;
 pub mod flakes;
@@ -19,6 +20,7 @@ mod footprint;
 pub mod grid;
 pub mod hatch;
 mod pick;
+pub mod point_snap;
 mod raster;
 mod scene;
 pub mod surface;
@@ -43,6 +45,7 @@ pub use camera::nearest_axis;
 pub use footprint::Footprint;
 pub use footprint::footprint;
 pub use pick::DrawnPoint;
+pub use pick::moved_past;
 pub use pick::nearest_drawn_point;
 pub use pick::nearest_on_screen_segment;
 pub use raster::Canvas;

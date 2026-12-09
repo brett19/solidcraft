@@ -25,9 +25,16 @@ pub(super) fn max_manifest() -> usize {
     MIN_MANIFEST.max(max_design() / 8)
 }
 
-/// The build that wrote a cache (recorded; earlier builds read only their own caches).
+/// The build that wrote a cache (recorded; earlier builds read only their own caches). A program
+/// that never set its commit (a test or an example, `crate::set_source_commit`) is a build of its
+/// own for each run, so it never takes the import caches of another build.
 fn build() -> String {
-    format!("{}/{}-{}", env!("SOLIDCRAFT_SOURCE_COMMIT"), std::env::consts::ARCH, std::env::consts::OS)
+    static UNSET: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        use std::hash::BuildHasher as _;
+        format!("unset-{:016x}", std::collections::hash_map::RandomState::new().hash_one(0_u8))
+    });
+    let commit = crate::source_commit_set().unwrap_or(UNSET.as_str());
+    format!("{commit}/{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 
 /// What computed a cache: the same evaluation source (build.rs), compiled for the same platform,
@@ -39,7 +46,17 @@ fn evaluation() -> String {
 }
 
 pub(super) fn identity() -> Value {
+    // One kernel makes every body (`solidcraft_kernel::held_kernel`: no per-operation route), so
+    // the identity carries no route.
     identity_for_kernel(solidcraft_kernel::active_backend())
+}
+
+/// What a model kept for an opened design is keyed by ([`super::ImportCache::design_key`]): the
+/// cache's format and producer and the kernel by name, never the version, commit or source of
+/// the build that computed it, so the next day's build takes it too, as a design's own saved
+/// model.
+pub(super) fn kept_identity() -> Value {
+    json!([FORMAT, PRODUCER, solidcraft_kernel::active_backend()])
 }
 
 /// The cache identity for `kernel`. scx lives outside this repository, so its source is not in
@@ -55,6 +72,21 @@ pub(super) fn identity_with_epoch(kernel: &str, scx_key: &str) -> Value {
     } else {
         json!([FORMAT, PRODUCER, env!("CARGO_PKG_VERSION"), build(), kernel])
     }
+}
+
+/// [`identity_for_kernel`] on a route that asks registered kernels for some operations (its
+/// spelling, `docs/design/kernel-layer.md` §8): its bodies are those kernels', so its caches are
+/// its own. An empty route keeps the kernel's own identity.
+#[cfg(test)]
+pub(super) fn identity_for_route(kernel: &str, route: &std::collections::BTreeMap<String, String>) -> Value {
+    let mut identity = identity_for_kernel(kernel);
+    if !route.is_empty()
+        && let Value::Array(parts) = &mut identity
+    {
+        let spelled: Vec<String> = route.iter().map(|(op, k)| format!("{op}={k}")).collect();
+        parts.push(json!(format!("route:{}", spelled.join(","))));
+    }
+    identity
 }
 
 /// A 4 x 4 matrix as its 16 numbers, in storage order.
@@ -349,12 +381,15 @@ const MESH_TAG: &[u8; 8] = b"SCMESH01";
 const MAX_MESH_HEADER: usize = 16 << 20;
 
 /// A mesh body's slice: the tag, the header's length (u32) and the header (JSON: the counts,
-/// colour and paint), then each vertex as three f64 and each triangle as three u32, little-endian.
+/// colour and paint), then each vertex as three f64, each triangle as three u32 and each fan
+/// diagonal as two u32, little-endian.
 fn encode_mesh_body(body: &solidcraft_kernel::Body) -> Option<Vec<u8>> {
     let (positions, triangles) = body.triangle_mesh()?;
     let normals = body.triangle_corner_normals()?;
+    // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
+    let diagonals = body.fan_diagonals()?;
     let header =
-        serde_json::to_vec(&json!({"positions": positions.len(), "triangles": triangles.len(), "corner_normals": normals.len(), "color": body.color(), "paint": body.paint()}))
+        serde_json::to_vec(&json!({"positions": positions.len(), "triangles": triangles.len(), "corner_normals": normals.len(), "fan_diagonals": diagonals.len(), "color": body.color(), "paint": body.paint()}))
             .ok()?;
     if header.len() > MAX_MESH_HEADER {
         return None;
@@ -364,6 +399,7 @@ fn encode_mesh_body(body: &solidcraft_kernel::Body) -> Option<Vec<u8>> {
         .checked_mul(24)?
         .checked_add(triangles.len().checked_mul(12)?)?
         .checked_add(normals.len().checked_mul(72)?)?
+        .checked_add(diagonals.len().checked_mul(8)?)?
         .checked_add(12 + header.len())?;
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(MESH_TAG);
@@ -384,6 +420,11 @@ fn encode_mesh_body(body: &solidcraft_kernel::Body) -> Option<Vec<u8>> {
             out.extend_from_slice(&x.to_le_bytes());
         }
     }
+    for d in diagonals {
+        for i in d {
+            out.extend_from_slice(&i.to_le_bytes());
+        }
+    }
     Some(out)
 }
 
@@ -400,17 +441,21 @@ fn decode_mesh_body(bytes: &[u8]) -> Option<solidcraft_kernel::Body> {
     if normals != 0 && normals != triangles {
         return None;
     }
+    let diagonals = count("fan_diagonals").unwrap_or(0);
     if triangles > solidcraft_kernel::MAX_TRIANGLES {
         return None;
     }
     // The counts must account for every byte, so nothing is allocated for data that is not there.
     let split = vertices.checked_mul(24)?;
     let normal_start = split.checked_add(triangles.checked_mul(12)?)?;
-    if normal_start.checked_add(normals.checked_mul(72)?)? != data.len() {
+    let diagonal_start = normal_start.checked_add(normals.checked_mul(72)?)?;
+    if diagonal_start.checked_add(diagonals.checked_mul(8)?)? != data.len() {
         return None;
     }
     let (coordinates, rest) = data.split_at_checked(split)?;
-    let (corners, shading) = rest.split_at_checked(triangles.checked_mul(12)?)?;
+    let (corners, rest) = rest.split_at_checked(triangles.checked_mul(12)?)?;
+    let (shading, rest) = rest.split_at_checked(normals.checked_mul(72)?)?;
+    let marked = rest.split_at_checked(diagonals.checked_mul(8)?)?.0;
     let f64_at = |c: &[u8], at: usize| c.get(at..at + 8)?.try_into().ok().map(f64::from_le_bytes);
     let u32_at = |c: &[u8], at: usize| c.get(at..at + 4)?.try_into().ok().map(u32::from_le_bytes);
     let positions: Vec<solidcraft_values::Vec3> = coordinates
@@ -430,23 +475,31 @@ fn decode_mesh_body(bytes: &[u8]) -> Option<solidcraft_kernel::Body> {
             Some([n(0)?, n(24)?, n(48)?])
         })
         .collect::<Option<_>>()?;
+    let diagonals: Vec<[u32; 2]> = marked.as_chunks::<8>().0.iter().map(|c| Some([u32_at(c, 0)?, u32_at(c, 4)?])).collect::<Option<_>>()?;
     let color: Option<[f32; 3]> = serde_json::from_value(header.get("color").cloned().unwrap_or(Value::Null)).ok()?;
     let paint: Option<solidcraft_kernel::Paint> = serde_json::from_value(header.get("paint").cloned().unwrap_or(Value::Null)).ok()?;
     if color.is_some_and(|c| c.iter().any(|x| !x.is_finite())) {
         return None;
     }
-    Some(solidcraft_kernel::mesh_body_with_normals(&positions, &triangles, &normals).ok()?.with_color(color).with_paint(paint))
+    // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
+    Some(solidcraft_kernel::mesh_body_with_fan_diagonals(&positions, &triangles, &normals, &diagonals).ok()?.with_color(color).with_paint(paint))
 }
 
 /// A mesh body decoded is the one encoded: the same vertices, bit for bit, the same triangles,
-/// colour and paint.
+/// fan diagonals, colour and paint.
 fn same_mesh(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> bool {
     let (Some((pa, ta)), Some((pb, tb))) = (a.triangle_mesh(), b.triangle_mesh()) else { return false };
     let bits = |p: &[solidcraft_values::Vec3]| p.iter().map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]).collect::<Vec<_>>();
     let normals = |body: &solidcraft_kernel::Body| {
         body.triangle_corner_normals().unwrap_or_default().iter().flatten().map(|n| [n.x.to_bits(), n.y.to_bits(), n.z.to_bits()]).collect::<Vec<_>>()
     };
-    ta == tb && bits(pa) == bits(pb) && normals(a) == normals(b) && a.color() == b.color() && a.paint() == b.paint()
+    ta == tb
+        && bits(pa) == bits(pb)
+        && normals(a) == normals(b)
+        // SCX-MERGE: no fan diagonals on a solidcraft_kernel mesh body (Body::fan_diagonals, mesh_body_with_fan_diagonals)
+        && a.fan_diagonals().unwrap_or_default() == b.fan_diagonals().unwrap_or_default()
+        && a.color() == b.color()
+        && a.paint() == b.paint()
 }
 
 /// A body of the cache's payload, mesh or B-rep by the slice's tag.
@@ -711,7 +764,14 @@ impl Encoded {
             bodies: table,
             build: build(),
             document: digest(document),
-            evaluation: evaluation(),
+            // A model saved while its checks still ran ([`SavedModel::is_unchecked`]) is written
+            // as another build's: no build takes it as the design's model, and a window shows it
+            // at once while it rebuilds the design.
+            evaluation: if records.get("unchecked").and_then(Value::as_bool) == Some(true) {
+                format!("{}/unchecked", evaluation())
+            } else {
+                evaluation()
+            },
             format: FORMAT,
             kernel,
             model: records,
@@ -805,6 +865,11 @@ pub(super) fn import_store_identity() -> Option<String> {
 /// unless `in_tests` (the `trust-unknown-source` feature is only enabled by dev-dependencies).
 pub(super) fn source_trusted(source: &str, in_tests: bool) -> bool {
     source != "unknown" || in_tests
+}
+
+/// [`read_geometry_with`], a cache another build computed too, saying which it read.
+pub(super) fn read_geometry_any_build<R: Read + Seek>(reader: &mut PackageReader<R>, document: &[u8]) -> Result<(SavedModel, CacheStanding)> {
+    read_geometry(reader, document, true)
 }
 
 pub(super) fn read_geometry_with<R: Read + Seek>(reader: &mut PackageReader<R>, document: &[u8]) -> Result<SavedModel> {
@@ -945,6 +1010,7 @@ pub(super) fn geometry_preview(document: &[u8], model: &SavedModel) -> Result<De
             triangles: faces.iter().flatten().copied().collect(),
             color: entry.body.color(),
             corner_normals: entry.body.triangle_corner_normals().unwrap_or_default().iter().flatten().flat_map(|n| [n.x, n.y, n.z]).collect(),
+            fan_diagonals: Default::default(),
         };
         validate_mesh(&displayed)?;
         preview.meshes.push(displayed);

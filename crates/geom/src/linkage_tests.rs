@@ -104,6 +104,8 @@ fn the_targets_are_the_height_s_taylor_terms_along_the_curve() {
     assert!(jet.targets(&[x1]).is_none(), "order 3 reads c″");
 }
 
+/// Hostile orders and degenerate points are refused; a jet that is not finite says so, and has
+/// no form beyond its order.
 #[test]
 fn hostile_orders_and_degenerate_points_are_refused() {
     let s = sphere(2.0);

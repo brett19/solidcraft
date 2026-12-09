@@ -133,13 +133,13 @@ fn seam_kinds(definition: &Definition, body: &crate::kernel::Body, patch_roots: 
     Ok(ends
         .iter()
         .zip(&faces)
-        .map(|(edge, faces)| {
+        .map(|(vertices, faces)| {
             let &[a, b] = faces.as_slice() else { return None };
             let root = |face: u32| patch_roots.and_then(|roots| roots.get(face as usize)).copied();
             let on_crease = matches!((root(a), root(b)), (Some(ra), Some(rb)) if creased.contains(&(ra.min(rb), ra.max(rb))));
             Some(if on_crease {
                 SeamKind::Crease
-            } else if edge.iter().any(|&v| star(v)) {
+            } else if vertices.iter().any(|&v| star(v)) {
                 SeamKind::EndingAtStarPoint
             } else if [a, b].iter().any(|&f| star_face.get(f as usize).copied().unwrap_or(false)) {
                 SeamKind::BesideStarPoint
@@ -195,7 +195,7 @@ fn creased_face_pairs(definition: &Definition, patch_roots: Option<&[usize]>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_geom::subdivision::{EdgeCrease, primitives::Parameters};
+    use solidcraft_feature_forms::{EdgeCrease, primitives::Parameters};
 
     /// A Form of the 2×2 flat sheet's points with `faces` and these cage edges creased.
     fn sheet(faces: Vec<Vec<usize>>, creased: &[[usize; 2]]) -> Definition {

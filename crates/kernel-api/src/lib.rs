@@ -48,7 +48,7 @@ pub use curves::{CurveRefused, CurveSample};
 pub use developables::DevelopRefused;
 pub use exchange::{StepRefused};
 pub use held::{Certainty, Rigor};
-pub use held::{HeldBody, HeldCurve, HeldCurveKind, HeldEdge, HeldFace, HeldHistory, HeldKernel, HeldLoop, HeldMass, HeldMesh, HeldPlane, HeldRegion, HeldShell, HeldSplitTool, HeldSurface, HeldTopology, StoredBody, Validity};
+pub use held::{EdgeTaper, HeldBody, HeldCurve, HeldCurveKind, HeldEdge, HeldFace, HeldHistory, HeldKernel, HeldLoop, HeldMass, HeldMesh, HeldMorph, HeldPlane, HeldRegion, HeldShell, HeldSplitTool, HeldSurface, HeldTopology, RadiusLaw, StoredBody, Validity};
 pub use handover::{HandedOver, Handover, NeutralBody, StepBody, hand_over, hand_to};
 pub use modelling::{Axis2, BoolOp, ChamferSide, DraftCorner, ExtrudeSides, FilletTurn, OneCurve, Primitive, RevolveSides, SpaceSeg, SplitTool, SweptCurve, Taper, TrimKeep};
 pub use planar::{PlanarRefused};
@@ -56,7 +56,7 @@ pub use points::{ClassifiedPoint, Distance, PointNormalFace, PointSetSummary, Po
 pub use probe::{BodyProbe, PointMaterial, ProbeHit, SplineNet};
 pub use profiles::{ProfileCurve, ProfileRefused};
 pub use projection::{ProjectionRefused};
-pub use query::{FaceHit, MembersClosest, OutlineStretch, QueryRefused, SurfacePoint};
+pub use query::{FaceHit, FaceSurfaceSample, MembersClosest, OutlineStretch, QueryRefused, SurfacePoint, TrimmedFace};
 pub use regions::{PlanarFaceOn, PlaneDirection, RegionPlace};
 pub use runtime::{ErrorClass, FailureCode};
 pub use sections::{BlendFrame, FramesRefused, TurnRefusal};

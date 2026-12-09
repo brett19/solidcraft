@@ -1,5 +1,6 @@
 //! Equation curves (#8352): a fit point spline from formulas over the design's parameters.
 
+use solidcraft_values::Vec2;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::prelude::*;

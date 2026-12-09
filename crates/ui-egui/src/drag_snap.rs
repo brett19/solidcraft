@@ -7,6 +7,7 @@
 use solidcraft_engine::geom::prelude::*;
 use std::cell::{Cell, RefCell};
 
+use solidcraft_values::Vec2;
 use egui::Stroke;
 use serde_json::{Value, json};
 use solidcraft_engine::sketch::{ConstraintKind, CurveKind, Sketch};
@@ -591,7 +592,7 @@ mod tests {
     /// A centre rectangle 30 × 20 round `center`, as Center Rectangle draws it: the centre `p5`
     /// held at the middle of the diagonal `l5`.
     fn centre_rectangle(center: [f64; 2]) -> Sketch {
-        let mut s = solidcraft_engine::Session::default();
+        let mut s = solidcraft_engine_app::session();
         let _ = s.execute("sketch.create", &json!({"plane": "XY"}));
         let corner = [center[0] + 15.0, center[1] + 10.0];
         let _ = s.execute("sketch.rectangle.center", &json!({"center": center, "corner": corner}));

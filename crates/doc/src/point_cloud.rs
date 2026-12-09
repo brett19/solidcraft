@@ -10,8 +10,8 @@ use solidcraft_geom::prelude::*;
 use solidcraft_values::wire::Arr;
 use std::sync::Arc;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use solidcraft_values::Vec3;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::canvas::base64_decode;
 pub use crate::point_cloud_complex::{Column, Complex, Filter, Floats, Indices, Keep, MAX_CELLS, MAX_COLUMNS, MAX_NAMES, Names, On};

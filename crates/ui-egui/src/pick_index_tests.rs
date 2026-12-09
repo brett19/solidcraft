@@ -55,7 +55,7 @@ fn a_large_mesh_is_indexed_on_the_worker_and_a_small_one_in_the_frame() {
 
 /// Overlapping bodies with flat and curved faces, filleted edges and seams.
 fn assembly() -> SolveApp {
-    let mut s = solidcraft_engine::Session::default();
+    let mut s = solidcraft_engine_app::session();
     s.execute("solid.box", &json!({"length": 40, "width": 30, "height": 20})).unwrap();
     s.execute("solid.fillet", &json!({"edges": [[40, 15, 20]], "radius": 4})).unwrap();
     s.execute("solid.cylinder", &json!({"radius": 8, "height": 35, "base": [10, 10, 0], "operation": "new_body"})).unwrap();
@@ -102,8 +102,8 @@ fn indexed_picks_match_the_full_scan() {
 // face under the cursor. The gate makes both decisions happen before the index is ready.
 #[test]
 fn hover_yields_to_the_worker_but_a_click_can_pick_a_large_scan() {
+    use solidcraft_values::Vec3;
     use solidcraft_engine::doc::{Document, FeatureKind, MeshData};
-    use solidcraft_kernel::api::Vec3;
     let mut doc = Document::new("Large mesh");
     let mesh = MeshData {
         name: "Scan".into(),
@@ -111,6 +111,7 @@ fn hover_yields_to_the_worker_but_a_click_can_pick_a_large_scan() {
         triangles: [0, 1, 2].repeat(525_000).into(),
         color: None,
         corner_normals: Default::default(),
+        fan_diagonals: Default::default(),
     };
     doc.add_feature(FeatureKind::MeshImport { file: "scan.stl".into(), meshes: vec![mesh] }, Some("Scan")).unwrap();
     let mut app = SolveApp::new(solidcraft_engine::Session::new(doc), crate::Services::default());
@@ -157,7 +158,7 @@ fn indexes_follow_the_model_state() {
 #[test]
 #[ignore]
 fn pick_timing_on_curved_models() {
-    let mut many = solidcraft_engine::Session::default();
+    let mut many = solidcraft_engine_app::session();
     for i in 0..12 {
         for j in 0..12 {
             let (x, y) = (f64::from(i) * 30.0, f64::from(j) * 30.0);
@@ -165,7 +166,7 @@ fn pick_timing_on_curved_models() {
             many.execute("solid.sphere", &json!({"radius": 8, "center": [x, y, 40], "operation": "new_body"})).unwrap();
         }
     }
-    let mut one = solidcraft_engine::Session::default();
+    let mut one = solidcraft_engine_app::session();
     one.execute("solid.box", &json!({"length": 340, "width": 340, "height": 10, "corner": [-15, -15, -5]})).unwrap();
     for i in 0..8 {
         for j in 0..8 {
@@ -173,7 +174,7 @@ fn pick_timing_on_curved_models() {
             one.execute("solid.cylinder", &json!({"radius": 14, "height": 30, "base": [x, y, 0], "operation": "join"})).unwrap();
         }
     }
-    let mut deep = solidcraft_engine::Session::default();
+    let mut deep = solidcraft_engine_app::session();
     for k in 0..8 {
         for i in 0..8 {
             for j in 0..8 {

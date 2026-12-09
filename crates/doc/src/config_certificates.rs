@@ -790,7 +790,7 @@ impl Document {
 /// ([`crate::FaceAnchor::moved_frame`]).
 pub fn lineage_frame(body: &ModelBody, plane: &solidcraft_values::Plane, moved: bool) -> Option<solidcraft_values::Plane> {
     let n = plane.normal();
-    let frame = if moved { body.support_frame() } else { body.source_transform };
+    let frame = if moved { body.support_frame() } else { *body.source_transform };
     let m = &frame;
     let origin = crate::apply_point(m, Vec3::ZERO);
     let axis = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().filter_map(|a| crate::apply_vector(m, a).normalized()).find(|a| a.dot(n).abs() < 0.6)?;
@@ -816,13 +816,7 @@ impl Document {
     /// certificate's plane, or for a [`FaceCertificate::Lineage`] face the frame what built the
     /// body gives it (a sheet's panel's: the flat pattern's, see [`ModelBody::sketch_frame`]),
     /// else its current exact plane in the [`lineage_frame`].
-    pub fn anchor_face_plane(
-        &self,
-        body: &ModelBody,
-        index: usize,
-        certificate: Option<&FaceCertificate>,
-        moved: bool,
-    ) -> Option<solidcraft_values::Plane> {
+    pub fn anchor_face_plane(&self, body: &ModelBody, index: usize, certificate: Option<&FaceCertificate>, moved: bool) -> Option<solidcraft_values::Plane> {
         match certificate {
             Some(FaceCertificate::Lineage) => {
                 body.sketch_frame(index).or_else(|| body.body.planar_face(index).and_then(|plane| lineage_frame(body, &plane, moved)))
@@ -1156,7 +1150,6 @@ mod tests {
 
     #[test]
     fn prepared_sources_keep_exact_identity_and_reject_ambiguity() {
-        use Vec2;
         let mut sketch = solidcraft_sketch::Sketch::new();
         sketch.add_line(Vec2::ZERO, Vec2::new(10., 0.), None, None, Some("line")).unwrap();
         sketch.add_circle(Vec2::new(20., 0.), 2., None, Some("circle")).unwrap();

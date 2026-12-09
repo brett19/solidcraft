@@ -2,10 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use crate::{IoError, PatImportOptions, PatUnits, read_pat};
+use solidcraft_values::{Loop2, Region2, Vec2};
 use solidcraft_doc::drawing::hatch::Pattern;
 use solidcraft_geom::prelude::*;
 use solidcraft_doc::drawing::hatch::LineFamily;
-use solidcraft_values::{Loop2, Region2, Vec2};
 use solidcraft_doc::drawing::hatch::Mark;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, SQRT_2};
 

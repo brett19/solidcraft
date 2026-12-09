@@ -1,13 +1,12 @@
 use crate::test_support::run_all;
 use serde_json::json;
-use solidcraft_engine::Session;
 
 use super::*;
 use crate::Services;
 use crate::dialogs::{apply_commands, face_sel, for_feature as edit_dialog};
 
 fn app_with(cmds: &[(&str, Value)]) -> SolveApp {
-    let mut s = Session::default();
+    let mut s = solidcraft_engine_app::session();
     for (id, p) in cmds {
         s.execute(id, p).unwrap();
     }
@@ -53,8 +52,9 @@ fn boss_panel_shows_its_fields_and_shared_actions() {
     let mut textures = Default::default();
     let mut output = None;
     for _ in 0..5 {
-        let frame = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::dialogs::show(&mut app, ui.ctx()));
+        let mut frame = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::dialogs::show(&mut app, ui.ctx()));
         crate::ui_kit::test_textures_update(&mut textures, &frame.textures_delta);
+        frame.textures_delta.clear();
         output = Some(frame);
     }
     let frame = output.unwrap();

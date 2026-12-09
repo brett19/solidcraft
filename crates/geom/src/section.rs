@@ -23,10 +23,9 @@
 
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
-use solidcraft_values::wire::Arr;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3, wire::Arr};
 
 use solidcraft_math::coordinates;
-use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 /// Aggregate input records/references, and the selected conversion's output items, at most.
 /// Input counts curves, wires, regions, contacts, curve uses and hole references together.

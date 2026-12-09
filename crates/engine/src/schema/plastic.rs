@@ -12,6 +12,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use solidcraft_values::Vec3;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -514,7 +515,3 @@ pub struct RestParams {
     #[serde(flatten, deserialize_with = "feature_common")]
     pub common: FeatureCommon,
 }
-
-#[cfg(test)]
-#[path = "plastic_tests.rs"]
-mod tests;

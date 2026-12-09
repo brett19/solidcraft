@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use solidcraft_values::Region2;
 use serde::Serialize;
 use serde_json::Value;
 use solidcraft_doc::drawing::hatch::Pattern;

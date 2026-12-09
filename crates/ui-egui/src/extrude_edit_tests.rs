@@ -793,6 +793,96 @@ fn the_extrude_arrow_drags_from_its_stem() {
     assert!((bounds.max.z - 15.0).abs() < 1e-7, "{bounds:?}");
 }
 
+/// A finger or a pen drags the arrow from its stem too. A touch has no hover before the press, so
+/// the stem must take the press where it lands: pressed 4 mm along a 10 mm arrow with no pointer
+/// over the view before, and moved to 9 mm, the distance grows by 5 mm.
+#[test]
+fn a_touch_press_on_the_extrude_arrow_stem_drags_it() {
+    let mut h = make(json!({"distance":10}));
+    open(&mut h);
+    let screen = |h: &mut Harness, at: f64| {
+        let world = on_arrow(h, at);
+        let p = h.at(&world).unwrap();
+        egui::pos2(p[0] as f32, p[1] as f32)
+    };
+    let (from, to) = (screen(&mut h, 4.0), screen(&mut h, 9.0));
+    // The finger lifted somewhere else: egui knows no pointer over the view.
+    h.app.synthetic.push(egui::Event::PointerGone);
+    h.frame();
+    // What a browser's touch gives egui: a press and a touch at the same point, no hover before.
+    let press = |pressed: bool, pos: egui::Pos2| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let touch = |phase: egui::TouchPhase, pos: egui::Pos2| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: Some(0.5),
+    };
+    h.app.synthetic.extend([press(true, from), touch(egui::TouchPhase::Start, from)]);
+    h.frame();
+    for i in 1..=6 {
+        let at = from + (to - from) * (i as f32 / 6.0);
+        h.app.synthetic.extend([egui::Event::PointerMoved(at), touch(egui::TouchPhase::Move, at)]);
+        h.frame();
+    }
+    h.app.synthetic.extend([press(false, to), egui::Event::PointerGone, touch(egui::TouchPhase::End, to)]);
+    h.frame();
+    assert!((dialog_distance(&h) - 15.0).abs() < 1e-6, "{}", dialog_distance(&h));
+}
+
+/// A finger, or a pen that can't hover, drags the arrow from its stem too (#14565): its press is
+/// the first the view hears of it, with no hover before it to put the stem's grab under it.
+#[test]
+fn the_extrude_arrow_drags_from_its_stem_without_a_hover() {
+    let mut h = make(json!({"distance":10.3}));
+    open(&mut h);
+    let screen = |h: &mut Harness, at: Value| {
+        let p = h.at(&at).unwrap();
+        egui::pos2(p[0] as f32, p[1] as f32)
+    };
+    let (four, nine) = (on_arrow(&h, 4.0), on_arrow(&h, 9.0));
+    let (from, to) = (screen(&mut h, four), screen(&mut h, nine));
+    h.app.synthetic.push(egui::Event::PointerGone);
+    h.frames(2);
+    let camera = h.app.cam;
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.app.synthetic.push(button(from, true));
+    h.frames(3);
+    assert_eq!(dialog_distance(&h), 10.3, "pressing the stem keeps the grab offset");
+    for k in 1..=4 {
+        h.app.synthetic.push(egui::Event::PointerMoved(from.lerp(to, k as f32 / 4.0)));
+        h.frame();
+    }
+    h.app.synthetic.extend([button(to, false), egui::Event::PointerGone]);
+    h.frames(2);
+    assert_eq!(h.app.cam, camera, "the press drags the arrow rather than the camera");
+    assert!((dialog_distance(&h) - 15.0).abs() < 1e-6, "{}", dialog_distance(&h));
+}
+
+#[test]
+fn a_press_outside_the_stem_cannot_claim_it_by_moving_in_the_same_frame() {
+    let mut h = make(json!({"distance":10.3}));
+    open(&mut h);
+    let world = on_arrow(&h, 4.0);
+    let at = h.at(&world).unwrap();
+    let stem = egui::pos2(at[0] as f32, at[1] as f32);
+    let origin = stem + egui::vec2(30.0, 0.0);
+    h.app.synthetic.push(egui::Event::PointerGone);
+    h.frames(2);
+    h.app.synthetic.extend([
+        egui::Event::PointerButton { pos: origin, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        egui::Event::PointerMoved(stem),
+    ]);
+    h.frame();
+    assert!(!h.ctx.is_being_dragged(egui::Id::unique("sc_manipulator")));
+    assert_eq!(dialog_distance(&h), 10.3);
+}
+
 /// A click on the arrow's stem is the arrow's (#1740): a new extrude of a square sketched on a
 /// block keeps its profile picked and its distance. Before, the click went through to the square
 /// under the stem and unpicked it.
@@ -888,6 +978,121 @@ fn two_sides_second_arrow_stays_put_when_the_first_distance_turns_negative() {
     let tips = || (crate::scenario::handle_at("arrow").unwrap().y - centre, crate::scenario::handle_at("arrow2").unwrap().y - centre);
     let (first, second) = tips();
     assert!(first > 0.0 && second > 0.0, "the first arrow turned below the sketch, the second stayed below it: {first} {second}");
+}
+
+/// The open extrude's Direction, Distance and Distance 2 (mm).
+fn dialog_sides(h: &Harness) -> (usize, f64, f64) {
+    let d = h.app.dialog.as_ref().unwrap();
+    let crate::dialogs::Kind::Extrude { direction, distance, distance2, .. } = &d.kind else { panic!("extrude") };
+    let eval = |e: &str| h.app.session.doc.eval(e, solidcraft_engine::doc::expr::Kind::Length).unwrap();
+    (*direction, eval(distance), eval(distance2))
+}
+
+/// Two Sides with both sides below the sketch (Distance -27 mm, Distance 2 15.5 mm, an extrude
+/// offset from it): the second arrow lies along the first, and a press anywhere on its line or
+/// head takes it, as a press anywhere on the first arrow takes that one.
+#[test]
+fn two_sides_second_arrow_takes_a_press_anywhere_on_its_line_like_the_first() {
+    let open_offset = || {
+        let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+        h.call("ui.view", json!({"view":"fit"}));
+        h.frames(4);
+        open(&mut h);
+        assert_eq!(dialog_sides(&h), (crate::dialogs::TWO_SIDES, -27.0, 15.5));
+        h
+    };
+    for at in [-5.0, -10.0, -15.5] {
+        let mut h = open_offset();
+        h.step(&json!({"drag":[on_arrow(&h, at), on_arrow(&h, at - 4.0)]})).unwrap();
+        let (_, distance, distance2) = dialog_sides(&h);
+        assert_eq!(distance, -27.0, "a press {at} mm along the second arrow moved the first");
+        assert!((distance2 - 19.5).abs() <= 0.5, "a press {at} mm along the second arrow: Distance 2 {distance2}");
+    }
+    // Past the second arrow's head, the first arrow's line and head are still its own.
+    for at in [-21.0, -27.0] {
+        let mut h = open_offset();
+        h.step(&json!({"drag":[on_arrow(&h, at), on_arrow(&h, at - 4.0)]})).unwrap();
+        let (_, distance, distance2) = dialog_sides(&h);
+        assert_eq!(distance2, 15.5, "a press {at} mm along the first arrow moved the second");
+        assert!((distance + 31.0).abs() <= 0.5, "a press {at} mm along the first arrow: Distance {distance}");
+    }
+}
+
+/// The base dot drags the extrude off the sketch: One Side becomes Two Sides with the dragged
+/// side as the offset (Distance 2, the other way from the first side), the first side's end and
+/// the dot staying where they are. Dragged back onto the sketch it is One Side again.
+#[test]
+fn dragging_the_base_dot_offsets_one_side_into_two_sides_and_back() {
+    let base = json!({"world":[5,5,0]});
+    for (params, one, two, off) in [
+        (json!({"distance":"10 mm"}), 0, crate::dialogs::TWO_SIDES, 3.0),
+        (json!({"distance":"10 mm","direction":"negative"}), 1, crate::dialogs::TWO_SIDES_REVERSED, -3.0),
+    ] {
+        let mut h = make(params.clone());
+        open(&mut h);
+        assert_eq!(dialog_sides(&h).0, one, "{params}");
+        // A middle drag that starts on the dot pans the view and leaves the sides alone.
+        let (cam, sides) = (h.app.cam, dialog_sides(&h));
+        h.step(&json!({"drag":[base, on_arrow(&h, off)], "button":"middle"})).unwrap();
+        h.frames(2);
+        assert_eq!(dialog_sides(&h), sides, "{params}: a middle drag on the dot changed the sides");
+        assert_ne!(h.app.cam, cam, "{params}: the middle drag pans the view");
+        h.step(&json!({"drag":[base, on_arrow(&h, off)]})).unwrap();
+        let (direction, distance, distance2) = dialog_sides(&h);
+        assert_eq!((direction, distance), (two, 10.0), "{params}: the dot's drag gives Two Sides and keeps Distance");
+        assert!((distance2 + 3.0).abs() < 1e-9, "{params}: Distance 2 is the 3 mm offset, toward the first side: {distance2}");
+        assert!(crate::scenario::handle_at("arrow2").is_some(), "{params}: the second arrow shows the offset");
+        // The dot stays on the sketch: a second drag from there sets the offset anew, and back
+        // onto the sketch the extrude is One Side again.
+        h.step(&json!({"drag":[base, on_arrow(&h, off * 2.0), base]})).unwrap();
+        assert_eq!(dialog_sides(&h).0, one, "{params}: dragged back onto the sketch, One Side");
+        h.step(&json!({"drag":[base, on_arrow(&h, off)]})).unwrap();
+        assert_eq!(dialog_sides(&h).0, two, "{params}");
+        h.step(&json!({"widget":"OK"})).unwrap();
+        assert!(h.app.dialog.is_none(), "{params}: {:?}", h.app.session.log);
+        let bounds = h.app.session.world_state().unwrap().body("Main").unwrap().mesh().bounds();
+        let (lo, hi) = if off > 0.0 { (3.0, 10.0) } else { (-10.0, -3.0) };
+        assert!((bounds.min.z - lo).abs() < 1e-7 && (bounds.max.z - hi).abs() < 1e-7, "{params}: {bounds:?}");
+    }
+    // An offset extrude (Distance -27 mm, Distance 2 15.5 mm): the dot sets the offset anew,
+    // and back onto the sketch it is One Side.
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    h.step(&json!({"drag":[base, on_arrow(&h, -10.0)]})).unwrap();
+    let (direction, distance, distance2) = dialog_sides(&h);
+    assert_eq!((direction, distance), (crate::dialogs::TWO_SIDES, -27.0));
+    assert!((distance2 - 10.0).abs() <= 0.5, "Distance 2 {distance2}");
+    h.step(&json!({"drag":[base, on_arrow(&h, -5.0), base]})).unwrap();
+    assert_eq!(dialog_sides(&h).0, 0, "dragged back onto the sketch, One Side");
+}
+
+/// A click on the base dot, without a drag, changes nothing: One Side stays One Side, and an
+/// offset Two Sides extrude keeps its offset.
+#[test]
+fn a_click_on_the_base_dot_keeps_the_sides() {
+    for params in [json!({"distance":"10 mm"}), json!({"distance":"-27 mm","distance2":"15.5 mm"})] {
+        let mut h = make(params.clone());
+        open(&mut h);
+        let before = dialog_sides(&h);
+        let at = h.at(&json!({"world":[5,5,0]})).unwrap();
+        let at = egui::pos2(at[0] as f32, at[1] as f32);
+        assert!(h.ctx.content_rect().contains(at), "{params}: the dot is in view at {at:?}");
+        h.app.synthetic.push(egui::Event::PointerMoved(at + egui::vec2(0.0, 3.0)));
+        h.frame();
+        for pressed in [true, false] {
+            h.app.synthetic.push(egui::Event::PointerButton {
+                pos: at + egui::vec2(0.0, 3.0),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: h.app.synthetic_mods,
+            });
+            h.frames(3);
+            if pressed {
+                assert!(h.ctx.is_being_dragged(egui::Id::unique("sc_base_dot")), "{params}: the press is the dot's");
+            }
+        }
+        assert_eq!(dialog_sides(&h), before, "{params}");
+    }
 }
 
 /// The texts painted in the main value box in the view, left to right.
@@ -2192,6 +2397,68 @@ fn extrude_body_name_row_shows_for_new_body_and_a_typed_name_is_sent() {
     assert_eq!(sent(&h).as_deref(), Some("Slab"));
 }
 
+/// An extrude to a construction plane or point reopens with that reference as its To Object, and
+/// OK keeps it: the extrude still follows the plane when it moves (#8527).
+#[test]
+fn edited_extrude_to_a_reference_shows_it_and_keeps_it() {
+    for (to, shown) in [
+        (json!({"plane":"Ceiling"}), solidcraft_engine::Sel::Plane { name: "Ceiling".into() }),
+        (json!({"construct_point":"Tip"}), solidcraft_engine::Sel::ConstructionPoint { name: "Tip".into() }),
+    ] {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("parameters.add", json!({"name":"H","expression":"25 mm"})).unwrap();
+        h.app.run("construct.plane.offset", json!({"base":"XY","offset":"H","name":"Ceiling"})).unwrap();
+        h.app.run("construct.point.vertex", json!({"point":{"point":[5,5,25]},"name":"Tip"})).unwrap();
+        let mut h = make_in(h, json!({"to": to}));
+        let stored = extent(&h).to_ref;
+        assert!(stored.is_some());
+        open(&mut h);
+        let d = h.app.dialog.as_ref().unwrap();
+        let picked = d.inputs.iter().find(|i| i.label == "To Object").and_then(|i| i.items.first()).cloned();
+        assert_eq!(picked, Some(shown), "{to}");
+        h.step(&json!({"widget":"OK"})).unwrap();
+        h.frames(2);
+        assert!(h.app.dialog.is_none());
+        assert_eq!(extent(&h).to_ref, stored, "{to}");
+    }
+    // Moved by its parameter after the edit, the plane still ends the extrude: 10 x 10 x 40 mm.
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("parameters.add", json!({"name":"H","expression":"25 mm"})).unwrap();
+    h.app.run("construct.plane.offset", json!({"base":"XY","offset":"H","name":"Ceiling"})).unwrap();
+    let mut h = make_in(h, json!({"to":{"plane":"Ceiling"}}));
+    open(&mut h);
+    h.step(&json!({"widget":"OK"})).unwrap();
+    h.frames(2);
+    h.app.run("parameters.change", json!({"name":"H","expression":"40 mm"})).unwrap();
+    h.frames(2);
+    let state = crate::open_meshing::session_world(&h.app.session);
+    let volume = solidcraft_engine::doc::kernel::measure(&state.body("Main").unwrap().body).unwrap().volume;
+    assert!((volume - 4000.0).abs() < 1e-6, "{volume}");
+}
+
+/// The window's arrow runs from a From plane or point to a To plane or point the extrude
+/// follows (#8527): it starts at the From one's height, 5 mm, and reaches the To one's, 25 mm.
+#[test]
+fn the_arrow_runs_between_from_and_to_references() {
+    use solidcraft_engine::geom::PlaneGeom as _;
+    for (from, to) in [(json!({"plane":"Floor"}), json!({"plane":"Ceiling"})), (json!({"construct_point":"Low"}), json!({"construct_point":"High"}))]
+    {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("construct.plane.offset", json!({"base":"XY","offset":5,"name":"Floor"})).unwrap();
+        h.app.run("construct.plane.offset", json!({"base":"XY","offset":25,"name":"Ceiling"})).unwrap();
+        h.app.run("construct.point.vertex", json!({"point":{"point":[5,5,5]},"name":"Low"})).unwrap();
+        h.app.run("construct.point.vertex", json!({"point":{"point":[5,5,25]},"name":"High"})).unwrap();
+        let mut h = make_in(h, json!({"from": from, "to": to}));
+        open(&mut h);
+        let d = h.app.dialog.as_ref().unwrap();
+        let (base, dir) = crate::canvas::anchor(&h.app, d).unwrap();
+        assert!((base.z - 5.0).abs() < 1e-6, "{from}: the arrow starts at z {}", base.z);
+        let plane = solidcraft_values::Plane::from_normal(base, dir.unwrap()).unwrap();
+        let span = crate::canvas::reference_height(&h.app, d, solidcraft_engine::doc::ObjectEnd::To, &plane, base).unwrap();
+        assert!((span - 20.0).abs() < 1e-6, "{to}: the arrow reaches {span} past its start");
+    }
+}
+
 /// A new Extrude with a box made before it: a sketch's square, its profile picked, the dialog open.
 fn new_extrude_over_a_box() -> Harness {
     let mut h = Harness::new();
@@ -2421,4 +2688,81 @@ fn editing_refuses_a_name_that_differs_from_another_only_in_case() {
     h.app.dialog.as_mut().expect("the box window").extra.insert("feature_edit_name".into(), json!(taken));
     let said = crate::dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_err();
     assert!(said.starts_with("another feature is called"), "{said}");
+}
+
+fn choose_operation(h: &mut Harness, chosen: usize) {
+    let Some(crate::dialogs::Kind::Extrude { operation, auto_op, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("Extrude") };
+    *operation = chosen;
+    *auto_op = false;
+    h.app.dialog.as_mut().unwrap().op_auto.manual = true;
+    h.frames(4);
+}
+
+fn operation_shown(h: &Harness) -> usize {
+    let Some(crate::dialogs::Kind::Extrude { operation, .. }) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Extrude") };
+    *operation
+}
+
+fn shows_component_name(h: &Harness) -> bool {
+    let label = tr!("ui.component_name");
+    h.output.accesskit_update.as_ref().unwrap().nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::TextInput && n.label() == Some(label))
+}
+
+fn component_of(h: &Harness, body: &str) -> u64 {
+    let state = h.app.session.model.state();
+    h.app.session.doc.model_body_component(state.body(body).unwrap())
+}
+
+#[test]
+fn a_new_extrude_offers_new_component_and_names_it() {
+    use crate::dialogs_new_component::NEW_COMPONENT;
+    let mut h = new_extrude_over_a_box();
+    assert!(!shows_component_name(&h));
+    choose_operation(&mut h, NEW_COMPONENT);
+    assert!(shows_component_name(&h));
+    h.app.dialog.as_mut().unwrap().extra.insert("component_name".into(), json!(" Bracket "));
+    h.frames(2);
+    let components = h.app.session.doc.components.len();
+    let undo = h.app.session.undo.len();
+    h.step(&json!({"widget":"OK"})).unwrap();
+    h.frames(4);
+    assert!(h.app.dialog.is_none());
+    assert_eq!(h.app.session.doc.components.len(), components + 1);
+    let component = h.app.session.doc.find_component("Bracket").unwrap();
+    let extrude = h.app.session.doc.features.last().unwrap();
+    assert_eq!(extrude.component, component);
+    assert_eq!(h.app.session.active_component, 0);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+}
+
+#[test]
+fn editing_an_extrude_moves_it_into_a_new_component_and_back() {
+    use crate::dialogs_new_component::NEW_COMPONENT;
+    let mut h = make(json!({}));
+    open(&mut h);
+    assert_eq!(operation_shown(&h), 0);
+    choose_operation(&mut h, NEW_COMPONENT);
+    h.step(&json!({"widget":"OK"})).unwrap();
+    h.frames(4);
+    assert!(h.app.dialog.is_none());
+    let component = component_of(&h, "Main");
+    assert_ne!(component, 0);
+
+    // Edited again, the window opens on New Component with the component's name.
+    open(&mut h);
+    assert_eq!(operation_shown(&h), NEW_COMPONENT);
+    let name = h.app.session.doc.components.iter().find(|c| c.id == component).unwrap().name.clone();
+    assert_eq!(h.app.dialog.as_ref().unwrap().extra.get("component_name").and_then(Value::as_str), Some(name.as_str()));
+    h.step(&json!({"widget":"OK"})).unwrap();
+    h.frames(4);
+    assert_eq!(component_of(&h, "Main"), component, "OK without a change keeps the component");
+
+    open(&mut h);
+    choose_operation(&mut h, 0);
+    assert!(!shows_component_name(&h));
+    h.step(&json!({"widget":"OK"})).unwrap();
+    h.frames(4);
+    assert!(h.app.dialog.is_none());
+    assert_eq!(component_of(&h, "Main"), 0);
+    assert!(!h.app.session.doc.components.iter().any(|c| c.id == component));
 }

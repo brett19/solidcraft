@@ -2,7 +2,7 @@
 use super::*;
 use crate::kernel;
 use super::scx_read;
-use solidcraft_geom::subdivision::fitting::{EdgeChart, PatchChart};
+use solidcraft_feature_forms::fitting::{EdgeChart, PatchChart};
 use solidcraft_values::Vec3;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -61,7 +61,8 @@ pub struct NativeGuides {
 #[derive(Clone, Debug)]
 pub enum SelectionGuides {
     Subdivision(Vec<EdgeCurve>),
-    Native(NativeGuides),
+    /// Boxed: a body and its routes are much larger than the other guides.
+    Native(Box<NativeGuides>),
     /// An ordinary display fallback is permitted; an exact query must refuse it.
     Unmapped(String),
 }
@@ -111,7 +112,7 @@ impl SelectionGuides {
                 if body.face_count() != native.body.face_count() || body.edge_count() != native.body.edge_count() {
                     return Err(DocError::Invalid("rigid native guide placement lost topology identities".into()));
                 }
-                Self::Native(NativeGuides { body, edges: native.edges.clone() })
+                Self::Native(Box::new(NativeGuides { body, edges: native.edges.clone() }))
             }
             Self::Unmapped(reason) => Self::Unmapped(reason.clone()),
         })

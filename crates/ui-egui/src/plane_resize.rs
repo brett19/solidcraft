@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use solidcraft_values::{Plane, Vec2, Vec3};
 use egui::{CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
 use serde_json::json;
 use solidcraft_engine::Sel;

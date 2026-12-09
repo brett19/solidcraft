@@ -10,6 +10,14 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["mesh-convert"]
+# Convert Mesh's Standard method and its Repair option, which still need solidcore (through
+# solidcraft-feature-mesh-fit's `mesh-convert`). The workspace dependency leaves it off; the app
+# roots turn it on (through solidcraft-engine's `mesh-convert`), and the kernel stub build does
+# not, where Convert Mesh refuses those two and keeps its Reconstruct method.
+mesh-convert = ["solidcraft-feature-mesh-fit/mesh-convert"]
+
 [dependencies]
 serde_with = { workspace = true }
 solidcraft-feature-cam = { workspace = true }
@@ -26,13 +34,16 @@ solidcraft-viewport = { workspace = true }
 solidcraft-values = { workspace = true }
 solidcraft-color = { workspace = true }
 solidcraft-geom = { workspace = true }
+solidcraft-feature-forms = { workspace = true }
 solidcraft-feature-sheet-metal = { workspace = true }
+solidcraft-feature-route = { workspace = true }
 solidcraft-sketch = { workspace = true }
 solidcraft-kernel = { workspace = true }
 solidcraft-profile = { workspace = true }
 solidcraft-render = { workspace = true }
 solidcraft-derive = { workspace = true }
 solidcraft-format = { workspace = true }
+solidcraft-image-orientation = { workspace = true }
 # scx base crates: the geometry the kernel hands back.
 scx-num = { workspace = true }
 scx-curve = { workspace = true }

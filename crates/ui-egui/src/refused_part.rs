@@ -28,10 +28,11 @@ pub(crate) fn kernel_refused(body: &solidcraft_engine::kernel::Body) -> Option<R
 }
 
 /// Whether `body` is flagged as needing repair: either the modelling kernel refused it when sent
-/// there, or its import report recorded [`IssueKind::NeedsRepair`].
+/// there, its import report recorded [`IssueKind::NeedsRepair`], or a partial repair left
+/// unresolved SMLib check failures or refusals.
 pub(crate) fn needs_repair(model: &Model, body: &ModelBody) -> bool {
     kernel_refused(&body.body).is_some()
-        || (!body.body.is_mesh() && import_defects::body_import_issues(model, body).iter().any(|i| i.kind == IssueKind::NeedsRepair))
+        || (!body.body.is_mesh() && import_defects::body_issues(model, body).iter().any(|i| i.kind == IssueKind::NeedsRepair))
 }
 
 /// The first of `bodies` (names) flagged as needing repair in `st`, falling back to

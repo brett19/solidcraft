@@ -74,8 +74,8 @@ fn volumes_agree(target: &Body, tool: &Body, joined: &Body) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
-    use solidcraft_geom::Loop2Geom;
     use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
+    use solidcraft_geom::Loop2Geom;
     use solidcraft_kernel::{self as kernel, BoolOp};
 
     use super::*;

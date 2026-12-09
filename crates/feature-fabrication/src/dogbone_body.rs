@@ -11,10 +11,10 @@ pub use crate::ops::dogbone::{BodyOptions, Cylinder, Options, Plan, Side, Skip, 
 
 use solidcraft_values::Vec3;
 
-use solidcraft_kernel::body::Body;
+use solidcraft_kernel::Body;
 use solidcraft_kernel::{KernelError, Result, guard};
 
-/// The reliefs of `body` at its record edges `edges` and at the corners of the faces under the
+/// The reliefs of `body` at its edges `edges` and at the corners of the faces under the
 /// points `faces` (see `crate::ops::dogbone::plan`). Each point picks the face nearest it on
 /// the exact faces as trimmed, no farther than `reach` (`crate::ops::dogbone::faces_at`).
 ///

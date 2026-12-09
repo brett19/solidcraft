@@ -32,7 +32,7 @@ use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use super::lines::{LineRequest, Piece, Source, ViewLine, Visibility, continues, joined_sweep, on_arc, within};
 use super::ShownSet;
-use crate::mesh_lines::{self, Index, Placed, Scene, Stage};
+use crate::mesh_lines::{self, Index, KeptMeshes, Placed, Scene, Stage};
 
 /// The edges the view draws of a body, in its edge order, and which of them are tangent edges.
 pub(super) type Edges<'a> = dyn Fn(&Placed) -> (Vec<bool>, Vec<bool>) + Sync + 'a;
@@ -108,9 +108,30 @@ pub struct PreparedBodies {
     /// The meshes the last view that drew bodies from the mesh drew them from, with what finds
     /// their lines whatever the view: a view that asks for the same ones draws from them.
     meshes: Option<(MeshesOf, Scene, Arc<Index>)>,
+    /// The bodies' meshes, each kept on its own: a design change meshes only the bodies it changed.
+    body_meshes: KeptMeshes,
     /// What `hlr` drew of scenes of these bodies, the latest last ([`FoundOf`]): a view that asks
     /// for a scene again, at another scale or in another style, draws from it.
     found: Vec<(FoundOf, Arc<Drawing>)>,
+}
+
+/// What a sheet keeps between drawings, by kind, in the order it lets go of them when it keeps too
+/// much ([`PreparedBodies::shrink`]): what is quickest to make again for the bytes it holds goes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptKind {
+    /// What finds the lines of the bodies' meshes: welding and sorting them again is quick.
+    Index,
+    /// The bodies' meshes.
+    Meshes,
+    /// The bodies prepared for `hlr`: preparing a section's cut bodies again takes longest.
+    Prepared,
+    /// What `hlr` drew of scenes: a scale change draws from it at once, and it is small.
+    Found,
+}
+
+impl KeptKind {
+    /// Every kind, in the order a sheet lets go of them.
+    pub(crate) const ALL: [KeptKind; 4] = [KeptKind::Index, KeptKind::Meshes, KeptKind::Prepared, KeptKind::Found];
 }
 
 /// Which hidden-line drawing a view asks `hlr` for: the scene's bodies in its order (each by its
@@ -124,8 +145,6 @@ struct FoundOf {
     axes: [u64; 6],
 }
 
-/// The lines `hlr` drew that are kept at most, over all the scenes kept: the oldest scene goes first.
-const KEPT_LINES: usize = 400_000;
 /// The work one `hlr` call may do, in scx's units, unless the work over this thread sets less.
 pub(super) const WORK_BUDGET: u64 = 1 << 30;
 
@@ -140,25 +159,34 @@ pub(super) struct MeshesOf {
 }
 
 impl PreparedBodies {
+    /// The lines `hlr` drew that are kept at most, over all the scenes kept: the oldest scene goes first.
+    pub(crate) const KEPT_LINES: usize = 400_000;
+    /// The heap retained for what is known of the bodies for `hlr` once no view waits
+    /// ([`Self::rest`]). scx's hidden lines read the bodies themselves, so this is a flag per body
+    /// and stays far below it; a section's caches are bounded by it all the same.
+    pub(crate) const KEPT_BYTES: usize = 256 << 20;
+
     /// Whether these are, or can now become, the bodies of `state`.
     fn serves(&mut self, state: &Arc<ModelState>) -> bool {
         Arc::ptr_eq(self.state.get_or_insert_with(|| state.clone()), state)
     }
 
-    /// The meshes `of` asks for and what finds their lines, as `make` makes them: the last view's
-    /// when it asked for the same ones of `state`, and kept for the next view. The meshing is the
-    /// same for every view of one scale, and on freeform bodies it is most of a view's work (#25781).
+    /// The meshes `of` asks for and what finds their lines, as `make` makes them from the bodies'
+    /// meshes kept so far: the last view's when it asked for the same ones of `state`, and kept for
+    /// the next view. The meshing is the same for every view of one scale, and on freeform bodies it
+    /// is most of a view's work (#25781).
     pub(super) fn meshes(
         &mut self,
         state: &Arc<ModelState>,
         of: MeshesOf,
-        make: impl FnOnce() -> crate::Result<(Scene, Index)>,
+        make: impl FnOnce(&mut KeptMeshes) -> crate::Result<(Scene, Index)>,
     ) -> crate::Result<(Scene, Arc<Index>)> {
         let serves = self.serves(state);
         if serves && let Some((_, scene, index)) = self.meshes.as_ref().filter(|(kept, ..)| *kept == of) {
             return Ok((scene.clone(), index.clone()));
         }
-        let (scene, index) = make()?;
+        let mut own = KeptMeshes::default();
+        let (scene, index) = make(if serves { &mut self.body_meshes } else { &mut own })?;
         let index = Arc::new(index);
         if serves {
             self.meshes = Some((of, scene.clone(), index.clone()));
@@ -173,12 +201,56 @@ impl PreparedBodies {
         self.meshes = None;
     }
 
-    /// Keeps `drawing` as what `hlr` drew for `of`, within [`KEPT_LINES`].
+    /// The heap what is known of the bodies for `hlr` holds: a flag per body and tangent-edge
+    /// choice, since scx's hidden lines read the bodies themselves and nothing is prepared for it.
+    fn retained_body_bytes(&self) -> usize {
+        self.bodies.len().saturating_mul(std::mem::size_of::<((usize, bool), std::result::Result<(), Fallback>)>())
+    }
+
+    /// The heap what is kept of `kind` holds once these rest.
+    pub(crate) fn kept_bytes(&self, kind: KeptKind) -> usize {
+        match kind {
+            KeptKind::Index => self.body_meshes.index.bytes(),
+            KeptKind::Meshes => self.body_meshes.bytes(),
+            KeptKind::Prepared => self.retained_body_bytes(),
+            KeptKind::Found => self.found.iter().map(|(_, drawing)| found_bytes(drawing)).fold(0, usize::saturating_add),
+        }
+    }
+
+    /// Lets go of what is kept of `kind` until it holds at most `most` bytes: the oldest meshes,
+    /// indexes and scenes first, and what is known of the bodies all at once (a later view looks
+    /// at them again).
+    pub(crate) fn shrink(&mut self, kind: KeptKind, most: usize) {
+        match kind {
+            KeptKind::Index => self.body_meshes.index.trim(most),
+            KeptKind::Meshes => self.body_meshes.trim(most),
+            KeptKind::Prepared => {
+                if self.retained_body_bytes() > most {
+                    self.bodies.clear();
+                }
+            }
+            KeptKind::Found => {
+                let mut bytes = self.kept_bytes(KeptKind::Found);
+                while bytes > most && !self.found.is_empty() {
+                    bytes = bytes.saturating_sub(found_bytes(&self.found.remove(0).1));
+                }
+            }
+        }
+    }
+
+    /// Retained HLR work, counted across the section caches as well as within each one: the bytes
+    /// known of the bodies and the lines of the scenes kept.
+    pub(crate) fn retained_hlr(&self) -> (usize, usize) {
+        let lines = self.found.iter().map(|(_, drawing)| drawing.lines.len()).fold(0, usize::saturating_add);
+        (self.retained_body_bytes(), lines)
+    }
+
+    /// Keeps `drawing` as what `hlr` drew for `of`, within [`Self::KEPT_LINES`].
     fn keep_found(found: &mut Vec<(FoundOf, Arc<Drawing>)>, of: FoundOf, drawing: Arc<Drawing>) {
         found.retain(|(kept, _)| *kept != of);
         found.push((of, drawing));
         let mut lines = found.iter().map(|(_, d)| d.lines.len()).fold(0usize, usize::saturating_add);
-        while lines > KEPT_LINES && found.len() > 1 {
+        while lines > Self::KEPT_LINES && found.len() > 1 {
             lines -= found.remove(0).1.lines.len();
         }
     }
@@ -191,6 +263,7 @@ impl PreparedBodies {
     pub fn carry(&mut self, state: &Arc<ModelState>) {
         let Some(old) = self.state.clone().filter(|old| !Arc::ptr_eq(old, state)) else { return };
         self.meshes = None;
+        self.body_meshes.only_of(state);
         let at: BTreeMap<&str, usize> = state.bodies.iter().enumerate().map(|(index, body)| (body.name.as_str(), index)).collect();
         let cell = |body: &solidcraft_doc::ModelBody| Arc::as_ptr(&body.display_identity()) as *const ();
         // Where a body of the old state is in the new one, when it is there unchanged. The old
@@ -826,6 +899,20 @@ fn refuse(exact: &mut Exact, which: impl Fn(usize) -> bool) {
     }
 }
 
+/// The heap a scene `hlr` drew holds: its lines, each line's spans, and the faces it left out. Each
+/// is counted at its capacity and its element's size.
+fn found_bytes(drawing: &Drawing) -> usize {
+    fn buffer<T>(items: &Vec<T>) -> usize {
+        items.capacity().saturating_mul(std::mem::size_of::<T>())
+    }
+    drawing
+        .lines
+        .iter()
+        .map(|line| buffer(&line.spans))
+        .fold(buffer(&drawing.lines), usize::saturating_add)
+        .saturating_add(buffer(&drawing.unsupported))
+}
+
 /// Per placement group, its first body, with whether `hlr` can draw it (known from an earlier view
 /// that `hides` tangent edges alike, or worked out now) and the `edges` this view draws of it. When
 /// it `hides` them, the tangent edges it leaves out are left out of the drawing too, so none covers
@@ -956,7 +1043,8 @@ fn in_front(reference: &[bool], hide_model: bool, boxes: &[ViewBox], drawn: &mut
 }
 
 /// A piece's `geometry` (on the view's plane) on paper, as lines and arcs, with its accuracy there.
-/// A conic that is a circular arc becomes that arc, and arcs of one circle join; another conic (a
+/// A conic that is a circular arc becomes that arc, and arcs of one circle join; a conic seen edge-on
+/// (a shaft's end circle in a side view) is the line it covers ([`edge_on`], #29148); another conic (a
 /// circle seen at an angle) is cut into chords within `chord` on paper, a proven bound. Anything else
 /// is chords of its polyline, sampled, as is geometry already `chorded` by [`clipped`].
 fn on_paper(geometry: &[Seg2], accuracy: CurveAccuracy, frame: &ViewFrame, chord: f64, chorded: bool) -> (Vec<Seg2>, CurveAccuracy) {
@@ -965,8 +1053,8 @@ fn on_paper(geometry: &[Seg2], accuracy: CurveAccuracy, frame: &ViewFrame, chord
     for seg in geometry {
         match frame.seg_to_paper(seg) {
             seg @ (Seg2::Line { .. } | Seg2::Arc { .. }) => joined(&mut path, seg),
-            Seg2::Conic { a, apex, b, w } => match circular(a, apex, b, w) {
-                Some(arc) => joined(&mut path, arc),
+            Seg2::Conic { a, apex, b, w } => match circular(a, apex, b, w).map(|arc| vec![arc]).or_else(|| edge_on(a, apex, b, w)) {
+                Some(segs) => segs.into_iter().for_each(|seg| joined(&mut path, seg)),
                 None => {
                     flattened = true;
                     proven &= chords(Seg2::Conic { a, apex, b, w }, chord, 0, &mut path);
@@ -1000,6 +1088,36 @@ fn joined(path: &mut Vec<Seg2>, seg: Seg2) {
         return;
     }
     path.push(seg);
+}
+
+/// The conic from `a` round `apex` to `b` with weight `w` as the straight path it draws when the
+/// view sees it edge-on (a shaft's end circle in a side view, #29148), or `None` for any other
+/// conic. The kernel certifies the line and the interval it covers ([`linear_image`], with the
+/// roundoff budget `conic_projection::classify_control` uses). The path runs from `a` to `b`, by
+/// way of the interval's end when that lies beyond both (the arc turns back there), so the pieces
+/// of one edge stay end to end.
+///
+/// [`linear_image`]: solidcraft_kernel::curves::linear_image
+fn edge_on(a: Vec2, apex: Vec2, b: Vec2, w: f64) -> Option<Vec<Seg2>> {
+    let scale = [a, apex, b].into_iter().fold(1.0_f64, |s, p| s.max(p.len()));
+    let roundoff = 64.0 * f64::EPSILON * scale;
+    let [low, high] = solidcraft_kernel::curves::linear_image(&[a, apex, b], 2, &[0., 0., 0., 1., 1., 1.], &[1., w, 1.], roundoff).ok()??;
+    // The kernel pads each end of the interval by its accuracy, at most 8192 ε of the span (1e-10
+    // at least): an end counts as a turn only when it lies past the segment a-b by more than that.
+    let span = [apex, b].into_iter().fold(1.0_f64, |s, p| s.max(a.dist(p)));
+    let tolerance = 4.0 * (8192.0 * f64::EPSILON * span).max(1e-10) + 2.0 * roundoff;
+    if low.dist(high) <= tolerance {
+        return None;
+    }
+    let beyond = |p: Vec2| a.dist(p) + p.dist(b) - a.dist(b);
+    let turn = [low, high].into_iter().filter(|p| beyond(*p) > tolerance).max_by(|p, q| beyond(*p).total_cmp(&beyond(*q)));
+    let ends = match turn {
+        Some(turn) => vec![a, turn, b],
+        None => vec![a, b],
+    };
+    let path: Vec<Seg2> =
+        ends.windows(2).filter_map(|w| Some(Seg2::Line { a: *w.first()?, b: *w.get(1)? })).filter(|seg| seg.length() > tolerance).collect();
+    (!path.is_empty()).then_some(path)
 }
 
 /// The circular arc the conic from `a` round `apex` to `b` with weight `w` is, or `None` when it
@@ -1101,7 +1219,7 @@ mod tests {
     #[test]
     fn views_asking_for_the_same_meshes_share_them() {
         let made = std::cell::Cell::new(0);
-        let make = || {
+        let make = |_: &mut KeptMeshes| {
             made.set(made.get() + 1);
             let scene = Scene { meshes: Vec::new(), placements: Vec::new(), triangles: 0, bytes: 0, sources: true, reference_hides_model: true };
             let index = mesh_lines::index(&scene, &[]).map_err(|e| crate::EngineError::BadParams { cmd: "test".into(), msg: e.to_string() })?;
@@ -1213,6 +1331,39 @@ mod tests {
         let (a, apex, b) = quarter(false);
         assert_eq!(circular(squashed(a), squashed(apex), squashed(b), FRAC_1_SQRT_2), None);
         assert_eq!(circular(a, apex, b, 0.8), None);
+    }
+
+    /// A circle of radius 2 seen edge-on, cut into quarters 20 degrees out of phase with the view
+    /// (#29148): each quarter is one line when it doesn't turn back and two, out to where it turns,
+    /// when it does; the four run end to end and cover the whole diameter, -2 to 2, past every
+    /// quarter's ends. A quarter seen face on is no edge-on conic.
+    #[test]
+    fn an_edge_on_circle_draws_end_to_end_over_its_whole_diameter() {
+        let (r, phase, w) = (2.0, 20_f64.to_radians(), FRAC_1_SQRT_2);
+        let on = |angle: f64| Vec2::new(3.0 + r * (angle - phase).cos(), 5.0);
+        let mut path: Vec<Seg2> = Vec::new();
+        let mut turned = 0;
+        for k in 0..4 {
+            let (from, to) = (f64::from(k) * FRAC_PI_2, f64::from(k + 1) * FRAC_PI_2);
+            let apex = Vec2::new(3.0 + r * ((from + to) / 2.0 - phase).cos() / w, 5.0);
+            let segs = edge_on(on(from), apex, on(to), w).unwrap();
+            assert!(segs.iter().all(|seg| matches!(seg, Seg2::Line { .. })), "{segs:?}");
+            if segs.len() == 2 {
+                turned += 1;
+            } else {
+                assert_eq!(segs.len(), 1, "{segs:?}");
+            }
+            assert!(segs[0].start().dist(on(from)) < 1e-12 && segs.last().unwrap().end().dist(on(to)) < 1e-12, "{segs:?}");
+            path.extend(segs);
+        }
+        assert_eq!(turned, 2, "the quarters holding 0 and 180 degrees of the view turn back: {path:?}");
+        assert!(path.windows(2).all(|w| w[0].end().dist(w[1].start()) < 1e-12), "{path:?}");
+        let xs = path.iter().flat_map(|seg| [seg.start().x, seg.end().x]);
+        let (low, high) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+        assert!((low - 1.0).abs() < 1e-9 && (high - 5.0).abs() < 1e-9, "{low} {high}");
+        assert!(path.iter().all(|seg| seg.start().y == 5.0 && seg.end().y == 5.0), "{path:?}");
+        let (a, apex, b) = quarter(false);
+        assert_eq!(edge_on(a, apex, b, w), None);
     }
 
     /// A quarter ellipse is cut into chords each within the bound, end to end from its start to its

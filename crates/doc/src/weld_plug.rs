@@ -183,7 +183,7 @@ fn v3(p: [f64; 3]) -> Vec3 {
 /// The edges of each loop of record face `face`, its outer loop first.
 fn face_loops(b: &Body, face: usize) -> Vec<Vec<usize>> {
     let Some(loops) = b.topology().face_edge_loops(face) else { return Vec::new() };
-    loops.into_iter().map(|l| l.into_iter().map(|(e, _)| e as usize).collect()).collect()
+    loops.into_iter().map(|l| l.into_iter().map(|(edge, _)| edge as usize).collect()).collect()
 }
 
 /// The faces that use record edge `edge`, one for each use.
@@ -228,6 +228,28 @@ fn reach_of(b: &Body) -> Result<f64> {
     let bounds = b.exact_bounds()?;
     let (lo, hi): ([f64; 3], [f64; 3]) = (bounds.min.into(), bounds.max.into());
     Ok(lo.iter().zip(hi).map(|(a, b)| b - a).sum::<f64>())
+}
+
+/// How far the part `below` lies under the hole of the top part whose record face `wall` the user
+/// picked: from the hole's rim at its bottom face, down the hole's way, to the first face of `below`
+/// met, by the kernel's exact ray, as [`plug_weld`] finds its floor. `None` where no loop of the hole
+/// has `below` under it. Both parts are read, never changed.
+///
+/// # Errors
+/// [`PlugRefusal::Invalid`] for a face the top part does not have; the other [`PlugRefusal`]s where
+/// the face is of no hole the weld takes; the errors of the kernel calls otherwise.
+pub fn gap_below(top: &Body, below: &Body, wall: usize) -> Result<Option<f64>> {
+    if wall >= top.face_count() {
+        return Err(PlugRefusal::Invalid("a face the top part does not have"));
+    }
+    let tol = profiles::zone_tolerance()?;
+    let hole = match find_hole(top, below, wall, tol) {
+        Ok(hole) => hole,
+        // no loop of the hole with `below` under it
+        Err(PlugRefusal::NotAHole { .. }) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(hits_below(below, hole.at, hole.up, tol)?.first().map(|h| h.distance))
 }
 
 /// The weld that fills the hole of the top part whose record face `wall` the user picked (any face

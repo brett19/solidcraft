@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::expr::{Kind, Value};
 use crate::{DocError, Document, Expr, Feature, FeatureKind, ModelState, PlaneRef, Result};
+use solidcraft_values::Plane;
 use serde::{Deserialize, Serialize};
 use solidcraft_feature_frames::frame_data::{self as geometry, SupportData};
 use solidcraft_feature_frames::frames_api::GussetFailure;

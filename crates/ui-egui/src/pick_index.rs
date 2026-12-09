@@ -11,6 +11,7 @@ use solidcraft_engine::geom::prelude::*;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use solidcraft_values::Vec3;
 use egui::{Pos2, vec2};
 use solidcraft_engine::geom::{Mesh, MeshIndex, PointCloudIndex};
 use solidcraft_values::Vec3;

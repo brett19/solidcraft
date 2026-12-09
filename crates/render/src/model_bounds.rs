@@ -13,6 +13,7 @@ pub fn view_bounds(b: &Aabb3) -> Bounds {
 
 #[cfg(test)]
 mod tests {
+    use solidcraft_values::Vec3;
     use solidcraft_geom::Aabb3;
     use solidcraft_values::Vec3;
 

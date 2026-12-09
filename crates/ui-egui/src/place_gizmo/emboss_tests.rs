@@ -3,6 +3,7 @@
 //! round the profiles is outlined where it is built. On a cylinder the marker is held to what OK
 //! builds.
 
+use solidcraft_values::Vec3;
 use serde_json::json;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::FeatureKind;

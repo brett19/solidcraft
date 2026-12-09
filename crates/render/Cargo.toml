@@ -21,6 +21,7 @@ solidcraft-values = { workspace = true }
 solidcraft-color = { workspace = true }
 solidcraft-viewport = { workspace = true }
 solidcraft-geom = { workspace = true }
+solidcraft-image-orientation = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 image = { workspace = true, features = ["jpeg"] }

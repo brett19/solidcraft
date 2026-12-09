@@ -28,6 +28,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::drawing_view::is_paper_coordinate;
 use solidcraft_geom::paper::MAX_SIDE_MM;

@@ -1,0 +1,23 @@
+[package]
+# Include the ignored inputs staged by scripts/package-inputs.py before cargo package/publish.
+include = ["**"]
+name = "solidcraft-feature-forms"
+description = "SolidCraft Forms: editable Catmull-Clark control cages, their hierarchy, fitting, Match and pipe networks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+solidcraft-geom = { workspace = true }
+solidcraft-values = { workspace = true }
+serde = { workspace = true }
+serde_with = { workspace = true }
+thiserror = { workspace = true }
+# scx's value types (scx-num), at the Form services' calls (`scx_values`).
+scx-num = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

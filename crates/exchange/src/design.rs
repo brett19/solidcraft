@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use solidcraft_doc::{Document, Model, ModelBody, ModelState};
 use solidcraft_values::Vec3;
+use solidcraft_doc::{Document, Model, ModelBody, ModelState};
 
 use crate::convert::{self, Budget};
 use crate::error::{Error, FeatureFailure, Result};
@@ -181,6 +181,7 @@ impl Design {
                             line: None,
                             curves: Vec::new(),
                             extend: true,
+                            whole_curves: false,
                         };
                         let label = if crossed.len() > 1 { format!("{name} ({body})") } else { name.clone() };
                         features
@@ -205,6 +206,7 @@ impl Design {
                         loops: false,
                         wires: Vec::new(),
                         direction: None,
+                        drawn_polylines: false,
                     };
                     let id = doc.add_feature(kind, Some(name)).map_err(|e| Error::Invalid(format!("split_face `{name}`: {e}")))?;
                     (vec![FeatureId(id)], vec![body.clone()])

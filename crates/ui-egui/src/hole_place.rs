@@ -23,12 +23,12 @@ use solidcraft_engine::geom::prelude::*;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use solidcraft_values::Vec3;
 use egui::Pos2;
 use solidcraft_engine::Sel;
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::geom::{Aabb3, Mesh};
-use solidcraft_kernel::api::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};

@@ -188,6 +188,27 @@ fn an_abandoned_live_drag_is_evaluated_before_the_next_command() {
 }
 
 #[test]
+fn saving_a_view_break_uses_the_extrude_from_an_abandoned_live_drag() {
+    let (mut s, extrude) = extruded();
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "drawing.create", json!({}));
+    let view = run(&mut s, "drawing.view.base", json!({"sheet":"Sheet 1","view":"front","scale":"1:1"}))["view"].clone();
+    run(&mut s, "sketch.edit", json!({"sketch":"Sketch1","restore_marker":false}));
+
+    frames(&mut s, 2, true);
+    assert!(s.model.result(extrude).is_some_and(|result| result.stale));
+    // The drag moves the rectangle's left edge from x = 5 to x = 3. Both cuts cross only the new body.
+    let saved = run(
+        &mut s,
+        "drawing.view.break",
+        json!({"view":view,"angle_rad":-std::f64::consts::FRAC_PI_2,"breaks":[{"start":3.5,"end":4.5,"gap_mm":0.25}]}),
+    );
+    assert_eq!(saved["count"], json!(1));
+    assert!(s.model.result(extrude).is_some_and(|result| !result.stale && result.error.is_none()));
+    assert!(body_contains(&s, Vec3::new(3.5, 6.0, 2.5)));
+}
+
+#[test]
 fn a_scripted_drag_still_evaluates_the_whole_model() {
     let (mut s, extrude) = extruded();
     reset(&mut s);
@@ -281,6 +302,29 @@ fn a_query_during_a_live_drag_does_not_evaluate_the_model() {
     assert!(s.model.is_stale(), "the drag goes on");
     frames(&mut s, 1, true);
     assert_eq!(s.evaluations, 0);
+}
+
+/// A live drag is open from its first frame until `sketch.drag_end`, which ends it without
+/// changing the design. A query leaves it open, and another change to the design ends it
+/// (#25965).
+#[test]
+fn a_live_drag_is_open_from_its_first_frame_until_its_end() {
+    let (mut s, _) = extruded();
+    assert!(!s.live_drag_open());
+    frames(&mut s, 2, true);
+    assert!(s.live_drag_open());
+    run(&mut s, "parameters.list", json!({}));
+    assert!(s.live_drag_open(), "a query leaves the drag open");
+    let design = s.doc.clone();
+    run(&mut s, "sketch.drag_end", json!({}));
+    assert!(std::sync::Arc::ptr_eq(&s.doc, &design), "the end changes nothing in the design");
+    assert!(!s.live_drag_open());
+    run(&mut s, "sketch.drag", json!({"entity": "l1.start", "from": [3, 5], "to": [2, 5]}));
+    assert!(!s.live_drag_open(), "a frame without `live` opens no drag");
+    run(&mut s, "sketch.drag", json!({"entity": "l1.start", "from": [2, 5], "to": [1, 5], "live": true}));
+    assert!(s.live_drag_open());
+    run(&mut s, "sketch.point", json!({"point": [40, 40], "connect": false}));
+    assert!(!s.live_drag_open(), "another change to the design ends the drag");
 }
 
 fn sketch_of(s: &Session) -> solidcraft_sketch::Sketch {

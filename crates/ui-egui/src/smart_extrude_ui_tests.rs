@@ -238,6 +238,41 @@ fn pulling_a_face_up_extrudes_it() {
     assert!(lo.abs() < 1e-6 && hi > 10.5, "the box grew upward: z {lo}..{hi}");
 }
 
+/// In Creative Mode the release applies the pull: no window is left waiting for OK.
+#[test]
+fn in_creative_mode_the_release_applies_the_pull() {
+    let mut h = Harness::new();
+    h.app.preferences.creative_mode = true;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"home"}})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+    h.settle();
+    h.step(&json!({"drag":[{"world":[10,10,10]},{"world":[10,10,20]}]})).unwrap();
+    h.frames(6);
+    h.settle();
+    assert!(h.app.dialog.is_none(), "the release applied the extrude");
+    let (lo, hi) = bounds_z(&h);
+    assert!(lo.abs() < 1e-6 && hi > 10.5, "the box grew upward: z {lo}..{hi}");
+}
+
+/// In Creative Mode the pull applies where the pointer was let go: pulled from the top face at
+/// z = 10 to z = 20, the box ends at 20, the release frame's movement included.
+#[test]
+fn in_creative_mode_the_pull_applies_where_it_was_let_go() {
+    let mut h = Harness::new();
+    h.app.preferences.creative_mode = true;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"home"}})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+    h.settle();
+    h.step(&json!({"drag":[{"world":[10,10,10]},{"world":[10,10,20]}]})).unwrap();
+    h.frames(6);
+    h.settle();
+    assert!(h.app.dialog.is_none(), "the release applied the extrude");
+    let (_, hi) = bounds_z(&h);
+    assert!((hi - 20.0).abs() < 0.5, "the top is where the pointer was let go: z {hi}");
+}
+
 /// A pull that goes on over a floating panel (the Bill of Materials) keeps following the pointer
 /// and ends where the same pull ends with no panel (#25872).
 #[test]
@@ -277,6 +312,39 @@ fn a_pull_keeps_following_the_pointer_over_a_floating_panel() {
     assert!((tops[0] - tops[1]).abs() < 0.05, "over the panel and without it: {tops:?}");
 }
 
+/// The last move and the release in one frame (a quick flick, or input queued while the app is
+/// busy) end the pull where the button went up, as when the release comes alone (#26394).
+#[test]
+fn a_move_that_arrives_with_the_release_still_moves_the_pull() {
+    let pull = |one_frame: bool| {
+        let mut h = Harness::new();
+        h.app.preferences.direct_interaction = true;
+        h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+        h.step(&json!({"call":"ui.view","params":{"view":"home"}})).unwrap();
+        h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+        h.settle();
+        let [a, b, c] = [10, 12, 17].map(|z| h.at(&json!({"world":[10,10,z]})).expect("on screen")).map(|[x, y]| egui::pos2(x as f32, y as f32));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.frame_with(vec![egui::Event::PointerMoved(a)]);
+        h.frame_with(vec![button(a, true)]);
+        h.frame_with(vec![egui::Event::PointerMoved(b)]);
+        h.frame_with(vec![egui::Event::PointerMoved(b)]);
+        if one_frame {
+            h.frame_with(vec![egui::Event::PointerMoved(c), button(c, false)]);
+        } else {
+            h.frame_with(vec![egui::Event::PointerMoved(c)]);
+            h.frame_with(vec![button(c, false)]);
+        }
+        h.frames(3);
+        match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::Extrude { distance, .. }) => distance.clone(),
+            other => panic!("one frame {one_frame}: no extrude window ({})", other.is_some()),
+        }
+    };
+    assert_eq!(pull(false), "7.00 mm", "the release alone");
+    assert_eq!(pull(true), "7.00 mm", "the move with the release");
+}
+
 /// Direct interaction is a setting, off until someone turns it on: a pull then does nothing.
 #[test]
 fn direct_interaction_is_off_until_the_setting_is_on() {
@@ -307,6 +375,30 @@ fn dragging_sideways_over_a_face_does_not_extrude() {
     h.frames(4);
     assert!(h.app.dialog.is_none());
     assert!((volume(&h) - before).abs() < 1e-6);
+}
+
+/// A sideways drag from a face draws a box; a release frame that brings an upward move with it
+/// ends that box and does not start a pull (#26394).
+#[test]
+fn a_sideways_box_drag_released_with_an_upward_move_does_not_extrude() {
+    let mut h = Harness::new();
+    h.app.preferences.direct_interaction = true;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"home"}})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+    h.settle();
+    let [x, y] = h.at(&json!({"world":[10,10,10]})).expect("on screen");
+    let a = egui::pos2(x as f32, y as f32);
+    let (b, c) = (a + egui::vec2(30.0, 0.0), a + egui::vec2(30.0, -200.0));
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    h.frame_with(vec![egui::Event::PointerMoved(a)]);
+    h.frame_with(vec![button(a, true)]);
+    h.frame_with(vec![egui::Event::PointerMoved(b)]);
+    h.frame_with(vec![egui::Event::PointerMoved(b)]);
+    assert!(h.app.viewport.boxsel.is_some() && h.app.dialog.is_none(), "sideways: a box");
+    h.frame_with(vec![egui::Event::PointerMoved(c), button(c, false)]);
+    h.frames(3);
+    assert!(h.app.dialog.is_none(), "no extrude window");
 }
 
 /// Pulling a face down into the body cuts, and the window waits for OK as well.

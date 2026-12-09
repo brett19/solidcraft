@@ -1,6 +1,7 @@
 //! Fast reference lines, infinite or with a length (#10258). Preview and creation use the same
 //! analytic solutions.
 
+use solidcraft_values::{Seg2, Vec2};
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch};

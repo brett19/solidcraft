@@ -17,6 +17,7 @@ mod bvh;
 pub mod catmull_rom;
 pub mod cell;
 pub mod compare;
+pub mod dimension_gap;
 pub mod drawing_arrange;
 pub mod drawing_break;
 pub mod drawing_detail;
@@ -45,10 +46,16 @@ pub mod section;
 pub mod simplify;
 pub mod spline_space;
 pub mod stderr;
-pub mod subdivision;
+pub mod step_text;
 pub mod surface_jet;
 pub mod surface_texture;
 pub mod table;
+/// The kernel services' Form maths (cages, stencils, Match, pipes, guide curves), for
+/// `solidcraft-feature-forms`, which sits beside the kernel adapter and takes kernel services only
+/// through geom (docs/design/kernel-layer.md §12).
+pub mod form_services {
+    pub use solidcraft_kernel_services::{form_cage, form_curves, form_match, form_pipe, form_subdivision};
+}
 pub mod title_block;
 pub mod tspline;
 
@@ -61,6 +68,7 @@ pub use blend::hermite_bezier;
 pub use bvh::Bvh;
 pub use bvh::MeshIndex;
 pub use bvh::MeshIndexWire;
+pub use bvh::NearestBoxes;
 pub use bvh::PointCloudIndex;
 pub use grid::Grid;
 pub use mesh::Aabb3;

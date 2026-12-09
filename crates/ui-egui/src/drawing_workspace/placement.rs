@@ -1,3 +1,4 @@
+use solidcraft_values::Vec2;
 use egui::{Stroke, vec2};
 use serde_json::{Value, json};
 use solidcraft_engine::doc::Document;

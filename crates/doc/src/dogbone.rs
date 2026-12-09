@@ -9,6 +9,7 @@
 use solidcraft_values::wire::Arr;
 use std::collections::BTreeMap;
 
+use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use solidcraft_feature_fabrication::dogbone_body as db;
 use solidcraft_kernel as kernel;

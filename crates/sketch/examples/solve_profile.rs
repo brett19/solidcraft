@@ -2,8 +2,8 @@
 
 use std::{error::Error, io::Write, path::PathBuf, time::Instant};
 
-use serde::Serialize;
 use solidcraft_values::Vec2;
+use serde::Serialize;
 use solidcraft_sketch::{
     Analysis, ConstraintKind, DrivingValues, Hold, Sketch, SolveReport,
     profiling::{Counters, SolveProfile, Timings, capture},

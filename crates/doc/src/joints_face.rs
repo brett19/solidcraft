@@ -7,9 +7,9 @@
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeMap;
 
+use solidcraft_values::{Loop2, Plane, Vec2, Vec3};
 use solidcraft_geom::Ring;
 use solidcraft_kernel::CylinderFace;
-use solidcraft_values::{Loop2, Plane, Vec2, Vec3};
 
 use super::{FacePick, Snap, XRef, component_bodies};
 use crate::history_names::Match;
@@ -669,7 +669,7 @@ fn alignment_edge<'a>(doc: &Document, st: &'a ModelState, component: u64, name: 
         uses.dedup();
         uses.len() == faces.len() && faces.iter().all(|f| uses.contains(f))
     });
-    let (edge, _) = found.next().ok_or_else(|| DocError::Invalid("alignment edge no longer exists".into()))?;
+    let edge = found.next().ok_or_else(|| DocError::Invalid("alignment edge no longer exists".into()))?;
     if found.next().is_some() {
         return Err(DocError::Invalid("alignment edge identity is ambiguous".into()));
     }

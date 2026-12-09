@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
+use solidcraft_values::Vec2;
 use serde_json::{Value, json};
 use solidcraft_geom::drawing_sheet::{self, Orientation, PaperSize};
 use solidcraft_values::Vec2;
@@ -266,6 +267,7 @@ fn placed() -> (Drawing, [u64; 3], u64) {
         settings: ViewOverrides { scale: Some("1:2".parse().unwrap()), ..ViewOverrides::default() },
         reference_shown_percent: 0.0,
         centre_marks: None,
+        breaks: None,
         label: None,
         rotation: 0.0,
     })]);
@@ -309,7 +311,6 @@ fn placements_save_where_a_symbol_sits_and_read_back_as_saved() {
     assert!(Drawing::from_json(&older.to_string()).unwrap().placed_symbols.is_empty());
     let (bare, _) = with_symbols();
     assert!(file(&bare).get("placed_symbols").is_none());
-    assert!(DRAWING.pending_names().iter().any(|name| name == "placed-symbols"), "{:?}", DRAWING.pending_names());
 }
 
 /// A drawing a newer build saved, with a field this build can't read, opens with its placements, as

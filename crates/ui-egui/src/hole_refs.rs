@@ -16,6 +16,7 @@
 //! ([`solidcraft_engine::doc::hole_reference::circle_frame`]). Typing an offset moves the hole;
 //! moving the hole measures the offsets again. OK sends it as `{circle, offset}`.
 
+use solidcraft_values::Vec3;
 use egui::{Color32, Pos2, Stroke, vec2};
 use serde_json::{Value, json};
 use solidcraft_engine::doc::HoleReference;

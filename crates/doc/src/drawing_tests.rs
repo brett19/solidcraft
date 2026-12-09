@@ -56,7 +56,18 @@ pub(crate) fn plate() -> Drawing {
     let (assembly, bolt_sheet) = (d.sheets[0].id, d.sheets[1].id);
     let mut add = |d: &mut Drawing, sheet, kind, place, settings, reference_shown_percent| {
         let id = d.allocate_id(&mut id_source).unwrap();
-        d.add_views([Arc::new(View { id, sheet, kind, place, settings, reference_shown_percent, centre_marks: None, label: None, rotation: 0.0 })]);
+        d.add_views([Arc::new(View {
+            id,
+            sheet,
+            kind,
+            place,
+            settings,
+            reference_shown_percent,
+            centre_marks: None,
+            breaks: None,
+            label: None,
+            rotation: 0.0,
+        })]);
         id
     };
     let half = ViewOverrides { scale: Some("1:2".parse().unwrap()), ..ViewOverrides::default() };
@@ -70,13 +81,15 @@ pub(crate) fn plate() -> Drawing {
     let iso = ViewKind::Base { source: plate_id, view: ViewDirection::Named(NamedView::IsoFrontRight) };
     let full_size = ViewOverrides { scale: Some("1:1".parse().unwrap()), tangent_edges: Some(TangentEdges::Show), ..ViewOverrides::default() };
     add(&mut d, bolt_sheet, iso, ViewPlace::At([105.0, 148.5]), full_size, 5.0);
-    let corner = |edges: [&str; 2]| ModelPoint {
-        body: "Plate".into(),
-        origin_feature: 1,
-        edges: edges.map(String::from).to_vec(),
-        centre: false,
-        end_of_first: None,
-        path: Vec::new(),
+    let corner = |edges: [&str; 2]| {
+        ModelPoint::Body(crate::drawing::dimension::BodyPoint {
+            body: "Plate".into(),
+            origin_feature: 1,
+            edges: edges.map(String::from).to_vec(),
+            centre: false,
+            end_of_first: None,
+            path: Vec::new(),
+        })
     };
     let edge = |name: &str| ModelEdge { body: "Plate".into(), origin_feature: 1, name: name.into(), path: vec![3, 7] };
     let measures = [
@@ -100,6 +113,7 @@ pub(crate) fn plate() -> Drawing {
             text,
             decimals: 1,
             override_text,
+            tolerance: None,
             last_good: None,
             from_model: None,
         })]);
@@ -2001,6 +2015,9 @@ fn sheet_sketch_validation_preserves_the_slot_work_allowance() {
             driven: false,
             driven_param: None,
             text: None,
+            tolerance: None,
+            role: Default::default(),
+            count: None,
         });
     }
     sk.add_constraint(K::Radius { c: a, value: 5.0 }, None).unwrap();
@@ -2022,6 +2039,9 @@ fn sheet_sketch_validation_preserves_the_slot_work_allowance() {
                 driven: false,
                 driven_param: None,
                 text: None,
+                tolerance: None,
+                role: Default::default(),
+                count: None,
             });
             assert_eq!(sketch.constraints.len(), 707);
             assert_eq!(4 * sketch.constraints.len().pow(2) + sketch.constraints.len() - 1, 2_000_102);

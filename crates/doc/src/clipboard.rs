@@ -319,6 +319,11 @@ fn remap_plane(
                 remap_geo(g, ids, bodies, depth + 1, placements)?;
             }
         }
+        PlaneRef::Sketch { sketch } => {
+            if let Some(new) = ids.get(&sketch.0) {
+                sketch.0 = *new;
+            }
+        }
         PlaneRef::Face { name, anchor, .. } => {
             if let Some(name) = name {
                 *name = remap_topology(name, ids, bodies);
@@ -466,6 +471,11 @@ impl crate::Feature {
                     checked_plane(&end.plane, 0)?;
                 }
             }
+            K::FrameEndPlate { ends, .. } => {
+                for end in ends {
+                    checked_plane(&end.plane, 0)?;
+                }
+            }
             K::FrameTrim { to, .. } => {
                 for target in to {
                     match target {
@@ -589,6 +599,11 @@ impl crate::Feature {
                     remap_plane(&mut end.plane, ids, bodies, 0, placements)?;
                 }
             }
+            K::FrameEndPlate { ends, .. } => {
+                for end in ends {
+                    remap_plane(&mut end.plane, ids, bodies, 0, placements)?;
+                }
+            }
             K::FrameTrim { to, .. } => {
                 for target in to {
                     match target {
@@ -660,6 +675,7 @@ impl crate::Feature {
             }
             K::CapturePosition { moves, joints } => {
                 if let PlacementRemap::Clone(Some(clone)) = placements {
+                    moves.retain(|m| clone.occurrences.contains_key(&m.occurrence));
                     for m in moves {
                         if let Some(&mapped) = clone.occurrences.get(&m.occurrence) {
                             m.occurrence = mapped;

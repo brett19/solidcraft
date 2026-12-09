@@ -4,8 +4,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use serde::{Deserialize, Serialize};
 use solidcraft_values::Vec3;
+use serde::{Deserialize, Serialize};
 
 macro_rules! point_type {
     ($(#[$doc:meta])* $name:ident) => {

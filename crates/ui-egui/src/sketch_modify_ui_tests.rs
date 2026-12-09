@@ -537,7 +537,7 @@ fn moved(x: &str, y: &str, angle: &str) -> Mod {
 
 #[test]
 fn the_command_now_has_a_toolbar_placement_and_opens_a_window() {
-    let spec = solidcraft_engine::find_command("sketch.move").expect("sketch.move is registered");
+    let spec = solidcraft_engine_app::find_command("sketch.move").expect("sketch.move is registered");
     assert_eq!((spec.tab, spec.panel), ("SKETCH", "MODIFY"));
     assert_eq!(spec.icon, "sketch_move");
     assert_eq!(crate::icon_svg::resolve(spec.icon).master, "move", "reuse the finished Move drawing");
@@ -672,10 +672,7 @@ fn the_move_window_moves_from_one_picked_point_to_another() {
     let st = h.app.session.model.state();
     let sk = &st.sketch(sid).unwrap().sketch;
     let at: Vec<solidcraft_values::Vec2> = sk.points.iter().map(|p| p.pos).collect();
-    assert!(
-        at.iter().filter(|p| (**p - solidcraft_values::Vec2::new(50.0, 40.0)).len2() < 1e-12).count() >= 2,
-        "the corner lands on the To point: {at:?}"
-    );
+    assert!(at.iter().filter(|p| (**p - solidcraft_values::Vec2::new(50.0, 40.0)).len2() < 1e-12).count() >= 2, "the corner lands on the To point: {at:?}");
     assert!(at.iter().any(|p| (*p - solidcraft_values::Vec2::new(70.0, 50.0)).len2() < 1e-12), "the far corner moved with it: {at:?}");
 }
 
@@ -1456,6 +1453,54 @@ fn circ(h: &mut crate::scenario::Harness, count: &str, angle: &str) {
 }
 
 #[test]
+fn an_empty_pen_or_finger_tap_places_a_circular_pattern_centre() {
+    use crate::input_sources::{Phase, PointerEvent, PointerFrame, Source};
+    use egui::{Event, PointerButton, Pos2};
+    for source in [Source::Pen, Source::Touch] {
+        let (mut h, _) = open_circ();
+        let sid = h.app.session.active_sketch.unwrap();
+        {
+            let d = h.app.dialog.as_mut().unwrap();
+            d.inputs[1].items.clear();
+            d.active = 1;
+        }
+        h.app.cam.set_view(solidcraft_viewport::StandardView::Top);
+        h.app.cam.distance = 120.0;
+        h.app.cam_anim = None;
+        h.frames(3);
+        let p = h.call("ui.at", json!({"sketch": [10.0, 25.0]}))["result"].clone();
+        let at = Pos2::new(p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32);
+        let tap = |h: &mut Harness, at| {
+            for phase in [Phase::Down, Phase::Up] {
+                let pressed = phase == Phase::Down;
+                let mut event = PointerEvent::new(source, 9, phase, at, if pressed { 0.0 } else { 0.1 });
+                event.button = Some(0);
+                event.buttons = u16::from(pressed);
+                let events = vec![
+                    Event::PointerMoved(at),
+                    Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() },
+                ];
+                h.frame_with_input(events, PointerFrame { events: vec![event], ..Default::default() });
+            }
+        };
+        tap(&mut h, at);
+        let d = h.app.dialog.as_ref().expect("placing a centre leaves the pattern window open");
+        assert!(
+            matches!(d.inputs[1].items.as_slice(), [Sel::Vertex { point, .. }] if point.dist(solidcraft_engine::kernel::api::Vec3::new(10.0, 25.0, 0.0)) < 1e-4),
+            "an empty tap places the circular pattern centre"
+        );
+        assert!(!d.confirm);
+        h.app.dialog.as_mut().unwrap().active = 0;
+        h.frames(30);
+        let p = h.call("ui.at", json!({"sketch": [10.0, 35.0]}))["result"].clone();
+        tap(&mut h, Pos2::new(p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32));
+        h.settle();
+        assert!(h.app.dialog.is_none(), "an empty tap still finishes the completed pattern");
+        assert_eq!(h.app.session.model.state().sketch(sid).unwrap().sketch.patterns.len(), 1);
+    }
+}
+
+#[test]
 fn circular_pattern_window_opens_instead_of_a_click_tool() {
     let mut h = crate::scenario::Harness::new();
     h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
@@ -1482,6 +1527,32 @@ fn the_typed_count_and_total_angle_reach_the_command() {
     circ(&mut h, "4", "90 deg");
     let d = h.app.dialog.clone().unwrap();
     assert_eq!(apply_commands(&h.app, &d).unwrap()[0].1["angle"], json!("90 deg"));
+}
+
+#[test]
+fn the_total_angle_has_step_arrows() {
+    let (mut h, _) = open_circ();
+    circ(&mut h, "4", "90 deg");
+    h.frames(3);
+    h.step(&json!({"click":{"handle":"dialog:Total angle up"}})).unwrap();
+    let d = h.app.dialog.clone().unwrap();
+    assert_eq!(apply_commands(&h.app, &d).unwrap()[0].1["angle"], json!("100 deg"));
+    // No arrow writes an angle the sketch command refuses.
+    for (angle, arrow) in [("10 deg", "down"), ("-360 deg", "down"), ("360 deg", "up")] {
+        circ(&mut h, "4", angle);
+        h.frames(3);
+        h.step(&json!({"click":{"handle":format!("dialog:Total angle {arrow}")}})).ok();
+        let d = h.app.dialog.clone().unwrap();
+        assert_eq!(apply_commands(&h.app, &d).unwrap()[0].1["angle"], json!(angle));
+    }
+    // The solid pattern's field steps the same way.
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.dialog = None;
+    h.step(&json!({"start": "solid.pattern.circular"})).unwrap();
+    h.frames(3);
+    h.step(&json!({"click":{"handle":"dialog:Total angle down"}})).unwrap();
+    let d = format!("{:?}", h.app.dialog.as_ref().unwrap().kind);
+    assert!(d.contains("350 deg"), "{d}");
 }
 
 #[test]
@@ -2185,4 +2256,38 @@ fn rectangular_pattern_direction_picks_never_fall_into_entities() {
     let d = h.app.dialog.as_ref().unwrap();
     assert_eq!(d.inputs[0].items, vec![entity], "origin point on line must not be added to Entities");
     assert_eq!(d.inputs[2].items, vec![Sel::SketchCurve { id: bottom_line, sketch: None }]);
+}
+
+/// #27166: at high zoom the offset arrow's tip leaves the viewport. The field used to hang from
+/// the tip and get clamped to a viewport edge, under the floating controls and out of reach; it
+/// now stays at the arrow's base, over the geometry being offset.
+#[test]
+fn offset_field_stays_by_its_base_when_the_tip_leaves_the_view() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0":[-5,-0.185],"p1":[5,0.185]})).unwrap();
+    h.settle();
+    // Zoom in hard: the default 2 mm offset then reaches far past the viewport.
+    h.call("ui.camera", json!({"target":[0,0,0],"distance":1.0}));
+    h.settle();
+    h.step(&json!({"start":"sketch.offset"})).unwrap();
+    h.step(&json!({"click":{"sketch":[0,-0.185]}})).unwrap();
+    h.settle();
+
+    // The repro's shape: at this zoom a 2 mm arrow leaves the viewport on either side, while
+    // the base stays on-screen.
+    let view = h.app.viewport.rect.expect("viewport rect");
+    let proj = crate::viewport::projection(&h.app, view);
+    let v3 = |x: f64, y: f64, z: f64| solidcraft_engine::kernel::api::Vec3::new(x, y, z);
+    let base = proj.to_screen(v3(0.0, -0.185, 0.0)).expect("base projects");
+    assert!(view.contains(base), "the repro needs the arrow base on-screen, got {base:?} in {view:?}");
+    for side in [-2.0, 2.0] {
+        let tip = proj.to_screen(v3(0.0, -0.185 + side, 0.0)).expect("tip projects");
+        assert!(!view.contains(tip), "the repro needs a 2 mm arrow to leave the viewport, got {tip:?} in {view:?}");
+    }
+
+    // The field stays inside the view, by the base it offsets from.
+    let field = h.ctx.memory(|m| m.area_rect(egui::Id::unique("sc_canvas_area"))).expect("the distance field");
+    assert!(view.contains_rect(field), "the field must stay inside the viewport: {field:?} in {view:?}");
+    assert!(field.expand(150.0).contains(base), "the field must stay by the arrow's base, not at a clamped viewport edge: {field:?}, base {base:?}");
 }

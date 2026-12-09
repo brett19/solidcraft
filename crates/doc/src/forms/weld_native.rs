@@ -5,7 +5,7 @@ use crate::{DocError, Document, FeatureId, FeatureKind, Result, kernel};
 use super::scx_read;
 use scx_curve::Curve;
 use solidcraft_geom::bspline::{CurveN, rational_rim_gap, rational_rim_to_native_gap};
-use solidcraft_geom::subdivision::hierarchy::FreeRimSide;
+use solidcraft_feature_forms::hierarchy::FreeRimSide;
 use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -22,6 +22,7 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# SCX-MERGE: main's cad-geom dependency dropped; src/wavefront uses cad_geom::{retained_triangle, mesh_qualification}, which have no scx-base home yet.
 robust = { workspace = true }
 pollster = { workspace = true }
 rayon = { workspace = true }
@@ -42,9 +43,12 @@ scx-nurbs = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 scx-tess-model = { workspace = true }
 solidcraft-values = { workspace = true }
+# Tests join the render worker before they exit (`ImageHost::join_worker_for_test`).
+solidcraft-render = { workspace = true, features = ["test-support"] }
 solidcraft-kernel = { workspace = true }
 # Headless pictures of real designs (capture tests), built by the real kernel, as in the apps.
 solidcraft-engine = { workspace = true, features = ["bundled-render-library"] }
+solidcraft-engine-app = { workspace = true, features = ["test-support"] }
 solidcraft-io = { workspace = true }
 serde_json = { workspace = true }
 # The HLSL the D3D12 backend compiles (tests check it suits FXC).

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use crate::tool_form::shaft_figure::{Look, View, paint};
+use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{SplinePreview, shaft_spline_preview};
 use solidcraft_engine::doc::expr::Kind as ValueKind;

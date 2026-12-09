@@ -7,7 +7,7 @@
 pub type Matrix = [[f64; 4]; 4];
 
 /// A quad offset from its own plane on both sides: its unit normal, its corners moved along the
-/// normal and its corners moved against it ([`Affine::offset_quad`]).
+/// normal and its corners moved against it (the router's `affine::offset_quad`).
 pub type OffsetQuad = ([f64; 3], [[f64; 3]; 4], [[f64; 3]; 4]);
 
 /// Where a closed loop lies against another ([`Affine::loop_placement`]).
@@ -64,6 +64,8 @@ pub enum AxisRefusal {
     ZeroAxis,
     /// The placement flattens space.
     FlatMap,
+    /// The build has no kernel to answer (the stub build, `docs/design/kernel-layer.md` §3).
+    NoKernel,
 }
 
 /// A planar face square to a direction ([`crate::OpKind::Affine`]): its level and tolerance.

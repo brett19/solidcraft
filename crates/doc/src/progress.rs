@@ -369,9 +369,7 @@ mod tests {
     fn cancel_stops_a_sketch_solve_under_the_watch() {
         use solidcraft_sketch::{ConstraintKind, Sketch, SolveStatus};
         let mut sk = Sketch::new();
-        let l = sk
-            .add_line(solidcraft_values::Vec2::new(0.0, 0.0), solidcraft_values::Vec2::new(10.0, 1.0), None, None, None)
-            .unwrap();
+        let l = sk.add_line(solidcraft_values::Vec2::new(0.0, 0.0), solidcraft_values::Vec2::new(10.0, 1.0), None, None, None).unwrap();
         sk.add_constraint(ConstraintKind::Horizontal { l }, None).unwrap();
         sk.add_constraint(ConstraintKind::Vertical { l }, None).unwrap();
         sk.add_constraint(ConstraintKind::Length { l, value: 10.0 }, None).unwrap();
