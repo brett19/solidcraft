@@ -276,7 +276,7 @@ impl Assembly {
         let (body, said) = crate::scx::with_cx(|cx| {
             let shells = roles.iter().enumerate().map(|(k, role)| ShellSpec { entity: k as u64, role: *role, reversed: false }).collect();
             let kind = if solid { SolidOrSheet::Solid } else { SolidOrSheet::Sheet };
-            let mut asm = Assembler::new(cx.doc, kind, Uncertainty::Stated(self.tolerance), shells, None);
+            let mut asm = Assembler::new(cx.doc, kind, Uncertainty::Stated(self.tolerance), scx_step::ProvedTo::Document, shells, None);
             let mut budget = cx.budget();
             let mut corners = Vec::with_capacity(self.vertices.len());
             for (i, p) in self.vertices.iter().enumerate() {

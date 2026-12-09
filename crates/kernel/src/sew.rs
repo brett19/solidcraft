@@ -1064,7 +1064,7 @@ fn assemble_as(
     crate::scx::with_cx(|cx| {
         let shells = roles.iter().enumerate().map(|(k, role)| ShellSpec { entity: k as u64, role: *role, reversed: false }).collect();
         let kind = if solid { SolidOrSheet::Solid } else { SolidOrSheet::Sheet };
-        let mut asm = Assembler::new(cx.doc, kind, Uncertainty::Stated(parts.tolerance), shells, None);
+        let mut asm = Assembler::new(cx.doc, kind, Uncertainty::Stated(parts.tolerance), scx_step::ProvedTo::Document, shells, None);
         let mut budget = cx.budget();
         // The vertices of the edges the faces assembled use (a vertex no edge ends would be a
         // lone vertex of no shell).
