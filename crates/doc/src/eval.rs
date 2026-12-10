@@ -8161,49 +8161,22 @@ fn now() -> web_time::Instant {
     web_time::Instant::now()
 }
 
-/// Whether a feature whose run with "Certify geometry" off failed with `error` fails the same way,
-/// word for word, when run again certified, so the evaluation reports the fast run's failure
-/// instead of running the feature a second time, which doubled the time of every such refusal
-/// (the fillet audit of 2026-12-04). Decided by the error's type, never its words. The rule is
-/// one of measurement, not a proof: the proofs decide how the work's approximations are bounded,
-/// and a refusal of these types can follow work they reach (a fit noted after a step that
-/// failed, a corner refused after its surfaces were built), but these types came back the same
-/// every time they were measured:
-/// - the input a feature reads before it builds anything (a name that is unknown, a reference
-///   to reselect, a projection whose source is gone);
-/// - the kernel's refusal of the input ([`kernel::KernelError::Invalid`]: a smooth edge, a
-///   setback shorter than its corner needs, a corner of a kind no blend builds) and a size too
-///   large for the faces around it ([`kernel::KernelError::TooLarge`]);
-/// - a wall thicker than a face of the input curves ([`kernel::KernelError::WallFolds`]): the
-///   fold is proved on the input face's own net (`certify_regular` over its parameter box),
-///   before any wall is built and whatever the rigor, so a certified run proves the same fold
-///   (T-5017: 4.2 s fast and 4.2 s again certified, the same fold at the same point);
-/// - a blend whose corner's edges the kernel could not compute
-///   ([`kernel::failure::corner_edges_not_computed`], told by the failed call's code): no
-///   certified run built one, and where its words differed it had spent its time proving a
-///   round only to refuse it for want of work (a report's inner rim: 959 s of the 967 s), so
-///   the fast run's cause, the corner, is the more useful refusal;
-/// - an external geometry import ([`FeatureKind::Import`]) that failed STEP/record decoding or
-///   coordinate-ceiling input checks (`DocError::Invalid` or `KernelError::Invalid` /
-///   `CoordinateCeiling`): retrying under [`kernel::rigor::Rigor::Certified`] repeats the same
-///   decode refusal without invoking kernel proofs, whereas kernel/build failures still retry;
+/// Whether a feature whose run with "Certify geometry" off failed with `error` fails the same way
+/// when run again certified, so the evaluation reports the fast run's failure instead of running
+/// the feature a second time. On scx it always does, so the answer is `true` for every failure.
 ///
-/// Every other failure keeps its certified run: a step that failed (a check of the result, a
-/// blend whose session failed, a trim that leaked) may be one the proofs refine away. The kinds
-/// that skip it gave the same failure every time, run fast and then certified, across the kernel
-/// rig's recipes, the designs from reports and the fillet audit's ticket designs, where a shell
-/// refused by the check of its result came back with other numbers.
-fn proofs_cannot_change(kind: &FeatureKind, error: &DocError) -> bool {
-    use kernel::KernelError as K;
-    let import_decode = matches!(kind, FeatureKind::Import { .. }) && matches!(error, DocError::Invalid(_) | DocError::Kernel(K::CoordinateCeiling));
-    import_decode
-        || matches!(
-            error,
-            DocError::Kernel(K::Invalid(_) | K::TooLarge(_) | K::WallFolds { .. })
-                | DocError::Unknown(_)
-                | DocError::Reselect { .. }
-                | DocError::LostProjections { .. }
-        )
+/// The fast run is scx's `Proofs::Defer` (`kernel::rigor`). Under it only refinement-only proofs
+/// are skipped: ones whose answer is a recorded number, never one that picks a branch (split,
+/// cross, inside, refuse), which runs under both (scx_num::cert::Proofs). The feature runs on the
+/// same input bodies either way, and the per-feature check ignores the rigor
+/// (`scx::queries::check`). So every refusal, error and check finding of the fast run is the
+/// certified run's too. The second run only doubled the time of each refusal: the sliver-rim
+/// round's two fillets refused after 39 s and 66 s, then again, the same way, certified.
+///
+/// The kinds and the feature are kept in the signature for the callers; neither changes the
+/// answer.
+fn proofs_cannot_change(_kind: &FeatureKind, _error: &DocError) -> bool {
+    true
 }
 
 /// A feature may recover from a kernel call before failing for a different reason. Only

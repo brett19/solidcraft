@@ -14343,8 +14343,10 @@ END-ISO-10303-21;\n";
         assert_eq!(ok_work.imports_read, 0, "OK takes the settled decode refusal from cache: {ok_work:?}");
         assert_eq!(base.result(import_id).and_then(|r| r.error.clone()).unwrap_or_default(), fast_error);
 
-        // A kernel-level `Failed` import refusal (`STEP import: no bodies`) is NOT settled at Fast
-        // and still keeps the Certified retry.
+        // A kernel-level `Failed` import refusal (`STEP import: no bodies`) is settled at Fast too.
+        // Test change: it was retried certified (2 reads). On scx no failure is: every proof that
+        // decides a branch runs in fast mode as well, on the same input, so the certified run
+        // could only repeat it (`proofs_cannot_change`, docs/scx-behaviour-decisions.md 16).
         let mut empty_doc = Document::new("empty import");
         empty_doc.certify_geometry = false;
         let empty_kind = FeatureKind::Import {
@@ -14360,7 +14362,7 @@ END-ISO-10303-21;\n";
         let empty_work = counted(|| empty_model.evaluate(&empty_doc));
         let empty_error = empty_model.result(empty_id).and_then(|r| r.error.clone()).unwrap_or_default();
         assert!(empty_error.contains("STEP import: no bodies"), "{empty_error}");
-        assert_eq!(empty_work.imports_read, 2, "KernelError::Failed import must keep Certified retry: {empty_work:?}");
+        assert_eq!(empty_work.imports_read, 1, "a KernelError::Failed import is read once: {empty_work:?}");
     });
 }
 

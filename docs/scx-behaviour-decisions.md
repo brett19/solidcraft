@@ -74,6 +74,14 @@ Each entry says:
 - **Tracking:** commit cc848c3a58.
 - **Status:** done, except proving at export.
 
+### 16. A feature refused with "Certify geometry" off is not run again certified
+- **Before:** on solidcore, a feature that failed in fast mode ran again certified, except for a few error types measured to fail the same way, because solidcore's proofs could refine a failure away.
+- **Now:** the fast run's failure is final. Under scx's `Proofs::Defer` only proofs whose answer is a recorded number are skipped. Every proof that picks a branch (split, cross, inside, refuse) runs in both modes, on the same input bodies, and the per-feature check ignores the rigor. So the certified run can only repeat the failure.
+- **Decided:** the coordinator, on the scx proofs contract, 2026-12-10.
+- **Why:** each refusal took twice as long. The sliver-rim round's two fillets refused after 39 s and 66 s, then again, the same way.
+- **Tracking:** `proofs_cannot_change` in `crates/doc/src/eval.rs`.
+- **Status:** done (the numbers are in the order decided, not by section).
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
