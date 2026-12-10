@@ -5343,9 +5343,20 @@ fn split_body_makes_each_piece_that_does_not_touch_a_body() {
 }
 
 /// A variable round of a cone's top rim (r 3 to 0.5), 0.07 at the rim's start, 0.14 halfway
-/// round and 0.07 back at the start, builds at every height: the cone's three faces and the
-/// round as two, its volume between the constant rounds' of 0.07 and 0.14. The law's corner at
-/// the start is on the rim's seam, so the round's ends meet along the rim but not across it.
+/// round and 0.07 back at the start, builds at every height: the cone's three faces, the round as
+/// two and a sphere patch of the corner ball, its volume between the constant rounds' of 0.07 and
+/// 0.14. The law's corner at the start is on the rim's seam.
+///
+/// Test change (scx port, PF2614/PF2670): 5 faces became 6. A rolling ball's centre moves with
+/// its radius, c(s) = e(s) + r(s) b with |b| = 1/sin(half the edge angle) > 1, so at the law's
+/// minimum c' = e' ± a b jumps with the slope ±a. A point u of the corner ball (x = u·e',
+/// y = u·b) is outside every neighbouring ball iff x + a y <= -r a and x - a y >= r a, which
+/// needs y <= -r: reachable because |b| > 1, on the cap facing the edge between the two
+/// contacts. That strip of the corner ball is part of the round, so it needs a face. At a
+/// maximum the same algebra rules it out. Checked against a union of balls on the real rim
+/// (solidcorex: 117 of 5279 cap points exposed, over ±1.25e-3 mm, depth up to 2.4e-7) and on a
+/// straight 90° edge here (exposed at a minimum, depth 2.5e-7). solidcore found law corners only
+/// at interior knots, so it built 5.
 /// The rim dropped onto the round started at whichever end the point solve gave; at heights 30
 /// and 1000 that was the end the rim leaves from, the split at the law's corners cut both faces
 /// to one side, and the round was refused ("lies on no free piece", #26782).
@@ -5373,7 +5384,7 @@ fn a_variable_round_peaking_halfway_round_a_cone_rim_builds_at_every_height() {
         );
         let v = vol(&s);
         assert!(v14 < v && v < v07, "height {height}: {v} not between {v14} and {v07}");
-        assert_eq!(s.world_state().unwrap().body("C").unwrap().body.face_count(), 5, "height {height}");
+        assert_eq!(s.world_state().unwrap().body("C").unwrap().body.face_count(), 6, "height {height}");
     }
 }
 
