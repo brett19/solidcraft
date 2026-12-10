@@ -230,12 +230,18 @@ pub(crate) fn sweep(
     options: &solidcraft_kernel_api::SweepOptions,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = k;
-    Some(sweep_on_scx(plane, region, path, options))
+    Some(sweep_joined(plane, region, &[], path, options))
 }
 
-fn sweep_on_scx(
+/// [`sweep`] with each run of the region's segments that `joins` joins swept into one wall
+/// (`scx_make::sweep_joined` along lines and arcs, `scx_paths::sweep_point_path_joined` on a
+/// free-form path): `joins[l][i]` true where segment `i` of loop `l` (outer loop first, then the
+/// holes, as the region holds them) goes on the curve of the one before it. Empty `joins` is
+/// [`sweep`].
+pub(crate) fn sweep_joined(
     plane: &Plane,
     region: &Region2,
+    joins: &[Vec<bool>],
     path: &[PathSpan],
     options: &solidcraft_kernel_api::SweepOptions,
 ) -> Result<Arc<dyn HeldBody>, BackendError> {
@@ -282,7 +288,7 @@ fn sweep_on_scx(
             // joints only when it knows the profile's reach.
             let route = scx_make::sweep_path(pieces, &profile, res).map_err(|e| refused("scx_make::sweep_path", e))?;
             if scx_make::has_walls(&route, &frame_kind, res) {
-                let made = scx_make::sweep(&profile, &frame, &route, &frame_kind, cx).map_err(|e| sweep_refused("scx_make::sweep", &e))?;
+                let made = scx_make::sweep_joined(&profile, joins, &frame, &route, &frame_kind, cx).map_err(|e| sweep_refused("scx_make::sweep_joined", &e))?;
                 return sweep_roles(&made.faces, region).and_then(|roles| roles.held(made.body));
             }
         }
@@ -290,7 +296,7 @@ fn sweep_on_scx(
         // faces by role (the body carries no history).
         let route = scx_paths::PointPath { pieces: vec![scx_paths::PathPiece::Segs(segs.clone())] };
         let mut budget = crate::scx::budget();
-        let made = scx_paths::sweep_point_path(&profile, &frame, &route, &frame_kind, cx, &mut budget).map_err(|e| path_sweep_refused(&e))?;
+        let made = scx_paths::sweep_point_path_joined(&profile, joins, &frame, &route, &frame_kind, cx, &mut budget).map_err(|e| path_sweep_refused(&e))?;
         Ok(held(ScxBody::hold(made.body)))
     })
 }

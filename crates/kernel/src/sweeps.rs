@@ -102,6 +102,22 @@ pub(crate) fn loops_of(pieces: &[Piece]) -> Result<Vec<Loop2>> {
     Ok(out)
 }
 
+/// Which pieces go on the curve of the piece before them ([`Piece::joins_previous`]), loop by loop
+/// as [`loops_of`] closes them; empty when none does (each piece its own wall).
+fn joins_of(pieces: &[Piece]) -> Result<Vec<Vec<bool>>> {
+    if !pieces.iter().any(|x| x.joins_previous) {
+        return Ok(Vec::new());
+    }
+    let mut rest = pieces;
+    let mut out = Vec::new();
+    for lp in loops_of(pieces)? {
+        let (this, after) = rest.split_at_checked(lp.segs.len()).ok_or_else(|| KernelError::Invalid("the profile's pieces do not close".into()))?;
+        out.push(this.iter().map(|x| x.joins_previous).collect());
+        rest = after;
+    }
+    Ok(out)
+}
+
 /// The region `pieces` bound: the first loop outer, the rest holes.
 fn region_of(pieces: &[Piece]) -> Result<Region2> {
     let mut loops = loops_of(pieces)?.into_iter();
@@ -388,7 +404,7 @@ pub(crate) fn sweep_pieces_controlled(plane: &Plane, pieces: &[Piece], path: &[c
 
 fn swept(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], options: &SweepOptions) -> Result<Body> {
     let region = region_of(pieces)?;
-    let made = xsweeps::sweep(plane, &region, &crate::sweep_api::spans(path), options)?;
+    let made = xsweeps::sweep(plane, &region, &joins_of(pieces)?, &crate::sweep_api::spans(path), options)?;
     renamed("a sweep", made, Some(&numbers_of(pieces)), false)
 }
 

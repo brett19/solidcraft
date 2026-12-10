@@ -65,9 +65,6 @@ pub(crate) enum Gap {
     Helper,
     /// A surface replaced by a skin face on a base wall: scx gives no contacts of the form's walls.
     FormWallContacts,
-    /// A sweep's wall over a run of one free-form curve's spans: scx_make has `extrude_joined`
-    /// and `revolve_joined`, and no joined sweep.
-    SweepJoined,
     /// AP242 semantic PMI in STEP: scx-step neither writes PMI entities (nor gives a way to add
     /// them on the entities it wrote) nor reads them back.
     StepPmi,
@@ -104,7 +101,6 @@ impl Gap {
             | Self::RefusalWords
             | Self::Helper
             | Self::FormWallContacts
-            | Self::SweepJoined
             | Self::StepPmi
             | Self::LikeFeatures
             | Self::NetCheck => return None,
@@ -121,7 +117,6 @@ impl Gap {
             | Self::ScxRefuses
             | Self::Helper
             | Self::FormWallContacts
-            | Self::SweepJoined
             | Self::StepPmi
             | Self::LikeFeatures
             | Self::NetCheck => Owner::Scx,
