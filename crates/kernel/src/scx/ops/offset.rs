@@ -235,7 +235,7 @@ pub(crate) fn draft(
         )
         .ok_or_else(|| BackendError::Invalid("draft: the neutral plane".into()))?;
         let plane = scx_surface::Plane::new(frame);
-        let done = with_cx(|cx| scx_local::draft_faces(&b.body, &chosen, &plane, pull, angle, cx))
+        let done = with_cx(|cx| scx_offset::draft_faces(&b.body, &chosen, &plane, pull, angle, cx))
             .map_err(|e| scx_refused("draft (draft_faces)", e.kind(), &e))?;
         made(done.body, &done.changes, &[b])
     })())
