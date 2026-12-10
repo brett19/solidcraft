@@ -493,18 +493,41 @@ fn edge_pick<'a>(st: &'a ModelState, at: Vec3, name: &Option<String>) -> Result<
             .min_by(|p, q| p.dist(pick).total_cmp(&q.dist(pick)))
             .ok_or_else(|| DocError::reselect(n.as_str()))?;
     }
-    let mut best: Option<(f64, &ModelBody, usize, Vec<Vec3>)> = None;
+    // The nearest edge by its exact distance (`kernel::edge_distance`), so only the edge found is
+    // sampled: sampling every edge of every body to compare polylines took seconds on scx. An
+    // edge the exact distance doesn't measure (a periodic face's own seam, a pole) is measured by
+    // its polyline, as before.
+    let tol_of = |b: &ModelBody| (b.body.size() * 1e-3).max(1e-3);
+    let polyline_distance = |points: &[Vec3]| points.windows(2).map(|w| at.dist_to_segment(w[0], w[1])).fold(f64::MAX, f64::min);
+    let mut best: Option<(f64, &ModelBody, usize)> = None;
     for b in bodies(st) {
-        let tol = (b.body.size() * 1e-3).max(1e-3);
-        let Ok(edges) = b.body.edge_polylines(tol) else { continue };
-        for (i, points) in edges.into_iter().enumerate() {
-            let d = points.windows(2).map(|w| at.dist_to_segment(w[0], w[1])).fold(f64::MAX, f64::min);
+        let tol = tol_of(b);
+        if b.body.is_mesh() {
+            // A mesh body's edges are its outlines: no exact distance, nothing to sample.
+            let Ok(edges) = b.body.edge_polylines(tol) else { continue };
+            for (i, points) in edges.iter().enumerate() {
+                let d = polyline_distance(points);
+                if best.as_ref().is_none_or(|(bd, ..)| d < *bd) {
+                    best = Some((d, b, i));
+                }
+            }
+            continue;
+        }
+        for i in 0..b.body.edge_count() {
+            let d = match kernel::edge_distance(&b.body, i, at) {
+                Ok(Some(d)) => d,
+                _ => match b.body.edge_polyline(i, tol) {
+                    Ok(Some(points)) => polyline_distance(&points),
+                    _ => continue,
+                },
+            };
             if best.as_ref().is_none_or(|(bd, ..)| d < *bd) {
-                best = Some((d, b, i, points));
+                best = Some((d, b, i));
             }
         }
     }
-    match best {
+    let found = best.and_then(|(d, b, i)| b.body.edge_polyline(i, tol_of(b)).ok().flatten().map(|pts| (d, b, i, pts)));
+    match found {
         Some((d, b, i, pts)) if pts.len() >= 2 && d <= 1e-3 + 1e-2 * pts.iter().fold(0.0, |m: f64, p| m.max(p.len())).max(1.0) => Ok((b, i, pts)),
         _ => Err(bad(format!("no edge at {at}"))),
     }

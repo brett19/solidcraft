@@ -2262,6 +2262,18 @@ impl Body {
         self.each_edge(tol, |_, _, points| points)
     }
 
+    /// Edge `index` (in the body's edge order) as a polyline within `tol` of its curve: the one
+    /// [`Body::edge_polylines`] gives for it, sampling no other edge. `None` when there is no
+    /// such edge.
+    pub fn edge_polyline(&self, index: usize, tol: f64) -> Result<Option<Vec<Vec3>>> {
+        if let Some(mb) = &self.mesh {
+            return Ok(mb.to_mesh().edges.into_iter().nth(index));
+        }
+        let body = self.scx()?;
+        let Some(edge) = body.edges().nth(index) else { return Ok(None) };
+        Ok(Some(self.edge_points(edge.id(), tol)?))
+    }
+
     /// Two boxes, one of which holds every point [`Body::edges`] and [`Body::edge_polylines`]
     /// give, up to the rounding of evaluating them, read from scx's edge boxes (each edge grown by
     /// its accuracy and the body's resolution) without sampling the edges. The same box twice: an
