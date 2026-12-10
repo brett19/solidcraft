@@ -100,8 +100,17 @@ Each entry says:
 - **Effect:**
   - PF2682 (a hole 3e-10 mm short of a sheet wall's end) builds: the wall is opened.
   - PF2719's 1.4e-7 mm notch at resolution 1e-7 is above the resolution, so it stays (solidcore's drop of it is recorded as a solidcore bug in scx docs/12).
-- **Tracking:** scx PF2682, PF2719, PF2740; scx docs/09-tolerances.md, crates/scx-boolean/src/guard.rs.
-- **Status:** asked of scx.
+- **Tracking:** scx PF2682, PF2719, PF2740; scx docs/09-tolerances.md, crates/scx-boolean/src/guard.rs. The rows per limit:
+  - PF2783: the removed-feature warning and the Measured record.
+  - PF2784: the region connectivity guard.
+  - PF2785: a sub-resolution overlap union stays one lump.
+  - PF2786: open the pinched wall, which includes PF2682.
+  - PF2787: the poke-through pocket.
+  - PF2788: the lens threshold is the max, not the sum.
+  - PF2789: the spread cap.
+  - PF2790: the rebase preview.
+  - PF2791: the mass bound.
+- **Status:** already holds in scx: coincidence within max(res, acc), and lens and strip collapses that record their accuracy and warn. Not yet: four-fin edges still build for gaps below the zone, there is no area × resolution bound, no spread cap and no rebase listing. PF2783 and PF2784 are being built; PF2786 follows.
 
 ## Files and import
 
