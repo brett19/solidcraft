@@ -536,10 +536,10 @@ fn validity(found: &scx_check::Findings) -> Validity {
 }
 
 pub(crate) fn prove(b: &ScxBody, faces: Option<&[u64]>) -> Option<Result<Vec<(u64, Certainty)>, BackendError>> {
-    // scx proves as it builds, at every rigor, and has no call that proves later (its answer to
-    // "Certify geometry", scx-reply-eef.md §3). Where a build kept a sampled answer, the edge or
-    // vertex carries a Sampled accuracy record (`scx_brep::op::sampled_warnings`): each face on
-    // one is Unchecked; every other face is Proved.
+    // A face is Unchecked where an edge or vertex on it carries a Sampled accuracy record (a
+    // build kept a sampled answer, `scx_brep::op::sampled_warnings`) or a Deferred one (built
+    // with "Certify geometry" off, scx's `Proofs::Defer`, `scx_brep::op::deferred`); every other
+    // face is Proved.
     let ids = b.ids();
     let mut sampled = std::collections::BTreeSet::new();
     let mut edge_faces = |e: scx_brep::EdgeId| {
@@ -547,8 +547,9 @@ pub(crate) fn prove(b: &ScxBody, faces: Option<&[u64]>) -> Option<Result<Vec<(u6
             sampled.extend(edge.fins().filter_map(|fin| ids.face_index(fin.face)));
         }
     };
-    for w in scx_brep::op::sampled_warnings(&b.body) {
-        match w.entity {
+    let entities = scx_brep::op::sampled_warnings(&b.body).into_iter().map(|w| w.entity).chain(scx_brep::op::deferred(&b.body).into_iter().map(|(e, _)| e));
+    for entity in entities {
+        match entity {
             Entity::Edge(e) => edge_faces(e),
             Entity::Vertex(v) => {
                 let edges: Vec<scx_brep::EdgeId> = b.body.vertex(v).map(|x| x.edges().map(|e| e.id()).collect()).unwrap_or_default();

@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use solidcraft_kernel_api::history::FaceOrigin;
 
-use scx_brep::op::PlainCx;
 use scx_brep::{Document, EdgeId, FaceId};
 use scx_num::frame::Frame;
 use scx_num::units::Length;
@@ -245,10 +244,21 @@ pub fn with_cx<T>(f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
     let doc = Document::default();
     let stop = call_stop();
     let limit = work_budget();
-    let mut plain = PlainCx::with_budget(limit);
-    let out = f(&mut plain.cx_stopping(&doc, &stop));
-    account(plain.charged(), limit);
+    let settings = scx_brep::op::Settings::new().with_budget(limit).with_proofs(proofs());
+    let mut scratch = scx_brep::op::Scratch::new();
+    let out = f(&mut scx_brep::op::Cx::new(&doc, &settings, &mut scratch, &stop, &scx_brep::op::NoTrace));
+    account(scratch.charged(), limit);
     out
+}
+
+/// scx's proofs for this thread's rigor: "Certify geometry" off ([`crate::rigor::Rigor::Fast`])
+/// defers the refinement-only proofs (scx's fast mode, `Proofs::Defer`), so bounds a build only
+/// records are stated, not proved; a proof whose answer picks a branch runs either way.
+fn proofs() -> scx_brep::op::Proofs {
+    match crate::rigor::rigor() {
+        crate::rigor::Rigor::Fast => scx_brep::op::Proofs::Defer,
+        crate::rigor::Rigor::Certified => scx_brep::op::Proofs::Prove,
+    }
 }
 
 /// A work budget for scx routines that take one directly: [`work_budget`] units, and, when it is

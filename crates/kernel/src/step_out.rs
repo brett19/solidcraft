@@ -132,7 +132,8 @@ pub fn step_export_products(products: &[ExportProduct], root: usize, header: &St
             }
             children.push(sw::Child { part: *part, placement: frame_of(m)?, name });
         }
-        parts.push(sw::Part { name: &p.name, bodies: bodies.iter().map(written_body).collect(), children });
+        // No PMI here: an export with PMI is refused before this (Gap::StepPmi), so the empty default.
+        parts.push(sw::Part { name: &p.name, bodies: bodies.iter().map(written_body).collect(), children, pmi: scx_step::pmi::Pmi::default() });
     }
     let opts = options(header);
     crate::scx::with_cx(|cx| sw::write(&parts, root, &opts, cx)).map(|w| w.text).map_err(kernel_error)

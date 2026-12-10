@@ -15,10 +15,12 @@
 //! ([`solidcraft_kernel_api::runtime::Runtime::set_thread_rigor`]). Outside [`with_rigor`] every
 //! call is [`Rigor::Certified`].
 //!
-//! On scx the setting has no effect: scx proves as it builds at every rigor and has no mode that
-//! skips proofs and no call that proves later (scx-reply-eef.md §3). A build that keeps a sampled
-//! answer marks the edge or vertex with a Sampled accuracy record and a warning, and
-//! [`crate::Body::prove`] reports the faces on such an entity as [`Certainty::Unchecked`].
+//! On scx, [`Rigor::Fast`] runs each call under scx's fast mode (`Proofs::Defer`, set in
+//! [`crate::scx::with_cx`]): refinement-only proofs (a net's or trim's recorded bound) are
+//! deferred and the entity's record says so, while every proof that picks a branch still runs, so
+//! the shape built is the same. A build that keeps a sampled or deferred answer marks the edge or
+//! vertex, and [`crate::Body::prove`] reports the faces on such an entity as
+//! [`Certainty::Unchecked`].
 //!
 //! Which rigor a design's work runs with is the application's policy ([`follow_designs`]): until
 //! the application asks to follow each design's setting, every design certifies, so tests, the
