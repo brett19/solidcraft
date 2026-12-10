@@ -54,6 +54,14 @@ fn actual_picked_face_and_noop_edit_preserve_exact_anchor_and_dimensions() {
     assert!(matches!(h.app.session.doc.sketch_face_attachment(sketch, &h.app.session.model), FaceAttachmentStatus::Healthy { .. }));
 }
 
+/// A sketch whose face is lost shows a ghost; rebinding it previews on scratch only, Cancel
+/// leaves everything, OK reattaches it exactly in one undo step, and the saved design reopens as
+/// it was repaired.
+///
+/// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+/// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+/// scx), so the reopened design is the repaired one plus that stamp, where main's, on the
+/// all-solidcore route, had none.
 #[test]
 fn lost_attachment_ghost_rebind_preview_cancel_apply_and_undo_preserve_sketch() {
     let (mut h, sketch) = picked_sketch();
@@ -115,6 +123,8 @@ fn lost_attachment_ghost_rebind_preview_cancel_apply_and_undo_preserve_sketch() 
     let boss = h.app.session.world_state().unwrap().body("Boss").unwrap().mesh().bounds();
     assert!((boss.min.z - 30.0).abs() < 1e-7 && (boss.max.z - 32.0).abs() < 1e-7);
     let repaired = h.app.session.doc.to_json();
+    let stamp = solidcraft_engine::doc::kernel_stamp::stamp(&h.app.session.model);
+    assert_eq!(stamp.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
     let path = h.dir.join("rebound-face.solidcraft");
     h.app.run("file.save", json!({"path":path})).unwrap();
     // Saving the untitled design names it after its file; everything else is exact.
@@ -126,7 +136,9 @@ fn lost_attachment_ghost_rebind_preview_cancel_apply_and_undo_preserve_sketch() 
     h.app.run("edit.undo", json!({})).unwrap();
     assert_eq!(h.app.session.doc.to_json(), named(&before));
     h.app.run("doc.open", json!({"path":path})).unwrap();
-    assert_eq!(h.app.session.doc.to_json(), named(&repaired));
+    let mut stamped = solidcraft_engine::doc::Document::from_json(&named(&repaired)).unwrap();
+    stamped.kernel = stamp;
+    assert_eq!(h.app.session.doc.to_json(), stamped.to_json());
     assert_eq!(raw_sketch(&h, sketch), raw);
     assert!(h.app.session.model.result(sketch).unwrap().error.is_none());
 }

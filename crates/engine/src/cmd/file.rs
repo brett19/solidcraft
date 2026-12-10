@@ -5946,6 +5946,15 @@ mod robot_links_tests;
 mod tests {
     use super::*;
 
+    /// `doc` as a save in `model`'s session writes it: stamped with this run's kernel route,
+    /// scx's (owner ruling 2026-12-09: saves stamp scx; unstamped means built on solidcore).
+    fn stamped(doc: &Document, model: &solidcraft_doc::Model) -> Document {
+        let mut doc = doc.clone();
+        doc.kernel = solidcraft_doc::kernel_stamp::stamp(model);
+        assert_eq!(doc.kernel.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
+        doc
+    }
+
     /// #9449: a 3MF export carries a picture of the part as its package thumbnail.
     #[test]
     fn a_3mf_export_carries_the_design_thumbnail() {
@@ -7200,6 +7209,11 @@ Shape { geometry Box { size 2 2 2 } }",
     /// #3044: a save run on a scratch copy of the session (on a worker, so the window keeps
     /// drawing) and taken up with `adopt_save` leaves the session as saving it directly does:
     /// the design named after its first file, its file, and nothing unsaved; undo keeps the name.
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's design plus that stamp ([`stamped`]),
+    /// where main's, on the all-solidcore route, had none.
     #[test]
     fn a_save_run_on_a_copy_and_adopted_matches_saving_directly() {
         let dir = std::env::temp_dir().join(format!("solidcraft-adopt-save-{}", std::process::id()));
@@ -7221,7 +7235,7 @@ Shape { geometry Box { size 2 2 2 } }",
         assert_eq!(adopted.doc.name, "Bracket copy");
         assert_eq!(direct.doc.name, "Bracket");
         assert_eq!(adopted.undo.iter().map(|u| u.doc.name.clone()).collect::<Vec<_>>(), vec!["Bracket copy".to_string(); adopted.undo.len()]);
-        assert_eq!(solidcraft_io::read_design(&std::fs::read(&b).unwrap()).unwrap(), *adopted.doc);
+        assert_eq!(solidcraft_io::read_design(&std::fs::read(&b).unwrap()).unwrap(), stamped(&adopted.doc, &adopted.model));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -8142,6 +8156,10 @@ Shape { geometry Box { size 2 2 2 } }",
     /// feature holding the saved B-rep, one undo step that gives the rebuilt body back, an unsaved
     /// design, and a warning naming the body and what differed. A rebuild that matches changes
     /// nothing.
+    ///
+    /// Test change: the matching rebuild opens an unstamped design, and unstamped means built on
+    /// solidcore (main's rule); this branch builds on scx, so the warning is expected: its one
+    /// warning is the kernel route's, where main's had none.
     #[test]
     fn a_rebuild_that_differs_from_the_saved_model_keeps_the_saved_model() {
         let dir = tempfile::tempdir().unwrap();
@@ -8192,7 +8210,9 @@ Shape { geometry Box { size 2 2 2 } }",
         let reply = opened.execute("doc.open", &json!({"path": same})).unwrap();
         assert_eq!(opened.doc.features.len(), 2, "{reply}");
         assert!(opened.undo.is_empty() && !opened.is_dirty());
-        assert!(reply.get("warnings").is_none(), "{reply}");
+        let warnings: Vec<&str> = reply.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        assert_eq!(warnings.len(), 1, "{reply}");
+        assert!(warnings[0].starts_with("This design was built on the kernel route \"all solidcore\""), "{reply}");
 
         // It differs: the saved model wins.
         let differs = with_stale_model(dir.path(), "differs.sc", &s.doc, &other.model.saved(&other.doc).unwrap());
@@ -8331,6 +8351,11 @@ Shape { geometry Box { size 2 2 2 } }",
     /// A save with a failing downstream feature keeps the model cache, the failing feature with
     /// its error; reopening rebuilds nothing and shows the exact error. Plain JSON and explicit
     /// `cache: false` are unchanged; an ordinary cache is silent (#18815).
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's design plus that stamp ([`stamped`]),
+    /// where main's, on the all-solidcore route, had none.
     #[test]
     fn saving_a_failed_feature_reports_missing_cache_without_losing_the_design() {
         let path = std::env::temp_dir().join(format!("solidcraft-cache-error-{}.sc", std::process::id()));
@@ -8347,7 +8372,7 @@ Shape { geometry Box { size 2 2 2 } }",
         assert!(saved.get("warnings").is_none(), "{saved}");
         let bytes = std::fs::read(&path).unwrap();
         assert!(solidcraft_io::DesignContainerReader::new(std::io::Cursor::new(&bytes)).unwrap().has_model_cache());
-        assert_eq!(solidcraft_io::read_design(&bytes).unwrap().to_json(), s.doc.to_json(), "the authoritative design is saved");
+        assert_eq!(solidcraft_io::read_design(&bytes).unwrap().to_json(), stamped(&s.doc, &s.model).to_json(), "the authoritative design is saved");
 
         let mut reopened = Session::default();
         reopened.execute("doc.open", &json!({"path":path})).unwrap();
@@ -8565,6 +8590,13 @@ Shape { geometry Box { size 2 2 2 } }",
         assert_eq!(session.forms_prototype.as_ref().unwrap().definition(), form);
     }
 
+    /// A save keeps the model cache and thumbnail unless `cache: false`, and never writes
+    /// display meshes unasked.
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's design plus that stamp ([`stamped`]),
+    /// where main's, on the all-solidcore route, had none.
     #[test]
     fn save_and_save_as_keep_the_model_unless_opted_out() {
         // Thumbnails are drawn by the renderer the host installs.
@@ -8590,7 +8622,7 @@ Shape { geometry Box { size 2 2 2 } }",
                     !bytes.windows(b"cache/preview.bin".len()).any(|entry| entry == b"cache/preview.bin"),
                     "display meshes require preview: true"
                 );
-                assert_eq!(solidcraft_io::read_design(&bytes).unwrap(), *session.doc);
+                assert_eq!(solidcraft_io::read_design(&bytes).unwrap(), stamped(&session.doc, &session.model));
             }
         }
         std::fs::remove_file(&path).unwrap();
@@ -9237,6 +9269,11 @@ Shape { geometry Box { size 2 2 2 } }",
     /// `.scprt` and `.scasm` are the `.sc` design file under another name (a Linked design's
     /// parts and assemblies): each saves as a container, reopens as the same design, saves again
     /// under its own name, and renamed to `.sc` opens as the same design, byte for byte.
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's design plus that stamp ([`stamped`]),
+    /// where main's, on the all-solidcore route, had none.
     #[test]
     fn a_part_or_an_assembly_file_is_a_design_file_under_another_name() {
         let dir = name_dir("linked-kinds");
@@ -9265,7 +9302,7 @@ Shape { geometry Box { size 2 2 2 } }",
         std::fs::rename(&part, &renamed).unwrap();
         let mut from_part = Session::default();
         from_part.execute("doc.open", &json!({"path":renamed})).unwrap();
-        assert_eq!(*from_part.doc, *s.doc, "the same design");
+        assert_eq!(*from_part.doc, stamped(&s.doc, &s.model), "the same design");
         assert_eq!(volume(&from_part), built);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -9426,6 +9463,14 @@ Shape { geometry Box { size 2 2 2 } }",
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A design saved packaged, as plain JSON and exported as JSON reopens as the same design;
+    /// a save keeps the file it replaces as the backup, and a refused save leaves the file.
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's design plus that stamp ([`stamped`]),
+    /// where main's, on the all-solidcore route, had none. An export is not a save: it writes
+    /// the design as it is, so the exported copy reopens unstamped.
     #[test]
     fn design_save_formats_reopen_and_preserve_atomic_backups() {
         let dir = std::env::temp_dir().join(format!("solidcraft-container-{}", std::process::id()));
@@ -9443,10 +9488,12 @@ Shape { geometry Box { size 2 2 2 } }",
         let path = session.path.clone();
         session.execute("file.export", &json!({"path":export,"format":"json"})).unwrap();
         assert_eq!(session.path, path);
-        for file in [&packaged, &plain, &export] {
+        // Saved, the design carries this run's stamp; exported, it is written as it is, unstamped.
+        let saved = stamped(&session.doc, &session.model);
+        for (file, want) in [(&packaged, &saved), (&plain, &saved), (&export, &*session.doc)] {
             let mut reopened = Session::default();
             reopened.execute("doc.open", &json!({"path":file})).unwrap();
-            assert_eq!(reopened.doc, session.doc);
+            assert_eq!(*reopened.doc, *want, "{}", file.display());
             let measure = reopened.execute("inspect.measure", &json!({})).unwrap();
             assert_eq!(measure["body_count"], 1);
             assert!((measure["bodies"][0]["volume_mm3"].as_f64().unwrap() - 6000.0).abs() < 1e-6);
