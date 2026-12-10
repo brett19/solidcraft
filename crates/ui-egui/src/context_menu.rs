@@ -6056,9 +6056,18 @@ mod workspace_menu_tests {
         assert!(set_as.children.iter().all(|c| !c.enabled), "off midway between faces");
     }
 
+    /// The lifted-edge block (#17689) imports valid, so no menu offers Repair Part for it, nor for
+    /// a box built in the design.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"; fixture scan in
+    /// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the block failed the check,
+    /// so the import flagged it as needing repair and its menus offered Repair Part, also for a
+    /// second placement. scx proves the 2 µm lift and raises the edge's accuracy to it, so the
+    /// block is valid as read and nothing flags it. The offered case, with its second placement,
+    /// is `body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open`.
     #[test]
-    #[ignore = "open (product question): scx now imports the lifted-edge block as a valid solid and reports the repair (CollapsedWithinAccuracy, PF2030), and it refuses by name any import that would fail its check, so no STEP fixture gives an imported part that fails the check (scx ebf96d678)"]
-    fn body_menu_shows_repair_part_when_import_warns_needs_repair() {
+    fn body_menu_shows_no_repair_part_for_a_step_block_read_valid() {
         let dir = std::env::temp_dir().join(format!("solidcraft-ui-repair-menu-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("block.step");
@@ -6076,39 +6085,86 @@ mod workspace_menu_tests {
         let st = h.app.session.model.state();
         let bloco = st.body("Bloco").expect("imported body");
         assert!(crate::refused_part::kernel_refused(&bloco.body).is_none());
-        assert!(crate::browser_defects::body_tip(&h.app.session.model, bloco).is_some());
-        assert!(crate::refused_part::needs_repair(&h.app.session.model, bloco));
-        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Bloco"]), Some("Bloco".to_string()));
-        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Clean"]), None);
-        // When placement fails (`session_world` returns an empty state), root bodies still fall back to `model.state()`.
-        assert_eq!(
-            crate::refused_part::needs_repair_among(&h.app.session.model, &solidcraft_engine::doc::ModelState::default(), ["Bloco"]),
-            Some("Bloco".to_string())
-        );
-
+        assert!(!crate::refused_part::needs_repair(&h.app.session.model, bloco));
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Bloco", "Clean"]), None);
         for in_browser in [true, false] {
-            let bloco_menu = body_items(&h.app, &["Bloco".to_string()], in_browser);
-            let repair = bloco_menu.iter().find(|i| i.id == crate::refused_part::REPAIR).expect("Repair Part in menu");
-            assert_eq!(repair.label, "Repair Part");
-            let clean_menu = body_items(&h.app, &["Clean".to_string()], in_browser);
-            assert!(clean_menu.iter().all(|i| i.id != crate::refused_part::REPAIR), "clean box should not offer Repair Part");
+            for name in ["Bloco", "Clean"] {
+                let menu = body_items(&h.app, &[name.to_string()], in_browser);
+                assert!(menu.iter().all(|i| i.id != crate::refused_part::REPAIR), "{name} (browser {in_browser}) offers no Repair Part");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A STEP part that came in as surfaces because its shell is not closed (a box with its top
+    /// unstitched, written out and read back) is offered Repair Part in both menus, as is a second
+    /// placement of it; Repair sews it into a solid and the offer goes.
+    /// docs/scx-behaviour-decisions.md "A STEP part imported as surfaces because its shell is open
+    /// is offered Repair Part".
+    #[test]
+    fn body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-ui-open-repair-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("open_box.step");
+        {
+            let mut s = solidcraft_engine::Session::default();
+            s.execute("solid.box", &json!({"body_name": "Lid", "length": 10, "width": 10, "height": 10})).unwrap();
+            s.execute("surface.unstitch", &json!({"body": "Lid", "faces": [[5, 5, 10]]})).unwrap();
+            assert!(s.model.state().body("Lid").is_some_and(|b| b.body.is_surface()));
+            s.execute("file.export", &json!({"path": path.to_string_lossy()})).unwrap();
         }
 
-        // A second placement of a needs-repair body exists only in the placed world state.
-        h.app.run("component.from_bodies", json!({"bodies": ["Bloco"]})).unwrap();
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        let imported = h.app.run("file.insert_step", json!({"path": path.to_string_lossy()})).unwrap();
+        let id = imported["feature"].as_u64().unwrap();
+        h.app.session.model.result(id).and_then(|r| r.import_report.clone()).expect("import report").settled().expect("check finishes");
+        h.app.session.model.settle_import_checks();
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Clean", "operation": "new"})).unwrap();
+        h.frames(2);
+
+        let st = h.app.session.model.state();
+        let (name, open) = st
+            .bodies
+            .iter()
+            .find(|b| b.name != "Clean")
+            .map(|b| (b.name.clone(), b))
+            .unwrap_or_else(|| panic!("the imported part: {imported}"));
+        assert!(open.body.is_surface(), "it came in as surfaces");
+        let issues = solidcraft_engine::doc::import_defects::body_issues(&h.app.session.model, open);
+        assert!(issues.iter().any(|i| i.kind == solidcraft_engine::doc::kernel::IssueKind::OpenBody), "{issues:?}");
+        assert!(crate::refused_part::needs_repair(&h.app.session.model, open));
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, [name.as_str()]), Some(name.clone()));
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Clean"]), None);
+        for in_browser in [true, false] {
+            let menu = body_items(&h.app, &[name.clone()], in_browser);
+            let repair = menu.iter().find(|i| i.id == crate::refused_part::REPAIR).expect("Repair Part in menu");
+            assert_eq!(repair.label, "Repair Part");
+            let clean = body_items(&h.app, &["Clean".to_string()], in_browser);
+            assert!(clean.iter().all(|i| i.id != crate::refused_part::REPAIR), "a closed box offers no Repair Part");
+        }
+
+        // A second placement exists only in the placed world state, and is offered it there.
+        h.app.run("component.from_bodies", json!({"bodies": [name]})).unwrap();
         let comp = h.app.session.doc.components.last().unwrap().id;
         h.app.run("occurrence.copy", json!({"component": comp, "translate": [20, 0, 0]})).unwrap();
         let model_st = h.app.session.model.state();
         let world = crate::open_meshing::session_world(&h.app.session);
-        let placed = world
-            .bodies
-            .iter()
-            .find(|b| b.name.starts_with("Bloco ("))
-            .map(|b| b.name.as_str())
-            .expect("second placement of imported body in world state");
-        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &model_st, [placed]), None);
-        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &world, [placed]), Some(placed.to_string()));
+        let placed = world.bodies.iter().find(|b| b.name.starts_with(&format!("{name} ("))).map(|b| b.name.clone()).expect("second placement");
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &model_st, [placed.as_str()]), None);
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &world, [placed.as_str()]), Some(placed.clone()));
 
+        // Repair sews it into a solid; the offer goes.
+        h.app.run(crate::refused_part::REPAIR, json!({"body": name, "patch_holes": true})).unwrap();
+        h.frames(2);
+        let st = h.app.session.model.state();
+        let repaired = st.body(&name).expect("the repaired part");
+        assert!(!repaired.body.is_surface(), "Repair makes a solid");
+        assert!(!crate::refused_part::needs_repair(&h.app.session.model, repaired));
+        for in_browser in [true, false] {
+            let menu = body_items(&h.app, &[name.clone()], in_browser);
+            assert!(menu.iter().all(|i| i.id != crate::refused_part::REPAIR), "a repaired part offers no Repair Part");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
     /// #26227: selecting a circle or arc with exactly one radial dimension offers Toggle Radius /
@@ -6183,10 +6239,8 @@ mod workspace_menu_tests {
     /// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the part failed the check;
     /// Repair at 0.002 mm covered the smaller gap only, so Repair Part stayed in the menus until
     /// Repair at 0.2 mm. scx proves both gaps and raises the vertices' accuracies to them, so the
-    /// part is valid as read. No STEP fixture imports as a part scx's check faults, and the menus
-    /// offer Repair Part only for a part the kernel refuses or the check fails
-    /// (`refused_part::needs_repair`), not for an open or surface import, so the menu's offer
-    /// has no imported case here.
+    /// part is valid as read. No STEP fixture imports as a part scx's check faults; the menu's
+    /// offer for an imported part is `body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open`.
     #[test]
     fn body_menu_keeps_repair_part_after_partial_repair_and_clears_when_fully_repaired() {
         let step = include_str!("../../../tests/step-regressions/block_edge_off_its_face.step")

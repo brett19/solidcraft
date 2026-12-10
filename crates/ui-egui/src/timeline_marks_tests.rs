@@ -378,11 +378,19 @@ fn a_failed_features_tooltip_shows_its_whole_error_in_the_error_colour_wherever_
     }
 }
 
-/// #17697: the kernel's check of an inserted STEP part runs on after the design shows. When it ends
-/// with a part to repair, the import's History chip warns and the status line says so, once.
+/// #17697: the kernel's check of an inserted STEP part runs on after the design shows. The
+/// lifted-edge block passes it: the check's end changes neither the import's History mark nor
+/// the status line, names no part to repair, and the import's note names the accuracy it raised.
+///
+/// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+/// file's stated accuracy imports as a usable solid"; fixture scan in
+/// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the check failed the block, so
+/// its end raised the chip and said "needs repair" on the status line, once. scx proves the 2 µm
+/// lift and raises the edge's accuracy to it at import, so the part is valid as read. The import
+/// still notes that repair (a Repaired note), so its mark is the one the import gave, not one the
+/// check raises.
 #[test]
-#[ignore = "open (product question): scx now imports the lifted-edge block as a valid solid and reports the repair (CollapsedWithinAccuracy, PF2030), and it refuses by name any import that would fail its check, so no STEP fixture gives an imported part that fails the check (scx ebf96d678)"]
-fn a_part_the_check_fails_after_the_import_shows_raises_the_chip_and_the_status_once() {
+fn a_part_the_check_passes_after_the_import_shows_raises_no_chip_and_no_status() {
     let dir = std::env::temp_dir().join(format!("solidcraft-17697-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("block.step");
@@ -390,22 +398,28 @@ fn a_part_the_check_fails_after_the_import_shows_raises_the_chip_and_the_status_
     let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
     app.insert_path_with(&path.to_string_lossy(), &Default::default(), false).unwrap();
     let id = app.session.doc.features.iter().find(|f| matches!(f.kind, solidcraft_engine::doc::FeatureKind::Import { .. })).expect("the import").id;
+    let before = crate::timeline::feature_status(&app, id);
     let report = app.session.model.result(id).and_then(|r| r.import_report.clone()).expect("the import's check");
-    report.settled().expect("the check ends");
+    let settled = report.settled().expect("the check ends");
+    assert!(!settled.issues.iter().any(|i| i.kind == solidcraft_kernel::IssueKind::NeedsRepair), "{:?}", settled.issues);
     app.status = None;
     let ctx = crate::fonts::test_context();
     crate::timeline::tick_import_checks(&mut app, &ctx);
-    let result = app.session.model.result(id).unwrap();
-    assert!(crate::timeline::has_warning(result), "the chip warns");
-    assert!(matches!(crate::timeline::feature_status(&app, id), Some(crate::ui_kit::Status::Warning)));
-    let summary = crate::timeline::import_summary(result.import_report.as_deref().unwrap());
-    let (text, _, error) = app.status.clone().expect("the status line says so");
-    assert_eq!((text, error), (crate::i18n::tr_diagnostic(&summary), false));
-    let details = crate::timeline::feature_message(&app, id).unwrap();
-    assert!(details.contains("solid 'Bloco': needs repair before it can be modelled: the check finds "), "{details}");
-    app.status = None;
+    assert!(app.status.is_none(), "the check's end says nothing: {:?}", app.status);
+    assert_eq!(crate::timeline::feature_status(&app, id), before, "the check's end raises no chip");
+    let details = crate::timeline::feature_message(&app, id).unwrap_or_default();
+    assert!(!details.contains("needs repair"), "{details}");
+    let raised = details
+        .split_once("edges lie off their faces' surfaces, by up to ")
+        .and_then(|(_, rest)| rest.split_once(" mm"))
+        .and_then(|(v, _)| v.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("the note names the raised accuracy: {details}"));
+    assert!(raised >= 2e-3, "the raised accuracy covers the 2 µm lift: {raised}");
+    let st = app.session.model.state();
+    let bloco = st.body("Bloco").expect("the block");
+    assert!(!crate::refused_part::needs_repair(&app.session.model, bloco));
     crate::timeline::tick_import_checks(&mut app, &ctx);
-    assert!(app.status.is_none(), "once");
+    assert!(app.status.is_none(), "nor later");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
