@@ -8083,7 +8083,6 @@
   "ui.edit_in_place_refresh_stopped": "更新链接在完成前已停止",
   "ui.edit_in_place_refreshing": "正在更新 {name} 中的链接…",
   "ui.edit_in_place_save_first": "请先保存装配体：其链接设计根据其文件查找",
-  "ui.save_full_check_warning": "已保存，但有警告：完整检查在 {bodies} 中发现 {findings}。",
   "ui.edit_in_place_save_waits": "正在更新 {name} 中的链接；请在完成后保存",
   "ui.edit_in_place_saved_elsewhere": "零件已保存到其他文件；装配体仍链接 {name}",
   "ui.edit_in_place_wait": "请等待设计中正在运行的操作完成",
