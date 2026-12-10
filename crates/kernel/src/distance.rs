@@ -689,6 +689,14 @@ pub fn interiors_disjoint(a: &Body, b: &Body) -> Option<bool> {
     let (Some(ra), Some(rb)) = (exact_body(a).ok()?, exact_body(b).ok()?) else {
         return None;
     };
+    // scx's interference answers this very question for two solids (PF2681): apart, touching
+    // within the coincidence (a pin a hair off its hole), or overlapping. Where it can't say
+    // (a sheet, a gap at the coincidence itself), the contact query below decides.
+    match crate::scx::with_cx(|cx| scx_boolean::interference(ra, rb, cx)) {
+        Ok(scx_boolean::Interference::Apart { .. } | scx_boolean::Interference::Touch { .. }) => return Some(true),
+        Ok(scx_boolean::Interference::Overlap { .. }) => return Some(false),
+        Ok(_) | Err(_) => {}
+    }
     let stop = crate::scx::call_stop();
     let mut budget = Budget::new(WORK);
     let contact = scx_bodyq::contact(ra, rb, aim(a.size().max(b.size())), &mut budget, &stop).ok()?;

@@ -621,6 +621,12 @@ pub(crate) fn measure_overlap(
         _ => solidcraft_values::Vec3::ZERO,
     };
     let is_cancelled = || should_stop() || solidcraft_kernel::watch::current().is_some_and(|w| w.cancelled());
+    // Interiors proved apart (scx's interference: apart or touching) share no volume, so no
+    // intersection is built. A pin within the coincidence of its hole touches; the intersection
+    // would refuse its sub-resolution crescent, and every retry after it would too (PF2681).
+    if check_disjoint && !is_cancelled() && solidcraft_kernel::interiors_disjoint(a, b) == Some(true) {
+        return OverlapOutcome::Empty;
+    }
     resolve_overlap_with_reframed(
         OverlapOps {
             run_checked: |swapped| intersect(solidcraft_kernel::Validation::EachStep, swapped),
