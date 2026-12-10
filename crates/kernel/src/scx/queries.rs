@@ -493,11 +493,13 @@ pub(crate) fn mass(b: &ScxBody) -> Option<Result<HeldMass, BackendError>> {
 }
 
 pub(crate) fn check(b: &ScxBody, faces: Option<&[u64]>, rigor: Rigor) -> Option<Result<Validity, BackendError>> {
-    // scx's one full check (`Scope::Full`, the pin's `CheckLevel::All`), at every rigor: scx has
-    // no fast mode, so "Certify geometry" has no effect on scx (scx-reply-eef.md §3). A check of
-    // some faces only is the whole body's.
+    // The per-feature check is scx's `Scope::Feature`, every test but the face pairs; inside
+    // `with_full_check` (save, STEP export) it is `Scope::Full` (the owner's ruling of
+    // 2026-12-09). The rigor doesn't change the check. A check of some faces only is the whole
+    // body's.
     let _ = (faces, rigor);
-    let found = match with_cx(|cx| scx_check::check(&b.body, cx, scx_check::Scope::Full)) {
+    let scope = if crate::validation::full_check() { scx_check::Scope::Full } else { scx_check::Scope::Feature };
+    let found = match with_cx(|cx| scx_check::check(&b.body, cx, scope)) {
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Some(Err(BackendError::Cancelled("scx check".into()))),
         // Out of budget: undecided, which passes with a warning.

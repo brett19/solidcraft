@@ -3218,6 +3218,19 @@ fn write(
     // save's alone, and nothing is shown or asked about it (#19988).
     let level = solidcraft_io::saved_model_level(cache_level, s.doc.metadata.cache_level(), None);
     let mut r = solidcraft_io::with_saved_model_level(Some(level), || write_file(s, path, format, compression, preview, cache, sign, signing_key));
+    // The full check of each body (with the face pairs the per-feature check leaves out): a
+    // failure warns, naming what it found, and the save stands (the owner's ruling of 2026-12-09).
+    if let Ok(reply) = r.as_mut()
+        && let Some(reply) = reply.as_object_mut()
+    {
+        let found = full_check_warnings(s, &[]);
+        if !found.is_empty() {
+            if let Value::Array(warnings) = reply.entry("warnings").or_insert_with(|| Value::Array(Vec::new())) {
+                warnings.extend(found.iter().cloned().map(Value::String));
+            }
+            reply.insert("full_check".into(), Value::Array(found.into_iter().map(Value::String).collect()));
+        }
+    }
     if let (Ok(reply), Some(warning)) = (r.as_mut(), link_warning)
         && let Some(reply) = reply.as_object_mut()
     {
@@ -4660,12 +4673,30 @@ fn write_export_file(path: &str, bytes: &[u8]) -> Result<()> {
 /// way. With the setting off (the default) nothing is proved and the bodies are written as
 /// built, as other CAD programs write theirs; a check on request (`diagnostics.validation` with
 /// `prove`) still proves them.
+/// The full check of each of `bodies` (every body when empty): one line per body it fails or
+/// can't run on, naming what it found. Save and STEP export carry these as warnings and never
+/// refuse.
+fn full_check_warnings(s: &Session, bodies: &[String]) -> Vec<String> {
+    let state = s.model.state();
+    state
+        .bodies
+        .iter()
+        .filter(|b| bodies.is_empty() || bodies.contains(&b.name))
+        .filter_map(|b| match solidcraft_kernel::full_check_findings(&b.body) {
+            Ok(None) => None,
+            Ok(Some(found)) => Some(format!("{}: the full check finds:\n{found}", b.name)),
+            Err(e) => Some(format!("{}: the full check could not run: {e}", b.name)),
+        })
+        .collect()
+}
+
 fn prove_for_export(s: &Session, bodies: &[String]) -> Result<Vec<String>> {
+    // The STEP export's report carries the full check's failures, and the file is written.
+    let mut notes = full_check_warnings(s, bodies);
     if !s.doc.certify_geometry {
-        return Ok(Vec::new());
+        return Ok(notes);
     }
     let state = s.model.state();
-    let mut notes = Vec::new();
     for b in state.bodies.iter().filter(|b| bodies.is_empty() || bodies.contains(&b.name)) {
         #[cfg(test)]
         EXPORT_PROOFS.with(|n| n.set(n.get() + 1));

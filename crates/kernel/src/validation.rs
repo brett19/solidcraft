@@ -193,6 +193,46 @@ pub(crate) fn check_step(what: &str, made: Body) -> Result<Body> {
     Ok(made)
 }
 
+thread_local! {
+    /// Whether this thread's checks run scx's full scope ([`with_full_check`]).
+    static FULL_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` with this thread's checks at scx's full scope, `Scope::Full`, which also asks whether
+/// any two faces cross. Outside it a check is the per-feature one, `Scope::Feature`: every test
+/// of the full scope but the face pairs (the owner's ruling of 2026-12-09). The full check runs
+/// at save, at STEP export and in the kernel rig.
+pub fn with_full_check<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FULL_CHECK.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(FULL_CHECK.with(|c| c.replace(true)));
+    f()
+}
+
+/// Whether this thread's checks run at the full scope ([`with_full_check`]).
+pub(crate) fn full_check() -> bool {
+    FULL_CHECK.with(std::cell::Cell::get)
+}
+
+/// The full check of `body` ([`with_full_check`]): its findings, one per `Kind: detail` line,
+/// or `None` when it passes or there is nothing to check (a mesh body). Save and STEP export
+/// warn with this and carry on; they never refuse.
+pub fn full_check_findings(body: &Body) -> Result<Option<String>> {
+    if body.is_mesh() {
+        return Ok(None);
+    }
+    with_full_check(|| {
+        Ok(match held_check(body)? {
+            Checked::Valid => None,
+            Checked::Refused(detail) => Some(detail),
+        })
+    })
+}
+
 /// Outcome of the kernel's check of a body.
 enum Checked {
     /// The check accepted the body.
