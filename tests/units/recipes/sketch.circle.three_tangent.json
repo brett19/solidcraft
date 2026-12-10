@@ -25,14 +25,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 12.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.circle.three_tangent): invalid parameters for `sketch.circle.three_tangent`: `near` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {

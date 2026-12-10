@@ -29,13 +29,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.coil): invalid parameters for `solid.coil`: `axis`: invalid type: string \"0.25 in\", expected f64"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -73,14 +67,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 53.34,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.coil): invalid parameters for `solid.coil`: `axis` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -118,14 +106,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 53.34,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.coil): invalid parameters for `solid.coil`: `axis` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -168,11 +150,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -206,11 +183,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -244,11 +216,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -282,11 +249,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -1.02,
-        "text": -1.02,
-        "unit": 5.08
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -320,11 +282,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -352,11 +309,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -384,11 +336,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -416,11 +363,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -448,11 +390,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 51.05,
-        "text": 51.05,
-        "unit": 57.15
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -480,11 +417,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -507,11 +439,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.3754,
-        "text": 6.3754,
-        "unit": 6.3754
-      },
       "text": "design"
     },
     "value": 0.25
@@ -535,11 +462,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 8.89,
-        "text": 8.89,
-        "unit": 8.89
-      },
       "text": "design"
     },
     "value": 0.25
@@ -562,11 +484,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 12.7254,
-        "text": 12.7254,
-        "unit": 12.7254
-      },
       "text": "design"
     },
     "value": 0.25
@@ -596,14 +513,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 127.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.coil): invalid parameters for `solid.coil`: profile point must be [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -648,11 +559,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 57.15,
-        "text": 57.15,
-        "unit": 57.15
-      },
       "text": "design"
     },
     "value": 0.25

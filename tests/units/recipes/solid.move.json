@@ -29,14 +29,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 29.424781,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `axis` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -86,14 +80,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `axis` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -144,13 +132,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -207,13 +189,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -270,13 +246,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -333,13 +303,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -396,13 +360,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -452,13 +410,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -508,13 +460,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.move): invalid parameters for `solid.move`: `about` must be {edge: [x,y,z], body?} or {face: [x,y,z], body?}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -561,11 +507,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -25.15,
-        "text": -25.15,
-        "unit": -19.05
-      },
       "text": "mm"
     },
     "setup": [
@@ -613,11 +554,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -25.15,
-        "text": -25.15,
-        "unit": -19.05
-      },
       "text": "mm"
     },
     "setup": [
@@ -665,11 +601,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -717,11 +648,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -769,11 +695,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -25.15,
-        "text": -25.15,
-        "unit": -19.05
-      },
       "text": "mm"
     },
     "setup": [
@@ -815,11 +736,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -861,11 +777,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -907,11 +818,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -953,11 +859,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -999,11 +900,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [

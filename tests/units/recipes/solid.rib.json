@@ -20,11 +20,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": -16.35,
-        "text": -16.35,
-        "unit": -16.35
-      },
       "text": "design"
     },
     "setup": [
@@ -112,11 +107,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": -3.175,
-        "text": -3.175,
-        "unit": -3.175
-      },
       "text": "design"
     },
     "setup": [

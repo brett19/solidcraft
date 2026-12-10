@@ -1546,25 +1546,26 @@ fn every_length_and_point_field_is_listed() {
     assert!(now.len() > 1000, "only {} length and point fields were found", now.len());
 }
 
-// How each length and point field reads a bare value today (#23215), recorded per field.
+// How each length and point field reads a bare value today (#23215): the rule, recorded per field
+// and worked out live from the readings of one run, with no readings stored.
 //
 // `tests/units/recipes/<command>.json` holds one recipe per field: the setup a valid call needs, the
 // call with `"$V"` where the value goes, and one number to read back that grows with the length (a
 // box size or position, or a number from a reply). A reply is read with a dotted `path` (`reply`, or
 // `query` and `path`): object keys and list indexes, or `[key=value]` for the first list element
 // whose `key` is `value`, such as `faces.[surface_type=cylinder].cylinder.radius` where a boolean's
-// face order can shift with the value. Each recipe runs in an inch design with the value
-// written three ways: `"v in"`, the JSON number `v` and the text `"v"`. What each run read (or that it
-// was refused) is recorded next to the recipe, with the rule it shows: `design` (a bare value is in
-// the design's unit), `mm`, `refused`, or, for fields that take no unit (picks), `taken`/`refused`,
-// and `rejected` where every form is refused. A recipe that can't be measured this way (the runs
-// with units don't move the reading, or it isn't linear) is recorded as `skip`, with the reason, and
-// the check says when that changes.
+// face order can shift with the value. Each recipe runs in an inch design with the value written
+// with its unit (`"v in"`, `"2v in"` and `"3v in"`), as the JSON number `v` and as the text `"v"`.
+// The runs with units fix how the reading follows a length (it must be linear in it), and each bare
+// form is then read as that rule says: `design` (a bare value is in the design's unit), `mm`, or
+// `refused`; for fields that take no unit (picks; every run with units refused), `taken` or
+// `refused`; and `rejected` where every form is refused. The rule is recorded next to the recipe and
+// the run must show it. A recipe that can't be measured this way (the runs with units don't move the
+// reading, it isn't linear, or a run with units failed) is recorded as `skip`, with the reason, and
+// the check says when it becomes measurable.
 //
 // A change in what a field reads is a change in what scripts build: it belongs to the versioned units
-// rule, with a reason. `UNITS_RECIPES_BLESS=1 cargo test -p solidcraft-engine units_recipes` runs every
-// recipe again (with `"2v in"` and `"3v in"` as well, to work out the rule) and rewrites the records.
-
+// rule, with a reason, and its record is changed by hand with it.
 /// Shards, so the test runner spreads the recipes over its threads.
 const RECIPE_SHARDS: usize = 16;
 
@@ -1594,8 +1595,7 @@ fn read_recipes(path: &std::path::Path) -> Vec<Value> {
     }
 }
 
-/// The files of one shard: each file goes whole to the shard with the fewest recipes so far, so a
-/// rewrite touches each file from one shard only.
+/// The files of one shard: each file goes whole to the shard with the fewest recipes so far.
 fn shard_files(shard: usize) -> Vec<(String, std::path::PathBuf)> {
     let mut files: Vec<(usize, String, std::path::PathBuf)> = recipe_files().into_iter().map(|(c, p)| (read_recipes(&p).len(), c, p)).collect();
     files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -1753,56 +1753,49 @@ fn forms(recipe: &Value) -> [(&'static str, Value); 3] {
 fn recorded_run(r: &Run) -> Value {
     match r {
         Run::Read(x) => Value::from((x * 1e6).round() / 1e6),
-        Run::Refused(_) => Value::from("refused"),
+        Run::Refused(e) => Value::from(format!("refused: {e}")),
         Run::Broken(e) => Value::from(format!("broken: {e}")),
     }
 }
 
-fn same_reading(got: &Run, want: &Value) -> bool {
-    match (got, want) {
-        (Run::Read(x), Value::Number(w)) => w.as_f64().is_some_and(|w| (x - w).abs() <= 1e-5 * w.abs().max(1.0)),
-        (Run::Refused(_), Value::String(w)) => w == "refused",
-        (Run::Broken(_), Value::String(w)) => w.starts_with("broken"),
-        _ => false,
-    }
-}
-
-/// Works out the rule a recipe shows and what it reads, as written next to it.
-fn bless_recipe(recipe: &Value) -> Value {
+/// The rule a recipe shows, worked out from one run of each form: `{"number", "text"}` (and
+/// `"units": "takes no units"` for a field every run with units refuses), or `{"skip": why}` where
+/// it can't be measured this way. The second value is what each form read, for a message.
+fn live_rule(recipe: &Value) -> (Value, Value) {
     let v = recipe_value(recipe);
     let [unit, number, text] = forms(recipe).map(|(_, f)| run_recipe(recipe, &f));
     let reads = json!({"unit": recorded_run(&unit), "number": recorded_run(&number), "text": recorded_run(&text)});
-    let unit_read = reads["unit"].clone();
-    let skip = |why: String| json!({ "skip": why, "unit": unit_read });
-    if let Run::Refused(e) = &unit {
+    let skip = |why: &str| json!({ "skip": why });
+    if let Run::Refused(_) = &unit {
         if !matches!(run_recipe(recipe, &inches(recipe, 2.0)), Run::Refused(_)) {
-            return skip(format!("only one of the runs with units was refused: {e}"));
+            return (skip("only one of the runs with units was refused"), reads);
         }
         let label = |r: &Run| match r {
             Run::Read(_) => Some("taken"),
             Run::Refused(_) => Some("refused"),
             Run::Broken(_) => None,
         };
-        return match (label(&number), label(&text)) {
-            (Some("refused"), Some("refused")) => json!({"number": "rejected", "text": "rejected", "reads": reads, "why": e}),
-            (Some(n), Some(t)) => json!({"number": n, "text": t, "units": "takes no units", "reads": reads, "why": e}),
-            _ => skip(format!("a bare run failed: {reads}")),
+        let rule = match (label(&number), label(&text)) {
+            (Some("refused"), Some("refused")) => json!({"number": "rejected", "text": "rejected"}),
+            (Some(n), Some(t)) => json!({"number": n, "text": t, "units": "takes no units"}),
+            _ => skip("a bare run failed"),
         };
+        return (rule, reads);
     }
     let (Run::Read(u1), Run::Read(u2), Run::Read(u3)) =
         (unit.clone(), run_recipe(recipe, &inches(recipe, 2.0)), run_recipe(recipe, &inches(recipe, 3.0)))
     else {
-        return skip(format!("a run with units failed: {}", recorded_run(&unit)));
+        return (skip("a run with units failed"), reads);
     };
     if (u2 - u1).abs() < 1e-9 {
-        return skip(format!("the reading doesn't change with the value ({u1})"));
+        return (skip("the reading doesn't change with the value"), reads);
     }
     // reading = a + b × length in mm, through (25.4 v, u1) and (50.8 v, u2)
     let b = (u2 - u1) / (25.4 * v);
     let a = u1 - b * 25.4 * v;
     let as_mm = |r: f64| (r - a) / b;
     if (as_mm(u3) - 76.2 * v).abs() > 1e-4 * (76.2 * v).max(1.0) {
-        return skip(format!("the reading isn't linear in the length (3v in reads as {} mm)", as_mm(u3)));
+        return (skip("the reading isn't linear in the length"), reads);
     }
     let rule = |r: &Run| -> Option<String> {
         match r {
@@ -1821,61 +1814,36 @@ fn bless_recipe(recipe: &Value) -> Value {
             }
         }
     };
-    match (rule(&number), rule(&text)) {
-        (Some(n), Some(t)) => json!({"number": n, "text": t, "reads": reads}),
-        _ => skip(format!("a bare run failed: {reads}")),
-    }
+    let rule = match (rule(&number), rule(&text)) {
+        (Some(n), Some(t)) => json!({"number": n, "text": t}),
+        _ => skip("a bare run failed"),
+    };
+    (rule, reads)
 }
 
-/// Runs one shard's recipes and checks each reads what is recorded (or, blessing, records it).
+/// Runs one shard's recipes and checks each shows the rule recorded for it, worked out live.
 fn check_recipe_shard(shard: usize) {
-    let bless = std::env::var_os("UNITS_RECIPES_BLESS").is_some();
     let mut wrong = Vec::new();
     for (command, path) in shard_files(shard) {
-        let mut recipes = read_recipes(&path);
-        for recipe in &mut recipes {
-            let field = recipe["field"].as_str().unwrap_or("?").to_string();
-            if bless {
-                let recorded = bless_recipe(recipe);
-                if let Some(o) = recipe.as_object_mut() {
-                    o.insert("recorded".into(), recorded);
-                }
-                continue;
-            }
+        for recipe in read_recipes(&path) {
+            let field = recipe["field"].as_str().unwrap_or("?");
             let recorded = &recipe["recorded"];
-            if recorded.get("skip").is_some() {
-                // Not measurable this way today (often a bug of its own): one run with its unit says
-                // when a change moves the reading, so the record catches up.
-                let got = run_recipe(recipe, &inches(recipe, 1.0));
-                if !same_reading(&got, &recorded["unit"]) {
-                    let (want, now) = (&recorded["unit"], recorded_run(&got));
-                    wrong.push(format!("{command} {field}: recorded as not measurable ({want} with its unit), now {now}"));
+            let (live, reads) = live_rule(&recipe);
+            match (recorded.get("skip"), live.get("skip")) {
+                // Not measurable this way, as recorded (often a bug of its own).
+                (Some(_), Some(_)) => {}
+                (Some(why), None) => {
+                    wrong.push(format!("{command} {field}: recorded as not measurable ({why}), now measurable as {live} (reads {reads})"))
                 }
-                continue;
+                (None, _) if live != *recorded => wrong.push(format!("{command} {field}: recorded {recorded}, now {live} (reads {reads})")),
+                (None, _) => {}
             }
-            for (name, form) in forms(recipe) {
-                let got = run_recipe(recipe, &form);
-                let want = &recorded["reads"][name];
-                if !same_reading(&got, want) {
-                    let rule = format!("number {}, text {}", recorded["number"], recorded["text"]);
-                    wrong.push(format!("{command} {field}: {name} {form} recorded {want} ({rule}), now {}", recorded_run(&got)));
-                }
-            }
-        }
-        if bless {
-            // Write beside the file and rename over it, so another shard reading the
-            // recipes meanwhile sees the old file or the new one, never half of one. The
-            // process id keeps two blessing runs from sharing a staging file, and
-            // `recipe_files` skips the `.json.<pid>.tmp` name.
-            let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-            std::fs::write(&tmp, format!("{}\n", serde_json::to_string_pretty(&recipes).unwrap())).unwrap();
-            std::fs::rename(&tmp, &path).unwrap();
         }
     }
     assert!(
         wrong.is_empty(),
         "a field reads a value differently than recorded in tests/units/recipes (#23215): a change in what \
-         scripts build belongs to the versioned units rule; if it is meant, UNITS_RECIPES_BLESS=1 records it\n{}",
+         scripts build belongs to the versioned units rule, with a reason\n{}",
         wrong.join("\n")
     );
 }
@@ -1883,6 +1851,13 @@ fn check_recipe_shard(shard: usize) {
 macro_rules! recipe_shards {
     ($($name:ident = $k:expr),* $(,)?) => {
         $(
+            /// One shard of the recipes: each shows the units rule recorded for it, worked out live
+            /// from one run of its forms ([`check_recipe_shard`]).
+            ///
+            /// Test change: goldens removed by owner ruling 2026-12-09; readings were solidcore's.
+            /// The recorded readings of each form (and the bless run that wrote them) are gone; the
+            /// rule each field shows (`design`, `mm`, `refused`, `taken`, `rejected`, or `skip`) is
+            /// worked out from the readings of this run and must match the rule recorded.
             #[test]
             fn $name() {
                 check_recipe_shard($k);
@@ -1931,7 +1906,7 @@ fn units_recipe_paths_pick_by_index_or_field() {
 }
 
 /// Every recipe names a command that exists and a field `tests/units/length_fields.txt` lists for
-/// it, and has been recorded.
+/// it, and has its rule recorded.
 #[test]
 fn units_recipes_name_listed_fields() {
     let listed: BTreeSet<(&str, &str)> = LENGTH_FIELDS
@@ -1951,7 +1926,7 @@ fn units_recipes_name_listed_fields() {
                 bad.push(format!("{command} {field}: not in length_fields.txt"));
             }
             if recipe.get("recorded").is_none() {
-                bad.push(format!("{command} {field}: not recorded yet (UNITS_RECIPES_BLESS=1)"));
+                bad.push(format!("{command} {field}: no rule recorded"));
             }
             covered.insert((command.clone(), field.to_string()));
         }

@@ -21,9 +21,9 @@
       }
     },
     "field": ".chamfer_depth",
-    "note": "modelled thread with a chamfered tip; reads the apex z of the 45 deg cone (model.faces index 1, the first piece of the end's cone): 60 + (radius - chamfer_depth)",
+    "note": "modelled thread with a chamfered tip; reads the apex z of the 45 deg cone (model.faces, the end's cone picked by kind: its index moves with the kernel's face order): 60 + (radius - chamfer_depth)",
     "read": {
-      "path": "faces.1.cone.apex.2",
+      "path": "faces.[surface_type=cone].cone.apex.2",
       "query": {
         "command": "model.faces",
         "params": {
@@ -33,11 +33,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 68.984,
-        "text": 68.984,
-        "unit": 68.984
-      },
       "text": "design"
     },
     "setup": [
@@ -79,8 +74,7 @@
       "stat": "size"
     },
     "recorded": {
-      "skip": "the reading doesn't change with the value (60.000000000000014)",
-      "unit": 60.0
+      "skip": "the reading doesn't change with the value"
     },
     "setup": [
       {
@@ -119,14 +113,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 40.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.thread): invalid parameters for `solid.thread`: `face` must be a point [x, y, z] on a cylindrical face"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -167,14 +155,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 40.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.thread): invalid parameters for `solid.thread`: `face` must be a point [x, y, z] on a cylindrical face"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -218,14 +200,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 40.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.thread): invalid parameters for `solid.thread`: `faces` must be finite points [x, y, z] on cylindrical faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -264,14 +240,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.thread): invalid parameters for `solid.thread`: `from` must be a point [x, y, z] near the end the thread starts at"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -309,11 +279,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 53.65,
-        "text": 53.65,
-        "unit": 53.65
-      },
       "text": "design"
     },
     "setup": [
@@ -353,11 +318,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 53.65,
-        "text": 53.65,
-        "unit": 53.65
-      },
       "text": "design"
     },
     "setup": [
@@ -401,14 +361,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.25722,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.thread): invalid parameters for `solid.thread`: `plane` must be XY, XZ, YZ, a construction plane name or id, or {origin, normal} (origin coordinates may be length expressions)"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -458,11 +412,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -513,11 +462,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -568,11 +512,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -623,11 +562,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -678,11 +612,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [

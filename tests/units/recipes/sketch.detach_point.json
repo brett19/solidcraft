@@ -22,14 +22,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.65,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.detach_point): invalid parameters for `sketch.detach_point`: `offset` must be [dx, dy]"
+      "units": "takes no units"
     },
     "setup": [
       {

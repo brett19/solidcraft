@@ -37,11 +37,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 25.525,
-        "text": 28.575,
-        "unit": 28.575
-      },
       "text": "design"
     },
     "setup": [

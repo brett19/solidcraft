@@ -19,11 +19,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 25.15,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -68,11 +63,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 25.65,
-        "text": 31.75,
-        "unit": 31.75
-      },
       "text": "design"
     },
     "setup": [

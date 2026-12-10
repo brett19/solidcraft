@@ -29,14 +29,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 1.953549,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.edit_text): invalid parameters for `sketch.edit_text`: `at` must be the baseline start [x, y], each a number or an expression"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -89,11 +83,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 1.953549,
-        "text": 8.053549,
-        "unit": 8.053549
-      },
       "text": "design"
     },
     "setup": [
@@ -151,11 +140,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 1.953549,
-        "text": 8.053549,
-        "unit": 8.053549
-      },
       "text": "design"
     },
     "setup": [
@@ -213,11 +197,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 1.953549,
-        "text": 8.053549,
-        "unit": 8.053549
-      },
       "text": "design"
     },
     "setup": [

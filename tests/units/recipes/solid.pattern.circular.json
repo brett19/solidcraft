@@ -24,14 +24,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.circular): invalid parameters for `solid.pattern.circular`: `axis` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -84,14 +78,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.circular): invalid parameters for `solid.pattern.circular`: `axis` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -149,11 +137,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -37.6,
-        "text": -37.6,
-        "unit": -25.4
-      },
       "text": "mm"
     },
     "setup": [
@@ -204,11 +187,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -37.6,
-        "text": -37.6,
-        "unit": -25.4
-      },
       "text": "mm"
     },
     "setup": [
@@ -259,11 +237,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -37.6,
-        "text": -37.6,
-        "unit": -25.4
-      },
       "text": "mm"
     },
     "setup": [
@@ -314,11 +287,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -37.6,
-        "text": -37.6,
-        "unit": -25.4
-      },
       "text": "mm"
     },
     "setup": [
@@ -369,11 +337,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -37.6,
-        "text": -37.6,
-        "unit": -25.4
-      },
       "text": "mm"
     },
     "setup": [

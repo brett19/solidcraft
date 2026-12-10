@@ -43,8 +43,7 @@
       "stat": "max"
     },
     "recorded": {
-      "skip": "the reading isn't linear in the length (3v in reads as 17.139482971771592 mm)",
-      "unit": 67.963963
+      "skip": "the reading isn't linear in the length"
     },
     "setup": [
       {
@@ -108,8 +107,7 @@
       "stat": "max"
     },
     "recorded": {
-      "skip": "the reading isn't linear in the length (3v in reads as 17.13948297177156 mm)",
-      "unit": 67.963963
+      "skip": "the reading isn't linear in the length"
     },
     "setup": [
       {
@@ -180,11 +178,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 69.211793,
-        "text": 69.211793,
-        "unit": 69.211793
-      },
       "text": "design"
     },
     "setup": [
@@ -248,14 +241,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 69.211793,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.fillet): invalid parameters for `solid.fillet`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -320,14 +307,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 69.211793,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.fillet): invalid parameters for `solid.fillet`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -390,14 +371,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 71.842049,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.fillet): invalid parameters for `solid.fillet`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -462,14 +437,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 71.842049,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.fillet): invalid parameters for `solid.fillet`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -538,14 +507,14 @@
       }
     },
     "field": ".mid[]",
-    "note": "not measurable linearly: variable round tip readings (x max after a 45 deg turn) are not linear in the radius (e.g. 69.406, 66.744, 63.988 mm for 0.25, 0.5, 0.75 in); model.faces/model.edges order is not stable; with mid the blend also fails in the kernel (SMLib status 1001) for 0.9 in end radii",
+    "note": "variable round with a mid radius; reads x max after a 45 deg turn. Recorded as not measurable while the kernel refused the blend for some radii (a run with units failed); every run builds now and the reading is linear in the mid radius, so it is measured",
     "read": {
       "bbox": "x",
       "stat": "max"
     },
     "recorded": {
-      "skip": "a run with units failed: 69.211793",
-      "unit": 69.211793
+      "number": "design",
+      "text": "design"
     },
     "setup": [
       {
@@ -622,8 +591,7 @@
       "stat": "max"
     },
     "recorded": {
-      "skip": "the reading isn't linear in the length (3v in reads as 19.275446756202825 mm)",
-      "unit": 69.406205
+      "skip": "the reading isn't linear in the length"
     },
     "setup": [
       {
@@ -686,11 +654,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 69.211793,
-        "text": 69.211793,
-        "unit": 69.211793
-      },
       "text": "design"
     },
     "setup": [
@@ -760,8 +723,7 @@
       "stat": "max"
     },
     "recorded": {
-      "skip": "the reading isn't linear in the length (3v in reads as 19.275446756202825 mm)",
-      "unit": 69.406205
+      "skip": "the reading isn't linear in the length"
     },
     "setup": [
       {
@@ -822,8 +784,7 @@
       "stat": "size"
     },
     "recorded": {
-      "skip": "the reading doesn't change with the value (50.8)",
-      "unit": 50.8
+      "skip": "the reading doesn't change with the value"
     },
     "setup": [
       {
@@ -884,14 +845,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.fillet): invalid parameters for `solid.fillet`: each setback needs `vertex`: [x,y,z] at the corner"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -961,14 +916,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 69.2449,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.fillet): invalid parameters for `solid.fillet`: a variable fillet needs `start`: [x,y,z] near the end that takes `radius`"
+      "units": "takes no units"
     },
     "setup": [
       {

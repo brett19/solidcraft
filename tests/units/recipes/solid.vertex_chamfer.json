@@ -27,11 +27,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 48.683333,
-        "text": 48.683333,
-        "unit": 48.683333
-      },
       "text": "design"
     },
     "setup": [
@@ -80,11 +75,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 2.116667,
-        "text": 2.116667,
-        "unit": 2.116667
-      },
       "text": "design"
     },
     "setup": [
@@ -133,11 +123,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 23.283333,
-        "text": 23.283333,
-        "unit": 23.283333
-      },
       "text": "design"
     },
     "setup": [
@@ -180,13 +165,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.vertex_chamfer): invalid parameters for `solid.vertex_chamfer`: `vertices` must be a list of 1…1000 points [x, y, z]"
+      "text": "rejected"
     },
     "setup": [
       {

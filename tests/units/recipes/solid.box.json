@@ -20,11 +20,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -50,11 +45,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -80,11 +70,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -110,11 +95,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -140,11 +120,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -170,11 +145,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -200,11 +170,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 12.95,
-        "text": 12.95,
-        "unit": 19.05
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -230,11 +195,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 12.95,
-        "text": 12.95,
-        "unit": 19.05
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -260,11 +220,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 12.95,
-        "text": 12.95,
-        "unit": 19.05
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -290,11 +245,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 12.95,
-        "text": 12.95,
-        "unit": 19.05
-      },
       "text": "mm"
     },
     "value": 0.25
@@ -320,11 +270,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "value": 0.25
@@ -350,11 +295,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "value": 0.25
@@ -380,11 +320,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "value": 0.25

@@ -27,14 +27,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 3.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.constraint.horizontal_vertical): invalid parameters for `sketch.constraint.horizontal_vertical`: cannot project {\"edge\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -117,14 +111,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 3.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.constraint.horizontal_vertical): invalid parameters for `sketch.constraint.horizontal_vertical`: cannot project {\"vertex\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {

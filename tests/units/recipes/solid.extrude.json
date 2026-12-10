@@ -13,11 +13,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -62,11 +57,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 31.75,
-        "text": 31.75,
-        "unit": 31.75
-      },
       "text": "design"
     },
     "setup": [
@@ -115,14 +105,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: `face` must be a point [x, y, z]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -163,14 +147,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: faces must be points [x,y,z]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -209,14 +187,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: `from` must be a point [x, y, z] on the face or point to start from, a plane ({plane: XY|name}) or a construction point ({construct_point: name})"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -287,11 +259,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -349,11 +316,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -25.15,
-        "text": -25.15,
-        "unit": -19.05
-      },
       "text": "mm"
     },
     "setup": [
@@ -411,11 +373,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -25.15,
-        "text": -25.15,
-        "unit": -19.05
-      },
       "text": "mm"
     },
     "setup": [
@@ -473,11 +430,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -535,11 +487,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -591,14 +538,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: profile point must be [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -642,11 +583,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -692,11 +628,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 31.75,
-        "text": 31.75,
-        "unit": 31.75
-      },
       "text": "design"
     },
     "setup": [
@@ -744,11 +675,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 38.1,
-        "text": 38.1,
-        "unit": 38.1
-      },
       "text": "design"
     },
     "setup": [
@@ -801,14 +727,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: `to` must be a point [x, y, z] on the face, vertex or point to extrude to, a plane ({plane: XY|name}) or a construction point ({construct_point: name})"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -893,11 +813,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -955,11 +870,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 51.05,
-        "text": 51.05,
-        "unit": 57.15
-      },
       "text": "mm"
     },
     "setup": [
@@ -1017,11 +927,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 51.05,
-        "text": 51.05,
-        "unit": 57.15
-      },
       "text": "mm"
     },
     "setup": [
@@ -1079,11 +984,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -1141,11 +1041,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -1200,14 +1095,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": -50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: `to2` must be a point [x, y, z] on the face, vertex or point the second side extrudes to"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -1288,11 +1177,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 57.15,
-        "text": 57.15,
-        "unit": 57.15
-      },
       "text": "design"
     },
     "setup": [
@@ -1375,11 +1259,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": -57.15,
-        "text": -57.15,
-        "unit": -57.15
-      },
       "text": "design"
     },
     "setup": [

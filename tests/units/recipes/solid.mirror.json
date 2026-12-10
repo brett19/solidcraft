@@ -22,14 +22,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 203.2,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.mirror): invalid parameters for `solid.mirror`: face point must be three finite world coordinates"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -77,11 +71,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -75.7,
-        "text": -75.7,
-        "unit": -63.5
-      },
       "text": "mm"
     },
     "setup": [
@@ -130,11 +119,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -75.7,
-        "text": -75.7,
-        "unit": -63.5
-      },
       "text": "mm"
     },
     "setup": [
@@ -183,11 +167,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -75.7,
-        "text": -75.7,
-        "unit": -63.5
-      },
       "text": "mm"
     },
     "setup": [
@@ -236,11 +215,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -75.7,
-        "text": -75.7,
-        "unit": -63.5
-      },
       "text": "mm"
     },
     "setup": [
@@ -289,11 +263,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -75.7,
-        "text": -75.7,
-        "unit": -63.5
-      },
       "text": "mm"
     },
     "setup": [

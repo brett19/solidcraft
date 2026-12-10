@@ -20,14 +20,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.25,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.arc.tangent): invalid parameters for `sketch.arc.tangent`: `end` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -84,13 +78,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.arc.tangent): invalid parameters for `sketch.arc.tangent`: `start` must be the end point of a line or arc"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -149,13 +137,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.arc.tangent): invalid parameters for `sketch.arc.tangent`: a point must be [x, y], a point id like \"l1.end\", or {at, ref}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -212,13 +194,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.arc.tangent): invalid parameters for `sketch.arc.tangent`: `start` must be the end point of a line or arc"
+      "text": "rejected"
     },
     "setup": [
       {

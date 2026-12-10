@@ -14,11 +14,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 31.75,
-        "text": 31.75,
-        "unit": 31.75
-      },
       "text": "design"
     },
     "setup": [
@@ -89,14 +84,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 31.75,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.emboss): invalid parameters for `solid.emboss`: `face` must be a finite point [x,y,z]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -162,11 +151,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 107.95,
-        "text": 107.95,
-        "unit": 107.95
-      },
       "text": "design"
     },
     "setup": [
@@ -233,11 +217,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 82.55,
-        "text": 82.55,
-        "unit": 82.55
-      },
       "text": "design"
     },
     "setup": [
@@ -311,14 +290,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 31.75,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.emboss): invalid parameters for `solid.emboss`: profile point must be [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {

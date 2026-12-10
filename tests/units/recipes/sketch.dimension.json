@@ -26,14 +26,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.dimension): invalid parameters for `sketch.dimension`: cannot project {\"edge\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -84,13 +78,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.dimension): invalid parameters for `sketch.dimension`: `entities` must list names; the entry 1 is an object"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -150,14 +138,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.dimension): invalid parameters for `sketch.dimension`: cannot project {\"vertex\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -207,8 +189,7 @@
       }
     },
     "recorded": {
-      "skip": "the reading doesn't change with the value (3)",
-      "unit": 3.0
+      "skip": "the reading doesn't change with the value"
     },
     "setup": [
       {
@@ -257,11 +238,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [

@@ -25,11 +25,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -76,11 +71,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -122,14 +112,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.25,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.ellipse): invalid parameters for `sketch.ellipse`: needs `minor` [x,y] or `minor_radius`"
+      "units": "takes no units"
     },
     "setup": [
       {

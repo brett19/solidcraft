@@ -21,14 +21,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 3.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.dimension_text): invalid parameters for `sketch.dimension_text`: `at` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {

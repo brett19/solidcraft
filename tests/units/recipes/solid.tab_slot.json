@@ -29,11 +29,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 1.905,
-        "text": 1.905,
-        "unit": 1.905
-      },
       "text": "design"
     },
     "setup": [
@@ -81,27 +76,25 @@
         "tab_plates": [
           "Wall"
         ],
-        "tab_width": "50 mm"
+        "tab_width": "50 mm",
+        "thickness_clearance": "1 mm"
       }
     },
     "field": ".clearance",
-    "note": "reads the x of the slot's -x end face in Bottom (model.faces index 6) = tab edge - clearance",
+    "note": "reads Bottom's volume: the slot is tab_width + 2 clearance long, so with thickness_clearance held at 1 mm (it follows the clearance when left out, which would make the volume quadratic) the volume falls linearly with the clearance; no face is picked by its index, which moves with the kernel's face order",
     "read": {
-      "path": "faces.6.centroid.0",
+      "path": "bodies.[name=Bottom].volume_mm3",
       "query": {
-        "command": "model.faces",
+        "command": "inspect.measure",
         "params": {
-          "body": "Bottom"
+          "bodies": [
+            "Bottom"
+          ]
         }
       }
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 48.65,
-        "text": 48.65,
-        "unit": 48.65
-      },
       "text": "design"
     },
     "setup": [
@@ -164,11 +157,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 66.35,
-        "text": 66.35,
-        "unit": 66.35
-      },
       "text": "design"
     },
     "setup": [
@@ -227,11 +215,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": -6.35,
-        "text": -6.35,
-        "unit": -6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -296,14 +279,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 100.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.tab_slot): invalid parameters for `solid.tab_slot`: `slot_plates`: `near` must be a point [x, y, z] of numbers"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -359,8 +336,7 @@
       "stat": "min"
     },
     "recorded": {
-      "skip": "the reading doesn't change with the value (0)",
-      "unit": 0.0
+      "skip": "the reading doesn't change with the value"
     },
     "setup": [
       {
@@ -424,14 +400,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 100.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.tab_slot): invalid parameters for `solid.tab_slot`: `tab_plates`: `near` must be a point [x, y, z] of numbers"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -493,11 +463,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 83.175,
-        "text": 83.175,
-        "unit": 83.175
-      },
       "text": "design"
     },
     "setup": [
@@ -549,23 +514,20 @@
       }
     },
     "field": ".thickness_clearance",
-    "note": "reads the y of the slot's -y side face in Bottom (model.faces index 7) = wall face - thickness_clearance",
+    "note": "reads Bottom's volume: the slot is the wall's thickness + 2 thickness_clearance wide, so the volume falls linearly with it (no face is picked by its index, which moves with the kernel's face order)",
     "read": {
-      "path": "faces.7.centroid.1",
+      "path": "bodies.[name=Bottom].volume_mm3",
       "query": {
-        "command": "model.faces",
+        "command": "inspect.measure",
         "params": {
-          "body": "Bottom"
+          "bodies": [
+            "Bottom"
+          ]
         }
       }
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 23.65,
-        "text": 23.65,
-        "unit": 23.65
-      },
       "text": "design"
     },
     "setup": [
@@ -629,11 +591,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 23.175,
-        "text": 23.175,
-        "unit": 23.175
-      },
       "text": "design"
     },
     "setup": [
@@ -698,11 +655,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 103.014417,
-        "text": 103.014417,
-        "unit": 103.014417
-      },
       "text": "design"
     },
     "setup": [

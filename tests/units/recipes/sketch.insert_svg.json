@@ -30,14 +30,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.25,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.insert_svg): invalid parameters for `sketch.insert_svg`: `at` must be a point [x, y] of numbers (each below 1e9 in size)"
+      "units": "takes no units"
     },
     "setup": [
       {

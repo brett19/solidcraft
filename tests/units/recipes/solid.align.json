@@ -25,14 +25,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 202.65,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.align): invalid parameters for `solid.align`: give `from`, `from_face` or `from_plane` ([x, y, z], \"origin\", or a plane)"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -96,11 +90,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -0.25,
-        "text": -0.25,
-        "unit": -6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -151,11 +140,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -0.25,
-        "text": -0.25,
-        "unit": -6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -206,11 +190,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -0.25,
-        "text": -0.25,
-        "unit": -6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -261,11 +240,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -0.25,
-        "text": -0.25,
-        "unit": -6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -316,11 +290,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": -0.25,
-        "text": -0.25,
-        "unit": -6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -367,14 +336,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 252.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.align): invalid parameters for `solid.align`: give `to`, `to_face` or `to_plane` ([x, y, z], \"origin\", or a plane)"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -438,11 +401,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -493,11 +451,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -548,11 +501,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -603,11 +551,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -658,11 +601,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [

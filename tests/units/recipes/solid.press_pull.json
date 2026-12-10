@@ -18,11 +18,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 31.75,
-        "text": 31.75,
-        "unit": 31.75
-      },
       "text": "design"
     },
     "setup": [
@@ -65,14 +60,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.press_pull): invalid parameters for `solid.fillet`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -116,14 +105,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.press_pull): invalid parameters for `solid.fillet`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -163,14 +146,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 31.75,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.press_pull): invalid parameters for `solid.press_pull`: `face` must be a point [x, y, z]"
+      "units": "takes no units"
     },
     "setup": [
       {

@@ -24,14 +24,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.scale): invalid parameters for `solid.scale`: `about` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -70,14 +64,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.scale): invalid parameters for `solid.scale`: `about` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -129,13 +117,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.scale): pick a point, vertex or sketch point"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -187,13 +169,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.scale): pick a point, vertex or sketch point"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -245,13 +221,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.scale): pick a point, vertex or sketch point"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -303,13 +273,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.scale): pick a point, vertex or sketch point"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -361,13 +325,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.scale): pick a point, vertex or sketch point"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -411,14 +369,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.55,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.scale): invalid parameters for `solid.scale`: `about` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -463,14 +415,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.scale): invalid parameters for `solid.scale`: `about` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -513,14 +459,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.55,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.scale): invalid parameters for `solid.scale`: `origin` must be a point [x, y, z] of numbers (each below 1e9 in size)"
+      "units": "takes no units"
     },
     "setup": [
       {

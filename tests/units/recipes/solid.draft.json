@@ -32,14 +32,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 51.911106,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.draft): invalid parameters for `solid.draft`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -94,14 +88,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 51.911106,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.draft): invalid parameters for `solid.draft`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -154,11 +142,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 50.821872,
-        "text": 50.821872,
-        "unit": 51.355553
-      },
       "text": "mm"
     },
     "setup": [
@@ -212,11 +195,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 50.821872,
-        "text": 50.821872,
-        "unit": 51.355553
-      },
       "text": "mm"
     },
     "setup": [
@@ -270,11 +248,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 25.421872,
-        "text": 25.421872,
-        "unit": 25.955553
-      },
       "text": "mm"
     },
     "setup": [
@@ -328,11 +301,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 50.821872,
-        "text": 50.821872,
-        "unit": 51.355553
-      },
       "text": "mm"
     },
     "setup": [
@@ -386,11 +354,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 50.821872,
-        "text": 50.821872,
-        "unit": 51.355553
-      },
       "text": "mm"
     },
     "setup": [

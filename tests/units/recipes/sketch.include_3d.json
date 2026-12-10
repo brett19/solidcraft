@@ -23,14 +23,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.include_3d): invalid parameters for `sketch.include_3d`: cannot project {\"edge\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -79,14 +73,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.include_3d): invalid parameters for `sketch.include_3d`: cannot project {\"face\":[\"0.25 in\",\"0.25 in\",0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -135,14 +123,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.include_3d): invalid parameters for `sketch.include_3d`: cannot project {\"vertex\":[101.6,\"0.25 in\",0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
