@@ -205,15 +205,136 @@ fn extrude_region(
     let loops: Vec<&NumberedLoop> = n.loops().collect();
     let joins = one_curve.map(|f| free_form_joins(&loops, f)).unwrap_or_default();
     let map = Map2::turned(0.0);
-    let planned = plan(&loops, &map)?;
+    let drawn = plan_drawn(&loops, &map)?;
     let x = plane.x;
     let z = plane.x.cross(plane.y);
     let frame = Frame::new(point(arr(plane.origin)), vector(arr(z)), vector(arr(x))).ok_or_else(|| invalid("extrude frame"))?;
     let span = scx_make::Span::new(Length::from_mm(lo), Length::from_mm(hi));
-    let made = with_cx(|cx| scx_make::extrude_joined(&planned.region, &joins, &frame, span, cx))
-        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::extrude_joined: {e}")))?;
-    let roles = wall_roles(&made.faces.walls, &planned.numbers, made.faces.start, Some(made.faces.end))?;
+    let built = drawn.built_numbers()?;
+    if drawn.drawn.lobes().is_empty() {
+        let joins = drawn.built_joins(&joins);
+        let made = with_cx(|cx| scx_make::extrude_joined(drawn.drawn.region(), &joins, &frame, span, cx))
+            .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::extrude_joined: {e}")))?;
+        let roles = wall_roles(&made.faces.walls, &built, made.faces.start, Some(made.faces.end))?;
+        return hold(made.body, &roles);
+    }
+    // Lobes (whole circles of the outer loop outside it): each extruded beside the region in one
+    // solid. `scx_make::extrude_drawn` joins only the parts of a halved segment, so a run of one
+    // drawn curve's pieces is not one wall there.
+    if joins.iter().flatten().any(|j| *j) {
+        return Err(unported(
+            Gap::ScxRefuses,
+            "a profile with a circle outside its outline and a run of one curve's pieces: scx_make::extrude_drawn takes no joins",
+        ));
+    }
+    let made = with_cx(|cx| scx_make::extrude_drawn(&drawn.drawn, &frame, span, cx))
+        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::extrude_drawn: {e}")))?;
+    let mut roles = wall_roles(&made.faces.region.walls, &built, made.faces.region.start, Some(made.faces.region.end))?;
+    for (j, lobe) in made.faces.lobes.iter().enumerate() {
+        let circle = drawn.drawn.lobe_given(j).and_then(|g| drawn.numbers_of(g)).ok_or_else(|| BackendError::Failed(format!("scx extrude: lobe {j} has no circle given")))?;
+        for w in lobe.walls.iter().flatten() {
+            roles.entry(*w).or_insert_with(|| profile_prov(circle));
+        }
+        for (f, p) in [(lobe.start, cap_prov(false)), (lobe.end, cap_prov(true))] {
+            if roles.insert(f, p).is_some() {
+                return Err(unported(Gap::Profiles, "one scx face for a cap and a wall"));
+            }
+        }
+    }
     hold(made.body, &roles)
+}
+
+/// The profile segments `loops` sweep as scx's region as drawn ([`scx_planar::Region::drawn`]: a
+/// whole circle in a loop with other segments taken out as a loop of its own, a cubic turning
+/// past a half turn halved), with each given segment's numbers in the order given.
+struct PlannedDrawn {
+    drawn: scx_planar::Drawn,
+    numbers: Vec<Vec<Vec<usize>>>,
+}
+
+impl PlannedDrawn {
+    /// The numbers of the segment given at `at`.
+    fn numbers_of(&self, at: scx_planar::SegmentRef) -> Option<&[usize]> {
+        self.numbers.get(Self::index(at.in_loop))?.get(at.segment).map(Vec::as_slice)
+    }
+
+    /// The segment given that segment `i` of loop `l` of the region (as built) was made from.
+    fn given(&self, l: usize, i: usize) -> Option<scx_planar::SegmentRef> {
+        let in_loop = if l == 0 { scx_planar::LoopId::Outer } else { scx_planar::LoopId::Hole(l - 1) };
+        self.drawn.given(scx_planar::SegmentRef { in_loop, segment: i })
+    }
+
+    /// The number of segments in each loop of the region as built.
+    fn built_lengths(&self) -> Vec<usize> {
+        let r = self.drawn.region();
+        core::iter::once(r.outer().segments().len()).chain(r.holes().iter().map(|h| h.segments().len())).collect()
+    }
+
+    /// The numbers of each segment of the region as built: those of the segment given it was
+    /// made from.
+    fn built_numbers(&self) -> Result<Vec<Vec<Vec<usize>>>, BackendError> {
+        self.built_lengths()
+            .into_iter()
+            .enumerate()
+            .map(|(l, n)| {
+                (0..n)
+                    .map(|i| {
+                        self.given(l, i)
+                            .and_then(|g| self.numbers_of(g))
+                            .map(<[usize]>::to_vec)
+                            .ok_or_else(|| BackendError::Failed(format!("scx region as drawn: segment {i} of loop {l} has no segment given")))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// `joins` of the segments given (`joins[l][i]`, a loop's first after its last) as the joins
+    /// of the region as built: a later part of a halved segment goes on the part before it
+    /// ([`scx_planar::Drawn::joins`]), and a segment's first part goes on the segment before it
+    /// where the given segments join.
+    fn built_joins(&self, joins: &[Vec<bool>]) -> Vec<Vec<bool>> {
+        let halves = self.drawn.joins();
+        let given_len = |l: scx_planar::LoopId| self.numbers.get(Self::index(l)).map_or(0, Vec::len);
+        self.built_lengths()
+            .into_iter()
+            .enumerate()
+            .map(|(l, n)| {
+                (0..n)
+                    .map(|i| {
+                        if halves.get(l).and_then(|h| h.get(i)).copied().unwrap_or(false) {
+                            return true;
+                        }
+                        let (Some(at), Some(before)) = (self.given(l, i), self.given(l, (i + n - 1) % n)) else { return false };
+                        let m = given_len(at.in_loop);
+                        let follows = before.in_loop == at.in_loop && m > 1 && before.segment == (at.segment + m - 1) % m;
+                        follows && joins.get(Self::index(at.in_loop)).and_then(|j| j.get(at.segment)).copied().unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn index(l: scx_planar::LoopId) -> usize {
+        match l {
+            scx_planar::LoopId::Outer => 0,
+            scx_planar::LoopId::Hole(k) => k + 1,
+        }
+    }
+}
+
+fn plan_drawn(loops: &[&NumberedLoop], map: &Map2) -> Result<PlannedDrawn, BackendError> {
+    let mut segs: Vec<Vec<Segment>> = Vec::with_capacity(loops.len());
+    let mut numbers = Vec::with_capacity(loops.len());
+    for l in loops {
+        segs.push(l.lp.segs.iter().map(|s| convert::segment(s, map)).collect::<Result<_, _>>()?);
+        numbers.push((0..l.lp.segs.len()).map(|i| l.numbers(i).to_vec()).collect());
+    }
+    let mut it = segs.into_iter();
+    let outer = it.next().ok_or_else(|| invalid("a profile with no loop"))?;
+    let drawn = Region::drawn(outer, it.collect(), scx_num::units::Resolution::default())
+        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_planar::Region::drawn refuses a profile solidcore takes ({e})")))?;
+    Ok(PlannedDrawn { drawn, numbers })
 }
 
 fn arr(v: Vec3) -> [f64; 3] {
