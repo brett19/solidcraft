@@ -32327,31 +32327,42 @@ mod named_face_lookup_tests {
 mod kept_refused_tests {
     use super::*;
 
-    /// #17689: a refused result names the inputs that already failed the kernel's check: its own
-    /// former self and the bodies the feature used up, never another body the same feature
-    /// changed beside it.
+    /// #17689: a refused result names the inputs that already failed the kernel's check, and
+    /// only those: an input that passes it is never named.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"): the lifted-edge block failed
+    /// solidcore's check (its edge 2 µm off its face, the file stating 1e-6 mm), and the test
+    /// proved a refusal named it. scx proves that gap and records it as the edge's accuracy, a
+    /// raise to 2e-3 mm that covers the lift, so the block passes the check and a refusal names
+    /// neither input. No STEP fixture imports as a part scx's check faults (every file in
+    /// tests/step-regressions passes it, with heal on and off), so the naming of a failing input
+    /// has no case here.
     #[test]
-    #[ignore = "open (product question): scx now imports the lifted-edge block as a valid solid and reports the repair (CollapsedWithinAccuracy, PF2030), so this fixture no longer fails the check; scx refuses by name any import that would (scx ebf96d678)"]
     fn a_refusal_names_only_the_results_own_inputs_that_failed_the_check() {
         let text = solidcraft_kernel::STEP_BLOCK_EDGE_OFF_ITS_FACE;
-        let bad = kernel::step_import(text).unwrap().bodies.remove(0).body;
-        assert!(kernel::failing_check(&bad).unwrap().is_some(), "the block fails the check");
+        let mut imported = kernel::step_import(text).unwrap();
+        // The lift is read as the edge's tolerance: at least the 2 µm it lies off its face.
+        let raised = imported
+            .warnings
+            .iter()
+            .find_map(|w| w.split_once("edges lie off their faces' surfaces, by up to ")?.1.split_once(" mm")?.0.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("{:?}", imported.warnings));
+        assert!(raised >= 2e-3, "{raised}");
+        let issues = imported.report.settled().expect("the import's check ends").issues;
+        assert!(!issues.iter().any(|i| i.kind == kernel::IssueKind::NeedsRepair), "{issues:?}");
+        let block = imported.bodies.remove(0).body;
+        assert!(kernel::failing_check(&block).unwrap().is_none(), "the block passes the check");
         let good = kernel::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
-        assert!(kernel::failing_check(&good).unwrap().is_none(), "the box passes it");
         let e = kernel::KernelError::Failed("refused".into());
         let msg = |name: &str, inputs: &[(String, Body, bool)]| kept_refused(name, &e, inputs).to_string();
-        // Both moved by one feature: the box's result is not blamed on the block.
-        let both = [("Bloco".to_string(), bad.clone(), false), ("Box1".to_string(), good.clone(), false)];
+        let both = [("Bloco".to_string(), block.clone(), false), ("Box1".to_string(), good.clone(), false)];
         assert!(!msg("Box1", &both).contains("before this feature"), "{}", msg("Box1", &both));
-        assert!(msg("Bloco", &both).contains("body `Bloco` (the kernel's check fails it as it was before this feature)"), "{}", msg("Bloco", &both));
-        // The block used up by a join into the box: named.
-        let joined = [("Bloco".to_string(), bad, true), ("Box1".to_string(), good, false)];
-        assert!(
-            msg("Box1", &joined).contains("body `Box1` (the kernel's check fails body `Bloco` as it was before this feature)"),
-            "{}",
-            msg("Box1", &joined)
-        );
+        assert!(!msg("Bloco", &both).contains("before this feature"), "{}", msg("Bloco", &both));
+        let joined = [("Bloco".to_string(), block, true), ("Box1".to_string(), good, false)];
+        assert!(!msg("Box1", &joined).contains("before this feature"), "{}", msg("Box1", &joined));
     }
+
 
     /// A panic caught while checking a kept body stays an internal error with the body named, so
     /// the evaluation does not cache it as an ordinary refusal.

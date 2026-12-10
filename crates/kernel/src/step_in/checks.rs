@@ -59,9 +59,11 @@ fn check(job: &Job) -> Outcome {
     check_body(&job.body)
 }
 
-/// scx's check of `body` at `Scope::Import`. A mesh body has nothing to check. Every definite
-/// finding is a fault, as the import's check counts them; what the check leaves undecided is no
-/// fault.
+/// scx's check of `body` at `Scope::Import`. A mesh body has nothing to check. A definite
+/// finding is a fault, but for a vertex that is not manifold alone, which the check after each
+/// feature passes with a warning (`crate::scx::queries`): the import's check and that check
+/// agree, so a part every operation takes is never said to need repair. What the check leaves
+/// undecided is no fault.
 fn check_body(body: &Body) -> Outcome {
     if body.is_mesh() {
         return Outcome::Passes;
@@ -72,10 +74,14 @@ fn check_body(body: &Body) -> Outcome {
     };
     let found = crate::scx::with_cx(|cx| scx_check::check(brep, cx, scx_check::Scope::Import));
     match found {
-        Ok(found) => match found.list.first() {
-            None => Outcome::Passes,
-            Some(first) => Outcome::NeedsRepair { faults: found.list.len(), first: format!("{first:?}") },
-        },
+        Ok(found) => {
+            let faults: Vec<&scx_check::Finding> =
+                found.list.iter().filter(|f| !matches!(f, scx_check::Finding::VertexNotManifold { .. })).collect();
+            match faults.first() {
+                None => Outcome::Passes,
+                Some(first) => Outcome::NeedsRepair { faults: faults.len(), first: format!("{first:?}") },
+            }
+        }
         Err(scx_check::CheckError::Cancelled) => Outcome::Stopped,
         Err(_) if crate::stop::current().is_some_and(|s| s.is_stopped()) => Outcome::Stopped,
         Err(e) => Outcome::CouldNotRun(format!("the check could not run: {}", e.name())),

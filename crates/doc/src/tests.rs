@@ -1934,7 +1934,15 @@ fn settled(m: &mut Model, doc: &Document) {
 
 /// What a window shows before a check ends ([`Model::set_background_checks`]) is kept neither
 /// for what it read nor whole: an edit made while the check runs, of a body the checked feature
-/// does not read, ends with the failure the design opened afresh has, and so does its undo.
+/// does not read, ends as the design opened afresh does, and so does its undo.
+///
+/// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+/// file's stated accuracy imports as a usable solid"): the join was on an imported block that
+/// failed solidcore's check (an edge 2 µm off its face, the file stating 1e-6 mm), so the check
+/// refused it. scx records that proved gap as the edge's accuracy (raised to 2e-3 mm, covering
+/// the lift), the block passes the check, and the join builds. No STEP fixture imports as a part
+/// scx's check faults (every file in tests/step-regressions passes it, with heal on and off), so
+/// the test now proves the edits end as the design opened afresh with the join built.
 #[test]
 fn a_result_shown_before_its_check_refuses_it_is_not_kept() {
     let doc = block_with_a_refused_join();
@@ -1953,7 +1961,7 @@ fn a_result_shown_before_its_check_refuses_it_is_not_kept() {
         // Left running as far as the window leaves it, for the next edit to meet.
         if what != "shown" && what != "undone" {
             settled(&mut m, d);
-            assert!(m.result(join).unwrap().error.is_some(), "{what}: the join is refused");
+            assert!(m.result(join).unwrap().error.is_none(), "{what}: the join builds: {:?}", m.result(join).unwrap().error);
             same_as_opened(&m, d, what);
         }
     }

@@ -6174,6 +6174,19 @@ mod workspace_menu_tests {
         assert!(matches!(dim_for(&h, &pc).kind, ConstraintKind::Diameter { .. }));
     }
 
+    /// A block with two vertex gaps, 4e-4 mm and 8e-3 mm, past the 1e-5 mm its file states,
+    /// imports valid: its menus offer no Repair Part, and Repair at 0.002 mm or 0.2 mm has
+    /// nothing to do.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"; fixture scan in
+    /// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the part failed the check;
+    /// Repair at 0.002 mm covered the smaller gap only, so Repair Part stayed in the menus until
+    /// Repair at 0.2 mm. scx proves both gaps and raises the vertices' accuracies to them, so the
+    /// part is valid as read. No STEP fixture imports as a part scx's check faults, and the menus
+    /// offer Repair Part only for a part the kernel refuses or the check fails
+    /// (`refused_part::needs_repair`), not for an open or surface import, so the menu's offer
+    /// has no imported case here.
     #[test]
     fn body_menu_keeps_repair_part_after_partial_repair_and_clears_when_fully_repaired() {
         let step = include_str!("../../../tests/step-regressions/block_edge_off_its_face.step")
@@ -6205,26 +6218,17 @@ mod workspace_menu_tests {
         h.app.session.model.result(id).and_then(|r| r.import_report.clone()).expect("import report").settled().expect("check finishes");
         h.app.session.model.settle_import_checks();
 
-        h.app.run("body.repair", json!({"body": "Bloco", "gap": "0.002 mm"})).unwrap();
         h.frames(2);
         let st = h.app.session.model.state();
-        let bloco = st.body("Bloco").expect("partially repaired body");
-        assert!(crate::browser_defects::body_tip(&h.app.session.model, bloco).is_some());
-        assert!(crate::refused_part::needs_repair(&h.app.session.model, bloco));
-        for in_browser in [true, false] {
-            let menu = body_items(&h.app, &["Bloco".to_string()], in_browser);
-            assert!(menu.iter().any(|i| i.id == crate::refused_part::REPAIR), "partial repair should still offer Repair Part");
-        }
-
-        h.app.run("body.repair", json!({"body": "Bloco", "gap": "0.2 mm"})).unwrap();
-        h.frames(2);
-        let st = h.app.session.model.state();
-        let bloco = st.body("Bloco").expect("fully repaired body");
-        assert!(crate::browser_defects::body_tip(&h.app.session.model, bloco).is_none());
+        let bloco = st.body("Bloco").expect("the imported body");
         assert!(!crate::refused_part::needs_repair(&h.app.session.model, bloco));
         for in_browser in [true, false] {
             let menu = body_items(&h.app, &["Bloco".to_string()], in_browser);
-            assert!(menu.iter().all(|i| i.id != crate::refused_part::REPAIR), "fully repaired body should not offer Repair Part");
+            assert!(menu.iter().all(|i| i.id != crate::refused_part::REPAIR), "a part read valid offers no Repair Part");
+        }
+        for gap in ["0.002 mm", "0.2 mm"] {
+            let err = h.app.run("body.repair", json!({"body": "Bloco", "gap": gap})).unwrap_err().to_string();
+            assert!(err.contains("nothing to repair"), "{gap}: {err}");
         }
 
         let _ = std::fs::remove_dir_all(&dir);
