@@ -30742,10 +30742,6 @@ impl FrameBodies {
         self.designed = PlacedBodies::default();
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.now.by_source.is_empty() && self.before.by_source.is_empty() && self.designed.by_source.is_empty()
-    }
-
     fn begin(&mut self) {
         if std::mem::take(&mut self.pending) {
             self.before = std::mem::take(&mut self.now);

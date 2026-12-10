@@ -21,8 +21,6 @@ pub enum Axis3 {
     X,
     /// Use the minimum Y face as the front.
     Y,
-    /// Use the minimum Z face as the front.
-    Z,
 }
 
 impl Axis3 {
@@ -30,7 +28,6 @@ impl Axis3 {
         match self {
             Self::X => 0,
             Self::Y => 1,
-            Self::Z => 2,
         }
     }
 }

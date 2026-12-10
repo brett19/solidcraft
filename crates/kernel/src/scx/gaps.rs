@@ -54,8 +54,6 @@ pub(crate) enum Gap {
     Profiles,
     /// Sweeps and lofts: adapter work (polyline rails, a profile away from the path's start).
     Sweeps,
-    /// Splits: solidcore's sheet rules not ported to the adapter.
-    Splits,
     /// Offsets and moved faces: a case the adapter does not map yet.
     Offsets,
     /// Queries the adapter does not answer for this body.
@@ -101,7 +99,6 @@ impl Gap {
             | Self::SheetsAndWires
             | Self::Profiles
             | Self::Sweeps
-            | Self::Splits
             | Self::Offsets
             | Self::Queries
             | Self::RefusalWords
@@ -138,14 +135,13 @@ impl Gap {
             | Self::SheetsAndWires
             | Self::Profiles
             | Self::Sweeps
-            | Self::Splits
             | Self::Offsets
             | Self::Queries
             | Self::RefusalWords => Owner::Adapter,
         }
     }
 
-    /// The tag an unported error carries, e.g. `scx gap 18 SweepFrames` or `adapter Splits`.
+    /// The tag an unported error carries, e.g. `scx gap 18 SweepFrames` or `adapter Sweeps`.
     pub(crate) fn tag(self) -> String {
         let owner = match self.owner() {
             Owner::Scx => "scx",
@@ -172,7 +168,7 @@ mod tests {
     fn tags_name_the_row_and_the_owner() {
         assert_eq!(Gap::SweepFrames.tag(), "scx gap 18 SweepFrames");
         assert_eq!(Gap::LoftHoles.tag(), "wire gap 25 LoftHoles");
-        assert_eq!(Gap::Splits.tag(), "adapter Splits");
+        assert_eq!(Gap::Sweeps.tag(), "adapter Sweeps");
         let e = unported(Gap::RevolveOptions, "one wall per arc");
         assert_eq!(e.to_string(), "unported (scx gap 7 RevolveOptions): one wall per arc");
     }

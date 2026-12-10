@@ -770,7 +770,6 @@ fn among(weld: &FilletWeld, size: Size, sagitta: f64) -> Result<Fillet> {
                     Some((joints, ..)) => return Err(FilletRefusal::RowOnSeveralJoints { joints }),
                     None => return Err(no_ends),
                 },
-                _ => return Err(FilletRefusal::Invalid("intermittent lengths on a joint of this kind")),
             };
             let spans = row_spans(row, length, *joint, &mut notices)?;
             from_start(weld, &parts, spans, ends)?
