@@ -564,6 +564,110 @@ fn carried_on_round(body: &Body, pick: Vec3, reach: f64, blend: impl Fn(&Body) -
     }
 }
 
+/// A concave chamfer of the edges `picks` select (one chain sharing a floor) whose leg along
+/// the walls would stand proud of the outside surface past the walls' rims, which scx refuses
+/// (#2695): `blend` of the edges on the body with the walls carried on past their rims, of what
+/// it adds, what lies inside the outside surface, joined to the body. So the outside surface
+/// grows over the groove up to the chamfer, the walls it covers are gone, and no new face
+/// appears. `reach`: the chamfer's larger distance.
+///
+/// scx says where that applies and measures it (`scx_blend::fill_past_rim`: walls ruled along
+/// one direction, a floor and an outside surface each a plane or a cylinder holding the
+/// material), and this builds its plan as `scx_blend::FillPastRim` lists the steps: the groove
+/// filled, the box past the outside surface (cut back to any plane the floor meets past the
+/// chain's ends) joined on and the groove cut again as one column down to the floor, so each
+/// wall is one face from the floor up; then the chamfer, and what it adds inside the outside
+/// surface joined to the body. `Ok(None)` where it does not apply, or where the chamfer fails
+/// on the body with the walls carried on: the caller keeps scx's refusal. Where the chamfer
+/// builds there but a later step fails, [`KernelError::Failed`] naming that step and why. The
+/// result has no history: its faces come through several booleans, and a guessed history is
+/// never given. Its steps are checked as they are built whatever the evaluation checks.
+fn filled_past_rim(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
+    crate::validation::validating(crate::Validation::EachStep, || filled_past_rim_steps(body, picks, reach, blend)).0
+}
+
+/// The failure of a concave chamfer carried on past its walls' rims, at the step `what`, for
+/// `why`.
+fn filled_past_rim_failure((what, why): FailedStep) -> KernelError {
+    KernelError::Failed(format!(
+        "the chamfer fills past the rims of the walls beside its edges, and building it clipped at the outside surface failed {what}: {why}"
+    ))
+}
+
+/// [`filled_past_rim`]'s steps.
+fn filled_past_rim_steps(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2};
+    let Ok((picked, _)) = crate::scx::ops::blend::picked_edges(body, picks) else { return Ok(None) };
+    if picked.is_empty() {
+        return Ok(None);
+    }
+    let Ok(ids) = picked.iter().map(|&e| body.edge_id(e)).collect::<Result<Vec<_>>>() else { return Ok(None) };
+    let Ok(brep) = body.scx() else { return Ok(None) };
+    let plan = crate::scx::with_cx(|cx| {
+        let mut budget = cx.budget();
+        scx_blend::fill_past_rim(brep, &ids, scx_num::units::Length::from_mm(reach), &mut budget, cx.stop)
+    });
+    let Ok(plan) = plan else { return Ok(None) };
+    let failed = |what: &'static str| {
+        move |cause: KernelError| -> KernelError {
+            filled_past_rim_failure((what, without_fit_note(&cause.failed_words().unwrap_or_else(|| cause.to_string()))))
+        }
+    };
+    let nothing = |what: &'static str| filled_past_rim_failure((what, "it gave no body".to_owned()));
+    let bool_op = |what: &'static str, a: &Body, b: &Body, op: crate::BoolOp| -> Result<Body> {
+        crate::boolean(a, b, op).map_err(failed(what))?.ok_or_else(|| nothing(what))
+    };
+    let plane_of = |f: &scx_num::frame::Frame| Plane { origin: of_point(f.origin()), x: of_scx(*f.x()), y: of_scx(*f.y()) };
+    let solid = |what: &'static str, bound: &scx_blend::RimBound| -> Result<Body> {
+        match *bound {
+            scx_blend::RimBound::Prism { frame, half, from, to } => {
+                let square = Loop2::polygon(&[Vec2::new(-half, -half), Vec2::new(half, -half), Vec2::new(half, half), Vec2::new(-half, half)]);
+                let made = crate::build::extrude(&plane_of(&frame), &[Region2 { outer: square, holes: vec![] }], from, to).map_err(failed(what))?;
+                made.into_iter().next().ok_or_else(|| nothing(what))
+            }
+            scx_blend::RimBound::Cylinder { base, axis, radius, height } => {
+                crate::build::cylinder(of_point(base), of_scx(axis), radius, height).map_err(failed(what))
+            }
+            _ => Err(nothing(what)),
+        }
+    };
+    let what = "building the box the walls are carried on within";
+    let (lo, hi) = (plan.bounds.min(), plan.bounds.max());
+    let mut block = crate::box_solid(of_point(lo), of_point(hi)).map_err(failed(what))?;
+    for end in &plan.ends {
+        let behind = solid("building the solid behind a face the chain ends on", end)?;
+        block = bool_op("cutting the box back to a face the chain ends on", &block, &behind, crate::BoolOp::Intersect)?;
+    }
+    let inside = solid("building the solid inside the outside surface", &plan.inside)?;
+    let inside = bool_op("taking the solid inside the outside surface within the box", &inside, &block, crate::BoolOp::Intersect)?;
+    let outside = bool_op("taking what lies outside the outside surface within the box", &block, &inside, crate::BoolOp::Cut)?;
+    let what = "building the groove's column";
+    let profile = crate::route::planar::region2_of(&plan.profile).ok_or_else(|| nothing(what))?;
+    let column = crate::build::extrude(&plane_of(&plan.frame), &[profile], plan.levels[0], plan.levels[1]).map_err(failed(what))?;
+    let column = column.into_iter().next().ok_or_else(|| nothing(what))?;
+    // The groove filled and the box past the outside surface joined on, then the groove cut
+    // again in one piece: each wall is then one face from the floor up.
+    let below = solid("building the solid below the floor", &plan.below)?;
+    let groove = bool_op("cutting what lies below the floor from the groove's column", &column, &below, crate::BoolOp::Cut)?;
+    let filling = bool_op("taking the groove's column inside the outside surface", &column, &inside, crate::BoolOp::Intersect)?;
+    let filled = bool_op("filling the groove", body, &filling, crate::BoolOp::Union)?;
+    let collared = bool_op("joining the box past the outside surface to the body", &filled, &outside, crate::BoolOp::Union)?;
+    let carried = bool_op("cutting the groove again, carried on past the rims", &collared, &groove, crate::BoolOp::Cut)?;
+    // The chamfer failing with the walls carried on: carrying them on does not apply.
+    let Ok(chamfered) = blend(&carried) else { return Ok(None) };
+    let fill = bool_op("cutting the carried-on body from the chamfered one", &chamfered, &carried, crate::BoolOp::Cut)?;
+    let kept = bool_op("keeping what the chamfer adds inside the outside surface", &fill, &inside, crate::BoolOp::Intersect)?;
+    let joined = bool_op("joining what the chamfer adds to the body", body, &kept, crate::BoolOp::Union)?;
+    let joined = closed(body, joined).map_err(failed("checking that the result is closed"))?;
+    let what = "measuring the result";
+    let volume = |x: &Body| crate::measure(x).map(|m| m.volume);
+    if volume(&joined).map_err(failed(what))? > volume(body).map_err(failed(what))? {
+        Ok(Some(joined.without_history()))
+    } else {
+        Err(filled_past_rim_failure(("checking that the result adds material", "it adds none".to_owned())))
+    }
+}
+
 /// What a refusal of a setback too short for its corner says before the least that builds (in
 /// mm): scx certifies the corner's fill convex only from that setback on ([`fillet_setback`]).
 pub const SETBACK_AT_LEAST: &str = "the smallest setback that builds is ";
@@ -1302,8 +1406,15 @@ pub fn chamfer_carrying_face(body: &Body, edges: &[Vec3], distance: f64) -> Resu
     match (chamfer(body, edges, distance), edges) {
         // Just past the largest that fits, the kernel may fail the chamfer as an operation rather
         // than size it as too large; the error kinds say no more than that.
-        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), [pick]) => {
-            concave_overflow_round(body, *pick, distance, |carried| chamfer(carried, &[*pick], distance))?.ok_or(e)
+        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_))), _) => {
+            if let [pick] = edges
+                && let Some(b) = concave_overflow_round(body, *pick, distance, |carried| chamfer(carried, &[*pick], distance))?
+            {
+                return Ok(b);
+            }
+            // (#2695) a concave chamfer whose leg stands proud of the outside surface past the
+            // walls' rims, clipped there.
+            filled_past_rim(body, edges, distance, |carried| chamfer(carried, edges, distance))?.ok_or(e)
         }
         (plain, _) => plain,
     }
