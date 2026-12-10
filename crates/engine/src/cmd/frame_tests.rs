@@ -11327,6 +11327,21 @@ fn tubes_onto(beam: Value, plane: &str, lines: &[[[f64; 2]; 2]]) -> Session {
     s
 }
 
+/// The index of `Beam`'s flat face whose outward normal is `normal` and which lies `at` along it from the origin: the
+/// face a tube's end is fitted to, read off the beam the kernel built (its face numbers are the kernel's own).
+fn beam_face(s: &mut Session, normal: solidcraft_values::Vec3, at: f64) -> usize {
+    let world = s.world_state().unwrap();
+    let beam = world.bodies.iter().find(|b| b.name == "Beam").expect("the beam");
+    let faces: Vec<usize> = (0..beam.body.face_count())
+        .filter(|&f| match solidcraft_kernel::face_surface(&beam.body, f) {
+            Some(solidcraft_kernel::FaceSurface::Plane { normal: n, point }) => n.vec().dot(normal) > 1.0 - 1e-9 && (point.dot(normal) - at).abs() < 1e-6,
+            _ => false,
+        })
+        .collect();
+    assert_eq!(faces.len(), 1, "one face of the beam {normal:?} at {at}: {faces:?}");
+    faces[0]
+}
+
 /// The face names of the 40 tube `B` on line `l1` of the fourth feature ([`tubes_onto`]) fitted at its start to
 /// `Beam`'s face `k` and left as it was drawn otherwise: its 16 sides' and far end's own names, and the fitted end's.
 /// Building an end on and cutting it back gives each side a `#[…]` mark.
@@ -11373,7 +11388,10 @@ fn a_tube_square_to_an_earlier_i_beam_is_fitted_flat_on_its_web_as_before() {
     let b = measured(&mut s, "B");
     assert!(near3(b.2, [480.0, 2.25, -20.0]) && near3(b.3, [520.0, 400.0, 20.0]), "{b:?}");
     assert!(rel(b.1, tube_area() * (400.0 - 2.25)) < 1e-6, "{b:?}");
-    assert_eq!(built(&mut s).1["B"], plain_fitted_names(8));
+    // Test change: main named the web face (y 2.25) by solidcore's face number for it, 8; the face is read off the
+    // beam scx built, as the face whose outward normal is +y at y 2.25 (`beam_face`).
+    let web = beam_face(&mut s, solidcraft_values::Vec3::new(0.0, 1.0, 0.0), 2.25);
+    assert_eq!(built(&mut s).1["B"], plain_fitted_names(web));
 }
 
 #[test]
@@ -11386,14 +11404,16 @@ fn a_post_square_on_an_earlier_i_beams_flange_keeps_its_faces_names() {
     assert!(near3(b.2, [480.0, -20.0, 50.0]) && near3(b.3, [520.0, 20.0, 400.0]), "{b:?}");
     assert!(rel(b.1, tube_area() * 350.0) < 1e-6, "{b:?}");
     // Its faces' names as main gave them (measured there): the fit cuts the part below the flange into pieces of their
-    // own, which marks the sides it splits.
+    // own, which marks the sides it splits. Test change: main named the flange's top (z 50) by solidcore's face number
+    // for it, 12; the face is read off the beam scx built, as the face whose outward normal is +z at z 50.
+    let top = format!("corner_start:Beam:face:{}", beam_face(&mut s, solidcraft_values::Vec3::new(0.0, 0.0, 1.0), 50.0));
     assert_eq!(
         built(&mut s).1["B"],
         main_names(
             "F4",
-            "corner_start:Beam:face:12",
+            &top,
             &[
-                "corner_start:Beam:face:12",
+                &top,
                 "face:0#[{to},F4:l1:face:17]",
                 "face:1#[{to},F4:l1:face:17]",
                 "face:10#[{to},F4:l1:face:17]",
@@ -11489,15 +11509,18 @@ fn assert_box_tube_fit_as_on_main(s: &mut Session, feature: &str) {
     let b = measured(s, "B");
     let x = 500.0 - 20.0 * 40f64.to_radians().sin();
     assert!((b.2[1] - 12.5).abs() < 1e-6 && (b.2[0] - x).abs() < 1e-6, "B's end corner moved off (x {x}): {b:?}");
-    // Its volume and its faces' names as main built them (measured there, not worked out).
+    // Its volume and its faces' names as main built them (measured there, not worked out). Test change: main named the
+    // box tube's near side (y 12.5) by solidcore's face number for it, 4; the face is read off the tube scx built, as
+    // the face whose outward normal is +y at y 12.5.
     assert!(rel(b.1, 159_874.407_687_141_36) < 1e-9, "{b:?}");
+    let side = format!("corner_start:Beam:face:{}", beam_face(s, solidcraft_values::Vec3::new(0.0, 1.0, 0.0), 12.5));
     assert_eq!(
         built(s).1["B"],
         main_names(
             feature,
-            "corner_start:Beam:face:4",
+            &side,
             &[
-                "corner_start:Beam:face:4",
+                &side,
                 "face:0#[{to},F4:l1:face:1,F4:l1:face:17]",
                 "face:1",
                 "face:10",

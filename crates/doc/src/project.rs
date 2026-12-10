@@ -5948,87 +5948,140 @@ mod exact_loop_tests {
         }
     }
 
-    /// A STEP edge's curve need only pass within the edge's tolerance of its vertices. A box's
-    /// top edge made a straight cubic that starts 4e-3 mm off its vertex, tolerance 1e-2 mm (as
-    /// a sliver of an imported part had it): the top face's projection is read as a line from the
-    /// curve's own end, which is moved onto the vertex, and the outline closes.
-    #[test]
-    #[ignore = "scx gap: no way to build an scx body whose STEP edge curve stops short of its vertex; main's test edited a box's record by hand"]
-    fn a_curved_edge_read_as_a_line_off_its_vertex_still_closes_its_face() {
-        // Main's body, kept as it was until such a body can be built: it edits a B-rep record,
-        // which the record-free design has no counterpart for, so it is not compiled.
-        #[cfg(any())]
-        {
-            use solidcraft_kernel::api::record::brep as rec;
-            let solid = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10., 10., 10.)).unwrap();
-            let mut brep = solid.record().clone();
-            let point = |r: &rec::Brep, v: u32| {
-                let p = r.vertices[v as usize].point;
-                Vec3::new(p[0], p[1], p[2])
-            };
-            let e = (0..brep.edges.len())
-                .find(|e| {
-                    let edge = &brep.edges[*e];
-                    matches!(edge.curve, rec::Curve::Line { .. }) && edge.vertices.iter().all(|v| (point(&brep, *v).z - 10.).abs() < 1e-9)
-                })
-                .unwrap();
-            let [s, t] = brep.edges[e].vertices.map(|v| point(&brep, v));
-            let along = t - s;
-            let start = s + Vec3::new(-along.y, along.x, 0.).normalized().unwrap() * 4e-3;
-            let [a, b] = brep.edges[e].interval;
-            let edge = &mut brep.edges[e];
-            edge.curve = rec::Curve::Spline {
-                knots: vec![a, a, a, a, b, b, b, b],
-                points: (0..4).map(|k| start + (t - start) * (f64::from(k) / 3.)).map(|p| [p.x, p.y, p.z]).collect(),
-            };
-            edge.nurbs = None;
-            edge.tolerance = 1e-2;
-            let mut records = solidcraft_kernel::ImportRecords::new(
-                vec![solidcraft_kernel::RecordBody {
-                    name: "B".into(),
-                    path: Vec::new(),
-                    instance: None,
-                    color: None,
-                    paint: None,
-                    hidden: false,
-                    placement: None,
-                    face_origin: (0..brep.faces.len() as u64).collect(),
-                    brep: Some(brep),
-                    mesh: None,
-                    copy_of: None,
-                    sheet: false,
-                }],
-                Vec::new(),
-                Vec::new(),
-                String::new(),
-            );
-            records.native = true;
-            let body = solidcraft_kernel::records_import(&records).unwrap().bodies.remove(0).body;
-            let model = crate::ModelBody::new("B".into(), body, 1);
-            let mesh = model.mesh();
-            let top = (0..mesh.tri_face.iter().max().map_or(0, |f| f + 1))
-                .find(|f| {
-                    let mut tris = mesh.triangles.iter().zip(&mesh.tri_face).filter(|(_, tf)| **tf == *f).filter_map(|(t, _)| mesh.tri(t)).peekable();
-                    tris.peek().is_some() && tris.all(|tri| tri.iter().all(|p| (p.z - 10.).abs() < 1e-6))
-                })
-                .unwrap();
-            let mut state = crate::ModelState::default();
-            state.bodies.push(model);
-            let plane = Plane { origin: Vec3::new(0., 0., 10.), ..Plane::XY };
-            let resolved = resolve_face_indices(&state, &plane, LinkKind::Project, "B", &[top as usize], &Default::default(), None, false).unwrap();
-            let ends: Vec<Vec2> = resolved
-                .geom
+    /// A 10 mm cube written as STEP text by hand (AP214, mm, uncertainty 1e-6), every edge a
+    /// LINE trimmed by its vertices except the top edge from (0, 0, 10) to (10, 0, 10), which is
+    /// a straight cubic Bézier from `off` mm off its start vertex (towards +y, into the top face)
+    /// to its end vertex, as main's test made it.
+    fn cube_with_a_top_edge_off_its_vertex(off: f64) -> String {
+        let mut s = String::from(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','hand','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n",
+        );
+        let corners = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)];
+        let at = |c: (i32, i32, i32)| [10. * f64::from(c.0), 10. * f64::from(c.1), 10. * f64::from(c.2)];
+        let xyz = |p: [f64; 3]| format!("({:.17E},{:.17E},{:.17E})", p[0], p[1], p[2]);
+        for (i, c) in corners.iter().enumerate() {
+            s += &format!("#{}=CARTESIAN_POINT('',{});\n#{}=VERTEX_POINT('',#{});\n", 200 + i, xyz(at(*c)), 220 + i, 200 + i);
+        }
+        let edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)];
+        for (k, &(a, b)) in edges.iter().enumerate() {
+            let (p, q) = (corners[a], corners[b]);
+            if k == 4 {
+                // The top edge (0, 0, 10) to (10, 0, 10): its curve starts `off` along +y.
+                let (start, end) = ([0., off, 10.], at(q));
+                let cps: Vec<String> = (0..4)
+                    .map(|j| {
+                        let t = f64::from(j) / 3.;
+                        s += &format!("#{}=CARTESIAN_POINT('',{});\n", 1000 + j, xyz([0, 1, 2].map(|i| start[i] + t * (end[i] - start[i]))));
+                        format!("#{}", 1000 + j)
+                    })
+                    .collect();
+                s += &format!(
+                    "#{}=B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.PIECEWISE_BEZIER_KNOTS.);\n",
+                    300 + k,
+                    cps.join(",")
+                );
+            } else {
+                let d = (q.0 - p.0, q.1 - p.1, q.2 - p.2);
+                s += &format!("#{}=DIRECTION('',({}.,{}.,{}.));\n#{}=VECTOR('',#{},1.);\n", 340 + 2 * k, d.0, d.1, d.2, 341 + 2 * k, 340 + 2 * k);
+                s += &format!("#{}=LINE('',#{},#{});\n", 300 + k, 200 + a, 341 + 2 * k);
+            }
+            s += &format!("#{}=EDGE_CURVE('',#{},#{},#{},.T.);\n", 320 + k, 220 + a, 220 + b, 300 + k);
+        }
+        // Loops counter-clockwise seen from outside, and each face's plane.
+        let faces: [(&[(usize, bool)], (i32, i32, i32), (i32, i32, i32)); 6] = [
+            (&[(3, false), (2, false), (1, false), (0, false)], (0, 0, 0), (0, 0, -1)),
+            (&[(4, true), (5, true), (6, true), (7, true)], (0, 0, 1), (0, 0, 1)),
+            (&[(0, true), (9, true), (4, false), (8, false)], (0, 0, 0), (0, -1, 0)),
+            (&[(1, true), (10, true), (5, false), (9, false)], (1, 0, 0), (1, 0, 0)),
+            (&[(2, true), (11, true), (6, false), (10, false)], (1, 1, 0), (0, 1, 0)),
+            (&[(3, true), (8, true), (7, false), (11, false)], (0, 1, 0), (-1, 0, 0)),
+        ];
+        let mut face_ids = Vec::new();
+        for (f, (lp, o, n)) in faces.iter().enumerate() {
+            let base = 400 + f * 20;
+            let oes: Vec<String> = lp
                 .iter()
-                .flat_map(|g| match g {
-                    LinkGeom::Line(a, b) | LinkGeom::Arc { a, b, .. } => vec![*a, *b],
-                    LinkGeom::Spline { pts, .. } => vec![pts[0], pts[pts.len() - 1]],
-                    other => panic!("unexpected piece {other:?}"),
+                .enumerate()
+                .map(|(j, (e, fwd))| {
+                    s += &format!("#{}=ORIENTED_EDGE('',*,*,#{},{});\n", base + j, 320 + e, if *fwd { ".T." } else { ".F." });
+                    format!("#{}", base + j)
                 })
                 .collect();
-            assert_eq!(resolved.geom.len(), 4, "{:?}", resolved.geom);
-            for p in &ends {
-                assert_eq!(ends.iter().filter(|q| q.dist(*p) < 1e-9).count(), 2, "{p:?} is an open end of {:?}", resolved.geom);
-            }
+            s += &format!("#{}=EDGE_LOOP('',({}));\n#{}=FACE_OUTER_BOUND('',#{},.T.);\n", base + 5, oes.join(","), base + 6, base + 5);
+            s += &format!("#{}=CARTESIAN_POINT('',{});\n#{}=DIRECTION('',({}.,{}.,{}.));\n", base + 7, xyz(at(*o)), base + 8, n.0, n.1, n.2);
+            s += &format!("#{}=AXIS2_PLACEMENT_3D('',#{},#{},$);\n#{}=PLANE('',#{});\n", base + 9, base + 7, base + 8, base + 10, base + 9);
+            s += &format!("#{}=ADVANCED_FACE('',(#{}),#{},.T.);\n", base + 11, base + 6, base + 10);
+            face_ids.push(format!("#{}", base + 11));
+        }
+        s += &format!("#100=CLOSED_SHELL('',({}));\n#101=MANIFOLD_SOLID_BREP('B',#100);\n", face_ids.join(","));
+        s += "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#101),#20);\n";
+        s += "#20=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#21))GLOBAL_UNIT_ASSIGNED_CONTEXT((#22,#23))REPRESENTATION_CONTEXT('',''));\n";
+        s += "#21=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-6),#22,'','');\n";
+        s += "#22=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n#23=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n";
+        s += "ENDSEC;\nEND-ISO-10303-21;\n";
+        s
+    }
+
+    /// A STEP edge's curve need only pass within the edge's tolerance of its vertices. A box's
+    /// top edge made a straight cubic that starts 4e-3 mm off its vertex (as a sliver of an
+    /// imported part had it): the top face's projection is read as a line from the curve's own
+    /// end, which is moved onto the vertex, and the outline closes.
+    ///
+    /// Test change: main edited a box's record by hand (the edge's curve, and its tolerance set to
+    /// 1e-2 mm) and read it through `records_import`. Here the same cube is written as STEP text
+    /// (`cube_with_a_top_edge_off_its_vertex`) and imported, so the edge's tolerance is the one
+    /// the reader gives it for the gap. The test first checks the import kept what it is about:
+    /// the edge's curve is the cubic, not a line, its end nearest the start vertex (0, 0, 10) is
+    /// 4e-3 mm from it (within 1e-6: the reader may trim the curve to its nearest point, which
+    /// for this curve is 1.6e-6 mm along it), and the edge's tolerance covers that gap. The
+    /// outline's checks are main's: four pieces, every end shared by exactly two of them.
+    #[test]
+    fn a_curved_edge_read_as_a_line_off_its_vertex_still_closes_its_face() {
+        let off = 4e-3;
+        let import = solidcraft_kernel::step_import(&cube_with_a_top_edge_off_its_vertex(off)).unwrap();
+        assert_eq!(import.bodies.len(), 1, "{:?}", import.warnings);
+        assert!(import.bodies[0].closed, "{:?}", import.warnings);
+        let body = import.bodies.into_iter().next().unwrap().body;
+        {
+            let view = body.view().unwrap();
+            let on_top = |e: usize| view.ends(e).unwrap().iter().all(|v| (view.point(*v).unwrap().z - 10.).abs() < 1e-9);
+            let curved: Vec<usize> = (0..view.edge_count()).filter(|&e| !view.is_line(e) && on_top(e)).collect();
+            assert_eq!(curved.len(), 1, "the one curved top edge: {curved:?}");
+            let e = curved[0];
+            let (curve, [a, b]) = view.edge_curve(e).unwrap();
+            let ends = [a, b].map(|t| solidcraft_kernel::curves::curve_point(curve, t).unwrap());
+            let start = Vec3::new(0., 0., 10.);
+            let gap = ends.iter().map(|p| p.dist(start)).fold(f64::INFINITY, f64::min);
+            assert!((gap - off).abs() < 1e-6, "the curve's end is {gap} mm from its vertex");
+            let tolerance = body.edge_tolerance(e).unwrap();
+            // The reader measures the gap itself to set the tolerance: the two readings of the one
+            // distance differ in their last digits (4e-11 here), far below what is checked.
+            assert!(tolerance >= gap - 1e-9, "the edge's tolerance {tolerance} covers the gap {gap}");
+        }
+        let model = crate::ModelBody::new("B".into(), body, 1);
+        let mesh = model.mesh();
+        let top = (0..mesh.tri_face.iter().max().map_or(0, |f| f + 1))
+            .find(|f| {
+                let mut tris = mesh.triangles.iter().zip(&mesh.tri_face).filter(|(_, tf)| **tf == *f).filter_map(|(t, _)| mesh.tri(t)).peekable();
+                tris.peek().is_some() && tris.all(|tri| tri.iter().all(|p| (p.z - 10.).abs() < 1e-6))
+            })
+            .unwrap();
+        let mut state = crate::ModelState::default();
+        state.bodies.push(model);
+        let plane = Plane { origin: Vec3::new(0., 0., 10.), ..Plane::XY };
+        let resolved = resolve_face_indices(&state, &plane, LinkKind::Project, "B", &[top as usize], &Default::default(), None, false).unwrap();
+        let ends: Vec<Vec2> = resolved
+            .geom
+            .iter()
+            .flat_map(|g| match g {
+                LinkGeom::Line(a, b) | LinkGeom::Arc { a, b, .. } => vec![*a, *b],
+                LinkGeom::Spline { pts, .. } => vec![pts[0], pts[pts.len() - 1]],
+                other => panic!("unexpected piece {other:?}"),
+            })
+            .collect();
+        assert_eq!(resolved.geom.len(), 4, "{:?}", resolved.geom);
+        for p in &ends {
+            assert_eq!(ends.iter().filter(|q| q.dist(*p) < 1e-9).count(), 2, "{p:?} is an open end of {:?}", resolved.geom);
         }
     }
 
