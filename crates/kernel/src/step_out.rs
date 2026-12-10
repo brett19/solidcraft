@@ -196,6 +196,25 @@ fn strip_suffix<'a>(mut name: &'a str, suffix: &str) -> &'a str {
     name
 }
 
+/// [`step_export_bodies_with_face_names`] with AP242 semantic PMI on the faces and edges written.
+/// PMI that is not empty is refused, with nothing written: scx-step writes no PMI entities
+/// ([`crate::scx::gaps::Gap::StepPmi`]).
+pub fn step_export_bodies_with_pmi(
+    bodies: &[ExportBody],
+    header: &StepHeader,
+    face_name: impl Fn(usize, usize) -> String,
+    pmi: &crate::step_pmi::StepPmi,
+) -> Result<StepExport> {
+    if !pmi.is_empty() {
+        return Err(crate::scx::gaps::unported(
+            crate::scx::gaps::Gap::StepPmi,
+            "AP242 semantic PMI (datums, geometric tolerances, dimensions) in a STEP export",
+        )
+        .into());
+    }
+    step_export_bodies_with_face_names(bodies, header, face_name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,23 +413,4 @@ mod tests {
             assert!((vol - expected).abs() < 1e-3, "{label}: got volume {vol}, expected {expected}");
         }
     }
-}
-
-/// [`step_export_bodies_with_face_names`] with AP242 semantic PMI on the faces and edges written.
-/// PMI that is not empty is refused, with nothing written: scx-step writes no PMI entities
-/// ([`crate::scx::gaps::Gap::StepPmi`]).
-pub fn step_export_bodies_with_pmi(
-    bodies: &[ExportBody],
-    header: &StepHeader,
-    face_name: impl Fn(usize, usize) -> String,
-    pmi: &crate::step_pmi::StepPmi,
-) -> Result<StepExport> {
-    if !pmi.is_empty() {
-        return Err(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::StepPmi,
-            "AP242 semantic PMI (datums, geometric tolerances, dimensions) in a STEP export",
-        )
-        .into());
-    }
-    step_export_bodies_with_face_names(bodies, header, face_name)
 }

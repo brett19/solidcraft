@@ -518,7 +518,7 @@ fn plane_face_section(
 /// Where the edges of `f` cross `section`.
 fn plane_cuts(f: scx_brep::Face<'_>, section: &scx_surface::Plane, res: Resolution) -> Result<Vec<Point3>> {
     let frame = section.frame();
-    let target = XSurface::Plane(section.clone());
+    let target = XSurface::Plane(*section);
     let mut seen = Vec::new();
     let mut cuts = Vec::new();
     let stop = crate::scx::call_stop();

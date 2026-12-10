@@ -563,7 +563,7 @@ fn the_halves_of_a_split_coil_measure_as_the_whole() {
     assert!((whole - analytic).abs() < 3e-3 * analytic, "coil {whole} vs {analytic}");
     // The halves are held to the closed form itself: the whole coil's one wall is meshed
     // within 3e-3 of it, which made the whole a looser yardstick than the truth.
-    let halves = volume(&upper) + volume(&lower);
+    let halves = volume(upper) + volume(lower);
     assert!((halves - analytic).abs() < 1e-3 * analytic, "halves {halves} vs {analytic} (the whole measures {whole})");
 }
 

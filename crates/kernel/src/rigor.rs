@@ -183,6 +183,14 @@ impl crate::Body {
     }
 }
 
+/// `body` with its blend faces unchecked when this thread is [`Rigor::Fast`]. On scx every face
+/// is proved as it is built at every rigor (the module docs), so none is unchecked: `body` comes
+/// back as it is.
+#[must_use]
+pub fn with_fast_blend_faces(body: crate::Body) -> crate::Body {
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,12 +239,4 @@ mod tests {
         let (a, b) = (volume(&proved), volume(&fast));
         assert!((a - b).abs() < 1e-6 * a, "the same round: {a} vs {b}");
     }
-}
-
-/// `body` with its blend faces unchecked when this thread is [`Rigor::Fast`]. On scx every face
-/// is proved as it is built at every rigor (the module docs), so none is unchecked: `body` comes
-/// back as it is.
-#[must_use]
-pub fn with_fast_blend_faces(body: crate::Body) -> crate::Body {
-    body
 }

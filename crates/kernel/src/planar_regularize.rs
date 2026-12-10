@@ -102,7 +102,7 @@ impl Body {
                 return Ok(None);
             }
             let (out, changes) = draft.finish(&doc).map_err(|e| failed(format!("{e:?}")))?;
-            let made = crate::scx::made(out, &changes, &[held]).map_err(|e| failed(e))?;
+            let made = crate::scx::made(out, &changes, &[held]).map_err(failed)?;
             let body = Body::held(made);
             let h = match body.kernel_history(Some(&[&self])) {
                 Some(Ok(h)) => h,

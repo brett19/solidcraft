@@ -216,8 +216,6 @@ mod tests {
             .filter(|p| b.nearest_edge(Vec3::new(p.x, p.y, p.z), 1e-6).unwrap().is_some_and(|(_, d)| d < 1e-6))
             .count()
     }
-    /// How many faces use each edge of a body.
-
     /// A straight edge (a box's top front edge, 10 long) with a strip 4 wide in every mode: a
     /// 10 × 4 plane each time, leaving the edge the way the mode says.
     #[test]
@@ -376,13 +374,6 @@ mod tests {
             assert!((bb.min.y + 17.0).abs() < 1e-6 && (bb.max.y + 14.0).abs() < 1e-6, "{r:?}: {bb:?}");
         }
     }
-
-    /// Off a doubly curved face (a saddle patch over a cup's rim) its normal turns along a
-    /// straight edge: the strip is ruled to a far curve of its own, from corner to corner, which
-    /// its handles move. Lifting every handle (the far curve's interior control points) 1 mm in z
-    /// gives the far curve those control points and the same corners, so it rises by
-    /// 1 − R₀ − Rₙ (its end basis functions) inside and not at all at the corners; the strip built
-    /// with them has that curve for its far edge, away from where the default strip's runs.
 
     /// Off a doubly curved face (a saddle patch over a cup's rim) its normal turns along a
     /// straight edge: the strip is ruled to a far curve of its own, whose interior control points

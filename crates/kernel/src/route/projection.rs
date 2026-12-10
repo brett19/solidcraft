@@ -421,8 +421,8 @@ pub fn plane_silhouettes(
         let mut exact = Vec::new();
         if decided && deviation == 0.0 {
             let curve = match &s.curve {
-                scx_hlr::SilhouetteCurve::Line(l) => Some(Curve::Line(l.clone())),
-                scx_hlr::SilhouetteCurve::Circle(c) => Some(Curve::Circle(c.clone())),
+                scx_hlr::SilhouetteCurve::Line(l) => Some(Curve::Line(*l)),
+                scx_hlr::SilhouetteCurve::Circle(c) => Some(Curve::Circle(*c)),
                 _ => None,
             };
             if let Some(curve) = curve {

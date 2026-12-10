@@ -2934,7 +2934,7 @@ mod tests {
         let carried = crate::test_repro::active(case, || {
             concave_overflow_round(&body, BOSS_EDGE, 5.0, |c| crate::scx::ops::blend::fillet_g2(c, &[BOSS_EDGE], 5.0))
         });
-        crate::test_repro::note(case, &format!("carried-on G2 5: {:?}", carried.as_ref().map(|b| b.as_ref().map(|b| added(b)))));
+        crate::test_repro::note(case, &format!("carried-on G2 5: {:?}", carried.as_ref().map(|b| b.as_ref().map(&added))));
         let carried = carried.unwrap().unwrap();
         assert!((added(&carried) - plain).abs() < 1e-6, "G2: carried on {}, plain {plain}", added(&carried));
         // 7, 8 and 8.5 build carried on, on Linux and Windows alike (9 builds on Windows only: a

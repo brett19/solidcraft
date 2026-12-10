@@ -717,7 +717,7 @@ impl Reading {
             let mut names = Vec::new();
             let mut guard = 0;
             while let Some(inst) = products.instances.get(i) {
-                names.push(products.parts.get(inst.part).map(|p| part_name(p)).unwrap_or_default());
+                names.push(products.parts.get(inst.part).map(part_name).unwrap_or_default());
                 guard += 1;
                 match inst.parent {
                     Some(p) if guard <= MAX_ASSEMBLY_DEPTH * 4 => i = p,
@@ -869,16 +869,15 @@ impl Reading {
             if parent >= i {
                 continue;
             }
-            if let Some(node) = slots_of.get_mut(i).and_then(Option::take) {
-                if let Some(Some(p)) = slots_of.get_mut(parent) {
+            if let Some(node) = slots_of.get_mut(i).and_then(Option::take)
+                && let Some(Some(p)) = slots_of.get_mut(parent) {
                     p.children.insert(0, node);
                 }
-            }
         }
         let mut tree: Vec<StepNode> =
             slots_of.into_iter().zip(&parents).filter(|(_, p)| p.is_none()).filter_map(|(n, _)| n).collect();
         tree.push(loose);
-        tree.retain_mut(|n| prune(n));
+        tree.retain_mut(prune);
         // What the file as a whole says.
         let duplicates: Vec<u64> =
             self.parse_warnings.iter().filter_map(|w| if let scx_p21::Warning::DuplicateId { id } = w { Some(*id) } else { None }).collect();

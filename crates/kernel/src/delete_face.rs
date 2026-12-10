@@ -296,7 +296,7 @@ mod tests {
         let boss = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 8.0).unwrap();
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         let rounded = fillet(&bossed, &[Vec3::new(25.0, 15.0, 5.0)], 1.0).unwrap();
-        let record = (&rounded).clone();
+        let record = rounded.clone();
         let round: Vec<usize> = (0..record.face_count())
             .filter(|&f| {
                 !matches!(crate::offset::surf_of(&record, f), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
@@ -505,7 +505,7 @@ mod tests {
         let b = box_solid(Vec3::ZERO, Vec3::new(25.0, 25.0, 10.0)).unwrap();
         let picks = [Vec3::new(12.5, 0.0, 0.0), Vec3::new(25.0, 12.5, 0.0), Vec3::new(12.5, 25.0, 0.0), Vec3::new(0.0, 12.5, 0.0)];
         let rounded = fillet(&b, &picks, 2.0).unwrap();
-        let record = (&rounded).clone();
+        let record = rounded.clone();
         let rounds: Vec<usize> =
             (0..record.face_count()).filter(|i| !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. }))).collect();
         assert_eq!(rounds.len(), 4);
@@ -1002,7 +1002,7 @@ mod tests {
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         let sharp = 0.006 + 0.0002 * std::f64::consts::PI;
         let rounded = fillet(&bossed, &[Vec3::new(0.25, 0.15, 0.05)], 0.01).unwrap();
-        let record = (&rounded).clone();
+        let record = rounded.clone();
         let round: Vec<usize> = (0..record.face_count())
             .filter(|i| {
                 !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
@@ -1028,7 +1028,7 @@ mod tests {
         let holed = boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap();
         let plain = holed.volume_at(1e-3).unwrap();
         let chamfered = chamfer(&holed, &[Vec3::new(23.0, 15.0, 5.0)], 1.0).unwrap();
-        let record = (&chamfered).clone();
+        let record = chamfered.clone();
         let cone: Vec<usize> =
             (0..record.face_count()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Cone { .. }))).collect();
         assert_eq!(cone.len(), 1, "{cone:?}");
@@ -1322,7 +1322,7 @@ mod tests {
         let cutter =
             crate::revolve(&plane, &[Region2 { outer: outline, holes: vec![] }], Vec2::ZERO, Vec2::Y, std::f64::consts::TAU).unwrap().pop().unwrap();
         let rounded = boolean(&post, &cutter, BoolOp::Cut).unwrap().unwrap();
-        let record = (&rounded).clone();
+        let record = rounded.clone();
         let round: Vec<usize> =
             (0..record.face_count()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Torus { .. }))).collect();
         assert_eq!(round.len(), 1, "{round:?}");
@@ -1339,7 +1339,7 @@ mod tests {
             let end = cylinder(Vec3::new(x, 15.0, 5.0), Vec3::Z, 5.0, 5.0).unwrap();
             part = boolean(&part, &end, BoolOp::Union).unwrap().unwrap();
         }
-        let record = (&part).clone();
+        let record = part.clone();
         let side: Vec<usize> = (0..record.face_count())
             .filter(|&f| matches!(crate::offset::surf_of(&record, f), Some(crate::offset::Surf::Plane { n, d }) if n.y.abs() > 0.99 && (d.abs() - 10.0).abs() < 1e-9))
             .collect();
@@ -1415,7 +1415,7 @@ mod tests {
         let holed = boolean(&rod, &pin, BoolOp::Cut).unwrap().unwrap();
         let x = (100.0f64 - 4.0).sqrt();
         let chamfered = chamfer(&holed, &[Vec3::new(x, 2.0, 20.0)], 0.5).unwrap();
-        let record = (&chamfered).clone();
+        let record = chamfered.clone();
         let new: Vec<usize> = (0..chamfered.face_count())
             .filter(|i| {
                 !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
@@ -1490,7 +1490,7 @@ mod tests {
         let shaft = cylinder(Vec3::ZERO, Vec3::Z, r, r).unwrap();
         let cut = box_solid(Vec3::new(x, -1.1 * r, -1.0), Vec3::new(1.1 * r, 1.1 * r, r + 1.0)).unwrap();
         let flatted = boolean(&shaft, &cut, BoolOp::Cut).unwrap().unwrap();
-        let record = (&flatted).clone();
+        let record = flatted.clone();
         let flat: Vec<usize> = (0..record.face_count())
             .filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { n, .. }) if n.x.abs() > 0.5))
             .collect();
@@ -1587,7 +1587,7 @@ mod tests {
         // The upper half's flat goes deeper, to x = 6: its rulings stand at (6, ±8), the lower's at (8, ±6).
         let high = box_solid(Vec3::new(6.0, -11.0, 20.0), Vec3::new(13.0, 11.0, 41.0)).unwrap();
         let both = boolean(&split, &high, BoolOp::Cut).unwrap().unwrap();
-        let record = (&both).clone();
+        let record = both.clone();
         let surf = |i: usize| crate::offset::surf_of(&record, i);
         let halves = (0..record.face_count()).filter(|i| matches!(surf(*i), Some(crate::offset::Surf::Cylinder { .. }))).count();
         assert_eq!(halves, 2, "one face for each half of the shaft");
@@ -1629,7 +1629,7 @@ mod tests {
         ])
         .unwrap();
         let cut = boolean(&notched, &chunk, BoolOp::Cut).unwrap().unwrap();
-        let record = (&cut).clone();
+        let record = cut.clone();
         let across: Vec<usize> = (0..record.face_count())
             .filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { n, .. }) if n.y.abs() > 0.5))
             .collect();
@@ -1794,14 +1794,14 @@ mod tests {
         let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
         let drill = cylinder(Vec3::new(30.0, 20.0, 5.0), Vec3::Z, 3.0, 6.0).unwrap();
         let holed = boolean(&plate, &drill, BoolOp::Cut).unwrap().unwrap();
-        let rec = (&holed).clone();
+        let rec = holed.clone();
         let wall = holed.nearest_face(Vec3::new(33.0, 20.0, 7.0)).unwrap().1;
         let floor = holed.nearest_face(Vec3::new(30.0, 20.0, 5.0)).unwrap().1;
         assert_eq!(enclosed_faces(&rec, &BTreeSet::from([wall])), vec![floor]);
 
         let notch = box_solid(Vec3::new(50.0, 15.0, 5.0), Vec3::new(61.0, 25.0, 11.0)).unwrap();
         let notched = boolean(&plate, &notch, BoolOp::Cut).unwrap().unwrap();
-        let rec = (&notched).clone();
+        let rec = notched.clone();
         let walls: BTreeSet<usize> = [Vec3::new(55.0, 15.0, 7.0), Vec3::new(55.0, 25.0, 7.0), Vec3::new(50.0, 20.0, 7.0)]
             .iter()
             .map(|p| notched.nearest_face(*p).unwrap().1)
@@ -1838,7 +1838,7 @@ mod tests {
         let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
         for edge in [Vec3::new(25.0, 15.0, 5.0), Vec3::new(25.0, 15.0, 13.0)] {
             let rounded = fillet(&bossed, &[edge], 1.0).unwrap();
-            let record = (&rounded).clone();
+            let record = rounded.clone();
             let round: Vec<usize> = (0..record.face_count())
                 .filter(|i| {
                     !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }))
@@ -1851,7 +1851,7 @@ mod tests {
         let b = box_solid(Vec3::ZERO, Vec3::new(25.0, 25.0, 10.0)).unwrap();
         let picks = [Vec3::new(12.5, 0.0, 0.0), Vec3::new(25.0, 12.5, 0.0), Vec3::new(12.5, 25.0, 0.0), Vec3::new(0.0, 12.5, 0.0)];
         let rounded = fillet(&b, &picks, 2.0).unwrap();
-        let record = (&rounded).clone();
+        let record = rounded.clone();
         let rounds: Vec<usize> =
             (0..record.face_count()).filter(|i| !matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Plane { .. }))).collect();
         same(&rounded, &rounds);

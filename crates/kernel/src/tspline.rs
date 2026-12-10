@@ -60,7 +60,7 @@ fn scx_surface(surface: &NurbsSurface) -> Result<scx_nurbs_surface::NurbsSurface
 /// [`fitted_nurbs_sheet`].
 pub fn nurbs_sheet(surface: &NurbsSurface) -> Result<Body> {
     let surface = scx_surface(&surface.clamped().map_err(spline_err)?)?;
-    let made = crate::scx::with_cx(|cx| scx_make::nurbs_sheet(surface, None, cx)).map_err(|e| fail(e))?;
+    let made = crate::scx::with_cx(|cx| scx_make::nurbs_sheet(surface, None, cx)).map_err(fail)?;
     Ok(Body::of_scx(ScxBody::hold(made.body)))
 }
 
@@ -158,8 +158,8 @@ pub fn nurbs_region_sheet(surface: &NurbsSurface, boundaries: &[Vec<[f64; 2]>]) 
     let holes = rest.iter().map(wire).collect::<Result<Vec<_>>>()?;
     let surface = scx_surface(surface)?;
     let made = crate::scx::with_cx(|cx| {
-        let region = scx_planar::Region::new(outer, holes, cx.doc.resolution()).map_err(|e| fail(e))?;
-        scx_make::nurbs_sheet(surface, Some(&scx_make::Bound::Region(region)), cx).map_err(|e| fail(e))
+        let region = scx_planar::Region::new(outer, holes, cx.doc.resolution()).map_err(fail)?;
+        scx_make::nurbs_sheet(surface, Some(&scx_make::Bound::Region(region)), cx).map_err(fail)
     })?;
     Ok(Body::of_scx(ScxBody::hold(made.body)))
 }
