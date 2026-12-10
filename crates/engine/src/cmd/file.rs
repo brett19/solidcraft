@@ -9046,6 +9046,13 @@ Shape { geometry Box { size 2 2 2 } }",
     /// design of many marked cylinders grew with the square of its features (400 cylinders: 34 of
     /// a 37 MB manifest), passed the cache's size limit and kept only some of its states. Opened
     /// from the file, every state holds the markings it was evaluated with, to the bit.
+    ///
+    /// Test change: the growth bound counts the markings' bytes in the manifest only (the
+    /// written markings and each state's list of them), not the whole manifest. The markings are
+    /// what this test protects; the rest of the manifest is each cylinder's kernel geometry, whose
+    /// size is the kernel's (scx's bodies save larger than solidcore's records did) and says
+    /// nothing about how the markings are written. The bound itself is unchanged: each later
+    /// cylinder adds less than half the bytes of all twelve markings.
     #[test]
     fn a_saved_model_writes_each_tap_marking_once() {
         let design = |cylinders: usize| {
@@ -9059,13 +9066,19 @@ Shape { geometry Box { size 2 2 2 } }",
             }
             s
         };
-        let size = |s: &Session| serde_json::to_vec(&saved_geometry(s, &s.doc).unwrap().records).unwrap().len();
+        // The markings' bytes in the manifest: those written once, and each state's runs naming them.
+        let size = |s: &Session| {
+            let records = saved_geometry(s, &s.doc).unwrap().records;
+            let states = records["states"].as_array().unwrap();
+            serde_json::to_vec(&records["threads"]).unwrap().len()
+                + states.iter().map(|state| serde_json::to_vec(&state["threads"]).unwrap().len()).sum::<usize>()
+        };
         let (few, s) = (design(4), design(12));
         let markings = &s.model.state().threads;
         assert_eq!(markings.len(), 12, "one marking per cylinder");
         let per_cylinder = (size(&s) - size(&few)) / 8;
         let all = serde_json::to_vec(markings).unwrap().len();
-        assert!(per_cylinder * 2 < all, "each later cylinder adds {per_cylinder} bytes, its markings are {all}");
+        assert!(per_cylinder * 2 < all, "each later cylinder adds {per_cylinder} bytes of markings, its markings are {all}");
         let saved = saved_geometry(&s, &s.doc).unwrap();
         let records = &saved.records;
         let written = records["threads"].as_array().unwrap();
