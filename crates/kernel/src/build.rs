@@ -84,7 +84,7 @@ pub fn extrude_whole_sides(plane: &Plane, regions: &[Region2], start: f64, end: 
 }
 
 /// The degree of a free-form segment (a conic or a Bézier), none for a line or an arc.
-fn free_form_degree(s: &Seg2) -> Option<u8> {
+pub(crate) fn free_form_degree(s: &Seg2) -> Option<u8> {
     match *s {
         Seg2::Conic { .. } => Some(2),
         Seg2::Cubic { .. } => Some(3),
@@ -140,25 +140,31 @@ pub(crate) fn extrusion_plans<'a, T>(
             let Some(one_curve) = one_curve else {
                 return each(plan(crate::sweeps::region_pieces(&pieces, &pieces)));
             };
-            // Pieces of one curve: free-form segments of one degree that the caller says are one
-            // curve. Each loop starts where such a run starts, so no run wraps round its end.
-            let joins = |s: &Seg2, t: &Seg2| free_form_degree(s).is_some_and(|d| free_form_degree(t) == Some(d)) && one_curve(s, t);
-            let numbered = pieces.map_loops(|l| l.merged_lines(continues_straight).starting_a_run(joins));
-            let mut swept = crate::sweeps::region_pieces(&numbered, &pieces);
-            let mut k = 0;
-            for l in numbered.loops() {
-                for i in 1..l.lp.segs.len() {
-                    if let (Some(s), Some(t)) = (l.lp.segs.get(i - 1), l.lp.segs.get(i))
-                        && let Some(x) = swept.get_mut(k + i)
-                    {
-                        x.joins_previous = joins(s, t);
-                    }
-                }
-                k += l.lp.segs.len();
-            }
-            each(plan(swept))
+            each(plan(whole_side_pieces(&pieces, one_curve)))
         })
         .collect()
+}
+
+/// The pieces of `drawn` with whole sides: each run of lines that carry on one another in a
+/// straight line joined into one line, and each run of free-form segments of one degree that
+/// `one_curve` says are pieces of one curve marked [`crate::sweeps::Piece::joins_previous`].
+/// Each loop starts where such a run starts, so no run wraps round its end.
+fn whole_side_pieces(drawn: &NumberedRegion, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Vec<crate::sweeps::Piece> {
+    let joins = |s: &Seg2, t: &Seg2| free_form_degree(s).is_some_and(|d| free_form_degree(t) == Some(d)) && one_curve(s, t);
+    let numbered = drawn.map_loops(|l| l.merged_lines(continues_straight).starting_a_run(joins));
+    let mut swept = crate::sweeps::region_pieces(&numbered, drawn);
+    let mut k = 0;
+    for l in numbered.loops() {
+        for i in 1..l.lp.segs.len() {
+            if let (Some(s), Some(t)) = (l.lp.segs.get(i - 1), l.lp.segs.get(i))
+                && let Some(x) = swept.get_mut(k + i)
+            {
+                x.joins_previous = joins(s, t);
+            }
+        }
+        k += l.lp.segs.len();
+    }
+    swept
 }
 
 /// `t` carries on from `s` in the same straight line: the turn at their meeting point is within
@@ -1740,9 +1746,9 @@ fn swept_with(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::Sw
 
 /// [`sweep_with`] with each run of lines that carry on one another in a straight line one wall,
 /// and each run of free-form segments that `one_curve` says are pieces of one curve swept as that
-/// curve into one wall, as [`extrude_whole_sides`] makes an extrusion's sides. The lines are
-/// joined in the profile; a run of one free-form curve is refused as unported, since scx has no
-/// joined sweep ([`crate::scx::gaps::Gap::SweepJoined`]).
+/// curve into one wall (`scx_make::sweep_joined`), as [`extrude_whole_sides`] makes an
+/// extrusion's sides. A twist, an end scale, guide rails or an orientation direction sweep a wall
+/// per segment of a run, as scx's joined sweep does under laws or rails.
 pub fn sweep_whole_sides(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::SweepControl, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "sweep_whole_sides");
     ctl.check()?;
@@ -1753,20 +1759,7 @@ pub fn sweep_whole_sides(plane: &Plane, region: &Region2, path: &[PathSeg], ctl:
     if path.iter().any(|s| s.tangents().is_none()) {
         return Err(KernelError::Invalid("a path segment has no direction".into()));
     }
-    let drawn = oriented(region)?;
-    let merged = drawn.map_loops(|l| l.merged_lines(continues_straight));
-    let joins = |s: &Seg2, t: &Seg2| free_form_degree(s).is_some_and(|d| free_form_degree(t) == Some(d)) && one_curve(s, t);
-    let runs = merged.loops().any(|l| {
-        let n = l.lp.segs.len();
-        n > 1 && (0..n).any(|i| matches!((l.lp.segs.get((i + n - 1) % n), l.lp.segs.get(i)), (Some(s), Some(t)) if joins(s, t)))
-    });
-    if runs {
-        return Err(crate::route::unported(
-            crate::scx::gaps::Gap::SweepJoined,
-            "a sweep's wall over the spans of one curve (scx_make has no joined sweep)",
-        ));
-    }
-    let pieces = crate::sweeps::region_pieces(&merged, &drawn);
+    let pieces = whole_side_pieces(&oriented(region)?, one_curve);
     match ctl.orientation {
         _ if ctl.varies() => crate::sweeps::sweep_pieces_controlled(plane, &pieces, path, ctl),
         crate::SweepOrientation::Perpendicular => crate::sweeps::sweep(plane, &pieces, path, false),

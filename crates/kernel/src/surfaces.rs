@@ -1100,6 +1100,13 @@ fn sheet_sweep_error(e: scx_make::MakeError) -> KernelError {
 /// wall names the segment it was swept from; the skinned sweep (a free-form path, laws or rails
 /// through corners) gives its faces no segment.
 pub fn sweep_sheet_with(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
+    swept_sheet(plane, chains, path, ctl, None)
+}
+
+/// [`sweep_sheet_with`], each run of segments of a chain that `one_curve` says are pieces of one
+/// curve swept into one wall where given ([`chain_joins`]; `scx_make::sweep_open_joined`,
+/// `scx_paths::sweep_point_path_open_joined`).
+fn swept_sheet(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::PathSeg], ctl: &crate::SweepControl, one_curve: Option<&dyn Fn(&Seg2, &Seg2) -> bool>) -> Result<Body> {
     ctl.check()?;
     if !crate::build::frame_ok(plane) {
         return Err(invalid("sweep frame is not finite and orthonormal"));
@@ -1129,6 +1136,7 @@ pub fn sweep_sheet_with(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::Path
     let mut pieces = Vec::with_capacity(chains.len());
     let mut base = 0;
     for chain in chains {
+        let joins = chain_joins(chain, one_curve);
         let made = with_cx(|cx| {
             let res = cx.doc.resolution();
             let profile = polycurve(chain, to_frame, res)?;
@@ -1136,7 +1144,7 @@ pub fn sweep_sheet_with(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::Path
                 // The path read for this chain's reach (scx smooths short bridges only knowing it).
                 let route = scx_make::sweep_path_reaching(exact, scx_make::chain_reach(&profile), res).map_err(|e| invalid(format!("sweep path: {e}")))?;
                 if scx_make::has_walls(&route, &how, res) {
-                    let made = scx_make::sweep_open(&profile, &frame, &route, &how, cx).map_err(sheet_sweep_error)?;
+                    let made = scx_make::sweep_open_joined(&profile, &joins, &frame, &route, &how, cx).map_err(sheet_sweep_error)?;
                     let mut roles = Roles::new();
                     for piece in &made.faces.walls {
                         for walls in piece {
@@ -1150,7 +1158,7 @@ pub fn sweep_sheet_with(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::Path
             }
             let route = scx_paths::PointPath { pieces: vec![scx_paths::PathPiece::Segs(segs.clone())] };
             let mut budget = crate::scx::budget();
-            let made = scx_paths::sweep_point_path_open(&profile, &frame, &route, &how, cx, &mut budget).map_err(|e| match e {
+            let made = scx_paths::sweep_point_path_open_joined(&profile, &joins, &frame, &route, &how, cx, &mut budget).map_err(|e| match e {
                 scx_paths::PathSweepCause::Make(m) => sheet_sweep_error(m),
                 e => failed(format!("surface sweep: {e:?}")),
             })?;
@@ -1180,14 +1188,13 @@ pub fn sweep_sheet_point_path_with(plane: &Plane, chains: &[Vec<Seg2>], path: &c
     sweep_sheet_with(plane, chains, &path.segs()?, ctl)
 }
 
-/// [`sweep_sheet_with`] with each run of segments that `one_curve` says are pieces of one curve
-/// swept into one wall. Chains with no such run are [`sweep_sheet_with`]'s; a run is refused as
-/// unported, since scx has no joined sweep ([`Gap::SweepJoined`]).
+/// [`sweep_sheet_with`] with each run of free-form segments of one degree that `one_curve` says
+/// are pieces of one curve (the spans of one spline or ellipse) swept as that curve into one wall
+/// (`scx_make::sweep_open_joined`). A twist, an end scale, guide rails or an orientation direction
+/// sweep a wall per segment, as scx's joined sweep does under laws or rails.
 pub fn sweep_sheet_whole_curves(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::PathSeg], ctl: &crate::SweepControl, one_curve: &dyn Fn(&Seg2, &Seg2) -> bool) -> Result<Body> {
-    if chains.iter().any(|c| chain_joins(c, Some(one_curve)).contains(&true)) {
-        return Err(unported(Gap::SweepJoined, "a surface sweep's wall over the spans of one curve (scx_make has no joined sweep)").into());
-    }
-    sweep_sheet_with(plane, chains, path, ctl)
+    let joining = |s: &Seg2, t: &Seg2| crate::build::free_form_degree(s).is_some_and(|d| crate::build::free_form_degree(t) == Some(d)) && one_curve(s, t);
+    swept_sheet(plane, chains, path, ctl, Some(&joining))
 }
 
 /// [`sweep_sheet_whole_curves`] along a path through 3D sketch curves.

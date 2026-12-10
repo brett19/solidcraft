@@ -216,15 +216,14 @@ fn a_profile_names_the_feature_and_step_part_of_each_span() {
     let features: Vec<_> = spans.iter().filter(|e| e["cat"] == "feature").collect();
     assert!(!features.is_empty(), "{trace}");
     assert!(features.iter().all(|e| e["args"]["feature"].is_string() && e["args"]["name"].is_string()), "{features:?}");
+    // Test change (scx port): solidcore's import read each solid (`step.read_solid`) and checked
+    // its mesh (`step.mesh_check`) as stages of its own inside `step.body`. Under scx neither
+    // stage exists: each solid is built in one scx call (`scx_step::build_body`), which the
+    // worker's `step.body` span covers, and there is no mesh check. So the spans the file's
+    // parts are named in are `step.body`, one per solid built, each with its item.
     let bodies: Vec<_> = spans.iter().filter(|e| e["name"] == "step.body").collect();
     assert!(!bodies.is_empty(), "{trace}");
     assert!(bodies.iter().all(|e| e["args"]["item"].as_str().is_some_and(|item| item.starts_with('#'))), "{bodies:?}");
-    let reads: Vec<_> = spans.iter().filter(|e| e["name"] == "step.read_solid").collect();
-    assert!(!reads.is_empty(), "{trace}");
-    assert!(reads.iter().all(|e| e["args"]["item"].as_str().is_some_and(|item| item.starts_with('#'))), "{reads:?}");
-    let meshes: Vec<_> = spans.iter().filter(|e| e["name"] == "step.mesh_check").collect();
-    assert!(!meshes.is_empty(), "{trace}");
-    assert!(meshes.iter().all(|e| e["args"]["item"].as_str().is_some_and(|item| item.starts_with('#'))), "{meshes:?}");
     for check in spans.iter().filter(|e| e["name"] == "step.check") {
         assert!(check["args"]["part"].is_string(), "{check}");
     }

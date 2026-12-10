@@ -469,10 +469,26 @@ pub fn region_extent_along(region: &Region2, d: Vec2, eps: f64) -> Option<(f64, 
 }
 
 /// The signed area of the closed loop `lp` with the bound the kernel proves on its rounding. A
-/// malformed segment is refused, in the kernel's words.
+/// malformed segment is refused, in the kernel's words. The loop is read as a sketch draws it
+/// (`scx_planar::Region::drawn`): a cubic turning a half turn or more is halved into parts that
+/// enclose the same area; a loop that is not one loop as drawn (a whole circle in it among other
+/// segments) is refused.
 pub fn loop_signed_area(lp: &Loop2) -> Result<SignedArea, AffineRefused> {
     let loose = loose_loop(lp).ok_or_else(|| AffineRefused("a Bézier segment scx does not hold".into()))?;
-    let region = scx_planar::Region::from_loose(&scx_profile::Region2::new(loose, Vec::new()), Resolution::DEFAULT).map_err(refused)?;
+    let res = Resolution::DEFAULT;
+    let segments = loose
+        .segs
+        .iter()
+        .enumerate()
+        .map(|(segment, s)| {
+            scx_planar::Segment::from_loose(s, res).map_err(|f| refused(f.at(scx_planar::SegmentRef { in_loop: scx_planar::LoopId::Outer, segment })))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let drawn = scx_planar::Region::drawn(segments, Vec::new(), res).map_err(refused)?;
+    if !drawn.lobes().is_empty() || !drawn.region().holes().is_empty() {
+        return Err(AffineRefused("the loop passes a point twice: it bounds more than one loop".into()));
+    }
+    let region = drawn.region();
     let (value, bound) = region.outer().signed_area_bounded();
     let value = if region.outer_reversed() { -value } else { value };
     Ok(SignedArea { value, bound })

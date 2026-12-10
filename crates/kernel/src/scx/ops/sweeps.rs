@@ -199,9 +199,17 @@ pub(crate) fn revolve(
     adapter(made, "a revolution")
 }
 
-/// `region` on `plane` swept by the held kernel along `path` under `options`.
-pub(crate) fn sweep(plane: &Plane, region: &Region2, path: &[solidcraft_kernel_api::PathSpan], options: &SweepOptions) -> Result<Arc<dyn HeldBody>> {
-    adapter(xsweep::sweep(&ScxKernel, plane, region, path, options), "a sweep")
+/// `region` on `plane` swept by the held kernel along `path` under `options`, each run of
+/// segments `joins` joins one wall (`joins[l][i]`: segment `i` of loop `l` goes on the curve of
+/// the one before it; empty for a wall a segment).
+pub(crate) fn sweep(
+    plane: &Plane,
+    region: &Region2,
+    joins: &[Vec<bool>],
+    path: &[solidcraft_kernel_api::PathSpan],
+    options: &SweepOptions,
+) -> Result<Arc<dyn HeldBody>> {
+    xsweep::sweep_joined(plane, region, joins, path, options).map_err(KernelError::from)
 }
 
 /// A loft by the held kernel from `section` on `plane` to `apex`, along `rails` where given.

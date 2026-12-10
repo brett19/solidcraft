@@ -1231,9 +1231,9 @@ fn world_inertial(p: &UrdfPackage, s: &Session, link: &str) -> (solidcraft_value
     let mut out = [[0.0; 3]; 3];
     for (x, row) in out.iter_mut().enumerate() {
         for (y, cell) in row.iter_mut().enumerate() {
-            for a in 0..3 {
-                for b in 0..3 {
-                    *cell += r(x, a) * i.inertia[a][b] * r(y, b);
+            for (a, inertia_row) in i.inertia.iter().enumerate() {
+                for (b, inertia) in inertia_row.iter().enumerate() {
+                    *cell += r(x, a) * inertia * r(y, b);
                 }
             }
         }

@@ -8288,21 +8288,24 @@ fn a_store_gives_back_a_checked_import_only_for_the_same_bytes() {
     super::forget_recent_step_imports();
     let again = super::with_import_store(store.clone(), || step_import_shared(&text)).unwrap();
     assert_eq!(store.hits.load(Ordering::SeqCst), 1, "the second read is the kept import");
-    // scx checks each part as it builds it: the import's check has ended when the read returns,
-    // and the kept import has none left to run.
-    assert!(!again.report.checks.is_running(), "it comes with its check run, ended");
+    assert!(!again.report.checks.is_empty() && !again.report.checks.is_running(), "it comes with its check run, ended");
     assert_eq!(import_fingerprint(&again), checked);
     drop(again);
     super::forget_recent_step_imports();
-    // A design keeps the import's bodies, not the import: let go of at once, the import is kept
-    // all the same. (scx's import checks its parts as it reads them: there is no check left
-    // running to hold open.)
+    // A design keeps the import's bodies and its check, not the import: let go of while the
+    // check still runs, the import is kept all the same once the check ends.
     let wider = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 12.0, 5.0)).unwrap();
     let wider = step_export(&[&wider], "stored").unwrap();
+    let open = ImportChecks::hold_open_for_tests();
     let read = super::with_import_store(store.clone(), || step_import_shared(&wider)).unwrap();
+    let checks = read.report.checks.clone();
+    assert!(checks.is_running(), "the check is held open");
     drop(read);
     super::forget_recent_step_imports();
+    drop(open);
+    checks.wait();
     store.wait_for(2);
+    drop(checks);
     // Other bytes (a longer block) are another entry: read, not found.
     let longer = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(31.0, 10.0, 5.0)).unwrap();
     let other = step_export(&[&longer], "stored").unwrap();

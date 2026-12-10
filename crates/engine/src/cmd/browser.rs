@@ -3061,10 +3061,16 @@ mod tests {
         assert!(err.contains("no body `KB (K:9)`"), "{err}");
     }
 
-    /// #17689: a STEP part the kernel takes but whose check fails. The import says so, naming it; a
-    /// join on it is refused saying the part already failed the check; and Repair runs the same
-    /// check, saying what fails rather than that there is nothing to repair. The block's edge
-    /// curve lies 2 µm off its face (tests/step-regressions/README.md).
+    /// #17689: a STEP part whose edge curve lies 2 µm off its face (tests/step-regressions/README.md),
+    /// past the 1e-6 mm the file states. The import reads that proved gap as the edge's tolerance
+    /// and says so; its check of the part ends and finds nothing, so no window is told of a part
+    /// to repair; a join on it builds; and Repair says there is nothing to repair.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"): on solidcore the part failed the check: the import said it needed repair, the
+    /// join was refused and Repair named the failing tests. scx proves the gap and raises the
+    /// edge's accuracy to it (2e-3 mm, which covers the lift), so the part is a valid solid and
+    /// every operation takes it.
     #[test]
     fn a_step_part_the_check_fails_is_named_at_import_at_the_join_and_by_repair() {
         let dir = std::env::temp_dir().join(format!("solidcraft-17689-{}", std::process::id()));
@@ -3074,40 +3080,44 @@ mod tests {
         let mut s = Session::default();
         let r = run(&mut s, "file.insert_step", json!({"path": path.to_string_lossy()}));
         assert_eq!(r["created_bodies"], json!(["Bloco"]), "{r}");
-        // The check runs on after the import returns (#17697): what it finds joins the import's
-        // result once it ends, and a window is told of it once.
         let id = r["feature"].as_u64().unwrap_or_else(|| panic!("{r}"));
         let report = s.model.result(id).and_then(|f| f.import_report.clone()).expect("the import's check is pending or done");
-        report.settled().expect("the check ends");
-        // A copy of the model evaluated beside it (a scratch evaluation) takes no notice from it.
-        let mut copy = s.model.clone();
-        copy.settle_import_checks();
-        assert_eq!(copy.take_import_notices(), [id]);
+        let settled = report.settled().expect("the check ends");
+        assert!(!settled.issues.iter().any(|i| i.kind == solidcraft_kernel::IssueKind::NeedsRepair), "{:?}", settled.issues);
         s.model.settle_import_checks();
-        let result = s.model.result(id).unwrap();
-        let warning = result.warning.clone().unwrap_or_default();
-        assert!(warning.contains("solid 'Bloco': needs repair before it can be modelled: the check finds "), "{warning}");
-        let issues = &result.import_report.as_ref().unwrap().issues;
-        assert!(issues.iter().any(|i| i.kind == solidcraft_kernel::IssueKind::NeedsRepair && i.part == "Bloco"), "{issues:?}");
-        assert_eq!(s.model.take_import_notices(), [id], "a window is told once");
-        s.model.settle_import_checks();
-        assert_eq!(s.model.take_import_notices(), Vec::<u64>::new());
-        // A box joined to it at its far corner: the default each_feature check refuses the result,
-        // and the message says the check fails the part as it was before the join.
-        let err = s
-            .execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [18, 28, 8], "operation": "join", "targets": ["Bloco"]}))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("body `Bloco` (") && err.contains("check fails it as it was before this feature): "), "{err}");
-        assert!(err.contains("the check refuses the result"), "{err}");
-        // Repair: refused with the check's failures, nothing added.
+        assert_eq!(s.model.take_import_notices(), Vec::<u64>::new(), "no part to repair: no window is told");
+        let warning = s.model.result(id).unwrap().warning.clone().unwrap_or_default();
+        assert!(!warning.contains("needs repair"), "{warning}");
+        let edge = raised(&warning, "edges lie off their faces' surfaces").unwrap_or_else(|| panic!("{warning}"));
+        assert!(edge >= 2e-3, "the edge's tolerance covers its 2 µm lift: {edge}");
+        let block = s.model.state().body("Bloco").expect("the block").body.clone();
+        assert!(solidcraft_kernel::failing_check(&block).unwrap().is_none(), "the block passes the check");
+        // A box joined to it at its far corner builds.
+        run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [18, 28, 8], "operation": "join", "targets": ["Bloco"]}));
+        // Repair: nothing to repair, nothing added.
         let n = s.doc.features.len();
         let err = s.execute("body.repair", &json!({"body": "Bloco"})).unwrap_err().to_string();
-        assert!(err.contains("the check fails the part") && !err.contains("nothing to repair"), "{err}");
+        assert!(err.contains("nothing to repair"), "{err}");
         assert_eq!(s.doc.features.len(), n);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The largest gap an import read as the tolerance of `what` (`"edges lie off their faces'
+    /// surfaces"`, `"vertices lie off their edges' ends"`), from its warning, mm.
+    fn raised(warning: &str, what: &str) -> Option<f64> {
+        warning.split_once(&format!("{what}, by up to "))?.1.split_once(" mm")?.0.parse().ok()
+    }
+
+
+    /// A block whose corner vertex lies 4e-4 mm off its edges, past the 1e-5 mm the file states,
+    /// imports as a valid solid with that gap as the vertex's tolerance; Repair has nothing to do
+    /// and a join on it builds.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"): on solidcore the part failed the check (the import said it needed repair) until
+    /// Repair's bad-gap step covered the gap and unlocked the join. scx proves the gap and raises
+    /// the vertex's accuracy to it at import, so the part is valid as read; Repair's bad-gap step
+    /// is not scx's (`kernel::repair`), and there is nothing for it to do.
     #[test]
     fn body_repair_covers_bad_gap_and_unlocks_boolean_join() {
         let step = include_str!("../../../../tests/step-regressions/block_edge_off_its_face.step")
@@ -3135,19 +3145,30 @@ mod tests {
         s.model.result(id).and_then(|f| f.import_report.clone()).expect("import check").settled().expect("check ends");
         s.model.settle_import_checks();
         let warning = s.model.result(id).unwrap().warning.clone().unwrap_or_default();
-        assert!(warning.contains("needs repair"), "{warning}");
+        assert!(!warning.contains("needs repair"), "{warning}");
+        let vertex = raised(&warning, "vertices lie off their edges' ends").unwrap_or_else(|| panic!("{warning}"));
+        assert!(vertex >= 4e-4, "the vertex's tolerance covers its 4e-4 mm gap: {vertex}");
 
-        let rep = run(&mut s, "body.repair", json!({"body": "Bloco"}));
-        let done = &rep["repair"];
-        assert!(done["gap_repaired"].as_str().is_some_and(|m| m.contains("fails 0 tests")), "{rep}");
-        assert_eq!((done["closed"].clone(), done["modelling"].clone()), (json!(true), json!(true)));
+        let err = s.execute("body.repair", &json!({"body": "Bloco"})).unwrap_err().to_string();
+        assert!(err.contains("nothing to repair"), "{err}");
 
         let joined =
             s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [18, 28, 8], "operation": "join", "targets": ["Bloco"]}));
-        assert!(joined.is_ok(), "boolean join should succeed after gap repair: {joined:?}");
+        assert!(joined.is_ok(), "the boolean join builds on the part as read: {joined:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    /// A block with two vertex gaps, 4e-4 mm and 8e-3 mm, past the 1e-5 mm the file states,
+    /// imports with no part to repair: each gap is its vertex's tolerance. Repair has nothing to
+    /// do and a join on it builds.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"): on solidcore the part failed the check; Repair at 0.002 mm covered the smaller
+    /// gap only, so the part kept its needs-repair defect and warning (also across a save and
+    /// reopen) until Repair at 0.2 mm covered the other. scx proves both gaps and raises the
+    /// vertices' accuracies to them at import, so the part is valid as read and there is no
+    /// partial state to keep.
     #[test]
     fn body_repair_partial_keeps_warning_and_needs_repair_until_resolved() {
         let step = include_str!("../../../../tests/step-regressions/block_edge_off_its_face.step")
@@ -3178,68 +3199,36 @@ mod tests {
         s.model.result(import_id).and_then(|f| f.import_report.clone()).expect("import check").settled().expect("check ends");
         s.model.settle_import_checks();
 
-        let before_inspect = run(&mut s, "document.inspect", json!({"timeline": false, "bodies": "names"}));
-        let before_defects = before_inspect["defects"].as_array().cloned().unwrap_or_default();
-        assert!(before_defects.iter().any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair"), "{before_defects:#?}");
+        let inspect = run(&mut s, "document.inspect", json!({"timeline": false, "bodies": "names"}));
+        let defects = inspect["defects"].as_array().cloned().unwrap_or_default();
+        assert!(!defects.iter().any(|d| d["kind"] == "needs_repair"), "{defects:#?}");
+        let warning = s.model.result(import_id).unwrap().warning.clone().unwrap_or_default();
+        // The two vertex gaps, 4e-4 mm and 8e-3 mm, are both read as tolerances: the larger at least.
+        let vertex = raised(&warning, "vertices lie off their edges' ends").unwrap_or_else(|| panic!("{warning}"));
+        assert!(vertex >= 8e-3, "the vertices' tolerances cover their gaps: {vertex}");
 
-        // Partial repair: 0.002 mm fixes the 4e-4 mm vertex gap while leaving the 8e-3 mm corner gap failing.
-        let partial = run(&mut s, "body.repair", json!({"body": "Bloco", "gap": "0.002 mm"}));
-        assert!(
-            partial["repair"]["gap_repaired"].as_str().is_some_and(|m| !m.contains("fails 0 tests")),
-            "expected partial repair to leave check failures: {partial}"
-        );
-        let partial_warning = partial["warning"].as_str().expect("partial repair feature warning");
-        // Test change: the kernel that checks is scx, so the warning names "the kernel's check"
-        // (crates/doc/src/eval.rs `repair_outcome_notes`) where main's named SMLib's.
-        assert!(partial_warning.contains("the kernel's check still fails it:"), "{partial_warning}");
-
-        let partial_inspect = run(&mut s, "document.inspect", json!({"timeline": "summary", "bodies": "names"}));
-        let partial_defects = partial_inspect["defects"].as_array().cloned().unwrap_or_default();
-        assert!(
-            partial_defects
-                .iter()
-                .any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair" && d["detail"].as_str().is_some_and(|t| t.contains("failed test"))),
-            "expected needs_repair defect after partial repair: {partial_defects:#?}"
-        );
-        let repair1_id = partial["feature"].as_u64().unwrap();
-        let repair1_row = partial_inspect["timeline"].as_array().unwrap().iter().find(|row| row["id"] == repair1_id).unwrap();
-        assert_eq!(repair1_row["warning"], json!(partial_warning));
-
-        // Saving and reopening preserves both the Repair1 warning and the body's needs_repair defect.
-        let saved = s.model.saved(&s.doc).unwrap();
-        let bytes = solidcraft_io::write_design_container_with_cache(&s.doc, solidcraft_io::DesignCompression::Fast, None, Some(&saved)).unwrap();
-        let (reopened_doc, reopened_cache) = solidcraft_io::read_design_with_model(&bytes).unwrap();
-        let reopened_model = solidcraft_doc::Model::adopt(&reopened_doc, &reopened_cache.expect("saved model cache")).unwrap();
-        let mut reopened = Session::with_model(std::sync::Arc::new(reopened_doc), s.visibility.clone(), reopened_model);
-        let reopened_inspect = run(&mut reopened, "document.inspect", json!({"timeline": "summary", "bodies": "names"}));
-        let reopened_defects = reopened_inspect["defects"].as_array().cloned().unwrap_or_default();
-        assert!(reopened_defects.iter().any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair"), "{reopened_defects:#?}");
-        let reopened_row = reopened_inspect["timeline"].as_array().unwrap().iter().find(|row| row["id"] == repair1_id).unwrap();
-        assert_eq!(reopened_row["warning"], json!(partial_warning));
-
-        // Full repair: 0.2 mm covers the remaining 8e-3 mm gap to 0 failures and clears both.
-        let full = run(&mut s, "body.repair", json!({"body": "Bloco", "gap": "0.2 mm"}));
-        assert!(full["repair"]["gap_repaired"].as_str().is_some_and(|m| m.contains("fails 0 tests")), "{full}");
-        assert!(full["warning"].is_null(), "expected no warning after full repair: {full}");
-
-        let full_inspect = run(&mut s, "document.inspect", json!({"timeline": "summary", "bodies": "names"}));
-        let full_defects = full_inspect["defects"].as_array().cloned().unwrap_or_default();
-        assert!(!full_defects.iter().any(|d| d["body"] == "Bloco"), "expected defects cleared after full repair: {full_defects:#?}");
-        let repair2_id = full["feature"].as_u64().unwrap();
-        let repair2_row = full_inspect["timeline"].as_array().unwrap().iter().find(|row| row["id"] == repair2_id).unwrap();
-        assert!(repair2_row["warning"].is_null(), "{repair2_row}");
+        // Repair at a gap of 0.002 mm, which covered only the smaller gap on solidcore: nothing to do.
+        let n = s.doc.features.len();
+        let err = s.execute("body.repair", &json!({"body": "Bloco", "gap": "0.002 mm"})).unwrap_err().to_string();
+        assert!(err.contains("nothing to repair"), "{err}");
+        assert_eq!(s.doc.features.len(), n, "nothing added");
 
         let joined =
             s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [18, 28, 8], "operation": "join", "targets": ["Bloco"]}));
-        assert!(joined.is_ok(), "boolean join should succeed after full repair: {joined:?}");
+        assert!(joined.is_ok(), "the boolean join builds on the part as read: {joined:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
     /// In a window, a feature's result shows before the kernel's check of it ends
-    /// ([`Session::set_background_checks`]). The join on the block (refused by the check, as in
-    /// the test above) can show at once; a command that reads the model next reads it checked: the
-    /// join failed with the check's error, and no check left running, also for the evaluation the
-    /// refusal needed before it.
+    /// ([`Session::set_background_checks`]). The join on the imported block can show at once; a
+    /// command that reads the model next reads it checked: the join built, and no check is left
+    /// running.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"): on solidcore the block failed the check, so the join was refused once its check
+    /// ended. scx reads the block's 2 µm edge gap as the edge's tolerance (raised to 2e-3 mm), the
+    /// block is valid, and the join's check passes.
     #[test]
     fn a_command_that_reads_the_model_reads_it_checked_in_a_window() {
         let dir = std::env::temp_dir().join(format!("solidcraft-bg-checks-{}", std::process::id()));
@@ -3256,12 +3245,9 @@ mod tests {
         let measured = s.execute("inspect.measure", &json!({}));
         assert!(measured.is_ok(), "{measured:?}");
         assert!(!s.model.checking_features(), "the command read the model with no check left running");
-        // Refused at once (the check ended in time) or once settled: the same error either way.
-        let error = match joined {
-            Err(e) => e.to_string(),
-            Ok(_) => s.model.results.last().and_then(|r| r.error.clone()).expect("the join fails once its check is settled"),
-        };
-        assert!(error.contains("the check refuses the result"), "{error}");
+        assert!(joined.is_ok(), "{joined:?}");
+        let error = s.model.results.last().and_then(|r| r.error.clone());
+        assert!(error.is_none(), "the join builds once its check is settled: {error:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

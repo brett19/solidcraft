@@ -14230,9 +14230,16 @@ fn ok_takes_its_previews_round_and_only_checks_it() {
     assert_eq!(elsewhere.state().digest(), fresh.state().digest());
 }
 
-/// #27101: a round on a part SMLib's check already refuses (an imported block with an edge off
-/// its face) builds unchecked in the preview; OK takes that build, its check refuses it, and the
-/// round fails with exactly the error and warning it fails with when OK builds it.
+/// #27101: a round on an imported block with an edge off its face builds unchecked in the
+/// preview; OK takes that build, checks it, and the round ends with exactly the error and warning
+/// (none) it ends with when OK builds it.
+///
+/// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+/// file's stated accuracy imports as a usable solid"): on solidcore the block failed the check
+/// (its edge lies 2 µm off its face, the file states 1e-6 mm), so the round was refused. scx
+/// proves the gap and records it as the edge's accuracy (a raise to 2e-3 mm, which covers the
+/// lift), so the block passes the check and the round on it builds. What OK does with the
+/// preview's build is the same either way: it takes it and gives what building it gives.
 #[test]
 fn ok_refuses_its_previews_round_with_the_words_building_it_gives() {
     if one_core("ok_refuses_its_previews_round_with_the_words_building_it_gives") {
@@ -14261,8 +14268,8 @@ fn ok_refuses_its_previews_round_with_the_words_building_it_gives() {
     fresh.evaluate(&rounded);
     settled(&mut fresh, &rounded);
     let made = fresh.result(round).unwrap().clone();
-    let refusal = made.error.clone().expect("the check refuses the round");
-    assert!(refusal.contains("SMLib's check refuses the result"), "{refusal}");
+    assert!(made.error.is_none(), "the round on the block builds: {:?}", made.error);
+    assert!(fresh.state().body("Block").is_some_and(|b| kernel::failing_check(&b.body).is_ok_and(|c| c.is_none())), "the rounded block passes the check");
     let mut m = Model::new();
     m.evaluate(&imported);
     settled(&mut m, &imported);

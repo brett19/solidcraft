@@ -165,6 +165,18 @@ pub struct StepImport {
     pub authorization: String,
 }
 
+impl StepImport {
+    /// The import once the check of its parts has ended (waiting for it): what it found is in
+    /// `warnings` and `report.issues`, after the read's own, and no check is left running. A
+    /// token that stopped a check stops the import ("STEP import cancelled").
+    fn settled(mut self) -> Result<StepImport> {
+        let report = self.report.settled().ok_or_else(|| crate::watch::cancelled_error("STEP import"))?;
+        self.warnings.extend(report.issues.iter().skip(self.report.issues.len()).map(|i| i.detail.clone()));
+        self.report = report;
+        Ok(self)
+    }
+}
+
 /// What an import warning is about, so a window can word a summary of them (the warning's
 /// text is the detail).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -330,6 +342,23 @@ fn placement_inverse(m: &M4) -> M4 {
 
 
 
+/// The class of placements under which a part is checked once ([`checks`]): every rigid motion
+/// is one class (`None`), any other placement (a transformation operator's scale, shear or
+/// mirror) its own, by the matrix's exact bits. A rigid motion moves every point of the part and
+/// keeps every accuracy, so the check of the part at one is its check at any; any other
+/// placement maps the accuracies too, so the check can differ: such a placement is checked as it
+/// is.
+fn check_class(m: &M4) -> Option<[u64; 16]> {
+    if crate::placement::Rigid::of_matrix(m).is_some() {
+        return None;
+    }
+    let mut bits = [0u64; 16];
+    for (b, x) in bits.iter_mut().zip(m.iter().flatten()) {
+        *b = x.to_bits();
+    }
+    Some(bits)
+}
+
 /// A warning kept by [`Reading::note`]: what it is about and how often it came.
 struct Noted {
     kind: IssueKind,
@@ -409,6 +438,8 @@ fn import_bodies(ex: &Exchange, opts: &scx_step::ReadOptions, workers: usize) ->
         if crate::watch::cancelled() || crate::stop::current().is_some_and(|s| s.is_stopped()) {
             return Err(scx_step::BuildError::Cancelled);
         }
+        // On a worker thread: the span says which item of the file it builds (#22473).
+        let _span = solidcraft_profile::span("import", "step.body").arg("item", format_args!("#{}", body.entity));
         let made = crate::scx::with_cx(|cx| scx_step::build_body(ex, body, opts, cx));
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some(w) = &watch {
@@ -505,11 +536,13 @@ impl Reading {
     /// The read options: millimetres and radians where a context names none, gaps closed, each
     /// gap proved to the file's own stated accuracy (`ProvedTo::Source`: what the file's
     /// uncertainty already covers is not searched tighter, as solidcore read a file to its
-    /// uncertainty), and the import's check healing a part it faults when `heal`.
+    /// uncertainty), a solid no B-rep can be made of kept as surfaces of the faces that can (as
+    /// solidcore imported it), and the import's check healing a part it faults when `heal`.
     fn options(heal: bool) -> scx_step::ReadOptions {
         let opts = scx_step::ReadOptions::default()
             .assuming_units(scx_p21::units::Units::default())
             .closing_gaps()
+            .keeping_refused_as_surfaces()
             .proving_to(scx_step::ProvedTo::Source);
         if heal { opts.healing() } else { opts }
     }
@@ -562,19 +595,17 @@ impl Reading {
         }
     }
 
-    /// The import, every body placed, selecting the slot `body_index` when given.
-    fn finish(mut self, body_index: Option<usize>) -> Result<StepImport> {
+    /// The import, every body placed, selecting the slot `body_index` when given, with the check
+    /// of its parts started on up to `check` threads (under `over` too, when given:
+    /// [`ImportReport::checks`]); no check when `check` is `None`.
+    fn finish(mut self, body_index: Option<usize>, check: Option<usize>, over: Option<crate::stop::Stop>) -> Result<StepImport> {
         let _span = solidcraft_profile::span("import", "step.finish");
         let Some(imp) = self.imp.take() else { return Err(KernelError::Failed("STEP import: the file was not read".into())) };
         let products = &imp.read.products;
         let built: HashMap<u64, &scx_step::Built> = imp.built.iter().map(|b| (b.entity, b)).collect();
         let mut why_not: HashMap<u64, String> = HashMap::new();
         for u in &imp.unbuilt {
-            let why = match &u.why {
-                scx_step::BuildError::Malformed(e) => e.one_line().to_string(),
-                other => other.to_string(),
-            };
-            why_not.insert(u.entity, why);
+            why_not.insert(u.entity, build_error(&u.why));
         }
         for s in &imp.read.skipped {
             let why = match &s.why {
@@ -733,6 +764,9 @@ impl Reading {
         let mut parts: Vec<(u64, Arc<part::Part>)> = Vec::new();
         let mut shown: HashMap<u64, (Arc<crate::body::SharedDisplay>, M4)> = HashMap::new();
         let mut reported: HashSet<u64> = HashSet::new();
+        // The check of each part, once per class of its placements ([`check_class`]).
+        let mut jobs: Vec<checks::Job> = Vec::new();
+        let mut job_of: HashMap<(u64, Option<[u64; 16]>), usize> = HashMap::new();
         for slot in &slots {
             if crate::watch::cancelled() {
                 return Err(crate::watch::cancelled_error("STEP import"));
@@ -776,6 +810,26 @@ impl Reading {
             };
             let own = self.own_name(item);
             let name = if own.is_empty() { product.clone() } else { own };
+            // A part the check faults cannot be modelled on: every operation that checks its
+            // result (booleans, sweeps, blends) refuses it. The check is of the body placed, as
+            // an operation takes it, at the first instance of each class of its placements; it
+            // runs once the parts are read ([`checks`]), and its warning counts every instance of
+            // the class. A part kept as surfaces is not checked: the import says what it is.
+            if check.is_some() && part.refused.is_none() && !body.is_mesh() {
+                let class = (item, check_class(&slot.m));
+                match job_of.get(&class).and_then(|j| jobs.get_mut(*j)) {
+                    Some(job) => job.times += 1,
+                    None => {
+                        let what = if class.1.is_some() {
+                            format!("solid '{name}' as its placement scales, shears or mirrors it")
+                        } else {
+                            format!("solid '{name}'")
+                        };
+                        job_of.insert(class, jobs.len());
+                        jobs.push(checks::Job { item, part: self.own_name(item), what, label: self.label(item), body: body.clone(), times: 1 });
+                    }
+                }
+            }
             let common_face_name = self.ex.common_face_name(&part.face_origin).map(str::to_owned);
             let color = self.colors.get(&item).copied();
             let body = dress_with(&self.colors, &self.color_names, &self.opacity, body, item, &part.face_origin);
@@ -911,6 +965,9 @@ impl Reading {
                 None => format!("STEP import: no bodies ({why})"),
             }));
         }
+        if let Some(workers) = check {
+            report.checks = ImportChecks::start(jobs, workers, over);
+        }
         let header = &self.ex.header;
         let file_name = header.file_name().unwrap_or_default();
         let description = header.file_description().map(|d| d.description.join(" ")).unwrap_or_default();
@@ -1007,21 +1064,28 @@ impl Reading {
         let b = built.get(&item).ok_or_else(|| "the body could not be built".to_string())?;
         let face_origin = part::origins(&b.body, b.faces.iter().map(|&(entity, f)| (f, entity)));
         let closed = b.kind == scx_step::SolidOrSheet::Solid && part::closed(&b.body);
+        // No solid could be made of the part: it is a sheet of the faces that could be, and this
+        // is why.
+        let refused = b.surfaces.as_ref().map(|s| build_error(&s.refused));
         if first {
             let label = self.label(item);
             for said in notes_said(b) {
                 self.note(IssueKind::Repaired, Some(item), 0, format!("{label}: {said}"));
             }
-            if !closed {
-                self.note(IssueKind::OpenBody, Some(item), 0, format!("{label}: imported as an open body (the shell is not closed)"));
+            if let Some(s) = &refused {
+                self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {s}"));
             }
-            if let Some(f) = b.findings.list.first() {
-                let n = b.findings.list.len();
-                self.note(IssueKind::NeedsRepair, Some(item), 0, format!("{label}: needs repair before it can be modelled: the check finds {n} fault(s), first {f:?}"));
+            for f in b.surfaces.iter().flat_map(|s| &s.left_out) {
+                self.note(IssueKind::FaceLeftOut, Some(item), 1, format!("{label}: left out: face #{}: {}", f.entity, build_error(&f.why)));
+            }
+            if !closed && refused.is_none() {
+                self.note(IssueKind::OpenBody, Some(item), 0, format!("{label}: imported as an open body (the shell is not closed)"));
             }
         }
         let body = Body::of_scx(crate::scx::ScxBody::hold(b.body.clone()));
-        Ok(part::Part { body, closed, file_faces: b.faces.len(), face_origin, refused: None })
+        // The faces the file had: those of a part kept as surfaces include the faces left out.
+        let file_faces = b.faces.len() + b.surfaces.as_ref().map_or(0, |s| s.left_out.len());
+        Ok(part::Part { body, closed, file_faces, face_origin, refused })
     }
 
     /// The warnings (worded as `warnings`, in their order) by kind and part, and how many of the
@@ -1059,6 +1123,19 @@ impl Reading {
             })
             .collect();
         ImportReport { parts, solids, issues, single_root, split_edges: 0, checks: ImportChecks::default() }
+    }
+}
+
+/// Why a body could not be built, in words: a solid whose shell the stitch leaves open says the
+/// shell is not closed, as solidcore said it.
+fn build_error(why: &scx_step::BuildError) -> String {
+    use scx_stitch::{SolidFault, StitchError, StitchRefusal};
+    match why {
+        scx_step::BuildError::Malformed(e) => e.one_line().to_string(),
+        scx_step::BuildError::Stitch(StitchError::Refused(StitchRefusal::NotSolid { why: SolidFault::Open, .. })) => {
+            format!("the shell is not closed ({why})")
+        }
+        other => other.to_string(),
     }
 }
 
@@ -1166,7 +1243,9 @@ fn prune(n: &mut StepNode) -> bool {
 /// message per bad face; an error when the file does not parse or has no solid that builds.
 pub fn step_orientation_errors(text: &str) -> std::result::Result<Vec<String>, String> {
     let parsed = p21::parse(text)?;
-    let opts = Reading::options(false);
+    // As the file wrote them: a solid no B-rep can be made of is not read as surfaces here.
+    let mut opts = Reading::options(false);
+    opts.surfaces_of_refused = false;
     let imp = crate::scx::with_cx(|cx| scx_step::import(&parsed.exchange, &opts, cx)).map_err(|e| e.one_line().to_string())?;
     if imp.built.is_empty() {
         return Err(imp.unbuilt.first().map_or_else(|| "the file has no solids".into(), |u| format!("solid #{}: {}", u.entity, u.why)));
@@ -1422,12 +1501,14 @@ pub fn step_import(text: &str) -> Result<StepImport> {
     StepReading::new(text)?.finish()
 }
 
-/// [`step_import`] without healing the parts: the bodies as built, for a caller that only meshes
-/// them and models on none (an IFC item read as the exact shape it is).
+/// [`step_import`] without the check of the parts, and without healing them: the bodies as
+/// built, for a caller that only meshes them and models on none (an IFC item read as the exact
+/// shape it is).
 pub fn step_import_unchecked(text: &str) -> Result<StepImport> {
     let _span = solidcraft_profile::span("import", "step.import");
     let mut reading = StepReading::new(text)?;
     reading.heal = false;
+    reading.check = false;
     reading.finish()
 }
 
@@ -1446,8 +1527,10 @@ pub struct StepReading {
     small: bool,
     /// Heal the parts the checks fault ([`crate::heals_tolerance_defects`] when the read began).
     heal: bool,
-    /// Threads the bodies are built on.
+    /// Threads the bodies are built and checked on.
     workers: usize,
+    /// Check the parts once they are read ([`checks`]).
+    check: bool,
 }
 
 impl StepReading {
@@ -1468,6 +1551,7 @@ impl StepReading {
             small: text.len() <= KEEP_SMALL_BYTES,
             heal: crate::heals_tolerance_defects(),
             workers: part::workers(),
+            check: true,
         })
     }
 
@@ -1490,8 +1574,16 @@ impl StepReading {
         (usize::from(self.built), 1)
     }
 
-    /// The import, its bodies built.
-    pub fn finish(mut self) -> Result<StepImport> {
+    /// The import, its bodies built, with the check of its parts done (under the caller's token):
+    /// what the check found is in its warnings, after the read's own.
+    pub fn finish(self) -> Result<StepImport> {
+        let over = crate::stop::current();
+        self.finish_checking(over)?.settled()
+    }
+
+    /// The import, its bodies built, with the check of its parts started (under `over` too, when
+    /// given): [`ImportReport::checks`].
+    fn finish_checking(mut self, over: Option<crate::stop::Stop>) -> Result<StepImport> {
         if !self.built || self.reading.imp.is_none() {
             self.built = true;
             self.reading.build(self.heal, self.workers)?;
@@ -1499,13 +1591,15 @@ impl StepReading {
         if crate::watch::cancelled() {
             return Err(crate::watch::cancelled_error("STEP import"));
         }
-        self.reading.finish(self.body_index)
+        let check = self.check.then_some(self.workers);
+        self.reading.finish(self.body_index, check, over)
     }
 
-    /// The import, cached for the next read of the same text.
+    /// The import, cached for the next read of the same text, with the check of its parts still
+    /// running ([`ImportReport::checks`]).
     pub fn finish_shared(self) -> Result<Arc<StepImport>> {
         let (key, small, heal) = (self.key, self.small, self.heal);
-        let imp = Arc::new(self.finish()?);
+        let imp = Arc::new(self.finish_checking(None)?);
         remember(key, heal, &imp, small);
         Ok(imp)
     }

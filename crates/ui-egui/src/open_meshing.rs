@@ -417,10 +417,10 @@ pub(crate) fn warmed_parts(app: &SolveApp) -> Option<crate::viewport::WarmedPart
 /// test says no to do the same ([`without_threads`]).
 fn threads() -> bool {
     #[cfg(test)]
-    if NO_THREADS.with(std::cell::Cell::get) {
-        return false;
-    }
-    true
+    let threads = !NO_THREADS.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let threads = true;
+    threads
 }
 
 #[cfg(test)]

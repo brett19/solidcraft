@@ -28,11 +28,20 @@ pub(crate) fn kernel_refused(body: &solidcraft_engine::kernel::Body) -> Option<R
 }
 
 /// Whether `body` is flagged as needing repair: either the modelling kernel refused it when sent
-/// there, its import report recorded [`IssueKind::NeedsRepair`], or a partial repair left
-/// unresolved SMLib check failures or refusals.
+/// there, its import report recorded [`IssueKind::NeedsRepair`], a partial repair left
+/// unresolved SMLib check failures or refusals, or it is a STEP part that came in as surfaces
+/// because its shell is not closed ([`IssueKind::OpenBody`]) and is still open: Repair sews it
+/// (docs/scx-behaviour-decisions.md "A STEP part imported as surfaces because its shell is open
+/// is offered Repair Part").
 pub(crate) fn needs_repair(model: &Model, body: &ModelBody) -> bool {
-    kernel_refused(&body.body).is_some()
-        || (!body.body.is_mesh() && import_defects::body_issues(model, body).iter().any(|i| i.kind == IssueKind::NeedsRepair))
+    if kernel_refused(&body.body).is_some() {
+        return true;
+    }
+    if body.body.is_mesh() {
+        return false;
+    }
+    let open = body.body.is_surface();
+    import_defects::body_issues(model, body).iter().any(|i| i.kind == IssueKind::NeedsRepair || (open && i.kind == IssueKind::OpenBody))
 }
 
 /// The first of `bodies` (names) flagged as needing repair in `st`, falling back to

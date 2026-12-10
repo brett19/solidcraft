@@ -2531,6 +2531,23 @@ mod tests {
         let mut built = solidcraft_engine_app::session();
         built.execute("solid.box", &json!({"length": 10, "width": 20, "height": 30})).unwrap();
         built.execute("file.export", &json!({"path": path.0.to_string_lossy()})).unwrap();
+        // Test change (scx port): scx's STEP writer states each part's volume, area and centroid
+        // (geometric validation properties), and the read measures the bodies those cover to
+        // check them, by design, as main's read did for a file that states them. solidcore's
+        // writer stated none, so this test's box was never measured by the read. The file is
+        // written without them, so the read still measures nothing and the measure is the one
+        // run beside the check, which is what this test is about.
+        let written = std::fs::read_to_string(&path.0).unwrap();
+        let stated: Vec<&str> =
+            written.lines().filter(|l| l.contains("PROPERTY_DEFINITION('geometric validation property'")).filter_map(|l| l.split_once('=')).map(|(id, _)| id).collect();
+        assert!(!stated.is_empty(), "the export states its validation properties");
+        let unstated: String = written
+            .lines()
+            .filter(|l| !l.contains("PROPERTY_DEFINITION('geometric validation property'"))
+            .filter(|l| !(l.contains("PROPERTY_DEFINITION_REPRESENTATION(") && stated.iter().any(|id| l.contains(&format!("({id},")))))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(&path.0, unstated).unwrap();
         let file = path.0.to_string_lossy().into_owned();
         // The check is held open while the read and the settle run.
         let open = solidcraft_engine::kernel::ImportChecks::hold_open_for_tests();

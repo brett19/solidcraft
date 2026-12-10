@@ -12721,10 +12721,18 @@ mod tests {
         assert_eq!(norm_weak.strong_count(), 0, "READS must not retain mesh corner normals");
     }
 
-    /// Linked `.sc` designs keep unresolved `needs_repair` import defects (and clean healthy
-    /// sibling bodies defect-free) across `component.insert_design`, cold JSON / `.sc` reopen,
-    /// and `component.update_links` (including upgrading a stale pre-fix link and clearing
-    /// resolved defects after `body.repair`).
+    /// A STEP part whose vertex lies 4e-4 mm off its edges, past the 1e-5 mm its file states,
+    /// comes into a linked `.sc` design with no `needs_repair` defect and no warning, and stays so
+    /// across `component.insert_design`, cold JSON / `.sc` reopen and `component.update_links`
+    /// (including upgrading a stale pre-fix link); Repair has nothing to do on it.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"; fixture scan in
+    /// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the part failed the check, so the link carried its `needs_repair`
+    /// defect and warning until `body.repair` cleared them. scx proves the gap and raises the
+    /// vertex's accuracy to it, so the part is valid as read; no STEP fixture imports as a part
+    /// scx's check faults. That links forward import defects is proved on an open part by
+    /// `linked_design_preserves_open_body_and_does_not_flag_healthy_surfaces`.
     #[test]
     fn linked_design_preserves_needs_repair_defects_on_insert_update_and_reload() {
         let dir = std::env::temp_dir().join(format!("solidcraft-link-needs-repair-{}", std::process::id()));
@@ -12757,29 +12765,28 @@ mod tests {
 
         let child_inspect = run(&mut part, "document.inspect", json!({"bodies": "names", "timeline": "summary"}));
         let child_defects = child_inspect["defects"].as_array().unwrap();
-        assert!(
-            child_defects.iter().any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair"),
-            "precondition: child design must have needs_repair on Bloco: {child_defects:?}"
-        );
-        assert!(!child_defects.iter().any(|d| d["body"] == "Healthy"), "{child_defects:?}");
+        // The child says the gap was read as the vertex's tolerance (a `repaired` note covering
+        // the 4e-4 mm gap), and nothing needs repair.
+        assert!(!child_defects.iter().any(|d| d["kind"] == "needs_repair" || d["body"] == "Healthy"), "{child_defects:?}");
+        let raised = child_defects
+            .iter()
+            .filter(|d| d["body"] == "Bloco" && d["kind"] == "repaired")
+            .find_map(|d| d["detail"].as_str()?.split_once("by up to ")?.1.split_once(" mm")?.0.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("{child_defects:?}"));
+        assert!(raised >= 4e-4, "{raised}");
 
         // 1. `component.insert_design` forwards `needs_repair` and feature warning, leaving Healthy clean.
         let mut asm = Session::default();
         let inserted = run(&mut asm, "component.insert_design", json!({"path": &part_file}));
         let feat_id = inserted["feature"].as_u64().unwrap();
         let insert_warnings = inserted["warnings"].as_array().unwrap();
-        assert!(insert_warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("needs repair"))), "{inserted}");
+        assert!(!insert_warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("needs repair"))), "{inserted}");
 
         let check_parent = |sess: &mut Session, label: &str| {
             let insp = run(sess, "document.inspect", json!({"bodies": "names", "timeline": "summary"}));
-            let defects = insp["defects"].as_array().unwrap();
-            assert!(
-                defects.iter().any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair"),
-                "{label}: expected needs_repair on Bloco, got {defects:?}"
-            );
-            assert!(!defects.iter().any(|d| d["body"] == "Healthy"), "{label}: Healthy must have no defects: {defects:?}");
+            assert!(insp.get("defects").is_none(), "{label}: no defects: {insp}");
             let row = insp["timeline"].as_array().unwrap().iter().find(|r| r["id"] == feat_id).unwrap();
-            assert!(row["warning"].as_str().is_some_and(|w| w.contains("needs repair")), "{label}: expected BaseFeature warning: {row}");
+            assert!(!row["warning"].as_str().is_some_and(|w| w.contains("needs repair")), "{label}: no repair warning: {row}");
         };
         check_parent(&mut asm, "after insert_design");
 
@@ -12810,17 +12817,17 @@ mod tests {
         let stale_insp = run(&mut stale, "document.inspect", json!({"bodies": "names", "timeline": false}));
         assert!(stale_insp.get("defects").is_none(), "simulated pre-fix parent has no defects before update_links: {stale_insp}");
 
+        // Test change: main's link carried the child's `needs_repair` warning, so stripping it
+        // made the link stale and update_links brought it back. A link leaves out the child's
+        // `repaired` notes (`session_bodies`), and a part read valid has no other warning, so
+        // the stripped link is the link: nothing to update.
         let updated = run(&mut stale, "component.update_links", json!({}));
-        assert_eq!(updated["updated"], json!(["part"]), "{updated}");
+        assert_eq!(updated["updated"], json!([]), "{updated}");
         check_parent(&mut stale, "after update_links on stale parent");
 
-        // 4. Repairing the child clears the defect in the parent on `component.update_links`.
-        run(&mut part, "body.repair", json!({"body": "Bloco"}));
-        run(&mut part, "file.save", json!({}));
-        let repaired_update = run(&mut stale, "component.update_links", json!({}));
-        assert_eq!(repaired_update["updated"], json!(["part"]), "{repaired_update}");
-        let cleared = run(&mut stale, "document.inspect", json!({"bodies": "names", "timeline": "summary"}));
-        assert!(cleared.get("defects").is_none(), "repaired child should clear parent defects: {cleared}");
+        // 4. Repair has nothing to do on the child's part.
+        let err = part.execute("body.repair", &json!({"body": "Bloco"})).unwrap_err().to_string();
+        assert!(err.contains("nothing to repair"), "{err}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -12888,10 +12895,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Partially repaired bodies in a linked `.sc` design keep their `needs_repair` defect and
-    /// `BaseFeature` warning across `component.insert_design`, `.sc` save/reopen (both with and
-    /// without cached linked bodies), cold JSON reload, and `component.update_links`, while
-    /// cleanly repaired sibling bodies and healthy native solids remain defect-free.
+    /// Two STEP parts with vertex gaps past their files' 1e-5 mm (one with gaps of 4e-4 mm and
+    /// 8e-3 mm, one with the 4e-4 mm gap only) come into a linked `.sc` design with no defect and
+    /// no `BaseFeature` warning, and stay so across `component.insert_design`, `.sc` save/reopen
+    /// (both with and without cached linked bodies), cold JSON reload and `component.update_links`;
+    /// Repair, at 0.002 mm or 0.2 mm, has nothing to do on either.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"; fixture scan in
+    /// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore both parts failed the check; Repair at 0.002 mm covered only the
+    /// smaller gap, so `Bloco` kept a `needs_repair` defect through the link until Repair at
+    /// 0.2 mm. scx proves the gaps and raises the vertices' accuracies to them, so both parts are
+    /// valid as read and there is no partial state; no STEP fixture imports as a part scx's check
+    /// faults.
     #[test]
     fn linked_design_preserves_partial_repair_needs_repair_across_insert_update_and_reload() {
         let dir = std::env::temp_dir().join(format!("solidcraft-link-partial-repair-{}", std::process::id()));
@@ -12948,47 +12964,30 @@ mod tests {
         }
         part.settle_import_checks();
 
-        // Partially repair `Bloco` (leaving the 8e-3 mm gap failing) and cleanly repair `CleanPart` to 0 failures.
-        let partial = run(&mut part, "body.repair", json!({"body": "Bloco", "gap": "0.002 mm"}));
-        assert!(
-            partial["repair"]["gap_repaired"].as_str().is_some_and(|m| !m.contains("fails 0 tests")),
-            "expected partial repair to leave check failures: {partial}"
-        );
-        let clean = run(&mut part, "body.repair", json!({"body": "CleanPart", "gap": "0.002 mm"}));
-        assert!(
-            clean["repair"]["gap_repaired"].as_str().is_some_and(|m| m.contains("fails 0 tests")),
-            "expected clean repair to resolve all check failures: {clean}"
-        );
+        // Repair at 0.002 mm has nothing to do on either part.
+        for body in ["Bloco", "CleanPart"] {
+            let err = part.execute("body.repair", &json!({"body": body, "gap": "0.002 mm"})).unwrap_err().to_string();
+            assert!(err.contains("nothing to repair"), "{body}: {err}");
+        }
         run(&mut part, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [50, 0, 0], "body_name": "Healthy"}));
         run(&mut part, "file.save", json!({"path": &part_file}));
 
-        // 1. `component.insert_design` preserves `needs_repair` on `Bloco` and keeps `CleanPart` + `Healthy` defect-free.
+        // 1. `component.insert_design` brings no defect or warning.
         let mut asm = Session::default();
         let inserted = run(&mut asm, "component.insert_design", json!({"path": &part_file}));
         let feat_id = inserted["feature"].as_u64().unwrap();
         let insert_warnings = inserted["warnings"].as_array().unwrap();
-        assert!(insert_warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("Bloco") && s.contains("needs repair"))), "{inserted}");
-        assert!(!insert_warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("CleanPart") || s.contains("Healthy"))), "{inserted}");
+        assert!(!insert_warnings.iter().any(|w| w.as_str().is_some_and(|s| s.contains("needs repair"))), "{inserted}");
 
         let check_parent = |sess: &mut Session, label: &str| {
             let insp = run(sess, "document.inspect", json!({"bodies": "names", "timeline": "summary"}));
-            let defects = insp["defects"].as_array().unwrap();
-            assert!(
-                defects
-                    .iter()
-                    .any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair" && d["detail"].as_str().is_some_and(|t| t.contains("failed test"))),
-                "{label}: expected needs_repair with failed test on Bloco, got {defects:?}"
-            );
-            assert!(
-                !defects.iter().any(|d| d["body"] == "CleanPart" || d["body"] == "Healthy"),
-                "{label}: CleanPart and Healthy must stay defect-free: {defects:?}"
-            );
+            assert!(insp.get("defects").is_none(), "{label}: no defects: {insp}");
             let row = insp["timeline"].as_array().unwrap().iter().find(|r| r["id"] == feat_id).unwrap();
-            assert!(row["warning"].as_str().is_some_and(|w| w.contains("needs repair")), "{label}: expected BaseFeature warning: {row}");
+            assert!(!row["warning"].as_str().is_some_and(|w| w.contains("needs repair")), "{label}: no repair warning: {row}");
         };
         check_parent(&mut asm, "after insert_design");
 
-        // 2. `.sc` save/reopen (both with and without linked bodies) and cold JSON reload preserve `needs_repair` without SMLib.
+        // 2. `.sc` save/reopen (both with and without linked bodies) and cold JSON reload: still none.
         run(&mut asm, "file.save", json!({"path": &asm_file}));
         let mut reopened = Session::default();
         run(&mut reopened, "doc.open", json!({"path": &asm_file}));
@@ -13010,7 +13009,7 @@ mod tests {
         assert!(cold.model.state().bodies.iter().all(|b| b.body.holds_kernel_form()), "cold native records restore as scx B-reps");
         check_parent(&mut cold, "after cold JSON reload");
 
-        // 3. `component.update_links` restores `needs_repair` even when upgrading a stale pre-fix link.
+        // 3. `component.update_links` on a stale pre-fix link: still none.
         let mut stale_doc = (*asm.doc).clone();
         if let Some(FeatureKind::Import { records: Some(r), .. }) = stale_doc.feature_mut(feat_id).map(|f| &mut f.kind) {
             let mut stripped = (**r).clone();
@@ -13023,27 +13022,32 @@ mod tests {
         let stale_insp = run(&mut stale, "document.inspect", json!({"bodies": "names", "timeline": false}));
         assert!(stale_insp.get("defects").is_none(), "simulated pre-fix parent has no defects before update_links: {stale_insp}");
 
+        // Test change: main's link carried the child's `needs_repair` warning, so stripping it
+        // made the link stale and update_links brought it back. A link leaves out the child's
+        // `repaired` notes (`session_bodies`), and a part read valid has no other warning, so
+        // the stripped link is the link: nothing to update.
         let updated = run(&mut stale, "component.update_links", json!({}));
-        assert_eq!(updated["updated"], json!(["part"]), "{updated}");
+        assert_eq!(updated["updated"], json!([]), "{updated}");
         check_parent(&mut stale, "after update_links on stale parent");
 
-        // 4. Finishing the repair on `Bloco` to 0 failures clears `needs_repair` and BaseFeature warning on `component.update_links`.
-        let full = run(&mut part, "body.repair", json!({"body": "Bloco", "gap": "0.2 mm"}));
-        assert!(full["repair"]["gap_repaired"].as_str().is_some_and(|m| m.contains("fails 0 tests")), "{full}");
-        run(&mut part, "file.save", json!({}));
-        let repaired_update = run(&mut stale, "component.update_links", json!({}));
-        assert_eq!(repaired_update["updated"], json!(["part"]), "{repaired_update}");
-        let cleared = run(&mut stale, "document.inspect", json!({"bodies": "names", "timeline": "summary"}));
-        assert!(cleared.get("defects").is_none(), "repaired child should clear parent defects: {cleared}");
-        let cleared_row = cleared["timeline"].as_array().unwrap().iter().find(|r| r["id"] == feat_id).unwrap();
-        assert!(cleared_row["warning"].is_null(), "repaired child should clear BaseFeature warning: {cleared_row}");
+        // 4. Repair at 0.2 mm has nothing to do either.
+        let err = part.execute("body.repair", &json!({"body": "Bloco", "gap": "0.2 mm"})).unwrap_err().to_string();
+        assert!(err.contains("nothing to repair"), "{err}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Linked `.sc` designs preserve unresolved `needs_repair` and `open_body` /
-    /// `imported_as_surfaces` defects on unrepaired STEP bodies across `component.insert_design`
-    /// and cold reload, while keeping healthy native surface bodies (`surface.extrude`) defect-free.
+    /// Linked `.sc` designs preserve unresolved `open_body` / `imported_as_surfaces` defects on
+    /// unrepaired STEP bodies across `component.insert_design` and cold reload, while keeping a
+    /// STEP part read valid and healthy native surface bodies (`surface.extrude`) defect-free.
+    ///
+    /// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+    /// file's stated accuracy imports as a usable solid"; fixture scan in
+    /// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore `Bloco`, a block whose vertex lies 4e-4 mm off its edges in a file
+    /// stating 1e-5 mm, failed the check and carried `needs_repair` through the link. scx proves
+    /// the gap and raises the vertex's accuracy to it, so the part is valid and carries no defect;
+    /// no STEP fixture imports as a part scx's check faults. The open part `Torn` still proves the
+    /// defects are forwarded.
     #[test]
     fn linked_design_preserves_unrepaired_step_defects_without_flagging_healthy_surfaces() {
         let dir = std::env::temp_dir().join(format!("solidcraft-link-unrepaired-defects-{}", std::process::id()));
@@ -13105,7 +13109,7 @@ mod tests {
         let check = |sess: &mut Session, label: &str| {
             let insp = run(sess, "document.inspect", json!({"bodies": "names", "timeline": false}));
             let defects = insp["defects"].as_array().unwrap();
-            assert!(defects.iter().any(|d| d["body"] == "Bloco" && d["kind"] == "needs_repair"), "{label}: {defects:?}");
+            assert!(!defects.iter().any(|d| d["body"] == "Bloco"), "{label}: the part read valid has no defect: {defects:?}");
             let got_torn: Vec<&str> = defects.iter().filter(|d| d["body"] == "Torn").filter_map(|d| d["kind"].as_str()).collect();
             assert_eq!(got_torn, expected_torn, "{label}: {defects:?}");
             assert!(!defects.iter().any(|d| d["body"] == "HealthySheet"), "{label}: {defects:?}");

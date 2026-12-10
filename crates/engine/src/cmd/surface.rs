@@ -2524,14 +2524,14 @@ mod tests {
         let updated_solid = &updated_wall.body;
         assert_eq!(updated_solid.face_count(), symmetric.face_count());
         assert!(names.is_subset(&exact_names(updated_wall)), "existing exact wall names survive source editing");
-        assert_ne!(rec(&updated_source), rec(&source.body));
+        assert_ne!(rec(updated_source), rec(&source.body));
         assert!(!updated_solid.is_surface() && solidcraft_kernel::validity(updated_solid).ok());
         assert!(updated_solid.exact_bounds().unwrap().max.z > bounds.max.z + 0.015);
         updated_solid.history().unwrap().check(updated_solid, &[updated_source]).unwrap();
 
         let saved_again = Session::new(solidcraft_doc::Document::from_json(&reopened.doc.to_json()).unwrap());
         let saved_state = saved_again.model.state();
-        assert_eq!(rec(&saved_state.body("BothSides").unwrap().body), rec(&updated_solid));
+        assert_eq!(rec(&saved_state.body("BothSides").unwrap().body), rec(updated_solid));
     }
 
     #[test]
@@ -2573,7 +2573,7 @@ mod tests {
                     &s.doc.feature(wall.feature).unwrap().kind,
                     FeatureKind::Thicken { form_planar_walls: Some(walls), form_half_walls: None, .. } if walls.as_slice() == [true]
                 ));
-                assert_eq!(rec(&model.body(&source.name).unwrap().body), rec(&source_body));
+                assert_eq!(rec(&model.body(&source.name).unwrap().body), rec(source_body));
                 assert!(!wall.body.is_surface() && solidcraft_kernel::validity(&wall.body).ok());
                 assert!((solidcraft_kernel::measure(&wall.body).unwrap().volume - expected_volume).abs() < 1e-7);
                 exact_names(wall);
@@ -2598,7 +2598,7 @@ mod tests {
             let new_state = reopened.model.state();
             let wall = new_state.body("Centered").unwrap();
             let new_source = &new_state.body(&source.name).unwrap().body;
-            assert_ne!(rec(&source_body), rec(&new_source));
+            assert_ne!(rec(source_body), rec(new_source));
             assert_eq!(exact_names(wall), names);
             let new_volume = solidcraft_kernel::measure(new_source).unwrap().area * 0.5;
             assert!((solidcraft_kernel::measure(&wall.body).unwrap().volume - new_volume).abs() < 1e-7);

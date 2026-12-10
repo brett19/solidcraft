@@ -3989,6 +3989,16 @@ fn remove_history_squashes_unlinked_inserted_step_import_in_place() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Remove History keeps a part as STEP only when it fails the check (`try_freeze_native`); the
+/// imported block with an edge 2 µm off its face passes it, so it freezes into native records.
+///
+/// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+/// file's stated accuracy imports as a usable solid"; fixture scan in
+/// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the block failed the check, so
+/// its STEP was kept and no records written. scx proves the gap and raises the edge's accuracy to
+/// it (2e-3 mm, which covers the lift), so the block passes the check and freezes as any valid
+/// part does. No STEP fixture imports as a part scx's check faults, so the STEP fallback has no
+/// case here.
 #[test]
 fn remove_history_keeps_step_fallback_when_body_fails_the_check() {
     let dir = std::env::temp_dir().join(format!("solidcraft-rm-hist-bad-{}", std::process::id()));
@@ -4011,8 +4021,11 @@ fn remove_history_keeps_step_fallback_when_body_fails_the_check() {
     let solidcraft_doc::FeatureKind::Import { step, records, .. } = &s.doc.feature(import_id).unwrap().kind else {
         panic!("expected Import feature");
     };
-    assert!(records.is_none(), "a part failing the check must not freeze into native records");
-    assert!(!step.is_empty(), "a part failing the check must keep its STEP");
+    assert!(records.as_ref().is_some_and(|r| r.native), "a part passing the check freezes into native records");
+    assert!(step.is_empty(), "its STEP is no longer needed");
+    let state = s.model.state();
+    let block = &state.body("Bloco").expect("the block").body;
+    assert!(solidcraft_kernel::failing_check(block).unwrap().is_none(), "the frozen block passes the check");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

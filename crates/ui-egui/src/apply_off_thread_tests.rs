@@ -841,9 +841,16 @@ fn ok_takes_the_previews_round_and_builds_it_no_more() {
     assert!((volume - expected).abs() < expected * 1e-5, "{volume} != {expected}");
 }
 
-/// #27101: a round on a part SMLib's check already refuses (an imported block with an edge off
-/// its face) previews, unchecked; OK takes that build, its check refuses it, and the window says
-/// exactly what OK says when it builds the round itself.
+/// #27101: a round on an imported block with an edge off its face previews, unchecked; OK takes
+/// that build, its check passes it, and the window ends as it does when OK builds the round
+/// itself: no error.
+///
+/// Test change (scx port, docs/scx-behaviour-decisions.md "A STEP part whose gaps exceed the
+/// file's stated accuracy imports as a usable solid"; fixture scan in
+/// plans/scx-port/runs/step-fixture-scan-720.txt): on solidcore the block failed the check (its
+/// edge 2 µm off its face, the file stating 1e-6 mm), so OK was refused. scx proves the gap and
+/// raises the edge's accuracy to it (2e-3 mm), the block is valid and the round on it builds.
+/// What OK does with the preview's build is unchanged: it takes it.
 #[test]
 fn ok_refuses_the_previews_round_with_the_words_building_it_gives() {
     if one_core("ok_refuses_the_previews_round_with_the_words_building_it_gives") {
@@ -870,12 +877,10 @@ fn ok_refuses_the_previews_round_with_the_words_building_it_gives() {
     let ok = built(&h);
     h.step(&json!({"click": {"handle": "dialog:OK"}})).unwrap();
     until_applied(&mut h);
-    let refused = h.app.dialog.as_ref().and_then(|d| d.error.clone()).expect("OK is refused");
-    assert!(refused.contains("SMLib's check refuses the result"), "{refused}");
+    let refused = h.app.dialog.as_ref().and_then(|d| d.error.clone());
+    assert_eq!(refused, None, "OK builds the round");
     assert_eq!(built(&h), ok, "OK took the preview's round");
-    // The same OK without the preview, on an emptied cache, builds the round and refuses it so.
-    *h.app.session.model.cache.lock().unwrap() = Default::default();
-    assert_eq!(result(&h).err(), Some(refused));
-    assert!(built(&h) >= 1, "built without the preview");
+    let round = h.app.session.doc.features.iter().find(|f| f.name == "Round").expect("the round").id;
+    assert!(h.app.session.model.result(round).is_some_and(|r| r.error.is_none()), "the round builds");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,15 +1,154 @@
-//! What an import found after its parts were read, and the parts it healed: [`ImportChecks`].
-//! scx's STEP import checks and heals each part as it builds it, so an import's checks have
-//! ended when it returns; the handle keeps the interface a window waits on, shows the progress
-//! of and cancels, for imports kept between runs and for tests.
+//! The check of an import's parts, run after the parts are read: on a worker thread beside
+//! whatever the caller does next (the design opens at the speed of the read), or before the read
+//! returns where no thread can start (the browser).
+//!
+//! Each part is checked once per class of the placements of its instances
+//! ([`super::check_class`]): a part placed many times rigidly is checked once, and its warning
+//! counts every instance of it. The check is scx's, at `Scope::Import` (the scope scx gives
+//! imported bodies), of the body placed as an operation takes it. What the checks found
+//! ([`ImportChecks::issues`]) is in the order the parts were read, whichever thread finished
+//! first, so a window shows the same warnings in the same order every time.
+//!
+//! scx's STEP build heals a part its own check faults as it builds it, when asked
+//! ([`crate::heals_tolerance_defects`]), so the parts checked here are the parts as healed and no
+//! heal runs here: [`ImportChecks::heals`] is only the heals of an import kept between runs.
+//!
+//! A window shows a run as a row with how far it is ([`ImportCheckProgress`]) and a Cancel
+//! ([`ImportChecks::cancel`]); a stopped run keeps nothing it found.
 
 use std::sync::{
     Arc, Condvar, Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
 
-use super::ImportIssue;
+use super::{ImportIssue, IssueKind};
 use crate::body::Body;
+
+/// One body to check: the first instance of a part under one class of its placements.
+pub(super) struct Job {
+    pub item: u64,
+    /// The part's own name in the file.
+    pub part: String,
+    /// How the warning names it (`solid 'x'`, or with its placement that scales it).
+    pub what: String,
+    /// How the profile names the part (`solid 'x'`, or `item #n`).
+    pub label: String,
+    /// The body placed, as an operation on it takes it.
+    pub body: Body,
+    /// Instances of the part under this class of placement.
+    pub times: usize,
+}
+
+/// What one check found.
+#[derive(Clone, Debug)]
+enum Outcome {
+    /// It passes: nothing definite is found.
+    Passes,
+    /// It fails: how many faults, and the first, worded for the warning.
+    NeedsRepair { faults: usize, first: String },
+    /// It cannot run: why, worded for the warning.
+    CouldNotRun(String),
+    /// The token over the checks stopped it.
+    Stopped,
+}
+
+/// Check `job`'s body under the token of this thread.
+fn check(job: &Job) -> Outcome {
+    // On a worker thread: the span says which part it checks (#22473).
+    let _span = solidcraft_profile::span("import", "step.check").arg("part", &job.label);
+    check_body(&job.body)
+}
+
+/// scx's check of `body` at `Scope::Import`. A mesh body has nothing to check. A definite
+/// finding is a fault, but for a vertex that is not manifold alone, which the check after each
+/// feature passes with a warning (`crate::scx::queries`): the import's check and that check
+/// agree, so a part every operation takes is never said to need repair. What the check leaves
+/// undecided is no fault.
+fn check_body(body: &Body) -> Outcome {
+    if body.is_mesh() {
+        return Outcome::Passes;
+    }
+    let brep = match body.scx() {
+        Ok(brep) => brep,
+        Err(e) => return Outcome::CouldNotRun(format!("the check could not run: {e}")),
+    };
+    let found = crate::scx::with_cx(|cx| scx_check::check(brep, cx, scx_check::Scope::Import));
+    match found {
+        Ok(found) => {
+            let faults: Vec<&scx_check::Finding> =
+                found.list.iter().filter(|f| !matches!(f, scx_check::Finding::VertexNotManifold { .. })).collect();
+            match faults.first() {
+                None => Outcome::Passes,
+                Some(first) => Outcome::NeedsRepair { faults: faults.len(), first: format!("{first:?}") },
+            }
+        }
+        Err(scx_check::CheckError::Cancelled) => Outcome::Stopped,
+        Err(_) if crate::stop::current().is_some_and(|s| s.is_stopped()) => Outcome::Stopped,
+        Err(e) => Outcome::CouldNotRun(format!("the check could not run: {}", e.name())),
+    }
+}
+
+/// The issues of `jobs` given their outcomes (in the same order), and whether one was stopped.
+fn settle(jobs: &[Job], outcomes: &[Outcome]) -> Settled {
+    let mut issues = Vec::new();
+    let mut stopped = false;
+    for (job, outcome) in jobs.iter().zip(outcomes) {
+        let why = match outcome {
+            Outcome::Passes => continue,
+            Outcome::Stopped => {
+                stopped = true;
+                continue;
+            }
+            Outcome::NeedsRepair { faults, first } => format!("the check finds {faults} fault(s), first {first}"),
+            Outcome::CouldNotRun(why) => why.clone(),
+        };
+        let msg = format!("{}: needs repair before it can be modelled: {why}", job.what);
+        let detail = if job.times > 1 { format!("{msg} (×{})", job.times) } else { msg };
+        issues.push(ImportIssue {
+            kind: IssueKind::NeedsRepair,
+            item: Some(job.item),
+            part: job.part.clone(),
+            paths: Vec::new(),
+            faces: 0,
+            times: job.times,
+            detail,
+        });
+    }
+    Settled { issues: Arc::new(issues), stopped, heals: None }
+}
+
+/// Check `jobs` on up to `workers` threads, under `over` too when given, and under the run's own
+/// token; then say what they found.
+fn run(shared: &Shared, jobs: &[Job], workers: usize, over: Option<crate::stop::Stop>) {
+    // A test that holds the runs open ([`ImportChecks::hold_open_for_tests`]) lets this one end.
+    drop(HOLD_OPEN.read().unwrap_or_else(PoisonError::into_inner));
+    shared.begin(jobs.len());
+    // Whatever happens here, a waiter is woken: a panic outside the per-check guard ends the run
+    // as stopped (its list incomplete) instead of leaving `wait` blocked.
+    let settled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::stop::scoped(over, || {
+            shared.stop.within(|| {
+                let outcomes: Vec<Outcome> = crate::par::map_on_threads(jobs, workers.max(1), |job| {
+                    let outcome = check(job);
+                    shared.item_finished();
+                    outcome
+                })
+                .into_iter()
+                .map(|o| o.unwrap_or_else(|| Outcome::CouldNotRun("the check could not run: it failed in the kernel".into())))
+                .collect();
+                settle(jobs, &outcomes)
+            })
+        })
+    }));
+    let mut settled = settled.unwrap_or_else(|_| Settled { issues: Arc::default(), stopped: true, heals: None });
+    // A Cancel can arrive after the last check returned but before this settlement: the run is
+    // stopped, and nothing it found is kept.
+    if shared.stop.is_stopped() {
+        settled.stopped = true;
+        settled.heals = None;
+    }
+    shared.finish(settled);
+}
 
 /// One body of an import replaced by its part healed ([`ImportHeals`]).
 #[derive(Clone, Debug)]
@@ -124,8 +263,8 @@ struct Shared {
     /// The run's number: names its row in the operations panel while it runs, so a later check
     /// of the same import is not taken for this one.
     serial: u64,
-    /// Stops the checks when nobody holds the import any more.
-    stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Stops the checks when nobody holds the import any more, or a Cancel.
+    stop: crate::stop::Stop,
     settled: Mutex<Option<Settled>>,
     done: Condvar,
     /// Called once when the run ends ([`Shared::finish`]): a window's request for the frame its
@@ -148,13 +287,27 @@ struct Progress {
 }
 
 impl Shared {
+    /// Start checking `total` parts, none finished yet.
+    fn begin(&self, total: usize) {
+        if let Ok(mut progress) = self.progress.lock() {
+            *progress = Progress { stage: ImportCheckStage::Checking, done: 0, total };
+        }
+    }
+
+    /// One part's check is done.
+    fn item_finished(&self) {
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.done = progress.done.saturating_add(1).min(progress.total);
+        }
+    }
+
     /// How far the run is, `None` once it ended (its result is [`Shared::settled`]).
     fn progress(&self) -> Option<ImportCheckProgress> {
         if self.settled.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
             return None;
         }
         let progress = *self.progress.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(ImportCheckProgress { stage: progress.stage, done: progress.done, total: progress.total, cancelled: self.stop.load(Ordering::Relaxed) })
+        Some(ImportCheckProgress { stage: progress.stage, done: progress.done, total: progress.total, cancelled: self.stop.is_stopped() })
     }
 
     fn finish(&self, settled: Settled) {
@@ -216,7 +369,7 @@ struct Handle(Arc<Shared>);
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.0.stop.store(true, Ordering::Relaxed);
+        self.0.stop.stop();
     }
 }
 
@@ -249,7 +402,7 @@ impl ImportChecks {
     fn shared(settled: Option<Settled>) -> (ImportChecks, Arc<Shared>) {
         let shared = Arc::new(Shared {
             serial: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
-            stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            stop: crate::stop::Stop::new(),
             settled: Mutex::new(settled),
             done: Condvar::new(),
             wake: Mutex::new(None),
@@ -280,7 +433,7 @@ impl ImportChecks {
         let (checks, shared) = ImportChecks::shared(None);
         (checks, move |issues: Vec<ImportIssue>| {
             // Cancelled is cancelled, as a real run's token leaves it: its findings are not kept.
-            let stopped = shared.stop.load(Ordering::Relaxed);
+            let stopped = shared.stop.is_stopped();
             shared.finish(Settled { issues: Arc::new(issues), stopped, heals: None })
         })
     }
@@ -291,6 +444,29 @@ impl ImportChecks {
     #[doc(hidden)]
     pub fn hold_open_for_tests() -> impl Drop {
         HOLD_OPEN.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Start checking `jobs` on up to `workers` threads, under `over` too when given (a token
+    /// that stops them with the caller's work). With no threads (the browser, or none can start),
+    /// they run here before this returns. No jobs: no run.
+    pub(super) fn start(jobs: Vec<Job>, workers: usize, over: Option<crate::stop::Stop>) -> ImportChecks {
+        if jobs.is_empty() {
+            return ImportChecks::default();
+        }
+        let (checks, shared) = ImportChecks::shared(None);
+        // Before the worker starts: the operations panel shows the check from the first frame.
+        shared.begin(jobs.len());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let jobs = Arc::new(jobs);
+            let (jobs_t, shared_t, over_t) = (jobs.clone(), shared.clone(), over.clone());
+            if crate::par::kernel_thread("step-checks").spawn(move || run(&shared_t, &jobs_t, workers, over_t)).is_err() {
+                run(&shared, &jobs, workers, over);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        run(&shared, &jobs, workers, over);
+        checks
     }
 
     /// The checks ended stopped by a token: their list is not complete.
@@ -323,13 +499,13 @@ impl ImportChecks {
     /// checked is left, no part is healed, and nothing it found is kept.
     pub fn cancel(&self) {
         if let Some(handle) = &self.0 {
-            handle.0.stop.store(true, Ordering::Relaxed);
+            handle.0.stop.stop();
         }
     }
 
     /// The run was asked to stop and is finishing its current step.
     pub fn cancelling(&self) -> bool {
-        self.0.as_ref().is_some_and(|handle| handle.0.stop.load(Ordering::Relaxed))
+        self.0.as_ref().is_some_and(|handle| handle.0.stop.is_stopped())
     }
 
     /// Call `wake` once when the checks end, or at once if they have ended: a window asks for the

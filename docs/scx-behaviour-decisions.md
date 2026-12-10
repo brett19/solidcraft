@@ -86,15 +86,43 @@ Each entry says:
 - **Decided:** Brett, 2026-12-09.
 - **Status:** done. Tests updated with `Test change:` derivations.
 
+### 11. A STEP part whose gaps exceed the file's stated accuracy imports as a usable solid with raised accuracy, rather than as needing repair
+- **Before:** solidcore took such a part, but its check failed the gaps: the import said the part needed repair, every join or round on it was refused, and Repair's bad-gap step had to cover the gap first.
+- **Now:** scx proves each gap and raises the edge's or vertex's accuracy to it (a `Raise` record, said in the import's warning: "read with that as their tolerance"). The part passes the check and every operation takes it. Repair says there is nothing to repair. The repair-part flow stays for parts the kernel refuses or the check fails, and for STEP parts whose shell is open (13). A scan of every file in tests/step-regressions, heal on and off, found none that imports as a part scx's check faults (`plans/scx-port/runs/step-fixture-scan-720.txt`), so the tests below now prove the new outcome rather than a faked fixture.
+- **Decided:** the coordinator, on the owner's standing rule (best for users and most correct), 2026-12-10.
+- **Why.** The gap is proved and carried as accuracy, so the part is valid to that accuracy. Calling it broken would block work on a part every operation can model.
+- **Tests changed** (each with a `Test change:` derivation):
+  - doc: `eval_cost_tests::ok_refuses_its_previews_round_with_the_words_building_it_gives`, `tests::a_result_shown_before_its_check_refuses_it_is_not_kept`, and `eval::kept_refused_tests::a_refusal_names_only_the_results_own_inputs_that_failed_the_check` (no longer ignored).
+  - engine browser: `a_step_part_the_check_fails_is_named_at_import_at_the_join_and_by_repair`, `body_repair_covers_bad_gap_and_unlocks_boolean_join`, `body_repair_partial_keeps_warning_and_needs_repair_until_resolved`, `a_command_that_reads_the_model_reads_it_checked_in_a_window`.
+  - engine component_link: `linked_design_preserves_needs_repair_defects_on_insert_update_and_reload`, `linked_design_preserves_partial_repair_needs_repair_across_insert_update_and_reload`, `linked_design_preserves_unrepaired_step_defects_without_flagging_healthy_surfaces`.
+  - engine edit: `remove_history_keeps_step_fallback_when_body_fails_the_check`.
+  - ui: `apply_off_thread_tests::ok_refuses_the_previews_round_with_the_words_building_it_gives`, `context_menu::body_menu_keeps_repair_part_after_partial_repair_and_clears_when_fully_repaired`, `context_menu::body_menu_shows_no_repair_part_for_a_step_block_read_valid` (was `body_menu_shows_repair_part_when_import_warns_needs_repair`, ignored), `timeline_marks_tests::a_part_the_check_passes_after_the_import_shows_raises_no_chip_and_no_status` (was `a_part_the_check_fails_after_the_import_shows_raises_the_chip_and_the_status_once`, ignored).
+  - cli: `apps/solidcraft-cli/src/lib.rs` measured-while-checking test; `tests/run_results.rs` `a_profile_names_the_feature_and_step_part_of_each_span`.
+- **Status:** done.
+
+### 12. The import's check and the per-feature check agree: a vertex that is not manifold, alone, passes
+- **Before:** the import's background check counted every definite finding as a fault, while the check after each feature passes a lone `VertexNotManifold` with a warning (`crate::scx::queries`).
+- **Now:** the import's check leaves `VertexNotManifold` findings out of its faults too (`crates/kernel/src/step_in/checks.rs`). A part every operation accepts is never called "needs repair".
+- **Decided:** the coordinator, on the owner's standing rule, 2026-12-10.
+- **Status:** done.
+
+### 13. A STEP part imported as surfaces because its shell is open is offered Repair Part
+- **Before:** solidcore refused such a part, so the menus offered Repair Part for it. On scx it imports as an open body (an `OpenBody` note) that the kernel holds, so nothing offered Repair Part.
+- **Now:** `refused_part::needs_repair` also flags a non-mesh part whose import notes say `OpenBody` while it is still a surface body. Both menus offer Repair Part for it and for its other placements; Repair sews it, and once it is a solid the offer goes.
+- **Decided:** the coordinator, on the owner's repair-part ruling and standing rule, 2026-12-10.
+- **Why.** It keeps the owner's repair-part flow for exactly the parts that need it: Repair can sew an open body.
+- **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP and read back).
+- **Status:** done.
+
 ## Tests
 
-### 11. Tests prove outcomes, not recorded values
+### 14. Tests prove outcomes, not recorded values
 - **Before:** many suites compared against values, bytes or digests recorded from solidcore.
 - **Now:** a test derives the outcome it wants and checks it within a derived tolerance. Recorded solidcore values are removed, never re-blessed. The units recipes' recorded readings are already gone (commit 57c6be022c). action_matrix and the other golden suites are next.
 - **Decided:** Brett, 2026-12-09.
 - **Status:** in progress.
 
-### 12. A test past 300 s fails
+### 15. A test past 300 s fails
 - **Now:** in the full run, a single test taking over 300 s is a failure, sent to the scx team with a 60 s call-graph profile. There are no long reruns or skip lists.
 - **Decided:** Brett, 2026-12-09.
 - **Status:** done (`plans/scx-port/tools/run-full.sh`).

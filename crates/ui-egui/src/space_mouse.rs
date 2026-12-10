@@ -560,10 +560,8 @@ impl ButtonGuard {
                 self.suppressed[slot] = false;
                 return false;
             }
-            if recent && !ctx.input(|i| i.pointer.button_down(*button)) {
-                return false;
-            }
-            true
+            // A recent release whose button is already up is dropped.
+            !recent || ctx.input(|i| i.pointer.button_down(*button))
         });
     }
 }
