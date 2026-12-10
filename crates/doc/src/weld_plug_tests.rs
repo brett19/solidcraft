@@ -15,7 +15,7 @@ const UP: [f64; 3] = [0.0, 0.0, 1.0];
 
 /// What a body is: its saved bytes.
 fn record(b: &Body) -> Vec<u8> {
-    solidcraft_kernel::encode_native_body(&b).unwrap()
+    solidcraft_kernel::encode_native_body(b).unwrap()
 }
 
 /// A box from corner `a` to corner `b`.

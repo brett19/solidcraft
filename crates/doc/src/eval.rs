@@ -2138,7 +2138,7 @@ fn split_wires(ss: &SolvedSketch, ids: &[String]) -> Result<Vec<Vec<kernel::Path
             w if !w.exact.is_empty() => {
                 let mut segs = Vec::new();
                 for c in &w.exact {
-                    segs.extend(wire_curve_path(&c)?);
+                    segs.extend(wire_curve_path(c)?);
                 }
                 segs
             }
@@ -19844,7 +19844,7 @@ fn path_points(curves: &[PathCurve], start: Vec3) -> Result<Option<kernel::Point
                 Some(w) if !w.exact.is_empty() => {
                     let mut segs = Vec::new();
                     for c in &w.exact {
-                        segs.extend(wire_curve_path(&c)?);
+                        segs.extend(wire_curve_path(c)?);
                     }
                     kernel::PathPiece::Segs(segs)
                 }

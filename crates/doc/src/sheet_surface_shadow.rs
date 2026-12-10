@@ -414,7 +414,7 @@ pub(crate) fn walls(was: &Body, now: &Body, tol: f64) -> Vec<usize> {
             let under: Vec<(usize, &[Vec<(usize, bool)>])> = old
                 .iter()
                 .enumerate()
-                .filter(|(_, (o, _))| same_surface(here.clone(), o.clone(), tol, &region))
+                .filter(|(_, (o, _))| same_surface(here, *o, tol, &region))
                 .map(|(o, (_, loops))| (o, loops.as_slice()))
                 .collect();
             if under.is_empty() {

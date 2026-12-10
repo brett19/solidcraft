@@ -65,7 +65,7 @@ fn t_joint(lift: f64) -> (Body, Body, Vec<usize>) {
 #[test]
 fn a_beveled_t_joint_is_filled_flush_with_the_stem_along_the_stem_only() {
     let (through, stem, bevel) = t_joint(0.0);
-    let before: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(&b).unwrap()).collect();
+    let before: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(b).unwrap()).collect();
     let top = facing(&through, UP);
     let (t, s) = (picked(&through, &top, UP), picked(&stem, &bevel, [-1.0, 0.0, 0.0]));
     // the groove from the stem's toe (0, 6) flush with its side down to the plate at (0, 0), and
@@ -78,7 +78,7 @@ fn a_beveled_t_joint_is_filled_flush_with_the_stem_along_the_stem_only() {
         assert!(lo[2].abs() < 1e-6 && (hi[2] - 120.0).abs() < 1e-6, "{lo:?} {hi:?}");
     }
     // the parts are only read
-    let after: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(&b).unwrap()).collect();
+    let after: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(b).unwrap()).collect();
     assert_eq!(after, before);
 }
 
@@ -138,7 +138,7 @@ fn legs(stem: f64, through: f64) -> TFillet {
 #[test]
 fn a_fillet_over_a_t_joints_groove_is_one_weld_with_legs_past_the_groove_or_short_of_it() {
     let (through, stem, bevel) = t_joint(0.0);
-    let before: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(&b).unwrap()).collect();
+    let before: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(b).unwrap()).collect();
     let top = facing(&through, UP);
     let [t, s] = t_picks(&through, &stem, &top, &bevel);
     // the groove's 18 under the fillet's z1 z2 / 2, legs from C at the origin: up the stem's side
@@ -157,7 +157,7 @@ fn a_fillet_over_a_t_joints_groove_is_one_weld_with_legs_past_the_groove_or_shor
         }
     }
     // the parts are only read
-    let after: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(&b).unwrap()).collect();
+    let after: Vec<_> = [&through, &stem].iter().map(|b| solidcraft_kernel::encode_native_body(b).unwrap()).collect();
     assert_eq!(after, before);
 }
 

@@ -990,9 +990,7 @@ impl CustomRows {
     /// of another angle a V at an angle.
     fn of(designation: &str) -> Option<CustomRows> {
         let (profile, diameter, pitch) = threads::custom_parts(designation)?;
-        let listed = |choice: &CustomProfile| match (*choice, profile) {
-            (a, b) => a == b,
-        };
+        let listed = |choice: &CustomProfile| *choice == profile;
         let index = CUSTOM_PROFILES.iter().take(V_AT_AN_ANGLE).position(|(_, choice)| listed(choice)).unwrap_or(V_AT_AN_ANGLE);
         let angle = match profile {
             CustomProfile::V(a) if index == V_AT_AN_ANGLE => format!("{} deg", six_places(f64::from(a) / 1e6)),

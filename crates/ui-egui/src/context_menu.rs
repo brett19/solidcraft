@@ -6137,7 +6137,7 @@ mod workspace_menu_tests {
         assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, [name.as_str()]), Some(name.clone()));
         assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Clean"]), None);
         for in_browser in [true, false] {
-            let menu = body_items(&h.app, &[name.clone()], in_browser);
+            let menu = body_items(&h.app, std::slice::from_ref(&name), in_browser);
             let repair = menu.iter().find(|i| i.id == crate::refused_part::REPAIR).expect("Repair Part in menu");
             assert_eq!(repair.label, "Repair Part");
             let clean = body_items(&h.app, &["Clean".to_string()], in_browser);
@@ -6162,7 +6162,7 @@ mod workspace_menu_tests {
         assert!(!repaired.body.is_surface(), "Repair makes a solid");
         assert!(!crate::refused_part::needs_repair(&h.app.session.model, repaired));
         for in_browser in [true, false] {
-            let menu = body_items(&h.app, &[name.clone()], in_browser);
+            let menu = body_items(&h.app, std::slice::from_ref(&name), in_browser);
             assert!(menu.iter().all(|i| i.id != crate::refused_part::REPAIR), "a repaired part offers no Repair Part");
         }
         let _ = std::fs::remove_dir_all(&dir);
