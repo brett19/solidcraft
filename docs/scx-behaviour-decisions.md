@@ -117,7 +117,10 @@ Each entry says:
 - **Now:** scx rounds the corner the user picked: the new edge where the left face meets the large round, mitred into it as at R19 (44,263.33 mm³ at R21, against solidcore's 45,268.43).
 - **Decided:** Brett, 2026-12-10, after comparing images of both: "the user has indicated the intent that they wish to round the left edge, so even though that particular edge disappears the users intent still indicated they wanted it rounded on the left."
 - **Why:** an edge pick states what the user wants. When the operation itself replaces the picked edge, the intent carries to the edge that takes its place.
-- **Tracking:** scx PF2689 (docs/12: the mitre stays); test `fillet_edge_removed_by_a_larger_overflowing_round_is_noted` (crates/engine/src/tests.rs) changes to the mitred outcome, with a Test change derivation. Images: plans/scx-port/runs/pf2689-images.
+- **Tracking:** scx PF2689 (docs/12: the mitre stays); test `fillet_edge_removed_by_a_larger_overflowing_round_is_noted` (crates/engine/src/tests.rs) changes to the mitred outcome, renamed `a_round_whose_edge_a_larger_round_removes_mitres_into_it`, with a Test change derivation. Images: plans/scx-port/runs/pf2689-images.
+- **Generalised (Brett, 2026-12-10, via scx):** a feature with several picks never silently drops a pick it destroys. It builds what honours the intent, or else refuses, naming the pick (scx docs/07 §12).
+  - scx rows: PF2798, blend overflow (`Blended::removed` retires; asked edges a big round swallows get rounded or mitred); PF2799, defeature skipping consumed features.
+  - SolidCraft tests that expect a dropped or removed edge list change when PF2798 lands.
 - **Status:** decided; the test change is pending.
 
 ## Files and import
