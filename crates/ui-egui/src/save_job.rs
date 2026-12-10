@@ -998,12 +998,27 @@ fn finish_result(app: &mut SolveApp, command: &str, result: &Result<Value, Strin
 }
 
 /// Show the save's first warning as an error. An incomplete link check is not one: the save
-/// already said it as a Design links notice.
+/// already said it as a Design links notice. Nor is the full check's: the file was written,
+/// so it is a warning naming the bodies, not an error.
 fn show_warning(app: &mut SolveApp, result: &Result<Value, String>) {
     let Ok(v) = result else { return };
     let links = v.get("link_warning").and_then(Value::as_str);
-    if let Some(first) = v["warnings"].as_array().and_then(|w| w.iter().filter_map(Value::as_str).find(|w| Some(*w) != links)) {
+    let checks: Vec<&str> = v.get("full_check").and_then(Value::as_array).map(|w| w.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let other = v["warnings"].as_array().and_then(|w| w.iter().filter_map(Value::as_str).find(|w| Some(*w) != links && !checks.contains(w)));
+    if let Some(first) = other {
         app.set_status(first, true);
+    } else if !checks.is_empty() {
+        // Each line starts with the body's name: `Body1: the full check finds: ...`.
+        // The lines after it are `Kind: detail`, one per finding; the status names each kind once.
+        let bodies: Vec<&str> = checks.iter().filter_map(|c| c.split_once(": ").map(|(name, _)| name)).collect();
+        let mut kinds: Vec<&str> = Vec::new();
+        for kind in checks.iter().flat_map(|c| c.lines().skip(1)).filter_map(|l| l.split_once(':').map(|(k, _)| k.trim())) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        let findings = if kinds.is_empty() { "problems".to_string() } else { kinds.join(", ") };
+        app.set_status(tr!("ui.save_full_check_warning", findings = &findings, bodies = &bodies.join(", ")), false);
     }
 }
 
@@ -1903,6 +1918,20 @@ mod tests {
         super::show_warning(&mut h.app, &Ok(json!({"warnings": [links], "link_warning": links})));
         assert!(h.app.status.is_none(), "{:?}", h.app.status);
         super::show_warning(&mut h.app, &Ok(json!({"warnings": ["Model cache not saved.", links], "link_warning": links})));
+        assert_eq!(h.app.status.as_ref().map(|(text, _, error)| (text.as_str(), *error)), Some(("Model cache not saved.", true)));
+    }
+
+    /// A save whose bodies fail the full check was still written: the status names the bodies
+    /// as a warning, not an error. Another warning beside it is still shown first, as an error.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_check_failure_at_save_is_a_warning_naming_the_bodies() {
+        let mut h = crate::scenario::Harness::new();
+        let check = "Body1: the full check finds:\nFacesCross: f3 f9";
+        super::show_warning(&mut h.app, &Ok(json!({"warnings": [check], "full_check": [check]})));
+        let want = tr!("ui.save_full_check_warning", findings = "FacesCross", bodies = "Body1");
+        assert_eq!(h.app.status.as_ref().map(|(text, _, error)| (text.clone(), *error)), Some((want, false)));
+        super::show_warning(&mut h.app, &Ok(json!({"warnings": ["Model cache not saved.", check], "full_check": [check]})));
         assert_eq!(h.app.status.as_ref().map(|(text, _, error)| (text.as_str(), *error)), Some(("Model cache not saved.", true)));
     }
 

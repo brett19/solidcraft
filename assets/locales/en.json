@@ -8083,6 +8083,7 @@
   "ui.edit_in_place_refresh_stopped": "Update Links stopped before it was done",
   "ui.edit_in_place_refreshing": "Updating links in {name}…",
   "ui.edit_in_place_save_first": "Save the assembly first: its linked designs are found from its file",
+  "ui.save_full_check_warning": "Saved, with a warning: the full check found {findings} in {bodies}.",
   "ui.edit_in_place_save_waits": "Update Links is running in {name}; save it once it is done",
   "ui.edit_in_place_saved_elsewhere": "The part was saved to another file; the assembly still links {name}",
   "ui.edit_in_place_wait": "Wait until what is running in the design is done",
