@@ -15,7 +15,7 @@
 //! A drawing view's tangent edges are wider ([`tangent_joins`]): every join whose faces meet
 //! with one tangent plane (G1) at every station, a fillet's boundary included, and never an
 //! authored split.
-use scx_bodyq::{ContinuityTolerances, Leaving, Limit, Order};
+use scx_bodyq::{JoinTolerances, Leaving};
 use scx_brep::{Brep, EdgeId};
 use solidcraft_geom::Mesh;
 use solidcraft_geom::prelude::*;
@@ -85,23 +85,17 @@ pub(crate) fn tangent_joins(body: &Body, mesh: &Mesh) -> Vec<bool> {
     classify(body, mesh).tangent
 }
 
-/// How the faces either side of edge `e` meet, as scx proves it (`scx_bodyq::continuity`).
+/// How the faces either side of edge `e` meet, as scx proves it (`scx_bodyq::join`, PF2663):
+/// refutation first, so a crease reads its stations and stops, and only G0 to G2 are proved.
+/// Its flags are `scx_bodyq::continuity`'s (the same on all 321 edges of the PF2663 corpus) at
+/// a fraction of the cost: no rate past G2 is read.
 fn join(brep: &Brep, e: EdgeId, length: f64, budget: &mut scx_num::budget::Budget, stop: &scx_num::budget::Stop) -> Join {
-    let tol = ContinuityTolerances {
-        gap: brep.resolution().zone(),
-        angle: ANGLE,
-        curvature: BEND / length,
-        curvature_rate: f64::MAX,
-        curvature_accel: f64::MAX,
-    };
-    let Ok(c) = scx_bodyq::continuity(brep, e, &tol, budget, stop) else { return Join::default() };
+    let tol = JoinTolerances { gap: brep.resolution().zone(), angle: ANGLE, curvature: BEND / length };
+    let Ok(j) = scx_bodyq::join(brep, e, &tol, budget, stop) else { return Join::default() };
     // A crease is any angle past what the evaluation can account for, however small: G1
     // refuted at [`ANGLE`], or a station's certified angle bracket wholly above [`CREASE`]
     // (a witness, as a refutation is). Below `ANGLE` it is smooth to the eye and a crease both.
-    let crease = matches!(c.limit, Some(Limit::Refuted { order: Order::G1, .. }))
-        || c.measured.get(1).is_some_and(|m| m.bracket.lo > CREASE);
-    let proved = c.proved;
-    Join { smooth: proved >= Some(Order::G2), crease, tangent: proved >= Some(Order::G1) }
+    Join { smooth: j.smooth(), crease: j.crease(CREASE), tangent: j.tangent() }
 }
 
 /// Does the mesh's edge `e` bound the faces the body's edge `e` is used by? A mesh that says
