@@ -82,6 +82,27 @@ Each entry says:
 - **Tracking:** `proofs_cannot_change` in `crates/doc/src/eval.rs`.
 - **Status:** done (the numbers are in the order decided, not by section).
 
+### 17. A region thinner than the resolution is absent from the result, within limits
+- **Before:**
+  - solidcore merged faces within its tolerance and dropped features smaller than it, with no limits.
+  - scx coincides entities within max(resolution, the entities' accuracies). It refuses a sub-resolution wall or solid whose removal changes the topology (ThinnerThanResolution, PF506).
+- **Now (asked of scx):**
+  - Two entities within max(resolution, acc₁, acc₂) are the same place.
+  - A region of the result thinner than the resolution at every point is absent: a wall between two voids is opened, a gap between two solids is closed.
+  - The limits:
+    - the result must be a manifold solid. No four-fin edge, no vertex-only touch: if neither opening nor closing is manifold, the refusal stays.
+    - no whole lump, shell or body is removed, and no body is split; those stay refused by name.
+    - every moved entity records an accuracy that covers the move. The result warns, naming the removed feature, with an area × resolution bound in the certificate and the mass report.
+    - nothing at or above the resolution is removed.
+    - merge components are computed once per operation, from the input positions; a spread above a small multiple of the resolution is refused, not chained.
+    - a rebase to a coarser resolution lists what it would remove before it applies.
+- **Decided:** Brett, 2026-12-10: "treating things closer than the document resolution as the same is a rule we should be broadly applying". The limits come from an adversarial review the same day: merging must not make a non-manifold or split body, chains of merges drift, and error grows over a history. The proofs and the mass report must carry the bound.
+- **Effect:**
+  - PF2682 (a hole 3e-10 mm short of a sheet wall's end) builds: the wall is opened.
+  - PF2719's 1.4e-7 mm notch at resolution 1e-7 is above the resolution, so it stays (solidcore's drop of it is recorded as a solidcore bug in scx docs/12).
+- **Tracking:** scx PF2682, PF2719, PF2740; scx docs/09-tolerances.md, crates/scx-boolean/src/guard.rs.
+- **Status:** asked of scx.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
