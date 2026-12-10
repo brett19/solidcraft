@@ -165,6 +165,13 @@ impl Body {
         self.held.as_deref()
     }
 
+    /// Whether a kernel other than scx holds the body (the opt-in measurement backend): what
+    /// main's app code asks as `held_body().is_some()`, whose own kernel held its bodies apart.
+    /// An scx body and a mesh body are held by no other kernel.
+    pub fn held_elsewhere(&self) -> bool {
+        self.held.as_deref().is_some_and(|h| h.as_any().downcast_ref::<crate::scx::ScxBody>().is_none())
+    }
+
     /// The body as scx holds it, for kernel code that calls scx directly. A mesh body is refused.
     /// A body another kernel holds is handed over to scx through the neutral model, else STEP
     /// ([`crate::scx::handover::take`]), and refused as unsupported when it gives neither.

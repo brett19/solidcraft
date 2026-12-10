@@ -748,7 +748,7 @@ impl ModelBody {
                     if let Some(reference) = self.mesh.get()
                         && reference.triangle_count() != 0
                         && !self.body.is_mesh()
-                        && self.body.held_body().is_none()
+                        && !self.body.held_elsewhere()
                         && self.body.display_share().is_none()
                         && reference_tolerance.key() == plan_tolerance.key()
                     {

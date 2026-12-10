@@ -765,7 +765,7 @@ fn auto_operation_in(s: &Session, p: &Value, st: &solidcraft_doc::ModelState, fr
 /// whose parity test can count a point outside an open mesh as inside, for a body another
 /// kernel holds, and when the box cannot be measured.
 fn inside_box(body: &solidcraft_kernel::Body) -> Option<solidcraft_geom::Aabb3> {
-    if body.is_mesh() || body.held_body().is_some() {
+    if body.is_mesh() || body.held_elsewhere() {
         return None;
     }
     let bx = body.exact_bounds().ok()?.inflated(2.0 * body.tolerance());

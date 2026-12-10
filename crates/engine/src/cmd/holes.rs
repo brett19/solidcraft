@@ -492,7 +492,7 @@ impl<'a> EndClasses<'a> {
         }
         let probes: Vec<Vec3> = runs.iter().flat_map(Run::ends).filter_map(|(end, out, r)| end_probes(faces, end, out, r)).flatten().collect();
         // `classify_point` asks the kernel holding a body first; the batch does not.
-        if body.held_body().is_none() && !probes.is_empty() {
+        if !body.held_elsewhere() && !probes.is_empty() {
             #[cfg(test)]
             tests::batched(&probes);
             if let Ok(classes) = body.classify_points(&probes) {
