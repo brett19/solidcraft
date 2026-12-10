@@ -276,7 +276,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     p.step("lists", || crate::lists::run(root, false))?;
     p.step("skills", || crate::skills::run(root))?;
     gate(&mut p, "scripts/test-format-pending.sh")?;
-    p.step("layers", || crate::cmd_layers())?;
+    p.step("layers", crate::cmd_layers)?;
     p.step("package-includes", || crate::package_includes::run(root))?;
     // Built on their own only when the change can affect them, and their tests only built: the
     // workspace's test run below runs them (CI's shared-crates job runs them on their own).
