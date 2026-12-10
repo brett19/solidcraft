@@ -269,10 +269,9 @@ the rest. So the rig also compares each case's features, on pull requests and me
 fingerprint, tag and a digest of the bodies after the feature, read from what the commands already
 computed) with main's: up to the first feature whose fingerprint or numbers differ, a feature whose
 bodies changed fails, and no acceptance covers it. The message names the families the feature
-called: raise the one whose operations now give another result, by adding one file,
-`crates/kernel/src/result_versions/pending/<family>-<what-changed>.txt`, holding `<family>: <why>`
-(its `README.md`; never edit the table). If the feature's own code changed
-and not the kernel's, change its fingerprint in `fingerprint()` (`crates/doc/src/eval.rs`) instead.
+called. Every family's number is scx's results epoch (`crates/kernel/src/result_versions.rs`), so
+it changes with scx alone: if the adapter or the feature's own code changed and scx did not, change
+the feature's fingerprint in `fingerprint()` (`crates/doc/src/eval.rs`).
 A main run from before the check recorded no features, so it checks nothing then.
 
 **Run it before you push a kernel speed change.** CI compares speed only nightly, after the change

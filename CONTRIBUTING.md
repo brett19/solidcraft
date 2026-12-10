@@ -404,20 +404,11 @@ follow the same rules with their own numbers, from 1, in `crates/doc/src/drawing
 ## Changing a kernel result
 
 A saved design keeps each feature's result, tagged with the number of every kernel family the
-feature used (make, boolean, blend, offset, split, exchange). If your kernel change makes a
-family's operations give another result for the same input, raise that family's number. **Add one
-file, and edit nothing shared:**
-
-1. Create `crates/kernel/src/result_versions/pending/<family>-<what-changed>.txt`.
-2. Write one line in it: `<family>: <why>`, for example
-   `boolean: a cut whose flat end grazes a cylindrical face keeps the face whole (#27975)`.
-3. Don't touch `BASE` or `RESULT_VERSIONS` in `crates/kernel/src/result_versions.rs`.
-
-The build gives each family its base number plus its pending files, so two pull requests that
-change one family merge without a conflict and each raises the number. The rig tells you when a
-case gives another result with the same number, and which family to raise.
-`crates/kernel/src/result_versions/pending/README.md` has the details. **At release time**
-`scripts/fold-format-pending.sh` also folds these files into the base table.
+feature used (make, boolean, blend, offset, split, exchange). Every family's number is scx's
+results epoch (`scx_epoch::EPOCH`; `crates/kernel/src/result_versions.rs`), so any change to scx
+gives every family another number and there is nothing to raise by hand. A change to the adapter
+in `crates/kernel` that gives another result for the same input, with scx unchanged, changes the
+fingerprint of the features it affects (`fingerprint()` in `crates/doc/src/eval.rs`).
 
 ## Lists many changes add to
 

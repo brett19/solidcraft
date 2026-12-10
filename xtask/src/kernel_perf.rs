@@ -187,8 +187,9 @@ pub(crate) fn needs_confirming(pr: &Value, base: &Value) -> bool {
 /// Compare one case's result with its base's. `pr_runs` and `base_runs` are its times, the first
 /// run's and the confirming runs' (only the first when it needed no confirming).
 /// The result-version check: a feature whose result this build makes otherwise than main, with the
-/// same inputs, must carry a raised result number (`RESULT_VERSIONS` in
-/// crates/kernel/src/result_versions.rs, raised by a file in its `result_versions/pending/`). A model saved by one build is taken by another up to the
+/// same inputs, must carry another result number (`RESULT_VERSIONS` in
+/// crates/kernel/src/result_versions.rs: scx's results epoch, which changes with scx) or another
+/// fingerprint (`fingerprint()` in crates/doc/src/eval.rs). A model saved by one build is taken by another up to the
 /// first feature whose fingerprint differs or whose tag holds a number the other build does not
 /// have; past it everything is evaluated again, so only features before it are checked: the first
 /// whose bodies (`digest`) differ fails, with what to raise. Read from the `features` both runs
@@ -223,11 +224,9 @@ pub(crate) fn unversioned(pr: &Value, base: &Value) -> Option<String> {
             let names: Vec<&str> = tag.keys().map(String::as_str).collect();
             format!(
                 "result changed without a new result number: feature {} ({name}) makes other bodies than on main from the same inputs, \
-                 and the kernel families it calls keep their numbers ({}), so a design saved by main would keep main's result for it. \
-                 Raise the number of the family whose operations now give another result ({}) in RESULT_VERSIONS by adding one \
-                 file, crates/kernel/src/result_versions/pending/<family>-<what-changed>.txt, holding `<family>: <why>` (never \
-                 edit the table); if the feature's own code changed and not the kernel's, change its fingerprint \
-                 (fingerprint() in crates/doc/src/eval.rs) instead",
+                 and the kernel families it calls keep their numbers ({}; each is scx's results epoch, so scx is unchanged), so a \
+                 design saved by main would keep main's result for it. The adapter or the feature's own code changed: change the \
+                 fingerprint (fingerprint() in crates/doc/src/eval.rs) of the feature kind whose result changed (it calls {})",
                 k + 1,
                 families.join(", "),
                 names.join(" or ")
@@ -550,11 +549,10 @@ fn renumber_help(unversioned: usize) -> String {
              of every kernel family (make, boolean, blend, offset, split, exchange) the feature called. Another build opens it at once \
              with those results, up to the first feature whose inputs or numbers differ, and evaluates the rest. Each case above makes \
              another result for a feature whose inputs and numbers are the same as on main, so a design saved by main would show \
-             main's result for it, not this build's. **What to do:** raise the number the message names by one in `RESULT_VERSIONS` \
-             by adding one file to this pull request, `crates/kernel/src/result_versions/pending/<family>-<what-changed>.txt`, \
-             holding one line, `<family>: <why>` (its README.md; never edit the table, so two pull requests never conflict). Designs then rebuild that family's features once when they \
-             open. If the change is the feature's own code and not the kernel's, change its fingerprint in fingerprint() \
-             (crates/doc/src/eval.rs) instead, so only that kind of feature is rebuilt.\n",
+             main's result for it, not this build's. **What to do:** every result number is scx's results epoch \
+             (`crates/kernel/src/result_versions.rs`), so with scx unchanged the adapter or the feature's own code made the \
+             difference: change that feature kind's fingerprint in fingerprint() (crates/doc/src/eval.rs), so its features \
+             are rebuilt once when designs open.\n",
             if unversioned == 1 { "this case fails".to_string() } else { format!("these {unversioned} cases fail") }
         );
     }
