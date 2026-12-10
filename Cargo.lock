@@ -5748,6 +5748,7 @@ dependencies = [
  "scx-curve",
  "scx-local",
  "scx-make",
+ "scx-mass",
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",
@@ -5880,10 +5881,18 @@ name = "scx-forms"
 version = "0.1.0"
 dependencies = [
  "scx-curve",
+ "scx-forms-model",
  "scx-num",
  "scx-nurbs",
  "scx-nurbs-surface",
  "scx-surface",
+]
+
+[[package]]
+name = "scx-forms-model"
+version = "0.1.0"
+dependencies = [
+ "scx-num",
 ]
 
 [[package]]
@@ -6073,6 +6082,7 @@ dependencies = [
  "scx-mesh",
  "scx-num",
  "scx-nurbs",
+ "scx-nurbs-surface",
  "scx-planar",
  "scx-stitch",
  "scx-surface",
