@@ -291,6 +291,8 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "scx port: solidcore's open maths crates are not neutral here; the record-free port keeps only cad-values \
+                (inside crates/values; NEUTRAL_CRATES in xtask/src/layers.rs), so a stub build has no solidcore crate to keep"]
     fn the_open_maths_crates_are_kept_like_any_neutral_crate() {
         // solidcore-nurbs' rim gap bound rounds with solidcore-numerics' next_up/next_down; any crate may
         // name the open maths crates, so a stub build keeps them (kernel-layer.md §3)
