@@ -112,6 +112,14 @@ Each entry says:
   - PF2791: the mass bound.
 - **Status:** already holds in scx: coincidence within max(res, acc), and lens and strip collapses that record their accuracy and warn. Not yet: four-fin edges still build for gaps below the zone, there is no area × resolution bound, no spread cap and no rebase listing. PF2783 and PF2784 are being built; PF2786 follows.
 
+### 18. A round picked on an edge that a larger round in the same feature removes still rounds that corner
+- **Before:** solidcore dropped the smaller round once the larger one consumed its edge's face. For example, a 50 × 50 × 20 block with its bottom front edge and its front-left upright rounded together at R21 or more. The feature warned "the edge … was removed by the larger round, so it is not rounded", and the shape jumped between R19 and R21.
+- **Now:** scx rounds the corner the user picked: the new edge where the left face meets the large round, mitred into it as at R19 (44,263.33 mm³ at R21, against solidcore's 45,268.43).
+- **Decided:** Brett, 2026-12-10, after comparing images of both: "the user has indicated the intent that they wish to round the left edge, so even though that particular edge disappears the users intent still indicated they wanted it rounded on the left."
+- **Why:** an edge pick states what the user wants. When the operation itself replaces the picked edge, the intent carries to the edge that takes its place.
+- **Tracking:** scx PF2689 (docs/12: the mitre stays); test `fillet_edge_removed_by_a_larger_overflowing_round_is_noted` (crates/engine/src/tests.rs) changes to the mitred outcome, with a Test change derivation. Images: plans/scx-port/runs/pf2689-images.
+- **Status:** decided; the test change is pending.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
