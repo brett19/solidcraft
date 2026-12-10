@@ -23,13 +23,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.construction_line.bisector): invalid parameters for `sketch.construction_line`: `length` is for the horizontal, vertical, angle, parallel and perpendicular methods"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -104,13 +98,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.construction_line.bisector): invalid parameters for `sketch.construction_line`: `offset` applies to a parallel, horizontal or vertical construction line"
+      "text": "rejected"
     },
     "setup": [
       {

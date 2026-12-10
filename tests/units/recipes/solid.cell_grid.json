@@ -25,11 +25,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 38.35,
-        "text": 38.35,
-        "unit": 44.45
-      },
       "text": "mm"
     },
     "setup": [
@@ -86,11 +81,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 38.35,
-        "text": 38.35,
-        "unit": 44.45
-      },
       "text": "mm"
     },
     "setup": [
@@ -147,11 +137,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 38.35,
-        "text": 38.35,
-        "unit": 44.45
-      },
       "text": "mm"
     },
     "setup": [
@@ -208,11 +193,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 38.35,
-        "text": 38.35,
-        "unit": 44.45
-      },
       "text": "mm"
     },
     "setup": [
@@ -269,11 +249,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 38.35,
-        "text": 38.35,
-        "unit": 44.45
-      },
       "text": "mm"
     },
     "setup": [
@@ -335,11 +310,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 44.45,
-        "text": 44.45,
-        "unit": 44.45
-      },
       "text": "design"
     },
     "setup": [
@@ -425,11 +395,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 44.45,
-        "text": 44.45,
-        "unit": 44.45
-      },
       "text": "design"
     },
     "setup": [
@@ -515,11 +480,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 44.45,
-        "text": 44.45,
-        "unit": 44.45
-      },
       "text": "design"
     },
     "setup": [
@@ -605,11 +565,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 44.45,
-        "text": 44.45,
-        "unit": 44.45
-      },
       "text": "design"
     },
     "setup": [
@@ -692,11 +647,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 5.983761,
-        "text": 5.983761,
-        "unit": 5.983761
-      },
       "text": "design"
     },
     "setup": [
@@ -753,11 +703,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -814,8 +759,7 @@
       "stat": "min"
     },
     "recorded": {
-      "skip": "a run with units failed: 8.89",
-      "unit": 8.89
+      "skip": "a run with units failed"
     },
     "setup": [
       {
@@ -872,11 +816,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.3373,
-        "text": 6.3373,
-        "unit": 6.3373
-      },
       "text": "design"
     },
     "setup": [
@@ -958,11 +897,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.3373,
-        "text": 6.3373,
-        "unit": 6.3373
-      },
       "text": "design"
     },
     "setup": [
@@ -1050,14 +984,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 12.7,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.cell_grid): invalid parameters for `solid.cell_grid`: profile point must be [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -1113,11 +1041,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 28.575,
-        "text": 28.575,
-        "unit": 28.575
-      },
       "text": "design"
     },
     "setup": [
@@ -1174,11 +1097,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [

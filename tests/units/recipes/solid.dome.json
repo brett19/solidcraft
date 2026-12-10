@@ -18,14 +18,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 31.75,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.dome): invalid parameters for `solid.dome`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -66,14 +60,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 31.75,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.dome): invalid parameters for `solid.dome`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -112,11 +100,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 31.75,
-        "text": 31.75,
-        "unit": 31.75
-      },
       "text": "design"
     },
     "setup": [

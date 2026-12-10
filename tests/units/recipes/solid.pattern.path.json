@@ -21,11 +21,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -102,14 +97,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 38.1,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.path): invalid parameters for `solid.pattern.path`: each `path_edges` entry must be a point [x,y,z]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -165,11 +154,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -244,11 +228,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 44.45,
-        "text": 44.45,
-        "unit": 44.45
-      },
       "text": "design"
     },
     "setup": [

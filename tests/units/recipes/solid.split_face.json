@@ -32,14 +32,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.split_face): invalid parameters for `solid.split_face`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -94,14 +88,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 25.4,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.split_face): invalid parameters for `solid.split_face`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -147,9 +135,9 @@
       }
     },
     "field": ".plane<Plane>.origin",
-    "note": "reads the centroid along the axis of the first strip face (model.faces): half the plane's position",
+    "note": "reads the centroid along the axis of the strip the split leaves on the -x side of the top face (model.faces, picked by its name: its index moves with the kernel's face order): half the plane's position",
     "read": {
-      "path": "faces.0.centroid.0",
+      "path": "faces.[name=F1:+z#[F2:split:-]].centroid.0",
       "query": {
         "command": "model.faces",
         "params": {
@@ -159,11 +147,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.125,
-        "text": 0.125,
-        "unit": 3.175
-      },
       "text": "mm"
     },
     "setup": [
@@ -210,9 +193,9 @@
       }
     },
     "field": ".plane<Plane>.origin<PointExpr3>.x",
-    "note": "reads the centroid along the axis of the first strip face (model.faces): half the plane's position",
+    "note": "reads the centroid along the axis of the strip the split leaves on the -x side of the top face (model.faces, picked by its name: its index moves with the kernel's face order): half the plane's position",
     "read": {
-      "path": "faces.0.centroid.0",
+      "path": "faces.[name=F1:+z#[F2:split:-]].centroid.0",
       "query": {
         "command": "model.faces",
         "params": {
@@ -222,11 +205,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.125,
-        "text": 0.125,
-        "unit": 3.175
-      },
       "text": "mm"
     },
     "setup": [
@@ -273,9 +251,9 @@
       }
     },
     "field": ".plane<Plane>.origin<PointExpr3>.y",
-    "note": "reads the centroid along the axis of the first strip face (model.faces): half the plane's position",
+    "note": "reads the centroid along the axis of the strip the split leaves on the -y side of the top face (model.faces, picked by its name: its index moves with the kernel's face order): half the plane's position",
     "read": {
-      "path": "faces.0.centroid.1",
+      "path": "faces.[name=F1:+z#[F2:split:-]].centroid.1",
       "query": {
         "command": "model.faces",
         "params": {
@@ -285,11 +263,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.125,
-        "text": 0.125,
-        "unit": 3.175
-      },
       "text": "mm"
     },
     "setup": [
@@ -336,9 +309,9 @@
       }
     },
     "field": ".plane<Plane>.origin<PointExpr3>.z",
-    "note": "reads the centroid z of the lower strip of the +y face (model.faces index 1): half the plane's position",
+    "note": "reads the centroid z of the lower strip of the +y face (model.faces, picked by its name: its index moves with the kernel's face order): half the plane's position",
     "read": {
-      "path": "faces.1.centroid.2",
+      "path": "faces.[name=F1:+y#[F2:split:-]].centroid.2",
       "query": {
         "command": "model.faces",
         "params": {
@@ -348,11 +321,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.125,
-        "text": 0.125,
-        "unit": 3.175
-      },
       "text": "mm"
     },
     "setup": [
@@ -399,9 +367,9 @@
       }
     },
     "field": ".plane<Plane>.origin<PointExpr3>[]",
-    "note": "reads the centroid along the axis of the first strip face (model.faces): half the plane's position",
+    "note": "reads the centroid along the axis of the strip the split leaves on the -x side of the top face (model.faces, picked by its name: its index moves with the kernel's face order): half the plane's position",
     "read": {
-      "path": "faces.0.centroid.0",
+      "path": "faces.[name=F1:+z#[F2:split:-]].centroid.0",
       "query": {
         "command": "model.faces",
         "params": {
@@ -411,11 +379,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.125,
-        "text": 0.125,
-        "unit": 3.175
-      },
       "text": "mm"
     },
     "setup": [
@@ -466,14 +429,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 45.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.split_face): invalid parameters for `solid.split_face`: `tool.point` must be [x, y, z] on the tool face"
+      "units": "takes no units"
     },
     "setup": [
       {

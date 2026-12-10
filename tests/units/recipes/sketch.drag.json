@@ -25,14 +25,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": -0.25,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.drag): invalid parameters for `sketch.drag`: `from` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -85,14 +79,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.25,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.drag): invalid parameters for `sketch.drag`: `to` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {

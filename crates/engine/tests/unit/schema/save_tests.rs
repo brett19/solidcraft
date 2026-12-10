@@ -273,6 +273,11 @@ fn a_script_or_agent_cannot_sign_a_save() {
 /// the reply has the keys of a plain save (nothing said about compression), and the next save
 /// without it is at the default again. A number outside 1 to 9 is refused before anything is
 /// written (#19988).
+///
+/// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+/// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+/// scx), so the design read back is the session's plus that stamp, where main's, on the
+/// all-solidcore route, had none.
 #[test]
 fn cache_level_sets_how_hard_one_save_compresses_the_saved_model() {
     let dir = folder("cache-level");
@@ -285,7 +290,10 @@ fn cache_level_sets_how_hard_one_save_compresses_the_saved_model() {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{e}"));
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice())).unwrap_or_else(|e| panic!("{e}"));
         let size = zip.by_name("cache/bodies.bin").unwrap_or_else(|e| panic!("{e}")).compressed_size();
-        assert_eq!(solidcraft_io::read_design(&bytes).unwrap_or_else(|e| panic!("{e}")), *s.doc);
+        let mut stamped = (*s.doc).clone();
+        stamped.kernel = solidcraft_doc::kernel_stamp::stamp(&s.model);
+        assert_eq!(stamped.kernel.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
+        assert_eq!(solidcraft_io::read_design(&bytes).unwrap_or_else(|e| panic!("{e}")), stamped);
         assert!(solidcraft_io::read_design_geometry(&bytes).is_some(), "{}", path.display());
         size
     };

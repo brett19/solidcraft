@@ -43,11 +43,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 67.351921,
-        "text": 67.351921,
-        "unit": 67.351921
-      },
       "text": "design"
     },
     "setup": [
@@ -112,11 +107,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 67.351921,
-        "text": 67.351921,
-        "unit": 67.351921
-      },
       "text": "design"
     },
     "setup": [
@@ -180,14 +170,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 67.351921,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.chamfer): invalid parameters for `solid.chamfer`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -252,14 +236,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 67.351921,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.chamfer): invalid parameters for `solid.chamfer`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {

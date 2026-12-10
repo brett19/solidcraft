@@ -32,11 +32,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.5,
-        "text": 12.7,
-        "unit": 12.7
-      },
       "text": "design"
     },
     "setup": [
@@ -82,11 +77,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.5,
-        "text": 12.7,
-        "unit": 12.7
-      },
       "text": "design"
     },
     "setup": [

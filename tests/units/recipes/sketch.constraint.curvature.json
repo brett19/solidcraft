@@ -23,14 +23,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 1.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.constraint.curvature): invalid parameters for `sketch.constraint.curvature`: cannot project {\"edge\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -98,13 +92,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.constraint.curvature): invalid parameters for `sketch.constraint.curvature`: cannot project {\"vertex\":[\"0.25 in\",0,0]}"
+      "text": "rejected"
     },
     "setup": [
       {

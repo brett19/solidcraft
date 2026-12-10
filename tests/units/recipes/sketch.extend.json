@@ -22,14 +22,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 11.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.extend): invalid parameters for `sketch.extend`: `at` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -123,14 +117,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 11.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.extend): invalid parameters for `sketch.extend`: `at` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {

@@ -222,11 +222,12 @@ commands:
                   too-high lines, prints the listed count per crate. --print writes the sites found,
                   in the list's format
   maths-copies [--print]
-                  check that no app crate copies solidcore's maths: fails on a non-test function or
-                  type in a workspace crate outside solidcore/ and xtask named in
-                  xtask/maths-names.txt (each name with the solidcore item it copies) that
+                  check that no app crate copies the maths of scx's base crates: fails on a non-test
+                  function or type in a workspace crate outside solidcore/, xtask and the scx adapter
+                  named in xtask/maths-names.txt (each name with the scx base item it copies) that
                   xtask/maths-copies.txt does not list, on a listed copy that is gone, and on a name
-                  whose solidcore home defines no such item. --print writes today's copies
+                  whose scx home is outside the base crates or defines no such item. --print writes
+                  today's copies
   ui-text-ids [--add-imports] [--base REF]
                   check that new code reads interface text with tr!(id), not a string key
                   (tr(id), app.tr(id) with a literal): fails on a file with more string-key calls than at

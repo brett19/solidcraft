@@ -167,23 +167,37 @@ mod tests {
         assert_eq!(name_digests(&again), digests, "a rebuild names them alike");
     }
 
-    /// On the all-solidcore route a design records nothing and a design that records nothing
-    /// opens with nothing said; one built on another route says so, then which features name
-    /// their faces differently here and which built only there.
+    /// A design built here records this run's route; one that records nothing was built on
+    /// solidcore, so it opens saying it was rebuilt on this route, as does one that records the
+    /// empty route; one built on this route opens with nothing said; one built on another route
+    /// says so, then which features name their faces differently here and which built only there.
+    ///
+    /// Test change: unstamped means built on solidcore (main's rule); this branch builds on scx,
+    /// so the warning is expected. For the same reason a design built here records scx's route
+    /// (`stamp` is `Some`, owner ruling 2026-12-09: saves stamp scx) and the running route reads
+    /// "all scx" where main's read "all solidcore"; and a route of `*` alone reads "all alt", not
+    /// main's "alt first, solidcore the rest", because this branch has no solidcore to run the
+    /// rest (`route_spelling_words`). The checks on which features differ or failed are main's.
     #[test]
     fn opened_on_another_route_it_says_what_differs() {
         let (_, model, [a, b, _]) = built();
-        assert_eq!(stamp(&model), None, "all solidcore records nothing");
-        assert!(differences(None, &model).is_empty());
-        let same_route = DesignKernel::default();
-        assert!(differences(Some(&same_route), &model).is_empty(), "an empty route is all solidcore");
+        let running = solidcraft_kernel::route_spelling();
+        let running_words = format!("\"{}\"", solidcraft_kernel::route_spelling_words(&running));
+        let stamped = stamp(&model);
+        assert_eq!(stamped.as_ref().map(|k| &k.route), Some(&running), "a design built here records this run's route");
+        let unstamped = differences(None, &model);
+        assert_eq!(unstamped.len(), 1, "{unstamped:?}");
+        assert!(unstamped[0].contains("\"all solidcore\"") && unstamped[0].contains(&running_words), "{unstamped:?}");
+        let empty_route = DesignKernel::default();
+        assert_eq!(differences(Some(&empty_route), &model), unstamped, "an empty route is all solidcore");
+        assert!(differences(stamped.as_ref(), &model).is_empty(), "built on this route: nothing said");
         let mut names = name_digests(&model);
         names.insert(format!("F{a}"), "0000000000000000".into());
         names.insert("F999".into(), "0000000000000000".into());
         let recorded = DesignKernel { route: BTreeMap::from([("*".to_owned(), "alt".to_owned())]), versions: BTreeMap::new(), names };
         let said = differences(Some(&recorded), &model);
         assert_eq!(said.len(), 3, "{said:?}");
-        assert!(said[0].contains("\"alt first, solidcore the rest\"") && said[0].contains("\"all solidcore\""), "{said:?}");
+        assert!(said[0].contains("\"all alt\"") && said[0].contains(&running_words), "{said:?}");
         assert!(said[1].contains(&format!("(F{a})")) && !said[1].contains(&format!("F{b}")), "{said:?}");
         assert!(said[2].ends_with("F999"), "{said:?}");
     }

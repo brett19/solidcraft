@@ -30,13 +30,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.intersection_curve): invalid parameters for `sketch.intersection_curve`: cannot project {\"face\":[0,50.8,\"0.25 in\"]}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -106,14 +100,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.intersection_curve): invalid parameters for `sketch.intersection_curve`: cannot project {\"face\":[\"0.25 in\",50.8,50.8]}"
+      "units": "takes no units"
     },
     "setup": [
       {

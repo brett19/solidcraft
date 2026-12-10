@@ -29,11 +29,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -84,11 +79,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -139,11 +129,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -194,11 +179,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -249,11 +229,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 0.25,
-        "unit": 6.35
-      },
       "text": "mm"
     },
     "setup": [
@@ -297,14 +272,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 45.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.split_body): invalid parameters for `solid.split_body`: `tool.point` must be [x, y, z] on the tool face"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -369,14 +338,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 45.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.split_body): invalid parameters for `solid.split_body`: `tool_faces` must be a list of points [x, y, z]"
+      "units": "takes no units"
     },
     "setup": [
       {

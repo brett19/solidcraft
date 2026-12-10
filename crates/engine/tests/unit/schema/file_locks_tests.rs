@@ -332,12 +332,21 @@ fn the_folder_scope_is_respected() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What opening one of these designs says besides the kernel route, which it says first: each is
+/// saved without a kernel stamp ([`saved`]), and unstamped means built on solidcore.
 fn warnings(reply: &Value) -> Vec<&str> {
-    reply["warnings"].as_array().map(|w| w.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+    let said: Vec<&str> = reply["warnings"].as_array().map(|w| w.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    assert!(said.first().is_some_and(|w| w.starts_with("This design was built on the kernel route \"all solidcore\"")), "{reply}");
+    said[1..].to_vec()
 }
 
 /// Opening a design with a stale lock beside it says so, and clears the lock; a live one is
 /// never touched, and is reported as before.
+///
+/// Test change: each design here is saved unstamped, and unstamped means built on solidcore
+/// (main's rule); this branch builds on scx, so the warning is expected: every open first says
+/// the kernel route ([`warnings`] checks it and gives the rest), and an open with nothing else to
+/// say gives that warning alone, where main's gave none.
 #[test]
 fn opening_a_design_clears_a_stale_lock_and_says_so() {
     let dir = folder("open");
@@ -397,16 +406,16 @@ fn opening_a_design_clears_a_stale_lock_and_says_so() {
     // is reported as open elsewhere, as before).
     put(&dir, "Mine.sc", &Lock::mine(now));
     let reply = open("Mine.sc", json!({}));
-    assert!(reply.get("warnings").is_none() && reply.get("open_elsewhere").is_none(), "{reply}");
+    assert!(warnings(&reply).is_empty() && reply.get("open_elsewhere").is_none(), "{reply}");
     assert!(lock_file(&dir, "Mine.sc").exists());
     put(&dir, "Away.sc", &Lock { host: "WORKSHOP-PC".into(), ..dead(now) });
     let reply = open("Away.sc", json!({}));
-    assert!(reply.get("warnings").is_none(), "{reply}");
+    assert!(warnings(&reply).is_empty(), "{reply}");
     assert_eq!(reply["open_elsewhere"]["host"], json!("WORKSHOP-PC"));
     assert!(lock_file(&dir, "Away.sc").exists());
 
     // No lock: nothing to say.
     let reply = open("Quiet.sc", json!({}));
-    assert!(reply.get("warnings").is_none(), "{reply}");
+    assert!(warnings(&reply).is_empty(), "{reply}");
     let _ = std::fs::remove_dir_all(&dir);
 }

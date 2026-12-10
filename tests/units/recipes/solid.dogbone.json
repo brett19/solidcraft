@@ -26,11 +26,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 253.35374,
-        "text": 253.35374,
-        "unit": 253.35374
-      },
       "text": "design"
     },
     "setup": [
@@ -87,14 +82,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 101.341496,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.dogbone): invalid parameters for `solid.dogbone`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -152,14 +141,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 101.341496,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.dogbone): invalid parameters for `solid.dogbone`: an edge is a point [x,y,z], {point} or {body, index}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -215,14 +198,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 101.341496,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.dogbone): invalid parameters for `solid.dogbone`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -280,14 +257,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 101.341496,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.dogbone): invalid parameters for `solid.dogbone`: a face is a point [x, y, z] on it, or its name from model.faces"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -344,8 +315,7 @@
       }
     },
     "recorded": {
-      "skip": "the reading isn't linear in the length (3v in reads as 7.906828566181799 mm)",
-      "unit": 1386.363889
+      "skip": "the reading isn't linear in the length"
     },
     "setup": [
       {

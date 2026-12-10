@@ -30,11 +30,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 1.953549,
-        "text": 8.053549,
-        "unit": 8.053549
-      },
       "text": "design"
     },
     "setup": [

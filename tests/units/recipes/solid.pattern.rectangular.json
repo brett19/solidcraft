@@ -23,11 +23,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -79,11 +74,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -141,11 +131,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 0.0,
-        "text": 0.0,
-        "unit": 0.0
-      },
       "text": "design"
     },
     "setup": [
@@ -210,11 +195,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 101.6,
-        "text": 101.6,
-        "unit": 101.6
-      },
       "text": "design"
     },
     "setup": [
@@ -265,14 +245,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 127.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference1` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -336,14 +310,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 127.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference1` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -413,11 +381,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -474,11 +437,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -535,11 +493,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -596,11 +549,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -657,11 +605,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -712,13 +655,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference1` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -782,13 +719,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference1` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -859,14 +790,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 127.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference2` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -937,14 +862,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 127.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference2` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -1022,11 +941,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -1091,11 +1005,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -1160,11 +1069,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -1229,11 +1133,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -1298,11 +1197,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 6.6,
-        "text": 6.6,
-        "unit": 12.7
-      },
       "text": "mm"
     },
     "setup": [
@@ -1360,13 +1254,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference2` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -1437,13 +1325,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (solid.pattern.rectangular): invalid parameters for `solid.pattern.rectangular`: `reference2` must be {face|edge|vertex|point: [x,y,z]} | {plane: XY|name|{origin, normal}} | {axis: X|Y|Z|name} | {construct_point: name} | {sketch, point|curve}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -1500,11 +1382,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -1555,11 +1432,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -1606,11 +1478,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [
@@ -1664,11 +1531,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 19.05,
-        "text": 19.05,
-        "unit": 19.05
-      },
       "text": "design"
     },
     "setup": [

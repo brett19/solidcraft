@@ -25,14 +25,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 8.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.circle.two_tangent): invalid parameters for `sketch.circle.two_tangent`: `near` must be a point [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -109,11 +103,6 @@
     },
     "recorded": {
       "number": "mm",
-      "reads": {
-        "number": 0.25,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [

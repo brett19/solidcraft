@@ -22,14 +22,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.sweep): invalid parameters for `solid.sweep`: `face` must be a point [x, y, z] on the face"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -101,14 +95,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 57.15,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.sweep): invalid parameters for `solid.sweep`: each `path_edges` entry must be a point [x,y,z]"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -176,14 +164,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 50.8,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (solid.sweep): invalid parameters for `solid.sweep`: profile point must be [x, y]"
+      "units": "takes no units"
     },
     "setup": [
       {

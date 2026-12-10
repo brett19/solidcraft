@@ -336,6 +336,22 @@ fn sub_sheet(sheet: &Brep, keep: &BTreeSet<FaceId>) -> Result<Brep, BackendError
     let gone: BTreeSet<FaceId> = sheet.faces().map(|f| f.id()).filter(|f| !keep.contains(f)).collect();
     let edges_gone: BTreeSet<EdgeId> = sheet.edges().filter(|e| e.uses().all(|u| gone.contains(&u.face().id()))).map(|e| e.id()).collect();
     let vertices_gone: Vec<VertexId> = sheet.vertices().filter(|v| v.edges().all(|e| edges_gone.contains(&e.id()))).map(|v| v.id()).collect();
+    // Faces kept from a solid (a solid tool body's faces picked as a sheet) bound its material on
+    // one side; on their own they are a sheet in the void, so both sides take the void side's
+    // shell, and the material's shells and region go with no face left on them.
+    let solid_side = |s: ShellId| sheet.shell(s).is_some_and(|s| s.region().is_solid());
+    let one_sided: Vec<(FaceId, ShellId)> = sheet
+        .faces()
+        .filter(|f| keep.contains(&f.id()))
+        .filter_map(|f| {
+            let [front, back] = f.record().sides;
+            match (solid_side(front), solid_side(back)) {
+                (false, true) => Some((f.id(), front)),
+                (true, false) => Some((f.id(), back)),
+                _ => None,
+            }
+        })
+        .collect();
     let mut d = sheet.edit();
     for f in &gone {
         d.remove_face(*f);
@@ -346,11 +362,20 @@ fn sub_sheet(sheet: &Brep, keep: &BTreeSet<FaceId>) -> Result<Brep, BackendError
     for v in vertices_gone {
         d.remove_vertex(v);
     }
+    for (f, void) in one_sided {
+        let rec = d.face_mut(f).ok_or_else(|| failed(stage, "a kept face went missing"))?;
+        rec.sides = [void, void];
+    }
     let used: BTreeSet<ShellId> = d.faces().flat_map(|f| f.record().sides).collect();
     let shells: Vec<ShellId> =
         d.shells().filter(|s| s.record().wires.is_empty() && s.record().lone_vertices.is_empty()).map(|s| s.id()).filter(|s| !used.contains(s)).collect();
     for s in shells {
         d.remove_shell(s);
+    }
+    let bounded: BTreeSet<RegionId> = d.shells().map(|s| s.record().region).collect();
+    let unbounded: Vec<RegionId> = d.regions().map(|r| r.id()).filter(|r| *r != RegionId::OUTSIDE && !bounded.contains(r)).collect();
+    for r in unbounded {
+        d.remove_region(r);
     }
     let doc = Document::with_resolution(sheet.resolution());
     d.finish(&doc).map(|(b, _)| b).map_err(|e| failed(stage, e))

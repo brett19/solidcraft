@@ -21,13 +21,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.blend_curve): invalid parameters for `sketch.blend_curve`: `a` must be the end point of a curve"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -103,13 +97,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.blend_curve): invalid parameters for `sketch.blend_curve`: a point must be [x, y], a point id like \"l1.end\", or {at, ref}"
+      "text": "rejected"
     },
     "setup": [
       {
@@ -183,13 +171,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.blend_curve): invalid parameters for `sketch.blend_curve`: `a` must be the end point of a curve"
+      "text": "rejected"
     },
     "setup": [
       {

@@ -23,14 +23,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 3.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.constraint.perpendicular): invalid parameters for `sketch.constraint.perpendicular`: cannot project {\"edge\":[\"0.25 in\",0,0]}"
+      "units": "takes no units"
     },
     "setup": [
       {
@@ -112,13 +106,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.constraint.perpendicular): invalid parameters for `sketch.constraint.perpendicular`: cannot project {\"vertex\":[\"0.25 in\",0,0]}"
+      "text": "rejected"
     },
     "setup": [
       {

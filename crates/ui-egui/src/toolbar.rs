@@ -4703,6 +4703,13 @@ mod header_report_tests {
         assert!(recent[1].label.starts_with("plate.sc") && !recent[1].label.contains('—'), "{}", recent[1].label);
     }
 
+    /// The File menu's Save As writes plain JSON when JSON is picked, and Export > Design as JSON
+    /// writes its own file without changing the design's path.
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's plus that stamp, where main's, on the
+    /// all-solidcore route, had none.
     #[test]
     fn file_menu_json_save_and_export_use_commands_and_keep_distinct_paths() {
         let mut h = crate::scenario::Harness::new();
@@ -4723,7 +4730,10 @@ mod header_report_tests {
         let saved = h.app.session.path.clone().unwrap();
         let bytes = std::fs::read(&saved).unwrap();
         assert!(!solidcraft_engine::io::is_design_container(&bytes));
-        assert_eq!(solidcraft_engine::io::read_design(&bytes).unwrap(), *h.app.session.doc);
+        let mut stamped = (*h.app.session.doc).clone();
+        stamped.kernel = solidcraft_engine::doc::kernel_stamp::stamp(&h.app.session.model);
+        assert_eq!(stamped.kernel.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
+        assert_eq!(solidcraft_engine::io::read_design(&bytes).unwrap(), stamped);
         h.app.session.doc_mut().name = "Exported copy".into();
         let dir = h.dir.clone();
         h.app.services.pick_save = Some(Box::new(move |name, _| Box::pin(std::future::ready(Some(dir.join(name).to_string_lossy().into_owned())))));
@@ -8101,6 +8111,13 @@ mod app_bar_tests {
         h.frames(1);
     }
 
+    /// The title bar's Save asks for a path for an untitled design and saves a named one in
+    /// place, through the same save flow.
+    ///
+    /// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+    /// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+    /// scx), so the design read back is the session's plus that stamp, where main's, on the
+    /// all-solidcore route, had none.
     #[test]
     fn save_button_uses_the_existing_save_flow_for_new_and_named_designs() {
         let mut h = crate::scenario::Harness::new();
@@ -8115,7 +8132,10 @@ mod app_bar_tests {
         wait_for_save(&mut h);
         assert_eq!(h.app.session.path.as_deref(), Some(path.as_str()));
         let saved = solidcraft_engine::io::read_design(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(saved, *h.app.session.doc);
+        let mut stamped = (*h.app.session.doc).clone();
+        stamped.kernel = solidcraft_engine::doc::kernel_stamp::stamp(&h.app.session.model);
+        assert_eq!(stamped.kernel.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
+        assert_eq!(saved, stamped);
     }
 
     /// Download design says which file it handed over. The name is the English stitch

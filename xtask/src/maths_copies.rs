@@ -1,13 +1,15 @@
-//! `cargo xtask maths-copies`: an app crate defines no copy of solidcore's maths (one maths
-//! library, solidcore's; `docs/design/kernel-layer.md`, `solidcore/docs/layers.md`). It fails when
-//! a non-test function or type in an app crate (every workspace crate outside `solidcore/` and
-//! `xtask`, as `cargo xtask app-geometry` finds them) has a name [`NAMES`] lists, unless
+//! `cargo xtask maths-copies`: an app crate defines no copy of the maths of scx's base crates
+//! (one maths library: scx's base crates, [`crate::layers::SCX_BASE`], which any SolidCraft crate
+//! may use; `xtask/scx-base.txt`, `docs/layers.md`). It fails when a non-test function or type in
+//! an app crate (every workspace crate outside `solidcore/`, `vendor/` and `xtask`, as `cargo xtask
+//! app-geometry` finds them, but the scx adapter ([`crate::layers::SCX_ADAPTER_PACKAGES`]), which may use any
+//! scx crate and wraps scx items under their own names) has a name [`NAMES`] lists, unless
 //! [`ALLOW`] names that definition. [`ALLOW`] holds today's copies and only shrinks: a listed
 //! copy that is gone fails until its line goes.
 //!
-//! [`NAMES`] lines are `<name> <solidcore home>`: the name a copy goes by and the solidcore item it
-//! copies, as `<path under solidcore/crates>:<item>`. Each home must define that item, so the list
-//! can't name maths solidcore doesn't have. A copy under another name (`det3` for
+//! [`NAMES`] lines are `<name> <scx home>`: the name a copy goes by and the scx item it copies, as
+//! `<path under ../scx/crates>:<item>`. Each home must be in a base crate and define that item, so
+//! the list can't name maths scx's base crates don't have. A copy under another name (`det3` for
 //! `triple_product`) gets its own line. It is by name: a copy renamed past the list is not caught,
 //! and `cargo xtask app-geometry` still counts its maths.
 
@@ -21,6 +23,8 @@ use crate::mesh_decisions::{module_files, relative, test_only};
 
 pub const NAMES: &str = "xtask/maths-names.txt";
 pub const ALLOW: &str = "xtask/maths-copies.txt";
+/// Where the homes in [`NAMES`] are, relative to the workspace root: scx's crates.
+pub const SCX_CRATES: &str = "../scx/crates";
 
 /// `(name, home file, home item)` from the names list, and errors for malformed lines.
 fn parse_names(text: &str) -> Result<Vec<(&str, &str, &str)>, String> {
@@ -32,7 +36,7 @@ fn parse_names(text: &str) -> Result<Vec<(&str, &str, &str)>, String> {
         }
         let mut it = line.split_whitespace();
         let (Some(name), Some(home), None) = (it.next(), it.next(), it.next()) else {
-            return Err(format!("{NAMES}:{}: expected `<name> <file under solidcore/crates>:<item>`", n + 1));
+            return Err(format!("{NAMES}:{}: expected `<name> <file under {SCX_CRATES}>:<item>`", n + 1));
         };
         let Some((file, item)) = home.rsplit_once(':') else {
             return Err(format!("{NAMES}:{}: `{home}` is not `<file>:<item>`", n + 1));
@@ -116,8 +120,8 @@ fn copies(root: &Path, crates: &[AppCrate], names: &BTreeSet<&str>) -> Result<BT
     Ok(out)
 }
 
-/// Whether `source` defines `item` as a function or type (any visibility, test code included: a
-/// `pub(super)` helper is still solidcore's).
+/// Whether `source` defines `item` as a function or type (any visibility, test code included, and
+/// a method too: [`NAMES`] says which item is meant).
 fn defines(source: &str, item: &str) -> bool {
     ["fn", "struct", "enum", "type", "trait"].iter().any(|kw| {
         let pat = format!("{kw} {item}");
@@ -130,27 +134,32 @@ fn defines(source: &str, item: &str) -> bool {
 }
 
 /// The gate on what was found: every copy must be in `allow`, every line of `allow` must still be
-/// a copy, and every home in `names` must define its item (`home` reads a file under
-/// solidcore/crates).
+/// a copy, and every home in `names` must be in one of scx's base crates and define its item
+/// (`home` reads a file under [`SCX_CRATES`]).
 fn grade(names: &str, allow: &str, found: &BTreeMap<String, usize>, home: impl Fn(&str) -> Option<String>) -> Result<String, String> {
     let names = parse_names(names)?;
     let mut errors = Vec::new();
     for (name, file, item) in &names {
+        let krate = file.split('/').next().unwrap_or_default();
+        if !crate::layers::SCX_BASE.contains(&krate) {
+            errors.push(format!("{NAMES}: {name}: {SCX_CRATES}/{file} is not in one of scx's base crates (SCX_BASE)"));
+            continue;
+        }
         match home(file) {
             Some(src) if defines(&src, item) => {}
-            Some(_) => errors.push(format!("{NAMES}: {name}: solidcore/crates/{file} defines no `{item}`")),
-            None => errors.push(format!("{NAMES}: {name}: solidcore/crates/{file} does not exist")),
+            Some(_) => errors.push(format!("{NAMES}: {name}: {SCX_CRATES}/{file} defines no `{item}`")),
+            None => errors.push(format!("{NAMES}: {name}: {SCX_CRATES}/{file} does not exist")),
         }
     }
-    let homes: BTreeMap<&str, String> = names.iter().map(|(n, f, i)| (*n, format!("solidcore/crates/{f}:{i}"))).collect();
+    let homes: BTreeMap<&str, String> = names.iter().map(|(n, f, i)| (*n, format!("{f}:{i}"))).collect();
     let listed = crate::kernel_cases::known_failing(allow).map_err(|e| format!("{ALLOW}: {e}"))?;
     for (site, line) in found {
         if !listed.iter().any(|(s, _)| s == site) {
             let name = site.rsplit(':').next().unwrap_or(site);
             let file = site.rsplit_once(':').map_or(site.as_str(), |(f, _)| f);
             errors.push(format!(
-                "COPY: {file}:{line} defines `{name}`, a copy of solidcore's {}: call that instead (one maths library, docs/design/kernel-layer.md)",
-                homes.get(name).map_or("maths", String::as_str)
+                "COPY: {file}:{line} defines `{name}`, a copy of scx's {}: call that instead (one maths library, scx's base crates)",
+                homes.get(name).map_or("base maths", String::as_str)
             ));
         }
     }
@@ -160,7 +169,7 @@ fn grade(names: &str, allow: &str, found: &BTreeMap<String, usize>, home: impl F
         }
     }
     if errors.is_empty() {
-        Ok(format!("maths-copies: {} known copies of {} solidcore names; no new ones", listed.len(), names.len()))
+        Ok(format!("maths-copies: {} known copies of {} scx base names; no new ones", listed.len(), names.len()))
     } else {
         errors.sort();
         Err(format!("{} problem(s):\n  {}", errors.len(), errors.join("\n  ")))
@@ -177,7 +186,8 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let names_text = std::fs::read_to_string(root.join(NAMES)).map_err(|e| format!("{NAMES}: {e}"))?;
     let names = parse_names(&names_text)?;
     let set: BTreeSet<&str> = names.iter().map(|(n, _, _)| *n).collect();
-    let found = copies(root, &app_crates(root)?, &set)?;
+    let crates: Vec<AppCrate> = app_crates(root)?.into_iter().filter(|c| !crate::layers::SCX_ADAPTER_PACKAGES.contains(&c.dir.as_str())).collect();
+    let found = copies(root, &crates, &set)?;
     if print {
         for site in found.keys() {
             let name = site.rsplit(':').next().unwrap_or(site);
@@ -187,7 +197,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     let allow = std::fs::read_to_string(root.join(ALLOW)).map_err(|e| format!("{ALLOW}: {e}"))?;
-    let home = |file: &str| std::fs::read_to_string(root.join("solidcore/crates").join(file)).ok();
+    let home = |file: &str| std::fs::read_to_string(root.join(SCX_CRATES).join(file)).ok();
     println!("{}", grade(&names_text, &allow, &found, home)?);
     Ok(())
 }
@@ -196,12 +206,13 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const NAMES_TXT: &str = "# names\nIvl solidcore-kernel/src/blend/fillet_section/interval.rs:Ivl\ndet3 cad-geom/src/vector.rs:triple_product\n";
+    const NAMES_TXT: &str = "# names\nIvl scx-num/src/interval.rs:Ivl\ndet3 scx-num/src/vector3d.rs:triple_product\n";
 
     fn home(file: &str) -> Option<String> {
         match file {
-            "solidcore-kernel/src/blend/fillet_section/interval.rs" => Some("pub struct Ivl { lo: f64 }".into()),
-            "cad-geom/src/vector.rs" => Some("pub fn triple_product(a: V) -> f64".into()),
+            "scx-num/src/interval.rs" => Some("pub struct Ivl { lo: f64 }".into()),
+            "scx-num/src/vector3d.rs" => Some("impl Vec3 { pub fn triple_product(self, b: Self, c: Self) -> f64 }".into()),
+            "scx-boolean/src/lib.rs" => Some("pub fn triple_product() {}".into()),
             _ => None,
         }
     }
@@ -224,7 +235,7 @@ mod tests {
     #[test]
     fn a_new_copy_fails_and_a_listed_one_passes() {
         let e = grade(NAMES_TXT, "", &found(&["crates/math/src/interval.rs:Ivl"]), home).unwrap_err();
-        assert!(e.contains("COPY: crates/math/src/interval.rs:7 defines `Ivl`") && e.contains("fillet_section/interval.rs:Ivl"), "{e}");
+        assert!(e.contains("COPY: crates/math/src/interval.rs:7 defines `Ivl`") && e.contains("scx-num/src/interval.rs:Ivl"), "{e}");
         let allow = "crates/math/src/interval.rs:Ivl copies the kernel's Ivl\n";
         assert!(grade(NAMES_TXT, allow, &found(&["crates/math/src/interval.rs:Ivl"]), home).is_ok());
     }
@@ -236,20 +247,25 @@ mod tests {
         assert!(e.contains("is gone; remove its line"), "{e}");
     }
 
+    /// Every home is in one of scx's base crates and defines its item.
     #[test]
     fn every_name_has_a_real_home() {
-        let e = grade("x cad-geom/src/vector.rs:nope\n", "", &found(&[]), home).unwrap_err();
+        let e = grade("x scx-num/src/vector3d.rs:nope\n", "", &found(&[]), home).unwrap_err();
         assert!(e.contains("defines no `nope`"), "{e}");
-        let e = grade("x cad-geom/src/missing.rs:y\n", "", &found(&[]), home).unwrap_err();
+        let e = grade("x scx-num/src/missing.rs:y\n", "", &found(&[]), home).unwrap_err();
         assert!(e.contains("does not exist"), "{e}");
+        let e = grade("x scx-boolean/src/lib.rs:triple_product\n", "", &found(&[]), home).unwrap_err();
+        assert!(e.contains("not in one of scx's base crates"), "{e}");
         assert!(!defines("fn triple_products()", "triple_product"));
         assert!(parse_names("Ivl\n").is_err());
     }
 
+    /// The workspace's app crates define no copy of scx's base maths beyond those listed.
+    ///
+    /// Test change: the gate's one maths library is scx's base crates (owner ruling 2026-12-09),
+    /// not solidcore's, which is out of the record-free build; `xtask/maths-names.txt` names scx
+    /// homes and `xtask/maths-copies.txt` lists today's copies of them.
     #[test]
-    #[ignore = "scx port: the gate's one maths library is solidcore's (copies are judged against solidcore/crates), which \
-                is out of the build on the record-free port; the generic maths lives in solidcraft_math (crates/math) and the \
-                adapter, so its 27 findings are our maths library itself. The owner decides what the gate's home becomes"]
     fn the_workspace_has_no_new_maths_copies() {
         run(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), &[]).unwrap();
     }

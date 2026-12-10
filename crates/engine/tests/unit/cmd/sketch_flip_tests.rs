@@ -53,6 +53,15 @@ fn without_flip_a_sketch_keeps_the_planes_own_side_and_saves_as_before() {
     }
 }
 
+/// `s`'s design as a save writes it: stamped with this run's kernel route, scx's (owner ruling
+/// 2026-12-09: saves stamp scx; unstamped means built on solidcore).
+fn stamped(s: &Session) -> solidcraft_doc::Document {
+    let mut doc = (*s.doc).clone();
+    doc.kernel = solidcraft_doc::kernel_stamp::stamp(&s.model);
+    assert_eq!(doc.kernel.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
+    doc
+}
+
 #[test]
 fn flip_turns_the_plane_about_the_axis_asked_for() {
     // (plane, flip, expected x, expected y)
@@ -78,6 +87,13 @@ fn flip_turns_the_plane_about_the_axis_asked_for() {
     assert!(s.execute("sketch.create", &json!({"plane": "XZ", "flip": "z"})).is_err());
 }
 
+/// A flipped sketch extrudes along its own normal, the other way, and its offset moves it along
+/// that normal; saved and opened again it is the same.
+///
+/// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+/// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+/// scx), so the design reopened is the session's plus that stamp ([`stamped`]), where main's,
+/// on the all-solidcore route, had none.
 #[test]
 fn a_flipped_sketch_extrudes_the_other_way_and_offsets_along_the_planes_own_normal() {
     let mut s = crate::session();
@@ -95,7 +111,7 @@ fn a_flipped_sketch_extrudes_the_other_way_and_offsets_along_the_planes_own_norm
     run(&mut s, "file.save", json!({"path": path}));
     let mut reopened = crate::session();
     run(&mut reopened, "doc.open", json!({"path": path}));
-    assert_eq!(*reopened.doc, *s.doc);
+    assert_eq!(*reopened.doc, stamped(&s));
     assert_eq!(measured(&mut reopened), measured(&mut s));
     std::fs::remove_file(path).unwrap();
 }
@@ -123,6 +139,11 @@ fn flip_is_refused_on_a_face() {
 
 /// Designs from before `flip` open with every sketch where it was, never flipped, rebuild the
 /// same bodies and save and reopen unchanged.
+///
+/// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+/// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+/// scx), so the design reopened is the session's plus that stamp ([`stamped`]), where main's,
+/// on the all-solidcore route, had none.
 #[test]
 fn older_designs_open_rebuild_and_save_unchanged() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/solidcraft-cli/tests/corpus");
@@ -145,7 +166,7 @@ fn older_designs_open_rebuild_and_save_unchanged() {
         run(&mut s, "file.save", json!({"path": path}));
         let mut reopened = crate::session();
         run(&mut reopened, "doc.open", json!({"path": path}));
-        assert_eq!(*reopened.doc, *s.doc, "{}", old.display());
+        assert_eq!(*reopened.doc, stamped(&s), "{}", old.display());
         assert_eq!(measured(&mut reopened), bodies, "{}", old.display());
         std::fs::remove_file(path).unwrap();
     }

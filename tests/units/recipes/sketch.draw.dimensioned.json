@@ -35,11 +35,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 12.7,
-        "text": 12.7,
-        "unit": 12.7
-      },
       "text": "design"
     },
     "setup": [
@@ -91,11 +86,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -140,11 +130,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -197,11 +182,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 12.7,
-        "text": 12.7,
-        "unit": 12.7
-      },
       "text": "design"
     },
     "setup": [
@@ -254,11 +234,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 12.7,
-        "text": 12.7,
-        "unit": 12.7
-      },
       "text": "design"
     },
     "setup": [
@@ -307,11 +282,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 12.7,
-        "text": 12.7,
-        "unit": 12.7
-      },
       "text": "design"
     },
     "setup": [
@@ -363,11 +333,6 @@
     },
     "recorded": {
       "number": "design",
-      "reads": {
-        "number": 6.35,
-        "text": 6.35,
-        "unit": 6.35
-      },
       "text": "design"
     },
     "setup": [
@@ -419,13 +384,7 @@
     },
     "recorded": {
       "number": "rejected",
-      "reads": {
-        "number": "refused",
-        "text": "refused",
-        "unit": "refused"
-      },
-      "text": "rejected",
-      "why": "call step 1 (sketch.draw.dimensioned): invalid parameters for `sketch.draw.dimensioned`: dimension values must be bounded expressions or finite numbers"
+      "text": "rejected"
     },
     "setup": [
       {

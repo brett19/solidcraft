@@ -1,40 +1,87 @@
-# Names of solidcore's maths that app crates must not define again, one a line: `<name> <file under
-# solidcore/crates>:<item>`, the item the name copies. `cargo xtask maths-copies`
-# (xtask/src/maths_copies.rs) fails when a non-test function or type in an app crate has one of these
-# names and xtask/maths-copies.txt does not list it, and when a home here defines no such item. Add a
-# line when you find another copy of solidcore maths, under the name the copy uses.
-Aabb3 cad-geom/src/values.rs:Aabb3
-Ivl cad-geom/src/interval/rounded.rs:Ivl
-Rigid2 solidcore-kernel/src/develop/rigid.rs:Rigid2
-Rigid3 solidcore-kernel/src/develop/rigid.rs:Rigid2
-angle_between cad-geom/src/vector.rs:angle_between
-axis_angle cad-geom/src/affine.rs:rotation
-basis_funs solidcore-nurbs/src/span.rs:basis_funs
-best_fit_plane solidcore-ops/src/measure.rs:best_fit_plane
-best_fit_plane_to_points solidcore-kernel/src/geom/geom_utility/p2.rs:best_fit_plane_to_points
-circumcenter cad-geom/src/constraint.rs:circumcenter
-circumcircle cad-geom/src/constraint.rs:circumcenter
-circumradius cad-geom/src/constraint.rs:circumradius
-clamped_acos cad-geom/src/vector.rs:clamped_acos
-closed_mesh_mass_properties cad-geom/src/mass.rs:closed_mesh_mass_properties
-closest_on_triangle cad-geom/src/simplify/nearest.rs:closest_on_triangle
-det3 cad-geom/src/vector.rs:triple_product
-distance_along cad-geom/src/affine.rs:distance_along
-find_span solidcore-nurbs/src/knot_span.rs:find_span
-fit_plane solidcore-ops/src/measure.rs:best_fit_plane
-insert_knot solidcore-nurbs/src/knot_cut.rs:insert_knot
-line_line_closest_point solidcore-kernel/src/geom/geom_utility/p1.rs:line_line_closest_point
-line_plane_intersect solidcore-ops/src/measure.rs:line_plane_point
-line_plane_point solidcore-ops/src/measure.rs:line_plane_point
-linear_determinant cad-geom/src/affine.rs:linear_determinant
-orthonormal cad-geom/src/vector.rs:unit_ortho_vectors
-perpendicular_basis cad-geom/src/vector.rs:unit_ortho_vectors
-plane_distance cad-geom/src/constraint.rs:plane_distance
-point_on_circle cad-geom/src/constraint.rs:point_on_circle
-point_on_line cad-geom/src/constraint.rs:point_on_line
-polygon_area solidcore-ops/src/mid_sheet.rs:polygon_area
-sin_cos_certified cad-geom/src/interval/rounded.rs:sin_cos_certified
-symmetric3 cad-geom/src/eigen.rs:symmetric3
-three_point_circle solidcore-ops/src/sketch_arc.rs:three_point_circle
-triple_product cad-geom/src/vector.rs:triple_product
-unit_ortho_vectors cad-geom/src/vector.rs:unit_ortho_vectors
+# Names of the public maths of scx's base crates (SCX_BASE in xtask/src/layers.rs, scx's
+# layers.txt [base]) that app crates must not define again, one a line: `<name> <file under
+# ../scx/crates>:<item>`, the item the name copies; the file must be in a base crate. `cargo xtask
+# maths-copies` (xtask/src/maths_copies.rs) fails when a non-test function or type in an app crate
+# has one of these names and xtask/maths-copies.txt does not list it, when a home here defines no
+# such item, and when a home is outside the base crates. A copy under another name (`det3` for
+# `triple_product`) gets its own line. Add a line when you find another copy of scx's base maths,
+# under the name the copy uses. Sorted.
+Ivl scx-num/src/interval.rs:Ivl
+PlaneFit scx-algo/src/geom/fit.rs:PlaneFit
+Rigid2 scx-num/src/motion2.rs:Rigid2
+Similarity2 scx-num/src/motion2.rs:Similarity2
+UnitVec3 scx-num/src/vector3d.rs:UnitVec3
+angle_between scx-num/src/vector3d.rs:angle_between
+axial_section scx-surface/src/axial.rs:axial_section
+basis_bezier scx-nurbs-surface/src/parameter_line.rs:basis_bezier
+bernstein scx-nurbs/src/bezier.rs:bernstein
+bernstein_roots scx-algo/src/bernstein.rs:bernstein_roots
+best_fit_plane scx-algo/src/geom/fit.rs:best_fit_plane
+best_fit_plane_to_points scx-algo/src/geom/fit.rs:best_fit_plane
+bezier_spans scx-nurbs/src/bezier.rs:bezier_spans
+binomial scx-algo/src/bernstein.rs:binomial
+bspline_closest scx-curve/src/planar_closest.rs:bspline_closest
+centroid_and_mean_radius scx-num/src/math.rs:centroid_and_mean_radius
+clamped_acos scx-num/src/ring.rs:acos_clamped
+common_axis scx-surface/src/axial.rs:common_axis
+coons scx-nurbs-surface/src/coons.rs:coons
+cubic_pieces scx-curve/src/cubic.rs:cubic_pieces
+det3 scx-num/src/math.rs:det3
+distance_along scx-num/src/vector3d.rs:distance_along
+distance_to_segment scx-nurbs/src/lines.rs:distance_to_segment
+extended_levels scx-surface/src/extended_levels.rs:extended_levels
+facing_point scx-surface/src/datum.rs:facing_point
+fair_curve scx-nurbs-surface/src/fair.rs:fair_curve
+fair_net scx-nurbs-surface/src/fair.rs:fair_net
+fair_surface scx-nurbs-surface/src/fair.rs:fair_surface
+fit_aspect scx-num/src/math.rs:fit_aspect
+fit_plane scx-algo/src/geom/fit.rs:best_fit_plane
+fit_spline_bounds scx-nurbs/src/fit/spline_bounds.rs:fit_spline_bounds
+greville scx-nurbs-surface/src/coons.rs:greville
+incircle scx-num/src/predicates.rs:incircle
+insert_knot scx-nurbs/src/curve.rs:insert_knot
+inverse3 scx-algo/src/krawczyk.rs:inverse3
+line_line_closest_point scx-algo/src/geom/line.rs:line_line_closest_point
+line_meets_plane scx-algo/src/geom/datum.rs:line_meets_plane
+line_plane_intersect scx-algo/src/geom/line.rs:line_plane_intersect
+line_plane_point scx-algo/src/geom/line.rs:line_plane_intersect
+line_point_distance scx-num/src/line.rs:line_point_distance
+line_through_points scx-algo/src/geom/datum.rs:line_through_points
+lines_closest scx-algo/src/geom/datum.rs:lines_closest
+midplane scx-algo/src/geom/datum.rs:midplane
+offset_quad scx-num/src/math.rs:offset_quad
+orthonormal scx-num/src/vector3d.rs:make_unit_ortho_vectors
+orthonormal_frame scx-num/src/math.rs:orthonormal_frame
+parallelogram_point scx-num/src/math.rs:parallelogram_point
+perpendicular_basis scx-num/src/vector3d.rs:make_unit_ortho_vectors
+plane_along_path scx-algo/src/geom/datum.rs:plane_along_path
+plane_at_angle scx-algo/src/geom/datum.rs:plane_at_angle
+plane_onto_line scx-algo/src/geom/datum.rs:plane_onto_line
+plane_perpendicular_through_line scx-algo/src/geom/datum.rs:plane_perpendicular_through_line
+plane_square_to_line scx-algo/src/geom/datum.rs:plane_square_to_line
+plane_through_line_and_point scx-algo/src/geom/datum.rs:plane_through_line_and_point
+plane_through_lines scx-algo/src/geom/datum.rs:plane_through_lines
+plane_through_point scx-algo/src/geom/datum.rs:plane_through_point
+plane_through_points scx-algo/src/geom/datum.rs:plane_through_points
+planes_meet scx-algo/src/geom/datum.rs:planes_meet
+points_meet scx-surface/src/meet.rs:points_meet
+points_round_axis scx-surface/src/about_axis.rs:points_round_axis
+polygon_area scx-algo/src/geom/polygon.rs:polygon_area
+project_curve scx-surface/src/project.rs:project_curve
+rational_rim_gap scx-nurbs-surface/src/rim_coincidence.rs:rational_rim_gap
+rational_rim_to_native_gap scx-nurbs-surface/src/rim_coincidence.rs:rational_rim_to_native_gap
+rect_of_aspect scx-num/src/math.rs:rect_of_aspect
+rectangle_corner scx-num/src/math.rs:rectangle_corner
+rectangle_three_point scx-num/src/math.rs:rectangle_three_point
+rectangle_three_point_dimensions scx-num/src/math.rs:rectangle_three_point_dimensions
+round_down scx-num/src/interval.rs:round_down
+round_up scx-num/src/interval.rs:round_up
+same_surface scx-surface/src/same.rs:same_surface
+seam_angle scx-surface/src/gap.rs:seam_angle
+solve_banded scx-num/src/banded.rs:solve_banded
+split_basis scx-nurbs-surface/src/parameter_line.rs:split_basis
+strip_folds scx-surface/src/ruled_strip.rs:strip_folds
+three_planes scx-algo/src/geom/datum.rs:three_planes
+triple_product scx-num/src/vector3d.rs:triple_product
+turns_about scx-surface/src/about_axis.rs:turns_about
+unit_ortho_vectors scx-num/src/vector3d.rs:make_unit_ortho_vectors

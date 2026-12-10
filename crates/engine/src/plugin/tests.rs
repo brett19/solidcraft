@@ -1236,6 +1236,12 @@ fn a_sensitive_command_is_refused_unless_granted_and_a_granted_file_command_sees
     assert!(!root.join("outside.sc").exists());
     std::fs::remove_dir_all(&root).unwrap();
 }
+/// A plugin's nested edits each take a new design token; a save inside the plugin's transaction
+/// writes the transaction's design and keeps its token, and accepting the run keeps it too.
+///
+/// Test change: a save here stamps the design with scx's route (owner ruling 2026-12-09:
+/// unstamped means built on solidcore, main's rule; this branch builds on scx, so saves stamp
+/// scx), so the saved design is the transaction's plus that stamp, where main's had none.
 #[test]
 fn nested_plugin_edits_save_their_current_token_without_retagging_at_acceptance() {
     let folder = crate::tests::Folder::new("nested-plugin-save-token");
@@ -1271,7 +1277,11 @@ fn nested_plugin_edits_save_their_current_token_without_retagging_at_acceptance(
     assert_ne!(edited, added, "each nested mutation receives a distinct token");
     host.run_command("file.save_as", &json!({"path": path})).unwrap();
     let saved = solidcraft_io::read_design(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved.to_json(), host.transaction.as_ref().unwrap().doc.to_json());
+    let transaction = host.transaction.as_ref().unwrap();
+    let mut expected = (*transaction.doc).clone();
+    expected.kernel = solidcraft_doc::kernel_stamp::stamp(&transaction.model);
+    assert_eq!(expected.kernel.as_ref().map(|k| &k.route), Some(&solidcraft_kernel::route_spelling()), "a save here records scx's route");
+    assert_eq!(saved.to_json(), expected.to_json());
     assert_eq!(host.transaction.as_ref().unwrap().design_token(), edited);
     host.commit_transaction().unwrap();
     assert_eq!(host.session.design_token(), edited);

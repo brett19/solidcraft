@@ -21,14 +21,8 @@
     },
     "recorded": {
       "number": "taken",
-      "reads": {
-        "number": 0.0,
-        "text": "refused",
-        "unit": "refused"
-      },
       "text": "refused",
-      "units": "takes no units",
-      "why": "call step 1 (sketch.isoparametric_curve): invalid parameters for `sketch.isoparametric_curve`: `face` must be a point [x,y,z] on the face"
+      "units": "takes no units"
     },
     "setup": [
       {
