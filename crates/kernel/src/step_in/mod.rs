@@ -8,6 +8,7 @@
 //! than a failure wherever the rest of the file is still usable.
 
 mod checks;
+mod metadata;
 pub mod p21;
 mod part;
 pub mod records;
@@ -65,11 +66,9 @@ pub struct ImportedBody {
     pub layer: Option<String>,
 }
 
-/// One product occurrence in the file's assembly tree.
 /// Product metadata a STEP file gives a product (part number, description, revision, material,
-/// finish, free properties), mapped to SolidCraft's names. The scx reader does not read it yet
-/// (scx-step's products give a definition's id and description only, and no
-/// `PROPERTY_DEFINITION`s), so an import's nodes carry it empty.
+/// finish, free properties), mapped to SolidCraft's names: read from the parsed exchange
+/// (`metadata.rs`), each product definition's own fields and its `PROPERTY_DEFINITION`s.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepMetadata {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -104,7 +103,8 @@ pub struct StepNode {
     pub name: String,
     /// Placement in the parent (column-major 4×4, millimetres).
     pub transform: [[f64; 4]; 4],
-    /// Product metadata the file gives this product ([`StepMetadata`]); empty from the scx reader.
+    /// Product metadata the file gives this product ([`StepMetadata`]); empty for the loose
+    /// bodies no product holds.
     #[serde(default, skip_serializing_if = "StepMetadata::is_empty")]
     pub metadata: StepMetadata,
     /// Indices into [`StepImport::bodies`] of this product's own bodies.
@@ -808,6 +808,15 @@ impl Reading {
                 layer: self.layers.get(&item).or_else(|| rep_of.get(&item).and_then(|r| self.layers.get(r))).cloned(),
             });
         }
+        // Each part's metadata (its product definition's fields and properties), and what
+        // reading them left out.
+        let properties = metadata::Properties::index(&self.ex);
+        let mut said = properties.warnings.clone();
+        let metas: Vec<StepMetadata> =
+            products.parts.iter().map(|p| properties.metadata(&self.ex, p.definition, &mut |w| said.push(w))).collect();
+        for w in said {
+            self.note(IssueKind::File, None, 0, w);
+        }
         // The tree: each instance a node, its bodies the slots of its own.
         let mut nodes: Vec<StepNode> = products
             .instances
@@ -819,7 +828,7 @@ impl Reading {
                 StepNode {
                     name: products.parts.get(inst.part).map(part_name).unwrap_or_else(|| "Import".into()),
                     transform: mat_mul(&placement_inverse(&parent), &own),
-                    metadata: StepMetadata::default(),
+                    metadata: metas.get(inst.part).cloned().unwrap_or_default(),
                     bodies: Vec::new(),
                     items: Vec::new(),
                     left_out: Vec::new(),
