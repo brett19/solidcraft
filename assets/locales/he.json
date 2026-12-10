@@ -8083,6 +8083,7 @@
   "ui.edit_in_place_refresh_stopped": "עדכון הקישורים נעצר לפני שהסתיים",
   "ui.edit_in_place_refreshing": "מעדכן קישורים ב-{name}…",
   "ui.edit_in_place_save_first": "יש לשמור קודם את ההרכבה: התכנים המקושרים שלה נמצאים לפי הקובץ שלה",
+  "ui.save_full_check_warning": "נשמר, עם אזהרה: הבדיקה המלאה מצאה {findings} ב-{bodies}.",
   "ui.edit_in_place_save_waits": "עדכון הקישורים פועל ב-{name}; יש לשמור לאחר שיסתיים",
   "ui.edit_in_place_saved_elsewhere": "החלק נשמר לקובץ אחר; ההרכבה עדיין מקושרת אל {name}",
   "ui.edit_in_place_wait": "יש להמתין עד שמה שפועל בתכן יסתיים",

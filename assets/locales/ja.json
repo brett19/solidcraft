@@ -8083,6 +8083,7 @@
   "ui.edit_in_place_refresh_stopped": "リンクの更新が完了前に停止しました",
   "ui.edit_in_place_refreshing": "{name} のリンクを更新中…",
   "ui.edit_in_place_save_first": "先にアセンブリを保存してください。リンクされたデザインはそのファイルから見つけます",
+  "ui.save_full_check_warning": "保存しました（警告あり）: 完全チェックで {bodies} に {findings} が見つかりました。",
   "ui.edit_in_place_save_waits": "{name} のリンクを更新中です。完了してから保存してください",
   "ui.edit_in_place_saved_elsewhere": "部品は別のファイルに保存されました。アセンブリは引き続き {name} にリンクしています",
   "ui.edit_in_place_wait": "デザインで実行中の処理が終わるまでお待ちください",

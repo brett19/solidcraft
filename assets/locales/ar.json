@@ -8083,6 +8083,7 @@
   "ui.edit_in_place_refresh_stopped": "توقّف تحديث الروابط قبل أن ينتهي",
   "ui.edit_in_place_refreshing": "جارٍ تحديث الروابط في {name}…",
   "ui.edit_in_place_save_first": "احفظ التجميع أولًا: يُعثر على تصاميمه المرتبطة انطلاقًا من ملفه",
+  "ui.save_full_check_warning": "تم الحفظ مع تحذير: وجد الفحص الكامل {findings} في {bodies}.",
   "ui.edit_in_place_save_waits": "يجري تحديث الروابط في {name}؛ احفظه بعد انتهائه",
   "ui.edit_in_place_saved_elsewhere": "حُفظ الجزء في ملف آخر؛ ما زال التجميع مرتبطًا بـ {name}",
   "ui.edit_in_place_wait": "انتظر حتى ينتهي ما يجري في التصميم",

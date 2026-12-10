@@ -8083,6 +8083,7 @@
   "ui.edit_in_place_refresh_stopped": "Cập nhật liên kết đã dừng trước khi hoàn tất",
   "ui.edit_in_place_refreshing": "Đang cập nhật liên kết trong {name}…",
   "ui.edit_in_place_save_first": "Hãy lưu cụm lắp ráp trước: các thiết kế liên kết của nó được tìm từ tệp của nó",
+  "ui.save_full_check_warning": "Đã lưu, kèm cảnh báo: kiểm tra đầy đủ phát hiện {findings} trong {bodies}.",
   "ui.edit_in_place_save_waits": "Đang cập nhật liên kết trong {name}; hãy lưu sau khi hoàn tất",
   "ui.edit_in_place_saved_elsewhere": "Chi tiết đã được lưu vào tệp khác; cụm lắp ráp vẫn liên kết với {name}",
   "ui.edit_in_place_wait": "Hãy chờ những gì đang chạy trong thiết kế hoàn tất",
