@@ -134,6 +134,11 @@ pub struct OpCheck {
     inputs: Option<(u64, f64)>,
     /// Inputs are waiting to stand still before their check starts.
     waiting: bool,
+    /// Tests: the next check started waits before this feature until it is told to stop
+    /// ([`solidcraft_engine::doc::progress::Progress::hold_at`]), so a test acts while it
+    /// certainly still runs, whatever the machine's speed.
+    #[cfg(test)]
+    pub(crate) hold_at: Option<usize>,
 }
 
 impl OpCheck {
@@ -248,6 +253,10 @@ impl OpCheck {
         let (tx, rx) = std::sync::mpsc::channel();
         let job = cmds.clone();
         let progress = std::sync::Arc::new(solidcraft_engine::doc::progress::Progress::default());
+        #[cfg(test)]
+        if let Some(i) = self.hold_at.take() {
+            progress.hold_at(i);
+        }
         let watching = progress.clone();
         let spawned = std::thread::Builder::new().name("operation check".into()).spawn(move || {
             let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
