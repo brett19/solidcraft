@@ -378,39 +378,56 @@ fn an_edge_between_two_faces_of_one_plane_is_smooth() {
     assert!(p.skipped.iter().all(|s| s.why == Why::Smooth && s.edge.is_some()), "{:?}", p.skipped);
 }
 
+/// Test change: main altered a record's uses of the pocket's corner edge at (10, 8) three ways.
+/// Two of them are built here as real bodies. A sheet's edge: the pocketed plate with its pocket
+/// wall at x = 10 taken away (`remove_faces` leaves the gap open), so the corner edge keeps only
+/// the y = 8 wall (checked: one face uses it). A seam: a Ø10 post's one straight edge, which its
+/// wall's loop runs up and back down (checked: its two uses are the one face). Each is skipped
+/// as `NotTwoFaces` with no tool. The third case, three uses of one edge, is non-manifold and
+/// cannot be built: `an_edge_used_three_times_is_skipped`, ignored.
 #[test]
-#[ignore = "scx gap: no way to build an scx body whose edge one face, three uses or one face twice bound; main altered a record's edge uses"]
 fn an_edge_not_between_two_faces_is_skipped() {
-    // Main's body, kept as it was: it plans on a B-rep record it edits by hand, which the
-    // record-free design has no counterpart for, so it is not compiled.
-    #[cfg(any())]
-    {
-        // A pocket corner, relieved as the record is; then its uses altered.
-        let body = pocketed();
-        let r = record(&body);
-        let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
-        assert_eq!(plan(&body, &[e], &[], &options(Style::Normal)).unwrap().tools.len(), 1);
-        let why = |b: &Brep| {
-            let p = plan_read(&Read::of_record(b), &[e], &[], &options(Style::Normal)).unwrap();
-            assert_eq!(p.tools, []);
-            assert_eq!(p.skipped.len(), 1, "{:?}", p.skipped);
-            (p.skipped[0].edge, p.skipped[0].why)
-        };
-        // A sheet's edge: one face uses it.
-        let mut sheet = r.clone();
-        sheet.edges[e].uses.truncate(1);
-        assert_eq!(why(&sheet), (Some(e), Why::NotTwoFaces));
-        // Three uses of it.
-        let mut three = r.clone();
-        let u = three.edges[e].uses[0];
-        three.edges[e].uses.push(u);
-        assert_eq!(why(&three), (Some(e), Why::NotTwoFaces));
-        // A seam: one face uses it twice.
-        let mut seam = r;
-        seam.edges[e].uses[1].face = seam.edges[e].uses[0].face;
-        assert_eq!(why(&seam), (Some(e), Why::NotTwoFaces));
-    }
+    // A pocket corner, relieved as the body is.
+    let body = pocketed();
+    let r = record(&body);
+    let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
+    assert_eq!(plan(&body, &[e], &[], &options(Style::Normal)).unwrap().tools.len(), 1);
+    let why = |b: &Body, e: usize| {
+        let p = plan(b, &[e], &[], &options(Style::Normal)).unwrap();
+        assert_eq!(p.tools, []);
+        assert_eq!(p.skipped.len(), 1, "{:?}", p.skipped);
+        (p.skipped[0].edge, p.skipped[0].why)
+    };
+    // A sheet's edge: one face uses it.
+    let walls: Vec<usize> = (0..counts(&r).1)
+        .filter(|&f| {
+            planar(&r, f)
+                && face_vertices(&r, f).iter().all(|p| (p[0] - 10.0).abs() < 1e-9 && p[1] > 8.0 - 1e-9 && p[1] < 22.0 + 1e-9 && p[2] > 4.0 - 1e-9)
+        })
+        .collect();
+    assert_eq!(walls.len(), 1, "{walls:?}");
+    let sheet = solidcraft_kernel::remove_faces(&body, &walls).unwrap();
+    let open = vertical_edges(&sheet, &[[10.0, 8.0]]);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(sheet.view().unwrap().edge_faces(open[0]).len(), 1, "one face uses the sheet's edge");
+    assert_eq!(why(&sheet, open[0]), (Some(open[0]), Why::NotTwoFaces));
+    // A seam: one face uses it twice.
+    let post = make_cylinder([0.0; 3], 5.0, 10.0).unwrap();
+    let seams: Vec<usize> = (0..counts(&post).0).filter(|&i| straight(&post, i)).collect();
+    assert_eq!(seams.len(), 1, "a post has one straight edge, its wall's seam: {seams:?}");
+    let uses = post.view().unwrap().edge_faces(seams[0]);
+    assert!(uses.len() == 2 && uses[0] == uses[1], "the wall uses its seam twice: {uses:?}");
+    assert_eq!(why(&post, seams[0]), (Some(seams[0]), Why::NotTwoFaces));
 }
+
+/// Main's third case of `an_edge_not_between_two_faces_is_skipped`
+/// (crates/feature-fabrication/src/ops/dogbone_tests.rs; main's version is at git commit
+/// a3eca1c3c1): the pocket's corner edge given a third use (its first use repeated), skipped as
+/// `NotTwoFaces`. Three uses of one edge is non-manifold; no kernel operation builds it, and main
+/// made it by editing a record's edge uses.
+#[test]
+#[ignore = "scx gap: no body from loose faces: an edge three faces use (non-manifold) cannot be built through the kernel"]
+fn an_edge_used_three_times_is_skipped() {}
 
 /// The four corners of a 20 x 20 pocket in a 40 x 40 x 10 plate, counter-clockwise about +z.
 const SQUARE: [[f64; 2]; 4] = [[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]];
@@ -444,46 +461,16 @@ fn a_t_bone_bites_every_corner_of_a_square_pocket_the_same_way_round() {
     }
 }
 
+/// Main's `an_edge_is_relieved_alike_either_way_round`
+/// (crates/feature-fabrication/src/ops/dogbone_tests.rs; main's version is at git commit
+/// a3eca1c3c1): the pocket's corner edge at (10, 8) planned as the body has it and again with
+/// that one edge reversed in a record (its ends swapped, each loop using it the other way), for
+/// every style: one tool each, at the same place, blind at the floor (z = 4) and open past the top
+/// (z = 10 + R), radius R. The kernel decides which way a real body's edges run and has no
+/// operation that reverses one edge of a solid, so the reversed body cannot be built.
 #[test]
-#[ignore = "scx gap: no way to reverse one edge of an scx body; main reversed it in a record"]
-fn an_edge_is_relieved_alike_either_way_round() {
-    // Main's body, kept as it was: it plans on a B-rep record it edits by hand, which the
-    // record-free design has no counterpart for, so it is not compiled.
-    #[cfg(any())]
-    {
-        let body = pocketed();
-        let r = record(&body);
-        let e = vertical_edges(&r, &[[10.0, 8.0]])[0];
-        // The same record with edge `e` running the other way: its ends swapped, each loop using it
-        // the other way along it.
-        let mut flipped = r.clone();
-        flipped.edges[e].vertices.reverse();
-        for face in &mut flipped.faces {
-            for lp in &mut face.loops {
-                if let Loop::Edges { edges } = lp {
-                    for oe in edges.iter_mut().filter(|oe| oe.edge as usize == e) {
-                        oe.forward = !oe.forward;
-                    }
-                }
-            }
-        }
-        let span = |c: Cylinder| {
-            if c.axis[2] > 0.0 { (c.base[2], c.base[2] + c.height) } else { (c.base[2] - c.height, c.base[2]) }
-        };
-        for style in [Style::Normal, Style::Minimal { gap: 0.25 }, Style::TBone { side: Side::Longer }, Style::TBone { side: Side::Shorter }] {
-            let a = plan(&body, &[e], &[], &options(style)).unwrap();
-            let b = plan_read(&Read::of_record(&flipped), &[e], &[], &options(style)).unwrap();
-            assert_eq!((a.tools.len(), b.tools.len()), (1, 1), "{a:?} {b:?}");
-            let (ca, cb) = (a.tools[0].cylinder, b.tools[0].cylinder);
-            assert!(near([ca.base[0], ca.base[1], 0.0], [cb.base[0], cb.base[1], 0.0]), "{ca:?} {cb:?}");
-            let (sa, sb) = (span(ca), span(cb));
-            // Blind at the floor (z = 4), open at the top (z = 10), whichever way the edge runs.
-            assert!((sa.0 - 4.0).abs() < 1e-9 && (sa.1 - (10.0 + R)).abs() < 1e-9, "{ca:?}");
-            assert!((sb.0 - 4.0).abs() < 1e-9 && (sb.1 - (10.0 + R)).abs() < 1e-9, "{cb:?}");
-            assert_eq!(cb.radius, R);
-        }
-    }
-}
+#[ignore = "scx gap: no body from loose faces: no kernel operation reverses one edge of a solid; main reversed it in a record"]
+fn an_edge_is_relieved_alike_either_way_round() {}
 
 #[test]
 fn a_relief_runs_past_a_sloped_open_end_by_more_than_the_radius() {

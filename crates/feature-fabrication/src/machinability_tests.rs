@@ -181,115 +181,38 @@ fn a_call_the_module_cannot_read_is_refused() {
     assert!(analyse(&q, &[Vec3::Z; 64], 1.5, 3.0).is_ok());
 }
 
-/// Main's thin-wall and gap tests (#27296): the plane index against the full scan of every pair,
-/// on face soups built as B-rep records.
-///
-/// scx gap: the soups are hand-built records (loose faces, coincident and inverted ones among
-/// them), which the record-free design has no counterpart for; `analyse` reads a body's view.
-/// Kept as they were and not compiled until scx can build a body from loose faces or they are
-/// ported onto real bodies.
-#[cfg(any())]
-mod soups {
+/// Main's thin-wall and gap tests (#27296, #28852): the plane index against the full scan of
+/// every pair, and the gap pass against the one before #28852. Main built them on face soups
+/// (B-rep records of loose rectangles); the cases that are ordinary solids are built here as real
+/// bodies (boxes, extruded profiles, a union), read by [`prepare`] as [`analyse`] reads a body.
+/// A real body has every face of a closed solid, not only the faces a soup listed, so each test
+/// says why the extra faces change nothing it checks. The cases that need loose, coincident or
+/// inverted faces, or faces thinner than scx's 1e-5 mm resolution, stay as ignored stubs naming
+/// main's versions.
+mod slabs {
+    use std::f64::consts::FRAC_1_SQRT_2;
+
     use super::*;
-    use solidcraft_kernel::api::record::brep::{Brep, Curve, Curve2, Edge, EdgeUseRef, Face, Frame, Loop, OrientedEdge, OrientedFace, Shell, Surface, Vertex};
+    use solidcraft_kernel::{BoolOp, boolean, box_solid};
     use solidcraft_math::prelude::*;
+
     use super::super::{
-    ACCEPT, BACK, CENTER_OUT, GRID, Gap, Grid, LEVEL, Limits, MAX_CHECKS, MAX_PAIRS, PARALLEL, Report, Row, SAG, Slab, ThinWall, across, analyse,
-    boundary, collect_slabs, extent, gaps_with, label_forward, overlap, probe, thin_walls_with,
+        ACCEPT, BACK, CENTER_OUT, GRID, Gap, Grid, LEVEL, Limits, MAX_CHECKS, MAX_PAIRS, PARALLEL, Row, SAG, Slab, ThinWall, across, boundary,
+        collect_slabs, extent, gaps_with, overlap, probe, thin_walls_with,
     };
 
-    // ---- Record builders for main's face-soup tests (our side has no hand-built records) ----
-
-    fn frame(origin: [f64; 3]) -> Frame {
-        Frame { origin, x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }
-    }
-
-    /// An edge of `curve` on `interval`, used by the faces `faces`.
-    fn edge(curve: Curve, interval: [f64; 2], faces: &[usize]) -> Edge {
-        let uses = faces.iter().map(|f| EdgeUseRef { face: *f as u32, r#loop: 0, position: 0, upper: false }).collect();
-        Edge { curve, nurbs: None, interval, vertices: [0, 0], tolerance: 1e-6, uses }
-    }
-
-    fn line(start: [f64; 3], end: [f64; 3]) -> Edge {
-        edge(Curve::Line { start, end }, [0.0, 1.0], &[])
-    }
-
-    /// A face on `surface` with one loop of `uses`.
-    fn face(surface: Surface, domain: [[f64; 2]; 2], uses: Vec<OrientedEdge>) -> Face {
-        Face { surface, nurbs: None, domain, loops: vec![Loop::Edges { edges: uses }] }
-    }
-
-    /// A record of `edges` and `faces`, the shell using face `i` along its natural normal when
-    /// `forward[i]`.
-    fn record(edges: Vec<Edge>, faces: Vec<Face>, forward: &[bool]) -> Brep {
-        let used = forward.iter().enumerate().map(|(i, f)| OrientedFace { face: i as u32, forward: *f }).collect();
-        Brep {
-            version: 1,
-            tolerance: 1e-6,
-            regions: Vec::new(),
-            shells: vec![Shell::Faces { faces: used, wires: Vec::new() }],
-            faces,
-            edges,
-            vertices: vec![Vertex { point: [0.0; 3], tolerance: 1e-6 }],
-        }
-    }
-
-    // ---- Thin walls: the plane index against the full scan of every pair (#27296) ----
-
-    /// Faces built from rectangles, as a record.
-    #[derive(Default)]
-    struct Soup {
-        edges: Vec<Edge>,
-        faces: Vec<Face>,
-    }
-
-    impl Soup {
-        /// A rectangle of `du` by `dv` at `origin` along unit `u` and `v`, facing along `u x v`.
-        fn rect(&mut self, origin: Vec3, u: Vec3, v: Vec3, du: f64, dv: f64) {
-            let first = self.edges.len();
-            let corners = [origin, origin + u * du, origin + u * du + v * dv, origin + v * dv];
-            for i in 0..4 {
-                let (a, b) = (corners[i], corners[(i + 1) % 4]);
-                self.edges.push(line([a.x, a.y, a.z], [b.x, b.y, b.z]));
-            }
-            let surface = Surface::Plane { origin: [origin.x, origin.y, origin.z], u_axis: [u.x, u.y, u.z], v_axis: [v.x, v.y, v.z] };
-            // The loop runs counter-clockwise in (u, v), each edge with its straight pcurve, so the
-            // kernel can decide whether a point lies inside the face.
-            let uv = [[0.0, 0.0], [du, 0.0], [du, dv], [0.0, dv]];
-            let uses = (0..4)
-                .map(|i| OrientedEdge {
-                    edge: (first + i) as u32,
-                    forward: true,
-                    pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![uv[i], uv[(i + 1) % 4]] },
-                })
-                .collect();
-            self.faces.push(face(surface, [[0.0, du], [0.0, dv]], uses));
-        }
-
-        /// A rectangle facing along `n`, on the plane through `n * offset`, its corner at `(s, t)`
-        /// along the two axes across `n`.
-        fn plate(&mut self, n: Vec3, offset: f64, s: f64, t: f64, du: f64, dv: f64) {
-            if let Some((u, v)) = across(n) {
-                self.rect(n * offset + u * s + v * t, u, v, du, dv);
-            }
-        }
-
-        fn record(self) -> Brep {
-            let forward = vec![true; self.faces.len()];
-            record(self.edges, self.faces, &forward)
-        }
-    }
-
-    /// The slabs and boundaries of `record`, as [`analyse`] reads them.
-    fn prepare(record: &Brep) -> (Vec<Slab>, Vec<Vec<Vec3>>) {
-        let query = Query::new(record);
-        let samples: Vec<Vec<Vec3>> = (0..record.edges.len())
+    /// The slabs and boundaries of `body`, as [`analyse`] reads them.
+    fn prepare(body: &Body) -> (Vec<Slab>, Vec<Vec<Vec3>>) {
+        let query = Query::of(body);
+        let view = body.view().unwrap();
+        let samples: Vec<Vec<Vec3>> = (0..view.edge_count())
             .map(|e| query.edge_points(e, SAG).map(|pts| pts.into_iter().map(|(_, p)| p).filter(|p| p.is_finite()).collect()).unwrap_or_default())
             .collect();
-        let bounds: Vec<Vec<Vec3>> = record.faces.iter().map(|f| boundary(record, f, &samples)).collect();
-        let slabs = collect_slabs(record, &label_forward(record), &bounds);
-        (slabs, bounds)
+        let bounds: Vec<Vec<Vec3>> = (0..view.face_count()).map(|f| boundary(&view, f, &samples)).collect();
+        let forward: Vec<Option<bool>> = (0..view.face_count()).map(|f| view.label_forward(f)).collect();
+        (collect_slabs(&view, &forward, &bounds), bounds)
     }
+
 
     /// What the pass before the index answered, kept as the reference: the loop over every pair,
     /// verbatim, with its budgets as parameters. Also returns the pairs it compared and the points
@@ -303,12 +226,12 @@ mod soups {
                 if pairs > limits.max_pairs {
                     return (Vec::new(), false, pairs, checks);
                 }
-                if a.normal.dot(b.normal) > -super::PARALLEL {
+                if a.normal.dot(b.normal) > -PARALLEL {
                     continue;
                 }
                 // Facing away from each other with b behind a: the material lies between.
                 let thickness = a.normal.dot(a.point) - a.normal.dot(b.point);
-                if !(thickness > super::LEVEL && thickness < min_wall) {
+                if !(thickness > LEVEL && thickness < min_wall) {
                     continue;
                 }
                 let (Some((u, v)), Some(pa), Some(pb)) = (across(a.normal), bounds.get(a.face), bounds.get(b.face)) else {
@@ -317,7 +240,7 @@ mod soups {
                 let (ea, eb) = (extent(pa, u, v), extent(pb, u, v));
                 let lo = [ea[0][0].max(eb[0][0]), ea[1][0].max(eb[1][0])];
                 let hi = [ea[0][1].min(eb[0][1]), ea[1][1].min(eb[1][1])];
-                if !(hi[0] - lo[0] > super::LEVEL && hi[1] - lo[1] > super::LEVEL) {
+                if !(hi[0] - lo[0] > LEVEL && hi[1] - lo[1] > LEVEL) {
                     continue;
                 }
                 let grid = Grid { axes: [u, v], lo, hi, thickness };
@@ -381,129 +304,107 @@ mod soups {
         out
     }
 
-    struct Rng(u64);
-
-    impl Rng {
-        fn step(&mut self) -> u64 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-        }
-
-        fn below(&mut self, n: usize) -> usize {
-            (self.step() % n as u64) as usize
-        }
-
-        fn pick(&mut self, xs: &[f64]) -> f64 {
-            xs[self.below(xs.len())]
-        }
+    /// The box from (-5, -5, `bottom`) to (5, 5, `top`): its top faces up at `top`, its bottom
+    /// down at `bottom`, and its four sides are two pairs 10 mm apart, thicker than every wall
+    /// limit these tests use.
+    fn plate(top: f64, bottom: f64) -> Body {
+        box_solid(Vec3::new(-5.0, -5.0, bottom), Vec3::new(5.0, 5.0, top)).unwrap()
     }
 
-    /// `n` turned by `delta` radians about a random direction across it.
-    fn tilted(n: Vec3, delta: f64, rng: &mut Rng) -> Vec3 {
-        let Some((u, v)) = across(n) else {
-            return n;
-        };
-        let about = if rng.below(2) == 0 { u } else { v };
-        (n * delta.cos() + about * delta.sin()).normalized().unwrap_or(n)
+    fn walls_of(body: &Body, min_wall: f64) -> Outcome {
+        let (slabs, bounds) = prepare(body);
+        check_everywhere(&Query::of(body), &slabs, &bounds, min_wall)
     }
 
-    fn random_soup(rng: &mut Rng) -> Soup {
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z];
-        let offsets = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 1.5 + 1e-7, 1.5 - 1e-7, 1e-6, 2e-6, 0.5e-6, -0.5, -1.0, -1.5];
-        let tilts = [0.0, 0.0, 1e-6, 4.0e-5, 4.4e-5, 4.5e-5, 5.0e-5, 1e-4, 1e-3, 3e-3];
-        let starts = [-2.0, -1.0, 0.0, 0.5, 1.0];
-        let sizes = [0.01, 1.0, 2.0, 3.0];
-        let mut soup = Soup::default();
-        for _ in 0..2 + rng.below(30) {
-            let axis = axes[rng.below(axes.len())];
-            let n = tilted(axis, rng.pick(&tilts), rng);
-            let (s, t, du, dv) = (rng.pick(&starts), rng.pick(&starts), rng.pick(&sizes), rng.pick(&sizes));
-            soup.plate(n, rng.pick(&offsets), s, t, du, dv);
-            // Often a partner facing the other way, a tolerance's width off square.
-            if rng.below(3) != 0 {
-                let m = tilted(-n, rng.pick(&tilts), rng);
-                soup.plate(m, rng.pick(&offsets), s, t, du, dv);
-            }
-        }
-        soup
-    }
-
+    /// Main's `the_plane_index_answers_as_the_full_scan_on_random_bodies`
+    /// (crates/feature-fabrication/src/machinability_tests.rs, `mod soups`; main's version is at git
+    /// commit a3eca1c3c1): 150 random soups of loose rectangles, partners tilted by up to 3e-3 rad
+    /// and offset by 1e-7 to 2e-6 mm, the index against the full scan to the last bit under
+    /// every budget. Loose, tilted and sub-resolution faces are no closed solid.
     #[test]
-    fn the_plane_index_answers_as_the_full_scan_on_random_bodies() {
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let (mut walls, mut gave_up, mut skipped, mut runs) = (0, 0, 0, 0);
-        for _ in 0..150 {
-            let record = random_soup(&mut rng).record();
-            let (slabs, bounds) = prepare(&record);
-            let query = Query::new(&record);
-            for min_wall in [0.0, 0.5, 1.0, 1.5, 1.5 + 1e-7, 3.0, 100.0] {
-                let out = check_everywhere(&query, &slabs, &bounds, min_wall);
-                assert!(out.indexed, "finite unit normals take the index");
-                assert!(out.tested <= out.all_pairs.max(1), "{} tested of {}", out.tested, out.all_pairs);
-                walls += out.walls;
-                gave_up += usize::from(!out.ok);
-                skipped += out.all_pairs - out.tested;
-                runs += 1;
-            }
-        }
-        assert!(walls > 20, "the bodies hold walls to find: {walls}");
-        assert_eq!(gave_up, 0, "production budgets are not reached by small bodies");
-        assert!(skipped > 0 && runs > 0);
-    }
+    #[ignore = "scx gap: no body from loose faces: random soups of loose, tilted and sub-resolution rectangles cannot be built through the kernel"]
+    fn the_plane_index_answers_as_the_full_scan_on_random_bodies() {}
 
-    /// Two squares of side 10, one facing up at `top` and one facing down at `bottom`, in a record.
-    fn plate(top: f64, bottom: f64) -> Brep {
-        let mut soup = Soup::default();
-        soup.plate(Vec3::Z, top, -5.0, -5.0, 10.0, 10.0);
-        soup.plate(-Vec3::Z, -bottom, -5.0, -5.0, 10.0, 10.0);
-        soup.record()
-    }
-
-    fn walls_of(record: &Brep, min_wall: f64) -> Outcome {
-        let (slabs, bounds) = prepare(record);
-        check_everywhere(&Query::new(record), &slabs, &bounds, min_wall)
-    }
-
+    /// Test change: main's two loose squares are the top and bottom of a 10 mm box 1.5 mm tall
+    /// (`plate`); its sides are 10 mm apart, so the only pair under any limit here is top and
+    /// bottom, 1.5 apart: not under 1.5, under 1.5 + 1e-9, not under 1.4999999. Main's walls of the
+    /// level's width (1e-6 and 2e-6 mm thick) are below scx's 1e-5 mm resolution and cannot be a
+    /// body: `a_wall_of_the_levels_width_is_none`, ignored.
     #[test]
     fn a_wall_exactly_as_thick_as_the_limit_is_not_thin() {
-        let record = plate(1.5, 0.0);
-        assert_eq!(walls_of(&record, 1.5).walls, 0, "thickness == min_wall is not under it");
-        assert_eq!(walls_of(&record, 1.5 + 1e-9).walls, 1);
-        assert_eq!(walls_of(&record, 1.4999999).walls, 0);
-        // A wall of the level's width is none; just past it is one.
-        assert_eq!(walls_of(&plate(1e-6, 0.0), 1.5).walls, 0);
-        assert_eq!(walls_of(&plate(2e-6, 0.0), 1.5).walls, 1);
+        let body = plate(1.5, 0.0);
+        assert_eq!(walls_of(&body, 1.5).walls, 0, "thickness == min_wall is not under it");
+        assert_eq!(walls_of(&body, 1.5 + 1e-9).walls, 1);
+        assert_eq!(walls_of(&body, 1.4999999).walls, 0);
     }
 
+    /// Main's second half of `a_wall_exactly_as_thick_as_the_limit_is_not_thin`
+    /// (crates/feature-fabrication/src/machinability_tests.rs, `mod soups`; main's version is at git
+    /// commit a3eca1c3c1): two squares 1e-6 mm apart are no wall (the level's width), 2e-6 apart are
+    /// one. Both are thinner than scx's resolution (1e-5 mm, `scx_num::consts::ZONE_DEFAULT`), so
+    /// neither can be a body.
     #[test]
-    fn coincident_and_inverted_faces_are_no_wall() {
-        // Facing away, in one plane: no thickness.
-        assert_eq!(walls_of(&plate(1.0, 1.0), 1.5).walls, 0);
-        // Facing each other with a gap, not away: air, not material.
-        assert_eq!(walls_of(&plate(0.0, 1.0), 1.5).walls, 0);
-        // Two faces the same way round.
-        let mut soup = Soup::default();
-        soup.plate(Vec3::Z, 0.0, -5.0, -5.0, 10.0, 10.0);
-        soup.plate(Vec3::Z, 1.0, -5.0, -5.0, 10.0, 10.0);
-        soup.plate(Vec3::Z, 1.0, -5.0, -5.0, 10.0, 10.0);
-        assert_eq!(walls_of(&soup.record(), 1.5).walls, 0);
+    #[ignore = "scx gap: no body from loose faces: walls 1e-6 and 2e-6 mm thick are below scx's 1e-5 mm resolution"]
+    fn a_wall_of_the_levels_width_is_none() {}
+
+    /// Test change: main's two loose squares facing each other 1 mm apart are here the jaws of a
+    /// C-shaped block (the profile in the xz plane extruded 10 along -y): the lower jaw's top faces
+    /// up at z = 0 and the upper jaw's underside faces down at z = 1, air between. No other pair is
+    /// under 1.5: the jaws are 5 thick (bottom z = -5 to 0, 1 to the top z = 6), the back from x =
+    /// -5 to the mouth's end at x = -3 is 2, the outside x = -5 to the jaws' ends x = 5 is 10, the
+    /// ends in y 10. So no wall. Main's coincident and same-way faces are
+    /// `coincident_and_inverted_faces_are_no_wall`, ignored.
+    #[test]
+    fn faces_facing_each_other_across_air_are_no_wall() {
+        let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let jaws = Loop2::polygon(&[p(-5.0, -5.0), p(5.0, -5.0), p(5.0, 0.0), p(-3.0, 0.0), p(-3.0, 1.0), p(5.0, 1.0), p(5.0, 6.0), p(-5.0, 6.0)]);
+        let body = prism(&xz, jaws, Vec::new(), 10.0);
+        let (slabs, _) = prepare(&body);
+        let facing = |n: Vec3, z: f64| slabs.iter().any(|s| s.normal.dot(n) > 1.0 - 1e-12 && (s.point.z - z).abs() < 1e-9);
+        assert!(facing(Vec3::Z, 0.0) && facing(-Vec3::Z, 1.0), "the jaws face each other");
+        assert_eq!(walls_of(&body, 1.5).walls, 0);
     }
 
+    /// Main's `coincident_and_inverted_faces_are_no_wall`
+    /// (crates/feature-fabrication/src/machinability_tests.rs, `mod soups`; main's version is at git
+    /// commit a3eca1c3c1), the cases no solid has: two squares in one plane facing away from each
+    /// other, and three squares facing the same way, two of them coincident. Its third case, faces
+    /// facing each other across air, is `faces_facing_each_other_across_air_are_no_wall`.
+    #[test]
+    #[ignore = "scx gap: no body from loose faces: coincident faces, and faces facing the same way over each other, are no closed solid"]
+    fn coincident_and_inverted_faces_are_no_wall() {}
+
+    /// A block 0.01 wide (along `across`, horizontal), 0.01 deep and about 0.005 tall: the
+    /// profile in the plane of `across` and +z extruded 0.01 along `across` x z. Its top face's
+    /// outward normal is `top` (along `across`, along z), through (0, 0.005) of the profile; its
+    /// bottom's is `bottom`, through the origin. Its two sides along `across` and its two ends are
+    /// each 0.01 apart.
+    fn wedge(across: Vec3, top: [f64; 2], bottom: [f64; 2]) -> Body {
+        let h = 0.005;
+        let z_top = |s: f64| h - top[0] / top[1] * s;
+        let z_bottom = |s: f64| -bottom[0] / bottom[1] * s;
+        let outline = Loop2::polygon(&[p(-h, z_bottom(-h)), p(h, z_bottom(h)), p(h, z_top(h)), p(-h, z_top(-h))]);
+        prism(&Plane { origin: Vec3::ZERO, x: across, y: Vec3::Z }, outline, Vec::new(), 0.01)
+    }
+
+    /// Test change: main's two loose 0.01 mm squares (one facing up 1 mm above the other, which
+    /// faces down tilted by `delta`) are here the top and bottom of a 0.01 x 0.01 block about
+    /// 0.005 tall (`wedge`), the bottom tilted by `delta` toward each lean (the block built in the
+    /// plane of the lean). Its sides and ends are pairs 0.01 apart, so the wall limit is 0.008 in
+    /// place of 1.5: over the top and bottom (0.005, give or take 1e-5 of tilt), not over the
+    /// sides and ends, which are then neither walls nor partners the index lists (their offsets
+    /// along their normals sum to 0.01, past 0.008 and the index's slack of a few 1e-6). So, as
+    /// main's: for a tilt to 4e-5 one wall and one pair tested, from 5e-5 no wall. The squares are
+    /// as small as main's, so the tilt stays inside the 1e-6 a point may be off a face. The same
+    /// holds for the normals either side of the index's cell boundary (top tilted by x, bottom by
+    /// x + 2e-5): one pair tested.
     #[test]
     fn normals_a_tolerance_from_opposite_are_judged_as_before() {
-        // The partner's normal is `-n` turned by `delta`: the pair passes while the dot is at most
-        // -(1 - 1e-9), which is a turn of up to about 4.47e-5 rad. The squares are tiny so the tilt
-        // stays inside the 1e-6 a point may be off a face.
+        let diagonal = Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0);
         for delta in [0.0_f64, 1e-5, 4.0e-5, 4.4e-5, 4.47e-5, 4.48e-5, 4.5e-5, 5.0e-5, 1e-4, 1e-3] {
-            for lean in [Vec3::X, Vec3::Y, Vec3::new(1.0, 1.0, 0.0).normalized().unwrap_or(Vec3::X)] {
-                let m = -(Vec3::Z * delta.cos() + lean * delta.sin());
-                let mut soup = Soup::default();
-                soup.plate(Vec3::Z, 1.0, -0.005, -0.005, 0.01, 0.01);
-                soup.plate(m, 0.0, -0.005, -0.005, 0.01, 0.01);
-                let record = soup.record();
-                let out = walls_of(&record, 1.5);
+            for lean in [Vec3::X, Vec3::Y, diagonal] {
+                let body = wedge(lean, [0.0, 1.0], [-delta.sin(), -delta.cos()]);
+                let out = walls_of(&body, 0.008);
                 if delta <= 4.0e-5 {
                     assert_eq!(out.walls, 1, "delta {delta} lean {lean:?}");
                     assert_eq!(out.tested, 1, "the pair is listed");
@@ -515,36 +416,37 @@ mod soups {
         }
         // Normals either side of a cell boundary of the index (a component of 1e-3): still a pair.
         for x in [9.99e-4, 9.999e-4, 1.0e-3, 1.0001e-3, 1.01e-3, -1.0e-3, -9.99e-4] {
-            let n = Vec3::new(x, 0.0, (1.0 - x * x).sqrt());
-            let m = -Vec3::new(x + 2.0e-5, 0.0, (1.0 - (x + 2.0e-5) * (x + 2.0e-5)).sqrt());
-            let mut soup = Soup::default();
-            soup.plate(n, 1.0, -0.005, -0.005, 0.01, 0.01);
-            soup.plate(m, 0.0, -0.005, -0.005, 0.01, 0.01);
-            let out = walls_of(&soup.record(), 1.5);
+            let y: f64 = x + 2.0e-5;
+            let body = wedge(Vec3::X, [x, (1.0 - x * x).sqrt()], [-y, -(1.0 - y * y).sqrt()]);
+            let out = walls_of(&body, 0.008);
             assert_eq!(out.tested, 1, "x {x}");
         }
     }
 
+    /// Test change: main's two loose squares are the top and bottom of a 10 mm box 1.2 mm tall
+    /// (`plate`) whose bottom is at `base`; its sides are 10 apart, so the one wall is top and
+    /// bottom.
     #[test]
     fn a_thin_wall_far_from_the_origin_is_still_found() {
         // Far out, the offsets are large and their rounding with them.
         for base in [1.0e3, 1.0e5, 1.0e6, -1.0e6] {
-            let record = plate(base + 1.2, base);
-            let out = walls_of(&record, 1.5);
+            let body = plate(base + 1.2, base);
+            let out = walls_of(&body, 1.5);
             assert_eq!(out.walls, 1, "base {base}");
         }
     }
 
+    /// Test change: main's soup of four stacked pairs of loose squares is here the real pocketed
+    /// plate of two pockets (`pocketed(2, 1, 5, 1, 4)`, 16 planar faces, the rib between the
+    /// pockets a wall). What the test checks does not depend on the faces: the clean slabs take
+    /// the index, a spoiled slab (0, 3 or 7) makes the pass read every pair, an overflowing point
+    /// (slab 0 or 5) gives the same answer either way, and so does a wall limit that is no number.
     #[test]
     fn slabs_the_index_cannot_bucket_are_read_pair_by_pair() {
-        let mut soup = Soup::default();
-        for z in [0.0, 0.4, 0.8, 1.2] {
-            soup.plate(Vec3::Z, z, -2.5, -2.5, 5.0, 5.0);
-            soup.plate(-Vec3::Z, z + 0.3, -2.5, -2.5, 5.0, 5.0);
-        }
-        let record = soup.record();
-        let query = Query::new(&record);
-        let (clean, bounds) = prepare(&record);
+        let body = pocketed(2, 1, 5.0, 1.0, 4.0);
+        let query = Query::of(&body);
+        let (clean, bounds) = prepare(&body);
+        assert!(clean.len() > 7, "{} slabs", clean.len());
         assert!(check_everywhere(&query, &clean, &bounds, 1.5).indexed);
         let spoilers: [(&str, fn(&mut Slab)); 7] = [
             ("NaN normal", |s| s.normal.x = f64::NAN),
@@ -557,7 +459,7 @@ mod soups {
         ];
         for (what, spoil) in spoilers {
             for victim in [0, 3, 7] {
-                let (mut slabs, bounds) = prepare(&record);
+                let (mut slabs, bounds) = prepare(&body);
                 spoil(&mut slabs[victim]);
                 let out = check_everywhere(&query, &slabs, &bounds, 1.5);
                 assert!(!out.indexed, "{what} on slab {victim} reads every pair");
@@ -566,7 +468,7 @@ mod soups {
         }
         // A point so far out that the sums overflow: the index may take it or not, the answer is the same.
         for victim in [0, 5] {
-            let (mut slabs, bounds) = prepare(&record);
+            let (mut slabs, bounds) = prepare(&body);
             slabs[victim].point = Vec3::new(1e308, 1e308, 1e308);
             check_everywhere(&query, &slabs, &bounds, 1.5);
         }
@@ -578,13 +480,16 @@ mod soups {
         }
     }
 
+    /// Test change: main read faces 0 and 1 of two loose squares; here they are faces 0 and 1 of
+    /// the box `plate(1.0, 0.0)`. The slabs are made up as main's (normals ±z, points 10 mm apart
+    /// in z, so no pair is under the limit) and only name those faces, so the counts are main's.
     #[test]
     fn the_pair_budget_counts_the_pairs_of_the_full_scan() {
         // 14200 planar faces make 100 694 900 pairs, over the 100 000 000 the full scan allows. The
         // pass gives up with the budget's answer, without being asked about any pair.
-        let record = plate(1.0, 0.0);
-        let query = Query::new(&record);
-        let (_, bounds) = prepare(&record);
+        let body = plate(1.0, 0.0);
+        let query = Query::of(&body);
+        let (_, bounds) = prepare(&body);
         let mut many = Vec::new();
         for i in 0..14_200 {
             many.push(Slab { face: i % 2, normal: if i % 2 == 0 { Vec3::Z } else { -Vec3::Z }, point: Vec3::new(0.0, 0.0, 10.0 * i as f64) });
@@ -602,30 +507,38 @@ mod soups {
     }
 
     /// A plate of `nx` by `ny` square pockets of side `side`, `rib` mm of material between them,
-    /// `depth` deep: four walls and a floor each.
-    fn pocketed(nx: usize, ny: usize, side: f64, rib: f64, depth: f64) -> Brep {
+    /// `depth` deep, as a real body: a frame from z = 0 to `depth` (the pockets holes through it,
+    /// a 5 mm margin round them) joined to a 5 mm base below z = 0, whose top is the pockets'
+    /// floors. The margin and the base are thicker than any wall limit used with it.
+    fn pocketed(nx: usize, ny: usize, side: f64, rib: f64, depth: f64) -> Body {
         let pitch = side + rib;
-        let mut soup = Soup::default();
+        let margin = 5.0;
+        let (w, h) = (nx as f64 * pitch - rib, ny as f64 * pitch - rib);
+        let outer = Loop2::polygon(&[p(-margin, -margin), p(w + margin, -margin), p(w + margin, h + margin), p(-margin, h + margin)]);
+        let mut holes = Vec::new();
         for i in 0..nx {
             for j in 0..ny {
                 let (x, y) = (i as f64 * pitch, j as f64 * pitch);
-                // Each wall faces into the pocket, out of the material.
-                soup.rect(Vec3::new(x, y, 0.0), Vec3::Y, Vec3::Z, side, depth);
-                soup.rect(Vec3::new(x + side, y, 0.0), Vec3::Z, Vec3::Y, depth, side);
-                soup.rect(Vec3::new(x, y, 0.0), Vec3::Z, Vec3::X, depth, side);
-                soup.rect(Vec3::new(x, y + side, 0.0), Vec3::X, Vec3::Z, side, depth);
-                soup.rect(Vec3::new(x, y, 0.0), Vec3::X, Vec3::Y, side, side);
+                // Clockwise.
+                holes.push(Loop2::polygon(&[p(x, y), p(x, y + side), p(x + side, y + side), p(x + side, y)]));
             }
         }
-        soup.record()
+        let frame = prism(&Plane::XY, outer, holes, depth);
+        let base = box_solid(Vec3::new(-margin, -margin, -margin), Vec3::new(w + margin, h + margin, 0.0)).unwrap();
+        boolean(&frame, &base, BoolOp::Union).unwrap().unwrap()
     }
 
+    /// Test change: main's soup held only the pockets' walls and floors; here the plate is a real
+    /// body (`pocketed`) with a 5 mm margin and a 5 mm base, so its outer sides, top and bottom
+    /// are at least 5 from any face they face away from: the only walls under 1.5 are still the
+    /// 1 mm ribs, 2 x 2 between the columns and 3 x 1 between the rows.
     #[test]
     fn a_pocketed_plate_has_a_thin_wall_between_each_two_pockets() {
         // 3 x 2 pockets with 1 mm ribs: 2 x 2 ribs along x and 3 x 1 along y.
-        let record = pocketed(3, 2, 10.0, 1.0, 4.0);
-        let out = walls_of(&record, 1.5);
+        let body = pocketed(3, 2, 10.0, 1.0, 4.0);
+        let out = walls_of(&body, 1.5);
         assert_eq!(out.walls, 4 + 3);
+        assert!(out.ok, "small bodies do not reach the production budgets");
         assert!(out.tested < out.all_pairs, "{} of {}", out.tested, out.all_pairs);
     }
 
@@ -633,9 +546,9 @@ mod soups {
     #[ignore = "benchmark: run explicitly with -- --ignored --nocapture"]
     fn bench_pair_counts_on_a_pocketed_plate() {
         for (nx, ny) in [(10, 10), (20, 20), (30, 30)] {
-            let record = pocketed(nx, ny, 10.0, 1.0, 4.0);
-            let (slabs, bounds) = prepare(&record);
-            let query = Query::new(&record);
+            let body = pocketed(nx, ny, 10.0, 1.0, 4.0);
+            let (slabs, bounds) = prepare(&body);
+            let query = Query::of(&body);
             let (want, want_ok, before, checks) = reference(&query, &slabs, &bounds, 1.5, production());
             probe::reset();
             let (got, got_ok) = thin_walls_with(&query, &slabs, &bounds, 1.5, production());
@@ -744,24 +657,25 @@ mod soups {
         rays_after: usize,
     }
 
-    /// A record with what the gap pass needs: its setups, and each face reached from every setup.
+
+    /// A body with what the gap pass needs: its setups, and each face reached from every setup.
     struct Walls {
-        record: Brep,
+        body: Body,
         setups: Vec<Vec3>,
         reach: Vec<Option<Row>>,
     }
 
     impl Walls {
-        fn new(record: Brep, setups: &[Vec3]) -> Walls {
-            let reach = vec![Some(vec![(true, true); setups.len()]); record.faces.len()];
-            Walls { record, setups: setups.to_vec(), reach }
+        fn new(body: Body, setups: &[Vec3]) -> Walls {
+            let reach = vec![Some(vec![(true, true); setups.len()]); body.view().unwrap().face_count()];
+            Walls { body, setups: setups.to_vec(), reach }
         }
 
         /// The pass under test and the reference under `limits`: the same gaps in the same order to the
         /// last bit, and the same verdict.
         fn check(&self, max_gap: f64, limits: Limits) -> GapOutcome {
-            let (slabs, bounds) = prepare(&self.record);
-            let query = Query::new(&self.record);
+            let (slabs, bounds) = prepare(&self.body);
+            let query = Query::of(&self.body);
             let (want, want_ok, checks, rays_before) = gaps_reference(&query, &slabs, &bounds, &self.setups, &self.reach, max_gap, limits);
             probe::reset();
             let (got, got_ok) = gaps_with(&query, &slabs, &bounds, &self.setups, &self.reach, max_gap, limits);
@@ -773,7 +687,7 @@ mod soups {
         /// stopped.
         fn check_everywhere(&self, max_gap: f64) -> GapOutcome {
             let out = self.check(max_gap, production());
-            let slabs = prepare(&self.record).0.len();
+            let slabs = prepare(&self.body).0.len();
             let total = slabs * slabs.saturating_sub(1) / 2;
             for max_pairs in [0, total.saturating_sub(1), total, total + 1] {
                 self.check(max_gap, Limits { max_pairs, max_checks: MAX_CHECKS });
@@ -785,48 +699,48 @@ mod soups {
         }
     }
 
-    /// `n` grooves across a plate, 200 long and 6 deep, `width` wide at `pitch`: two walls each,
-    /// facing into the groove (out of the material), each groove's walls the same rectangle.
-    fn grooves(n: usize, width: f64, pitch: f64) -> Soup {
-        let mut soup = Soup::default();
-        for k in 0..n {
+    /// `n` grooves across a plate 200 long (x from 0 to 200), 6 deep (the plate's top at z = 6, the
+    /// grooves' floors at z = 0, its bottom at z = -5), `width` wide at `pitch` (groove `k` from
+    /// y = k `pitch`), a 5 mm margin before the first and after the last: the profile in the yz
+    /// plane extruded 200 along +x. Each groove's two walls face into it (out of the material),
+    /// each the same rectangle (x 0 to 200, z 0 to 6) as main's.
+    fn grooves(n: usize, width: f64, pitch: f64) -> Body {
+        let end = (n - 1) as f64 * pitch + width + 5.0;
+        let mut points = vec![p(-5.0, -5.0), p(end, -5.0), p(end, 6.0)];
+        for k in (0..n).rev() {
             let y = k as f64 * pitch;
-            soup.rect(Vec3::new(0.0, y, 0.0), Vec3::Z, Vec3::X, 6.0, 200.0);
-            soup.rect(Vec3::new(0.0, y + width, 0.0), Vec3::X, Vec3::Z, 200.0, 6.0);
+            points.extend([p(y + width, 6.0), p(y + width, 0.0), p(y, 0.0), p(y, 6.0)]);
         }
-        soup
+        points.push(p(-5.0, 6.0));
+        prism(&Plane { origin: Vec3::ZERO, x: Vec3::Y, y: Vec3::Z }, Loop2::polygon(&points), Vec::new(), 200.0)
     }
 
+    /// Main's `the_gap_pass_answers_as_before_on_random_bodies`
+    /// (crates/feature-fabrication/src/machinability_tests.rs, `mod soups`; main's version is at git
+    /// commit a3eca1c3c1): 60 random soups of loose rectangles (as
+    /// `the_plane_index_answers_as_the_full_scan_on_random_bodies`), a fifth of the faces unreached,
+    /// the gap pass against the reference to the last bit. Loose, tilted and sub-resolution faces
+    /// are no closed solid.
     #[test]
-    fn the_gap_pass_answers_as_before_on_random_bodies() {
-        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-        let setups = [Vec3::X, Vec3::Y, Vec3::Z];
-        let (mut gaps, mut before, mut after) = (0, 0, 0);
-        for _ in 0..60 {
-            let mut walls = Walls::new(random_soup(&mut rng).record(), &setups);
-            for row in walls.reach.iter_mut().flatten() {
-                for pair in row.iter_mut() {
-                    *pair = if rng.below(5) == 0 { (false, false) } else { (true, true) };
-                }
-            }
-            for max_gap in [0.0, 1e-6, 0.5, 1.5, 3.0, 2.0e6] {
-                let out = walls.check_everywhere(max_gap);
-                gaps += out.gaps;
-                (before, after) = (before + out.rays_before, after + out.rays_after);
-            }
-        }
-        println!("random bodies: {gaps} gaps, rays before {before}, after {after}");
-        assert!(gaps > 20, "the bodies hold gaps to find: {gaps}");
-    }
+    #[ignore = "scx gap: no body from loose faces: random soups of loose, tilted and sub-resolution rectangles cannot be built through the kernel"]
+    fn the_gap_pass_answers_as_before_on_random_bodies() {}
 
+    /// Test change: main's grooves were loose pairs of wall rectangles; here they are cut into a
+    /// real plate (`grooves`), each wall the same 200 x 6 rectangle. The plate's other faces make
+    /// no gap: its floors, tops and bottom face along the one setup (z), its ends (x = 0 and 200)
+    /// and its sides (y = -5 and the far margin) face away from every face across from them, and
+    /// a wall facing +y never has a -y wall of an earlier groove in front of it. So the pairs that
+    /// face each other are main's, each groove's own (clear, one ray each) and each wall with the
+    /// far wall of every later groove (blocked at all 25 points by the nearer rib): the counts are
+    /// main's.
     #[test]
     fn parallel_grooves_cast_far_fewer_rays_for_the_same_gaps() {
         // Each groove is one gap; every wall also faces the far wall of each later groove, a rib away,
         // and the 25 points of each such pair are blocked: before, each cast its own ray.
-        let walls = Walls::new(grooves(8, 5.0, 10.0).record(), &[Vec3::Z]);
+        let walls = Walls::new(grooves(8, 5.0, 10.0), &[Vec3::Z]);
         let out = walls.check_everywhere(2.0e6);
         assert_eq!((out.gaps, out.ok), (8, true));
-        let walls = Walls::new(grooves(30, 5.0, 10.0).record(), &[Vec3::Z]);
+        let walls = Walls::new(grooves(30, 5.0, 10.0), &[Vec3::Z]);
         let out = walls.check(2.0e6, production());
         assert_eq!((out.gaps, out.ok), (30, true));
         println!("30 grooves: rays before {}, after {} (points tried {})", out.rays_before, out.rays_after, out.checks);
@@ -839,14 +753,12 @@ mod soups {
         assert_eq!((out.gaps, out.rays_before, out.rays_after), (30, 30, 30));
     }
 
+    /// Main's `a_face_no_ray_can_test_leaves_the_gaps_unproven_as_before`
+    /// (crates/feature-fabrication/src/machinability_tests.rs, `mod soups`; main's version is at git
+    /// commit a3eca1c3c1): three grooves with a loose torus face (no loops) whose box spans them,
+    /// so no ray that is not blocked is clear air: no gaps, and the pass says it could not check.
+    /// A loose face through the grooves' air is no part of a closed solid.
     #[test]
-    fn a_face_no_ray_can_test_leaves_the_gaps_unproven_as_before() {
-        // A torus whose box spans the three grooves: no ray that is not blocked is clear air.
-        let mut soup = grooves(3, 5.0, 10.0);
-        let torus = Surface::Torus { frame: frame([100.0, 12.5, 3.0]), major_radius: 150.0, minor_radius: 10.0, tube_start: 0.0 };
-        soup.faces.push(Face { surface: torus, nurbs: None, domain: [[0.0, 1.0], [0.0, 1.0]], loops: Vec::new() });
-        let walls = Walls::new(soup.record(), &[Vec3::Z]);
-        let out = walls.check_everywhere(2.0e6);
-        assert_eq!((out.gaps, out.ok), (0, false));
-    }
+    #[ignore = "scx gap: no body from loose faces: a loose torus face spanning the grooves cannot be built through the kernel"]
+    fn a_face_no_ray_can_test_leaves_the_gaps_unproven_as_before() {}
 }

@@ -335,410 +335,377 @@ fn too_many_nearly_coaxial_holes_refuse() {
     assert!(stacks(&[&far, &near], &opts()).is_err());
 }
 
-/// Main's tests on hand-built records: the faces and rims each bore names, keyway pieces, the
-/// rim-circle extent.
-///
-/// scx gap: they build B-rep records by hand, which the record-free design has no counterpart for
-/// (`bores` reads a body's view). Kept as they were and not compiled until they are ported onto
-/// real bodies or scx can build a body from loose faces.
-#[cfg(any())]
-mod records {
-    use solidcraft_kernel::api::record::brep::{Brep, Curve, Curve2, Edge, Face, Frame, Loop, OrientedEdge, OrientedFace, Shell, Surface};
-    use solidcraft_values::Vec3;
+/// Main's tests on hand-built records (the faces and rims each bore names, slots, split holes,
+/// keyway pieces, a split side, the counterbore and the countersink), ported onto real bodies.
+/// Each fixture is built through the kernel (extrude, revolve, boolean, split_faces). A real
+/// body's face and edge numbers are the kernel's, not the ones a record wrote, so the expected
+/// faces and rims are read off the body's own geometry: its cylinder (and cone) faces, and the
+/// edges that run round the hole's axis at one height.
+mod real_walls {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use super::super::bores;
+    use scx_surface::Surface;
+    use solidcraft_kernel::{Body, SplitTool, split_faces};
+    use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
-    /// A frame at `origin` with x and y the world's, so z is the world's +z.
-    fn frame(origin: [f64; 3]) -> Frame {
-        Frame { origin, x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }
+    use super::{arc, bores_of, holed, line, near, p, plate, span_z, turned_hole};
+
+    /// The point at `radius` and `angle` (radians) about the origin.
+    fn on(radius: f64, angle: f64) -> Vec2 {
+        p(radius * angle.cos(), radius * angle.sin())
     }
 
-    /// The face's use of `edge`, with a pcurve spanning `v0` to `v1` (a rim's, `v0 == v1`).
-    fn use_of(edge: u32, v0: f64, v1: f64) -> OrientedEdge {
-        OrientedEdge { edge, forward: true, pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, v0], [0.0, v1]] } }
+    /// The faces of `body` whose surface `kind` accepts, ascending.
+    fn faces_where(body: &Body, kind: fn(&Surface) -> bool) -> Vec<usize> {
+        let v = body.view().unwrap();
+        (0..v.face_count()).filter(|&f| v.surface(f).is_some_and(kind)).collect()
     }
 
-    fn edge_of(curve: Curve, interval: [f64; 2]) -> Edge {
-        Edge { curve, nurbs: None, interval, vertices: [0, 0], tolerance: 0.0, uses: Vec::new() }
+    /// The faces of `body` on a cylinder, ascending.
+    fn cylinder_faces(body: &Body) -> Vec<usize> {
+        faces_where(body, |s| matches!(s, Surface::Cylinder(_)))
     }
 
-    fn line_edge(start: [f64; 3], end: [f64; 3]) -> Edge {
-        edge_of(Curve::Line { start, end }, [0.0, 1.0])
+    /// The faces of `body` on a cone, ascending.
+    fn cone_faces(body: &Body) -> Vec<usize> {
+        faces_where(body, |s| matches!(s, Surface::Cone(_)))
     }
 
-    /// A record of `edges` and `faces`, every face used by one shell against its natural normal
-    /// (the material outside its surface).
-    fn shelled(edges: Vec<Edge>, faces: Vec<Face>) -> Brep {
-        let used = (0..faces.len() as u32).map(|face| OrientedFace { face, forward: false }).collect();
-        Brep {
-            version: 1,
-            tolerance: 1e-6,
-            regions: Vec::new(),
-            shells: vec![Shell::Faces { faces: used, wires: Vec::new() }],
-            faces,
-            edges,
-            vertices: Vec::new(),
+    /// The edges of `body` that run round one of `circles` (the centre in x, y of a circle about a
+    /// line along z, and its radius) at one height: five points along the edge (its ends, its
+    /// middle and the quarters between) all at that distance from that line and at the height of
+    /// the first. A seam or a side runs along the axis and is no rim. Ascending.
+    fn rims_on(body: &Body, circles: &[(Vec2, f64)]) -> Vec<usize> {
+        let v = body.view().unwrap();
+        (0..v.edge_count())
+            .filter(|&e| {
+                let Some((curve, [a, b])) = v.edge_curve(e) else { return false };
+                let points: Option<Vec<Vec3>> =
+                    (0..=4).map(|k| solidcraft_kernel::curves::curve_point(curve, a + (b - a) * f64::from(k) / 4.0)).collect();
+                let Some(points) = points else { return false };
+                let level = points.iter().all(|q| (q.z - points[0].z).abs() < 1e-6);
+                level && circles.iter().any(|(c, r)| points.iter().all(|q| ((q.x - c.x).hypot(q.y - c.y) - r).abs() < 1e-6))
+            })
+            .collect()
+    }
+
+    /// The heights of the starts of `edges` of `body`, ascending, repeats (within 1e-6) dropped.
+    fn heights(body: &Body, edges: &[usize]) -> Vec<f64> {
+        let v = body.view().unwrap();
+        let mut zs: Vec<f64> = edges.iter().map(|&e| v.point(v.ends(e).unwrap()[0]).unwrap().z).collect();
+        zs.sort_by(f64::total_cmp);
+        zs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        zs
+    }
+
+    /// Whether `a` and `b` hold the same values, in order, each within 1e-6.
+    fn same(a: &[f64], b: &[f64]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    /// The 20 mm square plate, 2 mm thick, with a Ø6 hole whose wall covers the angles `from` to
+    /// `to` (counterclockwise, radians, `from < to`, less than a turn apart): the rest of the turn
+    /// is a notch out to radius 6, its sides radial lines at `from` and `to` and its far side a
+    /// polyline of chords at radius 6, so the wall is the only round face. The loop runs
+    /// clockwise: back along the wall from `to` to `from`, out, round the notch, and in.
+    fn keyed(from: f64, to: f64) -> Body {
+        let mut segs = vec![arc(Vec2::ZERO, 3.0, to, -(to - from)), line(on(3.0, from), on(6.0, from))];
+        let gap = TAU - (to - from);
+        let steps = (gap / 0.5).ceil().max(1.0) as usize;
+        let mut prev = on(6.0, from);
+        for k in 1..=steps {
+            let next = on(6.0, from - gap * k as f64 / steps as f64);
+            segs.push(line(prev, next));
+            prev = next;
         }
+        segs.push(line(prev, on(3.0, to)));
+        holed(Loop2 { segs }, 0.0, 2.0)
     }
 
-    /// A circle of `radius` about `origin`'s z, from `interval`'s min to its max.
-    fn arc_edge(origin: [f64; 3], radius: f64, interval: [f64; 2]) -> Edge {
-        edge_of(Curve::Circle { frame: frame(origin), radius }, interval)
+    /// `body` (one cylinder face) with that face split along the vertical plane through the
+    /// points at radius 3 and angles `at` (inside the wall) and `beyond` (in the notch, off the
+    /// face): the wall in two pieces of one cylinder, meeting at `at`.
+    fn split_wall(body: &Body, at: f64, beyond: f64) -> Body {
+        let walls = cylinder_faces(body);
+        assert_eq!(walls.len(), 1, "{walls:?}");
+        let (a, b) = (on(3.0, at), on(3.0, beyond));
+        let len = (b.x - a.x).hypot(b.y - a.y);
+        let x = Vec3::new((b.x - a.x) / len, (b.y - a.y) / len, 0.0);
+        let tool = SplitTool::Plane(Plane { origin: Vec3::new(a.x, a.y, 0.0), x, y: Vec3::Z });
+        let split = split_faces(body, &walls, &tool).unwrap();
+        assert_eq!(cylinder_faces(&split).len(), 2, "the wall in two pieces");
+        split
     }
 
-    /// A record of one round hole: a 2 mm plate with a Ø5 hole through it, the wall one cylinder
-    /// face with a seam (this face's loop uses it twice) and closed rims.
-    fn round_hole() -> Brep {
-        let seam = line_edge([2.5, 0.0, 0.0], [2.5, 0.0, 2.0]);
-        let bottom = arc_edge([0.0, 0.0, 0.0], 2.5, [0.0, std::f64::consts::TAU]);
-        let top = arc_edge([0.0, 0.0, 2.0], 2.5, [0.0, std::f64::consts::TAU]);
-        let face = Face {
-            nurbs: None,
-            surface: Surface::Cylinder { frame: frame([0.0, 0.0, 0.0]), radius: 2.5 },
-            domain: [[0.0, std::f64::consts::TAU * 2.5], [0.0, 2.0]],
-            loops: vec![Loop::Edges { edges: vec![use_of(1, 0.0, 0.0), use_of(0, 0.0, 2.0), use_of(2, 2.0, 2.0), use_of(0, 0.0, 2.0)] }],
-        };
-        shelled(vec![seam, bottom, top], vec![face])
+    /// The planar face of `body` in the half plane through the z axis at `angle`: every vertex on
+    /// that plane and more than 1 mm out from the axis on the side `angle` points to.
+    fn radial_face(body: &Body, angle: f64) -> usize {
+        let v = body.view().unwrap();
+        let (c, s) = (angle.cos(), angle.sin());
+        let found: Vec<usize> = (0..v.face_count())
+            .filter(|&f| {
+                matches!(v.surface(f), Some(Surface::Plane(_)))
+                    && v.uses(f).iter().flat_map(|(e, _)| v.ends(*e).unwrap()).all(|x| {
+                        let q = v.point(x).unwrap();
+                        (q.y * c - q.x * s).abs() < 1e-7 && q.x * c + q.y * s > 1.0
+                    })
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        found[0]
     }
 
-    #[test]
-    fn circular_rims_give_depth_in_either_face_parameter_order() {
-        let mut record = round_hole();
-        for swapped in [false, true] {
-            let holes = bores(&record).unwrap();
-            assert_eq!(holes.len(), 1, "{holes:?}");
-            assert_eq!(holes[0].t, [0.0, 2.0], "swapped={swapped}: {holes:?}");
-            let f = &mut record.faces[0];
-            f.domain.swap(0, 1);
-            for lp in &mut f.loops {
-                let Loop::Edges { edges } = lp else { continue };
-                for edge in edges {
-                    if let Curve2::Spline { points, .. } = &mut edge.pcurve {
-                        for point in points {
-                            point.swap(0, 1);
-                        }
-                    }
-                }
-            }
-        }
+    /// `body` with the planar face beside its wall's side at `angle` split at mid-height (z = 1):
+    /// the split puts a vertex in the middle of that side, which the wall's loop then uses as two
+    /// collinear edges.
+    fn split_side(body: &Body, angle: f64) -> Body {
+        let side = radial_face(body, angle);
+        let mid = SplitTool::Plane(Plane { origin: Vec3::new(0.0, 0.0, 1.0), ..Plane::XY });
+        let split = split_faces(body, &[side], &mid).unwrap();
+        let wall = cylinder_faces(&split);
+        assert_eq!(wall.len(), 1, "{wall:?}");
+        assert_eq!(split.view().unwrap().uses(wall[0]).len(), 5, "the side at {angle} rad in two edges: {:?}", split.view().unwrap().uses(wall[0]));
+        split
     }
 
-    /// A record of one obround slot: two half-cylinder ends, Ø6 and 3 mm thick, their centres 6 mm
-    /// apart along +y, so the slot is 12 mm long overall. The end at the origin bulges −y, the end
-    /// at (0, 6, 0) bulges +y.
-    fn slot() -> Brep {
-        let face = |origin: [f64; 3], uses: [u32; 4]| Face {
-            nurbs: None,
-            surface: Surface::Cylinder { frame: frame(origin), radius: 3.0 },
-            domain: [[0.0, std::f64::consts::PI * 3.0], [0.0, 3.0]],
-            loops: vec![Loop::Edges {
-                edges: vec![use_of(uses[0], 0.0, 3.0), use_of(uses[1], 0.0, 3.0), use_of(uses[2], 0.0, 0.0), use_of(uses[3], 3.0, 3.0)],
-            }],
-        };
-        shelled(
-            vec![
-                // The end at the origin, bulging −y: sides at angles 0 and π, arcs from π to 2π.
-                line_edge([3.0, 0.0, 0.0], [3.0, 0.0, 3.0]),
-                line_edge([-3.0, 0.0, 0.0], [-3.0, 0.0, 3.0]),
-                arc_edge([0.0, 0.0, 0.0], 3.0, [std::f64::consts::PI, std::f64::consts::TAU]),
-                arc_edge([0.0, 0.0, 3.0], 3.0, [std::f64::consts::PI, std::f64::consts::TAU]),
-                // The end at (0, 6, 0), bulging +y: arcs from 0 to π.
-                line_edge([3.0, 6.0, 0.0], [3.0, 6.0, 3.0]),
-                line_edge([-3.0, 6.0, 0.0], [-3.0, 6.0, 3.0]),
-                arc_edge([0.0, 6.0, 0.0], 3.0, [0.0, std::f64::consts::PI]),
-                arc_edge([0.0, 6.0, 3.0], 3.0, [0.0, std::f64::consts::PI]),
+    /// The square plate's corner bitten by a quarter of a Ø6 hole (as `a_bitten_wall_is_not_a_bore`):
+    /// the wall from angle 0 (its side on the face y = 0) to π/2 (on the face x = 0).
+    fn bitten() -> Body {
+        let outline = Loop2 {
+            segs: vec![
+                line(p(3.0, 0.0), p(10.0, 0.0)),
+                line(p(10.0, 0.0), p(10.0, 10.0)),
+                line(p(10.0, 10.0), p(0.0, 10.0)),
+                line(p(0.0, 10.0), p(0.0, 3.0)),
+                arc(Vec2::ZERO, 3.0, FRAC_PI_2, -FRAC_PI_2),
             ],
-            vec![face([0.0, 0.0, 0.0], [0, 1, 2, 3]), face([0.0, 6.0, 0.0], [4, 5, 6, 7])],
-        )
+        };
+        plate(&[Region2 { outer: outline, holes: Vec::new() }], 0.0, 2.0)
     }
 
-    /// A record of one countersunk hole: the wall (Ø5) from z = 0 to 0.5, and above it a 90°
-    /// countersink from Ø5 to Ø8 at the top face z = 2, which the wall's extent runs through.
-    fn countersink() -> Brep {
-        let seam = line_edge([2.5, 0.0, 0.0], [2.5, 0.0, 0.5]);
-        let bottom = arc_edge([0.0, 0.0, 0.0], 2.5, [0.0, std::f64::consts::TAU]);
-        let mid = arc_edge([0.0, 0.0, 0.5], 2.5, [0.0, std::f64::consts::TAU]);
-        let wall = Face {
-            nurbs: None,
-            surface: Surface::Cylinder { frame: frame([0.0, 0.0, 0.0]), radius: 2.5 },
-            domain: [[0.0, std::f64::consts::TAU * 2.5], [0.0, 0.5]],
-            loops: vec![Loop::Edges { edges: vec![use_of(1, 0.0, 0.0), use_of(0, 0.0, 0.5), use_of(2, 0.5, 0.5), use_of(0, 0.0, 0.5)] }],
-        };
-        // The cone: its frame at the top face with z the world's −z, radius 4 there, closing by 45°
-        // a half turn to the wall's 2.5 at z = 0.5 (1.5 along its axis).
-        let cone = Face {
-            nurbs: None,
-            surface: Surface::Cone {
-                frame: Frame { origin: [0.0, 0.0, 2.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, -1.0, 0.0] },
-                radius_at_origin: 4.0,
-                half_angle: -std::f64::consts::FRAC_PI_4,
-            },
-            domain: [[0.0, std::f64::consts::TAU * 4.0], [0.0, 1.5]],
-            loops: vec![],
-        };
-        shelled(vec![seam, bottom, mid], vec![wall, cone])
-    }
-
-    /// A record of one hole whose wall comes as two half faces on one cylinder, the way the sheet
-    /// model cuts it: no seam, two sides on one diameter per half, the halves' openings opposed.
-    fn split_hole() -> Brep {
-        let half = |base: u32| -> Face {
-            Face {
-                nurbs: None,
-                surface: Surface::Cylinder { frame: frame([0.0, 0.0, 0.0]), radius: 2.5 },
-                domain: [[0.0, std::f64::consts::PI * 2.5], [0.0, 2.5]],
-                loops: vec![Loop::Edges {
-                    edges: vec![use_of(base, 0.0, 2.5), use_of(base + 1, 0.0, 2.5), use_of(base + 2, 0.0, 0.0), use_of(base + 3, 2.5, 2.5)],
-                }],
-            }
-        };
-        shelled(
-            vec![
-                line_edge([2.5, 0.0, 0.0], [2.5, 0.0, 2.5]),
-                line_edge([-2.5, 0.0, 0.0], [-2.5, 0.0, 2.5]),
-                arc_edge([0.0, 0.0, 0.0], 2.5, [0.0, std::f64::consts::PI]),
-                arc_edge([0.0, 0.0, 2.5], 2.5, [0.0, std::f64::consts::PI]),
-                line_edge([2.5, 0.0, 0.0], [2.5, 0.0, 2.5]),
-                line_edge([-2.5, 0.0, 0.0], [-2.5, 0.0, 2.5]),
-                arc_edge([0.0, 0.0, 0.0], 2.5, [std::f64::consts::PI, std::f64::consts::TAU]),
-                arc_edge([0.0, 0.0, 2.5], 2.5, [std::f64::consts::PI, std::f64::consts::TAU]),
-            ],
-            vec![half(0), half(4)],
-        )
-    }
-
-    /// A record of one wall that covers the angles `from` to `to` (counterclockwise, radians) of a Ø6
-    /// cylinder 2 mm tall about the world's z, as a plate's hole with a keyway or notch cut from
-    /// `to` round to `from` leaves it: two sides along the axis, a bottom and a top arc. `swap`
-    /// numbers the sides the other way round, so the wall is read from either side first.
-    fn partial_wall(from: f64, to: f64, swap: bool) -> Brep {
-        let (a, b) = if swap { (to, from) } else { (from, to) };
-        let side = |angle: f64| {
-            let p = [3.0 * angle.cos(), 3.0 * angle.sin()];
-            line_edge([p[0], p[1], 0.0], [p[0], p[1], 2.0])
-        };
-        let face = Face {
-            nurbs: None,
-            surface: Surface::Cylinder { frame: frame([0.0, 0.0, 0.0]), radius: 3.0 },
-            domain: [[0.0, (to - from) * 3.0], [0.0, 2.0]],
-            loops: vec![Loop::Edges { edges: vec![use_of(0, 0.0, 2.0), use_of(1, 0.0, 2.0), use_of(2, 0.0, 0.0), use_of(3, 2.0, 2.0)] }],
-        };
-        shelled(vec![side(a), side(b), arc_edge([0.0, 0.0, 0.0], 3.0, [from, to]), arc_edge([0.0, 0.0, 2.0], 3.0, [from, to])], vec![face])
-    }
-
-    /// A wall of radius `radius` closed round the axis (one seam, two rims) from `z0` up `height`,
-    /// its edges numbered from `base`: the seam, the bottom rim, the top rim.
-    fn seamed(radius: f64, z0: f64, height: f64, base: u32) -> (Vec<Edge>, Face) {
-        let edges = vec![
-            line_edge([radius, 0.0, z0], [radius, 0.0, z0 + height]),
-            arc_edge([0.0, 0.0, z0], radius, [0.0, std::f64::consts::TAU]),
-            arc_edge([0.0, 0.0, z0 + height], radius, [0.0, std::f64::consts::TAU]),
-        ];
-        let face = Face {
-            nurbs: None,
-            surface: Surface::Cylinder { frame: frame([0.0, 0.0, z0]), radius },
-            domain: [[0.0, std::f64::consts::TAU * radius], [0.0, height]],
-            loops: vec![Loop::Edges {
-                edges: vec![use_of(base + 1, 0.0, 0.0), use_of(base, 0.0, height), use_of(base + 2, height, height), use_of(base, 0.0, height)],
-            }],
-        };
-        (edges, face)
-    }
-
+    /// Test change: main read a record whose wall was one cylinder face with a seam and two closed
+    /// rims, numbered face 0 and edges 1 and 2. Here the 2 mm plate with a Ø5 hole is extruded;
+    /// the expected faces are the body's cylinder faces (the hole's wall is the only round face)
+    /// and the expected rims are its edges round the Ø5 circle at one height, which must lie at
+    /// both z = 0 and z = 2 (the seam runs along the axis and is no rim).
     #[test]
     fn a_round_hole_names_its_wall_and_its_two_rims() {
-        // `round_hole` has edge 0 the seam (along the axis, used twice), edges 1 and 2 the circles
-        // at z = 0 and z = 2 (each ends where it starts, at one height): the rims. One face.
-        let b = bores(&round_hole()).unwrap_or_default();
+        let body = holed(Loop2 { segs: vec![arc(Vec2::ZERO, 2.5, 0.0, -TAU)] }, 0.0, 2.0);
+        let (wall, rims) = (cylinder_faces(&body), rims_on(&body, &[(Vec2::ZERO, 2.5)]));
+        assert!(!wall.is_empty());
+        assert!(same(&heights(&body, &rims), &[0.0, 2.0]), "{:?} at {:?}", rims, heights(&body, &rims));
+        let b = bores_of(&body);
         assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0], "{b:?}");
-        assert_eq!(b[0].rims, vec![1, 2], "{b:?}");
+        assert_eq!(b[0].faces, wall, "{b:?}");
+        assert_eq!(b[0].rims, rims, "{b:?}");
     }
 
+    /// Test change: main's record held the two half faces and four half circles by hand. Here the
+    /// hole is drawn as two half circles (as `two_halves_of_one_cylinder_close_into_one_round_hole`),
+    /// which the extrusion makes two half faces of one cylinder: the expected faces are those two,
+    /// the expected rims the four half circles, two at z = 0 and two at z = 2.5.
     #[test]
     fn two_half_walls_name_both_faces_and_all_four_arcs() {
-        // `split_hole`: faces 0 and 1 are the halves; edges 0, 1, 4, 5 run along the axis (sides),
-        // edges 2, 3, 6, 7 are the half circles at z = 0 and z = 2.
-        let b = bores(&split_hole()).unwrap_or_default();
+        let body = holed(Loop2 { segs: vec![arc(Vec2::ZERO, 2.5, 0.0, -PI), arc(Vec2::ZERO, 2.5, PI, -PI)] }, 0.0, 2.5);
+        let (wall, rims) = (cylinder_faces(&body), rims_on(&body, &[(Vec2::ZERO, 2.5)]));
+        assert_eq!(wall.len(), 2, "{wall:?}");
+        assert_eq!(rims.len(), 4, "{rims:?}");
+        assert!(same(&heights(&body, &rims), &[0.0, 2.5]), "{:?} at {:?}", rims, heights(&body, &rims));
+        let b = bores_of(&body);
         assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0, 1], "{b:?}");
-        assert_eq!(b[0].rims, vec![2, 3, 6, 7], "{b:?}");
+        assert_eq!(b[0].faces, wall, "{b:?}");
+        assert_eq!(b[0].rims, rims, "{b:?}");
     }
 
+    /// Test change: main's record held the slot's two half-cylinder ends by hand. Here the obround
+    /// slot of `two_facing_half_walls_are_one_slot` is extruded (Ø6, 3 mm thick, its ends' centres
+    /// at the origin and at (0, 6)): the expected faces are its two cylinder faces, the expected
+    /// rims the four half circles round those centres at radius 3, at z = 0 and z = 3.
     #[test]
     fn a_slot_names_both_ends() {
-        // `slot`: the two ends are faces 0 and 1; arcs are edges 2, 3 and 6, 7.
-        let b = bores(&slot()).unwrap_or_default();
+        let slot = Loop2 {
+            segs: vec![
+                arc(Vec2::ZERO, 3.0, 0.0, -PI),
+                line(p(-3.0, 0.0), p(-3.0, 6.0)),
+                arc(p(0.0, 6.0), 3.0, PI, -PI),
+                line(p(3.0, 6.0), p(3.0, 0.0)),
+            ],
+        };
+        let body = holed(slot, 0.0, 3.0);
+        let (ends, rims) = (cylinder_faces(&body), rims_on(&body, &[(Vec2::ZERO, 3.0), (p(0.0, 6.0), 3.0)]));
+        assert_eq!(ends.len(), 2, "{ends:?}");
+        assert_eq!(rims.len(), 4, "{rims:?}");
+        let b = bores_of(&body);
         assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0, 1], "{b:?}");
-        assert_eq!(b[0].rims, vec![2, 3, 6, 7], "{b:?}");
+        assert!(b[0].slot.is_some(), "{b:?}");
+        assert_eq!(b[0].faces, ends, "{b:?}");
+        assert_eq!(b[0].rims, rims, "{b:?}");
     }
 
-    /// [`partial_wall`] with its first side split at mid-height into two collinear edges, numbered 0
-    /// and 1 so they come first in the face's edges; the other side moves to edge 4.
-    fn split_side_wall(from: f64, to: f64, swap: bool) -> Brep {
-        let mut brep = partial_wall(from, to, swap);
-        let (a, _) = if swap { (to, from) } else { (from, to) };
-        let p = [3.0 * a.cos(), 3.0 * a.sin()];
-        if let Some(other) = brep.edges.get(1).cloned() {
-            brep.edges.push(other);
-        }
-        brep.edges[0] = line_edge([p[0], p[1], 0.0], [p[0], p[1], 1.0]);
-        brep.edges[1] = line_edge([p[0], p[1], 1.0], [p[0], p[1], 2.0]);
-        brep.faces[0].loops =
-            vec![Loop::Edges { edges: vec![use_of(0, 0.0, 1.0), use_of(1, 1.0, 2.0), use_of(4, 0.0, 2.0), use_of(2, 0.0, 0.0), use_of(3, 2.0, 2.0)] }];
-        brep
-    }
-
+    /// Test change: main split a record's side edge into two collinear edges by hand, and swapped
+    /// which side was numbered first. Here the planar face beside one side is split at z = 1, which
+    /// puts a vertex in the middle of that side (checked: the wall's loop then uses five edges);
+    /// either side is split in turn in place of the renumbering. The quarter wall (π/2, a plate's
+    /// corner bitten by a Ø6 hole) stays no bore. The keyway wall (0.3 to 2π − 0.3, `keyed`) stays
+    /// one bore of Ø6 whose rims are its two arcs at radius 3 (z = 0 and z = 2); its diameter is
+    /// read within 1e-9 (as this file's other real-body tests do) where main compared the record's
+    /// exact 6.0, since the radius comes back through the kernel's surface.
     #[test]
     fn a_corner_fillet_with_a_side_split_in_two_is_not_a_bore() {
-        // A quarter turn (a plate's 90° corner fillet, R3) whose side at the first angle is two
-        // collinear edges: it has two distinct sides, a quarter turn apart, so it covers π/2 and is
-        // no bore. Reading only the first two edges took the two pieces of one side for both sides,
-        // no angle between them, and the whole turn for the wall. Either side may be the split one.
-        let quarter = std::f64::consts::FRAC_PI_2;
-        for swap in [false, true] {
-            let b = bores(&split_side_wall(0.0, quarter, swap));
-            assert_eq!(b.as_ref().map(Vec::len).ok(), Some(0), "swap {swap}: {b:?}");
+        for angle in [0.0, FRAC_PI_2] {
+            let body = split_side(&bitten(), angle);
+            let b = super::super::bores(&body.view().unwrap());
+            assert_eq!(b.as_ref().map(Vec::len).ok(), Some(0), "side at {angle}: {b:?}");
         }
-        // The same split on a keyway hole's wall leaves it the one bore it was.
-        let tau = std::f64::consts::TAU;
-        for swap in [false, true] {
-            let b = bores(&split_side_wall(0.3, tau - 0.3, swap)).unwrap_or_default();
-            assert_eq!(b.len(), 1, "swap {swap}: {b:?}");
-            assert_eq!(b[0].d, 6.0);
-            assert_eq!(b[0].rims, vec![2, 3]);
+        for angle in [0.3, TAU - 0.3] {
+            let body = split_side(&keyed(0.3, TAU - 0.3), angle);
+            let rims = rims_on(&body, &[(Vec2::ZERO, 3.0)]);
+            assert_eq!(rims.len(), 2, "{rims:?}");
+            let b = bores_of(&body);
+            assert_eq!(b.len(), 1, "side at {angle}: {b:?}");
+            assert!((b[0].d - 6.0).abs() < 1e-9, "{b:?}");
+            assert_eq!(b[0].rims, rims, "{b:?}");
         }
     }
 
+    /// Test change: main's record held a wall of 0.3 to 2π − 0.3 rad by hand and numbered its sides
+    /// either way round. Here `keyed(0.3, 2π − 0.3)` cuts that wall out of a plate; in place of
+    /// the renumbering the same wall is also built with its keyway on the other side (0.3 + π to
+    /// 3π − 0.3), the body's sides then met in the other order. Expected: one round bore of Ø6 on
+    /// the z axis from z = 0 to 2 (read with `span_z`, as the axis may come either way), its face
+    /// the one cylinder face and its rims the two arcs at radius 3. Values within 1e-9, as this
+    /// file's other real-body tests, where main compared the record's exact numbers.
     #[test]
     fn a_keyway_hole_is_a_bore_with_its_arcs() {
-        // The wall covers 0.3 to 2π − 0.3 rad: a keyway of 0.6 rad is cut out of it, so it covers
-        // 2π − 0.6 = 5.683 rad, over π + 0.1 = 3.2416. Its arcs are edges 2 and 3, its sides 0 and 1.
-        // Numbering the sides either way round gives the same answer: the rim's middle (π) sits
-        // in the covered arc, so counterclockwise from side a to side b is the wall, or the other
-        // way round.
-        let tau = std::f64::consts::TAU;
-        for swap in [false, true] {
-            let b = bores(&partial_wall(0.3, tau - 0.3, swap)).unwrap_or_default();
-            assert_eq!(b.len(), 1, "swap {swap}: {b:?}");
-            assert_eq!(b[0].d, 6.0);
-            assert_eq!(b[0].point, Vec3::ZERO);
-            assert_eq!(b[0].t, [0.0, 2.0]);
+        for (from, to) in [(0.3, TAU - 0.3), (0.3 + PI, 3.0 * PI - 0.3)] {
+            let body = keyed(from, to);
+            let (wall, rims) = (cylinder_faces(&body), rims_on(&body, &[(Vec2::ZERO, 3.0)]));
+            assert_eq!(wall.len(), 1, "{wall:?}");
+            assert!(same(&heights(&body, &rims), &[0.0, 2.0]), "{:?} at {:?}", rims, heights(&body, &rims));
+            let b = bores_of(&body);
+            assert_eq!(b.len(), 1, "{from}..{to}: {b:?}");
+            assert!((b[0].d - 6.0).abs() < 1e-9, "{b:?}");
+            assert!(b[0].point.x.abs() < 1e-9 && b[0].point.y.abs() < 1e-9, "{b:?}");
+            assert!(near(span_z(&b[0]), [0.0, 2.0]), "{b:?}");
             assert_eq!(b[0].slot, None);
-            assert_eq!(b[0].faces, vec![0]);
-            assert_eq!(b[0].rims, vec![2, 3]);
+            assert_eq!(b[0].faces, wall);
+            assert_eq!(b[0].rims, rims);
         }
     }
 
-    /// Two records' walls as one record: `b`'s edge numbers move up past `a`'s edges.
-    fn joined(a: Brep, b: Brep) -> Brep {
-        let shift = a.edges.len() as u32;
-        let mut edges = a.edges;
-        edges.extend(b.edges);
-        let mut faces = a.faces;
-        for mut face in b.faces {
-            for l in &mut face.loops {
-                if let Loop::Edges { edges: uses } = l {
-                    for u in uses {
-                        u.edge += shift;
-                    }
-                }
-            }
-            faces.push(face);
-        }
-        shelled(edges, faces)
-    }
-
+    /// Test change: main joined two hand-built partial walls into one record. Here the keyed wall
+    /// covering both pieces is cut out of a plate and its one cylinder face split along a vertical
+    /// plane through the wall at the pieces' common angle and through a point of the notch (so it
+    /// crosses the face once): two pieces of one cylinder, as main's. 0.34 to 5.94 split at 3.74
+    /// (3.4 + 2.2 = 5.6 rad, over π + 0.1): one bore with both faces and all four arcs (radius 3,
+    /// z = 0 and 2). 0.3 to 2.5 split at 1.3 (1.0 + 1.2 = 2.2 rad) is no bore, nor is one piece of
+    /// 3.2 rad (0.3 to 3.5) alone.
     #[test]
     fn a_keyway_that_cuts_the_wall_in_two_pieces_is_one_bore_when_they_reach_over_half_a_turn() {
-        // The Ø6 wall with a keyway 0.4 rad wide (5.94 to 0.34 + 2π) is held as two faces: one from
-        // 0.34 to 3.74 (3.4 rad) and one from 3.74 to 5.94 (2.2 rad). Together 5.6 rad, over
-        // π + 0.1 = 3.2416, so one bore with both faces and all four arcs (edges 2, 3 and 6, 7).
-        let (p1, p2) = (partial_wall(0.34, 3.74, false), partial_wall(3.74, 5.94, false));
-        let b = bores(&joined(p1, p2)).unwrap_or_default();
+        let body = split_wall(&keyed(0.34, 5.94), 3.74, 6.2);
+        let (wall, rims) = (cylinder_faces(&body), rims_on(&body, &[(Vec2::ZERO, 3.0)]));
+        assert_eq!(rims.len(), 4, "{rims:?}");
+        let b = bores_of(&body);
         assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0, 1]);
-        assert_eq!(b[0].rims, vec![2, 3, 6, 7]);
-        // Pieces of 1.0 and 1.2 rad (2.2 in all, under half a turn) are no bore, and neither is
-        // one piece of 3.2 rad by itself (its two sides sit on one diameter, so it reads as a
-        // slot's end, and an unpaired end is no bore).
-        let few = bores(&joined(partial_wall(0.3, 1.3, false), partial_wall(1.3, 2.5, false))).unwrap_or_default();
+        assert_eq!(b[0].faces, wall);
+        assert_eq!(b[0].rims, rims);
+        let few = bores_of(&split_wall(&keyed(0.3, 2.5), 1.3, 4.0));
         assert!(few.is_empty(), "{few:?}");
-        assert!(bores(&partial_wall(0.3, 3.5, false)).unwrap_or_default().is_empty());
+        assert!(bores_of(&keyed(0.3, 3.5)).is_empty());
     }
 
+    /// Test change: as above, the pieces are one keyed wall split by a vertical plane (through the
+    /// wall at the split angle and a point of the notch). 0 to 5.2 split at 3.2 (3.2 + 2.0 = 5.2
+    /// rad), and split at exactly π (π + 2.0584 = 5.2 rad): each one bore with both faces and the
+    /// four arcs at radius 3. 0 to 3.24 split at 3.2 (3.24 rad, under π + 0.1 = 3.2416): no bore.
     #[test]
     fn a_split_keyway_wall_with_a_piece_of_about_half_a_turn_is_one_bore() {
-        // Pieces of 0 to 3.2 rad and 3.2 to 5.2 rad on the Ø6 wall: together 3.2 + 2.0 = 5.2 rad,
-        // over π + 0.1 = 3.2416. The 3.2 rad piece alone looks like a slot's end (its sides are
-        // 3.2 apart, within 0.6 of π, and it covers no more than π + 0.1) but has no partner, so it
-        // joins the 2.0 rad piece: one bore, faces [0, 1], arcs 2, 3 and 6, 7.
-        let b = bores(&joined(partial_wall(0.0, 3.2, false), partial_wall(3.2, 5.2, false))).unwrap_or_default();
-        assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0, 1]);
-        assert_eq!(b[0].rims, vec![2, 3, 6, 7]);
-        // Split at exactly π: the first piece covers π (a slot's end shape), the second π to 5.2
-        // is 5.2 - π = 2.0584 rad. In all 5.2 rad, over π + 0.1: one bore with both faces.
-        let pi = std::f64::consts::PI;
-        let b = bores(&joined(partial_wall(0.0, pi, false), partial_wall(pi, 5.2, false))).unwrap_or_default();
-        assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0, 1]);
-        assert_eq!(b[0].rims, vec![2, 3, 6, 7]);
-        // A slot-end shape piece of 3.2 rad with a 0.04 rad piece beside it is 3.24 rad, still
-        // under π + 0.1 = 3.2416: no bore.
-        let few = bores(&joined(partial_wall(0.0, 3.2, false), partial_wall(3.2, 3.24, false))).unwrap_or_default();
+        for at in [3.2, PI] {
+            let body = split_wall(&keyed(0.0, 5.2), at, 5.8);
+            let (wall, rims) = (cylinder_faces(&body), rims_on(&body, &[(Vec2::ZERO, 3.0)]));
+            assert_eq!(rims.len(), 4, "{rims:?}");
+            let b = bores_of(&body);
+            assert_eq!(b.len(), 1, "split at {at}: {b:?}");
+            assert_eq!(b[0].faces, wall);
+            assert_eq!(b[0].rims, rims);
+        }
+        let few = bores_of(&split_wall(&keyed(0.0, 3.24), 3.2, 4.5));
         assert!(few.is_empty(), "{few:?}");
     }
 
+    /// Test change: main's walls were hand-built records; here each is `keyed(0, span)` cut out of
+    /// a plate. Spans π and π + 0.05 (no more than π + 0.1, and no other half to make a slot
+    /// with) are no bore; π + 0.15 is a hole with a keyway, one bore whose face is the one
+    /// cylinder face.
     #[test]
     fn a_wall_of_half_a_turn_or_a_little_over_is_no_bore() {
-        // A single wall of exactly π, and one of π + 0.05 (under π + 0.1), have no other half to
-        // make a slot with: neither is a bore.
-        let pi = std::f64::consts::PI;
-        for span in [pi, pi + 0.05] {
-            let b = bores(&partial_wall(0.0, span, false)).unwrap_or_default();
+        for span in [PI, PI + 0.05] {
+            let b = bores_of(&keyed(0.0, span));
             assert!(b.is_empty(), "span {span}: {b:?}");
         }
-        // π + 0.15 is over the line, so the wall is a hole with a keyway 2π − (π + 0.15) = 2.99 wide.
-        let b = bores(&partial_wall(0.0, pi + 0.15, false)).unwrap_or_default();
+        let body = keyed(0.0, PI + 0.15);
+        let b = bores_of(&body);
         assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].faces, vec![0]);
+        assert_eq!(b[0].faces, cylinder_faces(&body));
     }
 
+    /// Test change: main's record held two seamed walls by hand, numbered narrow first. Here the
+    /// counterbore is turned out of a 2 mm plate: Ø5 from z = 0 to 0.8, Ø9 from 0.8 to 2. Two
+    /// bores, read in order of diameter (a real body's face order is the kernel's): the Ø5 one
+    /// from z = 0 to 0.8 with the Ø5 cylinder face and the edges round Ø5 at z = 0 and 0.8, the
+    /// Ø9 one from z = 0.8 to 2 with the Ø9 face and the edges round Ø9 at z = 0.8 and 2.
+    /// Diameters within 1e-9 (main compared the record's exact values).
     #[test]
     fn a_counterbore_is_two_bores_each_with_its_own_face_and_rims() {
-        // A Ø5 wall from z = 0 up 0.8 (edges 0-2, face 0) under a Ø9 wall from z = 0.8 up 1.2
-        // (edges 3-5, face 1): two bores, the narrow one first.
-        let (mut edges, narrow) = seamed(2.5, 0.0, 0.8, 0);
-        let (more, wide) = seamed(4.5, 0.8, 1.2, 3);
-        edges.extend(more);
-        let r = shelled(edges, vec![narrow, wide]);
-        let b = bores(&r).unwrap_or_default();
+        let body = turned_hole(0.0, 2.0, &[p(0.0, -1.0), p(2.5, -1.0), p(2.5, 0.8), p(4.5, 0.8), p(4.5, 3.0), p(0.0, 3.0)]);
+        let mut b = bores_of(&body);
+        b.sort_by(|x, y| x.d.total_cmp(&y.d));
         assert_eq!(b.len(), 2, "{b:?}");
-        assert_eq!((b[0].d, b[0].t), (5.0, [0.0, 0.8]));
-        assert_eq!((b[0].faces.clone(), b[0].rims.clone()), (vec![0], vec![1, 2]));
-        assert_eq!((b[1].d, b[1].t), (9.0, [0.0, 1.2]));
-        assert_eq!(b[1].point, Vec3::new(0.0, 0.0, 0.8));
-        assert_eq!((b[1].faces.clone(), b[1].rims.clone()), (vec![1], vec![4, 5]));
+        let v = body.view().unwrap();
+        let radius_of = |f: usize| match v.surface(f) {
+            Some(Surface::Cylinder(c)) => c.radius().mm(),
+            _ => f64::NAN,
+        };
+        for (bore, (r, span)) in b.iter().zip([(2.5, [0.0, 0.8]), (4.5, [0.8, 2.0])]) {
+            assert!((bore.d - 2.0 * r).abs() < 1e-9, "{bore:?}");
+            assert!(near(span_z(bore), span), "{bore:?}");
+            let wall: Vec<usize> = cylinder_faces(&body).into_iter().filter(|&f| (radius_of(f) - r).abs() < 1e-9).collect();
+            let rims = rims_on(&body, &[(Vec2::ZERO, r)]);
+            assert!(same(&heights(&body, &rims), &span), "{:?} at {:?}", rims, heights(&body, &rims));
+            assert_eq!(bore.faces, wall, "{bore:?}");
+            assert_eq!(bore.rims, rims, "{bore:?}");
+        }
     }
 
+    /// Test change: main gave a hand-built cone face its two circles. Here the countersunk hole of
+    /// `a_countersink_extends_the_walls_extent` is turned out of the plate (Ø5 wall from z = 0 to
+    /// 0.5, a 90° cone from Ø5 there to Ø8 at the top face z = 2). One bore from z = 0 to 2 whose
+    /// faces are the cylinder and cone faces together and whose rims are the edges round Ø5 (at
+    /// z = 0, and at 0.5 where the cone meets the wall) and round Ø8 at z = 2.
     #[test]
     fn a_countersink_cone_joins_the_bore_with_its_rims() {
-        // `countersink` with the cone given its two circles: its top at z = 2 (new edge 3) and its
-        // bottom, which is the wall's top rim (edge 2). The bore is faces 0 and 1, rims 1, 2, 3.
-        let mut r = countersink();
-        r.edges.push(arc_edge([0.0, 0.0, 2.0], 4.0, [0.0, std::f64::consts::TAU]));
-        if let Some(f) = r.faces.get_mut(1) {
-            f.loops = vec![Loop::Edges { edges: vec![use_of(3, 0.0, 0.0), use_of(2, 1.5, 1.5)] }];
-        }
-        let b = bores(&r).unwrap_or_default();
+        let body = turned_hole(0.0, 2.0, &[p(0.0, -1.0), p(2.5, -1.0), p(2.5, 0.5), p(4.0, 2.0), p(4.0, 3.0), p(0.0, 3.0)]);
+        let mut faces = cylinder_faces(&body);
+        faces.extend(cone_faces(&body));
+        faces.sort_unstable();
+        let rims = rims_on(&body, &[(Vec2::ZERO, 2.5), (Vec2::ZERO, 4.0)]);
+        assert!(same(&heights(&body, &rims), &[0.0, 0.5, 2.0]), "{:?} at {:?}", rims, heights(&body, &rims));
+        let b = bores_of(&body);
         assert_eq!(b.len(), 1, "{b:?}");
-        assert_eq!(b[0].t, [0.0, 2.0]);
-        assert_eq!(b[0].faces, vec![0, 1]);
-        assert_eq!(b[0].rims, vec![1, 2, 3]);
+        assert!(near(span_z(&b[0]), [0.0, 2.0]), "{b:?}");
+        assert_eq!(b[0].faces, faces, "{b:?}");
+        assert_eq!(b[0].rims, rims, "{b:?}");
     }
 
+    /// Main's `circular_rims_give_depth_in_either_face_parameter_order`
+    /// (crates/feature-holes/src/hole_stacks_tests.rs, `mod records`; main's version is at git
+    /// commit a3eca1c3c1): a round hole's record read as written and again with its cylinder
+    /// face's (u, v) parameters swapped (its domain and every pcurve point), both giving the depth
+    /// [0, 2]. The kernel decides a real body's face parameterisation, so no body with the
+    /// parameters swapped can be built; the unswapped half is `a_round_hole_is_one_bore_with_its_extent`.
+    #[test]
+    #[ignore = "scx gap: no body from loose faces: a cylinder face with its (u, v) parameters swapped cannot be built through the kernel"]
+    fn circular_rims_give_depth_in_either_face_parameter_order() {}
 }
 
 /// Parity of the indexed pairing and stacks passes with the all-pairs ones they replaced
