@@ -448,11 +448,10 @@ pub fn half_space(body: &Body, plane: &solidcraft_values::Plane, positive: bool)
         kept.operands = 2;
         return Ok((Some(body.clone().with_history(kept, &[body, &tool])?), tool));
     }
-    // Through the router, so a second kernel in the build makes the cut too; what the body's
-    // faces stood for (an imported face's identity, its split lines) carried onto the part as an
-    // intersection carries them (the tool's faces stand for nothing).
-    let part = with_operand_roles(body, &tool, BoolOp::Intersect, crate::route::boolean(body, &tool, BoolOp::Intersect))?;
-    Ok((part, tool))
+    // As any intersection ([`boolean`]): stopped by its watch, and what the body's faces stood
+    // for (an imported face's identity, its split lines) carried onto the part (the tool's faces
+    // stand for nothing).
+    Ok((boolean(body, &tool, BoolOp::Intersect)?, tool))
 }
 
 /// The part of `body` inside the extruded section region. The prism is an auxiliary tool, so its
