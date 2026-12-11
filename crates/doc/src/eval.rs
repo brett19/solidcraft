@@ -14352,7 +14352,7 @@ fn holes_on_surface(st: &ModelState, points: &[Vec3], dir: Vec3, scope: &[String
 /// kernel holds (it answers one point at a time), a body only one point asks, or a failed call;
 /// each point then asks on its own.
 fn hole_points_classes(b: &ModelBody, points: &[Vec3], first: usize, dir: Vec3, eps: f64) -> Vec<Option<kernel::PointClass>> {
-    if b.body.is_mesh() || b.body.held_body().is_some() {
+    if b.body.is_mesh() || b.body.held_elsewhere() {
         return Vec::new();
     }
     let (asked, at): (Vec<usize>, Vec<Vec3>) =

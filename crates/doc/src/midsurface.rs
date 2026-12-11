@@ -1682,7 +1682,7 @@ impl<'a> Airs<'a> {
         if AIR_ONE_BY_ONE.get() {
             return Airs { body, middles, batch: None };
         }
-        let batch = if at.len() > 1 && body.held_body().is_none() {
+        let batch = if at.len() > 1 && !body.held_elsewhere() {
             #[cfg(test)]
             AIR_ASKS.with(|n| n.set(n.get() + 1));
             body.classify_points(&at).ok().map(|classes| {
