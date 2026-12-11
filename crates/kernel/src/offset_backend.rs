@@ -290,8 +290,9 @@ pub(crate) fn offset_solid(b: &Body, distance: f64, round: bool) -> Result<Body>
 /// [`crate::draft`] on scx: the faces under the points `at` tilted by `angle` about their lines
 /// on `neutral`, leaning in going along `pull`; the faces around them extended or trimmed.
 pub(crate) fn draft(b: &Body, at: &[Vec3], neutral: &solidcraft_values::Plane, pull: Vec3, angle: f64) -> Result<Body> {
-    if !angle.is_finite() || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
-        return Err(KernelError::Invalid("draft angle must be between −90° and 90°".into()));
+    // A draft of 0° tilts nothing: refused as an angle a draft doesn't take, as 90° is (main's rule).
+    if !angle.is_finite() || angle == 0.0 || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
+        return Err(KernelError::Invalid("draft angle must be between −90° and 90°, and not 0°".into()));
     }
     let pull = vector([pull.x, pull.y, pull.z]).normalized().ok_or_else(|| KernelError::Invalid("pull direction".into()))?;
     let (x, y) = (neutral.x, neutral.y);
