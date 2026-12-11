@@ -53,6 +53,13 @@ Each entry says:
 - **Decided:** Brett, 2026-12-08.
 - **Status:** asked of scx.
 
+### 26. Chamfers that meet build, their overlap taken once
+- **Before:** two chamfers of one feature whose bands meet on a face between them (a plate's corner chamfer and a hole's beside it, #15984) were refused as too large, naming the size where they first touch (0.7781 mm).
+- **Now:** scx builds them: the two 45° chamfers meet in a ridge, and the material both would take off is taken off once. The 0.8 mm case passes the check, and its volume is the chamfers' summed removals less their overlap, to 4e-13 mm³.
+- **Decided:** the coordinator, on the standing rule (the pin's refusal is worse for users than the correct part), 2026-12-11.
+- **Tests:** engine `tests::blend_fit::chamfering_a_plate_and_a_hole_past_where_their_chamfers_meet_takes_the_overlap_once` (Test change, renamed from `…too_far_names_the_largest_that_fits`; the overlap derived in its comment).
+- **Status:** done.
+
 ## Checking and certainty
 
 ### 7. Check scope: per-feature checks are cheaper, and the full check warns at save and export

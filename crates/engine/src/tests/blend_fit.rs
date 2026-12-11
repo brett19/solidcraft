@@ -127,44 +127,73 @@ fn blends_crossing_each_other_are_refused_naming_the_largest_that_fits() {
 
 /// #15984: a 42.2 x 30.2 plate 4 thick with R4 corners and two 3.2 mm square holes, one by a
 /// corner at (-17, -11) and one beside it, its outline and both holes' top edges chamfered
-/// together. 0.8 mm was refused with "retained band interval outside exact arithmetic range":
-/// the check for parallel bands across the top face squared expansions out of range. It is
-/// refused as too large, naming the largest that fits. The corner hole's outer corner is
-/// 1.5 √2 from the R4 arc's centre, so 4 − 1.5 √2 from the arc. The hole's mitred chamfer
-/// reaches d √2 along that diagonal and the outline's d in from the arc. The two meet at
-/// d = (4 − 1.5 √2) / (1 + √2) = 0.77818, named rounded down. Below it the chamfers build.
-/// The outline (perimeter P = 2 (42.2 + 30.2) − 32 + 8π, offset inwards with corners whose
-/// turning totals 2π) takes off P d²/2 − π d³/3. Each hole (perimeter 12.8, offset outwards
-/// with four mitred corners) takes off 12.8 d²/2 + 4 d³/3.
+/// together. 0.8 mm was refused with "retained band interval outside exact arithmetic range".
+/// The corner hole's outer corner is 1.5 √2 from the R4 arc's centre, so 4 − 1.5 √2 from the arc.
+/// The hole's mitred chamfer reaches d √2 along that diagonal and the outline's d in from the arc.
+/// The two meet at d = (4 − 1.5 √2) / (1 + √2) = 0.77818. Below it the chamfers are apart. The
+/// outline (perimeter P = 2 (42.2 + 30.2) − 32 + 8π, offset inwards with corners whose turning
+/// totals 2π) takes off P d²/2 − π d³/3. Each hole (perimeter 12.8, offset outwards with four
+/// mitred corners) takes off 12.8 d²/2 + 4 d³/3.
+///
+/// Test change (docs/scx-behaviour-decisions.md "Chamfers that meet build, their overlap taken
+/// once"): main refused 0.8 mm as too large, naming 0.7781. The two 45° chamfers meeting is a
+/// valid part, and scx builds it: the material both would take off is taken off once. At depth
+/// z below the top, the outline's chamfer takes what lies past the circle of radius
+/// ρ = 4 − d + z about the arc's centre, and the hole's what lies within the square of half-side
+/// 1.6 + e, e = d − z, about the hole's centre: the square's corner b = 1.5 + e along each axis
+/// from the arc's centre pokes past the circle while b √2 > ρ, to depth z = d − 0.77818. There the
+/// shared area is ∫ from w to b of (b − √(ρ² − t²)) dt, w = √(ρ² − b²); the overlap is its
+/// integral over z (Simpson's rule, whose error on this smooth area is far below a micro-cubic
+/// millimetre). The part is the plate less both chamfers plus that overlap, checked to a tenth of
+/// the overlap: a part missing it, or taking it off twice, fails.
 #[test]
-fn chamfering_a_plate_and_a_hole_by_its_round_corner_too_far_names_the_largest_that_fits() {
-    for neighbour in [[-8.5, -11.0], [-17.0, -5.5]] {
-        let mut s = Session::default();
-        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Plate"}));
-        run(&mut s, "sketch.rectangle.rounded", json!({"p0": [-21.1, -15.1], "p1": [21.1, 15.1], "radius": 4}));
-        let mut edges = vec![json!([0, -15.1, 4]), json!([21.1, 0, 4]), json!([0, 15.1, 4]), json!([-21.1, 0, 4])];
-        let c = 19.928427;
-        edges.extend([[c, -c + 6.0], [c, c - 6.0], [-c, c - 6.0], [-c, -c + 6.0]].map(|[x, y]| json!([x, y, 4])));
-        for [x, y] in [[-17.0, -11.0], neighbour] {
-            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [x - 1.6, y - 1.6], "p1": [x + 1.6, y + 1.6]}));
-            edges.extend([[x, y - 1.6], [x - 1.6, y], [x, y + 1.6], [x + 1.6, y]].map(|[x, y]| json!([x, y, 4])));
-        }
-        run(&mut s, "sketch.finish", json!({}));
-        run(&mut s, "solid.extrude", json!({"sketch": "Plate", "distance": 4}));
-        let plate = (42.2 * 30.2 - (4.0 - PI) * 16.0 - 2.0 * 3.2 * 3.2) * 4.0;
-        assert!((volume(&mut s) - plate).abs() < 1e-6, "{neighbour:?}: {}", volume(&mut s));
-        let limit = (4.0 - 1.5 * 2f64.sqrt()) / (1.0 + 2f64.sqrt());
-        assert!((limit - 0.77818).abs() < 1e-5, "{limit}");
-        let e = s.execute("solid.chamfer", &json!({"edges": edges, "distance": 0.8})).unwrap_err().to_string();
-        assert!(e.contains("the largest distance that fits is 0.7781 mm"), "{neighbour:?}: {e}");
-        assert!((volume(&mut s) - plate).abs() < 1e-6, "{neighbour:?}: the part stays as it was");
-        let d = 0.778;
-        run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": d}));
-        let perimeter = 2.0 * (42.2 + 30.2) - 32.0 + 8.0 * PI;
+fn chamfering_a_plate_and_a_hole_past_where_their_chamfers_meet_takes_the_overlap_once() {
+    let limit = (4.0 - 1.5 * 2f64.sqrt()) / (1.0 + 2f64.sqrt());
+    assert!((limit - 0.77818).abs() < 1e-5, "{limit}");
+    let plate = (42.2 * 30.2 - (4.0 - PI) * 16.0 - 2.0 * 3.2 * 3.2) * 4.0;
+    let perimeter = 2.0 * (42.2 + 30.2) - 32.0 + 8.0 * PI;
+    let apart = |d: f64| {
         let outline = perimeter * d * d / 2.0 - PI * d * d * d / 3.0;
         let hole = 12.8 * d * d / 2.0 + 4.0 * d * d * d / 3.0;
-        let want = plate - outline - 2.0 * hole;
-        assert!((volume(&mut s) - want).abs() < 1e-6 * want, "{neighbour:?}: {} vs {want}", volume(&mut s));
+        plate - outline - 2.0 * hole
+    };
+    // The area at depth z both chamfers of size d take off at the corner hole.
+    let shared = |d: f64, z: f64| {
+        let (b, rho) = (1.5 + d - z, 4.0 - d + z);
+        if b * 2f64.sqrt() <= rho {
+            return 0.0;
+        }
+        let w = (rho * rho - b * b).sqrt();
+        let f = |t: f64| t / 2.0 * (rho * rho - t * t).max(0.0).sqrt() + rho * rho / 2.0 * (t / rho).min(1.0).det_asin();
+        b * (b - w) - (f(b) - f(w))
+    };
+    let overlap = |d: f64| {
+        let (depth, n) = ((d - limit).max(0.0), 1000);
+        let h = depth / f64::from(n);
+        let sum: f64 = (0..=n).map(|i| shared(d, h * f64::from(i)) * if i == 0 || i == n { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum();
+        sum * h / 3.0
+    };
+    assert!((overlap(0.8) - 2.0282276e-5).abs() < 1e-12, "{}", overlap(0.8));
+    for neighbour in [[-8.5, -11.0], [-17.0, -5.5]] {
+        for d in [0.8, 0.778] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Plate"}));
+            run(&mut s, "sketch.rectangle.rounded", json!({"p0": [-21.1, -15.1], "p1": [21.1, 15.1], "radius": 4}));
+            let mut edges = vec![json!([0, -15.1, 4]), json!([21.1, 0, 4]), json!([0, 15.1, 4]), json!([-21.1, 0, 4])];
+            let c = 19.928427;
+            edges.extend([[c, -c + 6.0], [c, c - 6.0], [-c, c - 6.0], [-c, -c + 6.0]].map(|[x, y]| json!([x, y, 4])));
+            for [x, y] in [[-17.0, -11.0], neighbour] {
+                run(&mut s, "sketch.rectangle.two_point", json!({"p0": [x - 1.6, y - 1.6], "p1": [x + 1.6, y + 1.6]}));
+                edges.extend([[x, y - 1.6], [x - 1.6, y], [x, y + 1.6], [x + 1.6, y]].map(|[x, y]| json!([x, y, 4])));
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"sketch": "Plate", "distance": 4}));
+            assert!((volume(&mut s) - plate).abs() < 1e-6, "{neighbour:?}: {}", volume(&mut s));
+            run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": d}));
+            let (want, got) = (apart(d) + overlap(d), volume(&mut s));
+            let tol = if d > limit { overlap(d) / 10.0 } else { 1e-6 * want };
+            assert!((got - want).abs() < tol, "{neighbour:?} at {d}: {got} vs {want} (the chamfers apart: {})", apart(d));
+        }
     }
 }
 
