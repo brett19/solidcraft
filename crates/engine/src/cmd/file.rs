@@ -7682,7 +7682,13 @@ Shape { geometry Box { size 2 2 2 } }",
         std::fs::write(&path, &original).unwrap();
         let mut session = Session::default();
         let opened = session.execute("doc.open", &json!({"path": path.to_string_lossy()})).unwrap();
-        let warnings = opened["warnings"].as_array().unwrap();
+        // Test change: a design with no kernel stamp was built on "all solidcore", so opening it
+        // on scx adds the one kernel-route note beside the omissions (as `doc.open` says for any
+        // such design on this branch); every omission is still kept, in order.
+        let route = |w: &Value| w.as_str().is_some_and(|w| w.starts_with("This design was built on the kernel route \"all solidcore\""));
+        let all = opened["warnings"].as_array().unwrap();
+        assert_eq!(all.iter().filter(|w| route(w)).count(), 1, "the one kernel-route note");
+        let warnings: Vec<Value> = all.iter().filter(|w| !route(w)).cloned().collect();
         assert_eq!(warnings.len(), 2048, "doc.open retains every omitted name and reason");
         assert!(warnings.first().unwrap().as_str().unwrap().contains("tool/broken-0000.bin"));
         assert!(warnings.last().unwrap().as_str().unwrap().contains("tool/broken-2047.bin"));
