@@ -202,3 +202,14 @@ Each entry says:
 - **Why.** The flags are the body's, not a mesh's: picks, drawings and the shaded view agree whichever mesh they read, and the sampled display (decision 20) adds no second proof to the first picture.
 - **Tests:** kernel `smooth_edges::tests::edge_flags_are_the_same_whichever_mesh_is_made_first`, with the existing `smooth_edges` tests unchanged.
 - **Status:** done.
+
+### 25. A face the display leaves out is shown on the body's row, and is never exported or measured as a hole
+- **Before:** `scx_tess::display_plan` can return a plan with faces it could not mesh, each named in `unmeshed` (scx PF2907). SolidCraft only logged a warning: the viewport drew the body with a hole, the GLB export (and the native CAD file's preview) wrote the holed mesh, and the mass properties of a body the kernel gave no exact integral for were taken from the display mesh, so a hole changed them, all without a word to the user.
+- **Now:**
+  - every display plan made of a body keeps a line for each face it left out with the body (`Body::display_holes`, shared by its clones; a placed copy's are its definition's). The sampled display's holes (decision 20) are shown only until a proved plan is made, whose own then are. The body's row in the browser carries a warning, as an import's flaws do ("Some faces of this part could not be drawn, so it shows holes."), listing each face with scx's cause (`browser_defects::body_tip`). No title-bar item and no new mode.
+  - the GLB export and the preview mesh of the native CAD file refuse a mesh with a face of the body left out, an error naming each face, as the strict export mesh does (`solidcraft_io::whole_display_mesh`, `Body::mesh_holes`).
+  - mass properties use the kernel's exact integral for a B-rep body, and a mesh body's own welded triangles; a B-rep body is never measured from its display mesh: if the integral gives nothing, it is an error.
+- **Decided:** the coordinator, 2026-12-11 (scx PF2907: a hole must not be silent).
+- **Why.** A hole the user cannot see named is a wrong picture or a wrong file passed on as right; a refusal that names the face can be acted on.
+- **Tests:** kernel `display_plan_tests::a_face_a_display_plan_leaves_out_is_kept_with_the_body`; io `glb::tests::a_body_displayed_with_a_face_left_out_is_refused_not_written_with_a_hole`; ui `browser_defects::tests::a_body_drawn_with_a_face_left_out_says_so_on_its_row`. A refused face is made by `kernel::with_last_display_face_refused_for_test`, which returns scx's own plan with its last face moved to `unmeshed`, the shape scx returns a refusal in.
+- **Status:** done.

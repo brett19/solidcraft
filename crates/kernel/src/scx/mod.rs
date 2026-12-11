@@ -53,6 +53,10 @@ pub struct ScxBody {
     /// How the faces either side of each edge meet, in edge index order, proved once on first
     /// use and shared by every mesh of the body ([`crate::smooth_edges`], behaviour decision 24).
     pub(crate) joins: std::sync::OnceLock<Arc<[crate::smooth_edges::Join]>>,
+    /// What the display plans made of this body left out, a line per face with no triangles
+    /// (scx PF2907): kept with the body, and shared by its clones, so the UI can say it is drawn
+    /// with holes ([`crate::Body::display_holes`]).
+    pub(crate) display_holes: Arc<std::sync::Mutex<crate::mesh_cache::DisplayHoles>>,
 }
 
 /// A body's live face, edge and vertex ids in id order ([`ScxBody::ids`]). SolidCraft's face,
@@ -91,12 +95,12 @@ pub(crate) fn failed(stage: &str, e: impl std::fmt::Display) -> BackendError {
 impl ScxBody {
     /// The scx body as SolidCraft holds it, with no history.
     pub(crate) fn hold(body: scx_brep::Brep) -> ScxBody {
-        ScxBody { body: Arc::new(body), history: None, ids: std::sync::OnceLock::new(), joins: std::sync::OnceLock::new() }
+        ScxBody { body: Arc::new(body), history: None, ids: std::sync::OnceLock::new(), joins: std::sync::OnceLock::new(), display_holes: Arc::default() }
     }
 
     /// The scx body as SolidCraft holds it, with the history of the operation that made it.
     pub(crate) fn hold_with(body: scx_brep::Brep, history: Option<HeldHistory>) -> ScxBody {
-        ScxBody { body: Arc::new(body), history, ids: std::sync::OnceLock::new(), joins: std::sync::OnceLock::new() }
+        ScxBody { body: Arc::new(body), history, ids: std::sync::OnceLock::new(), joins: std::sync::OnceLock::new(), display_holes: Arc::default() }
     }
 
     /// The body's live ids in id order: what SolidCraft's face, edge and vertex indices index.
@@ -121,7 +125,7 @@ impl ScxBody {
     /// The same scx body as a SolidCraft body (no history), for the queries SolidCraft resolves
     /// picks with.
     pub(crate) fn as_body(&self) -> crate::Body {
-        crate::Body::of_scx(ScxBody { body: Arc::clone(&self.body), history: None, ids: self.ids.clone(), joins: self.joins.clone() })
+        crate::Body::of_scx(ScxBody { body: Arc::clone(&self.body), history: None, ids: self.ids.clone(), joins: self.joins.clone(), display_holes: Arc::clone(&self.display_holes) })
     }
 }
 

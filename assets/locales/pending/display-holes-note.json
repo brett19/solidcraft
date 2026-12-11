@@ -1,0 +1,26 @@
+{
+  "en": {
+    "browser.display_holes": "Some faces of this part could not be drawn, so it shows holes."
+  },
+  "ar": {
+    "browser.display_holes": "تعذّر رسم بعض أوجه هذا الجزء، لذا تظهر فيه ثقوب."
+  },
+  "de": {
+    "browser.display_holes": "Einige Flächen dieses Teils konnten nicht gezeichnet werden, daher zeigt es Löcher."
+  },
+  "he": {
+    "browser.display_holes": "לא ניתן היה לצייר חלק מהפאות של חלק זה, ולכן מופיעים בו חורים."
+  },
+  "ja": {
+    "browser.display_holes": "この部品の一部の面を描画できなかったため、穴が表示されています。"
+  },
+  "ko": {
+    "browser.display_holes": "이 부품의 일부 면을 그릴 수 없어 구멍이 보입니다."
+  },
+  "vi": {
+    "browser.display_holes": "Không thể vẽ một số mặt của chi tiết này nên nó hiển thị các lỗ hổng."
+  },
+  "zh": {
+    "browser.display_holes": "此零件的部分面无法绘制，因此显示有孔洞。"
+  }
+}

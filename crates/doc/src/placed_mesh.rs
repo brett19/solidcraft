@@ -286,6 +286,16 @@ impl ModelBody {
         }
     }
 
+    /// What the display plans made of this body left out, a line per face with no triangles
+    /// ([`kernel::Body::display_holes`], scx PF2907): a placed copy's are its definition's, which
+    /// is planned for it. Empty while what is drawn is whole; asking never plans it.
+    pub fn display_holes(&self) -> Vec<String> {
+        match self.mesh_placement.as_deref() {
+            Some(placed) => placed.body.display_holes(),
+            None => self.body.display_holes(),
+        }
+    }
+
     /// [`ModelBody::sampled_display_at`] if it is made already; asking never makes it.
     pub fn sampled_display_made(&self, q: crate::display_quality::DisplayQuality) -> Option<kernel::SampledDisplay> {
         self.sampled.get(q.index())?.get()?.clone()

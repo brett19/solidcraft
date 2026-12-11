@@ -458,6 +458,39 @@ fn the_sampled_display_draws_the_body_as_the_proved_one_does() {
     assert!(mesh_body.sampled_display(&crate::MeshTolerance::chord(0.5)).is_err(), "a mesh body is drawn from its own triangles");
 }
 
+/// scx PF2907: a display plan returned with a face scx could not mesh draws the rest, and the
+/// body keeps a line naming the face for the UI ([`Body::display_holes`]), shared by its clones.
+/// The sampled display's holes last only until a proved plan is made (behaviour decision 20): a
+/// whole proved plan clears them, a holed one keeps its own. A mesh with the face left out is
+/// named by [`Body::mesh_holes`], what an export checks.
+#[test]
+fn a_face_a_display_plan_leaves_out_is_kept_with_the_body() {
+    let block = ok(crate::box_solid(Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0)));
+    let t = crate::MeshTolerance::display_of(block.size());
+    let last = block.face_count() - 1;
+    let hole = format!("face {last}: no triangles (");
+    assert!(block.display_holes().is_empty(), "nothing drawn, nothing noted");
+
+    let sampled = crate::with_last_display_face_refused_for_test(|| ok(block.sampled_display(&t)));
+    let drawn = sampled.drawing_mesh();
+    assert!(!drawn.tri_face.contains(&(last as u32)), "the refused face has no triangles");
+    assert!((0..last).all(|f| drawn.tri_face.contains(&(f as u32))), "the rest are drawn");
+    let holes = block.display_holes();
+    assert!(matches!(holes.as_slice(), [only] if only.starts_with(&hole)), "{holes:?}");
+    assert_eq!(block.clone().display_holes(), holes, "a clone shares its body's notes");
+    assert_eq!(block.mesh_holes(drawn), vec![format!("face {last}: no triangles")]);
+
+    let proved = ok(block.mesh(&t));
+    assert!(block.mesh_holes(&proved).is_empty(), "the proved mesh is whole");
+    assert!(block.display_holes().is_empty(), "the whole proved display replaces the holed sampled one");
+
+    let other = ok(crate::box_solid(Vec3::new(10.0, 0.0, 0.0), Vec3::new(12.0, 3.0, 4.0)));
+    let holed = crate::with_last_display_face_refused_for_test(|| ok(other.mesh(&t)));
+    assert_eq!(other.mesh_holes(&holed), vec![format!("face {last}: no triangles")]);
+    let holes = other.display_holes();
+    assert!(matches!(holes.as_slice(), [only] if only.starts_with(&hole)), "{holes:?}");
+}
+
 // Modelled threads: a screw-swept groove cut from a bore or a shaft. The groove's walls wind
 // once per pitch for the thread's whole length, and they split the bore or shaft into one face
 // per turn.

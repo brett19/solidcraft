@@ -294,6 +294,8 @@ fn run_mesh_job(
     quality: MeshQuality,
     mut mesh_at: impl FnMut(&solidcraft_kernel::Body, MeshQuality) -> Result<Mesh>,
 ) -> Result<Mesh> {
+    // Whatever meshed it, a body is written whole or not at all (scx PF2907).
+    let mut mesh_at = |body: &solidcraft_kernel::Body, quality| crate::whole_display_mesh(body, mesh_at(body, quality)?);
     match job {
         MeshJob::Source { body, offset } => {
             let mesh = mesh_at(body, quality)?;

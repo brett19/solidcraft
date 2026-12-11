@@ -138,6 +138,28 @@ fn assert_invalid(result: Result<Vec<u8>>, words: &[&str]) {
     }
 }
 
+/// scx PF2907: a body whose display plan comes back with a face scx could not mesh is not
+/// written with a hole: the export is an error naming the face, as the strict mesh export's is.
+/// Its mass properties are the exact integral's, never the holed display mesh's: a 10 x 20 x 30
+/// box has volume 6000 and centroid at its centre, to the integral's relative accuracy (1e-9)
+/// of the box's size, where the mesh with a 10 x 20 face missing would be open.
+#[test]
+fn a_body_displayed_with_a_face_left_out_is_refused_not_written_with_a_hole() {
+    let (doc, model) = model(1);
+    let body = &model.state().bodies[0].body;
+    let last = body.face_count() - 1;
+    solidcraft_kernel::with_last_display_face_refused_for_test(|| {
+        let opts = GlbOptions::new(MeshQuality::Standard, true);
+        assert_invalid(export_glb(&doc, &model.state(), &model.state(), &[], "GLB box", &opts), &["not exported with holes", &format!("face {last}: no triangles")]);
+        let mass = crate::mass_properties(body).unwrap().expect("a closed box has mass properties");
+        assert!((mass.volume - 6000.0).abs() <= 6000.0 * 1e-9, "{}", mass.volume);
+        for (c, want) in [mass.centroid.x, mass.centroid.y, mass.centroid.z].into_iter().zip([5.0, 10.0, 15.0]) {
+            assert!((c - want).abs() <= 30.0 * 1e-9, "{c} != {want}");
+        }
+    });
+    assert!(body.display_holes().iter().any(|h| h.starts_with(&format!("face {last}: no triangles ("))), "{:?}", body.display_holes());
+}
+
 /// GLB headers and chunks describe exactly the emitted bytes.
 #[test]
 fn container_has_version_two_and_aligned_json_then_bin() {

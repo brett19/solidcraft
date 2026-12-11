@@ -2080,9 +2080,11 @@ impl Body {
     }
 
     /// A copy of this body that keeps its display plan ([`Body::mesh_plan_shared`]) for
-    /// reuse, for as long as the copy (or a clone of it) lives: an imported part's check plans
-    /// it at display tolerance ([`Body::unmeshed_display_faces`]), and its display mesh and the
-    /// viewport's plan take that plan rather than planning the part twice more.
+    /// reuse, for as long as the copy (or a clone of it) lives: a caller that plans it at display
+    /// tolerance (as [`Body::unmeshed_display_faces`] does) and then draws it takes that one plan
+    /// for its display mesh and the viewport's plan, rather than planning the part again. (No
+    /// import check plans parts this way now: an import's holes show through
+    /// [`Body::display_holes`] once the part is drawn.)
     pub fn keeping_plans(&self) -> Body {
         let Ok(held) = self.scx_held() else { return self.clone() };
         Body {
@@ -2205,6 +2207,35 @@ impl Body {
             }
         }
         Ok(crossed)
+    }
+
+    /// What the display plans made of this body left out (scx PF2907): a line per face with no
+    /// triangles, with scx's cause where it gave one, in the order found: the proved plans' once
+    /// one is made, the sampled display's before (behaviour decision 20). A placed copy's are its
+    /// original's, which is planned for it. Empty while what is drawn is whole; asking never
+    /// plans it.
+    pub fn display_holes(&self) -> Vec<String> {
+        if let Some((shared, _)) = self.display_of.as_deref() {
+            return shared.original.display_holes();
+        }
+        let Ok(held) = self.scx_held() else { return Vec::new() };
+        held.display_holes.lock().map(|kept| kept.drawn()).unwrap_or_default()
+    }
+
+    /// A line per face of this body that `mesh`, a mesh of it, has no triangles for: what a
+    /// mesh written out would leave as a hole. Empty for a mesh body (its triangles are all it
+    /// has) and for a whole mesh.
+    pub fn mesh_holes(&self, mesh: &Mesh) -> Vec<String> {
+        if self.is_mesh() {
+            return Vec::new();
+        }
+        let mut has = vec![false; self.face_count()];
+        for &f in &mesh.tri_face {
+            if let Some(seen) = has.get_mut(f as usize) {
+                *seen = true;
+            }
+        }
+        has.iter().enumerate().filter(|(_, seen)| !**seen).map(|(f, _)| format!("face {f}: no triangles")).collect()
     }
 
     /// Faces with no triangles in the display plan.
