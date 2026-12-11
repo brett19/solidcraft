@@ -316,6 +316,11 @@ fn declared_open(ex: &Exchange, item: u64) -> bool {
     }
 }
 
+/// The shell of `item` that lists no face: a solid's (its second parameter), or the item itself.
+fn empty_shell(ex: &Exchange, item: u64) -> u64 {
+    ex.get(item).filter(|e| e.name() == "MANIFOLD_SOLID_BREP").and_then(|e| e.params().get(1).and_then(Param::as_ref_id)).unwrap_or(item)
+}
+
 /// Deepest assembly nesting followed.
 pub const MAX_ASSEMBLY_DEPTH: usize = 32;
 /// Most body instances in one import.
@@ -1096,6 +1101,11 @@ impl Reading {
             return Ok(part::Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None });
         }
         let b = built.get(&item).ok_or_else(|| "the body could not be built".to_string())?;
+        // A solid whose shell lists no face is no body: it is not imported, naming its shell
+        // (as main's reader says it).
+        if b.faces.is_empty() && b.surfaces.as_ref().is_none_or(|s| s.left_out.is_empty()) {
+            return Err(format!("shell #{} has no faces", empty_shell(&self.ex, item)));
+        }
         let face_origin = part::origins(&b.body, b.faces.iter().map(|&(entity, f)| (f, entity)));
         let closed = b.kind == scx_step::SolidOrSheet::Solid && part::closed(&b.body);
         // No solid could be made of the part: it is a sheet of the faces that could be, and this
