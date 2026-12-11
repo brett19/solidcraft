@@ -10997,23 +10997,53 @@ fn a_design_saved_before_format_14_with_fewer_body_names_opens_and_names_every_b
 }
 
 /// R21 on the bottom front edge of a 50 x 50 x 20 block overflows the 20 mm front face (its circle
-/// about (y, z) = (21, 21) reaches the top only at y = 21 - sqrt(440)) and goes first; the front
-/// left upright, picked with it, lies wholly in what it removes (every (0, 0, z) is outside that
-/// circle), so it is gone: not rounded, and the feature says so. The block is R21's alone: the
-/// section loses 20 (21 - sqrt(440)) + int_0^sqrt(440) (21 - sqrt(441 - u^2)) du, along 50.
+/// about (y, z) = (21, 21) reaches the top only at y = 21 - sqrt(440)), and the front left
+/// upright picked with it lies wholly in what that round removes. Both picks are rounded
+/// (decision 18): the upright's round carries on to the edge that takes its place, where the
+/// left face meets the bottom round, and mitres into the bottom round as it does below R20.
+///
+/// Test change: this asserted solidcore's outcome, the upright dropped with the warning "the edge
+/// at (0, 0, 10) was removed by the larger round, so it is not rounded" and the block at the
+/// bottom round's volume alone. Decision 18 (docs/scx-behaviour-decisions.md, scx PF2689) keeps
+/// the mitre, so the test now proves that outcome, derived here rather than recorded.
+///
+/// The two rounds' cylinders, (y - r)^2 + (z - r)^2 = r^2 and (x - r)^2 + (y - r)^2 = r^2,
+/// cross in the mitre plane x = z: below it (z < x) the bottom round takes its depth
+/// d(z) = r - sqrt(r^2 - (r - z)^2) into the front face, above it (z > x, x < H) the upright
+/// takes e(x) = r - sqrt(r^2 - (r - x)^2). With H = 20, L = 50, a = H - r and
+/// F(u) = (u sqrt(r^2 - u^2) + r^2 asin(u / r)) / 2:
+/// - past x = H the section lost is the bottom round's, S = r H - (F(r) + F(a)), along L - H;
+/// - over 0 < x < H the bottom round takes int_0^H z d(z) dz and the upright
+///   int_0^H (H - x) e(x) dx; with P = (r^2 - a^2)^(3/2) each is r H^2 / 2 - P / 3 - a (F(r) + F(a))
+///   (the mitre halves the corner, so the two are equal).
+/// The volume is L L H - (L - H) S - 2 (r H^2 / 2 - P / 3 - a (F(r) + F(a))), 44263.330729 at R21
+/// as scx builds it, below the bottom round alone, L L H - L S (45268.426463): the upright's round
+/// takes more from the corner. Every term is closed form in f64, so the measure (to 1e-9 of the
+/// volume) is held to 1e-9.
 #[test]
-fn fillet_edge_removed_by_a_larger_overflowing_round_is_noted() {
+fn a_round_whose_edge_a_larger_round_removes_mitres_into_it() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 50, "width": 50, "height": 20}));
     let out = run(&mut s, "solid.fillet", json!({"edges": [[25, 0, 0], [0, 0, 10]], "radius": 21, "tangent_chain": false, "name": "Round"}));
-    let w = 440f64.sqrt();
-    let f = 0.5 * (w * (441.0 - w * w).sqrt() + 441.0 * (w / 21.0).det_asin());
-    let lost = 20.0 * (21.0 - w) + 21.0 * w - f;
-    let want = 50.0 * 50.0 * 20.0 - 50.0 * lost;
-    assert!(rel(volume(&mut s), want) < 1e-9, "{} vs {want}", volume(&mut s));
+    let (r, h, l) = (21.0f64, 20.0f64, 50.0f64);
+    let big_f = |u: f64| 0.5 * (u * (r * r - u * u).sqrt() + r * r * (u / r).det_asin());
+    let a = h - r;
+    let section = r * h - (big_f(r) + big_f(a));
+    let corner = 2.0 * (r * h * h / 2.0 - (r * r - a * a).det_powf(1.5) / 3.0 - a * (big_f(r) + big_f(a)));
+    let want = l * l * h - (l - h) * section - corner;
+    let bottom_alone = l * l * h - l * section;
+    let got = volume(&mut s);
+    assert!(rel(got, want) < 1e-9, "{got} vs {want}");
+    assert!(got < bottom_alone, "the corner round takes more than the bottom round alone: {got} vs {bottom_alone}");
     let id = out["feature"].as_u64().unwrap();
-    let warning = s.model.result(id).and_then(|r| r.warning.clone()).unwrap_or_default();
-    assert_eq!(warning, "the edge at (0, 0, 10) was removed by the larger round, so it is not rounded");
+    let result = s.model.result(id).unwrap();
+    assert!(result.error.is_none() && result.warning.is_none(), "both picks rounded, nothing dropped: {:?} {:?}", result.error, result.warning);
+    let st = s.model.state();
+    assert_eq!(st.bodies.len(), 1);
+    let body = &st.bodies[0].body;
+    assert!(!body.is_mesh());
+    assert_eq!((body.shell_count(), body.lumps().unwrap().len()), (1, 1), "one closed solid");
+    assert_eq!(solidcraft_kernel::failing_check(body).unwrap(), None, "the body passes the kernel's full check");
 }
 
 /// #16768: a 50 x 35 x 5 plate with a boss 1 mm high, a circular segment (a chord on y = 5.5 and

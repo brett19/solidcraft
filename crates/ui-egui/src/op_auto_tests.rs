@@ -301,13 +301,18 @@ fn a_join_picked_by_hand_is_evaluated_ahead_for_ok() {
 /// checked once they stand still (T-4536); it no longer runs to its end first.
 #[test]
 fn a_check_for_inputs_since_changed_is_stopped() {
-    // A larger body, so the first check is still running when the distance changes.
     let mut h = Harness::new();
     h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [-20, -20, 0], "body_name": "Base"})).unwrap();
     for (x, y) in [(-10, -10), (10, -10), (-10, 10), (10, 10)] {
         h.app.run("solid.cylinder", json!({"radius": 3, "height": 10, "base": [x, y, 0], "operation": "cut"})).unwrap();
     }
     rect_sketch(&mut h, [20.0, -5.0], [30.0, 5.0]);
+    // Test change: this relied on the body being large enough that the first check still ran a
+    // frame later; on scx it is in by then, so the test never saw a check to stop. The first
+    // check now waits before the extrude (the feature after the timeline's last) until it is
+    // told to stop, so it certainly still runs when the distance changes, whatever the
+    // machine's speed; the checks after it run free.
+    h.app.op_check.hold_at = Some(h.app.session.doc.features.len());
     h.app.start("solid.extrude");
     h.frames(1);
     let first = h.app.op_check.progress.clone();
@@ -418,23 +423,26 @@ fn with_new_body_by_default_the_window_opens_and_stays_in_new_body() {
 
 #[test]
 fn closing_the_window_stops_its_check() {
-    // A larger body, so the check is still running when the window closes.
     let mut h = Harness::new();
     h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [-20, -20, 0], "body_name": "Base"})).unwrap();
     for (x, y) in [(-10, -10), (10, -10), (-10, 10), (10, 10)] {
         h.app.run("solid.cylinder", json!({"radius": 3, "height": 10, "base": [x, y, 0], "operation": "cut"})).unwrap();
     }
     rect_sketch(&mut h, [20.0, -5.0], [30.0, 5.0]);
+    // Test change: this relied on the body being large enough that the check still ran a frame
+    // later, and passed without looking when it did not. The check now waits before the
+    // extrude until it is told to stop, so it certainly runs when the window closes, and the
+    // test asserts that it was running.
+    h.app.op_check.hold_at = Some(h.app.session.doc.features.len());
     h.app.start("solid.extrude");
     h.frames(1);
     let progress = h.app.op_check.progress.clone();
+    assert!(progress.is_some(), "the check runs when the window closes");
     h.app.dialog = None;
     h.frames(1);
     assert!(!h.app.op_check.busy(), "nothing waits for a window that is gone");
     assert!(h.app.op_check.done.is_none() && h.app.op_check.joined.is_none(), "what it found is forgotten");
-    if let Some(progress) = progress {
-        assert!(progress.is_cancelled(), "the running check was told to stop");
-    }
+    assert!(progress.is_some_and(|p| p.is_cancelled()), "the running check was told to stop");
 }
 
 #[test]

@@ -3054,8 +3054,45 @@ fn a_face_winding_two_turns_round_its_cylinder_imports_whole() {
     // Before the port to scx, the old kernel's check failed the strips (#17706); scx's check
     // passes the solid. Its helix edges lie up to 4.2e-5 mm off their strips (the cubic pieces'
     // own error), past the file's stated 1e-6 mm, and the import says so.
-    let off = "solid 'Wire': 4 edges lie off their faces' surfaces, by up to 4.165e-5 mm: read with that as their tolerance";
-    assert_closed_measures(&t, volume, area, &[off], false);
+    // Test change: this matched the bound to four digits (4.165e-5), a recorded value that moved
+    // to 4.164e-5 when scx's gap search tightened its enclosure (scx a185c74a8, SD242). It now
+    // checks what the bound is for. A helix edge lies on its ruled strip exactly (the strip's
+    // rows are its control points) and off its cylinder radially, so its lift is the largest
+    // | |xy| − R | over its Bezier pieces, sampled here. scx records a gap past the file's
+    // uncertainty as the upper end of a bracket that holds the gap and is at most half the
+    // zone wide (scx-step `Reach`, ProvedTo::Source never asks below the zone), so the stated
+    // tolerance lies in [lift, lift + zone/2]. Slack: the warning prints four digits (half a
+    // unit of the last, 5e-4 of the value), and at 2^14 samples a piece the sampled maximum
+    // falls short of the true one by under ½·max|e''|·(Δt/2)² < ½·0.5·(3.1e-5)² < 1e-9 mm
+    // (|e''| ≤ |C''| + |C'|²/R ≈ 0.2 + 0.2 mm on a 15° piece of radius 3).
+    let lift = [outer, inner]
+        .into_iter()
+        .flat_map(|r| {
+            let c = controls(r, 0.0);
+            (0..arcs).map(move |k| {
+                let p = [c[3 * k], c[3 * k + 1], c[3 * k + 2], c[3 * k + 3]];
+                let n = 1 << 14;
+                (0..=n)
+                    .map(|i| {
+                        let s = i as f64 / n as f64;
+                        let u = 1.0 - s;
+                        let w = [u * u * u, 3.0 * u * u * s, 3.0 * u * s * s, s * s * s];
+                        let at = |j: usize| (0..4).map(|q| w[q] * p[q][j]).sum::<f64>();
+                        (at(0).hypot(at(1)) - r).abs()
+                    })
+                    .fold(0.0, f64::max)
+            })
+        })
+        .fold(0.0, f64::max);
+    assert!(lift > 1e-6, "the helices lie past the file's stated accuracy: {lift}");
+    let imp = step_import(&t).unwrap();
+    let (head, tail) = ("solid 'Wire': 4 edges lie off their faces' surfaces, by up to ", " mm: read with that as their tolerance");
+    let off = imp.warnings.iter().find(|w| w.starts_with(head) && w.ends_with(tail)).unwrap_or_else(|| panic!("{:?}", imp.warnings)).clone();
+    let stated: f64 = off[head.len()..off.len() - tail.len()].parse().unwrap();
+    let slack = 5e-4 * stated + 1e-9;
+    let half_zone = 0.5 * scx_num::consts::ZONE_DEFAULT;
+    assert!(stated + slack >= lift && stated <= lift + half_zone + slack, "stated {stated} vs lift {lift} (+ {half_zone})");
+    assert_closed_measures(&t, volume, area, &[off.as_str()], false);
 }
 
 /// No warning that a face was left out or that the solid came in as surfaces.

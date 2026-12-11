@@ -30,7 +30,13 @@ fn old_edge_sides(m: &Mesh, index: usize, p: Vec3) -> Option<Vec<(Vec3, Vec3)>> 
                 .inspect(|_| OLD_TRIANGLES.with(|n| n.set(n.get() + 1)))
                 .filter(|(_, tf)| *tf == f)
                 .filter_map(|(t, _)| m.tri(t))
-                .min_by(|a, b| key(a).total_cmp(&key(b)))
+                // Test change: compared by `farther`, as `edge_sides` now compares, where this
+                // copy used `total_cmp`. That ordered NaN distances by their sign and payload,
+                // which Rust leaves unspecified. On the scx-720 build, at (2, NaN, -2), where
+                // every distance is NaN, this copy and `edge_sides` picked different triangles,
+                // so the old answer there was the build's, not the code's. Every distance that
+                // is a number compares as before.
+                .min_by(|a, b| farther(key(a), key(b)))
                 .and_then(|[a, b, c]| Some(((b - a).cross(c - a).normalized()?, (a + b + c) / 3.0)))
         })
         .collect()

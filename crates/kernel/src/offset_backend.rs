@@ -305,7 +305,14 @@ pub(crate) fn draft(b: &Body, at: &[Vec3], neutral: &solidcraft_values::Plane, p
     b.require_brep("draft")?;
     let chosen = ids(b, &picked(b, at)?)?;
     let plane = scx_surface::Plane::new(frame);
-    let done = with_cx(|cx| scx_local::draft_faces(b.scx()?, &chosen, &plane, pull, angle, cx).map_err(draft_refused))?;
+    // scx_offset's draft carries the blends on the drafted faces (made again on the drafted
+    // faces' new edges); with none beside them it is scx_local's draft, to the bit (PF2679).
+    let done = with_cx(|cx| {
+        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, angle, cx).map_err(|e| match e {
+            OffsetError::Local(e) => draft_refused(e),
+            e => refused("draft", None, e),
+        })
+    })?;
     result(b, done)
 }
 

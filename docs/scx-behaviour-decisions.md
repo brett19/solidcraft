@@ -96,6 +96,58 @@ Each entry says:
 - **Why:** it is what #13866 asks for (one result on every machine), and scx already provides it.
 - **Status:** done. A result can differ from main's in the last bit.
 
+### 17. A region thinner than the resolution is absent from the result, within limits
+- **Before:**
+  - solidcore merged faces within its tolerance and dropped features smaller than it, with no limits.
+  - scx coincides entities within max(resolution, the entities' accuracies). It refuses a sub-resolution wall or solid whose removal changes the topology (ThinnerThanResolution, PF506).
+- **Now (asked of scx):**
+  - Two entities within max(resolution, acc₁, acc₂) are the same place.
+  - A region of the result thinner than the resolution at every point is absent: a wall between two voids is opened, a gap between two solids is closed.
+  - The limits:
+    - the result must be a manifold solid. No four-fin edge, no vertex-only touch: if neither opening nor closing is manifold, the refusal stays.
+    - no whole lump, shell or body is removed, and no body is split; those stay refused by name.
+    - every moved entity records an accuracy that covers the move. The result warns, naming the removed feature, with an area × resolution bound in the certificate and the mass report.
+    - nothing at or above the resolution is removed.
+    - merge components are computed once per operation, from the input positions; a spread above a small multiple of the resolution is refused, not chained.
+    - a rebase to a coarser resolution lists what it would remove before it applies.
+- **Decided:** Brett, 2026-12-10: "treating things closer than the document resolution as the same is a rule we should be broadly applying". The limits come from an adversarial review the same day: merging must not make a non-manifold or split body, chains of merges drift, and error grows over a history. The proofs and the mass report must carry the bound.
+- **Effect:**
+  - PF2682 (a hole 3e-10 mm short of a sheet wall's end) builds: the wall is opened.
+  - PF2719's 1.4e-7 mm notch at resolution 1e-7 is above the resolution, so it stays (solidcore's drop of it is recorded as a solidcore bug in scx docs/12).
+- **Tracking:** scx PF2682, PF2719, PF2740; scx docs/09-tolerances.md, crates/scx-boolean/src/guard.rs. The rows per limit:
+  - PF2783: the removed-feature warning and the Measured record.
+  - PF2784: the region connectivity guard.
+  - PF2785: a sub-resolution overlap union stays one lump.
+  - PF2786: open the pinched wall, which includes PF2682.
+  - PF2787: the poke-through pocket.
+  - PF2788: the lens threshold is the max, not the sum.
+  - PF2789: the spread cap.
+  - PF2790: the rebase preview.
+  - PF2791: the mass bound.
+- **Status:** already holds in scx: coincidence within max(res, acc), and lens and strip collapses that record their accuracy and warn. Not yet: four-fin edges still build for gaps below the zone, there is no area × resolution bound, no spread cap and no rebase listing. PF2783 and PF2784 are being built; PF2786 follows.
+
+### 18. A round picked on an edge that a larger round in the same feature removes still rounds that corner
+- **Before:** solidcore dropped the smaller round once the larger one consumed its edge's face. For example, a 50 × 50 × 20 block with its bottom front edge and its front-left upright rounded together at R21 or more. The feature warned "the edge … was removed by the larger round, so it is not rounded", and the shape jumped between R19 and R21.
+- **Now:** scx rounds the corner the user picked: the new edge where the left face meets the large round, mitred into it as at R19 (44,263.33 mm³ at R21, against solidcore's 45,268.43).
+- **Decided:** Brett, 2026-12-10, after comparing images of both: "the user has indicated the intent that they wish to round the left edge, so even though that particular edge disappears the users intent still indicated they wanted it rounded on the left."
+- **Why:** an edge pick states what the user wants. When the operation itself replaces the picked edge, the intent carries to the edge that takes its place.
+- **Tracking:** scx PF2689 (docs/12: the mitre stays); test `fillet_edge_removed_by_a_larger_overflowing_round_is_noted` (crates/engine/src/tests.rs) changes to the mitred outcome, renamed `a_round_whose_edge_a_larger_round_removes_mitres_into_it`, with a Test change derivation. Images: plans/scx-port/runs/pf2689-images.
+- **Generalised (Brett, 2026-12-10, via scx):** a feature with several picks never silently drops a pick it destroys. It builds what honours the intent, or else refuses, naming the pick (scx docs/07 §12).
+  - scx rows: PF2798, blend overflow (`Blended::removed` retires; asked edges a big round swallows get rounded or mitred); PF2799, defeature skipping consumed features.
+  - SolidCraft tests that expect a dropped or removed edge list change when PF2798 lands.
+- **Status:** decided; the test change is pending.
+
+### 23. A loft fits all its spline sections on one shared parameter list
+- **Before:** each section spline was fitted to its own points with its own chord-length parameters. The loft then had to give every section the same knots, so it took the union of them all. The aircraft fuselage (28 sections × 120 points) got about 3,281 u knots, which every later step walks: Booleans, meshing, checks and saves.
+- **Now:** a loft fits all its spline sections on one shared parameter list (for example, the mean of their chord fractions), so their knots coincide. Each section still passes exactly through every drawn point; only its shape between points changes slightly. The skin's u knots drop from about 3,281 to about 120.
+- **Applies to all lofts,** existing designs included. They rebuild with the new fit, with no legacy option.
+- **Decided:** Brett, 2026-12-10: "The main product is still developmental. If the new option is the best option, we should just use that for all lofts."
+- **Why:** far fewer knot spans make every operation on a lofted body faster; on the aircraft design, the fairing join, the touch-check meshing and the save mesh. The shape still holds every drawn point.
+- **Tracking:** scx found the cause (the loft's knot union). PF2889 fixes the C0 triple knots of its merge, which is separate.
+- **How (revised 2026-12-11):** refitting each section at the sections' mean chord fractions folded the aircraft sections (33 control lines reversed by up to 179.96°), so it was dropped. scx's loft does the fit instead (PF2908). It builds one knot vector from every section's own chord parameters, so each span holds a point of every section. It fits each section at its own parameters, falling back to least squares within the resolution where conditioning is poor, and checks no section folds. Sections pair by chord fraction, as before.
+- **Fit accuracy:** the resolution only (Brett, 2026-12-11). On the fuselage this gives about 2,165 u knots (from about 3,305), with a worst control-line turn of 10.4° and no folds. Getting to about 121 knots would need about 1 mm accuracy, a visibly different surface.
+- **Status:** SolidCraft hands the loft its drawn points once PF2908 lands. The shared-fraction attempt is parked on `scx-loft-shared-fit`.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
@@ -143,6 +195,14 @@ Each entry says:
 - **Why.** One face per flank is the better result (picks, blends and names along the whole thread); scx has no half-turn split to keep.
 - **Tests:** engine `thread_tests::a_tapped_hole_saved_with_half_turn_flanks_keeps_them_through_an_edit` (Test change).
 - **Status:** done.
+
+### 21. A STEP part that imports as surfaces with faces left out is offered Repair Part
+- **Before:** scx imports a sheet it can't fully build "as surfaces" (`keeping_refused_as_surfaces`), keeping the faces that build and listing the faces left out as notes (`IssueKind::ImportedAsSurfaces`). Repair Part was offered only for an `OpenBody` note (decision 13), so a sheet with faces left out had no repair offer.
+- **Now:** `refused_part::needs_repair` also flags a non-mesh part whose import left faces out. Both menus offer Repair Part for it and for its other placements.
+- **Decided:** Brett, 2026-12-10 ("Yes", to offering Repair Part here), on a converter's 302-face fish sheet that imports with 282 faces and 20 left out.
+- **Why:** the user has a broken part either way, and Repair Part is the tool for it.
+- **Tests:** a ui test in `context_menu` with a STEP sheet whose import leaves a face out.
+- **Status:** done: `refused_part::needs_repair` flags a still-open part with a `FaceLeftOut` note; test `body_menu_offers_repair_part_for_a_step_part_imported_with_a_face_left_out` (crates/ui-egui/src/context_menu.rs), on `tests/step-regressions/box_top_plane_lifted.step`.
 
 ## Tests
 
