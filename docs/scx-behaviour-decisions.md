@@ -129,6 +129,14 @@ Each entry says:
 - **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP with its shell declared closed, and read back: since main's 95b241acce a shell the file declares open is a surface by definition and gets no `OpenBody` note).
 - **Status:** done.
 
+### 25. A saved hole's half-turn flanks rebuild continuous
+- **Before:** a modelled tapped hole saved before continuous flanks (`half_turn_flanks`, set by the format note) kept its flank faces split at every half turn, through rebuilds and edits.
+- **Now:** scx's screw sweep makes each flank one exact face whatever the flag: such a hole rebuilds, and is edited, with the new cut's faces and volume. The flag is still read and kept in the file.
+- **Decided:** the main-sync agent, on the owner's standing rule (the product is developmental: a better behaviour applies to every design, with no legacy mode), 2026-12-11; the coordinator confirmed it the same day.
+- **Why.** One face per flank is the better result (picks, blends and names along the whole thread); scx has no half-turn split to keep.
+- **Tests:** engine `thread_tests::a_tapped_hole_saved_with_half_turn_flanks_keeps_them_through_an_edit` (Test change).
+- **Status:** done.
+
 ## Tests
 
 ### 14. Tests prove outcomes, not recorded values

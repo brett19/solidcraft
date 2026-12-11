@@ -562,9 +562,14 @@ fn a_modelled_tapped_hole_is_cut_with_continuous_flanks() {
     assert!((a - b).abs() < 1e-3 * b, "{a} vs {b} mm3");
 }
 
-/// A modelled tapped hole saved before they were cut with continuous flanks keeps its flank faces
-/// split at every half turn (`half_turn_flanks`, set by the format note) when it rebuilds and when
-/// it is edited, with the same volume as the new cut.
+/// A modelled tapped hole saved before they were cut with continuous flanks (`half_turn_flanks`,
+/// set by the format note) rebuilds, and is edited, with continuous flanks: scx's screw sweep makes
+/// each flank one exact face, and the port keeps no legacy mode (docs/scx-behaviour-decisions.md
+/// "A saved hole's half-turn flanks rebuild continuous"). The flag itself is kept.
+///
+/// Test change: main proved the old faces kept, split at every half turn (more than twice the
+/// continuous count). On scx the saved hole has the new cut's faces and volume, before and after
+/// an edit.
 #[test]
 fn a_tapped_hole_saved_with_half_turn_flanks_keeps_them_through_an_edit() {
     let faces = |s: &Session| s.model.state().body("Plate").unwrap().body.face_count();
@@ -581,7 +586,7 @@ fn a_tapped_hole_saved_with_half_turn_flanks_keeps_them_through_an_edit() {
     }
     let mut old = Session::new(solidcraft_doc::Document::from_json(&saved.to_string()).unwrap());
     let half_turn = faces(&old);
-    assert!(half_turn > 2 * continuous, "{half_turn} faces with half-turn flanks, {continuous} with continuous ones");
+    assert_eq!(half_turn, continuous, "{half_turn} faces saved with half-turn flanks, {continuous} with continuous ones");
     assert!((exact_volume(&old, "Plate") - volume).abs() < 1e-3 * volume);
     let mut edited = params;
     edited["thread_depth"] = json!(15);
@@ -589,7 +594,9 @@ fn a_tapped_hole_saved_with_half_turn_flanks_keeps_them_through_an_edit() {
     let mut new = Session::default();
     run(&mut new, "solid.box", json!({"length": 30, "width": 30, "height": 20, "body_name": "Plate"}));
     run(&mut new, "solid.hole", edited);
-    assert!(faces(&old) > 2 * faces(&new), "the edited hole keeps its half-turn faces: {} against {}", faces(&old), faces(&new));
+    assert_eq!(faces(&old), faces(&new), "the edited hole is the new cut: {} against {}", faces(&old), faces(&new));
+    let (a, b) = (exact_volume(&old, "Plate"), exact_volume(&new, "Plate"));
+    assert!((a - b).abs() < 1e-3 * b, "the edited hole's volume {a} against the new cut's {b}");
     run(&mut old, "timeline.edit", json!({"feature": hole, "set": {"thread_depth": "10"}}));
     let solidcraft_doc::FeatureKind::Hole { half_turn_flanks, .. } = &old.doc.feature(hole).unwrap().kind else { panic!("a hole") };
     assert!(*half_turn_flanks, "timeline.edit keeps the flag");
