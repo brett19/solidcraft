@@ -104,11 +104,20 @@ struct Named {
 /// Names of a body (`b`, made by `o`'s feature) from its lineage; `None` when the lineage does
 /// not describe it (then it is named from geometry).
 pub(crate) fn derive(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Option<Names> {
+    derive_by(b, o, lineage, None)
+}
+
+/// [`derive`] as a build before decisions 27 and 28 named the body, given `former`: tied pieces
+/// numbered by the display mesh's face centres ([`crate::naming::former_piece_order`]) and the
+/// operands named by their own former names ([`crate::naming::Former`]), so a piece of a piece is
+/// named as it was then at every depth. Only to bring an older design's references up to date as
+/// it opens.
+pub(crate) fn derive_by(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, former: Option<&crate::naming::Former>) -> Option<Names> {
     let h = &lineage.history;
     if h.faces.len() != b.body.face_count() || h.edges.len() != b.body.edge_count() {
         return None;
     }
-    let operands: Vec<OperandNames> = lineage.operands.iter().map(|op| OperandNames::new(op, o)).collect::<Option<_>>()?;
+    let operands: Vec<OperandNames> = lineage.operands.iter().map(|op| OperandNames::new(op, o, former)).collect::<Option<_>>()?;
     let fid = o.feature.id;
     let mut named: Vec<Option<Named>> = h.faces.iter().map(|f| from_origins(f, &operands, fid)).collect();
     if named.iter().any(Option::is_none) {
@@ -130,7 +139,7 @@ pub(crate) fn derive(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Opti
         }
     }
     let named: Vec<Named> = named.into_iter().collect::<Option<_>>()?;
-    let order = |tied: Vec<usize>| crate::naming::piece_order(b, tied);
+    let order = |tied: Vec<usize>| if former.is_some() { crate::naming::former_piece_order(b, tied) } else { crate::naming::piece_order(b, tied) };
     let parents: Vec<(String, bool)> = named.iter().map(|n| (n.name.clone(), n.verified)).collect();
     let adjacent = adjacency(h);
     let legacy = lineage.pieces.as_ref().and_then(|_| former_pieces(&named, &adjacent, by_place(&o.feature, &order)));
@@ -178,7 +187,7 @@ pub(crate) fn derive_exact_no_mesh(b: &ModelBody, o: &NamingOrigin, lineage: &Li
 
 /// Rebuild retired skin names only while upgrading a saved design.
 pub(crate) fn retired_skin_names(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Option<Names> {
-    let operands = lineage.operands.iter().map(|op| OperandNames::new(op, o)).collect::<Option<Vec<_>>>()?;
+    let operands = lineage.operands.iter().map(|op| OperandNames::new(op, o, None)).collect::<Option<Vec<_>>>()?;
     // Do not enter derive's geometric fallback when exact history is incomplete.
     for face in &lineage.history.faces {
         from_origins(face, &operands, o.feature.id)?;
@@ -413,40 +422,46 @@ struct OperandNames<'a> {
 }
 
 impl<'a> OperandNames<'a> {
-    fn new(operand: &'a Operand, o: &NamingOrigin) -> Option<OperandNames<'a>> {
+    /// The operand's names; its former names (and its edges' former names) given `former`.
+    fn new(operand: &'a Operand, o: &NamingOrigin, former: Option<&crate::naming::Former>) -> Option<OperandNames<'a>> {
+        let of = |body: &ModelBody| match former {
+            Some(f) => f.faces(body),
+            None => crate::naming::names(body),
+        };
+        let edges = |body: &ModelBody| match former {
+            Some(f) => OnceLock::from(f.edges(body).as_ref().clone()),
+            None => OnceLock::new(),
+        };
         match operand {
             Operand::Body(name) | Operand::Copy { body: name, .. } | Operand::Inner(name) => {
                 let body = o.before.body(name)?;
-                Some(OperandNames { operand, names: crate::naming::names(body), body: Some(body.clone()), edges: OnceLock::new(), no_mesh: false })
+                Some(OperandNames { operand, names: of(body), body: Some(body.clone()), edges: edges(body), no_mesh: false })
             }
-            Operand::Historical(body) => Some(OperandNames {
-                operand,
-                names: crate::naming::names(body),
-                body: Some(body.as_ref().clone()),
-                edges: OnceLock::new(),
-                no_mesh: false,
-            }),
+            Operand::Historical(body) => Some(OperandNames { operand, names: of(body), body: Some(body.as_ref().clone()), edges: edges(body), no_mesh: false }),
             Operand::Made(_) | Operand::CopiedTool { .. } | Operand::Rebuilt { .. } | Operand::Grown { body: None, .. } => {
                 Some(OperandNames { operand, body: None, names: Arc::default(), edges: OnceLock::new(), no_mesh: false })
             }
             // Grown from a body before the feature: named after its faces.
             Operand::Grown { body: Some(name), .. } => {
                 let body = o.before.body(name)?;
-                Some(OperandNames { operand, names: crate::naming::names(body), body: Some(body.clone()), edges: OnceLock::new(), no_mesh: false })
+                Some(OperandNames { operand, names: of(body), body: Some(body.clone()), edges: edges(body), no_mesh: false })
             }
             Operand::Stage(stage) => {
                 let body = &stage.body;
-                let names = stage
-                    .names
-                    .get_or_init(|| {
-                        Arc::new(derive(body, o, &stage.lineage).unwrap_or_else(|| {
-                            let names = crate::naming::geometric_names(body, o, body.body.face_count());
-                            let order = |tied: Vec<usize>| crate::naming::piece_order(body, tied);
-                            Names::unverified(names, &crate::naming::mesh_adjacency(body), by_place(&o.feature, &order))
-                        }))
-                    })
-                    .clone();
-                Some(OperandNames { operand, body: Some(body.clone()), names, edges: OnceLock::new(), no_mesh: false })
+                let geometric = |order: PieceOrder<'_>| {
+                    let names = crate::naming::geometric_names(body, o, body.body.face_count());
+                    Names::unverified(names, &crate::naming::mesh_adjacency(body), by_place(&o.feature, order))
+                };
+                let names = match former {
+                    // A stage is no model body of its own: its former names are worked out here.
+                    Some(f) => Arc::new(derive_by(body, o, &stage.lineage, Some(f)).unwrap_or_else(|| geometric(&|tied| crate::naming::former_piece_order(body, tied)))),
+                    None => stage.names.get_or_init(|| Arc::new(derive(body, o, &stage.lineage).unwrap_or_else(|| geometric(&|tied| crate::naming::piece_order(body, tied))))).clone(),
+                };
+                let edges = match former {
+                    Some(f) => OnceLock::from(f.edges_from(body, &names.faces)),
+                    None => OnceLock::new(),
+                };
+                Some(OperandNames { operand, body: Some(body.clone()), names, edges, no_mesh: false })
             }
         }
     }

@@ -1272,6 +1272,16 @@ impl Body {
             .collect()
     }
 
+    /// The polylines [`Body::edge_faces_and_points`] samples, for the edges `edges` alone (empty
+    /// for an edge it can't sample or past the edges): what numbered same-named edges before
+    /// decision 27, for working out the names a design saved then holds.
+    pub fn edge_polylines_of(&self, edges: &[usize]) -> Vec<Vec<Vec3>> {
+        let Some(ids) = self.ids() else { return vec![Vec::new(); edges.len()] };
+        let chord = (self.size() * 1e-3).max(1e-4);
+        let sampler = self.edge_sampler(chord);
+        edges.iter().map(|&i| ids.edges.get(i).and_then(|&e| self.edge_points_by(e, chord, sampler.as_ref()).ok()).unwrap_or_default()).collect()
+    }
+
     /// For each edge of `self`, the faces it bounds (each once): [`Body::edge_faces_and_points`]'s
     /// faces, sampling no edge.
     pub fn edge_face_lists(&self) -> Vec<Vec<u32>> {

@@ -1308,6 +1308,102 @@ pub(crate) fn piece_order(b: &ModelBody, tied: Vec<usize>) -> Vec<usize> {
     along_spread(tied.into_iter().filter_map(|i| Some((i, *at.get(i)?))).collect())
 }
 
+/// What tells body `b`'s names apart from another body's without working them out: its clones
+/// share one cell of names (an unchanged body in each later state), so they share this.
+pub(crate) fn names_identity(b: &ModelBody) -> usize {
+    Arc::as_ptr(&b.names.names) as usize
+}
+
+/// The names a build before decisions 27 and 28 gave bodies, worked out over a whole history
+/// for an older design as it opens: tied face pieces numbered by the display mesh's face centres
+/// ([`former_piece_order`]), same-named edges by the means of their sampled polylines (only the
+/// edges in groups that share a name are sampled), and every body's pieces named after its
+/// operands' former names, so a piece of a renumbered piece is named as it was then too. Each
+/// body's names are kept by its cell of names ([`names_identity`]), worked out once however many
+/// states hold it. It meshes and samples: only the upgrade asks it.
+#[derive(Default)]
+pub(crate) struct Former {
+    faces: std::cell::RefCell<HashMap<usize, Arc<Names>>>,
+    edges: std::cell::RefCell<HashMap<usize, Arc<Vec<String>>>>,
+}
+
+impl Former {
+    /// Body `b`'s former face names.
+    pub(crate) fn faces(&self, b: &ModelBody) -> Arc<Names> {
+        let key = names_identity(b);
+        if let Some(n) = self.faces.borrow().get(&key) {
+            return n.clone();
+        }
+        let source = b.names.copy_of.as_deref().unwrap_or(b);
+        let geometric = |o: &NamingOrigin| {
+            let order = |tied: Vec<usize>| former_piece_order(source, tied);
+            Names::unverified(geometric_names(source, o, face_count(source)), &mesh_adjacency(source), crate::history_names::by_place(&o.feature, &order))
+        };
+        let got = if b.body.is_mesh() {
+            names(b)
+        } else {
+            match (source.names.origin.as_ref(), source.names.lineage.as_ref()) {
+                (Some(o), Some(l)) if o.depth < MAX_DEPTH => Arc::new(crate::history_names::derive_by(source, o, l, Some(self)).unwrap_or_else(|| geometric(o))),
+                (Some(o), None) if o.depth < MAX_DEPTH => Arc::new(geometric(o)),
+                _ => names(b),
+            }
+        };
+        self.faces.borrow_mut().insert(key, got.clone());
+        got
+    }
+
+    /// Body `b`'s former edge names.
+    pub(crate) fn edges(&self, b: &ModelBody) -> Arc<Vec<String>> {
+        let key = names_identity(b);
+        if let Some(n) = self.edges.borrow().get(&key) {
+            return n.clone();
+        }
+        let faces = self.faces(b);
+        let got = Arc::new(self.edges_from(b, &faces.faces));
+        self.edges.borrow_mut().insert(key, got.clone());
+        got
+    }
+
+    /// The former names of body `b`'s edges from its faces' former names `faces`.
+    pub(crate) fn edges_from(&self, b: &ModelBody, faces: &[String]) -> Vec<String> {
+        if b.body.is_mesh() {
+            return edge_names(b);
+        }
+        let mut out: Vec<String> = b.body.edge_face_lists().iter().map(|fs| faces_name(faces, fs)).collect();
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for n in &out {
+            *count.entry(n.as_str()).or_default() += 1;
+        }
+        let grouped: Vec<usize> = out.iter().enumerate().filter(|(_, n)| count.get(n.as_str()).is_some_and(|&c| c > 1)).map(|(i, _)| i).collect();
+        let mut pts: Vec<Vec<Vec3>> = vec![Vec::new(); out.len()];
+        for (i, line) in grouped.iter().zip(b.body.edge_polylines_of(&grouped)) {
+            if let Some(slot) = pts.get_mut(*i) {
+                *slot = line;
+            }
+        }
+        number_pieces(&mut out, &pts, '~');
+        out
+    }
+
+    /// Body `b`'s former names where they differ from today's: (former, today's) pairs, faces
+    /// first. Nothing for a mesh body, whose names did not change.
+    pub(crate) fn renames(&self, b: &ModelBody) -> Vec<(String, String)> {
+        if b.body.is_mesh() {
+            return Vec::new();
+        }
+        let (now, then) = (names(b), self.faces(b));
+        let mut out = Vec::new();
+        if then.faces.len() == now.faces.len() {
+            out.extend(then.faces.iter().zip(now.faces.iter()).filter(|(a, b)| a != b).map(|(a, b)| (a.clone(), b.clone())));
+        }
+        let (now, then) = (edge_names(b), self.edges(b));
+        if then.len() == now.len() {
+            out.extend(then.iter().zip(now.iter()).filter(|(a, b)| a != b).map(|(a, b)| (a.clone(), b.clone())));
+        }
+        out
+    }
+}
+
 /// How tied face pieces of `b` were numbered before decision 28: along the spread of the
 /// centroids of its display mesh's faces ([`face_centres`]). Only for working out the names a
 /// design saved then holds.
@@ -2779,5 +2875,60 @@ mod tests {
             idx.sort_by_key(|&i| key(moved[i]));
             assert_eq!(idx, vec![0, 1, 2, 3], "nudged by {nudge}");
         }
+    }
+
+    /// A design saved before decisions 27 and 28 holds an edge by its former number: as it
+    /// opens, the reference is rewritten to the name that edge has now, and so is a reference to
+    /// an edge of a round made on it, whose name holds the first edge's name one level down. The
+    /// former names are what the whole-history pass ([`Former`]) works out: where they are
+    /// today's (no construction tried, the torus here among them, renumbers an edge: names
+    /// qualify pieces by the tools' sides, so few pieces are left to number by place), opening
+    /// leaves the references as they are; where they differ, they become today's.
+    #[test]
+    fn an_old_designs_numbered_edge_references_follow_their_edges_at_every_depth() {
+        let kind = |v: serde_json::Value| -> crate::FeatureKind { serde_json::from_value(v).unwrap() };
+        let mut doc = crate::Document::new("aliases");
+        doc.add_feature(kind(serde_json::json!({"type": "box", "corner": [-20.0, -20.0, 0.0], "length": "40", "width": "40", "height": "10", "operation": "new_body"})), None).unwrap();
+        doc.add_feature(kind(serde_json::json!({"type": "torus", "center": [0.0, 0.0, 10.0], "major": "8", "minor": "3", "operation": "cut"})), None).unwrap();
+        let mut model = crate::Model::new();
+        model.evaluate(&doc);
+        let body = model.state().bodies[0].clone();
+        let on = |b: &ModelBody, e: usize| b.body.edge_order_points()[e].unwrap().0;
+        // The torus's inner circle on the plate's top (its seam point at radius 5, z 10).
+        let circle = (0..body.body.edge_count()).find(|&e| {
+            let p = on(&body, e);
+            (p.z - 10.).abs() < 1e-9 && ((p.x * p.x + p.y * p.y).sqrt() - 5.).abs() < 1e-9
+        });
+        let circle = circle.unwrap();
+        let (old, new) = (Former::default().edges(&body)[circle].clone(), edge_names(&body)[circle].clone());
+
+        // A round on that circle, then a round on the edge where the first round meets the top.
+        let at = on(&body, circle);
+        doc.add_feature(kind(serde_json::json!({"type": "fillet", "edges": [[at.x, at.y, at.z]], "radius": "0.5"})), None).unwrap();
+        doc.features.last_mut().unwrap().edge_names = vec![new.clone()];
+        model.evaluate(&doc);
+        assert!(model.results.last().unwrap().error.is_none(), "{:?}", model.results.last().unwrap().error);
+        let rounded = model.state().bodies[0].clone();
+        let now2 = edge_names(&rounded);
+        let e2 = (0..now2.len()).find(|&e| now2[e] != new && now2[e].contains(&new)).expect("an edge of the round names the circle");
+        let (old2, new2) = (Former::default().edges(&rounded)[e2].clone(), now2[e2].clone());
+        assert!(old2.contains(&old), "{old2} holds {old}");
+        let at2 = on(&rounded, e2);
+        doc.add_feature(kind(serde_json::json!({"type": "fillet", "edges": [[at2.x, at2.y, at2.z]], "radius": "0.2"})), None).unwrap();
+        doc.features.last_mut().unwrap().edge_names = vec![new2.clone()];
+
+        // The design as the build before this change saved it: both rounds hold former names.
+        let n = doc.features.len();
+        doc.features[n - 2].edge_names = vec![old.clone()];
+        doc.features[n - 1].edge_names = vec![old2.clone()];
+        let mut file: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+        let pending: Vec<String> = crate::format::pending_names().into_iter().filter(|n| n != "exact-piece-numbers").collect();
+        file["format_pending"] = serde_json::json!(pending);
+        let opened = crate::Document::from_json(&file.to_string()).unwrap();
+        assert_eq!(opened.features[n - 2].edge_names, vec![new.clone()], "{old}");
+        assert_eq!(opened.features[n - 1].edge_names, vec![new2.clone()], "{old2}");
+        // A file saved now keeps its names as they are.
+        let again = crate::Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(again.features[n - 1].edge_names, vec![old2]);
     }
 }
