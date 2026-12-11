@@ -16,7 +16,7 @@ use super::region::Prim;
 
 /// The direction of `v` as an angle.
 fn angle_of(v: Vec2) -> f64 {
-    v.y.atan2(v.x)
+    v.y.det_atan2(v.x)
 }
 
 /// The point of `arc` (an arc piece) nearest the line `ab`, where that point is interior to the

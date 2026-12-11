@@ -48,8 +48,6 @@ scx-num = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 scx-nurbs = { workspace = true }
 solidcraft-kernel = { workspace = true }
-# Plain value types (Vec3, ...) also come through kernel-api, which re-exports solidcraft-values.
-solidcraft-kernel-api = { workspace = true }
 solidcraft-engine = { workspace = true }
 solidcraft-engine-app = { workspace = true }
 solidcraft-feature-forms = { workspace = true }

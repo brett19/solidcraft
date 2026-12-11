@@ -46,7 +46,7 @@ impl Piece {
             None => self.a + (self.b - self.a) * f,
             Some(Arc { centre, sweep }) => {
                 let x = self.a - centre;
-                let (s, c) = (f * sweep).sin_cos();
+                let (s, c) = (f * sweep).det_sin_cos();
                 centre + x * c + n.cross(x) * s
             }
         }

@@ -235,12 +235,15 @@ fn first_face(b: &ScxBody, edge: EdgeId, flip: bool) -> Result<FaceId, BackendEr
 }
 
 fn chamfer_by_sides(b: &ScxBody, edges: &[Vec3], d1: f64, side: ChamferSide, flip: bool) -> Made {
-    let ok = match side {
-        ChamferSide::Distance(d) => size_ok(d),
-        ChamferSide::Angle(a) => a.is_finite() && a > 1e-3 && a < std::f64::consts::PI - 1e-3,
-    };
-    if !ok {
-        return Err(BackendError::Invalid("chamfer sizes must be positive (the angle within 0°…180°)".into()));
+    // Each refusal names the size that is wrong: a second distance of 0 is not an angle.
+    match side {
+        ChamferSide::Distance(d) if !size_ok(d) => {
+            return Err(BackendError::Invalid("the chamfer's second distance must be positive".into()));
+        }
+        ChamferSide::Angle(a) if !(a.is_finite() && a > 1e-3 && a < std::f64::consts::PI - 1e-3) => {
+            return Err(BackendError::Invalid("the chamfer angle must be more than 0° and less than 180°".into()));
+        }
+        _ => {}
     }
     inputs_ok(What::ChamferSides, edges, &[d1])?;
     let (asked, _) = picked(b, edges)?;

@@ -1009,6 +1009,46 @@ impl Body {
             }
     }
 
+    /// Whether this body is `source` where the rigid motion `m` puts it, read from the two
+    /// bodies alone: so it holds for a body moved in several steps or read from a file, and for
+    /// none whose shape was changed. The same counts of faces, edges and vertices; each vertex,
+    /// five points along each edge's curve over its interval and each spline face's control net
+    /// within `source`'s tolerance of where `m` puts `source`'s; and each face on a surface of the
+    /// same kind. `false` for a mesh body, and a matrix that is not a rigid motion.
+    pub fn is_moved_from(&self, source: &Body, m: &[[f64; 4]; 4]) -> bool {
+        if self.is_mesh() || source.is_mesh() || crate::placement::Rigid::of_matrix(m).is_none() {
+            return false;
+        }
+        let Ok(moved) = crate::ops::transform_matrix(source, *m) else { return false };
+        let tol = source.tolerance();
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() <= tol);
+        if (self.face_count(), self.edge_count(), self.vertex_count()) != (moved.face_count(), moved.edge_count(), moved.vertex_count()) {
+            return false;
+        }
+        let vertices = (0..moved.vertex_count()).all(|v| match (self.vertex_point(v), moved.vertex_point(v)) {
+            (Some(a), Some(b)) => near([a.x, a.y, a.z], [b.x, b.y, b.z]),
+            _ => false,
+        });
+        let edges = vertices
+            && (0..moved.edge_count()).all(|e| match (self.edge_exact(e), moved.edge_exact(e)) {
+                (Some((a, [a0, a1])), Some((b, [b0, b1]))) => (0..5).all(|k| {
+                    let f = f64::from(k) / 4.0;
+                    let (p, q) = (a.point(a0 + f * (a1 - a0)), b.point(b0 + f * (b1 - b0)));
+                    near([p.x, p.y, p.z], [q.x, q.y, q.z])
+                }),
+                _ => false,
+            });
+        edges
+            && (0..moved.face_count()).all(|f| match (self.face_exact(f), moved.face_exact(f)) {
+                (Some(scx_surface::Surface::Nurbs(a)), Some(scx_surface::Surface::Nurbs(b))) => {
+                    let (a, b) = (a.points().points(), b.points().points());
+                    a.len() == b.len() && a.iter().zip(b).all(|(p, q)| near(*p, *q))
+                }
+                (Some(a), Some(b)) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
+                _ => false,
+            })
+    }
+
     /// Whether face `index`'s outward normal is its surface's natural normal.
     pub(crate) fn face_forward(&self, index: usize) -> bool {
         self.face_sense(index).unwrap_or(true)
@@ -2294,6 +2334,35 @@ impl Body {
         Some([b, b])
     }
 
+    /// Whether an edge of the body may lie within `reach` of `p`, as [`Body::nearest_edge`]
+    /// measures it: `false` only when `p` is out of `reach` of both of its
+    /// [`Body::edge_point_bounds`] (one of which holds every point its edges are sampled at, so
+    /// every segment between two of them), past a margin for rounding. `true` where no box is
+    /// proved (a mesh body, an edge scx cannot enclose), and for anything not finite.
+    #[must_use]
+    pub fn edges_may_reach(&self, p: Vec3, reach: f64) -> bool {
+        let Some(boxes) = self.edge_point_bounds() else {
+            return true;
+        };
+        boxes.iter().any(|b| point_may_reach_box(b, p, reach))
+    }
+
+    /// Each face's box, in face order (scx's face boxes): a point further than `r` from a face's
+    /// box is further than `r` from the face. `None` for a mesh body, or a face scx cannot box.
+    pub fn face_boxes(&self) -> Option<Vec<Aabb3>> {
+        if self.mesh.is_some() {
+            return None;
+        }
+        let body = self.scx().ok()?;
+        (0..self.face_count())
+            .map(|f| {
+                let e = body.face(self.face_id(f).ok()?)?.bounding_box()?;
+                let (lo, hi) = (e.min(), e.max());
+                Some(Aabb3 { min: Vec3::new(lo.x, lo.y, lo.z), max: Vec3::new(hi.x, hi.y, hi.z) })
+            })
+            .collect()
+    }
+
     fn each_edge<T>(&self, tol: f64, mut make: impl FnMut(usize, Option<scx_brep::Edge<'_>>, Vec<Vec3>) -> T) -> Result<Vec<T>> {
         if let Some(mb) = &self.mesh {
             let m = mb.to_mesh();
@@ -3410,4 +3479,24 @@ impl solidcraft_kernel_api::TrimmedFace for TrimmedFace<'_> {
         let points = self.face.boundary_samples(samples_per_curve, &self.stop).ok()?;
         Some(points.into_iter().map(|p| [p.x, p.y]).collect())
     }
+}
+
+/// Whether `p` may lie within `reach` of a point of box `b`, up to the rounding of working it out:
+/// `false` only when it lies farther than that by a margin for rounding. Conservative (`true`) on
+/// an empty box, numbers that are not finite and a negative `reach`.
+fn point_may_reach_box(b: &Aabb3, p: Vec3, reach: f64) -> bool {
+    let (lo, hi, q) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z], [p.x, p.y, p.z]);
+    if !(lo.iter().chain(&hi).chain(&q).all(|x| x.is_finite()) && reach.is_finite() && reach >= 0.0) || (0..3).any(|i| lo[i] > hi[i]) {
+        return true;
+    }
+    let scale = lo.iter().chain(&hi).chain(&q).fold(reach, |m, x| m.max(x.abs()));
+    let margin = 16.0 * f64::EPSILON * scale;
+    let gap2: f64 = (0..3)
+        .map(|i| {
+            let gap = (lo[i] - q[i]).max(q[i] - hi[i]).max(0.0);
+            gap * gap
+        })
+        .sum();
+    let r = reach + margin;
+    gap2 <= r * r
 }

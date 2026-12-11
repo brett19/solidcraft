@@ -117,7 +117,7 @@ fn emboss_reports_kept_trimmed_and_profile_faces() {
         // Each wall over its segment: the sketch's y is the cylinder's z, its x the arc length.
         for (pts, f) in points(&e).iter().zip(&h.faces) {
             let [FaceOrigin::Profile { segment }] = f.origins.as_slice() else { continue };
-            let back: Vec<Vec2> = pts.iter().map(|p| Vec2::new(10.0 * (-p.x).atan2(p.y), p.z)).collect();
+            let back: Vec<Vec2> = pts.iter().map(|p| Vec2::new(10.0 * (-p.x).det_atan2(p.y), p.z)).collect();
             assert_eq!(under(&[&profile.outer], &back, 1e-6), [*segment]);
         }
     }
@@ -190,7 +190,7 @@ fn emboss_on_a_split_wall_keeps_the_other_pieces_in_place() {
     let mut wrapped = 0;
     for offset in [0.0, 4.0, -4.0, 8.0, -8.0, 13.0, -13.0, 15.0, -15.0] {
         let profile = Region2 { outer: rect(offset - 3.0, 5.0, offset + 3.0, 10.0), holes: vec![] };
-        let crosses = lines.iter().any(|m| (10.0 * (-m.x).atan2(m.y) - offset).abs() < 3.0);
+        let crosses = lines.iter().any(|m| (10.0 * (-m.x).det_atan2(m.y) - offset).abs() < 3.0);
         match crate::emboss::emboss_cylinder(&split, &plane, std::slice::from_ref(&profile), 1.0) {
             Ok(e) => {
                 let h = e.history().unwrap();

@@ -82,6 +82,13 @@ Each entry says:
 - **Tracking:** `proofs_cannot_change` in `crates/doc/src/eval.rs`.
 - **Status:** done (the numbers are in the order decided, not by section).
 
+### 19. App maths' transcendental functions are scx's correctly rounded ones
+- **Before:** main routes every app crate's `sin`, `exp`, `powf` and the rest through `cad_geom::det` (#13866), which still calls `std`, so the platform's C maths library decides the last bits.
+- **Now:** the same call sites go through `solidcraft_math::det`, which forwards to `scx_num::fmath`: correctly rounded, the same bits on every platform, and the functions scx's kernel computes with. scx has no `asinh`, `acosh`, `atanh`, `exp_m1`, `ln_1p` or `log(x, base)` yet; those still call `std`, as on main.
+- **Decided:** the coordinator, on the owner's standing rule (most correct), during the main sync, 2026-12-10.
+- **Why:** it is what #13866 asks for (one result on every machine), and scx already provides it.
+- **Status:** done. A result can differ from main's in the last bit.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy

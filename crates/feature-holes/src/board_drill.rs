@@ -16,7 +16,7 @@ pub fn direction_angle(from: [f64; 2], to: [f64; 2]) -> f64 {
     if !(dx.is_finite() && dy.is_finite()) || (dx == 0.0 && dy == 0.0) {
         return 0.0;
     }
-    dy.atan2(dx)
+    dy.det_atan2(dx)
 }
 
 /// Whether a drilled hole touches or crosses any of the closed `loops`, each a list of corners
@@ -37,7 +37,7 @@ pub fn hole_reaches_loops(center: [f64; 2], size: [f64; 2], angle: f64, loops: &
     let half = (width.max(height) - width.min(height)) * 0.5;
     let along = if width >= height { angle } else { angle + std::f64::consts::FRAC_PI_2 };
     let c = Vec2::from(center);
-    let axis = Vec2::new(along.cos(), along.sin()) * half;
+    let axis = Vec2::new(along.det_cos(), along.det_sin()) * half;
     let (p, q) = (c - axis, c + axis);
     let reach = half + radius;
     loops.iter().any(|corners| {
@@ -85,7 +85,7 @@ fn wall_gap(center: [f64; 2], size: [f64; 2], angle: f64, point: [f64; 2]) -> Op
     let half = (width.max(height) - width.min(height)) * 0.5;
     let along = if width >= height { angle } else { angle + std::f64::consts::FRAC_PI_2 };
     let c = Vec2::from(center);
-    let axis = Vec2::new(along.cos(), along.sin()) * half;
+    let axis = Vec2::new(along.det_cos(), along.det_sin()) * half;
     let distance = point_segment_distance(Vec2::from(point), c - axis, c + axis);
     Some(((distance - radius).abs(), radius))
 }
@@ -111,6 +111,7 @@ fn segment_distance(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solidcraft_math::det::DetMath;
     use std::f64::consts::FRAC_PI_2;
 
     /// A 40 × 40 board from (-20, 0) to (20, 40): its bottom edge lies on y = 0.
@@ -184,7 +185,7 @@ mod tests {
         assert!(!side_on_hole_wall([0.0, -1.001], [2.0, 2.0], 0.0, &edge, 0.02));
         // A 1 mm half-hole cut as chords of 0.02 mm sag: a 30° chord's middle is 0.017 inside.
         let (a, b) = (15_f64.to_radians(), 45_f64.to_radians());
-        let (p, q) = ([0.5 * a.cos(), 0.5 * a.sin()], [0.5 * b.cos(), 0.5 * b.sin()]);
+        let (p, q) = ([0.5 * a.det_cos(), 0.5 * a.det_sin()], [0.5 * b.det_cos(), 0.5 * b.det_sin()]);
         let chord = [p, [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5], q];
         assert!(side_on_hole_wall([0.0, 0.0], [1.0, 1.0], 0.0, &chord, 0.02));
         assert!(!side_on_hole_wall([0.0, 0.0], [1.0, 1.0], 0.0, &chord, 0.0));

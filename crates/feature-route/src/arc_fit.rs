@@ -10,6 +10,7 @@
 //! kernel's sweep as its path segments.
 
 use solidcraft_math::Vec3Geom;
+use solidcraft_math::det::DetMath;
 use solidcraft_values::Vec3;
 
 /// A piece of a laid route: a line or a circular arc.
@@ -39,7 +40,7 @@ pub enum PathSpan {
 #[must_use]
 pub fn rotate_about(p: Vec3, center: Vec3, k: Vec3, angle: f64) -> Vec3 {
     let v = p - center;
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     center + v * c + k.cross(v) * s + k * (k.dot(v) * (1.0 - c))
 }
 
@@ -130,7 +131,7 @@ pub fn arc_leaving(a: Vec3, t: Vec3, b: Vec3) -> PathSpan {
         .normalized()
         .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
     // The tangent–chord angle, doubled.
-    let angle = 2.0 * off.atan2(ahead);
+    let angle = 2.0 * off.det_atan2(ahead);
     if angle.is_nan() || angle < MIN_ARC_TURN {
         return line;
     }

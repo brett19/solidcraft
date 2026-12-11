@@ -1847,6 +1847,7 @@ fn covered(bounds: Bounds, polygons: &[Polygon], budget: &mut usize) -> Result<b
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solidcraft_math::det::DetMath;
     use solidcraft_engine::geom::MeshGeom as _;
     fn projection(perspective: bool) -> Proj {
         let cam = solidcraft_viewport::Camera {
@@ -2561,7 +2562,7 @@ mod tests {
             .into_iter()
             .map(|step| {
                 let angle = std::f64::consts::TAU * f64::from(step) / 5.0;
-                let (y, x) = angle.sin_cos();
+                let (y, x) = angle.det_sin_cos();
                 Vertex { id: vertex_key(0, Vec3::new(x, -2.0, y)), point: [I::at(x), I::at(y)], world: Vec3::new(x, -2.0, y) }
             })
             .collect();

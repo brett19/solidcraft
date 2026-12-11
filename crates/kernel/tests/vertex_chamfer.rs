@@ -6,6 +6,7 @@
 //! the corner's three edges, as an edge chamfer's face is made in place of its edge.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
+use solidcraft_math::det::DetMath;
 use solidcraft_kernel::history::{Change, FaceOrigin};
 use solidcraft_kernel::{Body, BoolOp, PointClass, boolean, box_solid, chamfer_vertices, extrude};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
@@ -65,7 +66,7 @@ fn unequal_distances_go_along_x_then_y_then_z() {
     close(volume(&b) - volume(&made), d1 * d2 * d3 / 6.0, "removed");
     let faces = chamfer_faces(&made);
     assert_eq!(faces.len(), 1);
-    let area = 0.5 * ((d1 * d2).powi(2) + (d2 * d3).powi(2) + (d3 * d1).powi(2)).sqrt();
+    let area = 0.5 * ((d1 * d2).det_powi(2) + (d2 * d3).det_powi(2) + (d3 * d1).det_powi(2)).sqrt();
     close(made.face_area(faces[0]).unwrap().unwrap(), area, "area");
     // The points the plane passes through: 1 along X, 2 along Y, 3 along Z.
     for p in [v(9.0, 20.0, 30.0), v(10.0, 18.0, 30.0), v(10.0, 20.0, 27.0)] {

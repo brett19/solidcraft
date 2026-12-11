@@ -3,6 +3,7 @@
 //! ([`crate::offset_backend`]). A polyhedron is scx's, built from the corners its planes meet
 //! at (vertices are triple-plane intersections) and each plane's ring of them.
 
+use solidcraft_math::det::DetMath;
 use solidcraft_geom::prelude::*;
 
 use solidcraft_values::Vec3;
@@ -64,7 +65,7 @@ fn combinatorics(hs: &[HalfSpace]) -> Result<(Vec<Vec3>, Vec<(usize, Vec<usize>)
         let w = h.n.cross(u);
         let mut ordered = on.clone();
         ordered.sort_by(|a, b| {
-            let ang = |i: usize| verts.get(i).map(|v| (*v - c).dot(w).atan2((*v - c).dot(u))).unwrap_or(0.0);
+            let ang = |i: usize| verts.get(i).map(|v| (*v - c).dot(w).det_atan2((*v - c).dot(u))).unwrap_or(0.0);
             ang(*a).total_cmp(&ang(*b))
         });
         faces_idx.push((hi, ordered));

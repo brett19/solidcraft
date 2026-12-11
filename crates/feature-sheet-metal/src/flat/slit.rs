@@ -74,7 +74,7 @@ const MIN_HALF_SINE: f64 = 1e-3;
 /// wholly outside the panel the slit still parts the flat flanges by its gap-length end.
 #[must_use]
 pub fn inside_corner_depth(radius: f64, thickness: f64, angle: f64, offset: f64) -> f64 {
-    ((radius + thickness) * (angle / 2.0).tan() + thickness - offset).max(0.0)
+    ((radius + thickness) * (angle / 2.0).det_tan() + thickness - offset).max(0.0)
 }
 
 /// The slit that parts two flanges at an inside corner of a panel (#11903): where two straight

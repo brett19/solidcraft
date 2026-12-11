@@ -1,6 +1,7 @@
 //! The sweeps of profile pieces ([`crate::sweeps`]): analytic volumes, and the history and
 //! construction sources the builders' vocabulary gives each face.
 
+use solidcraft_math::det::DetMath;
 use solidcraft_geom::prelude::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -71,7 +72,7 @@ fn an_extrusion_names_its_caps_and_walls_and_keeps_their_sources() {
         Some(Draft { taper, foot: 0.0, corner: crate::DraftCorner::default() }),
     )
     .unwrap();
-    let r2 = 5.0 + 4.0 * taper.tan();
+    let r2 = 5.0 + 4.0 * taper.det_tan();
     close(volume(&b), PI * 4.0 / 3.0 * (25.0 + r2 * r2 + 5.0 * r2), 1e-3, "drafted disc");
     assert!(origins(&b).iter().filter(|o| o.contains("Profile")).count() >= 1);
 }
@@ -101,7 +102,7 @@ fn an_extrusion_of_one_curve_drawn_in_many_pieces_names_every_piece_on_its_wall(
     let h = TAU / n as f64;
     let at = |i: usize| {
         let t = (i % n) as f64 * h;
-        (Vec2::new(a * t.cos(), b * t.sin()), Vec2::new(-a * t.sin(), b * t.cos()) * (h / 3.0))
+        (Vec2::new(a * t.det_cos(), b * t.det_sin()), Vec2::new(-a * t.det_sin(), b * t.det_cos()) * (h / 3.0))
     };
     let segs = (0..n)
         .map(|i| {
@@ -256,6 +257,66 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
     assert!(o.iter().all(|x| x.contains("Profile")), "no caps round a closed path: {o:?}");
 }
 
+/// #19621: a closed path of tangent arcs that turn both ways, a six-lobed flower round (60, 60)
+/// in z = 0. Six lobes of radius 12 about the points 30 from the centre at 0°, 60°, ..., and six
+/// valleys of radius d - 12 about the points 40 from it at 30°, 90°, ..., where d, the distance
+/// between neighbouring lobe and valley centres, is sqrt(30² + 40² - 2·30·40·cos 30°), so each
+/// valley touches its two lobes. A lobe turns left through 2π - 2α and a valley right through 2β,
+/// with α and β the triangle's angles at the lobe and valley centres. The profile, 8 wide and 25
+/// high, is square to the path and centred on it, and every radius is more than its half-width 4,
+/// so the volume is the area times the path's length (Pappus): 200 · L, with
+/// L = 6 (12 (2π - 2α) + 2 (d - 12) β) = 277.22588372877. The issue measured the closed path
+/// 3e-5 too small (main at 32efab6cf), wherever it started, while the same arcs left open swept
+/// exactly; both starts are held here. The measurement is within 2e-7 on these faces
+/// (the old kernel's `MEASURE_ACCURACY`), hence 1e-6.
+#[test]
+fn a_sweep_round_a_closed_path_of_arcs_that_turn_both_ways_keeps_its_volume() {
+    let centre = Vec3::new(60.0, 60.0, 0.0);
+    let at = |r: f64, deg: f64| centre + Vec3::new(r * deg.to_radians().det_cos(), r * deg.to_radians().det_sin(), 0.0);
+    let d = (2500.0 - 1200.0 * 3.0f64.sqrt()).sqrt();
+    let alpha = ((900.0 + d * d - 1600.0) / (60.0 * d)).det_acos();
+    let beta = ((1600.0 + d * d - 900.0) / (80.0 * d)).det_acos();
+    let length = 6.0 * (12.0 * (TAU - 2.0 * alpha) + 2.0 * (d - 12.0) * beta);
+    close(length, 277.22588372877, 1e-12, "the flower's length");
+    let lobe = |k: usize| at(30.0, 60.0 * k as f64);
+    let valley = |k: usize| at(40.0, 30.0 + 60.0 * k as f64);
+    // Where lobe `k` touches valley `j`: 12 from the lobe's centre towards the valley's.
+    let touch = |k: usize, j: usize| {
+        let (p, q) = (lobe(k), valley(j));
+        p + (q - p) * (12.0 / d)
+    };
+    // A lobe turns left (about +z), a valley right (about -z), each by a positive angle.
+    let arc = |a: Vec3, center: Vec3, axis: Vec3, angle: f64| crate::PathSeg::Arc { a, center, axis, angle };
+    // Lobe k from valley k - 1 to valley k, then valley k to lobe k + 1, round the six lobes.
+    let round_from = |first: usize| -> Vec<crate::PathSeg> {
+        let mut path = Vec::new();
+        for i in 0..6 {
+            let k = (first + i) % 6;
+            path.push(arc(touch(k, (k + 5) % 6), lobe(k), Vec3::Z, TAU - 2.0 * alpha));
+            path.push(arc(touch(k, k), valley(k), -Vec3::Z, 2.0 * beta));
+        }
+        path
+    };
+    let rect = region(Loop2::polygon(&[Vec2::new(-4.0, -12.5), Vec2::new(4.0, -12.5), Vec2::new(4.0, 12.5), Vec2::new(-4.0, 12.5)]));
+    // The profile square to the path at `start`, heading along `along`: x to the left, y up.
+    let swept = |path: &[crate::PathSeg], start: Vec3, along: Vec3| {
+        let plane = Plane { origin: start, x: Vec3::Z.cross(along), y: Vec3::Z };
+        volume(&sweeps::sweep(&plane, &pieces_of(&rect), path, false).unwrap())
+    };
+    // Starting where lobe 0 meets valley 5 (lobe 0 whole), heading along the lobe there.
+    let from_a_join = round_from(0);
+    let start = touch(0, 5);
+    let along = Vec3::Z.cross(start - lobe(0)).normalized().unwrap();
+    close(swept(&from_a_join, start, along), 200.0 * length, 1e-6, "closed flower, starting at a join");
+    // Starting half way round lobe 0, at its outermost point (102, 60), heading +y: lobe 0 is
+    // split there, its second half first and its first half last (13 arcs).
+    let mid = at(42.0, 0.0);
+    let mut from_mid = vec![arc(mid, lobe(0), Vec3::Z, PI - alpha)];
+    from_mid.extend(round_from(0).into_iter().skip(1));
+    from_mid.push(arc(touch(0, 5), lobe(0), Vec3::Z, PI - alpha));
+    close(swept(&from_mid, mid, Vec3::Y), 200.0 * length, 1e-6, "closed flower, starting mid-lobe");
+}
+
 #[test]
 fn a_loft_through_holed_sections_keeps_the_hole_and_names_its_walls() {
     let ring = |z: f64| {
@@ -300,10 +361,10 @@ fn a_loft_to_a_point_with_a_tangent_tip_is_a_dome() {
     want.sort();
     assert_eq!(origins(&b), want);
     for t in [0.2, FRAC_PI_2 / 2.0, 1.5, FRAC_PI_2 - 1e-3] {
-        let at = Vec3::new(3.0 * t.cos(), -10.0 * t.cos(), 15.0 * t.sin());
+        let at = Vec3::new(3.0 * t.det_cos(), -10.0 * t.det_cos(), 15.0 * t.det_sin());
         let got = (0..b.face_count()).find_map(|f| b.face_normal_at(f, at).ok().flatten()).unwrap_or_else(|| panic!("no face at t = {t}"));
-        let len = (15.0 * t.cos()).hypot(10.0 * t.sin());
-        let want = Vec3::new(0.0, -15.0 * t.cos() / len, 10.0 * t.sin() / len);
+        let len = (15.0 * t.det_cos()).det_hypot(10.0 * t.det_sin());
+        let want = Vec3::new(0.0, -15.0 * t.det_cos() / len, 10.0 * t.det_sin() / len);
         assert!((got - want).len() < 1e-9, "normal at t = {t}: {got:?} vs {want:?}");
     }
     // Below the base and off its centre: the same volume, the base's area times 2/3 of the height.
@@ -332,7 +393,7 @@ fn a_drafted_extrusion_stands_on_a_straight_foot() {
         Some(Draft { taper, foot: 1.0, corner: crate::DraftCorner::default() }),
     )
     .unwrap();
-    let (a1, s2) = (100.0, 10.0 + 2.0 * 10.0 * taper.tan());
+    let (a1, s2) = (100.0, 10.0 + 2.0 * 10.0 * taper.det_tan());
     let a2 = s2 * s2;
     close(volume(&b), 100.0 + 9.0 / 3.0 * (a1 + a2 + (a1 * a2).sqrt()), 1e-9, "footed draft");
     let o = origins(&b);
@@ -354,7 +415,7 @@ fn a_drafted_extrusion_with_a_hole_names_each_side_on_its_foot_and_its_slope() {
     let taper = 3f64.to_radians();
     let b = crate::extrude_tapered_between(&Plane::XY, &r, 0.0, 10.0, 2.0, 1.0, taper, crate::DraftCorner::default()).unwrap();
     let frustum = |s1: f64, s2: f64| 8.0 / 3.0 * (s1 * s1 + s2 * s2 + s1 * s2);
-    let grow = 2.0 * 10.0 * taper.tan();
+    let grow = 2.0 * 10.0 * taper.det_tan();
     close(volume(&b), (400.0 - 36.0) * 2.0 + frustum(20.0, 20.0 + grow) - frustum(6.0, 6.0 - grow), 1e-9, "drafted ring");
     let o = origins(&b);
     assert!(o.contains(&cap(false)) && o.contains(&cap(true)), "{o:?}");
@@ -433,6 +494,26 @@ fn a_profile_off_the_path_in_a_plane_holding_its_direction_still_sweeps() {
     close(volume(&sweeps::sweep(&yz, &pieces_of(&near), &round, false).unwrap()), 8.008 * PI, 1e-3, "near ring");
 }
 
+/// A profile off the path but in the path's own plane (a square in XZ beside a circle in XZ, and
+/// one beside a straight line in XZ) stays in that plane at every station and sweeps no volume:
+/// the refusal says so, where SMLib failed with a bare status (#29057). Its plane holding the
+/// direction at the start alone is no reason (the profile off the path above still sweeps).
+#[test]
+#[ignore = "scx gap: the scx adapter does not word this refusal (main's \"the profile lies in the path's own plane\", #29057, was in the solidcore adapter's sweep)"]
+fn a_profile_off_the_path_in_the_paths_own_plane_is_refused() {
+    let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+    let square = region(Loop2::polygon(&[Vec2::new(50.0, -4.0), Vec2::new(58.0, -4.0), Vec2::new(58.0, 4.0), Vec2::new(50.0, 4.0)]));
+    let a = Vec3::new(30.0, 0.0, 0.0);
+    let flat = [
+        crate::PathSeg::Arc { a, center: Vec3::ZERO, axis: Vec3::Y, angle: PI },
+        crate::PathSeg::Arc { a: -a, center: Vec3::ZERO, axis: Vec3::Y, angle: PI },
+    ];
+    let in_plane = |e: crate::KernelError| assert!(e.to_string().contains("the profile lies in the path's own plane"), "{e}");
+    in_plane(sweeps::sweep(&xz, &pieces_of(&square), &flat, false).unwrap_err());
+    let line = [crate::PathSeg::Line { a: Vec3::ZERO, b: Vec3::new(0.0, 0.0, 40.0) }];
+    in_plane(sweeps::sweep(&xz, &pieces_of(&square), &line, false).unwrap_err());
+}
+
 #[test]
 fn a_sweep_follows_a_free_form_path_as_a_curve() {
     // A 4 x 4 square along a planar S-shaped cubic Bézier (curvature radius above 20): V = A L.
@@ -459,7 +540,7 @@ fn z_cylinders(b: &Body, r: f64) -> usize {
     (0..b.face_count())
         .filter(|&f| match crate::face_surface(b, f) {
             Some(crate::FaceSurface::Cylinder { origin, axis, radius }) => {
-                (radius - r).abs() <= 1e-9 && axis.cross(Vec3::Z).len() <= 1e-12 && origin.x.hypot(origin.y) <= 1e-9
+                (radius - r).abs() <= 1e-9 && axis.cross(Vec3::Z).len() <= 1e-12 && origin.x.det_hypot(origin.y) <= 1e-9
             }
             _ => false,
         })
@@ -491,8 +572,9 @@ fn a_twisted_sweep_builds_circles_about_its_path_as_exact_cylinders() {
     // A hexagon (circumradius 2.5, across flats 4.33, clear of the extruded tube's r 2) with the
     // same bore, twisted 30 degrees: the hexagon's walls are skinned, the bore cut as the exact
     // cylinder and named by its circle. The join is A + B less A's ring over 1.25.
-    let hex =
-        Loop2::polygon(&(0..6).map(|i| Vec2::new(2.5 * (f64::from(i) * PI / 3.0).cos(), 2.5 * (f64::from(i) * PI / 3.0).sin())).collect::<Vec<_>>());
+    let hex = Loop2::polygon(
+        &(0..6).map(|i| Vec2::new(2.5 * (f64::from(i) * PI / 3.0).det_cos(), 2.5 * (f64::from(i) * PI / 3.0).det_sin())).collect::<Vec<_>>(),
+    );
     let hexed = Region2 { outer: hex, holes: vec![Loop2::circle(Vec2::ZERO, 1.5)] };
     let ctl = crate::SweepControl { twist: 30f64.to_radians(), ..Default::default() };
     let b = crate::sweep_with(&Plane::XY, &hexed, &up, &ctl).unwrap();
@@ -525,7 +607,7 @@ fn a_sweep_follows_the_whole_path_from_a_profile_drawn_part_way_along_it() {
     let mid_arc = {
         let (c, k, a) = (Vec3::new(-15.0, 15.0, 0.0), -Vec3::Z, PI / 4.0);
         let pl = at(15.0);
-        let turn = |v: Vec3| v * a.cos() + k.cross(v) * a.sin() + k * (k.dot(v) * (1.0 - a.cos()));
+        let turn = |v: Vec3| v * a.det_cos() + k.cross(v) * a.det_sin() + k * (k.dot(v) * (1.0 - a.det_cos()));
         Plane { origin: c + turn(pl.origin - c), x: turn(pl.x), y: turn(pl.y) }
     };
     let want = sweeps::sweep(&at(-15.0), &tri, &path, false).unwrap();
@@ -651,7 +733,7 @@ fn an_extrusion_of_a_cubic_whose_control_points_fold_back_passes_the_check() {
 /// y = c a u (1 - u²) with a = tan(edge / 2), from u = 1 round to u = -1, in `n` cubic pieces
 /// which hold that cubic exactly; its area is 8 a c² / 15.
 fn wedge_section(c: f64, edge: f64, n: usize) -> (Loop2, f64) {
-    let a = (edge / 2.0).tan();
+    let a = (edge / 2.0).det_tan();
     let at = |i: usize| {
         let u = 1.0 - 2.0 * i as f64 / n as f64;
         (Vec2::new(c * u * u, c * a * u * (1.0 - u * u)), Vec2::new(2.0 * c * u, c * a * (1.0 - 3.0 * u * u)) * (-2.0 / n as f64 / 3.0))
@@ -845,7 +927,7 @@ fn fast_cylinder_matches_extrude_geometry_seam_and_roles() {
         assert!(cm.bbox.min.dist(em.bbox.min) < 1e-6 && cm.bbox.max.dist(em.bbox.max) < 1e-6, "{name}: bbox {:?} vs {:?}", cm.bbox, em.bbox);
 
         // Seam direction lies at SEAM_ANGLE in `plane` on both the cylindrical surface and its vertices.
-        let seam_dir = plane.x * crate::build::SEAM_ANGLE.cos() + plane.y * crate::build::SEAM_ANGLE.sin();
+        let seam_dir = plane.x * crate::build::SEAM_ANGLE.det_cos() + plane.y * crate::build::SEAM_ANGLE.det_sin();
         let cyl_faces: Vec<_> = (0..cyl.face_count())
             .filter_map(|i| match surface_of(&cyl, i) {
                 Surface::Cylinder(c) => Some((*c.frame(), c.radius().mm())),
@@ -1110,7 +1192,7 @@ fn closed_path_with_arcs_and_corners_and_out_of_plane_profile_keeps_whole_body()
     // Exact analytic volume by Pappus:
     // trapezoid h(u) = 0.5 + u over u in [0, 6.5] => A = 24.375, I_1 = integral u*h(u) du = 102.1041666667.
     let area = 24.375;
-    let first_moment = 0.25 * 6.5_f64.powi(2) + 6.5_f64.powi(3) / 3.0;
+    let first_moment = 0.25 * 6.5_f64.det_powi(2) + 6.5_f64.det_powi(3) / 3.0;
     let straight_len = 165.0 + 330.0 + 306.5 + 339.0 + 141.5;
     let want_vol = area * straight_len + PI * (4.5 * area + first_moment) + 4.0 * first_moment;
 
@@ -1259,6 +1341,130 @@ fn a_loft_from_a_spline_circle_to_a_spline_ellipse_is_one_smooth_face_from_any_s
     let chains: Vec<(Plane, Vec<Seg2>)> = sections.iter().map(|(p, r)| (*p, r.outer.segs.clone())).collect();
     let joins: Vec<Vec<bool>> = chains.iter().map(|(_, c)| vec![true; c.len()]).collect();
     assert_eq!(crate::loft_sheet_with_rails_joined(&chains, &joins, &[], crate::RailFit::Scale).unwrap().face_count(), 1);
+}
+
+/// T-4813's first section: a closed fit point spline of 8 points, a blob with one dent.
+const BLOB: [[f64; 2]; 8] =
+    [[178.0, 89.0], [178.0, -5.0], [324.0, -18.0], [404.0, 53.0], [328.0, 62.0], [363.0, 137.0], [280.0, 160.0], [188.0, 118.0]];
+
+/// T-4813's second section: a closed fit point spline of 25 points, folded deeply in and out.
+const FOLDED: [[f64; 2]; 25] = [
+    [244.0, 236.0],
+    [172.0, 168.0],
+    [230.0, 76.0],
+    [186.0, 14.0],
+    [156.0, -44.0],
+    [264.0, -112.0],
+    [426.0, -62.0],
+    [464.0, 28.0],
+    [394.0, 44.0],
+    [354.0, 28.0],
+    [324.0, 44.0],
+    [390.0, 72.0],
+    [438.0, 96.0],
+    [468.0, 158.0],
+    [426.0, 214.0],
+    [386.0, 206.0],
+    [386.0, 164.0],
+    [364.0, 108.0],
+    [332.0, 108.0],
+    [326.0, 172.0],
+    [356.0, 226.0],
+    [356.0, 274.0],
+    [294.0, 258.0],
+    [264.0, 244.0],
+    [250.0, 232.0],
+];
+
+/// A closed fit point spline through `points` on the plane z = `z` (x and y its axes), as a
+/// region.
+fn xy_spline_section(z: f64, points: &[[f64; 2]]) -> (Plane, Region2) {
+    let pts: Vec<Vec2> = points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+    let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::X, y: Vec3::Y };
+    (plane, region(Loop2 { segs: crate::loft_rails_tests::fit_cubics(&pts, true) }))
+}
+
+/// How many times the closed polygon `p` crosses itself (pairs of its edges that cross properly).
+fn self_crossings(p: &[Vec2]) -> usize {
+    let n = p.len();
+    let o = |a: Vec2, b: Vec2, c: Vec2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut count = 0;
+    for i in 0..n {
+        for j in i + 2..n {
+            if (j + 1) % n == i {
+                continue;
+            }
+            let (a, b, c, d) = (p[i], p[(i + 1) % n], p[j], p[(j + 1) % n]);
+            if o(c, d, a) * o(c, d, b) < 0.0 && o(a, b, c) * o(a, b, d) < 0.0 {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// T-4813: a loft from a blob (one closed fit point spline of 8 points) to an outline folded deeply
+/// in and out (one of 25 points), 250 mm above it, built a side wall that passed through itself:
+/// the folded section started at its point nearest the blob's start, and from there the two
+/// pair points where their outlines run opposite ways (the walls' normal vanishes there and turns
+/// over), so the wall's sections between 60 and 100 mm up crossed themselves. The folded section
+/// now starts where the walls turn least, and they fold nowhere: every section of the side wall
+/// across the loft is a simple loop (the wall is ruled, so its section at height `250 u` is the
+/// wall's line `u` across, sampled at 1500 points round).
+#[test]
+fn a_loft_from_a_blob_to_a_folded_outline_does_not_pass_through_itself() {
+    use scx_nurbs_surface::ParamAxis;
+    let sections = [xy_spline_section(0.0, &BLOB), xy_spline_section(250.0, &FOLDED)];
+    let b = crate::loft_regions_joined(&sections, &all_joined(&sections)).unwrap();
+    assert_eq!(b.face_count(), 3, "one side face and the caps");
+    assert!(b.validity().is_empty(), "{:?}", b.validity());
+    let brep = b.scx().unwrap();
+    let side = brep.faces().map(|f| f.surface()).find(|s| !matches!(s, scx_surface::Surface::Plane(_))).unwrap();
+    let scx_surface::Surface::Nurbs(n) = side else { panic!("a side wall that is not a spline: {side:?}") };
+    // The direction across the loft: degree 1 with two control points (knots [a, a, b, b]).
+    let ruled = |axis: ParamAxis| n.degree(axis) == 1 && n.knots(axis).len() == 4;
+    let across_u = ruled(ParamAxis::U);
+    assert!(across_u || ruled(ParamAxis::V), "the side wall is ruled from the first section to the second");
+    let d = n.domain();
+    let ((a0, a1), (r0, r1)) = if across_u { ((d.x_min(), d.x_max()), (d.y_min(), d.y_max())) } else { ((d.y_min(), d.y_max()), (d.x_min(), d.x_max())) };
+    let at = |across: f64, round: f64| {
+        let (u, v) = if across_u { (across, round) } else { (round, across) };
+        crate::loft_shape::sp(side.point(scx_num::vector2d::Point2::new(u, v)))
+    };
+    for k in 1..50 {
+        let u = f64::from(k) / 50.0;
+        let ring: Vec<Vec2> = (0..1500)
+            .map(|j| {
+                let p = at(a0 + (a1 - a0) * u, r0 + (r1 - r0) * f64::from(j) / 1500.0);
+                Vec2::new(p.x, p.y)
+            })
+            .collect();
+        assert_eq!(self_crossings(&ring), 0, "the side wall's section {:.1} mm up crosses itself", 250.0 * u);
+    }
+}
+
+/// A circle (a closed fit point spline of 24 points, radius 100) lofted 100 mm up to an outline
+/// with a slot that spirals 1¼ turns into it: going in along the slot the outline turns back by
+/// 450°, which a circle's steady turn cannot follow within half a turn wherever it starts (the
+/// circle's tangent would have to stay within 180° of both ends of that 450° swing), so the
+/// walls fold through themselves for every pairing. The loft is refused, saying so.
+#[test]
+#[ignore = "scx gap: scx's loft does not refuse walls that fold through themselves for every start (main's \"would fold through themselves between sections 1 and 2\")"]
+fn a_loft_whose_walls_fold_for_every_start_is_refused() {
+    let circle: Vec<[f64; 2]> = (0..24).map(|k| f64::from(k) * TAU / 24.0).map(|a| [100.0 * a.det_cos(), 100.0 * a.det_sin()]).collect();
+    // The outline: an arc from 40° to 320°, then into the slot along its outer wall and back out
+    // along its inner one, 7 mm either side of a centre line from radius 80 at 0° to radius 25
+    // at -450°.
+    let mut spiral: Vec<[f64; 2]> = (4..=32).map(|k| f64::from(k * 10).to_radians()).map(|a| [100.0 * a.det_cos(), 100.0 * a.det_sin()]).collect();
+    let wall = |s: f64, side: f64| {
+        let (r, a) = (80.0 - 55.0 * s + side, (360.0 - 450.0 * s).to_radians());
+        [r * a.det_cos(), r * a.det_sin()]
+    };
+    spiral.extend((0..=46).map(|i| wall(f64::from(i) / 46.0, 7.0)));
+    spiral.extend((0..=46).rev().map(|i| wall(f64::from(i) / 46.0, -7.0)));
+    let sections = [xy_spline_section(0.0, &circle), xy_spline_section(100.0, &spiral)];
+    let e = crate::loft_regions_joined(&sections, &all_joined(&sections)).unwrap_err().to_string();
+    assert!(e.contains("would fold through themselves between sections 1 and 2"), "{e}");
 }
 
 /// A square against a closed spline ellipse: the square's corners cut the ellipse's one run where
@@ -1422,7 +1628,7 @@ fn a_cut_swept_back_onto_its_start_cuts_the_whole_curve() {
     let whole = 24.0 * FRAC_PI_2 * ((1.25 * 1.25 - 1.08 * 1.08) + (1.14 * 1.14 - 0.97 * 0.97));
     let taken = |r: f64| {
         let (a, c) = (r - 0.17, r - 0.3);
-        PI * 0.7 / 0.3 * ((r.powi(3) - a.powi(3)) / 3.0 - c * (r * r - a * a) / 2.0)
+        PI * 0.7 / 0.3 * ((r.det_powi(3) - a.det_powi(3)) / 3.0 - c * (r * r - a * a) / 2.0)
     };
     let want = whole - taken(1.25) - taken(1.14);
     assert!((want - 27.854492662).abs() < 1e-8, "the closed form of the issue: {want}");

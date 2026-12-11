@@ -181,6 +181,7 @@ pub fn joined(runs: &[[[f64; 3]; 2]], tol: f64) -> Vec<Vec<(usize, bool)>> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use solidcraft_math::det;
 
     #[test]
     fn runs_meeting_end_to_end_join_in_order_whichever_way_each_points() {
@@ -230,13 +231,13 @@ mod tests {
         let base = [x, y];
         for degrees in [90.0_f64, 60.0, 120.0] {
             let half = (degrees / 2.0).to_radians();
-            let air = [0.0, -f64::cos(half), f64::sin(half)];
+            let air = [0.0, -det::cos(half), det::sin(half)];
             // the rising face: along the run, and up from it at α to the base
-            let rising = Some([x, [0.0, -f64::cos(2.0 * half), f64::sin(2.0 * half)]]);
+            let rising = Some([x, [0.0, -det::cos(2.0 * half), det::sin(2.0 * half)]]);
             for gap in [0.0, 0.5, -4.0] {
                 let d = corner_standoff(air, base, rising, [gap, gap], 5.0).unwrap();
                 // off the rising face: the rise along air; off the face: the run's gap and the rise
-                let rise = d * f64::sin(half);
+                let rise = d * det::sin(half);
                 close(rise, 5.0 + (-gap).max(0.0));
                 assert!(gap + rise >= 5.0 - 1e-9, "{degrees}° gap {gap}: {d}");
             }

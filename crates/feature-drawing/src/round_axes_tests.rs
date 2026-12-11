@@ -4,6 +4,7 @@
 //! circle's semi-axes from its frame, its inside points at the quarters of its interval or, when it
 //! is held on a NURBS form, that form's control points. The bodies and expectations are main's.
 use super::*;
+use solidcraft_math::det::DetMath;
 
 const L: f64 = 80.0;
 const R: f64 = 10.0;
@@ -78,7 +79,7 @@ impl RoundBody for Brep {
                 let inside = match &e.nurbs {
                     Some(points) => points.iter().map(|p| Vec3::from(*p)).collect(),
                     None if t0.is_finite() && t1.is_finite() => {
-                        (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| c + x * t.cos() + y * t.sin()).collect()
+                        (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| c + x * t.det_cos() + y * t.det_sin()).collect()
                     }
                     None => Vec::new(),
                 };
@@ -99,7 +100,7 @@ fn edge(curve: Curve, interval: [f64; 2], vertices: [u32; 2]) -> Edge {
 fn add_round(b: &mut Brep, x0: f64, x1: f64, r: f64, sweep: f64) {
     let v = b.vertices.len() as u32;
     let e = b.edges.len() as u32;
-    let at = |x: f64, t: f64| [x, r * t.cos(), r * t.sin()];
+    let at = |x: f64, t: f64| [x, r * t.det_cos(), r * t.det_sin()];
     let whole = sweep >= TAU;
     b.vertices.extend([at(x0, 0.0), at(x0, sweep), at(x1, 0.0), at(x1, sweep)]);
     let rim = |x: f64| Curve::Circle { frame: frame([x, 0.0, 0.0]), radius: r };
@@ -185,7 +186,7 @@ fn coaxial_faces_share_one_axis() {
 #[test]
 fn a_rim_on_its_nurbs_form_is_read_by_its_control_points() {
     let mut b = round(1.5 * PI);
-    let points = (0..=6).map(|k| f64::from(k) * 0.25 * PI).map(|t| [0.0, R * t.cos(), R * t.sin()]).collect();
+    let points = (0..=6).map(|k| f64::from(k) * 0.25 * PI).map(|t| [0.0, R * t.det_cos(), R * t.det_sin()]).collect();
     if let Some(e) = b.edges.get_mut(0) {
         e.nurbs = Some(points);
         e.interval = [f64::NAN, f64::NAN];

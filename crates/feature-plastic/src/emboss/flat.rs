@@ -25,7 +25,7 @@ pub(super) struct Axes {
 impl Axes {
     /// The direction from the axis at angle `theta`, and the direction round the wall there.
     fn at(&self, theta: f64) -> (Vec3, Vec3) {
-        let (s, c) = theta.sin_cos();
+        let (s, c) = theta.det_sin_cos();
         (self.radial * c + self.tangent * s, self.tangent * c - self.radial * s)
     }
 }

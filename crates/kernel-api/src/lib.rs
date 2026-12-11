@@ -21,6 +21,7 @@ pub mod curves;
 pub mod developables;
 pub mod dxf;
 pub mod exchange;
+pub mod face_debug;
 pub mod faces;
 pub mod foot_blend;
 pub mod handover;

@@ -1,6 +1,7 @@
 //! #871: a fillet that opened holes in the model must be refused, not accepted.
 
 use solidcraft_values::Vec3;
+use solidcraft_math::det::DetMath;
 
 use crate::{Body, BoolOp, box_solid, cylinder, ops::boolean};
 
@@ -150,7 +151,7 @@ fn a_small_round_on_a_large_thin_ring_is_not_refused_as_crossed() {
     use std::f64::consts::{FRAC_PI_2, PI};
     let (r, rho) = (0.5f64, 0.05f64);
     let c = ((r - rho) * (r - rho) - rho * rho).sqrt();
-    let theta = (rho / c).atan();
+    let theta = (rho / c).det_atan();
     let s = r * r * theta / 2.0 - c * rho / 2.0 - rho * rho * (FRAC_PI_2 + theta) / 2.0;
     let a = PI * PI * r * r - 2.0 * PI * s;
     let small = crate::measure(&notched_half_ring_rounded(100.0)).unwrap().volume;

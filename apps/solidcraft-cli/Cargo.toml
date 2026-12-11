@@ -50,6 +50,8 @@ kernel-stub = []
 # The kernel rig reads faces' scx surfaces (kernel_cases.rs).
 scx-surface = { workspace = true }
 scx-nurbs-surface = { workspace = true }
+# det: the transcendental functions, the same bits on every platform (#13866).
+solidcraft-math = { workspace = true }
 solidcraft-viewport-gpu = { workspace = true }
 solidcraft-viewport = { workspace = true }
 solidcraft-engine = { workspace = true }

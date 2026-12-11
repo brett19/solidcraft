@@ -71,7 +71,7 @@ fn morph_surface(s: &mut Session, p: &Value) -> Result<Value> {
             if solidcraft_kernel::services::morph::direction(scx_num::vector3d::Vec3::new(d.x, d.y, d.z)).is_none() {
                 return Err(bad(cmd, "`direction` must be a non-zero finite vector"));
             }
-            MorphProjection::Direction { dir: [d.x, d.y, d.z] }
+            MorphProjection::Direction { dir: d.into() }
         }
         Some(other) => return Err(bad(cmd, format!("unknown `projection` `{other}` (expected `normal` or `direction`)"))),
     };

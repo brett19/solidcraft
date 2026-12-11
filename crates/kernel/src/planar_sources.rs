@@ -501,6 +501,7 @@ impl Body {
 mod tests {
     use super::*;
     use crate::{box_solid, fillet, shell, transform_matrix};
+    use solidcraft_math::det::DetMath;
 
     /// The ends of each edge of face `i` of `b`, in its loops' order.
     fn face_edges(b: &Body, i: usize) -> Vec<(Vec3, Vec3)> {
@@ -741,7 +742,8 @@ mod tests {
             // rounds at 6 − t, open at the top: exact (the kernel's volume, to 1e-8; the rounds
             // are its surfaces).
             let expected = (width * 60. - (4. - std::f64::consts::PI) * 36.) * 30.
-                - ((width - 2. * thickness) * (60. - 2. * thickness) - (4. - std::f64::consts::PI) * (6. - thickness).powi(2)) * (30. - thickness);
+                - ((width - 2. * thickness) * (60. - 2. * thickness) - (4. - std::f64::consts::PI) * (6. - thickness).det_powi(2))
+                    * (30. - thickness);
             let v = crate::measure(&cup).unwrap().volume;
             assert!((v - expected).abs() < 1e-6 * expected, "{v} vs {expected}");
             let imported = crate::step_import(&crate::step_export(&[&cup], "regularized rounded shell").unwrap()).unwrap();

@@ -9,6 +9,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use solidcraft_kernel::query::Query;
 use solidcraft_kernel::{Body, extrude};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_math::det::DetMath;
 
 use super::{Report, analyse};
 
@@ -91,7 +92,7 @@ fn a_convex_a_sideways_or_a_closed_wall_is_no_round() {
 /// from the +x axis counter-clockwise: the two walls of the wedge meet along the z axis in an
 /// inside corner (none at 180°, where they are one plane).
 fn wedge(degrees: f64) -> Body {
-    let (s, c) = degrees.to_radians().sin_cos();
+    let (s, c) = degrees.to_radians().det_sin_cos();
     let mut points = vec![p(0.0, 0.0), p(20.0 * c, 20.0 * s)];
     for (corner, angle) in [(p(-20.0, 20.0), 135.0), (p(-20.0, -20.0), 225.0), (p(20.0, -20.0), 315.0)] {
         if angle > degrees {
@@ -403,7 +404,7 @@ mod slabs {
         let diagonal = Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0);
         for delta in [0.0_f64, 1e-5, 4.0e-5, 4.4e-5, 4.47e-5, 4.48e-5, 4.5e-5, 5.0e-5, 1e-4, 1e-3] {
             for lean in [Vec3::X, Vec3::Y, diagonal] {
-                let body = wedge(lean, [0.0, 1.0], [-delta.sin(), -delta.cos()]);
+                let body = wedge(lean, [0.0, 1.0], [-delta.det_sin(), -delta.det_cos()]);
                 let out = walls_of(&body, 0.008);
                 if delta <= 4.0e-5 {
                     assert_eq!(out.walls, 1, "delta {delta} lean {lean:?}");

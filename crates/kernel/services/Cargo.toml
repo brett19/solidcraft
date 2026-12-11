@@ -18,5 +18,6 @@ scx-brep = { workspace = true }
 scx-forms = { workspace = true }
 scx-mesh = { workspace = true }
 scx-num = { workspace = true }
+scx-nurbs = { workspace = true }
 scx-nurbs-surface = { workspace = true }
 solidcraft-values = { workspace = true }

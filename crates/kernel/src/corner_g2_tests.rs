@@ -1,4 +1,5 @@
 use scx_surface::Surface;
+use solidcraft_math::det::DetMath;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::Vec3;
 
@@ -404,7 +405,7 @@ fn curvature_rounds_meet_at_a_g2_corner() {
     assert!(own_n > 0 && own_clear <= CURVATURE_SHARE / 5.0, "the kernel's own corner: {own_clear} over {own_n} stations");
     // Both differ only within the setback cube (side 1.5 r = 7.5) at the corner.
     let (a, b) = (measure(&g2).unwrap().volume, measure(&own_corner).unwrap().volume);
-    assert!((a - b).abs() < 7.5f64.powi(3), "{a} vs {b}");
+    assert!((a - b).abs() < 7.5f64.det_powi(3), "{a} vs {b}");
 }
 
 /// fillets/every-box-corner-three-edges-r3-curvature-setback-3-5 (tangency-labs/solidcraft#13913):

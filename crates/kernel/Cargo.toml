@@ -59,6 +59,8 @@ serde_with = { workspace = true }
 solidcraft-kernel-services = { workspace = true }
 solidcraft-values = { workspace = true }
 solidcraft-geom = { workspace = true }
+# Deterministic maths (DetMath), forwarding to scx_num::fmath.
+solidcraft-math = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 solidcraft-profile = { workspace = true }
 serde = { workspace = true }

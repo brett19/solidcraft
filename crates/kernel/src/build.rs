@@ -1,6 +1,7 @@
 //! Building bodies: extrude and revolve planar regions, primitives, lofts and sweeps, each
 //! through [`crate::sweeps`]; a profile face as an scx sheet ([`planar_face_record`]).
 
+use solidcraft_math::det::DetMath;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
@@ -774,7 +775,7 @@ fn offset_curve(s: &Seg2, a: Vec2, b: Vec2, d: f64) -> Option<Seg2> {
                 *dst = *src;
             }
             // The middle weighs the inner points by binomials summing to 2^k − 2.
-            let shift = middle(&Seg2::Bezier { n, p: all })? * (2f64.powi(k as i32) / (2f64.powi(k as i32) - 2.0));
+            let shift = middle(&Seg2::Bezier { n, p: all })? * (2f64.det_powi(k as i32) / (2f64.det_powi(k as i32) - 2.0));
             for point in q.iter_mut().take(k).skip(1) {
                 *point += shift;
             }
@@ -1081,7 +1082,7 @@ fn drafted_extrusion(plane: &Plane, region: &Region2, from: f64, to: f64, foot: 
         if at == 0.0 || taper == 0.0 {
             return Ok(ccw);
         }
-        let segs: Option<Vec<Seg2>> = offset_loop(&ccw.lp, at * taper.tan())?.into_iter().collect();
+        let segs: Option<Vec<Seg2>> = offset_loop(&ccw.lp, at * taper.det_tan())?.into_iter().collect();
         let segs = segs.ok_or_else(|| crate::sweeps::refuse("draft extrusion that starts before its profile where the taper closes a side"))?;
         Ok(NumberedLoop { lp: Loop2 { segs }, from: ccw.from })
     };
@@ -1102,7 +1103,7 @@ fn drafted_extrusion(plane: &Plane, region: &Region2, from: f64, to: f64, foot: 
         if at == 0.0 || taper == 0.0 {
             return Ok(ccw);
         }
-        let segs: Vec<Seg2> = offset_loop(&ccw.lp, at * taper.tan())?.into_iter().flatten().collect();
+        let segs: Vec<Seg2> = offset_loop(&ccw.lp, at * taper.det_tan())?.into_iter().flatten().collect();
         Ok(NumberedLoop { lp: Loop2 { segs }, from: ccw.from })
     };
     // The sections where the walls are farthest moved, the two ends: each hole stays inside the
@@ -1855,6 +1856,34 @@ pub fn level_on_plane(sketch: &Plane, point: Vec3, plane: &Plane) -> Result<f64>
     let (across, m) = meeting(n, plane)?;
     let level = (point - sketch.origin).dot(n) + (plane.origin - point).dot(m) / across * n.dot(n);
     if level.is_finite() { Ok(level) } else { Err(KernelError::Invalid("a level that is not finite".into())) }
+}
+
+/// How far off a plane a turn's axis may lie and the plane still hold it ([`half_planes_about`]):
+/// the axis within this angle (radians) of the plane, its origin within this distance (mm) of it.
+/// A sketch line or a placement from a solve is only as exact as the solve: SolidCraft's sketch
+/// solver accepts a solution with residuals up to 1e-6 mm, so an axis it holds on a plane can lie
+/// that far off it.
+pub const HOLDS_AXIS: f64 = 1e-6;
+
+/// A point on each half of `plane` either side of the axis through `origin` along `axis`: where a
+/// revolve To the plane can end, one unit off the axis square to it in the plane
+/// (`origin ± m̂ × â`, `m` the plane's normal `x × y`). Which it reaches first is the caller's to
+/// choose, by the turn's own direction. Refused for an axis or a plane with no direction (not
+/// finite, or not longer than 1e-12) and for a plane that does not hold the axis (the axis more
+/// than [`HOLDS_AXIS`] radians off the plane, or `origin` more than [`HOLDS_AXIS`] from it).
+pub fn half_planes_about(origin: Vec3, axis: Vec3, plane: &Plane) -> Result<[Vec3; 2]> {
+    let unit = |v: Vec3| {
+        let len = v.dot(v).sqrt();
+        (v.is_finite() && len.is_finite() && len > 1e-12).then(|| v * (1.0 / len))
+    };
+    let (Some(a), Some(m)) = (unit(axis), unit(plane.x.cross(plane.y))) else {
+        return Err(KernelError::Invalid("an axis or a plane with no direction".into()));
+    };
+    if !(origin.is_finite() && a.dot(m).abs() <= HOLDS_AXIS && (origin - plane.origin).dot(m).abs() <= HOLDS_AXIS) {
+        return Err(KernelError::Invalid("the plane does not hold the axis".into()));
+    }
+    let across = m.cross(a);
+    Ok([origin + across, origin - across])
 }
 
 /// The least and the most level of `plane` above `sketch` over the profiles' outer loops.

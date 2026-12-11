@@ -20,6 +20,8 @@ pub use scx_forms::subdivision as form_subdivision;
 pub use scx_forms::view_queries as forms_view_queries;
 /// What a forms service refuses (scx-forms).
 pub use scx_forms::FormsError;
+/// The Forms fits that hold boundary tangents (the shared tangent plane at a star point).
+pub mod form_fit;
 /// Display levels of detail for triangle meshes (scx-mesh `levels`).
 pub mod mesh_levels;
 /// Ordered banded and block solves (scx-num).
