@@ -123,6 +123,15 @@ Each entry says:
   - SolidCraft tests that expect a dropped or removed edge list change when PF2798 lands.
 - **Status:** decided; the test change is pending.
 
+### 23. A loft fits all its spline sections on one shared parameter list
+- **Before:** each section spline was fitted to its own points with its own chord-length parameters. The loft then had to give every section the same knots, so it took the union of them all. The aircraft fuselage (28 sections × 120 points) got about 3,281 u knots, which every later step walks: Booleans, meshing, checks and saves.
+- **Now:** a loft fits all its spline sections on one shared parameter list (for example, the mean of their chord fractions), so their knots coincide. Each section still passes exactly through every drawn point; only its shape between points changes slightly. The skin's u knots drop from about 3,281 to about 120.
+- **Applies to all lofts,** existing designs included. They rebuild with the new fit, with no legacy option.
+- **Decided:** Brett, 2026-12-10: "The main product is still developmental. If the new option is the best option, we should just use that for all lofts."
+- **Why:** far fewer knot spans make every operation on a lofted body faster; on the aircraft design, the fairing join, the touch-check meshing and the save mesh. The shape still holds every drawn point.
+- **Tracking:** scx found the cause (the loft's knot union). PF2889 fixes the C0 triple knots of its merge, which is separate.
+- **Status:** asked of an agent.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
