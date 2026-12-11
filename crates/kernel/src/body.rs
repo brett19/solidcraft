@@ -2029,6 +2029,14 @@ impl Body {
         crate::mesh_cache::display_plan(self, t)
     }
 
+    /// The sampled display mesh at `t` ([`crate::SampledDisplay`]): drawn while the proved mesh
+    /// ([`Body::mesh`]) is made in the background, never read by a decision. An error for a body
+    /// that has none (a mesh body, one another kernel draws from its own triangles, a placed
+    /// copy): it is drawn from the mesh it has.
+    pub fn sampled_display(&self, t: &MeshTolerance) -> Result<crate::SampledDisplay> {
+        crate::profile::timed(crate::profile::Kind::Tessellate, "sampled_display", || crate::sampled_display::make(self, t))
+    }
+
     /// [`Body::mesh_plan_shared`] at `t` and the mesh it gives ([`Body::mesh_of`]): the plan
     /// made once for both.
     pub fn mesh_plan_and_mesh(&self, t: &MeshTolerance) -> Result<(std::sync::Arc<scx_tess::TessPlan>, Mesh)> {

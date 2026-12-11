@@ -417,6 +417,47 @@ fn display_plans_stay_within_the_chord_tolerance() {
     }
 }
 
+/// Behaviour decision 20: the sampled display a viewport draws first (the display plan with its
+/// chord proofs deferred) is the proved display's drawing in all but its triangles: closed, every
+/// face with triangles, the same edges in the same order with the same faces and seams, within
+/// the chord, its plan the one its mesh is of, and never the proved mesh itself (its own
+/// allocation, not kept as the body's mesh). Analytic faces keep their proved bounds, so these
+/// bodies defer nothing.
+#[test]
+fn the_sampled_display_draws_the_body_as_the_proved_one_does() {
+    let ball = ok(crate::sphere(Vec3::ZERO, 12.0));
+    let pocket = cut(&ok(crate::sphere(Vec3::ZERO, 10.0)), &ok(crate::box_solid(Vec3::new(-2.0, -2.0, 5.0), Vec3::new(2.0, 2.0, 11.0))));
+    let ring = ok(crate::torus(Vec3::ZERO, 22.0, 4.0));
+    for (name, body) in [("sphere", &ball), ("pocket in a sphere", &pocket), ("torus", &ring)] {
+        let tol = 0.05;
+        let t = crate::MeshTolerance { chord: tol, angle: Some(crate::DISPLAY_ANGLE) };
+        let sampled = ok(body.sampled_display(&t));
+        let m = sampled.drawing_mesh();
+        let proved = ok(body.mesh(&t));
+        assert_watertight(m, &format!("{name} sampled"));
+        let faces = |m: &Mesh| {
+            let mut f: Vec<u32> = m.tri_face.clone();
+            f.sort_unstable();
+            f.dedup();
+            f
+        };
+        assert_eq!(faces(m), faces(&proved), "{name}: every face drawn");
+        assert_eq!(m.edges.len(), proved.edges.len(), "{name}: the same edges");
+        assert_eq!(m.edge_faces, proved.edge_faces, "{name}: on the same faces");
+        assert_eq!(m.seams, proved.seams, "{name}: the same seams");
+        let chord = max_chord(body, m);
+        assert!(chord <= tol * 1.05, "{name}: sampled chord {chord}");
+        assert_eq!(sampled.deferred_faces(), 0, "{name}: analytic faces are proved");
+        assert_eq!(sampled.drawing_plan().mesh.triangles.len(), m.triangles.len(), "{name}: the mesh is the plan's");
+        let again = ok(body.sampled_display(&t));
+        assert!(!std::sync::Arc::ptr_eq(again.drawing_mesh(), m), "{name}: made for drawing, kept by no cache a mesh is asked from");
+    }
+    // A body that has no surfaces of its own to sample has none.
+    let coarse = ok(ball.mesh(&crate::MeshTolerance::chord(0.5)));
+    let mesh_body = ok(crate::meshbody::mesh_body(&coarse.positions, &coarse.triangles));
+    assert!(mesh_body.sampled_display(&crate::MeshTolerance::chord(0.5)).is_err(), "a mesh body is drawn from its own triangles");
+}
+
 // Modelled threads: a screw-swept groove cut from a bore or a shaft. The groove's walls wind
 // once per pitch for the thread's whole length, and they split the bore or shaft into one face
 // per turn.

@@ -105,6 +105,11 @@ impl PlacedMesh {
         self.mesh.clone()
     }
 
+    /// Whether the definition's reference mesh is made.
+    pub(super) fn mesh_made(&self) -> bool {
+        self.mesh.get().is_some()
+    }
+
     /// The definition's body, in the definition's place.
     pub(super) fn body(&self) -> &Body {
         &self.body
@@ -208,6 +213,7 @@ impl ModelBody {
             self.mesh = old.mesh.clone();
             self.plan = old.plan.clone();
             self.plan_mesh = old.plan_mesh.clone();
+            self.sampled = old.sampled.clone();
             self.opposite_hand = old.opposite_hand.clone();
         }
     }
@@ -223,6 +229,63 @@ impl ModelBody {
         } else {
             self.mesh_placement = PlacedMesh::new(old, transform).map(Arc::new);
         }
+    }
+}
+
+impl ModelBody {
+    /// The sampled display at display quality `q` ([`kernel::SampledDisplay`], behaviour
+    /// decision 20: the display plan with its chord proofs deferred, and its mesh): what a
+    /// viewport draws this body from while its proved display
+    /// ([`ModelBody::mesh`], [`ModelBody::gpu_plan_at`], [`ModelBody::plan_mesh_at`]) is made in
+    /// the background. Made once per level, at the plan's tolerance at `q` (at Normal, the
+    /// reference mesh's). `None` for a rigidly placed copy (drawn from its definition's mesh,
+    /// moved) and a body the kernel has none for (a mesh body): those are drawn once proved.
+    pub fn sampled_display_at(&self, q: crate::display_quality::DisplayQuality) -> Option<kernel::SampledDisplay> {
+        if self.mesh_placement.is_some() {
+            return None;
+        }
+        let cell = self.sampled.get(q.index())?;
+        cell.get_or_init(|| {
+            let t = solidcraft_kernel::MeshTolerance { chord: q.chord(self.body.size()), angle: Some(q.angle()) };
+            match self.body.sampled_display(&t) {
+                Ok(sampled) => Some(sampled),
+                Err(e) => {
+                    log::debug!("{}: no sampled display mesh ({e})", self.name);
+                    None
+                }
+            }
+        })
+        .clone()
+    }
+
+    /// [`ModelBody::sampled_display_at`] if it is made already; asking never makes it.
+    pub fn sampled_display_made(&self, q: crate::display_quality::DisplayQuality) -> Option<kernel::SampledDisplay> {
+        self.sampled.get(q.index())?.get()?.clone()
+    }
+
+    /// Whether the proved display a viewport draws this body from at `q` is made: the reference
+    /// mesh, and the GPU plan (`plans`, a viewport drawing from plans) and the plan's mesh (with
+    /// plans, or at a quality other than Normal), as `open_meshing::warm` makes them. Asking does
+    /// not make them.
+    pub fn proved_display_made(&self, q: crate::display_quality::DisplayQuality, plans: bool) -> bool {
+        let mesh = match self.mesh_placement.as_deref() {
+            Some(placed) => placed.mesh_made(),
+            None => self.mesh.get().is_some(),
+        };
+        // A sampled display with no deferred face is proved throughout: it is drawn for good,
+        // in place of the display plan and its mesh ([`ModelBody::sampled_display_final`]).
+        let drawn_sampled = self.sampled_display_final(q);
+        let plan = !plans || drawn_sampled || self.mesh_placement.is_some() || self.plan.get(q.index()).is_none_or(|cell| cell.get().is_some());
+        let plan_mesh = (!plans && q == crate::display_quality::DisplayQuality::Normal) || drawn_sampled || self.plan_mesh_in_place_made(q);
+        mesh && plan && plan_mesh
+    }
+
+    /// Whether this body's sampled display at `q` is made and defers no face's proof: every
+    /// chord bound in it is proved, so a viewport keeps drawing it rather than make the display
+    /// plan again under `Proofs::Prove` (behaviour decision 20). Picks still read the reference
+    /// mesh ([`ModelBody::mesh`]).
+    pub fn sampled_display_final(&self, q: crate::display_quality::DisplayQuality) -> bool {
+        self.sampled_display_made(q).is_some_and(|s| s.deferred_faces() == 0)
     }
 }
 
@@ -749,6 +812,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Behaviour decision 20: making a body's sampled display mesh makes none of its proved
+    /// display, and everything a decision reads (the reference mesh, the display plan and its
+    /// mesh) is the proved one, made as it would be without the sampled mesh. The sampled mesh
+    /// is kept in its own cell, shared by the body's copies, and asked for without making it
+    /// only once made. A placed copy has none: it is drawn from its definition's meshes.
+    #[test]
+    fn a_bodys_sampled_display_mesh_is_never_its_proved_mesh() {
+        let q = crate::display_quality::current();
+        let body = ModelBody::new("Ball".into(), kernel::sphere(Vec3::ZERO, 6.).unwrap(), 1);
+        assert!(body.sampled_display_made(q).is_none(), "asking does not make it");
+        let copy = body.clone();
+        let sampled = body.sampled_display_at(q).expect("a B-rep has one");
+        assert!(Arc::ptr_eq(copy.sampled_display_made(q).unwrap().drawing_mesh(), sampled.drawing_mesh()), "shared by the copies");
+        assert!(body.cached_mesh().is_none() && !body.proved_display_made(q, true), "no proved display made with it");
+        let t = solidcraft_kernel::MeshTolerance { chord: body.display_tol(), angle: Some(kernel::DISPLAY_ANGLE) };
+        let fresh = body.body.mesh(&t).unwrap();
+        let mesh = body.mesh();
+        assert!(!Arc::ptr_eq(&mesh, sampled.drawing_mesh()), "the reference mesh is not the sampled one");
+        assert_eq!((&mesh.positions, &mesh.triangles), (&fresh.positions, &fresh.triangles), "the reference mesh is the proved mesh");
+        let plan_mesh = body.plan_mesh_at(q).unwrap();
+        assert!(!Arc::ptr_eq(&plan_mesh, sampled.drawing_mesh()));
+        assert!(body.proved_display_made(q, true), "the proved display is made once asked for");
+        let placed = {
+            let m = crate::IDENTITY;
+            let mut p = ModelBody::new("Copy".into(), body.body.clone(), 1);
+            p.mesh_placement = Some(Arc::new(PlacedMesh::new(&body, &m).unwrap()));
+            p
+        };
+        assert!(placed.sampled_display_at(q).is_none(), "a placed copy is drawn from its definition's meshes");
     }
 
     /// #3745: a highlight never waits for a body's plan mesh: the first ask starts it on a

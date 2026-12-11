@@ -143,11 +143,18 @@ pub(crate) fn finest_chord(chord: f64, resolution: scx_num::units::Resolution) -
 /// `body`'s display plan at `t` (`scx_tess::display_plan`): every face it meshes. A face or
 /// edge it leaves out is a hole in the display; each is logged as a warning ([`display_notes`]).
 pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::TessPlan> {
+    display_plan_with(body, t, scx_num::cert::Proofs::Prove).map(|(plan, _)| plan)
+}
+
+/// [`display_plan`] under `proofs`, with how many faces' chord proofs it deferred: none under
+/// `Proofs::Prove`. Under `Proofs::Defer` (PF2835) the NURBS and procedural faces are held by the
+/// sag measured at sample points: such a plan is only drawn ([`crate::SampledDisplay`]).
+pub(crate) fn display_plan_with(body: &Body, t: &MeshTolerance, proofs: scx_num::cert::Proofs) -> Result<(scx_tess::TessPlan, usize)> {
     let brep = body.scx()?;
     let spec = spec(body, brep, t)?;
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(TESS_WORK);
-    let (plan, stats) = scx_tess::display_plan(brep, &spec, scx_num::cert::Proofs::Prove, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
+    let (plan, stats) = scx_tess::display_plan(brep, &spec, proofs, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
     }
@@ -158,7 +165,7 @@ pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::T
     for note in display_notes(body, &plan, &plan.unmeshed, &stats.unsampled_edges) {
         log::warn!("display mesh: {note}");
     }
-    Ok(plan)
+    Ok((plan, stats.deferred_sag.len()))
 }
 
 /// A line for each hole in `plan`, a plan of `body`: each live face with no triangles and each
