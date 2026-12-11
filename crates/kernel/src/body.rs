@@ -1259,6 +1259,35 @@ impl Body {
             .collect()
     }
 
+    /// For each edge of `self`, the faces it bounds (each once): [`Body::edge_faces_and_points`]'s
+    /// faces, sampling no edge.
+    pub fn edge_face_lists(&self) -> Vec<Vec<u32>> {
+        let Some(ids) = self.ids() else { return Vec::new() };
+        let topology = self.topology();
+        (0..ids.edges.len()).map(|i| topology.edge_faces(i).into_iter().filter_map(|f| u32::try_from(f).ok()).collect()).collect()
+    }
+
+    /// For each edge of `self` (in its edge order), the two points edges sharing a name are
+    /// numbered by (decision 27): the midpoint of its two end vertices, and its curve's point at
+    /// the middle of its parameter interval (its vertex for an edge collapsed to a point), which
+    /// tells apart a closed edge or edges sharing both ends. Exact: nothing is sampled. `None` for
+    /// an edge scx cannot evaluate there; empty for a mesh body.
+    pub fn edge_order_points(&self) -> Vec<Option<(Vec3, Vec3)>> {
+        let (Ok(b), Some(ids)) = (self.scx(), self.ids()) else { return Vec::new() };
+        ids.edges
+            .iter()
+            .map(|&e| {
+                let edge = b.edge(e)?;
+                let (start, end) = (sp(edge.start().point()), sp(edge.end().point()));
+                let middle = match edge.shape() {
+                    EdgeShape::Collapsed => start,
+                    EdgeShape::Curve { interval, .. } => sp(scx_bodyq::edge_at(b, e, 0.5 * (interval.min() + interval.max())).ok()?.point),
+                };
+                Some(((start + end) * 0.5, middle))
+            })
+            .collect()
+    }
+
     /// The faces the ray from `origin` along `dir` crosses, nearest first, as scx picks them.
     fn face_picks(&self, origin: Vec3, dir: Vec3) -> Result<Vec<(FaceId, Point3, f64)>> {
         let b = self.scx()?;

@@ -132,6 +132,17 @@ Each entry says:
 - **Tracking:** scx gate 734 (PF2822); `kernel::check_kept_since`, `crates/kernel/src/validation.rs`.
 - **Status:** done.
 
+### 27. Same-named edges are numbered by the midpoint of their end vertices
+- **Before:** edges sharing a face-pair name were numbered ~1, ~2, … along their spread by each edge's centre, which was the mean of its sampled polyline. That depended on the chord, and it made every save sample edges.
+- **Now:** the ordering key has two levels in along_spread. The first is the midpoint of the edge's two end vertices: exact, cheap and independent of the chord. The tie-break is the curve point at the parameter middle, for closed edges or edges sharing both ends.
+- **Also:**
+  - The save stamp's name_digests use only group counts, no centres. Stamps stay byte-identical, and saving reads no edge geometry.
+  - (Revised 2026-12-11.) There is no sibling-under-point fallback in locate_edge: it would break #15226 (a respaced pattern's reference follows its number, not the old place; `a_respaced_pattern_offset_follows_the_numbered_wall_not_the_old_place`). Instead, when a design saved before the change is opened, its former numbering is worked out once and kept as alias names, as `retired_skin_names` and `symmetric_thicken_former_names` do.
+- **Effect:** a one-time renumbering of groups of curved edges in existing designs. Straight edges keep their numbers.
+- **Decided:** Brett, 2026-12-11, via scx: "use (c) end-vertex midpoint, parameter-middle point as tie-break", with the two companions above.
+- **Why:** exact and deterministic; the save no longer samples edges (PF2886).
+- **Status:** done on scx-rebuild-perf (former-name aliases: in progress).
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy

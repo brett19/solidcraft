@@ -1146,6 +1146,12 @@ pub fn strip_edge_piece(n: &str) -> String {
 
 /// Items sharing a name: number them along the longest axis of their spread.
 fn number_pieces_by(names: &mut [String], centre: impl Fn(usize) -> Vec3, mark: char, skip_empty: bool) {
+    number_groups(names, mark, skip_empty, |same| along_spread(same.iter().map(|&j| (j, centre(j))).collect()));
+}
+
+/// Items sharing a name (`skip_empty`: not the empty one) numbered `{mark}1`, `{mark}2`, … in the
+/// order `order` puts each group's indices in.
+fn number_groups(names: &mut [String], mark: char, skip_empty: bool, order: impl Fn(&[usize]) -> Vec<usize>) {
     use std::collections::hash_map::Entry;
     use std::fmt::Write as _;
 
@@ -1178,8 +1184,7 @@ fn number_pieces_by(names: &mut [String], centre: impl Fn(usize) -> Vec3, mark: 
         dups
     };
     for same in duplicates {
-        let order = along_spread(same.iter().map(|&j| (j, centre(j))).collect());
-        for (k, j) in order.into_iter().enumerate() {
+        for (k, j) in order(&same).into_iter().enumerate() {
             if let Some(slot) = names.get_mut(j) {
                 let _ = write!(slot, "{mark}{}", k + 1);
             }
@@ -1204,8 +1209,30 @@ fn number_pieces(names: &mut [String], pts: &[Vec<Vec3>], mark: char) {
 /// then the next: how the pieces of one face or edge are numbered, the same on every run
 /// whatever order the kernel gives them in.
 pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
-    let ext = cs.iter().map(|(_, c)| *c).collect::<Aabb3>().size();
-    let key = |c: Vec3| {
+    let bucket = spread_key_of(cs.iter().map(|(_, c)| *c).collect::<Aabb3>().size());
+    let mut order = cs;
+    order.sort_by_key(|a| bucket(a.1));
+    order.into_iter().map(|(j, _)| j).collect()
+}
+
+/// [`along_spread`] by two points each (index, first, then): along the spread of the first
+/// points, and among items whose first points fall together, along the spread of their second
+/// points. Same-named edges are numbered so (decision 27): by the midpoint of their end vertices,
+/// then by their curve's point at the middle of its parameter, for a closed edge or edges sharing
+/// both ends.
+pub(crate) fn along_spread_then(cs: Vec<(usize, Vec3, Vec3)>) -> Vec<usize> {
+    let first = spread_key_of(cs.iter().map(|c| c.1).collect::<Aabb3>().size());
+    let then = spread_key_of(cs.iter().map(|c| c.2).collect::<Aabb3>().size());
+    let mut order = cs;
+    order.sort_by_key(|c| (first(c.1), then(c.2)));
+    order.into_iter().map(|(j, ..)| j).collect()
+}
+
+/// The sort key [`along_spread`] orders points by, for a spread of points of size `ext`: along
+/// its longest axis, then the next, each rounded onto a grid of a billionth of the spread's
+/// largest side (at least 1 mm).
+fn spread_key_of(ext: Vec3) -> impl Fn(Vec3) -> (i64, i64, i64) {
+    let key = move |c: Vec3| {
         if ext.x >= ext.y && ext.x >= ext.z {
             (c.x, c.y, c.z)
         } else if ext.y >= ext.z {
@@ -1214,14 +1241,13 @@ pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
             (c.z, c.x, c.y)
         }
     };
-    let mut order = cs;
     // Pieces lying almost level along the sort axis differ only in the last bits of their centre:
     // the centre is the mean of a tessellated boundary, and that depends on where the loop's
     // polyline starts, which can differ between processes. Comparing the keys with a tolerance
     // makes those pieces equal, so the stable sort keeps the order they arrived in and a name
     // keeps its number across runs (solidcraft#569).
     let tol = ext.x.max(ext.y).max(ext.z).max(1.0) * 1e-9;
-    let bucket = |c: Vec3| {
+    move |c: Vec3| {
         let k = key(c);
         // Rounding onto the grid, rather than comparing with a tolerance, is what keeps this a
         // total order: `a` and `b` in one bucket and `b` and `c` in the next must not leave `a`
@@ -1229,9 +1255,7 @@ pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
         // `sort_by` may panic on a comparator that is not one. Two pieces can still flip when
         // they straddle a bucket edge; that is the price of a key that ignores their low bits.
         ((k.0 / tol).round() as i64, (k.1 / tol).round() as i64, (k.2 / tol).round() as i64)
-    };
-    order.sort_by_key(|a| bucket(a.1));
-    order.into_iter().map(|(j, _)| j).collect()
+    }
 }
 
 /// Each face's centre: the area-weighted centroid from the kernel.
@@ -1438,13 +1462,17 @@ pub fn edge_names(b: &ModelBody) -> Vec<String> {
     edge_name_index(b).names.clone()
 }
 
+/// An edge's name before any number: the names of its faces `fs` (by index into `faces`), sorted
+/// and joined by `|`.
+fn faces_name(faces: &[String], fs: &[u32]) -> String {
+    let mut n: Vec<&str> = fs.iter().filter_map(|f| faces.get(*f as usize).map(String::as_str)).collect();
+    n.sort();
+    n.join("|")
+}
+
 /// Names of a body's edges from its faces' names `faces`.
 fn edge_names_from(b: &ModelBody, faces: &[String]) -> Vec<String> {
-    let name = |fs: &[u32]| {
-        let mut n: Vec<&str> = fs.iter().filter_map(|f| faces.get(*f as usize).map(String::as_str)).collect();
-        n.sort();
-        n.join("|")
-    };
+    let name = |fs: &[u32]| faces_name(faces, fs);
     if b.body.is_mesh() {
         // An imported mesh body has no exact edges: its display mesh's edges keep the names its
         // saved references use.
@@ -1453,10 +1481,30 @@ fn edge_names_from(b: &ModelBody, faces: &[String]) -> Vec<String> {
         number_pieces(&mut names, &m.edges, '~');
         return names;
     }
-    let edges = b.body.edge_faces_and_points();
-    let mut names: Vec<String> = edges.iter().map(|(fs, _)| name(fs)).collect();
-    let pts: Vec<Vec<Vec3>> = edges.into_iter().map(|(_, p)| p).collect();
-    number_pieces(&mut names, &pts, '~');
+    let mut names: Vec<String> = b.body.edge_face_lists().iter().map(|fs| name(fs)).collect();
+    // Edges sharing a name are numbered by exact points of each, nothing sampled (decision 27).
+    let at = b.body.edge_order_points();
+    let point = |j: usize| at.get(j).copied().flatten().unwrap_or((Vec3::ZERO, Vec3::ZERO));
+    number_groups(&mut names, '~', false, |same| {
+        along_spread_then(same.iter().map(|&j| {
+            let (first, then) = point(j);
+            (j, first, then)
+        }).collect())
+    });
+    names
+}
+
+/// The names [`edge_names`] gives `b`'s edges, in no particular order: each edge's faces' name,
+/// numbered by how many share it. Which edge of a group takes which number needs their places,
+/// but the names the group takes do not, so no edge geometry is read (the save stamp's
+/// [`crate::kernel_stamp::name_digests`] hashes them sorted).
+pub fn edge_name_set(b: &ModelBody) -> Vec<String> {
+    if b.body.is_mesh() {
+        return edge_names(b);
+    }
+    let faces = face_names(b);
+    let mut names: Vec<String> = b.body.edge_face_lists().iter().map(|fs| faces_name(&faces, fs)).collect();
+    number_groups(&mut names, '~', false, <[usize]>::to_vec);
     names
 }
 
@@ -2519,5 +2567,24 @@ mod tests {
         assert_eq!(mv2.names, naive_vertex_names(&from_mesh));
         assert_eq!(mv2.incident.len(), from_mesh.body.vertex_count());
         assert_eq!(locate_vertex(&from_mesh, &mv2.names[0], Vec3::ZERO).unwrap().vertex, 0);
+    }
+
+    /// Same-named edges are numbered by the midpoint of their end vertices (decision 27): on a
+    /// box whose faces all share one name, every edge straight, the numbers are the ones the
+    /// mean of each edge's sampled polyline gave before, and naming reads no polyline.
+    #[test]
+    fn same_named_straight_edges_keep_their_numbers() {
+        let mut dup = ModelBody::new("Dup".into(), solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(8., 4., 2.)).unwrap(), 1);
+        let nf = face_count(&dup);
+        dup.names = NameCell::known(Arc::new(vec!["shared".into(); nf]));
+        let faces = face_names(&dup).to_vec();
+        let names = edge_names_from(&dup, &faces);
+        // As the names were numbered before: by each edge's sampled polyline's mean.
+        let edges = dup.body.edge_faces_and_points();
+        let mut before: Vec<String> = edges.iter().map(|(fs, _)| faces_name(&faces, fs)).collect();
+        let pts: Vec<Vec<Vec3>> = edges.into_iter().map(|(_, p)| p).collect();
+        number_pieces(&mut before, &pts, '~');
+        assert_eq!(names, before, "straight edges keep their numbers");
+        assert!(names.iter().all(|n| n.contains('~')));
     }
 }

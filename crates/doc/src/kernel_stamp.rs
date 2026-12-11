@@ -64,22 +64,28 @@ pub fn name_digests(model: &Model) -> BTreeMap<String, String> {
         }
         let mut hash = Sha256::new();
         for b in touched {
-            hash.update(b.name.as_bytes());
-            hash.update([0]);
-            for names in [crate::naming::face_names(b).to_vec(), crate::naming::edge_names(b)] {
-                let mut names = names;
-                names.sort_unstable();
-                for n in names {
-                    hash.update(n.as_bytes());
-                    hash.update([1]);
-                }
-                hash.update([2]);
-            }
+            // The edges' names as a set (decision 27): hashed sorted, they need no edge's place.
+            hash_names(&mut hash, b, crate::naming::edge_name_set(b));
         }
         let digest = hash.finalize();
         out.insert(format!("F{}", r.id), digest.iter().take(8).map(|b| format!("{b:02x}")).collect());
     }
     out
+}
+
+/// Adds body `b`'s name, its face names and `edges`, its edge names, each list sorted, to `hash`.
+fn hash_names(hash: &mut Sha256, b: &ModelBody, edges: Vec<String>) {
+    hash.update(b.name.as_bytes());
+    hash.update([0]);
+    for names in [crate::naming::face_names(b).to_vec(), edges] {
+        let mut names = names;
+        names.sort_unstable();
+        for n in names {
+            hash.update(n.as_bytes());
+            hash.update([1]);
+        }
+        hash.update([2]);
+    }
 }
 
 /// What opening a design that records `recorded` (`None`: all solidcore) says when this process
@@ -217,5 +223,34 @@ mod tests {
         let opened = Document::from_json(&saved).unwrap();
         assert_eq!(opened.kernel, doc.kernel);
         assert_eq!(opened.to_json(), saved, "saved again, the same bytes");
+    }
+
+    /// The stamp hashes a body's edge names as a set, read from how many edges share each name
+    /// (decision 27), and gives the bytes the full names gave: on a box and on a loft with a
+    /// NURBS wall, with their own face names (no edge name repeats) and with one name for every
+    /// face (every edge's name repeats), the digest of `edge_name_set` is that of `edge_names`.
+    #[test]
+    fn the_stamp_hashes_edge_names_from_their_counts_alike() {
+        use solidcraft_values::{Loop2, Plane, Vec2, Vec3};
+        let at = |z: f64| Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::X, y: Vec3::Y };
+        let square = Loop2::polygon(&[Vec2::new(-12.0, -12.0), Vec2::new(12.0, -12.0), Vec2::new(12.0, 12.0), Vec2::new(-12.0, 12.0)]);
+        let loft = solidcraft_kernel::loft(&[(at(0.0), Loop2::circle(Vec2::ZERO, 10.0)), (at(30.0), square)]).unwrap();
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(8., 4., 2.)).unwrap();
+        for (label, body) in [("box", block), ("loft", loft)] {
+            let own = ModelBody::new("Own".into(), body.clone(), 1);
+            let mut shared = ModelBody::new("Shared".into(), body, 1);
+            let faces = crate::naming::face_names(&own).len();
+            shared.names = crate::naming::NameCell::known(std::sync::Arc::new(vec!["shared".into(); faces]));
+            for (case, b, repeats) in [("own", own, false), ("shared", shared, true)] {
+                let full = crate::naming::edge_names(&b);
+                assert_eq!(full.iter().any(|n| n.contains('~')), repeats, "{label}, {case}: {full:?}");
+                let digest = |edges: Vec<String>| {
+                    let mut hash = Sha256::new();
+                    hash_names(&mut hash, &b, edges);
+                    hash.finalize().to_vec()
+                };
+                assert_eq!(digest(crate::naming::edge_name_set(&b)), digest(full), "{label}, {case}");
+            }
+        }
     }
 }
