@@ -710,3 +710,115 @@ fn feature_names_cache_reuses_arc_across_frames_and_invalidates_on_edit() {
     let after_edit = FeatureNames::cached(&app);
     assert!(!std::sync::Arc::ptr_eq(&first, &after_edit), "editing the document invalidates cached FeatureNames");
 }
+
+/// A session of two bodies whose display is not made yet: a box and a sphere whose radius is the
+/// parameter `r`.
+fn sampled_first_app() -> SolveApp {
+    let mut s = solidcraft_engine_app::session();
+    s.execute("solid.box", &json!({"length":10,"width":10,"height":10,"operation":"new"})).unwrap();
+    s.execute("parameters.change", &json!({"name":"r","expression":"6 mm"})).unwrap();
+    s.execute("solid.sphere", &json!({"center":[30,0,0],"radius":"r","operation":"new"})).unwrap();
+    let mut app = SolveApp::new(s, crate::Services::default());
+    app.home.open = false;
+    app.viewport.gpu =
+        Some(GpuTarget { format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm, depth: None, samples: 1, tess: false, oit: false, edges: false });
+    app
+}
+
+/// Behaviour decision 20: an opened body is drawn from its sampled display first (the display
+/// plan with its chord proofs deferred, on the GPU's plan path), and the proved display is swapped
+/// in when the background has made it, for a body with a deferred face (the coil's swept faces).
+/// A body whose sampled display defers nothing (the box's planes) keeps it: the background makes
+/// only its reference mesh, which picks read. Drawing a sampled body neither makes its proved
+/// display on the window's thread nor lets a pick see it before its reference mesh is made.
+#[test]
+fn opening_draws_the_sampled_display_first_then_swaps_in_the_proved_one() {
+    let mut s = solidcraft_engine_app::session();
+    s.execute("solid.box", &json!({"length":10,"width":10,"height":10,"corner":[-60,0,0],"operation":"new"})).unwrap();
+    s.execute("solid.coil", &json!({"diameter":40,"revolutions":2,"pitch":8,"section_size":2})).unwrap();
+    let mut app = SolveApp::new(s, crate::Services::default());
+    app.home.open = false;
+    app.viewport.gpu =
+        Some(GpuTarget { format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm, depth: None, samples: 1, tess: true, oit: false, edges: false });
+    let world = crate::open_meshing::session_world(&app.session);
+    assert_eq!(world.bodies.len(), 2);
+    let q = crate::prefs::drawn_quality(&app);
+    assert!(world.bodies.iter().all(|b| !b.proved_display_made(q, true)), "nothing meshed yet");
+    crate::open_meshing::without_threads(|| crate::open_meshing::start(&mut app, None));
+    // As the meshing thread leaves it after its first pass: both sampled, none proved.
+    let sampled: Vec<_> = world.bodies.iter().map(|b| b.sampled_display_at(q).expect("a B-rep has a sampled display")).collect();
+    let (block, coil) = (&world.bodies[0], &world.bodies[1]);
+    assert_eq!(sampled[0].deferred_faces(), 0, "the box's faces are proved");
+    assert!(sampled[1].deferred_faces() > 0, "the coil's swept faces are held by measured sag");
+    crate::open_meshing::set_ready(&mut app, &[]);
+    crate::open_meshing::set_drawable(&mut app, &[0, 1]);
+    crate::open_meshing::refresh(&mut app, 1e6);
+    assert_eq!(crate::open_meshing::drawn_world(&app).bodies.len(), 2, "both drawn");
+    assert!(crate::open_meshing::shown_world(&app).bodies.is_empty(), "neither picked nor framed from yet");
+    for (b, s) in world.bodies.iter().zip(&sampled) {
+        assert!(crate::open_meshing::sampled_stage(&app, b).is_some(), "drawn from its sampled display");
+        assert!(std::sync::Arc::ptr_eq(&drawn_mesh(&app, b), s.drawing_mesh()), "its triangles");
+        let plan = drawn_plan(&app, b, true).expect("drawn from a plan on the GPU");
+        assert!(std::sync::Arc::ptr_eq(&plan, s.drawing_plan()), "the sampled display's plan");
+    }
+    let key = scene_key_base(&app);
+    assert!(!build_scene(&app).planned.is_empty(), "the sampled bodies are in the model scene");
+    let proj = projection(&app, Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+    let middle = proj.rect.center();
+    assert!(
+        pick(&app, &proj, middle).iter().all(|h| !matches!(h, Hit::Face { .. } | Hit::Edge { .. } | Hit::Vertex { .. })),
+        "a sampled body is never picked"
+    );
+    assert!(world.bodies.iter().all(|b| b.cached_mesh().is_none() && !b.proved_display_made(q, true)), "no proved display made on the window's thread");
+    // The background upgrades the coil: it is swapped to its proved plan.
+    crate::open_meshing::warm(coil, true, true, &Default::default(), q);
+    crate::open_meshing::set_ready(&mut app, &[1]);
+    crate::open_meshing::refresh(&mut app, 2e6);
+    assert!(crate::open_meshing::sampled_stage(&app, coil).is_none(), "the coil is swapped");
+    let proved = coil.gpu_plan_at(q).expect("its proved plan");
+    assert!(std::sync::Arc::ptr_eq(&drawn_plan(&app, coil, true).expect("on the GPU"), &proved), "drawn from its proved plan");
+    assert!(!std::sync::Arc::ptr_eq(&proved, sampled[1].drawing_plan()));
+    assert!(crate::open_meshing::sampled_stage(&app, block).is_some(), "the box is not made yet");
+    assert_ne!(scene_key_base(&app), key, "the swap builds the model scene again");
+    // The box: only its reference mesh is made, and it keeps its sampled display, proved as it is.
+    crate::open_meshing::warm(block, true, true, &Default::default(), q);
+    crate::open_meshing::set_ready(&mut app, &[1, 0]);
+    crate::open_meshing::refresh(&mut app, 3e6);
+    assert!(block.cached_mesh().is_some() && block.proved_display_made(q, true), "its reference mesh, for picks");
+    assert!(std::sync::Arc::ptr_eq(&drawn_plan(&app, block, true).expect("on the GPU"), sampled[0].drawing_plan()), "drawn as it was");
+    let shown = crate::open_meshing::shown_world(&app);
+    assert_eq!(shown.bodies.len(), 2, "both picked from now on");
+}
+
+/// Behaviour decision 20: an upgrade the design has moved on from is dropped. The body changed
+/// while its proved display was being made is drawn from its own meshes, never from the
+/// upgrade made for the body it replaced; the old meshing is stopped.
+#[test]
+fn an_upgrade_for_a_body_changed_meanwhile_is_dropped() {
+    let mut app = sampled_first_app();
+    let before = crate::open_meshing::session_world(&app.session);
+    let q = crate::prefs::drawn_quality(&app);
+    crate::open_meshing::without_threads(|| crate::open_meshing::start(&mut app, None));
+    for b in &before.bodies {
+        b.sampled_display_at(q);
+    }
+    crate::open_meshing::set_ready(&mut app, &[]);
+    crate::open_meshing::set_drawable(&mut app, &[0, 1]);
+    crate::open_meshing::refresh(&mut app, 1e6);
+    // The sphere is changed (made larger) while the upgrade runs, which then finishes for the
+    // old one.
+    let old_sphere = before.bodies[1].clone();
+    app.session.execute("parameters.change", &json!({"name":"r","expression":"9 mm"})).unwrap();
+    crate::open_meshing::warm(&old_sphere, false, true, &Default::default(), q);
+    let ctx = crate::fonts::test_context();
+    crate::open_meshing::without_threads(|| crate::open_meshing::tick(&mut app, &ctx));
+    let after = crate::open_meshing::session_world(&app.session);
+    let new_sphere = after.body(&old_sphere.name).expect("still there, larger");
+    assert!(!std::sync::Arc::ptr_eq(&new_sphere.display_identity(), &old_sphere.display_identity()), "a new body");
+    let drawn = crate::open_meshing::drawn_world(&app);
+    assert!(drawn.bodies.iter().all(|b| !std::sync::Arc::ptr_eq(&b.display_identity(), &old_sphere.display_identity())), "the old sphere is not drawn");
+    let drawn_sphere = drawn.body(&old_sphere.name).map_or_else(|| drawn_mesh(&app, new_sphere), |b| drawn_mesh(&app, b));
+    assert!(!std::sync::Arc::ptr_eq(&drawn_sphere, &old_sphere.mesh()), "never from the upgrade made for the old sphere");
+    let size = drawn_sphere.bounds().size();
+    assert!((size.x - 18.0).abs() < 0.5, "drawn as it is now: {size:?}");
+}

@@ -14,6 +14,15 @@
 //! remade at most every [`REFRESH`] seconds, and less often while a remake takes longer.
 //!
 //! Display only: commands, picking of what is drawn and exports read the session's world as ever.
+//!
+//! Sampled first (behaviour decision 20 in `docs/scx-behaviour-decisions.md`): each body is
+//! first drawn from its sampled display mesh ([`solidcraft_engine::kernel::SampledDisplay`]),
+//! which scx makes in a fraction of the proved mesh's time, and its proved display is made
+//! after, in the background; the viewport swaps it in when it is made. The sampled mesh is only
+//! drawn ([`drawn_world`], [`sampled_stage`]): a body still drawn from it is not in the world
+//! picks, hover, framing and the rest read ([`shown_world`]), which holds only bodies whose
+//! proved display is made, as before. An upgrade for a world the design has left is dropped:
+//! the meshing stops, and what it made stays with the old bodies, which nothing draws.
 
 use crate::ui_kit::{Container, Surface};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -36,6 +45,19 @@ pub(crate) struct Meshing {
     /// the order they were made.
     ready: Arc<Mutex<Vec<usize>>>,
     done: Arc<AtomicUsize>,
+    /// The bodies of `world` that can be drawn, in the order they came: from their sampled
+    /// display mesh, or once their proved display is made. Every body comes here, and only once.
+    drawable: Arc<Mutex<Vec<usize>>>,
+    /// The picture drawn so far ([`drawn_world`]): how many bodies were drawable and how many
+    /// ready when it was made, and the bodies.
+    drawn: Option<(usize, usize, Arc<ModelState>)>,
+    /// The display identities ([`identity`]) of the bodies in `drawn` that are drawn from their
+    /// sampled display mesh: drawable, their proved display not made yet.
+    sampled: Arc<std::collections::HashSet<usize>>,
+    /// The display quality the meshing works at.
+    quality: solidcraft_engine::doc::display_quality::DisplayQuality,
+    /// All bodies drawn (from either mesh), for `SOLIDCRAFT_PROFILE_OPEN`.
+    all_drawn: bool,
     /// All are meshed and framed: the picture is kept until the design changes.
     complete: bool,
     stop: Arc<AtomicBool>,
@@ -80,7 +102,9 @@ impl Meshing {
         let Caps { plans, shared, edges } = caps;
         let n = world.bodies.len();
         let ready = Arc::new(Mutex::new(Vec::with_capacity(n)));
+        let drawable = Arc::new(Mutex::new(Vec::with_capacity(n)));
         let (done, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let quality = solidcraft_engine::doc::display_quality::current();
         // The first placement of each part first: the others only move its mesh.
         let mut seen = std::collections::HashSet::new();
         let (mut first, mut rest) = (Vec::new(), Vec::new());
@@ -90,23 +114,53 @@ impl Meshing {
         first.extend(rest);
         let repeated = repeated_parts(&world);
         let parts = crate::viewport::WarmedParts::default();
-        let job = (world.clone(), ready.clone(), done.clone(), stop.clone(), repeated, parts.clone());
+        let job = (world.clone(), ready.clone(), done.clone(), drawable.clone(), stop.clone(), repeated, parts.clone());
         let spawned = threads()
             && std::thread::Builder::new()
                 .name("open-meshing".into())
                 .spawn(move || {
-                    let (world, ready, done, stop, repeated, parts) = job;
+                    let (world, ready, done, drawable, stop, repeated, parts) = job;
+                    let listed: Vec<AtomicBool> = (0..n).map(|_| AtomicBool::new(false)).collect();
+                    let drawn = |i: usize| {
+                        if listed.get(i).is_some_and(|f| !f.swap(true, Ordering::AcqRel))
+                            && let Ok(mut d) = drawable.lock()
+                        {
+                            d.push(i);
+                        }
+                    };
+                    // First every body that has one drawn from its sampled display mesh, so the
+                    // whole design shows soon; a body whose proved display is made already (an
+                    // unchanged body) is drawable as it is.
+                    solidcraft_engine::kernel::for_each_on_threads(&first, 16, |&i| {
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let Some(b) = world.bodies.get(i) else { return };
+                        if b.proved_display_made(quality, plans) {
+                            drawn(i);
+                        } else if let Some(sampled) = b.sampled_display_at(quality) {
+                            // A large one is drawn from shared vertices: made here, not on the
+                            // window's thread.
+                            if shared {
+                                crate::viewport::warm_shared_tris(sampled.drawing_mesh(), b);
+                            }
+                            drawn(i);
+                        }
+                    });
+                    // Then the proved display, swapped in body by body as it is made.
                     solidcraft_engine::kernel::for_each_on_threads(&first, 16, |&i| {
                         if stop.load(Ordering::Relaxed) {
                             return;
                         }
                         if let Some(b) = world.bodies.get(i) {
-                            let q = solidcraft_engine::doc::display_quality::current();
-                            warm(b, plans, shared, &repeated, q);
+                            warm(b, plans, shared, &repeated, quality);
                             if shared && b.placed_definition().is_some_and(|id| repeated.contains(&id)) {
-                                warm_part(b, &parts, edges, q);
+                                warm_part(b, &parts, edges, quality);
                             }
                         }
+                        // Drawable from the proved display at the latest; ready after it, so a
+                        // picture never holds a ready body it cannot draw.
+                        drawn(i);
                         if let Ok(mut r) = ready.lock() {
                             r.push(i);
                         }
@@ -120,12 +174,20 @@ impl Meshing {
             if let Ok(mut r) = ready.lock() {
                 r.extend(0..n);
             }
+            if let Ok(mut d) = drawable.lock() {
+                d.extend(0..n);
+            }
             done.store(n, Ordering::Release);
         }
         Meshing {
             world,
             ready,
             done,
+            drawable,
+            drawn: None,
+            sampled: Arc::default(),
+            quality,
+            all_drawn: false,
             stop,
             complete: false,
             shown: None,
@@ -252,7 +314,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         crate::operations::ended(app, "meshing", crate::operations::Outcome::Done);
         if profiling() {
             let ms = began.map_or(0.0, |t| (ctx.input(|i| i.time) - t) * 1000.0);
-            solidcraft_engine::note!("SolidCraft open meshing: all {} bodies shown after {ms:.0} ms", world.bodies.len());
+            solidcraft_engine::note!("SolidCraft open meshing: all {} bodies shown proved after {ms:.0} ms", world.bodies.len());
         }
         // Framed from outlines and not moved since: frame the meshes.
         if framed == Some(app.cam) {
@@ -325,17 +387,25 @@ pub(crate) fn shown_world(app: &SolveApp) -> Arc<ModelState> {
 pub(crate) fn refresh(app: &mut SolveApp, now: f64) {
     let build_s = app.viewport.build_ms / 1000.0;
     let Some(m) = app.open_meshing.as_mut().filter(|m| !m.complete) else { return };
+    // Ready first: a body is drawable before it is ready, so every ready body read here is in
+    // the drawable list read after.
     let order: Vec<usize> = match m.ready.lock() {
         Ok(r) => r.clone(),
+        Err(_) => return,
+    };
+    let drawable: Vec<usize> = match m.drawable.lock() {
+        Ok(d) => d.clone(),
         Err(_) => return,
     };
     let done = order.len();
     let all = done >= m.world.bodies.len();
     let wait = REFRESH.max(build_s * REFRESH_SHARE);
-    if m.shown.as_ref().is_some_and(|(n, _)| *n == done) || (now - m.shown_at < wait && !all) {
+    let same = m.shown.as_ref().is_some_and(|(n, _)| *n == done) && m.drawn.as_ref().is_some_and(|(d, _, _)| *d == drawable.len());
+    if same || (now - m.shown_at < wait && !all) {
         return;
     }
     let began = *m.began.get_or_insert(now);
+    refresh_drawn(m, &order, &drawable, now - began);
     // Bodies are only ever added to `order`: the picture before holds its first bodies. Where
     // nothing else holds that picture any more, the new bodies are added to it; otherwise the
     // bodies so far are copied, never the world's every body (copying the world and dropping its
@@ -356,6 +426,79 @@ pub(crate) fn refresh(app: &mut SolveApp, now: f64) {
     }
     m.shown = Some((done, Arc::new(st)));
     m.shown_at = now;
+}
+
+/// Remake the picture drawn ([`drawn_world`]) from the bodies `drawable` so far, and which of
+/// them are drawn from their sampled display mesh: those not in `ready`. `since` (s) is the time
+/// since the meshing began, for `SOLIDCRAFT_PROFILE_OPEN`.
+fn refresh_drawn(m: &mut Meshing, ready: &[usize], drawable: &[usize], since: f64) {
+    let n = drawable.len();
+    let before = m.drawn.take().and_then(|(d, _, st)| Arc::try_unwrap(st).ok().map(|st| (d, st)));
+    let st = match before {
+        Some((d, mut st)) if d <= n && st.bodies.len() == d => {
+            st.bodies.extend(drawable.get(d..).unwrap_or_default().iter().filter_map(|&i| m.world.bodies.get(i).cloned()));
+            st
+        }
+        _ => m.world.with_bodies(drawable.iter().filter_map(|&i| m.world.bodies.get(i).cloned()).collect()),
+    };
+    let mut is_ready = vec![false; m.world.bodies.len()];
+    for &i in ready {
+        if let Some(r) = is_ready.get_mut(i) {
+            *r = true;
+        }
+    }
+    let sampled: std::collections::HashSet<usize> =
+        drawable.iter().filter(|&&i| !is_ready.get(i).copied().unwrap_or(true)).filter_map(|&i| m.world.bodies.get(i)).map(identity).collect();
+    m.sampled = Arc::new(sampled);
+    if !m.all_drawn && n >= m.world.bodies.len() {
+        m.all_drawn = true;
+        if profiling() {
+            solidcraft_engine::note!("SolidCraft open meshing: all {n} bodies drawn after {:.0} ms ({} from the sampled mesh)", since * 1000.0, m.sampled.len());
+        }
+    }
+    m.drawn = Some((n, ready.len(), Arc::new(st)));
+}
+
+/// A body's display identity, which every copy of it that shares its display cells shares
+/// ([`ModelBody::display_identity`]).
+fn identity(b: &ModelBody) -> usize {
+    Arc::as_ptr(&b.display_identity()).cast::<()>() as usize
+}
+
+/// The world the viewport's model scene draws: [`shown_world`], and while bodies are being
+/// meshed, the bodies drawable so far too, some from their sampled display mesh
+/// ([`sampled_stage`]). Drawing only: picks, hover, framing and every other reader take
+/// [`shown_world`], whose bodies have their proved display.
+pub(crate) fn drawn_world(app: &SolveApp) -> Arc<ModelState> {
+    if crate::viewport::joint_motions::world(app).is_some() || crate::dialogs_motion::preview_world(app).is_some() {
+        return shown_world(app);
+    }
+    let Some(m) = app.open_meshing.as_ref().filter(|m| !m.complete) else { return shown_world(app) };
+    if !Arc::ptr_eq(&session_world(&app.session), &m.world) {
+        return shown_world(app);
+    }
+    match m.drawn.as_ref() {
+        Some((_, _, st)) => st.clone(),
+        None => shown_world(app),
+    }
+}
+
+/// What [`drawn_world`] draws, for the model scene's key: it changes when a body comes in or is
+/// swapped from its sampled display mesh to its proved one.
+pub(crate) fn drawn_key(app: &SolveApp) -> (usize, usize) {
+    app.open_meshing.as_ref().filter(|m| !m.complete).and_then(|m| m.drawn.as_ref()).map_or((0, 0), |(d, r, _)| (*d, *r))
+}
+
+/// The sampled display body `b` of [`drawn_world`] is drawn from while its proved display is
+/// made in the background ([`solidcraft_engine::kernel::SampledDisplay`]); `None` for a body
+/// drawn from its proved display. For drawing only: never for a pick or any other decision.
+pub(crate) fn sampled_stage(app: &SolveApp, b: &ModelBody) -> Option<solidcraft_engine::kernel::SampledDisplay> {
+    let m = app.open_meshing.as_ref().filter(|m| !m.complete && !m.sampled.is_empty())?;
+    if !m.sampled.contains(&identity(b)) {
+        return None;
+    }
+    // Never made here, on the window's thread: a drawable body without one is drawn proved.
+    b.sampled_display_made(m.quality)
 }
 
 /// The parts placed more than once in `world` (by [`ModelBody::placed_definition`]).
@@ -392,6 +535,12 @@ pub(crate) fn warm(
     // there, on the window thread, it moved every point of every placement (a second for a
     // hundred copies of a large assembly).
     let _ = b.mesh_bounds();
+    // A sampled display that defers no face's proof is drawn for good: the display plan is not
+    // made again under proof for it (behaviour decision 20). Picks read the reference mesh,
+    // made above.
+    if b.sampled_display_final(q) {
+        return;
+    }
     if plans && b.placed_definition().is_none_or(|id| !repeated.contains(&id)) {
         let _ = b.gpu_plan_at(q);
     }
@@ -444,6 +593,17 @@ pub(crate) fn set_ready(app: &mut SolveApp, ready: &[usize]) {
     let Some(m) = app.open_meshing.as_mut() else { return };
     if let Ok(mut r) = m.ready.lock() {
         *r = ready.to_vec();
+    }
+}
+
+/// Mark the bodies `drawable` of the world being opened (by their index in it, in that order) as
+/// the ones that can be drawn so far, as the meshing thread does: from their sampled display mesh
+/// until they are ready too.
+#[cfg(test)]
+pub(crate) fn set_drawable(app: &mut SolveApp, drawable: &[usize]) {
+    let Some(m) = app.open_meshing.as_mut() else { return };
+    if let Ok(mut d) = m.drawable.lock() {
+        *d = drawable.to_vec();
     }
 }
 
