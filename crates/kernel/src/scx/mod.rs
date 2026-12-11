@@ -50,6 +50,9 @@ pub struct ScxBody {
     /// The live faces, edges and vertices in id order, made on first use: a body's face index
     /// (its edge index, its vertex index) is the position of the face's id here.
     pub(crate) ids: std::sync::OnceLock<Ids>,
+    /// How the faces either side of each edge meet, in edge index order, proved once on first
+    /// use and shared by every mesh of the body ([`crate::smooth_edges`], behaviour decision 24).
+    pub(crate) joins: std::sync::OnceLock<Arc<[crate::smooth_edges::Join]>>,
 }
 
 /// A body's live face, edge and vertex ids in id order ([`ScxBody::ids`]). SolidCraft's face,
@@ -88,12 +91,12 @@ pub(crate) fn failed(stage: &str, e: impl std::fmt::Display) -> BackendError {
 impl ScxBody {
     /// The scx body as SolidCraft holds it, with no history.
     pub(crate) fn hold(body: scx_brep::Brep) -> ScxBody {
-        ScxBody { body: Arc::new(body), history: None, ids: std::sync::OnceLock::new() }
+        ScxBody { body: Arc::new(body), history: None, ids: std::sync::OnceLock::new(), joins: std::sync::OnceLock::new() }
     }
 
     /// The scx body as SolidCraft holds it, with the history of the operation that made it.
     pub(crate) fn hold_with(body: scx_brep::Brep, history: Option<HeldHistory>) -> ScxBody {
-        ScxBody { body: Arc::new(body), history, ids: std::sync::OnceLock::new() }
+        ScxBody { body: Arc::new(body), history, ids: std::sync::OnceLock::new(), joins: std::sync::OnceLock::new() }
     }
 
     /// The body's live ids in id order: what SolidCraft's face, edge and vertex indices index.
@@ -118,7 +121,7 @@ impl ScxBody {
     /// The same scx body as a SolidCraft body (no history), for the queries SolidCraft resolves
     /// picks with.
     pub(crate) fn as_body(&self) -> crate::Body {
-        crate::Body::of_scx(ScxBody { body: Arc::clone(&self.body), history: None, ids: self.ids.clone() })
+        crate::Body::of_scx(ScxBody { body: Arc::clone(&self.body), history: None, ids: self.ids.clone(), joins: self.joins.clone() })
     }
 }
 
