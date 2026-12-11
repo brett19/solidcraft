@@ -11016,6 +11016,7 @@ fn a_design_saved_before_format_14_with_fewer_body_names_opens_and_names_every_b
 /// - over 0 < x < H the bottom round takes int_0^H z d(z) dz and the upright
 ///   int_0^H (H - x) e(x) dx; with P = (r^2 - a^2)^(3/2) each is r H^2 / 2 - P / 3 - a (F(r) + F(a))
 ///   (the mitre halves the corner, so the two are equal).
+///
 /// The volume is L L H - (L - H) S - 2 (r H^2 / 2 - P / 3 - a (F(r) + F(a))), 44263.330729 at R21
 /// as scx builds it, below the bottom round alone, L L H - L S (45268.426463): the upright's round
 /// takes more from the corner. Every term is closed form in f64, so the measure (to 1e-9 of the
