@@ -126,7 +126,7 @@ Each entry says:
 - **Now:** `refused_part::needs_repair` also flags a non-mesh part whose import notes say `OpenBody` while it is still a surface body. Both menus offer Repair Part for it and for its other placements; Repair sews it, and once it is a solid the offer goes.
 - **Decided:** the coordinator, on the owner's repair-part ruling and standing rule, 2026-12-10.
 - **Why.** It keeps the owner's repair-part flow for exactly the parts that need it: Repair can sew an open body.
-- **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP and read back).
+- **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP with its shell declared closed, and read back: since main's 95b241acce a shell the file declares open is a surface by definition and gets no `OpenBody` note).
 - **Status:** done.
 
 ## Tests

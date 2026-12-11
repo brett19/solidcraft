@@ -6192,6 +6192,13 @@ mod workspace_menu_tests {
             assert!(s.model.state().body("Lid").is_some_and(|b| b.body.is_surface()));
             s.execute("file.export", &json!({"path": path.to_string_lossy()})).unwrap();
         }
+        // Test change: the writer declares the unstitched box a surface (an open shell), which
+        // is open by definition and gets no open-body note (main's 95b241acce). A part whose
+        // shell is open is one the file declares closed whose faces do not close, as a faulty
+        // exporter writes it: the same five faces in a closed shell.
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("OPEN_SHELL("), "the writer's open shell");
+        std::fs::write(&path, text.replace("OPEN_SHELL(", "CLOSED_SHELL(")).unwrap();
 
         let mut h = Harness::new();
         h.app.home.open = false;
