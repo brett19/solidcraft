@@ -1826,8 +1826,8 @@ fn custom_thread_rows_preserve_expressions_across_units_profiles_and_thread_dial
 #[test]
 fn the_thread_and_hole_dialogs_offer_camera_filter() {
     crate::i18n::install();
-    assert_eq!(solidcraft_ui_text::tr_by_id(series_label(camera_filter_item())), "Camera filter (ISO 1948)");
-    let listed = sizes(camera_filter_item(), false);
+    assert_eq!(solidcraft_ui_text::tr_by_id(series_label(ThreadItem::CameraFilter)), "Camera filter (ISO 1948)");
+    let listed = sizes(ThreadItem::CameraFilter, false);
     assert_eq!(listed.len(), 28);
     assert_eq!(listed.first().map(String::as_str), Some("M13.5x0.5"));
     assert_eq!(listed.last().map(String::as_str), Some("M122x1"));
@@ -1840,15 +1840,10 @@ fn the_thread_and_hole_dialogs_offer_camera_filter() {
     assert_eq!(p["designation"], "M52x0.75");
 
     let mut hole = tapped_hole();
-    assert!(hole_series().contains(&camera_filter_item()));
+    assert!(hole_series().contains(&ThreadItem::CameraFilter));
     choose_listed(&mut hole, "thread.series", "thread.series.camera_filter");
     choose_listed(&mut hole, "Size", "M52x0.75");
     let hp = params(&hole);
     assert_eq!(hp["thread"], "M52x0.75");
     assert!(hole.widget("51.2 mm").is_some(), "ISO 2306 drill 51.2 mm for M52x0.75");
-}
-
-/// The camera filter series, which scx-threads does not list yet: the test fails, naming the gap.
-fn camera_filter_item() -> solidcraft_engine::doc::thread_forms::ThreadItem {
-    serde_json::from_value(serde_json::json!("camera_filter")).expect("scx gap: scx-threads has no ISO 1948 / JIS B 7111 camera filter series (main 2b9248f5f4, #23165)")
 }

@@ -5814,12 +5814,12 @@ fn camera_filter_series_auto_sizes_and_models_thread() {
     assert_eq!(reply["thread"]["designation"], "M52x0.75");
     assert_eq!(reply["thread"]["series"], "camera_filter");
     let st = s.model.state();
-    assert_eq!(st.threads[0].series, camera_filter_item());
+    assert_eq!(st.threads[0].series, solidcraft_doc::thread_forms::ThreadItem::CameraFilter);
     assert!((st.threads[0].major_diameter - 52.0).abs() < 1e-12);
     assert!((st.threads[0].pitch - 0.75).abs() < 1e-12);
     let saved = s.doc.to_json();
     let reopened = Session::new(solidcraft_doc::Document::from_json(&saved).unwrap());
-    assert_eq!(reopened.model.state().threads[0].series, camera_filter_item());
+    assert_eq!(reopened.model.state().threads[0].series, solidcraft_doc::thread_forms::ThreadItem::CameraFilter);
     assert_eq!(reopened.model.state().threads[0].designation, "M52x0.75");
 
     // Explicit JIS B 7111 Annex JA / ISO 1948 filter thread with class (M40.5x0.5-6g) and modelled M52x0.75.
@@ -5836,12 +5836,12 @@ fn camera_filter_series_auto_sizes_and_models_thread() {
     let body = &cut_state.body("Ring").unwrap().body;
     assert!(body.validity().is_empty(), "modelled M52x0.75 invalid: {:?}", body.validity());
 
-    // Tapped hole drills ISO 2306 drill (51.2 mm) and saves camera_filter_item().
+    // Tapped hole drills ISO 2306 drill (51.2 mm) and saves ThreadItem::CameraFilter.
     let mut hole = Session::default();
     run(&mut hole, "solid.box", json!({"length": 120, "width": 120, "height": 15}));
     run(&mut hole, "solid.hole", json!({"position": [60, 60, 15], "direction": [0, 0, -1], "series": "camera_filter", "thread": "M52x0.75"}));
     let hole_thread = &hole.model.state().threads[0];
-    assert_eq!(hole_thread.series, camera_filter_item());
+    assert_eq!(hole_thread.series, solidcraft_doc::thread_forms::ThreadItem::CameraFilter);
     assert_eq!(hole_thread.designation, "M52x0.75");
 
     // Auto-sizing ISO metric coarse past M68 still avoids camera filter pitches (e.g. 77 mm).
@@ -5870,11 +5870,6 @@ fn saved_iso_metric_design_with_filter_designation_rebuilds() {
         let st = reopened.model.state();
         assert_eq!(st.threads.len(), 1, "legacy {legacy_series} should rebuild cleanly");
         assert_eq!(st.threads[0].designation, "M52x0.75");
-        assert_eq!(st.threads[0].series, camera_filter_item());
+        assert_eq!(st.threads[0].series, solidcraft_doc::thread_forms::ThreadItem::CameraFilter);
     }
-}
-
-/// The camera filter series, which scx-threads does not list yet: the test fails, naming the gap.
-fn camera_filter_item() -> solidcraft_doc::thread_forms::ThreadItem {
-    serde_json::from_value(serde_json::json!("camera_filter")).expect("scx gap: scx-threads has no ISO 1948 / JIS B 7111 camera filter series (main 2b9248f5f4, #23165)")
 }

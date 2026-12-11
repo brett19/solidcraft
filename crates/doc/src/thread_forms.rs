@@ -65,6 +65,7 @@ pub enum ThreadItem {
     Knuckle,
     StiInch,
     StiMetric,
+    CameraFilter,
     Custom,
 }
 
@@ -73,7 +74,7 @@ macro_rules! items {
     ($($v:ident),* $(,)?) => {
         impl ThreadItem {
             /// Every series, in the catalogue's order.
-            pub const ALL: [ThreadItem; 30] = [$(ThreadItem::$v),*];
+            pub const ALL: [ThreadItem; 31] = [$(ThreadItem::$v),*];
 
             /// The thread service's catalogue item of the series.
             pub const fn scx(self) -> kernel_threads::ThreadItem {
@@ -121,6 +122,7 @@ items!(
     Knuckle,
     StiInch,
     StiMetric,
+    CameraFilter,
     Custom,
 );
 
