@@ -293,6 +293,7 @@ pub fn edge_geometry(body: &Body, edges: &[usize]) -> Result<Vec<CurveGeometry>>
 
 #[cfg(test)]
 mod tests {
+    use solidcraft_math::det::DetMath as _;
     use super::*;
 
     #[test]
@@ -324,6 +325,6 @@ mod tests {
         let circle = curves.iter().find(|c| matches!(c.curve, Curve::Circle(_))).unwrap();
         assert!(circle.parameter_breaks().len() >= 5);
         let (p, _) = circle.at(0.0).unwrap();
-        assert!((p.x.hypot(p.y) - 5.0).abs() < 1e-9);
+        assert!((p.x.det_hypot(p.y) - 5.0).abs() < 1e-9);
     }
 }

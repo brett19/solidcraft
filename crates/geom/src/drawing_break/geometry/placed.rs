@@ -1,4 +1,5 @@
 //! Paper placement, retained fragments and break marks for parallel breaks.
+use solidcraft_math::det::DetMath as _;
 use super::{BreakMap, Invalid, Result};
 use crate::Aabb2;
 use crate::prelude::*;
@@ -155,7 +156,7 @@ pub fn boundary(frame: &Placement, map: &BreakMap, bounds: Aabb2) -> Result<Aabb
 
 /// A plane point's coordinate along the normal of a cut at angle in radians.
 pub fn cut_coordinate(angle_rad: f64, point: Vec2) -> f64 {
-    let (sin, cos) = angle_rad.sin_cos();
+    let (sin, cos) = angle_rad.det_sin_cos();
     point.dot(Vec2::new(-sin, cos))
 }
 

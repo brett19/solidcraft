@@ -2,6 +2,7 @@
 //! against closed forms. `cargo test -p solidcraft-kernel --test scx_queries -- --nocapture`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::too_many_lines)]
 
+use solidcraft_math::det::DetMath as _;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -137,7 +138,7 @@ fn bodies_are_checked_stored_restored_and_moved_on_scx() {
             assert_eq!((back.face_count(), back.edge_count()), (b.face_count(), b.edge_count()), "{name}");
             assert!(near(back.volume_at(1e-9).unwrap(), volume, 1e-7), "{name}: restored volume");
             // A rigid move: a turn about z and a shift.
-            let (c, s) = (0.6_f64.cos(), 0.6_f64.sin());
+            let (c, s) = (0.6_f64.det_cos(), 0.6_f64.det_sin());
             let m = [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [100.0, -20.0, 7.0, 1.0]];
             let moved = solidcraft_kernel::transform_matrix(&b, m).unwrap();
             assert!(near(moved.volume_at(1e-9).unwrap(), volume, 1e-7), "{name}: moved volume");

@@ -898,8 +898,8 @@ mod scx_offset_ops {
         let apex = (100.0 - 3.0 * s181) / 9.0;
         let half_floor = (100.0 - 3.0 * s181 - 27.0) / 10.0;
         let triangle = (apex - 3.0) * half_floor;
-        let chord = 2.0 * (1.0f64 / 20.0).asin();
-        let section_area = 110.0 + 200.0 * (chord - chord.sin());
+        let chord = 2.0 * (1.0f64 / 20.0).det_asin();
+        let section_area = 110.0 + 200.0 * (chord - chord.det_sin());
         let want = 30.0 * section_area - 24.0 * triangle;
         assert!((volume(&r) - want).abs() < want * 1e-6, "{} vs {want}", volume(&r));
         assert!(r.validity().is_empty(), "{:?}", r.validity());

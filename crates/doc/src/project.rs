@@ -4677,7 +4677,7 @@ fn near_piece(g: &LinkGeom, p: Vec2, tol: f64) -> bool {
                 return false;
             }
             // Counter-clockwise from `a` to `b`: `p`'s turn from `a` within the arc's.
-            let angle = |q: Vec2| (q.y - c.y).atan2(q.x - c.x);
+            let angle = |q: Vec2| (q.y - c.y).det_atan2(q.x - c.x);
             let turn = |q: Vec2| (angle(q) - angle(*a)).rem_euclid(std::f64::consts::TAU);
             turn(p) <= turn(*b) || a.dist(p) <= tol || b.dist(p) <= tol
         }

@@ -11,6 +11,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+use solidcraft_math::det::DetMath as _;
 pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
@@ -412,7 +413,7 @@ impl HeldKernel for ScxKernel {
                     // axis finds the rim, not the seam.
                     let plane = <solidcraft_kernel_api::Plane as solidcraft_geom::PlaneGeom>::from_normal(base, axis)
                         .ok_or_else(|| BackendError::Invalid("cylinder axis".into()))?;
-                    let (c, s) = (SEAM_ANGLE.cos(), SEAM_ANGLE.sin());
+                    let (c, s) = (SEAM_ANGLE.det_cos(), SEAM_ANGLE.det_sin());
                     let x = plane.x * c + plane.y * s;
                     let z = solidcraft_geom::Vec3Geom::cross(plane.x, plane.y);
                     // A negative height runs down the axis from the base.

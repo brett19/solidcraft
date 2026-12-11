@@ -4,6 +4,7 @@
 //!
 //! Deviations: none (no upstream counterpart). No recursion.
 
+use crate::det::DetMath as _;
 use crate::{Vec2Geom, Vec3Geom};
 use solidcraft_values::wire::Arr;
 use solidcraft_values::{Loop2, Region2, Seg2};
@@ -44,7 +45,7 @@ impl Rigid2 {
     /// The turn by `angle` radians about the origin.
     #[must_use]
     pub fn turn(angle: f64) -> Rigid2 {
-        Rigid2 { cos: angle.cos(), sin: angle.sin(), shift: Vec2::ZERO }
+        Rigid2 { cos: angle.det_cos(), sin: angle.det_sin(), shift: Vec2::ZERO }
     }
 
     /// The motion that puts the point `from` on `to` and turns the direction `from_dir` to
@@ -60,7 +61,7 @@ impl Rigid2 {
     /// The turn this motion makes, in radians.
     #[must_use]
     pub fn angle(&self) -> f64 {
-        self.sin.atan2(self.cos)
+        self.sin.det_atan2(self.cos)
     }
 
     /// A vector turned.
@@ -194,6 +195,6 @@ impl Rigid3 {
     #[must_use]
     pub fn angle_to(&self, other: &Rigid3) -> f64 {
         let trace = self.x.dot(other.x) + self.y.dot(other.y) + self.z.dot(other.z);
-        (((trace - 1.0) / 2.0).clamp(-1.0, 1.0)).acos()
+        (((trace - 1.0) / 2.0).clamp(-1.0, 1.0)).det_acos()
     }
 }

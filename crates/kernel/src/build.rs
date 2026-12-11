@@ -1708,7 +1708,7 @@ impl PathSeg {
             PathSeg::Arc { a, center, axis, angle } => {
                 let Some(k) = axis.normalized() else { return vec![a] };
                 let r = (a - center).len();
-                let step = if r > tol { 2.0 * (1.0 - tol / r).acos() } else { angle.abs() };
+                let step = if r > tol { 2.0 * (1.0 - tol / r).det_acos() } else { angle.abs() };
                 let n = ((angle.abs() / step.max(1e-6)).ceil() as usize).clamp(1, 512);
                 (1..=n).map(|i| rotate_about(a, center, k, angle * i as f64 / n as f64)).collect()
             }
@@ -1719,7 +1719,7 @@ impl PathSeg {
 /// `p` turned by `angle` about the unit axis `k` through `center` (right hand).
 pub(crate) fn rotate_about(p: Vec3, center: Vec3, k: Vec3, angle: f64) -> Vec3 {
     let v = p - center;
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     center + v * c + k.cross(v) * s + k * (k.dot(v) * (1.0 - c))
 }
 
@@ -1823,7 +1823,7 @@ impl Level {
     /// The least and the most of the level over the outer loops of `regions`.
     fn extremes(self, regions: &[Region2]) -> Result<(f64, f64)> {
         let slope = scx_num::vector2d::Vec2::new(self.slope.x, self.slope.y);
-        let size = slope.x.hypot(slope.y);
+        let size = slope.x.det_hypot(slope.y);
         let mut range: Option<(f64, f64)> = None;
         for r in regions {
             if r.outer.segs.is_empty() {

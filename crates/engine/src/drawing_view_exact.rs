@@ -548,7 +548,7 @@ impl Calls<'_> {
         let column = |k: usize| item.transform.get(k).map_or(Vec3::ZERO, |c| Vec3::new(c[0], c[1], c[2]));
         let along = column(0) * d.x + column(1) * d.y + column(2) * d.z;
         // Seen end on when its image on the screen is shorter than the body's resolution.
-        let across = (along.dot(self.basis.x).powi(2) + along.dot(self.basis.y).powi(2)).sqrt();
+        let across = (along.dot(self.basis.x).det_powi(2) + along.dot(self.basis.y).det_powi(2)).sqrt();
         across <= body.tolerance()
     }
 
@@ -790,8 +790,8 @@ impl Drawn {
                     let mid = (a + b) / 2.0;
                     let (m, opposite) = (at(self.point(mid)), at(self.point(mid + std::f64::consts::PI)));
                     let centre = (m + opposite) * 0.5;
-                    let apex = centre + (m - centre) * (1.0 / half.cos());
-                    Seg2::Conic { a: at(self.point(a)), apex, b: at(self.point(b)), w: half.cos() }
+                    let apex = centre + (m - centre) * (1.0 / half.det_cos());
+                    Seg2::Conic { a: at(self.point(a)), apex, b: at(self.point(b)), w: half.det_cos() }
                 })
                 .collect();
             return (segs, CurveAccuracy::Analytic);

@@ -1,6 +1,7 @@
 //! SolidCraft profile segments (`Seg2`) as scx planar segments (`scx_planar::Segment`), through a
 //! rigid map of the sketch plane onto the scx frame's `x, y` plane.
 
+use solidcraft_math::det::DetMath as _;
 use std::f64::consts::TAU;
 
 use scx_num::frame::Sense;
@@ -18,7 +19,7 @@ pub(crate) struct Map2 {
 impl Map2 {
     /// The sketch coordinates turned by `-theta` (the frame's x axis at angle `theta`).
     pub(crate) fn turned(theta: f64) -> Map2 {
-        let (s, c) = theta.sin_cos();
+        let (s, c) = theta.det_sin_cos();
         Map2 { m: [[c, s], [-s, c]], o: [0.0, 0.0] }
     }
 
@@ -51,12 +52,12 @@ pub(crate) fn segment(s: &Seg2, map: &Map2) -> Result<Segment, BackendError> {
                 return Err(BackendError::Invalid(format!("an arc of radius {radius} sweeping {sweep}")));
             }
             if (sweep.abs() - TAU).abs() <= WHOLE {
-                let at = |a: f64| Vec2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+                let at = |a: f64| Vec2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
                 let seam = map.point(at(start)) - map.point(center);
                 let seam = seam.normalized().ok_or_else(|| BackendError::Invalid(format!("a circle of radius {radius} with no seam direction")))?;
                 Segment::circle_from(map.point(center), radius, seam, sense(sweep > 0.0))
             } else {
-                let at = |a: f64| Vec2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+                let at = |a: f64| Vec2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
                 Segment::arc(map.point(center), map.point(at(start)), map.point(at(start + sweep)), sense(sweep > 0.0))
             }
         }

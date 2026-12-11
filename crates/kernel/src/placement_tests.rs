@@ -155,7 +155,7 @@ fn rounded_bodies() -> Vec<(&'static str, Body)> {
 /// other (cut through a round, as the source is cut).
 #[test]
 fn a_rounded_body_moves_exactly() {
-    let (c, s) = (0.7f64.cos(), 0.7f64.sin());
+    let (c, s) = (0.7f64.det_cos(), 0.7f64.det_sin());
     let matrices = [
         [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [290., 290., 0., 1.]],
         [[c, s, 0., 0.], [-s, c, 0., 0.], [0., 0., 1., 0.], [10., -20., 30., 1.]],
@@ -181,7 +181,7 @@ fn a_rounded_body_moves_exactly() {
 #[test]
 fn a_placed_copy_keeps_its_parts_display() {
     let source = periodic_cylinder();
-    let (c, s) = (0.6f64.cos(), 0.6f64.sin());
+    let (c, s) = (0.6f64.det_cos(), 0.6f64.det_sin());
     let turn = [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, -3.0, 2.0, 1.0]];
     let shift = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [100.0, 0.0, 0.0, 1.0]];
     let placed = transform_matrix(&source, turn).unwrap();
@@ -213,7 +213,7 @@ fn a_hollowed_spline_part_moves_keeping_its_volume() {
     let region = Region2 { outer: Loop2 { segs }, holes: vec![] };
     let oval = crate::extrude(&Plane::XY, &[region], 0.0, 10.0).unwrap().pop().unwrap();
     let body = crate::shell(&oval, &[Vec3::new(0.0, 0.0, 10.0)], 1.0).unwrap();
-    let (c, s) = (17f64.to_radians().cos(), 17f64.to_radians().sin());
+    let (c, s) = (17f64.to_radians().det_cos(), 17f64.to_radians().det_sin());
     let turn = [[1., 0., 0., 0.], [0., c, s, 0.], [0., -s, c, 0.], [0., 0., 0., 1.]];
     let placed = transform_matrix(&body, turn).unwrap();
     assert_topology(&body, &placed, turn);

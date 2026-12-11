@@ -2,6 +2,7 @@
 //! control splines checked and fitted, pcurves evaluated, point lists matched. Each calls scx
 //! (`scx_curve`, `scx_nurbs`, `scx_planar`) directly.
 
+use solidcraft_math::det::DetMath as _;
 use std::sync::Arc;
 
 use scx_curve::{Curve, Curve2, Property, Zero};
@@ -145,7 +146,7 @@ pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Re
     let mut out: Vec<Vec2> = Vec::new();
     for (curve, interval) in pieces {
         for p in plane_crossings(curve, *interval, plane)? {
-            let seen = out.last().is_some_and(|q: &Vec2| (q.x - p.x).hypot(q.y - p.y) <= ZONE);
+            let seen = out.last().is_some_and(|q: &Vec2| (q.x - p.x).det_hypot(q.y - p.y) <= ZONE);
             if !seen {
                 out.push(p);
             }
@@ -266,7 +267,7 @@ pub fn arc_end(arc: &Curve, end: [f64; 3]) -> Option<f64> {
     if x == 0.0 && y == 0.0 {
         return None;
     }
-    let t = y.atan2(x).rem_euclid(std::f64::consts::TAU);
+    let t = y.det_atan2(x).rem_euclid(std::f64::consts::TAU);
     Some(if t == 0.0 { std::f64::consts::TAU } else { t })
 }
 
@@ -475,9 +476,9 @@ pub(crate) fn planar_segment(seg: &Seg2) -> Option<scx_planar::Segment> {
             if !(radius.is_finite() && radius > 0.0 && start.is_finite() && sweep.is_finite() && sweep != 0.0) {
                 return None;
             }
-            let at = |a: f64| Point2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+            let at = |a: f64| Point2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
             if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-9 {
-                let seam = scx_num::vector2d::Vec2::new(start.cos(), start.sin()).normalized()?;
+                let seam = scx_num::vector2d::Vec2::new(start.det_cos(), start.det_sin()).normalized()?;
                 Segment::circle_from(p2(center), radius, seam, sense(sweep > 0.0))
             } else {
                 Segment::arc(p2(center), at(start), at(start + sweep), sense(sweep > 0.0))
@@ -549,7 +550,7 @@ pub fn seg_curve(seg: &Seg2, plane: &Plane) -> Result<Option<Curve>, CurveRefuse
             }
             let z = x3(plane.x).cross(x3(plane.y));
             let z = if sweep > 0.0 { z } else { -z };
-            let x = plane.x * start.cos() + plane.y * start.sin();
+            let x = plane.x * start.det_cos() + plane.y * start.det_sin();
             let frame = Frame::new(p3(at(center)), z, x3(x)).ok_or_else(|| refused("the arc's plane has no frame"))?;
             Ok(Some(Curve::Circle(scx_curve::Circle::new(frame, Length::from_mm(radius), Sense::Forward).map_err(refused)?)))
         }

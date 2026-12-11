@@ -15,6 +15,7 @@
 //! A drawing view's tangent edges are wider ([`tangent_joins`]): every join whose faces meet
 //! with one tangent plane (G1) at every station, a fillet's boundary included, and never an
 //! authored split.
+use solidcraft_math::det::DetMath as _;
 use scx_bodyq::{ContinuityTolerances, Leaving, Limit, Order};
 use scx_brep::{Brep, EdgeId};
 use solidcraft_geom::Mesh;
@@ -199,7 +200,7 @@ fn whole_joins(brep: &Brep, ids: &crate::scx::Ids, measured: &[usize], smooth: &
         }
         i
     }
-    let cos = ANGLE.cos();
+    let cos = ANGLE.det_cos();
     'vertices: for at in ends.values() {
         for (i, (a, fa, da)) in at.iter().enumerate() {
             for (b, fb, db) in at.iter().skip(i + 1) {
@@ -238,9 +239,9 @@ mod tests {
 
     fn circle(radius: f64, count: usize) -> Loop2 {
         let step = std::f64::consts::TAU / count as f64;
-        let k = 4. / 3. * (step / 4.).tan() * radius;
-        let point = |angle: f64| Vec2::new(angle.cos(), angle.sin()) * radius;
-        let tangent = |angle: f64| Vec2::new(-angle.sin(), angle.cos()) * k;
+        let k = 4. / 3. * (step / 4.).det_tan() * radius;
+        let point = |angle: f64| Vec2::new(angle.det_cos(), angle.det_sin()) * radius;
+        let tangent = |angle: f64| Vec2::new(-angle.det_sin(), angle.det_cos()) * k;
         Loop2 {
             segs: (0..count)
                 .map(|i| {
@@ -372,7 +373,7 @@ mod tests {
     fn creased(degrees: f64) -> (Body, Mesh, usize) {
         let mut outer = circle(10., 8);
         if let Seg2::Cubic { p0, p1, .. } = &mut outer.segs[0] {
-            p1.x += (p1.y - p0.y) * degrees.to_radians().tan();
+            p1.x += (p1.y - p0.y) * degrees.to_radians().det_tan();
         }
         let body = crate::extrude(&Plane::XY, &[Region2 { outer, holes: vec![] }], 0., 3.).unwrap().remove(0);
         let mesh = body.mesh(&crate::MeshTolerance::chord(0.02)).unwrap();
@@ -470,7 +471,7 @@ mod tests {
         let uprights = |n: usize| {
             let at = |k: usize| {
                 let a = std::f64::consts::TAU * k as f64 / n as f64;
-                Vec2::new(20. * a.cos(), 20. * a.sin())
+                Vec2::new(20. * a.det_cos(), 20. * a.det_sin())
             };
             let outer = Loop2::polygon(&(0..n).map(at).collect::<Vec<_>>());
             let body = crate::extrude(&Plane::XY, &[Region2 { outer, holes: vec![] }], 0., 3.).unwrap().remove(0);

@@ -14,6 +14,7 @@
 //! ([`ToolSide`]). Every patch's normal points to the tool's positive side: a plane's normal, a
 //! face's outward side, the left of a sketch curve (inside a closed one, counter-clockwise).
 
+use solidcraft_math::det::DetMath as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use scx_boolean::curve_sweep::{self as cs, Piece, SweepError, SweepRefusal, Swept};
@@ -257,7 +258,7 @@ pub(crate) fn seg_piece(plane: &Plane, s: &Seg2) -> Result<Piece> {
                 return Err(invalid("a split arc needs a positive radius and a turn of at most one revolution"));
             }
             let n = plane.normal().normalized().ok_or_else(|| invalid("a sketch plane with no normal"))?;
-            let a = center + Vec2::new(start.cos(), start.sin()) * radius;
+            let a = center + Vec2::new(start.det_cos(), start.det_sin()) * radius;
             arc_piece(w(a), w(center), n, sweep)
         }
         Seg2::Cubic { p0, p1, p2, p3 } => bezier_piece(&hom(&[p0, p1, p2, p3], &[1.0; 4])),
@@ -1239,7 +1240,7 @@ mod tests {
         let v = volumes(&parts);
         let pi = std::f64::consts::PI;
         // The rod inside the sphere: twice the integral of sqrt(225 - r^2) over the r 5 disc.
-        let core = 4.0 * pi / 3.0 * (15.0_f64.powi(3) - 200.0_f64.powf(1.5));
+        let core = 4.0 * pi / 3.0 * (15.0_f64.det_powi(3) - 200.0_f64.det_powf(1.5));
         let whole = pi * 25.0 * 60.0;
         let end = (whole - core) / 2.0;
         assert!(v.len() == 3, "{v:?}");
@@ -1271,8 +1272,8 @@ mod tests {
         let tube = crate::boolean(&outer, &bore, crate::BoolOp::Cut).unwrap().unwrap();
         let whole = pi * (289.0 - 256.0) * 20.0;
         // The integral of sqrt(r^2 - u^2) and of u sqrt(r^2 - u^2).
-        let f = |r: f64, u: f64| u / 2.0 * (r * r - u * u).sqrt() + r * r / 2.0 * (u / r).asin();
-        let g = |r: f64, u: f64| -(r * r - u * u).powf(1.5) / 3.0;
+        let f = |r: f64, u: f64| u / 2.0 * (r * r - u * u).sqrt() + r * r / 2.0 * (u / r).det_asin();
+        let g = |r: f64, u: f64| -(r * r - u * u).det_powf(1.5) / 3.0;
         let below = |r: f64| 2.0 * pi * (5.0 * 16.5 - (g(r, 2.0) - g(r, 1.0)) - 15.0 * (f(r, 2.0) - f(r, 1.0)));
         // The round's face of each body: the face at the point (17.5, 0, z) of its torus.
         let round_of = |b: &Body, r: f64| {
@@ -1405,7 +1406,7 @@ mod tests {
         let sheet = crate::extrude_sheet(&Plane::XY, &[quarter], -5.0, 10.0).unwrap();
         let h = 10.0 / 2f64.sqrt();
         let near = Vec3::new(30.0 + h, 20.0 + h, 2.0);
-        let primitive = |u: f64| u / 2.0 * (100.0 - u * u).sqrt() + 50.0 * (u / 10.0).asin();
+        let primitive = |u: f64| u / 2.0 * (100.0 - u * u).sqrt() + 50.0 * (u / 10.0).det_asin();
         let segment = primitive(8.0) - primitive(2.0);
         for (from, to, travel, want) in [(-10.0, 60.0, Vec3::X, 4.0 * (240.0 + segment)), (60.0, -10.0, -Vec3::X, 4.0 * (180.0 - segment))] {
             let bar = crate::box_solid(Vec3::new(f64::min(from, to), 22.0, 0.0), Vec3::new(f64::max(from, to), 28.0, 4.0)).unwrap();

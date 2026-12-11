@@ -19,6 +19,7 @@
 //! a chamfer by two sides where the edge's faces lean alike along the chooser's direction (before
 //! the port to scx, the old kernel took its own first face, which scx's face order does not tell).
 
+use solidcraft_math::det::DetMath as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -289,7 +290,7 @@ fn nearest_vertex(b: &ScxBody, at: Vec3) -> Result<VertexId, BackendError> {
             }
         }
     }
-    let size = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt();
+    let size = (0..3).map(|i| (hi[i] - lo[i]).det_powi(2)).sum::<f64>().sqrt();
     let reach = if size.is_finite() { size * 0.05 + 1e-3 } else { 1e-3 };
     pts.iter()
         .map(|(v, q)| (q.distance(p), *v))

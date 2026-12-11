@@ -3911,7 +3911,7 @@ mod tests {
     fn a_round_too_small_to_change_the_part_is_refused_naming_the_smallest_that_rounds() {
         let (gentle, crease) = roof(0.5);
         let turn = 1f64.to_radians();
-        let smallest = 2e-5 / (1.0 / (0.5 * turn).cos() - 1.0);
+        let smallest = 2e-5 / (1.0 / (0.5 * turn).det_cos() - 1.0);
         assert!((smallest - 0.52523).abs() < 1e-5, "{smallest}");
         // scx holds the block to its resolution, 1e-5 mm, not the old kernel's 2e-5: the R0.4 round, 0.0152 µm
         // in, is above it and builds, one face more; an R0.2 round (0.0076 µm in) is under it and

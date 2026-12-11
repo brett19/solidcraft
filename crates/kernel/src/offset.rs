@@ -2,6 +2,7 @@
 //! continue a chosen face on the same surface (a hole's wall stored in halves). Moving faces
 //! along their normals (offset faces, shell, draft) is scx's (`crate::offset_backend`).
 
+use solidcraft_math::det::DetMath as _;
 use scx_brep::{EdgeShape, Face, FaceSide};
 use scx_surface::Surface as XSurface;
 use solidcraft_geom::prelude::*;
@@ -71,7 +72,7 @@ pub(crate) fn surf_from(surface: &XSurface, out: bool) -> Option<Surf> {
         }
         XSurface::Sphere(s) => Surf::Sphere { c: p3(s.frame().origin()), r: s.radius().mm(), convex: convex(s.sense()) },
         XSurface::Cone(c) => {
-            let k = c.half_angle().tan();
+            let k = c.half_angle().det_tan();
             if !(k.is_finite() && k != 0.0) {
                 return None;
             }

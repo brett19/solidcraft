@@ -53,6 +53,7 @@ pub struct RegionWithHistory {
 
 /// SolidCraft's profile values as scx's loose and checked profiles, and back.
 pub(crate) mod loose {
+    use solidcraft_math::det::DetMath as _;
     use scx_num::frame::Sense;
     use scx_num::vector2d::Point2;
     use scx_planar::Segment;
@@ -134,7 +135,7 @@ pub(crate) mod loose {
 
     /// The angle of `q` about `c`.
     fn angle(c: Point2, q: Point2) -> f64 {
-        (q.y - c.y).atan2(q.x - c.x)
+        (q.y - c.y).det_atan2(q.x - c.x)
     }
 
     /// A checked segment as SolidCraft's: one segment, or for an ellipse arc the conic arcs of
@@ -161,16 +162,16 @@ pub(crate) mod loose {
             Segment::Circle { centre, radius, seam, sense } => {
                 let sweep = if sense == Sense::Forward { TAU } else { -TAU };
                 let at = seam.as_vec();
-                vec![Seg2::Arc { center: v(centre), radius, start: at.y.atan2(at.x), sweep }]
+                vec![Seg2::Arc { center: v(centre), radius, start: at.y.det_atan2(at.x), sweep }]
             }
             Segment::Ellipse { centre, major, ratio, start, end, .. } => {
                 let (phi, sweep) = s.ellipse_angles().ok_or_else(|| KernelError::Failed("an ellipse arc's angles".into()))?;
                 let minor = scx_num::vector2d::Vec2::new(-major.y, major.x) * ratio;
-                let at = |t: f64, scale: f64| v(centre + (major * t.cos() + minor * t.sin()) * scale);
+                let at = |t: f64, scale: f64| v(centre + (major * t.det_cos() + minor * t.det_sin()) * scale);
                 // A quarter turn read back a hair over (its angles rounded) is still one conic.
                 let n = (sweep.abs() / FRAC_PI_2 - 1e-9).ceil().max(1.0) as usize;
                 let step = sweep / n as f64;
-                let w = (step * 0.5).cos();
+                let w = (step * 0.5).det_cos();
                 (0..n)
                     .map(|i| {
                         let t = phi + step * i as f64;

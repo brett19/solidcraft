@@ -183,6 +183,7 @@ fn held(body: &Body, made: scx_surfacing::ruled::Ruled) -> Result<Body> {
 
 #[cfg(test)]
 mod tests {
+    use solidcraft_math::det::DetMath as _;
     use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
     use solidcraft_values::{Loop2, Plane, Region2, Vec2};
@@ -222,8 +223,8 @@ mod tests {
     fn a_straight_edge_in_every_mode() {
         let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
         let (edge, top, front) = ([Vec3::new(5.0, 0.0, 10.0)], Vec3::new(5.0, 5.0, 10.0), Vec3::new(5.0, 0.0, 5.0));
-        let (s30, c30) = (30f64.to_radians().sin(), 30f64.to_radians().cos());
-        let (s10, c10) = (10f64.to_radians().sin(), 10f64.to_radians().cos());
+        let (s30, c30) = (30f64.to_radians().det_sin(), 30f64.to_radians().det_cos());
+        let (s10, c10) = (10f64.to_radians().det_sin(), 10f64.to_radians().det_cos());
         let cases: [(Ruled, Vec3, Vec3); 7] = [
             // Up the top's normal.
             (ruled(RuledMode::Normal, 4.0, top), Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 14.0)),
@@ -366,7 +367,7 @@ mod tests {
         let cup = crate::boolean(&b, &tool, crate::BoolOp::Cut).unwrap().unwrap();
         let z = 50.0 - (1600.0f64 - 0.0).sqrt();
         let (rim, side, cut) = ([Vec3::new(0.0, -14.0, z)], Vec3::new(0.0, -14.0, 5.0), Vec3::new(0.0, 0.0, z));
-        let want = 3.0 * 80.0 * (14.0f64 / 40.0).asin();
+        let want = 3.0 * 80.0 * (14.0f64 / 40.0).det_asin();
         for r in [ruled(RuledMode::Normal, 3.0, side), ruled(RuledMode::Tangent, 3.0, cut)] {
             let s = ruled_surface(&cup, &rim, &r).unwrap();
             assert!(rel(area(&s), want) < 2e-3, "{r:?}: {} vs {want}", area(&s)); // (measured on meshes)
@@ -411,7 +412,7 @@ mod tests {
     /// ellipses (half axes 120 × 100, 142 × 130, 115 × 90, to the angle 1.2).
     #[test]
     fn a_strip_off_a_lofted_skin_takes_its_handles() {
-        let at = |x: f64, [ry, rz]: [f64; 2], a: f64| Vec3::new(x, ry * a.sin(), rz * a.cos());
+        let at = |x: f64, [ry, rz]: [f64; 2], a: f64| Vec3::new(x, ry * a.det_sin(), rz * a.det_cos());
         let skins = [([[120.0; 2], [142.0; 2], [115.0; 2]], std::f64::consts::FRAC_PI_2), ([[120.0, 100.0], [142.0, 130.0], [115.0, 90.0]], 1.2)];
         for (radii, reach) in skins {
             let sections: Vec<Vec<crate::Frame>> = radii

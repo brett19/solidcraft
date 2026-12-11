@@ -5,6 +5,7 @@
 //! generated: one plane face for a planar loop, one Coons face for a convex four-sided loop,
 //! and an n-sided patch (several faces about a middle, splitting the rim's edges) otherwise.
 
+use solidcraft_math::det::DetMath as _;
 use scx_brep::EdgeShape;
 use scx_num::vector2d::Point2;
 use scx_nurbs::Approach;
@@ -119,7 +120,7 @@ impl Patch {
             }
         }
         let q = self.point(uv);
-        (self.inside(uv) && (q.x - x).hypot(q.y - y) < 1e-9).then_some((uv, q.z))
+        (self.inside(uv) && (q.x - x).det_hypot(q.y - y) < 1e-9).then_some((uv, q.z))
     }
 }
 
@@ -350,7 +351,7 @@ fn the_fill_does_not_depend_on_pick_order_or_where_the_body_is() {
     let ax = Vec3::new(1.0, 2.0, 3.0).normalized().unwrap();
     let turn = |p: Vec3| {
         // Rodrigues' rotation by 0.7 about `ax`, then the shift.
-        let (c, s) = (0.7f64.cos(), 0.7f64.sin());
+        let (c, s) = (0.7f64.det_cos(), 0.7f64.det_sin());
         p * c + ax.cross(p) * s + ax * (ax.dot(p) * (1.0 - c)) + Vec3::new(130.0, -70.0, 40.0)
     };
     let moved_rim: Vec<Vec3> = rim.iter().map(|p| turn(*p)).collect();
@@ -372,7 +373,7 @@ fn a_saddle_rim_of_two_intersection_curves_fills() {
     let open = copy_faces(&solid, &[&[Vec3::ZERO][..], &sides].concat()).unwrap();
     let rim: Vec<Vec3> = [-0.98, 2.18]
         .map(|a: f64| {
-            let (x, y) = (10.0 * a.cos(), 10.0 * a.sin());
+            let (x, y) = (10.0 * a.det_cos(), 10.0 * a.det_sin());
             Vec3::new(x, y, cut_height(x))
         })
         .to_vec();
@@ -433,7 +434,7 @@ fn planar_loops_of_intersection_curves_are_one_planar_face() {
         let rim: Vec<Vec3> = (0..12)
             .map(|k| {
                 let a = k as f64 * std::f64::consts::TAU / 12.0 + 0.2;
-                let (x, y) = (10.0 * a.cos(), 10.0 * a.sin());
+                let (x, y) = (10.0 * a.det_cos(), 10.0 * a.det_sin());
                 Vec3::new(x, y, height(x, y))
             })
             .collect();
@@ -577,7 +578,7 @@ fn rim_angle(open: &Body, closed: &Body) -> f64 {
         .into_iter()
         .map(|p| {
             let (_, n) = nearest(&patches, p);
-            n.dot(radial(p)).abs().clamp(-1.0, 1.0).acos().to_degrees()
+            n.dot(radial(p)).abs().clamp(-1.0, 1.0).det_acos().to_degrees()
         })
         .fold(0.0f64, f64::max)
 }

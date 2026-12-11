@@ -7,6 +7,7 @@
 //! circle of the profile's). Each sketch point is carried to the world and back into the frame,
 //! and an arc's sense turns over where the frame's z is the profile's normal reversed.
 
+use solidcraft_math::det::DetMath as _;
 use crate::scx::gaps::{Gap, unported};
 use std::f64::consts::TAU;
 
@@ -48,7 +49,7 @@ pub(crate) fn frame_on<'a>(plane: &Plane, origin: Point3, z: XVec3, loops: impl 
         _ => None,
     });
     let x = match start {
-        Some(a) => w(plane.x) * a.cos() + w(plane.y) * a.sin(),
+        Some(a) => w(plane.x) * a.det_cos() + w(plane.y) * a.det_sin(),
         None => w(plane.x),
     };
     Frame::new(origin, z, x).ok_or_else(|| BackendError::Invalid("scx: the profile's frame is degenerate".into()))
@@ -90,13 +91,13 @@ impl Into2 {
                 }
                 if whole_circle(seg).is_some() {
                     // The sketch's seam (`Segment::circle_from`).
-                    let at = Vec2::new(center.x + radius * start.cos(), center.y + radius * start.sin());
+                    let at = Vec2::new(center.x + radius * start.det_cos(), center.y + radius * start.det_sin());
                     let seam = (self.p(at) - self.p(center))
                         .normalized()
                         .ok_or_else(|| BackendError::Invalid("scx: a profile circle with no seam direction".into()))?;
                     Segment::circle_from(self.p(center), radius, seam, self.sense(sweep > 0.0))
                 } else {
-                    let at = |a: f64| Vec2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+                    let at = |a: f64| Vec2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
                     Segment::arc(self.p(center), self.p(at(start)), self.p(at(start + sweep)), self.sense(sweep > 0.0))
                 }
             }

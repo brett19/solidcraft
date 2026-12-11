@@ -10,6 +10,7 @@
 //! same segments: an app that selects the edges running parallel to one asks which edge is
 //! straight and which way it runs, and whether two directions run parallel ([`directions_parallel`]).
 
+use solidcraft_math::det::DetMath as _;
 use scx_curve::Curve;
 use solidcraft_geom::bspline::{HPoint, bezier_point};
 use solidcraft_geom::catmull_rom;
@@ -363,7 +364,7 @@ pub fn directions_parallel(a: Vec3, b: Vec3, angle: f64) -> bool {
         return false;
     }
     match (a.normalized(), b.normalized()) {
-        (Some(a), Some(b)) => a.dot(b).abs() >= angle.cos(),
+        (Some(a), Some(b)) => a.dot(b).abs() >= angle.det_cos(),
         _ => false,
     }
 }

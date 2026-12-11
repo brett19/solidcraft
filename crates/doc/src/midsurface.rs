@@ -6037,7 +6037,7 @@ mod tests {
             let body = solidcraft_kernel::boolean(&wedge(500.0, 0.4), &ring, BoolOp::Cut).unwrap().unwrap();
             let a = analyze(&body, &opts(10.0)).unwrap();
             let wall = a.pairs.iter().find(|p| p.faces.contains(&face_at(&body, [250.0, 0.0, 10.0]).unwrap())).unwrap();
-            let mid = 2.0 + 250.0 * 0.4_f64.to_radians().tan();
+            let mid = 2.0 + 250.0 * 0.4_f64.to_radians().det_tan();
             assert!((wall.draft - 0.4).abs() < 1e-9 && (wall.thickness - mid).abs() < 1e-3, "{wall:?}");
             assert!(wall.notes.iter().any(|n| n.starts_with("unchecked") || n.starts_with("blocked")), "{ring_y}: {:?}", wall.notes);
         }

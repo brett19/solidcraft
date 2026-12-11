@@ -1,5 +1,6 @@
 //! Hidden lines of bodies the kernel makes, through scx's hidden lines, against closed forms.
 
+use solidcraft_math::det::DetMath as _;
 use std::f64::consts::{FRAC_PI_3, PI};
 
 use scx_brep::{Brep, EdgeShape};
@@ -100,11 +101,11 @@ fn a_cut_cylinders_rims_are_drawn_on_their_own_arc() {
     // Whichever way the view's x runs, the rims keep to one side of the axis, at the radius.
     let side = drawn.iter().map(|p| p.x).fold(0., |a: f64, x| if x.abs() > a.abs() { x } else { a }).signum();
     for p in &drawn {
-        assert!((p.x.hypot(p.y) - 10.).abs() <= TOLERANCE && p.x * side >= 5. - TOLERANCE, "{p:?}");
+        assert!((p.x.det_hypot(p.y) - 10.).abs() <= TOLERANCE && p.x * side >= 5. - TOLERANCE, "{p:?}");
     }
     // The chord closes them: 2 * 10 * sin 60 on each end of the flat.
     let flats: Vec<&DrawnLine> = lines.iter().filter(|l| is_circle(brep, l, false)).collect();
-    let chord = 20. * FRAC_PI_3.sin();
+    let chord = 20. * FRAC_PI_3.det_sin();
     assert!(total(brep, &view, &flats, true) >= chord - TOLERANCE, "near chord");
     // From the flat side, along x, the rims are level lines as wide as the chord.
     let (lines, view) = draw(&body, Vec3::new(1., 0., 0.), Vec3::new(0., 0., 1.));
@@ -153,7 +154,7 @@ fn a_holes_far_rim_shows_only_through_its_near_rim() {
         let c = at(0., 0., z);
         let (x, y) = (p.x - c.x, p.y - c.y);
         let det = ax.x * by.y - ax.y * by.x;
-        ((x * by.y - y * by.x) / det).hypot((ax.x * y - ax.y * x) / det)
+        ((x * by.y - y * by.x) / det).det_hypot((ax.x * y - ax.y * x) / det)
     };
     let (mut near_rim, mut far_shown, mut far_hidden) = (0., 0., 0.);
     for l in lines.iter().filter(|l| is_circle(brep, l, true)) {
@@ -180,7 +181,7 @@ fn a_holes_far_rim_shows_only_through_its_near_rim() {
         .map(|i| {
             let at = |k: f64| {
                 let t = k * std::f64::consts::TAU / 4096.;
-                Vec2::new(ax.x * t.cos() + by.x * t.sin(), ax.y * t.cos() + by.y * t.sin())
+                Vec2::new(ax.x * t.det_cos() + by.x * t.det_sin(), ax.y * t.det_cos() + by.y * t.det_sin())
             };
             (at(f64::from(i) + 1.) - at(f64::from(i))).len()
         })
