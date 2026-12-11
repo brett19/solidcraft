@@ -148,6 +148,16 @@ Each entry says:
 - **Fit accuracy:** the resolution only (Brett, 2026-12-11). On the fuselage this gives about 2,165 u knots (from about 3,305), with a worst control-line turn of 10.4° and no folds. Getting to about 121 knots would need about 1 mm accuracy, a visibly different surface.
 - **Status:** SolidCraft hands the loft its drawn points once PF2908 lands. The shared-fraction attempt is parked on `scx-loft-shared-fit`.
 
+### 27. Same-named edges are numbered by the midpoint of their end vertices
+- **Before:** edges sharing a face-pair name were numbered ~1, ~2, … along their spread by each edge's centre, which was the mean of its sampled polyline. That depended on the chord, and it made every save sample edges.
+- **Now:** the ordering key has two levels in along_spread. The first is the midpoint of the edge's two end vertices: exact, cheap and independent of the chord. The tie-break is the curve point at the parameter middle, for closed edges or edges sharing both ends.
+- **Also:**
+  - The save stamp's name_digests use only group counts, no centres. Stamps stay byte-identical, and saving reads no edge geometry.
+  - locate_edge: when the exact ~k hit is not under the saved point but a same-named sibling is, it takes the sibling. This heals this renumbering, and any later one, for references that carry a point.
+- **Effect:** a one-time renumbering of groups of curved edges in existing designs. Straight edges keep their numbers.
+- **Decided:** Brett, 2026-12-11, via scx: "use (c) end-vertex midpoint, parameter-middle point as tie-break", with the two companions above.
+- **Why:** exact and deterministic; the save no longer samples edges (PF2886).
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
