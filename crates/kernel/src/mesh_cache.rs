@@ -147,7 +147,7 @@ pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::T
     let spec = spec(body, brep, t)?;
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(TESS_WORK);
-    let (plan, stats) = scx_tess::display_plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
+    let (plan, stats) = scx_tess::display_plan(brep, &spec, scx_brep::op::Proofs::Prove, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
     }

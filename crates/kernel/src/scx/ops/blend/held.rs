@@ -119,13 +119,15 @@ fn picked(b: &ScxBody, edges: &[Vec3]) -> Result<(Vec<EdgeId>, Vec<usize>), Back
 }
 
 /// `asks` blended on `b` under `opts`, held with its history; the edges given a face, and the
-/// asked edges a larger round took away whole (`Blended::removed`).
+/// asked edges a larger round took away whole (none since scx's PF2798).
 fn blended(b: &ScxBody, what: What, asks: &[BlendAsk], opts: &BlendOptions) -> Result<(Arc<dyn HeldBody>, Rounded), BackendError> {
     let done = with_cx(|cx| scx_blend::blend_with(&b.body, asks, opts, cx)).map_err(|e| refusal(what, &e))?;
     if done.made.is_empty() {
         return Err(BackendError::Failed(format!("scx: the {} made no face", what.word())));
     }
-    let rounded = Rounded { faced: done.made.iter().map(scx_blend::MadeFace::edge).collect(), removed: done.removed.clone() };
+    // scx no longer takes an asked edge away whole (PF2798, gate 736): it rounds it, or refuses
+    // with `InsertError::Swallowed`.
+    let rounded = Rounded { faced: done.made.iter().map(scx_blend::MadeFace::edge).collect(), removed: Vec::new() };
     let held = made(done.done.body, &done.done.changes, &[b])?;
     Ok((held, rounded))
 }

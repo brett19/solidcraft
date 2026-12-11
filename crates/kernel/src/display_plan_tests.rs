@@ -21,7 +21,7 @@ fn display_plan(b: &Body, t: &crate::MeshTolerance) -> Result<(TessPlan, PlanSta
     let spec = scx_tess::MeshTolerance { chord: t.chord, angle: t.angle }.spec(b.size(), brep.resolution()).map_err(|e| e.to_string())?;
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(1 << 32);
-    scx_tess::display_plan(brep, &spec, &mut budget, &stop).map_err(|e| e.to_string())
+    scx_tess::display_plan(brep, &spec, scx_brep::op::Proofs::Prove, &mut budget, &stop).map_err(|e| e.to_string())
 }
 
 /// Every triangle edge, with vertices merged by exact position, is shared by exactly two
