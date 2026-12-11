@@ -130,7 +130,11 @@ pub const SKIPPED_FUNCTIONS: &[(&str, &str)] = &[
 ///   plan and its mesh;
 /// - `mesh_box(..)`, `body_box(..)`, `reference_mesh(..)`: a box or mesh from a tessellation;
 /// - `.triangles`: reading a mesh's triangles (nearest point, ray casts, inside tests);
-/// - `closest_on_triangle(..)`: the nearest point of a triangle.
+/// - `closest_on_triangle(..)`: the nearest point of a triangle;
+/// - `.sampled_display(t)`, `.sampled_display_at(q)`, `.drawing_plan()`, `.drawing_mesh()`: the
+///   sampled display (`kernel::SampledDisplay`, behaviour decision 20), a display plan whose
+///   chord proofs are deferred: it is only ever drawn, so outside the display modules any use
+///   of it is a site.
 fn site_uses(call: &Call, model_body: bool) -> Option<&'static str> {
     match (call, call.name()) {
         (Call::Method { args: 1, .. }, "mesh") => Some(".mesh(t)"),
@@ -145,6 +149,9 @@ fn site_uses(call: &Call, model_body: bool) -> Option<&'static str> {
         (Call::Function { .. }, "closest_on_triangle") => Some("closest_on_triangle()"),
         (Call::Method { args: 0, .. }, "triangle_indices") => Some(".triangle_indices()"),
         (Call::Field { .. }, "triangles") => Some(".triangles"),
+        (Call::Method { .. }, "sampled_display" | "sampled_display_at") => Some(".sampled_display()"),
+        (Call::Method { args: 0, .. }, "drawing_mesh") => Some(".drawing_mesh()"),
+        (Call::Method { args: 0, .. }, "drawing_plan") => Some(".drawing_plan()"),
         _ => None,
     }
 }
@@ -559,6 +566,25 @@ mod tests {
         // In the kernel the argument-less `mesh()` is a T-spline's control net.
         assert!(sites("fn regular(ts: &TSpline) -> bool { ts.mesh().is_regular() }", false).unwrap().is_empty());
         assert!(sites("invalid Rust {{", true).is_err(), "unparseable source fails closed");
+    }
+
+    /// Behaviour decision 20: the sampled display mesh is only drawn. Any use of it in the
+    /// model crates outside the display modules is a decision site, which the list (only
+    /// shrinking) never names, so the check fails on it.
+    #[test]
+    fn a_use_of_the_sampled_display_mesh_is_a_site() {
+        let s = found(
+            r#"
+            fn picks(mb: &ModelBody, q: Q) -> usize { mb.sampled_display_at(q).map_or(0, |s| s.drawing_mesh().positions.len()) }
+            fn touches(b: &Body, t: &MeshTolerance) -> bool { b.sampled_display(t).is_ok() }
+            fn faces(s: &SampledDisplay) -> usize { s.drawing_plan().faces.len() }
+            "#,
+        );
+        assert_eq!(s["faces"], [".drawing_plan()"]);
+        assert_eq!(s["picks"], [".sampled_display()", ".drawing_mesh()"]);
+        assert_eq!(s["touches"], [".sampled_display()"]);
+        let e = grade(LISTED, &[("a.rs:decides", vec![".mesh(t)"]), ("b.rs:near", vec![".mesh(t)"]), ("c.rs:touches", vec![".sampled_display()"])].into_iter().map(|(k, v)| (k.to_string(), v)).collect()).unwrap_err();
+        assert!(e.contains("NEW: c.rs:touches"), "{e}");
     }
 
     const LISTED: &str = "# comment\na.rs:decides why\nb.rs:near why\n";
