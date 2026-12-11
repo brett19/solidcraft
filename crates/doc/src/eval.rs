@@ -13104,72 +13104,21 @@ fn unrecorded_touches(pieces: &[Body], touches: &[Vec<usize>]) -> Result<Vec<[us
         return Ok(Vec::new());
     }
 
-    // Only mesh the pieces in a candidate pair, and of each only the faces near a partner
-    // (`kernel::faces_near`, within the pair's tolerance): a large curved piece meshed whole at
-    // this chord takes minutes.
-    //
-    // Why nothing is missed: two pieces touch when their least exact distance is within `tol`.
-    // Each point of such a closest pair lies within `tol` of the other piece, so on a face
-    // `faces_near` gives for the pair (its proof is on that function); a face of the piece left
-    // out holds no point within `tol` of the partner. Over the faces kept, the least distance is
-    // then the same as over the whole pieces whenever it is within `tol`, and above `tol` when
-    // the whole pieces' is: the answer `d <= tol` does not change. `body_distance` still settles
-    // on the exact faces and edges (each kept face's mesh lies within the same chord of it as the
-    // whole mesh's, and brings that face's edges), and a piece's union of faces over its pairs is
-    // a superset of each pair's. A piece whose faces can't be listed, or whose subset can't be
-    // meshed strictly, is meshed whole as before.
-    let mut near: Vec<Option<Option<std::collections::BTreeSet<usize>>>> = vec![None; pieces.len()];
-    for &[a, b] in &candidates {
-        let (Some(pa), Some(pb)) = (pieces.get(a), pieces.get(b)) else { continue };
-        let tol = pa.tolerance().max(pb.tolerance());
-        for (i, p, other) in [(a, pa, pb), (b, pb, pa)] {
-            let Some(slot) = near.get_mut(i) else { continue };
-            let found = kernel::faces_near(p, other, tol)?;
-            *slot = match (slot.take(), found) {
-                // Every face: stays every face.
-                (Some(None), _) | (_, None) => Some(None),
-                (Some(Some(mut set)), Some(faces)) => {
-                    set.extend(faces);
-                    Some(Some(set))
-                }
-                (None, Some(faces)) => Some(Some(faces.into_iter().collect())),
-            };
-        }
-    }
-    let meshes: Vec<Option<(solidcraft_geom::Mesh, f64)>> = pieces
-        .iter()
-        .zip(&near)
-        .map(|(p, faces)| {
-            let Some(faces) = faces else { return Ok(None) };
-            let chord = (p.size() * 1e-4).max(1e-6);
-            let t = kernel::MeshTolerance::chord(chord);
-            let mesh = match faces {
-                // Near nothing: no pair of its can touch.
-                Some(set) if set.is_empty() => return Ok(None),
-                Some(set) if set.len() < p.face_count() => {
-                    let list: Vec<usize> = set.iter().copied().collect();
-                    match p.mesh_faces(&list, &t) {
-                        Ok(m) => m,
-                        Err(_) => p.mesh(&t)?,
-                    }
-                }
-                _ => p.mesh(&t)?,
-            };
-            Ok(Some((mesh, chord)))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let shapes: Vec<Option<kernel::DistanceShape>> =
-        pieces.iter().zip(&meshes).map(|(p, m)| m.as_ref().map(|(mesh, chord)| kernel::DistanceShape::new(p, mesh, *chord))).collect();
+    // Each pair asks scx's certified contact search whether the pieces come within the pair's
+    // tolerance (`kernel::bodies_touch`): exact where the pieces are tangent along a line, which
+    // alternating projections from a mesh's nearest points could not settle. A pair the faces
+    // near each other rule out (`kernel::faces_near`: none of one piece's faces reaches the
+    // other's box, its proof on that function) is not searched; a pair the search leaves
+    // undecided is not recorded as touching, as an answer the meshes gave was not.
     let mut out = Vec::new();
     for [a, b] in candidates {
-        let (Some(Some(sa)), Some(Some(sb)), Some(pa), Some(pb)) = (shapes.get(a), shapes.get(b), pieces.get(a), pieces.get(b)) else {
-            continue;
-        };
-        if !sa.bounds().meets(&sb.bounds()) {
+        let (Some(pa), Some(pb)) = (pieces.get(a), pieces.get(b)) else { continue };
+        let tol = pa.tolerance().max(pb.tolerance());
+        let apart = |p: &Body, other: &Body| -> Result<bool> { Ok(kernel::faces_near(p, other, tol)?.is_some_and(|f| f.is_empty())) };
+        if apart(pa, pb)? || apart(pb, pa)? {
             continue;
         }
-        let tol = pa.tolerance().max(pb.tolerance());
-        if kernel::body_distance(sa, sb, tol)?.is_some_and(|d| d.exact && d.distance <= tol) {
+        if kernel::bodies_touch(pa, pb, tol)? == Some(true) {
             out.push([a, b]);
         }
     }

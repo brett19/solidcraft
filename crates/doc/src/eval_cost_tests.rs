@@ -5779,10 +5779,10 @@ fn touch_plate() -> kernel::Body {
     kernel::box_solid(Vec3::ZERO, Vec3::new(200.0, 200.0, 10.0)).unwrap()
 }
 
-/// The touch check of separate pieces (`unrecorded_touches`) meshes only the plate's faces near
-/// the small piece, yet still finds a ball resting at one point on the plate's top face far from
-/// the plate's box centre, on the exact faces; a ball a hundredth of a millimetre above it does
-/// not touch.
+/// The touch check of separate pieces (`unrecorded_touches`) finds a ball resting at one point on
+/// the plate's top face far from the plate's box centre, on the exact faces (the plate's faces
+/// near the ball are its top and the two sides at the corner); a ball a hundredth of a
+/// millimetre above it does not touch.
 #[test]
 fn a_touch_far_from_the_box_centre_is_found_on_the_faces_near_it_alone() {
     let plate = touch_plate();
@@ -5801,10 +5801,9 @@ fn a_touch_far_from_the_box_centre_is_found_on_the_faces_near_it_alone() {
 }
 
 /// A rod lying on the plate touches it along a line (tangent: no edge of either body there).
-/// The touch check finds it on the faces near the rod alone; a rod a hundredth of a millimetre
+/// The touch check finds it by scx's certified contact search; a rod a hundredth of a millimetre
 /// above the plate does not touch, nor does one recorded as touching already.
 #[test]
-#[ignore = "scx: certified tangent-contact distance (asked 2026-12-11)"]
 fn a_touch_tangent_along_a_line_is_found_on_the_faces_near_it_alone() {
     let plate = touch_plate();
     let rod = |gap: f64| kernel::cylinder(Vec3::new(20.0, 150.0, 15.0 + gap), Vec3::X, 5.0, 160.0).unwrap();
@@ -5813,6 +5812,25 @@ fn a_touch_tangent_along_a_line_is_found_on_the_faces_near_it_alone() {
     assert_eq!(super::unrecorded_touches(&[plate.clone(), rod(0.01)], &none).unwrap(), Vec::<[usize; 2]>::new());
     let recorded = vec![vec![1], vec![0]];
     assert_eq!(super::unrecorded_touches(&[plate, rod(0.0)], &recorded).unwrap(), Vec::<[usize; 2]>::new());
+}
+
+/// The rod of the test above stored as a NURBS surface (lofted between its end circles) rather
+/// than an analytic cylinder: lying on the plate it touches it, and lifted a hundredth of a
+/// millimetre it does not.
+#[test]
+fn a_nurbs_rod_lying_on_the_plate_touches_it_along_a_line() {
+    let plate = touch_plate();
+    let rod = |gap: f64| {
+        let at = |x: f64| solidcraft_values::Plane { origin: Vec3::new(x, 150.0, 15.0 + gap), x: Vec3::Y, y: Vec3::Z };
+        let end = || solidcraft_values::Loop2::circle(solidcraft_values::Vec2::new(0.0, 0.0), 5.0);
+        kernel::loft(&[(at(20.0), end()), (at(100.0), end()), (at(180.0), end())]).unwrap()
+    };
+    let lying = rod(0.0);
+    let analytic = (0..lying.face_count()).any(|f| matches!(kernel::face_surface(&lying, f), Some(kernel::FaceSurface::Cylinder { .. })));
+    assert!(!analytic, "the rod's wall is stored as NURBS");
+    let none: Vec<Vec<usize>> = vec![Vec::new(), Vec::new()];
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), lying], &none).unwrap(), vec![[0, 1]]);
+    assert_eq!(super::unrecorded_touches(&[plate, rod(0.01)], &none).unwrap(), Vec::<[usize; 2]>::new());
 }
 
 /// Multi-target joins and `Touching::Separate` keep exact results when AABB prefiltering and mesh

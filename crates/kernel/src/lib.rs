@@ -363,6 +363,7 @@ pub use delete_face::{Grown, Growth, delete_faces, delete_faces_grown};
 pub use distance::BodyDistance;
 pub use distance::DistanceShape;
 pub use distance::Members;
+pub use distance::bodies_touch;
 pub use distance::body_distance;
 pub use distance::edges_closest;
 pub use distance::faces_closest;
