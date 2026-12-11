@@ -348,25 +348,111 @@ pub enum ToNextEnd {
 /// kept solid's faces are each the prism's face or the body's face it is a piece of: its history is
 /// over `[prism, bodies…]`.
 pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {
+    use scx_prismatic::{FeatureError, NextFace, UpToCause};
+    const NAME: &str = "the extrude To Next";
     let _span = solidcraft_profile::span("kernel", "extrude_to_next");
     prism.require_brep("extrude To Next")?;
     if !(along.is_finite() && along.dot(along) > 0.0) {
         return Err(KernelError::Invalid("the extrude To Next's direction must be a nonzero vector".into()));
     }
-    let mut any = false;
-    for b in bodies {
+    // The bodies that can stop it, by their position in `bodies`: mesh bodies and bodies apart
+    // from the prism stop nothing.
+    let mut given = Vec::new();
+    for (j, b) in bodies.iter().enumerate() {
         if !(b.is_mesh() || crate::apart(prism, b)?) {
-            any = true;
+            given.push(j);
         }
     }
-    if !any {
+    if given.is_empty() {
         return Ok(ToNextEnd::NoBody);
     }
-    // SCX-MERGE: no prism-body To Next in the adapter. scx has `scx_prismatic::extrude_to_next`
-    // (profile Region + Frame + reach, one Boolean, refusing PartlyClear / PartialShadow /
-    // StartCovered), not main's prism-body query with Missed / RunsOnPast / Unproved / Mixed and the
-    // start-inside case; wire it (with scx-prismatic as a dependency) or ask scx for the prism form.
-    Err(KernelError::Failed("not supported yet: extrude To Next on the scx kernel".into()))
+    let from = prism.scx_held()?;
+    let held: Vec<&crate::scx::ScxBody> = given.iter().map(|&j| bodies.get(j).ok_or_else(|| KernelError::Internal(format!("{NAME}: no body {j}"))).and_then(|b| b.scx_held())).collect::<Result<_>>()?;
+    let breps: Vec<&scx_brep::Brep> = held.iter().map(|h| &*h.body).collect();
+    // scx's body `k` is `bodies[given[k]]`.
+    let body_of = |k: usize| given.get(k).copied().ok_or_else(|| KernelError::Internal(format!("{NAME}: no body {k}")));
+    let face_of = |k: usize, f: FaceId| -> Result<(usize, usize)> {
+        let face = held.get(k).and_then(|h| h.ids().face_index(f)).ok_or_else(|| KernelError::Internal(format!("{NAME}: no face {f:?} of body {k}")))?;
+        Ok((body_of(k)?, face))
+    };
+    let dir = XVec3::new(along.x, along.y, along.z);
+    let found = with_cx(|cx| scx_prismatic::prism_to_next(&from.body, dir, &breps, cx));
+    let next = match found {
+        Ok(next) => next,
+        Err(FeatureError::Op { cause, .. }) => {
+            return match cause {
+                UpToCause::NothingWithin => Ok(ToNextEnd::NoBody),
+                UpToCause::PartlyClear { near } => Ok(ToNextEnd::Missed { near: Vec3::new(near.x, near.y, near.z) }),
+                UpToCause::RunsOnPast { body, face } => face_of(body, face).map(|(body, face)| ToNextEnd::RunsOnPast { body, face }),
+                UpToCause::Unproved { body, face } => face_of(body, face).map(|(body, face)| ToNextEnd::Unproved { body, face }),
+                UpToCause::Mixed => Ok(ToNextEnd::Mixed),
+                UpToCause::Cancelled => Err(crate::watch::cancelled_error("extrude To Next")),
+                UpToCause::Boolean(e) => Err(crate::scx::ops::boolean::boolean_error(NAME, &e)),
+                UpToCause::Direction | UpToCause::NoStops | UpToCause::TooManyBodies(_) | UpToCause::NoStartCap | UpToCause::Reach(_) => {
+                    Err(KernelError::Invalid(format!("{NAME}: {cause:?}")))
+                }
+                other => Err(KernelError::Failed(format!("{NAME}: {other:?}"))),
+            };
+        }
+        Err(e) => return Err(KernelError::Failed(format!("{NAME}: {e}"))),
+    };
+    let hit = next.hit.iter().map(|&k| body_of(k)).collect::<Result<Vec<_>>>()?;
+    // Every face of the kept solid is a piece of the prism's or of a body's (scx's `from`).
+    if next.from.values().any(|f| matches!(f, NextFace::Body { body, .. } if *body >= given.len())) {
+        return Err(KernelError::Internal(format!("{NAME}: a face of a body not given")));
+    }
+    // The history over `[prism, bodies…]`: scx names `bodies[given[k]]` as operand k + 1.
+    let mut kept = crate::scx::ScxBody::hold(next.kept.body.into_body());
+    let ops: Vec<&crate::scx::ScxBody> = std::iter::once(from).chain(held.iter().copied()).collect();
+    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops);
+    let renumber = |operand: &mut usize| {
+        if let Some(&j) = operand.checked_sub(1).and_then(|k| given.get(k)) {
+            *operand = j + 1;
+        }
+    };
+    for (_, prov) in &mut history.faces {
+        for o in &mut prov.origins {
+            if let solidcraft_kernel_api::history::FaceOrigin::Face { operand, .. }
+            | solidcraft_kernel_api::history::FaceOrigin::Edge { operand, .. }
+            | solidcraft_kernel_api::history::FaceOrigin::Offset { operand, .. } = o
+            {
+                renumber(operand);
+            }
+        }
+    }
+    for (_, origins) in &mut history.edges {
+        for o in origins {
+            renumber_edge(o, &renumber);
+        }
+    }
+    history.operands = 1 + bodies.len();
+    kept.history = Some(history);
+    let body = Body::held(crate::scx::held(kept)).with_color(prism.color());
+    Ok(ToNextEnd::Stopped { body: Box::new(body), hit, inside: next.inside })
+}
+
+/// `o` with its operands renumbered by `renumber` (a face's or an edge's, and both sides' of a
+/// meeting).
+fn renumber_edge(o: &mut solidcraft_kernel_api::history::EdgeOrigin, renumber: &impl Fn(&mut usize)) {
+    use solidcraft_kernel_api::history::{EdgeOrigin, FaceOrigin, Side};
+    let side = |s: &Side| {
+        let origins = s.origins().iter().map(|f| {
+            let mut f = *f;
+            if let FaceOrigin::Face { operand, .. } | FaceOrigin::Edge { operand, .. } | FaceOrigin::Offset { operand, .. } = &mut f {
+                renumber(operand);
+            }
+            f
+        });
+        Side::new(origins)
+    };
+    match o {
+        EdgeOrigin::Edge { operand, .. } => renumber(operand),
+        EdgeOrigin::Meet { a, b } => {
+            if let (Some(a), Some(b)) = (side(a), side(b)) {
+                *o = EdgeOrigin::meet(a, b);
+            }
+        }
+    }
 }
 
 /// `long`, the surface body `original` extended past straight edges of planes all one way,

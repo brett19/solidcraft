@@ -6102,6 +6102,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-prismatic"
+version = "0.1.0"
+dependencies = [
+ "scx-bodyq",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-make",
+ "scx-num",
+ "scx-planar",
+ "scx-record",
+]
+
+[[package]]
 name = "scx-profile"
 version = "0.1.0"
 dependencies = [
@@ -7531,6 +7545,7 @@ dependencies = [
  "scx-p21",
  "scx-paths",
  "scx-planar",
+ "scx-prismatic",
  "scx-profile",
  "scx-record",
  "scx-repair",

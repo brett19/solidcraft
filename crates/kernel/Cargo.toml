@@ -45,6 +45,7 @@ scx-interchange = { workspace = true }
 scx-mesh = { workspace = true }
 scx-p21 = { workspace = true }
 scx-paths = { workspace = true }
+scx-prismatic = { workspace = true }
 scx-profile = { workspace = true }
 scx-repair = { workspace = true }
 scx-sheetmetal = { workspace = true }
