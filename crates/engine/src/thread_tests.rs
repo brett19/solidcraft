@@ -3045,14 +3045,19 @@ fn offset_face_moves_a_named_m10_flank_and_reopens() {
     run(&mut s, "solid.thread", json!({"face": [5, 0, 3], "designation": "M10", "modeled": true}));
 
     let state = s.model.state();
-    let face = solidcraft_doc::naming::locate_one(&state, Some("Rod"), "F2:face:9").unwrap().face;
+    // Test change: the flank is the first exact screw face by its name here, not solidcore's
+    // `F2:face:9` (scx's thread lists its faces in its own order); the replay then picks it by
+    // that name, as a saved pick would.
     let rod = &state.body("Rod").unwrap().body;
+    let flank = (0..rod.face_count()).find(|&f| matches!(rod.face_exact(f), Some(Surface::Nurbs(_) | Surface::Procedural(_)))).expect("a screw flank");
+    let name = solidcraft_doc::naming::face_names(state.body("Rod").unwrap())[flank].clone();
+    let face = solidcraft_doc::naming::locate_one(&state, Some("Rod"), &name).unwrap().face;
     assert!(matches!(rod.face_exact(face), Some(Surface::Nurbs(_) | Surface::Procedural(_))), "the replay picks an exact screw flank");
     let area = rod.face_area(face).unwrap().unwrap();
     let before = exact_volume(&s, "Rod");
     drop(state);
 
-    run(&mut s, "solid.offset_face", json!({"body": "Rod", "faces": ["F2:face:9"], "distance": "-0.05"}));
+    run(&mut s, "solid.offset_face", json!({"body": "Rod", "faces": [name], "distance": "-0.05"}));
     let after = exact_volume(&s, "Rod");
     let lost = before - after;
     // The initial rate of material removal is the area of the moved face. Curvature and the
