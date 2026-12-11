@@ -341,9 +341,9 @@ pub(crate) fn reference_height(app: &SolveApp, d: &Dialog, end: ObjectEnd, plane
 ///
 /// One pass over the triangles serves every face of the edge, and each triangle's distance is
 /// worked out once (#28115). Each face sees the same triangles in the same order as a scan of
-/// its own would, and keeps the one it has unless a later one is strictly nearer under
-/// `total_cmp`: that is `Iterator::min_by`'s rule, so ties, NaN and infinite distances pick
-/// the same triangle, and its distance is the same expression, so the same bits.
+/// its own would, and keeps the one it has unless a later one is strictly nearer
+/// ([`farther`]): that is `Iterator::min_by`'s rule, so ties, NaN and infinite distances pick
+/// the same triangle.
 pub(crate) fn edge_sides(m: &Mesh, index: usize, p: Vec3) -> Option<Vec<(Vec3, Vec3)>> {
     let faces = m.edge_faces.get(index)?;
     if faces.is_empty() {
@@ -363,7 +363,7 @@ pub(crate) fn edge_sides(m: &Mesh, index: usize, p: Vec3) -> Option<Vec<(Vec3, V
         EDGE_SIDE_DISTANCES.with(|n| n.set(n.get() + 1));
         let d = ((corners[0] + corners[1] + corners[2]) / 3.0).dist(p);
         for (best, f) in nearest.iter_mut().zip(faces) {
-            if f == tf && best.is_none_or(|(near, _)| near.total_cmp(&d).is_gt()) {
+            if f == tf && best.is_none_or(|(near, _)| farther(near, d).is_gt()) {
                 *best = Some((d, corners));
             }
         }
@@ -375,6 +375,21 @@ pub(crate) fn edge_sides(m: &Mesh, index: usize, p: Vec3) -> Option<Vec<(Vec3, V
             Some(((b - a).cross(c - a).normalized()?, (a + b + c) / 3.0))
         })
         .collect()
+}
+
+/// How centroid distance `a` compares with `b` for [`edge_sides`]: by value, a NaN (a corner or
+/// `p` not finite) farther than any number and level with another NaN. Never by a NaN's bits:
+/// Rust leaves the sign and payload of an arithmetic NaN unspecified, so under `total_cmp` the
+/// nearest of triangles with NaN distances hung on the build (#28115's reference test, at
+/// (2, NaN, -2)).
+pub(crate) fn farther(a: f64, b: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+    }
 }
 
 #[cfg(test)]
