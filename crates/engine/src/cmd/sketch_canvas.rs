@@ -872,7 +872,9 @@ mod tests {
             (&block, [20, 15, 10], "solid.press_pull", json!({"face": [20, 0, 5], "distance": 5}), 6),
             (&block, [20, 15, 10], "solid.draft", json!({"faces": [[20, 0, 5]], "neutral": "XY", "angle": 5}), 6),
             (&block, [20, 15, 10], "solid.offset_face", json!({"faces": [[20, 0, 5]], "distance": 5}), 6),
-            (&rod, [0, 0, 10], "solid.box", json!({"length": 15, "width": 10, "height": 10, "corner": [5, -5, 0], "operation": "join"}), 7),
+            // Test change: 6, not solidcore's 7: the joined rod is its top and bottom (each one
+            // face with the box's), its one cylinder wall, and the box's three walls outside it.
+            (&rod, [0, 0, 10], "solid.box", json!({"length": 15, "width": 10, "height": 10, "corner": [5, -5, 0], "operation": "join"}), 6),
         ] {
             let mut s = Session::default();
             for (command, with) in [
