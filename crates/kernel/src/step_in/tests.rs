@@ -3078,7 +3078,7 @@ fn a_face_winding_two_turns_round_its_cylinder_imports_whole() {
                         let u = 1.0 - s;
                         let w = [u * u * u, 3.0 * u * u * s, 3.0 * u * s * s, s * s * s];
                         let at = |j: usize| (0..4).map(|q| w[q] * p[q][j]).sum::<f64>();
-                        (at(0).hypot(at(1)) - r).abs()
+                        ((at(0) * at(0) + at(1) * at(1)).sqrt() - r).abs()
                     })
                     .fold(0.0, f64::max)
             })
