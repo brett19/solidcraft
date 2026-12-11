@@ -28326,14 +28326,18 @@ fn chamfer_with(
             // An equal chamfer wider than a face beside its edge (a window's rim in a wall thinner
             // than the chamfer) can fail inside the blend, naming no size (#12906; on solidcore a
             // wrapper status 1001, on scx the blend's failure). Where a smaller distance builds,
-            // it is refused as too large naming that distance; where none does, the failure stands.
+            // it is refused as too large naming that distance, keeping the blend's own words for
+            // why (a threaded rim's cone that runs off a face into the material); where none
+            // does, the failure stands.
             Err(e @ kernel::KernelError::Failed(_)) if EVAL_VALIDATION.get() != kernel::Validation::Off => {
                 match kernel::chamfer_max_why(b, edges, d, None) {
                     Ok(kernel::FitSearch { found: Some((largest, _)), .. }) => {
                         let fits = kernel::largest_fit_note("distance", largest);
-                        return Err(
-                            kernel::KernelError::TooLarge(format!("the chamfer is larger than the faces beside its edges allow; {fits}")).into()
-                        );
+                        let why = e.failed_words().filter(|w| !w.is_empty()).map(|w| format!(" ({w})")).unwrap_or_default();
+                        return Err(kernel::KernelError::TooLarge(format!(
+                            "the chamfer is larger than the faces beside its edges allow{why}; {fits}"
+                        ))
+                        .into());
                     }
                     _ => return Err(e.into()),
                 }
