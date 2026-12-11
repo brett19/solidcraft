@@ -616,10 +616,16 @@ fn a_cylinders_top_circle_is_as_long_as_its_circumference() {
 /// perimeter of the face it bounds: a curve that is neither a line nor a circle was measured
 /// along the polyline drawn for it, which runs inside it. The prism's top is the ellipse with
 /// semi-axes 15 and 8, whose perimeter is ∫ √(15² sin² t + 8² cos² t) dt over a whole turn.
+/// The integrand is smooth and periodic, so the midpoint rule over the turn converges faster
+/// than any power of the step: at 2000 steps it agrees with 500 and 8000 to the last digit, and
+/// its sum of 2000 terms of at most 15 is off by rounding alone (2000 · 2⁻⁵³ · 74 < 1e-10).
+/// Both `model.edges` and `inspect.measure` give that perimeter within the 1e-9 mm the kernel
+/// asks of an arc length, though scx brackets an ellipse's length only to about 1e-7: the
+/// kernel narrows such a bracket itself.
 #[test]
 fn an_elliptic_edge_is_as_long_as_its_exact_curve() {
     let (a, b) = (15.0_f64, 8.0_f64);
-    let steps = 100_000;
+    let steps = 2000;
     let perimeter: f64 = (0..steps)
         .map(|i| {
             let t = TAU * (f64::from(i) + 0.5) / f64::from(steps);
@@ -637,7 +643,7 @@ fn an_elliptic_edge_is_as_long_as_its_exact_curve() {
     let m = st.bodies.first().unwrap().mesh();
     let top: Vec<usize> = (0..m.edges.len()).filter(|&i| m.edges[i].iter().all(|p| (p.z - 10.0).abs() < 1e-9)).collect();
     assert!(!top.is_empty(), "the top ellipse has edges");
-    let mut sum = 0.0;
+    let (mut sum, mut listed_top) = (0.0, 0.0);
     for i in top {
         let e = &m.edges[i];
         let r = measure(&mut s, vec![json!({"type": "edge", "body": name, "index": i, "point": e[e.len() / 2]})]);
@@ -645,8 +651,10 @@ fn an_elliptic_edge_is_as_long_as_its_exact_curve() {
         let exact = listed["edges"].as_array().unwrap().iter().find(|x| x["index"] == i).and_then(|x| x["length"].as_f64()).unwrap();
         assert!((got - exact).abs() < 1e-9, "edge {i} measures {got}, its exact curve is {exact} long: {r}");
         sum += got;
+        listed_top += exact;
     }
-    assert!((sum - perimeter).abs() < 1e-3, "the top ellipse measures {sum}, its perimeter is {perimeter}");
+    assert!((listed_top - perimeter).abs() < 1e-9, "model.edges lists the top ellipse {listed_top} long, its perimeter is {perimeter}");
+    assert!((sum - perimeter).abs() < 1e-9, "the top ellipse measures {sum}, its perimeter is {perimeter}");
     let face = flat(&s, |p| (p.z - 10.0).abs() < 1e-9);
     let r = measure(&mut s, vec![face]);
     assert!(close(&r["items"][0]["perimeter_mm"], sum, 1e-9), "the top face's perimeter is its ellipse's {sum}: {r}");

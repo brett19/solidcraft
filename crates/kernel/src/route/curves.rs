@@ -323,11 +323,55 @@ pub fn curve_point(curve: &Curve, t: f64) -> Option<Vec3> {
 /// How closely an arc length is bracketed (mm).
 const LENGTH_WIDTH: f64 = 1e-9;
 
-/// Arc length of `curve` over `interval` (or its own range when `None`): the middle of scx's
-/// certified bracket.
+/// Arc length of `curve` over `interval` (or its own range when `None`), within scx's certified
+/// bracket. Where the bracket is as narrow as asked ([`LENGTH_WIDTH`]) it is its middle. Where
+/// scx returns it wider ([`scx_nurbs::length::Short`]: its pieces ran out, or rounding stops the
+/// halving, as for an ellipse, whose bracket stays near 1e-7 wide), its middle can be that far
+/// off. Then the length is integrated (Gauss–Legendre, [`gauss_length`]) on ever finer pieces
+/// until two runs agree within [`LENGTH_WIDTH`], and taken when it lies inside the bracket;
+/// otherwise the bracket's middle stands.
 pub fn arc_length(curve: &Curve, interval: Option<[f64; 2]>) -> Result<f64, CurveRefused> {
-    let b = curve.length_bracket(range_of(curve, interval)?, LENGTH_WIDTH).map_err(refused)?;
-    Ok(0.5 * (b.lower + b.upper))
+    let range = range_of(curve, interval)?;
+    let b = curve.length_bracket(range, LENGTH_WIDTH).map_err(refused)?;
+    let middle = 0.5 * (b.lower + b.upper);
+    if b.short.is_none() {
+        return Ok(middle);
+    }
+    let within = |l: f64| l.is_finite() && b.lower <= l && l <= b.upper;
+    let mut last = gauss_length(curve, range.min(), range.max(), 16);
+    for pieces in [32, 64, 128, 256, 512] {
+        let next = gauss_length(curve, range.min(), range.max(), pieces);
+        if (next - last).abs() <= LENGTH_WIDTH && within(next) {
+            return Ok(next);
+        }
+        last = next;
+    }
+    Ok(middle)
+}
+
+/// The length of `curve` from `a` to `b`: its speed integrated by the 8-point Gauss–Legendre
+/// rule on `pieces` equal pieces, summed exactly ([`f64`] partial sums kept apart by piece).
+fn gauss_length(curve: &Curve, a: f64, b: f64, pieces: u32) -> f64 {
+    let step = (b - a) / f64::from(pieces);
+    let half = 0.5 * step;
+    let mut total = 0.0;
+    let mut carry = 0.0;
+    for k in 0..pieces {
+        let mid = a + step * (f64::from(k) + 0.5);
+        let piece: f64 = crate::point_path::GAUSS_8
+            .iter()
+            .map(|(x, w)| {
+                let [d] = curve.jet::<1>(mid + half * x, Approach::Above).d;
+                w * half * d.length()
+            })
+            .sum();
+        // Kahan: many small pieces of a long curve.
+        let y = piece - carry;
+        let t = total + y;
+        carry = (t - total) - y;
+        total = t;
+    }
+    total
 }
 
 /// Sample `curve` over `interval` (or its own range when `None`) at `distance` arc length from
