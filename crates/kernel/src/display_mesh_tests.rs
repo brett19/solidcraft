@@ -410,3 +410,36 @@ fn outline_bounds_hold_the_display_mesh() {
         assert!(outline.diagonal() <= mesh.diagonal() * 1.5, "and is not much larger");
     }
 }
+
+/// Sampling a body's edges with one sampler for them all (`scx_tess::EdgeSampler`, which builds
+/// each NURBS face's grid once) gives each edge exactly the points sampling it alone does, on a
+/// loft from a circle to a square whose wall is NURBS: for every edge at two chords, and through
+/// the callers that sample every edge (`edge_faces_and_points`, `edge_polylines`).
+#[test]
+fn one_sampler_for_all_edges_samples_each_as_it_alone_is_sampled() {
+    let at = |z: f64| Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::X, y: Vec3::Y };
+    let square = Loop2::polygon(&[Vec2::new(-12.0, -12.0), Vec2::new(12.0, -12.0), Vec2::new(12.0, 12.0), Vec2::new(-12.0, 12.0)]);
+    let body = crate::loft(&[(at(0.0), Loop2::circle(Vec2::ZERO, 10.0)), (at(30.0), square)]).unwrap();
+    let brep = body.scx().unwrap();
+    assert!(brep.faces().any(|f| matches!(f.surface(), scx_surface::Surface::Nurbs(_))), "the loft's wall is NURBS");
+    let ids: Vec<_> = brep.edges().map(|e| e.id()).collect();
+    assert!(ids.len() > 4);
+    for chord in [body.size() * 1e-3, 0.05] {
+        let sampler = body.edge_sampler(chord).expect("a sampler");
+        for &e in &ids {
+            let alone = body.edge_points(e, chord).unwrap();
+            assert!(alone.len() >= 2);
+            assert_eq!(body.edge_points_by(e, chord, Some(&sampler)).unwrap(), alone, "edge {e:?} at chord {chord}");
+        }
+    }
+    let chord = (body.size() * 1e-3).max(1e-4);
+    let alone: Vec<Vec<Vec3>> = body.ids().unwrap().edges.iter().map(|&e| body.edge_points(e, chord).unwrap()).collect();
+    let together: Vec<Vec<Vec3>> = body.edge_faces_and_points().into_iter().map(|(_, p)| p).collect();
+    assert_eq!(together, alone);
+    let alone: Vec<Vec<Vec3>> = ids.iter().map(|&e| body.edge_points(e, chord).unwrap()).collect();
+    let polylines = body.edge_polylines(chord).unwrap();
+    assert_eq!(polylines.len(), alone.len());
+    for (i, p) in polylines.iter().enumerate() {
+        assert_eq!(*p, alone[i], "edge_polylines, edge {i}");
+    }
+}
