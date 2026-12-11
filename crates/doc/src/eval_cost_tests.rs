@@ -6394,6 +6394,21 @@ fn a_healed_import_keeps_its_model_cache_across_save_and_open() {
     assert!(!adopted.is_current(&doc));
 }
 
+/// Whether a cut's tools lie inside the body (`tools_inside`) is read from a box of points on
+/// the body's exact vertices and edges, with no mesh made of the body: a tool inside the block
+/// is inside, a tool reaching out of it is not, and the body's display mesh box is never made.
+#[test]
+fn whether_tools_lie_inside_a_body_needs_no_mesh_of_it() {
+    use solidcraft_geom::Aabb3;
+    let mb = ModelBody::new("A".into(), kernel::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap(), 1);
+    let inside = Some(Aabb3 { min: Vec3::new(5.0, 5.0, 5.0), max: Vec3::new(15.0, 15.0, 15.0) });
+    let out = Some(Aabb3 { min: Vec3::new(5.0, 5.0, 15.0), max: Vec3::new(15.0, 15.0, 25.0) });
+    let ((yes, no), meshes) = plan_meshes(|| (super::more::tools_inside(&mb, &[inside]), super::more::tools_inside(&mb, &[inside, out])));
+    assert!(yes && !no);
+    assert_eq!(meshes, 0);
+    assert!(!mb.mesh_bounds_made());
+}
+
 /// A cut measures the tight box of its tool, and the body's only when the box can show
 /// the tool apart of it (#18821): the kernel takes minutes to work out the tight box of
 /// a body with many faces (347 s for the cup of the report), against 30 s for the cut

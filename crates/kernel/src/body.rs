@@ -1760,6 +1760,42 @@ impl Body {
         b
     }
 
+    /// A box of points on the body, worked out without meshing it or searching its faces: its
+    /// vertices, and seven points along each curved edge's exact curve (a line's ends are
+    /// vertices). Every point is on the body, so the box lies inside the body's true box, as a
+    /// display mesh's box does (its points are on the faces): for a pre-filter that asks whether
+    /// something lies inside the body's box. A mesh body's box is its triangles'.
+    pub fn on_body_bounds(&self) -> Aabb3 {
+        const STEPS: u8 = 8;
+        let mut b = Aabb3::EMPTY;
+        if let Some(m) = &self.mesh {
+            for p in &m.positions {
+                b.add(*p);
+            }
+            return b;
+        }
+        let Ok(brep) = self.scx() else { return b };
+        let mut add = |p: Vec3| {
+            if p.is_finite() {
+                b.add(p);
+            }
+        };
+        for v in brep.vertices() {
+            add(sp(v.point()));
+        }
+        for edge in brep.edges() {
+            let EdgeShape::Curve { curve, interval } = edge.shape() else { continue };
+            if matches!(curve, scx_curve::Curve::Line(_)) {
+                continue;
+            }
+            let (t0, t1) = (interval.min(), interval.max());
+            for step in 1..STEPS {
+                add(sp(curve.point(t0 + (t1 - t0) * (f64::from(step) / f64::from(STEPS)))));
+            }
+        }
+        b
+    }
+
     /// Whether [`Body::exact_bounds`] has a populated tight bounding box cache entry.
     #[doc(hidden)]
     pub fn has_cached_exact_bounds(&self) -> bool {
