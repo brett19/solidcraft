@@ -273,6 +273,7 @@ pub use body::EdgeCurveKind;
 pub use body::EdgeInfo;
 pub use body::EdgeLines;
 pub use body::FaceInfo;
+pub use body::FaceOrderTies;
 pub use body::FacePaint;
 pub use body::FaceSource;
 pub use body::MESH_MIN_ANGLE;

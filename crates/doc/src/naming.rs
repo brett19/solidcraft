@@ -918,8 +918,8 @@ pub(crate) fn names(b: &ModelBody) -> Arc<Names> {
             // Exact history needs no mesh; geometry does (its face count is the mesh's).
             let names = match b.names.origin.as_ref() {
                 Some(o) if o.depth < MAX_DEPTH => b.names.lineage.as_ref().and_then(|l| crate::history_names::derive(b, o, l)).unwrap_or_else(|| {
-                    let centres = || face_centres(b).unwrap_or_default();
-                    Names::unverified(geometric_names(b, o, face_count(b)), &mesh_adjacency(b), crate::history_names::by_place(&o.feature, &centres))
+                    let order = |tied: Vec<usize>| piece_order(b, tied);
+                    Names::unverified(geometric_names(b, o, face_count(b)), &mesh_adjacency(b), crate::history_names::by_place(&o.feature, &order))
                 }),
                 _ => Names::unverified((0..face_count(b)).map(|k| format!("{}:face:{k}", b.name)).collect(), &[], None),
             };
@@ -1221,11 +1221,102 @@ pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
 /// then by their curve's point at the middle of its parameter, for a closed edge or edges sharing
 /// both ends.
 pub(crate) fn along_spread_then(cs: Vec<(usize, Vec3, Vec3)>) -> Vec<usize> {
-    let first = spread_key_of(cs.iter().map(|c| c.1).collect::<Aabb3>().size());
-    let then = spread_key_of(cs.iter().map(|c| c.2).collect::<Aabb3>().size());
+    let first = exact_spread_key(cs.iter().map(|c| c.1).collect());
+    let then = exact_spread_key(cs.iter().map(|c| c.2).collect());
     let mut order = cs;
     order.sort_by_key(|c| (first(c.1), then(c.2)));
     order.into_iter().map(|(j, ..)| j).collect()
+}
+
+/// The sort key exact points are numbered along (decisions 27 and 28), for a spread `points`:
+/// along its longest side, then the next two in turn, each rounded onto a grid of a millionth of
+/// that side, measured from the spread's low corner. The grid is coarser than the points' own
+/// error (an area centroid is good to about 1e-8 of the face), so points that differ only by
+/// that fall together and go to the next key rather than to rounding noise. The longest side is
+/// chosen by the sides rounded onto the grid, x before y before z where they tie, so a square
+/// spread is read the same way on every run.
+fn exact_spread_key(points: Vec<Vec3>) -> impl Fn(Vec3) -> (i64, i64, i64) {
+    let spread: Aabb3 = points.into_iter().collect();
+    let (low, ext) = if spread.min.is_finite() && spread.max.is_finite() { (spread.min, spread.size()) } else { (Vec3::ZERO, Vec3::ZERO) };
+    let side = ext.x.max(ext.y).max(ext.z);
+    let grid = if side > 0.0 { side * 1e-6 } else { 1.0 };
+    let (rx, ry, rz) = ((ext.x / grid).round(), (ext.y / grid).round(), (ext.z / grid).round());
+    let axis = if rx >= ry && rx >= rz {
+        0
+    } else if ry >= rz {
+        1
+    } else {
+        2
+    };
+    move |c: Vec3| {
+        let d = c - low;
+        let k = match axis {
+            0 => (d.x, d.y, d.z),
+            1 => (d.y, d.z, d.x),
+            _ => (d.z, d.x, d.y),
+        };
+        ((k.0 / grid).round() as i64, (k.1 / grid).round() as i64, (k.2 / grid).round() as i64)
+    }
+}
+
+/// Tied face pieces `tied` of body `b` in the order they are numbered (decision 28): along the
+/// spread of their exact area centroids ([`solidcraft_kernel::Body::face_centroid`]), or of their
+/// tight boxes' centres for the whole group when scx_mass refuses any of them; then, among those
+/// that fall together on the grid ([`exact_spread_key`]), by the mean of their vertices, their
+/// surface point at the middle of their parameter box, and their loop and edge counts. No mesh.
+/// Pieces still alike keep the order they came in (the caller leaves them unverified).
+pub(crate) fn exact_face_order(b: &solidcraft_kernel::Body, tied: Vec<usize>) -> Vec<usize> {
+    if tied.len() < 2 {
+        return tied;
+    }
+    let centroids: Option<Vec<Vec3>> = tied.iter().map(|&f| b.face_centroid(f).ok().flatten().map(|(_, c)| c)).collect();
+    let centres: Vec<Option<Vec3>> = match centroids {
+        Some(cs) => cs.into_iter().map(Some).collect(),
+        None => tied.iter().map(|&f| b.face_tight_centre(f).ok().flatten()).collect(),
+    };
+    let ties: Vec<Option<solidcraft_kernel::FaceOrderTies>> = tied.iter().map(|&f| b.face_order_ties(f)).collect();
+    let first = exact_spread_key(centres.iter().flatten().copied().collect());
+    let mean = exact_spread_key(ties.iter().flatten().filter_map(|t| t.vertex_mean).collect());
+    let middle = exact_spread_key(ties.iter().flatten().filter_map(|t| t.uv_middle).collect());
+    let mut keyed: Vec<_> = tied
+        .iter()
+        .zip(centres.iter().zip(&ties))
+        .map(|(&f, (c, t))| {
+            let key = (
+                c.map(&first),
+                t.and_then(|t| t.vertex_mean).map(&mean),
+                t.and_then(|t| t.uv_middle).map(&middle),
+                t.map(|t| (t.loops, t.edges)),
+            );
+            (key, f)
+        })
+        .collect();
+    keyed.sort_by_key(|a| a.0);
+    keyed.into_iter().map(|(_, f)| f).collect()
+}
+
+/// How tied face pieces of `b` are numbered: by [`exact_face_order`], or for a mesh body (which
+/// has no exact faces) along the spread of its mesh's face centres.
+pub(crate) fn piece_order(b: &ModelBody, tied: Vec<usize>) -> Vec<usize> {
+    if !b.body.is_mesh() {
+        return exact_face_order(&b.body, tied);
+    }
+    let at = face_centres(b).unwrap_or_default();
+    if at.len() != face_count(b) {
+        return tied;
+    }
+    along_spread(tied.into_iter().filter_map(|i| Some((i, *at.get(i)?))).collect())
+}
+
+/// How tied face pieces of `b` were numbered before decision 28: along the spread of the
+/// centroids of its display mesh's faces ([`face_centres`]). Only for working out the names a
+/// design saved then holds.
+pub(crate) fn former_piece_order(b: &ModelBody, tied: Vec<usize>) -> Vec<usize> {
+    let at = face_centres(b).unwrap_or_default();
+    if at.len() != face_count(b) {
+        return tied;
+    }
+    along_spread(tied.into_iter().filter_map(|i| Some((i, *at.get(i)?))).collect())
 }
 
 /// The sort key [`along_spread`] orders points by, for a spread of points of size `ext`: along
@@ -2586,5 +2677,107 @@ mod tests {
         number_pieces(&mut before, &pts, '~');
         assert_eq!(names, before, "straight edges keep their numbers");
         assert!(names.iter().all(|n| n.contains('~')));
+    }
+
+    /// Body `b`'s faces split from `face` by the vertical planes through `cuts` (each a point and
+    /// a direction in the plane, square to z), and the pieces of it.
+    fn split_up(b: &solidcraft_kernel::Body, face: usize, cuts: &[(Vec3, Vec3)]) -> (solidcraft_kernel::Body, Vec<usize>) {
+        let mut body = b.clone();
+        let mut pieces = vec![face];
+        for &(at, along) in cuts {
+            let plane = solidcraft_values::Plane::new(at, along, Vec3::Z).unwrap();
+            let (split, map) = solidcraft_kernel::split_faces_with_map(&body, &pieces, &solidcraft_kernel::SplitTool::Plane(plane)).unwrap();
+            pieces = (0..split.face_count()).filter(|i| map.get(*i).is_some_and(|f| pieces.contains(f))).collect();
+            body = split;
+        }
+        (body, pieces)
+    }
+
+    fn centroid(b: &solidcraft_kernel::Body, f: usize) -> Vec3 {
+        b.face_centroid(f).unwrap().unwrap().1
+    }
+
+    /// Tied face pieces are numbered by their exact area centroids (decision 28), the same
+    /// whatever order they come in: a rectangle split along its diagonal is two triangles, at a
+    /// third of the way in from each corner, the nearer the low x side first.
+    #[test]
+    fn a_diagonal_split_rectangle_numbers_its_triangles_by_their_centroids() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(20., 10., 2.)).unwrap();
+        let top = block.face_at(Vec3::new(5., 5., 2.), 1e-6).unwrap();
+        let (b, pieces) = split_up(&block, top, &[(Vec3::ZERO, Vec3::new(2., 1., 0.))]);
+        assert_eq!(pieces.len(), 2);
+        let want = [Vec3::new(20. / 3., 20. / 3., 2.), Vec3::new(40. / 3., 10. / 3., 2.)];
+        let order = exact_face_order(&b, pieces.clone());
+        for (f, w) in order.iter().zip(want) {
+            assert!(centroid(&b, *f).dist(w) < 1e-6, "{:?} vs {w:?}", centroid(&b, *f));
+        }
+        assert_eq!(exact_face_order(&b, pieces.iter().rev().copied().collect()), order);
+    }
+
+    /// A cylinder's side split by a plane through its axis and its seam (found from the body,
+    /// as the cylinder's seam lies at an odd angle): the two halves' centroids lie 2r/pi either
+    /// side of the axis, across the plane, and come in the order of the coordinate they differ
+    /// most in, from either order.
+    #[test]
+    fn a_cylinder_split_through_its_axis_numbers_its_halves_by_their_centroids() {
+        let rod = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 5., 10.).unwrap();
+        let side = (0..rod.face_count()).find(|&f| matches!(solidcraft_kernel::face_surface(&rod, f), Some(solidcraft_kernel::FaceSurface::Cylinder { .. }))).unwrap();
+        let seam = rod.edge_order_points().into_iter().flatten().map(|(mid, _)| mid).find(|m| (m.z - 5.).abs() < 1e-9).unwrap();
+        let along = Vec3::new(seam.x, seam.y, 0.);
+        assert!((along.len() - 5.).abs() < 1e-9);
+        let (b, pieces) = split_up(&rod, side, &[(Vec3::ZERO, along)]);
+        assert_eq!(pieces.len(), 2);
+        let order = exact_face_order(&b, pieces.clone());
+        let across = Vec3::new(-seam.y, seam.x, 0.) * (2. / std::f64::consts::PI);
+        let (c0, c1) = (centroid(&b, order[0]), centroid(&b, order[1]));
+        let mid = Vec3::new(0., 0., 5.);
+        assert!((c0.dist(mid + across) < 1e-6 && c1.dist(mid - across) < 1e-6) || (c0.dist(mid - across) < 1e-6 && c1.dist(mid + across) < 1e-6), "{c0:?} {c1:?}");
+        let d = c1 - c0;
+        assert!(if d.x.abs() >= d.y.abs() { d.x > 0. } else { d.y > 0. }, "{c0:?} before {c1:?}");
+        assert_eq!(exact_face_order(&b, pieces.iter().rev().copied().collect()), order);
+    }
+
+    /// The key is the area centroid, not a mean of corners: an L-shaped top beside the ledge cut
+    /// out of its corner has its centroid at 25/3 mm, where its corners' mean is at 10 mm; the
+    /// L comes before the ledge, whose centroid is at 15 mm.
+    #[test]
+    fn an_l_and_its_ledge_are_numbered_by_area_centroids() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(20., 20., 10.)).unwrap();
+        let corner = solidcraft_kernel::box_solid(Vec3::new(10., 10., 5.), Vec3::new(20., 20., 15.)).unwrap();
+        let b = solidcraft_kernel::boolean(&block, &corner, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+        let l = b.face_at(Vec3::new(2., 2., 10.), 1e-6).unwrap();
+        let ledge = b.face_at(Vec3::new(15., 15., 5.), 1e-6).unwrap();
+        assert!(centroid(&b, l).dist(Vec3::new(25. / 3., 25. / 3., 10.)) < 1e-6, "{:?}", centroid(&b, l));
+        let ties = b.face_order_ties(l).unwrap();
+        assert!(ties.vertex_mean.unwrap().dist(Vec3::new(10., 10., 10.)) < 1e-9, "{ties:?}");
+        assert_eq!(exact_face_order(&b, vec![ledge, l]), vec![l, ledge]);
+        // Tight boxes' centres, the key of a group scx_mass refuses, order these alike.
+        let tight = |f: usize| b.face_tight_centre(f).unwrap().unwrap();
+        assert!(tight(l).x < tight(ledge).x);
+    }
+
+    /// Four equal squares of a split face: their centroids spread as far along x as along y, and
+    /// x is read first; centroids moved by a few ulps (as a different evaluation can leave them)
+    /// keep the same numbers rather than swapping #2 and #3.
+    #[test]
+    fn a_two_by_two_pattern_keeps_its_numbers_under_rounding_noise() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(20., 20., 2.)).unwrap();
+        let top = block.face_at(Vec3::new(5., 5., 2.), 1e-6).unwrap();
+        let (b, pieces) = split_up(&block, top, &[(Vec3::new(10., 0., 0.), Vec3::Y), (Vec3::new(0., 10., 0.), Vec3::X)]);
+        assert_eq!(pieces.len(), 4);
+        let order = exact_face_order(&b, pieces.clone());
+        let at: Vec<Vec3> = order.iter().map(|&f| centroid(&b, f)).collect();
+        let want = [Vec3::new(5., 5., 2.), Vec3::new(5., 15., 2.), Vec3::new(15., 5., 2.), Vec3::new(15., 15., 2.)];
+        for (a, w) in at.iter().zip(want) {
+            assert!(a.dist(w) < 1e-6, "{at:?}");
+        }
+        // The key itself, over the centroids and over them nudged by 1e-12 mm either way.
+        for nudge in [0.0, 1e-12, -1e-12] {
+            let moved: Vec<Vec3> = want.iter().enumerate().map(|(i, w)| *w + Vec3::new(nudge * i as f64, -nudge, nudge)).collect();
+            let key = exact_spread_key(moved.clone());
+            let mut idx: Vec<usize> = (0..4).collect();
+            idx.sort_by_key(|&i| key(moved[i]));
+            assert_eq!(idx, vec![0, 1, 2, 3], "nudged by {nudge}");
+        }
     }
 }

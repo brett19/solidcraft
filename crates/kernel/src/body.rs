@@ -97,6 +97,19 @@ pub struct Body {
     pub(crate) rounds: Option<std::sync::Arc<crate::blend_corner::Rounds>>,
 }
 
+/// What tells apart tied face pieces after their area centroids ([`Body::face_order_ties`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceOrderTies {
+    /// The mean of the face's vertices, summed in sorted order; `None` for a face with none.
+    pub vertex_mean: Option<Vec3>,
+    /// The face's surface point at the middle of its parameter box.
+    pub uv_middle: Option<Vec3>,
+    /// How many loops bound the face (a loop of one vertex included).
+    pub loops: usize,
+    /// How many edge uses its loops have.
+    pub edges: usize,
+}
+
 impl Body {
     /// A body with `held` (or a mesh) and nothing else set.
     pub(crate) fn bare(held: Option<std::sync::Arc<dyn HeldBody>>, mesh: Option<std::sync::Arc<crate::meshbody::TriMesh>>) -> Body {
@@ -1286,6 +1299,61 @@ impl Body {
                 Some(((start + end) * 0.5, middle))
             })
             .collect()
+    }
+
+    /// The centre of face `face_index`'s tight box: the middle of the box of the values scx's
+    /// search reached on the face (`scx_bodyq::tight_boxes`, its inner box), exact and with no
+    /// mesh. What numbers a group of tied face pieces where scx_mass refuses one of them
+    /// (decision 28). `None` for a mesh body or past the faces.
+    ///
+    /// # Errors
+    /// scx's failure to bound the face.
+    pub fn face_tight_centre(&self, face_index: usize) -> Result<Option<Vec3>> {
+        if self.is_mesh() || face_index >= self.face_count() {
+            return Ok(None);
+        }
+        let body = self.scx()?;
+        let id = self.face_id(face_index)?;
+        let got = crate::scx::with_cx(|cx| scx_bodyq::tight_boxes(body, Entity::Face(id), cx)).map_err(|e| bodyq_error("face box", e))?;
+        let c = sp(got.inner.mid());
+        Ok(c.is_finite().then_some(c))
+    }
+
+    /// What tells apart tied face pieces whose area centroids fall together (decision 28), in
+    /// order: the mean of the face's vertices (summed in sorted order, so the same whatever order
+    /// the loops list them in; `None` for a face with none), the point of its surface at the
+    /// middle of its parameter box, then its loop and edge counts. Exact, no mesh. `None` for a
+    /// mesh body or past the faces.
+    pub fn face_order_ties(&self, face_index: usize) -> Option<FaceOrderTies> {
+        if self.is_mesh() || face_index >= self.face_count() {
+            return None;
+        }
+        let topology = self.topology();
+        let loops = topology.face_loops(face_index)?;
+        let mut vertices: Vec<u32> = Vec::new();
+        let mut edges = 0;
+        for l in &loops {
+            match l {
+                crate::topology::TopoLoop::Vertex(v) => vertices.push(*v),
+                crate::topology::TopoLoop::Edges(es) => {
+                    edges += es.len();
+                    for &(e, _) in es {
+                        vertices.extend(topology.edge_vertices(e as usize).into_iter().flatten());
+                    }
+                }
+            }
+        }
+        vertices.sort_unstable();
+        vertices.dedup();
+        let mut points: Vec<Vec3> = vertices.iter().filter_map(|&v| self.vertex_point(v as usize)).collect();
+        points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).then(a.z.total_cmp(&b.z)));
+        let vertex_mean = (!points.is_empty()).then(|| points.iter().fold(Vec3::ZERO, |acc, p| acc + *p) * (1.0 / points.len() as f64));
+        let uv_middle = self.scx().ok().zip(self.face_id(face_index).ok()).and_then(|(b, id)| {
+            let face = b.face(id)?;
+            let p = sp(face.surface().point(face.uv_extent()?.mid()));
+            p.is_finite().then_some(p)
+        });
+        Some(FaceOrderTies { vertex_mean, uv_middle, loops: loops.len(), edges })
     }
 
     /// The faces the ray from `origin` along `dir` crosses, nearest first, as scx picks them.

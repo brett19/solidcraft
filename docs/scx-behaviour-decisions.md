@@ -143,6 +143,21 @@ Each entry says:
 - **Why:** exact and deterministic; the save no longer samples edges (PF2886).
 - **Status:** done on scx-rebuild-perf (former-name aliases: in progress).
 
+### 28. Same-named face pieces are numbered by their exact area centroid
+- **Before:** tied face pieces (history_names::qualify_at, retired_skin_names) were ordered by centres taken from a display mesh of every face. This was a mesh-based naming decision, and it meshed every body version at save.
+- **Now:**
+  - Where a feature gives its pieces an order of its own (for example a pattern's instance number), that order comes first.
+  - Otherwise along_spread orders them by each face's area centroid (`Body::face_centroid`, over scx_mass, no mesh). It is computed only for faces in tied groups.
+  - The rounding grid is 1e-6 of the spread, coarser than the centroid's error of about 1e-8 relative, so near-equal centroids fall to the tie-breaks rather than to quadrature error.
+  - The axis choice rounds the spreads and prefers x, then y, then z, on near-ties.
+  - If scx_mass refuses any face of a group (VWrap or NetWinding), the whole group uses tight-box centres (scx_bodyq::tight_boxes), so one group never mixes keys.
+  - Tie-breaks, in order: the mean of the face's vertices (sorted before summing), the surface point at the middle of uv_extent (vertexless faces go straight here), then loop count and edge count. Anything still tied stays unverified, as today.
+  - There is no sibling-under-point fallback. Designs saved before the change get their former names worked out once on opening and kept as aliases (see decision 27).
+- **Effect:** few renumberings in practice, since today's mesh centroid approximates the area centroid. The renumbering count on the test designs is measured before landing.
+- **Decided:** Brett, 2026-12-11: "Follow the recommendation", after two adversarial reviews (ours and the scx coordinator's facekey-review-1). Both agreed on the area centroid, the 1e-6 grid, the axis near-tie fix and former-name aliases over sibling-under-point.
+- **Why:** exact and continuous, it rotates with the body, and the save no longer meshes for names.
+- **Status:** done on scx-rebuild-perf; the renumbering count is measured before landing.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy
