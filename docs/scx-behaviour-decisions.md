@@ -130,7 +130,9 @@ Each entry says:
 - **Decided:** Brett, 2026-12-10: "The main product is still developmental. If the new option is the best option, we should just use that for all lofts."
 - **Why:** far fewer knot spans make every operation on a lofted body faster; on the aircraft design, the fairing join, the touch-check meshing and the save mesh. The shape still holds every drawn point.
 - **Tracking:** scx found the cause (the loft's knot union). PF2889 fixes the C0 triple knots of its merge, which is separate.
-- **Status:** asked of an agent.
+- **How (revised 2026-12-11):** refitting each section at the sections' mean chord fractions folded the aircraft sections (33 control lines reversed by up to 179.96°), so it was dropped. scx's loft does the fit instead (PF2908). It builds one knot vector from every section's own chord parameters, so each span holds a point of every section. It fits each section at its own parameters, falling back to least squares within the resolution where conditioning is poor, and checks no section folds. Sections pair by chord fraction, as before.
+- **Fit accuracy:** the resolution only (Brett, 2026-12-11). On the fuselage this gives about 2,165 u knots (from about 3,305), with a worst control-line turn of 10.4° and no folds. Getting to about 121 knots would need about 1 mm accuracy, a visibly different surface.
+- **Status:** SolidCraft hands the loft its drawn points once PF2908 lands. The shared-fraction attempt is parked on `scx-loft-shared-fit`.
 
 ## Files and import
 
