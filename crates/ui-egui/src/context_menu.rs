@@ -6167,6 +6167,54 @@ mod workspace_menu_tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A STEP part that came in as surfaces with a face left out (a cube whose top lies on a plane
+    /// 4 mm above its edges: no solid can be made, and the top is left out) is offered Repair Part
+    /// in both menus, as is a second placement of it. docs/scx-behaviour-decisions.md decision 21,
+    /// "A STEP part that imports as surfaces with faces left out is offered Repair Part".
+    #[test]
+    fn body_menu_offers_repair_part_for_a_step_part_imported_with_a_face_left_out() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-ui-left-out-repair-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lifted.step");
+        std::fs::write(&path, include_str!("../../../tests/step-regressions/box_top_plane_lifted.step")).unwrap();
+
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        let imported = h.app.run("file.insert_step", json!({"path": path.to_string_lossy()})).unwrap();
+        let id = imported["feature"].as_u64().unwrap();
+        h.app.session.model.result(id).and_then(|r| r.import_report.clone()).expect("import report").settled().expect("check finishes");
+        h.app.session.model.settle_import_checks();
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Clean", "operation": "new"})).unwrap();
+        h.frames(2);
+
+        let st = h.app.session.model.state();
+        let lifted = st.body("Lifted").unwrap_or_else(|| panic!("the imported part: {imported}"));
+        assert!(lifted.body.is_surface(), "it came in as surfaces");
+        assert_eq!(lifted.body.face_count(), 5, "the five faces that build");
+        let issues = solidcraft_engine::doc::import_defects::body_issues(&h.app.session.model, lifted);
+        use solidcraft_engine::doc::kernel::IssueKind;
+        assert!(issues.iter().any(|i| i.kind == IssueKind::FaceLeftOut), "{issues:?}");
+        assert!(!issues.iter().any(|i| i.kind == IssueKind::OpenBody), "only the left-out face flags it: {issues:?}");
+        assert!(crate::refused_part::needs_repair(&h.app.session.model, lifted));
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &st, ["Lifted", "Clean"]), Some("Lifted".to_string()));
+        for in_browser in [true, false] {
+            let menu = body_items(&h.app, &["Lifted".to_string()], in_browser);
+            let repair = menu.iter().find(|i| i.id == crate::refused_part::REPAIR).expect("Repair Part in menu");
+            assert_eq!(repair.label, "Repair Part");
+            let clean = body_items(&h.app, &["Clean".to_string()], in_browser);
+            assert!(clean.iter().all(|i| i.id != crate::refused_part::REPAIR), "a closed box offers no Repair Part");
+        }
+
+        // A second placement, in the placed world state, is offered it too.
+        h.app.run("component.from_bodies", json!({"bodies": ["Lifted"]})).unwrap();
+        let comp = h.app.session.doc.components.last().unwrap().id;
+        h.app.run("occurrence.copy", json!({"component": comp, "translate": [20, 0, 0]})).unwrap();
+        let world = crate::open_meshing::session_world(&h.app.session);
+        let placed = world.bodies.iter().find(|b| b.name.starts_with("Lifted (")).map(|b| b.name.clone()).expect("second placement");
+        assert_eq!(crate::refused_part::needs_repair_among(&h.app.session.model, &world, [placed.as_str()]), Some(placed.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     /// #26227: selecting a circle or arc with exactly one radial dimension offers Toggle Radius /
     /// Diameter in its context menu and via shortcut/command search; 0 or 2+ radial dimensions
     /// never guess.

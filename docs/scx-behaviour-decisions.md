@@ -169,7 +169,7 @@ Each entry says:
 - **Decided:** Brett, 2026-12-10 ("Yes", to offering Repair Part here), on a converter's 302-face fish sheet that imports with 282 faces and 20 left out.
 - **Why:** the user has a broken part either way, and Repair Part is the tool for it.
 - **Tests:** a ui test in `context_menu` with a STEP sheet whose import leaves a face out.
-- **Status:** asked of an agent.
+- **Status:** done: `refused_part::needs_repair` flags a still-open part with a `FaceLeftOut` note; test `body_menu_offers_repair_part_for_a_step_part_imported_with_a_face_left_out` (crates/ui-egui/src/context_menu.rs), on `tests/step-regressions/box_top_plane_lifted.step`.
 
 ## Tests
 
