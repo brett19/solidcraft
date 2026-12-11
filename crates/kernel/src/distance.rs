@@ -287,6 +287,39 @@ pub fn body_distance(a: &DistanceShape, b: &DistanceShape, limit: f64) -> Result
     }))
 }
 
+/// The faces of `body` (indices in its face order) that can hold a point within `reach` (mm) of
+/// `other`: those whose certified boxes meet the region where the two bodies' certified boxes,
+/// each grown by `reach`, overlap. In id order; empty where the boxes are farther apart than
+/// `reach`. `None` (take every face) for a mesh body, a body the kernel can't take or box, or a
+/// `reach` that is not finite and non-negative.
+///
+/// Nothing within `reach` is missed: scx's body box holds every face, edge and vertex grown by
+/// its accuracy, and a face's box holds the face and its rim, so for points `p` of `body` and `q`
+/// of `other` with `|p - q| <= reach`, `p` lies in `body`'s box and in `other`'s grown by `reach`,
+/// so in the region; and `Brep::faces_meeting` gives every face with a point within the
+/// resolution of the region (and every face with no box), the face holding `p` among them.
+pub fn faces_near(body: &Body, other: &Body, reach: f64) -> Result<Option<Vec<usize>>> {
+    if body.is_mesh() || other.is_mesh() || !(reach.is_finite() && reach >= 0.0) {
+        return Ok(None);
+    }
+    let (Ok(a), Ok(b)) = (body.scx(), other.scx()) else { return Ok(None) };
+    let (Some(box_a), Some(box_b)) = (a.bounding_box(), b.bounding_box()) else { return Ok(None) };
+    let (Some(grown_a), Some(grown_b)) = (box_a.expanded(reach), box_b.expanded(reach)) else { return Ok(None) };
+    let Some(region) = grown_a.intersect(grown_b) else { return Ok(Some(Vec::new())) };
+    let Some(ids) = body.ids() else { return Ok(None) };
+    let mut faces = Vec::new();
+    for face in a.faces_meeting(region) {
+        match ids.face_index(face.id()) {
+            Some(i) => faces.push(i),
+            // A face the body's order does not have: take every face rather than guess.
+            None => return Ok(None),
+        }
+    }
+    faces.sort_unstable();
+    faces.dedup();
+    Ok(Some(faces))
+}
+
 /// Exact point witness proving two closed solids share interior volume, for catching a boolean
 /// intersection that falsely returned empty (for example, a rib piercing a curved wall without
 /// placing any vertex strictly inside the other solid).

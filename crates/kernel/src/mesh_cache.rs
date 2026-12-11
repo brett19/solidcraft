@@ -242,6 +242,20 @@ pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min
     Ok((of_scx_mesh(body, &m)?, stats))
 }
 
+/// The faces `faces` (indices in `body`'s face order) of `body` meshed at `t`, on the whole
+/// wireframe (`scx_tess::tessellate_faces`): each face's triangles held to the chord by the same
+/// proved bounds as the display plan's ([`display_plan`]), and every edge's polyline. Strict: a
+/// listed face it cannot mesh is an error. Not kept, and not flagged (seams, smooth joins).
+pub(crate) fn faces_mesh(body: &Body, faces: &[usize], t: &MeshTolerance) -> Result<Mesh> {
+    let brep = body.scx()?;
+    let spec = spec(body, brep, t)?;
+    let ids = faces.iter().map(|&f| body.face_id(f)).collect::<Result<Vec<_>>>()?;
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(TESS_WORK);
+    let m = scx_tess::tessellate_faces(brep, &spec, &ids, &mut budget, &stop).map_err(|e| tess_failed("face mesh", e))?;
+    of_scx_mesh(body, &m)
+}
+
 /// SolidCraft's mesh of scx's mesh of `body`, each triangle's face by its index in the body. A
 /// point is shared within a face, not across faces: each face has its own normal at a corner it
 /// shares (scx's corner normal), so a crease stays sharp. Each point keeps its index for the first

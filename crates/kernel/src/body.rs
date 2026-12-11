@@ -1968,6 +1968,22 @@ impl Body {
         }
     }
 
+    /// Only the faces `faces` (indices in the body's face order) meshed at `t`, with every edge's
+    /// polyline: each face within `t`'s chord of its exact surface, as [`Body::mesh`] holds it,
+    /// for a query that needs only some faces near ([`crate::faces_near`]). Triangles carry their
+    /// face index in the body. Not kept and not flagged; a mesh body gives all its triangles.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Failed`] where a listed face cannot be meshed (strict, unlike the display
+    /// mesh, which leaves such a face out) or the body is another kernel's.
+    pub fn mesh_faces(&self, faces: &[usize], t: &MeshTolerance) -> Result<Mesh> {
+        if self.is_mesh() {
+            return self.mesh(t);
+        }
+        crate::profile::timed(crate::profile::Kind::Tessellate, "mesh_faces", || crate::mesh_cache::faces_mesh(self, faces, t))
+    }
+
     /// The memo of this body's meshes or plans, when this body keeps one for its scx body.
     pub(crate) fn memo(&self) -> Option<&MeshMemo> {
         // No memo, no handover: another kernel's body is not taken over just to look.

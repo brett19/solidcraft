@@ -5773,6 +5773,48 @@ fn a_join_of_bodies_that_are_all_apart_runs_no_union() {
     assert!((kernel::measure(&st.bodies[0].body).unwrap().volume - 20.0).abs() < 1e-9);
 }
 
+/// A 200 × 200 × 10 mm plate from the origin, the large piece of the touch tests below: its far
+/// corner is 141 mm from its box's centre.
+fn touch_plate() -> kernel::Body {
+    kernel::box_solid(Vec3::ZERO, Vec3::new(200.0, 200.0, 10.0)).unwrap()
+}
+
+/// The touch check of separate pieces (`unrecorded_touches`) meshes only the plate's faces near
+/// the small piece, yet still finds a ball resting at one point on the plate's top face far from
+/// the plate's box centre, on the exact faces; a ball a hundredth of a millimetre above it does
+/// not touch.
+#[test]
+fn a_touch_far_from_the_box_centre_is_found_on_the_faces_near_it_alone() {
+    let plate = touch_plate();
+    let resting = kernel::sphere(Vec3::new(195.0, 195.0, 15.0), 5.0).unwrap();
+    // The plate's faces near the ball: its top and the two sides at the corner, not its bottom
+    // or the two far sides.
+    let near = kernel::faces_near(&plate, &resting, plate.tolerance().max(resting.tolerance())).unwrap().unwrap();
+    assert!(near.len() < plate.face_count(), "{near:?} of {}", plate.face_count());
+    let top = (0..plate.face_count()).find(|&f| plate.face_plane(f).is_some_and(|p| (p.origin.z - 10.0).abs() < 1e-9 && p.normal().z > 0.5)).unwrap();
+    let bottom = (0..plate.face_count()).find(|&f| plate.face_plane(f).is_some_and(|p| p.origin.z.abs() < 1e-9 && p.normal().z < -0.5)).unwrap();
+    assert!(near.contains(&top) && !near.contains(&bottom), "{near:?}");
+    let none: Vec<Vec<usize>> = vec![Vec::new(), Vec::new()];
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), resting], &none).unwrap(), vec![[0, 1]]);
+    let above = kernel::sphere(Vec3::new(195.0, 195.0, 15.01), 5.0).unwrap();
+    assert_eq!(super::unrecorded_touches(&[plate, above], &none).unwrap(), Vec::<[usize; 2]>::new());
+}
+
+/// A rod lying on the plate touches it along a line (tangent: no edge of either body there).
+/// The touch check finds it on the faces near the rod alone; a rod a hundredth of a millimetre
+/// above the plate does not touch, nor does one recorded as touching already.
+#[test]
+#[ignore = "scx: certified tangent-contact distance (asked 2026-12-11)"]
+fn a_touch_tangent_along_a_line_is_found_on_the_faces_near_it_alone() {
+    let plate = touch_plate();
+    let rod = |gap: f64| kernel::cylinder(Vec3::new(20.0, 150.0, 15.0 + gap), Vec3::X, 5.0, 160.0).unwrap();
+    let none: Vec<Vec<usize>> = vec![Vec::new(), Vec::new()];
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), rod(0.0)], &none).unwrap(), vec![[0, 1]]);
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), rod(0.01)], &none).unwrap(), Vec::<[usize; 2]>::new());
+    let recorded = vec![vec![1], vec![0]];
+    assert_eq!(super::unrecorded_touches(&[plate, rod(0.0)], &recorded).unwrap(), Vec::<[usize; 2]>::new());
+}
+
 /// Multi-target joins and `Touching::Separate` keep exact results when AABB prefiltering and mesh
 /// caching skip meshing disjoint pairs.
 #[test]
