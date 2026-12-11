@@ -227,7 +227,6 @@ impl Faces {
     }
 
     /// The outward unit normal of face `f` at `p` (a point within `accept` of its surface).
-    #[cfg(test)]
     pub(crate) fn normal_at(&self, f: usize, p: Vec3, accept: f64) -> Option<Vec3> {
         let face = self.face_id(f)?;
         let brep = &*self.body;
@@ -1691,6 +1690,28 @@ fn smooth_join(rec: &Faces, e: usize) -> Result<bool> {
 /// `seeds` (edges in the body's order, each once), then every other edge that continues one
 /// of them tangentially, as [`tangent_chain`] follows them; `hidden` marks the edges a pick
 /// passes over.
+/// Whether edges `a` and `b` lie between the same two faces.
+fn same_faces(rec: &Faces, a: usize, b: usize) -> bool {
+    let (fa, fb) = (rec.faces_of(a), rec.faces_of(b));
+    fa.len() == 2 && fa == fb
+}
+
+/// Whether edge `e`'s two faces touch at its end `v`, their outward normals there within
+/// [`TANGENT`] of one line: the crease closes up, as two tubes meeting at a mitre are tangent at
+/// the ends of its ellipse's minor axis. A chain ends there: the edge past it is another to blend
+/// (there of the other convexity, which [`convex_at`] cannot tell at `v`, where the faces are
+/// alike). No where a normal cannot be found.
+fn closes_at(rec: &Faces, e: usize, v: u32) -> bool {
+    let accept = rec.brep().resolution().zone().mm().max(1e-7) * 10.0;
+    let faces: Vec<u32> = rec.faces_of(e).into_iter().collect();
+    let [fa, fb] = faces.as_slice() else { return false };
+    let Some(p) = rec.point(v) else { return false };
+    match (rec.normal_at(*fa as usize, p, accept), rec.normal_at(*fb as usize, p, accept)) {
+        (Some(a), Some(b)) => a.dot(b).abs() >= TANGENT.det_cos(),
+        _ => false,
+    }
+}
+
 fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>> {
     let mut chain = seeds.to_vec();
     // Which edges `chain` holds, beside it, so the walk asks in one step rather than scanning the
@@ -1724,10 +1745,15 @@ fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>>
         let Some(vertices) = rec.edge_vertices(e) else { continue };
         for v in vertices {
             let Some(d) = leaving(e, v) else { continue };
+            let closing = closes_at(rec, e, v);
             for f in rec.edges_at(v) {
                 let passed_over = hidden.get(f).copied().unwrap_or(false);
                 let held = in_chain.get(f).copied().unwrap_or(true);
                 if passed_over || held || rec.faces_of(f).len() < 2 || smooth_at(f)? {
+                    continue;
+                }
+                // the same two faces past a point where they touch: the crease turned over
+                if closing && same_faces(rec, e, f) {
                     continue;
                 }
                 let turns_over = matches!((convex(e, v), convex(f, v)), (Some(a), Some(b)) if a != b);

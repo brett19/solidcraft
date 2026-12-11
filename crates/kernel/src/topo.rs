@@ -116,6 +116,13 @@ impl<'a> Faces<'a> {
         crate::blend::leaving(self.brep?, self.body.edge_id(e).ok()?, self.body.vertex_id(v as usize).ok()?)
     }
 
+    /// The unit normal of face `f` at `p` (a point of it: a vertex or an edge's point), either
+    /// way round: no side is asked ([`Body::face_normal_at`]). `None` where the kernel gives no
+    /// normal there.
+    fn normal_line(&self, f: usize, p: Vec3) -> Option<Vec3> {
+        self.body.face_normal_at(f, p).ok().flatten().and_then(|n| n.normalized()).filter(|n| n.is_finite())
+    }
+
     fn surf(&self, f: usize) -> Option<&Surf> {
         self.surfs.get(f)?.get_or_init(|| surf_of(self.body, f)).as_ref()
     }
@@ -314,7 +321,30 @@ fn runs_on(faces: &Faces, keep: &[Vec<Vec3>], a: usize, v: u32, at_v: impl IntoI
     // between two pieces of one face pair needs the surfaces to touch there (or a body whose
     // curves leave their surfaces); no body the kernel builds reaches it.
     let (da, db) = (faces.leaving(a, v)?, faces.leaving(b, v)?);
-    (da.dot(db) <= -crate::smooth_edges::ANGLE.det_cos()).then_some(b)
+    if da.dot(db) > -crate::smooth_edges::ANGLE.det_cos() {
+        return None;
+    }
+    // Two faces that touch at `v` but cross along the pieces, as two tubes meeting at a mitre are
+    // tangent at the ends of its ellipse's minor axis, change there from a convex edge to a
+    // concave one (or the crease closes up there): each side is an edge of its own to blend.
+    (!touches_only_at(faces, v, (a, fa.as_slice()), (b, fb.as_slice()))).then_some(b)
+}
+
+/// Do the faces at vertex `v` touch there (their exact normals within
+/// [`crate::smooth_edges::ANGLE`] of one line) while crossing at the middle of edge `a` or of `b`,
+/// each between the two faces given with it? No where a normal cannot be found.
+fn touches_only_at(faces: &Faces, v: u32, (a, fa): (usize, &[usize]), (b, fb): (usize, &[usize])) -> bool {
+    let cos = crate::smooth_edges::ANGLE.det_cos();
+    let parallel = |fs: &[usize], p: Vec3| match *fs {
+        [f0, f1] => Some(faces.normal_line(f0, p)?.dot(faces.normal_line(f1, p)?).abs() >= cos),
+        _ => None,
+    };
+    let Some(p) = faces.point(v) else { return false };
+    if parallel(fa, p) != Some(true) {
+        return false;
+    }
+    let crosses = |e: usize, fs: &[usize]| faces.edge_points(e).get(2).and_then(|&m| parallel(fs, m)) == Some(false);
+    crosses(a, fa) || crosses(b, fb)
 }
 
 /// Do two edges' faces (two each) lie on the same two faces: each the same face, or a piece of
