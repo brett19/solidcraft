@@ -258,6 +258,34 @@ impl ModelBody {
         .clone()
     }
 
+    /// A mesh to draw this body's picture with (a design's thumbnail), never kept with it: its
+    /// reference mesh if made; else its sampled display's mesh, the one made already or one made
+    /// now (behaviour decision 20), moved for a placed copy. Only a picture may read it: it is not
+    /// the mesh a decision reads ([`ModelBody::mesh`]). Made under the caller's stop: a stopped or
+    /// refused sampled display gives `None`, and nothing stopped is kept.
+    pub fn picture_mesh(&self, q: crate::display_quality::DisplayQuality) -> Option<Arc<Mesh>> {
+        if let Some(mesh) = self.cached_mesh() {
+            return Some(mesh);
+        }
+        let tolerance = |body: &Body| solidcraft_kernel::MeshTolerance { chord: q.chord(body.size()), angle: Some(q.angle()) };
+        match self.mesh_placement.as_deref() {
+            Some(placed) => {
+                if let Some(mesh) = placed.mesh.get() {
+                    return Some(Arc::new(placed.moved(mesh)));
+                }
+                let sampled = placed.body.sampled_display(&tolerance(&placed.body)).ok()?;
+                Some(Arc::new(placed.moved(sampled.drawing_mesh())))
+            }
+            None => {
+                if let Some(sampled) = self.sampled_display_made(q) {
+                    return Some(Arc::clone(sampled.drawing_mesh()));
+                }
+                let sampled = self.body.sampled_display(&tolerance(&self.body)).ok()?;
+                Some(Arc::clone(sampled.drawing_mesh()))
+            }
+        }
+    }
+
     /// [`ModelBody::sampled_display_at`] if it is made already; asking never makes it.
     pub fn sampled_display_made(&self, q: crate::display_quality::DisplayQuality) -> Option<kernel::SampledDisplay> {
         self.sampled.get(q.index())?.get()?.clone()

@@ -183,23 +183,20 @@ fn scene(s: &Session, size: [usize; 2], exported: Option<&[String]>) -> Option<(
     }
     let mut scene = Scene::default();
     let began = Instant::now();
+    let quality = solidcraft_doc::display_quality::current();
     let mut triangles = 0usize;
     for body in bodies {
-        if began.elapsed() > MESHING {
-            return None;
-        }
+        let left = MESHING.checked_sub(began.elapsed())?;
         // A picture of the design shows it as the view does; one of an export, as it is exported.
         let shown = if exported.is_some() { 1.0 } else { s.display_opacity(&body.name) as f32 };
         if shown <= 0.0 {
             continue;
         }
-        // Counted on the definition's own mesh first, so that no placed copy is made of a model
-        // too large to draw.
-        triangles = triangles.saturating_add(body.mesh_in_place().0.triangles.len());
+        let mesh = picture_mesh(body, quality, left)?;
+        triangles = triangles.saturating_add(mesh.triangles.len());
         if triangles > MAX_TRIANGLES {
             return None;
         }
-        let mesh: Arc<Mesh> = body.mesh_uncached();
         let channel = |x: f32| (x.clamp(0., 1.) * 255.).round() as u8;
         let color = s.doc.body_color(body).map_or(crate::view::colors::BODY, |[r, g, b]| Rgb(channel(r), channel(g), channel(b)));
         let face_colors =
@@ -240,6 +237,20 @@ fn scene(s: &Session, size: [usize; 2], exported: Option<&[String]>) -> Option<(
     let (camera, radius) = framed(points, size)?;
     scene.radius = radius;
     Some((scene, camera))
+}
+
+/// The mesh `body` is pictured with: the mesh made already, else its sampled display, which is
+/// only drawn (behaviour decision 20), made under a stop at the time `left`, so that one large
+/// body cannot hold a save past the limit. `None` when that time runs out. A body with no sampled
+/// display (a mesh body, or one another kernel holds) is meshed as before.
+fn picture_mesh(body: &solidcraft_doc::ModelBody, quality: solidcraft_doc::display_quality::DisplayQuality, left: Duration) -> Option<Arc<Mesh>> {
+    match crate::cmd::within_time(left, || body.picture_mesh(quality)) {
+        (Some(mesh), _) => Some(mesh),
+        (None, true) => None,
+        // No sampled display: the body's own mesh, never made under the stop, which would keep
+        // a stopped mesh with the body. A mesh body's is its own triangles, quick to read.
+        (None, false) => Some(body.mesh_uncached()),
+    }
 }
 
 /// The shown sketches' curves, for a design with no body to show.
@@ -341,6 +352,27 @@ mod tests {
         assert_eq!(png.get(16..24).unwrap(), [(SIZE[0] as u32).to_be_bytes(), (SIZE[1] as u32).to_be_bytes()].concat());
         let disabled = session.design_container(solidcraft_io::DesignCompression::Fast, false, false).unwrap();
         assert!(solidcraft_io::read_design_thumbnail(&disabled).is_none());
+    }
+
+    /// A save's picture draws each body from a mesh made already, else from its sampled display
+    /// (behaviour decision 20), never meshing the proved reference mesh cold; and a body whose
+    /// meshing outlasts the time left is stopped inside it, giving no picture.
+    #[test]
+    fn a_picture_draws_unmeshed_bodies_from_their_sampled_display_within_the_time_left() {
+        let mut session = Session::default();
+        session.execute("solid.sphere", &json!({"radius":10})).unwrap();
+        let world = session.world_state().unwrap();
+        let body = &world.bodies[0];
+        assert!(body.cached_mesh().is_none());
+        let quality = solidcraft_doc::display_quality::current();
+        let pictured = picture_mesh(body, quality, MESHING).expect("a picture mesh");
+        assert!(!pictured.triangles.is_empty());
+        assert!(body.cached_mesh().is_none(), "the reference mesh is not made for a picture");
+        assert!(body.sampled_display_made(quality).is_none(), "nor is a sampled display kept with the body");
+        assert!(picture_mesh(body, quality, Duration::ZERO).is_none(), "no time left stops the meshing");
+        // Once the reference mesh is made, the picture reads it.
+        let made = body.mesh();
+        assert!(Arc::ptr_eq(&picture_mesh(body, quality, Duration::ZERO).unwrap(), &made), "a made mesh needs no time");
     }
 
     #[test]

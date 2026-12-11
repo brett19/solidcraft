@@ -36,6 +36,7 @@ pub(crate) mod clearance;
 mod clipboard;
 mod clipboard_foreign;
 mod compare;
+pub(crate) use compare::within_time;
 mod compare_picture;
 #[cfg(test)]
 mod compare_picture_tests;
