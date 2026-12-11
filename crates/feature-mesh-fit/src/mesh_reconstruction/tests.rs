@@ -100,7 +100,7 @@ fn surface_kinds(body: &Body) -> Vec<&'static str> {
 
 fn assert_volume(body: &Body, expected: f64, tolerance: f64) {
     assert!(body.validity().is_empty(), "{:?}", body.validity());
-    let volume = solidcraft_kernel::measure_mass(&body).unwrap().volume;
+    let volume = solidcraft_kernel::measure_mass(body).unwrap().volume;
     assert!((volume - expected).abs() < tolerance, "{volume} of {expected}");
 }
 
