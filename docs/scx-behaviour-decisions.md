@@ -163,6 +163,14 @@ Each entry says:
 - **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP and read back).
 - **Status:** done.
 
+### 21. A STEP part that imports as surfaces with faces left out is offered Repair Part
+- **Before:** scx imports a sheet it can't fully build "as surfaces" (`keeping_refused_as_surfaces`), keeping the faces that build and listing the faces left out as notes (`IssueKind::ImportedAsSurfaces`). Repair Part was offered only for an `OpenBody` note (decision 13), so a sheet with faces left out had no repair offer.
+- **Now:** `refused_part::needs_repair` also flags a non-mesh part whose import left faces out. Both menus offer Repair Part for it and for its other placements.
+- **Decided:** Brett, 2026-12-10 ("Yes", to offering Repair Part here), on a converter's 302-face fish sheet that imports with 282 faces and 20 left out.
+- **Why:** the user has a broken part either way, and Repair Part is the tool for it.
+- **Tests:** a ui test in `context_menu` with a STEP sheet whose import leaves a face out.
+- **Status:** asked of an agent.
+
 ## Tests
 
 ### 14. Tests prove outcomes, not recorded values
