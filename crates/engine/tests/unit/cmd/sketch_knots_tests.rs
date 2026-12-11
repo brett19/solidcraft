@@ -59,12 +59,6 @@ fn spline_index(sk: &Sketch) -> usize {
     sk.curves.iter().position(|c| matches!(c.kind, CurveKind::Spline { .. })).unwrap()
 }
 
-/// Shoelace area of a closed loop of points.
-fn area(loop_pts: &[Vec2]) -> f64 {
-    let n = loop_pts.len();
-    (0..n).map(|i| loop_pts[i].x * loop_pts[(i + 1) % n].y - loop_pts[(i + 1) % n].x * loop_pts[i].y).sum::<f64>() / 2.0
-}
-
 /// The curve over `[0, 1)` by the Cox–de Boor recursion, independent of the sketch's evaluation.
 fn cox_de_boor(knots: &[f64], pts: &[[f64; 2]], degree: usize, u: f64) -> Vec2 {
     fn basis(knots: &[f64], i: usize, p: usize, u: f64) -> f64 {
@@ -131,21 +125,67 @@ fn the_issue_spline_is_drawn_with_its_knots_and_extrudes_to_a_closed_body() {
     assert!(nurbs.weights.is_empty());
     // Thirty knot spans, each a cubic Bézier piece of the spline.
     assert_eq!(sk.exact_pieces(ci).len(), 30);
-    // The profile, sampled at its own parameters by the independent recursion, extrudes to a
-    // closed body of the same area times the distance.
-    let mut profile: Vec<Vec2> = (0..4096).map(|k| cox_de_boor(&knots, &points, 3, k as f64 / 4096.0)).collect();
-    let last = points[points.len() - 1];
-    let first = points[0];
-    profile.push(Vec2::new(last[0], FLOOR_Y));
-    profile.push(Vec2::new(first[0], FLOOR_Y));
-    let profile_area = area(&profile).abs();
+    // The profile extrudes to a closed body of its area times the distance.
+    // Test change: the area was a shoelace over 4096 samples of the curve (1136.36 against the
+    // body's 1136.53, inside a 1e-2 allowance), and only the 1e-3 mesh's volume was compared.
+    // It is now the profile's exact area by Green's theorem, ½∮(x dy − y dx): the three lines in
+    // closed form, and the spline, by the independent recursion and its derivative, span by span
+    // with 3-point Gauss–Legendre, exact for x y' − y x' (degree 5 on each cubic span). The
+    // body's exact volume (scx's mass, integrated to 1e-9 relative) is held to that, and its
+    // mesh to within the chord (1e-3) times the body's area: every mesh vertex lies on the body
+    // and every triangle within the chord of it.
+    let profile_area = green_area(&knots, &points, 3);
     run(&mut s, "solid.extrude", json!({"distance": 5, "body_name": "Knotted"}));
     let result = s.model.result(s.doc.features.last().unwrap().id).unwrap();
     assert!(result.error.is_none(), "{:?}", result.error);
     let found = bodies(&s);
     assert_eq!(found.len(), 1, "{found:?}");
+    let want = profile_area * 5.0;
+    let state = s.model.state();
+    let exact = solidcraft_kernel::measure(&state.bodies[0].body).unwrap();
+    assert!((exact.volume - want).abs() <= 1e-9 * want, "exact volume {} vs {want}", exact.volume);
     let volume = found[0].1;
-    assert!((volume - profile_area * 5.0).abs() < 1e-2 * profile_area * 5.0, "volume {volume} area {profile_area}");
+    assert!((volume - want).abs() <= 1e-3 * exact.area, "mesh volume {volume} vs {want} (chord 1e-3 × area {})", exact.area);
+}
+
+/// The area the clamped spline of `pts` and the closing path down to [`FLOOR_Y`] bound, by
+/// Green's theorem: ½∮(x dy − y dx), the spline's share integrated span by span with 3-point
+/// Gauss–Legendre (exact for the degree-5 integrand of a cubic), the lines' in closed form.
+fn green_area(knots: &[f64], pts: &[[f64; 2]], degree: usize) -> f64 {
+    let (nodes, weights) = ([-(0.6f64).sqrt(), 0.0, (0.6f64).sqrt()], [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0]);
+    let mut twice = 0.0;
+    for w in knots.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b <= a {
+            continue;
+        }
+        for (x, wt) in nodes.iter().zip(weights) {
+            let u = 0.5 * (a + b) + 0.5 * (b - a) * x;
+            let (c, d) = (cox_de_boor(knots, pts, degree, u), cox_de_boor_slope(knots, pts, degree, u));
+            twice += 0.5 * (b - a) * wt * (c.x * d.y - c.y * d.x);
+        }
+    }
+    // The lines, from the spline's end down, across and up to its start: x dy − y dx of a
+    // segment is the cross product of its ends.
+    let (first, last) = (pts[0], pts[pts.len() - 1]);
+    let path = [last, [last[0], FLOOR_Y], [first[0], FLOOR_Y], first];
+    for w in path.windows(2) {
+        twice += w[0][0] * w[1][1] - w[1][0] * w[0][1];
+    }
+    (0.5 * twice).abs()
+}
+
+/// The curve's derivative at `u` in `[0, 1)`: the spline of degree − 1 on the differences of the
+/// control points, `p (P[i+1] − P[i]) / (t[i+p+1] − t[i+1])`, on the knots less their ends.
+fn cox_de_boor_slope(knots: &[f64], pts: &[[f64; 2]], degree: usize, u: f64) -> Vec2 {
+    let diffs: Vec<[f64; 2]> = (0..pts.len() - 1)
+        .map(|i| {
+            let span = knots[i + degree + 1] - knots[i + 1];
+            let k = if span > 0.0 { degree as f64 / span } else { 0.0 };
+            [k * (pts[i + 1][0] - pts[i][0]), k * (pts[i + 1][1] - pts[i][1])]
+        })
+        .collect();
+    cox_de_boor(&knots[1..knots.len() - 1], &diffs, degree - 1, u)
 }
 
 #[test]
