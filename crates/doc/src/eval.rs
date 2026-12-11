@@ -1247,11 +1247,13 @@ fn checked_thread_output(body: &Body) -> bool {
     })
 }
 
-/// Run a full check, counting the calls separately from reused successful thread checks.
-fn check_feature_body(body: &Body) -> kernel::Result<()> {
+/// Run a full check, counting the calls separately from reused successful thread checks. `base`:
+/// the body of the same name the feature started from, whose edges the feature left alone are
+/// taken as its check passed them ([`kernel::check_kept_since`]).
+fn check_feature_body(body: &Body, base: Option<&Body>) -> kernel::Result<()> {
     #[cfg(test)]
     cost_tests::count(|c| c.kept_checks += 1);
-    kernel::check_kept(body)
+    kernel::check_kept_since(body, base)
 }
 
 /// A blend's refusal as too large (`why`) with the largest `size` (radius, distance) that fits,
@@ -4736,7 +4738,8 @@ fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<()> {
             cost_tests::count(|c| c.reused_checks += 1);
             continue;
         }
-        check_feature_body(&b.body).map_err(|e| kept_refused_with_faces(&b.name, e, &replaced(before, after)))?;
+        let base = before.body(&b.name).map(|m| &m.body);
+        check_feature_body(&b.body, base).map_err(|e| kept_refused_with_faces(&b.name, e, &replaced(before, after)))?;
     }
     Ok(())
 }

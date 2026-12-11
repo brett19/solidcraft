@@ -1340,7 +1340,7 @@ fn cut_grouped(st: &ModelState, selected: &[ThreadOn], continuous_flanks: bool) 
         super::cost_tests::count(|c| c.thread_cuts += 1);
         let body = kernel::boolean(&input.body, &tool, BoolOp::Cut)?.ok_or_else(|| DocError::Invalid("the threads removed everything".into()))?;
         // The check also keeps a bad shoulder trim on the established per-face fallback path.
-        super::check_feature_body(&body)?;
+        super::check_feature_body(&body, Some(&input.body))?;
         let faces = crate::lineage::Lineage::groove(&tool);
         let lineage = input.lineage.and_then(|lineage| crate::lineage::Lineage::step(&body, &[&lineage, &faces]));
         checked.push((original.name.clone(), body.clone()));
@@ -1435,7 +1435,7 @@ pub(super) fn cut_apart_taps(st: &ModelState, ons: &[ThreadOn], continuous_flank
             Ok(None) => return Err(DocError::Invalid("the threads removed everything".into())),
             Err(_) => return Ok(None),
         };
-        if super::check_feature_body(&body).is_err() {
+        if super::check_feature_body(&body, Some(&input.body)).is_err() {
             return Ok(None);
         }
         let faces = crate::lineage::Lineage::groove(&tool);
@@ -1690,7 +1690,7 @@ fn cut_with_flanks(
         // Now rather than at the feature's end, where it could only fail the feature.
         let checked = if ends.contains(&End::Shoulder) {
             if let Some(body) = &cut {
-                super::check_feature_body(body)?;
+                super::check_feature_body(body, Some(&input.body))?;
                 Some(body.clone())
             } else {
                 None

@@ -508,6 +508,24 @@ pub(crate) fn check(b: &ScxBody, faces: Option<&[u64]>, rigor: Rigor) -> Option<
     Some(Ok(validity(&found)))
 }
 
+/// [`check`] of `b`, the result of a feature that started from `base`: scx's
+/// `check_edit(after, before, cx, Scope::Feature)`, plain `Scope::Feature`'s questions with the
+/// edge gaps asked only of the edges the feature changed (`Brep::edges_since`; every other edge
+/// is taken as `base` passed it, at its own feature's check). A gap `base` already had on an
+/// edge the feature left alone is not reported again. Inside `with_full_check` it is the full
+/// check, as [`check`]'s.
+pub(crate) fn check_edit(b: &ScxBody, base: &ScxBody) -> Result<Validity, BackendError> {
+    if crate::validation::full_check() {
+        return check(b, None, Rigor::Certified).unwrap_or(Ok(Validity::Valid));
+    }
+    let found = match with_cx(|cx| scx_check::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature)) {
+        Ok(found) => found,
+        Err(scx_check::CheckError::Cancelled) => return Err(BackendError::Cancelled("scx check".into())),
+        Err(e) => return Ok(Validity::Warned(format!("scx check undecided: {e:?}"))),
+    };
+    Ok(validity(&found))
+}
+
 /// The first word of a finding's debug form: its kind (`FacesCross`).
 fn kind(debug: &str) -> &str {
     debug.split([' ', '{', '(']).next().unwrap_or(debug)

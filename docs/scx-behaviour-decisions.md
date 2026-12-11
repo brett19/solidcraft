@@ -123,6 +123,15 @@ Each entry says:
   - SolidCraft tests that expect a dropped or removed edge list change when PF2798 lands.
 - **Status:** decided; the test change is pending.
 
+### 22. The per-feature check asks the edge gaps only of the edges the feature changed
+- **Before:** solidcore's check after each feature checked the whole body. On scx (entry 7), `Scope::Feature` asked every edge's gaps of the whole body after every feature.
+- **Now:** a body a feature changed is checked against the body of the same name it started from: scx's `check_edit(after, before, cx, Scope::Feature)`. It asks plain `Scope::Feature`'s questions, but asks the edge gaps only of the edges changed since `before` (`Brep::edges_since`). A body the feature made new, a mesh body and a body another kernel holds are checked as before. Save, STEP export and explicit validation still run `Scope::Full`.
+  - A gap the body already had on an edge the feature left alone is no longer reported again at each later feature. Its own feature reported it, and the full check at save still does.
+- **Decided:** the coordinator, with scx (PF2822), 2026-12-10. scx advised against `check_since`, which also asks the changed face pairs (about 26 times the plain check on a lofted body).
+- **Why:** on the owner's aircraft design the per-feature check re-checked the whole fuselage about 71 times, at about 21 s each. 77% of that was edge gaps.
+- **Tracking:** scx gate 734 (PF2822); `kernel::check_kept_since`, `crates/kernel/src/validation.rs`.
+- **Status:** done.
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy

@@ -246,9 +246,24 @@ enum Checked {
 /// [`take_check_warnings`]. A mesh body, or a kernel that gives no check, is valid. A check that
 /// cannot run is the error why.
 fn held_check(body: &Body) -> Result<Checked> {
+    held_check_since(body, None)
+}
+
+/// [`held_check`] of `body`, the result of a feature that started from `base`: where scx holds
+/// both, its check of the edit (`scx_check::check_edit`), which asks the edge gaps only of the
+/// edges the feature changed and every other question of the per-feature check as before; else,
+/// and with no `base`, [`held_check`]'s.
+fn held_check_since(body: &Body, base: Option<&Body>) -> Result<Checked> {
     let Some(held) = body.held_body() else { return Ok(Checked::Valid) };
     let rigor = crate::rigor::rigor();
-    let given = crate::guard("body check", || held.check(None, rigor).transpose().map_err(KernelError::from))?;
+    fn scx_of(h: &dyn solidcraft_kernel_api::HeldBody) -> Option<&crate::scx::ScxBody> {
+        h.as_any().downcast_ref::<crate::scx::ScxBody>()
+    }
+    let edit = base.and_then(Body::held_body).and_then(scx_of).zip(scx_of(held));
+    let given = match edit {
+        Some((before, after)) => crate::guard("body check", || crate::scx::check_edit(after, before).map(Some).map_err(KernelError::from))?,
+        None => crate::guard("body check", || held.check(None, rigor).transpose().map_err(KernelError::from))?,
+    };
     Ok(match given {
         None | Some(solidcraft_kernel_api::Validity::Valid) => Checked::Valid,
         Some(solidcraft_kernel_api::Validity::Invalid(why)) => Checked::Refused(why),
@@ -289,10 +304,17 @@ pub fn is_result_only_check_refusal(err: &KernelError) -> bool {
 /// to the end: an error with the check's reason unless it passes. A mesh body has nothing to
 /// check.
 pub fn check_kept(body: &Body) -> Result<()> {
+    check_kept_since(body, None)
+}
+
+/// [`check_kept`] of `body`, which the feature made from `base` (its body of the same name before
+/// the feature): the edge gaps are asked only of the edges the feature changed
+/// ([`held_check_since`]). With no `base` (a body the feature made new) it is [`check_kept`].
+pub fn check_kept_since(body: &Body, base: Option<&Body>) -> Result<()> {
     if body.is_mesh() {
         return Ok(());
     }
-    verdict("check", held_check(body))
+    verdict("check", held_check_since(body, base.filter(|b| !b.is_mesh())))
 }
 
 /// What [`check_kept`] makes of the check of what step `what` made.
@@ -384,24 +406,30 @@ impl std::fmt::Display for CheckFailure {
 
 /// [`check_kept`] of a body, ready to run on another thread ([`detach_kept`]), under the token
 /// of the work that detached it: stopping that work stops the check too.
-pub struct KeptCheck(Option<Box<Body>>, Option<crate::stop::Stop>);
+pub struct KeptCheck(Option<Box<Body>>, Option<Box<Body>>, Option<crate::stop::Stop>);
 
 /// [`check_kept`] of `body`, detached from it: a clone of the body (which shares the kernel's
 /// body) is taken now, so the check can run on another thread beside the operations after it
 /// ([`KeptCheck::run`]).
 pub fn detach_kept(body: &Body) -> KeptCheck {
+    detach_kept_since(body, None)
+}
+
+/// [`check_kept_since`] of `body` from `base`, detached as [`detach_kept`] detaches it: clones of
+/// both (which share their kernel's bodies) are taken now.
+pub fn detach_kept_since(body: &Body, base: Option<&Body>) -> KeptCheck {
     let stop = crate::stop::current();
     if body.is_mesh() {
-        return KeptCheck(None, stop);
+        return KeptCheck(None, None, stop);
     }
-    KeptCheck(Some(Box::new(body.clone())), stop)
+    KeptCheck(Some(Box::new(body.clone())), base.map(|b| Box::new(b.clone())), stop)
 }
 
 impl KeptCheck {
     /// The check: [`check_kept`]'s result for the body it was detached from.
     pub fn run(self) -> Result<()> {
-        let KeptCheck(kept, stop) = self;
-        crate::stop::scoped(stop, || kept.map_or(Ok(()), |body| check_kept(&body)))
+        let KeptCheck(kept, base, stop) = self;
+        crate::stop::scoped(stop, || kept.map_or(Ok(()), |body| check_kept_since(&body, base.as_deref())))
     }
 }
 
@@ -491,6 +519,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A feature's result checked against the body it started from (`scx_check::check_edit`):
+    /// a pin joined onto a plate passes, inline and detached; a body checked against itself
+    /// (nothing changed) passes; and a detached check from its base still stops with its work.
+    #[test]
+    fn a_result_checked_against_its_start_passes_and_stops_with_its_work() {
+        use solidcraft_values::Vec3;
+        let plate = crate::box_solid(Vec3::ZERO, Vec3::new(80.0, 50.0, 10.0)).unwrap();
+        let pin = crate::cylinder(Vec3::new(40.0, 25.0, 10.0), Vec3::Z, 6.0, 20.0).unwrap();
+        let joined = crate::boolean(&plate, &pin, crate::BoolOp::Union).unwrap().unwrap();
+        check_kept_since(&joined, Some(&plate)).unwrap_or_else(|e| panic!("join against its plate: {e}"));
+        detach_kept_since(&joined, Some(&plate)).run().unwrap_or_else(|e| panic!("detached: {e}"));
+        check_kept_since(&joined, Some(&joined)).unwrap_or_else(|e| panic!("unchanged: {e}"));
+        let stop = crate::stop::Stop::new();
+        let detached = stop.within(|| detach_kept_since(&joined, Some(&plate)));
+        stop.stop();
+        let r = detached.run();
+        assert!(r.as_ref().is_err_and(|e| e.to_string().contains("ancel")), "{r:?}");
     }
 
     #[test]
