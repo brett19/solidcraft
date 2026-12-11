@@ -212,6 +212,58 @@ pub fn same_surface(a: &FaceSurface, b: &FaceSurface, tol: f64, region: &solidcr
     scx_surface::same_surface(&sa, &sb, &over, res)
 }
 
+/// [`same_surface`] over `region` (the faces' box), measured only when the answer depends on it:
+/// `outer`, a box known to hold `region` (each body's scx box, [`Body::outline_bounds`]), `inner`,
+/// a box known to lie in it (the box of the bodies' vertices), and a box of one point decide most
+/// pairs without it.
+///
+/// Why the answer is the same as [`same_surface`] over `region`: `scx_surface::same_surface`
+/// reads its box only to bound an angle, `sin * L <= zone`, with `L` the box's farthest reach
+/// from the first surface's anchor (a plane's, cylinder's or torus's frame origin, a cone's
+/// apex); every other test it makes reads no box. `L` only grows with the box, so a pair the same
+/// over `outer` (which holds `region`) is the same over `region`, and a pair not the same over the
+/// box of the anchor alone (`L = 0`) is not the same over any box. Only a pair between the two
+/// asks `region`. `outer` that scx refuses (not finite, empty) decides nothing. Likewise a pair
+/// not the same over `inner`, which `region` holds, is not the same over `region`: two planes
+/// square to each other through one anchor are the same at the anchor alone, and told apart over
+/// the vertices' box.
+pub fn same_surface_bounded(
+    a: &FaceSurface,
+    b: &FaceSurface,
+    tol: f64,
+    outer: &solidcraft_geom::Aabb3,
+    inner: Option<&solidcraft_geom::Aabb3>,
+    region: impl FnOnce() -> solidcraft_geom::Aabb3,
+) -> bool {
+    let (Some(sa), Some(sb), Some(res)) = (scx_surface_of(a), scx_surface_of(b), Resolution::new(Length::from_mm(tol))) else {
+        return false;
+    };
+    if let Some(over) = Extent3d::from_corners(p3(outer.min), p3(outer.max)) {
+        if scx_surface::same_surface(&sa, &sb, &over, res) {
+            return true;
+        }
+        let anchor = match &sa {
+            XSurface::Plane(p) => Some(p.frame().origin()),
+            XSurface::Cylinder(c) => Some(c.frame().origin()),
+            XSurface::Torus(t) => Some(t.frame().origin()),
+            XSurface::Sphere(s) => Some(s.frame().origin()),
+            XSurface::Cone(c) => Some(c.pole().point),
+            _ => None,
+        };
+        if let Some(at) = anchor.and_then(|p| Extent3d::from_corners(p, p))
+            && !scx_surface::same_surface(&sa, &sb, &at, res)
+        {
+            return false;
+        }
+        if let Some(inside) = inner.and_then(|i| Extent3d::from_corners(p3(i.min), p3(i.max)))
+            && !scx_surface::same_surface(&sa, &sb, &inside, res)
+        {
+            return false;
+        }
+    }
+    same_surface(a, b, tol, &region())
+}
+
 /// `s` as an scx surface, its frame's x axis any square to its axis.
 fn scx_surface_of(s: &FaceSurface) -> Option<XSurface> {
     let frame = |o: Vec3, z: UnitVec3| {

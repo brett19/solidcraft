@@ -767,6 +767,7 @@ pub use surface_kind::same_exact_surface;
 pub use surface_kind::same_face_record_surface;
 pub use surface_kind::same_record_surface;
 pub use surface_kind::same_surface;
+pub use surface_kind::same_surface_bounded;
 pub use surface_kind::turns_about;
 pub use surface_kind::walls_draft_to;
 pub use surface_offset::offset_surface;

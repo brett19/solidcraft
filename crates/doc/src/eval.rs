@@ -22651,8 +22651,20 @@ fn new_surface_faces(old: &Body, new: &Body) -> Vec<bool> {
     use kernel::FaceSurface as S;
     let tol = (old.size().max(new.size()) * 1e-7).max(1e-7);
     let bounds = |b: &Body| b.exact_bounds().unwrap_or_else(|_| b.outline_bounds());
-    let region = bounds(old).union(&bounds(new));
-    let same = |a: &S, b: &S| kernel::same_surface(a, b, tol, &region);
+    // The bodies' tight boxes take the kernel seconds for a large curved body, and decide only
+    // the pairs a box holding them (their scx boxes, a little larger) and a box of one point leave
+    // open (`kernel::same_surface_bounded`): measured for the first such pair, if any.
+    let region: std::cell::OnceCell<solidcraft_geom::Aabb3> = std::cell::OnceCell::new();
+    let outer = old.outline_bounds().union(&new.outline_bounds());
+    let outer = outer.inflated(1e-9 * outer.diagonal().max(1.0));
+    // The bodies' vertices lie on them, so in the tight boxes: a pair not the same over their box
+    // is not the same over the tight boxes either.
+    let inner: Option<solidcraft_geom::Aabb3> =
+        [old, new].into_iter().flat_map(|b| (0..b.vertex_count()).filter_map(|v| b.vertex_point(v))).fold(None, |acc, p| {
+            let at = solidcraft_geom::Aabb3 { min: p, max: p };
+            Some(acc.map_or(at, |acc: solidcraft_geom::Aabb3| acc.union(&at)))
+        });
+    let same = |a: &S, b: &S| kernel::same_surface_bounded(a, b, tol, &outer, inner.as_ref(), || *region.get_or_init(|| bounds(old).union(&bounds(new))));
     let olds: Vec<Option<S>> = (0..old.face_count()).map(|fi| kernel::face_surface(old, fi)).collect();
     // A face with no analytic surface is compared by the exact surfaces, the old body's asked
     // only then (a body another kernel holds gives both itself).

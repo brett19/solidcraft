@@ -6409,6 +6409,31 @@ fn whether_tools_lie_inside_a_body_needs_no_mesh_of_it() {
     assert!(!mb.mesh_bounds_made());
 }
 
+/// Which faces of a cut's result lie on a surface the body had (`new_surface_faces`) is
+/// answered without the bodies' tight boxes where a box of points of each and a box holding them
+/// decide it, and the answer is the one the tight boxes give: a pocket's wall and floor are new,
+/// the block's faces are not.
+#[test]
+fn new_surface_faces_answer_as_over_the_tight_boxes_without_measuring_them() {
+    let old = kernel::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap();
+    let pocket = kernel::cylinder(Vec3::new(10.0, 10.0, 12.0), Vec3::Z, 3.0, 20.0).unwrap();
+    let new = kernel::boolean(&old, &pocket, kernel::BoolOp::Cut).unwrap().unwrap();
+    let got = super::new_surface_faces(&old, &new);
+    assert!(!old.has_cached_exact_bounds() && !new.has_cached_exact_bounds(), "no tight box measured");
+    // The answer over the tight boxes, as `new_surface_faces` gave it before.
+    let tol = (old.size().max(new.size()) * 1e-7).max(1e-7);
+    let region = old.exact_bounds().unwrap().union(&new.exact_bounds().unwrap());
+    let olds: Vec<_> = (0..old.face_count()).filter_map(|f| kernel::face_surface(&old, f)).collect();
+    let expected: Vec<bool> = (0..new.face_count())
+        .map(|f| {
+            let s = kernel::face_surface(&new, f).unwrap();
+            !olds.iter().any(|o| kernel::same_surface(o, &s, tol, &region))
+        })
+        .collect();
+    assert_eq!(got, expected);
+    assert_eq!(got.iter().filter(|&&n| n).count(), 2, "the pocket's wall and floor: {got:?}");
+}
+
 /// A cut measures the tight box of its tool, and the body's only when the box can show
 /// the tool apart of it (#18821): the kernel takes minutes to work out the tight box of
 /// a body with many faces (347 s for the cup of the report), against 30 s for the cut
