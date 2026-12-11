@@ -11763,11 +11763,12 @@ fn note_cut_cavity(before: &ModelState, after: &ModelState, f: &Feature, warning
         if now.body.shell_count() <= was.body.shell_count() || now.body.same_shape(&was.body) || voids(&now.body) <= voids(&was.body) {
             continue;
         }
-        // The exact volumes before and after: what the cut took, the cavity when it took nothing else.
-        let removed = match (kernel::measure_mass(&was.body), kernel::measure_mass(&now.body)) {
-            (Ok(a), Ok(b)) if (a.volume - b.volume).is_finite() && a.volume > b.volume => {
-                format!(", taking {} mm³", show_mm(((a.volume - b.volume) * 100.0).round() / 100.0))
-            }
+        // The exact volume before less after: what the cut took, the cavity when it took nothing
+        // else. Measured on the new voids alone where the cut's history shows nothing else
+        // changed, else through one face memo for both bodies (`kernel::cut_taken_volume`):
+        // masses of a whole large body took the kernel seconds each.
+        let removed = match kernel::cut_taken_volume(&was.body, &now.body) {
+            Ok(taken) if taken.is_finite() && taken > 0.0 => format!(", taking {} mm³", show_mm((taken * 100.0).round() / 100.0)),
             _ => String::new(),
         };
         append_warning(
