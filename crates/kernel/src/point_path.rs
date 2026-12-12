@@ -10,6 +10,7 @@
 //! same segments: an app that selects the edges running parallel to one asks which edge is
 //! straight and which way it runs, and whether two directions run parallel ([`directions_parallel`]).
 
+use solidcraft_math::det::DetMath as _;
 use scx_curve::Curve;
 use solidcraft_geom::bspline::{HPoint, bezier_point};
 use solidcraft_geom::catmull_rom;
@@ -363,7 +364,7 @@ pub fn directions_parallel(a: Vec3, b: Vec3, angle: f64) -> bool {
         return false;
     }
     match (a.normalized(), b.normalized()) {
-        (Some(a), Some(b)) => a.dot(b).abs() >= angle.cos(),
+        (Some(a), Some(b)) => a.dot(b).abs() >= angle.det_cos(),
         _ => false,
     }
 }
@@ -424,7 +425,7 @@ pub struct SpaceBezier {
 const LENGTH_PIECES: usize = 16;
 
 /// Nodes and weights of the 8-point Gauss–Legendre rule on [-1, 1].
-const GAUSS_8: [(f64, f64); 8] = [
+pub(crate) const GAUSS_8: [(f64, f64); 8] = [
     (-0.960_289_856_497_536_2, 0.101_228_536_290_376_26),
     (-0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
     (-0.525_532_409_916_329, 0.313_706_645_877_887_3),

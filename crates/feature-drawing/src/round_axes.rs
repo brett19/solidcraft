@@ -5,6 +5,7 @@
 //! and its edges' own curves ([`RoundBody`], which the caller answers from the kernel), so no mesh
 //! decides it. The caller names the rims and draws.
 
+use solidcraft_math::det::DetMath;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -207,7 +208,7 @@ impl Seen<'_> {
             self.span = (self.span.0.min(t), self.span.1.max(t));
         }
         if (d - self.axis * t).len() > self.tol {
-            self.angles.push(d.dot(self.y).atan2(d.dot(self.x)));
+            self.angles.push(d.dot(self.y).det_atan2(d.dot(self.x)));
         }
         Ok(())
     }
@@ -217,7 +218,7 @@ impl Seen<'_> {
     /// it the edge is.
     fn conic(&mut self, centre: Vec3, semi: [Vec3; 2]) {
         let mid = (centre - self.point).dot(self.axis);
-        let half = semi[0].dot(self.axis).hypot(semi[1].dot(self.axis));
+        let half = semi[0].dot(self.axis).det_hypot(semi[1].dot(self.axis));
         if mid.is_finite() && half.is_finite() {
             self.span = (self.span.0.min(mid - half), self.span.1.max(mid + half));
         }

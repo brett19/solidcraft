@@ -3,6 +3,7 @@
 //! Each function answers the `HeldKernel`/`HeldBody` method of its name. Ids are SolidCraft's
 //! indices: a face's (edge's, vertex's) position in the body's live ids ([`ScxBody::ids`]).
 
+use solidcraft_math::det::DetMath as _;
 use crate::scx::gaps::{Gap, unported};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -276,7 +277,7 @@ pub(crate) fn face_surface(b: &ScxBody, face: u64) -> Option<Result<HeldSurface,
             XSurface::Cone(c) => {
                 // S(u, v) = O + (r + k v) D(u) + v Z: the apex at v = -r / k, the cone opening
                 // along Z where k > 0.
-                let k = c.half_angle().tan();
+                let k = c.half_angle().det_tan();
                 if !(k.is_finite() && k != 0.0) {
                     return Ok(HeldSurface::Other);
                 }

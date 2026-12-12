@@ -4,6 +4,7 @@
 //! edges and vertices, a side that meets two neighbours split at the T-point between them, so the
 //! sheet is one sewn open shell (`scx_surfacing::patches::patch_sheet`).
 
+use solidcraft_math::det::DetMath as _;
 use scx_num::vector2d::Point2;
 use solidcraft_geom::bspline::{HPoint, NurbsSurface, SplineError};
 use solidcraft_geom::tspline::TSpline;
@@ -94,7 +95,7 @@ fn recharted(surface: &NurbsSurface, boundaries: &[Vec<[f64; 2]>], tolerance: f6
         surface
             .derivs([u, v])
             .and_then(|(_, a, c)| scx_forms::curves::transverse_sine(x(a), x(c)))
-            .is_none_or(|angle| angle < 0.5_f64.to_radians().sin())
+            .is_none_or(|angle| angle < 0.5_f64.to_radians().det_sin())
     });
     if singular { crate::fill::rechart_tensor(&body, surface, boundaries, tolerance) } else { Ok((body, 0.0)) }
 }

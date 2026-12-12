@@ -257,6 +257,21 @@ fn generic_name(n: &str) -> bool {
         })
 }
 
+/// An occurrence name that says nothing about the occurrence: a [`placeholder_name`], or a label a
+/// writer makes from the place of the occurrence in its own document (`=>[0:1:1:9]`, which board
+/// tools' exports give inner occurrences).
+pub(super) fn placeholder_occurrence(n: &str) -> bool {
+    placeholder_name(n) || writer_label(n)
+}
+
+/// `=>[` and `]` around numbers joined by `:`.
+pub(super) fn writer_label(n: &str) -> bool {
+    n.trim()
+        .strip_prefix("=>[")
+        .and_then(|s| s.strip_suffix(']'))
+        .is_some_and(|tag| tag.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+}
+
 fn usable(text: &str) -> bool {
     !placeholder_name(text)
 }

@@ -695,7 +695,7 @@ pub fn interiors_disjoint(a: &Body, b: &Body) -> Option<bool> {
     match crate::scx::with_cx(|cx| scx_boolean::interference(ra, rb, cx)) {
         Ok(scx_boolean::Interference::Apart { .. } | scx_boolean::Interference::Touch { .. }) => return Some(true),
         Ok(scx_boolean::Interference::Overlap { .. }) => return Some(false),
-        Ok(_) | Err(_) => {}
+        Err(_) => {}
     }
     let stop = crate::scx::call_stop();
     let mut budget = Budget::new(WORK);

@@ -12,12 +12,14 @@
 
 mod aabb2;
 mod chain;
+pub mod det;
 pub mod interval;
 pub mod tangent_chain;
 pub mod planar;
 mod plane;
 mod profile;
 pub mod rigid;
+pub mod sketch;
 mod unit_vec3;
 mod vec;
 pub mod vector;
@@ -29,6 +31,7 @@ pub use plane::PlaneGeom;
 pub use profile::ArcMap;
 pub use profile::Loop2Geom;
 pub use profile::MAX_DERIVATIVE_ORDER;
+pub use profile::PreparedRegion2;
 pub use profile::Region2Geom;
 pub use profile::Seg2Geom;
 pub use profile::Similarity2;
@@ -55,4 +58,5 @@ pub mod prelude {
     pub use crate::Seg2Geom as _;
     pub use crate::Vec2Geom as _;
     pub use crate::Vec3Geom as _;
+    pub use crate::det::DetMath as _;
 }

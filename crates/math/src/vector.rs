@@ -1,6 +1,7 @@
 //! Points and directions as `[x, y, z]`: the array helpers carried over from main's
 //! `cad-geom` vector module (same project, same licence), on `std`'s maths as the rest of this crate.
 
+use crate::det::DetMath as _;
 /// `a - b`, component by component.
 #[must_use]
 #[inline]
@@ -194,7 +195,7 @@ pub fn signed_unit_angle(normal: [f64; 3], start: [f64; 3], end: [f64; 3]) -> Op
     Some(if cos < 0.0 && sin.abs() < 1e-12 {
         core::f64::consts::PI
     } else {
-        sin.atan2(cos)
+        sin.det_atan2(cos)
     })
 }
 
@@ -207,7 +208,7 @@ pub fn clamped_acos(x: f64) -> f64 {
     if x <= -1.0 {
         return core::f64::consts::PI;
     }
-    x.acos()
+    x.det_acos()
 }
 
 /// Arc sine clamped to `±PI/2` for arguments outside `(-1, 1)`.
@@ -219,7 +220,7 @@ pub fn clamped_asin(x: f64) -> f64 {
     if x <= -1.0 {
         return -core::f64::consts::PI / 2.0;
     }
-    x.asin()
+    x.det_asin()
 }
 
 /// The angle between `a` and `o` in `[0, PI]`, by the arc cosine of their cosine, or for near
@@ -317,7 +318,7 @@ pub fn direction_cosine_2d(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
     if ![a[0], a[1], b[0], b[1]].iter().all(|v| v.is_finite()) {
         return None;
     }
-    let (la, lb) = (a[0].hypot(a[1]), b[0].hypot(b[1]));
+    let (la, lb) = (a[0].det_hypot(a[1]), b[0].det_hypot(b[1]));
     if !la.is_finite() || !lb.is_finite() || la == 0.0 || lb == 0.0 {
         return None;
     }

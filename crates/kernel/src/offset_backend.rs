@@ -290,8 +290,9 @@ pub(crate) fn offset_solid(b: &Body, distance: f64, round: bool) -> Result<Body>
 /// [`crate::draft`] on scx: the faces under the points `at` tilted by `angle` about their lines
 /// on `neutral`, leaning in going along `pull`; the faces around them extended or trimmed.
 pub(crate) fn draft(b: &Body, at: &[Vec3], neutral: &solidcraft_values::Plane, pull: Vec3, angle: f64) -> Result<Body> {
-    if !angle.is_finite() || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
-        return Err(KernelError::Invalid("draft angle must be between −90° and 90°".into()));
+    // A draft of 0° tilts nothing: refused as an angle a draft doesn't take, as 90° is (main's rule).
+    if !angle.is_finite() || angle == 0.0 || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
+        return Err(KernelError::Invalid("draft angle must be between −90° and 90°, and not 0°".into()));
     }
     let pull = vector([pull.x, pull.y, pull.z]).normalized().ok_or_else(|| KernelError::Invalid("pull direction".into()))?;
     let (x, y) = (neutral.x, neutral.y);
@@ -308,7 +309,7 @@ pub(crate) fn draft(b: &Body, at: &[Vec3], neutral: &solidcraft_values::Plane, p
     // faces' new edges); with none beside them it is scx_local's draft, to the bit (PF2679).
     let done = with_cx(|cx| {
         scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, angle, cx).map_err(|e| match e {
-            OffsetError::Local(e) => draft_refused(e),
+            OffsetError::Local(e) => draft_refused(b, e),
             e => refused("draft", None, e),
         })
     })?;
@@ -316,12 +317,25 @@ pub(crate) fn draft(b: &Body, at: &[Vec3], neutral: &solidcraft_values::Plane, p
 }
 
 /// The error for scx's refusal of a draft: a refusal is the input's (`Invalid`), in the
-/// draft's words; anything else is the kernel's failure.
-fn draft_refused(e: scx_local::LocalError) -> KernelError {
-    use scx_local::{LocalError, LocalRefusal, ReplaceRefusal};
+/// draft's words; a drafted wall scx does not build yet is told as such; anything else is the
+/// kernel's failure. A drafted wall's net is typed since PF2645: refused where the wall's shape
+/// allows none, unsupported where it was not made within its budget or aim.
+fn draft_refused(b: &Body, e: scx_local::LocalError) -> KernelError {
+    use scx_local::{DraftRefusal, DraftUnsupported, LocalCause, LocalError, LocalRefusal, ReplaceRefusal};
+    let face = |f: scx_brep::FaceId| match b.scx_held().ok().and_then(|h| h.ids().face_index(f)) {
+        Some(i) => format!("face {}", i + 1),
+        None => "a face".to_string(),
+    };
     match e {
         LocalError::Refused(LocalRefusal::Replace(ReplaceRefusal::ConePastApex { .. })) => {
             KernelError::Invalid(format!("draft: a drafted cone would close within the face: {}", e))
+        }
+        LocalError::Refused(LocalRefusal::Draft(DraftRefusal::WallNet { face: f, ref cause })) => KernelError::Invalid(format!(
+            "draft: the drafted wall of {} cannot take that angle: its shape folds or runs along the pull there ({cause}); try a smaller angle",
+            face(f)
+        )),
+        LocalError::Unsupported(LocalCause::Draft(DraftUnsupported::WallNet { face: f, ref cause })) => {
+            KernelError::Failed(format!("not supported yet: draft: the drafted wall of {} is not built yet ({cause})", face(f)))
         }
         LocalError::Refused(_) => KernelError::Invalid(format!("draft: {e}")),
         LocalError::Stopped => KernelError::Failed("draft: cancelled".into()),

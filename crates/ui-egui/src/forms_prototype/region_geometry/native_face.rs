@@ -1,5 +1,6 @@
 //! Trim-aware region queries over a native edited face's raw parameterization.
 //! Preparation belongs on the CAD worker; queries share a bounded work budget.
+use solidcraft_math::det::DetMath as _;
 use super::{curve_pieces, projected_curve};
 use crate::{selection::BoxSel, viewport::Proj};
 use scx_curve::Curve2;
@@ -414,7 +415,7 @@ impl PreparedFace {
         let found = (|| {
             let tensor = tile.controls.len() * (tile.degree[0] + tile.degree[1] + 2);
             for exponent in (3..=19).step_by(2) {
-                let t = 0.5_f64.powi(exponent);
+                let t = 0.5_f64.det_powi(exponent);
                 for local in [[t, t], [1.0 - t, t], [t, 1.0 - t], [1.0 - t, 1.0 - t]] {
                     spend(&mut work, 16)?;
                     let uv = std::array::from_fn(|axis| tile.uv[axis][0] * (1.0 - local[axis]) + tile.uv[axis][1] * local[axis]);

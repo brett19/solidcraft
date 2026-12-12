@@ -11,6 +11,8 @@ workspace = true
 [dependencies]
 solidcraft-values = { workspace = true }
 serde_with = { workspace = true }
+# det: the transcendental functions, the same bits on every platform (#13866).
+solidcraft-math = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 serde = { workspace = true }

@@ -270,7 +270,9 @@ fn run(body: &Body, what: &str, chamfer_scale: bool, asks: &[BlendAsk], opts: &B
     if done.made.is_empty() {
         return Err(KernelError::Failed(format!("scx made no change: the {what} built no face")));
     }
-    let removed = done.removed.clone();
+    // scx carries an asked edge a larger round swallows rather than dropping it (PF2798,
+    // decision 18): no asked edge is removed.
+    let removed = Vec::new();
     let out = held_result(body, done.done.body, &done.done.changes)?;
     Ok((out, removed))
 }
@@ -492,7 +494,7 @@ pub(super) fn blend_setback_open(body: &Body, kind: Kind, edges: &[Vec3], sizes:
         };
         let asked: Vec<String> = asks.iter().flat_map(|a| a.edges.iter().map(|e| format!("  {e:?}: ends {}", ends(*e)))).collect();
         let answer = match &open {
-            Ok(o) => format!("Ok: sheet of {} faces; holes {:#?}; made {:#?}; removed {:?}", o.done.body.faces().count(), o.holes, o.made, o.removed),
+            Ok(o) => format!("Ok: sheet of {} faces; holes {:#?}; made {:#?}", o.done.body.faces().count(), o.holes, o.made),
             Err(e) => format!("Err: {e:#?}"),
         };
         crate::test_repro::call(

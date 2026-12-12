@@ -342,6 +342,7 @@ impl Cage {
 #[cfg(test)]
 mod tests {
     use super::super::primitives::Parameters;
+    use solidcraft_math::det::DetMath;
     #[test]
     fn hierarchical_face_extrusion_replays_after_serialization_and_refinement() {
         use super::super::hierarchy::Hierarchy;
@@ -1047,7 +1048,7 @@ mod tests {
         let ring = cage.boundary_loops().unwrap().remove(0);
         assert_eq!(ring.len(), 32);
         let tau = std::f64::consts::TAU;
-        let coordinates: Vec<_> = ring.iter().map(|&i| cage.points[i].y.atan2(cage.points[i].x).rem_euclid(tau) / tau).collect();
+        let coordinates: Vec<_> = ring.iter().map(|&i| cage.points[i].y.det_atan2(cage.points[i].x).rem_euclid(tau) / tau).collect();
         let area = ring
             .iter()
             .zip(ring.iter().cycle().skip(1))
@@ -1078,7 +1079,7 @@ mod tests {
                 dvv: Vec3::ZERO,
             };
             let target = |fraction: f64| {
-                let (s, c) = (fraction * tau).sin_cos();
+                let (s, c) = (fraction * tau).det_sin_cos();
                 let point = Vec3::new(c, s, if curved { 0.2 } else { 2.0 });
                 let jet = match &support { Some(support) => support.jet([(c + 2.0) / 4.0, (s + 2.0) / 4.0]).unwrap(), None => plane(c, s) };
                 Ok(Target { corner: false, point, tangent: Vec3::new(-s, c, 0.0), normal: jet.normal().unwrap(), support: jet })

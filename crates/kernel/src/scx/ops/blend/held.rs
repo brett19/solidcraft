@@ -19,6 +19,7 @@
 //! a chamfer by two sides where the edge's faces lean alike along the chooser's direction (before
 //! the port to scx, the old kernel took its own first face, which scx's face order does not tell).
 
+use solidcraft_math::det::DetMath as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -119,13 +120,13 @@ fn picked(b: &ScxBody, edges: &[Vec3]) -> Result<(Vec<EdgeId>, Vec<usize>), Back
 }
 
 /// `asks` blended on `b` under `opts`, held with its history; the edges given a face, and the
-/// asked edges a larger round took away whole (`Blended::removed`).
+/// asked edges a larger round took away whole: none since scx carries them (PF2798).
 fn blended(b: &ScxBody, what: What, asks: &[BlendAsk], opts: &BlendOptions) -> Result<(Arc<dyn HeldBody>, Rounded), BackendError> {
     let done = with_cx(|cx| scx_blend::blend_with(&b.body, asks, opts, cx)).map_err(|e| refusal(what, &e))?;
     if done.made.is_empty() {
         return Err(BackendError::Failed(format!("scx: the {} made no face", what.word())));
     }
-    let rounded = Rounded { faced: done.made.iter().map(scx_blend::MadeFace::edge).collect(), removed: done.removed.clone() };
+    let rounded = Rounded { faced: done.made.iter().map(scx_blend::MadeFace::edge).collect(), removed: Vec::new() };
     let held = made(done.done.body, &done.done.changes, &[b])?;
     Ok((held, rounded))
 }
@@ -235,12 +236,15 @@ fn first_face(b: &ScxBody, edge: EdgeId, flip: bool) -> Result<FaceId, BackendEr
 }
 
 fn chamfer_by_sides(b: &ScxBody, edges: &[Vec3], d1: f64, side: ChamferSide, flip: bool) -> Made {
-    let ok = match side {
-        ChamferSide::Distance(d) => size_ok(d),
-        ChamferSide::Angle(a) => a.is_finite() && a > 1e-3 && a < std::f64::consts::PI - 1e-3,
-    };
-    if !ok {
-        return Err(BackendError::Invalid("chamfer sizes must be positive (the angle within 0°…180°)".into()));
+    // Each refusal names the size that is wrong: a second distance of 0 is not an angle.
+    match side {
+        ChamferSide::Distance(d) if !size_ok(d) => {
+            return Err(BackendError::Invalid("the chamfer's second distance must be positive".into()));
+        }
+        ChamferSide::Angle(a) if !(a.is_finite() && a > 1e-3 && a < std::f64::consts::PI - 1e-3) => {
+            return Err(BackendError::Invalid("the chamfer angle must be more than 0° and less than 180°".into()));
+        }
+        _ => {}
     }
     inputs_ok(What::ChamferSides, edges, &[d1])?;
     let (asked, _) = picked(b, edges)?;
@@ -286,7 +290,7 @@ fn nearest_vertex(b: &ScxBody, at: Vec3) -> Result<VertexId, BackendError> {
             }
         }
     }
-    let size = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt();
+    let size = (0..3).map(|i| (hi[i] - lo[i]).det_powi(2)).sum::<f64>().sqrt();
     let reach = if size.is_finite() { size * 0.05 + 1e-3 } else { 1e-3 };
     pts.iter()
         .map(|(v, q)| (q.distance(p), *v))

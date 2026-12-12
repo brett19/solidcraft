@@ -6,6 +6,7 @@
 //! are merged, edges between merged faces disappear, and chains of edges through vertices that
 //! only join two pieces of one edge are counted once.
 
+use solidcraft_math::det::DetMath;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::wire::Arr;
 use std::cell::OnceCell;
@@ -113,6 +114,13 @@ impl<'a> Faces<'a> {
     /// The unit direction edge `e` leaves its end vertex `v` in ([`crate::blend::leaving`]).
     fn leaving(&self, e: usize, v: u32) -> Option<Vec3> {
         crate::blend::leaving(self.brep?, self.body.edge_id(e).ok()?, self.body.vertex_id(v as usize).ok()?)
+    }
+
+    /// The unit normal of face `f` at `p` (a point of it: a vertex or an edge's point), either
+    /// way round: no side is asked ([`Body::face_normal_at`]). `None` where the kernel gives no
+    /// normal there.
+    fn normal_line(&self, f: usize, p: Vec3) -> Option<Vec3> {
+        self.body.face_normal_at(f, p).ok().flatten().and_then(|n| n.normalized()).filter(|n| n.is_finite())
     }
 
     fn surf(&self, f: usize) -> Option<&Surf> {
@@ -313,7 +321,30 @@ fn runs_on(faces: &Faces, keep: &[Vec<Vec3>], a: usize, v: u32, at_v: impl IntoI
     // between two pieces of one face pair needs the surfaces to touch there (or a body whose
     // curves leave their surfaces); no body the kernel builds reaches it.
     let (da, db) = (faces.leaving(a, v)?, faces.leaving(b, v)?);
-    (da.dot(db) <= -crate::smooth_edges::ANGLE.cos()).then_some(b)
+    if da.dot(db) > -crate::smooth_edges::ANGLE.det_cos() {
+        return None;
+    }
+    // Two faces that touch at `v` but cross along the pieces, as two tubes meeting at a mitre are
+    // tangent at the ends of its ellipse's minor axis, change there from a convex edge to a
+    // concave one (or the crease closes up there): each side is an edge of its own to blend.
+    (!touches_only_at(faces, v, (a, fa.as_slice()), (b, fb.as_slice()))).then_some(b)
+}
+
+/// Do the faces at vertex `v` touch there (their exact normals within
+/// [`crate::smooth_edges::ANGLE`] of one line) while crossing at the middle of edge `a` or of `b`,
+/// each between the two faces given with it? No where a normal cannot be found.
+fn touches_only_at(faces: &Faces, v: u32, (a, fa): (usize, &[usize]), (b, fb): (usize, &[usize])) -> bool {
+    let cos = crate::smooth_edges::ANGLE.det_cos();
+    let parallel = |fs: &[usize], p: Vec3| match *fs {
+        [f0, f1] => Some(faces.normal_line(f0, p)?.dot(faces.normal_line(f1, p)?).abs() >= cos),
+        _ => None,
+    };
+    let Some(p) = faces.point(v) else { return false };
+    if parallel(fa, p) != Some(true) {
+        return false;
+    }
+    let crosses = |e: usize, fs: &[usize]| faces.edge_points(e).get(2).and_then(|&m| parallel(fs, m)) == Some(false);
+    crosses(a, fa) || crosses(b, fb)
 }
 
 /// Do two edges' faces (two each) lie on the same two faces: each the same face, or a piece of
@@ -361,7 +392,7 @@ pub fn merged_topology(b: &Body) -> Result<TopoCounts> {
     let tol = (b.size() * 1e-4).max(1e-6);
     let faces = Faces::of(b, tol * 10.0);
     let nf = faces.face_count();
-    let tiny = (b.size() * 1e-6).powi(2);
+    let tiny = (b.size() * 1e-6).det_powi(2);
     let degenerate: Vec<bool> = (0..nf).map(|f| polygon_area(&faces, f) < tiny && face_area_exact(b, f) < tiny).collect();
     let is_deg = |f: usize| degenerate.get(f).copied().unwrap_or(false);
 
@@ -633,7 +664,7 @@ pub fn cone_face(b: &Body, face: usize) -> Option<(CylinderFace, f64)> {
         return None;
     }
     let axis = a.unit()?;
-    let cos_h = half_angle.cos();
+    let cos_h = half_angle.det_cos();
     let tol = (b.size() * 1e-4).max(1e-3);
     let (mut start, mut end) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut note = |s: f64| {
@@ -667,7 +698,7 @@ pub fn cone_face(b: &Body, face: usize) -> Option<(CylinderFace, f64)> {
     if !(start.is_finite() && end.is_finite() && end > 1e-9) {
         return None;
     }
-    let radius = end * half_angle.tan();
+    let radius = end * half_angle.det_tan();
     (radius.is_finite() && radius > 1e-9).then_some((CylinderFace { axis_point: apex, axis, radius, start, end, internal: !convex }, half_angle))
 }
 

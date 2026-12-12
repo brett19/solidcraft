@@ -2,6 +2,7 @@
 //! compared with solidcore's: volume, face count, each face's history and construction source.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use solidcraft_math::det::DetMath as _;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
@@ -186,7 +187,7 @@ fn tapered_extrusions_match_solidcore() {
         solidcraft_kernel::extrude_tapered(&plane, &sq, 4.0, 1.0, -t, solidcraft_kernel_api::DraftCorner::PreserveCurvature).unwrap()
     });
     assert!(on_scx(&ours), "scx made it (fallbacks {:?})", held_kernel::unported_counts());
-    let s = 10.0 - 2.0 * 4.0 * t.tan();
+    let s = 10.0 - 2.0 * 4.0 * t.det_tan();
     let frustum = 4.0 / 3.0 * (100.0 + s * s + 10.0 * s);
     assert!(close(ours.volume_at(1e-9).unwrap(), frustum), "{} vs {frustum}", ours.volume_at(1e-9).unwrap());
     assert!(close(theirs.volume_at(1e-9).unwrap(), frustum));
@@ -208,7 +209,7 @@ fn a_footed_taper_matches_solidcore() {
     let theirs = make();
     let ours = held_kernel::with(Arc::new(ScxKernel), make);
     assert!(on_scx(&ours), "scx made it (unported {:?})", held_kernel::unported_counts());
-    let s = 10.0 - 2.0 * 6.0 * t.tan();
+    let s = 10.0 - 2.0 * 6.0 * t.det_tan();
     let truth = 2.0 * 100.0 + 4.0 / 3.0 * (100.0 + s * s + 10.0 * s);
     let (v_ours, v_theirs) = (ours.volume_at(1e-9).unwrap(), theirs.volume_at(1e-9).unwrap());
     println!("footed taper: scx {v_ours} ({} faces), solidcore {v_theirs} ({} faces), truth {truth}", ours.face_count(), theirs.face_count());

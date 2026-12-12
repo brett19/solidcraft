@@ -140,6 +140,7 @@ pub(crate) fn sweep_points(plane: &Plane, region: &Region2, path: &crate::PointP
 
 #[cfg(test)]
 mod tests {
+    use solidcraft_math::det::DetMath;
     use solidcraft_geom::prelude::*;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -158,7 +159,7 @@ mod tests {
         let path: Vec<Vec3> = (0..=40)
             .map(|i| {
                 let t = i as f64 / 40.0 * std::f64::consts::FRAC_PI_2;
-                Vec3::new(30.0 * t.sin(), 30.0 * (1.0 - t.cos()), 10.0 * t)
+                Vec3::new(30.0 * t.det_sin(), 30.0 * (1.0 - t.det_cos()), 10.0 * t)
             })
             .collect();
         let t0 = (path[1] - path[0]).normalized().unwrap();
@@ -195,7 +196,7 @@ mod tests {
     #[ignore = "scx gap: ObliqueProfile — scx_make::sweep carries a profile oblique to the path only along a smooth open path, not a polyline"]
     fn a_slanted_profile_meets_itself_at_every_mitre() {
         use crate::history::FaceOrigin;
-        let path: Vec<Vec3> = (0..=20).map(|i| Vec3::new((f64::from(i) * 0.2).sin() * 10.0, 0.0, f64::from(i))).collect();
+        let path: Vec<Vec3> = (0..=20).map(|i| Vec3::new((f64::from(i) * 0.2).det_sin() * 10.0, 0.0, f64::from(i))).collect();
         let b = sweep_path(&Plane::XY, &square(2.0), &path).unwrap();
         let len: f64 = path.windows(2).map(|w| w[0].dist(w[1])).sum();
         let slant = (path[1] - path[0]).normalized().unwrap().z;
@@ -228,7 +229,7 @@ mod tests {
         let b = crate::sweep_with(&Plane::XY, &circle(big), &up(h), &ctl).unwrap();
         let m = b.mesh(&crate::MeshTolerance::chord(0.005)).unwrap().measure();
         let volume = PI * h * (big * big + big * small + small * small) / 3.0;
-        let lateral = PI * (big + small) * (h * h + (big - small).powi(2)).sqrt();
+        let lateral = PI * (big + small) * (h * h + (big - small).det_powi(2)).sqrt();
         let caps = PI * (big * big + small * small);
         assert!((m.volume - volume).abs() < 2e-3 * volume, "volume {} vs {volume}", m.volume);
         assert!((m.area - caps - lateral).abs() < 2e-3 * lateral, "lateral {} vs {lateral}", m.area - caps);
@@ -239,7 +240,7 @@ mod tests {
             .positions
             .iter()
             .filter(|p| (p.z - h).abs() < 1e-6)
-            .map(|p| p.x.hypot(p.y))
+            .map(|p| p.x.det_hypot(p.y))
             .fold(0.0, f64::max);
         assert!((top - small).abs() < 1e-3, "end radius {top}");
         // The surface sweep of the circle's curve: the frustum's lateral face alone.
@@ -257,7 +258,7 @@ mod tests {
                 let (a, c) = (w[0], w[1]);
                 if (a.z - z) * (c.z - z) <= 0.0 && (a.z - c.z).abs() > 1e-9 {
                     let p = a.lerp(c, (z - a.z) / (c.z - a.z));
-                    out.push(p.y.atan2(p.x));
+                    out.push(p.y.det_atan2(p.x));
                 }
             }
         }
@@ -305,7 +306,7 @@ mod tests {
         let ctl = SweepControl { twist: FRAC_PI_2, ..SweepControl::default() };
         let path = [crate::PathSeg::Line { a: Vec3::ZERO, b: Vec3::new(40.0, 0.0, 0.0) }];
         let k = FRAC_PI_2 / 40.0;
-        let strip = |r: f64| 0.5 * r * (1.0 + (k * r).powi(2)).sqrt() + (k * r).asinh() / (2.0 * k);
+        let strip = |r: f64| 0.5 * r * (1.0 + (k * r).det_powi(2)).sqrt() + (k * r).det_asinh() / (2.0 * k);
         let area = 40.0 * strip(20.0);
         for (plane, line) in [
             (Plane::XY, solidcraft_values::Seg2::Line { a: Vec2::ZERO, b: Vec2::new(0.0, 20.0) }),
@@ -329,10 +330,10 @@ mod tests {
         let path: Vec<Vec3> = (0..=60)
             .map(|i| {
                 let t = i as f64 / 60.0 * FRAC_PI_4;
-                Vec3::new(r * (1.0 - t.cos()), 0.0, r * t.sin())
+                Vec3::new(r * (1.0 - t.det_cos()), 0.0, r * t.det_sin())
             })
             .collect();
-        let rise = r * FRAC_PI_4.sin();
+        let rise = r * FRAC_PI_4.det_sin();
         let ctl = SweepControl { orientation: SweepOrientation::Parallel, ..SweepControl::default() };
         let b = sweep_path_with(&Plane::XY, &square(3.0), &path, &ctl).unwrap();
         let mesh = b.mesh(&crate::MeshTolerance::chord(0.005)).unwrap();
@@ -347,7 +348,7 @@ mod tests {
         let quarter: Vec<Vec3> = (0..=60)
             .map(|i| {
                 let t = i as f64 / 60.0 * FRAC_PI_2;
-                Vec3::new(r * (1.0 - t.cos()), 0.0, r * t.sin())
+                Vec3::new(r * (1.0 - t.det_cos()), 0.0, r * t.det_sin())
             })
             .collect();
         assert!(sweep_path_with(&Plane::XY, &square(3.0), &quarter, &ctl).is_err());
@@ -362,7 +363,7 @@ mod tests {
         let path: Vec<Vec3> = (0..=60)
             .map(|i| {
                 let t = i as f64 / 60.0 * FRAC_PI_2;
-                Vec3::new(r * (1.0 - t.cos()), 0.0, r * t.sin())
+                Vec3::new(r * (1.0 - t.det_cos()), 0.0, r * t.det_sin())
             })
             .collect();
         let ctl = SweepControl { orientation: SweepOrientation::Direction(Vec3::Y), ..SweepControl::default() };

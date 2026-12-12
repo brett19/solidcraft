@@ -1,6 +1,7 @@
 //! Fillets and chamfers where a curved wall runs out into a flat face in a knife edge (#851).
 use crate::*;
 use solidcraft_values::Vec3;
+use solidcraft_math::det::DetMath;
 use std::f64::consts::PI;
 
 const R_WALL: f64 = 21.0;
@@ -22,7 +23,7 @@ fn part() -> Body {
 /// Area a ball of radius `r` takes off the cusp: the quadrilateral tip–wall-contact–wall-centre–
 /// ball-centre-contact, less the wall's sector and the ball's.
 fn removed_area(r: f64) -> f64 {
-    let beta = ((R_WALL - r) / (R_WALL + r)).acos();
+    let beta = ((R_WALL - r) / (R_WALL + r)).det_acos();
     let o = (TIP_X - (4.0 * R_WALL * r).sqrt(), -r);
     let c = (TIP_X, -R_WALL);
     let tip = (TIP_X, 0.0);
@@ -105,7 +106,7 @@ fn knife_edge_blends_the_same_in_a_mirror() {
 
 /// A point on the arc's top edge (half way round the wall).
 fn arc_top() -> Vec3 {
-    let (s, c) = (std::f64::consts::FRAC_PI_4.sin(), std::f64::consts::FRAC_PI_4.cos());
+    let (s, c) = (std::f64::consts::FRAC_PI_4.det_sin(), std::f64::consts::FRAC_PI_4.det_cos());
     Vec3::new(TIP_X - R_WALL * c, -R_WALL + R_WALL * s, HEIGHT)
 }
 
@@ -121,12 +122,12 @@ fn arc_top_removed(size: f64, round: bool) -> f64 {
         for j in 0..n {
             let z = HEIGHT - size + (f64::from(j) + 0.5) * step;
             let inside = if round {
-                (rho - (R_WALL + size)).powi(2) + (z - (HEIGHT - size)).powi(2) >= size * size
+                (rho - (R_WALL + size)).det_powi(2) + (z - (HEIGHT - size)).det_powi(2) >= size * size
             } else {
                 (rho - R_WALL) + (HEIGHT - z) <= size
             };
             if inside {
-                total += rho * (R_WALL / rho).asin() * step * step;
+                total += rho * (R_WALL / rho).det_asin() * step * step;
             }
         }
     }
@@ -389,4 +390,22 @@ fn a_ball_as_wide_as_the_round_it_rolls_on_is_refused_saying_why() {
         .and_then(|(n, _)| n.parse().ok())
         .unwrap_or_else(|| panic!("{why}"));
     assert!(largest < 2.0 && largest > 1.9, "{why}");
+}
+
+/// A round of radius 1000 on the three edges at the arc's front corner: no corner geometry is
+/// found where they meet ("Unable to Compute Geometry"), which the kernel refuses as too large,
+/// naming no size, so a fillet with `fit: reduce` searches for a radius that builds rather than
+/// failing (it builds at 2, 5 and 9 and fails from 10).
+#[test]
+#[ignore = "scx gap: the adapter does not refuse a fillet corner scx cannot compute as TooLarge naming no size (main's \"no corner where its rounds meet could be built at this size\")"]
+fn a_corner_failure_of_a_huge_round_is_too_large_and_a_reduced_one_builds() {
+    let body = part();
+    let picks = [tf(), arc_top(), fu()];
+    let e = fillet(&body, &picks, 1000.0).map(|b| b.face_count()).unwrap_err();
+    let KernelError::TooLarge(why) = &e else { panic!("{e:?}") };
+    assert!(why.contains("no corner where its rounds meet could be built at this size"), "{why}");
+    assert!(crate::named_fit(why).is_none(), "{why}");
+    let (radii, made) = fillet_max_each(&body, &picks, 1000.0, FilletTurn::Mitre, None).unwrap().unwrap_or_else(|| panic!("nothing builds"));
+    assert!(radii.iter().all(|r| *r > 2.0 && *r < 10.0), "{radii:?}");
+    assert!(made.validity().is_empty(), "{:?}", made.validity());
 }

@@ -18,6 +18,7 @@
 //!
 //! Ids are `<prefix>:<kind>#<n>`, `n` the entity's place in scx's model.
 
+use solidcraft_math::det::DetMath as _;
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -535,7 +536,7 @@ fn pcurve(c: &x::Pcurve, param: Param) -> W<PcurveGeometry> {
         if scale != 1.0 {
             return Err("a circle or ellipse on an edge whose parameter CADIR scales".into());
         }
-        let n = xv[0].hypot(xv[1]);
+        let n = xv[0].det_hypot(xv[1]);
         if !(n > 0.0 && n.is_finite()) {
             return Err("a circle or ellipse with no x axis".into());
         }
@@ -545,7 +546,7 @@ fn pcurve(c: &x::Pcurve, param: Param) -> W<PcurveGeometry> {
             x::Sense::Reversed => -1.0,
         };
         let yu = [-sign * xu[1], sign * xu[0]];
-        let (c, s) = (shift.cos(), shift.sin());
+        let (c, s) = (shift.det_cos(), shift.det_sin());
         let x2 = [c * xu[0] - s * yu[0], c * xu[1] - s * yu[1]];
         let y2 = [s * xu[0] + c * yu[0], s * xu[1] + c * yu[1]];
         Ok((Point2::new(x2[0], x2[1]), Point2::new(y2[0], y2[1])))

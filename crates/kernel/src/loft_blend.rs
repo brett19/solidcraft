@@ -40,6 +40,7 @@
 //! to 3 fuller, down to −0.9 flatter), exactly as a bridge's crown does. It shapes the middle of
 //! each end span and leaves every joint's conditions alone.
 
+use solidcraft_math::det::DetMath as _;
 use solidcraft_geom::bspline::{CurveN, HPoint, MAX_SPLINE_DEGREE, NurbsSurface};
 use solidcraft_geom::prelude::*;
 use solidcraft_values::Vec3;
@@ -547,7 +548,7 @@ fn third_derivative(d1: Vec3, d2: Vec3, target: Vec3) -> Result<Vec3> {
     let tp = d2 * (1.0 / sigma) - d1 * (d1.dot(d2) / (sigma * sigma * sigma));
     let nn = d2 - t * d2.dot(t);
     let r = tp * (-d2.dot(t)) - t * d2.dot(tp);
-    let x = (target * (sigma.powi(5)) - r * (sigma * sigma) + nn * (2.0 * d1.dot(d2))) * (1.0 / (sigma * sigma));
+    let x = (target * (sigma.det_powi(5)) - r * (sigma * sigma) + nn * (2.0 * d1.dot(d2))) * (1.0 / (sigma * sigma));
     if !x.is_finite() {
         return Err(KernelError::Failed("loft blend: the change of curvature is not finite".into()));
     }

@@ -11,6 +11,7 @@ use scx_curve::{Curve, Curve2};
 use scx_num::vector2d::Point2;
 use scx_num::vector3d::Point3;
 use scx_nurbs::{KnotVector, NurbsCurve};
+use solidcraft_math::det::DetMath;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::{Plane, Seg2, Vec2};
 
@@ -35,8 +36,8 @@ fn net(s: &Seg2) -> Result<(Vec<Vec2>, Vec<f64>, Vec<f64>)> {
             let sweep = sweep.clamp(-std::f64::consts::TAU, std::f64::consts::TAU);
             let m = (sweep.abs() / std::f64::consts::FRAC_PI_2 - 1e-9).ceil().max(1.0) as usize;
             let d = sweep / m as f64;
-            let at = |a: f64, r: f64| center + Vec2::new(a.cos(), a.sin()) * r;
-            let w = (d / 2.0).cos();
+            let at = |a: f64, r: f64| center + Vec2::new(a.det_cos(), a.det_sin()) * r;
+            let w = (d / 2.0).det_cos();
             let (mut pts, mut weights, mut knots) = (vec![at(start, radius)], vec![1.0], vec![0.0; 3]);
             for j in 0..m {
                 let a0 = start + d * j as f64;

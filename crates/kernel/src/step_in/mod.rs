@@ -9,6 +9,8 @@
 
 mod checks;
 mod metadata;
+#[cfg(test)]
+use metadata::writer_label;
 pub mod p21;
 mod part;
 pub mod records;
@@ -101,6 +103,11 @@ impl StepMetadata {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StepNode {
     pub name: String,
+    /// The name of the usage that places this product in its parent: the file's name for the
+    /// occurrence (a board tool's reference designator, `R1`), else its id, whichever says
+    /// something ([`metadata::placeholder_occurrence`]). `None` for a root, and when neither does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<String>,
     /// Placement in the parent (column-major 4×4, millimetres).
     pub transform: [[f64; 4]; 4],
     /// Product metadata the file gives this product ([`StepMetadata`]); empty for the loose
@@ -291,6 +298,28 @@ impl ImportReport {
 /// A placement: a column-major 4×4 matrix (columns 0–2 the images of x, y and z, column 3 the
 /// translation), millimetres.
 type M4 = [[f64; 4]; 4];
+
+/// Whether the file declares `item` a surface: a surface model read as its open shells (a model
+/// with closed shells beside open ones is read as one item per shell, and its open part is the
+/// model item), an open shell, or a face on its own. Such an item is open by definition, so its
+/// open body is no defect. A solid, a closed shell, and a model of closed shells only are
+/// declared closed, and an open body made of one is.
+fn declared_open(ex: &Exchange, item: u64) -> bool {
+    let open_shell = |id: u64| ex.get(id).is_some_and(|e| matches!(e.name(), "OPEN_SHELL" | "ORIENTED_OPEN_SHELL"));
+    let Some(e) = ex.get(item) else { return false };
+    match e.name() {
+        "SHELL_BASED_SURFACE_MODEL" => {
+            e.params().get(1).and_then(Param::as_list).is_some_and(|shells| shells.iter().filter_map(Param::as_ref_id).any(open_shell))
+        }
+        "OPEN_SHELL" | "ORIENTED_OPEN_SHELL" | "ADVANCED_FACE" | "FACE_SURFACE" | "FACE" | "ORIENTED_FACE" => true,
+        _ => false,
+    }
+}
+
+/// The shell of `item` that lists no face: a solid's (its second parameter), or the item itself.
+fn empty_shell(ex: &Exchange, item: u64) -> u64 {
+    ex.get(item).filter(|e| e.name() == "MANIFOLD_SOLID_BREP").and_then(|e| e.params().get(1).and_then(Param::as_ref_id)).unwrap_or(item)
+}
 
 /// Deepest assembly nesting followed.
 pub const MAX_ASSEMBLY_DEPTH: usize = 32;
@@ -774,10 +803,7 @@ impl Reading {
             let item = slot.item;
             let path = slot.instance.map(path_of).unwrap_or_default();
             let product = path.last().cloned().unwrap_or_else(|| "Import".to_string());
-            let instance = slot.instance.and_then(|i| products.instances.get(i)).and_then(|i| i.by.as_ref()).and_then(|u| {
-                let n = if u.name.trim().is_empty() { u.id.trim() } else { u.name.trim() };
-                (!n.is_empty()).then(|| n.to_string())
-            });
+            let instance = slot.instance.and_then(|i| products.instances.get(i)).and_then(|i| i.by.as_ref()).and_then(|u| occurrence_name(&u.name, &u.id));
             let first = reported.insert(item);
             let part = match parts.iter().find(|(i, _)| *i == item) {
                 Some((_, p)) => Ok(p.clone()),
@@ -881,6 +907,7 @@ impl Reading {
                 let own = world.get(i).copied().unwrap_or(IDENTITY);
                 StepNode {
                     name: products.parts.get(inst.part).map(part_name).unwrap_or_else(|| "Import".into()),
+                    occurrence: inst.by.as_ref().and_then(|u| occurrence_name(&u.name, &u.id)),
                     transform: mat_mul(&placement_inverse(&parent), &own),
                     metadata: metas.get(inst.part).cloned().unwrap_or_default(),
                     bodies: Vec::new(),
@@ -892,6 +919,7 @@ impl Reading {
             .collect();
         let mut loose = StepNode {
             name: "Import".into(),
+            occurrence: None,
             transform: IDENTITY,
             metadata: StepMetadata::default(),
             bodies: Vec::new(),
@@ -959,7 +987,18 @@ impl Reading {
         let mut report = self.report(&warnings, single_root, &slots, &bodies, &path_of);
         report.split_edges = split_edges(&built, &slots);
         if bodies.is_empty() {
-            let why = warnings.first().cloned().unwrap_or_else(|| "the file has no solids".into());
+            // Warnings are sorted by text, so a property note can precede every failed solid.
+            let failures: Vec<&str> = report
+                .issues
+                .iter()
+                .filter(|issue| matches!(issue.kind, IssueKind::NotImported | IssueKind::Refused))
+                .map(|issue| issue.detail.as_str())
+                .collect();
+            let why = if failures.is_empty() {
+                warnings.first().cloned().unwrap_or_else(|| "the file has no solids".into())
+            } else {
+                failures.join("; ")
+            };
             return Err(KernelError::Failed(match body_index {
                 Some(index) => format!("STEP body_index {index} could not be imported ({why})"),
                 None => format!("STEP import: no bodies ({why})"),
@@ -1062,6 +1101,11 @@ impl Reading {
             return Ok(part::Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None });
         }
         let b = built.get(&item).ok_or_else(|| "the body could not be built".to_string())?;
+        // A solid whose shell lists no face is no body: it is not imported, naming its shell
+        // (as main's reader says it).
+        if b.faces.is_empty() && b.surfaces.as_ref().is_none_or(|s| s.left_out.is_empty()) {
+            return Err(format!("shell #{} has no faces", empty_shell(&self.ex, item)));
+        }
         let face_origin = part::origins(&b.body, b.faces.iter().map(|&(entity, f)| (f, entity)));
         let closed = b.kind == scx_step::SolidOrSheet::Solid && part::closed(&b.body);
         // No solid could be made of the part: it is a sheet of the faces that could be, and this
@@ -1078,7 +1122,9 @@ impl Reading {
             for f in b.surfaces.iter().flat_map(|s| &s.left_out) {
                 self.note(IssueKind::FaceLeftOut, Some(item), 1, format!("{label}: left out: face #{}: {}", f.entity, build_error(&f.why)));
             }
-            if !closed && refused.is_none() {
+            // A declared surface is open by definition; the note is for a solid or a closed shell
+            // whose faces do not close.
+            if !closed && refused.is_none() && !declared_open(&self.ex, item) {
                 self.note(IssueKind::OpenBody, Some(item), 0, format!("{label}: imported as an open body (the shell is not closed)"));
             }
         }
@@ -1228,6 +1274,12 @@ fn split_edges(built: &HashMap<u64, &scx_step::Built>, slots: &[Slot]) -> usize 
 fn part_name(p: &scx_step::Part) -> String {
     let n = if p.name.trim().is_empty() { p.id.trim() } else { p.name.trim() };
     if n.is_empty() { "Import".into() } else { n.to_string() }
+}
+
+/// The name of an assembly occurrence: the usage's name, else its id, the first that is no
+/// placeholder ([`metadata::placeholder_occurrence`]).
+fn occurrence_name(name: &str, id: &str) -> Option<String> {
+    [name, id].into_iter().map(str::trim).find(|n| !metadata::placeholder_occurrence(n)).map(str::to_string)
 }
 
 /// Keep a node that holds anything: a body, a solid left out, or a child that does.

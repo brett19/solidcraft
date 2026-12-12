@@ -6,6 +6,7 @@
 //! [`crate::chamfer_max`]).
 
 use solidcraft_values::Vec3;
+use solidcraft_math::det::DetMath;
 
 use crate::{Body, BoolOp, ChamferSide, KernelError, boolean, box_solid};
 
@@ -67,7 +68,7 @@ fn chamfer_into_a_pocket_is_cut_by_it() {
 #[test]
 fn fillet_into_a_pocket_is_cut_by_it_and_one_that_fits_builds() {
     let p = pocketed();
-    let over = 5.0 - (24f64.sqrt() / 2.0 + 12.5 * (0.2f64).asin());
+    let over = 5.0 - (24f64.sqrt() / 2.0 + 12.5 * (0.2f64).det_asin());
     let want = POCKETED - ((1.0 - std::f64::consts::FRAC_PI_4) * 25.0 * 20.0 - over * 10.0);
     let b = crate::fillet(&p, &[EDGE], 5.0).unwrap();
     assert!(b.validity().is_empty(), "{:?}", b.validity());

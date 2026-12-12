@@ -4,11 +4,13 @@
 
 /// Samples on the annulus with radii 1.75 and 3.5 mm.
 mod annular_samples {
+    use solidcraft_math::det::DetMath;
+
     /// Points 0.05 mm from either rim of the annulus.
     pub fn rim_points(z: f64) -> Vec<[f64; 3]> {
         let mut points = Vec::new();
         for angle in [0.3_f64, 1.0, 2.0] {
-            let (sin, cos) = angle.sin_cos();
+            let (sin, cos) = angle.det_sin_cos();
             for radius in [3.45, 1.8] {
                 points.push([radius * cos, radius * sin, z]);
             }
@@ -18,11 +20,12 @@ mod annular_samples {
 
     /// Volume of the annulus extruded by `height`.
     pub fn annular_volume(height: f64) -> f64 {
-        std::f64::consts::PI * (3.5_f64.powi(2) - 1.75_f64.powi(2)) * height
+        std::f64::consts::PI * (3.5_f64.det_powi(2) - 1.75_f64.det_powi(2)) * height
     }
 }
 
 use solidcraft_geom::prelude::*;
+use solidcraft_math::det::DetMath;
 use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::body::Body;
@@ -435,11 +438,11 @@ fn offsetting_the_outer_wall_of_a_thin_ring_moves_the_wall_and_not_the_bottom() 
         let ring = thin_ring(h);
         let (outer, bore) = (Vec3::new(50.0, 0.0, h / 2.0), Vec3::new(-25.0, 0.0, h / 2.0));
         let r = crate::offset_faces(&ring, &[outer], d).unwrap();
-        let want = pi * ((50.0 + d).powi(2) - 25.0f64.powi(2)) * h;
+        let want = pi * ((50.0 + d).det_powi(2) - 25.0f64.det_powi(2)) * h;
         assert!((volume(&r) - want).abs() < want * 1e-6, "h {h}: {} vs {want}", volume(&r));
         assert!(r.face_at_point(Vec3::new(50.0 + d, 0.0, h / 2.0)).unwrap().is_some(), "h {h}: the outer wall did not move");
         let r = crate::offset_faces(&ring, &[outer, bore], d).unwrap();
-        let want = pi * ((50.0 + d).powi(2) - (25.0 - d).powi(2)) * h;
+        let want = pi * ((50.0 + d).det_powi(2) - (25.0 - d).det_powi(2)) * h;
         assert!((volume(&r) - want).abs() < want * 1e-6, "h {h}, both walls: {} vs {want}", volume(&r));
     }
 }
@@ -452,12 +455,12 @@ fn shell_and_draft_on_a_thin_ring_take_the_outer_wall_and_not_the_bottom() {
     // Open at the outer wall, the skins of the top, bottom and bore are left, joined at the bore.
     let t = 0.02;
     let r = crate::shell(&ring, &[outer], t).unwrap();
-    let want = pi * (50.0f64.powi(2) - 25.0f64.powi(2)) * h - pi * (50.0f64.powi(2) - (25.0 + t).powi(2)) * (h - 2.0 * t);
+    let want = pi * (50.0f64.det_powi(2) - 25.0f64.det_powi(2)) * h - pi * (50.0f64.det_powi(2) - (25.0 + t).det_powi(2)) * (h - 2.0 * t);
     assert!((volume(&r) - want).abs() < want * 1e-6, "shell: {} vs {want}", volume(&r));
     // The outer wall leans in to radius 50 - h tan 5 deg at the top: a frustum less the bore.
     let a = 5f64.to_radians();
     let r = crate::draft(&ring, &[outer], &Plane::XY, Vec3::Z, a).unwrap();
-    let top = 50.0 - h * a.tan();
+    let top = 50.0 - h * a.det_tan();
     let want = pi * h * (2500.0 + 50.0 * top + top * top) / 3.0 - pi * 625.0 * h;
     assert!((volume(&r) - want).abs() < want * 1e-6, "draft: {} vs {want}", volume(&r));
 }
@@ -674,6 +677,7 @@ fn chamfer_after_box_cuts() {
 mod scx_offset_ops {
     use super::*;
     use crate::offset_backend;
+    use solidcraft_math::det::DetMath;
 
     /// tangency-labs/solidcore#380: a closed shell whose wall leaves no room inside the body is
     /// refused before the kernel's offset sees it, by the body's own inradius (the L's legs are 15
@@ -879,7 +883,7 @@ mod scx_offset_ops {
     fn a_closed_shell_whose_crest_closes_keeps_the_flanks_meeting_inside() {
         use solidcraft_values::Seg2;
         let top = 399f64.sqrt();
-        let start = top.atan2(1.0);
+        let start = top.det_atan2(1.0);
         let section = Loop2 {
             segs: vec![
                 Seg2::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(10.0, 0.0) },
@@ -894,8 +898,8 @@ mod scx_offset_ops {
         let apex = (100.0 - 3.0 * s181) / 9.0;
         let half_floor = (100.0 - 3.0 * s181 - 27.0) / 10.0;
         let triangle = (apex - 3.0) * half_floor;
-        let chord = 2.0 * (1.0f64 / 20.0).asin();
-        let section_area = 110.0 + 200.0 * (chord - chord.sin());
+        let chord = 2.0 * (1.0f64 / 20.0).det_asin();
+        let section_area = 110.0 + 200.0 * (chord - chord.det_sin());
         let want = 30.0 * section_area - 24.0 * triangle;
         assert!((volume(&r) - want).abs() < want * 1e-6, "{} vs {want}", volume(&r));
         assert!(r.validity().is_empty(), "{:?}", r.validity());
@@ -911,7 +915,7 @@ mod scx_offset_ops {
         use crate::rigor::{Rigor, with_certified_retry, with_rigor};
         use solidcraft_values::Seg2;
         let top = 399f64.sqrt();
-        let start = top.atan2(1.0);
+        let start = top.det_atan2(1.0);
         let section = Loop2 {
             segs: vec![
                 Seg2::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(10.0, 0.0) },
@@ -968,7 +972,7 @@ mod scx_offset_ops {
         let rim: Vec<Vec2> = (0..96)
             .map(|i| {
                 let a = std::f64::consts::TAU * f64::from(i) / 96.0;
-                Vec2::new(8.0 * a.cos(), 8.0 * a.sin())
+                Vec2::new(8.0 * a.det_cos(), 8.0 * a.det_sin())
             })
             .collect();
         let plate = extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&rim), holes: vec![] }], 0.0, 10.0).unwrap().pop().unwrap();
@@ -999,7 +1003,7 @@ mod scx_offset_ops {
         let deg = std::f64::consts::PI / 180.0;
         let r = offset_backend::draft(&b, &[side], &Plane::XY, Vec3::Z, 5.0 * deg).unwrap();
         // The side leans in 20 tan 5 deg at the top: a wedge of 20 x 20 tan 5 deg / 2 x 30 comes off.
-        let wedge = 0.5 * 20.0 * 20.0 * (5.0 * deg).tan() * 30.0;
+        let wedge = 0.5 * 20.0 * 20.0 * (5.0 * deg).det_tan() * 30.0;
         assert!((volume(&r) - (24000.0 - wedge)).abs() < 1e-3, "{}", volume(&r));
         let h = verified(&r, &b, Reach { made: 0.0, moved: 2.0 });
         assert_eq!(h.faces.len(), 6);
@@ -1010,7 +1014,7 @@ mod scx_offset_ops {
         // 5 at the neutral plane and 5 - 10 tan 5 deg at the top. The top isn't parallel to the pull.
         let rod = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
         let frustum = offset_backend::draft(&rod, &[Vec3::new(5.0, 0.0, 5.0)], &Plane::XY, Vec3::Z, 5.0 * deg).unwrap();
-        let top = 5.0 - 10.0 * (5.0 * deg).tan();
+        let top = 5.0 - 10.0 * (5.0 * deg).det_tan();
         let exact = std::f64::consts::PI * 10.0 * (25.0 + 5.0 * top + top * top) / 3.0;
         assert!((volume(&frustum) - exact).abs() < 1e-3, "{} vs {exact}", volume(&frustum));
         // The top lies across the pull: no tilt about a line on the neutral plane keeps it a
@@ -1030,5 +1034,25 @@ mod scx_offset_ops {
         let text = e.to_string();
         assert!(text.contains("a drafted cone would close within the face"), "{text}");
         assert!(!text.contains("not supported yet"), "{text}");
+    }
+
+    /// #29848: a 60 m × 40 m × 25 m tray whose four vertical edges are rounded to 3000.01 mm
+    /// and shelled inward by 3000 mm keeps 0.01 mm inner corner rounds that pass the kernel's
+    /// full check (`EachStep`) and yield the exact volume after the floor hole cut.
+    #[test]
+    fn large_tray_with_small_inner_corner_round_shells_and_passes_check() {
+        let b = box_solid(Vec3::ZERO, Vec3::new(60000.0, 40000.0, 25000.0)).unwrap();
+        let edges =
+            [Vec3::new(0.0, 0.0, 12500.0), Vec3::new(60000.0, 0.0, 12500.0), Vec3::new(0.0, 40000.0, 12500.0), Vec3::new(60000.0, 40000.0, 12500.0)];
+        let rounded = crate::fillet(&b, &edges, 3000.01).unwrap();
+        let (shelled, _) =
+            crate::validation::validating(crate::Validation::EachStep, || crate::shell(&rounded, &[Vec3::new(52500.0, 20000.0, 25000.0)], 3000.0));
+        let shelled = shelled.unwrap();
+        let hole = cylinder(Vec3::new(30000.0, 20000.0, 0.0), Vec3::Z, 5000.0, 25000.0).unwrap();
+        let (final_body, _) = crate::validation::validating(crate::Validation::EachStep, || crate::boolean(&shelled, &hole, crate::BoolOp::Cut));
+        let final_body = final_body.unwrap().unwrap();
+        let expected = 93_539_969_999_994.0 / 5.0 + 1_500_015_000_003.0 / 10.0 * std::f64::consts::PI;
+        let measured = volume(&final_body);
+        assert!((measured - expected).abs() / expected < 1e-10, "measured={measured} expected={expected}");
     }
 }

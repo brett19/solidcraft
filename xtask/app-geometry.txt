@@ -764,7 +764,6 @@ crates/engine/src/cmd/sketch_modify.rs:seg_cross cross=3
 crates/engine/src/cmd/sketch_modify.rs:support_meets cross=3,dot=3
 crates/engine/src/cmd/sketch_modify.rs:twin_sides dot=1,normalized=1
 crates/engine/src/cmd/sketch_pattern.rs:line_direction normalized=1
-crates/engine/src/cmd/sketch_project.rs:origin_axis_line dot=2
 crates/engine/src/cmd/sketch_support.rs:endless dot=1,normalized=1
 crates/engine/src/cmd/sketch_support.rs:hits_for components=3,cross=2,dot=1,normalized=2
 crates/engine/src/cmd/view_dxf_arcs.rs:fit atan2=1,components=2
@@ -1498,7 +1497,7 @@ crates/io/src/kicad_in.rs:stroke_region atan2=2,hypot=2
 crates/io/src/kicad_in.rs:trim_around_drills hypot=2
 crates/io/src/kicad_in.rs:weld_micro_edges components=4
 crates/io/src/lib.rs:export_stl_face_solids triangles=3
-crates/io/src/lib.rs:export_with_parts_noted triangles=1
+crates/io/src/lib.rs:export_with_parts_as_noted triangles=1
 crates/io/src/lib.rs:mass_properties triangles=1
 crates/io/src/lib.rs:mesh_import_feature_in_prepared triangles=1
 crates/io/src/lib.rs:mesh_text triangles=3

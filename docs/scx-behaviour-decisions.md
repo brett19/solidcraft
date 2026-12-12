@@ -53,6 +53,13 @@ Each entry says:
 - **Decided:** Brett, 2026-12-08.
 - **Status:** asked of scx.
 
+### 26. Chamfers that meet build, their overlap taken once
+- **Before:** two chamfers of one feature whose bands meet on a face between them (a plate's corner chamfer and a hole's beside it, #15984) were refused as too large, naming the size where they first touch (0.7781 mm).
+- **Now:** scx builds them: the two 45° chamfers meet in a ridge, and the material both would take off is taken off once. The 0.8 mm case passes the check, and its volume is the chamfers' summed removals less their overlap, to 4e-13 mm³.
+- **Decided:** the coordinator, on the standing rule (the pin's refusal is worse for users than the correct part), 2026-12-11.
+- **Tests:** engine `tests::blend_fit::chamfering_a_plate_and_a_hole_past_where_their_chamfers_meet_takes_the_overlap_once` (Test change, renamed from `…too_far_names_the_largest_that_fits`; the overlap derived in its comment).
+- **Status:** done.
+
 ### 29. A pick that cannot be honoured gives a valid body with a visible warning
 - **Rule:** when a feature cannot honour one of its picks, scx still returns a valid body, with a PickNotHonoured warning naming the pick (PF3114). SolidCraft shows it as a visible notice on the feature, never silently. This refines decision 18 and scx's "a multi-pick feature never silently drops a pick".
 - **Example:** an R20 round of both edges on a 50×50×20 block rounds both edges (PF2782).
@@ -87,6 +94,13 @@ Each entry says:
 - **Why:** each refusal took twice as long. The sliver-rim round's two fillets refused after 39 s and 66 s, then again, the same way.
 - **Tracking:** `proofs_cannot_change` in `crates/doc/src/eval.rs`.
 - **Status:** done (the numbers are in the order decided, not by section).
+
+### 19. App maths' transcendental functions are scx's correctly rounded ones
+- **Before:** main routes every app crate's `sin`, `exp`, `powf` and the rest through `cad_geom::det` (#13866), which still calls `std`, so the platform's C maths library decides the last bits.
+- **Now:** the same call sites go through `solidcraft_math::det`, which forwards to `scx_num::fmath`: correctly rounded, the same bits on every platform, and the functions scx's kernel computes with. scx has no `asinh`, `acosh`, `atanh`, `exp_m1`, `ln_1p` or `log(x, base)` yet; those still call `std`, as on main.
+- **Decided:** the coordinator, on the owner's standing rule (most correct), during the main sync, 2026-12-10.
+- **Why:** it is what #13866 asks for (one result on every machine), and scx already provides it.
+- **Status:** done. A result can differ from main's in the last bit.
 
 ### 17. A region thinner than the resolution is absent from the result, within limits
 - **Before:**
@@ -201,7 +215,15 @@ Each entry says:
 - **Now:** `refused_part::needs_repair` also flags a non-mesh part whose import notes say `OpenBody` while it is still a surface body. Both menus offer Repair Part for it and for its other placements; Repair sews it, and once it is a solid the offer goes.
 - **Decided:** the coordinator, on the owner's repair-part ruling and standing rule, 2026-12-10.
 - **Why.** It keeps the owner's repair-part flow for exactly the parts that need it: Repair can sew an open body.
-- **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP and read back).
+- **Tests:** ui `context_menu::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open` (a box with its top unstitched, written as STEP with its shell declared closed, and read back: since main's 95b241acce a shell the file declares open is a surface by definition and gets no `OpenBody` note).
+- **Status:** done.
+
+### 25. A saved hole's half-turn flanks rebuild continuous
+- **Before:** a modelled tapped hole saved before continuous flanks (`half_turn_flanks`, set by the format note) kept its flank faces split at every half turn, through rebuilds and edits.
+- **Now:** scx's screw sweep makes each flank one exact face whatever the flag: such a hole rebuilds, and is edited, with the new cut's faces and volume. The flag is still read and kept in the file.
+- **Decided:** the main-sync agent, on the owner's standing rule (the product is developmental: a better behaviour applies to every design, with no legacy mode), 2026-12-11; the coordinator confirmed it the same day.
+- **Why.** One face per flank is the better result (picks, blends and names along the whole thread); scx has no half-turn split to keep.
+- **Tests:** engine `thread_tests::a_tapped_hole_saved_with_half_turn_flanks_keeps_them_through_an_edit` (Test change).
 - **Status:** done.
 
 ### 21. A STEP part that imports as surfaces with faces left out is offered Repair Part

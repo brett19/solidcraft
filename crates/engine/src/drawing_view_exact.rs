@@ -16,6 +16,7 @@
 //! `hlr` can draw, and the hidden-line drawings of the scenes already drawn, which don't depend on
 //! the view's scale or style.
 
+use solidcraft_math::det::DetMath;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -547,7 +548,7 @@ impl Calls<'_> {
         let column = |k: usize| item.transform.get(k).map_or(Vec3::ZERO, |c| Vec3::new(c[0], c[1], c[2]));
         let along = column(0) * d.x + column(1) * d.y + column(2) * d.z;
         // Seen end on when its image on the screen is shorter than the body's resolution.
-        let across = (along.dot(self.basis.x).powi(2) + along.dot(self.basis.y).powi(2)).sqrt();
+        let across = (along.dot(self.basis.x).det_powi(2) + along.dot(self.basis.y).det_powi(2)).sqrt();
         across <= body.tolerance()
     }
 
@@ -789,8 +790,8 @@ impl Drawn {
                     let mid = (a + b) / 2.0;
                     let (m, opposite) = (at(self.point(mid)), at(self.point(mid + std::f64::consts::PI)));
                     let centre = (m + opposite) * 0.5;
-                    let apex = centre + (m - centre) * (1.0 / half.cos());
-                    Seg2::Conic { a: at(self.point(a)), apex, b: at(self.point(b)), w: half.cos() }
+                    let apex = centre + (m - centre) * (1.0 / half.det_cos());
+                    Seg2::Conic { a: at(self.point(a)), apex, b: at(self.point(b)), w: half.det_cos() }
                 })
                 .collect();
             return (segs, CurveAccuracy::Analytic);
@@ -1134,8 +1135,8 @@ fn circular(a: Vec2, apex: Vec2, b: Vec2, w: f64) -> Option<Seg2> {
     }
     // Half the turn is the angle between a leg and the chord, and the centre lies along the normal
     // to the leg at `a`, on the chord's side.
-    let half = w.acos();
-    let radius = length / half.tan();
+    let half = w.det_acos();
+    let radius = length / half.det_tan();
     let side = if leg.perp().dot(chord) >= 0.0 { 1.0 } else { -1.0 };
     let center = a + leg.perp() * (side * radius / length);
     let arc = Seg2::Arc { center, radius, start: (a - center).angle(), sweep: side * 2.0 * half };
@@ -1340,12 +1341,12 @@ mod tests {
     #[test]
     fn an_edge_on_circle_draws_end_to_end_over_its_whole_diameter() {
         let (r, phase, w) = (2.0, 20_f64.to_radians(), FRAC_1_SQRT_2);
-        let on = |angle: f64| Vec2::new(3.0 + r * (angle - phase).cos(), 5.0);
+        let on = |angle: f64| Vec2::new(3.0 + r * (angle - phase).det_cos(), 5.0);
         let mut path: Vec<Seg2> = Vec::new();
         let mut turned = 0;
         for k in 0..4 {
             let (from, to) = (f64::from(k) * FRAC_PI_2, f64::from(k + 1) * FRAC_PI_2);
-            let apex = Vec2::new(3.0 + r * ((from + to) / 2.0 - phase).cos() / w, 5.0);
+            let apex = Vec2::new(3.0 + r * ((from + to) / 2.0 - phase).det_cos() / w, 5.0);
             let segs = edge_on(on(from), apex, on(to), w).unwrap();
             assert!(segs.iter().all(|seg| matches!(seg, Seg2::Line { .. })), "{segs:?}");
             if segs.len() == 2 {

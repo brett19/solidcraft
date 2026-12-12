@@ -20,6 +20,8 @@ required-features = ["solver-profiling"]
 
 [dependencies]
 solidcraft-values = { workspace = true }
+# det: the transcendental functions, the same bits on every platform (#13866).
+solidcraft-math = { workspace = true }
 # The exact curves of 3D sketch wires (src/exact_curve.rs).
 scx-curve = { workspace = true }
 scx-num = { workspace = true }

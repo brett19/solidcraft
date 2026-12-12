@@ -65,6 +65,7 @@
 //! comes later. A J or U face reads its arc from an end square to the joint: one whose
 //! ends are both cut at an angle gives no section.
 
+use solidcraft_math::det::DetMath;
 use solidcraft_kernel::affine;
 use solidcraft_kernel::api::UnitNormal;
 use solidcraft_kernel::{
@@ -1999,7 +2000,7 @@ fn one_seg(pieces: &[solidcraft_kernel::projection::SketchPiece]) -> Option<Seg2
 pub(crate) fn ends(s: &Seg2) -> (Vec2, Vec2) {
     match *s {
         Seg2::Arc { center, radius, start, sweep } => {
-            let at = |t: f64| Vec2::new(center.x + radius * t.cos(), center.y + radius * t.sin());
+            let at = |t: f64| Vec2::new(center.x + radius * t.det_cos(), center.y + radius * t.det_sin());
             (at(start), at(start + sweep))
         }
         Seg2::Line { a, b } => (a, b),

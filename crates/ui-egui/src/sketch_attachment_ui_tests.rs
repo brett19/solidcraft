@@ -701,12 +701,12 @@ fn redefine_panel_takes_a_plane_or_face_picked_in_the_view() {
     h.call("ui.view", json!({"view":"fit"}));
     h.settle();
     assert!(crate::viewport::origin_planes(&h.app).is_empty());
-    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "YZ".into() }];
+    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "YZ".into(), feature: None }];
     crate::browser::redefine_sketch(&mut h.app, sketch);
     h.frames(3);
     assert!(crate::sketch_attachment_ui::commands(&h.app).is_none(), "a selection from before the panel opened is not a pick");
 
-    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "Front30".into() }];
+    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "Front30".into(), feature: None }];
     h.frames(2);
     assert_eq!(crate::sketch_attachment_ui::commands(&h.app).unwrap(), vec![("sketch.redefine".into(), json!({"sketch":sketch,"plane":"Front30"}))]);
 
@@ -717,7 +717,7 @@ fn redefine_panel_takes_a_plane_or_face_picked_in_the_view() {
     let at = (quad[2].x * 0.5).min(5.0);
     h.step(&json!({"click":{"world":[at,at,0]}})).unwrap();
     h.frames(2);
-    assert!(matches!(h.app.session.selection.first(), Some(solidcraft_engine::Sel::Plane { name }) if name == "XY"));
+    assert!(matches!(h.app.session.selection.first(), Some(solidcraft_engine::Sel::Plane { name, .. }) if name == "XY"));
     let draft = h.app.tree.redefine_draft.as_ref().unwrap();
     assert_eq!(draft.label, "Top");
     assert_eq!(draft.commands(&h.app.session.doc).unwrap()[0].1["plane"], "XY");
@@ -731,7 +731,7 @@ fn redefine_panel_takes_a_plane_or_face_picked_in_the_view() {
     assert_eq!(commands[0].1["plane"]["body"], "Block", "{commands:?}");
     // A plane selected ahead of the face does not take the field from the face.
     let face = h.app.session.selection.first().cloned().unwrap();
-    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "Front30".into() }, face];
+    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "Front30".into(), feature: None }, face];
     h.frames(2);
     assert_eq!(crate::sketch_attachment_ui::commands(&h.app).unwrap()[0].1["plane"]["body"], "Block");
     h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
@@ -752,14 +752,14 @@ fn redefine_panel_takes_repeated_explicit_plane_picks() {
     assert!(crate::sketch_attachment_ui::commands(&h.app).is_none(), "opening the panel does not consume its preselection");
 
     // Viewport clicks use select.set even when the selected plane has not changed.
-    crate::viewport::select(&mut h.app, Some(solidcraft_engine::Sel::Plane { name: "YZ".into() }), false, false);
+    crate::viewport::select(&mut h.app, Some(solidcraft_engine::Sel::Plane { name: "YZ".into(), feature: None }), false, false);
     h.frames(2);
     assert_eq!(crate::sketch_attachment_ui::commands(&h.app).unwrap()[0].1["plane"], "YZ");
 
     h.step(&json!({"widget":"Use XZ plane"})).unwrap();
     h.frames(2);
     assert_eq!(crate::sketch_attachment_ui::commands(&h.app).unwrap()[0].1["plane"], "XZ");
-    crate::viewport::select(&mut h.app, Some(solidcraft_engine::Sel::Plane { name: "YZ".into() }), false, false);
+    crate::viewport::select(&mut h.app, Some(solidcraft_engine::Sel::Plane { name: "YZ".into(), feature: None }), false, false);
     h.frames(2);
     assert_eq!(crate::sketch_attachment_ui::commands(&h.app).unwrap()[0].1["plane"], "YZ", "a repeated pick replaces the panel button's candidate");
 }
@@ -795,4 +795,27 @@ fn plane_redefinition_takes_an_offset_from_the_chosen_plane() {
     let sent = crate::sketch_attachment_ui::commands(&h.app).unwrap()[0].1["offset"].as_str().unwrap().to_string();
     let mm = h.app.session.doc.eval(&sent, solidcraft_engine::doc::expr::Kind::Length).unwrap();
     assert!((mm - 50.8).abs() < 1e-9, "{sent} is {mm} mm");
+}
+
+#[test]
+fn plane_redefinition_offset_hints_zero_in_the_designs_unit_and_stays_empty() {
+    let mut h = Harness::new();
+    let sketch = h.app.run("sketch.create", json!({"plane":"XY","offset":"7 mm"})).unwrap()["sketch"].as_u64().unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0":[10,10],"p1":[30,20]})).unwrap();
+    h.app.finish_sketch();
+    let hint = |h: &Harness| crate::sketch_attachment_ui::offset_hint(&h.app.session.doc);
+
+    // The field stays empty, which is no offset: only its hint shows zero with the unit.
+    crate::browser::redefine_sketch(&mut h.app, sketch);
+    h.frames(3);
+    assert!(crate::scenario::rect_of("dialog:widget:Offset").is_some(), "the panel draws the Offset field");
+    assert_eq!(h.app.tree.redefine_draft.as_ref().unwrap().offset, "");
+    assert_eq!(hint(&h), "0 mm");
+    h.step(&json!({"widget":"Use XZ plane"})).unwrap();
+    assert_eq!(crate::sketch_attachment_ui::commands(&h.app).unwrap(), vec![("sketch.redefine".into(), json!({"sketch":sketch,"plane":"XZ"}))]);
+    h.step(&json!({"click":{"handle":"dialog:cancel"}})).unwrap();
+
+    // In an inch design the hint is in inches.
+    h.app.run("document.units", json!({"units":"in"})).unwrap();
+    assert_eq!(hint(&h), "0 in");
 }

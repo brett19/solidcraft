@@ -2,6 +2,7 @@
 //! control splines checked and fitted, pcurves evaluated, point lists matched. Each calls scx
 //! (`scx_curve`, `scx_nurbs`, `scx_planar`) directly.
 
+use solidcraft_math::det::DetMath as _;
 use std::sync::Arc;
 
 use scx_curve::{Curve, Curve2, Property, Zero};
@@ -145,7 +146,7 @@ pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Re
     let mut out: Vec<Vec2> = Vec::new();
     for (curve, interval) in pieces {
         for p in plane_crossings(curve, *interval, plane)? {
-            let seen = out.last().is_some_and(|q: &Vec2| (q.x - p.x).hypot(q.y - p.y) <= ZONE);
+            let seen = out.last().is_some_and(|q: &Vec2| (q.x - p.x).det_hypot(q.y - p.y) <= ZONE);
             if !seen {
                 out.push(p);
             }
@@ -266,7 +267,7 @@ pub fn arc_end(arc: &Curve, end: [f64; 3]) -> Option<f64> {
     if x == 0.0 && y == 0.0 {
         return None;
     }
-    let t = y.atan2(x).rem_euclid(std::f64::consts::TAU);
+    let t = y.det_atan2(x).rem_euclid(std::f64::consts::TAU);
     Some(if t == 0.0 { std::f64::consts::TAU } else { t })
 }
 
@@ -322,11 +323,55 @@ pub fn curve_point(curve: &Curve, t: f64) -> Option<Vec3> {
 /// How closely an arc length is bracketed (mm).
 const LENGTH_WIDTH: f64 = 1e-9;
 
-/// Arc length of `curve` over `interval` (or its own range when `None`): the middle of scx's
-/// certified bracket.
+/// Arc length of `curve` over `interval` (or its own range when `None`), within scx's certified
+/// bracket. Where the bracket is as narrow as asked ([`LENGTH_WIDTH`]) it is its middle. Where
+/// scx returns it wider ([`scx_nurbs::length::Short`]: its pieces ran out, or rounding stops the
+/// halving, as for an ellipse, whose bracket stays near 1e-7 wide), its middle can be that far
+/// off. Then the length is integrated (Gauss–Legendre, [`gauss_length`]) on ever finer pieces
+/// until two runs agree within [`LENGTH_WIDTH`], and taken when it lies inside the bracket;
+/// otherwise the bracket's middle stands.
 pub fn arc_length(curve: &Curve, interval: Option<[f64; 2]>) -> Result<f64, CurveRefused> {
-    let b = curve.length_bracket(range_of(curve, interval)?, LENGTH_WIDTH).map_err(refused)?;
-    Ok(0.5 * (b.lower + b.upper))
+    let range = range_of(curve, interval)?;
+    let b = curve.length_bracket(range, LENGTH_WIDTH).map_err(refused)?;
+    let middle = 0.5 * (b.lower + b.upper);
+    if b.short.is_none() {
+        return Ok(middle);
+    }
+    let within = |l: f64| l.is_finite() && b.lower <= l && l <= b.upper;
+    let mut last = gauss_length(curve, range.min(), range.max(), 16);
+    for pieces in [32, 64, 128, 256, 512] {
+        let next = gauss_length(curve, range.min(), range.max(), pieces);
+        if (next - last).abs() <= LENGTH_WIDTH && within(next) {
+            return Ok(next);
+        }
+        last = next;
+    }
+    Ok(middle)
+}
+
+/// The length of `curve` from `a` to `b`: its speed integrated by the 8-point Gauss–Legendre
+/// rule on `pieces` equal pieces, summed exactly ([`f64`] partial sums kept apart by piece).
+fn gauss_length(curve: &Curve, a: f64, b: f64, pieces: u32) -> f64 {
+    let step = (b - a) / f64::from(pieces);
+    let half = 0.5 * step;
+    let mut total = 0.0;
+    let mut carry = 0.0;
+    for k in 0..pieces {
+        let mid = a + step * (f64::from(k) + 0.5);
+        let piece: f64 = crate::point_path::GAUSS_8
+            .iter()
+            .map(|(x, w)| {
+                let [d] = curve.jet::<1>(mid + half * x, Approach::Above).d;
+                w * half * d.length()
+            })
+            .sum();
+        // Kahan: many small pieces of a long curve.
+        let y = piece - carry;
+        let t = total + y;
+        carry = (t - total) - y;
+        total = t;
+    }
+    total
 }
 
 /// Sample `curve` over `interval` (or its own range when `None`) at `distance` arc length from
@@ -475,9 +520,9 @@ pub(crate) fn planar_segment(seg: &Seg2) -> Option<scx_planar::Segment> {
             if !(radius.is_finite() && radius > 0.0 && start.is_finite() && sweep.is_finite() && sweep != 0.0) {
                 return None;
             }
-            let at = |a: f64| Point2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+            let at = |a: f64| Point2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
             if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-9 {
-                let seam = scx_num::vector2d::Vec2::new(start.cos(), start.sin()).normalized()?;
+                let seam = scx_num::vector2d::Vec2::new(start.det_cos(), start.det_sin()).normalized()?;
                 Segment::circle_from(p2(center), radius, seam, sense(sweep > 0.0))
             } else {
                 Segment::arc(p2(center), at(start), at(start + sweep), sense(sweep > 0.0))
@@ -549,7 +594,7 @@ pub fn seg_curve(seg: &Seg2, plane: &Plane) -> Result<Option<Curve>, CurveRefuse
             }
             let z = x3(plane.x).cross(x3(plane.y));
             let z = if sweep > 0.0 { z } else { -z };
-            let x = plane.x * start.cos() + plane.y * start.sin();
+            let x = plane.x * start.det_cos() + plane.y * start.det_sin();
             let frame = Frame::new(p3(at(center)), z, x3(x)).ok_or_else(|| refused("the arc's plane has no frame"))?;
             Ok(Some(Curve::Circle(scx_curve::Circle::new(frame, Length::from_mm(radius), Sense::Forward).map_err(refused)?)))
         }

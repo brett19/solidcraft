@@ -2,6 +2,7 @@
 //! against closed forms. `cargo test -p solidcraft-kernel --test scx_offset -- --nocapture`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use solidcraft_math::det::DetMath as _;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -119,7 +120,7 @@ fn draft_leans_sides_in_along_the_pull() {
     let made = agree(
         "draft two sides",
         || solidcraft_kernel::draft(&block(), &[v(0.0, 20.0, 12.0), v(60.0, 20.0, 12.0)], &Plane::XY, v(0.0, 0.0, 1.0), a),
-        Some(25.0 * 40.0 * (60.0 - 25.0 * a.tan())),
+        Some(25.0 * 40.0 * (60.0 - 25.0 * a.det_tan())),
     );
     let b = made.exact_bounds().unwrap();
     assert!((b.max.x - 60.0).abs() < 1e-6 && (b.min.x).abs() < 1e-6, "the neutral plane is the bottom: {b:?}");

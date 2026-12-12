@@ -70,6 +70,10 @@ pub struct MeshRepair {
     pub triangles: Vec<[u32; 3]>,
     /// What the repair did, and the edges it left open or crowded.
     pub report: RepairReport,
+    /// The repair could not close the mesh, and the mesh as given is closed, consistently wound
+    /// shells that share edges ([`crate::ops::shells::shells_sharing_edges`]). No shell
+    /// separation was attempted.
+    pub shells_sharing_edges: bool,
 }
 
 /// Repair a damaged source mesh (holes, flipped, doubled and stray facets, corners a hair apart,
@@ -89,8 +93,16 @@ pub fn repair_mesh(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<MeshRep
         RepairRefusal::Cancelled => Error::Cancelled,
         other => Error::Mesh(other.to_string()),
     })?;
+    let report = repaired.report;
+    let shells_sharing_edges = if !report.closed() && (report.facets_unhooked > 0 || report.crowded_edges > 0) {
+        let given: Vec<[f64; 3]> = positions.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let cancelled = || token.as_ref().is_some_and(solidcraft_kernel::runtime::CancelToken::is_cancelled);
+        crate::ops::shells::shells_sharing_edges(&given, triangles, &cancelled).ok_or(Error::Cancelled)?
+    } else {
+        false
+    };
     let (points, triangles) = repaired.mesh.into_parts();
-    Ok(MeshRepair { positions: points.into_iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect(), triangles, report: repaired.report })
+    Ok(MeshRepair { positions: points.into_iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect(), triangles, report, shells_sharing_edges })
 }
 
 #[cfg(test)]

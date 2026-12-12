@@ -48,6 +48,7 @@ mod draft_corners;
 pub use scx_algo::geom::endpoint_incidence;
 mod eval_geometry;
 pub mod face_cross;
+mod face_debug;
 #[cfg(test)]
 mod face_source_tests;
 mod faces_solid;
@@ -317,6 +318,8 @@ pub use bridge::sample_grid;
 pub use bridge::tangent_face_chain_of_faces;
 pub use build::PathSeg;
 pub use build::canonical_revolve_axis;
+pub use build::half_planes_about;
+pub use face_debug::{BlendKind, CurveKind, FaceDebug, FaceKind, SplineNet, face_debug, face_kinds};
 pub use build::level_on_plane;
 pub use build::offset_loop;
 pub use build::path_polyline;
@@ -775,7 +778,9 @@ pub use surface_ruled::RuledMode;
 pub use surface_ruled::ruled_far_handles;
 pub use surface_ruled::ruled_surface;
 pub use surface_ruled::ruled_surface_with;
+pub use surface_trim::ToNextEnd;
 pub use surface_trim::TrimKeep;
+pub use surface_trim::extrude_to_next;
 pub use surface_trim::mutual_trim;
 pub use surface_trim::split_sheet_where_it_cuts;
 pub use surface_trim::stop_at_bodies;
@@ -971,6 +976,16 @@ impl<T: Cause + ?Sized> Cause for &T {
 }
 
 impl KernelError {
+    /// The operation's failure ([`KernelError::Failed`]) with `words` said after its own. Any other
+    /// error as it is ([`failure::and_said`] also extends a refusal of the input or the size).
+    #[must_use]
+    pub fn failed_and(self, words: &str) -> KernelError {
+        match self {
+            KernelError::Failed(m) => KernelError::Failed(m + words),
+            e => e,
+        }
+    }
+
     /// A kernel step's failure, `context` before its cause: a caught panic stays an internal
     /// error ([`KernelError::Internal`]), so the engine reports it as one; any other cause is the
     /// operation's failure in its words.
@@ -987,16 +1002,6 @@ impl KernelError {
         match self {
             KernelError::Failed(m) => Some(m.clone()),
             _ => None,
-        }
-    }
-
-    /// The operation's failure ([`KernelError::Failed`]) with `words` said after its own. Any
-    /// other error as it is.
-    #[must_use]
-    pub fn failed_and(self, words: &str) -> KernelError {
-        match self {
-            KernelError::Failed(m) => KernelError::Failed(m + words),
-            e => e,
         }
     }
 

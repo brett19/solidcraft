@@ -2,6 +2,7 @@
 //! path segments as scx curves, the held kernel's extrude, revolve, sweep, loft and screw sweep as
 //! kernel results, and spheres and tori straight from `scx_make`.
 
+use solidcraft_math::det::DetMath as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -79,7 +80,7 @@ pub(crate) fn segment(s: &Seg2) -> Result<Segment> {
             if !(radius.is_finite() && radius > 0.0 && sweep.is_finite() && sweep != 0.0 && sweep.abs() <= tau + 1e-9) {
                 return Err(KernelError::Invalid("a profile arc of no radius or sweep".into()));
             }
-            let at = |a: f64| Vec2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+            let at = |a: f64| Vec2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
             if (sweep.abs() - tau).abs() <= 1e-9 {
                 let seam = (p(at(start)) - p(center)).normalized().ok_or_else(|| KernelError::Invalid("a profile circle with no seam".into()))?;
                 Segment::circle_from(p(center), radius, seam, sense(sweep > 0.0))

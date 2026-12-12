@@ -16,6 +16,7 @@
 //! indistinguishable definitions are refused. Centre view-plane coordinates
 //! near the geometry: the input caps are not a numerical-accuracy certificate.
 
+use solidcraft_math::det::DetMath as _;
 use crate::prelude::*;
 use crate::EPS;
 use solidcraft_values::Vec2;
@@ -115,7 +116,7 @@ impl BreakMap {
             ));
         }
         let axis = shortening_axis * (1.0 / length);
-        let (sin, cos) = line_angle.sin_cos();
+        let (sin, cos) = line_angle.det_sin_cos();
         let normal = Vec2::new(-sin, cos);
         let projection = normal.dot(axis);
         if projection.abs() < 1e-6 {

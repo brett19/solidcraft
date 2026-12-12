@@ -4,6 +4,7 @@
 //! Edges and faces are named by their indices in the body's order, as every other pick is.
 //! Built by `scx_weld`.
 
+use solidcraft_math::det::DetMath as _;
 use scx_brep::{EdgeId, FaceId};
 use scx_num::error::ErrorKind;
 use scx_num::units::Length;
@@ -177,7 +178,7 @@ pub fn weld(body: &Body, runs: &[Run], sagitta: f64, spans: &[[f64; 2]], ends: [
             Size::Throat(a) => {
                 let wedge = crate::scx::with_cx(|cx| scx_weld::pair_angle(brep, edge, pair, cx)).map_err(|e| joint_error(&e))?;
                 let dip = if sagitta < 0.0 { sagitta.abs() } else { 0.0 };
-                let leg = (a + dip) / (wedge / 2.0).cos();
+                let leg = (a + dip) / (wedge / 2.0).det_cos();
                 if !ok(leg) {
                     return Err(KernelError::Invalid(format!("{WHAT}: the throat gives no leg at that angle")));
                 }

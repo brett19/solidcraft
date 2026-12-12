@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use solidcraft_math::det::DetMath;
 use serde::{Deserialize, Serialize};
 use solidcraft_values::{Vec3, wire::Arr};
 
@@ -77,6 +78,12 @@ impl Aabb3 {
     /// Whether `p` lies in the box, its sides included (never in an empty box, never for NaN).
     pub fn contains(&self, p: Vec3) -> bool {
         p.x >= self.min.x && p.y >= self.min.y && p.z >= self.min.z && p.x <= self.max.x && p.y <= self.max.y && p.z <= self.max.z
+    }
+    /// How far `p` lies from the box: 0 in it or on its sides, infinite from an empty box. Not
+    /// meaningful for a point or box that is not finite.
+    pub fn distance_to(&self, p: Vec3) -> f64 {
+        let d = (self.min - p).max(p - self.max).max(Vec3::ZERO);
+        solidcraft_math::det::hypot(solidcraft_math::det::hypot(d.x, d.y), d.z)
     }
     /// The box both hold: empty when they do not meet.
     pub fn intersection(&self, o: &Aabb3) -> Aabb3 {
@@ -451,7 +458,7 @@ impl MeshGeom for Mesh {
             }
             k
         }
-        let cosine = angle.cos();
+        let cosine = angle.det_cos();
         for (_, (first, second, count)) in edges {
             let Some(second) = second.filter(|_| count == 2) else { continue };
             let (a, b) = (first / 3, second / 3);
@@ -481,7 +488,7 @@ impl MeshGeom for Mesh {
                 let p = self.positions[t[k] as usize];
                 let a = (self.positions[t[(k + 1) % 3] as usize] - p).normalized().ok_or("degenerate smoothing corner")?;
                 let b = (self.positions[t[(k + 2) % 3] as usize] - p).normalized().ok_or("degenerate smoothing corner")?;
-                let weight = a.dot(b).clamp(-1.0, 1.0).acos();
+                let weight = a.dot(b).clamp(-1.0, 1.0).det_acos();
                 let r = root(&mut parent, i * 3 + k);
                 sums[r] += normals[i] * weight;
             }
@@ -663,7 +670,7 @@ impl MeshGeom for Mesh {
     /// Whether the two faces at edge `i` meet tangentially (within `max_angle` radians) there: the
     /// join [`MeshGeom::tangent_chain`] passes through. A crease the model protects is never one.
     fn tangent_join(&self, i: usize, max_angle: f64) -> bool {
-        smooth_seam(self, i, max_angle.cos(), None)
+        smooth_seam(self, i, max_angle.det_cos(), None)
     }
 
     fn tangent_chain(&self, e: usize, max_angle: f64) -> Vec<usize> {
@@ -687,7 +694,7 @@ impl MeshGeom for Mesh {
         };
         let size = self.bounds().diagonal().max(1e-9);
         let tol = size * 1e-7;
-        let cos = max_angle.cos();
+        let cos = max_angle.det_cos();
         let mut chain = vec![e];
         let mut face_tris: Option<FaceTriIndex> = None;
         if smooth_seam(self, e, cos, Some(&mut face_tris)) {

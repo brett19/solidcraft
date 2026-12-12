@@ -12,6 +12,7 @@
 //! proptest saves every failing seed in `tests/boolean_props.proptest-regressions`. Commit it, and
 //! copy the shrunk case into a `#[test]` below (ignored, with its issue, until the kernel is fixed).
 
+use solidcraft_math::det::DetMath;
 use proptest::prelude::*;
 use solidcraft_kernel::{Body, BoolOp, boolean, box_solid, cylinder, measure, sphere, transform};
 use solidcraft_values::Vec3;
@@ -378,8 +379,8 @@ fn crossing_cylinders_union_moved_far() {
 /// pi * 2.5^2 * 10 / 2, including after a scale that makes the radius 0.125 mm.
 #[test]
 fn half_cylinder_intersection_scales_with_the_solid() {
-    let overlap = std::f64::consts::PI * 2.5f64.powi(2) * 10.0 / 2.0;
-    let cylinder_volume = std::f64::consts::PI * 2.5f64.powi(2) * 17.5;
+    let overlap = std::f64::consts::PI * 2.5f64.det_powi(2) * 10.0 / 2.0;
+    let cylinder_volume = std::f64::consts::PI * 2.5f64.det_powi(2) * 17.5;
     let box_volume = 12.5 * 5.0 * 10.0;
     for k in [1.0, 0.05] {
         let a = Prim::Cyl { at: [12.5, 5.0, 5.0].map(|x| x * k), axis: 2, r: 2.5 * k, h: 17.5 * k }.body();

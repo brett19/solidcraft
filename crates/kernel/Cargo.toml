@@ -45,6 +45,7 @@ scx-interchange = { workspace = true }
 scx-mesh = { workspace = true }
 scx-p21 = { workspace = true }
 scx-paths = { workspace = true }
+scx-prismatic = { workspace = true }
 scx-profile = { workspace = true }
 scx-repair = { workspace = true }
 scx-sheetmetal = { workspace = true }
@@ -59,6 +60,8 @@ serde_with = { workspace = true }
 solidcraft-kernel-services = { workspace = true }
 solidcraft-values = { workspace = true }
 solidcraft-geom = { workspace = true }
+# Deterministic maths (DetMath), forwarding to scx_num::fmath.
+solidcraft-math = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
 solidcraft-profile = { workspace = true }
 serde = { workspace = true }

@@ -54,7 +54,7 @@ pub mod table;
 /// `solidcraft-feature-forms`, which sits beside the kernel adapter and takes kernel services only
 /// through geom (docs/design/kernel-layer.md §12).
 pub mod form_services {
-    pub use solidcraft_kernel_services::{form_cage, form_curves, form_match, form_pipe, form_subdivision};
+    pub use solidcraft_kernel_services::{form_cage, form_curves, form_fit, form_match, form_pipe, form_subdivision};
 }
 pub mod title_block;
 pub mod tspline;

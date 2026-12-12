@@ -1,5 +1,6 @@
 use super::*;
 use crate::linkage::{Partials, from_partials};
+use solidcraft_math::det::DetMath;
 
 /// A homogeneous point of an edge.
 fn eval_edge_h(e: &IsoEdge, t: f64) -> SplineResult<HPoint> {
@@ -51,13 +52,13 @@ fn frame(origin: Vec3, x: Vec3, y: Vec3) -> Frame {
 /// A window in a sphere of radius `R` about the origin: longitudes `±ALPHA`, latitudes `±BETA`;
 /// the bottom latitude east, the east meridian up, the top latitude west, the west meridian down.
 fn window() -> Vec<IsoEdge> {
-    let radial = |u: f64| Vec3::new(u.cos(), u.sin(), 0.0);
-    let latitude = |v: f64| frame(Vec3::Z * (R * v.sin()), Vec3::X, Vec3::Y);
+    let radial = |u: f64| Vec3::new(u.det_cos(), u.det_sin(), 0.0);
+    let latitude = |v: f64| frame(Vec3::Z * (R * v.det_sin()), Vec3::X, Vec3::Y);
     let meridian = |u: f64| frame(Vec3::ZERO, radial(u), Vec3::Z);
     vec![
-        arc(latitude(-BETA), R * BETA.cos(), [-ALPHA, ALPHA], false),
+        arc(latitude(-BETA), R * BETA.det_cos(), [-ALPHA, ALPHA], false),
         arc(meridian(ALPHA), R, [-BETA, BETA], false),
-        arc(latitude(BETA), R * BETA.cos(), [-ALPHA, ALPHA], true),
+        arc(latitude(BETA), R * BETA.det_cos(), [-ALPHA, ALPHA], true),
         arc(meridian(-ALPHA), R, [-BETA, BETA], true),
     ]
 }
@@ -70,7 +71,7 @@ fn sphere_beside(edges: &[IsoEdge], order: usize) -> impl FnMut(usize, &[f64]) -
         ts.iter()
             .map(|t| {
                 let p = eval_edge_h(e, *t).unwrap().project().unwrap();
-                let uv = [p.y.atan2(p.x), (p.z / R).clamp(-1.0, 1.0).asin()];
+                let uv = [p.y.det_atan2(p.x), (p.z / R).clamp(-1.0, 1.0).det_asin()];
                 let d = sphere_partials(uv);
                 let at = |i: usize, j: usize| d.get(i, j).map(|v| Vec3::new(v.x, v.y, v.z)).unwrap();
                 let (su, sv) = (at(1, 0), at(0, 1));
@@ -97,8 +98,8 @@ fn scx(v: Vec3) -> scx_num::vector3d::Vec3 {
 fn sphere_partials(uv: [f64; 2]) -> Partials {
     let h = std::f64::consts::FRAC_PI_2;
     Partials::from_fn(|i, j| {
-        let (cu, su) = ((uv[0] + i as f64 * h).cos(), (uv[0] + i as f64 * h).sin());
-        let (cv, sv) = ((uv[1] + j as f64 * h).cos(), (uv[1] + j as f64 * h).sin());
+        let (cu, su) = ((uv[0] + i as f64 * h).det_cos(), (uv[0] + i as f64 * h).det_sin());
+        let (cv, sv) = ((uv[1] + j as f64 * h).det_cos(), (uv[1] + j as f64 * h).det_sin());
         scx_num::vector3d::Vec3::new(R * cv * cu, R * cv * su, if i == 0 { R * sv } else { 0.0 })
     })
 }
@@ -142,14 +143,14 @@ fn jump(fill: &IsoFill, edges: &[IsoEdge], k: usize) -> f64 {
             let c: Vec<Vec3> = (1..=k)
                 .map(|m| {
                     let [x, y, z] = d.get(m * du, m * dv).unwrap();
-                    Vec3::new(x, y, z) * sign.powi(m as i32)
+                    Vec3::new(x, y, z) * sign.det_powi(m as i32)
                 })
                 .collect();
             let (n, t, w) = (across.normal, across.normal.cross(across.leave), across.leave);
             let x: Vec<[f64; 2]> = c.iter().map(|d| [d.dot(t), d.dot(w)]).collect();
             let want = across.jet.unwrap().targets(&x).unwrap()[k - 2];
             let foot = (c[0] - n * c[0].dot(n)).len();
-            worst = worst.max(((n.dot(c[k - 1]) - want) / foot.powi(k as i32)).abs());
+            worst = worst.max(((n.dot(c[k - 1]) - want) / foot.det_powi(k as i32)).abs());
         }
     }
     worst
@@ -326,7 +327,7 @@ fn corner_angle(p: &IsoPatch, uv: [f64; 2]) -> (f64, f64, f64) {
     let s = &p.surface;
     let (_, su, sv) = s.derivs(uv).unwrap();
     let cos = su.dot(sv) / (su.len() * sv.len());
-    (cos.clamp(-1.0, 1.0).acos().to_degrees(), su.len(), sv.len())
+    (cos.clamp(-1.0, 1.0).det_acos().to_degrees(), su.len(), sv.len())
 }
 
 /// Loops of five to eight sides about a centre on a wavy rim: at the centre every
@@ -339,7 +340,7 @@ fn patches_about_a_centre_have_proper_corners_there() {
         let corners: Vec<Vec3> = (0..n)
             .map(|k| {
                 let a = 0.3 + k as f64 * std::f64::consts::TAU / n as f64;
-                Vec3::new(20.0 * a.cos(), 20.0 * a.sin(), 3.0 * (2.0 * a).sin())
+                Vec3::new(20.0 * a.det_cos(), 20.0 * a.det_sin(), 3.0 * (2.0 * a).det_sin())
             })
             .collect();
         // Quadratic edges bowed up out of the rim's surface.
@@ -429,7 +430,7 @@ fn a_fill_is_the_same_to_the_last_bit_every_time() {
     let s = IsoSpec { tol: 2e-5, ..spec() };
     let ring = |_: usize| iso_fill(&tube, &mut beside_by(&tube, radial), &s).unwrap();
     let corners: Vec<Vec3> =
-        (0..6).map(|k| Vec3::new((k as f64 * 1.047).cos(), (k as f64 * 1.047).sin(), 0.0) * 20.0 + Vec3::Z * (k % 2) as f64).collect();
+        (0..6).map(|k| Vec3::new((k as f64 * 1.047).det_cos(), (k as f64 * 1.047).det_sin(), 0.0) * 20.0 + Vec3::Z * (k % 2) as f64).collect();
     let hexagon: Vec<IsoEdge> = (0..6)
         .map(|k| {
             let (a, b) = (corners[k], corners[(k + 1) % 6]);
@@ -506,7 +507,7 @@ fn a_square_g1_cap_leaves_incompatible_corner_conditions_out_and_stays_regular()
                 let (uv, _) = station_on(side, t);
                 let (_, u, v) = p.surface.derivs(uv).unwrap();
                 let actual = u.cross(v).normalized().unwrap();
-                assert!(actual.dot(*normal).abs().clamp(0.0, 1.0).acos() <= spec().angle_tol, "side {side}, t={t}");
+                assert!(actual.dot(*normal).abs().clamp(0.0, 1.0).det_acos() <= spec().angle_tol, "side {side}, t={t}");
             }
         }
         for uv in [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]] {
@@ -556,7 +557,7 @@ fn exact_quad_cap_reproduces_a_rational_quarter_cylinder_with_split_directed_sid
     let cap = quad_cap([&bottom, &right, &top, &left]).unwrap();
     for i in 0..=100 {
         let u = i as f64 / 100.0;
-        let h = arc[0] * (1.0 - u).powi(2) + arc[1] * (2.0 * u * (1.0 - u)) + arc[2] * u.powi(2);
+        let h = arc[0] * (1.0 - u).det_powi(2) + arc[1] * (2.0 * u * (1.0 - u)) + arc[2] * u.det_powi(2);
         let point = h.project().unwrap();
         for v in [0.0, 0.2, 0.5, 0.8, 1.0] {
             assert!(cap.eval(u, v).unwrap().dist(point + Vec3::Z * (2.0 * v)) < 1e-11, "u={u}, v={v}");

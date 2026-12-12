@@ -11,6 +11,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+use solidcraft_math::det::DetMath as _;
 pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
@@ -412,7 +413,7 @@ impl HeldKernel for ScxKernel {
                     // axis finds the rim, not the seam.
                     let plane = <solidcraft_kernel_api::Plane as solidcraft_geom::PlaneGeom>::from_normal(base, axis)
                         .ok_or_else(|| BackendError::Invalid("cylinder axis".into()))?;
-                    let (c, s) = (SEAM_ANGLE.cos(), SEAM_ANGLE.sin());
+                    let (c, s) = (SEAM_ANGLE.det_cos(), SEAM_ANGLE.det_sin());
                     let x = plane.x * c + plane.y * s;
                     let z = solidcraft_geom::Vec3Geom::cross(plane.x, plane.y);
                     // A negative height runs down the axis from the base.
@@ -471,8 +472,9 @@ impl HeldKernel for ScxKernel {
             if done.body.faces().len() == 0 {
                 return Ok(None);
             }
-            let mut made = ScxBody::hold(done.body);
-            made.history = Some(history::of(&made, &done.changes, &[a, b]));
+            let (body, changes) = split_crease_turns(done.body, done.changes);
+            let mut made = ScxBody::hold(body);
+            made.history = Some(history::of(&made, &changes, &[a, b]));
             Ok(Some(held(made)))
         })())
     }
@@ -785,4 +787,61 @@ pub fn surface_kinds(body: &dyn HeldBody) -> Vec<String> {
     scx_of(body).map_or_else(Vec::new, |b| {
         b.faces().map(|f| format!("{:?}", f.surface()).split([' ', '{', '(']).next().unwrap_or_default().to_owned()).collect()
     })
+}
+
+/// A boolean's result with each edge cut where its crease turns over
+/// ([`scx_bodyq::crease_turns`]): two tubes mitred meet along an ellipse that is convex on one
+/// side of the bend and concave on the other, the tubes tangent where it turns over. There it is
+/// two edges, each a blend takes on its own (a round cannot pass from one side of the faces to
+/// the other), as a part another CAD made has them (main's `split_crease_flips`). Only edges
+/// between two curved faces are looked at, and not those between two cylinders that touch
+/// nowhere ([`scx_bodyq::cylinders_touch`]: their normals are never parallel). The cuts only add
+/// vertices on edges, which the result is whole without, so where one fails the result stands
+/// as it was. The changes are the boolean's and then the cuts', over the boolean's operands.
+fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_brep::Brep, scx_brep::Changes) {
+    use scx_surface::Surface;
+    let curved = |f: FaceId| body.face(f).map(|x| x.surface().clone()).filter(|s| !matches!(s, Surface::Plane(_)));
+    let mut cuts: Vec<(scx_brep::EdgeId, Vec<f64>)> = Vec::new();
+    let (mut budget, stop) = (scx_num::budget::Budget::new(1 << 28), call_stop());
+    for e in body.edges() {
+        let faces: Vec<FaceId> = e.fins().map(|fin| fin.face).collect();
+        let [fa, fb] = faces.as_slice() else { continue };
+        if fa == fb {
+            continue;
+        }
+        let (Some(sa), Some(sb)) = (curved(*fa), curved(*fb)) else { continue };
+        if let (Surface::Cylinder(ca), Surface::Cylinder(cb)) = (&sa, &sb)
+            && !scx_bodyq::cylinders_touch(ca, cb)
+        {
+            continue;
+        }
+        match scx_bodyq::crease_turns(&body, e.id(), crate::smooth_edges::ANGLE, &mut budget, &stop) {
+            Ok(t) if !t.turns.is_empty() => cuts.push((e.id(), t.turns.iter().map(|(t, _)| *t).collect())),
+            Ok(_) => {}
+            Err(err) => log::debug!("boolean: edge {:?} left whole where its crease may turn over: {err}", e.id()),
+        }
+    }
+    if cuts.is_empty() {
+        return (body, changes);
+    }
+    let mut out = (body.clone(), changes.clone());
+    for (edge, mut ts) in cuts {
+        // The largest first: the edge keeps its id up to each cut, the rest a new edge.
+        ts.sort_by(|a, b| b.total_cmp(a));
+        for t in ts {
+            let split = with_cx(|cx| scx_local::split_edge(&out.0, edge, t, cx).map_err(|e| BackendError::Failed(e.to_string())));
+            match split {
+                Ok(s) => {
+                    let next = s.done.changes;
+                    let changes = out.1.then(next, &s.done.body, |o| o);
+                    out = (s.done.body, changes);
+                }
+                Err(e) => {
+                    log::debug!("boolean: edges left whole where their crease turns over: {e}");
+                    return (body, changes);
+                }
+            }
+        }
+    }
+    out
 }

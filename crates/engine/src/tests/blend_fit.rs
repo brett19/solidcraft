@@ -2,6 +2,7 @@
 //! as if the faces went on and cut by the opening (the blend-overflow decision, 237f0ae74), so it
 //! never bridges it; one that stops short builds as it always did.
 
+use solidcraft_math::det::DetMath;
 use std::f64::consts::PI;
 use std::path::Path;
 
@@ -62,6 +63,35 @@ fn chamfer_that_fits_still_builds() {
     }
 }
 
+/// #12906: a window 30 mm wide cut through a wall 3 mm thick. The chamfer of the window's top
+/// edge runs across the window's top face, which is as wide as the wall is thick, so 3 mm fits
+/// and a wider one would leave the wall through its far side. It failed inside the blend
+/// (status 1001), naming no size. It is refused as too large, naming a distance that builds:
+/// the wall's 3 mm, or the few micrometres more the kernel's tolerance lets through.
+#[test]
+fn an_equal_chamfer_wider_than_its_wall_is_refused_naming_the_largest_that_fits() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 3, "height": 180}));
+    run(&mut s, "solid.box", json!({"length": 30, "width": 5, "height": 150, "corner": [35, -1, 15], "operation": "cut"}));
+    let edge = json!([[50, 0, 165]]);
+    let mut fits = 0.0;
+    for d in [4.0, 8.0] {
+        let e = s.execute("solid.chamfer", &json!({"edges": edge, "distance": d})).unwrap_err().to_string();
+        assert!(!e.contains("1001"), "{d}: {e}");
+        assert!(e.contains("the chamfer is larger than the faces beside its edges allow"), "{d}: {e}");
+        let named: f64 = e
+            .split_once("the largest distance that fits is ")
+            .and_then(|(_, rest)| rest.split_once(" mm"))
+            .and_then(|(n, _)| n.parse().ok())
+            .unwrap_or_else(|| panic!("{d}: no distance named: {e}"));
+        assert!((3.0..3.01).contains(&named), "{d}: {named}: {e}");
+        fits = named;
+    }
+    // 100 x 3 x 180 less the window's 30 x 3 x 150
+    assert!((volume(&mut s) - 40500.0).abs() < 1e-6, "the part stays as it was");
+    run(&mut s, "solid.chamfer", json!({"edges": edge, "distance": fits}));
+}
+
 /// #199's bar, 14 x 6 x 10, its four upright edges rounded: past a full round of its 6 mm ends
 /// the two rounds on each end would cross. Refused, naming 3 mm: the kernel's refusal carries a
 /// size and the edge it was found for (`SolidError::FilletRefused`), and the message names the
@@ -93,6 +123,78 @@ fn blends_crossing_each_other_are_refused_naming_the_largest_that_fits() {
     let e = s.execute("solid.fillet", &json!({"edges": edges, "radius": 3})).unwrap_err().to_string();
     assert!(e.contains("it builds at a radius of 2 mm"), "{e}");
     assert!((volume(&mut s) - 3200.0).abs() < 1e-6, "the part stays as it was");
+}
+
+/// #15984: a 42.2 x 30.2 plate 4 thick with R4 corners and two 3.2 mm square holes, one by a
+/// corner at (-17, -11) and one beside it, its outline and both holes' top edges chamfered
+/// together. 0.8 mm was refused with "retained band interval outside exact arithmetic range".
+/// The corner hole's outer corner is 1.5 √2 from the R4 arc's centre, so 4 − 1.5 √2 from the arc.
+/// The hole's mitred chamfer reaches d √2 along that diagonal and the outline's d in from the arc.
+/// The two meet at d = (4 − 1.5 √2) / (1 + √2) = 0.77818. Below it the chamfers are apart. The
+/// outline (perimeter P = 2 (42.2 + 30.2) − 32 + 8π, offset inwards with corners whose turning
+/// totals 2π) takes off P d²/2 − π d³/3. Each hole (perimeter 12.8, offset outwards with four
+/// mitred corners) takes off 12.8 d²/2 + 4 d³/3.
+///
+/// Test change (docs/scx-behaviour-decisions.md "Chamfers that meet build, their overlap taken
+/// once"): main refused 0.8 mm as too large, naming 0.7781. The two 45° chamfers meeting is a
+/// valid part, and scx builds it: the material both would take off is taken off once. At depth
+/// z below the top, the outline's chamfer takes what lies past the circle of radius
+/// ρ = 4 − d + z about the arc's centre, and the hole's what lies within the square of half-side
+/// 1.6 + e, e = d − z, about the hole's centre: the square's corner b = 1.5 + e along each axis
+/// from the arc's centre pokes past the circle while b √2 > ρ, to depth z = d − 0.77818. There the
+/// shared area is ∫ from w to b of (b − √(ρ² − t²)) dt, w = √(ρ² − b²); the overlap is its
+/// integral over z (Simpson's rule, whose error on this smooth area is far below a micro-cubic
+/// millimetre). The part is the plate less both chamfers plus that overlap, checked to a tenth of
+/// the overlap: a part missing it, or taking it off twice, fails.
+#[test]
+fn chamfering_a_plate_and_a_hole_past_where_their_chamfers_meet_takes_the_overlap_once() {
+    let limit = (4.0 - 1.5 * 2f64.sqrt()) / (1.0 + 2f64.sqrt());
+    assert!((limit - 0.77818).abs() < 1e-5, "{limit}");
+    let plate = (42.2 * 30.2 - (4.0 - PI) * 16.0 - 2.0 * 3.2 * 3.2) * 4.0;
+    let perimeter = 2.0 * (42.2 + 30.2) - 32.0 + 8.0 * PI;
+    let apart = |d: f64| {
+        let outline = perimeter * d * d / 2.0 - PI * d * d * d / 3.0;
+        let hole = 12.8 * d * d / 2.0 + 4.0 * d * d * d / 3.0;
+        plate - outline - 2.0 * hole
+    };
+    // The area at depth z both chamfers of size d take off at the corner hole.
+    let shared = |d: f64, z: f64| {
+        let (b, rho) = (1.5 + d - z, 4.0 - d + z);
+        if b * 2f64.sqrt() <= rho {
+            return 0.0;
+        }
+        let w = (rho * rho - b * b).sqrt();
+        let f = |t: f64| t / 2.0 * (rho * rho - t * t).max(0.0).sqrt() + rho * rho / 2.0 * (t / rho).min(1.0).det_asin();
+        b * (b - w) - (f(b) - f(w))
+    };
+    let overlap = |d: f64| {
+        let (depth, n) = ((d - limit).max(0.0), 1000);
+        let h = depth / f64::from(n);
+        let sum: f64 = (0..=n).map(|i| shared(d, h * f64::from(i)) * if i == 0 || i == n { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum();
+        sum * h / 3.0
+    };
+    assert!((overlap(0.8) - 2.0282276e-5).abs() < 1e-12, "{}", overlap(0.8));
+    for neighbour in [[-8.5, -11.0], [-17.0, -5.5]] {
+        for d in [0.8, 0.778] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Plate"}));
+            run(&mut s, "sketch.rectangle.rounded", json!({"p0": [-21.1, -15.1], "p1": [21.1, 15.1], "radius": 4}));
+            let mut edges = vec![json!([0, -15.1, 4]), json!([21.1, 0, 4]), json!([0, 15.1, 4]), json!([-21.1, 0, 4])];
+            let c = 19.928427;
+            edges.extend([[c, -c + 6.0], [c, c - 6.0], [-c, c - 6.0], [-c, -c + 6.0]].map(|[x, y]| json!([x, y, 4])));
+            for [x, y] in [[-17.0, -11.0], neighbour] {
+                run(&mut s, "sketch.rectangle.two_point", json!({"p0": [x - 1.6, y - 1.6], "p1": [x + 1.6, y + 1.6]}));
+                edges.extend([[x, y - 1.6], [x - 1.6, y], [x, y + 1.6], [x + 1.6, y]].map(|[x, y]| json!([x, y, 4])));
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"sketch": "Plate", "distance": 4}));
+            assert!((volume(&mut s) - plate).abs() < 1e-6, "{neighbour:?}: {}", volume(&mut s));
+            run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": d}));
+            let (want, got) = (apart(d) + overlap(d), volume(&mut s));
+            let tol = if d > limit { overlap(d) / 10.0 } else { 1e-6 * want };
+            assert!((got - want).abs() < tol, "{neighbour:?} at {d}: {got} vs {want} (the chamfers apart: {})", apart(d));
+        }
+    }
 }
 
 /// #10849: an oversized `solid.fillet` reports the kernel's largest fitting radius directly in its
@@ -176,7 +278,7 @@ fn shallow_ellipse_boss_round_builds_at_and_below_its_height() {
         // The ellipse perimeter is 16 E(sqrt(3)/2). At height z above the base, the fillet
         // adds a parallel band of width w = r - sqrt(r² - (r - z)²) and area Lw + πw².
         let perimeter = 19.376_896_441_095_35;
-        let added = perimeter * radius.powi(2) * (1.0 - PI / 4.0) + PI * radius.powi(3) * (5.0 / 3.0 - PI / 2.0);
+        let added = perimeter * radius.det_powi(2) * (1.0 - PI / 4.0) + PI * radius.det_powi(3) * (5.0 / 3.0 - PI / 2.0);
         let expected = 800.0 + 0.3 * PI * 4.0 * 2.0 + added;
         assert!((measured.volume - expected).abs() < 2e-3, "{radius} mm: {} vs {expected}", measured.volume);
     }
@@ -252,7 +354,7 @@ fn rib_on_plate(h: f64) -> Session {
 /// r c - (c (r - h) + r^2 theta) / 2 of the issue's figures.
 fn edge_contact_section(r: f64, h: f64) -> f64 {
     let c = (r * r - (r - h) * (r - h)).sqrt();
-    r * c - (c * (r - h) + r * r * (c / r).asin()) / 2.0
+    r * c - (c * (r - h) + r * r * (c / r).det_asin()) / 2.0
 }
 
 /// What the ordinary round adds (the wall's plane carried on, the top face grown to meet it) per
@@ -380,7 +482,7 @@ fn edge_contact_round_under_a_curved_top_face() {
     run(&mut s, "sketch.line", json!({"points": [[-1.0, h], [-1.0, 0.0]]}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"distance": 20, "operation": "join"}));
-    let segment = rc * rc * ((rc - sag) / rc).acos() - (rc - sag) * 1.0;
+    let segment = rc * rc * ((rc - sag) / rc).det_acos() - (rc - sag) * 1.0;
     let rib = (2.0 * h + segment) * 20.0;
     let joined = volume(&mut s);
     assert!((joined - (800.0 + rib)).abs() < 1e-6, "{joined} vs {}", 800.0 + rib);
@@ -403,7 +505,7 @@ fn edge_contact_round_between_curved_ends() {
     run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 13}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"distance": 2, "operation": "new", "direction": "negative", "body_name": "Main"}));
-    let (c4, s4) = (0.4_f64.cos(), 0.4_f64.sin());
+    let (c4, s4) = (0.4_f64.det_cos(), 0.4_f64.det_sin());
     run(&mut s, "sketch.create", json!({"plane": "XY"}));
     run(&mut s, "sketch.line", json!({"points": [[13.0 * c4, 13.0 * s4], [14.0 * c4, 14.0 * s4]]}));
     run(&mut s, "sketch.arc.center_point", json!({"center": [0, 0], "start": [14.0 * c4, -14.0 * s4], "end": [14.0 * c4, 14.0 * s4]}));
@@ -416,7 +518,7 @@ fn edge_contact_round_between_curved_ends() {
     run(&mut s, "solid.fillet", concave_round(json!([at]), r));
     // sum over the round's section of the ring's length at each distance from the wall
     let c = (r * r - (r - h) * (r - h)).sqrt();
-    let prim = |rho: f64, x: f64| 0.5 * (x * (rho * rho - x * x).sqrt() + rho * rho * (x / rho).asin());
+    let prim = |rho: f64, x: f64| 0.5 * (x * (rho * rho - x * x).sqrt() + rho * rho * (x / rho).det_asin());
     let n = 20000;
     let added: f64 = (0..n)
         .map(|i| {
@@ -518,7 +620,7 @@ fn leaning_rib(theta: f64, h: f64) -> Session {
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-10.0, -10.0], "p1": [10.0, 10.0]}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"distance": 2, "operation": "new", "direction": "negative", "body_name": "Main"}));
-    let d = h / theta.to_radians().tan();
+    let d = h / theta.to_radians().det_tan();
     run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 10, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}}));
     run(&mut s, "sketch.line", json!({"points": [[-1.5, 0.0], [1.5, 0.0], [1.5 - d, h], [-1.5 + d, h]], "closed": true}));
     run(&mut s, "sketch.finish", json!({}));
@@ -529,7 +631,7 @@ fn leaning_rib(theta: f64, h: f64) -> Session {
 /// What the ordinary round adds per mm where the faces meet at `alpha` (radians, in the air): the
 /// corner's area R^2 (cot(alpha/2) - (pi - alpha)/2).
 fn ordinary_section(r: f64, alpha: f64) -> f64 {
-    r * r * (1.0 / (alpha / 2.0).tan() - (PI - alpha) / 2.0)
+    r * r * (1.0 / (alpha / 2.0).det_tan() - (PI - alpha) / 2.0)
 }
 
 /// Where the ordinary round's contact line is on the wall, the round is the ordinary round: the
@@ -541,7 +643,7 @@ fn the_round_is_the_ordinary_round_where_that_fits() {
     let r = 2.0;
     // (angle of the wall to the floor inside the rib, height); the faces' angle in the air is
     // 180 - theta degrees.
-    for (theta, h) in [(45.0_f64, 1.0), (80.0, 1.8), (85.0, 1.9), (80.0, 2.0 * (1.0 + (100.0_f64).to_radians().cos()))] {
+    for (theta, h) in [(45.0_f64, 1.0), (80.0, 1.8), (85.0, 1.9), (80.0, 2.0 * (1.0 + (100.0_f64).to_radians().det_cos()))] {
         let alpha = (180.0 - theta).to_radians();
         let mut base = leaning_rib(theta, h);
         let before = volume(&mut base);
@@ -558,14 +660,14 @@ fn the_round_is_the_ordinary_round_where_that_fits() {
 /// c = sqrt(r^2 - (r - h)^2), and the area between the wall, the floor and the arc: the integral
 /// over z from 0 to h of (arc x at z) minus (wall x at z).
 fn leaning_edge_contact_section(r: f64, h: f64, theta: f64) -> f64 {
-    let tx = -h / theta.to_radians().tan();
+    let tx = -h / theta.to_radians().det_tan();
     let c = (r * r - (r - h) * (r - h)).sqrt();
     let n = 400_000;
     (0..n)
         .map(|i| {
             let z = h * (i as f64 + 0.5) / n as f64;
             let arc = tx + c - (r * r - (r - z) * (r - z)).sqrt();
-            arc + z / theta.to_radians().tan()
+            arc + z / theta.to_radians().det_tan()
         })
         .sum::<f64>()
         * h
@@ -838,27 +940,6 @@ fn a_sliver_rim_rounded_with_certify_off_meshes_every_face() {
     });
 }
 
-/// [T-4812](https://tickets.solidcraft.io/t/4812) certified: the rim's round along the first
-/// round, where the sliver runs down to its lowest, was refused as cutting the part in pieces.
-/// At one of its 32 sections the plane solve had found a ball touching the faces' extensions
-/// about 32 mm from the edge (the band's own section there lies about 6 mm out, as at its
-/// neighbours), and that ball's section lies wholly outside the part. The part is not cut
-/// there: the round with Certify geometry off builds one valid body through the same place.
-/// Certified, the rim is no longer refused as cutting the part.
-#[test]
-fn a_sliver_rim_certified_is_not_refused_as_cutting_the_part() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/t4812-spline-cut-sliver-rim-round.sc");
-    let mut s = Session::default();
-    run(&mut s, "doc.open", json!({"path": path.to_string_lossy()}));
-    let cuts: Vec<String> = s
-        .model
-        .results
-        .iter()
-        .filter_map(|r| r.error.as_ref().filter(|e| e.contains("cut the part in pieces")).map(|e| format!("{}: {e}", r.name)))
-        .collect();
-    assert!(cuts.is_empty(), "{cuts:?}");
-}
-
 /// [T-4812](https://tickets.solidcraft.io/t/4812) with Certify geometry on: the rim's rounds along
 /// the r 10 round (Fillet3, Fillet4) are certified on the r 10 round's definition. That round's
 /// feet cross its spline wall's old end (u = 1, where the wall's tangent extension starts: `C^1`),
@@ -866,6 +947,11 @@ fn a_sliver_rim_certified_is_not_refused_as_cutting_the_part() {
 /// line was refused at the order the certificate needs, at every budget, so both rounds failed
 /// "not certified". The box is now taken on the wall's piece the feet are in. Every feature
 /// builds and every body passes the check.
+///
+/// Before that, the rim's round along the first round, where the sliver runs down to its lowest,
+/// was refused as cutting the part in pieces: at one of its 32 sections the plane solve had found
+/// a ball touching the faces' extensions about 32 mm from the edge, whose section lies wholly
+/// outside the part. No feature failing covers that refusal too.
 #[test]
 fn a_sliver_rim_along_a_round_on_an_extended_spline_wall_is_certified() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/t4812-spline-cut-sliver-rim-round.sc");
@@ -910,4 +996,40 @@ fn a_huge_round_whose_corner_fails_is_reduced_to_one_that_builds() {
     let removed = before - volume(&mut s);
     let most = (1.0 - PI / 4.0) * applied * applied * (41.17 + 10.0 + PI / 2.0 * (21.0 + applied));
     assert!(removed > 0.0 && removed < most, "removed {removed} at r {applied}, at most {most}");
+}
+
+/// #29960: a slab between two S-shaped spline sides, its four long edges rounded (5, 4, 4 and
+/// 3 mm), then the edges round its flat end rounded 1.75 mm. Where the end's round turns from a
+/// spline side onto an earlier round, the section the two rounds share ends on a corner of the
+/// second round's parameter domain. Its trim on that round was the line joining the section's
+/// ends, slipping along the arc by up to 0.14 mm, because the foot of the section's end on the
+/// round was not found there. The display plan refuses a trim farther from its edge than 10
+/// chords, so at the Ultra quality (a 0.0073 mm chord on this 73 mm part) it left the faces beside
+/// the section out of the mesh. Built as the app builds a design without Certify geometry (a few
+/// seconds; certified, these rounds take minutes), every face meshes at Ultra.
+#[test]
+fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
+    use crate::doc::display_quality::DisplayQuality;
+    solidcraft_kernel::rigor::following_designs(|| {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.spline.fit_point", json!({"points": [[0, 0], [20, 20], [40, 0], [60, 20]]}));
+        run(&mut s, "sketch.spline.fit_point", json!({"points": [[0, 20], [20, 40], [40, 20], [60, 40]]}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 20]]}));
+        run(&mut s, "sketch.line", json!({"points": [[60, 20], [60, 40]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": 10}));
+        for (edge, radius) in [([20, 20, 10], 5), ([20, 40, 10], 4), ([20, 40, 0], 4), ([20, 20, 0], 3)] {
+            run(&mut s, "solid.fillet", json!({"edges": [edge], "radius": radius}));
+        }
+        run(&mut s, "solid.fillet", json!({"faces": [[60, 30, 5]], "radius": 1.75}));
+        let state = s.model.state();
+        let body = &state.bodies.first().unwrap().body;
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        let ultra = DisplayQuality::Ultra;
+        let tolerance = solidcraft_kernel::MeshTolerance { chord: ultra.chord(body.size()), angle: Some(ultra.angle()) };
+        let plan = body.mesh_plan(&tolerance).unwrap();
+        let meshed = plan.faces_with_triangles(body.face_count());
+        assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
+    });
 }

@@ -141,6 +141,7 @@ mod tests {
 
     /// Pieces as designs saved them, each kind: they read, and write back to the same JSON.
     #[test]
+    #[allow(clippy::approx_constant)] // a saved file's numbers, as written: cos 45° to 8 places
     fn saved_pieces_read_and_write_unchanged() {
         let saved = serde_json::json!([
             {"curve": {"kind": "line", "start": [0.0, 0.0, 0.0], "end": [10.0, 0.0, 0.0]}, "interval": [0.0, 1.0]},

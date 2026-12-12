@@ -17,6 +17,7 @@
 //! the curve meets the biarc's joint, so most cells lie along one piece and few are needed.
 
 use crate::prelude::*;
+use solidcraft_math::det::DetMath;
 use std::f64::consts::{PI, TAU};
 
 use solidcraft_values::{Loop2, MAX_BEZIER_DEGREE, Region2, Seg2, Vec2};
@@ -417,7 +418,7 @@ fn bound(c: &[H], piece: &Seg2) -> Option<f64> {
     if !w_min.is_finite() || w_min <= 0.0 {
         return None;
     }
-    let slack = 2f64.powi(-40);
+    let slack = 2f64.det_powi(-40);
     match *piece {
         Seg2::Arc { center, radius, start, sweep } => {
             let p = Few::of(c.iter().map(|h| h[0] - center.x * h[2]));

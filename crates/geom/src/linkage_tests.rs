@@ -1,3 +1,4 @@
+use solidcraft_math::det::DetMath as _;
 use super::*;
 use scx_num::frame::{Frame, Sense};
 use scx_num::units::Length;
@@ -40,7 +41,7 @@ fn a_sphere_is_a_height_whose_forms_are_its_radius_s() {
         for (a, len2) in [([1.0, 0.0], 1.0), ([0.0, 1.0], 1.0), ([1.0, 1.0], 2.0), ([0.6, -0.8], 1.0)] {
             assert!((jet.form(2, a).unwrap() + len2 / r).abs() < 1e-11, "H2 at {uv:?} along {a:?}");
             assert!(jet.form(3, a).unwrap().abs() < 1e-10, "H3 at {uv:?} along {a:?}");
-            assert!((jet.form(4, a).unwrap() + 3.0 * len2 * len2 / r.powi(3)).abs() < 1e-10, "H4 at {uv:?} along {a:?}");
+            assert!((jet.form(4, a).unwrap() + 3.0 * len2 * len2 / r.det_powi(3)).abs() < 1e-10, "H4 at {uv:?} along {a:?}");
         }
     }
 }
@@ -58,7 +59,7 @@ fn a_cylinder_bends_round_its_axis_and_not_along_it() {
     let jet = surface_jet(&s, uv, n, sv.normalized().unwrap(), 4).unwrap();
     let around = [1.0, 0.0];
     assert!((jet.form(2, around).unwrap().abs() - 1.0 / r).abs() < 1e-12);
-    assert!((jet.form(4, around).unwrap().abs() - 3.0 / r.powi(3)).abs() < 1e-11);
+    assert!((jet.form(4, around).unwrap().abs() - 3.0 / r.det_powi(3)).abs() < 1e-11);
     for m in 2..=4 {
         assert!(jet.form(m, [0.0, 1.0]).unwrap().abs() < 1e-12, "straight along the axis: H{m}");
     }

@@ -20,6 +20,7 @@
 //! normal) that bounds the floor, such as a ring's own cylinders: the prism runs on past that end
 //! and is kept within the floor's outline.
 
+use solidcraft_math::det::DetMath as _;
 use scx_blend::keep_edge as geo;
 use scx_num::vector3d::UnitVec3;
 use solidcraft_geom::prelude::*;
@@ -260,7 +261,7 @@ fn with_wall(body: &Body, rec: &Faces, e: usize, wall: usize, floor: usize, ends
     if end_a == End::Upright || end_b == End::Upright {
         return Err(refuse("a wall leaning back with an upright end is not supported"));
     }
-    let cross = (cx / r).asin();
+    let cross = (cx / r).det_asin();
     let z0 = r - (r * r - cx * cx).sqrt();
     let over_floor = one(vec![
         Seg2::Line { a: p0, b: Vec2::new(cx, 0.0) },

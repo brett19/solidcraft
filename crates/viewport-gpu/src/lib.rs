@@ -13,6 +13,9 @@
 //! with [`GpuMesh::indices`]; nothing comes back to the CPU.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
+// Display only: drawing, colour and interaction maths that never reaches a design, so the
+// platform's libm is fine here (the workspace bans it elsewhere, #13866).
+#![allow(clippy::disallowed_methods)]
 use scx_nurbs_surface::ParamAxis;
 use scx_nurbs_surface::parameter_line::homogeneous_net;
 use scx_tess_model::{FacePlan, PlanSurface, TessPlan};

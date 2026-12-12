@@ -2,6 +2,7 @@
 //! parameters carried through it, and the cubic pieces that follow a curve carried into the flat
 //! (`scx_sheetmetal::hermite`).
 
+use solidcraft_math::det::DetMath as _;
 use std::f64::consts::{PI, TAU};
 
 use scx_num::frame::Sense;
@@ -302,7 +303,7 @@ fn to_segs(s: &Seg2) -> Option<Vec<Seg>> {
             // At most 64 half turns: past that the arc is not a profile's.
             let count = (1..=64u32).find(|k| f64::from(*k) * PI >= sweep.abs())?;
             let n = f64::from(count);
-            let at = |a: f64| pt(center + Vec2::new(a.cos(), a.sin()) * radius);
+            let at = |a: f64| pt(center + Vec2::new(a.det_cos(), a.det_sin()) * radius);
             let sense = if sweep > 0.0 { Sense::Forward } else { Sense::Reversed };
             (0..count)
                 .map(|k| {
@@ -334,13 +335,13 @@ fn of_seg(s: &Segment) -> Option<Seg2> {
         Segment::Line { start, end } => Seg2::Line { a: v2(*start), b: v2(*end) },
         Segment::Arc { centre, start, end, sense } => {
             let (c, a, b) = (v2(*centre), v2(*start) - v2(*centre), v2(*end) - v2(*centre));
-            let (a0, a1) = (a.y.atan2(a.x), b.y.atan2(b.x));
+            let (a0, a1) = (a.y.det_atan2(a.x), b.y.det_atan2(b.x));
             let turn = (a1 - a0).rem_euclid(TAU);
             let sweep = match sense {
                 Sense::Forward => turn,
                 Sense::Reversed => turn - TAU,
             };
-            Seg2::Arc { center: c, radius: a.x.hypot(a.y), start: a0, sweep }
+            Seg2::Arc { center: c, radius: a.x.det_hypot(a.y), start: a0, sweep }
         }
         Segment::Conic { start, apex, end, weight } => Seg2::Conic { a: v2(*start), apex: v2(*apex), b: v2(*end), w: *weight },
         Segment::Cubic { start, c1, c2, end } => Seg2::Cubic { p0: v2(*start), p1: v2(*c1), p2: v2(*c2), p3: v2(*end) },

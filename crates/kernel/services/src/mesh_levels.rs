@@ -72,7 +72,7 @@ pub fn levels(positions: &[Vec3], triangles: &[[u32; 3]], targets: &[usize]) -> 
         return Vec::new();
     };
     drop(soup);
-    let size = low.iter().zip(&high).map(|(l, h)| (h - l).powi(2)).sum::<f64>().sqrt();
+    let size = low.iter().zip(&high).map(|(l, h)| (h - l) * (h - l)).sum::<f64>().sqrt();
     let within = Length::from_mm((size * PRECISION_SHARE).max(1e-9));
     let mut budget = Budget::new(WORK);
     let Ok(levels) = scx_mesh::levels(&mesh, targets, Report::Deviation { within }, &mut budget, &Stop::new()) else {

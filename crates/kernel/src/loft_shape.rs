@@ -5,6 +5,7 @@
 //!
 //! No connector and both ends at their default build exactly the loft without them.
 
+use solidcraft_math::det::DetMath as _;
 use scx_make::loft::{Connector, Leave as OpsLeave, LoftRefusal, SectionPoint as LoftSectionPoint};
 use scx_num::frame::Frame;
 use scx_num::vector2d::Point2;
@@ -55,7 +56,7 @@ pub(crate) fn segment_of(s: &Seg2) -> Result<scx_planar::Segment> {
             {
                 return Err(KernelError::Invalid(format!("an arc of radius {radius} sweeping {sweep}")));
             }
-            let at = |a: f64| Point2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
+            let at = |a: f64| Point2::new(center.x + radius * a.det_cos(), center.y + radius * a.det_sin());
             if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-9 {
                 let seam = (at(start) - p(center)).normalized().ok_or_else(|| KernelError::Invalid("a circle with no seam direction".into()))?;
                 scx_planar::Segment::circle_from(p(center), radius, seam, sense(sweep > 0.0))

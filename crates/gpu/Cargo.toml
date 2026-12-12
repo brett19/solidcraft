@@ -15,6 +15,8 @@ robust = "1.2"
 solidcraft-color = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-kernel-api = { workspace = true }
+# UnitVec3 and the vector traits, for the light/glass clearance test (main's cad-geom).
+solidcraft-math = { workspace = true }
 solidcraft-render = { workspace = true }
 wgpu = { workspace = true }
 log = { workspace = true }
