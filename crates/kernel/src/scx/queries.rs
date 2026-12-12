@@ -532,12 +532,23 @@ fn kind(debug: &str) -> &str {
     debug.split([' ', '{', '(']).next().unwrap_or(debug)
 }
 
+/// A finding as its check line: `Kind detail`, the kind first ([`kind`]). A face that folds over
+/// itself (PF3003) is said in words, as its debug form names only corners of a uv box.
+fn finding_line(f: &scx_check::Finding) -> String {
+    match f {
+        scx_check::Finding::FaceFolds { face, .. } => {
+            format!("FaceFolds {{ {face:?} folds over itself: its surface turns both ways inside the face, so part of it is covered twice }}")
+        }
+        other => format!("{other:?}"),
+    }
+}
+
 /// What SolidCraft makes of scx's findings (the swap's ruling): definite findings fail, one
 /// per line as `Kind: detail`; a vertex that is not manifold alone, and anything undecided,
 /// pass with a warning naming them.
 fn validity(found: &scx_check::Findings) -> Validity {
     let lines = |list: &[String]| list.iter().map(|d| format!("{}: {d}", kind(d))).collect::<Vec<_>>().join("\n");
-    let definite: Vec<String> = found.list.iter().map(|f| format!("{f:?}")).collect();
+    let definite: Vec<String> = found.list.iter().map(finding_line).collect();
     let undecided: Vec<String> = found.undecided.iter().map(|u| format!("{u:?}")).collect();
     let failing: Vec<String> = definite.iter().filter(|d| kind(d) != "VertexNotManifold").cloned().collect();
     if !failing.is_empty() {
