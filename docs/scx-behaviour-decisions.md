@@ -78,8 +78,8 @@ Each entry says:
 - **Why it's needed:** solidcore named every face of a chained chamfer or fillet after the chain's first edge (`F20:blend(<first edge>)#[…]#1`, `#2`). scx reports each face's own edge, so SolidCraft names each face after its own edge (history_names.rs ~632). Picks saved against the old names find nothing; hell.sc F21 was the example.
 - **Rule:**
   - Per-edge blend names are kept.
-  - When a stored edge or face name refers to a blend face `F{n}:blend(E)…` and no face has that base name at all, the lookup considers only the faces feature n made. It takes the entity, between the pick's other named face and one of those faces, nearest the stored point, accepted only within a tolerance derived from the feature's size (e.g. its blend distance). The new name is then saved.
-  - The fallback applies only when the name is wholly absent. It never chooses between existing same-named siblings, so #15226 (a respaced pattern follows its number) and decision 27's revision stand.
+  - When a stored edge or face name refers to a blend face `F{n}:blend(E)…#[…]` whose qualified group (base plus `#[…]` qualifiers, ignoring a trailing #k) has no members today, the lookup considers only the faces feature n made. It takes the entity, between the pick's other named face and one of those faces, nearest the stored point (exact distance), accepted only within half the blend band's width at the pick, and refusing ties. It is resolved on each evaluation, as the other fallbacks are; there is no rewrite pass at open.
+  - The fallback applies only when that group is wholly absent. It never chooses between existing same-named siblings, so #15226 (a respaced pattern follows its number) and decision 27's revision stand.
 - **Decided:** Brett, 2026-12-12: "A" (per-edge names plus the lookup fallback, over reverting to first-edge naming).
 - **Status:** to implement on scx-prototype after round 2.
 
