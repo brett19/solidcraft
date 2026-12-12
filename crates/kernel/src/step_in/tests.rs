@@ -7184,19 +7184,27 @@ fn a_mapped_item_placed_by_an_operator_without_axis2_takes_the_standard_y() {
 }
 
 /// `axis1` = +Y with no `axis2`: ISO 10303-42 defaults `axis2` to (0, 1, 0), parallel to `axis1`,
-/// so the operator is degenerate. scx leaves the mapped cube unplaced; the import keeps it at
-/// the origin, as for any placement not known, and warns.
-// scx answered our bug: the standard gives no frame here, so not placing it is right.
+/// so the standard derives no Y and any right-angled completion is a choice.
+///
+/// Test change (scx PF3206, gate 764; scx docs/12 `step-operator-axis1-without-axis2`): scx left
+/// the cube unplaced, and the import warned that its placement was not known. scx now takes the
+/// pin's completion, Y = `axis3` × `axis1` = Z × Y = -X, the one that keeps the frame
+/// right-handed. With X along +Y, Y along -X and Z along +Z (a quarter turn about Z), the unit
+/// cube at #5020 = (60, 0, 0) spans x 59..60, y 0..1 and z 0..1, and nothing is unplaced.
 #[test]
-fn a_mapped_item_placed_by_a_degenerate_operator_is_not_placed() {
+fn a_mapped_item_placed_by_an_operator_with_axis1_along_y_and_no_axis2_takes_z_cross_x() {
     let axes = "#5091=DIRECTION('',(0.,1.,0.));\n#5092=DIRECTION('',(0.,0.,1.));\n";
     let op = "('','',#5091,$,#5020,1.,#5092)";
     let text = mapped_cube_row(axes).replace("#5021=AXIS2_PLACEMENT_3D('',#5020,$,$)", &format!("#5021=CARTESIAN_TRANSFORMATION_OPERATOR_3D{op}"));
     let imp = step_import(&text).unwrap();
-    assert!(imp.warnings.iter().any(|w| w.contains("#5023") && w.contains("placement is not known")), "{:?}", imp.warnings);
-    let mut xs: Vec<f64> = imp.bodies.iter().map(|b| measure(&b.body).unwrap().bbox.min.x).collect();
-    xs.sort_by(f64::total_cmp);
-    assert!(!xs.iter().any(|x| (x - 59.0).abs() < 1e-6 || (x - 60.0).abs() < 1e-6), "not placed at x = 60: {xs:?}");
+    assert!(!imp.warnings.iter().any(|w| w.contains("placement is not known")), "{:?}", imp.warnings);
+    let mut boxes: Vec<_> = imp.bodies.iter().map(|b| measure(&b.body).unwrap().bbox).collect();
+    boxes.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+    assert_eq!(boxes.len(), 3, "{boxes:?} {:?}", imp.warnings);
+    let placed = &boxes[2];
+    assert!((placed.min.x - 59.0).abs() < 1e-6 && (placed.max.x - 60.0).abs() < 1e-6, "{placed:?}");
+    assert!(placed.min.y.abs() < 1e-6 && (placed.max.y - 1.0).abs() < 1e-6, "{placed:?}");
+    assert!(placed.min.z.abs() < 1e-6 && (placed.max.z - 1.0).abs() < 1e-6, "{placed:?}");
 }
 
 /// ISO 10303-42 derives an operator's axes orthonormal (`base_axis`): `axis1` and `axis2` given
