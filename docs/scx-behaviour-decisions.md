@@ -189,6 +189,18 @@ Each entry says:
 - **Why:** exact and continuous, it rotates with the body, and the save no longer meshes for names.
 - **Status:** done (from scx-rebuild-perf); the renumbering count is measured before landing.
 
+### 31. A body distance is bracketed to a 64th of the zone, and a gap within it is a contact
+- **Before:** body_distance (clearance, contact sweeps) settled the distance by alternating projections between faces, seeded at the meshes' nearest points; where surfaces are tangent it stopped short (a rod on a plate 0.00053 mm off, marked exact).
+- **Now:**
+  - scx_bodyq::faces_contact over both bodies' faces, aimed at `Aim::Width` of a 64th of the larger of the two bodies' zones (1e-5 mm by default, so 1.6e-7 mm), as scx brackets its own searches.
+  - A witness gap no wider than that bracket is reported as 0 (contact): points that close are one point to scx.
+  - A search the budget cuts short gives the points it reached, not marked exact.
+  - Touch verdicts are separate: `Aim::near(tol)` and `Contact::meets`, undecided when the gap straddles the tolerance.
+- **Why:** 1e-13 of the bodies' size chased a continuum of equal gaps (a hinge's coaxial rims) for over 300 s across 51 angles; a 64th of the zone takes 16 s. The whole zone was too coarse: a contact sweep stopped a part 7.7e-6 mm off and touching parts measured 1e-5 mm apart.
+- **Decided:** the rebuild-perf agent, 2026-12-11, within the coordinator's ruling that measured distances aim at a width; the width and the contact rule await review.
+- **Tests:** engine `clearance::tests::a_hinge_gap_is_measured_on_the_trimmed_faces_at_every_angle`, `clearance::tests::linked_subassembly_with_rotated_part_detects_rib_overlap_and_touching_face`, `contact_sweep::tests::parts_not_flat_along_one_direction_stop_on_their_solids`; doc `eval::cost_tests::a_touch_tangent_along_a_line_is_found_on_the_faces_near_it_alone`, `a_nurbs_rod_lying_on_the_plate_touches_it_along_a_line`.
+- **Status:** done (from scx-rebuild-perf).
+
 ## Files and import
 
 ### 9. STEP import reads each file to its own stated accuracy

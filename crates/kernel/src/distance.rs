@@ -125,11 +125,12 @@ pub fn body_distance(a: &DistanceShape, b: &DistanceShape, limit: f64) -> Result
     let (Some(fa), Some(fb)) = (a.face_ids(), b.face_ids()) else { return Ok(Some(mesh)) };
     let stop = crate::scx::call_stop();
     let mut budget = Budget::new(WORK);
-    // Bracketed to the bodies' resolution (scx's zone, 1e-5 mm by default): finer than any
-    // clearance asked of a pair, and coarse enough that a gap along a continuum of equal
-    // distances (two coaxial cylinders' rims) is not chased to a few ulps (1e-13 of the size
-    // took over 300 s for the 51 angles of the hinge test, the zone under a second).
-    let width = ra.resolution().zone().mm().max(rb.resolution().zone().mm());
+    // Bracketed to a 64th of the bodies' resolution (scx's zone, 1e-5 mm by default), as scx
+    // brackets its own searches: fine enough for a contact sweep that stops a part to 1e-6 mm,
+    // and coarse enough that a gap along a continuum of equal distances (two coaxial cylinders'
+    // rims) is not chased to a few ulps (1e-13 of the size took over 300 s for the 51 angles of
+    // the hinge clearance test, a 64th of the zone 16 s).
+    let width = ra.resolution().zone().mm().max(rb.resolution().zone().mm()) / 64.0;
     let found = guard("body distance", || Ok(scx_bodyq::faces_contact(ra, fa, rb, fb, scx_surface::Aim::Width(width), &mut budget, &stop)))?;
     // A search cut short gives the points it reached, measured on the exact faces but not
     // certified to the aim: not exact.
@@ -140,7 +141,10 @@ pub fn body_distance(a: &DistanceShape, b: &DistanceShape, limit: f64) -> Result
     };
     let Some(w) = gap.witness else { return Ok(Some(mesh)) };
     let (from, to) = (v3(w.a.point), v3(w.b.point));
-    Ok(Some(BodyDistance { distance: from.dist(to), from, to, exact }))
+    // A gap no wider than the bracket is a contact: points that close are one point to scx.
+    let distance = from.dist(to);
+    let distance = if distance <= width { 0.0 } else { distance };
+    Ok(Some(BodyDistance { distance, from, to, exact }))
 }
 
 /// Whether bodies `a` and `b`, as point sets, come within `tol` (mm) of each other, by scx_bodyq's
