@@ -140,6 +140,10 @@ pub struct ModelBody {
     /// The plan evaluated on the CPU (none without a plan), shared like the mesh: the triangles a
     /// GPU viewport draws, so a highlight over a face lies exactly on it.
     plan_mesh: Arc<[OnceLock<Option<Arc<Mesh>>>; 4]>,
+    /// The sampled display mesh at each display quality ([`ModelBody::sampled_display_at`]):
+    /// drawn while the proved one is made in the background, never read by a decision. Shared
+    /// like the mesh.
+    sampled: Arc<[OnceLock<Option<kernel::SampledDisplay>>; 4]>,
     /// Identity of this body's content for the evaluation cache: the key of the evaluation
     /// that produced it (kept while later features pass it through unchanged).
     key: u64,
@@ -408,6 +412,7 @@ impl ModelBody {
             opposite_hand: Arc::new(OnceLock::new()),
             plan: Arc::new(Default::default()),
             plan_mesh: Arc::new(Default::default()),
+            sampled: Arc::new(Default::default()),
             key: 0,
             names: Default::default(),
             made: Default::default(),

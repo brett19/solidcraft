@@ -1274,9 +1274,21 @@ fn mesh_notes(body: &solidcraft_kernel::Body, stats: &solidcraft_kernel::PlanSta
 }
 
 /// The display mesh of a body at `quality`'s chord ([`solidcraft_kernel::Body::mesh`]): for the
-/// GLB export, a format for viewing, and the mass properties.
+/// GLB export and the native CAD file's preview, formats for viewing. Strict as the export path
+/// is ([`export_mesh_noted`]): a mesh with a face left out is an error naming it
+/// ([`whole_display_mesh`]), never written with a hole (scx PF2907).
 pub(crate) fn display_mesh_at(b: &solidcraft_kernel::Body, quality: MeshQuality) -> Result<Mesh> {
-    Ok(b.mesh(&solidcraft_kernel::MeshTolerance::chord(quality.chord(b.size())))?)
+    whole_display_mesh(b, b.mesh(&solidcraft_kernel::MeshTolerance::chord(quality.chord(b.size())))?)
+}
+
+/// `mesh`, a display mesh of `b`, if it has triangles for every face of `b`; else an error
+/// naming each face it leaves out.
+pub(crate) fn whole_display_mesh(b: &solidcraft_kernel::Body, mesh: Mesh) -> Result<Mesh> {
+    let holes = b.mesh_holes(&mesh);
+    if holes.is_empty() {
+        return Ok(mesh);
+    }
+    Err(IoError::Invalid(format!("the body could not be meshed whole, so it is not exported with holes: {}", holes.join("; "))))
 }
 
 /// The export's warning for a closed body whose welded mesh is not a clean closed surface: the
@@ -1357,18 +1369,23 @@ fn weld_eps(b: &solidcraft_kernel::Body) -> f64 {
 /// Use the kernel's exact integral when available. Mesh bodies and bodies held by a kernel
 /// without an inertia integral use their welded mesh.
 pub fn inertia_properties(b: &solidcraft_kernel::Body) -> Result<Option<MassProperties>> {
+    mass_properties(b)
+}
+
+/// Unit-density [`MassProperties`] of the body: the kernel's exact integral, and for a mesh body
+/// (which has only its triangles) its welded mesh, `None` when that mesh does not close. Never a
+/// display mesh of a B-rep body, which can leave a face out (scx PF2907): a body the kernel
+/// cannot integrate is an error, not a quiet answer from a holed mesh.
+pub fn mass_properties(b: &solidcraft_kernel::Body) -> Result<Option<MassProperties>> {
     if let Some(inertia) = solidcraft_kernel::measure_inertia(b)? {
         // The same integration cached the volume and centroid.
         let m = solidcraft_kernel::measure_mass(b)?;
         return Ok(Some(MassProperties { volume: m.volume, centroid: m.centroid, inertia }));
     }
-    mass_properties(b)
-}
-
-/// Unit-density [`MassProperties`] of the body's welded display mesh at standard quality.
-/// Returns `None` when that mesh does not close.
-pub fn mass_properties(b: &solidcraft_kernel::Body) -> Result<Option<MassProperties>> {
-    let m = display_mesh_at(b, MeshQuality::Standard)?;
+    if !b.is_mesh() {
+        return Err(IoError::Invalid("mass properties: the kernel gave no exact integral for this body".into()));
+    }
+    let m = b.mesh(&solidcraft_kernel::MeshTolerance::chord(MeshQuality::Standard.chord(b.size())))?;
     let (positions, triangles) = weld(&m.positions, &m.triangles, weld_eps(b));
     Ok(Mesh { positions, triangles, ..Mesh::default() }.mass_properties())
 }

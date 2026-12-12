@@ -54,7 +54,7 @@ const CREASE: f64 = 1e-9;
 /// real edge between two surfaces, kept pickable and apart even where a coarse fit takes its
 /// faces for one surface ([`crate::topo::seam_flags`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Join {
+pub(crate) struct Join {
     /// G2 proved within [`ANGLE`] and [`BEND`].
     smooth: bool,
     /// G1 refuted: the normals differ by more than [`ANGLE`] somewhere, certified.
@@ -89,14 +89,49 @@ pub(crate) fn tangent_joins(body: &Body, mesh: &Mesh) -> Vec<bool> {
 /// How the faces either side of edge `e` meet, as scx proves it (`scx_bodyq::join`, PF2663):
 /// refutation first, so a crease reads its stations and stops, and only G0 to G2 are proved.
 /// Its flags are `scx_bodyq::continuity`'s (the same on all 321 edges of the PF2663 corpus) at
-/// a fraction of the cost: no rate past G2 is read.
-fn join(brep: &Brep, e: EdgeId, length: f64, budget: &mut scx_num::budget::Budget, stop: &scx_num::budget::Stop) -> Join {
+/// a fraction of the cost: no rate past G2 is read. The curvature tolerance is over the edge's
+/// exact length (`scx_mass::edge_length`), never a mesh's polyline, so that every mesh of the
+/// body reads the same verdict (behaviour decision 24); an edge that can't be measured is
+/// given no verdict.
+fn join(brep: &Brep, e: EdgeId, budget: &mut scx_num::budget::Budget, stop: &scx_num::budget::Stop) -> Join {
+    let Some(edge) = brep.edge(e) else { return Join::default() };
+    let Some(length) = scx_mass::RelAccuracy::new(1e-9)
+        .ok()
+        .and_then(|acc| scx_mass::edge_length(edge, acc, budget, stop).ok())
+        .map(|l| l.value)
+        .filter(|l| l.is_finite() && *l > 0.)
+    else {
+        return Join::default();
+    };
     let tol = JoinTolerances { gap: brep.resolution().zone(), angle: ANGLE, curvature: BEND / length };
     let Ok(j) = scx_bodyq::join(brep, e, &tol, budget, stop) else { return Join::default() };
     // A crease is any angle past what the evaluation can account for, however small: G1
     // refuted at [`ANGLE`], or a station's certified angle bracket wholly above [`CREASE`]
     // (a witness, as a refutation is). Below `ANGLE` it is smooth to the eye and a crease both.
     Join { smooth: j.smooth(), crease: j.crease(CREASE), tangent: j.tangent() }
+}
+
+/// Every edge's [`join`], in the body's edge order: proved once for the body and kept with it,
+/// so that its reference mesh, its display plan's mesh and its sampled display share one
+/// proof. A run stopped part way is not kept (the next mesh proves them again); `None` then.
+fn joins(held: &crate::scx::ScxBody) -> Option<std::sync::Arc<[Join]>> {
+    if let Some(kept) = held.joins.get() {
+        return Some(kept.clone());
+    }
+    let (brep, ids) = (held.brep(), held.ids());
+    let stop = crate::scx::call_stop();
+    let mut budget = scx_num::budget::Budget::new(WORK);
+    let mut found = Vec::with_capacity(ids.edges.len());
+    for &id in &ids.edges {
+        if stop.is_set() {
+            return None;
+        }
+        found.push(join(brep, id, &mut budget, &stop));
+    }
+    if stop.is_set() {
+        return None;
+    }
+    Some(held.joins.get_or_init(|| found.into()).clone())
 }
 
 /// Does the mesh's edge `e` bound the faces the body's edge `e` is used by? A mesh that says
@@ -118,8 +153,7 @@ fn classify(body: &Body, mesh: &Mesh) -> Flags {
     if ids.faces.len() > MAX_FACES || mesh.edges.len() > MAX_EDGES {
         return Flags::default();
     }
-    let stop = crate::scx::call_stop();
-    let mut budget = scx_num::budget::Budget::new(WORK);
+    let Some(proved) = joins(held) else { return Flags::default() };
     let mut smooth = vec![false; mesh.edges.len()];
     let mut sharp = vec![false; mesh.edges.len()];
     let mut tangent_joins = vec![false; mesh.edges.len()];
@@ -127,19 +161,13 @@ fn classify(body: &Body, mesh: &Mesh) -> Flags {
     let mut joins: Vec<usize> = Vec::new();
     // The mesh's edges are the body's, in its id order.
     for (current, line) in mesh.edges.iter().enumerate().take(ids.edges.len()) {
-        if stop.is_set() {
-            break;
-        }
-        let Some(&id) = ids.edges.get(current) else { break };
         let flag = if crate::heal::on_split_line(line, body.split_keep()) {
             sharp.get_mut(current)
         } else if !same_faces(brep, ids, mesh, current) {
             None
         } else {
             joins.push(current);
-            let length: f64 = line.windows(2).map(|w| if let [a, b] = w { a.dist(*b) } else { 0. }).sum();
-            let Join { smooth: g2, crease, tangent } =
-                if length > 0. && length.is_finite() { join(brep, id, length, &mut budget, &stop) } else { Join::default() };
+            let Join { smooth: g2, crease, tangent } = proved.get(current).copied().unwrap_or_default();
             if let (true, Some(flag)) = (g2, smooth.get_mut(current)) {
                 *flag = true;
             }
@@ -454,6 +482,37 @@ mod tests {
             let miter = (corner(a) && (b.z - 10.).abs() < 1e-6) || (corner(b) && (a.z - 10.).abs() < 1e-6);
             assert!(!mesh.smooth_edges[i] && mesh.shaded_edge_visible(i) && mesh.edge_pickable(i), "edge {i} {a:?}..{b:?} is drawn");
             assert_eq!(mesh.sharp_edges[i], bottom || square_upright || miter, "edge {i} {a:?}..{b:?}: only the box's edges are creases");
+        }
+    }
+
+    /// A body's join verdicts are proved once and read by each of its meshes (behaviour decision
+    /// 24): over the edge's exact length, so whichever mesh is made first, a coarse or a fine
+    /// one, the sampled display's or the reference, every mesh's flags are the same.
+    #[test]
+    fn edge_flags_are_the_same_whichever_mesh_is_made_first() {
+        let coarse = crate::MeshTolerance::chord(0.5);
+        let fine = crate::MeshTolerance::chord(0.02);
+        let flags = |m: &Mesh| (m.smooth_edges.clone(), m.sharp_edges.clone());
+        let makers: [fn() -> Body; 2] = [
+            || ring(64),
+            || {
+                let block = crate::box_solid(Vec3::ZERO, Vec3::new(20., 20., 10.)).unwrap();
+                let picks = [Vec3::new(10., 0., 10.), Vec3::new(20., 10., 10.), Vec3::new(20., 20., 5.)];
+                crate::fillet(&block, &picks, 3.).unwrap()
+            },
+        ];
+        for make in makers {
+            let (first, second) = (make(), make());
+            assert!(first.scx_held().unwrap().joins.get().is_none(), "nothing proved before a mesh");
+            let sampled_first = first.sampled_display(&coarse).unwrap();
+            assert!(first.scx_held().unwrap().joins.get().is_some(), "proved with the first mesh, kept with the body");
+            let fine_after = first.mesh(&fine).unwrap();
+            let fine_first = second.mesh(&fine).unwrap();
+            let sampled_after = second.sampled_display(&coarse).unwrap();
+            assert_eq!(flags(&fine_after), flags(&fine_first));
+            assert_eq!(flags(sampled_first.drawing_mesh()), flags(sampled_after.drawing_mesh()));
+            assert_eq!(flags(sampled_first.drawing_mesh()), flags(&fine_first), "the edges are the body's whatever the mesh");
+            assert!(fine_first.smooth_edges.iter().chain(&fine_first.sharp_edges).any(|f| *f), "some edge is flagged");
         }
     }
 

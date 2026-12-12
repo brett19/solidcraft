@@ -8,11 +8,28 @@ use solidcraft_engine::doc::{Document, Model, ModelBody};
 
 use crate::ui_kit::StatusTip;
 
-/// What a body's row says about the flaws its import or partial repair noted in the part.
-/// `None` when none remain.
+/// What a body's row says about the flaws its import or partial repair noted in the part, and
+/// the faces its display leaves out (scx PF2907: a display plan can come back with faces it
+/// could not mesh, drawn as holes). `None` when neither has anything to say.
 pub(crate) fn body_tip(model: &Model, body: &ModelBody) -> Option<StatusTip> {
     let issues = import_defects::body_issues(model, body);
-    (!issues.is_empty()).then(|| tip(&body.name, tr!("browser.defect_body").to_string(), &issues))
+    let holes = body.display_holes();
+    if issues.is_empty() && holes.is_empty() {
+        return None;
+    }
+    let warning = if issues.is_empty() { tr!("browser.display_holes") } else { tr!("browser.defect_body") };
+    let mut tip = tip(&body.name, warning.to_string(), &issues);
+    with_holes(&mut tip, &holes);
+    Some(tip)
+}
+
+/// `tip` with a line for each face the body's display leaves out, after the import's notes,
+/// each as the kernel words it (as the import's notes are).
+fn with_holes(tip: &mut StatusTip, holes: &[String]) {
+    for hole in holes {
+        tip.tail.push('\n');
+        tip.tail.push_str(hole);
+    }
 }
 
 /// What each component's row says about the parts of it its import could not bring in, by
@@ -44,6 +61,29 @@ fn tip(head: &str, warning: String, issues: &[&ImportIssue]) -> StatusTip {
 mod tests {
     use super::*;
     use solidcraft_engine::doc::kernel::IssueKind;
+
+    /// A body whose display plan left a face out says so on its row, naming the face, as an
+    /// import's flaw does (scx PF2907). The plan is scx's, returned with its last face refused.
+    #[test]
+    fn a_body_drawn_with_a_face_left_out_says_so_on_its_row() {
+        use solidcraft_engine::doc::{FeatureKind, Operation, point_expr};
+        let mut doc = Document::new("Block");
+        let corner = point_expr(solidcraft_values::Vec3::ZERO);
+        let kind = FeatureKind::Box { corner, length: "2".into(), width: "3".into(), height: "4".into(), operation: Operation::NewBody, centred: false, turn: None };
+        doc.add_feature(kind, None).expect("a box feature is added");
+        let mut model = Model::default();
+        model.evaluate(&doc);
+        let body = model.state().bodies[0].clone();
+        assert!(body_tip(&model, &body).is_none(), "a whole body says nothing");
+        let tolerance = solidcraft_engine::doc::kernel::display_tolerance(body.body.size());
+        let drawn = solidcraft_engine::doc::kernel::with_last_display_face_refused_for_test(|| body.body.mesh(&tolerance));
+        let last = body.body.face_count() - 1;
+        assert!(drawn.is_ok_and(|m| !m.tri_face.contains(&(last as u32))), "the refused face is not drawn");
+        let tip = body_tip(&model, &body).expect("a body drawn with a hole says so");
+        assert_eq!(tip.head, body.name);
+        assert_eq!(tip.warning.as_deref(), Some(&*tr!("browser.display_holes")));
+        assert!(tip.tail.contains(&format!("face {last}: no triangles (")), "{}", tip.tail);
+    }
 
     #[test]
     fn a_tip_names_the_row_then_says_what_the_import_found() {

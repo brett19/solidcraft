@@ -141,13 +141,22 @@ pub(crate) fn finest_chord(chord: f64, resolution: scx_num::units::Resolution) -
 }
 
 /// `body`'s display plan at `t` (`scx_tess::display_plan`): every face it meshes. A face or
-/// edge it leaves out is a hole in the display; each is logged as a warning ([`display_notes`]).
+/// edge it leaves out is a hole in the display; each is logged as a warning ([`display_notes`]),
+/// and each face is kept with the body for the UI to show ([`note_display_holes`]).
 pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::TessPlan> {
+    display_plan_with(body, t, scx_num::cert::Proofs::Prove).map(|(plan, _)| plan)
+}
+
+/// [`display_plan`] under `proofs`, with how many faces' chord proofs it deferred: none under
+/// `Proofs::Prove`. Under `Proofs::Defer` (PF2835) the NURBS and procedural faces are held by the
+/// sag measured at sample points: such a plan is only drawn ([`crate::SampledDisplay`]).
+pub(crate) fn display_plan_with(body: &Body, t: &MeshTolerance, proofs: scx_num::cert::Proofs) -> Result<(scx_tess::TessPlan, usize)> {
     let brep = body.scx()?;
     let spec = spec(body, brep, t)?;
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(TESS_WORK);
-    let (plan, stats) = scx_tess::display_plan(brep, &spec, scx_num::cert::Proofs::Prove, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
+    let (plan, stats) = scx_tess::display_plan(brep, &spec, proofs, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
+    let plan = refused_for_test(plan);
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
     }
@@ -158,7 +167,82 @@ pub(crate) fn display_plan(body: &Body, t: &MeshTolerance) -> Result<scx_tess::T
     for note in display_notes(body, &plan, &plan.unmeshed, &stats.unsampled_edges) {
         log::warn!("display mesh: {note}");
     }
-    Ok(plan)
+    note_display_holes(body, &plan, proofs);
+    Ok((plan, stats.deferred_sag.len()))
+}
+
+/// The faces a body's display plans left out (scx PF2907: a plan can be returned with faces in
+/// `unmeshed`), a line each ([`display_notes`]), so the UI can say the body is drawn with holes
+/// ([`crate::Body::display_holes`]). The sampled plans' and the proved plans' are kept apart: the
+/// sampled display is drawn only until the proved one replaces it (behaviour decision 20), so
+/// once a proved plan is made its holes are the ones drawn.
+#[derive(Debug, Default)]
+pub(crate) struct DisplayHoles {
+    /// Each face a sampled (`Proofs::Defer`) plan left out, in the order found.
+    sampled: Vec<String>,
+    /// Each face a proved plan left out, in the order found; `None` until one is made.
+    proved: Option<Vec<String>>,
+}
+
+impl DisplayHoles {
+    /// The holes of what is drawn: the proved plans' once one is made, else the sampled ones'.
+    pub(crate) fn drawn(&self) -> Vec<String> {
+        self.proved.as_ref().unwrap_or(&self.sampled).clone()
+    }
+}
+
+/// Keeps with `body` a line for each face `plan`, a display plan of it made under `proofs`, has
+/// no triangles for ([`DisplayHoles`]). A face noted once stays noted (a plan at another
+/// tolerance may mesh it, but the one drawn may be either).
+pub(crate) fn note_display_holes(body: &Body, plan: &scx_tess::TessPlan, proofs: scx_num::cert::Proofs) {
+    let holes = display_notes(body, plan, &plan.unmeshed, &[]);
+    let proved = matches!(proofs, scx_num::cert::Proofs::Prove);
+    if holes.is_empty() && !proved {
+        return;
+    }
+    let Ok(held) = body.scx_held() else { return };
+    let Ok(mut kept) = held.display_holes.lock() else { return };
+    let kept = &mut *kept;
+    let list = if proved { kept.proved.get_or_insert_with(Vec::new) } else { &mut kept.sampled };
+    for hole in holes {
+        if !list.contains(&hole) {
+            list.push(hole);
+        }
+    }
+}
+
+thread_local! {
+    /// Set by [`with_last_display_face_refused_for_test`].
+    static REFUSE_LAST_FACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` on the current thread with every display plan made in it returned as scx returns a
+/// plan with a face it could not mesh (scx PF2907): the plan's last meshed face moved from its
+/// faces to its unmeshed ones, with no triangles. For tests of what a holed display does.
+#[doc(hidden)]
+pub fn with_last_display_face_refused_for_test<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REFUSE_LAST_FACE.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(REFUSE_LAST_FACE.with(|slot| slot.replace(true)));
+    f()
+}
+
+/// `plan` with its last meshed face refused, under [`with_last_display_face_refused_for_test`].
+/// The last face's triangles are the plan mesh's last, so the faces before it still index
+/// their own normals.
+fn refused_for_test(mut plan: scx_tess::TessPlan) -> scx_tess::TessPlan {
+    if REFUSE_LAST_FACE.with(std::cell::Cell::get)
+        && let Some(last) = plan.faces.pop()
+    {
+        let reason = scx_tess::TessError::Defect(scx_tess::TessDefect::Triangulation { face: last.face });
+        plan.unmeshed.push(scx_tess::RefusedFace { face: last.face, reason });
+        plan.unmeshed.sort_unstable_by_key(|r| r.face);
+    }
+    plan
 }
 
 /// A line for each hole in `plan`, a plan of `body`: each live face with no triangles and each

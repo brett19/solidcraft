@@ -88,7 +88,7 @@ const USAGE_TEXTCONV: &str = "  solidcraft-cli textconv <design.sc|design.json|d
 /// `export-snapshot`'s lines in the usage.
 const USAGE_EXPORT_SNAPSHOT: &str = "  solidcraft-cli export-snapshot <design.sc> --out snapshot.json [--param NAME=VALUE]... [--tolerance MM | --relative-tolerance SHARE] [--body NAME]... [--suppress ID]... [--edits edits.json] [--record]\n      (the design evaluated at the parameter values given, as the exchange snapshot analysis tools read: parameters, materials,\n       a welded mesh per body with named, typed faces, edges and corners, and the feature timeline; docs/formats/exchange-snapshot.md.\n       --suppress F<ID> rebuilds without that feature; --edits applies a JSON array of edits (suppress, partition, split_face) after it. VALUE is a number in the parameter's\n       own unit or an expression (`3 cm`, `width / 2`); --tolerance is the chord tolerance in mm, --relative-tolerance a share\n       of each body's size (default 2e-4); --body keeps only the bodies named; --record adds each body's exact B-rep; the JSON is the same bytes for the same input)\n";
 /// `bench-open`'s lines in the usage.
-const USAGE_BENCH_OPEN: &str = "  solidcraft-cli bench-open <design.sc | part.step> [--parse-only] [--save OUT.sc] [--display LEVEL [--edit NAME EXPR]] [--ops script.json] [--profile] [--profile-out trace.json]\n      (--profile and --profile-out as for run)\n      (--ops: after opening, run each command of the script and undo it, timing the command, the\n       evaluations it caused and the view it leaves: placing and meshing what changed)\n";
+const USAGE_BENCH_OPEN: &str = "  solidcraft-cli bench-open <design.sc | part.step> [--parse-only] [--save OUT.sc] [--display LEVEL [--edit NAME EXPR]] [--ops script.json] [--sampled] [--profile] [--profile-out trace.json]\n      (--profile and --profile-out as for run)\n      (--sampled: first time the sampled display meshes a viewport draws first, then the proved)\n      (--ops: after opening, run each command of the script and undo it, timing the command, the\n       evaluations it caused and the view it leaves: placing and meshing what changed)\n";
 /// `bench-agent`'s lines in the usage.
 const USAGE_BENCH_AGENT: &str = "  solidcraft-cli bench-agent [--scale F] [--save design.sc] [--script-out script.json]\n";
 /// `bench-assistant`'s lines in the usage.
@@ -2381,6 +2381,34 @@ pub(crate) fn cmd_bench_open(args: &[String]) -> Result<(), String> {
     let t = std::time::Instant::now();
     let st = s.world_state().map_err(|e| e.to_string())?;
     let place_ms = t.elapsed().as_secs_f64() * 1000.0;
+    // `--sampled`: first the sampled display meshes the viewport draws a design it opened from
+    // until each body's proved mesh is made (behaviour decision 20), as its background mesher
+    // makes them: the time to the first picture of every body (a body whose proved mesh evaluating
+    // made is drawn with it at once). The `mesh` step after is then the
+    // upgrade to the proved meshes (without the placing, which it times otherwise).
+    let t = if args.iter().any(|a| a == "--sampled") {
+        let t = std::time::Instant::now();
+        let q = solidcraft_engine::doc::display_quality::current();
+        let made = std::sync::atomic::AtomicUsize::new(0);
+        let triangles = std::sync::atomic::AtomicUsize::new(0);
+        solidcraft_engine::kernel::for_each_on_threads(&st.bodies, 16, |b| {
+            // A body whose proved mesh is made already is drawn with it, as the app does.
+            if b.proved_display_made(q, false) {
+                return;
+            }
+            if let Some(s) = b.sampled_display_at(q) {
+                made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                triangles.fetch_add(s.drawing_mesh().triangles.len(), std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        println!(
+            "{}",
+            json!({"step": "sampled", "ms": t.elapsed().as_secs_f64() * 1000.0, "bodies": st.bodies.len(), "sampled": made.into_inner(), "triangles": triangles.into_inner()})
+        );
+        std::time::Instant::now()
+    } else {
+        t
+    };
     // As the desktop app prepares a design it opened.
     st.warm_meshes(|| true);
     let triangles: usize = st.bodies.iter().map(|b| b.mesh().triangles.len()).sum();

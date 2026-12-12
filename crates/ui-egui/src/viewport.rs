@@ -1358,8 +1358,20 @@ fn scene_key_base(app: &SolveApp) -> u64 {
     // model. The document identity catches edits, including appearance-only ones (whose world
     // state may be the same Arc).
     let doc = std::sync::Arc::as_ptr(preview_doc.as_ref().unwrap_or(&app.session.doc)) as usize;
-    let world = crate::open_meshing::shown_world(app);
-    scene_key_for(app, doc, std::sync::Arc::as_ptr(&world) as usize, base_scene_key(app, &world))
+    // The world the model scene draws, and which of its bodies are drawn sampled.
+    let world = crate::open_meshing::drawn_world(app);
+    let base = base_scene_key(app, &world);
+    // While a design is meshed, the bodies drawn from their sampled display too: a swap builds
+    // the scene again. Otherwise the key is the view's alone (a rename re-keys it from that).
+    let view = match crate::open_meshing::drawn_key(app) {
+        (0, 0) => base,
+        drawn => {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (base, drawn).hash(&mut h);
+            h.finish()
+        }
+    };
+    scene_key_for(app, doc, std::sync::Arc::as_ptr(&world) as usize, view)
 }
 
 fn scene_key_for(app: &SolveApp, doc: usize, world: usize, view: u64) -> u64 {
@@ -2110,6 +2122,19 @@ const SS_SETTLE: f64 = 0.25;
 /// or polygon (#1630); a shorter drag is a click that moved on the way (#2448).
 const DRAW_DRAG_MIN: f32 = 24.0;
 
+/// The sampled display `b` is drawn from (behaviour decision 20; [`crate::open_meshing`]): while
+/// its proved display is made in the background, and for good when it defers no face's proof
+/// (unless the view has it drawn finer, [`refined`]). For drawing only, never for a pick.
+fn sampled_drawing(app: &SolveApp, b: &solidcraft_engine::doc::ModelBody) -> Option<solidcraft_engine::kernel::SampledDisplay> {
+    if let Some(stage) = crate::open_meshing::sampled_stage(app, b) {
+        return Some(stage);
+    }
+    if refined(app, b).is_some() {
+        return None;
+    }
+    b.sampled_display_made(crate::prefs::drawn_quality(app)).filter(|s| s.deferred_faces() == 0)
+}
+
 /// The display plan the model scene draws `b` from on the GPU, or `None` when its faces are built
 /// here from the reference mesh. Opaque shaded bodies (`opaque`: not faded, and no see-through
 /// body or face) are drawn from their plans where the device evaluates them; faded and
@@ -2127,6 +2152,11 @@ fn drawn_plan(
     opaque: bool,
 ) -> Option<std::sync::Arc<scx_tess_model::TessPlan>> {
     let shaded = app.ui.visual_style != 2;
+    // Drawn from its sampled display's plan (behaviour decision 20).
+    if let Some(sampled) = sampled_drawing(app, b) {
+        let plan = sampled.drawing_plan();
+        return (shaded && opaque && app.viewport.gpu.is_some_and(|g| g.tess) && plan_fits(b, plan)).then(|| plan.clone());
+    }
     (shaded && opaque && app.viewport.gpu.is_some_and(|g| g.tess))
         .then(|| match refined(app, b) {
             Some((plan, _)) => Some(plan),
@@ -2236,6 +2266,10 @@ fn shown_mesh(
     if let Some(map) = thickness_of(app, b) {
         return map.mesh.clone();
     }
+    // Drawn from its sampled display (behaviour decision 20): the plan's own triangles.
+    if let Some(sampled) = sampled_drawing(app, b) {
+        return sampled.drawing_mesh().clone();
+    }
     if let Some((_, mesh)) = refined(app, b) {
         // Refined: faces drawn from the refined plan on the GPU or built from its mesh here.
         return mesh;
@@ -2255,6 +2289,10 @@ fn shown_mesh(
 /// quality (finer or coarser faces and edges alike), falling back to the reference mesh when the
 /// body has no plan.
 fn drawn_mesh(app: &SolveApp, b: &solidcraft_engine::doc::ModelBody) -> std::sync::Arc<solidcraft_engine::geom::Mesh> {
+    // Drawn from its sampled display (behaviour decision 20).
+    if let Some(sampled) = sampled_drawing(app, b) {
+        return sampled.drawing_mesh().clone();
+    }
     if crate::render_workspace::active(app) {
         return b.mesh();
     }
@@ -3612,6 +3650,9 @@ fn shared_mesh(
     b: &solidcraft_engine::doc::ModelBody,
 ) -> Option<(std::sync::Arc<solidcraft_engine::geom::Mesh>, solidcraft_engine::doc::Mat)> {
     use solidcraft_engine::doc::display_quality::DisplayQuality;
+    if let Some(sampled) = sampled_drawing(app, b) {
+        return Some((sampled.drawing_mesh().clone(), solidcraft_engine::doc::IDENTITY));
+    }
     if refined(app, b).is_some() {
         return None;
     }
@@ -3910,8 +3951,9 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
 /// bodies' edges are simplified rebuilds just the blocks those bodies are in
 /// ([`patch_edge_steps`]).
 fn build_scene_published(app: &SolveApp) -> (GpuScene, PublishedBlocks) {
-    // Bodies where their occurrences place them.
-    let st = crate::open_meshing::shown_world(app);
+    // Bodies where their occurrences place them: while a design is meshed, those drawn from their
+    // sampled display mesh too ([`crate::open_meshing::drawn_world`]).
+    let st = crate::open_meshing::drawn_world(app);
     // The blocks the last scene built, reused when their bodies come back as they were.
     let mut kept = app.viewport.blocks.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
     let (mut sc, made, draws) = body_scene(app, &st, |_| true, true, &mut kept);
@@ -3920,6 +3962,8 @@ fn build_scene_published(app: &SolveApp) -> (GpuScene, PublishedBlocks) {
     if let Ok(mut b) = app.viewport.blocks.lock() {
         *b = made;
     }
+    // The ground and the section read the proved meshes: only the bodies shown with theirs.
+    let st = crate::open_meshing::shown_world(app);
     sc.ground_ao = ground_ao(app, ground_bounds(app, &st));
     section_outlines(&mut sc, app, &st);
     continuity_seams(&mut sc, app);
@@ -4119,6 +4163,10 @@ fn thin_edges(
             .bodies
             .iter()
             .map(|body| {
+                // A body drawn from its sampled display mesh: that mesh's box, where it stands.
+                if let Some(sampled) = sampled_drawing(app, body) {
+                    return (body.name.clone(), solidcraft_engine::render::view_bounds(&sampled.drawing_mesh().bounds()), Mat4::IDENTITY);
+                }
                 let support_frame = body.support_frame();
                 if support_frame == solidcraft_engine::doc::IDENTITY && body.placed_definition().is_none() {
                     return (body.name.clone(), solidcraft_engine::render::view_bounds(&body.mesh_bounds()), Mat4::IDENTITY);
@@ -9384,6 +9432,10 @@ fn wireframe_highlight_plan(
 ) -> Option<std::sync::Arc<scx_tess_model::TessPlan>> {
     if app.ui.visual_style != 2 || crate::render_workspace::active(app) || app.preview.effective_replaced().contains(&b.name) {
         return None;
+    }
+    if let Some(sampled) = sampled_drawing(app, b) {
+        let plan = sampled.drawing_plan();
+        return (app.viewport.gpu.is_some_and(|g| g.tess) && plan_fits(b, plan)).then(|| plan.clone());
     }
     app.viewport
         .gpu

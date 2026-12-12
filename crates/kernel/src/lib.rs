@@ -134,11 +134,13 @@ mod split_cone_tests;
 #[cfg(test)]
 mod split_curves3d_tests;
 pub use memory::{available_memory_bytes, with_available_memory_for_test};
+pub use mesh_cache::with_last_display_face_refused_for_test;
 pub use par::KERNEL_STACK;
 pub use par::for_each_on_threads;
 pub use par::kernel_thread;
 pub use par::map_on_threads;
 pub use par::map_with_local_pools;
+pub use sampled_display::SampledDisplay;
 #[cfg(test)]
 mod display_plan_tests;
 mod foot_blend;
@@ -161,6 +163,7 @@ pub mod record;
 mod repair;
 pub mod result_versions;
 pub mod route;
+mod sampled_display;
 #[cfg(test)]
 mod seam_faces_tests;
 pub mod services;
