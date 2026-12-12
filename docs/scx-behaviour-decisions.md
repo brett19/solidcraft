@@ -66,6 +66,14 @@ Each entry says:
 - **Decided:** Brett, 2026-12-11, via scx (relayed with gate 756).
 - **Status:** scx PF2782 and PF3114 in progress. SolidCraft maps PickNotHonoured to a feature notice once PF3114 lands.
 
+### 32. Geometry thinner than the document resolution does not exist
+- **Rule:** anything thinner than the resolution is absent, everywhere. scx's `ThinnerThanResolution` refusal goes away (PF3173, every site).
+- **Effects:**
+  - An Intersect whose common part is thinner than the resolution returns an empty body with a warning, as the pin's "no body" did. Overlap checks such as `pair_intersects` work unchanged.
+  - Earlier refusals by name for sub-resolution cases are superseded: the 9-turn thread foot (PF2954) and decision 17's "no whole lump removed" limit (b), as far as sub-resolution lumps go. Those cases now build without the sub-resolution part.
+- **Decided:** Brett, 2026-12-12, via scx.
+- **Status:** scx PF3173 is building. At the next gate bump, update the tests that expect ThinnerThanResolution, deriving each from this rule.
+
 ## Checking and certainty
 
 ### 7. Check scope: per-feature checks are cheaper, and the full check warns at save and export
