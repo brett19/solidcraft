@@ -851,6 +851,7 @@ pub const SCX_BASE: &[&str] = &[
     "scx-interchange",
     "scx-cadir-model",
     "scx-tess-model",
+    "scx-forms-model",
 ];
 
 /// The scx adapter: the one package that may depend on any scx crate (its tests and benches are

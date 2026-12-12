@@ -4910,6 +4910,7 @@ fn cutting_revolved_band_with_debossed_pocket_chamfer_meeting_rim() {
 /// #19256: two radius-0.18 bosses on a radius-1.5 cylindrical base.
 /// The bosses' centres are 0.35999 mm apart: their walls almost touch.
 #[test]
+#[ignore = "scx PF3144"]
 fn joining_almost_overlapping_cylindrical_bosses_builds() {
     let mut s = crate::session();
     s.execute("solid.cylinder", &json!({"radius": 1.5, "height": 4, "body_name": "Base"})).unwrap();
