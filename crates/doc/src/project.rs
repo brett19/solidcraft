@@ -6037,6 +6037,29 @@ fn fit_chain_with_arcs(raw: &[Vec2], loose: Option<f64>, out: &mut Vec<LinkGeom>
             }
             return;
         }
+        if closed && corners.is_empty() {
+            // A smooth loop has no corner to start at, and where its points start (where the
+            // mesh's section happened to begin) may be inside a round, which the fit would
+            // then give as two arcs. Started again at a joint of the first fit, the loop's
+            // pieces are each whole.
+            let mut first = Vec::new();
+            fit_piece(&p, tol, exact, preserve_arcs, &mut first);
+            let joint = first.first().and_then(|g| match g {
+                LinkGeom::Line(_, b) | LinkGeom::Arc { b, .. } => Some(*b),
+                _ => None,
+            });
+            let from = |i: usize, j: Vec2| p.get(i).map_or(f64::INFINITY, |q| q.dist(j));
+            let at = joint.and_then(|j| (1..n - 1).min_by(|i, k| from(*i, j).total_cmp(&from(*k, j))));
+            match at {
+                Some(at) if first.len() > 1 => {
+                    let mut q: Vec<Vec2> = p.get(at..n - 1).unwrap_or_default().to_vec();
+                    q.extend_from_slice(p.get(..=at).unwrap_or_default());
+                    fit_piece(&q, tol, exact, preserve_arcs, out);
+                }
+                _ => out.extend(first),
+            }
+            return;
+        }
         let mut start = 0;
         for c in corners.into_iter().filter(|c| *c > 0 && *c < n - 1).chain([n - 1]) {
             cut(start, c, out);
