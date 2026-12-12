@@ -265,15 +265,28 @@ mod tests {
         assert!(same.body.same(&mb.body) && note.is_empty(), "{note}");
     }
 
+    /// Test change (scx PF3139, gate 760): a 12 mm wall in this form was refused as folding
+    /// (`WallFolds`) after a fit that ran past 300 s. scx now proves, before the fit, that the
+    /// offset's continuation turns back, and refuses the wall as too thick for the room inside
+    /// the body, naming the largest that fits. What the test proves is unchanged: the feature's
+    /// refusal says which fit of the form it was, ends with the kernel's words and keeps their
+    /// code. The room named is below the 12 mm asked. (A wall just under it does not build at gate
+    /// 764, so the room is not taken as a wall that fits: reported to scx.)
     #[test]
-    #[ignore = "scx PF3139"]
     fn a_wall_that_folds_says_which_fit_of_the_form_it_was_and_keeps_its_code() {
         for (then, which) in [(Vec::new(), AGAIN), (vec![scaled()], "could not be fitted again for this")] {
             let (mut document, mb) = evaluated(cage("box", [40.0; 3], [1; 3]), then);
             let offset = offset(&document, &mb, &[]).0.body;
             let refused = kernel::shell(&offset, &[], 12.0).unwrap_err();
             let code = kernel::failure::code_for(&refused);
-            assert!(matches!(refused, kernel::KernelError::WallFolds { .. }) && code.is_some(), "{refused:?} {code:?}");
+            let room = refused
+                .to_string()
+                .split_once("the largest wall that fits is ")
+                .and_then(|(_, rest)| rest.split_once(" mm"))
+                .and_then(|(n, _)| n.parse::<f64>().ok());
+            assert!(matches!(refused, kernel::KernelError::Invalid(_)) && code.is_some(), "{refused:?} {code:?}");
+            let room = room.unwrap_or_else(|| panic!("no room named: {refused}"));
+            assert!(room > 0.0 && room < 12.0, "{room}");
             let shell = FeatureKind::Shell {
                 faces: Vec::new(),
                 thickness: "12 mm".into(),
