@@ -889,7 +889,28 @@ fn a_corner_where_two_half_circles_meet_at_both_ends_reads_the_end_picked() {
         let mut s = Session::default();
         let ins = run(&mut s, "file.insert_step", json!({"path": step.to_string_lossy()}));
         let import = ins["feature"].as_u64().unwrap();
-        s.model.result(import).and_then(|r| r.import_report.clone()).unwrap().settled().unwrap();
+        // Test change (the check ends sooner since exact face naming): the import's check is
+        // waited for and must settle clean. While it runs, the import's result holds its report,
+        // and `settled` waits for it and is `None` only if a token stopped it. Once
+        // `Model::settle_import_checks` has taken an ended run, a run that found nothing leaves
+        // the import no report and no warning, and a stopped one marks the import stale for a new
+        // check: so no report, no warning, not stale and no check pending or running is a check
+        // that ran and found nothing.
+        let result = s.model.result(import).unwrap();
+        match result.import_report.clone() {
+            Some(report) => assert!(report.settled().is_some(), "{which}: the import's check was stopped"),
+            None => assert!(
+                result.error.is_none()
+                    && result.warning.is_none()
+                    && !result.stale
+                    && !s.model.checking_imports()
+                    && !s.model.has_pending_import_checks(),
+                "{which}: no report, but the import's check did not settle clean: {:?} {:?} stale {}",
+                result.error,
+                result.warning,
+                result.stale
+            ),
+        }
         let _ = std::fs::remove_dir_all(&dir);
         let (mut s, view) = drawn_from_the_front(s);
         let set = add(&mut s, view, json!({"ordinate": {"origin": [0, 0, 20], "targets": [[25, 20, 20], [35, 20, 20]], "direction": "horizontal"}}));
