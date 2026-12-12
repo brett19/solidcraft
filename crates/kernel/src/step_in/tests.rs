@@ -1443,21 +1443,22 @@ fn planar_lens(len: f64, width: f64) -> String {
 }
 
 #[test]
-fn a_lone_sliver_planar_face_is_refused_by_name() {
+fn a_lone_sliver_planar_face_is_kept_whole() {
     // A lens 0.77 mm long and 1e-5 mm wide (#12757: such a face on an imported part). Before
-    // the port to scx the old kernel refused it too ("Bad Surf Coincidence at Seam: Open surface
-    // has partially coincident boundaries").
-    // Test change: the face alone was expected to pass the check. Its two edges are at most
-    // 1e-5 mm apart (scx's bracket 9.998e-6..1.06e-5), inside the document's 2e-5 mm
-    // coincidence, so at that resolution they are one edge and the face has no area the model
-    // can resolve: heal keeps it and the check names it (scx PF2031, 59ee43c5b). A lens inside a
-    // body is dropped on import instead (`LensDropped`).
+    // the port to scx the old kernel refused it ("Bad Surf Coincidence at Seam: Open surface
+    // has partially coincident boundaries"), and scx named it EdgesWithinCoincidence (PF2031).
+    // Test change (decision 17, scx's triage of merge item 22): its two edges are within the
+    // document's coincidence of each other all along, so the face is thinner than the
+    // resolution at every point; but it is the whole of its body, and decision 17's limit
+    // (b) removes no whole lump, shell or body. So the lens is kept as the file gives it: one
+    // sheet of one face, which the check passes (nothing in it is a defect at the
+    // resolution, only thin). A lens inside a body is still dropped on import (`LensDropped`).
     crate::test_repro::write_file("step_planar_lens_sliver", "lens.step", &planar_lens(0.77, 1e-5));
-    let refused = match step_import(&planar_lens(0.77, 1e-5)) {
-        Err(e) => e.to_string(),
-        Ok(imp) => imp.bodies.iter().find_map(|b| crate::validation::check_kept(&b.body).err()).map(|e| e.to_string()).unwrap_or_default(),
-    };
-    assert!(refused.contains("EdgesWithinCoincidence"), "{refused}");
+    let imp = step_import(&planar_lens(0.77, 1e-5)).unwrap();
+    assert_eq!(imp.bodies.len(), 1);
+    let body = &imp.bodies[0].body;
+    assert_eq!(body.face_count(), 1);
+    assert!(crate::validation::check_kept(body).is_ok(), "{:?}", crate::validation::check_kept(body).err());
 }
 
 /// A 20 × 30 × 10 mm block (in mm) whose 12 edges are straight cubic Béziers with the knots
