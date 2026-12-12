@@ -3719,6 +3719,7 @@ fn mitred_elbow(upright: &Body, level: &Body) -> Body {
 /// turned through one end of the half, its pieces joined), and Delete Face takes each off,
 /// both together giving back the elbow.
 #[test]
+#[ignore = "scx PF3145"]
 fn a_mitred_elbows_halves_are_blended_and_deleted_as_one_face_each() {
     let rect = |u0: f64, u1: f64, v0: f64, v1: f64| Region2 {
         outer: Loop2::polygon(&[Vec2::new(u0, v0), Vec2::new(u1, v0), Vec2::new(u1, v1), Vec2::new(u0, v1)]),

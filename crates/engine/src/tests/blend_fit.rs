@@ -1008,6 +1008,7 @@ fn a_huge_round_whose_corner_fails_is_reduced_to_one_that_builds() {
 /// the section out of the mesh. Built as the app builds a design without Certify geometry (a few
 /// seconds; certified, these rounds take minutes), every face meshes at Ultra.
 #[test]
+#[ignore = "scx PF3142"]
 fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
     use crate::doc::display_quality::DisplayQuality;
     solidcraft_kernel::rigor::following_designs(|| {

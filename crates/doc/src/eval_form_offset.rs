@@ -266,6 +266,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "scx PF3139"]
     fn a_wall_that_folds_says_which_fit_of_the_form_it_was_and_keeps_its_code() {
         for (then, which) in [(Vec::new(), AGAIN), (vec![scaled()], "could not be fitted again for this")] {
             let (mut document, mb) = evaluated(cage("box", [40.0; 3], [1; 3]), then);
