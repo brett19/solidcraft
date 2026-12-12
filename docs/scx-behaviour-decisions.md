@@ -53,6 +53,12 @@ Each entry says:
 - **Decided:** Brett, 2026-12-08.
 - **Status:** asked of scx.
 
+### 29. A pick that cannot be honoured gives a valid body with a visible warning
+- **Rule:** when a feature cannot honour one of its picks, scx still returns a valid body, with a PickNotHonoured warning naming the pick (PF3114). SolidCraft shows it as a visible notice on the feature, never silently. This refines decision 18 and scx's "a multi-pick feature never silently drops a pick".
+- **Example:** an R20 round of both edges on a 50×50×20 block rounds both edges (PF2782).
+- **Decided:** Brett, 2026-12-11, via scx (relayed with gate 756).
+- **Status:** scx PF2782 and PF3114 in progress. SolidCraft maps PickNotHonoured to a feature notice once PF3114 lands.
+
 ## Checking and certainty
 
 ### 7. Check scope: per-feature checks are cheaper, and the full check warns at save and export
