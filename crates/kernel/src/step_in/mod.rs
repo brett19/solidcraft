@@ -455,6 +455,19 @@ struct Slot {
 /// the bodies one after another in one call, which reads an assembly of a few thousand parts for
 /// an hour with no word of progress; each body is built independently, so the result is the
 /// same, in the read's order.
+/// What a STEP read's refusal tells the user. A file whose topology no representation lists is
+/// read in its one geometric context (PF3017); where that context names no unit the read refuses
+/// (`UnlistedNoUnits`), worded for the user rather than for a caller of scx.
+fn step_error_message(e: &scx_step::StepError) -> String {
+    match e {
+        scx_step::StepError::UnlistedNoUnits { context, missing } => format!(
+            "the file lists its shapes in no representation, and their geometry context #{context} names no {}, so its size cannot be read",
+            missing.describe()
+        ),
+        other => other.one_line().to_string(),
+    }
+}
+
 fn import_bodies(ex: &Exchange, opts: &scx_step::ReadOptions, workers: usize) -> std::result::Result<Built, scx_step::StepError> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let mut read = scx_step::read(ex, opts)?;
@@ -587,7 +600,7 @@ impl Reading {
         if crate::watch::cancelled() || crate::stop::current().is_some_and(|s| s.is_stopped()) {
             return Err(crate::watch::cancelled_error("STEP import"));
         }
-        let imp = imp.map_err(|e| KernelError::Invalid(format!("STEP import: {}", e.one_line())))?;
+        let imp = imp.map_err(|e| KernelError::Invalid(format!("STEP import: {}", step_error_message(&e))))?;
         let doc = scx_brep::Document::default();
         for t in scx_step::tessellated::tessellated(&ex, &opts, &doc) {
             let made = t.mesh.map_err(|e| e.to_string()).and_then(|mesh| {
@@ -724,7 +737,9 @@ impl Reading {
         } else {
             HashMap::new()
         };
-        let mut rep_of: HashMap<u64, u64> = imp.read.bodies.iter().map(|b| (b.entity, b.representation)).collect();
+        // A body of the file's unlisted topology (no representation lists it, PF3017) has no
+        // representation to take a layer from: only its own.
+        let mut rep_of: HashMap<u64, u64> = imp.read.bodies.iter().filter_map(|b| Some((b.entity, b.representation?))).collect();
         rep_of.extend(tess_reps.iter().copied());
         for (item, rep) in tess_reps {
             if !placed_items.insert(item) {
@@ -974,7 +989,10 @@ impl Reading {
                     IssueKind::File,
                     None,
                     0,
-                    format!("representation #{representation}: its context states several uncertainties; the largest was taken"),
+                    match representation {
+                        Some(r) => format!("representation #{r}: its context states several uncertainties; the largest was taken"),
+                        None => "the file's geometry context states several uncertainties; the largest was taken".to_string(),
+                    },
                 ),
                 other => self.note(IssueKind::File, None, 0, format!("{other:?}")),
             }

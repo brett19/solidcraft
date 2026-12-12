@@ -374,8 +374,13 @@ fn carried_back(plane: &Plane, region: &Region2, pieces: &[scx_make::Piece], par
 /// The roles of an exact sweep's faces: the caps, and each wall from its profile segment.
 fn sweep_roles(faces: &scx_make::SweepFaces, region: &Region2) -> Result<Roles, BackendError> {
     let mut roles = Roles::default();
-    roles.cap(faces.start, false);
-    roles.cap(faces.end, true);
+    // A cap a bend or a union splits is several faces, each the cap (PF3238).
+    for &f in &faces.start {
+        roles.cap(Some(f), false);
+    }
+    for &f in &faces.end {
+        roles.cap(Some(f), true);
+    }
     let bases = loop_bases(region.loops());
     for piece in &faces.walls {
         for (l, walls) in piece.iter().enumerate() {
