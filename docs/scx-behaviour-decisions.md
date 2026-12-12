@@ -285,7 +285,7 @@ Each entry says:
 - **Tests:** kernel `smooth_edges::tests::edge_flags_are_the_same_whichever_mesh_is_made_first`, with the existing `smooth_edges` tests unchanged.
 - **Status:** done.
 
-### 25. A face the display leaves out is shown on the body's row, and is never exported or measured as a hole
+### 30. A face the display leaves out is shown on the body's row, and is never exported or measured as a hole
 - **Before:** `scx_tess::display_plan` can return a plan with faces it could not mesh, each named in `unmeshed` (scx PF2907). SolidCraft only logged a warning: the viewport drew the body with a hole, the GLB export (and the native CAD file's preview) wrote the holed mesh, and the mass properties of a body the kernel gave no exact integral for were taken from the display mesh, so a hole changed them, all without a word to the user.
 - **Now:**
   - every display plan made of a body keeps a line for each face it left out with the body (`Body::display_holes`, shared by its clones; a placed copy's are its definition's). The sampled display's holes (decision 20) are shown only until a proved plan is made, whose own then are. The body's row in the browser carries a warning, as an import's flaws do ("Some faces of this part could not be drawn, so it shows holes."), listing each face with scx's cause (`browser_defects::body_tip`). No title-bar item and no new mode.
