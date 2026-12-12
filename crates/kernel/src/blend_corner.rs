@@ -473,6 +473,13 @@ mod tests {
         measure(b).unwrap().volume
     }
 
+    /// Simpson's rule for `f` on [a, b] over `n` (even) pieces.
+    fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+        let h = (b - a) / n as f64;
+        let inner: f64 = (1..n).map(|i| if i % 2 == 1 { 4.0 } else { 2.0 } * f(a + i as f64 * h)).sum();
+        h / 3.0 * (f(a) + f(b) + inner)
+    }
+
     /// The body minus the material outside each round (the strips between the faces and the
     /// cylinders), for rounds `ra`, `rb`, `rc` on edges a, b, c: the strips integrated exactly
     /// and their overlap at the corner numerically.
@@ -752,12 +759,18 @@ mod tests {
         // Not a size: errors, no panic. Large but fitting is fine.
         assert!(fillet_radii(&bx, &[(a, 15.0), (b, 2.0)]).is_ok_and(|r| r.unmeshed_faces() == 0));
         // R25 on a overflows both its faces and goes first: its circle about (x, z) = (-5, -5)
-        // takes all of the top, and with it b, which is gone. What is left is R25's alone: the
-        // square [0, 20]² inside that circle, with t = x + 5, ∫₅^√600 √(625 − t²) dt − 5 (√600 − 5),
-        // along 20.
+        // takes all of the top, and with it b. R25 alone leaves the square [0, 20]² inside that
+        // circle, with t = x + 5, ∫₅^√600 √(625 − t²) dt − 5 (√600 − 5), along 20.
+        // Test change (decision 18, scx's triage of merge item 20): b's pick is carried, not
+        // dropped, so its R2 round is cut too where it lies inside what R25 leaves. Its strip
+        // (axis y = 2, z = 18 along x) is w(z) = 2 − √(4 − (z − 18)²) wide in y at height z, and
+        // R25's body reaches x < X(z) = √(625 − (z + 5)²) − 5 there, so the strip takes
+        // ∫ w X dz over z from 18 to where X is 0, √600 − 5 (smooth there: Simpson's rule).
         let g = |t: f64| 0.5 * (t * (625.0 - t * t).sqrt() + 625.0 * (t / 25.0).det_asin());
         let w = 600f64.sqrt();
-        let want = 20.0 * (g(w) - g(5.0) - 5.0 * (w - 5.0));
+        let r25 = 20.0 * (g(w) - g(5.0) - 5.0 * (w - 5.0));
+        let strip = simpson(|z| (2.0 - (4.0 - (z - 18.0) * (z - 18.0)).max(0.0).sqrt()) * ((625.0 - (z + 5.0) * (z + 5.0)).sqrt() - 5.0), 18.0, w - 5.0, 2000);
+        let want = r25 - strip;
         let r = fillet_radii(&bx, &[(a, 25.0), (b, 2.0)]).unwrap();
         assert!((vol(&r) - want).abs() < 1e-9 * want, "{} vs {want}", vol(&r));
         assert!(fillet_radii(&bx, &[(a, f64::NAN)]).is_err());
@@ -980,3 +993,4 @@ mod tests {
         assert!((vol(&s4) - vol(&bx_oracle)).abs() < 1e-6, "{} vs {}", vol(&s4), vol(&bx_oracle));
     }
 }
+

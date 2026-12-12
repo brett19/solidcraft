@@ -518,11 +518,21 @@ fn a_round_wider_than_its_faces_overflows_onto_its_tangent_sides() {
 
 /// A corner's rounds with a radius per edge, one wider than its faces: R21 with R5 on the other
 /// two edges at the corner. The R21 overflows, so it goes first; it takes both faces beside its
-/// edge, and with them the R5 edges, which lie on them and are gone: the body is R21's alone
+/// edge, and with them the R5 edges, which lie on them
 /// ([`a_round_wider_than_its_faces_overflows_onto_its_tangent_sides`]). (The same corner at one
 /// radius as wide as the faces, and its fit, are the rig's
 /// fillets/477-fillet-cube-corner-rounds-as-wide-as-faces-* cases; no command takes a radius per
 /// edge.)
+///
+/// Test change (decision 18, scx's triage of merge item 20): the R5 picks are carried, not
+/// dropped, so each R5 round is cut too where it lies inside what R21 leaves. The R5 along y
+/// (axis x = z = 5) has a strip u(z) = 5 − √(25 − (5 − z)²) wide in x at height z, and R21's
+/// body (its circle about (y, z) = (21, 21)) reaches y > 21 − √(441 − (z − 21)²) there, so
+/// the strip runs L(z) = √(441 − (z − 21)²) − 1 along y up to the face y = 20, from z₀ =
+/// 21 − √440 (where L is 0) to 5. The R5 up z is its mirror in y = z. The two strips do not
+/// meet: both need y, z ≤ 5, where (y − 21)² + (z − 21)² ≥ 512 > 441 is outside R21's body.
+/// So the body is R21's less 2 ∫ u L dz, integrated by Simpson's rule in t, z = 5 − 5 cos t,
+/// which takes out u's square-root end at z = 0.
 #[test]
 fn a_corner_round_wider_than_its_faces_overflows_and_takes_the_corners_other_edges() {
     let b = box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap();
@@ -530,7 +540,19 @@ fn a_corner_round_wider_than_its_faces_overflows_and_takes_the_corners_other_edg
     let sel: Vec<(Vec3, f64)> = corner.iter().copied().zip([21.0, 5.0, 5.0]).collect();
     let out = crate::blend_corner::fillet_radii(&b, &sel).unwrap();
     assert!(out.validity().is_empty(), "{:?}", out.validity());
-    let want = round_wider_than_its_faces();
+    let z0 = 21.0 - 440f64.sqrt();
+    let (t0, t1) = (((5.0 - z0) / 5.0).det_acos(), PI / 2.0);
+    let strip = |t: f64| {
+        let z = 5.0 - 5.0 * t.det_cos();
+        let u = 5.0 - 5.0 * t.det_sin();
+        let l = (441.0 - (z - 21.0) * (z - 21.0)).sqrt() - 1.0;
+        u * l * 5.0 * t.det_sin()
+    };
+    let n = 2000;
+    let h = (t1 - t0) / n as f64;
+    let inner: f64 = (1..n).map(|i| if i % 2 == 1 { 4.0 } else { 2.0 } * strip(t0 + i as f64 * h)).sum();
+    let strips = 2.0 * h / 3.0 * (strip(t0) + strip(t1) + inner);
+    let want = round_wider_than_its_faces() - strips;
     assert!(rel(measure(&out).unwrap().volume, want) < 1e-9, "{} vs {want}", measure(&out).unwrap().volume);
 }
 
@@ -4162,7 +4184,6 @@ fn polyline_fraction_and_point_measure_by_length() {
 /// for d = 2, 7487.5065305 for d = 0.5. The kernel's offset generator is a B-spline within its
 /// approximation tolerance of the offset: within a millionth.
 #[test]
-#[ignore = "scx PF3015"]
 fn shell_a_body_revolved_from_one_spline_from_the_axis_back_to_it() {
     let mut p = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
     let pts = [(0.0, 0.0), (10.0, 0.0), (24.0, 30.0), (26.0, 90.0), (10.0, 150.0), (0.0, 180.0)];
