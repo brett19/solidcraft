@@ -28,6 +28,43 @@ use crate::scx::ScxBody;
 use crate::scx::gaps::{Gap, unported};
 use crate::{FilletTurn, KernelError, Result};
 
+/// The picks a blend built without honouring (scx's `PickNotHonoured` warnings, decision 29,
+/// PF3114): the asked edges a larger round of the same request took away whole (PF3045), for
+/// the caller to name as removed, and a feature notice for each other pick, naming where it is
+/// in `before` (the body blended). The body is valid all the same.
+pub(crate) fn unhonoured(before: &scx_brep::Brep, what: &str, warnings: &[scx_brep::op::Warning]) -> Vec<EdgeId> {
+    use scx_brep::op::{NotHonoured, WarningKind};
+    let at = |v: VertexId| {
+        before.vertex(v).map(|v| v.point()).map_or_else(|| "a corner".to_string(), |p| format!("({:.3}, {:.3}, {:.3})", p.x, p.y, p.z))
+    };
+    let mut taken = Vec::new();
+    for w in warnings {
+        let WarningKind::PickNotHonoured { why } = w.kind else { continue };
+        let said = match why {
+            NotHonoured::TakenByRound { .. } => {
+                if let scx_brep::Entity::Edge(e) = w.entity {
+                    taken.push(e);
+                    continue;
+                }
+                format!("the {what}: a picked edge was removed by a larger round, so it is not rounded")
+            }
+            NotHonoured::SetbackOffItsEdge { vertex } => {
+                format!("the {what}: the setback at {} is at no end of a rounded edge, so it was not used", at(vertex))
+            }
+            NotHonoured::SetbackAtRoundEnd { vertex } => {
+                format!("the {what}: the setback at {} is where a round only ends, with no corner to set back, so it was not used", at(vertex))
+            }
+            NotHonoured::SetbackOnEdgeNotBlended { vertex } => match vertex {
+                Some(v) => format!("the {what}: the setback at {} is along an edge that is not rounded, so it was not used", at(v)),
+                None => format!("the {what}: a setback along an edge that is not rounded was not used"),
+            },
+            other => format!("the {what}: a pick was not used ({other:?})"),
+        };
+        crate::validation::notice(said);
+    }
+    taken
+}
+
 /// A constant-radius round of the edges nearest `edges` ([`crate::fillet`]).
 /// The rounds turn at side edges as `turn` says.
 pub(crate) fn fillet(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<Body> {

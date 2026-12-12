@@ -291,6 +291,25 @@ pub fn take_check_warnings() -> Vec<String> {
     WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
 }
 
+thread_local! {
+    /// What the operations on this thread built differently from what was asked, to say on the
+    /// feature ([`take_feature_notices`]).
+    static NOTICES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// An operation built a valid body but not all of its ask: a pick no geometry honours
+/// (decision 29, scx PF3114). The feature that ran it shows `why`.
+pub(crate) fn notice(why: String) {
+    log::info!("feature notice: {why}");
+    NOTICES.with(|n| n.borrow_mut().push(why));
+}
+
+/// The notices of the operations on this thread since the last call, taken: for the feature
+/// that ran them to show (decision 29). A feature clears them before it starts.
+pub fn take_feature_notices() -> Vec<String> {
+    NOTICES.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
 /// The words a step's refusal has when the check refuses its result.
 const REFUSES_RESULT: &str = "the check refuses the result:";
 

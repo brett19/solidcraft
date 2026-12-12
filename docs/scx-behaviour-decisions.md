@@ -64,7 +64,7 @@ Each entry says:
 - **Rule:** when a feature cannot honour one of its picks, scx still returns a valid body, with a PickNotHonoured warning naming the pick (PF3114). SolidCraft shows it as a visible notice on the feature, never silently. This refines decision 18 and scx's "a multi-pick feature never silently drops a pick".
 - **Example:** an R20 round of both edges on a 50×50×20 block rounds both edges (PF2782).
 - **Decided:** Brett, 2026-12-11, via scx (relayed with gate 756).
-- **Status:** scx PF2782 and PF3114 in progress. SolidCraft maps PickNotHonoured to a feature notice once PF3114 lands.
+- **Status:** done at scx gate 764. scx's PickNotHonoured warnings (PF3114) and TakenByRound (PF3045) reach the feature: the kernel keeps them as feature notices (`take_feature_notices`), and the evaluation adds each to the feature's warning. An asked edge a larger round took away whole is named by the fillet's "removed by the larger round" note. A setback at a corner where no rounded edge ends, which SolidCraft refused, now builds the rounds without it, with a notice (test `a_setback_off_the_rounded_corner_is_refused_or_noted`, a Test change).
 
 ### 32. Geometry thinner than the document resolution does not exist
 - **Rule:** anything thinner than the resolution is absent, everywhere. scx's `ThinnerThanResolution` refusal goes away (PF3173, every site).
@@ -158,7 +158,7 @@ Each entry says:
 - **Generalised (Brett, 2026-12-10, via scx):** a feature with several picks never silently drops a pick it destroys. It builds what honours the intent, or else refuses, naming the pick (scx docs/07 §12).
   - scx rows: PF2798, blend overflow (`Blended::removed` retires; asked edges a big round swallows get rounded or mitred); PF2799, defeature skipping consumed features.
   - SolidCraft tests that expect a dropped or removed edge list change when PF2798 lands.
-- **Status:** decided; the test change is pending.
+- **Status:** decided. At gate 764 the carried picks' rounds are cut where they lie inside the larger round's body: `blend_corner::tests::corners_refuse_what_they_cannot_build` and `tests::a_corner_round_wider_than_its_faces_overflows_and_takes_the_corners_other_edges` are Test changes, each volume derived as the larger round's less the carried rounds' strips inside it.
 
 ### 22. The per-feature check asks the edge gaps only of the edges the feature changed
 - **Before:** solidcore's check after each feature checked the whole body. On scx (entry 7), `Scope::Feature` asked every edge's gaps of the whole body after every feature.

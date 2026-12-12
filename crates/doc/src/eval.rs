@@ -10282,8 +10282,10 @@ impl Model {
                 // name: the spans it runs (a STEP import's) are inside it on this thread (#22473).
                 let _feature_span = solidcraft_profile::span("feature", f.kind.type_name()).arg("feature", f.id).arg("name", &f.name);
                 let before = state.clone();
-                // A kernel call that failed before this feature is not its failure.
+                // A kernel call that failed before this feature is not its failure, nor its
+                // notices its own.
                 kernel::failure::clear();
+                let _ = kernel::take_feature_notices();
                 let _ = kernel::result_versions::take_used();
                 let t0 = now();
                 let (mut next, cached, prefetched_change) = match (reused, prefetched_use) {
@@ -10405,6 +10407,11 @@ impl Model {
                                             Some(&before_states),
                                         );
                                         IMPORT_HEALS.with(|h| *h.borrow_mut() = None);
+                                        // A pick the kernel built without honouring is said on
+                                        // the feature, never dropped silently (decision 29).
+                                        for n in kernel::take_feature_notices() {
+                                            append_warning(&mut warning, n);
+                                        }
                                         r
                                     });
                                     recorded = Some(steps);

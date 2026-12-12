@@ -33,14 +33,26 @@ fn a_corner_set_back_8_blends_through_a_larger_patch() {
     assert!((m.bbox.min - Vec3::new(0.0, 0.0, 0.0)).len() < 1e-6 && (m.bbox.max - Vec3::new(60.0, 40.0, 20.0)).len() < 1e-6, "{:?}", m.bbox);
 }
 
-/// A setback point at no vertex, at a corner where no edge is rounded, or as long as an edge
-/// there, is refused.
+/// A setback point at no vertex, or as long as an edge there, is refused. One at a corner where
+/// no edge is rounded is a pick no geometry honours.
+///
+/// Test change (decision 29, scx PF3114): that corner's setback was refused. Now the rounds
+/// build without it and the feature says so: the body is the plain rounds' (the same volume
+/// and faces as rounding the three edges with no setback), and one notice names the corner.
 #[test]
-fn a_setback_off_the_rounded_corner_is_refused() {
+fn a_setback_off_the_rounded_corner_is_refused_or_noted() {
     let b = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(60.0, 40.0, 20.0)).unwrap();
     let edges = [Vec3::new(30.0, 40.0, 20.0), Vec3::new(60.0, 20.0, 20.0), Vec3::new(60.0, 40.0, 10.0)];
     assert!(fillet_setback(&b, &edges, 5.0, &[(Vec3::new(30.0, 20.0, 10.0), 8.0)]).is_err());
-    assert!(fillet_setback(&b, &edges, 5.0, &[(Vec3::new(0.0, 0.0, 0.0), 8.0)]).is_err());
+    let _ = crate::take_feature_notices();
+    let plain = measure(&corner_case(None).unwrap()).unwrap();
+    let built = fillet_setback(&b, &edges, 5.0, &[(Vec3::new(0.0, 0.0, 0.0), 8.0)]).unwrap();
+    assert!(built.validity().is_empty(), "{:?}", built.validity());
+    let notices = crate::take_feature_notices();
+    assert!(notices.len() == 1 && notices[0].contains("(0.000, 0.000, 0.000)") && notices[0].contains("not used"), "{notices:?}");
+    let m = measure(&built).unwrap();
+    assert!((m.volume - plain.volume).abs() < 1e-9 * plain.volume, "{} vs {}", m.volume, plain.volume);
+    assert_eq!((m.faces, m.edges, m.vertices), (plain.faces, plain.edges, plain.vertices));
     let whole = corner_case(Some(20.0));
     assert!(matches!(whole, Err(KernelError::TooLarge(_))), "{:?}", whole.map(|b| crate::measure(&b).map(|m| m.volume)));
 }
