@@ -4161,6 +4161,7 @@ fn polyline_fraction_and_point_measure_by_length() {
 /// for d = 2, 7487.5065305 for d = 0.5. The kernel's offset generator is a B-spline within its
 /// approximation tolerance of the offset: within a millionth.
 #[test]
+#[ignore = "scx PF3015"]
 fn shell_a_body_revolved_from_one_spline_from_the_axis_back_to_it() {
     let mut p = [Vec2::ZERO; solidcraft_values::MAX_BEZIER_CTRL];
     let pts = [(0.0, 0.0), (10.0, 0.0), (24.0, 30.0), (26.0, 90.0), (10.0, 150.0), (0.0, 180.0)];

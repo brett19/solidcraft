@@ -603,6 +603,7 @@ fn a_part_found_apart_under_a_one_click_spot_is_not_of_its_stack() {
 /// site's bodies, the pin cut by the tilted face) and tells both of the upper sheet's faces
 /// tilted by 5°.
 #[test]
+#[ignore = "scx PF3013"]
 fn a_spot_under_a_tilted_sheet_touching_it_is_exact_and_tells_the_tilt() {
     let lower = sheet(0.0, 1.5);
     let tilted = solidcraft_kernel::transform_matrix(

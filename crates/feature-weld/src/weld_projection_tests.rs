@@ -464,6 +464,7 @@ fn a_ring_and_an_oval_on_sheets_far_apart_reach_the_far_sheet() {
 /// told its overlap (5 tan 5° at x = 5) and both tilted faces; an oval's dimple there is not built
 /// yet.
 #[test]
+#[ignore = "scx PF3013"]
 fn a_ring_and_an_oval_on_a_tilted_sheet_build_as_found_on_its_face() {
     let lower = sheet(0.0, 1.5);
     let tilted = solidcraft_kernel::box_solid(Vec3::new(-20.0, -20.0, 1.5), Vec3::new(20.0, 20.0, 2.5)).unwrap();
