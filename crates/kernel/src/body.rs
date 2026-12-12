@@ -97,6 +97,19 @@ pub struct Body {
     pub(crate) rounds: Option<std::sync::Arc<crate::blend_corner::Rounds>>,
 }
 
+/// What tells apart tied face pieces after their area centroids ([`Body::face_order_ties`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceOrderTies {
+    /// The mean of the face's vertices, summed in sorted order; `None` for a face with none.
+    pub vertex_mean: Option<Vec3>,
+    /// The face's surface point at the middle of its parameter box.
+    pub uv_middle: Option<Vec3>,
+    /// How many loops bound the face (a loop of one vertex included).
+    pub loops: usize,
+    /// How many edge uses its loops have.
+    pub edges: usize,
+}
+
 impl Body {
     /// A body with `held` (or a mesh) and nothing else set.
     pub(crate) fn bare(held: Option<std::sync::Arc<dyn HeldBody>>, mesh: Option<std::sync::Arc<crate::meshbody::TriMesh>>) -> Body {
@@ -306,6 +319,14 @@ const WORK: u64 = 1 << 28;
 /// A budget and the stop for one scx query.
 pub(crate) fn work() -> (scx_num::budget::Budget, crate::scx::CallStop) {
     (scx_num::budget::Budget::new(WORK), crate::scx::call_stop())
+}
+
+/// The spec [`Body::edge_points`] samples an edge of `b` under: within `chord` of its curve and
+/// turning at most [`DISPLAY_ANGLE`] a segment.
+fn edge_spec(b: &scx_brep::Brep, chord: f64) -> Result<scx_tess::TessSpec> {
+    scx_tess::TessSpec::new(Length::from_mm(crate::mesh_cache::finest_chord(chord.max(1e-6), b.resolution())), b.resolution())
+        .and_then(|s| s.with_angle(DISPLAY_ANGLE))
+        .map_err(|e| KernelError::Invalid(format!("edge points: {e}")))
 }
 
 /// A SolidCraft point as scx's.
@@ -1241,17 +1262,33 @@ impl Body {
     /// The polyline of edge `e` within `chord` of its curve and turning at most
     /// [`DISPLAY_ANGLE`] a segment, start to end; one point for an edge collapsed to a point.
     fn edge_points(&self, e: EdgeId, chord: f64) -> Result<Vec<Vec3>> {
+        self.edge_points_by(e, chord, None)
+    }
+
+    /// One sampler of `self`'s edges at `chord` ([`scx_tess::EdgeSampler`]), for sampling many
+    /// of them: it builds each NURBS face's grid once, where [`Body::edge_points`] builds the
+    /// grids of an edge's faces again for every edge, and gives the same samples. `None` where
+    /// the spec or the sampler cannot be made: each edge then answers alone.
+    fn edge_sampler(&self, chord: f64) -> Option<scx_tess::EdgeSampler<'_>> {
+        let b = self.scx().ok()?;
+        scx_tess::EdgeSampler::new(b, &edge_spec(b, chord).ok()?).ok()
+    }
+
+    /// [`Body::edge_points`], sampled by `sampler` when given: one [`Body::edge_sampler`] of
+    /// `self` at this `chord`.
+    fn edge_points_by(&self, e: EdgeId, chord: f64, sampler: Option<&scx_tess::EdgeSampler<'_>>) -> Result<Vec<Vec3>> {
         let b = self.scx()?;
         let edge = b.edge(e).ok_or_else(|| KernelError::Invalid("edge reference".into()))?;
         let (start, end) = (sp(edge.start().point()), sp(edge.end().point()));
         if let EdgeShape::Collapsed = edge.shape() {
             return Ok(vec![start]);
         }
-        let spec = scx_tess::TessSpec::new(Length::from_mm(crate::mesh_cache::finest_chord(chord.max(1e-6), b.resolution())), b.resolution())
-            .and_then(|s| s.with_angle(DISPLAY_ANGLE))
-            .map_err(|e| KernelError::Invalid(format!("edge points: {e}")))?;
         let (mut budget, stop) = work();
-        let samples = scx_tess::sample_edge(edge, &spec, &mut budget, &stop).map_err(|e| KernelError::Failed(format!("edge points: {e}")))?;
+        let samples = match sampler {
+            Some(sampler) => sampler.sample(e, &mut budget, &stop),
+            None => scx_tess::sample_edge(edge, &edge_spec(b, chord)?, &mut budget, &stop),
+        }
+        .map_err(|e| KernelError::Failed(format!("edge points: {e}")))?;
         let mut points = Vec::with_capacity(samples.points().len() + 2);
         points.push(start);
         points.extend(samples.points().iter().map(|p| sp(*p)));
@@ -1264,14 +1301,109 @@ impl Body {
         let Some(ids) = self.ids() else { return Vec::new() };
         let chord = (self.size() * 1e-3).max(1e-4);
         let topology = self.topology();
+        let sampler = self.edge_sampler(chord);
         ids.edges
             .iter()
             .enumerate()
             .map(|(i, &e)| {
                 let fs: Vec<u32> = topology.edge_faces(i).into_iter().filter_map(|f| u32::try_from(f).ok()).collect();
-                (fs, self.edge_points(e, chord).unwrap_or_default())
+                (fs, self.edge_points_by(e, chord, sampler.as_ref()).unwrap_or_default())
             })
             .collect()
+    }
+
+    /// The polylines [`Body::edge_faces_and_points`] samples, for the edges `edges` alone (empty
+    /// for an edge it can't sample or past the edges): what numbered same-named edges before
+    /// decision 27, for working out the names a design saved then holds.
+    pub fn edge_polylines_of(&self, edges: &[usize]) -> Vec<Vec<Vec3>> {
+        let Some(ids) = self.ids() else { return vec![Vec::new(); edges.len()] };
+        let chord = (self.size() * 1e-3).max(1e-4);
+        let sampler = self.edge_sampler(chord);
+        edges.iter().map(|&i| ids.edges.get(i).and_then(|&e| self.edge_points_by(e, chord, sampler.as_ref()).ok()).unwrap_or_default()).collect()
+    }
+
+    /// For each edge of `self`, the faces it bounds (each once): [`Body::edge_faces_and_points`]'s
+    /// faces, sampling no edge.
+    pub fn edge_face_lists(&self) -> Vec<Vec<u32>> {
+        let Some(ids) = self.ids() else { return Vec::new() };
+        let topology = self.topology();
+        (0..ids.edges.len()).map(|i| topology.edge_faces(i).into_iter().filter_map(|f| u32::try_from(f).ok()).collect()).collect()
+    }
+
+    /// For each edge of `self` (in its edge order), the two points edges sharing a name are
+    /// numbered by (decision 27): the midpoint of its two end vertices, and its curve's point at
+    /// the middle of its parameter interval (its vertex for an edge collapsed to a point), which
+    /// tells apart a closed edge or edges sharing both ends. Exact: nothing is sampled. `None` for
+    /// an edge scx cannot evaluate there; empty for a mesh body.
+    pub fn edge_order_points(&self) -> Vec<Option<(Vec3, Vec3)>> {
+        let (Ok(b), Some(ids)) = (self.scx(), self.ids()) else { return Vec::new() };
+        ids.edges
+            .iter()
+            .map(|&e| {
+                let edge = b.edge(e)?;
+                let (start, end) = (sp(edge.start().point()), sp(edge.end().point()));
+                let middle = match edge.shape() {
+                    EdgeShape::Collapsed => start,
+                    EdgeShape::Curve { interval, .. } => sp(scx_bodyq::edge_at(b, e, 0.5 * (interval.min() + interval.max())).ok()?.point),
+                };
+                Some(((start + end) * 0.5, middle))
+            })
+            .collect()
+    }
+
+    /// The centre of face `face_index`'s tight box: the middle of the box of the values scx's
+    /// search reached on the face (`scx_bodyq::tight_boxes`, its inner box), exact and with no
+    /// mesh. What numbers a group of tied face pieces where scx_mass refuses one of them
+    /// (decision 28). `None` for a mesh body or past the faces.
+    ///
+    /// # Errors
+    /// scx's failure to bound the face.
+    pub fn face_tight_centre(&self, face_index: usize) -> Result<Option<Vec3>> {
+        if self.is_mesh() || face_index >= self.face_count() {
+            return Ok(None);
+        }
+        let body = self.scx()?;
+        let id = self.face_id(face_index)?;
+        let got = crate::scx::with_cx(|cx| scx_bodyq::tight_boxes(body, Entity::Face(id), cx)).map_err(|e| bodyq_error("face box", e))?;
+        let c = sp(got.inner.mid());
+        Ok(c.is_finite().then_some(c))
+    }
+
+    /// What tells apart tied face pieces whose area centroids fall together (decision 28), in
+    /// order: the mean of the face's vertices (summed in sorted order, so the same whatever order
+    /// the loops list them in; `None` for a face with none), the point of its surface at the
+    /// middle of its parameter box, then its loop and edge counts. Exact, no mesh. `None` for a
+    /// mesh body or past the faces.
+    pub fn face_order_ties(&self, face_index: usize) -> Option<FaceOrderTies> {
+        if self.is_mesh() || face_index >= self.face_count() {
+            return None;
+        }
+        let topology = self.topology();
+        let loops = topology.face_loops(face_index)?;
+        let mut vertices: Vec<u32> = Vec::new();
+        let mut edges = 0;
+        for l in &loops {
+            match l {
+                crate::topology::TopoLoop::Vertex(v) => vertices.push(*v),
+                crate::topology::TopoLoop::Edges(es) => {
+                    edges += es.len();
+                    for &(e, _) in es {
+                        vertices.extend(topology.edge_vertices(e as usize).into_iter().flatten());
+                    }
+                }
+            }
+        }
+        vertices.sort_unstable();
+        vertices.dedup();
+        let mut points: Vec<Vec3> = vertices.iter().filter_map(|&v| self.vertex_point(v as usize)).collect();
+        points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).then(a.z.total_cmp(&b.z)));
+        let vertex_mean = (!points.is_empty()).then(|| points.iter().fold(Vec3::ZERO, |acc, p| acc + *p) * (1.0 / points.len() as f64));
+        let uv_middle = self.scx().ok().zip(self.face_id(face_index).ok()).and_then(|(b, id)| {
+            let face = b.face(id)?;
+            let p = sp(face.surface().point(face.uv_extent()?.mid()));
+            p.is_finite().then_some(p)
+        });
+        Some(FaceOrderTies { vertex_mean, uv_middle, loops: loops.len(), edges })
     }
 
     /// The faces the ray from `origin` along `dir` crosses, nearest first, as scx picks them.
@@ -1312,7 +1444,8 @@ impl Body {
     pub fn edge_lines(&self) -> EdgeLines {
         let Some(ids) = self.ids() else { return EdgeLines::default() };
         let chord = (self.size() * 1e-3).max(1e-4);
-        EdgeLines(ids.edges.iter().enumerate().filter_map(|(i, &e)| self.edge_points(e, chord).ok().map(|pts| (i, pts))).collect())
+        let sampler = self.edge_sampler(chord);
+        EdgeLines(ids.edges.iter().enumerate().filter_map(|(i, &e)| self.edge_points_by(e, chord, sampler.as_ref()).ok().map(|pts| (i, pts))).collect())
     }
 
     /// The face of `self` nearest `p` and its exact distance, or `None` for a mesh body or empty body.
@@ -1403,7 +1536,8 @@ impl Body {
         let (Ok(b), Ok(id)) = (self.scx(), self.face_id(face)) else { return Vec::new() };
         let Some(f) = b.face(id) else { return Vec::new() };
         let chord = (self.size() * 1e-3).max(1e-4);
-        f.uses().filter_map(|u| self.edge_points(u.record().edge, chord).ok()).collect()
+        let sampler = self.edge_sampler(chord);
+        f.uses().filter_map(|u| self.edge_points_by(u.record().edge, chord, sampler.as_ref()).ok()).collect()
     }
 
     /// Certify the two caps of a body built by [`crate::cylinder`]. Its wall stays uncertified.
@@ -1796,6 +1930,42 @@ impl Body {
         if let Some(e) = self.scx().ok().and_then(scx_brep::Brep::bounding_box) {
             b.add(sp(e.min()));
             b.add(sp(e.max()));
+        }
+        b
+    }
+
+    /// A box of points on the body, worked out without meshing it or searching its faces: its
+    /// vertices, and seven points along each curved edge's exact curve (a line's ends are
+    /// vertices). Every point is on the body, so the box lies inside the body's true box, as a
+    /// display mesh's box does (its points are on the faces): for a pre-filter that asks whether
+    /// something lies inside the body's box. A mesh body's box is its triangles'.
+    pub fn on_body_bounds(&self) -> Aabb3 {
+        const STEPS: u8 = 8;
+        let mut b = Aabb3::EMPTY;
+        if let Some(m) = &self.mesh {
+            for p in &m.positions {
+                b.add(*p);
+            }
+            return b;
+        }
+        let Ok(brep) = self.scx() else { return b };
+        let mut add = |p: Vec3| {
+            if p.is_finite() {
+                b.add(p);
+            }
+        };
+        for v in brep.vertices() {
+            add(sp(v.point()));
+        }
+        for edge in brep.edges() {
+            let EdgeShape::Curve { curve, interval } = edge.shape() else { continue };
+            if matches!(curve, scx_curve::Curve::Line(_)) {
+                continue;
+            }
+            let (t0, t1) = (interval.min(), interval.max());
+            for step in 1..STEPS {
+                add(sp(curve.point(t0 + (t1 - t0) * (f64::from(step) / f64::from(STEPS)))));
+            }
         }
         b
     }
@@ -2370,8 +2540,9 @@ impl Body {
         }
         let body = self.scx()?;
         let mut out = Vec::with_capacity(body.edges().len());
+        let sampler = self.edge_sampler(tol);
         for (index, edge) in body.edges().enumerate() {
-            let points = self.edge_points(edge.id(), tol)?;
+            let points = self.edge_points_by(edge.id(), tol, sampler.as_ref())?;
             out.push(make(index, Some(edge), points));
         }
         Ok(out)

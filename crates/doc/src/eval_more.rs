@@ -3477,17 +3477,20 @@ pub(super) fn exact_box(body: &Body) -> Option<Aabb3> {
     (!b.is_empty() && b.min.is_finite() && b.max.is_finite()).then(|| b.inflated(2.0 * body.tolerance() + 1e-6))
 }
 
-/// Whether every tool of `reach` lies inside `mb`: its box is inside the box of the
-/// body's mesh, which holds the body's points (a mesh's vertices are on the surface) and
-/// is nearly free.
+/// Whether every tool of `reach` lies inside `mb`: its box is inside the box of points on
+/// the body ([`kernel::Body::on_body_bounds`]: its vertices and points along its edges' exact
+/// curves), which lies inside the body's true box and needs no mesh. It took a display mesh's
+/// box, whose points are on the faces too, but a body with no mesh yet was meshed for it: half a
+/// minute for a large spline fuselage.
 ///
 /// A tool inside the body is not apart from it, so the kernel's tight box of the body
 /// cannot show the tool apart of it and need not be measured: measuring it costs the
 /// kernel minutes on a body with many faces (#18821: 347 s for the cup of the report,
 /// against 30 s for the cut the box was measured for). The cut is made all the same,
-/// exactly as the tight box would have left it.
+/// exactly as the tight box would have left it. A pre-filter only: either answer gives the
+/// same cut, a `false` only measures the tight box.
 pub(super) fn tools_inside(mb: &ModelBody, reach: &[Option<Aabb3>]) -> bool {
-    let b = mb.mesh_bounds();
+    let b = mb.body.on_body_bounds();
     if b.is_empty() || !b.min.is_finite() || !b.max.is_finite() {
         return false;
     }

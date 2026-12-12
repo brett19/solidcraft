@@ -335,7 +335,7 @@ impl Checks {
                     .map(|b| {
                         #[cfg(test)]
                         super::cost_tests::count(|c| c.detached_checks += 1);
-                        (b.name.clone(), kernel::detach_kept(&b.body))
+                        (b.name.clone(), kernel::detach_kept_since(&b.body, before.body(&b.name).map(|m| &m.body)))
                     })
                     .collect()
             })

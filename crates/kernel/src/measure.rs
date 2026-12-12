@@ -168,6 +168,133 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
     Ok(MassMeasure { volume, area, centroid, bbox: b.exact_bounds()?, measured_by: "scx", notes: Vec::new() })
 }
 
+/// What a cut from `before` to `after` took (mm³): `before`'s volume less `after`'s, as
+/// [`measure_mass`] measures them, without integrating the whole of a large body where that can
+/// be avoided.
+///
+/// - **Only new voids.** When `after`'s history shows every face of `before` kept, each the same
+///   surface bounded by the same edges, and its other faces making up whole shells of their own,
+///   `after`'s boundary is `before`'s with those shells added: closed voids the cut left, nothing
+///   else. What it took is then their volume, enclosed on their faces alone
+///   (`scx_mass::enclose_shell`) to a width far below a hundredth of a mm³, its middle taken.
+/// - **Otherwise** both bodies' volumes, through one face memo (`scx_mass`'s, keyed by each face's
+///   bits): `after`'s faces the cut kept are read from `before`'s, the same bits as integrating
+///   them again, so the difference is [`measure_mass`]'s. A body's kept mass is used as it is,
+///   and a mass measured here is kept as [`measure_mass`] keeps it.
+///
+/// # Errors
+///
+/// As [`measure_mass`], for a mesh body or one scx refuses.
+pub fn cut_taken_volume(before: &Body, after: &Body) -> Result<f64> {
+    let _span = solidcraft_profile::span("kernel", "cut_taken_volume");
+    if let Some(v) = new_voids_volume(before, after) {
+        return Ok(v);
+    }
+    if before.is_mesh() || after.is_mesh() {
+        return Ok(measure_mass(before)?.volume - measure_mass(after)?.volume);
+    }
+    let failed = |e: &dyn std::fmt::Display| crate::KernelError::Failed(format!("mass properties: {e}"));
+    let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(ACCURACY).map_err(|e| failed(&e))?);
+    let mut scratch = scx_brep::op::Scratch::new();
+    let mut volume = |b: &Body| -> Result<f64> {
+        let mut slot = b.mass.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (v, ..) = match *slot {
+            Some(kept) => kept,
+            None => {
+                let stop = crate::scx::call_stop();
+                let mut budget = scx_num::budget::Budget::new(MASS_WORK);
+                let m = scx_mass::mass(b.scx()?, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
+                let c = if m.volume.abs() > 0.0 { m.centroid() } else { m.area_centroid() }
+                    .ok_or_else(|| crate::KernelError::Failed("mass properties: a body with no volume or area".into()))?;
+                let computed = (m.volume, m.area, Vec3::new(c.x, c.y, c.z));
+                *slot = Some(computed);
+                computed
+            }
+        };
+        drop(slot);
+        if let Ok(mut vslot) = b.volume.lock()
+            && vslot.is_none()
+        {
+            *vslot = Some(v);
+        }
+        Ok(v)
+    };
+    let was = volume(before)?;
+    let now = volume(after)?;
+    Ok(was - now)
+}
+
+/// Widest enclosure of a new void's volume [`cut_taken_volume`] takes the middle of (mm³): the
+/// warning shows hundredths.
+const VOID_WIDTH: f64 = 1e-6;
+
+/// [`cut_taken_volume`]'s volume of the voids `after` adds to `before`, when its history proves
+/// that is all the cut changed; `None` when it does not, or an enclosure does not settle.
+fn new_voids_volume(before: &Body, after: &Body) -> Option<f64> {
+    use crate::history::{Change, FaceOrigin};
+    if before.is_mesh() || after.is_mesh() {
+        return None;
+    }
+    let history = after.history()?;
+    let (b, a) = (before.scx().ok()?, after.scx().ok()?);
+    let (b_ids, a_ids) = (before.ids()?, after.ids()?);
+    if history.faces.len() != a_ids.faces.len() {
+        return None;
+    }
+    // Which faces of `after` are faces of `before`, each the same surface bounded by edges of the
+    // same shapes in the same order; every face of `before` exactly once.
+    let mut kept = vec![false; a_ids.faces.len()];
+    let mut seen = vec![false; b_ids.faces.len()];
+    for (i, prov) in history.faces.iter().enumerate() {
+        let [FaceOrigin::Face { operand: 0, face: k }] = prov.origins.as_slice() else { continue };
+        if prov.change != Change::Kept {
+            continue;
+        }
+        let (fa, fb) = (a.face(*a_ids.faces.get(i)?)?, b.face(*b_ids.faces.get(*k)?)?);
+        let shapes = |f: scx_brep::Face<'_>| f.loops().map(|l| l.uses().map(|u| u.edge().shape().clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let first = seen.get_mut(*k)?;
+        if *first || fa.surface() != fb.surface() || shapes(fa) != shapes(fb) {
+            return None;
+        }
+        *first = true;
+        *kept.get_mut(i)? = true;
+    }
+    if seen.iter().any(|s| !s) {
+        return None;
+    }
+    // The shells of `after`'s material made only of faces `before` lacks: each a void's wall.
+    // A shell mixing kept and new faces is a change to `before`'s boundary.
+    let mut new_face = vec![false; kept.len()];
+    let mut total = 0.0;
+    let mut voids = 0usize;
+    for shell in a.shells().filter(|s| s.region().is_solid()) {
+        let faces: Vec<usize> = shell.faces().map(|(f, _)| after.face_index(f.id())).collect::<Option<_>>()?;
+        let new = faces.iter().filter(|&&i| kept.get(i) == Some(&false)).count();
+        if new == 0 {
+            continue;
+        }
+        if new != faces.len() {
+            return None;
+        }
+        for i in faces {
+            *new_face.get_mut(i)? = true;
+        }
+        let stop = crate::scx::call_stop();
+        let mut budget = scx_num::budget::Budget::new(MASS_WORK);
+        let e = scx_mass::enclose_shell(a, shell.id(), VOID_WIDTH, &mut budget, &stop).ok()?;
+        if e.settle != scx_mass::Settle::Reached || !(e.lo.is_finite() && e.hi.is_finite()) || e.width() > VOID_WIDTH {
+            return None;
+        }
+        total += (0.5 * (e.lo + e.hi)).abs();
+        voids += 1;
+    }
+    // Every face `before` lacks is on such a shell.
+    if voids == 0 || kept.iter().zip(&new_face).any(|(k, n)| !k && !n) {
+        return None;
+    }
+    total.is_finite().then_some(total)
+}
+
 /// The volume, centre and inertia about the centre at unit density of `b`'s exact body,
 /// integrated to the relative `accuracy` with `work` budget units, uncached and unstoppable (for
 /// checking other measures against).
@@ -827,5 +954,31 @@ mod tests {
         assert!(moved.mass.lock().unwrap().is_none(), "moved body must compute its own centroid");
         let m = measure_mass(&moved).unwrap();
         assert!((m.centroid - (first.centroid + Vec3::new(12.0, -4.0, 3.0))).len() < 1e-9);
+    }
+
+    /// What a cut took: a block 20 mm on a side less a 4 × 6 × 8 mm box strictly inside it is a
+    /// closed void of 192 mm³, measured on the void's own faces (neither body's whole mass is
+    /// integrated); a cut that also opens the block (a second box through its top) changes the
+    /// outer shell too, and is measured as both bodies' volumes, the same number to the bit as
+    /// their masses give.
+    #[test]
+    fn a_cuts_taken_volume_is_its_new_voids_or_the_difference_of_the_masses() {
+        let block = || crate::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap();
+        let inside = crate::box_solid(Vec3::new(5.0, 5.0, 5.0), Vec3::new(9.0, 11.0, 13.0)).unwrap();
+        let before = block();
+        let after = boolean(&before, &inside, BoolOp::Cut).unwrap().unwrap();
+        assert!(after.shell_count() > before.shell_count(), "the cut leaves a void");
+        let taken = cut_taken_volume(&before, &after).unwrap();
+        assert!((taken - 192.0).abs() < 1e-6, "{taken}");
+        assert!(!before.has_cached_mass() && !after.has_cached_mass(), "measured on the void alone");
+
+        // A void and an opening at once: the outer shell changed as well.
+        let through = crate::box_solid(Vec3::new(14.0, 14.0, 10.0), Vec3::new(16.0, 16.0, 25.0)).unwrap();
+        let tools = crate::union_apart(&[inside, through]).unwrap().unwrap();
+        let (before, after) = (block(), boolean(&block(), &tools, BoolOp::Cut).unwrap().unwrap());
+        let taken = cut_taken_volume(&before, &after).unwrap();
+        assert!((taken - (192.0 + 2.0 * 2.0 * 10.0)).abs() < 1e-6, "{taken}");
+        let (was, now) = (block(), boolean(&block(), &tools, BoolOp::Cut).unwrap().unwrap());
+        assert_eq!(taken.to_bits(), (measure_mass(&was).unwrap().volume - measure_mass(&now).unwrap().volume).to_bits());
     }
 }

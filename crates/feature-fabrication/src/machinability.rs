@@ -245,9 +245,11 @@ pub fn analyse(query: &Query, setups: &[Vec3], min_wall: f64, max_gap: f64) -> R
     if record.face_count() > MAX_FACES {
         return Err(invalid("a body of more than 20000 faces"));
     }
+    // Every edge sampled at once: one sampler builds each curved face's grid for all its edges.
+    let mut sampled = query.all_edge_points(SAG).into_iter();
     let samples: Vec<Vec<Vec3>> = (0..record.edge_count())
-        .map(|e| {
-            query.edge_points(e, SAG).map(|pts| pts.into_iter().map(|(_, p)| p).filter(|p| p.is_finite()).collect::<Vec<Vec3>>()).unwrap_or_default()
+        .map(|_| {
+            sampled.next().flatten().map(|pts| pts.into_iter().map(|(_, p)| p).filter(|p| p.is_finite()).collect::<Vec<Vec3>>()).unwrap_or_default()
         })
         .collect();
     let bounds: Vec<Vec<Vec3>> = (0..record.face_count()).map(|f| boundary(record, f, &samples)).collect();

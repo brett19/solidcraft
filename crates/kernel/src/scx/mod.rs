@@ -123,6 +123,12 @@ impl ScxBody {
     }
 }
 
+/// scx's check of `after`, the result of a feature that started from `before`
+/// (`scx_check::check_edit` at the per-feature scope; the full check inside `with_full_check`).
+pub(crate) fn check_edit(after: &ScxBody, before: &ScxBody) -> Result<solidcraft_kernel_api::Validity, BackendError> {
+    queries::check_edit(after, before)
+}
+
 /// `body` as scx holds it: an [`ScxBody`], or `None` for one another kernel holds.
 pub(crate) fn ours(body: &dyn HeldBody) -> Result<&ScxBody, BackendError> {
     body.as_any().downcast_ref::<ScxBody>().ok_or_else(|| BackendError::Invalid("an operand scx does not hold".into()))

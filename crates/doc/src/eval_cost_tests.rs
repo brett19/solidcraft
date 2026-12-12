@@ -5996,6 +5996,66 @@ fn a_join_of_bodies_that_are_all_apart_runs_no_union() {
     assert!((kernel::measure(&st.bodies[0].body).unwrap().volume - 20.0).abs() < 1e-9);
 }
 
+/// A 200 × 200 × 10 mm plate from the origin, the large piece of the touch tests below: its far
+/// corner is 141 mm from its box's centre.
+fn touch_plate() -> kernel::Body {
+    kernel::box_solid(Vec3::ZERO, Vec3::new(200.0, 200.0, 10.0)).unwrap()
+}
+
+/// The touch check of separate pieces (`unrecorded_touches`) finds a ball resting at one point on
+/// the plate's top face far from the plate's box centre, on the exact faces (the plate's faces
+/// near the ball are its top and the two sides at the corner); a ball a hundredth of a
+/// millimetre above it does not touch.
+#[test]
+fn a_touch_far_from_the_box_centre_is_found_on_the_faces_near_it_alone() {
+    let plate = touch_plate();
+    let resting = kernel::sphere(Vec3::new(195.0, 195.0, 15.0), 5.0).unwrap();
+    // The plate's faces near the ball: its top and the two sides at the corner, not its bottom
+    // or the two far sides.
+    let near = kernel::faces_near(&plate, &resting, plate.tolerance().max(resting.tolerance())).unwrap().unwrap();
+    assert!(near.len() < plate.face_count(), "{near:?} of {}", plate.face_count());
+    let top = (0..plate.face_count()).find(|&f| plate.face_plane(f).is_some_and(|p| (p.origin.z - 10.0).abs() < 1e-9 && p.normal().z > 0.5)).unwrap();
+    let bottom = (0..plate.face_count()).find(|&f| plate.face_plane(f).is_some_and(|p| p.origin.z.abs() < 1e-9 && p.normal().z < -0.5)).unwrap();
+    assert!(near.contains(&top) && !near.contains(&bottom), "{near:?}");
+    let none: Vec<Vec<usize>> = vec![Vec::new(), Vec::new()];
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), resting], &none).unwrap(), vec![[0, 1]]);
+    let above = kernel::sphere(Vec3::new(195.0, 195.0, 15.01), 5.0).unwrap();
+    assert_eq!(super::unrecorded_touches(&[plate, above], &none).unwrap(), Vec::<[usize; 2]>::new());
+}
+
+/// A rod lying on the plate touches it along a line (tangent: no edge of either body there).
+/// The touch check finds it by scx's certified contact search; a rod a hundredth of a millimetre
+/// above the plate does not touch, nor does one recorded as touching already.
+#[test]
+fn a_touch_tangent_along_a_line_is_found_on_the_faces_near_it_alone() {
+    let plate = touch_plate();
+    let rod = |gap: f64| kernel::cylinder(Vec3::new(20.0, 150.0, 15.0 + gap), Vec3::X, 5.0, 160.0).unwrap();
+    let none: Vec<Vec<usize>> = vec![Vec::new(), Vec::new()];
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), rod(0.0)], &none).unwrap(), vec![[0, 1]]);
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), rod(0.01)], &none).unwrap(), Vec::<[usize; 2]>::new());
+    let recorded = vec![vec![1], vec![0]];
+    assert_eq!(super::unrecorded_touches(&[plate, rod(0.0)], &recorded).unwrap(), Vec::<[usize; 2]>::new());
+}
+
+/// The rod of the test above stored as a NURBS surface (lofted between its end circles) rather
+/// than an analytic cylinder: lying on the plate it touches it, and lifted a hundredth of a
+/// millimetre it does not.
+#[test]
+fn a_nurbs_rod_lying_on_the_plate_touches_it_along_a_line() {
+    let plate = touch_plate();
+    let rod = |gap: f64| {
+        let at = |x: f64| solidcraft_values::Plane { origin: Vec3::new(x, 150.0, 15.0 + gap), x: Vec3::Y, y: Vec3::Z };
+        let end = || solidcraft_values::Loop2::circle(solidcraft_values::Vec2::new(0.0, 0.0), 5.0);
+        kernel::loft(&[(at(20.0), end()), (at(100.0), end()), (at(180.0), end())]).unwrap()
+    };
+    let lying = rod(0.0);
+    let analytic = (0..lying.face_count()).any(|f| matches!(kernel::face_surface(&lying, f), Some(kernel::FaceSurface::Cylinder { .. })));
+    assert!(!analytic, "the rod's wall is stored as NURBS");
+    let none: Vec<Vec<usize>> = vec![Vec::new(), Vec::new()];
+    assert_eq!(super::unrecorded_touches(&[plate.clone(), lying], &none).unwrap(), vec![[0, 1]]);
+    assert_eq!(super::unrecorded_touches(&[plate, rod(0.01)], &none).unwrap(), Vec::<[usize; 2]>::new());
+}
+
 /// Multi-target joins and `Touching::Separate` keep exact results when AABB prefiltering and mesh
 /// caching skip meshing disjoint pairs.
 #[test]
@@ -6573,6 +6633,46 @@ fn a_healed_import_keeps_its_model_cache_across_save_and_open() {
     // Turning off the tolerance heal preference invalidates the adopted healed model.
     let _off = kernel::heal_preference_for_tests(false);
     assert!(!adopted.is_current(&doc));
+}
+
+/// Whether a cut's tools lie inside the body (`tools_inside`) is read from a box of points on
+/// the body's exact vertices and edges, with no mesh made of the body: a tool inside the block
+/// is inside, a tool reaching out of it is not, and the body's display mesh box is never made.
+#[test]
+fn whether_tools_lie_inside_a_body_needs_no_mesh_of_it() {
+    use solidcraft_geom::Aabb3;
+    let mb = ModelBody::new("A".into(), kernel::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap(), 1);
+    let inside = Some(Aabb3 { min: Vec3::new(5.0, 5.0, 5.0), max: Vec3::new(15.0, 15.0, 15.0) });
+    let out = Some(Aabb3 { min: Vec3::new(5.0, 5.0, 15.0), max: Vec3::new(15.0, 15.0, 25.0) });
+    let ((yes, no), meshes) = plan_meshes(|| (super::more::tools_inside(&mb, &[inside]), super::more::tools_inside(&mb, &[inside, out])));
+    assert!(yes && !no);
+    assert_eq!(meshes, 0);
+    assert!(!mb.mesh_bounds_made());
+}
+
+/// Which faces of a cut's result lie on a surface the body had (`new_surface_faces`) is
+/// answered without the bodies' tight boxes where a box of points of each and a box holding them
+/// decide it, and the answer is the one the tight boxes give: a pocket's wall and floor are new,
+/// the block's faces are not.
+#[test]
+fn new_surface_faces_answer_as_over_the_tight_boxes_without_measuring_them() {
+    let old = kernel::box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0)).unwrap();
+    let pocket = kernel::cylinder(Vec3::new(10.0, 10.0, 12.0), Vec3::Z, 3.0, 20.0).unwrap();
+    let new = kernel::boolean(&old, &pocket, kernel::BoolOp::Cut).unwrap().unwrap();
+    let got = super::new_surface_faces(&old, &new);
+    assert!(!old.has_cached_exact_bounds() && !new.has_cached_exact_bounds(), "no tight box measured");
+    // The answer over the tight boxes, as `new_surface_faces` gave it before.
+    let tol = (old.size().max(new.size()) * 1e-7).max(1e-7);
+    let region = old.exact_bounds().unwrap().union(&new.exact_bounds().unwrap());
+    let olds: Vec<_> = (0..old.face_count()).filter_map(|f| kernel::face_surface(&old, f)).collect();
+    let expected: Vec<bool> = (0..new.face_count())
+        .map(|f| {
+            let s = kernel::face_surface(&new, f).unwrap();
+            !olds.iter().any(|o| kernel::same_surface(o, &s, tol, &region))
+        })
+        .collect();
+    assert_eq!(got, expected);
+    assert_eq!(got.iter().filter(|&&n| n).count(), 2, "the pocket's wall and floor: {got:?}");
 }
 
 /// A cut measures the tight box of its tool, and the body's only when the box can show

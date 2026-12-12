@@ -1,23 +1,18 @@
 //! The minimum distance between two bodies, on their exact faces and edges.
 //!
-//! The display meshes find where the bodies come nearest and prune pairs that are far apart:
-//! the meshes lie within their chord tolerance of the faces, so a mesh distance bounds the exact
-//! one from both sides. The answer itself comes from the exact geometry. Near the nearest mesh
-//! points, each body offers the face there and the edges of that face that pass close by; the
-//! points are moved in turn to the nearest point of one feature from the other (alternating
-//! projection) until they settle, on surfaces by scx's point inversion and on edges by
-//! `scx_bodyq::closest_to_point`. A point that settles off its face (past the face's boundary)
-//! is dropped: the face's edges, offered too, then carry the minimum. The named measurements
-//! ([`edges_closest`] and the rest) are scx_bodyq's contact searches.
+//! The display meshes prune pairs that are far apart: they lie within their chord tolerance of
+//! the faces, so a mesh distance bounds the exact one from both sides. The answer itself is
+//! scx_bodyq's certified contact search over the two bodies' faces, edges and vertices
+//! ([`body_distance`]), as are the named measurements ([`edges_closest`] and the rest) and the
+//! touch verdict ([`bodies_touch`]). A search the budget cuts short gives what it reached, not
+//! marked exact.
 
 use solidcraft_geom::prelude::*;
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use scx_brep::{Brep, EdgeId, EdgeShape, FaceId};
 use scx_num::budget::Budget;
 use scx_num::extent1d::Extent1d;
-use scx_num::vector2d::Point2;
 use scx_num::vector3d::Point3;
 use solidcraft_geom::mesh_distance::{MeshClosest, TriangleSet};
 use solidcraft_geom::{Aabb3, Mesh};
@@ -55,48 +50,26 @@ pub struct BodyDistance {
 /// queries that involve its body.
 pub struct DistanceShape<'a> {
     body: &'a Body,
-    mesh: &'a Mesh,
-    /// Optional column-major rigid transform mapping `mesh` into `body`'s world frame (`None`:
-    /// identity), so placed occurrences share one definition mesh without cloning it.
-    mesh_transform: Option<[[f64; 4]; 4]>,
     set: TriangleSet,
     chord: f64,
     /// The body's scx ids in its face and edge order, read once an exact query runs.
     ids: OnceLock<Option<(Vec<FaceId>, Vec<EdgeId>)>>,
 }
 
-/// Most face pairs near the nearest mesh points whose exact distance is worked out.
-const MAX_FACE_PAIRS: usize = 128;
-/// Most projection rounds for one pair of features.
-const MAX_ROUNDS: usize = 400;
-
-/// Column-major 4x4 affine point transform.
-fn apply_point(m: &[[f64; 4]; 4], p: Vec3) -> Vec3 {
-    Vec3::new(
-        m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
-        m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1],
-        m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2],
-    )
-}
 
 impl<'a> DistanceShape<'a> {
     /// `mesh` is `body`'s mesh, within `chord` (mm) of its faces.
     pub fn new(body: &'a Body, mesh: &'a Mesh, chord: f64) -> DistanceShape<'a> {
-        Self::with_triangle_set(body, mesh, None, TriangleSet::new(mesh), chord)
+        Self::with_triangle_set(body, TriangleSet::new(mesh), chord)
     }
 
     /// Creates a [`DistanceShape`] from a prebuilt [`TriangleSet`] (for example one built fallibly
-    /// in world coordinates from a shared definition mesh and rigid placement `mesh_transform`).
-    /// Does not read the body's B-rep until an exact face or edge query runs.
-    pub fn with_triangle_set(
-        body: &'a Body,
-        mesh: &'a Mesh,
-        mesh_transform: Option<[[f64; 4]; 4]>,
-        set: TriangleSet,
-        chord: f64,
-    ) -> DistanceShape<'a> {
+    /// in world coordinates from a shared definition mesh and its rigid placement), within
+    /// `chord` of `body`, which is in the same place. Does not read the body's B-rep until an
+    /// exact query runs.
+    pub fn with_triangle_set(body: &'a Body, set: TriangleSet, chord: f64) -> DistanceShape<'a> {
         let chord = if chord.is_finite() && chord > 0.0 { chord } else { 0.0 };
-        DistanceShape { body, mesh, mesh_transform, set, chord, ids: OnceLock::new() }
+        DistanceShape { body, set, chord, ids: OnceLock::new() }
     }
 
     /// The box around the body: its mesh's, grown by the chord tolerance.
@@ -131,103 +104,10 @@ impl<'a> DistanceShape<'a> {
         self.body.scx().ok()
     }
 
-    fn face_id(&self, face: usize) -> Option<FaceId> {
-        self.ids.get_or_init(|| self.body.ids().map(|ids| (ids.faces.clone(), ids.edges.clone()))).as_ref()?.0.get(face).copied()
+    /// The body's scx face ids, read once.
+    fn face_ids(&self) -> Option<&[FaceId]> {
+        self.ids.get_or_init(|| self.body.ids().map(|ids| (ids.faces.clone(), ids.edges.clone()))).as_ref().map(|(f, _)| f.as_slice())
     }
-
-    fn edge_id(&self, edge: usize) -> Option<EdgeId> {
-        self.ids.get_or_init(|| self.body.ids().map(|ids| (ids.faces.clone(), ids.edges.clone()))).as_ref()?.1.get(edge).copied()
-    }
-
-    /// A projected point belongs to a face only when its distance to the trimmed face is
-    /// within rounding tolerance. The kernel query respects the outer loop and every hole;
-    /// nearby display triangles cannot establish membership at a concave corner.
-    fn on_face(&self, face: u32, p: Vec3) -> Result<bool> {
-        let unavailable = || KernelError::Failed("body distance: exact face query unavailable".into());
-        let brep = self.brep().ok_or_else(unavailable)?;
-        let id = self.face_id(face as usize).ok_or_else(unavailable)?;
-        let stop = crate::scx::call_stop();
-        let mut budget = Budget::new(WORK);
-        let near = scx_bodyq::closest_to_point(brep, &[id], &[], p3(p), &mut budget, &stop)
-            .map_err(|e| KernelError::Failed(format!("body distance: trimmed face: {e}")))?;
-        let tiny = (1e-9 * self.body.size().max(1.0)).max(self.body.tolerance());
-        Ok(near.is_some_and(|n| n.distance.mm() <= tiny))
-    }
-
-    /// The features near mesh point `p` on face `face`: the face, and its edges within twice the chord.
-    fn features(&self, face: u32, p: Vec3) -> Vec<Feature> {
-        let mut out = vec![Feature::Face(face as usize)];
-        let reach = 2.0 * self.chord + 1e-9 * self.body.size().max(1.0);
-        let edge_count = self.body.edge_count();
-        let pt = |v: Vec3| match self.mesh_transform {
-            Some(m) => apply_point(&m, v),
-            None => v,
-        };
-        for e in self.mesh.face_edges(face) {
-            let Some(line) = self.mesh.edges.get(e) else { continue };
-            let near = match line.as_slice() {
-                [one] => pt(*one).dist(p),
-                _ => line.windows(2).map(|w| p.dist_to_segment(pt(w[0]), pt(w[1]))).fold(f64::INFINITY, f64::min),
-            };
-            if near <= reach && e < edge_count {
-                out.push(Feature::Edge(e));
-            }
-        }
-        out
-    }
-
-    /// The point of `f` nearest `p`, with the parameter hint for the next call: a face's
-    /// surface's foot (untrimmed), an edge's nearest point over its interval.
-    fn project(&self, f: Feature, p: Vec3, hint: &mut Hint) -> Option<Vec3> {
-        let brep = self.brep()?;
-        let stop = crate::scx::call_stop();
-        let mut budget = Budget::new(WORK);
-        match f {
-            Feature::Face(i) => {
-                let face = brep.face(self.face_id(i)?)?;
-                let foot = face.surface().invert(p3(p), hint.uv, None, &mut budget, &stop).ok()?.into_foot();
-                hint.uv = Some(foot.at);
-                let q = v3(foot.point);
-                q.is_finite().then_some(q)
-            }
-            Feature::Edge(i) => {
-                let near = scx_bodyq::closest_to_point(brep, &[], &[self.edge_id(i)?], p3(p), &mut budget, &stop).ok()??;
-                let q = v3(near.point);
-                q.is_finite().then_some(q)
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Feature {
-    Face(usize),
-    Edge(usize),
-}
-
-#[derive(Clone, Copy, Default)]
-struct Hint {
-    uv: Option<Point2>,
-}
-
-/// Settle a pair of points on features `fa` of `a` and `fb` of `b`, starting from `pb` on `b`.
-fn settle(a: &DistanceShape, fa: Feature, b: &DistanceShape, fb: Feature, pb: Vec3) -> Option<(f64, Vec3, Vec3)> {
-    let (mut ha, mut hb) = (Hint::default(), Hint::default());
-    let scale = a.body.size().max(b.body.size()).max(pb.len()).max(1.0);
-    let mut q = b.project(fb, pb, &mut hb)?;
-    let mut p = a.project(fa, q, &mut ha)?;
-    for _ in 0..MAX_ROUNDS {
-        let q2 = b.project(fb, p, &mut hb)?;
-        let p2 = a.project(fa, q2, &mut ha)?;
-        let moved = p2.dist(p).max(q2.dist(q));
-        p = p2;
-        q = q2;
-        if moved <= 1e-12 * scale {
-            break;
-        }
-    }
-    let d = p.dist(q);
-    d.is_finite().then_some((d, p, q))
 }
 
 /// The minimum distance between the bodies of `a` and `b`, when it may be within `limit` (mm;
@@ -241,50 +121,81 @@ pub fn body_distance(a: &DistanceShape, b: &DistanceShape, limit: f64) -> Result
     if a.body.is_mesh() || b.body.is_mesh() {
         return Ok(Some(mesh));
     }
-    // The face pairs near the nearest mesh points, each with its nearest triangle pair.
-    let mut seeds: HashMap<(u32, u32), MeshClosest> = HashMap::new();
-    a.set.within(&b.set, m.distance + slack, |c| {
-        let (Some(fa), Some(fb)) = (a.set.face(c.tri_a), b.set.face(c.tri_b)) else { return };
-        let e = seeds.entry((fa, fb)).or_insert(c);
-        if c.distance < e.distance {
-            *e = c;
+    let (Some(ra), Some(rb)) = (a.brep(), b.brep()) else { return Ok(Some(mesh)) };
+    let (Some(fa), Some(fb)) = (a.face_ids(), b.face_ids()) else { return Ok(Some(mesh)) };
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    // Bracketed to the bodies' resolution (scx's zone, 1e-5 mm by default): finer than any
+    // clearance asked of a pair, and coarse enough that a gap along a continuum of equal
+    // distances (two coaxial cylinders' rims) is not chased to a few ulps (1e-13 of the size
+    // took over 300 s for the 51 angles of the hinge test, the zone under a second).
+    let width = ra.resolution().zone().mm().max(rb.resolution().zone().mm());
+    let found = guard("body distance", || Ok(scx_bodyq::faces_contact(ra, fa, rb, fb, scx_surface::Aim::Width(width), &mut budget, &stop)))?;
+    // A search cut short gives the points it reached, measured on the exact faces but not
+    // certified to the aim: not exact.
+    let (gap, exact) = match found {
+        Ok(g) => (g, true),
+        Err(scx_bodyq::ContactError::Short { reached, .. }) => (reached, false),
+        Err(scx_bodyq::ContactError::Query(e)) => return Err(failed(&e)),
+    };
+    let Some(w) = gap.witness else { return Ok(Some(mesh)) };
+    let (from, to) = (v3(w.a.point), v3(w.b.point));
+    Ok(Some(BodyDistance { distance: from.dist(to), from, to, exact }))
+}
+
+/// Whether bodies `a` and `b`, as point sets, come within `tol` (mm) of each other, by scx_bodyq's
+/// certified contact search (`scx_bodyq::contact`, aimed at `tol`, [`scx_bodyq::Contact::meets`]):
+/// `Some(true)` when their boundaries' gap is at most `tol` or their interiors overlap,
+/// `Some(false)` when the gap is above it and the interiors are apart, `None` when that is not
+/// decided (the gap straddles `tol`, the interiors are undecided, the search ran out of budget)
+/// and for a mesh body.
+///
+/// # Errors
+/// [`KernelError::Failed`] for a body the kernel can't take or a query it refuses.
+pub fn bodies_touch(a: &Body, b: &Body, tol: f64) -> Result<Option<bool>> {
+    let (Some(ra), Some(rb)) = (exact_body(a)?, exact_body(b)?) else { return Ok(None) };
+    let stop = crate::scx::call_stop();
+    let mut budget = Budget::new(WORK);
+    // Decided where the gap is clear of `tol`; within a small share of it, left undecided.
+    let aim = scx_surface::Aim::near(tol);
+    match guard("touch", || Ok(scx_bodyq::contact(ra, rb, aim, &mut budget, &stop)))? {
+        Ok(c) => Ok(c.meets(tol)),
+        Err(scx_bodyq::ContactError::Short { .. }) => Ok(None),
+        Err(scx_bodyq::ContactError::Query(e)) => Err(failed(&e)),
+    }
+}
+
+/// The faces of `body` (indices in its face order) that can hold a point within `reach` (mm) of
+/// `other`: those whose certified boxes meet the region where the two bodies' certified boxes,
+/// each grown by `reach`, overlap. In id order; empty where the boxes are farther apart than
+/// `reach`. `None` (take every face) for a mesh body, a body the kernel can't take or box, or a
+/// `reach` that is not finite and non-negative.
+///
+/// Nothing within `reach` is missed: scx's body box holds every face, edge and vertex grown by
+/// its accuracy, and a face's box holds the face and its rim, so for points `p` of `body` and `q`
+/// of `other` with `|p - q| <= reach`, `p` lies in `body`'s box and in `other`'s grown by `reach`,
+/// so in the region; and `Brep::faces_meeting` gives every face with a point within the
+/// resolution of the region (and every face with no box), the face holding `p` among them.
+pub fn faces_near(body: &Body, other: &Body, reach: f64) -> Result<Option<Vec<usize>>> {
+    if body.is_mesh() || other.is_mesh() || !(reach.is_finite() && reach >= 0.0) {
+        return Ok(None);
+    }
+    let (Ok(a), Ok(b)) = (body.scx(), other.scx()) else { return Ok(None) };
+    let (Some(box_a), Some(box_b)) = (a.bounding_box(), b.bounding_box()) else { return Ok(None) };
+    let (Some(grown_a), Some(grown_b)) = (box_a.expanded(reach), box_b.expanded(reach)) else { return Ok(None) };
+    let Some(region) = grown_a.intersect(grown_b) else { return Ok(Some(Vec::new())) };
+    let Some(ids) = body.ids() else { return Ok(None) };
+    let mut faces = Vec::new();
+    for face in a.faces_meeting(region) {
+        match ids.face_index(face.id()) {
+            Some(i) => faces.push(i),
+            // A face the body's order does not have: take every face rather than guess.
+            None => return Ok(None),
         }
-    });
-    let mut seeds: Vec<((u32, u32), MeshClosest)> = seeds.into_iter().collect();
-    seeds.sort_by(|x, y| x.1.distance.total_cmp(&y.1.distance).then(x.0.cmp(&y.0)));
-    seeds.truncate(MAX_FACE_PAIRS);
-    let contact_tol = 1e-12 * a.body.size().max(b.body.size()).max(1.0);
-    let best = guard("body distance", || {
-        let mut best: Option<BodyDistance> = None;
-        let mut tried = std::collections::HashSet::new();
-        'search: for ((fa, fb), c) in &seeds {
-            for xa in a.features(*fa, c.a) {
-                for xb in b.features(*fb, c.b) {
-                    if !tried.insert((xa, xb)) {
-                        continue;
-                    }
-                    let Some((d, p, q)) = settle(a, xa, b, xb, c.b) else { continue };
-                    let holds = |s: &DistanceShape, f: Feature, x: Vec3| match f {
-                        Feature::Face(i) => s.on_face(i as u32, x),
-                        Feature::Edge(_) => Ok(true),
-                    };
-                    if holds(a, xa, p)? && holds(b, xb, q)? && best.is_none_or(|bd| d < bd.distance) {
-                        best = Some(BodyDistance { distance: d, from: p, to: q, exact: true });
-                        if d <= contact_tol {
-                            break 'search;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(best)
-    })?;
-    // The exact minimum lies within the chords of the mesh's; an answer outside that went astray.
-    let chords = a.chord + b.chord + 1e-9 * a.body.size().max(b.body.size()).max(1.0);
-    Ok(Some(match best {
-        Some(e) if e.distance <= m.distance + chords && e.distance >= m.distance - chords => e,
-        _ => mesh,
-    }))
+    }
+    faces.sort_unstable();
+    faces.dedup();
+    Ok(Some(faces))
 }
 
 /// Exact point witness proving two closed solids share interior volume, for catching a boolean
@@ -636,13 +547,15 @@ pub fn faces_closest(a: &Body, faces: &[usize], b: &Body, to: &[usize]) -> Resul
     let fb = to.iter().map(|&f| b.face_id(f)).collect::<Result<Vec<_>>>()?;
     let stop = crate::scx::call_stop();
     let mut budget = Budget::new(WORK);
-    let gap = match scx_bodyq::faces_contact(ra, &fa, rb, &fb, aim(a.size().max(b.size())), &mut budget, &stop) {
-        Ok(g) | Err(scx_bodyq::ContactError::Short { reached: g, .. }) => g,
+    let (gap, exact) = match scx_bodyq::faces_contact(ra, &fa, rb, &fb, aim(a.size().max(b.size())), &mut budget, &stop) {
+        Ok(g) => (g, true),
+        // Cut short: the points it reached, not certified to the aim.
+        Err(scx_bodyq::ContactError::Short { reached, .. }) => (reached, false),
         Err(scx_bodyq::ContactError::Query(e)) => return Err(failed(&e)),
     };
     let w = gap.witness.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest points".into()))?;
     let (from, to) = (v3(w.a.point), v3(w.b.point));
-    Ok(Some(BodyDistance { distance: from.dist(to), from, to, exact: true }))
+    Ok(Some(BodyDistance { distance: from.dist(to), from, to, exact }))
 }
 
 /// The closest points of `p` and the faces or edges `to` of `b`, as [`edges_closest`] measures

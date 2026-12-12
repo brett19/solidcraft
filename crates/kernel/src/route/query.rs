@@ -138,11 +138,32 @@ impl<'a> Query<'a> {
     /// curve within `sag` mm of the chords between them (scx-tess's edge samples).
     #[must_use]
     pub fn edge_points(&self, e: usize, sag: f64) -> Option<Vec<(f64, Vec3)>> {
+        self.edge_points_by(e, sag, None)
+    }
+
+    /// [`Query::edge_points`] of every edge of the body, in its edge order: one
+    /// [`scx_tess::EdgeSampler`] for them all, which builds each NURBS face's grid once rather
+    /// than again for every edge of it, and gives the same samples.
+    #[must_use]
+    pub fn all_edge_points(&self, sag: f64) -> Vec<Option<Vec<(f64, Vec3)>>> {
+        let sampler = self
+            .body
+            .and_then(|b| scx_tess::TessSpec::new(Length::from_mm(sag), b.resolution()).ok().and_then(|spec| scx_tess::EdgeSampler::new(b, &spec).ok()));
+        (0..self.ids().edges.len()).map(|e| self.edge_points_by(e, sag, sampler.as_ref())).collect()
+    }
+
+    /// [`Query::edge_points`], sampled by `sampler` when given: one of the body at this `sag`.
+    fn edge_points_by(&self, e: usize, sag: f64, sampler: Option<&scx_tess::EdgeSampler<'_>>) -> Option<Vec<(f64, Vec3)>> {
         let (b, id) = self.edge(e)?;
         let edge = b.edge(id)?;
         let EdgeShape::Curve { interval, .. } = edge.shape() else { return None };
-        let spec = scx_tess::TessSpec::new(Length::from_mm(sag), b.resolution()).ok()?;
-        let samples = scx_tess::sample_edge(edge, &spec, &mut budget(), &self.stop).ok()?;
+        let samples = match sampler {
+            Some(sampler) => sampler.sample(id, &mut budget(), &self.stop).ok()?,
+            None => {
+                let spec = scx_tess::TessSpec::new(Length::from_mm(sag), b.resolution()).ok()?;
+                scx_tess::sample_edge(edge, &spec, &mut budget(), &self.stop).ok()?
+            }
+        };
         let end = |t: f64| scx_bodyq::edge_at(b, id, t).ok().map(|at| (t, v3(at.point)));
         let mut out = vec![end(interval.min())?];
         out.extend(samples.params().iter().zip(samples.points()).map(|(&t, &p)| (t, v3(p))));
@@ -373,6 +394,24 @@ mod tests {
         for e in 0..12 {
             assert!(q.edge_is_line(e));
             assert_eq!(q.edge_faces(e).len(), 2);
+        }
+    }
+
+    /// Every edge sampled by one sampler is sampled as it alone is, on a loft whose wall is NURBS.
+    #[test]
+    fn all_edge_points_are_each_edges_own() {
+        let at = |z: f64| solidcraft_values::Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
+        let square = solidcraft_values::Loop2::polygon(&[[-12.0, -12.0], [12.0, -12.0], [12.0, 12.0], [-12.0, 12.0]].map(|[x, y]| solidcraft_values::Vec2::new(x, y)));
+        let b = crate::loft(&[(at(0.0), solidcraft_values::Loop2::circle(solidcraft_values::Vec2::new(0.0, 0.0), 10.0)), (at(30.0), square)]).unwrap();
+        let q = Query::of(&b);
+        assert!(b.scx().unwrap().faces().any(|f| matches!(f.surface(), scx_surface::Surface::Nurbs(_))));
+        for sag in [0.05, 0.5] {
+            let all = q.all_edge_points(sag);
+            assert_eq!(all.len(), b.ids().unwrap().edges.len());
+            assert!(all.iter().any(Option::is_some));
+            for (e, pts) in all.iter().enumerate() {
+                assert_eq!(*pts, q.edge_points(e, sag), "edge {e} at sag {sag}");
+            }
         }
     }
 }

@@ -538,7 +538,7 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
                 let set = TriangleSet::try_from_indexed(&m.positions, &m.triangles, &m.tri_face, mat.as_ref()).map_err(|_| {
                     bad(cmd, format!("not enough memory to index body `{}` for inspect.clearance; reduce the number of bodies/pairs", b.name))
                 })?;
-                Ok(Some(DistanceShape::with_triangle_set(&b.body, m, *mat, set, b.display_tol())))
+                Ok(Some(DistanceShape::with_triangle_set(&b.body, set, b.display_tol())))
             });
             for (&i, item) in missing.iter().zip(built) {
                 let shape = item.ok_or_else(|| bad(cmd, "worker failed while indexing body for inspect.clearance"))??;
@@ -685,7 +685,7 @@ pub(super) fn clearance(s: &mut Session, p: &Value) -> Result<Value> {
                     let set = TriangleSet::try_from_indexed(&m.positions, &m.triangles, &m.tri_face, mat.as_ref()).map_err(|_| {
                         bad(cmd, format!("not enough memory to index body `{}` for inspect.clearance; reduce the number of bodies/pairs", b.name))
                     })?;
-                    Ok(Some(DistanceShape::with_triangle_set(&b.body, m, *mat, set, b.display_tol())))
+                    Ok(Some(DistanceShape::with_triangle_set(&b.body, set, b.display_tol())))
                 });
                 for (&i, item) in missing.iter().zip(built) {
                     let shape = match item {

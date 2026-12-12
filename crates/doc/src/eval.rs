@@ -1266,11 +1266,13 @@ fn checked_thread_output(body: &Body) -> bool {
     })
 }
 
-/// Run a full check, counting the calls separately from reused successful thread checks.
-fn check_feature_body(body: &Body) -> kernel::Result<()> {
+/// Run a full check, counting the calls separately from reused successful thread checks. `base`:
+/// the body of the same name the feature started from, whose edges the feature left alone are
+/// taken as its check passed them ([`kernel::check_kept_since`]).
+fn check_feature_body(body: &Body, base: Option<&Body>) -> kernel::Result<()> {
     #[cfg(test)]
     cost_tests::count(|c| c.kept_checks += 1);
-    kernel::check_kept(body)
+    kernel::check_kept_since(body, base)
 }
 
 /// A blend's refusal as too large (`why`) with the largest `size` (radius, distance) that fits,
@@ -5176,7 +5178,8 @@ fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<()> {
             cost_tests::count(|c| c.reused_checks += 1);
             continue;
         }
-        check_feature_body(&b.body).map_err(|e| kept_refused_with_faces(&b.name, e, &replaced(before, after)))?;
+        let base = before.body(&b.name).map(|m| &m.body);
+        check_feature_body(&b.body, base).map_err(|e| kept_refused_with_faces(&b.name, e, &replaced(before, after)))?;
     }
     Ok(())
 }
@@ -12430,11 +12433,12 @@ fn note_cut_cavity(doc: &Document, before: &ModelState, after: &ModelState, f: &
         if now.body.shell_count() <= was.body.shell_count() || now.body.same_shape(&was.body) || voids(&now.body) <= voids(&was.body) {
             continue;
         }
-        // The exact volumes before and after: what the cut took, the cavity when it took nothing else.
-        let removed = match (kernel::measure_mass(&was.body), kernel::measure_mass(&now.body)) {
-            (Ok(a), Ok(b)) if (a.volume - b.volume).is_finite() && a.volume > b.volume => {
-                format!(", taking {} mm³", show_mm(((a.volume - b.volume) * 100.0).round() / 100.0))
-            }
+        // The exact volume before less after: what the cut took, the cavity when it took nothing
+        // else. Measured on the new voids alone where the cut's history shows nothing else
+        // changed, else through one face memo for both bodies (`kernel::cut_taken_volume`):
+        // masses of a whole large body took the kernel seconds each.
+        let removed = match kernel::cut_taken_volume(&was.body, &now.body) {
+            Ok(taken) if taken.is_finite() && taken > 0.0 => format!(", taking {} mm³", show_mm((taken * 100.0).round() / 100.0)),
             _ => String::new(),
         };
         append_warning(
@@ -13869,39 +13873,21 @@ fn unrecorded_touches(pieces: &[Body], touches: &[Vec<usize>]) -> Result<Vec<[us
         return Ok(Vec::new());
     }
 
-    // Only mesh the pieces that actually participate in a candidate overlapping pair.
-    let mut needed = vec![false; pieces.len()];
-    for &[a, b] in &candidates {
-        if let Some(slot) = needed.get_mut(a) {
-            *slot = true;
-        }
-        if let Some(slot) = needed.get_mut(b) {
-            *slot = true;
-        }
-    }
-    let meshes: Vec<Option<(solidcraft_geom::Mesh, f64)>> = pieces
-        .iter()
-        .zip(&needed)
-        .map(|(p, &need)| {
-            if !need {
-                return Ok(None);
-            }
-            let chord = (p.size() * 1e-4).max(1e-6);
-            Ok(Some((p.mesh(&kernel::MeshTolerance::chord(chord))?, chord)))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let shapes: Vec<Option<kernel::DistanceShape>> =
-        pieces.iter().zip(&meshes).map(|(p, m)| m.as_ref().map(|(mesh, chord)| kernel::DistanceShape::new(p, mesh, *chord))).collect();
+    // Each pair asks scx's certified contact search whether the pieces come within the pair's
+    // tolerance (`kernel::bodies_touch`): exact where the pieces are tangent along a line, which
+    // alternating projections from a mesh's nearest points could not settle. A pair the faces
+    // near each other rule out (`kernel::faces_near`: none of one piece's faces reaches the
+    // other's box, its proof on that function) is not searched; a pair the search leaves
+    // undecided is not recorded as touching, as an answer the meshes gave was not.
     let mut out = Vec::new();
     for [a, b] in candidates {
-        let (Some(Some(sa)), Some(Some(sb)), Some(pa), Some(pb)) = (shapes.get(a), shapes.get(b), pieces.get(a), pieces.get(b)) else {
-            continue;
-        };
-        if !sa.bounds().meets(&sb.bounds()) {
+        let (Some(pa), Some(pb)) = (pieces.get(a), pieces.get(b)) else { continue };
+        let tol = pa.tolerance().max(pb.tolerance());
+        let apart = |p: &Body, other: &Body| -> Result<bool> { Ok(kernel::faces_near(p, other, tol)?.is_some_and(|f| f.is_empty())) };
+        if apart(pa, pb)? || apart(pb, pa)? {
             continue;
         }
-        let tol = pa.tolerance().max(pb.tolerance());
-        if kernel::body_distance(sa, sb, tol)?.is_some_and(|d| d.exact && d.distance <= tol) {
+        if kernel::bodies_touch(pa, pb, tol)? == Some(true) {
             out.push([a, b]);
         }
     }
@@ -23881,8 +23867,20 @@ fn new_surface_faces(old: &Body, new: &Body) -> Vec<bool> {
     use kernel::FaceSurface as S;
     let tol = (old.size().max(new.size()) * 1e-7).max(1e-7);
     let bounds = |b: &Body| b.exact_bounds().unwrap_or_else(|_| b.outline_bounds());
-    let region = bounds(old).union(&bounds(new));
-    let same = |a: &S, b: &S| kernel::same_surface(a, b, tol, &region);
+    // The bodies' tight boxes take the kernel seconds for a large curved body, and decide only
+    // the pairs a box holding them (their scx boxes, a little larger) and a box of one point leave
+    // open (`kernel::same_surface_bounded`): measured for the first such pair, if any.
+    let region: std::cell::OnceCell<solidcraft_geom::Aabb3> = std::cell::OnceCell::new();
+    let outer = old.outline_bounds().union(&new.outline_bounds());
+    let outer = outer.inflated(1e-9 * outer.diagonal().max(1.0));
+    // The bodies' vertices lie on them, so in the tight boxes: a pair not the same over their box
+    // is not the same over the tight boxes either.
+    let inner: Option<solidcraft_geom::Aabb3> =
+        [old, new].into_iter().flat_map(|b| (0..b.vertex_count()).filter_map(|v| b.vertex_point(v))).fold(None, |acc, p| {
+            let at = solidcraft_geom::Aabb3 { min: p, max: p };
+            Some(acc.map_or(at, |acc: solidcraft_geom::Aabb3| acc.union(&at)))
+        });
+    let same = |a: &S, b: &S| kernel::same_surface_bounded(a, b, tol, &outer, inner.as_ref(), || *region.get_or_init(|| bounds(old).union(&bounds(new))));
     let olds: Vec<Option<S>> = (0..old.face_count()).map(|fi| kernel::face_surface(old, fi)).collect();
     // A face with no analytic surface is compared by the exact surfaces, the old body's asked
     // only then (a body another kernel holds gives both itself).

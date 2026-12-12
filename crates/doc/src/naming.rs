@@ -922,8 +922,8 @@ pub(crate) fn names(b: &ModelBody) -> Arc<Names> {
             // Exact history needs no mesh; geometry does (its face count is the mesh's).
             let names = match b.names.origin.as_ref() {
                 Some(o) if o.depth < MAX_DEPTH => b.names.lineage.as_ref().and_then(|l| crate::history_names::derive(b, o, l)).unwrap_or_else(|| {
-                    let centres = || face_centres(b).unwrap_or_default();
-                    Names::unverified(geometric_names(b, o, face_count(b)), &mesh_adjacency(b), crate::history_names::by_place(&o.feature, &centres))
+                    let order = |tied: Vec<usize>| piece_order(b, tied);
+                    Names::unverified(geometric_names(b, o, face_count(b)), &mesh_adjacency(b), crate::history_names::by_place(&o.feature, &order))
                 }),
                 _ => Names::unverified((0..face_count(b)).map(|k| format!("{}:face:{k}", b.name)).collect(), &[], None),
             };
@@ -1150,6 +1150,12 @@ pub fn strip_edge_piece(n: &str) -> String {
 
 /// Items sharing a name: number them along the longest axis of their spread.
 fn number_pieces_by(names: &mut [String], centre: impl Fn(usize) -> Vec3, mark: char, skip_empty: bool) {
+    number_groups(names, mark, skip_empty, |same| along_spread(same.iter().map(|&j| (j, centre(j))).collect()));
+}
+
+/// Items sharing a name (`skip_empty`: not the empty one) numbered `{mark}1`, `{mark}2`, … in the
+/// order `order` puts each group's indices in.
+fn number_groups(names: &mut [String], mark: char, skip_empty: bool, order: impl Fn(&[usize]) -> Vec<usize>) {
     use std::collections::hash_map::Entry;
     use std::fmt::Write as _;
 
@@ -1182,8 +1188,7 @@ fn number_pieces_by(names: &mut [String], centre: impl Fn(usize) -> Vec3, mark: 
         dups
     };
     for same in duplicates {
-        let order = along_spread(same.iter().map(|&j| (j, centre(j))).collect());
-        for (k, j) in order.into_iter().enumerate() {
+        for (k, j) in order(&same).into_iter().enumerate() {
             if let Some(slot) = names.get_mut(j) {
                 let _ = write!(slot, "{mark}{}", k + 1);
             }
@@ -1208,8 +1213,217 @@ fn number_pieces(names: &mut [String], pts: &[Vec<Vec3>], mark: char) {
 /// then the next: how the pieces of one face or edge are numbered, the same on every run
 /// whatever order the kernel gives them in.
 pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
-    let ext = cs.iter().map(|(_, c)| *c).collect::<Aabb3>().size();
-    let key = |c: Vec3| {
+    let bucket = spread_key_of(cs.iter().map(|(_, c)| *c).collect::<Aabb3>().size());
+    let mut order = cs;
+    order.sort_by_key(|a| bucket(a.1));
+    order.into_iter().map(|(j, _)| j).collect()
+}
+
+/// [`along_spread`] by two points each (index, first, then): along the spread of the first
+/// points, and among items whose first points fall together, along the spread of their second
+/// points. Same-named edges are numbered so (decision 27): by the midpoint of their end vertices,
+/// then by their curve's point at the middle of its parameter, for a closed edge or edges sharing
+/// both ends.
+pub(crate) fn along_spread_then(cs: Vec<(usize, Vec3, Vec3)>) -> Vec<usize> {
+    let first = exact_spread_key(cs.iter().map(|c| c.1).collect());
+    let then = exact_spread_key(cs.iter().map(|c| c.2).collect());
+    let mut order = cs;
+    order.sort_by_key(|c| (first(c.1), then(c.2)));
+    order.into_iter().map(|(j, ..)| j).collect()
+}
+
+/// The sort key exact points are numbered along (decisions 27 and 28), for a spread `points`:
+/// along its longest side, then the next two in turn, each rounded onto a grid of a millionth of
+/// that side, measured from the spread's low corner. The grid is coarser than the points' own
+/// error (an area centroid is good to about 1e-8 of the face), so points that differ only by
+/// that fall together and go to the next key rather than to rounding noise. The longest side is
+/// chosen by the sides rounded onto the grid, x before y before z where they tie, so a square
+/// spread is read the same way on every run.
+fn exact_spread_key(points: Vec<Vec3>) -> impl Fn(Vec3) -> (i64, i64, i64) {
+    let spread: Aabb3 = points.into_iter().collect();
+    let (low, ext) = if spread.min.is_finite() && spread.max.is_finite() { (spread.min, spread.size()) } else { (Vec3::ZERO, Vec3::ZERO) };
+    let side = ext.x.max(ext.y).max(ext.z);
+    let grid = if side > 0.0 { side * 1e-6 } else { 1.0 };
+    let (rx, ry, rz) = ((ext.x / grid).round(), (ext.y / grid).round(), (ext.z / grid).round());
+    let axis = if rx >= ry && rx >= rz {
+        0
+    } else if ry >= rz {
+        1
+    } else {
+        2
+    };
+    move |c: Vec3| {
+        let d = c - low;
+        let k = match axis {
+            0 => (d.x, d.y, d.z),
+            1 => (d.y, d.z, d.x),
+            _ => (d.z, d.x, d.y),
+        };
+        ((k.0 / grid).round() as i64, (k.1 / grid).round() as i64, (k.2 / grid).round() as i64)
+    }
+}
+
+/// Tied face pieces `tied` of body `b` in the order they are numbered (decision 28): along the
+/// spread of their exact area centroids ([`solidcraft_kernel::Body::face_centroid`]), or of their
+/// tight boxes' centres for the whole group when scx_mass refuses any of them; then, among those
+/// that fall together on the grid ([`exact_spread_key`]), by the mean of their vertices, their
+/// surface point at the middle of their parameter box, and their loop and edge counts. No mesh.
+/// Pieces still alike keep the order they came in (the caller leaves them unverified).
+pub(crate) fn exact_face_order(b: &solidcraft_kernel::Body, tied: Vec<usize>) -> Vec<usize> {
+    if tied.len() < 2 {
+        return tied;
+    }
+    let centroids: Option<Vec<Vec3>> = tied.iter().map(|&f| b.face_centroid(f).ok().flatten().map(|(_, c)| c)).collect();
+    let centres: Vec<Option<Vec3>> = match centroids {
+        Some(cs) => cs.into_iter().map(Some).collect(),
+        None => tied.iter().map(|&f| b.face_tight_centre(f).ok().flatten()).collect(),
+    };
+    let ties: Vec<Option<solidcraft_kernel::FaceOrderTies>> = tied.iter().map(|&f| b.face_order_ties(f)).collect();
+    let first = exact_spread_key(centres.iter().flatten().copied().collect());
+    let mean = exact_spread_key(ties.iter().flatten().filter_map(|t| t.vertex_mean).collect());
+    let middle = exact_spread_key(ties.iter().flatten().filter_map(|t| t.uv_middle).collect());
+    let mut keyed: Vec<_> = tied
+        .iter()
+        .zip(centres.iter().zip(&ties))
+        .map(|(&f, (c, t))| {
+            let key = (
+                c.map(&first),
+                t.and_then(|t| t.vertex_mean).map(&mean),
+                t.and_then(|t| t.uv_middle).map(&middle),
+                t.map(|t| (t.loops, t.edges)),
+            );
+            (key, f)
+        })
+        .collect();
+    keyed.sort_by_key(|a| a.0);
+    keyed.into_iter().map(|(_, f)| f).collect()
+}
+
+/// How tied face pieces of `b` are numbered: by [`exact_face_order`], or for a mesh body (which
+/// has no exact faces) along the spread of its mesh's face centres.
+pub(crate) fn piece_order(b: &ModelBody, tied: Vec<usize>) -> Vec<usize> {
+    if !b.body.is_mesh() {
+        return exact_face_order(&b.body, tied);
+    }
+    let at = face_centres(b).unwrap_or_default();
+    if at.len() != face_count(b) {
+        return tied;
+    }
+    along_spread(tied.into_iter().filter_map(|i| Some((i, *at.get(i)?))).collect())
+}
+
+/// What tells body `b`'s names apart from another body's without working them out: its clones
+/// share one cell of names (an unchanged body in each later state), so they share this.
+pub(crate) fn names_identity(b: &ModelBody) -> usize {
+    Arc::as_ptr(&b.names.names) as usize
+}
+
+/// The names a build before decisions 27 and 28 gave bodies, worked out over a whole history
+/// for an older design as it opens: tied face pieces numbered by the display mesh's face centres
+/// ([`former_piece_order`]), same-named edges by the means of their sampled polylines (only the
+/// edges in groups that share a name are sampled), and every body's pieces named after its
+/// operands' former names, so a piece of a renumbered piece is named as it was then too. Each
+/// body's names are kept by its cell of names ([`names_identity`]), worked out once however many
+/// states hold it. It meshes and samples: only the upgrade asks it.
+#[derive(Default)]
+pub(crate) struct Former {
+    faces: std::cell::RefCell<HashMap<usize, Arc<Names>>>,
+    edges: std::cell::RefCell<HashMap<usize, Arc<Vec<String>>>>,
+}
+
+impl Former {
+    /// Body `b`'s former face names.
+    pub(crate) fn faces(&self, b: &ModelBody) -> Arc<Names> {
+        let key = names_identity(b);
+        if let Some(n) = self.faces.borrow().get(&key) {
+            return n.clone();
+        }
+        let source = b.names.copy_of.as_deref().unwrap_or(b);
+        let geometric = |o: &NamingOrigin| {
+            let order = |tied: Vec<usize>| former_piece_order(source, tied);
+            Names::unverified(geometric_names(source, o, face_count(source)), &mesh_adjacency(source), crate::history_names::by_place(&o.feature, &order))
+        };
+        let got = if b.body.is_mesh() {
+            names(b)
+        } else {
+            match (source.names.origin.as_ref(), source.names.lineage.as_ref()) {
+                (Some(o), Some(l)) if o.depth < MAX_DEPTH => Arc::new(crate::history_names::derive_by(source, o, l, Some(self)).unwrap_or_else(|| geometric(o))),
+                (Some(o), None) if o.depth < MAX_DEPTH => Arc::new(geometric(o)),
+                _ => names(b),
+            }
+        };
+        self.faces.borrow_mut().insert(key, got.clone());
+        got
+    }
+
+    /// Body `b`'s former edge names.
+    pub(crate) fn edges(&self, b: &ModelBody) -> Arc<Vec<String>> {
+        let key = names_identity(b);
+        if let Some(n) = self.edges.borrow().get(&key) {
+            return n.clone();
+        }
+        let faces = self.faces(b);
+        let got = Arc::new(self.edges_from(b, &faces.faces));
+        self.edges.borrow_mut().insert(key, got.clone());
+        got
+    }
+
+    /// The former names of body `b`'s edges from its faces' former names `faces`.
+    pub(crate) fn edges_from(&self, b: &ModelBody, faces: &[String]) -> Vec<String> {
+        if b.body.is_mesh() {
+            return edge_names(b);
+        }
+        let mut out: Vec<String> = b.body.edge_face_lists().iter().map(|fs| faces_name(faces, fs)).collect();
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for n in &out {
+            *count.entry(n.as_str()).or_default() += 1;
+        }
+        let grouped: Vec<usize> = out.iter().enumerate().filter(|(_, n)| count.get(n.as_str()).is_some_and(|&c| c > 1)).map(|(i, _)| i).collect();
+        let mut pts: Vec<Vec<Vec3>> = vec![Vec::new(); out.len()];
+        for (i, line) in grouped.iter().zip(b.body.edge_polylines_of(&grouped)) {
+            if let Some(slot) = pts.get_mut(*i) {
+                *slot = line;
+            }
+        }
+        number_pieces(&mut out, &pts, '~');
+        out
+    }
+
+    /// Body `b`'s former names where they differ from today's: (former, today's) pairs, faces
+    /// first. Nothing for a mesh body, whose names did not change.
+    pub(crate) fn renames(&self, b: &ModelBody) -> Vec<(String, String)> {
+        if b.body.is_mesh() {
+            return Vec::new();
+        }
+        let (now, then) = (names(b), self.faces(b));
+        let mut out = Vec::new();
+        if then.faces.len() == now.faces.len() {
+            out.extend(then.faces.iter().zip(now.faces.iter()).filter(|(a, b)| a != b).map(|(a, b)| (a.clone(), b.clone())));
+        }
+        let (now, then) = (edge_names(b), self.edges(b));
+        if then.len() == now.len() {
+            out.extend(then.iter().zip(now.iter()).filter(|(a, b)| a != b).map(|(a, b)| (a.clone(), b.clone())));
+        }
+        out
+    }
+}
+
+/// How tied face pieces of `b` were numbered before decision 28: along the spread of the
+/// centroids of its display mesh's faces ([`face_centres`]). Only for working out the names a
+/// design saved then holds.
+pub(crate) fn former_piece_order(b: &ModelBody, tied: Vec<usize>) -> Vec<usize> {
+    let at = face_centres(b).unwrap_or_default();
+    if at.len() != face_count(b) {
+        return tied;
+    }
+    along_spread(tied.into_iter().filter_map(|i| Some((i, *at.get(i)?))).collect())
+}
+
+/// The sort key [`along_spread`] orders points by, for a spread of points of size `ext`: along
+/// its longest axis, then the next, each rounded onto a grid of a billionth of the spread's
+/// largest side (at least 1 mm).
+fn spread_key_of(ext: Vec3) -> impl Fn(Vec3) -> (i64, i64, i64) {
+    let key = move |c: Vec3| {
         if ext.x >= ext.y && ext.x >= ext.z {
             (c.x, c.y, c.z)
         } else if ext.y >= ext.z {
@@ -1218,14 +1432,13 @@ pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
             (c.z, c.x, c.y)
         }
     };
-    let mut order = cs;
     // Pieces lying almost level along the sort axis differ only in the last bits of their centre:
     // the centre is the mean of a tessellated boundary, and that depends on where the loop's
     // polyline starts, which can differ between processes. Comparing the keys with a tolerance
     // makes those pieces equal, so the stable sort keeps the order they arrived in and a name
     // keeps its number across runs (solidcraft#569).
     let tol = ext.x.max(ext.y).max(ext.z).max(1.0) * 1e-9;
-    let bucket = |c: Vec3| {
+    move |c: Vec3| {
         let k = key(c);
         // Rounding onto the grid, rather than comparing with a tolerance, is what keeps this a
         // total order: `a` and `b` in one bucket and `b` and `c` in the next must not leave `a`
@@ -1233,9 +1446,7 @@ pub(crate) fn along_spread(cs: Vec<(usize, Vec3)>) -> Vec<usize> {
         // `sort_by` may panic on a comparator that is not one. Two pieces can still flip when
         // they straddle a bucket edge; that is the price of a key that ignores their low bits.
         ((k.0 / tol).round() as i64, (k.1 / tol).round() as i64, (k.2 / tol).round() as i64)
-    };
-    order.sort_by_key(|a| bucket(a.1));
-    order.into_iter().map(|(j, _)| j).collect()
+    }
 }
 
 /// Each face's centre: the area-weighted centroid from the kernel.
@@ -1442,13 +1653,17 @@ pub fn edge_names(b: &ModelBody) -> Vec<String> {
     edge_name_index(b).names.clone()
 }
 
+/// An edge's name before any number: the names of its faces `fs` (by index into `faces`), sorted
+/// and joined by `|`.
+fn faces_name(faces: &[String], fs: &[u32]) -> String {
+    let mut n: Vec<&str> = fs.iter().filter_map(|f| faces.get(*f as usize).map(String::as_str)).collect();
+    n.sort();
+    n.join("|")
+}
+
 /// Names of a body's edges from its faces' names `faces`.
 fn edge_names_from(b: &ModelBody, faces: &[String]) -> Vec<String> {
-    let name = |fs: &[u32]| {
-        let mut n: Vec<&str> = fs.iter().filter_map(|f| faces.get(*f as usize).map(String::as_str)).collect();
-        n.sort();
-        n.join("|")
-    };
+    let name = |fs: &[u32]| faces_name(faces, fs);
     if b.body.is_mesh() {
         // An imported mesh body has no exact edges: its display mesh's edges keep the names its
         // saved references use.
@@ -1457,10 +1672,30 @@ fn edge_names_from(b: &ModelBody, faces: &[String]) -> Vec<String> {
         number_pieces(&mut names, &m.edges, '~');
         return names;
     }
-    let edges = b.body.edge_faces_and_points();
-    let mut names: Vec<String> = edges.iter().map(|(fs, _)| name(fs)).collect();
-    let pts: Vec<Vec<Vec3>> = edges.into_iter().map(|(_, p)| p).collect();
-    number_pieces(&mut names, &pts, '~');
+    let mut names: Vec<String> = b.body.edge_face_lists().iter().map(|fs| name(fs)).collect();
+    // Edges sharing a name are numbered by exact points of each, nothing sampled (decision 27).
+    let at = b.body.edge_order_points();
+    let point = |j: usize| at.get(j).copied().flatten().unwrap_or((Vec3::ZERO, Vec3::ZERO));
+    number_groups(&mut names, '~', false, |same| {
+        along_spread_then(same.iter().map(|&j| {
+            let (first, then) = point(j);
+            (j, first, then)
+        }).collect())
+    });
+    names
+}
+
+/// The names [`edge_names`] gives `b`'s edges, in no particular order: each edge's faces' name,
+/// numbered by how many share it. Which edge of a group takes which number needs their places,
+/// but the names the group takes do not, so no edge geometry is read (the save stamp's
+/// [`crate::kernel_stamp::name_digests`] hashes them sorted).
+pub fn edge_name_set(b: &ModelBody) -> Vec<String> {
+    if b.body.is_mesh() {
+        return edge_names(b);
+    }
+    let faces = face_names(b);
+    let mut names: Vec<String> = b.body.edge_face_lists().iter().map(|fs| faces_name(&faces, fs)).collect();
+    number_groups(&mut names, '~', false, <[usize]>::to_vec);
     names
 }
 
@@ -2523,5 +2758,181 @@ mod tests {
         assert_eq!(mv2.names, naive_vertex_names(&from_mesh));
         assert_eq!(mv2.incident.len(), from_mesh.body.vertex_count());
         assert_eq!(locate_vertex(&from_mesh, &mv2.names[0], Vec3::ZERO).unwrap().vertex, 0);
+    }
+
+    /// Same-named edges are numbered by the midpoint of their end vertices (decision 27): on a
+    /// box whose faces all share one name, every edge straight, the numbers are the ones the
+    /// mean of each edge's sampled polyline gave before, and naming reads no polyline.
+    #[test]
+    fn same_named_straight_edges_keep_their_numbers() {
+        let mut dup = ModelBody::new("Dup".into(), solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(8., 4., 2.)).unwrap(), 1);
+        let nf = face_count(&dup);
+        dup.names = NameCell::known(Arc::new(vec!["shared".into(); nf]));
+        let faces = face_names(&dup).to_vec();
+        let names = edge_names_from(&dup, &faces);
+        // As the names were numbered before: by each edge's sampled polyline's mean.
+        let edges = dup.body.edge_faces_and_points();
+        let mut before: Vec<String> = edges.iter().map(|(fs, _)| faces_name(&faces, fs)).collect();
+        let pts: Vec<Vec<Vec3>> = edges.into_iter().map(|(_, p)| p).collect();
+        number_pieces(&mut before, &pts, '~');
+        assert_eq!(names, before, "straight edges keep their numbers");
+        assert!(names.iter().all(|n| n.contains('~')));
+    }
+
+    /// Body `b`'s faces split from `face` by the vertical planes through `cuts` (each a point and
+    /// a direction in the plane, square to z), and the pieces of it.
+    fn split_up(b: &solidcraft_kernel::Body, face: usize, cuts: &[(Vec3, Vec3)]) -> (solidcraft_kernel::Body, Vec<usize>) {
+        let mut body = b.clone();
+        let mut pieces = vec![face];
+        for &(at, along) in cuts {
+            let plane = solidcraft_values::Plane::new(at, along, Vec3::Z).unwrap();
+            let (split, map) = solidcraft_kernel::split_faces_with_map(&body, &pieces, &solidcraft_kernel::SplitTool::Plane(plane)).unwrap();
+            pieces = (0..split.face_count()).filter(|i| map.get(*i).is_some_and(|f| pieces.contains(f))).collect();
+            body = split;
+        }
+        (body, pieces)
+    }
+
+    fn centroid(b: &solidcraft_kernel::Body, f: usize) -> Vec3 {
+        b.face_centroid(f).unwrap().unwrap().1
+    }
+
+    /// Tied face pieces are numbered by their exact area centroids (decision 28), the same
+    /// whatever order they come in: a rectangle split along its diagonal is two triangles, at a
+    /// third of the way in from each corner, the nearer the low x side first.
+    #[test]
+    fn a_diagonal_split_rectangle_numbers_its_triangles_by_their_centroids() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(20., 10., 2.)).unwrap();
+        let top = block.face_at(Vec3::new(5., 5., 2.), 1e-6).unwrap();
+        let (b, pieces) = split_up(&block, top, &[(Vec3::ZERO, Vec3::new(2., 1., 0.))]);
+        assert_eq!(pieces.len(), 2);
+        let want = [Vec3::new(20. / 3., 20. / 3., 2.), Vec3::new(40. / 3., 10. / 3., 2.)];
+        let order = exact_face_order(&b, pieces.clone());
+        for (f, w) in order.iter().zip(want) {
+            assert!(centroid(&b, *f).dist(w) < 1e-6, "{:?} vs {w:?}", centroid(&b, *f));
+        }
+        assert_eq!(exact_face_order(&b, pieces.iter().rev().copied().collect()), order);
+    }
+
+    /// A cylinder's side split by a plane through its axis and its seam (found from the body,
+    /// as the cylinder's seam lies at an odd angle): the two halves' centroids lie 2r/pi either
+    /// side of the axis, across the plane, and come in the order of the coordinate they differ
+    /// most in, from either order.
+    #[test]
+    fn a_cylinder_split_through_its_axis_numbers_its_halves_by_their_centroids() {
+        let rod = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 5., 10.).unwrap();
+        let side = (0..rod.face_count()).find(|&f| matches!(solidcraft_kernel::face_surface(&rod, f), Some(solidcraft_kernel::FaceSurface::Cylinder { .. }))).unwrap();
+        let seam = rod.edge_order_points().into_iter().flatten().map(|(mid, _)| mid).find(|m| (m.z - 5.).abs() < 1e-9).unwrap();
+        let along = Vec3::new(seam.x, seam.y, 0.);
+        assert!((along.len() - 5.).abs() < 1e-9);
+        let (b, pieces) = split_up(&rod, side, &[(Vec3::ZERO, along)]);
+        assert_eq!(pieces.len(), 2);
+        let order = exact_face_order(&b, pieces.clone());
+        let across = Vec3::new(-seam.y, seam.x, 0.) * (2. / std::f64::consts::PI);
+        let (c0, c1) = (centroid(&b, order[0]), centroid(&b, order[1]));
+        let mid = Vec3::new(0., 0., 5.);
+        assert!((c0.dist(mid + across) < 1e-6 && c1.dist(mid - across) < 1e-6) || (c0.dist(mid - across) < 1e-6 && c1.dist(mid + across) < 1e-6), "{c0:?} {c1:?}");
+        let d = c1 - c0;
+        assert!(if d.x.abs() >= d.y.abs() { d.x > 0. } else { d.y > 0. }, "{c0:?} before {c1:?}");
+        assert_eq!(exact_face_order(&b, pieces.iter().rev().copied().collect()), order);
+    }
+
+    /// The key is the area centroid, not a mean of corners: an L-shaped top beside the ledge cut
+    /// out of its corner has its centroid at 25/3 mm, where its corners' mean is at 10 mm; the
+    /// L comes before the ledge, whose centroid is at 15 mm.
+    #[test]
+    fn an_l_and_its_ledge_are_numbered_by_area_centroids() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(20., 20., 10.)).unwrap();
+        let corner = solidcraft_kernel::box_solid(Vec3::new(10., 10., 5.), Vec3::new(20., 20., 15.)).unwrap();
+        let b = solidcraft_kernel::boolean(&block, &corner, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+        let l = b.face_at(Vec3::new(2., 2., 10.), 1e-6).unwrap();
+        let ledge = b.face_at(Vec3::new(15., 15., 5.), 1e-6).unwrap();
+        assert!(centroid(&b, l).dist(Vec3::new(25. / 3., 25. / 3., 10.)) < 1e-6, "{:?}", centroid(&b, l));
+        let ties = b.face_order_ties(l).unwrap();
+        assert!(ties.vertex_mean.unwrap().dist(Vec3::new(10., 10., 10.)) < 1e-9, "{ties:?}");
+        assert_eq!(exact_face_order(&b, vec![ledge, l]), vec![l, ledge]);
+        // Tight boxes' centres, the key of a group scx_mass refuses, order these alike.
+        let tight = |f: usize| b.face_tight_centre(f).unwrap().unwrap();
+        assert!(tight(l).x < tight(ledge).x);
+    }
+
+    /// Four equal squares of a split face: their centroids spread as far along x as along y, and
+    /// x is read first; centroids moved by a few ulps (as a different evaluation can leave them)
+    /// keep the same numbers rather than swapping #2 and #3.
+    #[test]
+    fn a_two_by_two_pattern_keeps_its_numbers_under_rounding_noise() {
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(20., 20., 2.)).unwrap();
+        let top = block.face_at(Vec3::new(5., 5., 2.), 1e-6).unwrap();
+        let (b, pieces) = split_up(&block, top, &[(Vec3::new(10., 0., 0.), Vec3::Y), (Vec3::new(0., 10., 0.), Vec3::X)]);
+        assert_eq!(pieces.len(), 4);
+        let order = exact_face_order(&b, pieces.clone());
+        let at: Vec<Vec3> = order.iter().map(|&f| centroid(&b, f)).collect();
+        let want = [Vec3::new(5., 5., 2.), Vec3::new(5., 15., 2.), Vec3::new(15., 5., 2.), Vec3::new(15., 15., 2.)];
+        for (a, w) in at.iter().zip(want) {
+            assert!(a.dist(w) < 1e-6, "{at:?}");
+        }
+        // The key itself, over the centroids and over them nudged by 1e-12 mm either way.
+        for nudge in [0.0, 1e-12, -1e-12] {
+            let moved: Vec<Vec3> = want.iter().enumerate().map(|(i, w)| *w + Vec3::new(nudge * i as f64, -nudge, nudge)).collect();
+            let key = exact_spread_key(moved.clone());
+            let mut idx: Vec<usize> = (0..4).collect();
+            idx.sort_by_key(|&i| key(moved[i]));
+            assert_eq!(idx, vec![0, 1, 2, 3], "nudged by {nudge}");
+        }
+    }
+
+    /// A design saved before decisions 27 and 28 holds an edge by its former number: as it
+    /// opens, the reference is rewritten to the name that edge has now, and so is a reference to
+    /// an edge of a round made on it, whose name holds the first edge's name one level down. The
+    /// former names are what the whole-history pass ([`Former`]) works out: where they are
+    /// today's (no construction tried, the torus here among them, renumbers an edge: names
+    /// qualify pieces by the tools' sides, so few pieces are left to number by place), opening
+    /// leaves the references as they are; where they differ, they become today's.
+    #[test]
+    fn an_old_designs_numbered_edge_references_follow_their_edges_at_every_depth() {
+        let kind = |v: serde_json::Value| -> crate::FeatureKind { serde_json::from_value(v).unwrap() };
+        let mut doc = crate::Document::new("aliases");
+        doc.add_feature(kind(serde_json::json!({"type": "box", "corner": [-20.0, -20.0, 0.0], "length": "40", "width": "40", "height": "10", "operation": "new_body"})), None).unwrap();
+        doc.add_feature(kind(serde_json::json!({"type": "torus", "center": [0.0, 0.0, 10.0], "major": "8", "minor": "3", "operation": "cut"})), None).unwrap();
+        let mut model = crate::Model::new();
+        model.evaluate(&doc);
+        let body = model.state().bodies[0].clone();
+        let on = |b: &ModelBody, e: usize| b.body.edge_order_points()[e].unwrap().0;
+        // The torus's inner circle on the plate's top (its seam point at radius 5, z 10).
+        let circle = (0..body.body.edge_count()).find(|&e| {
+            let p = on(&body, e);
+            (p.z - 10.).abs() < 1e-9 && ((p.x * p.x + p.y * p.y).sqrt() - 5.).abs() < 1e-9
+        });
+        let circle = circle.unwrap();
+        let (old, new) = (Former::default().edges(&body)[circle].clone(), edge_names(&body)[circle].clone());
+
+        // A round on that circle, then a round on the edge where the first round meets the top.
+        let at = on(&body, circle);
+        doc.add_feature(kind(serde_json::json!({"type": "fillet", "edges": [[at.x, at.y, at.z]], "radius": "0.5"})), None).unwrap();
+        doc.features.last_mut().unwrap().edge_names = vec![new.clone()];
+        model.evaluate(&doc);
+        assert!(model.results.last().unwrap().error.is_none(), "{:?}", model.results.last().unwrap().error);
+        let rounded = model.state().bodies[0].clone();
+        let now2 = edge_names(&rounded);
+        let e2 = (0..now2.len()).find(|&e| now2[e] != new && now2[e].contains(&new)).expect("an edge of the round names the circle");
+        let (old2, new2) = (Former::default().edges(&rounded)[e2].clone(), now2[e2].clone());
+        assert!(old2.contains(&old), "{old2} holds {old}");
+        let at2 = on(&rounded, e2);
+        doc.add_feature(kind(serde_json::json!({"type": "fillet", "edges": [[at2.x, at2.y, at2.z]], "radius": "0.2"})), None).unwrap();
+        doc.features.last_mut().unwrap().edge_names = vec![new2.clone()];
+
+        // The design as the build before this change saved it: both rounds hold former names.
+        let n = doc.features.len();
+        doc.features[n - 2].edge_names = vec![old.clone()];
+        doc.features[n - 1].edge_names = vec![old2.clone()];
+        let mut file: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+        let pending: Vec<String> = crate::format::pending_names().into_iter().filter(|n| n != "exact-piece-numbers").collect();
+        file["format_pending"] = serde_json::json!(pending);
+        let opened = crate::Document::from_json(&file.to_string()).unwrap();
+        assert_eq!(opened.features[n - 2].edge_names, vec![new.clone()], "{old}");
+        assert_eq!(opened.features[n - 1].edge_names, vec![new2.clone()], "{old2}");
+        // A file saved now keeps its names as they are.
+        let again = crate::Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(again.features[n - 1].edge_names, vec![old2]);
     }
 }

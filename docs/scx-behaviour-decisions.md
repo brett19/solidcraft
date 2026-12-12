@@ -143,6 +143,15 @@ Each entry says:
   - SolidCraft tests that expect a dropped or removed edge list change when PF2798 lands.
 - **Status:** decided; the test change is pending.
 
+### 22. The per-feature check asks the edge gaps only of the edges the feature changed
+- **Before:** solidcore's check after each feature checked the whole body. On scx (entry 7), `Scope::Feature` asked every edge's gaps of the whole body after every feature.
+- **Now:** a body a feature changed is checked against the body of the same name it started from: scx's `check_edit(after, before, cx, Scope::Feature)`. It asks plain `Scope::Feature`'s questions, but asks the edge gaps only of the edges changed since `before` (`Brep::edges_since`). A body the feature made new, a mesh body and a body another kernel holds are checked as before. Save, STEP export and explicit validation still run `Scope::Full`.
+  - A gap the body already had on an edge the feature left alone is no longer reported again at each later feature. Its own feature reported it, and the full check at save still does.
+- **Decided:** the coordinator, with scx (PF2822), 2026-12-10. scx advised against `check_since`, which also asks the changed face pairs (about 26 times the plain check on a lofted body).
+- **Why:** on the owner's aircraft design the per-feature check re-checked the whole fuselage about 71 times, at about 21 s each. 77% of that was edge gaps.
+- **Tracking:** scx gate 734 (PF2822); `kernel::check_kept_since`, `crates/kernel/src/validation.rs`.
+- **Status:** done.
+
 ### 23. A loft fits all its spline sections on one shared parameter list
 - **Before:** each section spline was fitted to its own points with its own chord-length parameters. The loft then had to give every section the same knots, so it took the union of them all. The aircraft fuselage (28 sections × 120 points) got about 3,281 u knots, which every later step walks: Booleans, meshing, checks and saves.
 - **Now:** a loft fits all its spline sections on one shared parameter list (for example, the mean of their chord fractions), so their knots coincide. Each section still passes exactly through every drawn point; only its shape between points changes slightly. The skin's u knots drop from about 3,281 to about 120.
@@ -163,6 +172,7 @@ Each entry says:
 - **Effect:** a one-time renumbering of groups of curved edges in existing designs. Straight edges keep their numbers.
 - **Decided:** Brett, 2026-12-11, via scx: "use (c) end-vertex midpoint, parameter-middle point as tie-break", with the two companions above.
 - **Why:** exact and deterministic; the save no longer samples edges (PF2886).
+- **Status:** done (from scx-rebuild-perf), with former-name aliases bringing older designs' numbers over as they open.
 
 ### 28. Same-named face pieces are numbered by their exact area centroid
 - **Before:** tied face pieces (history_names::qualify_at, retired_skin_names) were ordered by centres taken from a display mesh of every face. This was a mesh-based naming decision, and it meshed every body version at save.
@@ -177,6 +187,7 @@ Each entry says:
 - **Effect:** few renumberings in practice, since today's mesh centroid approximates the area centroid. The renumbering count on the test designs is measured before landing.
 - **Decided:** Brett, 2026-12-11: "Follow the recommendation", after two adversarial reviews (ours and the scx coordinator's facekey-review-1). Both agreed on the area centroid, the 1e-6 grid, the axis near-tie fix and former-name aliases over sibling-under-point.
 - **Why:** exact and continuous, it rotates with the body, and the save no longer meshes for names.
+- **Status:** done (from scx-rebuild-perf); the renumbering count is measured before landing.
 
 ## Files and import
 
