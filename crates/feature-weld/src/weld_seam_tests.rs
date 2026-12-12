@@ -504,7 +504,6 @@ fn a_seam_on_sheets_apart_or_pressed_in_builds_as_found_with_the_marks_on_the_re
 /// 5°). Tilted along
 /// the path instead (about x), it touches all along and only the tilts are named.
 #[test]
-#[ignore = "scx PF3013"]
 fn a_seam_on_a_tilted_sheet_names_the_gap_the_overlap_and_the_tilt() {
     let lower = sheet(0.0, 1.5);
     let across = tilted([0.0, 1.0, 0.0], 5.0);
@@ -551,7 +550,6 @@ fn a_seam_on_a_tilted_sheet_names_the_gap_the_overlap_and_the_tilt() {
 /// sheet tilted 5° about y: the sheets touch at both its ends (x = 0) and are pressed 10 tan 5°
 /// together at its middle, read there (#24180 review); each tilted face is named too.
 #[test]
-#[ignore = "scx PF3013"]
 fn a_seam_arc_reads_the_gap_at_its_middle() {
     let lower = sheet(0.0, 1.5);
     let across = tilted([0.0, 1.0, 0.0], 5.0);

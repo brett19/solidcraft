@@ -165,7 +165,6 @@ fn a_cut_that_keeps_what_it_removes_is_checked_without_an_error() {
 /// ticked, and drops it once switched to Join. A Box, Revolve, Pipe, Coil and Thicken, each a cut
 /// named Tool into the cube.
 #[test]
-#[ignore = "scx PF3016"]
 fn cut_windows_offer_keep_removed_material_in_their_options() {
     use serde_json::Value;
     let checkbox = |h: &Harness| {

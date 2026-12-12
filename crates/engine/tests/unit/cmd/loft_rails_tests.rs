@@ -644,7 +644,6 @@ fn half_nose(s: &mut Session, rails: bool) {
 /// sections lies in a plane (x = 0, z = 10) a rail lies in, so the stations are sized along x and
 /// z instead and the inner side stays on x = 0. Without rails the plain loft keeps it there too.
 #[test]
-#[ignore = "scx PF3014"]
 fn a_half_nose_lofted_along_rails_joins_its_mirror_image_on_x_0() {
     for rails in [true, false] {
         let mut s = crate::session();

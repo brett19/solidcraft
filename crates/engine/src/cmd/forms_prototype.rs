@@ -7093,7 +7093,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx PF3140/PF3141"]
+    #[ignore = "scx PF3141"]
     fn a_finished_form_with_a_hole_shells_as_it_is() {
         // #24961: its patches' offsets part at each star point, and an edge spans the gap there.
         // "Certify geometry" off, as a new design has it.
@@ -7110,7 +7110,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scx PF3140/PF3141"]
+    #[ignore = "scx PF3141"]
     fn a_finished_open_box_thickens_into_a_closed_wall() {
         // #24961
         let mut s = Session::default();

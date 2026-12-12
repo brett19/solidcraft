@@ -1889,7 +1889,6 @@ fn a_surface_models_closed_shell_beside_a_sheet_is_a_solid_of_its_own() {
 /// in as a surface body with no open-body note. The note is for a shell the file calls closed
 /// whose faces do not close: the same face in a CLOSED_SHELL still gets it.
 #[test]
-#[ignore = "scx PF3017"]
 fn a_declared_surface_model_is_no_open_body_defect() {
     // One 10 x 10 mm square face at z = 0 (#45), the shell `#46` lists it.
     let sheet = |shell: &str, rest: &str| {
