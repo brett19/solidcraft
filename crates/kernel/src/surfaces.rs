@@ -315,7 +315,7 @@ pub(crate) fn taken(body: &Body, picked: &[(usize, bool)]) -> Result<Body> {
         let (brep, changes) = if rest.is_empty() {
             (b.clone(), Changes::default())
         } else {
-            let r = scx_local::remove_faces(b, &rest, cx).map_err(|e| scx_err("taking faces out of a body", e))?;
+            let r = crate::scx::capture::remove_faces(b, &rest, cx).map_err(|e| scx_err("taking faces out of a body", e))?;
             (r.done.body, r.done.changes)
         };
         if turn.is_empty() {
@@ -680,7 +680,7 @@ pub fn remove_faces(body: &Body, faces: &[usize]) -> Result<Body> {
         return Err(invalid("that would delete every face of the body"));
     }
     let ids = faces.iter().map(|f| body.face_id(*f)).collect::<Result<Vec<_>>>()?;
-    let r = with_cx(|cx| scx_local::remove_faces(body.scx()?, &ids, cx).map_err(|e| scx_err("Delete Face", e)))?;
+    let r = with_cx(|cx| crate::scx::capture::remove_faces(body.scx()?, &ids, cx).map_err(|e| scx_err("Delete Face", e)))?;
     made_body(r.done.body, &r.done.changes, &[body])
 }
 
@@ -959,7 +959,7 @@ pub fn extrude_sheet_tapered(plane: &Plane, regions: &[Region2], corners: &[crat
         if caps.is_empty() || caps.len() == made.faces.len() {
             return Err(failed("surface extrude: the walls of the tapered solid could not be told from its caps"));
         }
-        let r = with_cx(|cx| scx_local::remove_faces(held.brep(), &caps, cx)).map_err(|e| scx_err("surface extrude: leaving out the caps", e))?;
+        let r = with_cx(|cx| crate::scx::capture::remove_faces(held.brep(), &caps, cx)).map_err(|e| scx_err("surface extrude: leaving out the caps", e))?;
         let roles = carried(&r.done.body, &r.done.changes, &[&roles]);
         pieces.push((r.done.body, roles));
         first += region.loops().map(|l| l.segs.len()).sum::<usize>();
@@ -1717,7 +1717,7 @@ fn capless_sheet(made: scx_make::Made<scx_make::loft::LoftFaces>, bases: &[usize
     let (brep, roles) = if caps.is_empty() {
         (made.body, roles)
     } else {
-        let r = with_cx(|cx| scx_local::remove_faces(&made.body, &caps, cx)).map_err(|e| scx_err("surface loft: leaving out the caps", e))?;
+        let r = with_cx(|cx| crate::scx::capture::remove_faces(&made.body, &caps, cx)).map_err(|e| scx_err("surface loft: leaving out the caps", e))?;
         let roles = carried(&r.done.body, &r.done.changes, &[&roles]);
         (r.done.body, roles)
     };

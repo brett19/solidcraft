@@ -499,6 +499,14 @@ fn import_bodies(ex: &Exchange, opts: &scx_step::ReadOptions, workers: usize) ->
     Ok(Built { read, built, unbuilt })
 }
 
+impl crate::scx::capture::Answer for Built {
+    fn fields(&self, m: &mut serde_json::Map<String, serde_json::Value>) {
+        m.insert("built".into(), self.built.len().into());
+        m.insert("unbuilt".into(), self.unbuilt.len().into());
+        m.insert("faces".into(), self.built.iter().map(|b| b.body.faces().count()).sum::<usize>().into());
+    }
+}
+
 /// What [`scx_step::Import`] holds (whose fields we can read but not make): the read, the bodies
 /// built and the bodies not built, each in the read's order.
 struct Built {
@@ -510,6 +518,8 @@ struct Built {
 /// The file read: the exchange and scx's import of it, with its looks.
 struct Reading {
     ex: Arc<Exchange>,
+    /// The file's text, kept only while scx calls are captured ([`crate::scx::capture`]).
+    source: Option<Arc<str>>,
     /// What the parse passed over.
     parse_warnings: Vec<scx_p21::Warning>,
     imp: Option<Built>,
@@ -557,6 +567,7 @@ impl Reading {
         }
         Ok(Reading {
             ex,
+            source: crate::scx::capture::on().then(|| Arc::from(text)),
             parse_warnings: parsed.warnings,
             imp: None,
             meshes: BTreeMap::new(),
@@ -589,7 +600,10 @@ impl Reading {
         let _span = solidcraft_profile::span("import", "step.convert");
         let opts = Self::options(heal);
         let ex = self.ex.clone();
+        let rec = self.source.as_deref().and_then(|text| crate::scx::with_cx(|cx| crate::scx::capture::step_record(text, &opts, cx)));
+        let started = web_time::Instant::now();
         let imp = import_bodies(&ex, &opts, workers);
+        crate::scx::capture::finish(rec, imp.as_ref(), started.elapsed().as_secs_f64() * 1e3);
         // Stopped: the bodies stopped part way or never started are the import cancelled.
         if crate::watch::cancelled() || crate::stop::current().is_some_and(|s| s.is_stopped()) {
             return Err(crate::watch::cancelled_error("STEP import"));
@@ -1366,7 +1380,7 @@ pub fn step_orientation_errors(text: &str) -> std::result::Result<Vec<String>, S
     // As the file wrote them: a solid no B-rep can be made of is not read as surfaces here.
     let mut opts = Reading::options(false);
     opts.surfaces_of_refused = false;
-    let imp = crate::scx::with_cx(|cx| scx_step::import(&parsed.exchange, &opts, cx)).map_err(|e| e.one_line().to_string())?;
+    let imp = crate::scx::with_cx(|cx| crate::scx::capture::step_import(text, &parsed.exchange, &opts, cx)).map_err(|e| e.one_line().to_string())?;
     if imp.built.is_empty() {
         return Err(imp.unbuilt.first().map_or_else(|| "the file has no solids".into(), |u| format!("solid #{}: {}", u.entity, u.why)));
     }

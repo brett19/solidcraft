@@ -72,7 +72,7 @@ fn check_body(body: &Body) -> Outcome {
         Ok(brep) => brep,
         Err(e) => return Outcome::CouldNotRun(format!("the check could not run: {e}")),
     };
-    let found = crate::scx::with_cx(|cx| scx_check::check(brep, cx, scx_check::Scope::Import));
+    let found = crate::scx::with_cx(|cx| crate::scx::capture::check(brep, cx, scx_check::Scope::Import));
     match found {
         Ok(found) => {
             let faults: Vec<&scx_check::Finding> =

@@ -98,7 +98,7 @@ pub fn untrim(body: &Body, face: usize, holes: UntrimHoles, outer: bool, in_plac
         };
         if copy_out {
             let others: Vec<FaceId> = brep.faces().map(|g| g.id()).filter(|g| *g != id).collect();
-            let alone = scx_local::remove_faces(brep, &others, cx).map_err(|e| failed("copy the face out", e))?.done;
+            let alone = crate::scx::capture::remove_faces(brep, &others, cx).map_err(|e| failed("copy the face out", e))?.done;
             let next = scx_local::untrim(&alone.body, id, what, cx).map_err(refused)?.done;
             let changes = alone.changes.then(next.changes, &next.body, |o| o);
             Ok(scx_brep::op::Done::new(next.body, changes, next.report))

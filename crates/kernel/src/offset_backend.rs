@@ -123,7 +123,7 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     let opened = crate::offset::with_same_surface(b, &picked(b, open)?);
     let open = ids(b, &opened)?;
     let brep = b.scx()?;
-    let attempt = |t: f64| with_cx(|cx| scx_offset::shell(brep, &open, Length::from_mm(-t), Join::Extend, cx));
+    let attempt = |t: f64| with_cx(|cx| crate::scx::capture::shell(brep, &open, Length::from_mm(-t), Join::Extend, cx));
     let first = attempt(thickness);
     // The refusal is this call's failure, its code kept with the error whatever its words.
     if let Err(e) = &first {
@@ -239,7 +239,7 @@ pub(crate) fn offset_faces(b: &Body, chosen: &[usize], distance: f64) -> Result<
     }
     b.require_brep("offset faces")?;
     let asks: Vec<(FaceId, Length)> = ids(b, chosen)?.into_iter().map(|f| (f, Length::from_mm(distance))).collect();
-    let done = with_cx(|cx| scx_offset::offset_faces(b.scx()?, &asks, Join::Extend, cx).map_err(|e| refused("offset faces", None, e)))?;
+    let done = with_cx(|cx| crate::scx::capture::offset_faces(b.scx()?, &asks, Join::Extend, cx).map_err(|e| refused("offset faces", None, e)))?;
     result(b, done)
 }
 
@@ -263,17 +263,17 @@ pub(crate) fn transform_face(b: &Body, at: Vec3, translate: Vec3, origin: Vec3, 
         if turn {
             let axis = vector([axis.x, axis.y, axis.z]).normalized().ok_or_else(|| KernelError::Invalid(format!("{NAME}: a zero axis")))?;
             let by = scx_local::Motion::Rotate { point: point([origin.x, origin.y, origin.z]), axis, angle };
-            now = Some(scx_local::move_faces(brep, &[face], by, cx).map_err(refused)?);
+            now = Some(crate::scx::capture::move_faces(brep, &[face], by, cx).map_err(refused)?);
         }
         if shift {
             let by = scx_local::Motion::Translate(vector([translate.x, translate.y, translate.z]));
             now = Some(match now {
-                None => scx_local::move_faces(brep, &[face], by, cx).map_err(refused)?,
+                None => crate::scx::capture::move_faces(brep, &[face], by, cx).map_err(refused)?,
                 Some(first) => {
                     if first.body.face(face).is_none() {
                         return Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Offsets, "transform face: the turned face has a new id").into());
                     }
-                    let next = scx_local::move_faces(&first.body, &[face], by, cx).map_err(refused)?;
+                    let next = crate::scx::capture::move_faces(&first.body, &[face], by, cx).map_err(refused)?;
                     let changes = first.changes.then(next.changes, &next.body, |o| o);
                     scx_brep::op::Done::new(next.body, changes, next.report)
                 }
@@ -304,7 +304,7 @@ pub(crate) fn thicken(b: &Body, thickness: f64, symmetric: bool) -> Result<Body>
     } else {
         Thicken::In(Length::from_mm(-thickness))
     };
-    let mut done = with_cx(|cx| scx_offset::thicken(b.scx()?, how, Join::Extend, cx).map_err(|e| refused("thicken", Some(thickness.abs()), e)))?;
+    let mut done = with_cx(|cx| crate::scx::capture::thicken(b.scx()?, how, Join::Extend, cx).map_err(|e| refused("thicken", Some(thickness.abs()), e)))?;
     if symmetric {
         both_skins_offset(&mut done.changes);
     }

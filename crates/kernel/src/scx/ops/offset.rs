@@ -76,7 +76,7 @@ pub(crate) fn shell(_k: &ScxKernel, body: &dyn HeldBody, open: &[Vec3], thicknes
     Some((|| {
         let b = ours(body)?;
         let open = picked(b, open)?;
-        let done = with_cx(|cx| scx_offset::shell(&b.body, &open, Length::from_mm(-thickness), Join::Extend, cx))
+        let done = with_cx(|cx| crate::scx::capture::shell(&b.body, &open, Length::from_mm(-thickness), Join::Extend, cx))
             .map_err(|e| scx_refused("shell", e.kind(), &e))?;
         made(done.body, &done.changes, &[b])
     })())
@@ -131,7 +131,7 @@ pub(crate) fn thicken(_k: &ScxKernel, body: &dyn HeldBody, thickness: f64, symme
             let p = [at.x + n.x * step, at.y + n.y * step, at.z + n.z * step];
             Thicken::Toward { point: point(p), thickness: Length::from_mm(thickness.abs()) }
         };
-        let done = with_cx(|cx| scx_offset::thicken(&b.body, how, Join::Extend, cx)).map_err(|e| scx_refused("thicken", e.kind(), &e))?;
+        let done = with_cx(|cx| crate::scx::capture::thicken(&b.body, how, Join::Extend, cx)).map_err(|e| scx_refused("thicken", e.kind(), &e))?;
         made(done.body, &done.changes, &[b])
     })())
 }
@@ -150,7 +150,7 @@ pub(crate) fn offset_faces(_k: &ScxKernel, body: &dyn HeldBody, at: &[Vec3], dis
         let b = ours(body)?;
         let faces = picked(b, at)?;
         let asks: Vec<(FaceId, Length)> = faces.iter().map(|&f| (f, Length::from_mm(distance))).collect();
-        let done = with_cx(|cx| scx_offset::offset_faces(&b.body, &asks, Join::Extend, cx)).map_err(|e| scx_refused("offset_faces", e.kind(), &e))?;
+        let done = with_cx(|cx| crate::scx::capture::offset_faces(&b.body, &asks, Join::Extend, cx)).map_err(|e| scx_refused("offset_faces", e.kind(), &e))?;
         made(done.body, &done.changes, &[b])
     })())
 }
@@ -183,12 +183,12 @@ pub(crate) fn transform_face(
                 let axis =
                     vector([axis.x, axis.y, axis.z]).normalized().ok_or_else(|| BackendError::Invalid("transform face: a zero axis".into()))?;
                 let by = scx_local::Motion::Rotate { point: point([origin.x, origin.y, origin.z]), axis, angle };
-                now = Some(scx_local::move_faces(&b.body, &[face], by, cx).map_err(refused)?);
+                now = Some(crate::scx::capture::move_faces(&b.body, &[face], by, cx).map_err(refused)?);
             }
             if shift {
                 let by = scx_local::Motion::Translate(vector([translate.x, translate.y, translate.z]));
                 now = Some(match now {
-                    None => scx_local::move_faces(&b.body, &[face], by, cx).map_err(refused)?,
+                    None => crate::scx::capture::move_faces(&b.body, &[face], by, cx).map_err(refused)?,
                     Some(first) => {
                         // The face keeps its id through the turn unless scx made it anew.
                         let moved = if first.body.face(face).is_some() {
@@ -196,7 +196,7 @@ pub(crate) fn transform_face(
                         } else {
                             return Err(unported(Gap::Offsets, "transform face: the turned face has a new id"));
                         };
-                        let next = scx_local::move_faces(&first.body, &[moved], by, cx).map_err(refused)?;
+                        let next = crate::scx::capture::move_faces(&first.body, &[moved], by, cx).map_err(refused)?;
                         let changes = first.changes.then(next.changes, &next.body, |o| o);
                         scx_brep::op::Done::new(next.body, changes, next.report)
                     }

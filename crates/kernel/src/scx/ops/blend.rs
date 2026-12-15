@@ -42,14 +42,14 @@ pub const KEEP_EDGES_ROLLED_PAST: &str = "Couldn't keep the edge here, so the ro
 pub(crate) fn blend_keeping_or_rolling_past(brep: &scx_brep::Brep, asks: &[BlendAsk], opts: &BlendOptions) -> std::result::Result<scx_blend::Blended, InsertError> {
     let first = match kept_edge_fails_for_test(opts) {
         Some(forced) => Err(forced),
-        None => crate::scx::with_cx(|cx| scx_blend::blend_with(brep, asks, opts, cx)),
+        None => crate::scx::with_cx(|cx| crate::scx::capture::blend_with(brep, asks, opts, cx)),
     };
     let Err(e @ InsertError::KeptEdge { .. }) = &first else { return first };
     if matches!(e.kind(), scx_num::error::ErrorKind::Cancelled | scx_num::error::ErrorKind::Exhausted) || opts.edge_overflow == scx_blend::EdgeOverflow::RollPast {
         return first;
     }
     let rolling = BlendOptions { edge_overflow: scx_blend::EdgeOverflow::RollPast, ..opts.clone() };
-    match crate::scx::with_cx(|cx| scx_blend::blend_with(brep, asks, &rolling, cx)) {
+    match crate::scx::with_cx(|cx| crate::scx::capture::blend_with(brep, asks, &rolling, cx)) {
         Ok(rolled) => {
             log::info!("a lone round could not keep the edge past its face ({e}); it rolls past it");
             crate::validation::notice(KEEP_EDGES_ROLLED_PAST.to_string());

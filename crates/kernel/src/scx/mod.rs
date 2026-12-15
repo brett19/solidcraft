@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 use solidcraft_math::det::DetMath as _;
+pub mod capture;
 pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
@@ -495,11 +496,26 @@ impl HeldKernel for ScxKernel {
             let done = with_cx(|cx| {
                 let (sa, sb) = squeezed_operands(&a.body, &b.body, cx).map_err(|e| failed("boolean: squeezing the operands", e))?;
                 if !sheet_a && !sheet_b {
-                    return scx_boolean::boolean(&sa, &sb, op, cx).map_err(|e| failed("boolean", e));
+                    let rec = capture::record("boolean", |r| {
+                        r.cx(cx);
+                        r.body("a", &sa);
+                        r.body("b", &sb);
+                        r.opt("op", serde_json::json!(format!("{op:?}")));
+                    });
+                    return capture::run(rec, || scx_boolean::boolean(&sa, &sb, op, cx)).map_err(|e| failed("boolean", e));
                 }
                 let (solid, faces) = sheet_rule(op, sheet_a, sheet_b);
                 let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };
-                scx_boolean::combine(&sa, &sb, &rule, cx).map_err(|e| failed("boolean", e))
+                // The rule is SolidCraft's sheet rule (`sheet_rule`), named by its three inputs.
+                let rec = capture::record("combine_sheet_rule", |r| {
+                    r.cx(cx);
+                    r.body("a", &sa);
+                    r.body("b", &sb);
+                    r.opt("op", serde_json::json!(format!("{op:?}")));
+                    r.opt("sheet_a", serde_json::json!(sheet_a));
+                    r.opt("sheet_b", serde_json::json!(sheet_b));
+                });
+                capture::run(rec, || scx_boolean::combine(&sa, &sb, &rule, cx)).map_err(|e| failed("boolean", e))
             })?;
             removed_notices(&done.report.warnings);
             if done.body.faces().len() == 0 {
@@ -772,8 +788,18 @@ pub(crate) fn squeezed_operands(
     b: &scx_brep::Brep,
     cx: &mut scx_brep::op::Cx<'_>,
 ) -> std::result::Result<(scx_brep::Brep, scx_brep::Brep), scx_repair::RepairError> {
-    let b = scx_repair::squeezed_into(b, a, cx)?.body;
-    let a = scx_repair::squeezed_into(a, &b, cx)?.body;
+    let rec = capture::record("squeezed_into", |r| {
+        r.cx(cx);
+        r.body("body", b);
+        r.body("into", a);
+    });
+    let b = capture::run(rec, || scx_repair::squeezed_into(b, a, cx))?.body;
+    let rec = capture::record("squeezed_into", |r| {
+        r.cx(cx);
+        r.body("body", a);
+        r.body("into", &b);
+    });
+    let a = capture::run(rec, || scx_repair::squeezed_into(a, &b, cx))?.body;
     Ok((a, b))
 }
 

@@ -129,7 +129,7 @@ pub(crate) fn tessellate(b: &ScxBody, chord: f64, angle: Option<f64>) -> Option<
             spec = spec.with_angle(a).map_err(|e| failed("tessellation spec", e))?;
         }
         let (mut budget, stop) = work();
-        let m = scx_tess::tessellate(&b.body, &spec, &mut budget, &stop).map_err(|e| failed("tessellation", e))?;
+        let m = crate::scx::capture::tessellate(&b.body, &spec, &mut budget, &stop).map_err(|e| failed("tessellation", e))?;
         let mut out = HeldMesh::default();
         // One position per (face, scx point), carrying that face's outward normal there.
         let mut at: HashMap<(FaceId, u32), u32> = HashMap::new();
@@ -467,9 +467,22 @@ pub(crate) fn moved(b: &ScxBody, matrix: [[f64; 4]; 4]) -> Option<Result<Arc<dyn
     }
     let made = (|| -> Result<ScxBody, BackendError> {
         let doc = scx_brep::Document::default();
-        let mut draft = b.body.edit();
-        draft.transform(&a, &doc).map_err(|e| failed("move", e))?;
-        let (body, _) = draft.finish(&doc).map_err(|e| failed("move", e))?;
+        let rec = crate::scx::capture::transform_record(&b.body, &matrix);
+        let started = web_time::Instant::now();
+        let moved = (|| {
+            use crate::scx::capture::Failure;
+            let mut draft = b.body.edit();
+            draft.transform(&a, &doc).map_err(|e| Failure { kind: e.kind().name(), name: format!("{e:?}").chars().take_while(|c| c.is_alphanumeric()).collect(), text: e.to_string() })?;
+            draft.finish(&doc).map_err(|e| Failure { kind: e.kind().name(), name: e.name().to_owned(), text: e.to_string() })
+        })();
+        if rec.is_some() {
+            let ms = started.elapsed().as_secs_f64() * 1e3;
+            match &moved {
+                Ok((body, _)) => crate::scx::capture::finish::<_, crate::scx::capture::Failure>(rec, Ok(&crate::scx::capture::Made(body)), ms),
+                Err(e) => crate::scx::capture::finish::<crate::scx::capture::Made<'_>, _>(rec, Err(e), ms),
+            }
+        }
+        let (body, _) = moved.map_err(|e| failed("move", e))?;
         let moved = ScxBody::hold(body);
         // Numbered as before, or the move's history would not be the identity.
         if moved.ids().faces != b.ids().faces || moved.ids().edges != b.ids().edges || moved.ids().vertices != b.ids().vertices {
@@ -486,7 +499,7 @@ pub(crate) fn mass(b: &ScxBody) -> Option<Result<HeldMass, BackendError>> {
         let spec = scx_mass::MassSpec::new(accuracy);
         let (mut budget, stop) = work();
         let mut scratch = scx_brep::op::Scratch::new();
-        let m = scx_mass::mass(&b.body, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed("mass", e))?;
+        let m = crate::scx::capture::mass(&b.body, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed("mass", e))?;
         let solid = m.volume.abs() > 0.0;
         let centroid = if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| unported(Gap::Queries, "a body with no volume or area"))?;
         Ok(HeldMass { volume: m.volume, area: m.area, centroid: pt(centroid) })
@@ -500,7 +513,7 @@ pub(crate) fn check(b: &ScxBody, faces: Option<&[u64]>, rigor: Rigor) -> Option<
     // body's.
     let _ = (faces, rigor);
     let scope = if crate::validation::full_check() { scx_check::Scope::Full } else { scx_check::Scope::Feature };
-    let found = match with_cx(|cx| scx_check::check(&b.body, cx, scope)) {
+    let found = match with_cx(|cx| crate::scx::capture::check(&b.body, cx, scope)) {
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Some(Err(BackendError::Cancelled("scx check".into()))),
         // Out of budget: undecided, which passes with a warning.
@@ -519,7 +532,7 @@ pub(crate) fn check_edit(b: &ScxBody, base: &ScxBody) -> Result<Validity, Backen
     if crate::validation::full_check() {
         return check(b, None, Rigor::Certified).unwrap_or(Ok(Validity::Valid));
     }
-    let found = match with_cx(|cx| scx_check::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature)) {
+    let found = match with_cx(|cx| crate::scx::capture::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature)) {
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Err(BackendError::Cancelled("scx check".into())),
         Err(e) => return Ok(Validity::Warned(format!("scx check undecided: {e:?}"))),
@@ -607,7 +620,7 @@ pub(crate) fn unchecked(b: &ScxBody) -> Vec<usize> {
 /// a Deferred record's too, is proved, and it finds nothing (a vertex that is not manifold
 /// alone aside, as the per-feature check passes it). `Err` where the check cannot run.
 pub(crate) fn proves_under_prove(b: &ScxBody) -> Result<bool, BackendError> {
-    let found = crate::rigor::with_rigor(crate::rigor::Rigor::Certified, || with_cx(|cx| scx_check::check(&b.body, cx, scx_check::Scope::Full)));
+    let found = crate::rigor::with_rigor(crate::rigor::Rigor::Certified, || with_cx(|cx| crate::scx::capture::check(&b.body, cx, scx_check::Scope::Full)));
     match found {
         Ok(found) => Ok(found.undecided.is_empty() && found.unchecked.is_empty() && found.list.iter().all(|f| matches!(f, scx_check::Finding::VertexNotManifold { .. }))),
         Err(scx_check::CheckError::Cancelled) => Err(BackendError::Cancelled("scx check".into())),

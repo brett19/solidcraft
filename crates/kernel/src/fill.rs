@@ -81,7 +81,7 @@ fn partition_tensor(source: &solidcraft_geom::bspline::NurbsSurface, tolerance: 
 /// passes (the check ruling).
 fn checked_rechart(sheet: &Body) -> Result<()> {
     let brep = sheet.scx()?;
-    let found = crate::scx::with_cx(|cx| scx_check::check(brep, cx, scx_check::Scope::Full))
+    let found = crate::scx::with_cx(|cx| crate::scx::capture::check(brep, cx, scx_check::Scope::Full))
         .map_err(|e| KernelError::Failed(format!("recharted subdivision sheet: {e}")))?;
     if !found.list.is_empty() {
         return Err(KernelError::Invalid(format!("recharted subdivision sheet failed validation: {:?}", found.list)));

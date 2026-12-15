@@ -153,7 +153,7 @@ fn side_edge_search(brep: &scx_brep::Brep, asks: &[BlendAsk], opts: &BlendOption
             return None;
         }
         let tried = [resized(ask, x)?];
-        match crate::scx::with_cx(|cx| scx_blend::blend_with(brep, &tried, opts, cx)) {
+        match crate::scx::with_cx(|cx| crate::scx::capture::blend_with(brep, &tried, opts, cx)) {
             Ok(done) if !done.made.is_empty() => return Some(x),
             Ok(_) => bound = x * 0.9,
             Err(e) => bound = any_fit(&e).filter(|f| *f < x).unwrap_or(x * 0.9),
@@ -348,7 +348,7 @@ pub(super) fn blend_setback(body: &Body, edges: &[Vec3], sizes: &[f64], setbacks
     let what = "fillet with corner setbacks";
     let (asks, opts, next) = setback_plan(body, what, Kind::Round(FilletTurn::Mitre), edges, sizes, setbacks)?;
     let brep = body.scx()?;
-    let done = crate::scx::with_cx(|cx| scx_blend::blend_with(brep, &asks, &opts, cx))
+    let done = crate::scx::with_cx(|cx| crate::scx::capture::blend_with(brep, &asks, &opts, cx))
         .map_err(|e| {
             setback_too_short(brep, what, &opts, &e).or_else(|| setback_too_long(brep, what, &e)).unwrap_or_else(|| refusal(what, false, &e))
         })
@@ -422,7 +422,7 @@ pub(super) fn blend_setback_open(body: &Body, kind: Kind, edges: &[Vec3], sizes:
     let what = "fillet with open setback corners";
     let (asks, opts, next) = setback_plan(body, what, kind, edges, sizes, setbacks)?;
     let brep = body.scx()?;
-    let open = crate::scx::with_cx(|cx| scx_blend::blend_open(brep, &asks, &opts, cx));
+    let open = crate::scx::with_cx(|cx| crate::scx::capture::blend_open(brep, &asks, &opts, cx));
     #[cfg(test)]
     {
         let ends = |e: EdgeId| {
@@ -437,7 +437,7 @@ pub(super) fn blend_setback_open(body: &Body, kind: Kind, edges: &[Vec3], sizes:
             "blend_open",
             &[("body", brep)],
             &format!(
-                "scx_blend::blend_open(body, &asks, &opts, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedge picks {edges:?}, sizes {sizes:?}, setbacks (corner point, mm) {setbacks:?}\nasked edges:\n{}\nasks = {asks:#?}\nopts = {opts:#?}\n{answer}\n",
+                "crate::scx::capture::blend_open(body, &asks, &opts, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedge picks {edges:?}, sizes {sizes:?}, setbacks (corner point, mm) {setbacks:?}\nasked edges:\n{}\nasks = {asks:#?}\nopts = {opts:#?}\n{answer}\n",
                 asked.join("\n"),
             ),
         );

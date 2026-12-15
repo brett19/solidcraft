@@ -22,7 +22,7 @@ impl Validity {
 /// non-manifold vertex pass with a warning (the swap's ruling).
 pub fn validity(body: &Body) -> Validity {
     let check = body.scx().map_err(|e| e.to_string()).and_then(|b| {
-        match crate::scx::with_cx(|cx| scx_check::check(b, cx, scx_check::Scope::Full)) {
+        match crate::scx::with_cx(|cx| crate::scx::capture::check(b, cx, scx_check::Scope::Full)) {
             Ok(found) if found.is_clean() => Ok(()),
             Ok(found) => Err(format!("check: {} defect(s) {:?}, {} undecided {:?}", found.list.len(), found.list, found.undecided.len(), found.undecided)),
             Err(e) => Err(format!("check: {}", e.name())),

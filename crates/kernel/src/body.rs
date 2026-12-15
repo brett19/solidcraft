@@ -3009,7 +3009,7 @@ impl Body {
         let accuracy = scx_mass::RelAccuracy::new(FACE_AREA_ACCURACY).map_err(|e| KernelError::Internal(format!("face centroid: {e:?}")))?;
         let (mut budget, stop) = work();
         let mut scratch = scx_brep::op::Scratch::new();
-        let m = scx_mass::mass(body, &scx_mass::MassSpec::new(accuracy), &mut scratch, &mut budget, &stop)
+        let m = crate::scx::capture::mass(body, &scx_mass::MassSpec::new(accuracy), &mut scratch, &mut budget, &stop)
             .map_err(|e| KernelError::Failed(format!("face centroid: {e:?}")))?;
         Ok(m.area_centroid().filter(|_| m.area > 0.0).map(|c| (m.area, sp(c))))
     }

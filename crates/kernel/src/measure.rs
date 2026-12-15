@@ -119,7 +119,7 @@ pub fn measure_inertia(b: &Body) -> Result<Option<[[f64; 3]; 3]>> {
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(MASS_WORK);
     let mut scratch = scx_brep::op::Scratch::new();
-    let m = scx_mass::mass(brep, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
+    let m = crate::scx::capture::mass(brep, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
     let i = m
         .inertia()
         .filter(|_| m.volume > 0.0)
@@ -154,7 +154,7 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
             let stop = crate::scx::call_stop();
             let mut budget = scx_num::budget::Budget::new(MASS_WORK);
             let mut scratch = scx_brep::op::Scratch::new();
-            let m = scx_mass::mass(brep, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
+            let m = crate::scx::capture::mass(brep, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
             let c = if m.volume.abs() > 0.0 { m.centroid() } else { m.area_centroid() }
                 .ok_or_else(|| crate::KernelError::Failed("mass properties: a body with no volume or area".into()))?;
             let computed = (m.volume, m.area, Vec3::new(c.x, c.y, c.z));
@@ -205,7 +205,7 @@ pub fn cut_taken_volume(before: &Body, after: &Body) -> Result<f64> {
             None => {
                 let stop = crate::scx::call_stop();
                 let mut budget = scx_num::budget::Budget::new(MASS_WORK);
-                let m = scx_mass::mass(b.scx()?, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
+                let m = crate::scx::capture::mass(b.scx()?, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed(&e))?;
                 let c = if m.volume.abs() > 0.0 { m.centroid() } else { m.area_centroid() }
                     .ok_or_else(|| crate::KernelError::Failed("mass properties: a body with no volume or area".into()))?;
                 let computed = (m.volume, m.area, Vec3::new(c.x, c.y, c.z));
@@ -307,7 +307,7 @@ pub fn exact_mass_properties(b: &Body, accuracy: f64, work: u64) -> Result<solid
     let failed = |e: &dyn std::fmt::Display| crate::KernelError::Failed(format!("mass properties: {e}"));
     let spec = scx_mass::MassSpec::new(scx_mass::RelAccuracy::new(accuracy).map_err(|e| failed(&e))?);
     let mut budget = scx_num::budget::Budget::new(work);
-    let m = scx_mass::mass(b.scx()?, &spec, &mut scx_brep::op::Scratch::new(), &mut budget, &scx_num::budget::Stop::new()).map_err(|e| failed(&e))?;
+    let m = crate::scx::capture::mass(b.scx()?, &spec, &mut scx_brep::op::Scratch::new(), &mut budget, &scx_num::budget::Stop::new()).map_err(|e| failed(&e))?;
     let no_volume = || crate::KernelError::Failed("mass properties: a body with no volume".into());
     let (c, i) = (m.centroid().ok_or_else(no_volume)?, m.inertia().ok_or_else(no_volume)?);
     let inertia = [[i.xx, i.xy, i.zx], [i.xy, i.yy, i.yz], [i.zx, i.yz, i.zz]];

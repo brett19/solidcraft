@@ -155,7 +155,7 @@ pub(crate) fn display_plan_with(body: &Body, t: &MeshTolerance, proofs: scx_num:
     let spec = spec(body, brep, t)?;
     let stop = crate::scx::call_stop();
     let mut budget = scx_num::budget::Budget::new(TESS_WORK);
-    let (plan, stats) = scx_tess::display_plan(brep, &spec, proofs, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
+    let (plan, stats) = crate::scx::capture::display_plan(brep, &spec, proofs, &mut budget, &stop).map_err(|e| tess_failed("display plan", e))?;
     let plan = refused_for_test(plan);
     for f in &stats.lenient {
         log::warn!("display plan: face {:?} filled leniently: {}", f.face, f.reason);
@@ -341,7 +341,7 @@ pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min
     // NURBS and procedural faces held to the chord by the sag measured, as the design was built.
     if crate::rigor::rigor() == crate::rigor::Rigor::Fast {
         let (plan, stats) =
-            scx_tess::display_plan(brep, &spec, scx_num::cert::Proofs::Sample, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
+            crate::scx::capture::display_plan(brep, &spec, scx_num::cert::Proofs::Sample, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
         count_plan(body, false);
         // Strict: a mesh with a hole is never exported.
         let missing = holes(body, &plan.faces_with_triangles(brep.face_slots()), &plan.unmeshed, &stats.unsampled_edges);
@@ -350,7 +350,7 @@ pub(crate) fn export_mesh(body: &Body, t: &MeshTolerance, size: Option<f64>, min
         }
         return Ok((mesh_of_plan(body, &plan)?, stats));
     }
-    let (m, stats) = scx_tess::plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
+    let (m, stats) = crate::scx::capture::plan(brep, &spec, &mut budget, &stop).map_err(|e| tess_failed("mesh", e))?;
     count_plan(body, true);
     // Strict: a mesh with a hole is never exported.
     let missing = holes(body, &m.faces_with_triangles(brep.face_slots()), &stats.unmeshed, &stats.unsampled_edges);

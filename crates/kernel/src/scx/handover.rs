@@ -78,7 +78,7 @@ pub fn from_neutral(n: &NeutralBody) -> Result<Received, BackendError> {
 pub fn from_step(s: &StepBody) -> Result<Received, BackendError> {
     let parsed = crate::step_in::p21::parse(&s.text).map_err(|e| BackendError::Invalid(format!("STEP handed over: {e}")))?;
     let opts = scx_step::ReadOptions::default().assuming_units(scx_p21::units::Units::default());
-    let import = with_cx(|cx| scx_step::import(&parsed.exchange, &opts, cx)).map_err(|e| failed("STEP read", e))?;
+    let import = with_cx(|cx| crate::scx::capture::step_import(&s.text, &parsed.exchange, &opts, cx)).map_err(|e| failed("STEP read", e))?;
     if let Some(u) = import.unbuilt.first() {
         return Err(failed("STEP read", format!("body #{} not built: {}", u.entity, u.why)));
     }
