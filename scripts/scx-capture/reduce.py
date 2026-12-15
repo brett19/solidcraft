@@ -121,7 +121,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--timings")
     ap.add_argument("--max-cases", type=int, default=3000)
-    ap.add_argument("--max-bytes", type=int, default=25_000_000)
+    ap.add_argument("--max-bytes", type=int, default=19_000_000, help="operand bytes (the case JSON comes on top)")
+    ap.add_argument("--max-suite-ms", type=float, default=90_000.0, help="the replay's whole time, by the timings' case_ms")
     ap.add_argument("--case-bytes", type=int, default=5_000_000)
     ap.add_argument("--slow-ms", type=float, default=1000.0)
     ap.add_argument("--trivial-ms", type=float, default=1.0)
@@ -148,8 +149,12 @@ def main():
         if g is None:
             groups[k] = g = {"call": c, "n": 0, "tests": collections.Counter(), "sites": collections.Counter(), "wall": [], "outcomes": collections.Counter()}
         g["n"] += 1
-        if c.get("test"):
-            g["tests"][c["test"]] += 1
+        test = c.get("test")
+        if not test or test.startswith("--"):
+            # Captures before the hook skipped libtest's flags read `--ignored` for the test.
+            test = c.get("thread")
+        if test and test != "main":
+            g["tests"][test] += 1
         g["sites"][site_of(c.get("site"))] += 1
         g["wall"].append(c.get("wall_ms") or 0.0)
         oc = c.get("outcome") or {}
@@ -161,7 +166,17 @@ def main():
         if path:
             with open(path) as f:
                 for r in json.load(f).get("cases", []):
-                    timings[r["case"]] = r
+                    # Best of the reports' times (another job's load only slows a run); a
+                    # failure in any report is kept.
+                    t = timings.get(r["case"])
+                    if t is None:
+                        timings[r["case"]] = dict(r)
+                        continue
+                    for k in ("ms", "case_ms"):
+                        if k in r:
+                            t[k] = min(t.get(k, r[k]), r[k])
+                    if r.get("verdict") != "pass":
+                        t["verdict"], t["why"] = r["verdict"], r.get("why", "")
 
     sizes = {}
 
@@ -266,7 +281,7 @@ def main():
 
     for op in by_op:
         by_op[op].sort(key=lambda g: (-g["faces"], g["bytes"]))
-    chosen, used_bodies, total = [], set(), 0
+    chosen, used_bodies, total, suite_ms = [], set(), 0, 0.0
     queues = {op: list(v) for op, v in by_op.items()}
     while len(chosen) < a.max_cases and any(queues.values()):
         progressed = False
@@ -278,9 +293,12 @@ def main():
                 q.sort(key=rank)
                 g = q.pop(0)
                 new = new_bytes(g)
-                if total + new > a.max_bytes:
+                t = timings.get(g["case"]) or {}
+                cost = t.get("case_ms") or 3 * t.get("ms", g["wall_med"]) + 5
+                if total + new > a.max_bytes or suite_ms + cost > a.max_suite_ms:
                     dropped["over_budget:" + op] += 1
                     continue
+                suite_ms += cost
                 for o in g["call"]["operands"]:
                     used_bodies.add(o.get("body") or o.get("step"))
                 total += new
@@ -367,7 +385,7 @@ def main():
         p = os.path.join(a.out, g["case"] + ".json")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w") as f:
-            json.dump(cj, f, indent=1, sort_keys=True)
+            json.dump(cj, f, sort_keys=True, separators=(",", ":"))
             f.write("\n")
         index.append({"case": g["case"], "op": cj["op"], "expect": cj["expect"]["outcome"]})
 
@@ -417,6 +435,7 @@ def main():
         "cases": len(chosen),
         "cases_by_op": dict(sorted(by_op_chosen.items())),
         "operand_bytes": total,
+        "replay_ms_estimate": round(suite_ms),
         "perf_rows": len(perf),
         "gap_rows": len(gaps),
         "dropped": dict(sorted(dropped.items())),

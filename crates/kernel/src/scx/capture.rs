@@ -59,7 +59,8 @@ fn sink() -> Option<&'static Sink> {
         let file = OpenOptions::new().create(true).append(true).open(root.join("calls").join(format!("{}.jsonl", std::process::id()))).ok()?;
         let args: Vec<String> = std::env::args().collect();
         // libtest under nextest: `<binary> --exact <test> --nocapture`.
-        let test = args.iter().position(|a| a == "--exact").and_then(|i| args.get(i + 1)).cloned();
+        // (`--ignored` may come between.)
+        let test = args.iter().position(|a| a == "--exact").and_then(|i| args.iter().skip(i + 1).find(|a| !a.starts_with("--"))).cloned();
         let binary = args
             .first()
             .and_then(|a| Path::new(a).file_name())
