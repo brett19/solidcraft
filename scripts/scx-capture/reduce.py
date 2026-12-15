@@ -127,6 +127,7 @@ def main():
     ap.add_argument("--trivial-ms", type=float, default=1.0)
     ap.add_argument("--trivial-faces", type=int, default=6)
     ap.add_argument("--deny-list", help="files whose sha256 may not appear among the operands (user designs)")
+    ap.add_argument("--perf-cases", help="also write the slow calls as cases under this directory, to time them with the replay")
     ap.add_argument("--sc-commit", default="")
     ap.add_argument("--scx-commit", default="")
     a = ap.parse_args()
@@ -387,6 +388,21 @@ def main():
             "replay": g.get("why"),
         }
 
+    if a.perf_cases:
+        if os.path.exists(a.perf_cases):
+            shutil.rmtree(a.perf_cases)
+        os.makedirs(a.perf_cases)
+        out_root = a.out
+        for why, g in perf:
+            if why != "slow":
+                continue
+            a.out = a.perf_cases
+            cj = case_json(g)
+            a.out = out_root
+            p = os.path.join(a.perf_cases, g["case"] + ".json")
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                json.dump(cj, f, indent=1, sort_keys=True)
     with open(os.path.join(a.out, "perf.json"), "w") as f:
         json.dump([row(w, g) for w, g in sorted(perf, key=lambda x: -x[1].get("slow_ms", x[1].get("wall_med", 0)))], f, indent=1)
     with open(os.path.join(a.out, "gaps.json"), "w") as f:
