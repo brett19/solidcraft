@@ -12949,13 +12949,55 @@ fn fillet_fit_taper_follows_the_room_along_the_edge() {
 
 #[test]
 fn fillet_fit_taper_closes_to_a_point() {
-    // #293: a wedge against a wall, its top closing to a point at x = 40: no constant radius
-    // fits there, and taper comes down to 0 at the point.
+    // #293: a wedge against a wall, its top closing to a point at x = 40 where the wall's foot
+    // meets the edge, its top front edge rounded R16, past the front's 15 mm height. The round
+    // runs into the wall and is cut off by the wall carried on down (scx's into-wall rule), so
+    // R16 builds and the taper leaves it constant and says nothing. At x the top's width is
+    // w = 20 (1 − x/40); the round takes the corner region outside its circle out to
+    // s = min(c, w) from the front and above the bottom (z = 0):
+    // 15 min(s, y0) + r (s − y0) − (F(c − y0) − F(c − s)) past y0,
+    // F(v) = (v √(r² − v²) + r² asin(v/r)) / 2. Past the front's height the circle follows the
+    // fillet's overflow, as on a plain 15 mm slab: a plain fillet keeps the front's bottom edge
+    // (the circle through the front's foot, c = √(r² − (r − 15)²), y0 = 0: 40210.9255073); a
+    // taper fit rolls past it (the round's own circle, c = r, cut by the bottom,
+    // y0 = r − √(r² − (r − 15)²): 40195.5788209, the free wedge's R16 plus the 36000 mm³ wall).
+    //
+    // Test change (PF5425, scx PF5420): R16 was asserted refused and then tapered down to 0 mm.
+    // (1) The pin refuses R16 too, in both overflow modes, as unsupported ("a blend past its
+    // faces lies on the body's boundary away from its creases"), not as too large, so the taper
+    // never runs and this test fails on the pin: its premise doesn't hold there. (2) scx builds
+    // it by the into-wall rule (PF5420), the R16 the user asked for meeting the wall: one
+    // behaviour with R12 to R15, which the pin builds at the same closed form (40929.5573685,
+    // 40671.4295986 at R13.5, 40392.1458676 at R15), so no radius threshold of our own refuses
+    // it. (3) The volumes are the closed form above; both kernels round the 15 mm slab
+    // (0,0,0)-(40,30,15) R16 at 15821.6624507 keeping the edge and 15802.8941043 rolling past,
+    // and the pin's free wedge R16 is 4195.5788209, so the taper's 40195.5788209 = 36000 +
+    // 4195.5788209.
+    let edge = json!([[20, 0, 15]]);
+    let taken = |r: f64, keep: bool| {
+        let foot = if r <= 15.0 { r } else { (r * r - (r - 15.0) * (r - 15.0)).sqrt() };
+        let (c, y0) = if keep { (foot, 0.0) } else { (r, r - foot) };
+        let f = |v: f64| 0.5 * (v * (r * r - v * v).max(0.0).sqrt() + r * r * (v / r).clamp(-1.0, 1.0).det_asin());
+        let n = 200_000;
+        (0..n)
+            .map(|i| {
+                let s = c.min(20.0 * (1.0 - (i as f64 + 0.5) / n as f64));
+                if s <= y0 { 15.0 * s } else { 15.0 * y0 + r * (s - y0) - (f(c - y0) - f(c - s)) }
+            })
+            .sum::<f64>()
+            * 40.0
+            / n as f64
+    };
     let mut s = tapering_plate(0.0, true);
-    assert!(s.execute("solid.fillet", &json!({"edges": [[20, 0, 15]], "radius": 16})).is_err());
-    let out = run(&mut s, "solid.fillet", json!({"edges": [[20, 0, 15]], "radius": 16, "fit": "taper"}));
-    let w = out["feature"].as_u64().and_then(|id| s.model.result(id)).and_then(|r| r.warning.clone()).unwrap_or_default();
-    assert!(w.contains("on 1 of 1 edges, down to 0 mm"), "{w}");
+    run(&mut s, "solid.fillet", json!({"edges": edge, "radius": 16}));
+    let want = tapering_plate_volume(0.0, true) - taken(16.0, true);
+    assert!(rel(volume(&mut s), want) < 1e-6, "{} vs {want}", volume(&mut s));
+    let mut s = tapering_plate(0.0, true);
+    let out = run(&mut s, "solid.fillet", json!({"edges": edge, "radius": 16, "fit": "taper"}));
+    let w = out["feature"].as_u64().and_then(|id| s.model.result(id)).and_then(|r| r.warning.clone());
+    assert_eq!(w, None);
+    let want = tapering_plate_volume(0.0, true) - taken(16.0, false);
+    assert!(rel(volume(&mut s), want) < 1e-6, "{} vs {want}", volume(&mut s));
 }
 
 #[test]
