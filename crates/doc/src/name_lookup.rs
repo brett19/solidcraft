@@ -248,8 +248,11 @@ fn group_has_members(faces: &Names, group: &str) -> bool {
 /// there. Only the faces feature n made are looked at: of the edges between the kept face and one
 /// of them, the one nearest the reference's point `near` (exactly, `kernel::edge_distance`),
 /// accepted only within half the band's width there, the distance from `near` to that face's
-/// nearest other edge, which a blend's face spans (its distance or radius). Two candidates
-/// equally near are not chosen between, and nothing is chosen while any face is still a member of
+/// nearest other edge, which a blend's face spans (its distance or radius), or on the edge itself.
+/// The kept face may also be one solidcore split and scx keeps whole: then any face its piece is
+/// part of ([`merges`]) is kept, and the point decides between them. Two candidates
+/// equally near are not chosen between (a point on one edge and more than twice as near it as
+/// the next is on that one), and nothing is chosen while any face is still a member of
 /// the group: that is a same-named sibling's lookup, which follows its number (#15226). `None` for a
 /// mesh body, a point that is not finite, or a name that does not read as two faces.
 fn lost_chain_blend_edge(b: &ModelBody, name: &str, near: Vec3) -> Option<EdgeHit> {
@@ -267,12 +270,23 @@ fn lost_chain_blend_edge(b: &ModelBody, name: &str, near: Vec3) -> Option<EdgeHi
         if group_has_members(&faces, &qualified_group(lost)) {
             continue;
         }
-        let kept = kept.to_string();
-        let mut hits = (0..faces.faces.len()).filter(|f| crate::history_names::matches(&faces, *f, &kept).is_some_and(exactly));
-        let (Some(face), None) = (hits.next(), hits.next()) else { continue };
-        sides.push((face, *feature));
+        let text = kept.to_string();
+        let hits: Vec<usize> = (0..faces.faces.len()).filter(|f| crate::history_names::matches(&faces, *f, &text).is_some_and(exactly)).collect();
+        // Several faces answering as pieces, or none: then the faces its pieces may be now, as
+        // solidcore split a face scx keeps whole (`F1:side#[F2:+x]` of `F1:side#[F2:+x,F2:+y]`,
+        // see [`merges`]). Which of them is the edge's, the point decides below.
+        let kept: Vec<usize> = if hits.len() == 1 {
+            hits
+        } else {
+            let whole: Vec<usize> =
+                (0..parsed.len()).filter(|f| parsed.get(*f).and_then(Option::as_ref).is_some_and(|now| merges(now, kept))).collect();
+            if whole.is_empty() { hits } else { whole }
+        };
+        if !kept.is_empty() {
+            sides.push((kept, *feature));
+        }
     }
-    let [(face, feature)] = sides.as_slice() else { return None };
+    let [(kept, feature)] = sides.as_slice() else { return None };
     let made = |f: usize| parsed.get(f).and_then(Option::as_ref).and_then(FaceName::made_by) == Some(*feature);
     // The faces each edge lies between, from the B-rep's own uses (exact topology, no mesh).
     let topology = b.body.topology();
@@ -285,22 +299,27 @@ fn lost_chain_blend_edge(b: &ModelBody, name: &str, near: Vec3) -> Option<EdgeHi
         })
         .collect();
     let distance = |i: usize| solidcraft_kernel::edge_distance(&b.body, i, near).ok().flatten();
-    let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
+    let mut candidates: Vec<(f64, usize, usize, usize)> = Vec::new();
     for (i, fs) in edge_faces.iter().enumerate() {
         let [x, y] = fs.as_slice() else { continue };
-        let band = match (*x, *y) {
-            (x, y) if x == *face && made(y) => y,
-            (x, y) if y == *face && made(x) => x,
+        let (face, band) = match (*x, *y) {
+            (x, y) if kept.contains(&x) && made(y) => (x, y),
+            (x, y) if kept.contains(&y) && made(x) => (y, x),
             _ => continue,
         };
         if let Some(d) = distance(i) {
-            candidates.push((d, i, band));
+            candidates.push((d, i, band, face));
         }
     }
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let &(d, edge, band) = candidates.first()?;
+    let &(d, edge, band, face) = candidates.first()?;
     let reach = pick_reach(b);
-    if candidates.get(1).is_some_and(|next| next.0 - d <= reach) {
+    // Two candidates equally near are not chosen between. A point on one edge, more than twice
+    // as near it as the next, is that edge, though the next lies within reach: a round's end
+    // can leave an edge a hundredth of a millimetre long (hex_nut's), whose middle is the
+    // saved point and whose neighbours start at its ends.
+    let on_one = |next: f64| d <= reach && next > 2.0 * d && next - d > reach * 1e-2;
+    if candidates.get(1).is_some_and(|next| next.0 - d <= reach && !on_one(next.0)) {
         return None;
     }
     // The band's width at the pick: from `near` to the blend face's nearest edge but those it
@@ -308,10 +327,12 @@ fn lost_chain_blend_edge(b: &ModelBody, name: &str, near: Vec3) -> Option<EdgeHi
     let width = edge_faces
         .iter()
         .enumerate()
-        .filter(|(_, fs)| fs.contains(&band) && !fs.contains(face))
+        .filter(|(_, fs)| fs.contains(&band) && !fs.contains(&face))
         .filter_map(|(j, _)| distance(j))
         .fold(f64::INFINITY, f64::min);
-    if !(width.is_finite() && d <= width / 2.0) {
+    // A point on the edge itself needs no band: it may sit at the edge's end, where the band's
+    // other edges start (hex_nut's saved picks at the corners of a round's ends).
+    if d > reach && !(width.is_finite() && d <= width / 2.0) {
         return None;
     }
     let point = solidcraft_kernel::edge_closest_point(&b.body, edge, near).ok().flatten().unwrap_or(near);
@@ -495,8 +516,99 @@ pub(crate) fn locate_projected_edge_from(b: &ModelBody, saved_body: &str, name: 
             .or_else(|| recover_positional_edge(b, name, near))
             .or_else(|| recover_numbered_rib_edge(b, name, near))
             .or_else(|| recover_index_named_tool_edge(b, name, near))
+            .or_else(|| replaced_places(b, name).and_then(|renamed| locate_projected_edge_from(b, saved_body, &renamed, near).ok()))
             .ok_or(miss)
     })
+}
+
+/// Whether face name `now` is the face whole that `saved` named a piece of, as another kernel split
+/// it: the same name but where a piece qualifier (`#[…]`, at any depth: on a side of the edge a
+/// blend rounds too) lists more faces around it, all those of the saved qualifier among them.
+/// solidcore split a cylinder's side at its seam into `F1:side#[F2:+x]` and `F1:side#[F2:+y]`,
+/// which scx keeps as one `F1:side#[F2:+x,F2:+y]`; the round of an edge of either piece is the
+/// round of that face's edge. A face whole again without the qualifier (`F1:side`) is not one: a
+/// piece's name never stands for the whole face (the pinned naming tests).
+fn merges(now: &crate::persistent_name::FaceName, saved: &crate::persistent_name::FaceName) -> bool {
+    use crate::persistent_name::{Base, Rounds, Suffix};
+    fn edge(now: &crate::persistent_name::EdgeName, saved: &crate::persistent_name::EdgeName) -> bool {
+        now.tie == saved.tie && now.faces.len() == saved.faces.len() && now.faces.iter().zip(&saved.faces).all(|(n, s)| n == s || merges(n, s))
+    }
+    let base = match (&now.base, &saved.base) {
+        (Base::Blend { feature: a, rounds: Rounds::Edge(x) }, Base::Blend { feature: b, rounds: Rounds::Edge(y) }) => a == b && edge(x, y),
+        (Base::Inner { feature: a, offsets: x }, Base::Inner { feature: b, offsets: y }) => a == b && (x == y || merges(x, y)),
+        (a, b) => a == b,
+    };
+    let suffix = |n: &Suffix, s: &Suffix| match (n, s) {
+        (Suffix::Piece(n), Suffix::Piece(s)) => n.tie == s.tie && s.around().iter().all(|f| n.around().contains(f)),
+        (n, s) => n == s,
+    };
+    now != saved && base && now.suffixes.len() == saved.suffixes.len() && now.suffixes.iter().zip(&saved.suffixes).all(|(n, s)| suffix(n, s))
+}
+
+/// Where a face's name holds `F<n>:face:<k>` (a face feature n made that is named by its place,
+/// `k`, in the kernel's face order, see `naming::role_name`), and where it lies in that text.
+fn place_refs(name: &str) -> Vec<(std::ops::Range<usize>, u64, u32)> {
+    let bytes = name.as_bytes();
+    let mut out = Vec::new();
+    for (at, _) in name.match_indices(":face:") {
+        // `F<n>` just before, starting the name or after a mark (`(`, `|`, `[`, `,`, ` `).
+        let digits = bytes.get(..at).map_or(0, |head| head.iter().rev().take_while(|c| c.is_ascii_digit()).count());
+        let Some(start) = at.checked_sub(digits + 1) else { continue };
+        if digits == 0
+            || bytes.get(start) != Some(&b'F')
+            || start.checked_sub(1).and_then(|i| bytes.get(i)).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        {
+            continue;
+        }
+        let from = at + ":face:".len();
+        let len = bytes.get(from..).map_or(0, |tail| tail.iter().take_while(|c| c.is_ascii_digit()).count());
+        let (Some(feature), Some(place)) =
+            (name.get(start + 1..at).and_then(|n| n.parse().ok()), name.get(from..from + len).and_then(|k| k.parse().ok()))
+        else {
+            continue;
+        };
+        out.push((from..from + len, feature, place));
+    }
+    out
+}
+
+/// Stored edge name `name` with each face a feature named by its place (`F3:face:11`, at any depth:
+/// inside a blend's name or a piece's qualifier too) renumbered to the place that feature's face has
+/// on body `b` (`F3:face:10`). The place is the kernel's face order, which says nothing a later
+/// build keeps (see [`recover_index_named_tool_edge`]): a torus cut that solidcore numbered 11 is
+/// scx's face 10, and every name built on it (the rounds of its edges, the faces they tell apart)
+/// carries the number. Renumbered only where it is one face either way: the name holds one place
+/// of the feature and body `b` names one place of it. `None` when nothing changes.
+fn replaced_places(b: &ModelBody, name: &str) -> Option<String> {
+    let saved = place_refs(name);
+    if saved.is_empty() || b.body.is_mesh() {
+        return None;
+    }
+    let faces = naming::names(b);
+    let mut now: HashMap<u64, Vec<u32>> = HashMap::new();
+    for face in faces.faces.iter() {
+        for (_, feature, place) in place_refs(face) {
+            let places = now.entry(feature).or_default();
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+    let mut renumbered = String::with_capacity(name.len());
+    let mut last = 0;
+    let mut changed = false;
+    for (range, feature, place) in &saved {
+        if saved.iter().any(|(_, f, k)| f == feature && k != place) {
+            return None;
+        }
+        let [today] = now.get(feature)?.as_slice() else { return None };
+        renumbered.push_str(name.get(last..range.start)?);
+        renumbered.push_str(&today.to_string());
+        last = range.end;
+        changed |= today != place;
+    }
+    renumbered.push_str(name.get(last..)?);
+    changed.then_some(renumbered)
 }
 
 /// The number of face `name` names on body `b` by position (`<body>:face:<k>`): a body past the
@@ -1198,9 +1310,8 @@ pub fn locate_vertex(b: &ModelBody, name: &str, near: Vec3) -> Result<VertexHit,
 /// Find a saved Sketch Project vertex in its body, recovering numbered face pieces when the
 /// faces around it now evaluate whole at the saved point.
 pub(crate) fn locate_projected_vertex(b: &ModelBody, name: &str, near: Vec3) -> Result<VertexHit, String> {
-    locate_vertex(b, name, near).or_else(|miss| {
-        recover_numbered_projected_vertex(b, name, near).or_else(|| recover_merged_pieces_vertex(b, name, near)).ok_or(miss)
-    })
+    locate_vertex(b, name, near)
+        .or_else(|miss| recover_numbered_projected_vertex(b, name, near).or_else(|| recover_merged_pieces_vertex(b, name, near)).ok_or(miss))
 }
 
 /// A saved edge between a face and a face a tool without roles made (a thread's groove), named by
@@ -4520,5 +4631,130 @@ mod tests {
             1,
         );
         assert!(locate_vertex(&mesh_body, modern_name, Vec3::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_piece_another_kernel_split_off_answers_to_the_face_whole() {
+        use crate::persistent_name::FaceName;
+        let read = |n: &str| FaceName::parse(n).unwrap();
+        let whole = read("F1:side#[F2:+x,F2:+y]");
+        assert!(merges(&whole, &read("F1:side#[F2:+x]")));
+        assert!(merges(&whole, &read("F1:side#[F2:+y]")));
+        // Inside a blend's name: the round of the piece's edge is the round of the whole's.
+        let round = read("F6:blend(F1:side#[F2:+x,F2:+y]|F3:face:10)");
+        assert!(merges(&round, &read("F6:blend(F1:side#[F2:+x]|F3:face:10)")));
+        // Not the very name, not a face around it that the whole lacks, not the face whole
+        // again without its qualifier (a piece's name never stands for the whole face), nor
+        // another face.
+        assert!(!merges(&whole, &whole));
+        assert!(!merges(&whole, &read("F1:side#[F2:-x]")));
+        assert!(!merges(&read("F1:side"), &read("F1:side#[F2:+x]")));
+        assert!(!merges(&read("F4:side#[F2:+x,F2:+y]"), &read("F1:side#[F2:+x]")));
+        assert!(!merges(&round, &read("F6:blend(F1:side#[F2:+x]|F3:face:11)")));
+    }
+
+    #[test]
+    fn a_face_another_kernel_numbered_by_another_place_is_found_by_its_place_now() {
+        // hex_nut (PF5213) in plain values: a round of the edge between a cylinder's side and a
+        // torus cut's face, which features name by place (`F3:face:k`, the kernel's face order).
+        // solidcore numbered the torus face 11, scx numbers it 10, and every name built on it
+        // carries the number: the round's own name, and the edges a later fillet saved on it.
+        let solid = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10., 6., 4.)).unwrap();
+        let mut body = ModelBody::new("Nut".into(), solid, 1);
+        let faces = body.body.faces(0.01).unwrap();
+        let mut names = vec![String::new(); faces.len()];
+        for face in &faces {
+            let n = face.plane_normal.unwrap();
+            names[face.index] = if n.z > 0.9 {
+                "F1:top".into()
+            } else if n.x > 0.9 {
+                "F6:blend(F1:side|F3:face:10)".into()
+            } else if n.x < -0.9 {
+                "F3:face:10".into()
+            } else {
+                format!("F2:{}", face.index)
+            };
+        }
+        body.names = NameCell::known(Arc::new(names.clone()));
+        let saved = "F1:top|F6:blend(F1:side|F3:face:11)";
+        assert_eq!(replaced_places(&body, saved).as_deref(), Some("F1:top|F6:blend(F1:side|F3:face:10)"));
+        let pick = Vec3::new(10., 3., 4.);
+        let hit = locate_projected_edge(&body, saved, pick).expect("the round's edge with the top");
+        let want = locate_projected_edge(&body, "F1:top|F6:blend(F1:side|F3:face:10)", pick).unwrap();
+        assert_eq!(hit.edge, want.edge);
+        // The same face by place, top level and nested, one place either way: renumbered alike.
+        assert_eq!(replaced_places(&body, "F3:face:11|F6:blend(F1:side|F3:face:11)").as_deref(), Some("F3:face:10|F6:blend(F1:side|F3:face:10)"));
+        // A name already on today's place, or with no place, is not renumbered; nor a feature
+        // named `F13` that only ends in the same digits.
+        assert_eq!(replaced_places(&body, "F1:top|F6:blend(F1:side|F3:face:10)"), None);
+        assert_eq!(replaced_places(&body, "F1:top|F2:3"), None);
+        assert_eq!(replaced_places(&body, "F1:top|F13:face:11"), None);
+        // Two places of the feature in the saved name: which is which is not known.
+        assert_eq!(replaced_places(&body, "F3:face:11|F6:blend(F1:side|F3:face:12)"), None);
+        // Two faces of the feature by place on the body: neither is chosen.
+        if let Some(i) = names.iter().position(|n| n.starts_with("F2:")) {
+            names[i] = "F3:face:4".into();
+        }
+        body.names = NameCell::known(Arc::new(names));
+        assert_eq!(replaced_places(&body, saved), None);
+    }
+
+    /// PF5213 (hex_nut): a design solidcore saved, a cylinder cut to a nut by a centred box, a
+    /// torus and a cone, its torus edges rounded R1, then edges at the box's corners picked for a
+    /// round. solidcore numbered the torus's face 11 (scx: 10), split the cylinder's side at its
+    /// seam (`F1:side#[F2:+x]`, scx's one `F1:side#[F2:+x,F2:+y]`) and named the rounds along the
+    /// box's flat faces after the chain's corner round. Each saved name finds, at its point (most
+    /// on a round's end, beside an edge a hundredth of a millimetre long), the edge scx names
+    /// there today; a piece never stands for the whole edge (the pinned naming tests).
+    #[test]
+    fn a_solidcore_rounds_names_of_a_split_side_find_their_edges_at_their_points() {
+        use crate::{Document, Model};
+        let text = r#"{"format":"solidcraft/19","name":"hexnut","units":"mm","params":[],"next_id":10,"features":[{"id":1,"name":"Cylinder1","type":"cylinder","base":[0,0,0],"axis":[0,0,1],"radius":"10","height":"20","operation":"new_body"},{"id":2,"name":"Box1","type":"box","corner":[0,0,10],"length":"18","width":"18","height":"20","operation":"intersect","centred":true},{"id":3,"name":"Torus1","type":"torus","center":[0,0,0],"major":"10","minor":"5","operation":"cut"},{"id":4,"name":"Cone1","type":"cone","base":[0,0,0],"axis":[0,0,1],"radius":"16","top_radius":"0","height":"40","operation":"intersect"},{"body":"Body1","edge_names":["F1:side#[F2:+x,F2:-y]|F3:face:11","F2:-y|F3:face:11","F1:side#[F2:-x,F2:-y]|F3:face:11","F2:+x|F3:face:11~2","F2:+x|F3:face:11~1","F1:side#[F2:+x]|F3:face:11","F1:side#[F2:+y]|F3:face:11","F2:+y|F3:face:11","F1:side#[F2:+y,F2:-x]|F3:face:11","F2:-x|F3:face:11"],"edges":[[7.07106781187,-7.07106781187,5.0],[1.6134782399e-10,-9.0,4.89897948853],[-7.07106781187,-7.07106781187,5.0],[9.0,2.17955443869,4.94496056182],[9.0,-2.17955443869,4.94496056182],[8.61762114015,5.0731258495,5.0],[6.47547461302,7.62025121214,5.0],[-1.61341606741e-10,9.0,4.89897948853],[-7.07106781187,7.07106781187,5.0],[-9.0,-1.61341162652e-10,4.89897948853]],"id":6,"name":"Fillet2","overflow":"keep_edges","radius":"1","suppressed":false,"turn":"auto","type":"fillet"}]}"#;
+        let doc = Document::from_json(text).unwrap();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        let fillet = doc.find_feature("Fillet2").unwrap().id;
+        assert!(model.result(fillet).unwrap().error.is_none());
+        let st = model.state();
+        let body = &st.bodies[0];
+        // (saved name, scx's name, picked point): a corner's vertical edge, its edge with the round
+        // along the box face and the seam between the two rounds, on the -x -y corner and the +x
+        // side of the +x +y corner, and the +y side's edge with its round.
+        let picks = [
+            ("F1:side#[F2:-x,F2:-y]|F2:-y", "F1:side#[F2:-x,F2:-y]|F2:-y", Vec3::new(-4.35889894354, -9.0, 10.4668447711)),
+            (
+                "F1:side#[F2:-x,F2:-y]|F6:blend(F1:side#[F2:+x,F2:-y]|F3:face:11)#[F2:-y,F6:blend(F1:side#[F2:-x,F2:-y]|F3:face:11)]",
+                "F1:side#[F2:-x,F2:-y]|F6:blend(F2:-y|F3:face:10)",
+                Vec3::new(-4.35905861463, -8.99992266426, 5.92488466264),
+            ),
+            (
+                "F6:blend(F1:side#[F2:+x,F2:-y]|F3:face:11)#[F2:-y,F6:blend(F1:side#[F2:-x,F2:-y]|F3:face:11)]|F6:blend(F1:side#[F2:-x,F2:-y]|F3:face:11)",
+                "F6:blend(F1:side#[F2:-x,F2:-y]|F3:face:10)|F6:blend(F2:-y|F3:face:10)",
+                Vec3::new(-4.32755123489, -8.74875602854, 5.26699347849),
+            ),
+            ("F1:side#[F2:+x]|F2:+x", "F1:side#[F2:+x,F2:+y]|F2:+x", Vec3::new(9.0, 4.35889894354, 10.4668447711)),
+            (
+                "F1:side#[F2:+x]|F6:blend(F2:+x|F3:face:11~1)#[F6:blend(F1:side#[F2:+x]|F3:face:11)]",
+                "F1:side#[F2:+x,F2:+y]|F6:blend(F2:+x|F3:face:10~2)",
+                Vec3::new(8.99992266426, 4.35905861463, 5.92488466264),
+            ),
+            (
+                "F6:blend(F1:side#[F2:+x]|F3:face:11)|F6:blend(F2:+x|F3:face:11~1)#[F6:blend(F1:side#[F2:+x]|F3:face:11)]",
+                "F6:blend(F1:side#[F2:+x,F2:+y]|F3:face:10)|F6:blend(F2:+x|F3:face:10~2)",
+                Vec3::new(8.74875602639, 4.32755123433, 5.26699347962),
+            ),
+            (
+                "F1:side#[F2:+y]|F6:blend(F1:side#[F2:+y,F2:-x]|F3:face:11)#[F2:+y,F6:blend(F1:side#[F2:+y]|F3:face:11)]",
+                "F1:side#[F2:+x,F2:+y]|F6:blend(F2:+y|F3:face:10)",
+                Vec3::new(4.35905861463, 8.99992266426, 5.92488466264),
+            ),
+        ];
+        let names = edge_name_index(body);
+        for (saved, now, at) in picks {
+            let want = locate_projected_edge(body, now, at).unwrap().edge;
+            assert_eq!(names.names[want], now);
+            let found = locate_projected_edge(body, saved, at).map(|h| h.edge);
+            assert_eq!(found, Ok(want), "{saved}");
+        }
     }
 }
