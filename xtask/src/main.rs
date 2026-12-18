@@ -14,6 +14,7 @@ mod ci;
 mod document_icons;
 mod drawing_corpus;
 mod drawing_standards;
+mod drawn_samplers;
 mod external_corpus;
 mod fast;
 mod features;
@@ -226,6 +227,11 @@ commands:
                   (a line moved to another crate). Reports unlisted sites from main, warns on stale or
                   too-high lines, prints the listed count per crate. --print writes the sites found,
                   in the list's format
+  drawn-samplers [--print]
+                  check that no app crate or the adapter adds a curve-sampling loop of its own (a
+                  range `for` calling point_at/eval; scx_tess draws curves) or a TOL/EPS float
+                  constant: fails on one xtask/drawn-samplers.txt does not list and on a listed one
+                  that is gone. --print writes today's
   maths-copies [--print]
                   check that no app crate copies the maths of scx's base crates: fails on a non-test
                   function or type in a workspace crate outside solidcore/, xtask and the scx adapter
@@ -278,7 +284,7 @@ commands:
   ci [--all] [--base REF] [--status-file PATH]
                   the check before a push: runs what the change needs. Always fmt --check,
                   assets, icons, licences --check, lists, skills, layers, shared, ui-containers, ui-modules,
-                  mesh-decisions, app-geometry, maths-copies, ui-text-ids, clippy -D warnings, then the tests with the wasm
+                  mesh-decisions, app-geometry, maths-copies, drawn-samplers, ui-text-ids, clippy -D warnings, then the tests with the wasm
                   check alongside, then web-offline-test when Chrome is installed; and, when the
                   branch (against the merge-base with REF, default origin/main) changes their
                   paths, i18n --check, kernel-cases --coverage, plugin-examples, the
@@ -329,6 +335,7 @@ fn main() -> ExitCode {
         Some("mesh-decisions") => mesh_decisions::run(&root()),
         Some("kernel-stub") => kernel_stub::run(&root()),
         Some("app-geometry") => app_geometry::run(&root(), &rest),
+        Some("drawn-samplers") => drawn_samplers::run(&root(), &rest),
         Some("maths-copies") => maths_copies::run(&root(), &rest),
         Some("ui-text-ids") => ui_text_ids::run(&root(), &rest),
         Some("fmt") => match rest[..] {
