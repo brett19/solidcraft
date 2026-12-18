@@ -4,23 +4,29 @@ use serde_json::{Value, json};
 use solidcraft_engine::doc::{FeatureKind, FilletStyle, kernel};
 use solidcraft_engine::geom::prelude::*;
 
-/// A plate whose top narrows from 20 to 2 mm along 40 mm, against a wall behind its slanted
-/// side from z = -15 to 30 (so a blend of its front edges has no cliff to run over and is cut
-/// short by the wall: the blend-overflow decision, 237f0ae74).
+/// A plate 25 high whose top narrows from 12 to 10.05 mm along 40 mm, with a closed hollow 2.9 × 5
+/// just under its top and another just over its bottom, at y 6.6 to 9.5 for x 34 to 39.5, behind
+/// roofs 0.5 thick: a round of 10 on its top or bottom front edge would open them (the engine's
+/// `hollow_plate`, which derives it), and fit on its faces everywhere.
+///
+/// Test change (PF5529, 12-18): the plate narrowed from 20 to 2 against a wall behind it, 15
+/// high, with R3; scx builds R3 there (the into-wall and overflow rules, PF5495), so nothing
+/// tapered and the preview had no taper to drag. The engine test
+/// `a_constant_round_that_would_open_a_hollow_tapers` checks this fixture's refusal and taper.
 fn plate(h: &mut Harness) {
     h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
-    h.app.run("sketch.line", json!({"points": [[0, 0], [40, 0], [40, 2], [0, 20]], "closed": true})).unwrap();
-    h.app.run("solid.extrude", json!({"distance": 15, "body_name": "Plate"})).unwrap();
-    h.app.run("sketch.create", json!({"plane": {"origin": [0, 0, -15], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}})).unwrap();
-    h.app.run("sketch.line", json!({"points": [[40, 2], [0, 20], [0, 30], [40, 30]], "closed": true})).unwrap();
-    h.app.run("solid.extrude", json!({"distance": 45, "operation": "join"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[0, 0], [40, 0], [40, 10.05], [0, 12]], "closed": true})).unwrap();
+    h.app.run("solid.extrude", json!({"distance": 25, "body_name": "Plate"})).unwrap();
+    for z in [19.5, 0.5] {
+        h.app.run("solid.box", json!({"corner": [34, 6.6, z], "length": 5.5, "width": 2.9, "height": 5, "operation": "cut"})).unwrap();
+    }
 }
 
-/// [`plate`], its top front edge rounded at 3 mm with Taper to Fit.
+/// [`plate`], its top front edge rounded at 10 mm with Taper to Fit.
 fn fixture() -> Harness {
     let mut h = Harness::new();
     plate(&mut h);
-    h.app.run("solid.fillet", json!({"edges": [[20, 0, 15]], "radius": 3, "fit": "taper", "name": "Round"})).unwrap();
+    h.app.run("solid.fillet", json!({"edges": [[20, 0, 25]], "radius": 10, "fit": "taper", "name": "Round"})).unwrap();
     h.frames(4);
     h
 }
@@ -54,11 +60,11 @@ fn dragging_a_taper_handle_makes_the_fillet_a_spline() {
     let tapered = volume(&h);
     open(&mut h);
     let (_, taper) = h.app.preview.tapered.first().cloned().expect("the preview's taper");
-    let law = if taper.start.dist(solidcraft_values::Vec3::new(0.0, 0.0, 15.0)) < 1e-9 { taper.spline.clone() } else { taper.spline.reversed() };
+    let law = if taper.start.dist(solidcraft_values::Vec3::new(0.0, 0.0, 25.0)) < 1e-9 { taper.spline.clone() } else { taper.spline.reversed() };
     // A handle per control radius, each that radius into the body from the edge.
     let into = solidcraft_values::Vec3::new(0.0, 1.0, -1.0) * std::f64::consts::FRAC_1_SQRT_2;
     let at = |u: f64, r: f64| {
-        let p = solidcraft_values::Vec3::new(40.0 * u, 0.0, 15.0) + into * r;
+        let p = solidcraft_values::Vec3::new(40.0 * u, 0.0, 25.0) + into * r;
         json!([p.x, p.y, p.z])
     };
     let g = law.greville();
@@ -69,8 +75,14 @@ fn dragging_a_taper_handle_makes_the_fillet_a_spline() {
         let want = h.at(&json!({"world": at(*u, *r)})).unwrap();
         assert!((shown[0] - want[0]).det_hypot(shown[1] - want[1]) < 1.0, "handle {k}: {shown:?} vs {want:?}");
     }
-    // The middle control radius pulled out to 4 mm (free drag): the fillet keeps the taper's
+    // The middle control radius pulled in to 4 mm (free drag): the fillet keeps the taper's
     // spline as its own with that radius changed.
+    //
+    // Test change (PF5529, 12-18): 4 was above the old taper's 3, so the drag pulled the handle
+    // out and the part lost material. On the new plate the taper is 0.9 × 11.025 at the middle
+    // (x = 20) and the top only 11.025 wide; a drag out to 10.5, the most the top leaves, moves the
+    // handle too little to start a drag here, so the handle is pulled in and the part keeps more. (The engine's
+    // `spline_fillet_takes_over_a_taper` raises a middle radius and checks that more goes.)
     let mid = g.len() / 2;
     let k = if taper.spline == law { mid } else { g.len() - 1 - mid };
     h.step(&json!({"drag": [{"handle": format!("fillet_r{k}")}, {"world": at(g[mid], 4.0)}], "ctrl": true})).unwrap();
@@ -88,7 +100,7 @@ fn dragging_a_taper_handle_makes_the_fillet_a_spline() {
     let moved: Vec<usize> = (0..values.len()).filter(|i| (values[*i] - taper.spline.radii[*i]).abs() > 1e-3).collect();
     assert_eq!(moved, [k], "{values:?} vs {:?}", taper.spline.radii);
     assert!((values[k] - 4.0).abs() < 0.05, "{values:?}");
-    assert!(volume(&h) < tapered, "{} vs {tapered}", volume(&h));
+    assert!(volume(&h) > tapered, "{} vs {tapered}", volume(&h));
 }
 
 /// A 40x30x20 box, its two top edges along x rounded by one cubic radius spline of two spans
@@ -191,7 +203,7 @@ fn double_clicks_add_and_remove_control_radii() {
 fn a_taper_over_several_edges_keeps_the_radius_arrow() {
     let mut h = Harness::new();
     plate(&mut h);
-    h.app.run("solid.fillet", json!({"edges": [[20, 0, 15], [20, 0, 0]], "radius": 3, "fit": "taper", "name": "Round"})).unwrap();
+    h.app.run("solid.fillet", json!({"edges": [[20, 0, 25], [20, 0, 0]], "radius": 10, "fit": "taper", "name": "Round"})).unwrap();
     h.frames(4);
     open(&mut h);
     assert_eq!(h.app.preview.tapered.len(), 2, "both edges taper");
@@ -207,12 +219,12 @@ fn undo_takes_back_a_radius_handle_drag() {
     let mut h = fixture();
     open(&mut h);
     let (_, taper) = h.app.preview.tapered.first().cloned().expect("the preview's taper");
-    let law = if taper.start.dist(solidcraft_values::Vec3::new(0.0, 0.0, 15.0)) < 1e-9 { taper.spline.clone() } else { taper.spline.reversed() };
+    let law = if taper.start.dist(solidcraft_values::Vec3::new(0.0, 0.0, 25.0)) < 1e-9 { taper.spline.clone() } else { taper.spline.reversed() };
     let into = solidcraft_values::Vec3::new(0.0, 1.0, -1.0) * std::f64::consts::FRAC_1_SQRT_2;
     let g = law.greville();
     let mid = g.len() / 2;
     let k = if taper.spline == law { mid } else { g.len() - 1 - mid };
-    let p = solidcraft_values::Vec3::new(40.0 * g[mid], 0.0, 15.0) + into * 4.0;
+    let p = solidcraft_values::Vec3::new(40.0 * g[mid], 0.0, 25.0) + into * 4.0;
     let before = h.app.dialog.as_ref().map(|d| d.extra.clone()).unwrap();
     h.step(&json!({"drag": [{"handle": format!("fillet_r{k}")}, {"world": [p.x, p.y, p.z]}], "ctrl": true})).unwrap();
     h.frames(2);

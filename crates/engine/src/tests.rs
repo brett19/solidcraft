@@ -13283,6 +13283,87 @@ fn tapering_plate_volume(tip: f64, wall: bool) -> f64 {
     (40.0 * (20.0 + tip) / 2.0) * 15.0 + if wall { 20.0 * (40.0 - tip) * 45.0 } else { 0.0 }
 }
 
+/// A plate 25 high whose top runs back from its front edge (y = 0, x 0 to 40) to a far side
+/// through `far` (from x = 40 back to x = 0), with a closed hollow 2.9 × 5 just under its top at
+/// y 6.6 to 9.5 for x in `hollow`, its roof 0.5 thick (and, with `under`, the same hollow just
+/// over its bottom). Every corner is square and every face plane, so a constant round of its top
+/// front edge is the region outside the circle of radius r about (y, z) = (r, 25 − r), within r of
+/// both faces. Its boundary passes depth 0.5 below the top at y = r − √(r − 0.25), which is
+/// 6.877 at r = 10 and 6.042 at r = 9 (6.302 at 9.31). So where the top is at least 10 wide, so that
+/// no round up to 10 leaves the top, R10 takes the hollow's corner (6.6, 24.5) and would open it
+/// (no round makes that change of topology: scx's break-through refusal, TooLarge), and every
+/// radius up to 9.31 leaves it inside the part. The bottom edge is the same, mirrored.
+fn hollow_plate(far: Value, hollow: (f64, f64), under: bool) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    let mut outline = vec![json!([0, 0]), json!([40, 0])];
+    outline.extend(far.as_array().unwrap().iter().cloned());
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true}));
+    run(&mut s, "solid.extrude", json!({"distance": 25}));
+    let (x0, x1) = hollow;
+    let mut zs = vec![19.5];
+    if under {
+        zs.push(0.5);
+    }
+    for z in zs {
+        run(&mut s, "solid.box", json!({"corner": [x0, 6.6, z], "length": x1 - x0, "width": 2.9, "height": 5, "operation": "cut"}));
+    }
+    assert_eq!(s.model.state().bodies.len(), 1);
+    s
+}
+
+/// [`hollow_plate`] with its top 12 wide at x = 0 narrowing to 10.05 at x = 40 and both hollows
+/// under x 34 to 39.5, where the top is 10.07 to 10.34 wide: no round up to 10 leaves the top
+/// or the front (25 high, two rounds of 10 leave 5 between them), so the hollows are the only
+/// thing in the way. R10 would open them; R9 fits. A taper keeps 0.9 of the room, the top's
+/// width, under 9.31 over the hollows.
+fn narrowing_hollow_plate() -> Session {
+    hollow_plate(json!([[40, 10.05], [0, 12]]), (34.0, 39.5), true)
+}
+
+#[test]
+fn a_constant_round_that_would_open_a_hollow_tapers() {
+    // The fixture of the taper tests ([`narrowing_hollow_plate`]): R10 cannot be built on the top
+    // front edge, the bottom front edge, or both, under the rolling-past overflow too; R9 can;
+    // Taper to Fit builds R10 where it fits and follows the room down over the hollows.
+    let (top, bottom) = (solidcraft_values::Vec3::new(20.0, 0.0, 25.0), solidcraft_values::Vec3::new(20.0, 0.0, 0.0));
+    let mut s = narrowing_hollow_plate();
+    let before = volume(&mut s);
+    let body = s.model.state().bodies[0].body.clone();
+    for edges in [vec![top], vec![bottom], vec![top, bottom]] {
+        for rolling in [false, true] {
+            let _scope = rolling.then(|| solidcraft_kernel::fillet_overflow_scope(solidcraft_kernel::FilletOverflow::RollPast));
+            let e = solidcraft_kernel::fillet(&body, &edges, 10.0).map(|_| ()).unwrap_err();
+            let solidcraft_kernel::KernelError::TooLarge(why) = e.peeled() else { panic!("{edges:?} rolling {rolling}: {e}") };
+            assert!(why.contains("break through"), "{why}");
+            assert!(solidcraft_kernel::fillet(&body, &edges, 9.0).is_ok(), "{edges:?} rolling {rolling}");
+        }
+    }
+    let out = run(&mut s, "solid.fillet", json!({"edges": [[20, 0, 25], [20, 0, 0]], "radius": 10, "fit": "taper", "name": "Round"}));
+    let id = out["feature"].as_u64().unwrap();
+    let w = s.model.result(id).and_then(|r| r.warning.clone()).unwrap_or_default();
+    assert!(w.contains("on 2 of 2 edges"), "{w}");
+    let tapered = s.model.result(id).and_then(|r| r.state.tapered(id).map(<[_]>::to_vec)).unwrap();
+    assert_eq!(tapered.len(), 2, "{tapered:?}");
+    for (_, t) in &tapered {
+        // From x = 0, where the top is 12 wide: 10, then 0.9 of the width once that is under 10,
+        // down to 0.9 × 10.05 at x = 40.
+        let law = if t.start.x < 1e-9 { t.spline.clone() } else { t.spline.reversed() };
+        assert!((law.eval(0.0) - 10.0).abs() < 1e-9, "{law:?}");
+        assert!((law.eval(1.0) - 0.9 * 10.05).abs() < 1e-6, "{law:?}");
+        for i in 0..=100 {
+            let u = f64::from(i) / 100.0;
+            let room = 0.9 * (12.0 - 1.95 * u);
+            assert!(law.eval(u) <= room.min(10.0) + 1e-6, "{u}: {law:?}");
+        }
+    }
+    full_check_clean(&s);
+    // Between both edges at R9 and both at a full R10.
+    let quarter = |r: f64| (1.0 - PI / 4.0) * r * r * 40.0;
+    let v = volume(&mut s);
+    assert!(v < before - 2.0 * quarter(9.0) && v > before - 2.0 * quarter(10.0), "{v}, from {before}");
+}
+
 #[test]
 fn fillet_fit_taper_follows_the_room_along_the_edge() {
     // #293: the top front edge of a plate whose top narrows from 20 to `tip` mm along 40 mm.
@@ -13338,11 +13419,19 @@ fn fillet_fit_taper_follows_the_room_along_the_edge() {
 
 #[test]
 fn fillet_fit_taper_closes_to_a_point() {
-    // #293: a wedge against a wall, its top closing to a point at x = 40: no constant radius
-    // fits there, and taper comes down to 0 at the point.
-    let mut s = tapering_plate(0.0, true);
-    assert!(s.execute("solid.fillet", &json!({"edges": [[20, 0, 15]], "radius": 16})).is_err());
-    let out = run(&mut s, "solid.fillet", json!({"edges": [[20, 0, 15]], "radius": 16, "fit": "taper"}));
+    // #293: a plate whose top closes to a point at x = 40, its far side from there to 10.05 wide at
+    // x = 30 and on to 11 at x = 0, a hollow under its top for x 22 to 29 (10.05 to 10.3 wide):
+    // R10 would open the hollow ([`hollow_plate`]), and taper comes down to 0 at the point.
+    //
+    // Test change (PF5529, 12-18): the wedge against a wall refused R16 on its top front edge;
+    // scx builds every radius there (the into-wall rule, rows IW2/TWL1; PF5495's probe, R0.5 to
+    // 16), so the refusal is now a hollow behind the round, derived in [`hollow_plate`]. The
+    // check is the same: the constant round refused as too large, the taper down to 0 mm.
+    let mut s = hollow_plate(json!([[30, 10.05], [0, 11]]), (22.0, 29.0), false);
+    let body = s.model.state().bodies[0].body.clone();
+    let e = solidcraft_kernel::fillet(&body, &[solidcraft_values::Vec3::new(20.0, 0.0, 25.0)], 10.0).map(|_| ()).unwrap_err();
+    assert!(matches!(e.peeled(), solidcraft_kernel::KernelError::TooLarge(why) if why.contains("break through")), "{e}");
+    let out = run(&mut s, "solid.fillet", json!({"edges": [[20, 0, 25]], "radius": 10, "fit": "taper"}));
     let w = out["feature"].as_u64().and_then(|id| s.model.result(id)).and_then(|r| r.warning.clone()).unwrap_or_default();
     assert!(w.contains("on 1 of 1 edges, down to 0 mm"), "{w}");
 }
@@ -13414,9 +13503,16 @@ fn variable_fillet_runs_its_radius_along_a_rounded_corner_chain() {
 fn spline_fillet_takes_over_a_taper() {
     // A tapered fillet keeps each edge's radius spline; given back as a `spline` fillet it makes
     // the same part, and its control radii are then the user's to change.
-    let mut s = tapering_plate(2.0, true);
-    let edge = json!([[20, 0, 15]]);
-    let out = run(&mut s, "solid.fillet", json!({"edges": edge, "radius": 3, "fit": "taper"}));
+    //
+    // Test change (PF5529, 12-18): the plate against a wall tapered R3 on its top front edge;
+    // scx builds R3 there (and every radius to 25: the into-wall and overflow rules, PF5495), so
+    // nothing was tapered. It is now [`narrowing_hollow_plate`], where R10 would open a hollow
+    // ([`a_constant_round_that_would_open_a_hollow_tapers`]). The raised control radius is the
+    // middle one (of 11, at x = 20 from either end), to 10.5 (it was the third, to 4, above the
+    // old taper's 3): the taper is 0.9 × 11.025 there, and 10.5 still fits on the top.
+    let mut s = narrowing_hollow_plate();
+    let edge = json!([[20, 0, 25]]);
+    let out = run(&mut s, "solid.fillet", json!({"edges": edge, "radius": 10, "fit": "taper"}));
     let id = out["feature"].as_u64().unwrap();
     let tapered = s.model.result(id).and_then(|r| r.state.tapered(id).map(<[_]>::to_vec)).unwrap();
     let [(_, t)] = &tapered[..] else { panic!("{tapered:?}") };
@@ -13429,7 +13525,7 @@ fn spline_fillet_takes_over_a_taper() {
     assert!(json.contains("\"type\":\"spline\""), "{json}");
     // A control radius raised in the middle: more material goes.
     let mut raised = spline.clone();
-    raised["radii"][2] = json!("4 mm");
+    raised["radii"][4] = json!("10.5 mm");
     run(&mut s, "timeline.redefine", json!({"feature": id, "command": "solid.fillet", "params": raised}));
     assert!(volume(&mut s) < tapered_volume);
     // Knots that don't match the radii are refused.
