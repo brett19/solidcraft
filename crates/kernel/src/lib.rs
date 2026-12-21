@@ -24,6 +24,7 @@ pub mod assemble;
 pub mod bead;
 pub use arc_fit::fit_arcs;
 mod carried_section;
+mod repro_capture;
 mod joint_chain;
 pub mod mesh_distance;
 pub mod strip;

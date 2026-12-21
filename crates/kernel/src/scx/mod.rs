@@ -530,7 +530,18 @@ impl HeldKernel for ScxKernel {
             let done = with_cx(|cx| {
                 let (sa, sb) = squeezed_operands(&a.body, &b.body, cx).map_err(|e| failed("boolean: squeezing the operands", e))?;
                 if !sheet_a && !sheet_b {
-                    return scx_boolean::boolean(&sa, &sb, op, cx).map_err(|e| failed("boolean", e));
+                    let r = scx_boolean::boolean(&sa, &sb, op, cx);
+                    if crate::repro_capture::on() {
+                        let outcome = match &r {
+                            Ok(d) => {
+                                let ex = d.body.vertices().map(|v| v.point().z).fold(f64::INFINITY, f64::min);
+                                format!("Ok: {} faces; lowest vertex z {ex}", d.body.faces().len())
+                            }
+                            Err(e) => format!("Err: {e:?}"),
+                        };
+                        crate::repro_capture::call("boolean", &[("a", &sa), ("b", &sb)], &format!("op: {op:?} (operands as squeezed)"), &outcome);
+                    }
+                    return r.map_err(|e| failed("boolean", e));
                 }
                 let (solid, faces) = sheet_rule(op, sheet_a, sheet_b);
                 let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };

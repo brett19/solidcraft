@@ -24,7 +24,9 @@ pub fn validity(body: &Body) -> Validity {
     let check = body.scx().map_err(|e| e.to_string()).and_then(|b| match crate::scx::with_cx(|cx| scx_check::check(b, cx, scx_check::Scope::Full)) {
         Ok(found) if found.is_clean() => Ok(()),
         Ok(found) => {
-            Err(format!("check: {} defect(s) {:?}, {} undecided {:?}", found.list.len(), found.list, found.undecided.len(), found.undecided))
+            let why = format!("check: {} defect(s) {:?}, {} undecided {:?}", found.list.len(), found.list, found.undecided.len(), found.undecided);
+            crate::repro_capture::call("check_full", &[("body", b)], "scx_check::check(body, Scope::Full)", &why);
+            Err(why)
         }
         Err(e) => Err(format!("check: {}", e.name())),
     });

@@ -55,6 +55,14 @@ pub(crate) fn blend_keeping_or_rolling_past(
         Some(forced) => Err(forced),
         None => crate::scx::with_cx(|cx| scx_blend::blend_with(brep, asks, opts, cx)),
     };
+    if crate::repro_capture::on() {
+        let outcome = match &first {
+            Ok(done) => format!("Ok: {} faces, {} made", done.done.body.faces().len(), done.made.len()),
+            Err(e) => format!("Err: {e} ({e:?})"),
+        };
+        crate::repro_capture::call("blend_with", &[("body", brep)], &format!("asks: {asks:#?}
+opts: {opts:#?}"), &outcome);
+    }
     if let Ok(done) = &first
         && opts.edge_overflow == scx_blend::EdgeOverflow::KeepEdges
         && done.made.iter().any(|m| matches!(m.blend(), scx_blend::MadeBlend::OnEdge(_)))
