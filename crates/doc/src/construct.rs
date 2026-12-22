@@ -15,7 +15,7 @@ use scx_curve::Curve;
 use serde::{Deserialize, Serialize};
 use solidcraft_kernel::datum::DatumRefusal;
 use solidcraft_kernel::{self as kernel, FaceSurface};
-use solidcraft_values::{Plane, Vec2, Vec3};
+use solidcraft_values::{Plane, Vec3};
 
 use crate::eval::{ModelBody, ModelState};
 use crate::expr::{Kind, Value};
@@ -2045,26 +2045,15 @@ pub fn has_other_side(doc: &Document, st: &ModelState, component: u64, def: &Poi
 /// when the model does, and the order must not. Other curves keep the order of the crossings.
 fn curve_plane(pieces: &[(Curve, [f64; 2])], circle: Option<(Vec3, Vec3)>, p: &Plane) -> Result<Vec<Vec3>> {
     let failed = |e: kernel::curves::CurveRefused| bad(e.to_string());
-    // scx gives a curve touching the plane as a stretch within its zone of it (a circle of
-    // radius 5 stays within 1e-5 mm of a tangent plane over 0.02 mm): a stretch that short
-    // is a touch, at its middle.
-    const TOUCH_MM: f64 = 0.05;
-    let mut touches: Vec<Vec2> = Vec::new();
+    // A curve touching the plane is one point of it (scx's tangent contact), not a part.
     for (curve, interval) in pieces {
         match kernel::curves::plane_section(curve, *interval, p).map_err(failed)? {
-            kernel::curves::PlaneSection::Meets { in_plane, .. } if in_plane.iter().all(|part| part.ends[0].dist(part.ends[1]) <= TOUCH_MM) => {
-                touches.extend(in_plane.iter().map(|part| p.to_local((part.ends[0] + part.ends[1]) * 0.5)));
-            }
+            kernel::curves::PlaneSection::Meets { in_plane, .. } if in_plane.is_empty() => {}
             _ => return Err(bad("the curve lies in the plane, or part of it does")),
         }
     }
     let refs: Vec<_> = pieces.iter().map(|(curve, interval)| (curve, *interval)).collect();
-    let mut crossings = kernel::curves::piece_plane_crossings(&refs, p).map_err(failed)?;
-    for t in touches {
-        if crossings.iter().all(|q| q.dist(t) > TOUCH_MM) {
-            crossings.push(t);
-        }
-    }
+    let crossings = kernel::curves::piece_plane_crossings(&refs, p).map_err(failed)?;
     let mut points: Vec<Vec3> = crossings.into_iter().map(|q| p.to_world(q)).collect();
     if let Some((centre, axis)) = circle
         && let Some(own) = Plane::from_normal(centre, axis)

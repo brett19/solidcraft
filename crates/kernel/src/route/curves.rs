@@ -1,20 +1,24 @@
 //! The router's curves and fitting, as `solidcraft_kernel::curves`: free curves queried, fit and
 //! control splines checked and fitted, pcurves evaluated, point lists matched. Each calls scx
-//! (`scx_curve`, `scx_nurbs`, `scx_planar`) directly.
+//! (`scx_curve`, `scx_nurbs`, `scx_planar`, and `scx_surface` for where a curve meets a plane)
+//! directly.
 
 use solidcraft_math::det::DetMath as _;
 use std::sync::Arc;
 
-use scx_curve::{Curve, Curve2, Property, Zero};
+use scx_curve::{Curve, Curve2};
 use scx_num::budget::Budget;
 use scx_num::domain::ParamDomain;
 use scx_num::extent1d::Extent1d;
+use scx_num::extent2d::Extent2d;
+use scx_num::extent3d::Extent3d;
 use scx_num::frame::{Frame, Sense};
 use scx_num::units::{Length, Resolution};
 use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, UnitVec3, Vec3 as XVec3};
 use scx_nurbs::{Approach, KnotVector, NurbsCurve};
 use scx_planar::spline::Closure;
+use scx_surface::{CurveSurfaceHit, Surface};
 use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 pub use scx_curve::cubic::{CubicPiece, CubicStanding};
@@ -132,21 +136,36 @@ fn in_plane(plane: &Plane, q: Point3) -> Vec2 {
     Vec2::new(d.dot(x3(plane.x)), d.dot(x3(plane.y)))
 }
 
-/// Where `curve` over `over` lies in or crosses `plane`.
-fn plane_zeros(curve: &Curve, over: Extent1d, plane: &Plane) -> Result<Vec<Zero>, CurveRefused> {
-    let prop = Property::Plane { origin: p3(plane.origin), normal: normal(plane)? };
+/// Where `curve` over `over` meets `plane`: scx's curve/surface solve (the pin's
+/// `curve_plane_section`, its `global_curve_intersect`), sorted by the curve's parameter. A
+/// curve within scx's zone of the plane around one point (a circle touching it) is one point,
+/// [`Contact::Tangent`](scx_surface::Contact), wherever the curve's seam is; a curve crossing
+/// deeper than the zone gives two (PF6342). The plane is bounded by the curve's own box, grown.
+fn plane_hits(curve: &Curve, over: Extent1d, plane: &Plane) -> Result<Vec<CurveSurfaceHit>, CurveRefused> {
+    let frame = Frame::new(p3(plane.origin), *normal(plane)?, x3(plane.x)).ok_or_else(|| refused("the plane has no frame"))?;
+    let surface = Surface::Plane(scx_surface::Plane::new(frame));
+    // The curve's box over `over`, in the plane's coordinates and grown by 1 mm: every hit lies
+    // inside it.
+    let unbounded = || refused("the curve has no finite box over its interval");
+    let held = curve.enclose_over(over.min(), over.max());
+    let side = |c: scx_num::interval::Ivl| Extent1d::new(c.lo, c.hi).ok_or_else(unbounded);
+    let world = Extent3d::from_intervals(side(held.x)?, side(held.y)?, side(held.z)?);
+    let local = frame.to_affine().inverse().and_then(|a| a.transformed_box(world)).ok_or_else(unbounded)?;
+    let bounds = Extent2d::from_extent3d(&local).expanded(1.0).ok_or_else(unbounded)?;
     let (mut budget, stop) = work();
-    curve.property_zeros(over, prop, ZONE, &mut budget, &stop).map_err(refused)
+    scx_surface::intersect_curve(curve, &over, &surface, &bounds, Resolution::DEFAULT, &mut budget, &stop).map_err(refused)
 }
 
 /// Where each piece (a curve over its interval) crosses `plane`, in the plane's coordinates; a
 /// point two pieces share is given once.
 pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Result<Vec<Vec2>, CurveRefused> {
     let mut out: Vec<Vec2> = Vec::new();
-    for (curve, interval) in pieces {
+    let same = |q: Option<&Vec2>, p: Vec2| q.is_some_and(|q| (q.x - p.x).det_hypot(q.y - p.y) <= ZONE);
+    for (k, (curve, interval)) in pieces.iter().enumerate() {
         for p in plane_crossings(curve, *interval, plane)? {
-            let seen = out.last().is_some_and(|q: &Vec2| (q.x - p.x).det_hypot(q.y - p.y) <= ZONE);
-            if !seen {
+            // The last piece of a closed chain ends where the first starts.
+            let closing = k + 1 == pieces.len() && k > 0 && same(out.first(), p);
+            if !same(out.last(), p) && !closing {
                 out.push(p);
             }
         }
@@ -157,19 +176,21 @@ pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Re
 /// Where `curve` over `interval` meets `plane`: lying in it, or its isolated points and parts.
 pub fn plane_section(curve: &Curve, interval: [f64; 2], plane: &Plane) -> Result<PlaneSection, CurveRefused> {
     let over = extent(interval)?;
-    let zeros = plane_zeros(curve, over, plane)?;
-    if let [Zero::Along(e)] = zeros[..]
-        && e.min() <= over.min()
-        && e.max() >= over.max()
+    let hits = plane_hits(curve, over, plane)?;
+    if let [CurveSurfaceHit::Overlap { t }] = hits[..]
+        && t.min() <= over.min()
+        && t.max() >= over.max()
     {
         return Ok(PlaneSection::InPlane);
     }
     let mut points = Vec::new();
     let mut parts = Vec::new();
-    for z in zeros {
-        match z {
-            Zero::At(t) | Zero::Near(t) => points.push(in_plane(plane, curve.point(t))),
-            Zero::Along(e) => parts.push(PlanePart { interval: [e.min(), e.max()], ends: [v3(curve.point(e.min())), v3(curve.point(e.max()))] }),
+    for hit in hits {
+        match hit {
+            CurveSurfaceHit::Point { point, .. } => points.push(in_plane(plane, point)),
+            CurveSurfaceHit::Overlap { t } => {
+                parts.push(PlanePart { interval: [t.min(), t.max()], ends: [v3(curve.point(t.min())), v3(curve.point(t.max()))] });
+            }
         }
     }
     Ok(PlaneSection::Meets { points, in_plane: parts })
@@ -190,12 +211,12 @@ pub fn closest_point(curve: &Curve, p: [f64; 3], _tolerance: f64) -> Result<Opti
 /// The isolated points where `curve` over `interval` crosses `plane`, in the plane's
 /// coordinates.
 pub fn plane_crossings(curve: &Curve, interval: [f64; 2], plane: &Plane) -> Result<Vec<Vec2>, CurveRefused> {
-    let zeros = plane_zeros(curve, extent(interval)?, plane)?;
-    Ok(zeros
+    let hits = plane_hits(curve, extent(interval)?, plane)?;
+    Ok(hits
         .into_iter()
-        .filter_map(|z| match z {
-            Zero::At(t) | Zero::Near(t) => Some(in_plane(plane, curve.point(t))),
-            Zero::Along(_) => None,
+        .filter_map(|hit| match hit {
+            CurveSurfaceHit::Point { point, .. } => Some(in_plane(plane, point)),
+            CurveSurfaceHit::Overlap { .. } => None,
         })
         .collect())
 }
@@ -1151,6 +1172,73 @@ mod tests {
         assert_eq!(spline_point(&b, 0.75, true).unwrap(), spline_point(&s, 0.75, true).unwrap());
         assert!(spline_distance_bound(&s, &s).unwrap() < 1e-9);
         assert_eq!(spline_degree(&spline_degree_reduced(&s).unwrap()), 2);
+    }
+
+    /// The rim of radius 30 about (0, 0, 20) in a horizontal plane, its seam (`t = 0`) along `seam`.
+    fn rim(seam: XVec3) -> Curve {
+        let frame = Frame::new(Point3::new(0.0, 0.0, 20.0), XVec3::new(0.0, 0.0, 1.0), seam).unwrap();
+        Curve::Circle(scx_curve::Circle::new(frame, Length::from_mm(30.0), Sense::Forward).unwrap())
+    }
+
+    /// The plane x = `at`, its coordinates (y, z).
+    fn x_plane(at: f64) -> Plane {
+        Plane { origin: Vec3::new(at, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z }
+    }
+
+    const TURN: [f64; 2] = [0.0, std::f64::consts::TAU];
+
+    /// PF6342 (#33788): a rim exactly tangent to a plane meets it at one point, the touch, wherever
+    /// its seam is: at the touch, a quarter turn from it, half a turn, and between.
+    #[test]
+    fn a_rim_tangent_to_a_plane_meets_it_once_wherever_its_seam_is() {
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        for seam in [XVec3::new(1.0, 0.0, 0.0), XVec3::new(0.0, 1.0, 0.0), XVec3::new(-1.0, 0.0, 0.0), XVec3::new(h, -h, 0.0)] {
+            let rim = rim(seam);
+            let plane = x_plane(30.0);
+            let points = plane_crossings(&rim, TURN, &plane).unwrap();
+            // The touch is (30, 0, 20): (0, 20) in the plane, to scx's zone.
+            let [q] = points[..] else { panic!("seam {seam:?}: {points:?}, not one point") };
+            assert!(q.x.det_hypot(q.y - 20.0) <= ZONE, "seam {seam:?}: {q:?}");
+            let section = plane_section(&rim, TURN, &plane).unwrap();
+            assert_eq!(section, PlaneSection::Meets { points: vec![q], in_plane: Vec::new() }, "seam {seam:?}");
+            assert_eq!(piece_plane_crossings(&[(&rim, TURN)], &plane).unwrap(), vec![q], "seam {seam:?}");
+        }
+    }
+
+    /// A rim crossing a plane deeper than scx's zone (1e-5 mm) meets it at two points, either side
+    /// of the touch: at x = 30 - d, y = ±√(30² - (30 - d)²) = ±√(60 d - d²).
+    #[test]
+    fn a_rim_crossing_a_plane_past_the_zone_meets_it_twice() {
+        for d in [1e-4, 1e-3, 1.0] {
+            for seam in [XVec3::new(1.0, 0.0, 0.0), XVec3::new(0.0, 1.0, 0.0)] {
+                let points = plane_crossings(&rim(seam), TURN, &x_plane(30.0 - d)).unwrap();
+                let y = (60.0 * d - d * d).sqrt();
+                let [a, b] = points[..] else { panic!("depth {d}, seam {seam:?}: {points:?}, not two points") };
+                let (lo, hi) = if a.x < b.x { (a, b) } else { (b, a) };
+                // Each point to the rounding of its solve: the zone across the plane is
+                // √(60 ZONE) along it at most, far under the gap.
+                for (q, want) in [(lo, -y), (hi, y)] {
+                    assert!((q.x - want).abs() <= 1e-6 && (q.y - 20.0).abs() <= 1e-9, "depth {d}, seam {seam:?}: {q:?}, not ({want}, 20)");
+                }
+            }
+        }
+        // A plane past the rim by more than the zone misses it.
+        assert_eq!(plane_crossings(&rim(XVec3::new(1.0, 0.0, 0.0)), TURN, &x_plane(30.0 + 1e-4)).unwrap(), Vec::<Vec2>::new());
+    }
+
+    /// A curve lying in the plane over its whole interval is `InPlane`, not points or parts, and
+    /// has no isolated crossings.
+    #[test]
+    fn a_curve_lying_in_a_plane_is_in_plane() {
+        let at_rim = Plane { origin: Vec3::new(5.0, -3.0, 20.0), x: Vec3::X, y: Vec3::Y };
+        for seam in [XVec3::new(1.0, 0.0, 0.0), XVec3::new(0.0, 1.0, 0.0)] {
+            let rim = rim(seam);
+            assert_eq!(plane_section(&rim, TURN, &at_rim).unwrap(), PlaneSection::InPlane);
+            assert_eq!(plane_section(&rim, [0.5, 2.0], &at_rim).unwrap(), PlaneSection::InPlane);
+            assert_eq!(plane_crossings(&rim, TURN, &at_rim).unwrap(), Vec::<Vec2>::new());
+        }
+        let line = seg_curve(&Seg2::Line { a: Vec2::new(-4.0, 1.0), b: Vec2::new(6.0, 2.0) }, &Plane::XY).unwrap().unwrap();
+        assert_eq!(plane_section(&line, [0.0, 1.0], &Plane::XY).unwrap(), PlaneSection::InPlane);
     }
 
     #[test]
