@@ -456,10 +456,16 @@ impl Atlas<'_> {
             return Err(unsupported("fixed rim station budget exhausted"));
         }
         stations.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A native edge's end and a logical control on the same place of the rim round to
+        // fractions some units in the last place apart; the piece between them has no length.
+        let same = 8.0 * f64::EPSILON / span.abs();
         stations.dedup_by(|a, b| {
-            if a.0 == b.0 {
+            if a.0 - b.0 <= same {
                 if b.1.is_none() {
                     b.1 = a.1;
+                }
+                if a.0 == 1.0 {
+                    b.0 = 1.0;
                 }
                 true
             } else {
@@ -487,7 +493,12 @@ impl Atlas<'_> {
                     original == source_id && record.edges.get(id).is_some_and(|edge| parameter > edge.interval[0] && parameter < edge.interval[1])
                 })
                 .collect();
-            let [candidate] = candidates.as_slice() else { return Err(unsupported("rim segment does not have one intrinsic native interval")) };
+            let [candidate] = candidates.as_slice() else {
+                return Err(unsupported(&format!(
+                    "rim segment does not have one intrinsic native interval: segment=[{low:.17e},{high:.17e}], source={source_id}, parameter={parameter:.17e}, native={:?}",
+                    native.iter().map(|&(id, original)| (id, original, record.edges.get(id).map(|edge| edge.interval))).collect::<Vec<_>>()
+                )));
+            };
             let (id, _) = **candidate;
             let edge = record.edges.get(id).ok_or_else(|| unsupported("missing native rim edge"))?;
             let parameter_on_edge = |t, exact: Option<(usize, f64)>| -> Result<f64> {
@@ -695,28 +706,36 @@ pub(in crate::forms) fn rim_parameter(source: &RecEdge<'_>, value: f64, interval
     (alternative.is_finite() && (alternative == interval[0] || alternative == interval[1])).then_some(alternative)
 }
 
-/// Coordinate on an already identified linear pcurve over the edge's `interval`. This never
+/// Coordinate on an already identified pcurve over the edge's `interval`: a straight one, or
+/// the line in angle an arc's side is on its chart, each inverted in closed form. This never
 /// chooses an edge.
 fn edge_parameter(curve: Option<&scx_curve::Curve2>, [low, high]: [f64; 2], point: [f64; 2]) -> Result<f64> {
     let curve = curve.ok_or_else(|| unsupported("requires linear chart pcurves"))?;
-    let linear = match curve {
-        scx_curve::Curve2::Line(_) => true,
-        scx_curve::Curve2::Nurbs(n) => n.degree() == 1 && n.points().len() == 2,
-        _ => false,
-    };
-    if !linear {
-        return Err(unsupported("requires degree-one two-point chart pcurves"));
-    }
     if !low.is_finite() || !high.is_finite() || low >= high {
         return Err(unsupported("invalid pcurve interval"));
     }
+    // The end weights: a rational line runs its chord at another pace.
+    let [first, last] = match curve {
+        scx_curve::Curve2::Line(_) => [1.0, 1.0],
+        scx_curve::Curve2::Nurbs(n) if n.degree() == 1 && n.points().len() == 2 => match n.weights() {
+            Some(&[a, b]) => [a, b],
+            _ => [1.0, 1.0],
+        },
+        scx_curve::Curve2::AngleLine(l) => {
+            // An end's own coordinate is that end exactly.
+            let end = [low, high].into_iter().find(|&t| pcurve_eval(curve, t) == Some(point));
+            return Ok(end.unwrap_or_else(|| l.parameter(scx_num::vector2d::Point2::new(point[0], point[1]))));
+        }
+        _ => return Err(unsupported("requires a straight or arc chart pcurve")),
+    };
     let (a, b) = (curve.point(low), curve.point(high));
     let [dx, dy] = [b.x - a.x, b.y - a.y];
     let length = dx * dx + dy * dy;
     if !length.is_finite() || length <= 0.0 {
         return Err(unsupported("degenerate pcurve"));
     }
-    let fraction = ((point[0] - a.x) * dx + (point[1] - a.y) * dy) / length;
+    let share = ((point[0] - a.x) * dx + (point[1] - a.y) * dy) / length;
+    let fraction = if first == last { share } else { share * first / (last + share * (first - last)) };
     Ok(if fraction == 0.0 {
         low
     } else if fraction == 1.0 {

@@ -2067,7 +2067,8 @@ mod tests {
         let outer = patch_rec.edges.iter().position(|edge| edge.uses.len() == 1).unwrap();
         let source_edge = &source_rec.edges[origins[outer].unwrap()];
         let patch_edge = &patch_rec.edges[outer];
-        assert_ne!(source_edge.curve, patch_edge.curve, "the fixture must exercise actual native coefficient roundoff");
+        assert!(matches!(source_edge.curve, Some(scx_curve::Curve::Circle(_))));
+        assert_eq!(source_edge.curve, patch_edge.curve, "the patch is bounded by the source's own circle");
         let retained = super::profile::quilt::retained_parameters;
         assert!(retained(source_edge, patch_edge));
         let mut ambiguous = fit.patch.history().unwrap().clone();
@@ -2078,12 +2079,26 @@ mod tests {
         assert!(map(&ambiguous).is_err(), "an unrecorded origin is not guessed from the same curve");
         ambiguous.edges[outer].origins.push(crate::kernel::history::EdgeOrigin::Edge { operand: 1, edge: 0 });
         assert!(map(&ambiguous).is_err(), "the known operation has exactly one operand");
-        let Some(scx_curve::Curve::Nurbs(rim)) = patch_edge.curve else { panic!("rational rim") };
+        // The same rim as a rational curve, its patch's copy one rounding off in a coefficient.
+        let over = scx_num::extent1d::Extent1d::new(source_edge.interval[0], source_edge.interval[1]).unwrap();
+        let rim = source_edge.curve.unwrap().nurbs_over(over).unwrap();
         let (weighted, weights) = (rim.weighted_points().unwrap().to_vec(), rim.weights().unwrap().to_vec());
         let rebuild = |knots: Vec<f64>, weighted: Vec<[f64; 3]>, weights: Vec<f64>| {
             scx_nurbs::NurbsCurve::from_homogeneous(scx_nurbs::KnotVector::new(rim.degree(), knots).unwrap(), weighted, weights)
                 .map(|curve| scx_curve::Curve::Nurbs(std::sync::Arc::new(curve)))
         };
+        let written = scx_curve::Curve::Nurbs(std::sync::Arc::new(rim.clone()));
+        let rounded = {
+            let mut weighted = weighted.clone();
+            weighted[3][0] = f64::from_bits(weighted[3][0].to_bits() + 1);
+            rebuild(rim.knots().to_vec(), weighted, weights.clone()).unwrap()
+        };
+        let (mut source_edge, mut patch_edge) = (source_edge.clone(), patch_edge.clone());
+        source_edge.curve = Some(&written);
+        patch_edge.curve = Some(&rounded);
+        let (source_edge, patch_edge) = (&source_edge, &patch_edge);
+        assert_ne!(source_edge.curve, patch_edge.curve);
+        assert!(retained(source_edge, patch_edge), "coefficient roundoff keeps the parameters");
         let doubled = rebuild(rim.knots().iter().map(|knot| 2.0 * knot).collect(), weighted.clone(), weights.clone()).unwrap();
         let mut rewritten = patch_edge.clone();
         rewritten.curve = Some(&doubled);
