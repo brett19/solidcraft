@@ -1309,3 +1309,14 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-24, on the rule that a result that ends short must not pass in silence.
 - **Tests:** engine `ended_short` (seven tests); kernel `a_draft_that_uses_up_the_top_says_so`.
 - **Status:** needs scx 7d450bb58b.
+
+### 160. A joint plate's packer that ends inside a notch is laid; it was refused as being in two parts (scx PF5077)
+- **Now:** where the plate has a notch and the member's body ends in it, or at its far side, the packer is laid up to where the plate and the member are. A packer that the notch does split, with the member going on past it, is refused as before: "not supported yet: a packer in two parts".
+- **Before:** both were refused. The old code joined the two sides of the notch into one loop before it cut the loop at the member's end, so the loop ran along the same line and back. Its area was right, but it failed the test for a simple loop.
+- **Example:** a plate 600 by 200 with a notch from its top, x 100 to 200 and down to y = -60, on a chord 100 wide, with a member 40 wide across it. A chord ending at 90 is laid as before, one ending at 150 or 200 is now laid (28,000 and 8,000 mm²), and one ending at 201 or 250 is refused as before.
+- **How often:** of 20,000 made-up joints both lay out 15,791 plates, with the same outlines, holes, contact areas and edge runs. Of their packers 53,504 are the same, 95 are refused by both, 50 are laid now and were refused, and none is newly refused. Each of the 50 has the area and the number of separate parts that the planar boolean of the plate, the member's band and the nearer members gives.
+- **Also:** the members' side edges under a plate (`overhang_runs`) run to the plate's edge, where they stopped at 1.5 times the member's reach and width. 155 of the 15,791 plates get longer runs. Only tests ask for those runs, so no weld changes.
+- **Cost:** fitting the reaches to a hole count takes 1.7 to 3.2 times as long on plates with straight edges (at most 1.2 s, for 6 members at 6 holes each), and is mostly 9 to 34 times faster with arc edges.
+- **Decided:** the port coordinator's reviewer, 2026-12-22: a packer refused only for the line that ran back over itself is an intended correction, to be recorded here.
+- **Tests:** feature-frames `joint_plate::tests::a_member_keeps_its_two_packers_and_one_the_notch_splits_is_refused`, `a_packer_stops_where_its_member_does`.
+- **Status:** branch `scx/PF5077-joint-plates`.

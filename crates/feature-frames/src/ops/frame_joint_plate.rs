@@ -8,8 +8,9 @@
 //! moves a frame to a height; ops sequences the calls and subtracts the hole circles from the
 //! packers with the planar boolean. It computes no geometric quantity.
 
+use solidcraft_kernel::frames::Plate;
 use solidcraft_kernel::{BoolOp, KernelError, planar_regions_boolean};
-use solidcraft_values::{Loop2, Plane, Region2, Vec3};
+use solidcraft_values::{Plane, Region2, Vec3};
 
 use crate::Refused;
 use crate::frames_api::JointPlateFailure;
@@ -221,14 +222,14 @@ pub fn layout(joint: &Joint, measured: &[Measured], settings: &Settings) -> Resu
         (Some(_), None) => return Err(refused("a hole count to fit without holes")),
     };
     let outline = kj::outline(&members, &outline_spec).map_err(kernel)?;
-    let boundary = &outline.boundary;
+    let sheet = &outline.plate;
     let (region, bare) = match &hole_spec {
         Some(spec) => {
-            let holes = kj::holes(&members, boundary, spec).map_err(kernel)?;
+            let holes = kj::holes(&members, sheet, spec).map_err(kernel)?;
             let bare = (0..members.len()).filter(|i| !holes.iter().any(|h| h.member == *i)).collect();
-            (kj::plate_region(boundary, &holes, spec.d0).map_err(kernel)?, bare)
+            (kj::plate_region(sheet, &holes, spec.d0).map_err(kernel)?, bare)
         }
-        None => (Region2 { outer: boundary.clone(), holes: Vec::new() }, Vec::new()),
+        None => (Region2 { outer: outline.boundary.clone(), holes: Vec::new() }, Vec::new()),
     };
     let circles: Vec<Region2> = region.holes.iter().map(|l| Region2 { outer: l.clone(), holes: Vec::new() }).collect();
 
@@ -238,24 +239,24 @@ pub fn layout(joint: &Joint, measured: &[Measured], settings: &Settings) -> Resu
     };
     let mut plates = vec![plate(levels.top, levels.near_plate)?];
     let near: Vec<_> = laid.iter().map(|l| (l.top, levels.top)).collect();
-    let packers = side_packers(&members, &laid, boundary, &levels.near_gaps, &near, &circles, &joint.frame)?;
+    let packers = side_packers(&members, &laid, sheet, &levels.near_gaps, &near, &circles, &joint.frame)?;
     let (mut far_packers, mut far_thin) = (Vec::new(), Vec::new());
     if settings.sides == Sides::Both {
         plates.push(plate(levels.bottom, levels.far_plate)?);
         let far: Vec<_> = laid.iter().map(|l| (levels.bottom, l.bottom)).collect();
-        far_packers = side_packers(&members, &laid, boundary, &levels.far_gaps, &far, &circles, &joint.frame)?;
+        far_packers = side_packers(&members, &laid, sheet, &levels.far_gaps, &far, &circles, &joint.frame)?;
         far_thin = kj::thin_gaps(&levels.far_gaps);
     }
     Ok(Layout { plates, packers, far_packers, thin: kj::thin_gaps(&levels.near_gaps), far_thin, notes: outline.notes, short, bare, reaches })
 }
 
-/// One side's packers on `plane`: each member's [`kj::packer_region`] pieces for `gaps`, cut back
-/// to its body ([`kj::trim_packer`], `laid`), less `circles`, extruded over its range in `ranges`.
+/// One side's packers on `plane`: each member's [`kj::packer_region`] pieces for `gaps`, over
+/// its body (`laid`), less `circles`, extruded over its range in `ranges`.
 /// A member's pieces go through one boolean, so touching ones merge: one slab per region it leaves.
 fn side_packers(
     members: &[kj::Member],
     laid: &[kj::Laid],
-    boundary: &Loop2,
+    sheet: &Plate,
     gaps: &[f64],
     ranges: &[(f64, f64)],
     circles: &[Region2],
@@ -264,12 +265,11 @@ fn side_packers(
     let mut out = Vec::new();
     // At most 6 members (`packer_region` refuses more) of at most 243 pieces each.
     for ((i, &(from, to)), l) in ranges.iter().enumerate().zip(laid) {
-        let mut pieces = Vec::new();
-        for piece in kj::packer_region(members, i, gaps, boundary).map_err(kernel)? {
-            if let Some(outer) = kj::trim_packer(&piece, l).map_err(kernel)? {
-                pieces.push(Region2 { outer, holes: Vec::new() });
-            }
-        }
+        let pieces: Vec<Region2> = kj::packer_region(members, i, gaps, l.along, sheet)
+            .map_err(kernel)?
+            .into_iter()
+            .map(|outer| Region2 { outer, holes: Vec::new() })
+            .collect();
         let Some((first, rest)) = pieces.split_first() else {
             continue;
         };

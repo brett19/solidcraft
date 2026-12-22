@@ -52,10 +52,10 @@ fn area(r: &Region2) -> f64 {
 }
 
 /// The area of member `i`'s kernel packer pieces under the plate of `ms` for `gaps`, and their
-/// count.
+/// count: its body runs past the plate.
 fn packer_area(ms: &[kj::Member], i: usize, gaps: &[f64]) -> (f64, usize) {
-    let boundary = kj::outline(ms, &STRAIGHT).unwrap().boundary;
-    let ps = kj::packer_region(ms, i, gaps, &boundary).unwrap();
+    let plate = kj::outline(ms, &STRAIGHT).unwrap().plate;
+    let ps = kj::packer_region(ms, i, gaps, (-5000.0, 5000.0), &plate).unwrap();
     let total = ps.iter().map(|p| p.signed_area()).sum();
     (total, ps.len())
 }
@@ -200,9 +200,9 @@ fn packers_lose_the_hole_circles() {
     let l = layout(&j, &measured((-90.0, -10.0)), &settings).unwrap();
     assert_eq!(l.packers.len(), 2, "{l:?}");
     let ms = members(&j);
-    let boundary = kj::outline(&ms, &STRAIGHT).unwrap().boundary;
+    let plate = kj::outline(&ms, &STRAIGHT).unwrap().plate;
     let spec = kj::HoleSpec { d0: 22.0, edge: 30.0, pitch: 60.0, end_clear: 30.0, lines: Lines::One, band: kj::Band::Flat };
-    let hs = kj::holes(&ms, &boundary, &spec).unwrap();
+    let hs = kj::holes(&ms, &plate, &spec).unwrap();
     for (i, slab) in &l.packers {
         // A brace's holes sit on its axis, 30 mm clear of the other members: wholly in its packer.
         let n = hs.iter().filter(|h| h.member == *i).count();

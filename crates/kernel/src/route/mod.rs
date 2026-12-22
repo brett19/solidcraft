@@ -17,6 +17,7 @@ pub mod curves;
 pub mod developables;
 pub mod dxf;
 pub mod evaluate;
+pub mod frames;
 pub mod hatch;
 pub mod held_kernel;
 pub mod lines;

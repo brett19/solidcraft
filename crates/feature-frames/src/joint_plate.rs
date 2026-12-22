@@ -6,14 +6,12 @@
 //! | Rust                | What it answers                                                       |
 //! |---------------------|-----------------------------------------------------------------------|
 //! | [`outline`]         | the plate's boundary from the members' directions, widths and reaches |
-//! | [`clip_half_plane`] | the part of a boundary of lines and arcs on one side of a line        |
 //! | [`holes`]           | the hole centres along each member inside the plate                   |
 //! | [`fit_reaches`]     | the shortest reaches that give each member its hole count             |
 //! | [`edge_runs`]       | the plate's edge lying on members' faces (the weld runs)              |
 //! | [`overhang_runs`]   | members' side edges under the plate, off its edge                     |
 //! | [`contact_area`]    | the area of the plate lying on one member's face                      |
 //! | [`packer_region`]   | the packer under the plate on one member                              |
-//! | [`trim_packer`]     | a packer piece cut back to its member's body                          |
 //! | [`hole_loops`]      | the hole circles, clockwise, for subtracting from packers             |
 //! | [`plate_region`]    | the plate's boundary less its hole circles                            |
 //! | [`joint_frame`]     | J and the plate's frame, where the members' lines meet on a face      |
@@ -23,28 +21,26 @@
 //! | [`levels`]          | the plates' heights and ranges and each member's gap under them       |
 //! | [`thin_gaps`]       | the gaps too thin for a packer                                        |
 //!
-//! The geometry is [`crate::plate_layout`]'s: this module holds the plate's
+//! The geometry is scx's, through [`solidcraft_kernel::frames`], and for the members' lines
+//! [`crate::plate_layout`]'s: this module holds the plate's
 //! choices (its members, the rule values and limits it lays out with, its checks and the words of
 //! its refusals) and calls it.
 //!
 //! This is a layout, as [`super::gusset`] is: it decides at the layout tolerances it documents
-//! ([`ARC_TOLERANCE`] = 0.5 mm and the 0.5 mm overhang margin here, and `plate_layout`'s `EPS` =
-//! 1e-9 mm), not only at proved bounds. No recursion.
+//! ([`ARC_TOLERANCE`] = 0.5 mm and the 0.5 mm overhang margin here, and [`frames::RESOLUTION`] =
+//! 1e-6 mm), not only at proved bounds. No recursion.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 use crate::plate_layout::{
-    self, Arm, CornerCut, EPS, LineInPlane, OutlineLimits, OutlineRefused, OutlineShape, Strip, any_pair_within, circle_loops, line_at_origin,
-    lines_pass_near, meets_mean, member_frame, plane_is_orthonormal, plane_point, seg_distance, seg_length, strip_point,
+    self, LineInPlane, any_pair_within, circle_loops, line_at_origin, lines_pass_near, meets_mean, member_frame, plane_is_orthonormal, plane_point,
 };
 use solidcraft_geom::Aabb3;
+use solidcraft_kernel::frames::{self, HoleLine, HoleRoom, OutlineRules, Plate, PlateError, Strip};
 use solidcraft_math::prelude::*;
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::{Refused, Result};
-
-/// Most boundary segments a plate outline may carry (the cap of SolidCore's prism profiles).
-pub const MAX_SEGMENTS: usize = 8192;
 
 type Point2 = Vec2;
 type Point3 = Vec3;
@@ -98,8 +94,6 @@ const MIN_GAP: f64 = PI / 180.0;
 const OPEN: f64 = PI - 1e-6;
 /// How far from 1 a member direction's length may be.
 const UNIT: f64 = 1e-9;
-/// Closest (mm) two pieces of an outline that aren't neighbours may come.
-const SIMPLE: f64 = 1e-6;
 /// Widest interior angle (radians, 170°) a corner cut-back cuts.
 const CUT_ANGLE: f64 = 170.0 * PI / 180.0;
 /// The most of the outline to the next cut corner either way that one cut takes.
@@ -107,6 +101,18 @@ const CUT_SHARE: f64 = 0.45;
 
 fn invalid(reason: &'static str) -> Refused {
     Refused { operation: "joint_plate", reason }
+}
+
+/// The kernel's refusal in the plate's words.
+fn refusal_of(e: &PlateError) -> Refused {
+    invalid(match e {
+        PlateError::TooClose { .. } => "two members pointing within 1° of each other",
+        // Corners shifted far sideways can leave the ray-angle order: refuse rather than cross.
+        PlateError::Outline(_) | PlateError::Split { .. } => "members offset so far from J that the plate crosses itself",
+        PlateError::Number { .. } => "a plate number that is not finite or out of range",
+        PlateError::NoPlate | PlateError::OpenBothSides { .. } | PlateError::TooFewEnds { .. } => "members that leave no plate",
+        _ => "the plate could not be laid out",
+    })
 }
 
 /// One member at the joint, in the plate frame with J at the origin.
@@ -174,6 +180,8 @@ pub struct Outline {
     /// The boundary, counter-clockwise. With no set-back or cut-back it starts from the corner of
     /// the lowest ray angle in [0, 2π); a set-back or cut-back may start it elsewhere.
     pub boundary: Loop2,
+    /// The plate it bounds, for [`holes`] and the rest.
+    pub plate: Plate,
     /// What the outline changed from what was asked.
     pub notes: Vec<Note>,
 }
@@ -240,63 +248,33 @@ pub fn outline(members: &[Member], spec: &OutlineSpec) -> Result<Outline> {
     if !(setback >= 0.0 && setback.is_finite() && cutback >= 0.0 && cutback.is_finite()) {
         return Err(invalid("a set-back or cut-back that is negative or not finite"));
     }
-    // A cut-back under the self-crossing tolerance would leave a cut line shorter than it, whose
-    // neighbours then count as touching: no cut instead.
-    let cutback = if cutback < SIMPLE { 0.0 } else { cutback };
     let narrowest = members.iter().map(|m| m.width).fold(f64::INFINITY, f64::min);
     if setback >= 0.5 * narrowest {
         return Err(invalid("a set-back of half the narrowest member's width or more"));
     }
-    let arms: Vec<Arm> = members.iter().map(|m| Arm { strip: m.strip(), reach: m.reach }).collect();
-    let shape = OutlineShape { arc: spec.edges == Edges::Arc, setback, cut: CornerCut { cutback, max_angle: CUT_ANGLE, share: CUT_SHARE } };
-    let limits = OutlineLimits { max_reach: MAX_REACH, arc_tolerance: ARC_TOLERANCE, open: OPEN, min_gap: MIN_GAP };
-    let o = plate_layout::plate_outline(&arms, &shape, &limits).map_err(|e| match e {
-        OutlineRefused::MembersTooClose => invalid("two members pointing within 1° of each other"),
-        OutlineRefused::NoPlate => invalid("members that leave no plate"),
-    })?;
-    // Corners shifted far sideways can leave the ray-angle order: refuse rather than cross.
-    // `None` only where no kernel can decide (the kernel stub build): refuse then too.
-    if solidcraft_kernel::affine::loop_crosses_itself(&o.boundary, SIMPLE) != Some(false) {
-        return Err(invalid("members offset so far from J that the plate crosses itself"));
-    }
+    let arms: Vec<(Strip, f64)> = members.iter().map(|m| (m.strip(), m.reach)).collect();
+    let rules = OutlineRules {
+        arc: spec.edges == Edges::Arc,
+        setback,
+        cutback,
+        cut_angle: CUT_ANGLE,
+        cut_share: CUT_SHARE,
+        max_reach: MAX_REACH,
+        arc_tolerance: ARC_TOLERANCE,
+        open: OPEN,
+        min_gap: MIN_GAP,
+    };
+    let o = frames::outline(&arms, &rules).map_err(|e| refusal_of(&e))?;
     let notes =
         [(o.arc_refused, Note::ArcRefused), (o.cutback_limited, Note::CutbackLimited)].into_iter().filter_map(|(on, n)| on.then_some(n)).collect();
-    Ok(Outline { boundary: o.boundary, notes })
-}
-
-/// [`plate_layout::clip_half_plane`], after checking its input: the part of `boundary` (lines and
-/// arcs) on the side of the line through `origin` that `normal` points away from, where
-/// `(p - origin)·normal <= 0`. Empty when what is left bounds no area: no more than `EPS`
-/// (1e-9 mm) times its perimeter.
-///
-/// A concave boundary whose kept side has two parts comes back as one loop of two lobes joined
-/// along the line: its area is right, but the loop is not simple. The lobes are not split here;
-/// a caller that extrudes the result must check that the loop is simple (a stage-2 obligation).
-///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
-///
-/// # Errors
-///
-/// `InvalidInput` for an `origin` or `normal` that is not finite, a zero `normal`, more than
-/// [`MAX_SEGMENTS`] boundary segments, a segment other than a line or an arc (not supported yet),
-/// and a boundary number that is not finite or out of range.
-pub fn clip_half_plane(boundary: &Loop2, origin: Point2, normal: Vec2) -> Result<Loop2> {
-    let n = normal.length();
-    // Written so a NaN refuses too.
-    if !(origin.x.is_finite() && origin.y.is_finite() && n.is_finite() && n > 0.0) {
-        return Err(invalid("a clipping line that is not finite or has no normal"));
-    }
-    check_boundary(boundary)?;
-    Ok(plate_layout::clip_half_plane(boundary, origin, normal))
+    Ok(Outline { boundary: o.plate.boundary().map_err(|e| refusal_of(&e))?, plate: o.plate, notes })
 }
 
 /// Most holes one run of a hole line takes.
 pub const MAX_HOLES_PER_RUN: usize = 60;
 /// Step (mm) hole lines are sampled in along a member.
 const STEP: f64 = 0.5;
-/// Slack (mm) in hole comparisons. Keep it equal to `plate_layout::EPS`, the slack of
-/// `plate_layout::hole_runs`' hole tests.
+/// Slack (mm) in hole comparisons, scx's `HOLE_SLACK` in its hole tests.
 const SLACK: f64 = 1e-9;
 /// Smallest hole diameter d0 (mm).
 const MIN_HOLE: f64 = 1.0;
@@ -402,7 +380,7 @@ fn validate_holes(spec: &HoleSpec) -> Result<()> {
     Ok(())
 }
 
-/// The hole centres along each member inside `boundary`.
+/// The hole centres along each member inside `plate`.
 ///
 /// A centre is valid inside the boundary, at least `edge` from it and at least `end_clear` from
 /// every other member's body (a through member ignores branches). Each hole line, `[0]` for one
@@ -416,23 +394,17 @@ fn validate_holes(spec: &HoleSpec) -> Result<()> {
 /// takes its holes half a pitch along from one of them: the one it overlaps most, or else the
 /// nearest, ties to the lower; a hole there that comes within half a pitch along of a hole of
 /// another source run (of another phase) is dropped. Runs end on the 0.5 mm sampling grid, so
-/// every centre placed is tested again ([`plate_layout::hole_point_valid`]) and dropped if it
+/// every centre placed is tested again ([`Plate::hole_fits`]) and dropped if it
 /// fails. At most [`MAX_HOLES_PER_RUN`] per run. Holes are listed member by member, as placed.
-///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
 ///
 /// # Errors
 ///
 /// `InvalidInput` for a member count or member number [`outline`] refuses, a hole number that is
 /// not finite, a `d0` under 1 mm, a `pitch` under `d0`, a `gauge` not positive, a negative
-/// `edge`, `end_clear` or side distance, more than [`MAX_SEGMENTS`] boundary segments, a
-/// segment other than a line or an arc (not supported yet), and a boundary number that is not
-/// finite or out of range.
-pub fn holes(members: &[Member], boundary: &Loop2, spec: &HoleSpec) -> Result<Vec<Hole>> {
+/// `edge`, `end_clear` or side distance.
+pub fn holes(members: &[Member], plate: &Plate, spec: &HoleSpec) -> Result<Vec<Hole>> {
     validate(members)?;
     validate_holes(spec)?;
-    check_boundary(boundary)?;
     let HoleSpec { d0, edge, pitch, end_clear, lines, band } = *spec;
     let (offs, staggered_lines) = match lines {
         Lines::One => (vec![0.0], false),
@@ -441,7 +413,6 @@ pub fn holes(members: &[Member], boundary: &Loop2, spec: &HoleSpec) -> Result<Ve
     let mut out = Vec::new();
     for (mi, m) in members.iter().enumerate() {
         let strip = m.strip();
-        let at = |along: f64, across: f64| strip_point(&strip, along, across);
         let band_lim = match band {
             Band::Flat => 0.5 * (m.flat - d0),
             Band::Whole => 0.5 * (m.width - d0),
@@ -458,27 +429,30 @@ pub fn holes(members: &[Member], boundary: &Loop2, spec: &HoleSpec) -> Result<Ve
         // Runs end on the 0.5 mm grid (the approved prototype's values), so `place` tests every
         // centre again. At most 4·1500/0.5 + 1 samples (validate); none past the far end.
         let samples = if lo > r { 0 } else { ((r - lo) / STEP + SLACK).floor() as usize + 1 };
+        let room = HoleRoom { edge, clear: end_clear, others: &others };
         let runs: Vec<Vec<(f64, f64)>> = offs
             .iter()
             .map(|&o| {
                 if o.abs() > band_lim + SLACK {
-                    return Vec::new();
+                    return Ok(Vec::new());
                 }
-                let mut runs = plate_layout::hole_runs(&strip, o, lo, STEP, samples, boundary, edge, &others, end_clear);
+                let line = HoleLine { across: o, from: lo, step: STEP, samples };
+                let mut runs = plate.hole_runs(&strip, &line, &room).map_err(|e| refusal_of(&e))?;
                 if !m.through {
                     // Runs ascend, so the last reaches farthest.
                     runs = runs.pop().into_iter().collect();
                 }
-                runs
+                Ok(runs)
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let fill = |run: (f64, f64)| {
             if m.through { centred(run, pitch) } else { down(run.0, run.1, pitch) }
         };
         // A centre between two valid samples may still be in a notch narrower than the grid.
         let mut place = |o: f64, alongs: &[f64]| {
-            let valid = |h: &Hole| plate_layout::hole_point_valid(h.at, boundary, edge, &others, end_clear);
-            out.extend(alongs.iter().map(|&along| Hole { at: at(along, o), member: mi, along, across: o }).filter(valid));
+            // The room's numbers are checked already, so a refusal is no hole either.
+            let valid = |h: &Hole| plate.hole_fits(h.at, &room) == Ok(true);
+            out.extend(alongs.iter().map(|&along| Hole { at: strip.point(along, o), member: mi, along, across: o }).filter(valid));
         };
         let line = |k: usize| runs.get(k).map_or(&[][..], Vec::as_slice);
         let off = |k: usize| offs.get(k).copied().unwrap_or(0.0);
@@ -580,7 +554,7 @@ pub struct Fit {
 /// `InvalidInput` for anything [`outline`] or [`holes`] refuses with the members as given,
 /// `counts` not one per member, and a count over [`MAX_HOLES_PER_RUN`].
 pub fn fit_reaches(members: &[Member], outline_spec: &OutlineSpec, hole_spec: &HoleSpec, counts: &[usize]) -> Result<Fit> {
-    holes(members, &outline(members, outline_spec)?.boundary, hole_spec)?;
+    holes(members, &outline(members, outline_spec)?.plate, hole_spec)?;
     if counts.len() != members.len() {
         return Err(invalid("not one hole count per member"));
     }
@@ -589,8 +563,12 @@ pub fn fit_reaches(members: &[Member], outline_spec: &OutlineSpec, hole_spec: &H
     }
     // ponytail: re-runs the whole layout each step, about 300 runs at worst; solve per joint if
     // it's ever slow.
+    // perf: scx's layout, which proves each outline a simple region, takes 1.7 to 3.2 times as long
+    // here as the code it replaced on plates with straight edges (133 ms against 44 ms for a K of 3
+    // members at 6 holes each, 1.2 s against 0.7 s for 6 members with a set-back and cut-back). With
+    // arc edges it is 9 to 34 times faster, but for 6 members at 6 holes (1.5 s against 1.1 s).
     let count = |ms: &[Member], i: usize| {
-        outline(ms, outline_spec).and_then(|o| holes(ms, &o.boundary, hole_spec)).map_or(0, |hs| hs.iter().filter(|h| h.member == i).count())
+        outline(ms, outline_spec).and_then(|o| holes(ms, &o.plate, hole_spec)).map_or(0, |hs| hs.iter().filter(|h| h.member == i).count())
     };
     let set = |ms: &mut [Member], i: usize, reach: f64| {
         if let Some(m) = ms.get_mut(i) {
@@ -678,31 +656,6 @@ pub struct OverhangRun {
 /// side.
 const OVERHANG_CLEAR: f64 = 0.5;
 
-/// Refuses a boundary of more than [`MAX_SEGMENTS`] segments, of segments other than lines and
-/// arcs, or with a number that is not finite or out of range: a line end, an arc's centre, a
-/// radius not positive, a start, or a sweep of more than a turn.
-fn check_boundary(boundary: &Loop2) -> Result<()> {
-    if boundary.segs.len() > MAX_SEGMENTS {
-        return Err(invalid("a boundary of too many segments"));
-    }
-    if !boundary.segs.iter().all(|s| matches!(s, Seg2::Line { .. } | Seg2::Arc { .. })) {
-        return Err(invalid("not supported yet: a boundary of segments other than lines and arcs"));
-    }
-    let finite = |p: Point2| p.x.is_finite() && p.y.is_finite();
-    // Written so a NaN refuses too.
-    let ok = |seg: &Seg2| match *seg {
-        Seg2::Line { a, b } => finite(a) && finite(b),
-        Seg2::Arc { center, radius, start, sweep } => {
-            finite(center) && radius.is_finite() && radius > 0.0 && start.is_finite() && sweep.abs() <= TAU + EPS
-        }
-        _ => false,
-    };
-    if !boundary.segs.iter().all(ok) {
-        return Err(invalid("a boundary number that is not finite or out of range"));
-    }
-    Ok(())
-}
-
 /// The parts of the plate's edge lying on a member's face; a point on several faces counts for
 /// the lowest member.
 ///
@@ -711,28 +664,22 @@ fn check_boundary(boundary: &Loop2) -> Result<()> {
 /// pieces on members join into runs, round past the boundary's start; the runs are listed from
 /// the first piece on no member, and a boundary on members all the way round is one closed run.
 ///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
-///
 /// # Errors
 ///
-/// `InvalidInput` for a member count or member number [`outline`] refuses, more than
-/// [`MAX_SEGMENTS`] boundary segments, a segment other than a line or an arc (not supported yet),
-/// and a boundary number that is not finite or out of range.
-pub fn edge_runs(members: &[Member], boundary: &Loop2) -> Result<EdgeRuns> {
+/// `InvalidInput` for a member count or member number [`outline`] refuses.
+pub fn edge_runs(members: &[Member], plate: &Plate) -> Result<EdgeRuns> {
     validate(members)?;
-    check_boundary(boundary)?;
     let strips: Vec<Strip> = members.iter().map(Member::strip).collect();
     let mut per_member = vec![0.0; members.len()];
     // Each piece of the edge, and whether it is on a member.
     let mut pieces: Vec<(Seg2, bool)> = Vec::new();
-    for (p, on) in plate_layout::boundary_runs(&strips, boundary) {
+    for (p, on) in plate.runs(&strips).map_err(|e| refusal_of(&e))? {
         if let Some(len) = on.and_then(|i| per_member.get_mut(i)) {
-            *len += seg_length(&p);
+            *len += p.length();
         }
         pieces.push((p, on.is_some()));
     }
-    let run = |segs: Vec<Seg2>, closed: bool| EdgeRun { length: segs.iter().map(seg_length).sum(), segs, closed };
+    let run = |segs: Vec<Seg2>, closed: bool| EdgeRun { length: segs.iter().map(solidcraft_math::Seg2Geom::length).sum(), segs, closed };
     // Starting at a piece on no member, no run wraps past the end.
     let first_off = pieces.iter().position(|&(_, on)| !on);
     let mut runs = Vec::new();
@@ -754,47 +701,34 @@ pub fn edge_runs(members: &[Member], boundary: &Loop2) -> Result<EdgeRuns> {
 /// Each member's side edges inside the plate, outside the other members, and not on the
 /// plate's edge.
 ///
-/// A member's two side edges are taken over `±1.5 (reach + width)` along it for a through
-/// member, from its start to `1.5 (reach + width)` for a branch. Each is cut where it crosses
+/// A member's two side edges are taken from one side of the plate to the other for a through
+/// member, from its start on for a branch. Each is cut where it crosses
 /// the boundary and the other members' side edges and start lines, and a piece is kept when its
 /// midpoint is inside the boundary, more than 0.5 mm from it, and outside every other member's
 /// region; consecutive kept pieces join into one run. Runs are listed member by member, left side
 /// edge first, each ascending along the member.
 ///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
-///
 /// # Errors
 ///
-/// `InvalidInput` for a member count or member number [`outline`] refuses, more than
-/// [`MAX_SEGMENTS`] boundary segments, a segment other than a line or an arc (not supported yet),
-/// and a boundary number that is not finite or out of range.
-pub fn overhang_runs(members: &[Member], boundary: &Loop2) -> Result<Vec<OverhangRun>> {
+/// `InvalidInput` for a member count or member number [`outline`] refuses.
+pub fn overhang_runs(members: &[Member], plate: &Plate) -> Result<Vec<OverhangRun>> {
     validate(members)?;
-    check_boundary(boundary)?;
     let strips: Vec<Strip> = members.iter().map(Member::strip).collect();
-    let reaches: Vec<f64> = members.iter().map(|m| m.reach).collect();
-    let runs = plate_layout::overhang_pieces(&strips, &reaches, boundary, OVERHANG_CLEAR);
-    Ok(runs.into_iter().map(|(member, seg, length)| OverhangRun { seg, length, member }).collect())
+    let runs = plate.overhangs(&strips, OVERHANG_CLEAR).map_err(|e| refusal_of(&e))?;
+    Ok(runs.into_iter().map(|o| OverhangRun { length: o.seg.length(), seg: o.seg, member: o.strip }).collect())
 }
 
-/// The area of the plate lying on member `i`'s face, without its sign: `boundary` (expected
-/// counter-clockwise) clipped by the member's side edges, and a branch's start line
-/// ([`plate_layout::strip_contact`]).
-///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
+/// The area of the plate lying on member `i`'s face: the plate clipped by the member's side edges,
+/// and a branch's start line, every part of it counted.
 ///
 /// # Errors
 ///
 /// `InvalidInput` for a member count or member number [`outline`] refuses, an `i` past the last
-/// member, more than [`MAX_SEGMENTS`] boundary segments, a segment other than a line or an arc
-/// (not supported yet), and a boundary number that is not finite or out of range.
-pub fn contact_area(members: &[Member], i: usize, boundary: &Loop2) -> Result<f64> {
+/// member.
+pub fn contact_area(members: &[Member], i: usize, plate: &Plate) -> Result<f64> {
     validate(members)?;
-    check_boundary(boundary)?;
     let m = members.get(i).ok_or_else(|| invalid("a member index past the last member"))?;
-    Ok(plate_layout::strip_contact(boundary, &m.strip()).signed_area().abs())
+    plate.contact_area(&m.strip()).map_err(|e| refusal_of(&e))
 }
 
 /// Thinnest gap (mm) under the plate that takes a packer.
@@ -806,24 +740,20 @@ pub const MIN_PACKER: f64 = 0.5;
 /// outline is). Empty when its gap is under [`MIN_PACKER`] or nothing is left. So no two members'
 /// packers overlap: where their regions do, the nearer member's, or the earlier one's, takes it.
 ///
-/// `boundary` is clipped by member `i`'s side edges and a branch's start line. Then, for each
+/// The member's body runs `along` it ([`Laid::along`]): one shorter than the reach doesn't get a
+/// packer past its end. The plate is clipped by member `i`'s side edges and its body's ends. Then, for each
 /// such member in member order, every piece is replaced by its non-empty clips to the three
 /// parts of the plane outside that member: past its left side edge, past its right side edge, and,
 /// for a branch, its band behind its start line. Pieces are listed in that order, so there are at
 /// most 3^5 = 243 of them.
 ///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
-///
 /// # Errors
 ///
 /// `InvalidInput` for a member count or member number [`outline`] refuses, an `i` past the last
-/// member, a gap count other than the member count, a gap that is negative or not finite, more
-/// than [`MAX_SEGMENTS`] boundary segments, a segment other than a line or an arc (not supported
-/// yet), and a boundary number that is not finite or out of range.
-pub fn packer_region(members: &[Member], i: usize, gaps: &[f64], boundary: &Loop2) -> Result<Vec<Loop2>> {
+/// member, a piece in two parts (a concave plate's, not supported yet: it would not extrude as one
+/// solid), a gap count other than the member count, a gap that is negative or not finite.
+pub fn packer_region(members: &[Member], i: usize, gaps: &[f64], along: (f64, f64), plate: &Plate) -> Result<Vec<Loop2>> {
     validate(members)?;
-    check_boundary(boundary)?;
     if gaps.len() != members.len() {
         return Err(invalid("a gap count other than the member count"));
     }
@@ -836,32 +766,14 @@ pub fn packer_region(members: &[Member], i: usize, gaps: &[f64], boundary: &Loop
     }
     // (gap, index) in lexicographic order: nearer, or as near and earlier. No gap is NaN.
     let nearer: Vec<Strip> = members.iter().zip(gaps).enumerate().filter(|&(j, (_, &g))| (g, j) < (gap, i)).map(|(_, (q, _))| q.strip()).collect();
-    Ok(plate_layout::packer_pieces(boundary, &m.strip(), &nearer))
+    // A branch's start is its strip's already; a through member's body ends either way.
+    let body = (if m.through { along.0 } else { m.start }, along.1);
+    let parts = plate.packers(&m.strip(), body, &nearer).map_err(|_| invalid(TWO_PARTS))?;
+    parts.into_iter().map(|part| <[Loop2; 1]>::try_from(part).map(|[one]| one).map_err(|_| invalid(TWO_PARTS))).collect()
 }
 
-/// A [`packer_region`] piece of `laid`'s member cut back to where its body is along the member
-/// (`laid.along`): a member shorter than the reach doesn't get a packer past its end. `None` when
-/// nothing is left.
-///
-/// # Errors
-///
-/// `InvalidInput` for a piece [`clip_half_plane`] refuses, and a piece that is not one simple loop
-/// (a concave plate's packer in two parts, not supported yet): it would not extrude as one solid.
-pub fn trim_packer(piece: &Loop2, laid: &Laid) -> Result<Option<Loop2>> {
-    let (dir, (lo, hi)) = (laid.member.dir, laid.along);
-    let mut piece = clip_half_plane(piece, dir * hi, dir)?;
-    // A branch's start is its strip's already; a through member's body ends either way.
-    if laid.member.through && !piece.segs.is_empty() {
-        piece = clip_half_plane(&piece, dir * lo, -dir)?;
-    }
-    if piece.segs.is_empty() {
-        return Ok(None);
-    }
-    if solidcraft_kernel::affine::loop_crosses_itself(&piece, SIMPLE) != Some(false) {
-        return Err(invalid("not supported yet: a packer in two parts"));
-    }
-    Ok(Some(piece))
-}
+/// [`packer_region`]'s refusal of a packer that a notch of the plate splits.
+const TWO_PARTS: &str = "not supported yet: a packer in two parts";
 
 /// The hole circles of diameter `d0` at each hole, clockwise, each one full arc from angle 0:
 /// for the caller's packer subtraction.
@@ -886,33 +798,24 @@ pub fn hole_loops(holes: &[Hole], d0: f64) -> Result<Vec<Loop2>> {
 /// past touching it.
 const HOLE_CLEAR: f64 = 1e-6;
 
-/// The plate: `boundary` (counter-clockwise) less the [`hole_loops`] circle of diameter `d0` at
+/// The plate less the [`hole_loops`] circle of diameter `d0` at
 /// each hole. Every circle lies strictly inside the boundary and clear of every other circle, so
 /// the region's loops are disjoint; [`holes`] alone doesn't promise that (a pitch of `d0`, a gauge
 /// under `d0`, or holes on two members near J can touch).
 ///
-/// `boundary` is a simple loop, as [`outline`] gives; a self-crossing loop is not refused and
-/// gives meaningless results, without panicking.
-///
 /// # Errors
 ///
-/// Those of [`hole_loops`], more than [`MAX_SEGMENTS`] boundary segments, a segment other than a
-/// line or an arc (not supported yet), a boundary number that is not finite or out of range, a
-/// boundary that doesn't run counter-clockwise, a hole centre outside the boundary, a hole centre
+/// Those of [`hole_loops`], a hole centre outside the boundary, a hole centre
 /// no more than `d0 / 2` + 1e-6 mm from it, and two hole centres no more than `d0` + 1e-6 mm
 /// apart.
-pub fn plate_region(boundary: &Loop2, holes: &[Hole], d0: f64) -> Result<Region2> {
-    check_boundary(boundary)?;
-    // Written so a NaN area (ends far enough apart to overflow) refuses too.
-    if !(boundary.signed_area() > 0.0) {
-        return Err(invalid("the plate outline must run counter-clockwise"));
-    }
+pub fn plate_region(plate: &Plate, holes: &[Hole], d0: f64) -> Result<Region2> {
     let loops = hole_loops(holes, d0)?;
     for h in holes {
-        if !boundary.contains(h.at) {
+        let fits = |edge: f64| plate.hole_fits(h.at, &HoleRoom { edge, clear: 0.0, others: &[] }).map_err(|e| refusal_of(&e));
+        if !fits(0.0)? {
             return Err(invalid("a hole centre outside the plate"));
         }
-        if boundary.segs.iter().any(|s| seg_distance(s, h.at) <= 0.5 * d0 + HOLE_CLEAR) {
+        if !fits(0.5 * d0 + HOLE_CLEAR)? {
             return Err(invalid("edge distance must be more than half the hole"));
         }
     }
@@ -920,7 +823,7 @@ pub fn plate_region(boundary: &Loop2, holes: &[Hole], d0: f64) -> Result<Region2
     if any_pair_within(&centres, d0 + HOLE_CLEAR) {
         return Err(invalid("holes that overlap or touch"));
     }
-    Ok(Region2 { outer: boundary.clone(), holes: loops })
+    Ok(Region2 { outer: plate.boundary().map_err(|e| refusal_of(&e))?, holes: loops })
 }
 
 /// Farthest (mm) the members' lines may pass from J, and a branch's end may be from it.
