@@ -2783,7 +2783,6 @@ crates/kernel/src/route/curves.rs:crossings components=1,normalized=1
 crates/kernel/src/route/curves.rs:in_plane dot=2
 crates/kernel/src/route/curves.rs:natural_spans components=4
 crates/kernel/src/route/curves.rs:normal cross=1
-crates/kernel/src/route/curves.rs:piece_plane_crossings components=2
 crates/kernel/src/route/curves.rs:planar_meets components=1
 crates/kernel/src/route/curves.rs:planar_segment normalized=1
 crates/kernel/src/route/curves.rs:seg_curve components=4,cross=1

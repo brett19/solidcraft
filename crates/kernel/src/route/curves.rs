@@ -156,17 +156,40 @@ fn plane_hits(curve: &Curve, over: Extent1d, plane: &Plane) -> Result<Vec<CurveS
     scx_surface::intersect_curve(curve, &over, &surface, &bounds, Resolution::DEFAULT, &mut budget, &stop).map_err(refused)
 }
 
-/// Where each piece (a curve over its interval) crosses `plane`, in the plane's coordinates; a
-/// point two pieces share is given once.
+/// Where each piece (a curve over its interval) crosses `plane`, in the plane's coordinates, in
+/// the pieces' order. A crossing at a join is given once: where a piece ends at the start of the
+/// next (within scx's zone), and, when the chain is closed (its last piece ends where its first
+/// starts), at that closing join. A crossing anywhere else is kept, however near another.
 pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &Plane) -> Result<Vec<Vec2>, CurveRefused> {
-    let mut out: Vec<Vec2> = Vec::new();
-    let same = |q: Option<&Vec2>, p: Vec2| q.is_some_and(|q| (q.x - p.x).det_hypot(q.y - p.y) <= ZONE);
+    let near = |a: Point3, b: Point3| a.closer_than(ZONE, b);
+    // Each piece's crossings: where, and whether at the piece's start and at its end.
+    let mut hits: Vec<Vec<(Vec2, bool, bool)>> = Vec::with_capacity(pieces.len());
+    for (curve, interval) in pieces {
+        let (start, end) = (curve.point(interval[0]), curve.point(interval[1]));
+        let found = plane_hits(curve, extent(*interval)?, plane)?;
+        hits.push(
+            found
+                .into_iter()
+                .filter_map(|hit| match hit {
+                    CurveSurfaceHit::Point { point, .. } => Some((in_plane(plane, point), near(point, start), near(point, end))),
+                    CurveSurfaceHit::Overlap { .. } => None,
+                })
+                .collect(),
+        );
+    }
+    let n = pieces.len();
+    let mut out = Vec::new();
     for (k, (curve, interval)) in pieces.iter().enumerate() {
-        for p in plane_crossings(curve, *interval, plane)? {
-            // The last piece of a closed chain ends where the first starts.
-            let closing = k + 1 == pieces.len() && k > 0 && same(out.first(), p);
-            if !same(out.last(), p) && !closing {
-                out.push(p);
+        // The piece that starts where this one ends: the next, or the first after the last of a
+        // closed chain (a closed single piece is its own).
+        let m = (k + 1) % n;
+        let (after, over) = pieces[m];
+        let next = near(curve.point(interval[1]), after.point(over[0])).then_some(m);
+        for (j, &(at, _, at_end)) in hits[k].iter().enumerate() {
+            // A crossing at this piece's end that the next piece has at its start is the next's.
+            let shared = at_end && next.is_some_and(|m| hits[m].iter().enumerate().any(|(i, &(_, at_start, _))| at_start && (m != k || i != j)));
+            if !shared {
+                out.push(at);
             }
         }
     }
@@ -1224,6 +1247,43 @@ mod tests {
         }
         // A plane past the rim by more than the zone misses it.
         assert_eq!(plane_crossings(&rim(XVec3::new(1.0, 0.0, 0.0)), TURN, &x_plane(30.0 + 1e-4)).unwrap(), Vec::<Vec2>::new());
+    }
+
+    /// An open chain that comes back past its first crossing, 8e-6 mm from it (inside scx's
+    /// zone) and in the middle of a piece, keeps both crossings: only a join is shared. The
+    /// chain runs (-1, 0) to (1, 0) and back to (-1, 1.6e-5) in XY; x = 0 crosses it at y = 0
+    /// and half way back, y = 8e-6.
+    #[test]
+    fn an_open_chain_coming_back_near_its_first_crossing_keeps_both() {
+        let line = |a: Vec2, b: Vec2| seg_curve(&Seg2::Line { a, b }, &Plane::XY).unwrap().unwrap();
+        let out = line(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0));
+        let back = line(Vec2::new(1.0, 0.0), Vec2::new(-1.0, 1.6e-5));
+        let points = piece_plane_crossings(&[(&out, [0.0, 1.0]), (&back, [0.0, 1.0])], &x_plane(0.0)).unwrap();
+        let [p, q] = points[..] else { panic!("{points:?}, not two points") };
+        assert!(p.x.abs() <= 1e-9 && p.y.abs() <= 1e-9, "{p:?}");
+        assert!((q.x - 8e-6).abs() <= 1e-9 && q.y.abs() <= 1e-9, "{q:?}");
+    }
+
+    /// A closed chain gives a crossing at a join once: the rim as two half turns joined at
+    /// (30, 0, 20) and (-30, 0, 20). y = 0 crosses at both joins, the shared one and the closing
+    /// one; x = 30 touches at the closing join only. A single piece over the whole turn, its seam
+    /// on y = 0, is its own closing join.
+    #[test]
+    fn a_closed_chain_gives_a_crossing_at_its_seam_once() {
+        let rim = rim(XVec3::new(1.0, 0.0, 0.0));
+        let pi = std::f64::consts::PI;
+        let halves = [(&rim, [0.0, pi]), (&rim, [pi, std::f64::consts::TAU])];
+        let y0 = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let whole = [(&rim, TURN)];
+        for pieces in [&halves[..], &whole[..]] {
+            let points = piece_plane_crossings(pieces, &y0).unwrap();
+            let [p, q] = points[..] else { panic!("{} pieces: {points:?}, not two points", pieces.len()) };
+            assert!((p.x - 30.0).abs() <= 1e-9 && (p.y - 20.0).abs() <= 1e-9, "{p:?}");
+            assert!((q.x + 30.0).abs() <= 1e-9 && (q.y - 20.0).abs() <= 1e-9, "{q:?}");
+        }
+        let touch = piece_plane_crossings(&halves, &x_plane(30.0)).unwrap();
+        let [t] = touch[..] else { panic!("{touch:?}, not one point") };
+        assert!(t.x.abs() <= ZONE && (t.y - 20.0).abs() <= ZONE, "{t:?}");
     }
 
     /// A curve lying in the plane over its whole interval is `InPlane`, not points or parts, and
