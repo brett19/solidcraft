@@ -136,7 +136,6 @@ crates/feature-frames/src/joint_plate.rs:ARC_TOLERANCE tolerance
 crates/feature-frames/src/joint_plate.rs:MEET_TOLERANCE tolerance
 # main c14 (#31855 Joint Plate, main's own): the plate and packer extrusion's 1e-7 mm tolerance; to take from the kernel.
 crates/feature-frames/src/ops/frame_joint_plate.rs:EXTRUDE_TOLERANCE tolerance
-crates/feature-frames/src/plate_layout.rs:EPS tolerance
 crates/feature-frames/src/prism_member.rs:FRAME_TOLERANCE tolerance
 crates/feature-frames/src/sweep_member.rs:PARTS_TOLERANCE tolerance
 crates/feature-frames/src/sweep_member.rs:VERTICAL_TOLERANCE tolerance
