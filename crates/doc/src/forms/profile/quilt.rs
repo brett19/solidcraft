@@ -15,6 +15,22 @@ struct Atlas<'a> {
     source_edges: Vec<Option<usize>>,
     surfaces: Vec<kernel::FaceGeometry>,
     domains: Vec<scx_read::Domain>,
+    /// The quilt's resolution (mm): two places farther apart are never one.
+    zone: f64,
+}
+/// A place on the fixed rim: the source's own edge and the parameter on it, and the quilt's
+/// vertex there if it has one.
+#[derive(Clone, Copy, Debug)]
+struct RimStation {
+    source: usize,
+    parameter: f64,
+    vertex: Option<u32>,
+}
+/// An end of one of the quilt's outer edges, and its fraction of the whole rim.
+struct RimEnd {
+    edge: usize,
+    fraction: f64,
+    at: RimStation,
 }
 #[derive(Clone, Copy)]
 struct Node {
@@ -102,14 +118,16 @@ fn route(
     let patch_history = patch.history().ok_or_else(|| unsupported("missing patch rim history over the open source"))?;
     let open_history = open.history().ok_or_else(|| unsupported("missing open rim history over the original source"))?;
     let source_edges = rim_sources(patch, open, source, patch_history, open_history)?;
-    let atlas = Atlas { rec: scx_read::rec(patch)?, source_edges, surfaces, domains };
+    let zone = patch.scx()?.resolution().zone().mm();
+    let atlas = Atlas { rec: scx_read::rec(patch)?, source_edges, surfaces, domains, zone };
+    let source = scx_read::rec(source)?;
     let mut pieces = Vec::new();
     let mut groups = Vec::with_capacity(edges.len());
     let mut trace_budget = 4096usize;
     for (&edge, samples) in edges.iter().zip(samples) {
         let mut group = Vec::new();
         if let Some((start, span)) = rim.arc(edge)? {
-            atlas.perimeter(source, rim, edge, start, span, &mut pieces, &mut group)?;
+            atlas.perimeter(rim, edge, [start, span], &mut pieces, &mut group)?;
         } else {
             let mut nodes = Vec::with_capacity(samples.len());
             for (index, &point) in samples.iter().enumerate() {
@@ -120,7 +138,7 @@ fn route(
                 } else {
                     None
                 };
-                let anchor = control.map(|control| atlas.fixed_station(source, rim, control)).transpose()?.flatten();
+                let anchor = control.map(|control| atlas.fixed_station(&source, rim, control)).transpose()?.flatten();
                 nodes.push(match anchor {
                     Some(anchor) => atlas.anchored(point, anchor)?,
                     None => atlas.identify(point)?,
@@ -368,14 +386,60 @@ impl Atlas<'_> {
         }
         Ok((left, right, query))
     }
+    /// Every end of the quilt's outer edges, on the source's rim.
+    fn rim_ends(&self, rim: &QuiltRim) -> Result<Vec<RimEnd>> {
+        let mut ends = Vec::new();
+        for (id, edge) in self.rec.edges.iter().enumerate().filter(|(_, edge)| edge.uses.len() == 1) {
+            let source = self.source_edges.get(id).copied().flatten().ok_or_else(|| unsupported("missing outer edge's original source"))?;
+            for (parameter, vertex) in edge.interval.into_iter().zip(edge.vertices) {
+                let coordinate = rim
+                    .support
+                    .original_coordinate(source, parameter)
+                    .map_err(|_| unsupported("outer quilt edge does not belong to its original support rim"))?;
+                let at = RimStation { source, parameter, vertex: Some(vertex) };
+                ends.push(RimEnd { edge: id, fraction: rim.support.fraction(&coordinate)?, at });
+            }
+        }
+        Ok(ends)
+    }
+    /// The one place of a logical control on the rim, the same for every guide that ends there.
+    /// It is a vertex of the quilt where the two are one place but for rounding: no farther
+    /// apart along the edge between them than the roundings that placed the control (a
+    /// fraction of the whole rim, then a parameter of this edge), nor than the quilt's
+    /// resolution. A longer rim's fractions round by more than that; there the control and the
+    /// vertex stay two places. Two vertices it could be are refused.
+    fn control_station(&self, rim: &QuiltRim, ends: &[RimEnd], control: usize) -> Result<Option<RimStation>> {
+        let Some(&fraction) = rim.coordinates.get(&control) else { return Ok(None) };
+        let (source, parameter) = rim.support.original_parameter(&rim.support.coordinate(fraction)?)?;
+        let on_source = || ends.iter().filter(|end| end.at.source == source);
+        if let Some(end) = on_source().find(|end| end.at.parameter == parameter) {
+            return Ok(Some(end.at));
+        }
+        let mut station = RimStation { source, parameter, vertex: None };
+        for end in on_source() {
+            let curve = self.rec.edges.get(end.edge).and_then(|edge| edge.curve).ok_or_else(|| unsupported("missing native rim curve"))?;
+            let (low, high) = (parameter.min(end.at.parameter), parameter.max(end.at.parameter));
+            // The fastest the curve goes between the two, or a little more.
+            let [d] = curve.enclose_jet_over(low, high).d;
+            let speed: f64 = [d.x, d.y, d.z].into_iter().map(scx_num::interval::Ivl::mag).sum();
+            let rounding = 8.0 * f64::EPSILON * (rim.support.length() + speed * low.abs().max(high.abs()));
+            let apart = speed * (high - low);
+            if !apart.is_finite() || apart > rounding.min(self.zone) {
+                continue;
+            }
+            if station.vertex.is_some_and(|vertex| end.at.vertex != Some(vertex)) {
+                return Err(unsupported("a fixed control is a rounding from two native rim vertices"));
+            }
+            station = end.at;
+        }
+        Ok(Some(station))
+    }
     /// All incident guides reuse the immutable logical control's ORIGINAL rim
     /// parameter. Projecting its world position back through a chart would lose
     /// this identity by a rounding step and create conflicting fixed UV nodes.
-    fn fixed_station(&self, source: &kernel::Body, rim: &QuiltRim, control: usize) -> Result<Option<DisplayGuidePoint>> {
-        let Some(&fraction) = rim.coordinates.get(&control) else { return Ok(None) };
-        let coordinate = rim.support.coordinate(fraction)?;
-        let (source_id, parameter) = rim.support.original_parameter(&coordinate)?;
-        let source = scx_read::rec(source)?;
+    fn fixed_station(&self, source: &Rec<'_>, rim: &QuiltRim, control: usize) -> Result<Option<DisplayGuidePoint>> {
+        let Some(station) = self.control_station(rim, &self.rim_ends(rim)?, control)? else { return Ok(None) };
+        let (source_id, parameter) = (station.source, station.parameter);
         let original = source.edges.get(source_id).ok_or_else(|| unsupported("missing fixed control source curve"))?;
         let record = &self.rec;
         let mut candidates = Vec::new();
@@ -422,99 +486,88 @@ impl Atlas<'_> {
         node.point = point;
         Ok(node)
     }
+    /// The parameter on native edge `id` of a place on it, `None` for a place elsewhere. A
+    /// closed edge has its vertex at both ends: `low` picks the lower one.
+    fn on_native(&self, id: usize, at: RimStation, low: bool) -> Option<f64> {
+        let edge = self.rec.edges.get(id)?;
+        let [a, b] = edge.interval;
+        let Some(vertex) = at.vertex else {
+            let inside = self.source_edges.get(id).copied().flatten() == Some(at.source) && at.parameter > a && at.parameter < b;
+            return inside.then_some(at.parameter);
+        };
+        match edge.vertices.map(|v| v == vertex) {
+            [true, true] => Some(if low { a } else { b }),
+            [true, false] => Some(a),
+            [false, true] => Some(b),
+            [false, false] => None,
+        }
+    }
     fn perimeter(
         &self,
-        source: &kernel::Body,
         rim: &QuiltRim,
         logical: [usize; 2],
-        start: f64,
-        span: f64,
+        [start, span]: [f64; 2],
         pieces: &mut Vec<DisplayGuide>,
         group: &mut Vec<usize>,
     ) -> Result<()> {
-        let record = &self.rec;
-        let source_rec = scx_read::rec(source)?;
-        let mut native = Vec::new();
-        let mut stations: Vec<(f64, Option<(usize, f64)>)> = rim.stations(logical)?.into_iter().map(|t| (t, None)).collect();
-        for (id, edge) in record.edges.iter().enumerate().filter(|(_, edge)| edge.uses.len() == 1) {
-            let source_id = self.source_edges.get(id).copied().flatten().ok_or_else(|| unsupported("missing outer edge's original source"))?;
-            rim.support
-                .original_coordinate(source_id, edge.interval[0])
-                .map_err(|_| unsupported("outer quilt edge does not belong to its original support rim"))?;
-            native.push((id, source_id));
-            for &parameter in &edge.interval {
-                let coordinate = rim.support.original_coordinate(source_id, parameter)?;
-                let fraction = rim.support.fraction(&coordinate)?;
-                let distance = if span > 0.0 { (fraction - start).rem_euclid(1.0) } else { -(start - fraction).rem_euclid(1.0) };
-                let t = distance / span;
-                if t > 0.0 && t < 1.0 {
-                    stations.push((t, Some((source_id, parameter))));
-                }
+        let ends = self.rim_ends(rim)?;
+        let control = |id| self.control_station(rim, &ends, id)?.ok_or_else(|| unsupported("missing original rim control"));
+        let (first, last) = (control(logical[0])?, control(logical[1])?);
+        // Every native vertex between the two controls is a station, however short the piece it
+        // ends. Only a control's own vertex is left out, as the control is that station.
+        let mut stations = vec![(0.0, first), (1.0, last)];
+        for end in &ends {
+            if stations.iter().any(|(_, station)| station.vertex == end.at.vertex) {
+                continue;
             }
+            let distance = if span > 0.0 { (end.fraction - start).rem_euclid(1.0) } else { -(start - end.fraction).rem_euclid(1.0) };
+            let t = distance / span;
+            if t > 0.0 && t < 1.0 {
+                stations.push((t, end.at));
+            }
+        }
+        // The rest only sample the rim (a corner among them is a native vertex already): one a
+        // rounding from a station above adds nothing.
+        let same = 8.0 * f64::EPSILON / span.abs();
+        let fixed = stations.len();
+        for t in rim.stations(logical)? {
+            if stations.iter().take(fixed).any(|(other, _)| (t - other).abs() <= same) {
+                continue;
+            }
+            let (source, parameter) = rim.support.original_parameter(&rim.support.coordinate((start + t * span).rem_euclid(1.0))?)?;
+            stations.push((t, RimStation { source, parameter, vertex: None }));
         }
         if stations.len() > 4096 {
             return Err(unsupported("fixed rim station budget exhausted"));
         }
         stations.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // A native edge's end and a logical control on the same place of the rim round to
-        // fractions some units in the last place apart; the piece between them has no length.
-        let same = 8.0 * f64::EPSILON / span.abs();
-        stations.dedup_by(|a, b| {
-            if a.0 - b.0 <= same {
-                if b.1.is_none() {
-                    b.1 = a.1;
-                }
-                if a.0 == 1.0 {
-                    b.0 = 1.0;
-                }
-                true
-            } else {
-                false
-            }
-        });
-        let coordinate_at = |t: f64| -> Result<(usize, f64)> {
-            let fraction = if t == 0.0 {
-                *rim.coordinates.get(&logical[0]).ok_or_else(|| unsupported("missing original rim start control"))?
-            } else if t == 1.0 {
-                *rim.coordinates.get(&logical[1]).ok_or_else(|| unsupported("missing original rim end control"))?
-            } else {
-                (start + t * span).rem_euclid(1.0)
-            };
-            let coordinate = rim.support.coordinate(fraction)?;
-            rim.support.original_parameter(&coordinate)
-        };
         for pair in stations.windows(2) {
-            let &(low, low_exact) = pair.first().ok_or_else(|| unsupported("missing rim station"))?;
-            let &(high, high_exact) = pair.get(1).ok_or_else(|| unsupported("missing next rim station"))?;
-            let (source_id, parameter) = coordinate_at(0.5 * low + 0.5 * high)?;
-            let candidates: Vec<_> = native
-                .iter()
-                .filter(|&&(id, original)| {
-                    original == source_id && record.edges.get(id).is_some_and(|edge| parameter > edge.interval[0] && parameter < edge.interval[1])
-                })
-                .collect();
-            let [candidate] = candidates.as_slice() else {
-                return Err(unsupported(&format!(
-                    "rim segment does not have one intrinsic native interval: segment=[{low:.17e},{high:.17e}], source={source_id}, parameter={parameter:.17e}, native={:?}",
-                    native.iter().map(|&(id, original)| (id, original, record.edges.get(id).map(|edge| edge.interval))).collect::<Vec<_>>()
-                )));
-            };
-            let (id, _) = **candidate;
-            let edge = record.edges.get(id).ok_or_else(|| unsupported("missing native rim edge"))?;
-            let parameter_on_edge = |t, exact: Option<(usize, f64)>| -> Result<f64> {
-                let (original, parameter) = exact.map_or_else(|| coordinate_at(t), Ok)?;
-                let value = original_parameter_on(&source_rec, original, parameter, source_id)?;
-                let source_edge = source_rec.edges.get(source_id).ok_or_else(|| unsupported("missing exact source rim edge"))?;
-                rim_parameter(source_edge, value, edge.interval).ok_or_else(|| unsupported(&format!(
-                    "rim station escaped its known native interval: logical={logical:?}, arc=[{start:.17e},{span:.17e}], segment=[{low:.17e},{high:.17e}], t={t:.17e}, exact={exact:?}, original={original}, parameter={parameter:.17e}, source={source_id}, native={id}, value={value:.17e}, interval={:?}, source_interval={:?}, source_vertices={:?}",
-                    edge.interval,source_edge.interval,source_edge.vertices
-                )))
-            };
-            let (a, b) = (parameter_on_edge(low, low_exact)?, parameter_on_edge(high, high_exact)?);
-            if a == b {
+            let &[(low, from), (high, to)] = pair else { continue };
+            if from.vertex.is_none() && to.vertex.is_none() && from.source == to.source && from.parameter == to.parameter {
                 continue;
             }
-            let use_ = edge.uses.first().ok_or_else(|| unsupported("missing outer edge face"))?;
+            // The one native edge that leads from this place to the next the way the rim runs.
+            let mut found = None;
+            for [start_end, stop_end] in ends.as_chunks::<2>().0 {
+                let source = start_end.at.source;
+                let along = rim.support.original_coordinate(source, start_end.at.parameter)?.fraction
+                    < rim.support.original_coordinate(source, stop_end.at.parameter)?.fraction;
+                let rising = along == (span > 0.0);
+                let id = start_end.edge;
+                let (Some(a), Some(b)) = (self.on_native(id, from, rising), self.on_native(id, to, !rising)) else { continue };
+                if a == b || (a < b) != rising {
+                    continue;
+                }
+                if found.replace((id, a, b)).is_some() {
+                    return Err(unsupported("rim segment has more than one native interval"));
+                }
+            }
+            let (id, a, b) = found.ok_or_else(|| {
+                unsupported(&format!(
+                    "rim segment is on no one native interval: logical={logical:?}, arc=[{start:.17e},{span:.17e}], segment=[{low:.17e},{high:.17e}], from={from:?}, to={to:?}"
+                ))
+            })?;
+            let use_ = self.rec.edges.get(id).and_then(|edge| edge.uses.first()).ok_or_else(|| unsupported("missing outer edge face"))?;
             let edge_id = u32::try_from(id).map_err(|_| unsupported("edge index overflow"))?;
             push(
                 pieces,
@@ -659,30 +712,6 @@ impl Atlas<'_> {
     }
 }
 
-/// A source corner can have two exact edge-coordinate descriptions. Transfer
-/// only by the original shared vertex ID, never by a nearest world position.
-fn original_parameter_on(record: &Rec<'_>, from: usize, parameter: f64, to: usize) -> Result<f64> {
-    if from == to {
-        return Ok(parameter);
-    }
-    let a = record.edges.get(from).ok_or_else(|| unsupported("missing original corner edge"))?;
-    let b = record.edges.get(to).ok_or_else(|| unsupported("missing next original corner edge"))?;
-    let vertex = if parameter == a.interval[0] {
-        a.vertices[0]
-    } else if parameter == a.interval[1] {
-        a.vertices[1]
-    } else {
-        return Err(unsupported("source curve changed away from an exact corner"));
-    };
-    if vertex == b.vertices[0] {
-        Ok(b.interval[0])
-    } else if vertex == b.vertices[1] {
-        Ok(b.interval[1])
-    } else {
-        Err(unsupported("source rim coordinates do not share a native vertex"))
-    }
-}
-
 /// The two exact endpoints of one intrinsically closed source edge name the
 /// same original vertex. A split native interval can require the other endpoint
 /// description. No interior parameter, open edge, or nearby value is rewritten.
@@ -714,11 +743,18 @@ fn edge_parameter(curve: Option<&scx_curve::Curve2>, [low, high]: [f64; 2], poin
     if !low.is_finite() || !high.is_finite() || low >= high {
         return Err(unsupported("invalid pcurve interval"));
     }
-    // The end weights: a rational line runs its chord at another pace.
+    // A rational line runs its chord at another pace, by its weights at the interval's own
+    // ends: the interval can be a part of the knots' span.
     let [first, last] = match curve {
         scx_curve::Curve2::Line(_) => [1.0, 1.0],
         scx_curve::Curve2::Nurbs(n) if n.degree() == 1 && n.points().len() == 2 => match n.weights() {
-            Some(&[a, b]) => [a, b],
+            Some(&[a, b]) => {
+                let &[_, start, end, _] = n.knots() else { return Err(unsupported("requires a clamped chart line")) };
+                [low, high].map(|t| {
+                    let s = (t - start) / (end - start);
+                    a * (1.0 - s) + b * s
+                })
+            }
             _ => [1.0, 1.0],
         },
         scx_curve::Curve2::AngleLine(l) => {
@@ -743,4 +779,115 @@ fn edge_parameter(curve: Option<&scx_curve::Curve2>, [low, high]: [f64; 2], poin
     } else {
         low + fraction * (high - low)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scx_num::vector3d::{Point3, Vec3 as Direction};
+
+    /// A square rim of side `side`, its quilt's outer edges cut `2^-50` of the rim before the
+    /// corner at 1/4 and before 3/8, with controls at 0, 1/4, 3/8 and 5/8.
+    fn check(side: f64, joined: bool) {
+        let unit = kernel::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let template = kernel::edge_geometry(&unit, &[0]).unwrap().remove(0);
+        let corners = [[0.0, 0.0], [side, 0.0], [side, side], [0.0, side]];
+        let ways = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+        let curves: Vec<_> = corners
+            .iter()
+            .zip(ways)
+            .map(|(p, d)| scx_curve::Curve::Line(scx_curve::Line::new(Point3::new(p[0], p[1], 0.0), Direction::new(d[0], d[1], 0.0)).unwrap()))
+            .collect();
+        let geometry = curves
+            .iter()
+            .map(|curve| {
+                let mut line = template.clone();
+                (line.curve, line.range) = (curve.clone(), [0.0, side]);
+                line
+            })
+            .collect();
+        let support = BoundarySupport::new(geometry, None, None, vec![0, 1, 2, 3]).unwrap();
+        assert_eq!(support.length(), 4.0 * side);
+        let edge = |curve: usize, interval, vertices| RecEdge {
+            vertices,
+            interval,
+            curve: Some(&curves[curve]),
+            uses: vec![scx_read::RecEdgeUse { face: 0, r#loop: 0, position: 0 }],
+        };
+        let source =
+            Rec { vertices: Vec::new(), edges: (0..4u32).map(|i| edge(i as usize, [0.0, side], [i, (i + 1) % 4])).collect(), faces: Vec::new() };
+        let nudge = 0.5f64.det_powi(50);
+        let cut = |fraction: f64| support.original_parameter(&support.coordinate(fraction).unwrap()).unwrap();
+        let (corner_cut, middle_cut) = (cut(0.25 - nudge), cut(0.375 - nudge));
+        assert_eq!((corner_cut, middle_cut), ((0, side - 4.0 * side * nudge), (1, 0.5 * side - 4.0 * side * nudge)));
+        let rec = Rec {
+            vertices: Vec::new(),
+            edges: vec![
+                edge(0, [0.0, corner_cut.1], [0, 4]),
+                edge(0, [corner_cut.1, side], [4, 1]),
+                edge(1, [0.0, middle_cut.1], [1, 5]),
+                edge(1, [middle_cut.1, side], [5, 2]),
+                edge(2, [0.0, side], [2, 3]),
+                edge(3, [0.0, side], [3, 0]),
+            ],
+            faces: Vec::new(),
+        };
+        let source_edges = [0, 0, 1, 1, 2, 3].map(Some).to_vec();
+        let zone = scx_num::units::Resolution::DEFAULT.zone().mm();
+        let atlas = Atlas { rec, source_edges, surfaces: Vec::new(), domains: Vec::new(), zone };
+        let rim = QuiltRim { support, ring: vec![0, 1, 2, 3], coordinates: [(0, 0.0), (1, 0.25), (2, 0.375), (3, 0.625)].into(), reverse: false };
+        // A place by its vertex, or by its source edge and parameter.
+        let place = |point: DisplayGuidePoint| {
+            let DisplayGuidePoint::Edge { edge, parameter } = point else { panic!("a rim station is on an edge") };
+            let native = &atlas.rec.edges[edge as usize];
+            native.vertex_at(parameter).map_or((atlas.source_edges[edge as usize], parameter), |vertex| (None, f64::from(vertex)))
+        };
+        let walk = |logical: [usize; 2]| {
+            let (start, span) = rim.arc(logical).unwrap().unwrap();
+            let (mut pieces, mut group) = (Vec::new(), Vec::new());
+            atlas.perimeter(&rim, logical, [start, span], &mut pieces, &mut group).unwrap();
+            let mut places: Vec<_> = pieces.iter().flat_map(|piece| piece.points.iter().copied().map(place)).collect();
+            places.dedup();
+            places
+        };
+        let (corner, before_corner, before_middle) = ((None, 1.0), (None, 4.0), (None, 5.0));
+        let control = |id| place(atlas.fixed_station(&source, &rim, id).unwrap().unwrap());
+        assert_eq!(control(1), corner);
+        assert_eq!(control(2), if joined { before_middle } else { (Some(1), 0.5 * side) });
+        for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
+            let places = walk([a, b]);
+            assert_eq!([places[0], places[places.len() - 1]], [control(a), control(b)], "the rim's guide ends where the guides meeting it do");
+            let mut back = walk([b, a]);
+            back.reverse();
+            assert_eq!(back.first(), places.first());
+            assert_eq!(back.last(), places.last());
+        }
+        let first = walk([0, 1]);
+        assert_eq!(first[first.len() - 2..], [before_corner, corner], "two native vertices stay two");
+        let second = walk([1, 2]);
+        assert_eq!(second.iter().filter(|&&place| place == before_middle).count(), 1);
+        assert_eq!(second[second.len() - 1] == before_middle, joined);
+    }
+
+    #[test]
+    fn a_control_is_a_native_vertex_only_within_rounding_and_the_resolution() {
+        // 2^-50 of the rim is 2^-42 mm here, a rounding.
+        check(64.0, true);
+        // The same fractions, 2^-10 mm apart on a rim of 2^40 mm: a real length.
+        check(2.0f64.det_powi(38), false);
+    }
+
+    #[test]
+    fn a_rational_chart_line_is_inverted_on_a_part_of_its_knots() {
+        // x = 3t / (1 + 2t) over [0, 1], weights 1 and 3.
+        let knots = scx_nurbs::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let line = scx_nurbs::NurbsCurve::<2>::from_homogeneous(knots, vec![[0.0, 0.0], [3.0, 0.0]], vec![1.0, 3.0]).unwrap();
+        let curve = scx_curve::Curve2::Nurbs(std::sync::Arc::new(line));
+        for interval in [[0.0, 1.0], [0.25, 0.75], [0.25, 1.0]] {
+            for t in [0.25, 0.5, 0.625, 0.75] {
+                let found = edge_parameter(Some(&curve), interval, [3.0 * t / (1.0 + 2.0 * t), 0.0]).unwrap();
+                assert!((found - t).abs() < 1e-15, "{found} for {t} on {interval:?}");
+            }
+        }
+    }
 }

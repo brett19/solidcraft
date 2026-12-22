@@ -119,7 +119,12 @@ impl BoundarySupport {
         }
         Self::new(ordered, None, kernel::edge_wire_plane(body, &indices)?, indices)
     }
-    fn new(curves: Vec<kernel::CurveGeometry>, face: Option<kernel::FaceGeometry>, plane: Option<Plane>, indices: Vec<usize>) -> Result<Self> {
+    pub(super) fn new(
+        curves: Vec<kernel::CurveGeometry>,
+        face: Option<kernel::FaceGeometry>,
+        plane: Option<Plane>,
+        indices: Vec<usize>,
+    ) -> Result<Self> {
         if curves.is_empty() || curves.len() > 1024 || curves.len() != indices.len() {
             return Err(invalid("Match boundary curve budget exceeded"));
         }
@@ -171,6 +176,10 @@ impl BoundarySupport {
             }
         }
         Ok(Self { face, plane, curves, indices, samples, length, corners, adjacent: Vec::new() })
+    }
+    /// The boundary's length as its fractions measure it, along the sample chords.
+    pub(super) fn length(&self) -> f64 {
+        self.length
     }
     pub fn curve_count(&self) -> usize {
         self.curves.len()
