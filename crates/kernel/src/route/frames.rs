@@ -1,15 +1,22 @@
 //! The router's joint plates, as `solidcraft_kernel::frames`: a plate's outline round the members
 //! at a joint, and what is asked of it, scx-frames' (`scx_frames::joint_plate`) in SolidCraft's
-//! points and loops. The rule values are the caller's.
+//! points and loops, and the places a wall behind an end plate is asked about, scx-frames'
+//! `end_plate`. The rule values are the caller's.
 
+use std::ops::Range;
+
+use scx_frames::end_plate::{EndPlate, PlateHole};
 use scx_frames::joint_plate as scx;
 use scx_num::budget::{Budget, Stop};
+use scx_num::extent2d::Extent2d;
 use scx_num::units::{Length, Resolution};
+use scx_num::vector2d::Point2;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::{Loop2, Seg2, Vec2};
 
 use super::planar::{loose_loop, pt, seg2_of};
 
+pub use scx_frames::end_plate::EndPlateError;
 pub use scx_frames::joint_plate::PlateError;
 
 /// How close (mm) two pieces of a plate's edge that aren't neighbours count as touching, and the
@@ -231,6 +238,38 @@ impl Plate {
     }
 }
 
+/// The places a wall scan is asked about over an end plate, in the plate's plane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlateSamples {
+    /// Per hole its centre, rim and slot sides, then a grid over the plate.
+    pub points: Vec<[f64; 2]>,
+    /// Each hole's, by range in `points`.
+    pub holes: Vec<Range<usize>>,
+    /// The grid's, by range in `points`.
+    pub grid: Range<usize>,
+    /// The plate's corners, its chamfers cut.
+    pub outline: Vec<[f64; 2]>,
+    /// Lines across the plate, then up it, inside its outline.
+    pub lines: Vec<([f64; 2], [f64; 2])>,
+}
+
+/// The places to ask about over the plate `[x0, y0, x1, y1]` with corner chamfers of `chamfer`,
+/// for holes of `radius`, each between the two ends of its slot's centreline (one point twice for
+/// a round hole). `points` holds at most `cap`, or the holes' centres and rims and the grid where
+/// those are more.
+///
+/// # Errors
+/// scx's: a plate, a chamfer, a radius or a hole that is out of range.
+pub fn plate_samples(bounds: [f64; 4], chamfer: f64, holes: &[[Vec2; 2]], radius: f64, cap: usize) -> Result<PlateSamples, EndPlateError> {
+    let [x0, y0, x1, y1] = bounds;
+    let extent = Extent2d::from_bounds(x0, y0, x1, y1).ok_or(EndPlateError::Size)?;
+    let holes: Vec<PlateHole> = holes.iter().map(|ends| PlateHole { ends: ends.map(pt) }).collect();
+    let s = EndPlate::new(extent, chamfer)?.samples(&holes, radius, cap)?;
+    let all = |points: Vec<Point2>| points.into_iter().map(|p| [p.x, p.y]).collect();
+    let lines = s.lines.into_iter().map(|[a, b]| ([a.x, a.y], [b.x, b.y])).collect();
+    Ok(PlateSamples { points: all(s.points), holes: s.holes, grid: s.grid, outline: all(s.outline), lines })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +283,20 @@ mod tests {
         assert_eq!(Plate::new(&square.reversed()), None);
         let member = Strip { dir: Vec2::new(1.0, 0.0), side: 5.0, width: 4.0, start: Some(3.0) };
         assert!((plate.contact_area(&member).unwrap() - 28.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_end_plates_holes_and_grid_are_asked_about() {
+        let round = [Vec2::new(20.0, 20.0); 2];
+        let slot = [Vec2::new(50.0, 40.0), Vec2::new(50.0, 60.0)];
+        let s = plate_samples([0.0, 0.0, 100.0, 100.0], 10.0, &[round, slot], 5.0, 4096).unwrap();
+        // A centre and 16 on the rim; the slot's sides, 20 long, three more each.
+        assert_eq!(s.holes, [0..17, 17..40]);
+        assert_eq!((s.points[0], s.points[17]), ([20.0, 20.0], [50.0, 50.0]));
+        // 6 by 6 at 20 mm, less the four cut corners.
+        assert_eq!(s.grid, 40..72);
+        assert_eq!((s.outline.len(), s.lines.len()), (8, 8));
+        assert_eq!(s.lines[0], ([0.0, 12.5], [100.0, 12.5]));
+        assert_eq!(plate_samples([0.0, 0.0, 0.0, 100.0], 0.0, &[], 5.0, 4096), Err(EndPlateError::Size));
     }
 }

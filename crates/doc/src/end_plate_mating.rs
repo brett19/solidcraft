@@ -12,8 +12,8 @@ use crate::lineage::{Traced, numbered_tool};
 use crate::{DocError, Document, Feature, FeatureKind, ModelBody, ModelState, frame};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::{Loop2, Plane, Region2, Vec2, Vec3, WallQuery, WallRun, WallScan, WallVerdict};
+use solidcraft_kernel::frames::{EndPlateError, plate_samples};
 use solidcraft_kernel::{self as kernel, BoolOp};
-use solidcraft_math::plate_samples::{PlateHole, plate_samples};
 use std::collections::BTreeMap;
 
 /// The farthest a plate stands off its mating face and still finds it, mm.
@@ -369,14 +369,14 @@ struct Asked {
     capsules: Vec<(Vec2, Vec2, f64)>,
 }
 
-fn asked(p: &PlateNums, holes: &[HoleAt], hole: f64, slot: f64) -> Asked {
+/// # Errors
+/// A plate, corner chamfer or hole out of range.
+fn asked(p: &PlateNums, holes: &[HoleAt], hole: f64, slot: f64) -> Result<Asked, EndPlateError> {
     let r = hole / 2.0;
-    let ends: Vec<(Vec2, Vec2)> = holes.iter().map(|h| slot_ends(h, slot)).collect();
-    let plate_holes: Vec<PlateHole> =
-        holes.iter().zip(&ends).map(|(h, &(a, b))| PlateHole { centre: [h.x, h.y], ends: [[a.x, a.y], [b.x, b.y]], vertical: h.vertical }).collect();
-    let s = plate_samples([p.x0, p.y0, p.x1, p.y1], p.ch[0], &plate_holes, r, slot, MAX_POINTS);
-    let capsules = ends.into_iter().map(|(a, b)| (a, b, r)).collect();
-    Asked { points: s.points, holes: s.holes, plate: s.plate, outline: s.outline, lines: s.lines, capsules }
+    let ends: Vec<[Vec2; 2]> = holes.iter().map(|h| slot_ends(h, slot).into()).collect();
+    let s = plate_samples([p.x0, p.y0, p.x1, p.y1], p.ch[0], &ends, r, MAX_POINTS)?;
+    let capsules = ends.into_iter().map(|[a, b]| (a, b, r)).collect();
+    Ok(Asked { points: s.points, holes: s.holes, plate: s.grid, outline: s.outline, lines: s.lines, capsules })
 }
 
 /// What a kind's scan lines need again: the mating body as it was before the connector cut it,
@@ -598,10 +598,14 @@ fn report(
     } else {
         None
     };
+    let unread = |why: &dyn std::fmt::Display| Ok(only(vec![format!("{mark}: the mating holes' sizes don't evaluate: {why}")]));
     if let Some(why) = out_of_range {
-        return Ok(only(vec![format!("{mark}: the mating holes' sizes don't evaluate: {why}")]));
+        return unread(&why);
     }
-    let ask = asked(&ep, &at, hole, mslot);
+    let ask = match asked(&ep, &at, hole, mslot) {
+        Ok(ask) => ask,
+        Err(why) => return unread(&why),
+    };
     let outer_z = if *direction == crate::end_cap::Direction::Inward { 0.0 } else { ep.t };
     let gap_of = |number: u32| {
         let end = all.iter().find(|e| e.number == number)?;

@@ -3070,7 +3070,6 @@ crates/math/src/plane_geom.rs:lowest_point dot=1
 crates/math/src/plane_geom.rs:lowest_point_in_box dot=1
 crates/math/src/plane_geom.rs:point_on_both dot=1
 crates/math/src/plane_geom.rs:point_on_both_in_box dot=1
-crates/math/src/plate_samples.rs:plate_samples components=8
 crates/math/src/profile.rs:ArcMap::rigid cross=1
 crates/math/src/profile.rs:Loop2::centroid cross=1
 crates/math/src/profile.rs:Region2::interior_point components=5

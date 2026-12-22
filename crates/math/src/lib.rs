@@ -37,7 +37,6 @@ pub mod placed_copy;
 pub mod planar;
 mod plane;
 pub mod plane_geom;
-pub mod plate_samples;
 mod profile;
 pub mod rigid;
 pub mod sketch;

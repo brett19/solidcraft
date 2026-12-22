@@ -1320,3 +1320,12 @@ Each entry says:
 - **Decided:** the port coordinator's reviewer, 2026-12-22: a packer refused only for the line that ran back over itself is an intended correction, to be recorded here; and 2026-12-23, that this covers all 50.
 - **Tests:** feature-frames `joint_plate::tests::a_member_keeps_its_two_packers_and_one_the_notch_splits_is_refused`, `a_packer_stops_where_its_member_does`.
 - **Status:** branch `scx/PF5077-joint-plates`.
+
+### 161. An end plate's mating holes name a plate, corner chamfer or hole out of range (scx PF5076)
+- **Now:** the connector's line says why its mating holes were not worked out where the plate or a hole reaches past 1,000,000 mm, the hole's radius does, or the corner chamfer is more than half the plate's shorter side, as it does for the holes' other numbers: "the mating holes' sizes don't evaluate: ...".
+- **Before:** the wall was asked about at places worked out from those numbers all the same.
+- **Also:** a point of the grid that stands exactly on the plate's edge or on a corner chamfer's line may be asked about where it was not, or the other way round, by the last bit of its coordinates: on 235 of 20,000 made-up plates. All the other places, and the lines, are the same to 3e-13 mm.
+- **Why:** the places are scx's now (`scx_frames::end_plate`), and it takes no plate it could not lay out. The end plate itself already refuses such a chamfer.
+- **Decided:** with the port of the end plate's places, 2026-12-22; for review.
+- **Tests:** kernel `route::frames::tests::an_end_plates_holes_and_grid_are_asked_about` (a plate with no size is refused).
+- **Status:** branch `scx/PF5076-end-plate-places`.
