@@ -1325,7 +1325,8 @@ Each entry says:
 - **Now:** the connector's line says why its mating holes were not worked out where the plate or a hole reaches past 1,000,000 mm, the hole's radius does, or the corner chamfer is more than half the plate's shorter side, as it does for the holes' other numbers: "the mating holes' sizes don't evaluate: ...".
 - **Before:** the wall was asked about at places worked out from those numbers all the same.
 - **Also:** a point of the grid that stands exactly on the plate's edge or on a corner chamfer's line may be asked about where it was not, or the other way round, by the last bit of its coordinates: on 235 of 20,000 made-up plates. All the other places, and the lines, are the same to 3e-13 mm.
+- **Not changed:** a chamfer within 0.000001 mm of none, or of half the plate's shorter side, is that, for the wall as for the plate; and a slot is asked about at the same places of its sides wherever it lies.
 - **Why:** the places are scx's now (`scx_frames::end_plate`), and it takes no plate it could not lay out. The end plate itself already refuses such a chamfer.
 - **Decided:** with the port of the end plate's places, 2026-12-22; for review.
-- **Tests:** kernel `route::frames::tests::an_end_plates_holes_and_grid_are_asked_about` (a plate with no size is refused).
+- **Tests:** kernel `route::frames::tests::an_end_plates_holes_and_grid_are_asked_about` (a plate with no size is refused); doc `end_plate_mating::tests::a_corner_chamfer_a_hair_off_none_or_half_a_side_still_cuts_the_mating_holes`, `a_rib_behind_a_slots_middle_is_found_where_the_slot_lies_off_round_numbers`.
 - **Status:** branch `scx/PF5076-end-plate-places`.

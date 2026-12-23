@@ -211,6 +211,32 @@ fn a_long_slots_side_over_the_web_is_on_structure_behind() {
 }
 
 #[test]
+fn a_rib_behind_a_slots_middle_is_found_where_the_slot_lies_off_round_numbers() {
+    // Slots 10 long, Ø12, over a rib 2 wide joined to the flange's back, 3 to 9 up the column from the
+    // slot's row: only the middle of the slot's side (5.95 up) lies on it. The slot is asked about there
+    // at x = 50, and at 60.4, where its two ends are 10.000000000000007 apart as rounded.
+    for x in [50.0, 60.4] {
+        let (mut doc, st) = beam_onto_column(500.0, turned());
+        let end = end_at(&doc, &st, "B", Vec3::X, 500.0, 1);
+        let z = x * along(Vec3::ZERO, Vec3::Z, end_frame(&doc, &doc.evaluation_values(), 0, &st, &end).unwrap().plane.x).signum();
+        let rib = json!({"type": "box", "corner": [511, 3, z - 1.0], "length": "30", "width": "6", "height": "2"});
+        let rib = doc.add_feature(serde_json::from_value(rib).unwrap(), None).unwrap();
+        let made = evaluated(&doc).bodies.iter().find(|b| b.feature == rib).unwrap().name.clone();
+        let join = json!({"type": "combine", "target": "C", "tools": [made], "operation": "join"});
+        doc.add_feature(serde_json::from_value(join).unwrap(), None).unwrap();
+        let st = evaluated(&doc);
+        assert!(st.bodies.iter().all(|b| b.feature != rib), "the rib joined C");
+        let slot = Mating { hole: Some(e("12")), slot: e("10"), ..mating() };
+        // The second slot, on the other side of the web, has no rib.
+        let holes = vec![hole(x, 0.0), hole(-x, 0.0)];
+        let fid = add_type(&mut doc, &st, "EP-1", vec![end], rect(-80.0, 80.0, -60.0, 60.0, 10.0), holes, slot, Direction::Inward);
+        let (kinds, lines) = kinds_of(&doc, fid);
+        let states: Vec<HoleState> = kinds[0].holes.iter().map(|h| h.state).collect();
+        assert_eq!(states, [HoleState::Behind, HoleState::Clear], "{x} {lines:?}");
+    }
+}
+
+#[test]
 fn a_tapered_flange_is_clear_with_taper_washers() {
     // A taper flange channel turned so a flange faces −X at x 500; its flanges reach 100 from the
     // web, thickest at the web.
@@ -325,6 +351,27 @@ fn a_column_flange_loses_exactly_the_hole_volume() {
     let lost = before - volume_of(&state_of(&doc, fid), "C");
     let want = 4.0 * std::f64::consts::PI * 11.0 * 11.0 * 12.0;
     assert!(near(lost, want), "{lost} vs {want}");
+}
+
+#[test]
+fn a_corner_chamfer_a_hair_off_none_or_half_a_side_still_cuts_the_mating_holes() {
+    // On a plate 120 x 200 these build as 0 and 60, and the wall is asked about for those.
+    for (corner, corners) in [("-0.0000001", 4), ("60.0000001", 6)] {
+        let (mut doc, st) = beam_onto_column(500.0, turned());
+        let before = volume_of(&st, "C");
+        let end = end_at(&doc, &st, "B", Vec3::X, 500.0, 1);
+        let mut plate = rect(-60.0, 60.0, -100.0, 100.0, 10.0);
+        plate.chamfer.corner = e(corner);
+        let nums = nums(&doc.evaluation_values(), &plate, &e("16"), &e("0")).unwrap();
+        assert_eq!(asked(&nums, &[], 22.0, 0.0).unwrap().outline.len(), corners);
+        let holes = vec![hole(40.0, 30.0), hole(-40.0, 30.0), hole(40.0, -30.0), hole(-40.0, -30.0)];
+        let fid = add_type(&mut doc, &st, "EP-1", vec![end], plate, holes, mating_of("22", "0", "0"), Direction::Inward);
+        let (kinds, lines) = kinds_of(&doc, fid);
+        assert!(lines.is_empty() && kinds.len() == 1, "{corner} {lines:?}");
+        let lost = before - volume_of(&state_of(&doc, fid), "C");
+        let want = 4.0 * std::f64::consts::PI * 11.0 * 11.0 * 12.0;
+        assert!(near(lost, want), "{corner}: {lost} vs {want}");
+    }
 }
 
 #[test]

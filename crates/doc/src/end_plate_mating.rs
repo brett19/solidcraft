@@ -374,7 +374,7 @@ struct Asked {
 fn asked(p: &PlateNums, holes: &[HoleAt], hole: f64, slot: f64) -> Result<Asked, EndPlateError> {
     let r = hole / 2.0;
     let ends: Vec<[Vec2; 2]> = holes.iter().map(|h| slot_ends(h, slot).into()).collect();
-    let s = plate_samples([p.x0, p.y0, p.x1, p.y1], p.ch[0], &ends, r, MAX_POINTS)?;
+    let s = plate_samples([p.x0, p.y0, p.x1, p.y1], p.corner_chamfer(), &ends, r, MAX_POINTS)?;
     let capsules = ends.into_iter().map(|[a, b]| (a, b, r)).collect();
     Ok(Asked { points: s.points, holes: s.holes, plate: s.grid, outline: s.outline, lines: s.lines, capsules })
 }

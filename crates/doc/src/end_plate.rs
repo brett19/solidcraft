@@ -205,6 +205,19 @@ fn hole_loop(a: Vec2, b: Vec2, r: f64) -> Loop2 {
     .reversed()
 }
 
+impl PlateNums {
+    /// The corner chamfer the plate is built with: `ch[0]`, or none or half the plate's shorter side
+    /// where it is within [`TOL`] of that. Its limits are the caller's to check.
+    pub(crate) fn corner_chamfer(&self) -> f64 {
+        let half = (self.x1 - self.x0).min(self.y1 - self.y0) / 2.0;
+        match self.ch[0] {
+            c if c.abs() < TOL => 0.0,
+            c if (c - half).abs() < TOL => half,
+            c => c,
+        }
+    }
+}
+
 /// The plate as a region in plate coordinates: its outline with 45° corner chamfers of `ch[0]`
 /// (counter-clockwise), less a round hole of diameter `hole` at each of `holes`, or a slot
 /// `slot` long centre to centre (clockwise). Refuses a plate under 1 mm across, a corner
@@ -221,11 +234,7 @@ pub fn plate_region(p: &PlateNums, holes: &[HoleAt]) -> Result<Region2> {
         return Err(invalid(format!("the plate must be at least 1 mm each way (it is {} × {} mm)", frame::short(w), frame::short(h))));
     }
     let half = w.min(h) / 2.0;
-    let c = match p.ch[0] {
-        c if c.abs() < TOL => 0.0,
-        c if (c - half).abs() < TOL => half,
-        c => c,
-    };
+    let c = p.corner_chamfer();
     if !(0.0..=half).contains(&c) {
         return Err(invalid(format!(
             "the corner chamfer ({} mm) must be from 0 to half the plate's shorter side ({} mm)",
