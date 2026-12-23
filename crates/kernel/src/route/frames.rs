@@ -183,6 +183,13 @@ impl Plate {
         found.iter().map(|o| Ok(Overhang { strip: o.strip, seg: seg(&o.segment, 0)? })).collect()
     }
 
+    /// How far `p`, on it or off it, is from its edge; `None` for a point not finite. A limit the
+    /// finished plate keeps is held to this: [`Self::hole_fits`] lets a centre 1e-9 mm nearer.
+    #[must_use]
+    pub fn edge_distance(&self, p: Vec2) -> Option<f64> {
+        self.0.edge_distance(pt(p))
+    }
+
     /// Whether a hole centre `p` keeps `room`.
     ///
     /// # Errors

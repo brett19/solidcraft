@@ -811,11 +811,11 @@ const HOLE_CLEAR: f64 = 1e-6;
 pub fn plate_region(plate: &Plate, holes: &[Hole], d0: f64) -> Result<Region2> {
     let loops = hole_loops(holes, d0)?;
     for h in holes {
-        let fits = |edge: f64| plate.hole_fits(h.at, &HoleRoom { edge, clear: 0.0, others: &[] }).map_err(|e| refusal_of(&e));
-        if !fits(0.0)? {
+        if !plate.hole_fits(h.at, &HoleRoom { edge: 0.0, clear: 0.0, others: &[] }).map_err(|e| refusal_of(&e))? {
             return Err(invalid("a hole centre outside the plate"));
         }
-        if !fits(0.5 * d0 + HOLE_CLEAR)? {
+        // The distance itself, without the slack the search for centres has.
+        if !plate.edge_distance(h.at).is_some_and(|d| d > 0.5 * d0 + HOLE_CLEAR) {
             return Err(invalid("edge distance must be more than half the hole"));
         }
     }

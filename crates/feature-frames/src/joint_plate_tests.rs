@@ -854,6 +854,22 @@ fn a_hole_off_the_edge_is_refused() {
     assert_eq!(region_refusal(&o.plate, &[hole_at(0.0, -100.0)]), "a hole centre outside the plate");
 }
 
+/// A Ø22 hole keeps more than 11.000001 mm from the edge, with none of the 1e-9 mm the search for
+/// centres allows.
+#[test]
+fn a_holes_edge_clearance_has_no_slack() {
+    let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)].map(|(x, y)| Vec2::new(x, y));
+    let plate = Plate::new(&Loop2::polygon(&corners)).unwrap();
+    let least = 11.0 + HOLE_CLEAR;
+    let edge = "edge distance must be more than half the hole";
+    for x in [11.000_000_999_5, least.next_down(), least] {
+        // The search takes all three.
+        assert_eq!(plate.hole_fits(Vec2::new(x, 50.0), &HoleRoom { edge: least, clear: 0.0, others: &[] }), Ok(true), "{x}");
+        assert_eq!(region_refusal(&plate, &[hole_at(x, 50.0)]), edge, "{x}");
+    }
+    assert_eq!(plate_region(&plate, &[hole_at(least.next_up(), 50.0)], 22.0).unwrap().holes.len(), 1);
+}
+
 #[test]
 fn an_outline_whose_area_overflows_is_refused() {
     // Finite corners whose area overflows to a NaN: refused, not taken as a plate.
