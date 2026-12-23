@@ -255,15 +255,16 @@ pub struct PlateSamples {
 
 /// The places to ask about over the plate `[x0, y0, x1, y1]` with corner chamfers of `chamfer`,
 /// for holes of `radius`, each between the two ends of its slot's centreline (one point twice for
-/// a round hole). `points` holds at most `cap`, or the holes' centres and rims and the grid where
-/// those are more.
+/// a round hole). `slot` is the slots' length as asked for (0 for round holes), which says how many
+/// places their sides are asked about: the ends as rounded are not quite as far apart. `points`
+/// holds at most `cap`, or the holes' centres and rims and the grid where those are more.
 ///
 /// # Errors
-/// scx's: a plate, a chamfer, a radius or a hole that is out of range.
-pub fn plate_samples(bounds: [f64; 4], chamfer: f64, holes: &[[Vec2; 2]], radius: f64, cap: usize) -> Result<PlateSamples, EndPlateError> {
+/// scx's: a plate, a chamfer, a radius or a hole that is out of range, or ends that are not `slot` apart.
+pub fn plate_samples(bounds: [f64; 4], chamfer: f64, holes: &[[Vec2; 2]], slot: f64, radius: f64, cap: usize) -> Result<PlateSamples, EndPlateError> {
     let [x0, y0, x1, y1] = bounds;
     let extent = Extent2d::from_bounds(x0, y0, x1, y1).ok_or(EndPlateError::Size)?;
-    let holes: Vec<PlateHole> = holes.iter().map(|ends| PlateHole { ends: ends.map(pt) }).collect();
+    let holes: Vec<PlateHole> = holes.iter().map(|ends| PlateHole { ends: ends.map(pt), length: slot }).collect();
     let s = EndPlate::new(extent, chamfer)?.samples(&holes, radius, cap)?;
     let all = |points: Vec<Point2>| points.into_iter().map(|p| [p.x, p.y]).collect();
     let lines = s.lines.into_iter().map(|[a, b]| ([a.x, a.y], [b.x, b.y])).collect();
@@ -287,16 +288,20 @@ mod tests {
 
     #[test]
     fn an_end_plates_holes_and_grid_are_asked_about() {
+        let bounds = [0.0, 0.0, 100.0, 100.0];
         let round = [Vec2::new(20.0, 20.0); 2];
-        let slot = [Vec2::new(50.0, 40.0), Vec2::new(50.0, 60.0)];
-        let s = plate_samples([0.0, 0.0, 100.0, 100.0], 10.0, &[round, slot], 5.0, 4096).unwrap();
-        // A centre and 16 on the rim; the slot's sides, 20 long, three more each.
-        assert_eq!(s.holes, [0..17, 17..40]);
-        assert_eq!((s.points[0], s.points[17]), ([20.0, 20.0], [50.0, 50.0]));
+        let up = |x: f64| [Vec2::new(x, 40.0), Vec2::new(x, 60.0)];
+        let s = plate_samples(bounds, 10.0, &[round, round], 0.0, 5.0, 4096).unwrap();
+        assert_eq!((s.holes, s.points[0]), (vec![0..17, 17..34], [20.0, 20.0]));
+        // A centre and 16 on the rim; the slots' sides, 20 long, three more each.
+        let s = plate_samples(bounds, 10.0, &[up(20.0), up(50.0)], 20.0, 5.0, 4096).unwrap();
+        assert_eq!(s.holes, [0..23, 23..46]);
+        assert_eq!((s.points[0], s.points[23]), ([20.0, 50.0], [50.0, 50.0]));
+        assert_eq!(plate_samples(bounds, 10.0, &[up(20.0)], 19.0, 5.0, 4096), Err(EndPlateError::Length { hole: 0 }));
         // 6 by 6 at 20 mm, less the four cut corners.
-        assert_eq!(s.grid, 40..72);
+        assert_eq!(s.grid, 46..78);
         assert_eq!((s.outline.len(), s.lines.len()), (8, 8));
         assert_eq!(s.lines[0], ([0.0, 12.5], [100.0, 12.5]));
-        assert_eq!(plate_samples([0.0, 0.0, 0.0, 100.0], 0.0, &[], 5.0, 4096), Err(EndPlateError::Size));
+        assert_eq!(plate_samples([0.0, 0.0, 0.0, 100.0], 0.0, &[], 0.0, 5.0, 4096), Err(EndPlateError::Size));
     }
 }

@@ -214,8 +214,15 @@ fn a_long_slots_side_over_the_web_is_on_structure_behind() {
 fn a_rib_behind_a_slots_middle_is_found_where_the_slot_lies_off_round_numbers() {
     // Slots 10 long, Ø12, over a rib 2 wide joined to the flange's back, 3 to 9 up the column from the
     // slot's row: only the middle of the slot's side (5.95 up) lies on it. The slot is asked about there
-    // at x = 50, and at 60.4, where its two ends are 10.000000000000007 apart as rounded.
-    for x in [50.0, 60.4] {
+    // at x = 50, and at 60.4, where its two ends are 10.000000000000007 apart as rounded. A slot a hair
+    // longer is asked about 1.67 to either side of its middle, and at both places alike: whether the rib
+    // is seen is told from the length asked for, not from where the slot lies.
+    for (x, length, seen) in [
+        (50.0, "10", HoleState::Behind),
+        (60.4, "10", HoleState::Behind),
+        (50.0, "10.0000000000001", HoleState::Clear),
+        (60.4, "10.0000000000001", HoleState::Clear),
+    ] {
         let (mut doc, st) = beam_onto_column(500.0, turned());
         let end = end_at(&doc, &st, "B", Vec3::X, 500.0, 1);
         let z = x * along(Vec3::ZERO, Vec3::Z, end_frame(&doc, &doc.evaluation_values(), 0, &st, &end).unwrap().plane.x).signum();
@@ -226,13 +233,13 @@ fn a_rib_behind_a_slots_middle_is_found_where_the_slot_lies_off_round_numbers() 
         doc.add_feature(serde_json::from_value(join).unwrap(), None).unwrap();
         let st = evaluated(&doc);
         assert!(st.bodies.iter().all(|b| b.feature != rib), "the rib joined C");
-        let slot = Mating { hole: Some(e("12")), slot: e("10"), ..mating() };
+        let slot = Mating { hole: Some(e("12")), slot: e(length), ..mating() };
         // The second slot, on the other side of the web, has no rib.
         let holes = vec![hole(x, 0.0), hole(-x, 0.0)];
         let fid = add_type(&mut doc, &st, "EP-1", vec![end], rect(-80.0, 80.0, -60.0, 60.0, 10.0), holes, slot, Direction::Inward);
         let (kinds, lines) = kinds_of(&doc, fid);
         let states: Vec<HoleState> = kinds[0].holes.iter().map(|h| h.state).collect();
-        assert_eq!(states, [HoleState::Behind, HoleState::Clear], "{x} {lines:?}");
+        assert_eq!(states, [seen, HoleState::Clear], "{x} {length} {lines:?}");
     }
 }
 
