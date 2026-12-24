@@ -1,5 +1,5 @@
 //! What reading a DXF's ARC entities has to say of them, for the import report. The rules are
-//! scx's (`solidcraft_kernel::dxf::wire`).
+//! scx's (`solidcraft_kernel::dxf::wire`); the flat and the 3D reader both ask them.
 
 use solidcraft_kernel::dxf::wire::{Arc, NoArc};
 
@@ -23,21 +23,29 @@ pub struct ArcNotes {
 impl ArcNotes {
     /// Counts one ARC as it was read.
     pub(crate) fn count(&mut self, read: &Result<Arc, NoArc>) {
+        let mut one = Self::default();
         match read {
             Ok(arc) => {
                 if let Some(gap) = arc.closed_gap {
-                    self.closed += 1;
-                    self.widest_gap = self.widest_gap.max(gap);
+                    one.closed = 1;
+                    one.widest_gap = gap;
                 }
-                self.ends_lost += usize::from(arc.ends_lost);
+                one.ends_lost = usize::from(arc.ends_lost);
             }
-            Err(NoArc::SameAngle) => self.without_length += 1,
-            Err(NoArc::TooSmall) => self.too_small += 1,
-            Err(NoArc::BadValue) => self.bad_values += 1,
+            Err(NoArc::SameAngle) => one.without_length = 1,
+            Err(NoArc::TooSmall) => one.too_small = 1,
+            Err(NoArc::BadValue) => one.bad_values = 1,
         }
+        self.add(&one, 1);
     }
 
-    /// Adds what a block has to say, drawn `times` over.
+    /// Counts one ARC a sketch may not be able to tell the ends of apart.
+    pub(crate) fn count_ends_lost(&mut self, lost: bool) {
+        self.add(&Self { ends_lost: usize::from(lost), ..Self::default() }, 1);
+    }
+
+    /// Adds what a block has to say, drawn `times` over. A count that passes `usize` stays at its end: an
+    /// empty array's cells cost nothing, and nested ones multiply.
     pub(crate) fn add(&mut self, block: &Self, times: usize) {
         self.without_length = self.without_length.saturating_add(block.without_length.saturating_mul(times));
         self.too_small = self.too_small.saturating_add(block.too_small.saturating_mul(times));

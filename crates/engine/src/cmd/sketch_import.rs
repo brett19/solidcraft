@@ -6,7 +6,10 @@ use solidcraft_math::det::DetMath;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use solidcraft_io::{AirfoilFormat, DxfEntity, DxfLayer, Geom2, MAX_AIRFOIL_BYTES, MAX_DRAWING_BYTES, SvgShape};
+use solidcraft_io::{
+    AirfoilFormat, ArcNotes, Drawing2, DxfEntity, DxfFile, DxfLayer, DxfReadProfile, DxfShape, Geom2, LongSplines, MAX_AIRFOIL_BYTES,
+    MAX_DRAWING_BYTES, SvgShape,
+};
 use solidcraft_sketch::{Analysis, ConstraintKind, CurveKind, GroupScale, LinkKind, LinkSource, Profile, Sketch};
 use solidcraft_values::{Seg2, Vec2};
 
@@ -339,7 +342,35 @@ pub(super) fn bounds_of(geom: &[Geom2]) -> Option<(Vec2, Vec2)> {
 
 /// A drawing as read: its geometry, the box around it, its text, and what the reading warns
 /// about (an SVG cubic kept as drawn that the curve check refuses, #16190).
-type Drawing = (Vec<Geom2>, (Vec2, Vec2), String, Vec<String>);
+struct Drawing {
+    geom: Vec<Geom2>,
+    bounds: (Vec2, Vec2),
+    text: String,
+    warnings: Vec<String>,
+    dxf: Option<FlatDxf>,
+}
+
+/// A DXF read for a flat import.
+struct FlatDxf {
+    file: DxfFile<DxfShape>,
+    /// What it says of its arcs at a scale of 1.
+    arcs: ArcNotes,
+    /// How its long splines were read.
+    long: LongSplines,
+}
+
+/// The drawing of `file` for a sketch at `scale`, how its long splines were read, and the warning where
+/// they had to be thinned for it. Long splines kept whole carry more than thinned ones, and an INSERT
+/// array repeats it, so a drawing can pass the reader's work limit only for that: it is then read thinned.
+fn read_flat(file: &DxfFile<DxfShape>, scale: f64, long: LongSplines) -> solidcraft_io::Result<(Drawing2, LongSplines, Option<String>)> {
+    match file.sketch_drawing(scale, long) {
+        Err(e) if long == LongSplines::Whole => {
+            let Ok(drawing) = file.sketch_drawing(scale, LongSplines::Thinned) else { return Err(e) };
+            Ok((drawing, LongSplines::Thinned, Some(thinned_note("read", &e.to_string()))))
+        }
+        read => Ok((read?, long, None)),
+    }
+}
 
 /// The drawing's geometry and the box around it; a drawing with none is an error that says why
 /// (#9641).
@@ -364,32 +395,27 @@ fn entity_list(kinds: &[(String, usize)]) -> String {
 fn read_drawing(p: &Value, cmd: &str, svg: bool) -> Result<Drawing> {
     let text = source_text(p, cmd, svg)?;
     let dpi = dpi_of(p, cmd, svg)?;
-    let (geom, warnings) = if svg {
+    let (geom, warnings, dxf) = if svg {
         solidcraft_io::read_svg_drawing_at(&text, dpi).map(|d| {
             let warnings =
                 d.warnings.iter().map(ToString::to_string).chain(d.fill_warnings.iter().map(ToString::to_string)).chain(d.left_out.warnings());
-            (d.geometry, warnings.collect())
+            (d.geometry, warnings.collect(), None)
         })
     } else {
-        let noted = |(g, left_out): (Vec<_>, Vec<(String, usize)>)| {
-            let note = (!left_out.is_empty())
-                .then(|| format!("{} entities are not read (a flat import takes lines, arcs, circles, polylines, ellipses, splines, points and text in model space)", entity_list(&left_out)));
-            (g, note.into_iter().collect::<Vec<String>>())
-        };
-        solidcraft_io::read_dxf_counting(&text).map(noted).or_else(|e| {
-            // Long splines kept whole carry more than thinned ones, and an INSERT array repeats
-            // it, so a drawing can pass the reader's work limit only for that: read it thinned.
-            let Ok((g, mut warnings)) = solidcraft_io::read_dxf_thinned(&text).map(noted) else { return Err(e) };
-            warnings.push(thinned_note("read", &e.to_string()));
-            Ok((g, warnings))
+        solidcraft_io::read_dxf_file_with_profile(&text, DxfReadProfile::SketchImport).and_then(|file| {
+            let (drawing, long, thinned) = read_flat(&file, 1.0, LongSplines::Whole)?;
+            let note = (!drawing.left_out.is_empty())
+                .then(|| format!("{} entities are not read (a flat import takes lines, arcs, circles, polylines, ellipses, splines, points and text in model space)", entity_list(&drawing.left_out)));
+            Ok((drawing.geometry, note.into_iter().chain(thinned).collect(), Some(FlatDxf { file, arcs: drawing.arcs, long })))
         })
     }
     .map_err(|e| drawing_error(p, svg, e.to_string()))?;
     let Some(bounds) = bounds_of(&geom) else {
         let why = if svg { solidcraft_io::svg_nothing_to_import(&text) } else { "the DXF has no entities SolidCraft reads".to_string() };
+        let why = std::iter::once(why).chain(dxf.iter().flat_map(|dxf| dxf.arcs.warnings())).collect::<Vec<_>>().join("; ");
         return Err(drawing_error(p, svg, why));
     };
-    Ok((geom, bounds, text, warnings))
+    Ok(Drawing { geom, bounds, text, warnings, dxf })
 }
 
 /// The warning for a DXF whose long splines were thinned because it could not be `done` ("read",
@@ -413,7 +439,7 @@ fn drawing_bounds(_s: &mut Session, p: &Value) -> Result<Value> {
         Some(f) => !f.eq_ignore_ascii_case("dxf"),
         None => !name_is_dxf,
     };
-    let (geom, bounds, text, _) = read_drawing(p, cmd, svg)?;
+    let Drawing { geom, bounds, text, .. } = read_drawing(p, cmd, svg)?;
     // Only an SVG names a sheet, and only when it says how big its sheet is.
     let dpi = dpi_of(p, cmd, svg)?;
     let sheet = svg.then(|| solidcraft_io::svg_sheet_at(&text, dpi)).flatten().map(drawing_box);
@@ -683,7 +709,7 @@ fn insert(s: &mut Session, p: &Value, cmd: &str, svg: bool) -> Result<Value> {
     if !svg && let Some(key) = ["layers", "by_layer", "flatten"].into_iter().find(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
         return Err(bad(cmd, format!("`{key}` needs `three_d: true`: a flat import reads every layer as one drawing")));
     }
-    let (geom, (lo, hi), text, mut warnings) = read_drawing(p, cmd, svg)?;
+    let Drawing { mut geom, bounds: (lo, hi), text, mut warnings, mut dxf } = read_drawing(p, cmd, svg)?;
     if !svg && solidcraft_io::read_dxf_3d(&text).is_ok_and(|g| solidcraft_io::spans_z(&g, 1e-6)) {
         warnings
             .push("the drawing leaves one plane; it was flattened onto the sketch plane. Pass `three_d: true` to keep its Z in a 3D sketch".into());
@@ -722,6 +748,16 @@ fn insert(s: &mut Session, p: &Value, cmd: &str, svg: bool) -> Result<Value> {
         Some(_) => return Err(bad(cmd, "`align` must be \"origin\" or \"center\"")),
     };
     let off = opt_vec2(cmd, p, "at")?.unwrap_or(Vec2::ZERO);
+    if let Some(dxf) = &mut dxf {
+        // perf: a scaled import draws the file's records twice: their size gives the scale, and the
+        // scale tells which nearly whole arcs are circles.
+        if k != 1.0 {
+            let (drawing, long, thinned) = read_flat(&dxf.file, k, dxf.long).map_err(|e| drawing_error(p, svg, e.to_string()))?;
+            (geom, dxf.arcs, dxf.long) = (drawing.geometry, drawing.arcs, long);
+            warnings.extend(thinned);
+        }
+        warnings.extend(dxf.arcs.warnings());
+    }
     let mut created = None;
     if s.active_sketch.is_none() {
         let mut cp = json!({"plane": p.get("plane").cloned().unwrap_or(json!("XY")), "project_edges": false});
@@ -826,10 +862,12 @@ fn insert(s: &mut Session, p: &Value, cmd: &str, svg: bool) -> Result<Value> {
         // thinned to the cap, and added instead; what that gives, an import or its error, is the answer.
         // A drawing that fails for a reason the thinned read cannot cure is read and added twice before
         // that error comes back.
-        Err(e) if !svg => {
-            let thin = solidcraft_io::read_dxf_thinned(&text)
+        Err(e) if let Some(FlatDxf { file, long: LongSplines::Whole, .. }) = &dxf => {
+            // Its arcs are the same ones, drawn and told of the same way: only the splines are not.
+            let thin = file
+                .sketch_drawing(k, LongSplines::Thinned)
                 .ok()
-                .map(|(g, _)| if simplify > 0.0 { simplify_lines(&g, simplify.min(drawing_span * 0.01), tol / k).0 } else { g });
+                .map(|d| if simplify > 0.0 { simplify_lines(&d.geometry, simplify.min(drawing_span * 0.01), tol / k).0 } else { d.geometry });
             match thin.filter(|g| *g != geom) {
                 Some(g) => {
                     let done = place(s, &g)?;
@@ -1712,13 +1750,16 @@ mod tests {
     /// beside a LINE the same words are the reply's warnings, unless the ARCs' layer is not asked for.
     #[test]
     fn arcs_left_out_are_named_with_their_reason_whether_or_not_anything_is_left() {
-        let arc = |at: &str, r: u32, from: u32, to: u32| format!("0\nARC\n8\nA\n10\n{at}\n20\n{at}\n40\n0.{r}\n50\n{from}\n51\n{to}\n");
+        let arc = |at: &str, r: &str, from: u32, to: u32| format!("0\nARC\n8\nA\n10\n{at}\n20\n{at}\n40\n{r}\n50\n{from}\n51\n{to}\n");
         let line = "0\nLINE\n8\nL\n10\n0\n20\n0\n11\n1\n21\n0\n";
         let file = |entities: &str| format!("0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nEOF\n");
-        for (arcs, reason) in [
-            (arc("0", 1, 40, 40), "1 ARC entity has no length"),
-            (arc("1e16", 1, 0, 90), "1 ARC entity is too small"),
-            (arc("0", 0, 0, 90).repeat(2), "2 ARC entities have a radius"),
+        // A flat import reads no number of 1e12 or more, of any entity: the ARC at 1e16 is one
+        // of the entities not read.
+        for (arcs, reason, flat) in [
+            (arc("0", "0.1", 40, 40), "1 ARC entity has no length", true),
+            (arc("1e11", "0.000001", 0, 90), "1 ARC entity is too small", true),
+            (arc("1e16", "0.1", 0, 90), "1 ARC entity is too small", false),
+            (arc("0", "0.0", 0, 90).repeat(2), "2 ARC entities have a radius", true),
         ] {
             let both = file(&format!("{line}{arcs}"));
             for args in [json!({"text": file(&arcs), "three_d": true}), json!({"text": both, "three_d": true, "layers": ["A"]})] {
@@ -1732,6 +1773,17 @@ mod tests {
             assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().starts_with(reason)), "{r}");
             let r = Session::default().execute("sketch.insert_dxf", &json!({"text": both, "three_d": true, "layers": ["L"]})).unwrap();
             assert!(!r.to_string().contains("ARC entit"), "{r}");
+            if !flat {
+                continue;
+            }
+            // A flat import has one drawing of every layer, and the same words.
+            let mut s = Session::default();
+            let e = s.execute("sketch.insert_dxf", &json!({"text": file(&arcs)})).unwrap_err().to_string();
+            assert!(e.contains("no entities") && e.contains(reason), "{e}");
+            assert!(s.doc.features.is_empty() && s.active_sketch.is_none(), "{reason}");
+            let r = Session::default().execute("sketch.insert_dxf", &json!({"text": both})).unwrap();
+            assert_eq!(r["curves"], 1, "{r}");
+            assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().starts_with(reason)), "{r}");
         }
     }
 
@@ -1774,6 +1826,28 @@ mod tests {
         let (a, b) = ends(json!({"align": "origin", "at_z": 5}));
         near(a.z, 1985.0);
         near(b.z, 2005.0);
+    }
+
+    /// An ARC of radius 100 that leaves 1e-4 degrees out has a gap of 1.745e-4 mm, a circle its writer
+    /// did not close. At 10 times the size the gap is 1.745e-3 mm, and is kept.
+    #[test]
+    fn a_flat_import_closes_a_nearly_whole_arc_by_its_gap_in_the_sketch_and_says_so() {
+        let dxf = "0\nSECTION\n2\nENTITIES\n0\nARC\n10\n0\n20\n0\n40\n100\n50\n0\n51\n359.9999\n\
+                   0\nARC\n10\n0\n20\n0\n40\n3\n50\n40\n51\n40\n0\nENDSEC\n0\nEOF\n";
+        let insert = |scale: f64| {
+            let mut s = Session::default();
+            let r = s.execute("sketch.insert_dxf", &json!({"text": dxf, "scale": scale})).unwrap();
+            assert_eq!(r["curves"], 1, "{r}");
+            let warned = |what: &str| r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(what));
+            assert!(warned("1 ARC entity has no length"), "{r}");
+            let id = crate::cmd::sketch_store::active(&s).unwrap();
+            let kind = crate::cmd::sketch_store::read(&s.doc, id).unwrap().curves[0].kind.clone();
+            (kind, warned("the gap closed is 1.7e-4 mm"))
+        };
+        let (kind, said) = insert(1.0);
+        assert!(matches!(kind, solidcraft_sketch::CurveKind::Circle { r, .. } if r == 100.0) && said, "{kind:?}");
+        let (kind, said) = insert(10.0);
+        assert!(matches!(kind, solidcraft_sketch::CurveKind::Arc { .. }) && !said, "{kind:?}");
     }
 
     /// A file that imported as chords before still imports: a bulge so small the arc's radius is
@@ -2348,12 +2422,69 @@ EOF
             "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n10\n0\n20\n0\n{}0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nB\n10\n0\n20\n0\n70\n2000\n71\n1\n44\n0\n45\n0\n0\nENDSEC\n0\nEOF\n",
             spline_dxf(8, 3, &ctrl, &[], &[])
         );
-        assert!(solidcraft_io::read_dxf(&dxf).is_err() && solidcraft_io::read_dxf_thinned(&dxf).is_ok(), "the case this test is about");
+        let file = solidcraft_io::read_dxf_file_with_profile(&dxf, solidcraft_io::DxfReadProfile::SketchImport).unwrap();
+        let reads = |long| file.sketch_drawing(1.0, long);
+        assert!(
+            reads(solidcraft_io::LongSplines::Whole).is_err() && reads(solidcraft_io::LongSplines::Thinned).is_ok(),
+            "the case this test is about"
+        );
         let mut s = Session::default();
         let reply = s.execute("sketch.insert_dxf", &json!({"text": dxf})).unwrap();
         let warnings = reply["warnings"].to_string();
         assert!(warnings.contains("could not be read") && warnings.contains("thinned to 500"), "{warnings}");
         assert!(s.execute("sketch.drawing_bounds", &json!({"text": dxf, "format": "dxf"})).is_ok());
+    }
+
+    /// A drawing with long splines, ARCs and entities that are not read says each thing once, and draws each
+    /// ARC once, whether its splines come in whole, are thinned for the sketch or for the reader, at the
+    /// file's size or scaled. An ARC whose centre is too far out to be read is one of the entities not read,
+    /// not of the ARCs left out.
+    #[test]
+    fn long_splines_arcs_and_what_is_not_read_are_each_told_once() {
+        use solidcraft_sketch::CurveKind;
+        let _turn = SKETCH_LIMIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let arc = |x: &str, r: u32, from: &str, to: &str| format!("0\nARC\n10\n{x}\n20\n-500\n40\n{r}\n50\n{from}\n51\n{to}\n");
+        // A quarter, one of 1e-4 degrees short of a turn, one of no length, one not read; and two hatches.
+        let others = [
+            arc("0", 5, "0", "90"),
+            arc("0", 100, "0", "359.9999"),
+            arc("0", 3, "40", "40"),
+            arc("1e16", 3, "0", "90"),
+            "0\nHATCH\n10\n0\n20\n0\n".repeat(2),
+        ]
+        .concat();
+        let ctrl: Vec<(f64, f64)> = (0..1200).map(|i| (f64::from(i), f64::from(i % 7) * 3.0)).collect();
+        let long = spline_dxf(8, 3, &ctrl, &[], &[]);
+        let array = "0\nINSERT\n2\nB\n10\n0\n20\n0\n70\n2000\n71\n1\n44\n0\n45\n0\n".to_string();
+        for (blocks, splines, thinned) in [
+            ("", long.clone(), None),
+            ("", bezier_chain(6667), Some(("could not be added", 1))),
+            (long.as_str(), array, Some(("could not be read", 2000))),
+        ] {
+            let dxf = format!(
+                "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n10\n0\n20\n0\n{blocks}0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{splines}{others}0\nENDSEC\n0\nEOF\n"
+            );
+            for scale in [1.0, 10.0] {
+                let case = format!("{thinned:?} at {scale}");
+                let mut s = Session::default();
+                let r = s.execute("sketch.insert_dxf", &json!({"text": dxf, "scale": scale})).unwrap();
+                let said = |what: &str| r["warnings"].as_array().unwrap().iter().filter(|w| w.as_str().unwrap().contains(what)).count();
+                assert_eq!(said("1 ARC and 2 HATCH entities are not read"), 1, "{case}: {}", r["warnings"]);
+                assert_eq!(said("1 ARC entity has no length"), 1, "{case}: {}", r["warnings"]);
+                // Its gap is 1.7e-4 mm at the file's size, a circle, and 1.7e-3 mm at ten times it, an arc.
+                let closed = usize::from(scale == 1.0);
+                assert_eq!(said("the gap closed is"), closed, "{case}: {}", r["warnings"]);
+                assert_eq!(said("thinned to 500"), usize::from(thinned.is_some()), "{case}: {}", r["warnings"]);
+                assert_eq!(said(thinned.map_or("could not be", |(why, _)| why)), usize::from(thinned.is_some()), "{case}: {}", r["warnings"]);
+                let id = crate::cmd::sketch_store::active(&s).unwrap();
+                let sketch = crate::cmd::sketch_store::read(&s.doc, id).unwrap();
+                let count = |is: fn(&CurveKind) -> bool| sketch.curves.iter().filter(|c| is(&c.kind)).count();
+                assert_eq!(count(|k| matches!(k, CurveKind::Circle { .. })), closed, "{case}");
+                assert_eq!(count(|k| matches!(k, CurveKind::Arc { .. })), 2 - closed, "{case}");
+                let drawn = count(|k| matches!(k, CurveKind::Spline { .. }));
+                assert!(thinned.map_or(drawn > 1, |(_, n)| drawn == n), "{case}: {drawn} splines");
+            }
+        }
     }
 
     /// #10875: valid knots with weights that are wrong (the wrong count, a zero, a negative one) are no

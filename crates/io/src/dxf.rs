@@ -1480,38 +1480,32 @@ fn layered_declare_layer(record: &Ent, types: &LayeredLinetypes, file: &mut DxfF
     Ok(())
 }
 
+/// A DXF as the flat sketch import reads it, and what it has to say of its arcs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing2 {
+    pub geometry: Vec<Geom2>,
+    /// The ARCs read that are left out or changed.
+    pub arcs: crate::ArcNotes,
+    /// The entities not read: their DXF type names (`HATCH`, `SOLID`, `DIMENSION`, ...) with how many
+    /// of each, sorted by name. Entities in paper space, and ones whose fields the reader needs and
+    /// lacks, are not read either. Only those at the top of the drawing are counted, not those inside a
+    /// block. No ARC is both here and in `arcs`.
+    pub left_out: Vec<(String, usize)>,
+}
+
+/// How a flat import reads a SPLINE with more control points than a sketch spline holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LongSplines {
+    /// On its own curve, split at its knots into pieces that each fit (#10875).
+    Whole,
+    /// Thinned to the cap, as it was read before #10875: what a drawing falls back to when its split
+    /// splines would not fit the reader's work limit or the sketch's size limit.
+    Thinned,
+}
+
 /// Read the entities of an ASCII DXF file.
 pub fn read_dxf(text: &str) -> Result<Vec<Geom2>> {
     read_dxf_file_with_profile(text, DxfReadProfile::SketchImport)?.sketch_geometry()
-}
-
-/// [`read_dxf`], and the entities it left out: their DXF type names (`HATCH`, `SOLID`,
-/// `DIMENSION`, ...) with how many of each, sorted by name. Entities in paper space, and ones whose
-/// fields the reader needs and lacks, are left out too. Only those at the top of the drawing are
-/// counted, not those inside a block.
-pub fn read_dxf_counting(text: &str) -> Result<(Vec<Geom2>, Vec<(String, usize)>)> {
-    let file = read_dxf_file_with_profile(text, DxfReadProfile::SketchImport)?;
-    Ok((file.sketch_geometry()?, left_out(&file)))
-}
-
-/// [`read_dxf_counting`], with a SPLINE past the sketch's point cap thinned to the cap instead of
-/// split (how Insert DXF read it before #10875): what a drawing falls back to when its split
-/// splines would not fit the sketch's size limit.
-pub fn read_dxf_thinned(text: &str) -> Result<(Vec<Geom2>, Vec<(String, usize)>)> {
-    let file = read_dxf_file_with_profile(text, DxfReadProfile::SketchImport)?;
-    Ok((file.sketch_geometry_thinned()?, left_out(&file)))
-}
-
-/// The entities at the top of `file` that a sketch does not take, by DXF type name, with how many
-/// of each.
-fn left_out(file: &DxfFile<DxfShape>) -> Vec<(String, usize)> {
-    let mut left_out: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    for entity in file.entities() {
-        if let DxfShape::SourceOmitted { kind } = entity.geometry() {
-            *left_out.entry(kind.clone()).or_insert(0) += 1;
-        }
-    }
-    left_out.into_iter().collect()
 }
 
 /// The DXF file's bytes as text for [`read_dxf`] and [`read_dxf_file`]: a binary DXF read into
@@ -1632,6 +1626,8 @@ struct Affine {
 }
 
 impl Affine {
+    const IDENTITY: Affine = Affine { m: [1.0, 0.0, 0.0, 1.0], t: Vec2::ZERO };
+
     /// A block placed at `ins`: its base point moves there, scaled then rotated.
     fn insert(ins: Vec2, base: Vec2, sx: f64, sy: f64, rot: f64) -> Affine {
         let (s, c) = rot.det_sin_cos();
@@ -1641,6 +1637,11 @@ impl Affine {
     }
     fn p(&self, p: Vec2) -> Vec2 {
         Vec2::new(self.m[0] * p.x + self.m[1] * p.y, self.m[2] * p.x + self.m[3] * p.y) + self.t
+    }
+    /// `inner` first, then this one.
+    fn after(&self, inner: &Affine) -> Affine {
+        let ([a, b, c, d], [e, f, g, h]) = (self.m, inner.m);
+        Affine { m: [a * e + b * g, a * f + b * h, c * e + d * g, c * f + d * h], t: self.p(inner.t) }
     }
     fn v(&self, v: Vec2) -> Vec2 {
         Vec2::new(self.m[0] * v.x + self.m[1] * v.y, self.m[2] * v.x + self.m[3] * v.y)
@@ -2723,10 +2724,236 @@ mod tests {
         assert_eq!(read("0~ARC~10~4~20~2~40~1.5~50~0~51~359.99999999999994~"), circle);
         // An arc short of a whole turn stays an arc, and so does a very short one across a whole
         // angle, with the Z axis reversed or not: the turn is judged on the file's own angles.
-        for arc in ["50~0~51~359~", "50~359.9999999999~51~0.0000000001~", "50~179.9999999999~51~180.0000000001~230~-1~"] {
+        // Test change: the reversed arc was 179.9999999999 to 180.0000000001 degrees. Angles written within
+        // 1e-9 degrees of each other are now an arc of no length (docs/scx-behaviour-decisions.md D113).
+        for arc in ["50~0~51~359~", "50~359.9999999999~51~0.0000000001~", "50~179.99999~51~180.00001~230~-1~"] {
             let read = read(&format!("0~ARC~10~4~20~2~40~1.5~{arc}"));
             assert!(matches!(read.as_slice(), [Geom2::Arc { .. }]), "{arc}: {read:?}");
         }
+    }
+
+    /// A block's arcs lie where they belong in each copy, and are counted once for each, when long splines
+    /// before and between them come in several pieces or thinned to one.
+    #[test]
+    fn sketch_import_keeps_a_blocks_arcs_in_place_beside_its_long_splines() {
+        let spline = |y: u32| {
+            let points: String = (0..1200).map(|i| format!("10~{i}~20~{}~", y + i % 7)).collect();
+            format!("0~SPLINE~70~8~71~3~72~0~73~1200~{points}")
+        };
+        let arc = |x: u32, to: u32| format!("0~ARC~10~{x}~20~0~40~2~50~0~51~{to}~");
+        let text = format!(
+            "0~SECTION~2~BLOCKS~0~BLOCK~2~B~10~0~20~0~{}{}{}{}{}0~ENDBLK~0~ENDSEC~0~SECTION~2~ENTITIES~0~HATCH~10~0~20~0~\
+             0~INSERT~2~B~10~0~20~0~70~2~71~1~44~5000~45~0~0~ENDSEC~0~EOF~",
+            spline(10),
+            arc(100, 90),
+            arc(200, 0),
+            spline(20),
+            arc(300, 90),
+        );
+        let file = read_dxf_file_with_profile(&text.replace('~', "\n"), DxfReadProfile::SketchImport).unwrap();
+        for long in [LongSplines::Whole, LongSplines::Thinned] {
+            let d = file.sketch_drawing(1.0, long).unwrap();
+            assert_eq!((d.arcs.without_length, d.left_out.as_slice()), (2, &[("HATCH".to_string(), 1)][..]), "{long:?}");
+            let arcs: Vec<_> = d.geometry.iter().filter_map(|g| if let Geom2::Arc { c, a, b } = g { Some((*c, *a, *b)) } else { None }).collect();
+            assert_eq!(arcs.len(), 4, "{long:?}");
+            for ((c, a, b), x) in arcs.into_iter().zip([100.0, 300.0, 5100.0, 5300.0]) {
+                for (got, want) in [(c, Vec2::new(x, 0.0)), (a, Vec2::new(x + 2.0, 0.0)), (b, Vec2::new(x, 2.0))] {
+                    assert!((got - want).len() < 1e-9, "{long:?}: {got:?} for {want:?}");
+                }
+            }
+            let splines = d.geometry.len() - 4;
+            assert!(if long == LongSplines::Whole { splines > 4 } else { splines == 4 }, "{long:?}: {splines} splines");
+        }
+    }
+
+    /// Two equal angles draw nothing, as in AutoCAD. An ARC that all but closes is a circle where its
+    /// gap in the sketch is under 0.001 mm: 1e-4 degrees on a radius of 100 is 200 sin(0.00005 deg) =
+    /// 1.745e-4 mm.
+    #[test]
+    fn sketch_import_closes_a_nearly_whole_arc_by_its_gap_in_the_sketch() {
+        let arc = |from: &str, to: &str, more: &str| format!("0~ARC~10~0~20~0~40~100~50~{from}~51~{to}~{more}");
+        let read = |blocks: &str, entities: &str, scale: f64| {
+            let text = format!("0~SECTION~2~BLOCKS~{blocks}0~ENDSEC~0~SECTION~2~ENTITIES~{entities}0~ENDSEC~0~EOF~").replace('~', "\n");
+            read_dxf_file_with_profile(&text, DxfReadProfile::SketchImport).unwrap().sketch_drawing(scale, LongSplines::Whole).unwrap()
+        };
+        let gap = 1.745_329_25e-4;
+        for more in ["", "230~-1~"] {
+            let d = read("", &arc("40", "40", more), 1.0);
+            assert_eq!((d.geometry.len(), d.arcs.without_length), (0, 1));
+            let d = read("", &arc("0", "360", more), 1.0);
+            assert_eq!((d.geometry.as_slice(), d.arcs), ([Geom2::Circle(Vec2::ZERO, 100.0)].as_slice(), crate::ArcNotes::default()));
+            let nearly = arc("0", "359.9999", more);
+            let d = read("", &nearly, 1.0);
+            assert_eq!((d.geometry.as_slice(), d.arcs.closed), ([Geom2::Circle(Vec2::ZERO, 100.0)].as_slice(), 1));
+            assert!((d.arcs.widest_gap - gap).abs() < 1e-11, "{}", d.arcs.widest_gap);
+            // The sketch takes it 10 times as large: the gap is meant.
+            let d = read("", &nearly, 10.0);
+            assert!(matches!(d.geometry.as_slice(), [Geom2::Arc { .. }]) && d.arcs == crate::ArcNotes::default(), "{d:?}");
+        }
+        // Under a degree short but wide open, and a gap as small on an arc that is not nearly whole.
+        assert!(matches!(read("", &arc("0", "359.5", ""), 1.0).geometry.as_slice(), [Geom2::Arc { .. }]));
+        assert!(matches!(read("", &arc("0", "350", ""), 1e-5).geometry.as_slice(), [Geom2::Arc { .. }]));
+
+        // In a block the INSERTs' scales count too. The gap at 0 degrees runs along y.
+        let block = format!("0~BLOCK~2~B~10~0~20~0~{}0~ENDBLK~", arc("0", "359.9999", ""));
+        let outer = format!("{block}0~BLOCK~2~C~10~0~20~0~0~INSERT~2~B~10~0~20~0~41~2~42~2~0~ENDBLK~");
+        let insert = |name: &str, more: &str| format!("0~INSERT~2~{name}~10~0~20~0~{more}");
+        let d = read(&block, &insert("B", "41~2~42~2~70~3~44~500~"), 1.0);
+        assert!(d.geometry.len() == 3 && d.geometry.iter().all(|g| matches!(g, Geom2::Circle(_, r) if (r - 200.0).abs() < 1e-12)), "{d:?}");
+        assert_eq!(d.arcs.closed, 3);
+        assert!((d.arcs.widest_gap - 2.0 * gap).abs() < 1e-11);
+        let d = read(&block, &insert("B", "41~10~42~10~"), 1.0);
+        assert!(matches!(d.geometry.as_slice(), [Geom2::Arc { .. }]) && d.arcs.closed == 0, "{d:?}");
+        let d = read(&outer, &insert("C", "41~2~42~2~"), 1.0);
+        assert!((d.arcs.closed, d.geometry.len()) == (1, 1) && (d.arcs.widest_gap - 4.0 * gap).abs() < 1e-11, "{d:?}");
+        // Uneven scales make an ellipse of the circle: stretched 10 times along x the gap stays, along y it is 10 times as wide.
+        let d = read(&block, &insert("B", "41~10~42~1~"), 1.0);
+        assert!(matches!(d.geometry.as_slice(), [Geom2::Ellipse { .. }]) && (d.arcs.widest_gap - gap).abs() < 1e-11, "{d:?}");
+        let d = read(&block, &insert("B", "41~1~42~10~"), 1.0);
+        assert!(matches!(d.geometry.as_slice(), [Geom2::Spline { .. }]) && d.arcs.closed == 0, "{d:?}");
+    }
+
+    /// The turn is told from the angles as written: -180.1 to 179.9 is 360 degrees as rounded, and 180 less
+    /// each of them is not.
+    #[test]
+    fn sketch_import_tells_a_reversed_arcs_turn_from_its_written_angles() {
+        let (from, to) = (-180.1_f64, 179.9_f64);
+        assert!(from + 360.0 == to && (180.0 - from) % 360.0 != 180.0 - to);
+        for more in ["", "230~-1~"] {
+            let text = format!("0~SECTION~2~ENTITIES~0~ARC~10~0~20~0~40~100~50~-180.1~51~179.9~{more}0~ENDSEC~0~EOF~").replace('~', "\n");
+            let d = read_dxf_file_with_profile(&text, DxfReadProfile::SketchImport).unwrap().sketch_drawing(1.0, LongSplines::Whole).unwrap();
+            assert_eq!((d.geometry.as_slice(), d.arcs), ([Geom2::Circle(Vec2::ZERO, 100.0)].as_slice(), crate::ArcNotes::default()), "{more}");
+        }
+    }
+
+    /// A half circle of radius 1e-6 mm: its ends are one point at x = -1e11, where an `f64`'s step is
+    /// 1.5e-5, and 2e-6 mm apart at x = 0. Each copy of an array is judged where it lies.
+    #[test]
+    fn sketch_import_leaves_out_the_copies_of_an_arc_too_small_for_their_place() {
+        let block = |angles: &str| format!("0~BLOCK~2~B~10~0~20~0~0~ARC~10~0~20~0~40~0.000001~{angles}0~ENDBLK~");
+        let half = block("50~0~51~180~");
+        let read = |blocks: &str, insert: &str| {
+            let text = format!("0~SECTION~2~BLOCKS~{blocks}0~ENDSEC~0~SECTION~2~ENTITIES~0~INSERT~{insert}0~ENDSEC~0~EOF~").replace('~', "\n");
+            read_dxf_file_with_profile(&text, DxfReadProfile::SketchImport).unwrap().sketch_drawing(1.0, LongSplines::Whole)
+        };
+        let at_10 = Vec2::new(0.0, 10.0);
+        let near = Geom2::Arc { c: at_10, a: Vec2::new(1e-6, 10.0), b: Vec2::new(-1e-6, 10.0) };
+        let is_near = |g: &Geom2| match (g, &near) {
+            (Geom2::Arc { c, a, b }, Geom2::Arc { a: a0, b: b0, .. }) => c.dist(at_10) == 0.0 && a.dist(*a0) < 1e-15 && b.dist(*b0) < 1e-15,
+            _ => false,
+        };
+        // The far column first, then last.
+        for array in ["10~-1e11~20~10~70~2~44~1e11~", "10~0~20~10~70~2~44~-1e11~"] {
+            let d = read(&half, &format!("2~B~{array}")).unwrap();
+            assert!(d.geometry.len() == 1 && is_near(&d.geometry[0]), "{array} {d:?}");
+            assert_eq!(d.arcs, crate::ArcNotes { too_small: 1, ..Default::default() }, "{array}");
+        }
+        // Inside another block the array is asked about where that one lies too, and the copy that comes back
+        // to x = 0 has the ends it lost at 1e11 in the block.
+        let outer = format!("{half}0~BLOCK~2~C~10~0~20~0~0~INSERT~2~B~10~0~20~10~70~2~44~1e11~0~ENDBLK~");
+        let d = read(&outer, "2~C~10~-1e11~20~0~").unwrap();
+        assert!(d.geometry.len() == 1 && is_near(&d.geometry[0]) && d.arcs.too_small == 1, "{d:?}");
+        // Mirrored, it is the lower half: from its left end to its right.
+        let d = read(&outer, "2~C~10~-1e11~20~20~42~-1~").unwrap();
+        assert!(matches!(d.geometry.as_slice(), [Geom2::Arc { a, b, .. }] if a.x < 0.0 && b.x > 0.0) && d.arcs.too_small == 1, "{d:?}");
+        // Turned a quarter its ends lie along y, where 10 has the digits for them: both copies stay.
+        let d = read(&half, "2~B~10~-1e11~20~10~50~90~71~2~45~1e11~").unwrap();
+        assert_eq!(d.geometry.len(), 2, "{d:?}");
+        // The copies are counted before they are made, those that will be left out with them.
+        let many = "2~B~10~-1e11~20~10~70~10000~71~10000~";
+        assert!(read(&half, many).is_err());
+        let d = read(&block("50~40~51~40~"), many).unwrap();
+        assert_eq!((d.geometry.len(), d.arcs.without_length), (0, 100_000_000));
+    }
+
+    /// A quarter circle of radius 1e-6 at (0, 10) loses its start, and not its end, in a block that has it
+    /// at x = 1e11: there x steps by 1.5e-5 and y by 2e-15. Brought back by the outer INSERT it is whole.
+    #[test]
+    fn sketch_import_draws_an_arc_from_where_it_ends_up() {
+        for reversed in [false, true] {
+            // The same quarter, from +x to +y: with its Z axis down it is written in x's mirror image.
+            let arc = if reversed { "50~90~51~180~230~-1~" } else { "50~0~51~90~" };
+            let blocks = format!(
+                "0~BLOCK~2~B~10~0~20~0~0~ARC~10~0~20~0~40~0.000001~{arc}0~ENDBLK~\
+                 0~BLOCK~2~C~10~0~20~0~0~INSERT~2~B~10~0~20~10~70~2~44~1e11~0~ENDBLK~"
+            );
+            let read = |insert: &str| {
+                let text =
+                    format!("0~SECTION~2~BLOCKS~{blocks}0~ENDSEC~0~SECTION~2~ENTITIES~0~INSERT~2~C~{insert}0~ENDSEC~0~EOF~").replace('~', "\n");
+                read_dxf_file_with_profile(&text, DxfReadProfile::SketchImport).unwrap().sketch_drawing(1.0, LongSplines::Whole).unwrap()
+            };
+            let centre = Vec2::new(0.0, 10.0);
+            // As it is, and mirrored in y: a sketch's arc runs counter-clockwise, so its ends change places.
+            for (insert, a, b) in [
+                ("10~-1e11~20~0~", Vec2::new(1e-6, 0.0), Vec2::new(0.0, 1e-6)),
+                ("10~-1e11~20~20~42~-1~", Vec2::new(0.0, -1e-6), Vec2::new(1e-6, 0.0)),
+            ] {
+                let d = read(insert);
+                // The other cell is at x = -1e11, where its start is at its centre.
+                let [Geom2::Arc { c, a: from, b: to }] = d.geometry.as_slice() else { panic!("{reversed} {insert} {d:?}") };
+                assert_eq!((*c, d.arcs), (centre, crate::ArcNotes { too_small: 1, ..Default::default() }), "{reversed} {insert}");
+                assert!((*from - *c).dist(a) < 4e-15 && (*to - *c).dist(b) < 4e-15, "{reversed} {insert} {d:?}");
+                let sweep = ((*to - *c).angle() - (*from - *c).angle()).rem_euclid(std::f64::consts::TAU);
+                assert!((sweep - std::f64::consts::FRAC_PI_2).abs() < 1e-8, "{sweep}");
+            }
+            // Stretched twice along x, it is a quarter of an ellipse; the other copy keeps its points along y.
+            let d = read("10~-2e11~20~0~41~2~");
+            let near = d.geometry.iter().find_map(|g| match g {
+                Geom2::Spline { pts, .. } if pts[0].x > -1.0 => Some(pts),
+                _ => None,
+            });
+            let near = near.unwrap_or_else(|| panic!("{reversed} {d:?}"));
+            assert!(near.iter().all(|p| (Vec2::new(p.x / 2e-6, (p.y - 10.0) / 1e-6).len() - 1.0).abs() < 1e-8), "{near:?}");
+            assert!(near[0].dist(Vec2::new(2e-6, 10.0)) < 4e-15 && near[32].dist(Vec2::new(0.0, 10.000_001)) < 4e-15, "{near:?}");
+        }
+    }
+
+    /// Whether a stretched arc is too small is told from its own points. About (1e11, 1e11), in steps of
+    /// 2^-16, this one starts at (1, 0), passes (1, 1) and ends at (-1, 1), where a circle as wide as its gap
+    /// has its middle and its end in one place.
+    #[test]
+    fn sketch_import_keeps_a_stretched_arc_whose_points_are_apart() {
+        let read = |angles: &str, insert: &str| {
+            let text = format!(
+                "0~SECTION~2~BLOCKS~0~BLOCK~2~B~10~0~20~0~0~ARC~10~0~20~0~40~0.000001~{angles}0~ENDBLK~0~ENDSEC~\
+                 0~SECTION~2~ENTITIES~0~INSERT~2~B~{insert}0~ENDSEC~0~EOF~"
+            );
+            read_dxf_file_with_profile(&text.replace('~', "\n"), DxfReadProfile::SketchImport)
+                .unwrap()
+                .sketch_drawing(1.0, LongSplines::Whole)
+                .unwrap()
+        };
+        let steps = |d: &Drawing2| {
+            let [Geom2::Spline { pts, .. }] = d.geometry.as_slice() else { panic!("{d:?}") };
+            assert_eq!((pts.len(), d.arcs), (33, crate::ArcNotes::default()));
+            [0, 16, 32].map(|i| ((pts[i].x - 1e11) * 65536.0, (pts[i].y - 1e11) * 65536.0))
+        };
+        assert_eq!(steps(&read("50~45~51~105~", "10~1e11~20~1e11~41~30~42~8~")), [(1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)]);
+        assert_eq!(steps(&read("50~45~51~105~", "10~1e11~20~1e11~41~-30~42~8~")), [(-1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)]);
+        // Stretched to less than half a step each way, all its points are one.
+        let d = read("50~45~51~105~", "10~1e11~20~1e11~41~7~42~5~");
+        assert_eq!((d.geometry.len(), d.arcs), (0, crate::ArcNotes { too_small: 1, ..Default::default() }));
+        // Over a half turn its ends are one point there: it is kept, and the reply says so.
+        let d = read("50~0~51~350~", "10~1e11~20~1e11~41~30~42~8~");
+        assert!(matches!(d.geometry.as_slice(), [Geom2::Spline { pts, .. }] if pts[0] == pts[32] && pts[0] != pts[16]), "{d:?}");
+        assert_eq!(d.arcs, crate::ArcNotes { ends_lost: 1, ..Default::default() });
+        // Flattened to a line it has its height, though its ends meet and its gap is none.
+        let d = read("50~0~51~180~", "10~0~20~0~41~0~42~3~");
+        let [Geom2::Spline { pts, .. }] = d.geometry.as_slice() else { panic!("{d:?}") };
+        assert!(pts[16].dist(Vec2::new(0.0, 3e-6)) < 1e-18 && d.arcs == crate::ArcNotes::default(), "{d:?}");
+    }
+
+    /// Arrays of a block that draws nothing cost nothing, so nested ones can count past `usize`: the count
+    /// stays at its end, and one ARC more leaves it there.
+    #[test]
+    fn sketch_import_counts_arcs_of_nested_arrays_without_overflow() {
+        let array = |name: &str| format!("0~INSERT~2~{name}~10~0~20~0~70~10000~71~10000~");
+        let arc = "0~ARC~10~0~20~0~40~1~50~40~51~40~";
+        let block = |name: &str, what: &str| format!("0~BLOCK~2~{name}~10~0~20~0~{what}0~ENDBLK~");
+        let blocks = [block("A", arc), block("B", &array("A")), block("C", &array("B"))].concat();
+        let text = format!("0~SECTION~2~BLOCKS~{blocks}0~ENDSEC~0~SECTION~2~ENTITIES~{}{arc}0~ENDSEC~0~EOF~", array("C")).replace('~', "\n");
+        let d = read_dxf_file_with_profile(&text, DxfReadProfile::SketchImport).unwrap().sketch_drawing(1.0, LongSplines::Whole).unwrap();
+        assert_eq!((d.geometry.len(), d.arcs), (0, crate::ArcNotes { without_length: usize::MAX, ..Default::default() }));
     }
 
     #[test]

@@ -239,6 +239,8 @@ pub mod wire {
         /// One arc, or two halves that meet where three points do not hold it: a whole circle, or
         /// an arc too near one for its distance from the origin.
         pub pieces: Vec<ThreePoints>,
+        /// Whether it is a whole circle.
+        pub whole: bool,
         /// The gap (mm) between its ends as written, where it was closed to a whole circle.
         pub closed_gap: Option<f64>,
         /// Its ends, apart in the file, are one point to a sketch at this distance from the origin.
@@ -255,6 +257,16 @@ pub mod wire {
         #[must_use]
         pub fn new(extrusion: Vec3) -> Self {
             Self(scx_dxf::object_frame(x3(extrusion)).unwrap_or(Frame::WORLD))
+        }
+
+        /// Of a flat entity that a drawing's inserts put at `origin` of the sketch, its own x axis
+        /// along `x` there: its y axis lies to the left of that, or to the right where `mirrored`.
+        /// The sketch's x for an `x` with no direction. `None` for an `origin` not finite.
+        #[must_use]
+        pub fn placed(origin: solidcraft_values::Vec2, x: solidcraft_values::Vec2, mirrored: bool) -> Option<Self> {
+            let z = Vec3::new(0.0, 0.0, if mirrored { -1.0 } else { 1.0 });
+            let toward = |x: Vec3| Frame::new(p3(origin.extend(0.0)), x3(z), x3(x));
+            toward(x.extend(0.0)).or_else(|| toward(Vec3::new(1.0, 0.0, 0.0))).map(Self)
         }
 
         /// A point of the entity (z its elevation) in the world.
@@ -281,10 +293,10 @@ pub mod wire {
                 scx_dxf::NoArc::Degenerate => NoArc::TooSmall,
             })?;
             Ok(match pieces {
-                ArcPieces::One(arc) => Arc { pieces: vec![points(arc)], closed_gap: None, ends_lost: false },
-                ArcPieces::Halves { halves, ends_lost } => Arc { pieces: halves.map(points).to_vec(), closed_gap: None, ends_lost },
+                ArcPieces::One(arc) => Arc { pieces: vec![points(arc)], whole: false, closed_gap: None, ends_lost: false },
+                ArcPieces::Halves { halves, ends_lost } => Arc { pieces: halves.map(points).to_vec(), whole: false, closed_gap: None, ends_lost },
                 ArcPieces::Whole { halves, closed } => {
-                    Arc { pieces: halves.map(points).to_vec(), closed_gap: closed.map(|c| c.gap), ends_lost: false }
+                    Arc { pieces: halves.map(points).to_vec(), whole: true, closed_gap: closed.map(|c| c.gap), ends_lost: false }
                 }
             })
         }

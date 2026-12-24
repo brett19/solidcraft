@@ -597,7 +597,7 @@ fn lengths(s: &DxfShape) -> Vec<f64> {
                 pt(v.at, &mut out);
             }
         }
-        DxfShape::Circle { c, r } | DxfShape::Arc { c, r, .. } => {
+        DxfShape::Circle { c, r } | DxfShape::Arc { c, r, .. } | DxfShape::SourceReversedArc { c, r, .. } => {
             pt(*c, &mut out);
             out.push(*r);
         }

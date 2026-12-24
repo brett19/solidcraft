@@ -195,6 +195,7 @@ where
         DxfShape::Insert { .. }
         | DxfShape::SourceSpline { .. }
         | DxfShape::SourceEllipse { .. }
+        | DxfShape::SourceReversedArc { .. }
         | DxfShape::SourcePolyline { .. }
         | DxfShape::SourceOmitted { .. } => {
             Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()))
@@ -248,6 +249,7 @@ fn transformed_shape(shape: &DxfShape, scale: f64, translation: Vec2) -> Result<
         DxfShape::Insert { .. }
         | DxfShape::SourceSpline { .. }
         | DxfShape::SourceEllipse { .. }
+        | DxfShape::SourceReversedArc { .. }
         | DxfShape::SourcePolyline { .. }
         | DxfShape::SourceOmitted { .. } => {
             Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()))
@@ -440,6 +442,7 @@ impl DxfFile<DxfShape> {
                 DxfShape::Insert { .. }
                 | DxfShape::SourceSpline { .. }
                 | DxfShape::SourceEllipse { .. }
+                | DxfShape::SourceReversedArc { .. }
                 | DxfShape::SourcePolyline { .. }
                 | DxfShape::SourceOmitted { .. } => {
                     return Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()));

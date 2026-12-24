@@ -188,6 +188,15 @@ pub enum DxfShape {
         t0: f64,
         t1: f64,
     },
+    /// An ARC whose Z axis points down: the centre in the world, the angles (degrees) as written,
+    /// about that axis. A whole turn is told from an arc of no length by the angles as written; its
+    /// ends are placed by their mirrored angles, within a turn.
+    SourceReversedArc {
+        c: Vec2,
+        r: f64,
+        a0: f64,
+        a1: f64,
+    },
     SourceSpline {
         degree: f64,
         flags: f64,
@@ -343,6 +352,7 @@ impl DxfShape {
             DxfShape::Insert { .. }
             | DxfShape::SourceSpline { .. }
             | DxfShape::SourceEllipse { .. }
+            | DxfShape::SourceReversedArc { .. }
             | DxfShape::SourcePolyline { .. }
             | DxfShape::SourceOmitted { .. } => {
                 return Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()));
@@ -424,6 +434,7 @@ impl DxfShape {
             S::SourceEllipse { c, major, major_radius, ratio, t0, t1 } => {
                 S::SourceEllipse { c: *c * k, major: *major * k, major_radius: *major_radius * k, ratio: *ratio, t0: *t0, t1: *t1 }
             }
+            S::SourceReversedArc { c, r, a0, a1 } => S::SourceReversedArc { c: *c * k, r: *r * k, a0: *a0, a1: *a1 },
             S::SourceSpline { degree, flags, knots, ctrl, fit, weights } => S::SourceSpline {
                 degree: *degree,
                 flags: *flags,
@@ -1056,6 +1067,7 @@ fn shape_preflight(shape: &DxfShape) -> Result<()> {
         DxfShape::Insert { .. }
         | DxfShape::SourceSpline { .. }
         | DxfShape::SourceEllipse { .. }
+        | DxfShape::SourceReversedArc { .. }
         | DxfShape::SourcePolyline { .. }
         | DxfShape::SourceOmitted { .. } => {
             return Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()));
@@ -1124,6 +1136,7 @@ fn shape_work(shape: &DxfShape) -> Result<usize> {
         DxfShape::Insert { .. }
         | DxfShape::SourceSpline { .. }
         | DxfShape::SourceEllipse { .. }
+        | DxfShape::SourceReversedArc { .. }
         | DxfShape::SourcePolyline { .. }
         | DxfShape::SourceOmitted { .. } => {
             Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()))
@@ -1221,6 +1234,7 @@ fn shape_emission_preflight(shape: &DxfShape) -> Result<()> {
         DxfShape::Insert { .. }
         | DxfShape::SourceSpline { .. }
         | DxfShape::SourceEllipse { .. }
+        | DxfShape::SourceReversedArc { .. }
         | DxfShape::SourcePolyline { .. }
         | DxfShape::SourceOmitted { .. } => {
             return Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()));
@@ -1545,6 +1559,7 @@ where
             DxfShape::Insert { .. }
             | DxfShape::SourceSpline { .. }
             | DxfShape::SourceEllipse { .. }
+            | DxfShape::SourceReversedArc { .. }
             | DxfShape::SourcePolyline { .. }
             | DxfShape::SourceOmitted { .. } => {
                 return Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()));
@@ -1586,6 +1601,7 @@ where
             DxfShape::Insert { .. }
             | DxfShape::SourceSpline { .. }
             | DxfShape::SourceEllipse { .. }
+            | DxfShape::SourceReversedArc { .. }
             | DxfShape::SourcePolyline { .. }
             | DxfShape::SourceOmitted { .. } => {
                 return Err(IoError::Invalid("not supported yet: source DXF records require their SketchImport projection".into()));

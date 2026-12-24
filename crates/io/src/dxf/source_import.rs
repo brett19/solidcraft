@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::{DxfFileEntity, DxfVertex};
+use solidcraft_kernel::dxf::wire::{self, NoArc};
 use solidcraft_math::det::DetMath;
+use solidcraft_values::Vec3;
 
 struct SourceBudget {
     bytes: usize,
@@ -185,16 +187,8 @@ fn records(entities: Vec<Ent>, k: f64, file: &mut DxfFile<DxfShape>, budget: &mu
                     _ => omitted("CIRCLE")?,
                 },
                 "ARC" => match (entity.get(10), entity.get(20), entity.get(40), entity.get(50), entity.get(51)) {
-                    // A whole turn (0 to 360 degrees, as some writers store a circle) has ends that
-                    // meet, so as an arc it would have none of its length: it is recorded as the
-                    // circle it draws, judged on the file's own angles.
-                    (Some(x), Some(y), Some(r), Some(a0), Some(a1)) if whole_turns(a0, a1) => {
-                        DxfShape::Circle { c: pt(if reversed_x(&entity) { -x } else { x }, y), r: r * k }
-                    }
-                    // Mirrored in X, the arc runs clockwise from 180 - a0 to 180 - a1 degrees:
-                    // counter-clockwise, as an arc is stored, from 180 - a1 to 180 - a0.
                     (Some(x), Some(y), Some(r), Some(a0), Some(a1)) if reversed_x(&entity) => {
-                        DxfShape::Arc { c: pt(-x, y), r: r * k, a0: (180.0 - a1).rem_euclid(360.0), a1: (180.0 - a0).rem_euclid(360.0) }
+                        DxfShape::SourceReversedArc { c: pt(-x, y), r: r * k, a0, a1 }
                     }
                     (Some(x), Some(y), Some(r), Some(a0), Some(a1)) => DxfShape::Arc { c: pt(x, y), r: r * k, a0, a1 },
                     _ => omitted("ARC")?,
@@ -322,50 +316,229 @@ pub(super) fn push(out: &mut Vec<Geom2>, geometry: Geom2) -> Result<()> {
     Ok(())
 }
 
-/// Whether an ARC from `a0` to `a1` degrees sweeps a whole number of turns, one or more either
-/// way: 0 to 360, 90 to 450, 360 to 0. Only rounding is allowed for (a writer that converts a
-/// full turn from radians writes 359.99999999999994), so a very short arc across a whole angle
-/// stays an arc. Equal angles are not a turn.
-fn whole_turns(a0: f64, a1: f64) -> bool {
-    let sweep = (a1 - a0).abs();
-    sweep >= 180.0 && (sweep - 360.0 * (sweep / 360.0).round()).abs() <= 1e-13 * sweep
+/// How the drawing is placed where an entity is read: the INSERTs around it, and the millimetres of
+/// the sketch in one of the drawing's; and how a long SPLINE of it is read.
+struct Placed {
+    /// How they turn and stretch, which is one in every cell of an INSERT's array. Where they move
+    /// it to is not here: that is each cell's own ([`ArcPlace::centre`]).
+    inserts: Affine,
+    scale: f64,
+    long: LongSplines,
+}
+
+/// An ARC where one copy of it lies in the sketch.
+#[derive(Clone, Copy)]
+struct ArcPlace {
+    /// Its centre, as far as the INSERTs round it have been applied.
+    centre: Vec2,
+    /// How the INSERTs round it turn and stretch it. Where they move it to is in `centre`.
+    inserts: Affine,
+    /// Its radius as written, and whether its Z axis points down: its own x axis is then the drawing's -x.
+    radius: f64,
+    reversed: bool,
+    /// Its angles (degrees) as they are written: whether they make a whole turn is told from no others.
+    degrees: [f64; 2],
+}
+
+/// The pieces a stretched arc is sampled in.
+const STRETCHED_PIECES: u32 = 32;
+
+impl ArcPlace {
+    /// A direction or a length of its own frame, as it lies in the sketch.
+    fn own(&self, v: Vec2) -> Vec2 {
+        self.inserts.v(if self.reversed { Vec2::new(-v.x, v.y) } else { v })
+    }
+
+    /// Whether it runs clockwise in the sketch.
+    fn mirrored(&self) -> bool {
+        self.reversed != (self.inserts.det() < 0.0)
+    }
+
+    /// How far it runs from its first angle, in degrees: from above 0 to 360. The angles' remainders are
+    /// exact, so only their difference is rounded.
+    fn sweep(&self) -> f64 {
+        let [a0, a1] = self.degrees.map(|a| a % 360.0);
+        (a1 - a0).rem_euclid(360.0)
+    }
+
+    /// Its circle's radius, for the gap between its ends to be as wide as it is in the sketch. The INSERTs
+    /// stretch the gap as they stretch the direction it runs in, square to the radius at its middle: by
+    /// their scale where that is even, and where it is not, by the length of the gap of the ellipse arc
+    /// they make.
+    fn gap_radius(&self) -> f64 {
+        let gap_middle = self.degrees[0] - 0.5 * (360.0 - self.sweep());
+        let radius = self.radius * self.own(Vec2::from_angle(gap_middle.to_radians()).perp()).len();
+        // Flattened square to its gap it has a height still: its gap is none, its radius is not.
+        if radius == 0.0 && self.radius > 0.0 && self.inserts.uniform().is_none() { f64::MIN_POSITIVE } else { radius }
+    }
+
+    /// As scx reads it there, with the radius of [`Self::gap_radius`]: its circle where it is a whole turn
+    /// or its ends all but meet in the sketch, nothing where it has no length. Where the INSERTs stretch
+    /// it unevenly only the gap is right, not where its points lie.
+    fn read(&self, scale: f64) -> std::result::Result<wire::Arc, NoArc> {
+        let frame = wire::ObjectFrame::placed(self.centre, self.own(Vec2::new(1.0, 0.0)), self.mirrored()).ok_or(NoArc::BadValue)?;
+        frame.arc(Vec3::ZERO, self.gap_radius(), self.degrees, scale)
+    }
+
+    /// What it draws there, every point of it placed once and from the angles as written, and whether a
+    /// sketch cannot tell its ends apart: an arc with the ends scx reads, or a spline through points of
+    /// the ellipse arc it is stretched to. An arc whose points are one point there, or that has an end at
+    /// its centre, is too small.
+    fn drawn(&self, scale: f64) -> std::result::Result<(Geom2, bool), NoArc> {
+        if self.inserts.uniform().is_none() {
+            return self.stretched();
+        }
+        let read = self.read(scale)?;
+        let (Some([start, ..]), Some([.., end])) = (read.pieces.first(), read.pieces.last()) else { return Err(NoArc::BadValue) };
+        let [start, end] = [start, end].map(|p| Vec2::new(p.x, p.y));
+        // A sketch's arc has a centre as well, which none of the three points scx asks about is.
+        if start == self.centre || end == self.centre {
+            return Err(NoArc::TooSmall);
+        }
+        // It runs counter-clockwise.
+        let (a, b) = if self.mirrored() { (end, start) } else { (start, end) };
+        Ok((Geom2::Arc { c: self.centre, a, b }, read.ends_lost))
+    }
+
+    /// [`Self::drawn`] where the INSERTs stretch it unevenly. It is too small only where all its points are
+    /// one: two that differ draw something.
+    fn stretched(&self) -> std::result::Result<(Geom2, bool), NoArc> {
+        let sweep = self.sweep();
+        let at = |i: u32| {
+            let degrees =
+                if i == STRETCHED_PIECES { self.degrees[1] } else { self.degrees[0] + sweep * (f64::from(i) / f64::from(STRETCHED_PIECES)) };
+            self.centre + self.own(Vec2::from_angle((degrees % 360.0).to_radians()) * self.radius)
+        };
+        let mut pts: Vec<Vec2> = (0..=STRETCHED_PIECES).map(at).collect();
+        // It runs counter-clockwise in the drawing it is written in.
+        if self.reversed {
+            pts.reverse();
+        }
+        let (Some(&first), Some(&last)) = (pts.first(), pts.last()) else { return Err(NoArc::BadValue) };
+        if !pts.iter().all(|p| p.is_finite()) {
+            return Err(NoArc::BadValue);
+        }
+        if pts.iter().all(|p| *p == first) {
+            return Err(NoArc::TooSmall);
+        }
+        // Its gap is no circle's writer's to close (`Drawn::arc` asked), so its ends are apart in the file.
+        let ends_lost = sweep > 180.0 && first == last;
+        Ok((Geom2::Spline { pts, control: false, degree: 3 }, ends_lost))
+    }
+}
+
+/// What records draw, and which of it has still to be drawn where it lies.
+#[derive(Default)]
+struct Drawn {
+    geometry: Vec<Geom2>,
+    /// What is known of the arcs wherever they lie.
+    arcs: crate::ArcNotes,
+    /// The arcs that are drawn once their place is known, by the index of what stands for each in
+    /// `geometry`, ascending.
+    open: Vec<(usize, ArcPlace)>,
+}
+
+impl Drawn {
+    /// An ARC. A circle, or an arc of no length or with a bad value, is that in every copy. Any other is
+    /// drawn, and asked whether its points are apart, for each copy where it lies ([`Self::placed`]).
+    fn arc(&mut self, arc: ArcPlace, scale: f64) -> Result<()> {
+        let c = arc.centre;
+        let read = ArcPlace { centre: Vec2::ZERO, ..arc }.read(scale);
+        match read {
+            Ok(wire::Arc { whole: true, .. }) => {
+                self.arcs.count(&read);
+                push(&mut self.geometry, Geom2::Circle(c, arc.radius))
+            }
+            Err(NoArc::SameAngle | NoArc::BadValue) => {
+                self.arcs.count(&read);
+                Ok(())
+            }
+            Ok(_) | Err(NoArc::TooSmall) => {
+                self.open.try_reserve(1).map_err(|_| IoError::Invalid("DXF arc record allocation failed".into()))?;
+                self.open.push((self.geometry.len(), arc));
+                // It stands for the arc, and is charged for as one, in the copies an INSERT makes.
+                push(&mut self.geometry, Geom2::Arc { c, a: c, b: c })
+            }
+        }
+    }
+
+    /// The drawing, each open arc drawn where its copy lies: one whose points are one there is left out,
+    /// and counted.
+    fn placed(self, scale: f64) -> Drawing2 {
+        let Self { mut geometry, mut arcs, open } = self;
+        let mut open = open.into_iter().peekable();
+        let mut index = 0;
+        geometry.retain_mut(|geometry| {
+            let arc = open.next_if(|(at, _)| *at == index);
+            index += 1;
+            let Some((_, arc)) = arc else { return true };
+            // perf: every arc that is no circle is read twice, and one stretched unevenly is sampled
+            // twice: an INSERT's copies of what stands for it are sampled as an arc is.
+            match arc.drawn(scale) {
+                Ok((drawn, ends_lost)) => {
+                    *geometry = drawn;
+                    arcs.count_ends_lost(ends_lost);
+                    true
+                }
+                Err(e) => {
+                    arcs.count(&Err(e));
+                    false
+                }
+            }
+        });
+        Drawing2 { geometry, arcs, left_out: Vec::new() }
+    }
 }
 
 impl DxfFile<DxfShape> {
     /// Project the actual imported source records for the sketch consumer.
     /// Block expansion and metadata interpretation happen here, once per call.
     pub fn sketch_geometry(&self) -> Result<Vec<Geom2>> {
-        project(self, true)
+        self.sketch_drawing(1.0, LongSplines::Whole).map(|d| d.geometry)
     }
 
-    /// As [`Self::sketch_geometry`], but a SPLINE past the sketch's point cap is thinned to the cap
-    /// as it was before #10875 (never split): for a drawing whose split splines would not fit the
-    /// sketch's size limit.
-    pub fn sketch_geometry_thinned(&self) -> Result<Vec<Geom2>> {
-        project(self, false)
+    /// [`Self::sketch_geometry`] for a drawing that will be placed at `scale`, and what it has to say
+    /// of its arcs. The geometry is not scaled by it: it tells how wide an ARC's gap will be in the
+    /// sketch, and so whether the ARC is a circle its writer did not close.
+    pub fn sketch_drawing(&self, scale: f64, long: LongSplines) -> Result<Drawing2> {
+        project(self, scale, long)
     }
 }
 
-pub(super) fn project(file: &DxfFile<DxfShape>, split_long: bool) -> Result<Vec<Geom2>> {
+/// The entities at the top of `file` that a sketch does not take, by DXF type name, with how many
+/// of each. An ARC that is read and draws nothing is not among them: [`Drawing2::arcs`] has it.
+fn left_out(file: &DxfFile<DxfShape>) -> Vec<(String, usize)> {
+    let mut left_out: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for entity in file.entities() {
+        if let DxfShape::SourceOmitted { kind } = entity.geometry() {
+            *left_out.entry(kind.clone()).or_insert(0) += 1;
+        }
+    }
+    left_out.into_iter().collect()
+}
+
+fn project(file: &DxfFile<DxfShape>, scale: f64, long: LongSplines) -> Result<Drawing2> {
     if !file.is_sketch_import() {
         return Err(IoError::Invalid("sketch source projection requires SketchImport admission".into()));
     }
-    let mut out = Vec::new();
+    let mut out = Drawn::default();
     let mut work = file.source_work();
-    project_records(file, file.entities(), 0, &mut out, &mut work, split_long)?;
-    Ok(out)
+    let placed = Placed { inserts: Affine::IDENTITY, scale, long };
+    project_records(file, file.entities(), 0, &placed, &mut out, &mut work)?;
+    Ok(Drawing2 { left_out: left_out(file), ..out.placed(scale) })
 }
 
 fn project_records(
     file: &DxfFile<DxfShape>,
     records: &[DxfFileEntity<DxfShape>],
     depth: usize,
-    out: &mut Vec<Geom2>,
+    placed: &Placed,
+    drawn: &mut Drawn,
     work: &mut usize,
-    split_long: bool,
 ) -> Result<()> {
     for entity in records {
         visit(work, 1)?;
+        let out = &mut drawn.geometry;
         match entity.geometry() {
             DxfShape::SourceOmitted { .. } => {}
             DxfShape::Insert { block, at, scale, angle_deg, columns, rows, column_spacing, row_spacing } => {
@@ -373,22 +546,25 @@ fn project_records(
                 if depth >= MAX_BLOCK_DEPTH {
                     continue;
                 }
-                let mut inner = Vec::new();
-                project_records(file, block.entities(), depth + 1, &mut inner, work, split_long)?;
+                let rot = angle_deg.to_radians();
+                // Translation varies across cells; linear scale/rotation does not.
+                let transform = Affine::insert(*at, block.base(), scale.x, scale.y, rot);
+                let mut inner = Drawn::default();
+                let within = Placed { inserts: placed.inserts.after(&transform), ..*placed };
+                project_records(file, block.entities(), depth + 1, &within, &mut inner, work)?;
+                let cells = columns.checked_mul(*rows).ok_or_else(|| IoError::Invalid("DXF INSERT array count overflow".into()))?;
+                drawn.arcs.add(&inner.arcs, cells);
+                let Drawn { geometry: inner, open, .. } = inner;
                 if inner.is_empty() {
                     continue;
                 }
-                let cells = columns.checked_mul(*rows).ok_or_else(|| IoError::Invalid("DXF INSERT array count overflow".into()))?;
                 let output = cells.checked_mul(inner.len()).ok_or_else(|| IoError::Invalid("DXF INSERT output count overflow".into()))?;
                 if cells > MAX_ENTITIES || output > MAX_ENTITIES || out.len().checked_add(output).is_none_or(|n| n > MAX_ENTITIES) {
                     return Err(IoError::Invalid("the drawing is too complex".into()));
                 }
                 visit(work, cells)?;
-                let rot = angle_deg.to_radians();
-                // Translation varies across cells; linear scale/rotation does
-                // not. Charge-check every variable copy before the first cell
-                // can allocate an expanded spline/text/sample array.
-                let transform = Affine::insert(*at, block.base(), scale.x, scale.y, rot);
+                // Charge-check every variable copy before the first cell can allocate an expanded
+                // spline/text/sample array.
                 let mut per_cell = 0usize;
                 for geometry in &inner {
                     per_cell = per_cell
@@ -400,13 +576,18 @@ fn project_records(
                     return Err(IoError::Invalid("the drawing is too complex: INSERT copied payload exceeds work budget".into()));
                 }
                 out.try_reserve(output).map_err(|_| IoError::Invalid("DXF INSERT output allocation failed".into()))?;
+                // No more than `output`: each is one of `inner`.
+                let copies = cells.saturating_mul(open.len());
+                drawn.open.try_reserve(copies).map_err(|_| IoError::Invalid("DXF INSERT arc allocation failed".into()))?;
                 for r in 0..*rows {
                     for c in 0..*columns {
                         let off = Vec2::from_angle(rot) * (*column_spacing * c as f64) + Vec2::from_angle(rot).perp() * (*row_spacing * r as f64);
                         let transform = Affine::insert(*at + off, block.base(), scale.x, scale.y, rot);
+                        let first = out.len();
                         for geometry in &inner {
                             transform.apply(geometry, out, work)?;
                         }
+                        drawn.open.extend(open.iter().map(|(at, arc)| (first + at, ArcPlace { centre: transform.p(arc.centre), ..*arc })));
                     }
                 }
             }
@@ -414,7 +595,12 @@ fn project_records(
             DxfShape::Point(p) => push(out, Geom2::Point(*p))?,
             DxfShape::Circle { c, r } => push(out, Geom2::Circle(*c, *r))?,
             DxfShape::Arc { c, r, a0, a1 } => {
-                push(out, Geom2::Arc { c: *c, a: *c + Vec2::from_angle(a0.to_radians()) * (*r), b: *c + Vec2::from_angle(a1.to_radians()) * (*r) })?
+                let arc = ArcPlace { centre: *c, inserts: placed.inserts, radius: *r, reversed: false, degrees: [*a0, *a1] };
+                drawn.arc(arc, placed.scale)?;
+            }
+            DxfShape::SourceReversedArc { c, r, a0, a1 } => {
+                let arc = ArcPlace { centre: *c, inserts: placed.inserts, radius: *r, reversed: true, degrees: [*a0, *a1] };
+                drawn.arc(arc, placed.scale)?;
             }
             DxfShape::SourcePolyline { vertices, closed } => {
                 let count = if *closed { vertices.len() } else { vertices.len().saturating_sub(1) };
@@ -455,7 +641,7 @@ fn project_records(
                 // The file's own knots and weights give its exact curve (#9355): kept whenever they
                 // are valid and differ from the evenly spaced, unweighted spline a sketch draws
                 // over the points anyway. Anything else imports as before.
-                if let Some(pieces) = knotted_pieces(*degree, ctrl, knots, weights, fit.len() < 2, split_long, work) {
+                if let Some(pieces) = knotted_pieces(*degree, ctrl, knots, weights, fit.len() < 2, placed.long, work) {
                     for piece in pieces {
                         push(out, piece)?;
                     }
@@ -498,7 +684,7 @@ fn knotted_pieces(
     knots: &[f64],
     weights: &[f64],
     no_fit: bool,
-    split_long: bool,
+    long: LongSplines,
     work: &mut usize,
 ) -> Option<Vec<Geom2>> {
     use solidcraft_geom::bspline::{self, HPoint};
@@ -507,6 +693,7 @@ fn knotted_pieces(
     if !(degree.is_finite() && degree >= 1.0 && degree <= max as f64 && degree.fract() == 0.0) {
         return None;
     }
+    let split_long = long == LongSplines::Whole;
     let p = degree as usize;
     let cap = solidcraft_sketch::MAX_SPLINE_POINTS;
     if n <= p {
