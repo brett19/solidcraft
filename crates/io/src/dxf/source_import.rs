@@ -354,20 +354,13 @@ impl ArcPlace {
         self.reversed != (self.inserts.det() < 0.0)
     }
 
-    /// How far it runs from its first angle, in degrees: from above 0 to 360. The angles' remainders are
-    /// exact, so only their difference is rounded.
-    fn sweep(&self) -> f64 {
-        let [a0, a1] = self.degrees.map(|a| a % 360.0);
-        (a1 - a0).rem_euclid(360.0)
-    }
-
     /// Its circle's radius, for the gap between its ends to be as wide as it is in the sketch. The INSERTs
     /// stretch the gap as they stretch the direction it runs in, square to the radius at its middle: by
     /// their scale where that is even, and where it is not, by the length of the gap of the ellipse arc
     /// they make.
     fn gap_radius(&self) -> f64 {
-        let gap_middle = self.degrees[0] - 0.5 * (360.0 - self.sweep());
-        let radius = self.radius * self.own(Vec2::from_angle(gap_middle.to_radians()).perp()).len();
+        let turn = wire::Turn::of(self.degrees);
+        let radius = self.radius * self.own(turn.at(-0.5 * turn.left_out).perp()).len();
         // Flattened square to its gap it has a height still: its gap is none, its radius is not.
         if radius == 0.0 && self.radius > 0.0 && self.inserts.uniform().is_none() { f64::MIN_POSITIVE } else { radius }
     }
@@ -403,11 +396,10 @@ impl ArcPlace {
     /// [`Self::drawn`] where the INSERTs stretch it unevenly. It is too small only where all its points are
     /// one: two that differ draw something.
     fn stretched(&self) -> std::result::Result<(Geom2, bool), NoArc> {
-        let sweep = self.sweep();
+        let turn = wire::Turn::of(self.degrees);
         let at = |i: u32| {
-            let degrees =
-                if i == STRETCHED_PIECES { self.degrees[1] } else { self.degrees[0] + sweep * (f64::from(i) / f64::from(STRETCHED_PIECES)) };
-            self.centre + self.own(Vec2::from_angle((degrees % 360.0).to_radians()) * self.radius)
+            let way = if i == STRETCHED_PIECES { turn.end() } else { turn.at(turn.sweep * (f64::from(i) / f64::from(STRETCHED_PIECES))) };
+            self.centre + self.own(way * self.radius)
         };
         let mut pts: Vec<Vec2> = (0..=STRETCHED_PIECES).map(at).collect();
         // It runs counter-clockwise in the drawing it is written in.
@@ -422,7 +414,7 @@ impl ArcPlace {
             return Err(NoArc::TooSmall);
         }
         // Its gap is no circle's writer's to close (`Drawn::arc` asked), so its ends are apart in the file.
-        let ends_lost = sweep > 180.0 && first == last;
+        let ends_lost = turn.sweep > 180.0 && first == last;
         Ok((Geom2::Spline { pts, control: false, degree: 3 }, ends_lost))
     }
 }
@@ -834,5 +826,83 @@ mod text_angle_tests {
         let entity = |kind: &str, angle: f64| Ent { kind: kind.into(), f: vec![(50, angle)], s: Vec::new() };
         assert!((text_angle_deg(&entity("MTEXT", std::f64::consts::FRAC_PI_2)) - 90.0).abs() < 1e-9);
         assert_eq!(text_angle_deg(&entity("TEXT", 90.0)), 90.0);
+    }
+}
+
+#[cfg(test)]
+mod stretched_arc_tests {
+    use super::*;
+
+    const LAST: usize = STRETCHED_PIECES as usize;
+
+    /// An ARC of radius 1 about 0 in an INSERT of scales `x` and 1.
+    fn arc(degrees: [f64; 2], x: f64, reversed: bool) -> ArcPlace {
+        ArcPlace { centre: Vec2::ZERO, inserts: Affine::insert(Vec2::ZERO, Vec2::ZERO, x, 1.0, 0.0), radius: 1.0, reversed, degrees }
+    }
+
+    fn points(arc: &ArcPlace) -> Vec<Vec2> {
+        match arc.stretched() {
+            Ok((Geom2::Spline { pts, .. }, false)) if pts.len() == LAST + 1 => pts,
+            other => panic!("{:?}: {other:?}", arc.degrees),
+        }
+    }
+
+    /// 2^60 degrees is 136 and some whole turns, and an f64's step there is 256 degrees: the arc to 226 has the
+    /// points of the one from 136, to the last digit, and so has any other a whole number of turns away.
+    #[test]
+    fn a_stretched_arc_is_the_same_whole_turns_on() {
+        let near = [136.0, 226.0];
+        let turns = |n: i32| 360.0 * f64::from(n);
+        for far in [[(1u64 << 60) as f64, 226.0], [136.0, 226.0 - 360.0], [136.0 + turns(1 << 20), 226.0 - turns(1 << 22)], [136.0 - turns(3), 226.0]]
+        {
+            for (x, reversed) in [(2.0, false), (-2.0, false), (2.0, true), (-2.0, true)] {
+                let (arc, plain) = (arc(far, x, reversed), arc(near, x, reversed));
+                assert_eq!(points(&arc), points(&plain), "{far:?}, {x}, {reversed}");
+                assert_eq!(arc.gap_radius(), plain.gap_radius(), "{far:?}, {x}, {reversed}");
+            }
+        }
+        let plain = points(&arc(near, 2.0, false));
+        for (i, p) in plain.iter().enumerate() {
+            let (sin, cos) = (136.0 + 90.0 * i as f64 / LAST as f64).to_radians().det_sin_cos();
+            assert!((*p - Vec2::new(2.0 * cos, sin)).len() < 1e-14, "{i}: {p:?}");
+        }
+        // The gap's middle is at 1 degree, and runs square to it.
+        let (sin, cos) = 1f64.to_radians().det_sin_cos();
+        assert!((arc(near, 2.0, false).gap_radius() - Vec2::new(-2.0 * sin, cos).len()).abs() < 1e-15);
+        // Mirrored by the INSERT it runs on in its own order; with its Z axis down it is turned about.
+        let mirrored: Vec<Vec2> = plain.iter().map(|p| Vec2::new(-p.x, p.y)).collect();
+        assert_eq!(points(&arc(near, -2.0, false)), mirrored);
+        assert_eq!(points(&arc(near, 2.0, true)), mirrored.into_iter().rev().collect::<Vec<_>>());
+    }
+
+    /// An arc that leaves less than an f64's step at 360 degrees out of its turn goes all the way round,
+    /// and its ends stay as near each other as they are written.
+    #[test]
+    fn a_stretched_arc_a_hair_short_of_its_turn_goes_round() {
+        for degrees in [[-5e-14, 359.999_999_999_999_94], [1e-14, 360.0], [1e-14, 720.0]] {
+            for (x, reversed) in [(2.0, false), (-2.0, false), (2.0, true)] {
+                let pts = points(&arc(degrees, x, reversed));
+                let side = if reversed { -x } else { x };
+                assert!((pts[LAST / 2] - Vec2::new(-side, 0.0)).len() < 1e-14, "{degrees:?}, {x}: {:?}", pts[LAST / 2]);
+                let quarters = [pts[LAST / 4], pts[3 * LAST / 4]].map(|p| p.y);
+                let up = if reversed { -1.0 } else { 1.0 };
+                assert!((quarters[0] - up).abs() < 1e-14 && (quarters[1] + up).abs() < 1e-14, "{degrees:?}, {x}: {quarters:?}");
+                assert!((pts[0] - pts[LAST]).len() < 1e-14, "{degrees:?}, {x}");
+            }
+        }
+    }
+
+    /// The same from a file. A flat import reads no angle of 1e12 or more: this one is 7.7e11.
+    #[test]
+    fn a_file_with_an_angle_many_turns_on_draws_its_stretched_arc() {
+        let from = 136.0 + 360.0 * f64::from(i32::MAX);
+        let text = format!(
+            "0~SECTION~2~BLOCKS~0~BLOCK~2~B~10~0~20~0~0~ARC~10~0~20~0~40~1~50~{from}~51~226~0~ENDBLK~0~ENDSEC~0~SECTION~2~ENTITIES~\
+             0~INSERT~2~B~10~0~20~0~41~2~42~1~0~ENDSEC~0~EOF~"
+        );
+        let read = read_dxf_file_with_profile(&text.replace('~', "\n"), DxfReadProfile::SketchImport).unwrap();
+        let geometry = read.sketch_geometry().unwrap();
+        let [Geom2::Spline { pts, .. }] = geometry.as_slice() else { panic!("{geometry:?}") };
+        assert_eq!(pts, &points(&arc([136.0, 226.0], 2.0, false)));
     }
 }

@@ -206,7 +206,9 @@ pub mod import {
 /// and the drawing's placement (`scx_dxf`'s `space`, `scx_planar::wire3d`).
 pub mod wire {
     use scx_dxf::ArcPieces;
+    use scx_num::eft::two_sum;
     use scx_num::extent3d::Extent3d;
+    use scx_num::fmath;
     use scx_num::frame::Frame;
     use scx_num::vector2d::{Point2, Vec2};
     use scx_num::vector3d::Point3;
@@ -245,6 +247,49 @@ pub mod wire {
         pub closed_gap: Option<f64>,
         /// Its ends, apart in the file, are one point to a sketch at this distance from the origin.
         pub ends_lost: bool,
+    }
+
+    /// How an ARC runs by its two angles (degrees), as scx's reader has it: each angle is a direction,
+    /// brought within a turn by itself, exactly, so whole turns more or less change nothing. Whether
+    /// angles written alike make a whole turn or no arc is not told here: [`ObjectFrame::arc`] tells.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Turn {
+        /// Where it starts and ends, each within a turn of 0.
+        pub from: f64,
+        pub to: f64,
+        /// How far it runs counter-clockwise, above 0; 360 for two angles in one direction.
+        pub sweep: f64,
+        /// How far on it is from its end to its start. `sweep` has not the digits for a small one.
+        pub left_out: f64,
+    }
+
+    impl Turn {
+        #[must_use]
+        pub fn of([from, to]: [f64; 2]) -> Self {
+            let (from, to) = (from % 360.0, to % 360.0);
+            // `apart + rest` is the difference exactly, and stays so as whole turns are taken off
+            // `apart`, which is within half a turn of them: it is rounded once.
+            let (apart, rest) = two_sum(to, -from);
+            let past = (apart - 360.0 * (apart / 360.0).round()) + rest;
+            let (sweep, left_out) = if past > 0.0 { (past, 360.0 - past) } else { (360.0 + past, -past) };
+            Self { from, to, sweep, left_out }
+        }
+
+        /// The direction `on` degrees on from where it starts.
+        #[must_use]
+        pub fn at(&self, on: f64) -> solidcraft_values::Vec2 {
+            // What the sum rounds off turns the direction by its first order.
+            let (degrees, rest) = two_sum(self.from, on);
+            let ((sin, cos), rest) = (fmath::sincosd(degrees), rest.to_radians());
+            solidcraft_values::Vec2::new(cos - sin * rest, sin + cos * rest)
+        }
+
+        /// The direction it ends in, from its own angle.
+        #[must_use]
+        pub fn end(&self) -> solidcraft_values::Vec2 {
+            let (sin, cos) = fmath::sincosd(self.to);
+            solidcraft_values::Vec2::new(cos, sin)
+        }
     }
 
     /// The object coordinate system an entity is drawn in.
