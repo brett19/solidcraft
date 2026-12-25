@@ -553,6 +553,46 @@ fn a_branch_starting_past_j_keeps_its_holes_on_its_body() {
     assert!(holes(&far, &o.plate, &HOLES).unwrap().iter().all(|h| h.member == 0));
 }
 
+/// From `p` to the nearest point of a line or an arc, worked out here: what lays the holes out
+/// (scx, through `Plate`) is not asked.
+fn distance_to(seg: &Seg2, p: Point2) -> f64 {
+    match *seg {
+        Seg2::Line { a, b } => {
+            let along = b - a;
+            let t = (p - a).dot(along) / along.dot(along);
+            p.distance(a + along * t.clamp(0.0, 1.0))
+        }
+        Seg2::Arc { center, radius, start, sweep } => {
+            let out = p - center;
+            // How far round the arc's own way `p` lies from its start.
+            let on = (det::atan2(out.y, out.x) - start) * sweep.signum();
+            if on.rem_euclid(TAU) <= sweep.abs() { (out.len() - radius).abs() } else { p.distance(seg.start()).min(p.distance(seg.end())) }
+        }
+        _ => panic!("a plate's edge is lines and arcs: {seg:?}"),
+    }
+}
+
+#[test]
+fn the_tests_distance_to_a_line_and_an_arc() {
+    let p = |x, y| Point2::new(x, y);
+    let line = Seg2::Line { a: p(0.0, 0.0), b: p(10.0, 0.0) };
+    // A half circle over the x axis, each way round.
+    let half = |start, sweep| Seg2::Arc { center: p(0.0, 0.0), radius: 10.0, start, sweep };
+    let (left, right) = (half(0.0, PI), half(PI, -PI));
+    for (seg, at, want) in [
+        (&line, p(5.0, 3.0), 3.0),
+        (&line, p(13.0, 4.0), 5.0),
+        (&line, p(-3.0, -4.0), 5.0),
+        (&left, p(0.0, 14.0), 4.0),
+        (&left, p(3.0, 4.0), 5.0),
+        (&left, p(10.0, -5.0), 5.0),
+        (&right, p(0.0, 14.0), 4.0),
+        (&right, p(-10.0, -5.0), 5.0),
+    ] {
+        assert!((distance_to(seg, at) - want).abs() < 1e-12, "{seg:?} {at:?}: {}", distance_to(seg, at));
+    }
+}
+
 #[test]
 fn a_notch_between_two_samples_holds_no_hole() {
     // A 600 mm plate with a 0.3 mm notch from its top down across the chord's hole line, between
@@ -570,8 +610,8 @@ fn a_notch_between_two_samples_holds_no_hole() {
     // Every hole passes the containment and edge test (end_clear is 0), and none is in the notch.
     for h in &hs {
         assert!(!(a..=b).contains(&h.at.x), "{h:?} in the notch");
-        let room = solidcraft_kernel::frames::HoleRoom { edge: spec.edge, clear: 0.0, others: &[] };
-        assert_eq!(Plate::new(&boundary).unwrap().hole_fits(h.at, &room), Ok(true), "{h:?}");
+        let edge = boundary.segs.iter().map(|s| distance_to(s, h.at)).fold(f64::INFINITY, f64::min);
+        assert!(boundary.contains(h.at) && edge >= spec.edge - 1e-9, "{h:?}: {edge}");
     }
 }
 
