@@ -162,6 +162,27 @@ fn a_tube_coped_round_another_stands_off_by_its_gap() {
     }
 }
 
+/// Two linked rings, the tube of one through the hole of the other: every point of the second
+/// ring's spine is the first's major radius from the first's spine, so their nearest points form a
+/// whole circle. scx's certified search closes that only cell by cell, and spent the whole 240 s
+/// of a measurement on it. Past a measurement's budget ([`CERTIFY_WORK`]) the gap is the sampled
+/// walk's: the same number, on the exact faces.
+#[test]
+fn linked_rings_are_measured_within_a_measurements_budget() {
+    let ring = torus(v(0.0, 0.0, 0.0), 30.0, 8.0).unwrap();
+    for gap in [14.0, 0.1] {
+        let other = torus(v(0.0, 0.0, 0.0), 30.0, 22.0 - gap).unwrap();
+        let other = crate::transform(&other, v(30.0, 0.0, 0.0), v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), std::f64::consts::FRAC_PI_2).unwrap();
+        for (a, b) in [(&ring, &other), (&other, &ring)] {
+            let d = measured(a, b);
+            assert!((d.distance - gap).abs() < 1e-6, "gap {gap}: {d:?}");
+            assert!((d.from.dist(d.to) - d.distance).abs() < 1e-9, "gap {gap}: {d:?}");
+            assert!(d.on_faces, "gap {gap}: {d:?}");
+            assert_ne!(interiors_disjoint_measured(a, b), Some(false), "gap {gap}");
+        }
+    }
+}
+
 /// scx PF6864 (its `pin_in_hole` case): a pin of radius 3, chamfered 0.5, through a hole of
 /// radius 3 whose axis is `off` beside it, in a plate 20 x 20 x 5. Below the resolution (1e-5)
 /// they touch; past it they overlap. At the resolution itself scx can't tell the shared crescent
@@ -235,7 +256,7 @@ fn an_edge_distance_is_exact_to_the_coordinates_rounding_and_not_when_cut_short(
 #[test]
 fn a_losing_search_that_stopped_short_leaves_the_least_distance_unproved() {
     let searched = |distance: f64, exact: bool, at_least: f64| Searched {
-        nearest: BodyDistance { distance, from: Vec3::ZERO, to: v(distance, 0.0, 0.0), exact },
+        nearest: BodyDistance { distance, from: Vec3::ZERO, to: v(distance, 0.0, 0.0), exact, on_faces: true },
         at_least,
     };
     let done = searched(1.0, true, 1.0);
