@@ -65,6 +65,8 @@ web-time = { workspace = true }
 getrandom = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
+# Tests run in programs that don't know their scx; what they save holds for them all the same.
+solidcraft-kernel = { workspace = true, features = ["trust-unknown-scx"] }
 # CpuClock: a test that bounds how long work takes counts the thread's CPU time, which a busy
 # machine doesn't stretch.
 solidcraft-testkit = { workspace = true }

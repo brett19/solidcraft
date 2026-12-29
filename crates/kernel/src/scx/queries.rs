@@ -728,13 +728,32 @@ mod store {
         let scx = scx_record::encode(&b.body).map_err(|e| failed("store: scx_record", e))?;
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&scx);
+        if crate::scx_key() == "unknown" {
+            written().insert(digest(&out));
+        }
         Ok(StoredBody { version: version(), bytes: out })
+    }
+
+    /// The bodies this run stored, by their bytes, in a program that does not know its scx. The files
+    /// say only `unknown`, which another such program writes too, so this is how the run knows its own
+    /// again (a save reads back each body it wrote). Kept in memory alone.
+    fn written() -> std::sync::MutexGuard<'static, std::collections::HashSet<[u8; 32]>> {
+        static WRITTEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<[u8; 32]>>> = std::sync::LazyLock::new(Default::default);
+        WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn digest(bytes: &[u8]) -> [u8; 32] {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(bytes).into()
     }
 
     /// What this build wrote, and nothing else: a cache's body stands for this build's own result.
     pub(super) fn read(stored: &StoredBody) -> Result<ScxBody, BackendError> {
-        if stored.version != version() || !crate::stored_results_hold() {
+        if stored.version != version() {
             return Err(invalid(format!("a body stored by {}, not {}", stored.version, version())));
+        }
+        if crate::scx_key() == "unknown" && !written().contains(&digest(&stored.bytes)) {
+            return Err(invalid("a body stored by a build that does not know its scx"));
         }
         decode(stored)
     }
@@ -754,6 +773,28 @@ mod store {
         let doc = scx_brep::Document::default();
         let body = scx_record::decode(scx, &doc, scx_record::Limits::DEFAULT).map_err(|e| failed("restore: scx_record", e))?;
         Ok(ScxBody::hold(body))
+    }
+}
+
+#[cfg(test)]
+mod unknown_scx_tests {
+    use super::*;
+
+    /// Two programs that don't know their scx write the same word, so a cache's body is taken by it only
+    /// where this very run stored it. A design's own body is read either way.
+    #[test]
+    fn a_body_another_run_stored_on_an_unknown_scx_is_no_caches() {
+        assert_eq!(crate::scx_key(), "unknown");
+        assert!(store::version().contains(" unknown reader "), "{}", store::version());
+        let body = |x: f64| crate::box_solid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::new(x, 10., 10.)).unwrap();
+        let own = store::write(body(7.25).scx_held().unwrap()).unwrap();
+        assert!(store::read(&own).is_ok());
+        // As another run left it: the same header, on a body this run never stored.
+        let mut bytes = own.bytes[..8].to_vec();
+        bytes.extend(scx_record::encode(&body(7.75).scx_held().unwrap().body).unwrap());
+        let other = StoredBody { version: own.version, bytes };
+        assert!(store::read(&other).is_err());
+        assert!(store::read_saved(&other).is_ok());
     }
 }
 

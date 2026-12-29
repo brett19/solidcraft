@@ -176,3 +176,46 @@ fn a_design_saved_under_another_scx_key_is_rebuilt_and_agrees() {
         assert!(s.doc.features.len() == 2 && (volume(&mut s) - want).abs() < 1e-6, "{file}: {}", volume(&mut s));
     }
 }
+
+/// Run by [`a_program_that_does_not_know_its_scx_saves_a_design_the_same_every_time`] in a process of its
+/// own: saves the bored block, one copy with its history and one without, in the folder it is given.
+#[test]
+fn save_as_a_program_that_does_not_know_its_scx() {
+    let Some(dir) = std::env::var_os("SOLIDCRAFT_UNKNOWN_SCX_DIR") else { return };
+    // As a program built without git records its commit; it records no scx key at all.
+    solidcraft_io::set_source_commit("unknown");
+    let dir = std::path::PathBuf::from(dir);
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 20, "height": 30, "body_name": "Block"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 2, "height": 32, "base": [5, 10, -1], "operation": "cut"}));
+    run(&mut s, "file.save_as", json!({"path": dir.join("bored.sc")}));
+    run(&mut s, "body.remove_history", json!({"body": "Block"}));
+    run(&mut s, "file.save_as", json!({"path": dir.join("without-history.sc")}));
+}
+
+/// A program that does not know its scx writes the word `unknown`, nothing of its own run: two runs of it
+/// save the same design as the same bytes, the saved model and the frozen body included.
+#[test]
+fn a_program_that_does_not_know_its_scx_saves_a_design_the_same_every_time() {
+    let saved = || {
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::saved_on_another_scx::save_as_a_program_that_does_not_know_its_scx", "--test-threads=1"])
+            .env("SOLIDCRAFT_UNKNOWN_SCX_DIR", dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        ["bored.sc", "without-history.sc"].map(|f| {
+            use std::io::Read as _;
+            let path = dir.path().join(f);
+            let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut model = String::new();
+            archive.by_name("cache/model.json").unwrap().read_to_string(&mut model).unwrap();
+            assert!(model.contains("+unknown-reader-"), "{f}: {model}");
+            std::fs::read(&path).unwrap()
+        })
+    };
+    let (one, two) = (saved(), saved());
+    assert!(one[0] == two[0], "a design with its history");
+    assert!(one[1] == two[1], "a body without its history");
+}

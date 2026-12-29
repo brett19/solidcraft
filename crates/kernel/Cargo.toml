@@ -100,3 +100,5 @@ required-features = ["backend-occt"]
 # (docs/kernel-support.md). Parked: the adapter is not ported to HeldKernel yet, so this builds nothing.
 # Off by default; no build we ship, no release and no CI job turns it on.
 backend-occt = ["dep:occt-capi"]
+# Tests only: a result stored by a build that does not know its scx holds for one that does not either.
+trust-unknown-scx = []

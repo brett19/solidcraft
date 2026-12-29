@@ -974,8 +974,7 @@ fn standing(manifest: &Value, document: &[u8]) -> Option<CacheStanding> {
     if !(is("format", &format) && is("producer", PRODUCER) && (own || before_scx) && is("document", &digest(document))) {
         return None;
     }
-    let ours =
-        own && is("evaluation", &evaluation()) && source_trusted(crate::evaluation_source(), cfg!(any(test, feature = "trust-unknown-source")));
+    let ours = own && is("evaluation", &evaluation()) && this_build_trusted();
     Some(if ours { CacheStanding::Current } else { CacheStanding::Stale })
 }
 
@@ -1118,7 +1117,7 @@ thread_local! {
 /// build trusts no cache (its source could not be hashed) or its kernel keeps none.
 pub fn import_store_identity() -> Option<String> {
     let kernel = solidcraft_kernel::persistent_cache_backend()?;
-    if !source_trusted(crate::evaluation_source(), cfg!(any(test, feature = "trust-unknown-source"))) {
+    if !this_build_trusted() {
         return None;
     }
     Some(json!([FORMAT, PRODUCER, kernel, evaluation()]).to_string())
@@ -1157,7 +1156,13 @@ pub(super) fn manifest_matches_import_build(reader: impl std::io::Read) -> Optio
     )
 }
 
-/// A build whose evaluation source could not be hashed (`"unknown"`) never trusts a cache,
+/// Whether this build trusts a cache at all: it knows its own source and its scx ([`source_trusted`]).
+fn this_build_trusted() -> bool {
+    let in_tests = cfg!(any(test, feature = "trust-unknown-source"));
+    source_trusted(crate::evaluation_source(), in_tests) && source_trusted(solidcraft_kernel::scx_key(), in_tests)
+}
+
+/// A build whose evaluation source could not be hashed (`"unknown"`), or whose scx, never trusts a cache,
 /// unless `in_tests` (the `trust-unknown-source` feature is only enabled by dev-dependencies).
 pub(super) fn source_trusted(source: &str, in_tests: bool) -> bool {
     source != "unknown" || in_tests

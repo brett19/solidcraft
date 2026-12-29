@@ -1846,32 +1846,14 @@ pub fn scx_key() -> &'static str {
     SCX_KEY.get().copied().unwrap_or("unknown")
 }
 
-/// [`scx_key`] as a stored result names it. An unknown scx is not the same as another unknown one:
-/// it gets digits of this run's own, so only this run takes back what it stored.
-pub(crate) fn stored_scx_key() -> String {
-    static RUN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        use std::hash::BuildHasher as _;
-        let part = || std::collections::hash_map::RandomState::new().hash_one(0_u8);
-        format!("unknown {:016x}{:016x}", part(), part())
-    });
-    match scx_key() {
-        "unknown" => RUN.clone(),
-        key => key.to_string(),
-    }
-}
-
-/// Whether a result stored under [`stored_scx_key`]'s name can be this build's. The browser gives no
-/// digits of a run's own (its hasher's are fixed), so there an unknown scx takes nothing back.
-pub(crate) fn stored_results_hold() -> bool {
-    !cfg!(target_arch = "wasm32") || scx_key() != "unknown"
-}
-
-/// What a stored result of this build's kernel is keyed by: [`stored_scx_key`], and the digest of the
+/// What a stored result of this build's kernel is keyed by: [`scx_key`], and the digest of the
 /// reader of bodies saved before scx ([`solidcraft_solidcore_compat::SOURCE`]), which is not scx's
-/// source and can make another body of an old record while scx stays the same.
+/// source and can make another body of an old record while scx stays the same. An `unknown` scx is
+/// written as that word, so a design saves the same every time; whoever reads it takes no result by
+/// it ([`result_versions::from_tag`]), nor a body this run did not store itself.
 #[must_use]
 pub fn results_key() -> String {
-    results_key_of(&stored_scx_key(), solidcraft_solidcore_compat::SOURCE)
+    results_key_of(scx_key(), solidcraft_solidcore_compat::SOURCE)
 }
 
 /// [`results_key`] of the scx key and the reader given.

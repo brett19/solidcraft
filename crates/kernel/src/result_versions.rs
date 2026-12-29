@@ -7,8 +7,8 @@
 //! ([`crate::scx_key`]), the first eight hex digits of its digest, mixed with those of the digest of
 //! the reader of bodies saved before scx (`solidcraft_solidcore_compat::SOURCE`): another scx or
 //! another reader gives every family another number, so a saved result holds only from a build of
-//! the same scx and the same reader. A program that does not know its scx has numbers of its own for
-//! each run, so it takes no other run's results. The adapter does
+//! the same scx and the same reader. A program that does not know its scx takes no result by them
+//! ([`from_tag`]). The adapter does
 //! not mark which families each operation belongs to, so every feature counts as using every
 //! family ([`take_used`]): never a result kept from a build that may make another, at the cost of
 //! replaying a feature that used no kernel operation when scx changes.
@@ -68,7 +68,7 @@ impl Family {
 /// This build's number for `family`: [`number`] of the scx key and the reader's digest.
 #[must_use]
 pub fn version(_family: Family) -> u32 {
-    number(&crate::stored_scx_key(), solidcraft_solidcore_compat::SOURCE)
+    number(crate::scx_key(), solidcraft_solidcore_compat::SOURCE)
 }
 
 /// The first eight hex digits of `scx_key`'s digest and of `reader`, combined bit by bit (exclusive or), so
@@ -134,13 +134,20 @@ pub fn tag(used: Used) -> Vec<(&'static str, u32)> {
 }
 
 /// The families a saved tag names, when every number in it is this build's: a result this build
-/// makes the same. `None` when a family is not this build's number or not known to it.
+/// makes the same. `None` when a family is not this build's number or not known to it, or when this
+/// build does not know its scx: another such build has the same numbers. (Tests, which know none, turn
+/// on `trust-unknown-scx` through their dev-dependencies.)
 #[must_use]
 pub fn from_tag<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>) -> Option<Used> {
+    held_by(tag, crate::scx_key() != "unknown" || cfg!(any(test, feature = "trust-unknown-scx")))
+}
+
+/// [`from_tag`], where the numbers say something (`known`) or not.
+fn held_by<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>, known: bool) -> Option<Used> {
     let mut used = Used::default();
     for (name, number) in tag {
         let family = Family::named(name)?;
-        if !crate::stored_results_hold() || u64::from(version(family)) != number {
+        if !known || u64::from(version(family)) != number {
             return None;
         }
         used = used.with(family);
@@ -167,25 +174,23 @@ mod tests {
     /// another body of an old design, so its saved results are not this build's.
     #[test]
     fn a_tag_of_a_build_with_another_reader_does_not_hold() {
-        let (key, reader) = (crate::stored_scx_key(), solidcraft_solidcore_compat::SOURCE);
-        assert_eq!((reader.len(), number(&key, reader)), (32, version(Family::Make)));
+        let (key, reader) = (crate::scx_key(), solidcraft_solidcore_compat::SOURCE);
+        assert_eq!((reader.len(), number(key, reader)), (32, version(Family::Make)));
         let other = format!("{:08x}{}", u32::from_str_radix(&reader[..8], 16).unwrap() ^ 1, &reader[8..]);
-        assert_eq!(from_tag([("make", u64::from(number(&key, &other)))]), None);
-        assert_ne!(crate::results_key(), crate::results_key_of(&crate::stored_scx_key(), &other));
+        assert_eq!(from_tag([("make", u64::from(number(key, &other)))]), None);
+        assert_ne!(crate::results_key(), crate::results_key_of(crate::scx_key(), &other));
     }
 
-    /// Another scx gives every family another number. Here no program recorded one, so the key is
-    /// this run's own: never the plain `unknown` another build's results could be stored under.
+    /// Another scx gives every family another number. An unknown one is the same word for every build
+    /// that has it, so there a tag says nothing.
     #[test]
-    fn another_scx_or_an_unknown_one_gives_other_numbers() {
+    fn another_scx_gives_other_numbers_and_an_unknown_one_holds_nothing() {
         let reader = solidcraft_solidcore_compat::SOURCE;
         let of = |digest: &str| number(&format!("0.1.0 {digest}"), reader);
         assert_ne!(of(&"1".repeat(32)), of(&"2".repeat(32)));
         assert_eq!(crate::scx_key(), "unknown");
-        let run = crate::stored_scx_key();
-        let digits = run.strip_prefix("unknown ").unwrap();
-        assert!(digits.len() == 32 && digits.bytes().all(|b| b.is_ascii_hexdigit()), "{run}");
-        assert_eq!(run, crate::stored_scx_key(), "one key for the whole run");
-        assert_ne!(version(Family::Make), number("unknown", reader), "another unknown scx's results are not this build's");
+        let saved: Vec<(&str, u64)> = tag(take_used()).into_iter().map(|(f, v)| (f, u64::from(v))).collect();
+        assert_eq!(held_by(saved.iter().copied(), true), Some(take_used()));
+        assert_eq!(held_by(saved.iter().copied(), false), None);
     }
 }
