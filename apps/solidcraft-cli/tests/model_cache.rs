@@ -470,3 +470,38 @@ fn a_design_saved_before_names_were_pinned_opens_pinned_and_unchanged() {
     }
     let _ = std::fs::remove_file(&path);
 }
+
+/// A body without its history is the design's only record of its shape, so a program that knows its scx
+/// opens one frozen under another key (round 51.1's, and SolidCraft 0.76.0's on solidcore, which had
+/// none), and a save keeps the record's bytes (behaviour decision 244). A 10 x 20 x 30 block with a
+/// hole of radius 2 through it: 6000 - 120 pi.
+#[test]
+fn a_body_without_history_frozen_under_another_scx_key_opens_and_keeps_its_bytes() {
+    let records = |path: &Path| -> Vec<(String, Vec<u8>)> {
+        use std::io::Read as _;
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let names: Vec<String> = archive.file_names().filter(|n| n.ends_with(".records")).map(str::to_string).collect();
+        let mut out = Vec::new();
+        for name in names {
+            let mut bytes = Vec::new();
+            archive.by_name(&name).unwrap().read_to_end(&mut bytes).unwrap();
+            out.push((name, bytes));
+        }
+        out
+    };
+    let want = 6000.0 - 120.0 * std::f64::consts::PI;
+    for (i, file) in ["block-without-history-round-51.1.sc", "block-without-history-0.76.0-solidcore.sc"].into_iter().enumerate() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/src/tests/fixtures").join(file);
+        let kept = records(&path);
+        assert_eq!(kept.len(), 1, "{file}");
+        let mut s = open(&path);
+        assert_ne!(solidcraft_engine::kernel::scx_key(), "unknown");
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{file}");
+        let volume = solidcraft_engine::kernel::measure(&s.model.state().bodies[0].body).unwrap().volume;
+        assert!((volume - want).abs() < 1e-6, "{file}: {volume} for {want}");
+        let again = temp(&format!("without-history-{i}"));
+        s.execute("file.save_as", &json!({"path": again.to_string_lossy()})).unwrap();
+        assert_eq!(records(&again), kept, "{file}: the shape's bytes are kept");
+        let _ = std::fs::remove_file(&again);
+    }
+}

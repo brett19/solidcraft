@@ -487,7 +487,7 @@ mod tests {
         equal(&body, &read.body);
         assert!(decode_saved_body(&stored_by("another kernel 1")).is_err());
         // The same scx with another reader of bodies saved before scx: that body may have come from it.
-        let other_reader = crate::results_key_of(&crate::scx_epoch(), &"0".repeat(32));
+        let other_reader = crate::results_key_of(&crate::stored_scx_key(), &"0".repeat(32));
         let other = stored_by(&format!("scx {} {other_reader}", env!("CARGO_PKG_VERSION")));
         assert!(decode_native_body(&other).is_err());
         assert!(decode_saved_body(&other).unwrap().same_faces);

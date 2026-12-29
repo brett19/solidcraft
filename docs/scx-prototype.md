@@ -145,5 +145,24 @@ one agent per family; their reports are summarised there.
     object.
   - `named_primitive` and the primitive naming in `smlib_sweeps` were gated to the OCCT build;
     they now serve any registered kernel.
-- **Dependencies:** scx is a path dependency on a sibling checkout (`../scx`). A git dependency
-  pinned to a commit would let others build the branch.
+- **Dependencies:** the scx crates come from crates.io, all pinned to one exact version in the root
+  `Cargo.toml`. The old record reader is a crate of our own (`crates/solidcore-compat`).
+
+## Building on another scx
+
+To move to a newly published scx, change the version of every `scx-*` line in the root `Cargo.toml` and
+run `cargo metadata --format-version 1 > /dev/null` to bring `Cargo.lock` along.
+
+To try an scx change before it is published:
+
+1. Check scx out anywhere, for example at `../scx`, on the commit wanted.
+2. `cargo xtask scx-patch ../scx` writes one `[patch.crates-io]` block for every scx crate the build
+   needs, sets the pinned version to the checkout's, and updates `Cargo.lock`. Cargo leaves a patch out
+   with only a warning when the versions don't fit; the command then fails and puts both files back,
+   and `cargo xtask layers` fails too.
+3. Build and test. Saved results are keyed by the content of the checkout, so an edit in it evaluates
+   designs again.
+4. `cargo xtask scx-patch --off` before merging: a branch with the block builds only beside that checkout.
+
+`cargo xtask layers` checks our list of scx's base crates against scx's `layers.txt` only while such a
+checkout is patched in: the published packages don't have the file, and the command says so.

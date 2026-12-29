@@ -815,8 +815,7 @@ fn run_coverage(o: &Options, dir: &Path) -> Result<String, String> {
 pub const CASES_LIST: &str = "tests/kernel-cases/CASES";
 
 /// Where a new kernel case goes instead, for the check's failure message.
-const NEW_CASES_GO: &str = "tests/kernel-cases/ takes no new cases. A kernel case goes to scx (brett19/scx, \
-checked out beside this repository as ../scx), as a test of the scx crate it exercises with its own right answer: \
+const NEW_CASES_GO: &str = "tests/kernel-cases/ takes no new cases. A kernel case goes to scx (https://github.com/tangency-labs/scx), as a test of the scx crate it exercises with its own right answer: \
 draft it here as a recipe if that helps, export its kernel operations with \
 `cargo xtask kernel-cases --area <area> --export DIR` to hand them over, then delete the draft. A case about a command, the UI or a product rule is a test in its area's existing test file \
 here (CONTRIBUTING.md, \"Tests\").";

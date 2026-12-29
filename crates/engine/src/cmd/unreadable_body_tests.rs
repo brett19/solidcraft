@@ -200,7 +200,7 @@ fn a_frozen_record_says_which_scx_wrote_it() {
         let value: Value = serde_json::from_slice(kept.values().next().unwrap()).unwrap();
         value["bodies"][0]["frozen"]["scx"].clone()
     };
-    assert_eq!(by(&path), json!(solidcraft_kernel::scx_epoch()));
+    assert_eq!(by(&path), json!(solidcraft_kernel::scx_key()));
 
     // Another build's name, on a record this build reads.
     rewrite_record(&path, |value| value["bodies"][0]["frozen"]["scx"] = json!("scx-record 23 epoch 0a1b"));

@@ -1483,7 +1483,7 @@ Each entry says:
 - **Bodies without history (Remove History):** their shape is the design's own record and opened before too. Only the needless message is gone.
 - **Linked components:** a rebuild that came out differently was said on the first open and not on the next, because the first open kept its rebuild for a quicker second open. A rebuild of which the open said something is no longer kept.
 - **Decided:** the coordinator, 2026-12-25.
-- **Tests:** engine `saved_on_another_scx` (files of rounds 41 and 42), kernel `a_history_saved_while_poles_were_edges_keeps_each_edges_own_entry`, `a_linked_body_that_came_out_differently_is_said_on_every_open`, kernel `a_body_another_scx_stored_is_read_as_a_designs_own_and_never_as_a_caches`, io `the_scx_epoch_keys_the_cache`.
+- **Tests:** engine `saved_on_another_scx` (files of rounds 41 and 42), kernel `a_history_saved_while_poles_were_edges_keeps_each_edges_own_entry`, `a_linked_body_that_came_out_differently_is_said_on_every_open`, kernel `a_body_another_scx_stored_is_read_as_a_designs_own_and_never_as_a_caches`, io `the_scx_key_keys_the_cache`.
 - **Status:** in the port.
 
 ### 175. Every warning the kernel gives of a result is said on the feature
@@ -1931,3 +1931,12 @@ these ends only, where Run on was refused.
 - **Picks on such a saved blend:** a face or an edge picked on the single face is now the side, or the side's edge, at the place it was picked. Where that place lies on two sides (a corner) or on none, the feature that uses the pick says that it is lost; it never goes to another side. The sides have names of their own (`F3:strip:2of4`), so the old face's number means none of them.
 - **Decided:** this port, 2026-12-29 (APP-136).
 - **Tests:** kernel `a_blend_between_two_outlines_turns_their_corners_and_sews`, `a_corner_no_direction_leads_on_from_is_refused_at_its_place`; engine `a_stitched_blend_between_two_outlines_is_one_solid_at_every_order`, `a_one_face_blend_round_corners_saved_by_0_75_0_opens_as_saved_and_its_picks_hold`, `a_pick_on_a_one_face_blend_finds_the_side_at_its_place_or_nothing`.
+
+### 244. What was computed on another scx is told by the scx crates' checksums (APP-133)
+- **Before (the port):** scx came from a checkout beside SolidCraft, and stored results were keyed by a digest scx kept of its own source (`scx-epoch`). That crate is not published.
+- **Now:** scx comes from crates.io. Stored results are keyed by the version and checksum of every scx crate in `Cargo.lock`; for a crate patched in from a checkout, by the content of its folder; for one from git, by its commit. The reader of bodies saved before scx is keyed beside it, by its own source, as before.
+- **Not known:** where any of that can't be read, the build says so and takes no other build's stored results.
+- **Once, after the change:** a design's saved model and the kept imports were keyed the old way, so each design is evaluated again on its next open and then held against its saved shapes as decision 174 says.
+- **Only caches:** a body without its history (Remove History) opens whichever scx it was frozen on, and its bytes are kept on every save. The name of the scx beside it only explains a refusal (decision 123).
+- **Decided:** Brett, 2026-12-28 (scx-epoch is not published; the key comes from `Cargo.lock`).
+- **Tests:** `scx_key` in `apps/solidcraft-cli/src/evaluation_source_tests.rs`; kernel `another_scx_or_an_unknown_one_gives_other_numbers`; engine `a_body_without_history_opens_and_keeps_its_bytes_whichever_scx_key_it_was_frozen_under`, `a_design_saved_under_another_scx_key_is_rebuilt_and_agrees`; xtask `scx_crates`.

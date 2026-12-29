@@ -712,7 +712,7 @@ pub(crate) fn prove(b: &ScxBody, faces: Option<&[u64]>) -> Option<Result<Vec<(u6
 }
 
 /// The model cache's form of an scx body: scx's own record (`scx_record`) under a header that
-/// names [`crate::results_key`] (the record format, the results epoch and the reader of bodies
+/// names [`crate::results_key`] (which scx the build has and the reader of bodies
 /// saved before scx). To a cache any other key is a miss, and the design replays; a saved design's
 /// own body is read whichever build wrote it ([`store::read_saved`]). scx's ids, and so SolidCraft's indices, come back as they were.
 mod store {
@@ -733,7 +733,7 @@ mod store {
 
     /// What this build wrote, and nothing else: a cache's body stands for this build's own result.
     pub(super) fn read(stored: &StoredBody) -> Result<ScxBody, BackendError> {
-        if stored.version != version() {
+        if stored.version != version() || !crate::stored_results_hold() {
             return Err(invalid(format!("a body stored by {}, not {}", stored.version, version())));
         }
         decode(stored)

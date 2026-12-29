@@ -38,8 +38,8 @@ Where the two differ, the issue is right. This file adds the rules we work by. D
 - `scx-cadir-model` is agreed for crates.io, owned by tangency-labs. crates.io for the other 48 crates is
   proposed on #42580 and not agreed yet. The 14-day wait of `docs/dependencies.md` applies to no scx
   crate that tangency-labs owns (the maintainers, 12-28, #42580).
-- The model cache is keyed on scx's results digest (`scx_epoch`), so a packed release must give the
-  digest of a git checkout of the same commit.
+- The model cache is keyed by which scx a build has: the versions and checksums in `Cargo.lock`, or the
+  content of a patched checkout (decision 244). `scx-epoch` is not used any more.
 
 ## Prototype builds
 

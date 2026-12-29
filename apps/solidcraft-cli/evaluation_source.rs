@@ -1,10 +1,9 @@
 //! What the model cache is keyed by. `SOLIDCRAFT_EVALUATION_SOURCE`: the digest of the source a
 //! design's model is computed from: the `doc` crate and every workspace crate it is built from,
 //! the patched dependencies, the locked versions of all others, the workspace's build settings
-//! and the cache's own reader. The scx kernel lives outside this repository (path dependencies at
-//! `../scx`), so its source is not hashed here: the cache identity carries scx's results epoch (`solidcraft_kernel::scx_epoch`), the
-//! digest scx keeps of its own kernel source (src/design/native_cache.rs). A cache is only the result of evaluating
-//! its design when that source computed it, and an update that changed none of it (only the
+//! and the cache's own reader. The scx kernel lives outside this repository, so it has a key of its
+//! own beside this one, `SOLIDCRAFT_SCX_KEY` ([`scx_key`]), which the cache identity carries too
+//! (src/design/native_cache.rs). A cache is only the result of evaluating its design when that source computed it, and an update that changed none of it (only the
 //! interface, the commands or the other file formats, or the version number) computes the same
 //! model. Without `.git` (Docker, Nix or a source archive), the same inputs are hashed from disk;
 //! `"unknown"` only when part of that source cannot be read, which never trusts a cache.
@@ -369,6 +368,90 @@ fn working_changes(root: &Path, digest: &mut Sha256) -> Option<()> {
     Some(())
 }
 
+/// The key of the scx this build is made with, `<version> <32 hex digits>`: a digest of every
+/// `scx-*` crate `Cargo.lock` names, sorted, each by what fixes its code: its version and checksum
+/// (from a registry), its commit (from git; the version says `+git`) or the content of its folder
+/// (under `[patch.crates-io]`; `+patched`). It names no path, time or machine. `Err` with the reason
+/// when any of that cannot be read: such a build's key is `"unknown"`, which no stored result matches.
+pub(crate) fn scx_key(root: &Path, watch: bool) -> Result<String, String> {
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).map(|t| t.replace("\r\n", "\n")).map_err(|e| format!("{file}: {e}"));
+    let (lock, manifest) = (read("Cargo.lock")?, read("Cargo.toml")?);
+    let (mut lines, mut versions, mut kinds) = (Vec::new(), Vec::new(), Vec::new());
+    // Each package's lines, up to the next table (`[[patch.unused]]` follows the last).
+    for block in lock.split("\n[[package]]\n").skip(1).map(|b| b.split("\n[").next().unwrap_or(b)) {
+        let field = |key: &str| block.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"'));
+        let Some(name) = field("name").filter(|n| n.starts_with("scx-")) else { continue };
+        let version = field("version").ok_or_else(|| format!("Cargo.lock: {name} has no version"))?;
+        let code = match field("source") {
+            Some(source) if source.starts_with("git+") => {
+                kinds.push("+git");
+                let commit = source.rsplit_once('#').map(|(_, c)| c).filter(|c| !c.is_empty());
+                format!("git {}", commit.ok_or_else(|| format!("Cargo.lock: {name} has no commit"))?)
+            }
+            Some(_) => format!("checksum {}", field("checksum").ok_or_else(|| format!("Cargo.lock: {name} has no checksum"))?),
+            None => {
+                kinds.push("+patched");
+                let folder = patched_folder(&manifest, name)
+                    .ok_or_else(|| format!("Cargo.toml: no `{name} = {{ path = \"...\" }}` under [patch.crates-io]"))?;
+                let digest = folder_digest(&root.join(&folder), watch).ok_or_else(|| format!("{name}: its folder {folder} cannot be read"))?;
+                format!("folder {digest}")
+            }
+        };
+        lines.push(format!("{name} {version} {code}\n"));
+        versions.push(version.to_string());
+    }
+    if lines.is_empty() {
+        return Err("Cargo.lock names no scx crate".into());
+    }
+    for list in [&mut lines, &mut versions] {
+        list.sort();
+        list.dedup();
+    }
+    kinds.sort_unstable();
+    kinds.dedup();
+    let mut digest = Sha256::new();
+    digest.update("scx-key-1\n");
+    lines.iter().for_each(|l| digest.update(l));
+    Ok(format!("{}{} {}", versions.join(","), kinds.concat(), &hex_digest(digest)[..32]))
+}
+
+/// The folder `[patch.crates-io]` in the workspace `Cargo.toml` gives for `name`, written on one
+/// line as `cargo xtask scx-patch` writes it.
+fn patched_folder(manifest: &str, name: &str) -> Option<String> {
+    let mut block = manifest.lines().skip_while(|l| l.trim() != "[patch.crates-io]").skip(1).take_while(|l| !l.starts_with('['));
+    let entry = block.find_map(|l| l.trim().strip_prefix(name)?.trim_start().strip_prefix('='))?;
+    let path = entry.split_once("path")?.1.trim_start().strip_prefix('=')?.trim_start().strip_prefix('"')?;
+    Some(path.split_once('"')?.0.to_string())
+}
+
+/// The digest of a patched crate's folder: every file but its tests' ([`DIRECTORY_OUTSIDE`]), named
+/// from the folder, and its workspace's manifest, whose settings its own takes.
+fn folder_digest(folder: &Path, watch: bool) -> Option<String> {
+    let mut digest = Sha256::new();
+    if !folder.join("Cargo.toml").is_file() {
+        return None;
+    }
+    if watch {
+        println!("cargo:rerun-if-changed={}", folder.display());
+    }
+    for (name, path) in sorted_dir(folder)? {
+        if !DIRECTORY_OUTSIDE.contains(&name.as_str()) && !skip_disk_name(&name, is_real_dir(&path)) {
+            hash_disk_path(folder, &path, &mut digest, false)?;
+        }
+    }
+    // By its real path: `..` in it would otherwise be walked as a folder of its own.
+    let real = std::fs::canonicalize(folder).ok()?;
+    let workspace = real.ancestors().skip(1).map(|d| d.join("Cargo.toml")).find(|m| m.is_file());
+    if let Some(manifest) = workspace {
+        if watch {
+            println!("cargo:rerun-if-changed={}", manifest.display());
+        }
+        digest.update("workspace\n");
+        hash_disk_path(manifest.parent()?, &manifest, &mut digest, false)?;
+    }
+    Some(hex_digest(digest))
+}
+
 fn hex_digest(digest: Sha256) -> String {
     digest.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -527,14 +610,23 @@ fn evaluation_inputs_present(root: &Path) -> bool {
         && ["Cargo.toml", "Cargo.lock", "vendor"].iter().all(|path| root.join(path).exists())
 }
 
-/// Stamps `SOLIDCRAFT_EVALUATION_SOURCE` and `SOLIDCRAFT_EVALUATION_CRATES` into the calling
+/// Stamps `SOLIDCRAFT_EVALUATION_SOURCE`, `SOLIDCRAFT_SCX_KEY` and `SOLIDCRAFT_EVALUATION_CRATES` into the calling
 /// program crate and registers `cargo:rerun-if-changed` on the watched modelling inputs.
 pub fn stamp() {
     let crate_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let root = crate_dir.join("../..");
     let has_git = root.join(".git").exists();
     let source = evaluation_source(&root).or_else(|| evaluation_source_from_disk(&root, true)).unwrap_or_else(|| "unknown".into());
+    // A build that can't say which scx it has trusts no cache at all.
+    let (source, scx) = match scx_key(&root, true) {
+        Ok(key) => (source, key),
+        Err(why) => {
+            println!("cargo:warning=this build reuses no saved result: which scx it is made with is not known ({why})");
+            ("unknown".to_string(), "unknown".to_string())
+        }
+    };
     println!("cargo:rustc-env=SOLIDCRAFT_EVALUATION_SOURCE={source}");
+    println!("cargo:rustc-env=SOLIDCRAFT_SCX_KEY={scx}");
     println!("cargo:rustc-env=SOLIDCRAFT_EVALUATION_CRATES={}", EVALUATION_CRATES.join(","));
     // An edit to what computes models restamps the digest: it carries uncommitted changes.
     if has_git {

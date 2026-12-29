@@ -410,8 +410,9 @@ follow the same rules with their own numbers, from 1, in `crates/doc/src/drawing
 ## Changing a kernel result
 
 A saved design keeps each feature's result, tagged with the number of every kernel family the
-feature used (make, boolean, blend, offset, split, exchange). Every family's number is scx's
-results epoch (`scx_epoch::EPOCH`; `crates/kernel/src/result_versions.rs`), so any change to scx
+feature used (make, boolean, blend, offset, split, exchange). Every family's number comes
+from which scx the build has (`crates/kernel/src/result_versions.rs`: a digest of its crates'
+checksums in `Cargo.lock`, or of a patched checkout's folders), so any other scx
 gives every family another number and there is nothing to raise by hand. A change to the adapter
 in `crates/kernel` that gives another result for the same input, with scx unchanged, changes the
 fingerprint of the features it affects (`fingerprint()` in `crates/doc/src/eval.rs`).

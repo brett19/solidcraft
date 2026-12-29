@@ -2006,6 +2006,7 @@ pub fn run() -> eframe::Result {
     // rebuilds only the programs.
     solidcraft_engine::io::set_source_commit(solidcraft_cli::COMMIT);
     solidcraft_engine::io::set_evaluation_source(solidcraft_cli::EVALUATION_SOURCE);
+    solidcraft_engine::kernel::set_scx_key(solidcraft_cli::SCX_KEY);
     solidcraft_ui_egui::help::set_build(solidcraft_cli::SHORT_COMMIT, solidcraft_cli::BUILD_DATE);
     // `solidcraft --gpu-probe <api>`: the graphics start-up test's child (`gpu_probe`). It runs
     // before anything else: no window, no crash handler, nothing written.

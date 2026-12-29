@@ -110,53 +110,54 @@ solidcraft-bookmarks = { path = "crates/bookmarks" }
 # solidcore subtree (solidcore/, the kernel SolidCraft used before scx) so its mirror builds on its
 # own (docs/design/kernel-layer.md §3, "The neutral crate"). The one crate of that tree still used.
 cad-values = { path = "solidcore/crates/cad-values" }
-# scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
-# Not pinned: the prototype tracks scx main.
-scx-num = { path = "../scx/crates/scx-num" }
-scx-algo = { path = "../scx/crates/scx-algo" }
-scx-cadir = { path = "../scx/crates/scx-cadir" }
-scx-cadir-model = { path = "../scx/crates/scx-cadir-model" }
-scx-deform = { path = "../scx/crates/scx-deform" }
-scx-drawing = { path = "../scx/crates/scx-drawing" }
-scx-dxf = { path = "../scx/crates/scx-dxf" }
-scx-frames = { path = "../scx/crates/scx-frames" }
-scx-hlr = { path = "../scx/crates/scx-hlr" }
-scx-iges = { path = "../scx/crates/scx-iges" }
-scx-interchange = { path = "../scx/crates/scx-interchange" }
-scx-p21 = { path = "../scx/crates/scx-p21" }
-scx-paths = { path = "../scx/crates/scx-paths" }
-scx-prismatic = { path = "../scx/crates/scx-prismatic" }
-scx-profile = { path = "../scx/crates/scx-profile" }
-scx-repair = { path = "../scx/crates/scx-repair" }
-scx-sheetmetal = { path = "../scx/crates/scx-sheetmetal" }
-scx-sketch = { path = "../scx/crates/scx-sketch" }
-scx-ssi = { path = "../scx/crates/scx-ssi" }
-scx-stitch = { path = "../scx/crates/scx-stitch" }
-scx-surfacing = { path = "../scx/crates/scx-surfacing" }
-scx-threads = { path = "../scx/crates/scx-threads" }
-scx-weld = { path = "../scx/crates/scx-weld" }
-scx-brep = { path = "../scx/crates/scx-brep" }
-scx-boolean = { path = "../scx/crates/scx-boolean" }
-scx-step = { path = "../scx/crates/scx-step" }
-scx-curve = { path = "../scx/crates/scx-curve" }
-scx-surface = { path = "../scx/crates/scx-surface" }
-scx-nurbs-surface = { path = "../scx/crates/scx-nurbs-surface" }
-scx-make = { path = "../scx/crates/scx-make" }
-scx-blend = { path = "../scx/crates/scx-blend" }
-scx-offset = { path = "../scx/crates/scx-offset" }
-scx-local = { path = "../scx/crates/scx-local" }
-scx-planar = { path = "../scx/crates/scx-planar" }
-scx-taper = { path = "../scx/crates/scx-taper" }
-scx-tess = { path = "../scx/crates/scx-tess" }
-scx-tess-model = { path = "../scx/crates/scx-tess-model" }
-scx-mass = { path = "../scx/crates/scx-mass" }
-scx-bodyq = { path = "../scx/crates/scx-bodyq" }
-scx-check = { path = "../scx/crates/scx-check" }
-scx-record = { path = "../scx/crates/scx-record" }
-scx-epoch = { path = "../scx/crates/scx-epoch" }
-scx-nurbs = { path = "../scx/crates/scx-nurbs" }
-scx-forms = { path = "../scx/crates/scx-forms" }
-scx-mesh = { path = "../scx/crates/scx-mesh" }
+# The kernel: scx, from crates.io. Each crate is held to one exact version, and every one to the same,
+# since stored results are keyed by them (apps/solidcraft-cli/evaluation_source.rs). To build on an
+# unpublished scx: `cargo xtask scx-patch <checkout>` (docs/scx-prototype.md, "Building on another scx").
+scx-num = "=0.1.0"
+scx-algo = "=0.1.0"
+scx-cadir = "=0.1.0"
+scx-cadir-model = "=0.1.0"
+scx-deform = "=0.1.0"
+scx-drawing = "=0.1.0"
+scx-dxf = "=0.1.0"
+scx-frames = "=0.1.0"
+scx-hlr = "=0.1.0"
+scx-iges = "=0.1.0"
+scx-interchange = "=0.1.0"
+scx-p21 = "=0.1.0"
+scx-paths = "=0.1.0"
+scx-prismatic = "=0.1.0"
+scx-profile = "=0.1.0"
+scx-repair = "=0.1.0"
+scx-sheetmetal = "=0.1.0"
+scx-sketch = "=0.1.0"
+scx-ssi = "=0.1.0"
+scx-stitch = "=0.1.0"
+scx-surfacing = "=0.1.0"
+scx-threads = "=0.1.0"
+scx-weld = "=0.1.0"
+scx-brep = "=0.1.0"
+scx-boolean = "=0.1.0"
+scx-step = "=0.1.0"
+scx-curve = "=0.1.0"
+scx-surface = "=0.1.0"
+scx-nurbs-surface = "=0.1.0"
+scx-make = "=0.1.0"
+scx-blend = "=0.1.0"
+scx-offset = "=0.1.0"
+scx-local = "=0.1.0"
+scx-planar = "=0.1.0"
+scx-taper = "=0.1.0"
+scx-tess = "=0.1.0"
+scx-tess-model = "=0.1.0"
+scx-mass = "=0.1.0"
+scx-bodyq = "=0.1.0"
+scx-check = "=0.1.0"
+scx-record = "=0.1.0"
+
+scx-nurbs = "=0.1.0"
+scx-forms = "=0.1.0"
+scx-mesh = "=0.1.0"
 # test tooling: a dev-dependency only (xtask/src/layers.rs)
 solidcraft-testkit = { path = "crates/testkit" }
 
@@ -492,8 +493,6 @@ opt-level = 3
 [profile.web-release.package.scx-deform]
 opt-level = 3
 [profile.web-release.package.scx-drawing]
-opt-level = 3
-[profile.web-release.package.scx-epoch]
 opt-level = 3
 [profile.web-release.package.scx-forms]
 opt-level = 3

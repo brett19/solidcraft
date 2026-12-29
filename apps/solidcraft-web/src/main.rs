@@ -2155,6 +2155,7 @@ fn main() {
     // library crates'.
     solidcraft_engine::io::set_source_commit(env!("SOLIDCRAFT_COMMIT"));
     solidcraft_engine::io::set_evaluation_source(env!("SOLIDCRAFT_EVALUATION_SOURCE"));
+    solidcraft_engine::kernel::set_scx_key(env!("SOLIDCRAFT_SCX_KEY"));
     solidcraft_ui_egui::help::set_build(env!("SOLIDCRAFT_SHORT_COMMIT"), env!("SOLIDCRAFT_BUILD_DATE"));
     // Each design's work runs with its own "Certify geometry" (tests and the rig, which never
     // ask, always certify).

@@ -1,6 +1,7 @@
 //! Designs saved by builds on an earlier scx (behaviour decision 174, APP-99): their saved bodies are read,
 //! whatever record format of scx's they are in, and held against the rebuild as those a release saved are.
-//! `scx-record-31` files were saved by the CLI of round 42, `scx-record-27` ones by round 41's.
+//! `scx-record-31` files were saved by the CLI of round 42, `scx-record-27` ones by round 41's, `round-51.1` ones by
+//! that round's (the last keyed by scx's own digest), `solidcore` ones by the release they name.
 
 use super::*;
 
@@ -123,5 +124,55 @@ fn a_step_that_builds_again_does_not_double_the_body_kept_for_it() {
         assert!(again.doc.features.len() == features && !again.is_dirty(), "{file}");
         run(&mut s, "timeline.use_rebuilt", json!({"bodies": [name]}));
         one(&s, rebuilt, "the rebuilt body used");
+    }
+}
+
+/// The `.records` files of the design at `path`: the shapes of its bodies without history, by name.
+fn records(path: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let names: Vec<String> = archive.file_names().filter(|n| n.ends_with(".records")).map(str::to_string).collect();
+    let mut read = |name: &str| {
+        let mut bytes = Vec::new();
+        archive.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    names.iter().map(|n| (n.clone(), read(n))).collect()
+}
+
+/// The key of a build's scx decides about caches alone (behaviour decision 244): a body without
+/// history is the design's only record of its shape, so it opens whatever key the build that froze it
+/// had, here with no key known, and saving the design again keeps its bytes. The same block with the
+/// hole, 6000 - 120 pi, frozen by round 51.1 (keyed by scx's own digest) and by SolidCraft 0.76.0 on
+/// solidcore (no scx at all).
+#[test]
+fn a_body_without_history_opens_and_keeps_its_bytes_whichever_scx_key_it_was_frozen_under() {
+    let want = 6000.0 - 120.0 * PI;
+    assert_eq!(solidcraft_kernel::scx_key(), "unknown", "no program recorded a key here");
+    for file in ["block-without-history-round-51.1.sc", "block-without-history-0.76.0-solidcore.sc"] {
+        let kept = records(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(file));
+        assert_eq!(kept.len(), 1, "{file}");
+        let (mut s, _) = opened(file);
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{file}");
+        assert!((volume(&mut s) - want).abs() < 1e-6, "{file}: {}", volume(&mut s));
+        run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [120, 0, 0], "body_name": "Late"}));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("again.sc");
+        run(&mut s, "file.save_as", json!({"path": path}));
+        assert_eq!(records(&path), kept, "{file}: the shape's bytes are kept");
+    }
+}
+
+/// The same block with its history: the model saved beside it is another build's, so it is never taken
+/// as this build's own, and what the design is rebuilt to is the shape it was saved with.
+#[test]
+fn a_design_saved_under_another_scx_key_is_rebuilt_and_agrees() {
+    let want = 6000.0 - 120.0 * PI;
+    for file in ["block-bored-round-51.1.sc", "block-bored-0.76.0-solidcore.sc"] {
+        let saved = saved_volumes(file);
+        assert!(saved.len() == 1 && (saved[0] - want).abs() < 1e-6, "{file}: {saved:?}");
+        let (mut s, said) = opened(file);
+        assert_eq!(said, "", "{file}");
+        assert!(s.doc.features.len() == 2 && (volume(&mut s) - want).abs() < 1e-6, "{file}: {}", volume(&mut s));
     }
 }

@@ -30,7 +30,6 @@ scx-mass = { workspace = true }
 scx-bodyq = { workspace = true }
 scx-check = { workspace = true }
 scx-record = { workspace = true }
-scx-epoch = { workspace = true }
 scx-algo = { workspace = true }
 scx-cadir = { workspace = true }
 scx-cadir-model = { workspace = true }

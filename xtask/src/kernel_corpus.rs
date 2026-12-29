@@ -66,13 +66,8 @@ fn split_records(entry: &mut Value, to: &Path) -> Result<(), String> {
 
 /// What `git args` prints in this checkout.
 fn git(args: &[&str]) -> String {
-    git_in(&root(), args)
-}
-
-/// What `git args` prints in the checkout at `dir`.
-fn git_in(dir: &Path, args: &[&str]) -> String {
     std::process::Command::new("git")
-        .current_dir(dir)
+        .current_dir(root())
         .args(args)
         .output()
         .ok()
@@ -80,16 +75,11 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// The scx commit the kernel was built from: the HEAD of the sibling checkout `../scx` the
-/// workspace's scx path dependencies point into. Empty where there is no such git checkout,
-/// where the manifest names no provenance instead of a wrong one.
+/// The scx commit the kernel was built from, as the packages (or the checkout they are patched with)
+/// name it. Empty where they name none, so the manifest has no provenance instead of a wrong one.
 fn scx_commit() -> String {
-    let dir = root().join("../scx");
-    if !dir.is_dir() {
-        return String::new();
-    }
-    let head = git_in(&dir, &["rev-parse", "HEAD"]);
-    if head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()) { head } else { String::new() }
+    let folder = crate::scx_crates::folders(&root()).ok().and_then(|mut f| f.remove("scx-brep"));
+    folder.map(|f| crate::scx_crates::commit(&f)).unwrap_or_default()
 }
 
 /// Completes the corpus in `dir` after a run with `results` (each with its `path` under
@@ -176,7 +166,7 @@ pub(crate) fn manifest(dir: &Path, results: &[Value], golden: Option<&Value>) ->
     let m = json!({
         // A copy without git (synced to a build machine) names no commit: say so, never "".
         "solidcraft": Some(git(&["rev-parse", "HEAD"])).filter(|c| !c.is_empty()),
-        // Some(..) as for solidcraft: no checkout names no commit.
+        // Some(..) as for solidcraft: packages without a commit name none.
         "scx": Some(scx_commit()).filter(|c| !c.is_empty()),
         // No per-area totals: the corpus test counts the case files, so a stored copy would
         // only make every pull request that adds a case edit the same lines. They are printed.
@@ -197,9 +187,9 @@ mod tests {
 
     #[test]
     fn the_export_names_the_scx_commit() {
-        // No sibling checkout names nothing (the manifest says so); otherwise a full object id.
+        // Published packages and a checkout both name a full object id.
         let pin = scx_commit();
-        assert!(pin.is_empty() || (pin.len() == 40 && pin.bytes().all(|b| b.is_ascii_hexdigit())), "{pin}");
+        assert!(pin.len() == 40 && pin.bytes().all(|b| b.is_ascii_hexdigit()), "{pin}");
     }
 
     #[test]
