@@ -3643,6 +3643,12 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     if !sets_path(set, "extent.pick_clamped") {
         keep_pick_clamped_for_the_same_picks(&f, &mut nf);
     }
+    if !sets_path(set, "side") {
+        if matches!(nf.kind, FeatureKind::SurfaceRuled { .. }) {
+            s.flush_deferred_edits();
+        }
+        keep_ruled_side(s, &f, &mut nf);
+    }
     let resized = !sets_path(set, "saved_radii") && keep_saved_radii_for_the_same_round(s, &f, &mut nf);
     let note = resized.then(|| saved_radii_dropped_note(&f.name));
     if !sets_path(set, "extent.to_snapped_face") {
@@ -6010,6 +6016,15 @@ fn keep_match_side(before: &FeatureKind, after: &mut FeatureKind) {
     }
 }
 
+/// A Ruled Surface goes on facing the way it did where an edit changes the list of its edges: the
+/// steps after it, an Offset or a Thicken, were made on that side (#43662).
+fn keep_ruled_side(s: &Session, before: &Feature, after: &mut Feature) {
+    let (FeatureKind::SurfaceRuled { edges: was, .. }, FeatureKind::SurfaceRuled { edges, .. }) = (&before.kind, &after.kind) else { return };
+    let built = if was == edges { None } else { built_to(s, before.id) };
+    let s = built.as_ref().unwrap_or(s);
+    solidcraft_doc::keep_ruled_side(&s.placed_document(), &s.model.state_before(before.id), before, after);
+}
+
 /// A surface loft keeps whether it builds construction curves while its editing handles are drawn,
 /// when `params` leave that choice out. An explicit true or false wins. A new loft has no stored
 /// feature, so it keeps the default, which leaves construction curves out.
@@ -7283,6 +7298,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     keep_loft_spacing(&old.kind, &mut new.kind);
     keep_rebuild_directions(&old.kind, &mut new.kind);
     keep_match_side(&old.kind, &mut new.kind);
+    keep_ruled_side(s, &old, &mut new);
     keep_pick_clamped_for_the_same_picks(&old, &mut new);
     let resized = keep_saved_radii_for_the_same_round(s, &old, &mut new);
     keep_to_snapped_face_on_the_same_pick(&old, &mut new);

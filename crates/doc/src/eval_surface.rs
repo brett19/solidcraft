@@ -1890,6 +1890,7 @@ pub(super) fn eval(
             stays_surface,
             shown_pick,
             picks_on_bodies,
+            side,
         } => {
             let d = val(vals, distance, Kind::Length)?;
             let mode = match mode {
@@ -1917,7 +1918,23 @@ pub(super) fn eval(
                 let mb = st.body(body).ok_or_else(|| DocError::Unknown(format!("body `{body}`")))?;
                 let (strip, said) = kernel::ruled_surface_noted(&mb.body, &edges, &r, &handles)?;
                 notes.replace(said);
-                Ok(Traced::step(strip, &[&mb.traced()]))
+                let turned = match side {
+                    // A strip that closes into a solid faces out, whatever the order of its edges.
+                    Some(side) if strip.is_surface() => {
+                        let ways = kernel::ruled_chain_ways(&mb.body, &edges)?;
+                        let (_, forward) = ways
+                            .get(side.edge)
+                            .ok_or_else(|| DocError::Invalid(format!("`side.edge` is {}, but `edges` has {}", side.edge, ways.len())))?;
+                        *forward != side.along
+                    }
+                    _ => false,
+                };
+                let made = Traced::step(strip, &[&mb.traced()]);
+                if !turned {
+                    return Ok(made);
+                }
+                let over = kernel::reverse_faces(&made.body, &[])?;
+                Ok(made.then(over))
             })?;
             // Never silent: a strip that can't be as wide as asked all along its edge (#40871).
             for said in notes.take().iter().filter_map(|n| ruled_note(n, d)) {
@@ -3891,6 +3908,73 @@ fn all_joined(trimmed: &[Traced]) -> Result<bool> {
 /// else each where it is modelled.
 fn from_shown<T>(doc: &Document, st: &ModelState, f: &Feature, shown_pick: bool, build: impl FnOnce(&ModelState) -> Result<T>) -> Result<T> {
     if shown_pick { build(&*crate::eval::state_in_frame(doc, st, f.component)?) } else { build(st) }
+}
+
+/// Which of its body's edges a Ruled Surface's picks take, in the order of the picks.
+struct RuledEdges {
+    /// The edge of each pick; `None` where no edge is there now.
+    edges: Vec<Option<usize>>,
+    /// Whether the strips' chain runs forward along each, by today's order; `None` where the picks
+    /// make no one chain now.
+    forward: Option<Vec<bool>>,
+}
+
+/// The edges `picks` of the Ruled Surface `f` take in `st`, the model before it.
+fn ruled_edges(doc: &Document, st: &ModelState, f: &Feature, picks: &[crate::Position]) -> Option<RuledEdges> {
+    let FeatureKind::SurfaceRuled { body, shown_pick, picks_on_bodies, .. } = &f.kind else { return None };
+    let placed = if *picks_on_bodies { Some(source_shown(doc, st, f, body).ok()?) } else { None };
+    let at: Vec<Vec3> = picks.iter().map(|p| where_shown(placed.as_ref(), p.0)).collect();
+    from_shown(doc, st, f, *shown_pick, |st| {
+        let mb = st.body(body).ok_or_else(|| DocError::Unknown(format!("body `{body}`")))?;
+        Ok(match kernel::ruled_chain_ways(&mb.body, &at) {
+            Ok(ways) => {
+                let (edges, forward) = ways.into_iter().map(|(e, forward)| (Some(e), forward)).unzip();
+                RuledEdges { edges, forward: Some(forward) }
+            }
+            Err(_) => {
+                let edge = |p: &Vec3| kernel::ruled_chain_ways(&mb.body, std::slice::from_ref(p)).ok()?.first().map(|(e, _)| *e);
+                RuledEdges { edges: at.iter().map(edge).collect(), forward: None }
+            }
+        })
+    })
+    .ok()
+}
+
+/// Keeps the side the Ruled Surface `old` faces through its edit into `new`: where the edit changes
+/// the list of edges, an edge that stays goes on facing the way it did ([`crate::RuledSide`],
+/// #43662). `st` is the model before the feature. A strip given no edge it had, or another body, is
+/// as a new one and takes its side from the order of its edges.
+pub fn keep_ruled_side(doc: &Document, st: &ModelState, old: &Feature, new: &mut Feature) {
+    let (FeatureKind::SurfaceRuled { body: was_on, edges: was, side: had, .. }, FeatureKind::SurfaceRuled { body, edges: now, .. }) =
+        (&old.kind, &new.kind)
+    else {
+        return;
+    };
+    let kept = if body != was_on {
+        None
+    } else if was == now {
+        *had
+    } else {
+        ruled_edges(doc, st, new, now).and_then(|now| {
+            let was = ruled_edges(doc, st, old, was)?;
+            // The same edges in the same order, picked at other places on them.
+            if was.edges == now.edges && was.edges.iter().all(Option::is_some) {
+                return *had;
+            }
+            let stays = |edge: usize| now.edges.iter().position(|e| *e == Some(edge));
+            let Some(forward) = &was.forward else {
+                // An edge it had is gone, so only the side it kept says how it faced.
+                let side = (*had)?;
+                let edge = stays((*was.edges.get(side.edge)?)?)?;
+                return Some(crate::RuledSide { edge, along: side.along });
+            };
+            let turned = had.is_some_and(|side| forward.get(side.edge).is_some_and(|way| *way != side.along));
+            was.edges.iter().zip(forward).find_map(|(edge, way)| Some(crate::RuledSide { edge: stays((*edge)?)?, along: *way != turned }))
+        })
+    };
+    if let FeatureKind::SurfaceRuled { side, .. } = &mut new.kind {
+        *side = kept;
+    }
 }
 
 /// `bodies` (called `names`) sewn by `sew` at `tol` (0: none given). Refused where two solids share

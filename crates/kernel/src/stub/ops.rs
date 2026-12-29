@@ -2024,6 +2024,15 @@ pub fn ruled_surface_noted(
     refused("ruled surface")
 }
 
+/// The edge each point picks for a ruled surface, with whether the strips' chain runs forward
+/// along it.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn ruled_chain_ways(_body: &Body, _at: &[Vec3]) -> Result<Vec<(usize, bool)>> {
+    refused("ruled surface")
+}
+
 /// How far an extension goes, over the stub's body.
 pub type ExtendLimit<'a> = solidcraft_kernel_api::op_values::ExtendLimit<'a, Body>;
 /// What an extension of a surface does, over the stub's body.

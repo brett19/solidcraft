@@ -948,6 +948,7 @@ pub use surfaces::reverse_faces;
 pub use surfaces::revolve_sheet;
 pub use surfaces::revolve_sheet_legacy_sides;
 pub use surfaces::revolve_sheet_whole_curves;
+pub use surfaces::ruled_chain_ways;
 pub use surfaces::space_loft_curve_point;
 pub use surfaces::space_loft_section_closed;
 pub use surfaces::space_loft_section_meets;

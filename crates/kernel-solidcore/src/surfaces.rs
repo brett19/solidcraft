@@ -857,6 +857,22 @@ pub(crate) fn picked_chain(body: &Body, at: &[Vec3]) -> Result<(Chain, bool)> {
 /// the seam's where another of the picks takes that seam along its length (#38869). Picks at both ends of
 /// one seam mean the seam where the rims there are not one chain.
 pub(crate) fn picked_rim_chain(body: &Body, at: &[Vec3]) -> Result<(Chain, bool)> {
+    let (chain, closed, _) = rim_chain_of_picks(body, at)?;
+    Ok((chain, closed))
+}
+
+/// The edge of `body` each of `at` picks for a Ruled Surface, by its index, with whether the chain
+/// the strips are made along runs forward along it ([`picked_rim_chain`]). A strip's normal is that
+/// way crossed with its rulings, so this is what the side it faces hangs on.
+pub fn ruled_chain_ways(body: &Body, at: &[Vec3]) -> Result<Vec<(usize, bool)>> {
+    body.require_brep("a ruled surface")?;
+    let (chain, _, picked) = rim_chain_of_picks(body, at)?;
+    let forward: std::collections::HashMap<usize, bool> = chain.into_iter().collect();
+    picked.into_iter().map(|e| forward.get(&e).map(|way| (e, *way)).ok_or_else(|| invalid("an edge reference"))).collect()
+}
+
+/// [`picked_rim_chain`], with the edge each of `at` was taken to pick.
+fn rim_chain_of_picks(body: &Body, at: &[Vec3]) -> Result<(Chain, bool, Vec<usize>)> {
     let (record, reach) = (body.record(), body.size() * 0.05 + 1e-6);
     let picked = at
         .iter()
@@ -867,14 +883,14 @@ pub(crate) fn picked_rim_chain(body: &Body, at: &[Vec3]) -> Result<(Chain, bool)
     let on = body.size() * 1e-9 + 1e-9;
     let is_on = |e: usize, p: Vec3| record.edges.get(e).and_then(|e| edge_from_point(e, p, on)).is_some_and(|(d, _)| d <= on);
     let chain = |seams: &[usize]| {
+        let taken: Vec<usize> = at.iter().zip(&picked).map(|(p, e)| seams.iter().copied().find(|&seam| is_on(seam, *p)).unwrap_or(*e)).collect();
         let mut edges: Vec<usize> = Vec::new();
-        for (p, e) in at.iter().zip(&picked) {
-            let e = seams.iter().copied().find(|&seam| is_on(seam, *p)).unwrap_or(*e);
+        for &e in &taken {
             if !edges.contains(&e) {
                 edges.push(e);
             }
         }
-        chained(body, edges)
+        chained(body, edges).map(|(chain, closed)| (chain, closed, taken))
     };
     chain(&seams).or_else(|refused| {
         let picked_at = |v: u32| record.vertices.get(v as usize).is_some_and(|v| at.iter().any(|p| v3(v.point).dist(*p) <= on));

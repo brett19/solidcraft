@@ -191,6 +191,12 @@ pub fn ruled_surface_noted(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Optio
     solidcraft_kernel_solidcore::ruled_surface_noted(body, at, r, handles)
 }
 
+/// [`solidcraft_kernel_solidcore::ruled_chain_ways`], marking the Loft operation's family used.
+pub fn ruled_chain_ways(body: &Body, at: &[Vec3]) -> Result<Vec<(usize, bool)>> {
+    let _ = which(OpKind::Loft);
+    solidcraft_kernel_solidcore::ruled_chain_ways(body, at)
+}
+
 /// [`solidcraft_kernel_solidcore::sew_touching_traced`], marking the Loft operation's family used.
 #[allow(clippy::too_many_arguments)]
 pub fn sew_touching_traced(faces: &[FaceSpec]) -> Result<(Body, Option<Vec<usize>>)> {
