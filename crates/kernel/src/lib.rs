@@ -1477,6 +1477,10 @@ pub enum KernelError {
     /// kernel names them. The same words as an invalid input.
     #[error("invalid input: {}", fold_words(.op, .largest, .at))]
     WallFolds { op: String, largest: Option<f64>, at: Option<[f64; 3]> },
+    /// An offset of a curve along a face that could only be brought within `deviation` mm of the
+    /// true one, where `tolerance` was asked (decision 277).
+    #[error("invalid input: {}", offset_curve::past_tolerance_words(*.deviation, *.tolerance))]
+    OffsetPastTolerance { deviation: f64, tolerance: f64 },
     /// A datum construction the inputs do not allow (parallel planes, a curve that is not a
     /// circle, ...), as scx states it: the caller words it for the construct asked.
     #[error("invalid input: {0}")]

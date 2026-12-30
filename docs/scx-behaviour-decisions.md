@@ -2394,6 +2394,14 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.
 
+### 277. An offset curve on a face that does not reach its tolerance is refused (APP-228)
+
+- **Before:** scx's offset along a face stops at 1025 stations and reports how far from the true offset it still is. Where that was more than the tolerance asked, SolidCraft gave the curve all the same, with the distance only in the command's reply. It happens at a corner of the curve the offset is taken from, where the true offset parts, and for a tolerance finer than the stations reach (a circle of radius 90 asked within 1e-10 mm).
+- **Now:** it is refused, as solidcore refuses it, and the message names the distance reached and the tolerance.
+- **Existing designs:** the sketch link is marked and its curve stays as it was saved, with the message as the warning. A new or changed offset curve is refused. A row of spot welds laid on such a line is refused, and the weld's message names the edge's corner or sharp bend instead of saying the spots fall off the face. None of the 949 saved designs has an offset curve or a row of spots.
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** kernel `an_offset_that_does_not_reach_its_tolerance_is_refused_with_how_far_off_it_is`, `a_smooth_offset_asked_finer_than_its_stations_reach_is_refused`; engine `an_offset_curve_saved_past_its_tolerance_keeps_its_shape_when_opened`; weld `a_spot_rows_line_past_its_tolerance_is_named_as_that`.
+
 ### 282. A boss or pocket that can't stand after a Delete Face goes whole, unless what is left keeps a closed rim (APP-215)
 - **SolidCraft's main:** where the picked faces of a boss or pocket alone can't go, the rest of it goes along if what is left of it can't close round. So does a face that closing the gap shrinks to nothing.
 - **Before (the port):** neither rule worked, as scx had no test for them, and such a step was refused.

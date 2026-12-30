@@ -8479,6 +8479,20 @@ const ISO_14373: &str = "ISO 14373, clauses 7 and 11";
 /// How far (mm) a row's line may stray from the exact offset of its edge.
 const OFFSET_TOLERANCE: f64 = 1e-4;
 
+const ROW_OFF_FACE: WeldBuildRefusal =
+    WeldBuildRefusal::Picks("the row's spots, `o` in from its edge, fall off the face beside it: give a smaller `o`");
+
+/// Why a row's line could not be laid: the kernel's offset strays too far from the true one (an
+/// edge with a corner), or it runs off the face.
+fn row_line_refused(e: &solidcraft_kernel::KernelError) -> WeldBuildRefusal {
+    match e.peeled() {
+        solidcraft_kernel::KernelError::OffsetPastTolerance { .. } => WeldBuildRefusal::Picks(
+            "the row's line, `o` in from its edge, can't be laid closely enough: the edge has a corner or bends too sharply; pick a smoother edge or give a smaller `o`",
+        ),
+        _ => ROW_OFF_FACE,
+    }
+}
+
 /// The spots of a row (#24180 W48): along the edge of the top sheet `body` picked in `line`, on its
 /// row line `o` mm in from it on the face clicked beside it in `point` (the kernel's offset of the
 /// edge along the face). The row is measured on that line, where the spots are: with `n` it is
@@ -8507,9 +8521,8 @@ fn spot_row(s: &WeldSettings, line: &[Picked], points: &[Picked], top: usize, bo
     let (middle, _) = solidcraft_kernel::datum::point_along_edge(body, edge.index, 0.5)?;
     let line =
         solidcraft_kernel::offset_on_face(body, face.index, solidcraft_kernel::OffsetFrom::Edge(middle), inset, beside.into(), OFFSET_TOLERANCE)
-            .ok()
-            .filter(|o| !o.clipped && !o.curves.is_empty())
-            .ok_or(WeldBuildRefusal::Picks("the row's spots, `o` in from its edge, fall off the face beside it: give a smaller `o`"))?;
+            .map_err(|e| row_line_refused(&e))
+            .and_then(|o| if o.clipped || o.curves.is_empty() { Err(ROW_OFF_FACE) } else { Ok(o) })?;
     // measured where the spots lie: on the line, longer than the edge round a hole's rim, shorter
     // in from a disc's rim
     let mut length = 0.0;

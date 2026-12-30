@@ -7330,3 +7330,14 @@ fn a_size_key_of_another_type_is_named() {
     let why = s.validate().unwrap_err();
     assert!(why.starts_with("`size.z` is not a size of a plug weld: give "), "{why}");
 }
+
+/// Decision 277: a row's line the kernel could not lay closely enough is not said to fall off the
+/// face; every other refusal of the line is.
+#[test]
+fn a_spot_rows_line_past_its_tolerance_is_named_as_that() {
+    use solidcraft_kernel::KernelError;
+    let said = super::row_line_refused(&KernelError::OffsetPastTolerance { deviation: 0.1, tolerance: 1e-4 }).to_string();
+    assert!(said.contains("can't be laid closely enough") && !said.contains("fall off"), "{said}");
+    let said = super::row_line_refused(&KernelError::Invalid("it leaves the face".into())).to_string();
+    assert!(said.contains("fall off the face"), "{said}");
+}
