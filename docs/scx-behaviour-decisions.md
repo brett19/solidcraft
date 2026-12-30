@@ -2102,7 +2102,8 @@ Each entry says:
   - The digest now covers `solidcore/crates/cad-values` too, the points and planes our crates are built from.
   - A program built where the digest can't be made takes no saved step as its own.
 - **Open, for when scx goes into SolidCraft's main:** main raises a number by hand for each kind of step and keeps the saved results up to the first step whose number differs. With the digest every step would be rebuilt after each such release, which is new for main's users. Whether main keeps its numbers, with the scx version beside them, or takes the digest is bherbruck's decision. Nothing of this goes to main before that.
-- **Unchanged:** a blind hole's floor goes with its wall (every edge of it borders the pick). Pattern of picked faces still copies the chamfer with a hole's wall and says so; nothing is taken off the body there.
+- **A blind hole's wall alone under a chamfer** (scx 0.5.0): the floor stays, as nobody picked it, and the chamfer's cone stops on it. In a plate 40 x 30 x 5 with a hole of radius 10 and 4 deep and a 1 mm chamfer that leaves 4965.369 mm³; with the floor picked too the cone runs on through the underside, 4832.375 mm³. SolidCraft's main gives the second for both, yet leaves the floor of a rectangular pocket whose chamfered walls are picked.
+- **Unchanged:** without a chamfer a blind hole's floor goes with its wall (every edge of it borders the pick). Pattern of picked faces still copies the chamfer with a hole's wall and says so; nothing is taken off the body there.
 - **Decided:** the port coordinator, 2026-12-29.
 - **Tests:** kernel `a_row_of_edges_is_open_only_where_it_has_loose_ends`, `a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along`, `the_grown_entry_takes_the_wall_side_left_standing`; engine `a_blind_holes_wall_alone_takes_its_floor_and_says_so`, `a_hole_filled_over_its_chamfer_stays_as_saved_and_is_never_filled_again`, `a_design_with_this_builds_numbers_opens_without_a_rebuild`.
 

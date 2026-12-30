@@ -5609,12 +5609,9 @@ fn a_grouped_modelled_thread_cuts_and_checks_each_target_once() {
         assert_eq!(state.bodies.len(), 1);
         let view = state.bodies[0].body.view().unwrap();
         let flanks = (0..view.face_count()).filter(|&f| matches!(view.surface(f), Some(Surface::Nurbs(_) | Surface::Procedural(_)))).count();
-        if continuous_flanks {
-            assert_eq!(flanks, 8, "two whole flank faces on each of the four shafts");
-        } else {
-            // Test change: the flanks of an older design may be whole faces as well.
-            assert!(flanks >= 8, "two flanks on each of the four shafts, whole or in half turns: {flanks}");
-        }
+        // Test change: an older design's flanks are whole faces as well (decision 25), where main has
+        // them in half turns.
+        assert_eq!(flanks, 8, "two whole flank faces on each of the four shafts, continuous_flanks {continuous_flanks}");
     }
 }
 
