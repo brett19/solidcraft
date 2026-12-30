@@ -89,11 +89,12 @@ Each entry says:
 - **Decided:** Brett, 2026-12-12: "A" (per-edge names plus the lookup fallback, over reverting to first-edge naming).
 - **Status:** done on scx-prototype (9f1b5d9886): `name_lookup::lost_chain_blend_edge` and `lost_chain_blend_face`; test `a_round_named_after_its_chamfers_first_edge_is_found_by_its_saved_point`. hell.sc F21's picks resolve; scx then refuses the fillet (PF3165).
 
-### 34. A piece named after its body follows the body's rename, whichever operation split it off
+### 34. (Withdrawn) A piece named after its body follows the body's rename, whichever operation split it off
 - **Rule:** when an operation splits a body into pieces named after it ("Body1 (1)"), renaming the body renames those pieces to match ("Board (1)"). This holds for a cut, a split or a join alike. A piece the user has renamed keeps their name.
 - **Why:** under PF2957 ruling 3 a line-touch join no longer splits off a piece, which exposed that only join-split pieces followed the rename and cut pieces did not. One rule for all is clearer for users, and fits the "no legacy modes" principle.
 - **Decided:** by Claude for the port, 2026-12-12, as the more consistent behaviour; open to the owner's review.
-- **Status:** done on scx-prototype (6b2c5795b2): `body.rename` follows each piece through the same rename, one command that evaluates nothing (undo and redo too). Test changes: `split_pieces_are_renamed_on_their_own`, `a_canvas_on_a_split_off_piece_stays_on_it_through_a_body_rename`, `renaming_a_split_body_evaluates_nothing`.
+- **Withdrawn 2026-12-29, follows SolidCraft main:** main now keeps a split-off piece's name on the feature that split it off (#40814, #40993), so each piece is renamed on its own and what uses it finds it. Two rules side by side would have renamed pieces main's designs, scripts and tests count on. Renaming a body now leaves its pieces' names alone, as before this decision. A piece renamed under it keeps the name it got: that rename is saved in the design (engine `names_a_split_body_s_rename_gave_its_piece_stay_as_saved`).
+- **Status until then:** done on scx-prototype (6b2c5795b2): `body.rename` follows each piece through the same rename, one command that evaluates nothing (undo and redo too). Test changes: `split_pieces_are_renamed_on_their_own`, `a_canvas_on_a_split_off_piece_stays_on_it_through_a_body_rename`, `renaming_a_split_body_evaluates_nothing`.
 
 ### 39. Crossing rounds in one fillet request round one after the other, larger first
 - **Rule:** where rounds in one fillet request cross, the result is the pin's body: the rounds are made one after the other, the larger first. Rounding them together (both rounds at once) is used only where no sequential body exists.
@@ -343,6 +344,7 @@ Each entry says:
 - **Tests changed** (each with a `Test change:` derivation):
   - doc: `eval_cost_tests::ok_refuses_its_previews_round_with_the_words_building_it_gives`, `tests::a_result_shown_before_its_check_refuses_it_is_not_kept`, and `eval::kept_refused_tests::a_refusal_names_only_the_results_own_inputs_that_failed_the_check` (no longer ignored).
   - engine browser: `a_step_part_the_check_fails_is_named_at_import_at_the_join_and_by_repair`, `body_repair_covers_bad_gap_and_unlocks_boolean_join`, `body_repair_partial_keeps_warning_and_needs_repair_until_resolved`, `a_command_that_reads_the_model_reads_it_checked_in_a_window`.
+  - engine file: `an_import_read_again_as_its_healed_parts_are_taken_is_not_left_being_checked`.
   - engine component_link: `linked_design_preserves_needs_repair_defects_on_insert_update_and_reload`, `linked_design_preserves_partial_repair_needs_repair_across_insert_update_and_reload`, `linked_design_preserves_unrepaired_step_defects_without_flagging_healthy_surfaces`.
   - engine edit: `remove_history_keeps_step_fallback_when_body_fails_the_check`.
   - ui: `apply_off_thread_tests::ok_refuses_the_previews_round_with_the_words_building_it_gives`, `context_menu::body_menu_keeps_repair_part_after_partial_repair_and_clears_when_fully_repaired`, `context_menu::body_menu_shows_no_repair_part_for_a_step_block_read_valid` (was `body_menu_shows_repair_part_when_import_warns_needs_repair`, ignored), `timeline_marks_tests::a_part_the_check_passes_after_the_import_shows_raises_no_chip_and_no_status` (was `a_part_the_check_fails_after_the_import_shows_raises_the_chip_and_the_status_once`, ignored).
@@ -992,7 +994,7 @@ Each entry says:
 - **Now:** a pick saved on either old edge finds the shared edge: by the saved point where it lies on it, or, for a pick between two named faces, as the one edge those two faces share. A blend or a Convert to Sheet Metal that picked both old edges keeps one pick. On such a body the numbers of a sheet's free edges, and of the sheets themselves (`F5:face:0`), come out in another order, so where the numbered name finds an edge the saved point isn't on and the point lies on another edge the same feature numbered, the point decides. A saved face pick on such a body goes to the one sheet of the same feature that its point lies on. A point on several of them, or only on another feature's face, asks for the pick again. A point on no face of the body, which changed since, leaves the number, and the feature's warning says to check it. A face colour follows its point the same way. A sketch on a sheet that faces the other way now stays on the side it was drawn on. Other bodies are read as before. Fillet, Chamfer, Extend and Thicken refuse and say the edge joins three faces.
 - **Why:** the pick meant the line where the sheets meet, and that line is still there; and a number says nothing of which sheet was meant once the order changes.
 - **Decided:** the port, 2026-12-22 (APP-22), on scx's PF6623.
-- **Open for scx:** which way the sheets face: an Offset Surface of one of the sheets goes to the other side where the sheet turned, and only says that it came out differently, as the feature stores no direction. And `scx_offset::thicken` of a sheet with an edge of three faces or more (`SheetWhy::Edge`).
+- **Open for scx:** which way the sheets face: an Offset Surface of one of the sheets goes to the other side where the sheet turned, and only says that it came out differently, as the feature stores no direction. From scx 0.3.0 a sheet with an edge of three faces or more is thickened half to each side (PF7243); to one side only it is refused where it is not said which side each part grows to.
 - **Tests:** engine `a_pick_saved_on_either_of_a_tees_two_edges_finds_the_one_its_sheets_share`, `a_blend_of_a_tees_shared_edge_says_it_joins_three_faces`, `a_pick_saved_on_each_of_a_tees_sheets_finds_that_sheet`; doc `a_numbered_sheet_of_a_shared_edge_is_the_one_its_saved_point_lies_on`, `a_numbered_sheet_is_never_another_features_face`, `a_sketch_on_a_numbered_sheet_of_a_shared_edge_keeps_its_side`, `a_numbered_face_of_a_body_without_a_shared_edge_keeps_its_number`, `a_blend_saved_on_both_old_edges_of_a_shared_edge_keeps_one_pick`; kernel `edge_of_three_tests`.
 - **Status:** branch `r40-app22-23`.
 
@@ -1457,6 +1459,7 @@ Each entry says:
 - **The case:** a block with a wall on it and a round at the wall's foot. The wall's top is moved down to the block. The round has nothing left to lean on.
 - **Before:** main's solidcore refuses this. The port up to round 42 built the plain block, without the round, and said nothing. A top moved down past its chamfer lost the chamfer in silence too, in main as well.
 - **Now:** the shape is the same and the feature says which face is used up, and near which point. An offset that ends short of what was asked is said in the words of decision 152.
+- **Known difference:** main says nothing where the moved face covers a flat neighbour whole, such as the other piece of a side that parted (26.67 by 6 mm in `a_new_pick_on_a_merged_side_stays_on_its_piece_once_the_side_parts`). Here that is said too; the shape is the same.
 - **Partly backed:** where a part of the round's run still has its wall, scx keeps that part. What scx can't tell, it refuses by name.
 - **Not said:** where another feature moves faces for its own reasons (a thread's size, a shell to both sides, a weld).
 - **Existing designs:** they rebuild once to the same shape, and may show the new warning.
@@ -1492,6 +1495,7 @@ Each entry says:
 - **New to the user:** a blend that runs on past the end of its edge, a chamfer that runs round the part, a tip too thin that was left out, a law measured by parameter (all blends), a sweep's corner that is not mitred, a section that may cross itself, a result that touches itself at one point or along a line, a separate piece or a face used up or an end that stops short outside Offset Face and Draft, a face left standing beside one that Offset Face moved past it, a face not drafted, a round that lost its radius, triangles left out of a mesh. On a STEP import: shapes read without a stated length or angle unit, and every note of the reader but those below.
 - **Left unsaid, on purpose:** what is sampled and not proved (decision 157 has a place for it); how exactly points and curves meet, which the check of the body judges; a shell turned the right way in the record; a net put on the sphere it is. A section not checked for crossing itself is said with Certify Geometry on only. Notes of a STEP file's meshes that this import doesn't use.
 - **Not said either:** a plate that stands round a boss pushed down into it with Offset Face. Nor the slope of a chamfer that ends at the edge the user chose to keep (decision 179). That is what was asked.
+- **A patch creased between its own faces** (scx PF11841, 0.4.0): said once a patch, with the largest angle read and the edge it was read on. No warning is no promise that the patch is smooth.
 - **A kind added later:** a kernel that warns of something this version has no words for is said as that, with the kernel's name for it. It is never dropped.
 - **Shapes:** none changes.
 - **Tests:** kernel `scx::warned::tests` and `a_part_whose_context_names_no_unit_says_what_it_is_read_in`.
@@ -1773,7 +1777,7 @@ Each entry says:
 ### 208. A body the saved design lacks is left out on opening, as main does it (main #37589, #39791)
 - **Before:** where this version's rebuild made a body the saved design did not have (a second solid a join no longer loses), the design opened with that body shown and a message.
 - **Now:** the design opens with the bodies it was saved with. The new body is left out by one Remove feature after the step that makes it, the message names it and the step, and Undo shows it. The same goes for a copy a configuration or a folder suppresses: the rebuilt body it stands for is not shown a second time.
-- **Not covered, as in main:** a piece split off a body the saved design has, where another step made that body. A cut's new piece belongs to the cut, and the body it was cut from to the step that first made it (Extrude1), so the rule does not list it. Where that body is as it was saved, the piece is shown, as before, and the message says that it was not in the design when it was saved. Where that body is kept as saved, the piece goes with it until Undo.
+- **Not covered, as in main:** a piece split off a body the saved design has, where another step made that body. A cut's new piece belongs to the cut, and the body it was cut from to the step that first made it (Extrude1), so the rule does not list it. Where that body is as it was saved, the piece is shown, as before, and the message says that it was not in the design when it was saved. Where that body is kept as saved, the piece went with it until Undo, without a word; since decision 247 it is shown and said there too.
 - **Why:** a saved design opens as it was saved (decisions 97 and 180). The one case above is left as main has it.
 - **Decided:** this port, 2026-12-28, taking main's rule.
 - **Tests:** engine `a_join_that_lost_a_cylinder_in_0_70_0_holds_both_once_rechecked` (left out), `a_cut_saved_without_its_piece_opens_as_saved_and_says_so` (shown and said); main's in `cmd/open_kept_tests.rs`.
@@ -1916,9 +1920,20 @@ these ends only, where Run on was refused.
 - **What decides it:** only scx's note that it built another size (`NotHonoured::ChamferOnStraightSection`), never the distance beside the face: an equal chamfer of 9.3 on a round side of 9.193 runs on through the next flat at the size asked, and is built.
 - **Compared with solidcore:** distances are measured round the face here (decision 99), so the limit is 11.279 mm, not the straight 10.955.
 - **Existing designs:** one saved with such a chamfer opens as saved, and says why the chamfer is refused now.
-- **Later:** scx is to build the size asked, cut through the next flat; then it is no longer refused.
+- **Since scx 0.2.0 (c40):** scx builds a chamfer by two distances at the size asked where it runs past the round face, cut on through the next flat, so it is built and no longer refused; one saved too large opens as saved and says that it came out differently. The refusal is left for a chamfer whose line misses the other face, as a shallow angle on a ball's side.
+- **Unlike main:** such a chamfer builds here, where main refuses it.
 - **Decided:** this port, 2026-12-29 (APP-134), as SolidCraft's main does.
 - **Tests:** engine `a_chamfer_longer_than_its_round_face_is_never_built_at_another_size`, `an_equal_chamfer_a_little_longer_than_its_round_face_is_built_at_the_size_asked`, `a_chamfer_past_its_round_face_saved_too_large_opens_as_saved_and_says_so`; kernel `a_chamfer_built_on_its_straight_section_is_refused_with_the_sizes_built_and_asked`.
+
+### 226. A part a STEP file gives in several shapes comes in as the best of them that can be read (#40762, #36644, scx PF8669)
+- **Before (decision 177):** a new import had each part's main shape only. A part whose main shape is a mesh came in as the mesh although the file had an exact alternative, and a part whose main shape could not be read did not come in at all.
+- **Now, as in SolidCraft main:** the main shape comes in; where that is triangles only and an alternative is exact, the exact one, with a warning. Where the shape chosen gives no body, the next one does: exact before a mesh, main before an alternative. A copy of another part's shape gets that part's next shape, at the copy's place, unless one of the part's main shapes gives a body.
+- **Whose choice:** SolidCraft's. scx keeps the shapes apart and never puts an alternative in the place of a main shape.
+- **Listed:** `representations` in the replies of `file.insert_step` and `doc.open` names every shape of such a part and which came in. The warning of decision 177 with the number of bodies left out stays.
+- **An exact body and a closed mesh of one part** that the file doesn't call alternatives both come in, and a warning says that both count.
+- **Kept from decision 177, unlike main:** `body_index` counts the bodies a new import has (main counts those of every shape), and the import warns with the number of bodies left out (main has no such warning).
+- **Saved designs** keep the shapes they hold, by the items their product tree lists: every shape (saved before decision 177), the main ones (saved after it), or one chosen by main's reader, whose designs have no `main_shapes_only`.
+- **Tests:** kernel `a_part_with_alternative_shapes_comes_in_once` and the tests after it in crates/kernel/src/step_in/tests.rs, up to `a_design_saved_with_every_shape_as_a_body_keeps_them`; engine `a_part_with_an_alternative_mesh_weighs_once`, `a_part_with_an_alternative_mesh_is_placed_twice_and_listed_once`.
 
 ### 227. A blend between two outlines turns their corners in a face for each side (APP-136, scx PF11619)
 - **SolidCraft on solidcore:** one face runs round the whole outline. Beside each corner it strays from the edges (0.12 mm between an outline of 16 x 12.8 and one of 8 x 6.4 mm), and the stitch reaches across that distance.
@@ -1932,6 +1947,69 @@ these ends only, where Run on was refused.
 - **Decided:** this port, 2026-12-29 (APP-136).
 - **Tests:** kernel `a_blend_between_two_outlines_turns_their_corners_and_sews`, `a_corner_no_direction_leads_on_from_is_refused_at_its_place`; engine `a_stitched_blend_between_two_outlines_is_one_solid_at_every_order`, `a_one_face_blend_round_corners_saved_by_0_75_0_opens_as_saved_and_its_picks_hold`, `a_pick_on_a_one_face_blend_finds_the_side_at_its_place_or_nothing`.
 
+### 228. A ruled strip that folds over itself or runs into itself is refused (#40871, #41196)
+- **SolidCraft's main:** since 0.77.0 it builds such a strip and warns. The warning names the point where the edge bends tightest and the widest strip that fits there, or the edge whose strip runs into itself.
+- **The port:** refuses it and says why. Where it runs into itself, the refusal names the place. For a fold it doesn't name the place or the widest strip that fits yet: scx's refusal doesn't carry them (row PF11819).
+- **Why this is better for the user:** a sheet that lies on itself is not the asked width all along, and it is no sheet to go on with: a Thicken, a Stitch or an Offset of it fails or gives a wrong body later, away from the cause.
+- **Not refused:** a strip that fits. Up to the edge's least radius on the inside of a bend, and at any width on the outside, it builds as in main.
+- **Decided:** the port coordinator, 2026-12-29.
+- **Tests:** kernel `a_strip_folds_from_its_edge_s_least_radius_on`, `a_flat_strip_that_runs_into_itself_is_refused_with_the_place`; engine `a_ruled_strip_wider_than_its_edge_bends_says_so`.
+
+### 229. (Withdrawn) A side of a surface that stays short of the other surface is named (#36215, scx port)
+- **Rule:** Mutual Trim, Surface Fillet and Surface Chamfer with Extend named each foot they left short of the other surface, because the port brought down only the nearest one.
+- **Withdrawn 2026-12-29, before any build had it:** the port now does what SolidCraft main does (#36215, #37815, #42906). Every side of the surface that comes to the other is extended, so both feet of an arch come down on the floor. A side that can't be is named with the reason, in main's words: "its side at (-4.330, 5.000, 6.500) stops short of the other too, where the other is cut, but is left short: ...".
+- **Where the seams of all the sides can't be blended:** Surface Fillet and Chamfer are made with the nearest side alone, as before, and say which side is left short and why.
+- **Existing designs:** a saved design keeps its bodies until it is rebuilt; then the other foot comes down too.
+- **Tests:** kernel `an_arch_short_of_the_floor_at_both_ends_comes_down_at_both`, `an_arch_whose_far_end_cant_be_brought_down_too_is_left_short_saying_so`, `faces_crossed_from_takes_the_faces_under_both_feet_of_an_arch`; doc `only_a_refused_blend_of_every_side_is_made_again_at_the_nearest`.
+
+### 230. A part an older version showed at the wrong size opens at its right size and says so (#42759)
+- **Rule:** SolidCraft 0.75.0 scaled a part of a ball unevenly with its round a whole turn too wide, and showed it up to 7 times too large. Such a design opens with the part at its right size and says: "The version of SolidCraft that saved this design showed P at the wrong size (one of its rounded faces went more than once round): it is shown at its right size now".
+- **Why:** SolidCraft main opens the part as 0.75.0 showed it, then says that it came out differently. scx puts the saved face between its own edges, which are right, so there is no wrong shape to show first; but the design does look different from the day it was saved, and that has to be said.
+- **How it is known:** from the saved shape alone, never from the version or the steps: the outline of a face jumps more than one whole turn between two edges that meet. No face can. A thread that winds round many times has no such jump.
+- **Existing designs:** only those with such a face say something; a block with a bore scaled the same way opens without a word.
+- **Decided:** this port, 2026-12-29 (APP-150).
+- **Tests:** kernel `only_a_jump_past_a_whole_turn_is_one`; engine `parts_of_a_ball_scaled_unevenly_by_0_75_0_say_so_when_opened`, `a_spline_face_trimmed_elsewhere_on_its_surface_is_said`, `a_thread_scaled_unevenly_by_0_75_0_opens_without_a_word_of_its_size`. Of the 971 old designs among the test files only the two of #42759 have such a face.
+
+### 231. A ruled strip given another edge keeps the side it faces (APP-148, #43662)
+- **SolidCraft on solidcore:** the order in which the edges are listed says which way the whole strip faces. An edge added to a strip, or taken off it, can turn it over, and with it every Offset Surface and Thicken made on it: on a 20 mm cube, a wall on the x = 20 side goes from x = 20..22 to x = 18..20 when the y = 20 edge is added first.
+- **Before (the port):** the same.
+- **Now:** an edit that changes the list of edges leaves the edges that stay on the side they had. The strip saves which side that is (`side`: one of its edges, and which way the chain runs along it), and each such edit writes it again. Undo and Redo take it with the edit.
+- **As before:** a new strip, a strip whose edges were never edited, and one that is given none of the edges it had, take their side from the order of the edges, as every saved design does. A parameter change writes nothing.
+- **Known limit:** where an edge the strip was made on is gone from the body and no side was saved, the edit that repairs the strip takes the order's side.
+- **File format:** `format/pending/ruled-surface-side.rs`. An older version opens the file with its warning about a newer format and builds the strip on the order's side.
+- **Compared with SolidCraft's main:** not decided there yet (#43697). The field is the one proposed to it; if main takes another way, the port follows at the next merge.
+- **Decided:** this port, 2026-12-29 (APP-148).
+- **Tests:** engine `a_ruled_strip_given_another_edge_keeps_its_side`, `a_ruled_strip_given_the_whole_rim_keeps_its_side`, `a_ruled_strip_that_loses_an_edge_keeps_its_side`, `a_ruled_strips_kept_side_is_saved_and_undone_with_the_edit`, `a_ruled_strip_saved_without_a_side_faces_as_it_did`, `a_ruled_strip_keeps_its_side_rolled_back_and_in_a_moved_part`.
+
+### 232. A Surface Chamfer between two legs is made at both where SolidCraft's main falls back to one
+- **SolidCraft's main:** with Extend on, a Surface Chamfer or Fillet is made at every side of the surface that comes to the other one. Where the finished body then fails the check, it is made at the nearest side alone, with a warning (#36215). It does so for a sheet between the two legs of a V, one of them narrower at the top, with a bevel of 2.180033 and 0.872013 mm: 138.6636 mm², the right leg bevelled alone.
+- **Now:** the same body with both bevels is sound in scx and is kept, without a warning: 134.7002 mm², as worked out by hand. The falling back to the nearest side stays for a body that is refused.
+- **Whose choice:** the two picks name the sheet and the stitched V, not one leg, so both seams were asked for.
+- **Existing designs:** a saved design keeps its body until it is rebuilt; then the second bevel comes too, and it is said that the body came out differently.
+- **Decided:** this port, 2026-12-29.
+- **Tests:** engine `a_surface_chamfer_whose_finished_body_is_refused_keeps_the_nearest_side`.
+
+### 233. A loft or a sweep along rails is held to them within 1e-5 of its size (withdrawn for now)
+- **Withdrawn on 2026-12-29, before any build had it; to come back in round 53.** The same tolerance decides whether a rail touches a section, so at 1e-5 a loft was refused whose rails pass a section a few microns beside it, and that built before. The three rails of the loft below, moved off its middle section:
+
+| rail beside the section, mm | at 1e-4 | at 1e-5 |
+|---|---|---|
+| up to 0.0009 | builds | builds |
+| 0.0011 to 0.009 | builds | refused |
+| 0.011 | refused | refused |
+
+- **So the rule stays SolidCraft's main's:** within 1e-4 of the size (the diagonal of its sections' points). 0.76.0's loft through three ellipses along three rails, 100 mm in size, runs 0.0036 to 0.0046 mm beside them.
+- **What the closer tolerance gives** (that loft; by hand 64630.60 to 64630.79 mm³, as its sections and rails differ by up to 4e-5 mm):
+
+| share of the size | volume mm³ |
+|---|---|
+| 1e-4 | 64636.529 |
+| 1e-5 | 64631.151 |
+| 1e-6 | 64630.856 |
+
+- **To come:** 1e-5 where the rails touch the sections that closely, 1e-4 where they don't.
+- **Decided:** the port coordinator, 2026-12-29.
+
 ### 244. What was computed on another scx is told by the scx crates' checksums (APP-133)
 - **Before (the port):** scx came from a checkout beside SolidCraft, and stored results were keyed by a digest scx kept of its own source (`scx-epoch`). That crate is not published.
 - **Now:** scx comes from crates.io. Stored results are keyed by the version and checksum of every scx crate in `Cargo.lock`; for a crate patched in from a checkout, by the content of its folder; for one from git, by its commit. The reader of bodies saved before scx is keyed beside it, by its own source, as before.
@@ -1940,3 +2018,92 @@ these ends only, where Run on was refused.
 - **Only caches:** a body without its history (Remove History) opens whichever scx it was frozen on, and its bytes are kept on every save. The name of the scx beside it only explains a refusal (decision 123).
 - **Decided:** Brett, 2026-12-28 (scx-epoch is not published; the key comes from `Cargo.lock`).
 - **Tests:** `scx_key` in `apps/solidcraft-cli/src/evaluation_source_tests.rs`; kernel `another_scx_gives_other_numbers_and_an_unknown_one_holds_nothing`, `a_body_another_run_stored_on_an_unknown_scx_is_no_caches`; engine `a_body_without_history_opens_and_keeps_its_bytes_whichever_scx_key_it_was_frozen_under`, `a_design_saved_under_another_scx_key_is_rebuilt_and_agrees`, `a_program_that_does_not_know_its_scx_saves_a_design_the_same_every_time`; xtask `scx_crates`.
+
+### 246. Two solids that scx can't compare to the end are not taken as the same, and it is said
+- **SolidCraft's main:** Extract to File, Replace with Link, Find Identical Copies and Break Link take two solids as the same when they measure the same and their faces lie in the same places (#42417, #42460). It has no words for a comparison that can't decide.
+- **Before (the port):** equal measures were enough: volume, area, centre and box. So a beam with its two holes nearer the middle, or a plate and its mirror image, counted as a copy.
+- **Now:** the faces are compared as on an open (decision 97). Where scx can't decide, the two are not taken as the same:
+
+| command | what happens | what it says |
+|---|---|---|
+| Find Identical Copies, and the copies Extract to File offers | the component is left out | "1 component could not be compared exactly and was left out: C" |
+| Replace with Link | refused, nothing changed | "C measures the same as A, but the two could not be compared exactly" |
+| Extract to File | refused, nothing changed | the body measures the same as here, but the two could not be compared exactly |
+| Break Link | the link goes and the component keeps its bodies, without history | the same reason, in the warning that the history couldn't be brought in |
+
+- **Why:** a wrong replacement loses the component's history and may put another part in its place; a refusal loses nothing. Saying "it is not the same" or "something outside it changes it" would send the user after a fault that isn't there.
+- **What a user can do instead:**
+  - *Replace with Link:* insert the linked design as a component of its own, place it where the old one is, and delete the old one. Its joints have to be made again.
+  - *Extract to File:* copy the component, paste it into a new design (Paste from Another Design keeps the history), save that, and insert it here as a link.
+  - *Break Link:* Undo, and keep the link. Where the linked design holds the part in a component, that component can be copied there and pasted here with its history.
+- **Known gap:** for a linked design whose part lies directly in the design, not in a component, there is no other way to bring the history in: its bodies paste without one. A choice to bring it in all the same, with a warning, is to come if this turns up in real designs.
+- **Decided:** the port coordinator, 2026-12-29.
+- **Tests:** engine `a_copy_that_could_not_be_compared_is_said`, `a_beam_with_its_holes_elsewhere_is_no_copy`, `solids_that_measure_the_same_are_compared_by_their_faces`.
+
+### 247. A piece only the rebuild has is shown and said beside a body kept as saved (APP-182)
+- **Before:** a piece that this version splits off a body, and that the saved design lacks, was shown and said only where the body itself came out as saved. Where that body was kept as saved (it came out differently, could not be verified, or a step on it no longer builds), the piece was taken away with the rebuilt body and nothing was said of it. `lost-piece-beside-rounded-bore-0.71.0.sc` opened with 207.554 mm³ of 354.256 that way. SolidCraft on solidcore has the same gap, but verifies that body, so it shows the piece.
+- **Now:** where the piece is proved to share no material with any saved body, it is shown beside the kept one, and the message gives its name and volume and says that it was not in the design when it was saved.
+- **The proof:** the kernel's interference test. Where it can't tell (the body 0.71.0 saved has two faces that cross near a rim), the intersection of the two is worked out: it must be empty either way round, and no point may lie inside both. A piece for which that fails is left out.
+- **Left out, and said by name:** a piece that may share material with a saved body without lying wholly in it, since the material would be there twice; and a new body that the rebuild gave the name of a saved one. The message says that it may overlap, and that Undo or Use Rebuilt Body shows it. A copy that a later step makes of such a piece is left out too, even where it lies clear of every saved body; the message gives as the reason that it is made from a part of a kept body.
+- **Nothing is said** of a piece that lies wholly in a body kept as saved, or would had the later Moves of that body moved it too: its material is there. For a moved one that is proved by volume (the two share all of the piece's); where the proof fails, the piece is named.
+- **Unchanged:** a new body of the same step as a saved one is left out and said (decision 208). A saved body that the rebuild lacks is kept, and said to be no longer built.
+- **Decided:** the port coordinator, 2026-12-29, after a report by SolidCraft's maintainers.
+- **Tests:** engine `an_intersection_0_71_0_saved_with_a_lost_piece_is_shown_as_saved_and_reported`, `pieces_only_the_rebuild_has_are_shown_and_named_beside_a_kept_body`, `pieces_of_a_body_saved_whole_are_not_shown_beside_it_and_saved_pieces_are_kept`, `copies_of_the_pieces_of_a_board_kept_whole_are_left_out_by_name`, `a_gap_0_74_0_lost_and_a_later_cut_frees_is_shown_beside_the_kept_plate`, `a_rebuild_with_one_body_more_leaves_no_saved_body_in_twice`.
+
+### 248. A tilted face that goes below its plate cuts in or stops there, as the step says
+- **What it is about:** Transform Face (Move Face) turns the top of a block that stands on a plate, so far that part of the top would lie below the plate.
+- **SolidCraft's main:** the slope cuts into the plate.
+- **Before (the port, up to scx 0.3.0):** scx chose by itself. Tilted about its own edge the top cut into the plate; tilted about a line askew to its sides it stopped at the plate. Nothing said which.
+- **Now** (scx 0.4.0, PF11756, scx's D199): the step has a choice, At the Plate, shown when the face turns.
+
+| choice | what is built |
+|---|---|
+| Cut In (new steps) | the slope goes on into the plate |
+| Stop | the plate stays whole, the slope ends where it meets it; refused by name where scx can't build that |
+
+- **Example:** a plate 40 x 40 x 5 with a block 10 x 10 x 10 on it, its top tilted by 50° about one of its edges: 8404.12 mm³ cut in, 8419.55 mm³ stopped.
+- **Existing designs:** a step saved without the choice is built as before and says when it cuts into the plate. The window shows As Before as its present state. Once Cut In or Stop is picked, As Before is gone from the list; Undo brings it back. Editing other values of the step leaves the choice open.
+- **Draft** has no choice: it stops at the plate, or is refused and asks for a smaller angle, as before.
+- **Not covered:** Replace Face turns a face by the same means and is built as before.
+- **Decided:** the port coordinator, 2026-12-29.
+- **Tests:** engine `a_tilt_below_the_plate_cuts_in_or_stops_as_asked`, `a_saved_tilt_without_a_choice_keeps_its_shape_until_one_is_picked`; window `transform_face_offers_what_a_tilt_does_at_the_plate`.
+
+### 249. A closed surface taken from a solid thickens to its outside, whichever way its faces look
+- **SolidCraft's main, and the port up to scx 0.3.0:** Thicken grows a surface body to the side its faces look to. In main a positive thickness goes inward after Reverse Normal on a whole closed surface.
+- **Now** (scx 0.4.0, PF11450, scx's D196): on a closed surface that knows which space it encloses, a positive thickness goes outward and a negative one inward. A solid's faces sewn into a surface know it.
+- **Not yet** (scx PF11954): a surface that was swept or revolved into itself doesn't know its inside. There Thicken still follows the faces, and Reverse Normal still turns the side over, as on an open surface.
+- **Reverse Normal** is refused on a closed surface taken from a solid, in every scx version so far (0.1.0, 0.3.0 and the 0.4.0 candidate were tried). Regular SolidCraft turns it. scx will allow it, with the inside kept (PF12274).
+- **For users:** on such a surface the sign of the thickness chooses the side: negative goes inward.
+- **For later:** a surface of this kind with faces turned over also thickens to its outside. No command makes one yet, as Reverse Normal is refused.
+- **Example:** the six faces of a 10 mm cube as one surface, thickened by 2: 1744 mm³ outside it; thickened by -2: 784 mm³ inside it.
+- **Existing designs:** a saved Thicken keeps the side it had, through edits too. A new one is saved with the new rule only where every closed surface it thickens knows its inside. So one on a swept tube will not change sides when scx cures PF11954.
+- **Known, a design saved by SolidCraft with a swept closed tube:** its faces look outward there and inward in scx, so the wall is rebuilt on the inside, with the message that it came out differently (2 mm on a tube of radius 5 round a circle of radius 40: 18949.64 mm³ saved, 12633.09 mm³ rebuilt). So since scx 0.1.0; belongs to PF11954.
+- **Decided:** the port coordinator, 2026-12-29.
+- **Tests:** engine `a_closed_surface_of_a_solid_thickens_outward_and_a_saved_step_keeps_its_side`, `a_thicken_of_a_tube_that_tells_no_inside_saves_no_outside`, `a_tube_swept_once_round_thickens_outward` (fails until PF11954); kernel `a_closed_sheet_that_records_its_inside_grows_outward`.
+
+### 251. The message that a body came out differently names the volumes only where they are quickly had (APP-185)
+
+- **Before:** opening a design measured the saved and the rebuilt body for this message to a relative 1e-9, with their areas, moments and merged edges, and always gave both volumes to 0.001 mm³. On the offset walls of a thickened loft that took about 30 s, most of the time the design needed to open.
+- **Now:** only the volume is measured, to a relative 1e-7 and with a fixed amount of work (2^17 units, under a second on such walls), and once for a body in one opening. Where a body needs more, the message says "volumes not compared: the body takes too long to measure", so that nobody reads the volume as unchanged; it still names the face or edge that differs and the numbers of faces, edges and vertices. Decimals the measure's own error does not carry are not printed, and two volumes too close to tell apart are given as one number twice.
+- **Unchanged:** what counts as the same body, and the check of volume and area behind a body found the same, which stays at 1e-9.
+- **Existing designs:** none builds otherwise; only the words change.
+- **Decided:** this port, 2026-12-29.
+- **Tests:** kernel `a_volume_to_say_is_measured_once_and_said_as_far_as_it_is_certain`; engine `a_body_too_long_to_measure_is_said_to_be_without_volumes`.
+
+### 253. A saved Match on a target turned over by Reverse Normal may come out facing the other way, and says so
+- **SolidCraft's main** (#42459): a new Match takes the side of its target, turned over or not. One saved before 0.77.0 keeps the side of the target's surface, as if the target had not been turned.
+- **On scx:** Reverse Normal turns the surface itself over, where main keeps the surface and marks the face as turned. The original side can't be read from the target any more, so such a saved Match is rebuilt on the turned side. New ones are right.
+- **What the user sees:** the opened design says that the matched body came out differently, "it has the same shape, but faces the other way", and keeps it as saved. A Thicken made from it is kept and told as well. So since scx 0.1.0.
+- **Why it is left:** nothing changes in silence and nothing saved is lost. It needs a target turned by Reverse Normal and a Match from before 0.77.0. Looking for the Reverse Normal in the timeline would be a detour for a rare case.
+- **Decided:** the port coordinator, 2026-12-29.
+- **Test:** kernel `a_match_takes_the_sense_of_a_turned_target`, whose last part (a match saved before) fails for this reason.
+
+### 254. A number inside a face's name gives way to the saved point, as an edge's own number does (APP-192)
+- **The case:** a wall of a thickened sheet is named after the sheet's edge, so that edge's number is inside the wall's name: `F5:face:0|F6:blend(F5:face:0~2)`. A design from before exact numbering has its numbers worked out again as it opens, from sampled edges, and scx samples them differently.
+- **Before:** the number was taken for another edge, though the saved point was on the right one. Decision 192 only looked at the number at the end of a name. In `thickened-loft-rim-round-0.69.0.sc` the round went to the opposite rim (x = +63 for x = -63), and the wrong name was saved with the design.
+- **When the point wins, as the design opens:** the point is not on the edge the number gives, and is on exactly one edge whose name differs from the saved one only in numbers. If it is on none or on several, the number stays: later edits don't move a saved point, so a point beside every edge says nothing against the number.
+- **When the point wins, in a design a build already saved with the wrong number:** only for a round or chamfer, only if the body still has the box saved with the pick, and only if no earlier feature places the body. With another box, or none, the number stays.
+- **A user's own pick can't be overruled this way:** a pick saves its name, its point and the body's box together, so on the unchanged body the name and the point agree.
+- **Seen in:** 4 of the 1045 designs in the repository. Only the one above came out in another shape.
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** doc `a_number_inside_a_walls_name_gives_way_to_the_saved_point`, `a_round_saved_under_another_walls_number_is_on_the_edge_it_was_picked_on`, `numbers_inside_a_blends_name_are_told_from_what_it_is_named_after`; engine `a_round_on_a_thickened_lofts_rim_saved_by_0_69_0_rebuilds`.

@@ -446,7 +446,7 @@ pub fn offered_ends(body: &Body, edges: &[Vec3], size: f64, chamfer: bool) -> Re
     let brep = body.scx()?;
     let plain = BlendOptions::default();
     let opts = super::scoped_options(&plain);
-    let ends = crate::scx::with_cx(|cx| scx_blend::blend_ends(brep, &asks, &opts, cx)).map_err(|e| super::imp::refusal(what, false, &e))?;
+    let ends = crate::scx::with_cx(|cx| scx_blend::blend_ends(brep, &asks, &opts, cx)).map_err(|e| super::imp::refusal(brep, what, false, &e))?;
     Ok(ends
         .into_iter()
         .filter(|e| matches!(e.choice, EndChoice::Offered))
@@ -471,7 +471,8 @@ mod tests {
         let end = ends.first().unwrap();
         assert!(matches!(end.choice, EndChoice::None(_)), "a box's edge ends with the box");
         let cause = scx_blend::PlanError::Read { edge, cause: scx_blend::TraceError::NoEdge { edge } };
-        let unread = BlendEnd { choice: EndChoice::Unread(Box::new(cause)), ..end.clone() };
+        let mut unread = end.clone();
+        unread.choice = EndChoice::Unread(Box::new(cause));
         let (at, along) = (v3(end.point), Vec3::new(end.direction.x, end.direction.y, end.direction.z));
         for (end, picked, says, kept) in [
             (&unread, false, Note::Unread, Some(EndStyle::RunOn)),

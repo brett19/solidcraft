@@ -245,8 +245,9 @@ impl SampledCheck {
             | Owed::NetPlaneUntold
             | Owed::NetOverTolerance
             | Owed::BlendFaceFold
-            | Owed::MovedRoundBeside => Self::RoundShape,
-            Owed::FitSize | Owed::FitFoot | Owed::FitSheet | Owed::CrossingUndecided | Owed::BandCutSections | Owed::BandSectionSolve | Owed::RoomCross | Owed::StallFit => {
+            | Owed::MovedRoundBeside
+            | Owed::BendRolled => Self::RoundShape,
+            Owed::FitSize | Owed::FitFoot | Owed::FitSheet | Owed::CrossingUndecided | Owed::BandCutSections | Owed::BandSectionSolve | Owed::RoomCross | Owed::RimsApart | Owed::StallFit => {
                 Self::RoundSize
             }
             Owed::SetbackNotPlanar
@@ -262,7 +263,7 @@ impl SampledCheck {
             | Owed::TwoPointDirect
             | Owed::CrossingNewton => Self::RoundCorner,
             Owed::CrestMarch | Owed::RailEnd | Owed::OpenEndLift | Owed::PartEnd | Owed::EndBallGrown => Self::RoundEnd,
-            Owed::ChamferAlong | Owed::HeldRevolutionFit | Owed::WedgeKept | Owed::RimBetween | Owed::WallBeside => Self::Chamfer,
+            Owed::ChamferAlong | Owed::HeldRevolutionFit | Owed::WedgeKept | Owed::RimBetween | Owed::WallBeside | Owed::ChamferWall | Owed::FeetOnRim => Self::Chamfer,
             Owed::FootNet | Owed::FacesJoint | Owed::FootRamp | Owed::JointStretchSampled | Owed::CarriedRoundSampled => Self::WeldBead,
             Owed::TracedSpan
             | Owed::BoundaryCurve

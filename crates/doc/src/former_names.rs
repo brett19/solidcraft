@@ -32,7 +32,7 @@
 //!   only asks where the face lies ([`crate::FeatureKind::asks_where_a_face_lies`]).
 //!
 //! Only fields that hold references are read ([`visit`]), so a label spelled like a name stays. A
-//! drawing's are rewritten where they stand ([`Drawing::each_reference`]), so nothing a newer build
+//! drawing's are rewritten where they stand ([`Drawing::each_reference_mut`]), so nothing a newer build
 //! saved in it is lost.
 
 use std::cell::RefCell;
@@ -576,9 +576,9 @@ fn holds(v: &Value, pass: Pass, walk: impl FnOnce(&mut Value, &mut dyn FnMut(Sav
 
 /// [`visit`] a drawing's references, where they stand.
 fn visit_drawing(d: &mut Drawing, f: &mut dyn FnMut(Saved<'_>)) {
-    d.each_reference(&mut |r| {
+    d.each_reference_mut(&mut |r| {
+        let at = r.near.filter(|_| r.path.is_none_or(|path| path.is_empty()));
         for name in r.names {
-            let at = r.near.filter(|_| r.path.is_empty());
             f(Saved {
                 name,
                 body: Some(r.body.as_str()),
@@ -896,7 +896,9 @@ fn names_at(bodies: &[&ModelBody], r: &Follow<'_>, at: Vec3, edge: bool, exactly
 
 /// The piece of an edge that the pick `r`, saved on solidcore, is of, where its number gives another
 /// one (`now`) that its point is not on (decision 192): the one edge the point is on, if that is a
-/// piece of the same edge. `None` where the point agrees with the number, or tells nothing.
+/// piece of the same edge, or an edge named the same but for the numbers in its faces' names (the
+/// walls of a thickened sheet are named after the sheet's numbered edges). `None` where the point
+/// agrees with the number, or tells nothing.
 fn sibling_at_point(states: &States<'_>, r: &Follow<'_>, now: &Now) -> Option<String> {
     let given = match now {
         Now::Kept => r.name,
@@ -909,7 +911,8 @@ fn sibling_at_point(states: &States<'_>, r: &Follow<'_>, now: &Now) -> Option<St
     }
     let mut on = names_at(&owners, r, r.at?, true, false)?.into_iter();
     let (at_point, None) = (on.next()?, on.next()) else { return None };
-    (at_point != given && strip_edge_piece(&at_point) == strip_edge_piece(given)).then_some(at_point)
+    let same = || strip_edge_piece(&at_point) == strip_edge_piece(given) || crate::name_lookup::same_but_for_numbers(&at_point, given);
+    (at_point != given && same()).then_some(at_point)
 }
 
 /// Whether the edge or face called `now`, that the point of `r` is on, may be what the last of the

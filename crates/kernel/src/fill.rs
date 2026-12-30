@@ -212,7 +212,6 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
         ),
     );
     let done = done.map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {e}")))?;
-    crate::scx::warned::say_all("patch", None, &done.done.report.warnings);
     let mut report = PatchReport::default();
     for hole in &done.holes {
         report.general |= !matches!(hole.fill, scx_repair::Fill::Plane);
@@ -226,6 +225,9 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
                 *slot = slot.max(m.curvature);
             }
         }
+        if let Some(iso) = &hole.iso {
+            report.normal_deviation_all_deg = report.normal_deviation_all_deg.max(iso.normal_deviation_all.to_degrees());
+        }
         for j in &hole.jumps {
             let jump = match *j {
                 scx_make::CurvatureJump::Within { jump, .. } => jump,
@@ -238,8 +240,22 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
             }
         }
     }
-    let made = crate::scx::made(done.done.body, &done.done.changes, &[held]).map_err(KernelError::from)?;
-    Ok((Body::held(made), report))
+    let warnings = one_crease(&done.done.report.warnings);
+    let made = Body::held(crate::scx::made(done.done.body, &done.done.changes, &[held]).map_err(KernelError::from)?);
+    // The edges a crease is on are the patch's own, so they are named on what was made.
+    crate::scx::warned::say_all("patch", Some(&made), &warnings);
+    Ok((made, report))
+}
+
+/// `warnings` with the largest crease only (scx PF11841): a patch folds at several corners alike, and one place is enough
+/// to look at.
+fn one_crease(warnings: &[scx_brep::op::Warning]) -> Vec<scx_brep::op::Warning> {
+    let crease = |w: &scx_brep::op::Warning| match w.kind {
+        scx_brep::op::WarningKind::PatchCreased { angle } => Some(angle.rad()),
+        _ => None,
+    };
+    let largest = warnings.iter().enumerate().filter_map(|(i, w)| Some((i, crease(w)?))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i);
+    warnings.iter().enumerate().filter(|(i, w)| crease(w).is_none() || Some(*i) == largest).map(|(_, w)| *w).collect()
 }
 
 /// The patch's own faces of `closed` (a body [`patched`] from `body`), as a sheet on `body`'s
