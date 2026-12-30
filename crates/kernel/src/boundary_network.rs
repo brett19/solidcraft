@@ -108,6 +108,11 @@ fn describe(e: BridgeError, u: &[BoundaryCurve], v: &[BoundaryCurve]) -> KernelE
                 turn.to_degrees()
             )).at(crate::failure::location::Site::at([at.x, at.y, at.z])),
         BridgeError::PointInside { curve } => invalid(format!("{} lies inside the network: a point can only stand for a side", label(curve))),
+        BridgeError::NoSide { a, b } => invalid(format!(
+            "it can't be told which way the surface faces, or which curve meets which, from {} and {}: draw one of the two the other way round, or move their ends further apart",
+            label(a),
+            label(b)
+        )),
         BridgeError::Miss { a, b, gap } => {
             invalid(format!("{} and {} don't meet: their ends are {} mm apart", label(a), label(b), crate::blend::trimmed_mm(gap.mm())))
         }

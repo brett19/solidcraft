@@ -463,6 +463,8 @@ pub(super) struct Snapshot {
     sources: Vec<Source>,
     fit: f64,
     tree: Option<Tree>,
+    /// The section view's planes: what they cut away is not selected (#43453).
+    section: Vec<solidcraft_engine::SectionPlane>,
     own_rays: Mutex<OwnRayMemo>,
     #[cfg(test)]
     memo_bypass: std::sync::atomic::AtomicBool,
@@ -490,6 +492,7 @@ impl Snapshot {
             sources,
             fit: controls::tolerance(app).unwrap_or(0.01),
             tree: None,
+            section: crate::viewport::section_planes(app),
             own_rays: Default::default(),
             #[cfg(test)]
             memo_bypass: Default::default(),
@@ -542,6 +545,10 @@ impl Snapshot {
             return Err("invalid own Form occlusion ray".into());
         }
         let source = self.sources.first().ok_or("missing own Form occlusion source")?;
+        if !self.section.is_empty() {
+            let hit = super::super::surface::kept_hit(&self.section, &source.index, &source.mesh, origin, direction);
+            return Ok(hit.map(|(distance, _)| distance));
+        }
         #[cfg(test)]
         if self.memo_bypass.load(std::sync::atomic::Ordering::Relaxed) {
             return source
@@ -626,7 +633,7 @@ impl Snapshot {
     }
     /// Same rays, biases and retained-context filter as surface::visible.
     pub(super) fn visible(&self, point: Vec3, budget: &mut usize) -> Result<bool, String> {
-        if !point.is_finite() {
+        if !point.is_finite() || !crate::view_pick::section_keeps(&self.section, point) {
             return Ok(false);
         }
         let Some(p) = self.proj.to_screen(point).filter(|p| p.is_finite()) else { return Ok(false) };
@@ -642,7 +649,12 @@ impl Snapshot {
         let (origin, direction, depth) = visibility.context_ray();
         for source in self.sources.iter().skip(1) {
             charge(budget, 1)?;
-            if let Some((hit, _)) = source.index.raycast_bounded(&source.mesh, origin, direction, budget).map_err(str::to_owned)?
+            let hit = if self.section.is_empty() {
+                source.index.raycast_bounded(&source.mesh, origin, direction, budget).map_err(str::to_owned)?.map(|(hit, _)| hit)
+            } else {
+                super::super::surface::kept_hit(&self.section, &source.index, &source.mesh, origin, direction).map(|(hit, _)| hit)
+            };
+            if let Some(hit) = hit
                 && crate::forms_prototype::form_queries::view::occludes(origin, depth, hit)
             {
                 return Ok(false);
@@ -884,6 +896,10 @@ impl Snapshot {
     fn occludes_with_depth(&self, controls: &[impl HullControl], tight_endpoint: bool, budget: &mut usize) -> Result<bool, String> {
         if self.tree.is_none() {
             return Err("prepare Form occlusion on the region worker before querying it".into());
+        }
+        // No hull certificate under a section: what would hide the hull may be cut away.
+        if !self.section.is_empty() {
+            return Ok(false);
         }
         let Some(hull) = self.hull(controls, budget)? else {
             #[cfg(test)]
@@ -1880,6 +1896,7 @@ mod tests {
             sources,
             fit: 0.01,
             tree: None,
+            section: Vec::new(),
             own_rays: Default::default(),
             memo_bypass: Default::default(),
         };
@@ -2593,6 +2610,7 @@ mod tests {
             sources: Vec::new(),
             fit: 0.01,
             tree: None,
+            section: Vec::new(),
             own_rays: Default::default(),
             memo_bypass: Default::default(),
         };

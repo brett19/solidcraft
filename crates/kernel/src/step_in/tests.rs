@@ -3950,6 +3950,52 @@ fn hand_written_part_in_inches_with_colour() {
     assert_eq!(imp.tree[0].name, "Widget");
 }
 
+/// #33773: a cube of 1 file unit whose unit is the inch, its conversion factor written as a
+/// complex instance in the alphabetical record order ISO 10303-21 gives, an empty
+/// `LENGTH_MEASURE_WITH_UNIT()` before the `MEASURE_WITH_UNIT` that holds 25.4 mm. It comes in as
+/// the same cube as with the factor written as a simple instance: 25.4 mm on a side, 25.4³ =
+/// 16387.064 mm³. It once came in as a 1 mm cube, the inch read as 1 mm, with no warning.
+#[test]
+fn an_inch_written_as_a_complex_instance_reads_as_an_inch() {
+    let old = StepReadAs { complex_unit_factors: false, ..StepReadAs::NEW };
+    let cube = |factor: &str, mode: StepReadAs| {
+        let mut t = String::from(HEAD);
+        t += "#8=PRODUCT_DEFINITION_CONTEXT('part definition',#9,'design');\n#9=APPLICATION_CONTEXT('');\n";
+        t += &cube_entities();
+        t += &context(
+            20,
+            &format!(
+                "(CONVERSION_BASED_UNIT('INCH',#30)LENGTH_UNIT()NAMED_UNIT(*));\n#30={factor};\n#31=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
+            ),
+        );
+        t += &product(50, "Widget");
+        t += "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#101),#20);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#62);\n#62=SHAPE_REPRESENTATION('',(),#20);\n#63=SHAPE_REPRESENTATION_RELATIONSHIP('','',#62,#60);\n";
+        t += TAIL;
+        let imp = step_import_selection_shared_mode(&t, None, mode).unwrap();
+        assert!(imp.warnings.is_empty(), "{factor}: {:?}", imp.warnings);
+        assert_eq!(imp.bodies.len(), 1, "{factor}");
+        measure(&imp.bodies[0].body).unwrap()
+    };
+    let inch = 25.4f64;
+    for factor in [
+        "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#31)",
+        "(LENGTH_MEASURE_WITH_UNIT()MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#31))",
+        "(LMWU()MSWTUN(LENGTH_MEASURE(25.4),#31))",
+        "(length_measure_with_unit()measure_with_unit(length_measure(25.4),#31))",
+    ] {
+        let m = cube(factor, StepReadAs::NEW);
+        assert_eq!(m.faces, 6, "{factor}");
+        assert!(rel(m.volume, inch.det_powi(3)) < 1e-9, "{factor}: volume {}", m.volume);
+        assert!(rel(m.area, 6.0 * inch * inch) < 1e-9, "{factor}: area {}", m.area);
+        assert!(m.bbox.max.dist(Vec3::new(inch, inch, inch)) < 1e-9, "{factor}: {:?}", m.bbox);
+        // An import of a design saved before #33773 keeps the size it had, in the same session: the
+        // inch it could not read was 1 mm.
+        let side = if factor.starts_with('(') { 1.0 } else { inch };
+        let kept = cube(factor, old);
+        assert!(rel(kept.volume, side.det_powi(3)) < 1e-9, "{factor}: kept volume {}", kept.volume);
+    }
+}
+
 /// A part whose length unit the file leaves out, or writes so it cannot be sized, is read as it
 /// always was (a millimetre, or the metre of an unknown prefix); the import's warnings now say so,
 /// with the size it read. A unit that can be read says nothing.
@@ -6070,6 +6116,105 @@ fn an_open_shell_the_sewing_leaves_open_is_read_as_a_sheet_with_all_its_faces() 
     assert!(!imp.warnings.iter().any(|w| w.contains("left out")), "{:?}", imp.warnings);
     // Five unit faces, each once.
     assert!(rel(measure(&open.body).unwrap().area, 5.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
+}
+
+/// A box of 20 × 10 × 10 mm written as its two halves' ten outside faces and, at `place` of
+/// them, the face at x = 10 that divides it: loose faces of one CLOSED_SHELL, each with vertices
+/// and edges of its own. The second value is the dividing face's entity.
+fn box_with_a_dividing_face(place: Option<usize>) -> (String, Option<u64>) {
+    type Face = ([[f64; 3]; 4], [f64; 3]);
+    // A half from x = `a` to `b`: its four sides and its end at `end`, corners counter-clockwise
+    // seen from outside.
+    let half = |a: f64, b: f64, end: f64| -> Vec<Face> {
+        let end_face = if end == a {
+            ([[a, 0.0, 0.0], [a, 0.0, 10.0], [a, 10.0, 10.0], [a, 10.0, 0.0]], [-1.0, 0.0, 0.0])
+        } else {
+            ([[b, 0.0, 0.0], [b, 10.0, 0.0], [b, 10.0, 10.0], [b, 0.0, 10.0]], [1.0, 0.0, 0.0])
+        };
+        vec![
+            end_face,
+            ([[a, 0.0, 0.0], [b, 0.0, 0.0], [b, 0.0, 10.0], [a, 0.0, 10.0]], [0.0, -1.0, 0.0]),
+            ([[a, 10.0, 0.0], [a, 10.0, 10.0], [b, 10.0, 10.0], [b, 10.0, 0.0]], [0.0, 1.0, 0.0]),
+            ([[a, 0.0, 0.0], [a, 10.0, 0.0], [b, 10.0, 0.0], [b, 0.0, 0.0]], [0.0, 0.0, -1.0]),
+            ([[a, 0.0, 10.0], [b, 0.0, 10.0], [b, 10.0, 10.0], [a, 10.0, 10.0]], [0.0, 0.0, 1.0]),
+        ]
+    };
+    let mut faces = half(0.0, 10.0, 0.0);
+    faces.extend(half(10.0, 20.0, 20.0));
+    if let Some(at) = place {
+        faces.insert(at, ([[10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [10.0, 10.0, 10.0], [10.0, 0.0, 10.0]], [1.0, 0.0, 0.0]));
+    }
+    let list = |v: [f64; 3]| format!("({:?},{:?},{:?})", v[0], v[1], v[2]);
+    let mut t = String::from(HEAD);
+    let mut used = Vec::new();
+    for (i, (corners, normal)) in faces.iter().enumerate() {
+        // Face i's entities are #(100 (i + 1)) on.
+        let id = 100 * (i + 1);
+        let along = |k: usize| {
+            let (p, q) = (corners[k], corners[(k + 1) % 4]);
+            let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+            // (an edge runs along one axis, so its length is its one step)
+            let length = d.iter().map(|c| c.abs()).sum::<f64>();
+            d.map(|c| c / length)
+        };
+        for (k, corner) in corners.iter().enumerate() {
+            let (point, vertex, next) = (id + k, id + 10 + k, id + 10 + (k + 1) % 4);
+            t += &format!("#{point}=CARTESIAN_POINT('',{});\n#{vertex}=VERTEX_POINT('',#{point});\n", list(*corner));
+            t += &format!("#{}=DIRECTION('',{});\n#{}=VECTOR('',#{},1.);\n", id + 20 + k, list(along(k)), id + 30 + k, id + 20 + k);
+            t += &format!(
+                "#{}=LINE('',#{point},#{});\n#{}=EDGE_CURVE('',#{vertex},#{next},#{},.T.);\n",
+                id + 40 + k,
+                id + 30 + k,
+                id + 50 + k,
+                id + 40 + k
+            );
+            t += &format!("#{}=ORIENTED_EDGE('',*,*,#{},.T.);\n", id + 60 + k, id + 50 + k);
+        }
+        t += &format!("#{}=EDGE_LOOP('',(#{},#{},#{},#{}));\n", id + 70, id + 60, id + 61, id + 62, id + 63);
+        t += &format!("#{}=FACE_OUTER_BOUND('',#{},.T.);\n#{}=DIRECTION('',{});\n", id + 71, id + 70, id + 72, list(*normal));
+        t += &format!("#{}=AXIS2_PLACEMENT_3D('',#{id},#{},#{});\n#{}=PLANE('',#{});\n", id + 73, id + 72, id + 20, id + 74, id + 73);
+        t += &format!("#{}=ADVANCED_FACE('',(#{}),#{},.T.);\n", id + 75, id + 71, id + 74);
+        used.push(format!("#{}", id + 75));
+    }
+    t += &format!("#20=CLOSED_SHELL('',({}));\n#21=MANIFOLD_SOLID_BREP('Halves',#20);\n", used.join(","));
+    t += &context(10, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+    t += "#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Halves',(#21),#10);\n";
+    t += TAIL;
+    (t, place.map(|at| 100 * (at as u64 + 1) + 75))
+}
+
+/// #41762: a face that divides a solid in two was dropped by the sewing that closes the solid,
+/// and nothing said so. Wherever it stands in the file it is now in the body or named, by the
+/// import and by the body itself. The box is 20 · 10 · 10 = 2000 mm³ with 2 (200 + 200 + 100) =
+/// 1000 mm² outside, the dividing face 100 mm².
+#[test]
+fn a_dividing_face_of_a_solid_is_kept_or_named_wherever_it_stands() {
+    let mut solids = 0;
+    for place in 0..=10 {
+        let (t, divider) = box_with_a_dividing_face(Some(place));
+        let divider = divider.unwrap();
+        let imp = step_import(&t).unwrap_or_else(|e| panic!("place {place}: {e}"));
+        assert_eq!(imp.bodies.len(), 1, "place {place}: {:?}", imp.warnings);
+        let made = &imp.bodies[0];
+        let m = measure(&made.body).unwrap();
+        let named = format!("left out: face #{divider}: ");
+        let lost = imp.report.issues.iter().filter(|i| i.kind == IssueKind::FaceLeftOut).collect::<Vec<_>>();
+        if made.closed {
+            solids += 1;
+            assert!(rel(m.volume, 2000.0) < 1e-9 && rel(m.area, 1000.0) < 1e-9, "place {place}: {} mm³, {} mm²", m.volume, m.area);
+            assert!(lost.len() == 1 && lost[0].faces == 1 && lost[0].detail.contains(&named), "place {place}: {lost:?}");
+            assert!(m.notes.iter().any(|n| n.contains(&named)), "place {place}: {:?}", m.notes);
+        } else {
+            assert!(rel(m.area, 1100.0) < 1e-9 && lost.is_empty(), "place {place}: {} mm², {lost:?}", m.area);
+        }
+    }
+    assert!(solids > 0, "a place where the other faces are sewn into the solid");
+    // The same faces without the dividing one: a solid, with nothing left out.
+    let imp = step_import(&box_with_a_dividing_face(None).0).unwrap();
+    assert!(imp.bodies[0].closed, "{:?}", imp.warnings);
+    let m = measure(&imp.bodies[0].body).unwrap();
+    assert!(rel(m.volume, 2000.0) < 1e-9 && !m.notes.iter().any(|n| n.contains("left out")), "{} mm³, {:?}", m.volume, m.notes);
+    assert!(!imp.warnings.iter().any(|w| w.contains("left out")), "{:?}", imp.warnings);
 }
 
 /// Booleans and blends build the same body every time, so an export is byte-identical from

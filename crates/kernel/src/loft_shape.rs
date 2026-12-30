@@ -5,7 +5,7 @@
 //!
 //! No connector and both ends at their default build exactly the loft without them.
 
-use scx_make::loft::{Connector, Leave as OpsLeave, LeaveRule, Leaves, LoftRefusal, SectionPoint as LoftSectionPoint};
+use scx_make::loft::{Connector, Leave as OpsLeave, LeaveRule, Leaves, LoftRefusal, LoftRules, SectionPoint as LoftSectionPoint};
 use scx_num::frame::Frame;
 use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
@@ -171,6 +171,18 @@ pub(crate) fn loft_by(rule: LoftAngleRule) -> scx_make::loft::Loft {
     scx_make::loft::Loft::new().with_leave_rule(rule.ops())
 }
 
+/// The older ways to build a loft that `fit` asks for, over `rules`: the lofts saved before #36339
+/// lean their stations along three guide rails or more ([`crate::RailFit::LeaningWarp`]).
+pub(crate) const fn rules_along(rules: LoftRules, fit: crate::RailFit) -> LoftRules {
+    rules.with_leaning_stations(matches!(fit, crate::RailFit::LeaningWarp))
+}
+
+/// The rules of a loft that takes no [`LoftShape`]: its sections' spacing of before #33625, and the
+/// cut of the last of two equal halves (#38790).
+pub(crate) const fn rules_of(homogeneous_spacing: bool, steady_halves: bool) -> LoftRules {
+    LoftRules::new().with_weighted_spacing(homogeneous_spacing).with_steady_halves(steady_halves)
+}
+
 /// A surface loft through curve sections (`scx_make::loft::loft_sheet`) whose end angles are held
 /// by `rule`: the one call of it, as [`loft_by`] is for the others.
 pub(crate) fn sheet_by(
@@ -178,9 +190,10 @@ pub(crate) fn sheet_by(
     degree: usize,
     leaves: [OpsLeave; 2],
     rule: LoftAngleRule,
+    rules: LoftRules,
     cx: &mut scx_brep::op::Cx<'_>,
 ) -> std::result::Result<scx_make::Made<scx_make::loft::LoftSheet>, scx_make::MakeError> {
-    scx_make::loft::loft_sheet(sections, degree, Leaves::from(leaves).with_rule(rule.ops()), cx)
+    scx_make::loft::loft_sheet_by(sections, degree, Leaves::from(leaves).with_rule(rule.ops()), rules, cx)
 }
 
 /// A loft's shape control: its connectors, each one point on every section in the order the
@@ -201,21 +214,16 @@ pub struct LoftShape {
     /// The sections are spaced as before #33625, by the distances between their homogeneous
     /// control points, so a loft through arcs, ellipses or conics keeps the shape it was made with
     /// then. Off, they are spaced by points on them, and where the loft lies does not change it.
-    /// scx has only the second spacing (`scx_nurbs_surface::skin`), so an older loft built again
-    /// on it takes that one ([`Self::is_plain`] still tells them apart); its saved body is kept
-    /// until the feature is edited (behaviour decision 115).
+    /// scx's `LoftRules::weighted_spacing` (behaviour decision 275).
     pub homogeneous_spacing: bool,
     /// An end above `g0` between two circles leaves by the distances between their arcs' control
     /// points, as before #38055, so a loft made then keeps the shape it had, creased at the arcs'
-    /// ends. Off, it leaves by the distances between the circles' points. scx takes one distance
-    /// for the whole section (`scx_make::loft`, "Ends"), which leaves no crease, so an older loft
-    /// built again on it takes that one; its saved body is kept until the feature is edited, as
-    /// for [`Self::homogeneous_spacing`].
+    /// ends (scx's `LoftRules::own_end_speeds`). Off, scx takes one distance for the whole section
+    /// (`scx_make::loft`, "Ends"), which leaves no crease.
     pub control_point_ends: bool,
     /// Where an open section has fewer curves than another, its longest is cut in half, and of two
     /// equally long ones always the last. Off, the rounding of their lengths says which, as before
-    /// #38790. scx has one cut, the older one, until its PF9965, so a loft comes out the same
-    /// either way.
+    /// #38790.
     pub steady_halves: bool,
 }
 
@@ -240,6 +248,11 @@ impl LoftShape {
     /// default it changes nothing.
     pub fn is_plain(&self) -> bool {
         self.connectors.is_empty() && self.leaves_default() && self.free_ends() && !self.homogeneous_spacing
+    }
+
+    /// The older ways to build it that a saved loft asks for, as scx takes them.
+    pub(crate) const fn rules(&self) -> LoftRules {
+        rules_of(self.homogeneous_spacing, self.steady_halves).with_own_end_speeds(self.control_point_ends)
     }
 
     /// Whether both ends only pass through their sections (`g0`).
@@ -582,6 +595,28 @@ pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelEr
         LoftRefusal::WallsCross { .. } => {
             "the loft walls cross between its sections: turn or move a section, or add a guide rail or a connector".into()
         }
+        // Main's words for two rails that pass each other round the sections (6b85c1cdf5d).
+        LoftRefusal::RailsMeetApart { span, .. } => {
+            let (a, b) = (section(span), section(span + 1));
+            format!(
+                "the two guide rails pass each other round the sections between sections {} and {}: each has to end on its own side of the other, or cross it at one point",
+                a.min(b),
+                a.max(b)
+            )
+        }
+        // scx PF4923: the rails bring the loft's sides together.
+        LoftRefusal::WidthLost { span, .. } => {
+            let (a, b) = (section(span), section(span + 1));
+            format!(
+                "the guide rails thin the loft to nothing between sections {} and {}, where its sides could go through each other: move the rails apart there",
+                a.min(b),
+                a.max(b)
+            )
+        }
+        LoftRefusal::StationsTogether { rail, .. } => format!(
+            "the loft can't follow guide rail {} closely enough with the spacing its design was saved with: edit the loft, or straighten that rail",
+            rail + 1
+        ),
         r => scx_make::loft::LoftError::Refused(r).to_string(),
     };
     KernelError::Invalid(message)

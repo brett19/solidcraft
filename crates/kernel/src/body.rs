@@ -3603,6 +3603,32 @@ impl Body {
         }
     }
 
+    /// Outward unit normals of faces at points, in `queries`'s order, each as
+    /// [`Body::face_normal_at`] answers it. A face past the body's, a point that is not finite and
+    /// a place without a normal (a pole, an apex) give `None` and don't end the batch.
+    ///
+    /// # Errors
+    /// [`KernelError::Stopped`] when the evaluation is cancelled.
+    pub fn face_normals_at(&self, queries: &[(usize, Vec3)]) -> Result<Vec<Option<Vec3>>> {
+        queries
+            .iter()
+            .map(|&(face, point)| match self.face_normal_at(face, point) {
+                Err(e @ KernelError::Stopped(_)) => Err(e),
+                found => Ok(found.ok().flatten()),
+            })
+            .collect()
+    }
+
+    /// Where builds before #34711 had each face's centre, for the joint origins they saved
+    /// (#39653): on solidcore's display mesh of 0.69.0 at a chord tolerance.
+    ///
+    /// # Errors
+    /// Always [`KernelError::Unported`]: that mesh is solidcore's own, and scx's has other points,
+    /// so its centres would be a third place. The caller takes the exact centre.
+    pub fn saved_joint_face_centres(&self, _tol: f64) -> Result<Vec<Option<Vec3>>> {
+        Err(crate::route::unported(crate::scx::gaps::Gap::Helper, "a face's centre on the display mesh of SolidCraft 0.69.0"))
+    }
+
     /// Points strictly inside the body's material, at most one just under each face, from at most
     /// `max` faces spread evenly over its face list (main's `Body::material_points`, #31598):
     /// from a face's inner point (`scx_brep::Face::inner_point`) the probe steps along the

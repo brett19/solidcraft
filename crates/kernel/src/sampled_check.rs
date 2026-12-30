@@ -304,7 +304,8 @@ impl SampledCheck {
             | Owed::RimParting
             | Owed::OneTouchHeld
             | Owed::RingRodSide
-            | Owed::RingRodNet => Self::FacesTouch,
+            | Owed::RingRodNet
+            | Owed::SetsTouch => Self::FacesTouch,
             Owed::SurfaceCover
             | Owed::CoincidentRange
             | Owed::CoincidentPatches

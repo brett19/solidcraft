@@ -6,6 +6,12 @@
 //! Points to pass through go to scx as asked. What the general fill did beyond that (a crown,
 //! G3 and G4, orders that differ edge to edge) is refused as unported.
 
+mod path;
+
+pub use path::patch_path;
+
+use solidcraft_geom::Vec3Geom as _;
+use solidcraft_math::det::DetMath as _;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
@@ -62,6 +68,17 @@ pub struct PatchReport {
     pub jumps: [f64; solidcraft_geom::linkage::MAX_CONTINUITY + 1],
     /// The farthest point from the surface.
     pub point_gap: f64,
+    /// How far a plain patch leaves the heights of its loop, where that is worth telling.
+    pub past: Option<PastLoop>,
+}
+
+/// A surface that leaves the heights of its loop (over the loop's mean plane).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PastLoop {
+    /// How far it runs above the loop's highest point or below its lowest, the larger of the two.
+    pub distance: f64,
+    /// The loop's own height.
+    pub height: f64,
 }
 
 /// [`crate::patch_edges`] meeting the faces beside the loop with the continuity `spec` asks for;
@@ -77,16 +94,92 @@ pub fn patch_edges_with(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<Bo
 /// surfaces a pick may also lie on. When some pick lies on an edge of another surface and not of
 /// the first, those surfaces and the first are sewn together (tolerance 0) and the loop is filled
 /// on that; otherwise, or with per-edge continuity (whose edges are the first body's), on the first.
-pub fn patch_edges_across(bodies: &[&Body], at: &[Vec3], spec: &PatchSpec) -> Result<Body> {
+/// With it, what the fill achieved, and how far a plain patch leaves its loop's heights
+/// ([`PatchReport::past`]).
+pub fn patch_edges_across(bodies: &[&Body], at: &[Vec3], spec: &PatchSpec) -> Result<(Body, PatchReport)> {
     let first = *bodies.first().ok_or_else(|| KernelError::Invalid("a patch needs a body".into()))?;
     if spec.edges.is_empty()
         && let Some(owners) = loop_owners(bodies, at)
     {
         let parts: Vec<&Body> = owners.iter().filter_map(|k| bodies.get(*k).copied()).collect();
         let joined = crate::surfaces::stitch(&parts, 0.0)?;
-        return patch_edges_with(&joined, at, spec);
+        return patch_told(&joined, at, spec);
     }
-    patch_edges_with(first, at, spec)
+    patch_told(first, at, spec)
+}
+
+/// [`patch_edges_with`], with what the fill achieved and how far a plain patch leaves its loop.
+fn patch_told(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<(Body, PatchReport)> {
+    let (closed, mut report) = patch_edges_report(body, at, spec)?;
+    let patch = patch_alone(body, &closed)?;
+    // A neighbour's tangent plane or a point may ask the fill to leave the loop's heights.
+    if spec.is_plain() {
+        report.past = past_loop(&patch)?;
+    }
+    Ok((patch, report))
+}
+
+/// A surface that leaves its loop's heights by less than this share of them isn't reported: a soap
+/// film never leaves them, and of main's 255 least-bending sheets over random loops 241 left them by
+/// under 0.07 of them (`solidcore_nurbs::loop_bulge`).
+const WORTH_TELLING: f64 = 0.1;
+
+/// At how many parameters of each side of a loop its heights are read.
+const HEIGHT_POINTS: u32 = 64;
+
+/// The open edges of `patch`, a sheet inside one loop, in the loop's order, each with whether the loop
+/// runs along it.
+fn rim(patch: &Body) -> Result<Vec<(usize, bool)>> {
+    let topology = patch.topology();
+    let mut left: Vec<usize> = (0..patch.edge_count()).filter(|e| topology.edge_uses(*e).is_some_and(|uses| uses.count() == 1)).collect();
+    let mut out = Vec::with_capacity(left.len());
+    let Some(first) = left.pop() else { return Ok(out) };
+    out.push((first, true));
+    let mut end = crate::bridge::edge_ends(patch, first)?[1];
+    while !left.is_empty() {
+        let mut next = None;
+        for (k, e) in left.iter().enumerate() {
+            let [a, z] = crate::bridge::edge_ends(patch, *e)?;
+            if a == end || z == end {
+                next = Some((k, a == end, if a == end { z } else { a }));
+                break;
+            }
+        }
+        // (a second loop: a patch has one)
+        let Some((k, forward, to)) = next else { break };
+        out.push((left.swap_remove(k), forward));
+        end = to;
+    }
+    Ok(out)
+}
+
+/// How far the plain patch `patch` leaves the heights of its loop, read over the loop's mean plane
+/// (main's `PatchReport::past`): `None` for a flat one, and under a tenth of the loop's height, or
+/// under what tilts the surface by [`PATCH_ANGLE_TOL_DEG`].
+fn past_loop(patch: &Body) -> Result<Option<PastLoop>> {
+    let mut points = Vec::new();
+    for (e, forward) in rim(patch)? {
+        let (curve, [t0, t1]) = crate::bridge::edge_curve(patch, e)?;
+        let (from, to) = if forward { (t0, t1) } else { (t1, t0) };
+        points.extend(
+            (0..HEIGHT_POINTS).filter_map(|i| crate::bridge::curve_point(&curve, from + (to - from) * f64::from(i) / f64::from(HEIGHT_POINTS))),
+        );
+    }
+    let count = points.len().max(1) as f64;
+    let middle = points.iter().fold(Vec3::ZERO, |sum, p| sum + *p) * (1.0 / count);
+    let next = points.iter().cycle().skip(1);
+    let area = points.iter().zip(next).fold(Vec3::ZERO, |sum, (a, b)| sum + (*a - middle).cross(*b - middle));
+    let Some(normal) = area.normalized() else { return Ok(None) };
+    let (low, high) = points.iter().map(|p| (*p - middle).dot(normal)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+    let height = high - low;
+    if !(height > 0.0) {
+        return Ok(None);
+    }
+    let reach = points.iter().map(|p| p.dist(middle)).fold(0.0, f64::max);
+    let least = (WORTH_TELLING * height).max(reach * PATCH_ANGLE_TOL_DEG.to_radians().det_tan());
+    let [bottom, top] = crate::levels_along_direction(patch, middle, normal)?;
+    let distance = (low - bottom).max(top - high);
+    Ok((distance > least).then_some(PastLoop { distance, height }))
 }
 
 /// How far from an edge of `body` a pick may lie and still be that edge's: the features before
@@ -252,6 +345,13 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
 fn refused_words(e: &scx_repair::RepairError) -> String {
     use scx_make::{PatchError, PatchRefusal, PatchUnsupported};
     use scx_repair::{PatchCause, RepairCause, RepairError};
+    if let RepairError::Cause(RepairCause::Patch(PatchCause::Obstructed { at, .. })) = e {
+        log::info!("patch refused: {e}");
+        let place = at.map(|p| format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
+        return format!(
+            "another part of the body stands in the opening{place}, and the patch would run through it: patch the opening before that part is made, or divide the opening"
+        );
+    }
     let RepairError::Cause(RepairCause::Patch(PatchCause::Patch { edges, cause })) = e else { return e.to_string() };
     log::info!("patch refused: {e}");
     match cause {

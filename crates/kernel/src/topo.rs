@@ -1013,6 +1013,67 @@ pub fn cone_face(b: &Body, face: usize) -> Option<(CylinderFace, f64)> {
     (radius.is_finite() && radius > 1e-9).then_some((CylinderFace { axis_point: apex, axis, radius, start, end, internal: !convex }, half_angle))
 }
 
+/// The flat face around a hole ([`flat_hole_support`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatHoleSupport {
+    /// The flat face's index.
+    pub face: usize,
+    /// A point on its circular rim.
+    pub point: Vec3,
+    /// The rim's centre.
+    pub centre: Vec3,
+    /// The direction out of the material.
+    pub outward: Vec3,
+    /// The rim's radius.
+    pub radius: f64,
+    /// Whether the walk crossed any cone.
+    pub widened: bool,
+}
+
+/// The flat face a screw head or a washer sits on at a hole: from the whole rim of the wall `wall`
+/// nearest `near`, out over the internal cones that widen it, to a flat face square to their axis
+/// (main's walk, `solidcore_kernel::query::circle_edge::flat_support`). With no cone it is the face
+/// at the wall's own rim. `None` for an interrupted rim, a cone that narrows, and a face that is not
+/// flat or leans. Each cone's rim is wider than the one before it and no face is met twice, so the
+/// walk ends.
+pub fn flat_hole_support(b: &Body, wall: usize, near: Vec3) -> Option<FlatHoleSupport> {
+    let tolerance = b.tolerance().max(1e-6);
+    let topology = b.topology();
+    let rims = |face: usize| -> Vec<(usize, crate::EdgeCircle)> {
+        let circle = |edge| crate::surface_kind::edge_circle(b, edge).filter(|c| c.start.dist(c.end) <= tolerance).map(|c| (edge, c));
+        crate::surface_kind::face_edge_indices(b, face).into_iter().filter_map(circle).collect()
+    };
+    let mut rim = rims(wall).into_iter().min_by(|(_, a), (_, c)| a.center.dist(near).total_cmp(&c.center.dist(near)))?;
+    let mut axis: Option<Vec3> = None;
+    let mut visited = vec![wall];
+    loop {
+        let from = *visited.last()?;
+        let next = topology.edge_faces(rim.0).into_iter().find(|&f| f != from).filter(|f| !visited.contains(f))?;
+        visited.push(next);
+        if let Some((cone, _)) = cone_face(b, next).filter(|(c, _)| c.internal) {
+            let wide = rims(next).into_iter().max_by(|(_, a), (_, c)| a.radius.total_cmp(&c.radius))?;
+            if !(wide.1.radius.is_finite() && wide.1.radius > rim.1.radius + tolerance) {
+                return None;
+            }
+            (rim, axis) = (wide, Some(*cone.axis));
+            continue;
+        }
+        let crate::FaceSurface::Plane { normal, .. } = crate::face_surface(b, next)? else { return None };
+        if axis.is_some_and(|axis| normal.dist(axis) > 1e-6) {
+            return None;
+        }
+        let circle = rim.1;
+        return Some(FlatHoleSupport {
+            face: next,
+            point: circle.start,
+            centre: circle.center,
+            outward: *normal,
+            radius: circle.radius,
+            widened: axis.is_some(),
+        });
+    }
+}
+
 impl CylinderFace {
     /// How far `p` is from the face: off its cylinder, and past its ends along the axis.
     pub fn off(&self, p: Vec3) -> f64 {

@@ -60,6 +60,7 @@ crates/doc/src/name_lookup.rs::a_numbered_edge_keeps_its_pick_and_a_stopped_look
 crates/doc/src/name_lookup.rs::body_edges_match_exact_incidence_independently_of_reference_mesh unknown the port's lookup holds no mesh, so each edge's drawn line is what the test takes away
 crates/doc/src/name_lookup.rs::old_sphere_numbers_require_their_saved_face_edge_or_vertex_picks unknown the pin's sphere seam crossed the left rim here, so two arcs touched the saved point and the old piece...
 crates/doc/src/parting_draft.rs::each_kernel_cause_reads_as_its_method_s_advice unknown main makes the solidcore refusal the cause is read from; here the cause comes with the error's place
+crates/doc/src/placed_mesh.rs::failed_reference_mesh_never_becomes_a_cached_body_or_placement D42 main also fails a mesh made from a display plan, and the port's reference mesh is never made from one
 crates/doc/src/project.rs::a_curved_edge_read_as_a_line_off_its_vertex_still_closes_its_face unknown main edited a box's record by hand (the edge's curve, and its tolerance set to 1e-2 mm) and read it...
 crates/doc/src/project.rs::a_degree_elevated_quarter_circle_has_the_expected_area unknown main gave the control points to its own span integral (rational_area); they make scx's curve here
 crates/doc/src/project.rs::a_full_rational_circle_has_an_exact_signed_area unknown main made the curve as its record and counted pcurve_spans; scx's curve here, its joints among the levels
@@ -220,6 +221,7 @@ crates/engine/src/cmd/surface.rs::surface_fillet_brings_both_feet_of_an_arch_dow
 crates/engine/src/cmd/surface_analysis.rs::a_body_with_curved_sides_has_work_for_two_rays_a_point unknown a flatter block: scx draws main's with more points than the test has work for
 crates/engine/src/cmd/surface_analysis.rs::a_plate_with_a_hole_is_as_thick_at_every_angle unknown 233 is the number of points of solidcore's display mesh; every angle measures the same points
 crates/engine/src/cmd/surface_boundary_tests.rs::a_network_of_curves_that_run_past_saved_by_0_71_0_opens_live D180 the kept body stays, one undo step from the rebuilt one
+crates/engine/src/drawing_view_exact.rs::a_view_of_other_bodies_waits_for_no_other_view unknown main's views draw from shared copies of the bodies; scx reads the bodies themselves, so no view waits
 crates/engine/src/kernel_case_tests.rs::wall PF5383 the refused fillet was the two top edges of a 30 x 2 x 10 wall at R1.5, which rule B builds as the two...
 crates/engine/src/plugin/tests.rs::nested_plugin_edits_save_their_current_token_without_retagging_at_acceptance D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
 crates/engine/src/schema/features_tests.rs::fillet_replies_match_its_output_schema D39 r 15 on the plate's edge builds under rule B, so it applies no reduced radius
@@ -529,6 +531,7 @@ crates/kernel/src/issue_32240_tests.rs::blended D99+PF5783 a chamfer's foot on a
 crates/kernel/src/issue_851_tests.rs::a_ball_as_wide_as_the_round_it_rolls_on_is_refused_saying_why D181 a refusal names a size that builds, not the largest that fits
 crates/kernel/src/loft_rails_tests.rs::sections_alike_within_a_millionth_share_their_knots_and_build PF4876 the outcome, not the count of knot lines (an internal of how the joint is held)
 crates/kernel/src/loft_rails_tests.rs::sections_of_an_arc_and_a_line_take_rails D6+PF8785 the rail is held to the tolerance ordered, 1e-4 of the sections' diagonal (0.006 mm); main asked 0.001
+crates/kernel/src/match_sheet_tests.rs::a_face_that_crosses_the_one_it_is_sewn_to_says_so D270 scx finds two faces that cross, so the words name that alone
 crates/kernel/src/matchsurf_tests.rs::a_match_keeps_the_faces_holes_where_they_were unknown scx takes a cut chain's curves in any direction, so head to tail is checked as the loop runs them
 crates/kernel/src/measure.rs::a_volume_to_say_is_measured_once_and_said_as_far_as_it_is_certain D251 "48019" for an error of 3 mm³ gave digits nobody knows; it is "about 48020"
 crates/kernel/src/mesh_memo_tests.rs::cylinder_face_reaches_the_peak_of_a_traced_rim unknown the edge's curve is read from scx, not from a record
@@ -590,6 +593,7 @@ crates/kernel/src/surface_offset.rs::faces_whose_offsets_lie_on_each_other_stay_
 crates/kernel/src/surface_offset.rs::joined_on_the_z_axis unknown main joins the walls' solidcore records by hand into a Y; the port stitches them
 crates/kernel/src/surface_offset.rs::same unknown main compares the joined and apart offsets' solidcore records; the port compares faces, edges, shells, area and box
 crates/kernel/src/surface_offset.rs::walls_that_lean_together_cross_once_moved_past_the_middle unknown scx's check compares the faces themselves, so it finds the two faces main's finds no edge through
+crates/kernel/src/surface_trim.rs::an_unmeasurable_keep_pick_refuses_the_trim unknown scx's distance gives no reason of its own, so the port says there is no face there
 crates/kernel/src/surfaces.rs::a_stitch_across_too_wide_a_gap_says_so_and_what_helps unknown scx draws the upright sheet to the seam, so the strip across the gap belongs to it
 crates/kernel/src/surfaces.rs::a_tube_with_a_lid_too_far_below_it_is_refused_without_a_wrong_size unknown main refuses from 0.3 mm on (four times the gap round a closed seam); here the gap itself is judged, so 0.45 mm is sewn
 crates/kernel/src/surfaces.rs::a_wall_mitred_across_an_open_fold_names_every_edge_it_stands_on unknown main's constant Thicken leaves a wall over two edges without an origin; scx names it after the first, and all are named where asked

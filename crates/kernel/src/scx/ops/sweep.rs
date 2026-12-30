@@ -646,8 +646,16 @@ pub(crate) fn loft_to_point(
                     .map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
             } else {
                 let tolerance = rail_tolerance(cx, &[(plane, section)]).map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?;
-                scx_make::loft::loft_rails_to_point(core::slice::from_ref(&s), p3(apex), &rails, rail_fit(fit), tolerance, cx)
-                    .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
+                scx_make::loft::loft_rails_to_point_by(
+                    core::slice::from_ref(&s),
+                    p3(apex),
+                    &rails,
+                    rail_fit(fit),
+                    tolerance,
+                    crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit),
+                    cx,
+                )
+                .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
             };
             crate::validation::loft_warnings(&made.warnings());
             let mut roles = Roles::default();
@@ -701,7 +709,8 @@ pub(crate) fn loft(
                 scx_make::loft::loft_piecewise(&made_sections, cx).map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
             } else {
                 // Free ends: no angle for the rule to hold.
-                let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd);
+                let rules = crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit);
+                let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd).with_rules(rules);
                 let given: Vec<(&Plane, &Loop2)> = sections.iter().map(|(p, l)| (p, l)).collect();
                 let tolerance = rail_tolerance(cx, &given).map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?;
                 scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx)

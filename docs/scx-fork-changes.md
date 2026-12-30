@@ -468,4 +468,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Exchange snapshot | An edge where more than two faces meet names all of them, in a new field `also`. | C | 265 |
 | Fillet | A round at a wall's foot that a hole in the wall's top round reaches is built, with the hole open (scx 0.5.0). | C | 266 |
 | Fillet | Both edges of a low step in one fillet: the foot's round keeps its place on a floor narrower than the round, and it is said (scx 0.5.0). | C | 267 |
+| Joints | A joint saved by 0.69.0 or older at a curved face's centre stands at the exact centre, not where solidcore's old mesh had it. | C | 269 |
+| Surface Match | The sheet's other faces are kept and sewn by scx; a crossing is found by scx's check. | C | 270 |
+| Patch | How far a patch runs past its loop is measured on the finished patch; scx's fill chooses the surface. | C | 272 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |

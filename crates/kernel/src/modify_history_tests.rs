@@ -2411,6 +2411,18 @@ mod scx_offset_ops {
             (G::FaceCloses { face }, format!("{named} would close to nothing between the faces beside it"), vec![f], Cause::FaceCloses),
             (G::NoCurve { edge }, format!("the faces beside {between} would no longer meet along it"), beside.clone(), Cause::LoopGap),
             (
+                G::OtherCrossing { edge },
+                format!("the faces beside {between} would meet along another line than that edge"),
+                beside.clone(),
+                Cause::LoopGap,
+            ),
+            (
+                G::NearTouch { vertex: far },
+                "the faces round the corner at (20, 30, 40) would almost touch, so it can't be told where they meet".to_string(),
+                Vec::new(),
+                Cause::LoopGap,
+            ),
+            (
                 G::NoPoint { vertex: far },
                 "the faces round the corner at (20, 30, 40) would no longer meet in one point".to_string(),
                 Vec::new(),

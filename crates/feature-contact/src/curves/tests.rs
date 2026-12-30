@@ -178,8 +178,8 @@ fn nose_through(points: &[Vec2]) -> Body {
     made.remove(0)
 }
 
-/// Five points of a nose whose section, cut a rounding error off square to its wall, comes back in many
-/// short pieces, some more than a micrometre off the wall.
+/// Five points of a nose whose section, cut a hair more than a rounding error off square to its wall,
+/// comes back in many short pieces, some more than a micrometre off the wall.
 const TRACED: [Vec2; 5] = [
     Vec2::new(6.219763, -8.313435),
     Vec2::new(8.822337, -2.942969),
@@ -189,7 +189,7 @@ const TRACED: [Vec2; 5] = [
 ];
 
 /// A section through a wall swept from a spline comes back as the wall's own curve where the plane is
-/// square to it to the last digit, and else traced in many short pieces. A part whose section is traced
+/// square to it but for rounding, and else traced in many short pieces. A part whose section is traced
 /// is read all the same, from its caps: without a cut by the kernel, in some hundred arcs, and with a few
 /// comparisons for each.
 ///

@@ -292,6 +292,27 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             run_on_words(what, *why),
             why.code()
         )),
+        // What stands on the material the blend takes (scx PF8065), and a peg or a rib that stands out of
+        // a cut the blend reaches (scx PF12377).
+        InsertError::Kept { cause: scx_blend::KeepError::SupportTaken { .. }, .. }
+        | InsertError::WholeRim { cause: scx_blend::KeepError::SupportTaken { .. }, .. } => Refusal::Refused(format!(
+            "the {what} takes away all the material another part of the body stands on, which would leave that part loose: use a smaller {word}, or pick fewer edges ({})",
+            e.name()
+        )),
+        InsertError::Kept { cause: scx_blend::KeepError::StandsInCut { .. }, .. } => Refusal::Refused(format!(
+            "the {what} reaches a part that stands out of a cut beside the edge: use a smaller {word}, or make the {what} before that part ({})",
+            e.name()
+        )),
+        // An upper bound, so no size that fits is promised (scx's RollWhy::Outgrown).
+        InsertError::Unrolled { why: scx_blend::RollWhy::Outgrown { most, .. }, .. } => Refusal::Refused(format!(
+            "the {what} is too large for the face it would run on to past a smooth edge: no {word} above {} mm touches both sides there ({})",
+            crate::blend::trimmed_mm(*most),
+            e.name()
+        )),
+        InsertError::Unrolled { why: scx_blend::RollWhy::EndUnread { .. }, .. } => Refusal::Refused(format!(
+            "it can't be told where the {what} ends at the face past the end of its edge: use a slightly different {word} ({})",
+            e.name()
+        )),
         InsertError::Unrolled { why: scx_blend::RollWhy::FarEdge { .. }, .. } => Refusal::Refused(format!(
             "the {what} is wider than a face beside its edge, and can't keep that face's far edge where it also stops at the edge's end: let it roll past the far edge, or use a smaller {word} ({})",
             e.name()

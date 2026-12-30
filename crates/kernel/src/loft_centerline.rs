@@ -44,22 +44,22 @@ pub(crate) fn piece(seg: &PathSeg) -> Result<scx_make::Piece> {
 /// sections' order.
 ///
 /// `homogeneous_spacing` asks for the sections' spacing of before #33625
-/// ([`crate::LoftShape::homogeneous_spacing`]); scx spaces them by points on them either way.
+/// ([`crate::LoftShape::homogeneous_spacing`]).
 pub fn loft_along_centerline(sections: &[(Plane, Loop2)], centerline: &[PathSeg], homogeneous_spacing: bool) -> Result<Body> {
-    let _ = homogeneous_spacing;
     let _span = solidcraft_profile::span("kernel", "loft_along_centerline");
-    lofted(sections, centerline, |sections, path, cx| scx_make::loft::loft_centerline(sections, path, cx))
+    lofted(sections, centerline, homogeneous_spacing, |sections, path, rules, cx| scx_make::loft::loft_centerline_by(sections, path, rules, cx))
 }
 
 /// scx's loft of `sections` along a centerline: the solid's or the sheet's.
 type Along = fn(
     &[scx_make::loft::Section],
     &scx_make::Path,
+    scx_make::loft::LoftRules,
     &mut scx_brep::op::Cx<'_>,
 ) -> std::result::Result<scx_make::Made<scx_make::loft::LoftFaces>, scx_make::MakeError>;
 
 /// `sections` lofted along `centerline` by `along`.
-fn lofted(sections: &[(Plane, Loop2)], centerline: &[PathSeg], along: Along) -> Result<Body> {
+fn lofted(sections: &[(Plane, Loop2)], centerline: &[PathSeg], homogeneous_spacing: bool, along: Along) -> Result<Body> {
     if centerline.is_empty() || centerline.len() > 1000 {
         return Err(KernelError::Invalid("a loft's centerline needs 1…1000 curves".into()));
     }
@@ -71,7 +71,7 @@ fn lofted(sections: &[(Plane, Loop2)], centerline: &[PathSeg], along: Along) -> 
     let counts: Vec<usize> = sections.iter().map(|(_, l)| l.segs.len()).collect();
     let made = crate::scx::with_cx(|cx| {
         let path = scx_make::Path::new(&pieces, cx.doc.resolution()).map_err(|e| KernelError::Invalid(format!("a loft's centerline: {e}")))?;
-        along(&given, &path, cx).map_err(|e| match &e {
+        along(&given, &path, crate::loft_shape::rules_of(homogeneous_spacing, false), cx).map_err(|e| match &e {
             scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(r)) => crate::loft_shape::refusal(r, sections.len(), false),
             _ => make_error("loft along a centerline", e),
         })
@@ -88,9 +88,8 @@ fn lofted(sections: &[(Plane, Loop2)], centerline: &[PathSeg], along: Along) -> 
 /// # Errors
 /// What [`loft_along_centerline`] refuses.
 pub fn loft_sheet_along_centerline(sections: &[(Plane, Loop2)], centerline: &[PathSeg], homogeneous_spacing: bool) -> Result<Body> {
-    let _ = homogeneous_spacing;
     let _span = solidcraft_profile::span("kernel", "loft_sheet_along_centerline");
-    lofted(sections, centerline, |sections, path, cx| scx_make::loft::loft_centerline_sheet(sections, path, cx))
+    lofted(sections, centerline, homogeneous_spacing, |sections, path, rules, cx| scx_make::loft::loft_centerline_sheet_by(sections, path, rules, cx))
 }
 
 /// Whether `rail` (a polyline) runs through the middle of every one of `sections` (closed loops

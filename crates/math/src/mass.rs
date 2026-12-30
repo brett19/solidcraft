@@ -38,6 +38,22 @@ pub fn faceted_area_properties(points: &[Vec3], triangles: &[[u32; 3]], stopped:
     (area.is_finite() && centroid.is_finite()).then_some((area, centroid, (one_direction && normal != Vec3::ZERO).then_some(normal)))
 }
 
+/// The area centroid of each of a mesh's first `faces` face groups, by the groups' labels:
+/// `None` for a group with no area, a missing corner or no finite centroid.
+pub fn mesh_face_centres(mesh: &cad_mesh::Mesh, faces: usize) -> Vec<Option<Vec3>> {
+    let mut groups = vec![Vec::new(); faces];
+    for (triangle, face) in mesh.triangle_indices().iter().zip(&mesh.tri_face) {
+        if let Some(group) = groups.get_mut(*face as usize) {
+            group.push(*triangle);
+        }
+    }
+    let centre = |group: &Vec<[u32; 3]>| {
+        let (area, centre, _) = faceted_area_properties(&mesh.positions, group, || false)?;
+        (area > 0.0).then_some(centre)
+    };
+    groups.iter().map(centre).collect()
+}
+
 /// Volume and centroidal inertia of a uniformly filled triangle mesh at unit density.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeshMassProperties {
@@ -146,26 +162,12 @@ pub fn closed_surface_volume<P: Copy + Into<[f64; 3]>>(points: &[P], triangles: 
 /// for the unit direction u, and the mass at its distance from the line (parallel axes). The
 /// distance is taken from the centre of mass, so a body far from the coordinate origin keeps its
 /// digits. `None` for a direction of no length or a non-finite result.
-pub fn moment_about_line(
-    inertia: &[[f64; 3]; 3],
-    mass: f64,
-    centre: Vec3,
-    origin: Vec3,
-    direction: Vec3,
-) -> Option<f64> {
+pub fn moment_about_line(inertia: &[[f64; 3]; 3], mass: f64, centre: Vec3, origin: Vec3, direction: Vec3) -> Option<f64> {
     // By its largest component first: `normalized` alone refuses a direction shorter than 1e-9.
-    let largest = direction
-        .x
-        .abs()
-        .max(direction.y.abs())
-        .max(direction.z.abs());
+    let largest = direction.x.abs().max(direction.y.abs()).max(direction.z.abs());
     let along = (direction / largest).normalized()?;
     let u = [along.x, along.y, along.z];
-    let own: f64 = inertia
-        .iter()
-        .zip(u)
-        .map(|(row, ui)| ui * row.iter().zip(u).map(|(x, uj)| x * uj).sum::<f64>())
-        .sum();
+    let own: f64 = inertia.iter().zip(u).map(|(row, ui)| ui * row.iter().zip(u).map(|(x, uj)| x * uj).sum::<f64>()).sum();
     let moment = own + mass * (centre - origin).cross(along).len2();
     moment.is_finite().then_some(moment)
 }
@@ -182,17 +184,13 @@ pub fn radius_of_gyration(moment: f64, mass: f64) -> Option<f64> {
 /// oriented shell's total, but a nearby origin reduces cancellation.
 #[must_use]
 pub fn area_and_signed_volume6([a, b, c]: [Vec3; 3], origin: Vec3) -> (f64, f64) {
-    (
-        (b - a).cross(c - a).len(),
-        (a - origin).dot((b - origin).cross(c - origin)),
-    )
+    ((b - a).cross(c - a).len(), (a - origin).dot((b - origin).cross(c - origin)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        closed_mesh_mass_properties, closed_surface_volume, moment_about_line, radius_of_gyration,
-    };
+    use super::{closed_mesh_mass_properties, closed_surface_volume, mesh_face_centres, moment_about_line, radius_of_gyration};
+    use crate::vec_geom::Vec3Geom as _;
     use solidcraft_values::Vec3;
 
     /// The unit cube from (1, 2, 3), as twelve outward triangles.
@@ -236,6 +234,24 @@ mod tests {
         assert!((volume + 1.0).abs() < 1e-9, "{volume}");
         assert_eq!(closed_surface_volume(&points, &corners[1..]), None);
         assert_eq!(closed_surface_volume(&points, &[]), None);
+    }
+
+    /// A 6 by 2 rectangle of two triangles, a triangle with its centre at a third of its corners'
+    /// sum, a group with no area and one with no triangle; a label past the faces asked is left out.
+    #[test]
+    fn each_face_group_of_a_mesh_has_its_own_centre() {
+        let at = |x: f64, y: f64| Vec3::new(x, y, 5.0);
+        let mesh = cad_mesh::Mesh {
+            positions: vec![at(0.0, 0.0), at(6.0, 0.0), at(6.0, 2.0), at(0.0, 2.0)],
+            triangles: vec![[0, 1, 2], [0, 2, 3], [0, 1, 3], [0, 0, 1], [1, 2, 3]],
+            tri_face: vec![0, 0, 1, 2, 9],
+            ..Default::default()
+        };
+        let centres = mesh_face_centres(&mesh, 4);
+        assert_eq!(centres.len(), 4);
+        assert!(centres[0].unwrap().dist(at(3.0, 1.0)) < 1e-12);
+        assert!(centres[1].unwrap().dist(at(2.0, 2.0 / 3.0)) < 1e-12);
+        assert_eq!(centres[2..], [None, None]);
     }
 
     #[test]
@@ -292,11 +308,7 @@ mod tests {
     fn block(size: [f64; 3], mass: f64) -> ([[f64; 3]; 3], Vec3) {
         let [a, b, c] = size;
         let k = mass / 12.0;
-        let inertia = [
-            [k * (b * b + c * c), 0.0, 0.0],
-            [0.0, k * (a * a + c * c), 0.0],
-            [0.0, 0.0, k * (a * a + b * b)],
-        ];
+        let inertia = [[k * (b * b + c * c), 0.0, 0.0], [0.0, k * (a * a + c * c), 0.0], [0.0, 0.0, k * (a * a + b * b)]];
         (inertia, Vec3::new(a / 2.0, b / 2.0, c / 2.0))
     }
 
@@ -313,12 +325,7 @@ mod tests {
         assert!((edge - 1720.0).abs() < 1e-9, "{edge}");
         let radius = radius_of_gyration(edge, m).unwrap();
         assert!((radius * radius - 500.0 / 3.0).abs() < 1e-9, "{radius}");
-        for direction in [
-            Vec3::new(40.0, 20.0, 0.0),
-            Vec3::new(-2.0, -1.0, 0.0),
-            Vec3::new(4e-10, 2e-10, 0.0),
-            Vec3::new(4e200, 2e200, 0.0),
-        ] {
+        for direction in [Vec3::new(40.0, 20.0, 0.0), Vec3::new(-2.0, -1.0, 0.0), Vec3::new(4e-10, 2e-10, 0.0), Vec3::new(4e200, 2e200, 0.0)] {
             let diagonal = about(Vec3::ZERO, direction).unwrap();
             assert!((diagonal - 894.4).abs() < 1e-9, "{diagonal}");
         }
@@ -344,10 +351,7 @@ mod tests {
         assert_eq!(about(Vec3::ZERO), None);
         assert_eq!(about(Vec3::new(f64::NAN, 0.0, 1.0)), None);
         assert_eq!(about(Vec3::new(f64::INFINITY, 0.0, 1.0)), None);
-        assert_eq!(
-            moment_about_line(&inertia, f64::INFINITY, centre, Vec3::ZERO, Vec3::X),
-            None
-        );
+        assert_eq!(moment_about_line(&inertia, f64::INFINITY, centre, Vec3::ZERO, Vec3::X), None);
         assert_eq!(radius_of_gyration(1.0, 0.0), None);
         assert_eq!(radius_of_gyration(-1.0, 1.0), None);
         assert_eq!(radius_of_gyration(f64::NAN, 1.0), None);

@@ -2484,6 +2484,10 @@ fn a_refused_piece_of_a_path_is_counted_from_one() {
             "piece 3 of the path is too short to sweep: it carries a corner of the profile only 0.00001 mm along",
         ),
         (R::ArcTurn { piece: 0, angle: TAU }, "the arc in piece 1 of the path turns by 360°"),
+        (
+            R::CoilsMeet { piece: 1, pitch: 3.0, clear_at: 4.5 },
+            "piece 2 of the path would run into each other: it rises 3 mm a turn, and a pitch of 4.5 mm",
+        ),
         (R::MeetsItself { first: 0.125, second: 0.8 }, "the path comes back near itself at 12.5% and 80% of its length"),
         (R::PiecesUndecided { first: 0, second: 4 }, "pieces 1 and 5 of the path come so near each other"),
     ] {
