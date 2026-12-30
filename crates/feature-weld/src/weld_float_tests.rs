@@ -661,6 +661,69 @@ fn along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side() {
     assert_eq!(body.face_count(), 6, "two faces a side and no ends");
 }
 
+/// `path` with its lines and arcs cut in four, so that it is a run of many pieces.
+fn in_pieces(path: &[PathSeg]) -> Vec<PathSeg> {
+    let quarter = |piece: &PathSeg, k: u32| {
+        let l = piece_length(piece).unwrap() / 4.0;
+        sub_path(&[*piece], [l * f64::from(k), l * f64::from(k + 1)]).unwrap()
+    };
+    path.iter().flat_map(|piece| (0..4).flat_map(move |k| quarter(piece, k))).collect()
+}
+
+/// A weld whose path comes back through it is what its two passes fill together, nothing twice: the smooth
+/// sweep, which would lay one through the other, leaves such a path to the pieces. By hand: each piece by
+/// Pappus (the centroid 2 left of the path and 2 above it), less what both passes fill. Where the path crosses
+/// its start square, in its plane, that is (6 - z)² over z from 0 to 6, 72; where it passes 3 over it,
+/// (6 - z)(9 - z) from 3 to 6, 22.5. With 40 beside its start, 8 away and both passes facing, 4 a mm for 40 mm, and
+/// some more where it swings in. The same loop 60 up is clear, and smooth.
+#[test]
+fn a_weld_that_comes_back_through_itself_fills_it_once() {
+    let flat_arc = |a: Vec3, center: Vec3, turn: f64| PathSeg::Arc { a, center, axis: v(0.0, 0.0, turn.signum()), angle: turn.abs() };
+    let first = line(v(0.0, 0.0, 0.0), v(100.0, 0.0, 0.0));
+    let round = AREA * 28.0 * 1.5 * PI;
+    let crosses = [first, flat_arc(v(100.0, 0.0, 0.0), v(100.0, 30.0, 0.0), 1.5 * PI), line(v(70.0, 30.0, 0.0), v(70.0, -70.0, 0.0))];
+    let (body, _) = one(&in_pieces(&crosses), &fillet(), &flat());
+    close(volume(&body), AREA * 200.0 + round - 72.0, "crossing itself");
+
+    // up by `rise` over two bends of radius 60 (one up toward the centroid, one away from it), round and over
+    let over = |rise: f64| {
+        let turn = (1.0 - rise / 120.0).det_acos();
+        let far = 120.0 * turn.det_sin();
+        let (from, to) = (v(150.0, 0.0, 0.0), v(150.0 + far, 0.0, rise));
+        let back = to + v(-150.0, 150.0, 0.0);
+        let path = [
+            line(v(0.0, 0.0, 0.0), from),
+            PathSeg::Arc { a: from, center: from + v(0.0, 0.0, 60.0), axis: v(0.0, -1.0, 0.0), angle: turn },
+            PathSeg::Arc { a: v(150.0 + far / 2.0, 0.0, rise / 2.0), center: to - v(0.0, 0.0, 60.0), axis: v(0.0, 1.0, 0.0), angle: turn },
+            flat_arc(to, to + v(0.0, 150.0, 0.0), 1.5 * PI),
+            line(back, back - v(0.0, 250.0, 0.0)),
+        ];
+        (path, AREA * (150.0 + 250.0 + turn * (58.0 + 62.0) + 148.0 * 1.5 * PI))
+    };
+    let (path, alone) = over(3.0);
+    let (body, _) = one(&in_pieces(&path), &fillet(), &flat());
+    close(volume(&body), alone - 22.5, "passing 3 over itself");
+    let (path, alone) = over(60.0);
+    let (body, _) = one(&in_pieces(&path), &fillet(), &flat());
+    near(volume(&body), alone, "passing 60 over itself");
+    assert_eq!(body.face_count(), 5, "clear of itself, a face a side");
+
+    // back round 20, then in by 32 over two turns of cosine 0.2 on radius 20, to 8 beside its start
+    let turn = 0.2_f64.det_acos();
+    let across = 20.0 * turn.det_sin();
+    let beside = [
+        first,
+        flat_arc(v(100.0, 0.0, 0.0), v(100.0, 20.0, 0.0), PI),
+        flat_arc(v(100.0, 40.0, 0.0), v(100.0, 20.0, 0.0), turn),
+        flat_arc(v(100.0 - across, 24.0, 0.0), v(100.0 - 2.0 * across, 28.0, 0.0), -turn),
+        line(v(100.0 - 2.0 * across, 8.0, 0.0), v(60.0 - 2.0 * across, 8.0, 0.0)),
+    ];
+    let (body, _) = one(&in_pieces(&beside), &fillet(), &flat());
+    let alone = AREA * (140.0 + 18.0 * (PI + turn) + 22.0 * turn);
+    let twice = alone - volume(&body);
+    assert!(twice > 4.0 * 40.0 && twice < 4.0 * 50.0, "8 beside itself: {twice} filled by both");
+}
+
 /// What a weld along a long drawn 3D spline costs, step by step, against the sweep arc by arc it was
 /// built with before, and against the least any bead can cost here: the kernel's plainest solid of
 /// the same section (one straight extrusion), and checking and meshing the finished weld. A report,

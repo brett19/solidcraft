@@ -8,7 +8,8 @@
 //! solid is written here from them in scx's neutral model, with every edge's exact pcurve, and scx
 //! reads it as it reads any body ([`crate::scx::handover::from_neutral`]); nothing is swept, sewn or
 //! intersected. The reader measures every edge against its faces, but does not look for faces that
-//! cross: a path that comes back through its own weld gives a body that does.
+//! cross, so a path that comes back near its own weld is left to the sweep piece by piece, which joins the
+//! two passes ([`keeps_clear`]).
 
 use scx_cadir_model as model;
 use solidcraft_geom::prelude::*;
@@ -16,7 +17,7 @@ use solidcraft_math::det::DetMath;
 use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 pub use crate::carried::PathEnd;
-use crate::carried::{Station, rail, rail_knots, stations};
+use crate::carried::{Station, keeps_clear, rail, rail_knots, stations};
 use crate::{Body, KernelError, PathSeg, Result};
 
 /// The model's tolerance, mm: its points, curves and faces agree to rounding.
@@ -62,6 +63,16 @@ impl Side {
             Seg2::Conic { a, apex, b, w } => Some(Side::bezier(vec![(a, 1.0), (apex, w), (b, 1.0)], true)),
             Seg2::Cubic { p0, p1, p2, p3 } => Some(Side::bezier([p0, p1, p2, p3].map(|p| (p, 1.0)).to_vec(), false)),
             Seg2::Bezier { n, p } => Some(Side::bezier(p.get(..=usize::from(n))?.iter().map(|q| (*q, 1.0)).collect(), false)),
+        }
+    }
+
+    /// No point of the side, `seg`, is farther from the path than this: a curve stays within its control
+    /// points, an arc within its circle.
+    fn reach(&self, seg: &Seg2) -> f64 {
+        let controls = self.controls.iter().map(|(q, _)| q.len()).fold(0.0, f64::max);
+        match *seg {
+            Seg2::Arc { center, radius, .. } => controls.min(center.len() + radius),
+            _ => controls,
         }
     }
 
@@ -122,7 +133,8 @@ fn bad(what: &str) -> KernelError {
 ///
 /// `None` where the section or the path is not one this sweeps: a region with holes; a closed path with a
 /// shaped end, one shorter than its ends, with a corner, another curve, an arc tighter than the region
-/// reaches toward its axis, or a bend the tolerance cannot be held round.
+/// reaches toward its axis, one that may bring the region back to itself (a crossing, or a pass within twice what it
+/// reaches from the path), or a bend the tolerance cannot be held round.
 ///
 /// # Errors
 /// [`KernelError::Stopped`] where the work was stopped; else the kernel's, for a body scx does not read.
@@ -130,6 +142,10 @@ pub fn sweep_smooth(plane: &Plane, region: &Region2, path: &[PathSeg], tolerance
     let outer = region.outer.ccw();
     let Some(sides) = outer.segs.iter().map(Side::of).collect::<Option<Vec<Side>>>() else { return Ok(None) };
     if !region.holes.is_empty() || sides.len() < 2 {
+        return Ok(None);
+    }
+    let width = sides.iter().zip(&outer.segs).map(|(side, seg)| side.reach(seg)).fold(0.0, f64::max);
+    if !keeps_clear(path, width + tolerance) {
         return Ok(None);
     }
     // each side's start and middle: an arc reaches further than its ends

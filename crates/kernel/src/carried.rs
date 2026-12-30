@@ -17,6 +17,8 @@
 //! (Main's `cad_geom::carried`, #35311, copied: scx sweeps along a drawn spline, not smoothly along the lines
 //! and arcs an app has, scx #3252.)
 
+use std::collections::HashMap;
+
 use solidcraft_math::det::{self, DetMath};
 use solidcraft_math::vec_geom::Vec3Geom;
 use solidcraft_values::{Vec2, Vec3};
@@ -194,6 +196,62 @@ pub fn stations(path: &[PathSeg], x: Vec3, y: Vec3, points: &[Vec2], tol: f64, e
         })
         .collect::<Option<Vec<_>>>()?;
     Some(Stations { stretches, closed })
+}
+
+/// Whether a section that stays less than `reach` from `path` (as [`stations`] takes it) can meet itself nowhere
+/// along it: the path never comes back near its own course, nor crosses it. `false` where that is not shown.
+///
+/// The section at any place lies in the disc of radius `reach` square to the path there, so two places can only
+/// meet where their discs do, less than twice `reach` apart. And they never do while the path turns no more than a
+/// quarter between them and bends nowhere tighter than `reach`: with `t` the turn between the two directions, the
+/// path has gone on by at least `R sin t` along the first of them, `R` its tightest radius, while a point of both
+/// discs stands no further on than `reach sin t`. So only places with more than a quarter turn between them, each
+/// way round a closed path, are asked how far apart they are.
+#[must_use]
+pub fn keeps_clear(path: &[PathSeg], reach: f64) -> bool {
+    clear(path, reach).unwrap_or(false)
+}
+
+fn clear(path: &[PathSeg], reach: f64) -> Option<bool> {
+    // (the section's axes play no part)
+    let (samples, closed) = sampled(&legs(path, Vec3::X, Vec3::Y)?, [PathEnd::Square; 2])?;
+    if !(reach.is_finite() && reach > 0.0) || samples.iter().any(|p| p.bend.len() * reach >= 1.0) {
+        return Some(false);
+    }
+    // each sample's turn so far
+    let mut turned = Vec::with_capacity(samples.len());
+    let (mut turn, mut apart) = (0.0, 0.0_f64);
+    turned.push(turn);
+    for (a, b) in samples.iter().zip(samples.iter().skip(1)) {
+        turn += det::atan2(a.along.cross(b.along).len(), a.along.dot(b.along));
+        turned.push(turn);
+        apart = apart.max(b.s - a.s);
+    }
+    // two places are at most half a step from a sample each, and the rails stray by far less than their radius
+    let near = 2.0 * reach * (1.0 + 1e-3) + apart;
+    let cell = |p: Vec3| [p.x, p.y, p.z].map(|c| (c / near).floor() as i64);
+    let mut cells: HashMap<[i64; 3], Vec<(Vec3, f64)>> = HashMap::new();
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (p, at) in samples.iter().zip(&turned) {
+        let [x, y, z] = cell(p.origin);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(others) = cells.get(&[x + dx, y + dy, z + dz]) else { continue };
+                    let meets = others.iter().any(|(q, before)| {
+                        let between = at - before;
+                        let between = if closed { between.min(turn - between) } else { between };
+                        between > quarter && q.dist(p.origin) < near
+                    });
+                    if meets {
+                        return Some(false);
+                    }
+                }
+            }
+        }
+        cells.entry([x, y, z]).or_default().push((p.origin, *at));
+    }
+    Some(true)
 }
 
 /// `p`, on a stretch with its middle at `middle` of a path `length` long, at the size `ends` give
@@ -521,6 +579,59 @@ mod tests {
         assert!(round.stretches[0][0].twist.abs() < 1e-12);
         let ends = [PathEnd::Taper(5.0), PathEnd::Square];
         assert!(stations(&[whole], x, y, &SECTION, 5e-3, ends).is_none());
+    }
+
+    /// A path 100 long, three quarters round a radius of 30 and on over its own start, and one that turns back and
+    /// swings in to 8 from its start, do not keep clear of themselves by 6; at 3 the second does. Neither
+    /// does a loop that climbs 3 and passes over its start, and one that climbs 60 does. A hairpin 40 across, a
+    /// ring and a plain corner of radius 9 keep clear, a corner tighter than the section does not.
+    #[test]
+    fn a_path_that_comes_back_near_itself_is_told() {
+        let line = |a: Vec3, b: Vec3| PathSeg::Line { a, b };
+        let flat = |a: Vec3, center: Vec3, turn: f64| PathSeg::Arc { a, center, axis: v(0.0, 0.0, turn.signum()), angle: turn.abs() };
+        let first = line(Vec3::ZERO, v(100.0, 0.0, 0.0));
+        let round = flat(v(100.0, 0.0, 0.0), v(100.0, 30.0, 0.0), 1.5 * PI);
+        assert!(!keeps_clear(&[first, round, line(v(70.0, 30.0, 0.0), v(70.0, -70.0, 0.0))], 6.0));
+        let hairpin = flat(v(100.0, 0.0, 0.0), v(100.0, 20.0, 0.0), PI);
+        assert!(keeps_clear(&[first, hairpin, line(v(100.0, 40.0, 0.0), v(0.0, 40.0, 0.0))], 6.0));
+        // down by 32 to 8 over the start: two turns of cosine 0.2 on radius 20
+        let turn = det::acos(0.2);
+        let across = 20.0 * det::sin(turn);
+        let swing = [
+            first,
+            hairpin,
+            flat(v(100.0, 40.0, 0.0), v(100.0, 20.0, 0.0), turn),
+            flat(v(100.0 - across, 24.0, 0.0), v(100.0 - 2.0 * across, 28.0, 0.0), -turn),
+            line(v(100.0 - 2.0 * across, 8.0, 0.0), v(60.0 - 2.0 * across, 8.0, 0.0)),
+        ];
+        assert!(!keeps_clear(&swing, 6.0) && keeps_clear(&swing, 3.0));
+        for (rise, clear) in [(3.0, false), (60.0, true)] {
+            assert_eq!(keeps_clear(&climbing_loop(rise), 6.0), clear, "over itself by {rise}");
+        }
+        let ring = flat(v(50.0, 0.0, 0.0), Vec3::ZERO, TAU);
+        assert!(keeps_clear(&[ring], 6.0));
+        for (radius, clear) in [(9.0, true), (5.0, false)] {
+            let end = v(100.0 + radius, radius, 0.0);
+            let corner = [first, flat(v(100.0, 0.0, 0.0), v(100.0, radius, 0.0), FRAC_PI_2), line(end, end + v(0.0, 50.0, 0.0))];
+            assert_eq!(keeps_clear(&corner, 6.0), clear, "a corner of radius {radius}");
+        }
+    }
+
+    /// Along x, up by `rise` over two bends of radius 60, three quarters round a radius of 150 and on over its start.
+    fn climbing_loop(rise: f64) -> Vec<PathSeg> {
+        let turn = det::acos(1.0 - rise / 120.0);
+        let far = 120.0 * det::sin(turn);
+        let (from, to) = (v(150.0, 0.0, 0.0), v(150.0 + far, 0.0, rise));
+        let middle = v(150.0 + far / 2.0, 0.0, rise / 2.0);
+        // back over the first line, 150 long, `far` from its start
+        let over = to + v(-150.0, 150.0, 0.0);
+        vec![
+            PathSeg::Line { a: Vec3::ZERO, b: from },
+            PathSeg::Arc { a: from, center: from + v(0.0, 0.0, 60.0), axis: v(0.0, -1.0, 0.0), angle: turn },
+            PathSeg::Arc { a: middle, center: to - v(0.0, 0.0, 60.0), axis: v(0.0, 1.0, 0.0), angle: turn },
+            PathSeg::Arc { a: to, center: to + v(0.0, 150.0, 0.0), axis: v(0.0, 0.0, 1.0), angle: 1.5 * PI },
+            PathSeg::Line { a: over, b: over - v(0.0, 250.0, 0.0) },
+        ]
     }
 
     /// Straight down to the path over 8 and rounded over 6, along a line and an arc: the section's
