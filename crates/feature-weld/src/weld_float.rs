@@ -101,6 +101,9 @@ pub enum FloatNote {
     CornerOutOfPlane { joint: usize, angle: f64 },
     /// At joint `joint` the path doubles back on itself: the weld is split there into two.
     UTurn { joint: usize },
+    /// A tapered or rounded end along a path of many pieces (a spline) is put on shorter than asked:
+    /// the first or last piece of the path holds only `made` mm of the `asked`.
+    EndShort { asked: f64, made: f64 },
 }
 
 /// Why a floating weld is refused.
@@ -696,7 +699,8 @@ pub fn float_weld_ended(path: &[PathSeg], up: [f64; 3], section: &FloatSection, 
     }
     let fill = fill_section(section, options)?;
     let shape = EndShape::of(section, &fill.region)?;
-    if path.len() >= SMOOTH_PIECES && matches!(section, FloatSection::Fillet { .. }) {
+    let along_many = path.len() >= SMOOTH_PIECES && matches!(section, FloatSection::Fillet { .. });
+    if along_many {
         let smooth = |end: End| match end {
             End::Square => PathEnd::Square,
             End::Taper => PathEnd::Taper((shape.high - shape.low).min(length / 2.0)),
@@ -739,6 +743,14 @@ pub fn float_weld_ended(path: &[PathSeg], up: [f64; 3], section: &FloatSection, 
         match on {
             Some(weld) => *weld = united(&[weld.clone(), tip])?,
             None => welds.push(tip),
+        }
+    }
+    if along_many {
+        // the end that falls shortest of what it is asked
+        let asked = |end: End| (if end == End::Taper { shape.high - shape.low } else { shape.reach }).min(length / 2.0);
+        let short = [(ends[0], a), (ends[1], b)].into_iter().filter(|(end, _)| *end != End::Square).map(|(end, made)| (asked(end), made));
+        if let Some((asked, made)) = short.max_by(|p, q| (p.0 - p.1).total_cmp(&(q.0 - q.1))).filter(|(asked, made)| made + zone < *asked) {
+            notes.push(FloatNote::EndShort { asked, made });
         }
     }
     Ok(FloatWeld { welds, fill, notes })

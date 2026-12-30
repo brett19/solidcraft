@@ -2338,3 +2338,11 @@ Each entry says:
 - **Existing designs:** one is refused that puts a Form Surface on a face whose rim is recorded more loosely than the tolerance asked, as an import may.
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** kernel `a_patch_says_how_far_its_points_are_from_it_whichever_fill_made_it`, `a_patch_says_how_far_it_may_lie_from_its_loop`; doc `a_rim_is_held_noted_or_refused_by_how_near_it_is_known_to_be_met`, `a_surface_fit_asked_finer_than_the_resolution_is_built_and_says_so`, `a_surface_fit_on_a_rim_looser_than_the_tolerance_is_refused_with_both_figures`.
+
+### 286. A weld along a spline whose shaped end comes out shorter than asked says so (APP-210)
+
+- **The case:** a fillet weld along a path of many short pieces, as a spline is, with a tapered or rounded start or end.
+- **Before:** the end was shaped within the path's first or last piece, however short that is, and nothing was said.
+- **Now:** the weld and its ends are one solid with a face a side, the ends as long as asked. Where that isn't built, or the kernel's check can't decide a rounded end's tip, the ends are put on as before, within the first or last piece, and the weld says how long the end is and how long it was asked.
+- **Ends:** when scx sweeps a section smoothly along lines and arcs with shaped ends (scx #3252).
+- **Tests:** feature-weld `a_rounded_end_shorter_than_asked_says_so`, `a_shorter_end_is_said_in_words`, `along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side`.

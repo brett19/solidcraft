@@ -643,8 +643,11 @@ fn along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side() {
     for (ends, faces) in [([End::Taper; 2], Some(11)), ([End::Round; 2], None), ([End::Square, End::Taper], Some(8))] {
         let got = float_weld_ended(&arcs, UP, &fillet(), &flat(), ends).unwrap();
         check(&got.welds[0], &format!("{ends:?}"));
-        // A rounded end may be put on as a piece of its own, with its own faces.
+        // A rounded end may be put on as a piece of its own, with its own faces, and is said where it is shorter.
         assert!(got.welds.len() == 1 && faces.is_none_or(|n| got.welds[0].face_count() == n), "{ends:?}: {:?}", got.welds);
+        for note in &got.notes {
+            assert!(ends == [End::Round; 2] && matches!(note, FloatNote::EndShort { asked, made } if made < asked), "{ends:?}: {note:?}");
+        }
         left.push(volume(&got.welds[0]));
     }
     assert!(left[0] < left[2] && left[1] < whole * 1.01 && left.iter().all(|v| *v > 0.9 * whole), "{left:?} of {whole}");
@@ -660,6 +663,43 @@ fn along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side() {
     let (body, notes) = one(&ring, &fillet(), &flat());
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(body.face_count(), 6, "two faces a side and no ends");
+}
+
+/// Rounded ends along a run of many pieces, whichever way the kernel builds them: as long as asked, or
+/// shorter and said so. Of a straight run the volume tells.
+#[test]
+fn a_rounded_end_shorter_than_asked_says_so() {
+    let points: Vec<Vec3> = (0..=20).map(|k| v(2.0 * f64::from(k), 0.0, 0.0)).collect();
+    let got = float_weld_ended(&lines(&points), UP, &fillet(), &flat(), [End::Round; 2]).unwrap();
+    assert_eq!(got.welds.len(), 1);
+    check(&got.welds[0], "a straight run of short pieces");
+    let lost = AREA * 40.0 - volume(&got.welds[0]);
+    match got.notes[..] {
+        // shrunk whole toward the path as an ellipse goes: its area is `1 - u^2`, so a third is lost
+        [] => assert!((lost - 2.0 * AREA * LEG / 3.0).abs() < 0.02 * lost, "{lost}"),
+        // cut by half an ellipsoid round the path: what a disc of radius `r` about the right corner of
+        // the triangle holds of it, `d` from the corner to the slanted side
+        [FloatNote::EndShort { asked, made }] => {
+            assert!((asked - LEG).abs() < 0.02 && (made - 2.0).abs() < 1e-9, "{asked} {made}");
+            let d = LEG / 2.0_f64.sqrt();
+            let held = |u: f64| {
+                let r = LEG * (1.0 - u * u).sqrt();
+                let past = if r > d { r * r * (d / r).acos() - d * (r * r - d * d).sqrt() } else { 0.0 };
+                r * r * std::f64::consts::FRAC_PI_4 - past
+            };
+            let kept = (0..1000).map(|k| held((f64::from(k) + 0.5) / 1000.0)).sum::<f64>() / 1000.0;
+            let expected = 2.0 * made * (AREA - kept);
+            assert!((lost - expected).abs() < 0.02 * expected, "{lost} of {expected}");
+        }
+        _ => panic!("{:?}", got.notes),
+    }
+}
+
+/// The notice names both lengths.
+#[test]
+fn a_shorter_end_is_said_in_words() {
+    let words = crate::weld_build::WeldNotice::Float(FloatNote::EndShort { asked: 6.0, made: 2.0 }).text().unwrap();
+    assert!(words.contains("2.00 mm") && words.contains("6.00 mm"), "{words}");
 }
 
 /// `path` with its lines and arcs cut in four, so that it is a run of many pieces.
