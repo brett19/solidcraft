@@ -16,7 +16,7 @@
 //! resolve through them say so. Names are worked out lazily, on first request.
 
 use solidcraft_geom::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use solidcraft_geom::{Aabb3, Mesh};
@@ -684,7 +684,12 @@ impl FaceIndex {
     }
 }
 
+/// How many faces a body has: counted on the body itself, never by meshing it (one sheet's mesh
+/// can take minutes). A mesh body's faces are the facets of its own triangles.
 fn face_count(b: &ModelBody) -> usize {
+    if !b.body.is_mesh() {
+        return b.body.face_count();
+    }
     b.mesh().tri_face.iter().map(|f| *f as usize + 1).max().unwrap_or(0)
 }
 
@@ -1267,6 +1272,65 @@ pub(crate) fn mesh_adjacency(b: &ModelBody) -> Vec<(usize, usize)> {
     crate::history_names::face_pairs((0..topology.edge_count()).map(|e| topology.edge_faces(e).into_iter()))
 }
 
+/// The names of the faces of a Boundary Surface saved before its face had a history
+/// (`Feature::network_face_history`): the name of the face of the model before that it lies on, else
+/// its place. Decided on the exact bodies, with no mesh (one such sheet's took minutes): of fixed
+/// points inside each face's trims, at least half must lie on faces of one name, and more than on any
+/// other's. A face with no such points, or a body whose points can't be read, is named by its place.
+fn boundary_surface_names(b: &ModelBody, o: &NamingOrigin, nf: usize, named: &dyn Fn(&ModelBody) -> Arc<Vec<String>>) -> Vec<String> {
+    /// About how many points stand along a face, and how many each face may have at most.
+    const ALONG: f64 = 8.0;
+    const MOST: usize = 64;
+    let by_place = |fi: usize| format!("F{}:face:{fi}", o.feature.id);
+    let size = b.body.size().max(1e-6);
+    let tol = (size * 1e-4).max(1e-6);
+    let (Ok(found), Ok(bounds)) = (b.body.area_samples(size / ALONG, MOST * nf.max(1)), b.body.exact_bounds()) else {
+        return (0..nf).map(by_place).collect();
+    };
+    let inputs: Vec<(&ModelBody, Vec<Aabb3>, Arc<Vec<String>>)> = o
+        .before
+        .bodies
+        .iter()
+        .filter(|x| !x.body.is_mesh() && x.body.exact_bounds().is_ok_and(|x| x.distance_to_box(&bounds) <= tol))
+        .take(64)
+        .filter_map(|x| Some((x, x.body.face_boxes()?, named(x))))
+        .collect();
+    // The name of the face nearest `p` within `tol`, of the first body that has one.
+    let under = |p: Vec3| {
+        inputs.iter().find_map(|(x, boxes, names)| {
+            let reach = tol + x.body.tolerance().max(tol);
+            let faces = boxes.iter().enumerate().filter(|(_, bounds)| bounds.distance_to(p) <= reach);
+            let feet = faces.filter_map(|(f, _)| Some((f, x.body.point_lies_on_face(f, p, tol).ok()??.dist(p))));
+            let (face, _) = feet.min_by(|a, b| a.1.total_cmp(&b.1))?;
+            // (pieces of one face are one face, as [`vote`] counts them)
+            names.get(face).map(|name| strip_piece(name).to_string())
+        })
+    };
+    let mut asked = vec![0_usize; nf];
+    let mut votes: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new(); nf];
+    // (the points of a trim stand for no area: a sheet's rim lies on its neighbours)
+    for s in found.points.iter().filter(|s| s.area > 0.0) {
+        let (Some(asked), Some(votes)) = (asked.get_mut(s.face), votes.get_mut(s.face)) else { continue };
+        *asked += 1;
+        if let Some(name) = under(Vec3::from(s.point)) {
+            *votes.entry(name).or_default() += 1;
+        }
+    }
+    votes
+        .into_iter()
+        .zip(asked)
+        .enumerate()
+        .map(|(fi, (votes, asked))| {
+            let most = votes.values().copied().max().unwrap_or(0);
+            let mut first = votes.into_iter().filter(|(_, n)| *n == most);
+            match (first.next(), first.next()) {
+                (Some((name, n)), None) if n * 2 >= asked => name,
+                _ => by_place(fi),
+            }
+        })
+        .collect()
+}
+
 /// Work out a body's face names from the feature that made it and the model before it, by
 /// geometry: where each face's sample points lie on the input's faces. Faces sharing a name are
 /// pieces of one, told apart afterwards.
@@ -1282,6 +1346,9 @@ pub(crate) fn geometric_names_from(b: &ModelBody, o: &NamingOrigin, nf: usize, n
         && let Some(input) = o.before.body(&b.name)
     {
         return named(input).as_ref().clone();
+    }
+    if matches!(o.feature.kind, FeatureKind::SurfaceNetwork { operation: crate::Operation::NewBody, .. }) {
+        return boundary_surface_names(b, o, nf, named);
     }
     let m = b.mesh();
     let size = b.body.size().max(1e-6);
