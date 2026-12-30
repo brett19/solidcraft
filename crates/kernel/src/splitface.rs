@@ -3482,6 +3482,9 @@ mod tests {
     /// mean is that of its four points: g 11.25 / 4 (P1), 14.25 / 4 (P2), 13.5 / 4 (P3) and
     /// 15.75 / 4 (P4), h 13.5 / 4 for the straight end and 15.5 / 4 for the bent one. With the
     /// straight end that is the loft's volume.
+    ///
+    /// Test change: the volumes were those of the pin's fitted surface, with 1 % allowed. They are
+    /// the plain Coons patch's, worked out above, within 0.01 mm³.
     #[test]
     fn a_boundary_surface_over_a_pocket_s_edge_splits_the_plate() {
         let exact = [151.875, 192.375, 182.25, 212.625];

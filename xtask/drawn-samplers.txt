@@ -39,7 +39,6 @@ crates/doc/src/joints.rs:keep_in_place_params::POS_TOL tolerance
 crates/doc/src/joints_reach.rs:REACH_TOL tolerance
 crates/doc/src/midsurface.rs:FREE_TOLERANCE_CAP tolerance
 crates/doc/src/midsurface.rs:FREE_TOLERANCE_SHARE tolerance
-crates/doc/src/midsurface.rs:RATIO_TOL tolerance
 crates/doc/src/name_lookup.rs:SAVED_POINT_TOL tolerance
 crates/doc/src/profile_refs.rs:SIDE_TOL tolerance
 crates/doc/src/project.rs:merge_split_circles::TOL tolerance
@@ -49,7 +48,6 @@ crates/doc/src/sheet.rs:SEGMENT_JOIN_EPS tolerance
 crates/doc/src/sheet.rs:loop_lies_on::TOL tolerance
 crates/doc/src/sheet_surface_convert.rs:HELIX_TOL tolerance
 crates/doc/src/sheet_surface_convert.rs:SurfaceSheet::FULL_COUNTERSINK_TOL tolerance
-crates/doc/src/sheet_surface_features.rs:SurfaceSheet::round_ends sampling
 crates/doc/src/sheet_surface_fold.rs:CHAIN_TOL tolerance
 crates/doc/src/sheet_surface_fold.rs:Folded::split_wide_roll_segs sampling
 crates/doc/src/sheet_surface_fold.rs:TWIN_TOL tolerance
@@ -200,7 +198,6 @@ crates/geom/src/fill_general.rs:CORNER_ANGLE_TOL tolerance
 crates/geom/src/fill_iso.rs:BREAK_TOL tolerance
 # main's fill (c35): the most a knot may move, as a share of its piece; nothing is drawn.
 crates/geom/src/fill_iso.rs:MOST_CUT_TOL tolerance
-crates/geom/src/fill_iso.rs:Quilt::ring sampling
 crates/geom/src/fill_iso.rs:WEIGHT_TOL tolerance
 crates/geom/src/fill_iso.rs:linkage sampling
 crates/geom/src/fill_iso.rs:nearest sampling

@@ -1141,6 +1141,9 @@ mod tests {
     /// states), every sampled point 1.0 ± 1e-5 mm from the sheet, and thickened by -1.0 it is a
     /// valid solid whose inner skin is 1.0 ± 1e-5 mm from the sheet, the kernel's own tolerance; neither refuses the joint
     /// as a crease.
+    ///
+    /// Test change: the distance was held to 1e-6 mm, tighter than the tolerance of 1e-5 mm the
+    /// face is refitted to.
     #[test]
     fn the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again() {
         let base = crate::step_import(&elliptic_loft_step()).unwrap().bodies.remove(0).body;

@@ -1139,6 +1139,10 @@ fn tapered_extrudes() {
 /// has its closed form's volume and reaches its full height; the square with "Certify geometry"
 /// on too (closing the others' tops leaves gaps past the tolerance, which only the certified check
 /// refuses). How the others' tops close, to an edge or to a sliver of a face, is the kernel's.
+///
+/// Test change: faces, edges and vertices are counted for the square alone. The other two are held
+/// to their closed form's volume and full height, since a top narrower than the tolerance may close
+/// either way.
 #[test]
 fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
     let square: &[(f64, f64)] = &[(0.0, 0.0), (30.00002, 0.0), (30.00002, 30.00002), (0.0, 30.00002)];
