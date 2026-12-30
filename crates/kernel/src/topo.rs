@@ -1299,6 +1299,49 @@ fn cylinder_extent(b: &Body, face: usize, axis: UnitVec3, ap: Vec3, r: f64, inte
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod hole_support_tests {
+    use super::flat_hole_support;
+    use crate::{Body, BoolOp, FaceSurface, boolean, box_solid, chamfer, cylinder, face_surface};
+    use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
+
+    /// A 40 × 40 × 10 block with an 8 mm hole through it about (`x`, 20).
+    fn drilled(x: f64) -> Body {
+        let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 10.0)).unwrap();
+        let drill = cylinder(Vec3::new(x, 20.0, -5.0), Vec3::Z, 4.0, 20.0).unwrap();
+        boolean(&block, &drill, BoolOp::Cut).unwrap().unwrap()
+    }
+
+    fn wall(body: &Body) -> usize {
+        (0..body.face_count()).find(|&f| matches!(face_surface(body, f), Some(FaceSurface::Cylinder { .. }))).unwrap()
+    }
+
+    /// The hole chamfered 3 mm by 45° at the top: a screw head sits on the top face, on the
+    /// chamfer's rim of radius 4 + 3; from below, on the bottom face at the hole's own rim.
+    #[test]
+    fn a_hole_is_carried_by_the_flat_face_past_its_countersink() {
+        let body = chamfer(&drilled(20.0), &[Vec3::new(24.0, 20.0, 10.0)], 3.0).unwrap();
+        for (z, radius, widened) in [(10.0, 7.0, true), (0.0, 4.0, false)] {
+            let centre = Vec3::new(20.0, 20.0, z);
+            let on = flat_hole_support(&body, wall(&body), centre).unwrap();
+            let out = if widened { Vec3::Z } else { -Vec3::Z };
+            assert!((on.radius - radius).abs() < 1e-9 && on.centre.dist(centre) < 1e-9, "{on:?}");
+            assert!(on.outward.dist(out) < 1e-9 && on.widened == widened, "{on:?}");
+            assert!((on.point.dist(centre) - radius).abs() < 1e-9, "{on:?}");
+            assert!(matches!(face_surface(&body, on.face), Some(FaceSurface::Plane { .. })), "{on:?}");
+        }
+    }
+
+    /// The hole runs out of the block's side: its rim is no whole circle, so nothing carries a head.
+    #[test]
+    fn a_hole_cut_by_the_blocks_side_has_no_support() {
+        let body = drilled(1.0);
+        assert_eq!(flat_hole_support(&body, wall(&body), Vec3::new(1.0, 20.0, 10.0)), None);
+    }
+}
+
+#[cfg(test)]
 mod frame_tests {
     use super::{frame_on_axis, y_turned_back};
     use solidcraft_math::vector::scaled;
