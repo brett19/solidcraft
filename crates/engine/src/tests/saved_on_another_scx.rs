@@ -131,7 +131,7 @@ fn a_step_that_builds_again_does_not_double_the_body_kept_for_it() {
 fn records(path: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     use std::io::Read as _;
     let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-    let names: Vec<String> = archive.file_names().filter(|n| n.ends_with(".records")).map(str::to_string).collect();
+    let names: Vec<String> = archive.file_names().map(|n| n.unwrap().into_owned()).filter(|n| n.ends_with(".records")).collect();
     let mut read = |name: &str| {
         let mut bytes = Vec::new();
         archive.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
