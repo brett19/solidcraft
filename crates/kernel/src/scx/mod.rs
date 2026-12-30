@@ -1,4 +1,4 @@
-//! The scx kernel: SolidCraft's kernel (docs/scx-value-types.md, "the swap"). Every B-rep body
+//! The scx kernel: SolidCraft's kernel (docs/scx-prototype.md). Every B-rep body
 //! SolidCraft makes is an [`ScxBody`], held behind [`HeldBody`]. Operations with a held-seam
 //! method run here through [`HeldKernel`]; kernel code outside the seam reaches the scx body
 //! directly through `Body::scx`. A body is never re-encoded while scx works on it: an operation

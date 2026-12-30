@@ -5726,7 +5726,7 @@ mod tests {
         for kernel in [
             "body `Body1`: refused: the fillet cannot be built on the faces beside its edge: the edge is a knife edge: no first \
              station can be seeded (trace_knife_edge)",
-            "unported (adapter ScxRefuses): scx refuses the fillet (trace_roll_on): a chain of ask 0: the rail along the edge \
+            "unported (refused by scx): scx refuses the fillet (trace_roll_on): a chain of ask 0: the rail along the edge \
              crosses the boundary edge and rolls on onto the face: the roll-on piece is not built",
         ] {
             assert_eq!(crate::dialogs::fillet_plain_error(kernel, false), failed, "{kernel}");

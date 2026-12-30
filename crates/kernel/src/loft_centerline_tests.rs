@@ -132,7 +132,7 @@ fn a_centerline_the_loft_cannot_follow_is_refused() {
     let cornered = said(&[PathSeg::Line { a: Vec3::new(R, 0.0, 0.0), b: corner }, PathSeg::Line { a: corner, b: Vec3::new(0.0, R, 0.0) }]);
     assert!(cornered.contains("a centerline with a corner"), "{cornered}");
     let spline = Seg2::Line { a: Vec2::ZERO, b: Vec2::new(1.0, 0.0) };
-    // scx has no frame along a spline centerline: the gap, listed as unported.
+    // A spline centerline is not passed to scx yet: unported, by name.
     let splined =
         loft_along_centerline(&sections, &[PathSeg::Curve { plane: Plane::XY, seg: spline }], false).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(splined.contains("unported") && splined.contains("spline centerline"), "{splined}");

@@ -617,7 +617,7 @@ pub fn wall_to_next(
 ) -> Result<(Body, Vec<solidcraft_math::plane_geom::WallFace>, ToNextEnd)> {
     Err(crate::route::unported(
         crate::scx::gaps::Gap::Helper,
-        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives (PF11633)",
+        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives",
     ))
 }
 

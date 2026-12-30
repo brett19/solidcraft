@@ -436,11 +436,7 @@ pub(crate) fn trim_keep(
     keep: solidcraft_kernel_api::TrimKeep<'_>,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = (k, body, tool, keep);
-    Some(Err(unported(
-        Gap::TrimKeep,
-        "trim and keep makes a sheet, and the adapter's exporter (exact.rs) writes solids only; scx_boolean::trim also wants the tool as a sheet Brep \
-         (a plane or swept curves made into one) and keeps only the regions the points pick (TrimKeep::Side keeps every piece on a side)",
-    )))
+    Some(Err(unported(Gap::TrimKeep, "a surface trimmed by a tool, asked through the kernel interface")))
 }
 
 /// The parts of a split, held, each with its history over `[b]`: the back side's regions

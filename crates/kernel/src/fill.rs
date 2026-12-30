@@ -185,10 +185,7 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
         }
     };
     if spec.crown != 0.0 {
-        return Err(KernelError::from(unported(
-            Gap::ScxRefuses,
-            "a crowned patch (scx_repair::patch_loop's crown, PF1848, is not taken up here yet)",
-        )));
+        return Err(KernelError::from(unported(Gap::ScxRefuses, "a crowned patch (scx_repair::patch_loop's crown is not taken up here yet)")));
     }
     let points: Vec<scx_num::vector3d::Point3> = spec.points.iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect();
     patched(body, &picked, continuity, &points)

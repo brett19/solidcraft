@@ -1434,7 +1434,7 @@ pub enum KernelError {
     /// What the kernel does not build yet.
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to scx: `gap` names the missing piece (`docs/scx-gaps.md`), `why` what the
+    /// Not ported to scx: `gap` names the missing piece (`crate::scx::gaps::Gap`), `why` what the
     /// operation needed of it.
     #[error("unported ({gap}): {why}")]
     Unported { gap: String, why: String },

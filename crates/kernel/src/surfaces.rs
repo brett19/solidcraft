@@ -2434,7 +2434,7 @@ pub fn offset_faces_joined(body: &Body, picked: &[usize], distance: f64, toleran
     Err(crate::route::unported(
         Gap::JoinedSheetOffset,
         format!(
-            "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross, main #32959); set Corners to Apart to offset each face on its own",
+            "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross); set Corners to Apart to offset each face on its own",
             faces.join(", ")
         ),
     ))
@@ -3517,7 +3517,7 @@ pub(crate) fn refuse_ring_in_one_plane(sections: &[(Plane, Vec<Seg2>)]) -> Resul
         && !rest.is_empty()
         && rest.iter().all(|(plane, _)| crate::planar::same_plane(first, plane))
     {
-        return Err(unported(Gap::Sweeps, "a surface loft between closed sections that lie in one plane (scx PF11209)").into());
+        return Err(unported(Gap::Sweeps, "a surface loft between closed sections that lie in one plane").into());
     }
     Ok(())
 }
