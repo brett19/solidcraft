@@ -112,6 +112,22 @@ pub fn match_surface_with_warning(
     turned_side: bool,
     keep_others: bool,
 ) -> Result<(Body, Option<String>)> {
+    // Under a stop a reading of an edge or a face finds nothing, which says nothing of the picks:
+    // the stop is the answer then, not a refusal of the match.
+    match_surface_read(body, faces, target, target_pick, order, turned_side, keep_others)
+        .map_err(|e| if crate::watch::stopped() && !stops(&e) { KernelError::Stopped("match: cancelled".into()) } else { e })
+}
+
+/// [`match_surface_with_warning`], where a stop may still read as something not found.
+fn match_surface_read(
+    body: &Body,
+    faces: &[Vec3],
+    target: &Body,
+    target_pick: &[Vec3],
+    order: Continuity,
+    turned_side: bool,
+    keep_others: bool,
+) -> Result<(Body, Option<String>)> {
     body.require_brep("match")?;
     target.require_brep("match")?;
     if !body.is_surface() {

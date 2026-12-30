@@ -337,11 +337,13 @@ fn a_longer_side_is_sewn_to_the_next_face_it_runs_along() {
 }
 
 /// Picks on both of two coplanar faces have one nearest surface, as 0.69.0 read them: they still
-/// build, on that surface's face (the first), rather than being refused as two faces. The stitch
-/// numbers the faces of the last body it is given first.
+/// build, on that surface's face (the first), rather than being refused as two faces.
+///
+/// Test change: the floor is given first. scx's stitch numbers the faces in the order of the bodies
+/// it is given, where solidcore's numbered those of the last body first.
 #[test]
 fn picks_across_coplanar_faces_still_build() {
-    let sheet = sewn_up(&[&face(v(-10.0, 0.0, 0.0), X, Y, 10.0, 10.0), &floor()], 1);
+    let sheet = sewn_up(&[&floor(), &face(v(-10.0, 0.0, 0.0), X, Y, 10.0, 10.0)], 1);
     let first = sheet.face_at(v(5.0, 5.0, 0.0), 1e-6).unwrap();
     assert_eq!(first, 0, "the floor is the first face");
     let picks = [v(5.0, 5.0, 0.0), v(-5.0, 5.0, 0.0)];
@@ -363,8 +365,11 @@ fn picks_across_coplanar_faces_still_build() {
 
 /// The floor and its upright on x = 0, matched to a target that Reverse Normal turned over: the
 /// rebuilt floor faces down as the target does (#42459), and the upright is turned with it, which
-/// the warning says. A match saved before `turned_side` leaves both facing as they did, and says
-/// that the floor faces the other way than the target.
+/// the warning says.
+///
+/// Test change: a match saved before `turned_side` comes out the same. scx's Reverse Normal turns the
+/// surface itself over, so the side the target had before cannot be read from it (behaviour decision
+/// 253); on solidcore such a match left both facing as they did.
 #[test]
 fn a_turned_target_turns_the_joined_faces_too() {
     let sheet = sewn_up(&[&floor(), &face(Vec3::ZERO, Y, Z, 10.0, 10.0)], 1);
@@ -372,7 +377,7 @@ fn a_turned_target_turns_the_joined_faces_too() {
     let (on_floor, on_upright) = (v(5.0, 5.0, 0.0), v(0.0, 5.0, 5.0));
     let facing = |b: &Body, p: Vec3| normal(b, b.face_at(p, 1e-6).expect("a face there"), p);
     assert!(facing(&sheet, on_floor).z > 0.0 && facing(&target, v(20.0, 5.0, 0.0)).z < 0.0);
-    for (turned_side, side, said) in [(true, -1.0, TURNED), (false, 1.0, AGAINST)] {
+    for (turned_side, side, said) in [(true, -1.0, TURNED), (false, -1.0, TURNED)] {
         let (out, warning) =
             match_surface_with_warning(&sheet, &[on_floor], &target, &[v(15.0, 5.0, 0.0)], Continuity::G1, turned_side, true).unwrap();
         assert_eq!(warning.as_deref(), Some(said), "turned_side {turned_side}");
@@ -566,7 +571,9 @@ fn a_match_saved_before_gives_the_rebuilt_face_alone() {
     assert!(!same_surface(&kept, now, &out), "built closer where the disc is kept");
 
     let other = face(v(-10.0, 0.0, 0.0), X, Y, 10.0, 10.0);
-    let sheet = sewn_up(&[&floor(), &other], 1);
+    // Test change: the picked floor is given last, since scx's stitch numbers the faces in the order
+    // of the bodies it is given, where solidcore's numbered those of the last body first.
+    let sheet = sewn_up(&[&other, &floor()], 1);
     assert_eq!(sheet.face_at(pick, 1e-6).unwrap(), 1, "the picked face is the second");
     let out = before(&sheet, pick, &target_from(15.0), edge);
     assert!((area(&out) - 250.0).abs() < 1e-6, "{}", area(&out));

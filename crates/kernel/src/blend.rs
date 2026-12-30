@@ -1905,9 +1905,9 @@ fn fillet_max_why_removing(body: &Body, edges: &[Vec3], radius: f64, turn: Fille
         let gone = removed.borrow().iter().find(|(r, _): &&(f64, Vec<Vec3>)| Some(r.to_bits()) == used).map(|(_, gone)| gone.clone());
         (search, gone.unwrap_or_default())
     };
-    let widest = largest_that_fits(radius, hint, &blend)?;
+    let widest = largest_that_fits(radius, hint, blend)?;
     let off = match &widest.found {
-        Some((r, rounded)) => leaves_a_sliver(body, rounded)? && cuts_across(body, edges, rounded, *r, radius_step(radius), &blend)?,
+        Some((r, rounded)) => leaves_a_sliver(body, rounded)? && cuts_across(body, edges, rounded, *r, radius_step(radius), blend)?,
         None => false,
     };
     if !off {
