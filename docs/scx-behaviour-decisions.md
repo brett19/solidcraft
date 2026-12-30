@@ -2511,6 +2511,15 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** engine `an_older_boundary_surface_is_named_without_its_proved_mesh`, `a_boundary_network_on_a_box_s_top_saved_by_0_74_0_keeps_its_names`.
 
+### 292. A Stitch asked for no tolerance closes the gaps it closed on solidcore (APP-230)
+
+- **Before (the port):** without a tolerance only what lies within scx's resolution was sewn, so a lid 0.0003 mm above a box 500 x 300 x 100 stayed open. The Stitch gave a surface with a warning, and a cut in it was refused.
+- **Now:** solidcore's working tolerance: a millionth of the largest body's size and 0.000001 mm more, 0.00058 mm on that box. A tolerance typed in is used as before.
+- **Also:** a pattern or mirror of a Stitch sews its copies at the Stitch's own gap. Before, they were sewn at the resolution, even where the Stitch had a tolerance.
+- **Not changed:** other steps that sew their own pieces (Trim, Patch, Blend Between, Forms).
+- **Decided:** the port coordinator, 2026-12-30: same as SolidCraft on solidcore.
+- **Tests:** kernel `a_lid_lifted_less_than_the_stitch_s_reach_closes_without_a_tolerance`; engine `a_patterned_stitch_closes_the_gap_the_stitch_closes`.
+
 ### 293. An Edit Face on a match saved by SolidCraft on solidcore stays on its point
 - **The case:** a Surface Match rebuilds a face of a sheet, and an Edit Face then moves a point of that face's net. Where the rebuilt face opposes its target, solidcore keeps the surface and uses the face against it; scx turns the surface itself over, so the net's points run the other way along one direction.
 - **Before (this merge's first runs):** the edit was refused with "it was reversed since the edit was made" (decision 205), though nothing had changed.
