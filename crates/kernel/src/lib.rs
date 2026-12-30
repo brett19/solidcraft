@@ -893,7 +893,7 @@ pub mod api {
     pub use crate::KernelCase;
     pub use solidcraft_kernel_api::*;
     /// The kernels a route names (main's `kernel_api::route`): the port has one, scx, and no
-    /// route to choose; main's preference names solidcore, which this build does not have.
+    /// route to choose. A saved Kernel preference may name main's.
     pub mod route {
         /// main's shipped kernel, as its routes name it: not in this build ([`crate::held_kernel::offered`]
         /// never lists it).
