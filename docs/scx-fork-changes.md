@@ -445,6 +445,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Surfaces | A closed surface taken from a solid thickens to its outside, whichever way its faces look; a saved Thicken keeps its side. | C | 249 |
 | Surfaces | A Match saved before 0.77.0 on a target turned over by Reverse Normal is rebuilt on the turned side; the opened design says so and keeps the saved body. | C | 253 |
 | Messages | A body printed for debugging shows its name, counts and measured volume, not its geometry. | A | – |
+| Welds | A weld along a spline is one smooth body, a face for each side of the bead, as on main; it had a line across it at every arc. | B | – |
 | Files | The bodies an older version saved in a design are read once while it opens, not twice. | A | – |
 | Bodies | A piece that only the rebuild has is shown and named beside a body kept as saved. | C | 247 |
 | Names | A number inside a face's name gives way to the saved point, as an edge's own number does. | C | 254 |
