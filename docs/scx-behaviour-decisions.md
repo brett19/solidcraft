@@ -2366,3 +2366,11 @@ Each entry says:
 - **Reason:** decision 115 gave the older rules up because scx would have had them for these lofts alone. scx has them now.
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.
+
+### 293. An Edit Face on a match saved by SolidCraft on solidcore stays on its point
+- **The case:** a Surface Match rebuilds a face of a sheet, and an Edit Face then moves a point of that face's net. Where the rebuilt face opposes its target, solidcore keeps the surface and uses the face against it; scx turns the surface itself over, so the net's points run the other way along one direction.
+- **Before (this merge's first runs):** the edit was refused with "it was reversed since the edit was made" (decision 205), though nothing had changed.
+- **Now:** an edit saved without its surface's parameter box, on a face that ran against its surface, is laid the other way along the direction scx turned: the one whose parameters run from -1 to 0. Moves given as expressions name the same points. The design opens as it was saved.
+- **Still refused:** a face where neither direction, or both, were turned, as after a Reverse Normal put before the edit; and an edit made on scx, which has its box.
+- **Decided:** this port, 2026-12-30.
+- **Tests:** doc `a_solidcore_edit_of_a_loft_lies_as_the_steps_before_it_say`; engine `features_on_a_matched_face_saved_by_0_74_0_stay_on_it`, `what_was_made_on_a_match_saved_by_0_74_0_stays_as_it_was`.
