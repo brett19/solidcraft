@@ -8,6 +8,23 @@ use solidcraft_doc::unread_body::UnreadBody;
 
 use crate::Session;
 
+/// The bodies the open of the design in `s` tells of: `found`, whose saved shape this open could not
+/// read, and those an earlier save kept for that reason which are missing still ([`missing`]). One
+/// that is rebuilt is told of once.
+pub(super) fn to_tell(s: &Session, found: &[UnreadBody]) -> Vec<UnreadBody> {
+    let mut told = found.to_vec();
+    let kept = s.doc.unread_bodies.iter().filter(|body| !found.contains(body));
+    told.extend(kept.filter(|body| missing(s, body) && !solidcraft_io::reads_saved_body(&body.bytes)).cloned());
+    told
+}
+
+/// Whether the design in `s` lacks `body` because a step of it did not build it, and not because
+/// the user took it off, renamed it or joined it to another.
+fn missing(s: &Session, body: &UnreadBody) -> bool {
+    let left_out = |id: &u64| s.model.result(*id).is_some_and(|r| !r.skipped && r.warning.is_some() && r.state.body(&body.name).is_none());
+    s.model.state().body(&body.name).is_none() && (!failing(s, body).is_empty() || body.features.iter().any(left_out))
+}
+
 /// One line for each of `unread`, the bodies of the design just opened in `s` whose saved shape
 /// could not be read.
 pub(super) fn notices(s: &Session, unread: &[UnreadBody]) -> Vec<String> {

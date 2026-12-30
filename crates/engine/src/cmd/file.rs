@@ -2958,7 +2958,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     // Nor with a model saved while its checks ran ([`solidcraft_doc::SavedModel::is_unchecked`]).
     linked.extend(solidcraft_doc::occurrence_mirror::moving_after_open(&opened.doc, Some(&opened.model.state())));
     // A signed file's model is only shown: what it shows is always rebuilt.
-    let unread = if file.signed { &[][..] } else { &file.unread };
+    let unread = if file.signed { None } else { Some(file.unread.as_slice()) };
     let saved = file.stale.as_ref().filter(|m| compare && !m.is_unchecked());
     // Without one, the sketches are compared with those the file stores; not before the rebuild, which
     // compares them itself.
@@ -3418,7 +3418,7 @@ fn opened_design(
     checked: OpenChecks,
     linked: Vec<String>,
     saved: Option<&solidcraft_doc::SavedModel>,
-    unread: &[solidcraft_doc::unread_body::UnreadBody],
+    unread: Option<&[solidcraft_doc::unread_body::UnreadBody]>,
 ) -> Result<(Value, Compared)> {
     // A file read-only on disk (a PDM marks checked-in files so) opens as `read_only` does: Save
     // asks for a new file instead of replacing it.
@@ -3446,7 +3446,9 @@ fn opened_design(
     // A saved model another build computed: a body the rebuild changed is kept as it was saved.
     let kept = saved.map(|saved| super::open_saved_model::keep_saved_model(s, saved)).unwrap_or_default();
     let compared = if kept.is_empty() { Compared::Same } else { Compared::Told };
-    let mut unread = super::unread_saved::notices(s, unread);
+    // `None` for a signed file, whose saved shapes are never read as the design's.
+    let told = unread.map(|found| super::unread_saved::to_tell(s, found)).unwrap_or_default();
+    let mut unread = super::unread_saved::notices(s, &told);
     unread.extend(super::unread_saved::not_stored(s, saved));
     unread.extend(super::unread_saved::newer_model_opened(s));
     // Built on another kernel route than this run's: what differs here (`kernel_stamp`). It opens

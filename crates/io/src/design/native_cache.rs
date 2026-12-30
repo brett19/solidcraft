@@ -641,6 +641,13 @@ fn decode_cached_body(bytes: &[u8], another: bool) -> Option<solidcraft_doc::Rea
     Some(solidcraft_doc::ReadBody { body: read.body, same_faces: read.same_faces, whole: read.whole, shown_wrong: read.shown_wrong })
 }
 
+/// Whether this version reads `bytes`, the saved shape of a body an earlier one kept because it could
+/// not ([`solidcraft_doc::unread_body`]).
+#[must_use]
+pub fn reads_saved_body(bytes: &[u8]) -> bool {
+    decode_cached_body(bytes, true).is_some()
+}
+
 /// Pre-encode identity key for deduplicating identical bodies (same record/mesh, size, colour,
 /// paint and encoded metadata pointers) before running native encode + round-trip decode + SHA-256.
 /// Paired with [`solidcraft_kernel::Body::same`] so differences in boundary protection are never
