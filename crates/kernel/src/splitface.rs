@@ -878,7 +878,7 @@ pub fn split_body_not_continued(body: &Body, sheet: &Body, face: usize) -> Resul
         if body.classify_point(at)? == crate::PointClass::Inside {
             return Err(crate::scx::gaps::unported(
                 crate::scx::gaps::Gap::Offsets,
-                "Split Body by a bounded (spline) face that ends inside the body: its surface continued straight past its edge (main #32974)",
+                "Split Body by a bounded (spline) face that ends inside the body: its surface continued straight past its edge",
             )
             .into());
         }
@@ -894,8 +894,7 @@ pub fn split_body_not_continued(body: &Body, sheet: &Body, face: usize) -> Resul
 pub fn touch_on_plane(body: &Body, plane: &Plane) -> Result<Option<Vec3>> {
     let _ = plane;
     body.require_brep("split body")?;
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "where a plane crosses a place at which a body touches itself (main #37661)")
-        .into())
+    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "where a plane crosses a place at which a body touches itself").into())
 }
 
 /// The surface of face `face` of `body`, whole, facing out of the body.

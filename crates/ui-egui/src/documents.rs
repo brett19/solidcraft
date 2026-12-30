@@ -4204,7 +4204,7 @@ pub fn tabs_info(app: &SolveApp) -> Vec<(String, bool)> {
 pub(crate) struct WindowTitle {
     initialized: bool,
     design: Option<(String, String, bool)>,
-    /// The kernel the title names: the one the router asks first, when it is not solidcore.
+    /// The kernel the title names: the one the router asks first, when it is not scx.
     kernel: Option<String>,
 }
 
@@ -4222,7 +4222,7 @@ impl WindowTitle {
         self.initialized = true;
         self.design = name.map(|name| (name.to_owned(), language.to_owned(), dirty));
         self.kernel = kernel.map(str::to_owned);
-        // The kernel the designs are built on, when it is not solidcore (Preferences' Kernel).
+        // The kernel the designs are built on, when it is not scx (Preferences' Kernel).
         let app = match kernel {
             Some(kernel) => format!("SolidCraft ({kernel})"),
             None => "SolidCraft".into(),
@@ -6217,7 +6217,7 @@ mod tests {
         // A design named like a feature keeps its name; one never named is translated (#42127).
         assert_eq!(title.update(Some("Wedge2"), false, "de", None).as_deref(), Some("Wedge2 — SolidCraft"));
         assert_eq!(title.update(Some("Untitled"), false, "de", None).as_deref(), Some("Ohne Titel — SolidCraft"));
-        // The kernel the designs are built on, when it is not solidcore, and back.
+        // The kernel the designs are built on, when it is not scx, and back.
         assert_eq!(title.update(Some("Plate"), false, "en", Some("other")).as_deref(), Some("Plate — SolidCraft (other)"));
         assert!(title.update(Some("Plate"), false, "en", Some("other")).is_none());
         assert_eq!(title.update(Some("Plate"), false, "en", None).as_deref(), Some("Plate — SolidCraft"));

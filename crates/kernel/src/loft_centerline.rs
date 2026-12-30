@@ -16,7 +16,8 @@ use crate::loft_shape::{make_error, section_of, xp, xv};
 use crate::{KernelError, Result};
 
 /// A centerline segment as scx's path piece: a line, or an arc turning the positive way about its
-/// axis. A spline centerline is unported (scx's centerline loft takes lines and arcs).
+/// axis. A spline centerline is unported: scx's centerline takes one (`CenterlinePiece::Nurbs`), and
+/// this code does not pass it yet.
 pub(crate) fn piece(seg: &PathSeg) -> Result<scx_make::Piece> {
     match *seg {
         PathSeg::Line { a, b } => Ok(scx_make::Piece::Line { from: xp(a), to: xp(b) }),
@@ -33,7 +34,7 @@ pub(crate) fn piece(seg: &PathSeg) -> Result<scx_make::Piece> {
         }
         PathSeg::Curve { .. } | PathSeg::Bezier(_) => Err(crate::scx::gaps::unported(
             crate::scx::gaps::Gap::FreeFormPath,
-            "a loft along a centerline takes lines and arcs: scx_make::loft::loft_centerline has no frame along a spline centerline",
+            "a loft along a spline centerline is not connected to scx yet: use lines and arcs",
         )
         .into()),
     }

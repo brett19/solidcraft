@@ -286,7 +286,7 @@ fn fallen_lump(body: &Body, del: &BTreeSet<usize>) -> Vec<usize> {
     // scx PF4915: lump::stands (not in gate 988).
     log::debug!(
         "Delete Face grown by Lump: {} (faces {del:?} of {})",
-        crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "PF4915 lump::stands, whether what is left of a boss or pocket closes round"),
+        crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "whether what is left of a boss or pocket closes round"),
         body.face_count()
     );
     Vec::new()

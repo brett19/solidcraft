@@ -263,8 +263,8 @@ pub fn compiled_kernels() -> Vec<std::sync::Arc<dyn solidcraft_engine::kernel::a
 /// environment named one, for the run's report of unported steps; `None` for the default.
 ///
 /// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore and nothing is reported (a
-/// command's output, and its empty stderr, stay as they were); `SOLIDCRAFT_KERNEL=solidcore`
-/// runs solidcore alone, for comparison.
+/// command's output, and its empty stderr, stay as they were). solidcore is not in this build: with
+/// `SOLIDCRAFT_KERNEL=solidcore` a warning is logged and scx runs.
 pub fn install_kernel() -> Option<&'static str> {
     use solidcraft_engine::kernel::held_kernel;
     if std::env::var_os(held_kernel::KERNEL_ENV).is_none() {

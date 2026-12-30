@@ -139,7 +139,7 @@ pub fn section_frames(body: &Body, edges: &[Vec3], leave: Vec3, stations: usize)
         // Main makes the loft in strips there, one along each face (its #41717).
         return Err(crate::route::unported(
             crate::scx::gaps::Gap::CurveSheetTools,
-            "a loft that leaves picked edges smoothly where they run along several faces: pick edges along one face, or use g0 continuity (PF11634)",
+            "a loft that leaves picked edges smoothly where they run along several faces: pick edges along one face, or use g0 continuity",
         ));
     };
     if score < 0.2 {

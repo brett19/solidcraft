@@ -30,5 +30,5 @@ pub enum PathEnd {
 /// # Errors
 /// Always on scx for now: the port's unported error (scx gives no body built from carried rails).
 pub fn sweep_smooth(_plane: &Plane, _region: &Region2, _path: &[PathSeg], _tolerance: f64, _ends: [PathEnd; 2]) -> Result<Option<Body>> {
-    Err(KernelError::from(unported(Gap::Sweeps, "a smooth sweep of few faces along a path (main's carried sections, #35311)")))
+    Err(KernelError::from(unported(Gap::Sweeps, "a smooth sweep of few faces along a path")))
 }

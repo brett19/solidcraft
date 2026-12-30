@@ -461,7 +461,7 @@ impl OutsideCorners {
         if self.at.is_empty() {
             Ok(self.all)
         } else {
-            Err(unported(Gap::Helper, format!("{WHAT}: single outside corners met their own way (scx_weld takes one choice for all, PF6260)")).into())
+            Err(unported(Gap::Helper, format!("{WHAT}: single outside corners met their own way (scx_weld takes one choice for all)")).into())
         }
     }
 }
@@ -744,7 +744,7 @@ pub fn weld_among(
         return Err(unported(Gap::Helper, format!("{WHAT}: joints that stop past an angle (scx_weld has no stops)")).into());
     }
     if along.iter().any(Option::is_some) {
-        return Err(unported(Gap::Helper, format!("{WHAT}: joints built only within stretches (scx_weld has no weld_among_along, PF6257)")).into());
+        return Err(unported(Gap::Helper, format!("{WHAT}: joints built only within stretches (scx_weld has no weld_among_along)")).into());
     }
     let outside = corner.every()?;
     let breps = breps_of(parts)?;

@@ -898,7 +898,7 @@ pub mod api {
     pub use crate::KernelCase;
     pub use solidcraft_kernel_api::*;
     /// The kernels a route names (main's `kernel_api::route`): the port has one, scx, and no
-    /// route to choose; main's preference names solidcore, which this build does not have.
+    /// route to choose. A saved Kernel preference may name main's.
     pub mod route {
         /// main's shipped kernel, as its routes name it: not in this build ([`crate::held_kernel::offered`]
         /// never lists it).
@@ -1440,7 +1440,7 @@ pub enum KernelError {
     /// What the kernel does not build yet.
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to scx: `gap` names the missing piece (`docs/scx-gaps.md`), `why` what the
+    /// Not ported to scx: `gap` names the missing piece (`crate::scx::gaps::Gap`), `why` what the
     /// operation needed of it.
     #[error("unported ({gap}): {why}")]
     Unported { gap: String, why: String },

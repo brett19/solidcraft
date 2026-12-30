@@ -1,149 +1,109 @@
-//! Every place the adapter stops because something is not ported to scx yet.
+//! Every place the adapter stops because something is missing: scx lacks it, or this code
+//! doesn't call it yet.
 //!
-//! Each stop is one [`unported`] call naming a [`Gap`]. The numbered gaps are the rows of
-//! `docs/scx-gaps.md`; the rest are the adapter's own work. To port a gap once scx ships it,
-//! `grep -rn 'Gap::Name' crates/kernel` lists every place; delete the variant when the last
+//! Each stop is one [`unported`] call naming a [`Gap`], whose doc says what is missing. To close
+//! one, `grep -rn 'Gap::Name' crates/kernel` lists every place; delete the variant when the last
 //! one is gone, and the compiler confirms none is left.
 //!
-//! There is no fallback: the step fails with `unported (<tag>): <why>`, and the kernel rig
-//! tallies cases by tag.
+//! There is no fallback: the step fails with `unported (<name>): <why>`. A person reads both
+//! ([`Gap::name`]), so neither holds a row or an issue number.
 
 use solidcraft_kernel_api::BackendError;
 
-/// Who has to act for a gap to close.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Owner {
-    /// scx lacks it.
-    Scx,
-    /// scx has it; the adapter has yet to call it.
-    Wire,
-    /// SolidCraft's own work: the adapter, its exporter, or the record.
-    Adapter,
-}
-
-/// A missing piece, by its row in `docs/scx-gaps.md` where it has one.
+/// A missing piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gap {
-    /// 7: revolve options: one wall per arc, no split at an axis touch.
+    /// A revolve whose profile touches the axis partway along a segment: scx builds two walls
+    /// there, and they are not mapped to the one segment yet.
     RevolveOptions,
-    /// 9: taper with the section inside its span, or a straight foot.
+    /// A tapered extrusion whose profile lies inside or outside its span: scx takes the profile as
+    /// the section at the span's start.
     TaperFromFoot,
-    /// 10: the carried-face blend (`scx_blend::carried_faces`).
+    /// A round or chamfer carried on past the flat face it rolls on, along a closed loop of edges
+    /// or on a body another kernel holds: scx measures the slab for one straight edge
+    /// (`scx_blend::carried_faces`).
     CarriedFace,
-    /// 14: open set-back corners (`scx_blend::blend_open`).
+    /// A round with set-back corners on a body another kernel holds, or where an edge at the
+    /// corner is not rounded.
     OpenCorners,
-    /// 16: the tie rule of a two-distance chamfer's side (`scx_blend::sides_kept_along_chains`).
+    /// Which face takes a chamfer's first distance where both lean alike.
     ChamferSides,
-    /// 18: sweep walls for every frame (orientation, rails with laws, corners by an arc).
+    /// A sweep with rails and also a twist, an end scale or an orientation: scx takes either
+    /// (`scx_make::PathFrame`).
     SweepFrames,
-    /// 20: free-form path pieces.
+    /// A loft along a centerline with a spline in it: `scx_make::loft::Centerline` takes one, and
+    /// this code doesn't pass it yet.
     FreeFormPath,
-    /// 21: a profile oblique to the path.
+    /// A sweep whose profile scx does not place on the path (tilted, or away from its start).
     ObliqueProfile,
-    /// 25: loft sections with holes (`scx_make::loft::loft_capped_loops`).
+    /// A loft through sections with holes, asked through the kernel interface: SolidCraft's own
+    /// loft builds it (`crate::build::loft_regions`).
     LoftHoles,
-    /// 38: sheet tools built from curves.
+    /// A cut along curves whose sheet is not made, a projected curve continued past a face that is
+    /// not flat, and a loft leaving edges that run along several faces.
     CurveSheetTools,
-    /// 42: a trim that keeps a side.
+    /// A trim asked through the kernel interface: SolidCraft's own trim builds it
+    /// (`crate::surface_trim`).
     TrimKeep,
-    /// scx's own refusal of this input, by its message: not yet sorted into a numbered gap.
+    /// scx's own refusal of this input, with its message.
     ScxRefuses,
-    /// Sheets, wires and lone vertices in the exact body and the record.
+    /// Bodies of sheets, wires and lone vertices where only solids are handled.
     SheetsAndWires,
-    /// Profiles: a case the adapter has not compared against solidcore yet.
+    /// A profile that is not handled here.
     Profiles,
-    /// Sweeps and lofts: adapter work (polyline rails, a profile away from the path's start).
+    /// A sweep or loft that is not handled here.
     Sweeps,
-    /// Offsets and moved faces: a case the adapter does not map yet.
+    /// An offset or a moved face that is not handled here.
     Offsets,
-    /// Queries the adapter does not answer for this body.
+    /// A question about a body that is not answered here.
     Queries,
-    /// Input solidcore refuses with its own words; the adapter does not give them yet.
+    /// A size the old kernel refused in its own words, which are not given yet.
     RefusalWords,
-    /// A plain-number or plain-geometry helper the router had from solidcore, which scx does not
-    /// expose (curves, planar helpers, projections, threads tables and so on).
+    /// A helper scx does not have, or that is not called yet.
     Helper,
     /// A surface replaced by a skin face on a base wall: scx gives no contacts of the form's walls.
     FormWallContacts,
-    /// AP242 semantic PMI read back from a STEP file: scx-step reads it, but the adapter's import
-    /// keeps no edge or vertex of the file to put it on. (Writing it is done.)
+    /// Tolerances and notes read back from a STEP file: scx-step reads them, but the import keeps
+    /// no edge or vertex of the file to put them on. (Writing them is done.)
     StepPmi,
-    /// Surface Offset's joined offset across a sharp edge (main #32959, corners extended):
-    /// scx_offset::offset_sheets moves each face on its own.
+    /// Surface Offset across a sharp edge with the corners extended: `scx_offset::offset_sheets`
+    /// moves each face on its own.
     JoinedSheetOffset,
 }
 
 impl Gap {
-    /// The row in `docs/scx-gaps.md`, where the gap has one.
-    pub(crate) const fn number(self) -> Option<u8> {
-        Some(match self {
-            Self::RevolveOptions => 7,
-            Self::TaperFromFoot => 9,
-            Self::CarriedFace => 10,
-            Self::OpenCorners => 14,
-            Self::ChamferSides => 16,
-            Self::SweepFrames => 18,
-            Self::FreeFormPath => 20,
-            Self::ObliqueProfile => 21,
-            Self::LoftHoles => 25,
-            Self::CurveSheetTools => 38,
-            Self::TrimKeep => 42,
-            Self::ScxRefuses
-            | Self::SheetsAndWires
-            | Self::Profiles
-            | Self::Sweeps
-            | Self::Offsets
-            | Self::Queries
-            | Self::RefusalWords
-            | Self::Helper
-            | Self::FormWallContacts
-            | Self::StepPmi
-            | Self::JoinedSheetOffset => return None,
-        })
-    }
-
-    /// Who has to act (as classified with scx, 2026-12-05).
-    pub(crate) const fn owner(self) -> Owner {
+    /// What is missing, in the words a person reads in the message.
+    pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::RevolveOptions
-            | Self::SweepFrames
-            | Self::FreeFormPath
-            | Self::ObliqueProfile
-            | Self::ScxRefuses
-            | Self::Helper
-            | Self::FormWallContacts
-            | Self::JoinedSheetOffset => Owner::Scx,
-            Self::CarriedFace | Self::OpenCorners | Self::ChamferSides | Self::LoftHoles => Owner::Wire,
-            Self::TaperFromFoot
-            | Self::CurveSheetTools
-            | Self::TrimKeep
-            | Self::SheetsAndWires
-            | Self::Profiles
-            | Self::Sweeps
-            | Self::Offsets
-            | Self::Queries
-            | Self::StepPmi
-            | Self::RefusalWords => Owner::Adapter,
-        }
-    }
-
-    /// The tag an unported error carries, e.g. `scx gap 18 SweepFrames` or `adapter Sweeps`.
-    pub(crate) fn tag(self) -> String {
-        let owner = match self.owner() {
-            Owner::Scx => "scx",
-            Owner::Wire => "wire",
-            Owner::Adapter => "adapter",
-        };
-        match self.number() {
-            Some(n) => format!("{owner} gap {n} {self:?}"),
-            None => format!("{owner} {self:?}"),
+            Self::RevolveOptions => "revolve touching its axis",
+            Self::TaperFromFoot => "taper off its profile",
+            Self::CarriedFace => "blend past its face",
+            Self::OpenCorners => "set-back corners",
+            Self::ChamferSides => "chamfer sides",
+            Self::SweepFrames => "sweep with rails and a twist",
+            Self::FreeFormPath => "spline centerline",
+            Self::ObliqueProfile => "profile off its path",
+            Self::LoftHoles => "loft with holes",
+            Self::CurveSheetTools => "cut along curves",
+            Self::TrimKeep => "trim",
+            Self::ScxRefuses => "refused by scx",
+            Self::SheetsAndWires => "sheets and wires",
+            Self::Profiles => "profile",
+            Self::Sweeps => "sweep or loft",
+            Self::Offsets => "offset",
+            Self::Queries => "measuring",
+            Self::RefusalWords => "size",
+            Self::Helper => "missing helper",
+            Self::FormWallContacts => "replaced surface",
+            Self::StepPmi => "STEP annotations",
+            Self::JoinedSheetOffset => "joined surface offset",
         }
     }
 }
 
 /// The error for an operation the adapter stops at `gap`: `why` says what it needed.
 pub(crate) fn unported(gap: Gap, why: impl std::fmt::Display) -> BackendError {
-    BackendError::Unported { gap: gap.tag(), why: why.to_string() }
+    BackendError::Unported { gap: gap.name().to_owned(), why: why.to_string() }
 }
 
 #[cfg(test)]
@@ -151,11 +111,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tags_name_the_row_and_the_owner() {
-        assert_eq!(Gap::SweepFrames.tag(), "scx gap 18 SweepFrames");
-        assert_eq!(Gap::LoftHoles.tag(), "wire gap 25 LoftHoles");
-        assert_eq!(Gap::Sweeps.tag(), "adapter Sweeps");
-        let e = unported(Gap::RevolveOptions, "one wall per arc");
-        assert_eq!(e.to_string(), "unported (scx gap 7 RevolveOptions): one wall per arc");
+    fn a_message_names_what_is_missing() {
+        assert_eq!(unported(Gap::RevolveOptions, "two walls").to_string(), "unported (revolve touching its axis): two walls");
+        assert_eq!(unported(Gap::ScxRefuses, "a roll-on piece").to_string(), "unported (refused by scx): a roll-on piece");
     }
 }

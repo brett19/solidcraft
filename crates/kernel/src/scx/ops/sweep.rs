@@ -606,7 +606,7 @@ fn loft_walls(roles: &mut Roles, walls: &[FaceId], sources: &[Vec<Vec<usize>>], 
 
 pub(crate) fn loft_regions(k: &ScxKernel, sections: &[(Plane, Region2)]) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if sections.iter().any(|(_, r)| !r.holes.is_empty()) {
-        return Some(Err(unported(Gap::LoftHoles, "a loft through sections with holes: scx_make::loft::loft_capped_loops")));
+        return Some(Err(unported(Gap::LoftHoles, "a loft through sections with holes")));
     }
     let loops: Vec<(Plane, Loop2)> = sections.iter().map(|(p, r)| (*p, r.outer.clone())).collect();
     loft(k, &loops, &[], solidcraft_kernel_api::RailFit::Scale)

@@ -796,7 +796,7 @@ fn carried_on_loop(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body
     let _ = &blend;
     Err(crate::scx::gaps::unported(
         crate::scx::gaps::Gap::CarriedFace,
-        format!("PF4919: the slab carrying a boss's foot face on under a closed loop of {} edges rounded {reach}", picked.len()),
+        format!("the slab carrying a boss's foot face on under a closed loop of {} edges rounded {reach}", picked.len()),
     )
     .into())
 }

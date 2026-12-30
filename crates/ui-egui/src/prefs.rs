@@ -2301,17 +2301,23 @@ pub fn apply(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 /// The kernel the Kernel preference (`Prefs::kernel`) names among those this build offers
-/// (`solidcraft_kernel::held_kernel::offered`): `None` for solidcore, or a name this build has no
+/// (`solidcraft_kernel::held_kernel::offered`): `None` for scx, or a name this build has no
 /// kernel for.
 pub(crate) fn kernel_named<'a>(pref: &str, offered: &[&'a str]) -> Option<&'a str> {
     offered.iter().copied().find(|k| *k == pref.trim())
 }
 
+/// Whether the Kernel preference names the kernel this program is built on, scx. `solidcore` does
+/// too: a SolidCraft built on solidcore saved it for its own.
+fn names_built_in(pref: &str) -> bool {
+    [solidcraft_engine::kernel::scx::NAME, solidcraft_engine::kernel::api::route::SOLIDCORE].contains(&pref.trim())
+}
+
 /// The kernel the General page shows as the one the designs are built on: the one the Kernel
-/// preference names, else the one the router asks first now (chosen at start by `--kernel` or
-/// `SOLIDCRAFT_KERNEL` while the preference names none), else solidcore (`None`).
+/// preference names, else the one registered at start while the preference names none, else scx
+/// (`None`).
 pub(crate) fn kernel_shown<'a>(pref: &str, offered: &[&'a str]) -> Option<&'a str> {
-    if pref.trim() == solidcraft_engine::kernel::api::route::SOLIDCORE {
+    if names_built_in(pref) {
         return None;
     }
     kernel_named(pref, offered).or_else(|| {
@@ -2320,11 +2326,10 @@ pub(crate) fn kernel_shown<'a>(pref: &str, offered: &[&'a str]) -> Option<&'a st
     })
 }
 
-/// The router asks the kernel the Kernel preference names first, switched when the preference
+/// The designs are built on the kernel the Kernel preference names, switched when the preference
 /// changes, and every open design is built again on it: its results reused would stay the other
-/// kernel's. An empty preference (the default) switches nothing, so the kernel `--kernel` or
-/// `SOLIDCRAFT_KERNEL` chose at start stands; `solidcore` switches to solidcore alone. A build
-/// that offers no other kernel (the builds we ship) never switches.
+/// kernel's. An empty preference (the default) is the kernel the program started with. A build
+/// that offers no kernel besides scx (the builds we ship) never switches.
 pub(crate) fn apply_kernel(app: &mut SolveApp) {
     let pref = app.preferences.kernel.trim().to_owned();
     if app.prefs_window.applied_kernel.as_deref() == Some(pref.as_str()) {
@@ -2338,7 +2343,7 @@ pub(crate) fn apply_kernel(app: &mut SolveApp) {
     if offered.is_empty() {
         return;
     }
-    // Empty: the kernel the program started with (`--kernel`), back again after a switch.
+    // Empty: the kernel the program started with, back again after a switch.
     if pref.is_empty() {
         if solidcraft_engine::kernel::held_kernel::switch_to_start() {
             log::info!("the designs are built on the kernel the program started with again");
@@ -2347,7 +2352,7 @@ pub(crate) fn apply_kernel(app: &mut SolveApp) {
         return;
     }
     let name = kernel_named(&pref, &offered);
-    if name.is_none() && pref != solidcraft_engine::kernel::api::route::SOLIDCORE {
+    if name.is_none() && !names_built_in(&pref) {
         log::warn!("the Kernel preference names {pref}, which this build has no kernel for; the designs are built as before");
         return;
     }
@@ -2358,7 +2363,7 @@ pub(crate) fn apply_kernel(app: &mut SolveApp) {
         log::warn!("Kernel preference: {e}");
         return;
     }
-    log::info!("the designs are built on {} now", name.unwrap_or(solidcraft_engine::kernel::api::route::SOLIDCORE));
+    log::info!("the designs are built on {} now", name.unwrap_or(solidcraft_engine::kernel::scx::NAME));
     rebuild_open_designs(app);
 }
 

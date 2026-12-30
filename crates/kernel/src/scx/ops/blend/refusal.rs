@@ -661,7 +661,7 @@ mod tests {
 
     /// scx's plan row is kept out of the words a timeline shows for a failed blend (the feature's
     /// error and Copy details), and kept in the failure's code: a refusal scx writes "(row BL14g)"
-    /// into reads "unported (scx ScxRefuses): scx refuses the fillet (blend_crowded): ...", with
+    /// into reads "unported (refused by scx): scx refuses the fillet (blend_crowded): ...", with
     /// no row (round 24, from the BL16 user report).
     #[test]
     fn the_timeline_error_of_a_refused_blend_has_no_row_code() {
