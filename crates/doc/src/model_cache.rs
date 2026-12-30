@@ -2357,6 +2357,11 @@ impl SavedModel {
         if self.is_unchecked() {
             records["unchecked"] = json!(true);
         }
+        for partial in ["partial", "not_stored"] {
+            if let Some(said) = self.records.get(partial) {
+                records[partial] = said.clone();
+            }
+        }
         let kept: Vec<usize> = (0..self.bodies.len()).filter(|i| kernel_used.get(*i) == Some(&true)).collect();
         let bodies = kept.iter().filter_map(|i| self.bodies.get(*i).cloned()).collect();
         Some((SavedModel { records, bodies }, kept, used))

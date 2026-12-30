@@ -3708,7 +3708,26 @@ fn session_bodies(part: &Session, shown: &str, structure: bool, joints: bool) ->
             solidcraft_kernel::NativeRecordBody { name: body_name.clone(), body, issues }
         })
         .collect();
-    let mut feature = solidcraft_io::native_records_import_feature(&name, &inputs, shown).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?;
+    let mut feature = match solidcraft_io::native_records_import_feature(&name, &inputs, shown) {
+        Ok(feature) => feature,
+        // A body the kernel can't write as a record comes as STEP text, with the others.
+        Err(e) => {
+            let kept = super::remove_history::step_for_unrecordable(&name, &inputs)
+                .ok_or_else(|| EngineError::Other(format!("{shown}: {e}")))?
+                .map_err(|why| EngineError::Other(format!("{shown}: {why}")))?;
+            // The faces of a body read from STEP text have other places in it.
+            for ((names, places), read) in faces.iter_mut().zip(&kept.faces).zip(&kept.read.bodies) {
+                let mut there = vec![String::new(); read.body.face_count()];
+                for (name, place) in names.iter().zip(places) {
+                    if let Some(slot) = place.and_then(|i| there.get_mut(i)) {
+                        slot.clone_from(name);
+                    }
+                }
+                *names = there;
+            }
+            solidcraft_io::step_text_import_feature(kept.step, kept.read, shown).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?
+        }
+    };
     // The import names a placeholder body (`Body1`) after the design, its product. That fits the
     // design's own bodies only: a body of a component placed in it keeps the name the design
     // shows it under, as its other placements do (#29450).

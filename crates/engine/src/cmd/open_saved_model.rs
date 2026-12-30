@@ -1253,10 +1253,10 @@ fn keep_whole(s: &mut Session, saved: &SavedModel, opened: &Document) -> Vec<Str
     said
 }
 
-/// The bodies `saved` was saved with whose shape could not be read: its states lack them, though
-/// they were there.
+/// The bodies `saved` was saved with whose shape could not be read, or could not be stored then: its
+/// states lack them, though they were there.
 fn unread_bodies(doc: &Document, saved: &SavedModel) -> Vec<String> {
-    if saved.is_partial() { doc.unread_bodies.iter().map(|b| b.name.clone()).collect() } else { Vec::new() }
+    if saved.is_partial() { doc.unread_bodies.iter().map(|b| b.name.clone()).chain(saved.not_stored()).collect() } else { Vec::new() }
 }
 
 /// The bodies of `rebuilt`, the rebuild of `doc`, that the saved model `saved` does not have. One that

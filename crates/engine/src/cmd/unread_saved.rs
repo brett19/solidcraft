@@ -35,6 +35,23 @@ pub(super) fn notices(s: &Session, unread: &[UnreadBody]) -> Vec<String> {
     said
 }
 
+/// One line for each body of the design just opened in `s` that the version which saved it could not
+/// store ([`solidcraft_doc::SavedModel::not_stored`]).
+pub(super) fn not_stored(s: &Session, saved: Option<&solidcraft_doc::SavedModel>) -> Vec<String> {
+    let state = s.model.state();
+    let names = saved.map(solidcraft_doc::SavedModel::not_stored).unwrap_or_default();
+    names
+        .iter()
+        .map(|name| {
+            if state.body(name).is_some() {
+                format!("{name}: its shape could not be saved with the design, so what is shown is rebuilt and may differ from it")
+            } else {
+                format!("{name}: its shape could not be saved with the design, and this version of SolidCraft does not build this body")
+            }
+        })
+        .collect()
+}
+
 /// The names of the features that fail on `body`: those that made and changed it when it was
 /// saved, and those that name it.
 fn failing(s: &Session, body: &UnreadBody) -> Vec<String> {

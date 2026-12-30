@@ -308,3 +308,149 @@ fn a_model_in_a_later_form_names_the_steps_that_did_not_build() {
     assert!(!saved.to_string().contains("Model cache saved partially"), "{saved}");
     holds_the_later_model(&to, &path, &bodies);
 }
+
+/// The volume of "Lost" in [`two_unusual_blocks`], which no other test's body has.
+const UNWRITABLE: f64 = 20.0 * 10.0 * 5.0317;
+
+/// Blocks "Read", 10 x 10 x `height`, and "Lost", which [`UNWRITABLE`] keeps from being written.
+fn two_unusual_blocks(height: u32) -> Session {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"body_name": "Read", "length": 10, "width": 10, "height": height})).unwrap();
+    s.execute("solid.box", &json!({"body_name": "Lost", "corner": [50, 0, 0], "length": 20, "width": 10, "height": 5.0317})).unwrap();
+    s
+}
+
+/// A body its kernel can't write: the save keeps the other and names that one in words a user can
+/// read; the same version opens the design whole and without a word.
+#[test]
+fn a_body_that_cannot_be_written_is_named_by_the_save_and_leaves_the_other_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("own.sc");
+    let mut s = two_unusual_blocks(10);
+    let feature = s.doc.features[1].name.clone();
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let saved = s.execute("file.save_as", &json!({"path": path})).unwrap();
+    drop(held);
+    let said = format!(
+        "Model cache saved partially: body 'Lost' in feature '{feature}' could not be stored exactly; 1 feature left without a cached state, which opening this design will evaluate again."
+    );
+    assert!(saved["warnings"].as_array().unwrap().iter().any(|w| *w == json!(said)), "{saved}");
+    assert!(saved.get("cache_not_saved").is_none(), "{saved}");
+
+    let (again, said) = open(&path);
+    assert_eq!(said, [""; 0]);
+    assert_eq!(volumes(&again), [("Read".to_string(), 1000.0), ("Lost".to_string(), 1006.0)]);
+    assert_eq!(again.model.last_recomputed, 1, "the block that was written is not built again");
+}
+
+/// Another version compares the body that was written with its rebuild, keeps it as it was saved,
+/// and says of the other that it can't tell; it never takes it for a new body or a lost one.
+#[test]
+fn another_version_keeps_the_written_body_and_says_which_one_the_file_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let (tall, _) = saved_with_lost(&two_unusual_blocks(12), &[], dir.path().join("tall.sc"));
+    let (low, _) = saved_with_lost(&two_unusual_blocks(10), &[], dir.path().join("low.sc"));
+    drop(held);
+    let lacks = "Lost: its shape could not be saved with the design, so what is shown is rebuilt and may differ from it";
+    let (s, said) = open(&low);
+    assert_eq!(said, [lacks]);
+    assert_eq!(volumes(&s), [("Read".to_string(), 1000.0), ("Lost".to_string(), 1006.0)]);
+
+    let (s, said) = open(&with_model_of(&low, &tall, dir.path().join("mixed.sc")));
+    assert_eq!((said.len(), said[0].as_str()), (2, lacks), "{said:?}");
+    assert!(said[1].starts_with("Read came out differently"), "{said:?}");
+    let mut got = volumes(&s);
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, [("Lost".to_string(), 1006.0), ("Read".to_string(), 1200.0)]);
+}
+
+/// Each face name a link carries, with the middle of its face, by body.
+fn linked_faces(s: &Session, feature: u64) -> Vec<Vec<(String, [f64; 3])>> {
+    let carried = s.doc.feature(feature).unwrap().link_faces.clone();
+    let state = s.model.state();
+    let of = |(names, body): (&Vec<String>, &solidcraft_doc::ModelBody)| {
+        assert_eq!(names.len(), body.body.face_count());
+        let middle = |i: usize| body.body.face_centroid(i).unwrap().unwrap().1;
+        let mut faces: Vec<_> = names.iter().enumerate().map(|(i, n)| (n.clone(), middle(i))).map(|(n, p)| (n, [p.x, p.y, p.z])).collect();
+        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        faces
+    };
+    carried.iter().zip(&state.bodies).map(of).collect()
+}
+
+/// A design with such a body is linked all the same: its bodies come as STEP text, each the same
+/// shape, and every face keeps its name.
+#[test]
+fn a_design_with_a_body_that_cannot_be_written_is_linked_with_its_shapes_and_face_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("part.sc");
+    two_unusual_blocks(10).execute("file.save_as", &json!({"path": part})).unwrap();
+    let insert = || {
+        let mut s = Session::default();
+        let feature = s.execute("component.insert_design", &json!({"path": part})).unwrap()["feature"].as_u64().unwrap();
+        (s, feature)
+    };
+    let (plain, plain_feature) = insert();
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let (mut s, feature) = insert();
+    let kind = &s.doc.feature(feature).unwrap().kind;
+    let solidcraft_doc::FeatureKind::Import { step, records, .. } = kind else { panic!("{kind:?}") };
+    assert!(!step.is_empty() && records.is_none());
+    assert_eq!(volumes(&s), volumes(&plain));
+    let (now, then) = (linked_faces(&s, feature), linked_faces(&plain, plain_feature));
+    assert_eq!(now.iter().map(Vec::len).collect::<Vec<_>>(), [6, 6]);
+    for ((name, at), (other, was)) in now.iter().flatten().zip(then.iter().flatten()) {
+        assert!(!name.is_empty() && name == other, "{name:?} {other:?}");
+        assert!(at.iter().zip(was).all(|(a, b)| (a - b).abs() < 1e-6), "{name}: {at:?} {was:?}");
+    }
+    // Update Links brings a changed one the same way.
+    let mut taller = two_unusual_blocks(11);
+    taller.execute("file.save_as", &json!({"path": part})).unwrap();
+    let updated = s.execute("component.update_links", &json!({})).unwrap();
+    assert_eq!(updated["updated"].as_array().map(Vec::len), Some(1), "{updated}");
+    assert_eq!(volumes(&s).iter().map(|(_, v)| *v).collect::<Vec<_>>(), [1100.0, 1006.0]);
+    drop(held);
+}
+
+/// An independent copy of a component keeps such a body, and what is on its faces, too.
+#[test]
+fn a_body_that_cannot_be_written_is_kept_in_an_independent_copy() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length": 2, "width": 3, "height": 4.0317, "body_name": "Cube", "operation": "new"})).unwrap();
+    let part = s.execute("component.create", &json!({"name": "Part", "grounded": false})).unwrap()["component"].as_u64().unwrap();
+    s.execute("component.move_bodies", &json!({"component": part, "bodies": ["Cube"]})).unwrap();
+    s.execute("component.activate", &json!({"component": 0})).unwrap();
+    let held = solidcraft_kernel::unwritable_for_tests(2.0 * 3.0 * 4.0317);
+    let reply = s.execute("component.paste_new", &json!({"component": part, "translate": [20, 0, 0]})).unwrap();
+    drop(held);
+    assert_eq!((&reply["frozen_bodies"], &reply["notices"]), (&json!(["Cube"]), &json!([])), "{reply}");
+    let state = s.model.state();
+    let sizes: Vec<f64> = state.bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).collect();
+    assert_eq!(sizes.len(), 2);
+    assert!(sizes.iter().all(|v| (v - 2.0 * 3.0 * 4.0317).abs() < 1e-6), "{sizes:?}");
+}
+
+/// Where STEP text can't stand in, the refusal names the body and why; where every body can be written,
+/// it has nothing to say.
+#[test]
+fn a_body_that_cannot_be_written_beside_a_flawed_one_is_refused_by_name() {
+    let s = two_unusual_blocks(10);
+    let state = s.model.state();
+    let issue = solidcraft_kernel::ImportIssue {
+        kind: solidcraft_kernel::IssueKind::NeedsRepair,
+        item: None,
+        part: "Read".into(),
+        paths: Vec::new(),
+        faces: 0,
+        times: 1,
+        detail: "solid 'Read': needs repair".into(),
+    };
+    let entry = |i: usize, issues| solidcraft_kernel::NativeRecordBody { name: state.bodies[i].name.clone(), body: &state.bodies[i].body, issues };
+    let bodies = [entry(0, vec![issue]), entry(1, Vec::new())];
+    assert!(super::remove_history::step_for_unrecordable("Part", &bodies).is_none());
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let refused = super::remove_history::step_for_unrecordable("Part", &bodies).unwrap().err().unwrap();
+    drop(held);
+    assert!(refused.starts_with("the shape of Lost can't be stored exactly.") && refused.contains("wrong with Read"), "{refused}");
+}
