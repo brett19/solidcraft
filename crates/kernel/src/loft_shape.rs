@@ -1030,7 +1030,7 @@ mod tests {
             }
         }
         calls.sort();
-        // Test change: one call, not two. `sheet_by` calls scx's `loft_sheet_by`, which takes the rule
+        // One call: `sheet_by` calls scx's `loft_sheet_by`, which takes the rule
         // and holds nothing without asking (decision 276), so `loft_by` is the one place left.
         assert_eq!(calls.len(), 1, "only `loft_by` calls these: {calls:#?}");
         assert!(calls.iter().all(|c| c.starts_with("loft_shape.rs: ") && c.contains("rule.ops()")), "{calls:#?}");
