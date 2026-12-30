@@ -539,7 +539,7 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
     // The prism's caps are square to its way: the sketch's plane and the same plane carried along it.
     let found = with_cx(|cx| {
         let ends = scx_prismatic::PrismEnds::square(&from.body, dir, cx)?;
-        scx_prismatic::prism_to_next(&from.body, &ends, dir, &breps, cx)
+        scx_prismatic::prism_to_next(&from.body, &ends, dir, &breps, scx_prismatic::MixedStart::Refuse, cx)
     });
     let next = match found {
         Ok(next) => next,
