@@ -5517,40 +5517,49 @@ fn a_blend_runs_on_into_a_part_that_gets_wider() {
 /// `blend-run-on-at-a-step-0.77.0-scx-0.4.0.sc`, saved by a build on scx 0.4.0 (`solidcraft-cli run --save`): the
 /// part above twice, Whole and One (100 further along x), the edge of its narrow part chamfered 2, set to Run On for
 /// all ends and for the end at the step alone. Each ran on into the wider part: 10 x 2 x 2 / 2 along the edge and
-/// 10 x 7 x 7 / 2 past the step. scx 0.5.0 stops at the step (PF12622). The bodies stay as saved and the design says
-/// so; a rebuild says which end can't run on and keeps the setting, through an edit too (behaviour decision 216).
+/// 10 x 7 x 7 / 2 past the step. `blend-run-on-at-a-step-scx-round-56.sc` is the same design saved by round 56, on
+/// scx 0.5.0, which stopped at the step, said so and kept the setting (behaviour decision 216). Run On at a step
+/// builds again: the first rebuilds as it was saved; the second opens as saved, says it came out differently, and
+/// Undo shows it run on.
+///
+/// Test change: it pinned scx 0.5.0's stop at the step and what was said of it; the setting is what was asked for.
 #[test]
 fn a_run_on_at_a_step_saved_by_an_earlier_build_is_kept_and_said() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/blend-run-on-at-a-step-0.77.0-scx-0.4.0.sc");
-    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
-    run(&mut s, "doc.open", json!({"path": path}));
     let of = |s: &mut Session, body: &str| run(s, "inspect.measure", json!({"bodies": [body]}))["total"]["volume_mm3"].as_f64().unwrap();
-    let (ran, stopped) = (10_000.0 - 20.0 - 245.0, 10_000.0 - 20.0);
+    let ran = |d: f64| 10_000.0 - 5.0 * d * d - 5.0 * (d + 5.0) * (d + 5.0);
     let run_on = |s: &Session, name: &str| {
         let f = s.doc.features.iter().find(|f| f.name == name).unwrap();
         let (all, at) = solidcraft_doc::blend_ends_of(&f.kind).unwrap();
+        let whole = name == "Whole Edge";
+        assert_eq!(all.word() == "run_on", whole, "{name}");
         let step = at.iter().find(|e| (e.vertex.0.y - 10.0).abs() < 1e-6);
-        assert_eq!(step.map(|e| e.end.word()), Some("run_on"), "{name}: {at:?}");
-        assert_eq!((all.word() == "run_on", step.unwrap().picked), if name == "Whole Edge" { (true, false) } else { (false, true) }, "{name}");
+        assert!(whole || step.is_some_and(|e| e.end.word() == "run_on" && e.picked), "{name}: {at:?}");
     };
-    let said = s.settle_recheck(true).join(" ");
-    assert!(said.contains("came out differently"), "{said}");
-    for (body, name) in [("Whole", "Whole Edge"), ("One", "One End")] {
-        assert!((of(&mut s, body) - ran).abs() < 1e-6, "{body} is kept as saved");
-        run_on(&s, name);
-    }
-    run(&mut s, "edit.undo", json!({}));
-    for distance in [2.0, 3.0] {
-        for (body, name, x) in [("Whole", "Whole Edge", "0.000"), ("One", "One End", "100.000")] {
-            if distance == 3.0 {
-                run(&mut s, "timeline.edit", json!({"feature": name, "set": {"distance": "3"}}));
-            }
-            let got = of(&mut s, body);
-            assert!((got - (stopped + 20.0 - 5.0 * distance * distance)).abs() < 1e-6, "{body} {distance}: {got}");
-            let said = said_by(&s, name);
-            let end = format!("the end at ({x}, 10.000, 20.000) is set to Run On, but this version can't run on");
-            assert!(said.contains(&end) && said.contains("the setting is kept"), "{name} {distance}: {said}");
+    for (file, stopped) in [("blend-run-on-at-a-step-0.77.0-scx-0.4.0.sc", false), ("blend-run-on-at-a-step-scx-round-56.sc", true)] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(file);
+        let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        run(&mut s, "doc.open", json!({"path": path}));
+        let said = s.settle_recheck(true).join(" ");
+        assert_eq!(said.contains("came out differently"), stopped, "{file}: {said}");
+        let saved = if stopped { 10_000.0 - 20.0 } else { ran(2.0) };
+        for (body, name) in [("Whole", "Whole Edge"), ("One", "One End")] {
+            assert!((of(&mut s, body) - saved).abs() < 1e-6, "{file}: {body} is kept as saved");
             run_on(&s, name);
+        }
+        if stopped {
+            run(&mut s, "edit.undo", json!({}));
+        }
+        for distance in [2.0, 3.0] {
+            for (body, name) in [("Whole", "Whole Edge"), ("One", "One End")] {
+                if distance == 3.0 {
+                    run(&mut s, "timeline.edit", json!({"feature": name, "set": {"distance": "3"}}));
+                }
+                let got = of(&mut s, body);
+                assert!((got - ran(distance)).abs() < 1e-6, "{file}: {body} {distance}: {got}, not {}", ran(distance));
+                let said = said_by(&s, name);
+                assert!(!said.contains("can't run on"), "{file}: {name} {distance}: {said}");
+                run_on(&s, name);
+            }
         }
     }
 }
