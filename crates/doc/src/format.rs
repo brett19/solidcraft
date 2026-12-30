@@ -663,8 +663,13 @@ pub fn read(s: &str) -> Result<Document> {
     // did as it was read (decision 236).
     let untold = !DESIGN.written_with(header.version, header.applied.as_deref(), "tied-piece-order")
         && crate::render_resources::container_model_names().is_none();
+    // Whether its imports may be of a build on scx from before those had a mark of their own (decision 275).
+    let imports_unmarked = DESIGN.predates_change(header.version, header.applied.as_deref(), "import-main-shapes-only");
     let noted = |mut d: Document| {
         d.midsurface_facing_unsaid = unsaid;
+        if imports_unmarked {
+            mark_units_read_on_scx(&mut d, s);
+        }
         d.tied_pieces_unsaid = untold;
         if ribs_from_pull {
             note_ribs_drafted_across(&mut d, s);
@@ -745,6 +750,16 @@ pub fn read(s: &str) -> Result<Document> {
     let mut d = decode(v, version, applied.as_deref(), raw_drawings)?;
     mark_as_saved(&mut d, version, applied.as_deref());
     Ok(noted(d))
+}
+
+/// Mark the imports of `d`, read from `text`, as reading each unit at its real size where a build on
+/// scx saved them last: it read them so before SolidCraft did (#33773). Its later builds mark their
+/// own imports `main_shapes_only`, and leave those of SolidCraft's designs without a mark.
+fn mark_units_read_on_scx(d: &mut Document, text: &str) {
+    let import = |f: &crate::Feature| matches!(f.kind, crate::FeatureKind::Import { .. });
+    if d.features.iter().any(import) && crate::former_names::saved_on_scx(text) {
+        d.features.iter_mut().filter(|f| import(f)).for_each(|f| f.complex_unit_factors = true);
+    }
 }
 
 /// Tell of each rib or web of `d`, read from `text`, whose draft the builds on scx before behaviour decision 262
