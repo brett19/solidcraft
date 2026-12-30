@@ -2018,17 +2018,6 @@ Each entry says:
 - **To come:** 1e-5 where the rails touch the sections that closely, 1e-4 where they don't.
 - **Decided:** the port coordinator, 2026-12-29.
 
-### 236. Pieces with the same first face name are named by all their faces, and the design keeps that order (APP-155)
-- **SolidCraft on solidcore:** the bodies one step makes, or parts one into, take their names in the order of their first face name. Where several have the same one, as three points of a star have a side on one line, the kernel's own order decides. It follows no rule that could be stated: a star turned by 17 degrees gets another order.
-- **Before (the port):** the same rule, with scx's own order in such a tie. `Body2` was another point of the star than in the saved design, and a Remove of `Body2` took it away. A new design said nothing; a saved one said that it came out differently.
-- **Now, in a new design:** in a tie all the names of a piece's faces are compared. The order is written into the step (`tied_pieces`) the first time it is built, and holds from then on. An edit that gives a piece a face, or takes one, leaves the others their names.
-- **Pieces whose faces all have the same names** stay in the kernel's order the first time. That order is not guaranteed from one scx version to the next, so their centres are written down with it: from then on a piece is known by its place, if exactly one lies there.
-- **Now, in a saved design:** the order comes from the model saved in the file, whichever build saved it: the piece with the same face names gets the saved name. Numbers that a kernel gives its own way (`F8:face:11`, `F2:side#1`) don't count as names. The saved model has no place for a body.
-- **What can't be told is said by name, and nothing is chosen for it:** "the pieces `Body2`, `Body3` have the same face names, and which one had which name before can't be told: check the steps that use them". A file without a saved model gets the order of a new design, and says so where a later step uses such a piece.
-- **Existing designs saved by our own builds:** treated alike; they keep the names they were saved with.
-- **File format:** `format/pending/tied-piece-order.rs`. An older version opens the file with its warning about a newer format and names the pieces by its kernel's order.
-- **Decided:** the port coordinator, 2026-12-29.
-- **Tests:** doc `tied_pieces::tests`, `the_saved_model_gives_the_order_of_tied_pieces`; engine `a_stars_points_keep_the_names_a_release_saved`, `the_pieces_of_a_split_keep_the_names_a_release_saved`, `a_new_stars_points_are_named_by_their_faces_and_stay_so`, `a_star_saved_without_its_order_says_so_where_a_step_uses_a_point`.
 ### 234. A saved body and its rebuild may miss each other by twice the reach where a rim ends, for no longer than one reach (APP-152)
 
 - **Before:** the proof that a rebuilt body is the saved one (decision 97) had no answer where an edge of the one ends a hair before or after the edge it runs along on the other, or a hair past the line two faces meet at. It halved the edge there until its work ran out. The open took seconds and kept the body as saved, "could not be verified".
@@ -2404,7 +2393,7 @@ Each entry says:
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.
 
 ### 290. A design saved by SolidCraft 0.78.0 is opened as one from a newer version
-- **The case:** 0.78.0 calls its format 108, as this port did while the changes for that number were still being made. The port lacks 24 of the release's 35 changes and has 24 of its own. A release's file doesn't list its changes, so the port took it for one of its own: it ignored settings it doesn't have without a word and dropped them on saving, and didn't bring older features up to its own changes. Of an Extrude with 0.78.0's profile offset only the plain extrude was left, and a fillet of several edges set to keep edges changed shape (a bar of 3 x 20 x 40 mm with two rounds of 5: 2246.43 instead of 2196.34 mm³).
+- **The case:** 0.78.0 calls its format 108, as this port did while the changes for that number were still being made. The port lacks 24 of the release's 35 changes and has others of its own. A release's file doesn't list its changes, so the port took it for one of its own: it ignored settings it doesn't have without a word and dropped them on saving, and didn't bring older features up to its own changes. Of an Extrude with 0.78.0's profile offset only the plain extrude was left, and a fillet of several edges set to keep edges changed shape (a bar of 3 x 20 x 40 mm with two rounds of 5: 2246.43 instead of 2196.34 mm³).
 - **Now:** a file of format 108 without a list is read as what 0.78.0 fixed. The port says that a newer SolidCraft saved it, names what it can't read, keeps that when it saves, and brings the rest up to its own changes. Files of the port's own builds carry their list and are read by it, as before.
 - **Reason:** nothing in a file may be lost without being said.
 - **Not cured:** a 0.78.0 design that an earlier round has already saved carries that round's list, and what it lost is gone.
