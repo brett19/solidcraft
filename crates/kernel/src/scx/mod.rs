@@ -374,6 +374,17 @@ pub fn budget() -> WorkBudget {
     WorkBudget { budget: scx_num::budget::Budget::new(limit), limit }
 }
 
+impl WorkBudget {
+    /// The answer of a read of a body under this budget, `None` where it has none. A read that ran
+    /// out of the work may leave that uncounted; it is counted here, so that the token is spent.
+    pub(crate) fn answer<T>(&mut self, read: Result<T, scx_bodyq::BodyqError>) -> Option<T> {
+        if matches!(read, Err(scx_bodyq::BodyqError::Exhausted { .. })) {
+            self.budget.record(self.limit);
+        }
+        read.ok()
+    }
+}
+
 impl std::ops::Deref for WorkBudget {
     type Target = scx_num::budget::Budget;
     fn deref(&self) -> &scx_num::budget::Budget {
