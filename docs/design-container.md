@@ -261,6 +261,9 @@ The model of a design with something an older version would build otherwise name
 so a version that doesn't know it evaluates the design again: drafted or separate ribs
 (`+rib-draft`, `+rib-new-body`), and distances beside a feature's one distance, such as a thickness
 that varies (`+own-distances`; `own_distances` in the records lists the kinds of features).
+So does a model whose final state lacks bodies the kernel could not write (`+bodies-not-stored`;
+`not_stored` in the records names them): the other bodies are there to compare a rebuild with, and
+the state is never taken for the design's.
 
 Because the whole of `document.json` is hashed, a tool that edits it in place, even only its
 `metadata` (a PDM or ERP updating a description or a part number), leaves the cache unused: the

@@ -3445,6 +3445,7 @@ fn opened_design(
     let kept = saved.map(|saved| super::open_saved_model::keep_saved_model(s, saved)).unwrap_or_default();
     let compared = if kept.is_empty() { Compared::Same } else { Compared::Told };
     let mut unread = super::unread_saved::notices(s, unread);
+    unread.extend(super::unread_saved::not_stored(s, saved));
     unread.extend(super::unread_saved::newer_model_opened(s));
     // Built on another kernel route than this run's: what differs here (`kernel_stamp`). It opens
     // all the same.

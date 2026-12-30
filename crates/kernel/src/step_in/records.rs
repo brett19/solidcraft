@@ -600,6 +600,11 @@ pub fn records_import_shared_with_workers(records: &ImportRecords, workers: usiz
     Ok(imp)
 }
 
+/// Whether [`records_from_bodies`] can keep `body`: its shape can be stored exactly.
+pub fn can_be_recorded(body: &Body) -> bool {
+    super::part::scx_text(body).is_ok()
+}
+
 /// Build [`SharedRecords`] and its ready [`StepImport`] directly from SolidCraft's own evaluated
 /// B-rep bodies (e.g. a linked design), registering the import in the recent-reads cache so the
 /// timeline evaluates it without re-parsing or re-importing it.

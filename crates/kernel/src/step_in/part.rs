@@ -131,5 +131,10 @@ fn tree_of(v: &KeptJson, depth: usize) -> Option<solidcraft_solidcore_compat::Va
 
 /// A body's scx text record, as an import keeps it.
 pub(super) fn scx_text(body: &Body) -> crate::Result<String> {
-    scx_record::write_text(body.scx()?).map_err(|e| crate::KernelError::Failed(format!("keeping a body as a record: {e}")))
+    let written = crate::native::written(body, || scx_record::write_text(body.scx()?).map_err(|e| crate::KernelError::Failed(e.to_string())));
+    written.map_err(|e| {
+        // The kernel's words say nothing to a user: they are in the log.
+        log::info!("a body cannot be kept as a record: {e}");
+        crate::KernelError::Failed("a body's shape can't be stored exactly in a design".into())
+    })
 }

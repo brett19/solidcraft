@@ -104,10 +104,85 @@ impl SavedModel {
         Some((Some(model), names))
     }
 
-    /// Whether bodies are missing from it that could not be read ([`SavedModel::of_read`]): what it
-    /// has may be compared with and kept body by body, but it is never a design's model.
+    /// Whether bodies are missing from it that could not be read ([`SavedModel::of_read`]) or stored
+    /// ([`SavedModel::without_unstored`]): what it has may be compared with and kept body by body,
+    /// but it is never a design's model.
     pub fn is_partial(&self) -> bool {
-        self.records.get("partial").and_then(Json::as_bool) == Some(true)
+        self.records.get("partial").and_then(Json::as_bool) == Some(true) || self.records.get("not_stored").is_some()
+    }
+
+    /// This model for a file, when kernel bodies its final state shows can't be stored (`unusable`, by
+    /// index): that state without those bodies, with their names beside it ([`SavedModel::not_stored`]).
+    /// The records' form says so too, so that no reader takes the state for the design's. A body whose
+    /// rounds were made on one that can't be stored goes with it. `None` when the final state shows
+    /// none of them.
+    pub fn without_unstored(&self, unusable: &[bool]) -> Option<SavedModel> {
+        let mut gone = unusable.to_vec();
+        gone.resize(self.bodies.len(), false);
+        let rounds = list(&self.records, "rounds")?;
+        // Each pass goes one round further up; a body has at most as many as there are.
+        for _ in rounds {
+            let before = gone.clone();
+            for r in rounds {
+                let (body, made_on) = (index(r.get("body"), gone.len())?, index(r.get("before"), gone.len())?);
+                if gone.get(made_on) == Some(&true) {
+                    *gone.get_mut(body)? = true;
+                }
+            }
+            if gone == before {
+                break;
+            }
+        }
+        let names = unread_names(&self.records, &gone)?;
+        if names.is_empty() {
+            return None;
+        }
+        let model_bodies = list(&self.records, "model_bodies")?;
+        let shape = |m: usize| index(model_bodies.get(m)?.get("body"), gone.len());
+        let kept: Vec<usize> =
+            final_bodies(&self.records, model_bodies.len())?.into_iter().filter(|m| shape(*m).is_some_and(|k| gone.get(k) == Some(&false))).collect();
+        let last = final_state_index(&self.records)?;
+        let mut records = self.records.clone();
+        records.get_mut("states")?.as_array_mut()?.get_mut(last)?.as_object_mut()?.insert("bodies".into(), json!(runs(&kept)));
+        let out = records.as_object_mut()?;
+        out.insert("not_stored".into(), json!(names.iter().map(|n| json!({"name": n.name, "features": n.features})).collect::<Vec<_>>()));
+        Some(SavedModel { records, bodies: self.bodies.clone() })
+    }
+
+    /// The names of the bodies its final state had that the file was saved without.
+    pub fn not_stored(&self) -> Vec<String> {
+        let bodies = list(&self.records, "not_stored").map_or(&[][..], Vec::as_slice);
+        bodies.iter().filter_map(|b| b.get("name")?.as_str().map(str::to_string)).collect()
+    }
+
+    /// This model without the final state it has only part of ([`SavedModel::without_unstored`]), for
+    /// the build that saved it: the other states are whole, and [`crate::Model::adopt`] evaluates the
+    /// features without one again.
+    pub fn with_whole_states_only(mut self) -> SavedModel {
+        if !self.is_partial() {
+            return self;
+        }
+        let last = final_state_index(&self.records);
+        if let Some(features) = self.records.get_mut("features").and_then(Json::as_array_mut) {
+            for f in features.iter_mut().filter_map(Json::as_object_mut) {
+                if f.get("state").and_then(Json::as_u64) == last.and_then(|last| u64::try_from(last).ok()) {
+                    f.remove("state");
+                }
+            }
+        }
+        if let Some(records) = self.records.as_object_mut() {
+            records.remove("not_stored");
+            records.remove("partial");
+        }
+        self
+    }
+
+    /// How many of its features have the state after them, whole.
+    pub fn whole_states(&self) -> usize {
+        let last = if self.is_partial() { final_state_index(&self.records) } else { None };
+        let features = list(&self.records, "features").map_or(&[][..], Vec::as_slice);
+        let state = |f: &Json| f.get("state").and_then(Json::as_u64).and_then(|s| usize::try_from(s).ok());
+        features.iter().filter_map(state).filter(|s| Some(*s) != last).count()
     }
 
     /// The bodies of its final state that the version that saved it showed at another size than they
@@ -123,15 +198,26 @@ impl SavedModel {
     }
 }
 
+/// The last feature that was evaluated and did not fail: the state after it is the final one.
+fn final_feature(records: &Json) -> Option<&Json> {
+    list(records, "features")?
+        .iter()
+        .rev()
+        .find(|f| f.get("skipped").and_then(Json::as_bool) == Some(false) && f.get("errored").and_then(Json::as_bool) != Some(true))
+}
+
+fn final_state_index(records: &Json) -> Option<usize> {
+    index(final_feature(records)?.get("state"), list(records, "states")?.len())
+}
+
 /// The model bodies of the final state, of `len` in all; none where no feature was evaluated.
 fn final_bodies(records: &Json, len: usize) -> Option<Vec<usize>> {
     let states = list(records, "states")?;
-    let last = list(records, "features")?
-        .iter()
-        .rev()
-        .find(|f| f.get("skipped").and_then(Json::as_bool) == Some(false) && f.get("errored").and_then(Json::as_bool) != Some(true));
-    let Some(last) = last else { return Some(Vec::new()) };
-    bodies_of(states.get(index(last.get("state"), states.len())?)?, len)
+    list(records, "features")?;
+    if final_feature(records).is_none() {
+        return Some(Vec::new());
+    }
+    bodies_of(states.get(final_state_index(records)?)?, len)
 }
 
 /// The bodies of the final state whose kernel bodies are `unread`.
@@ -253,6 +339,32 @@ mod tests {
         assert_ne!(unread[0].name, state.bodies[0].name);
         assert!(Model::adopt(&doc, &model).is_err());
         assert!(Model::adopt_from_another_build(&doc, &model).is_err());
+    }
+
+    /// One body of the final state can't be stored: the file's records have the other and say which one
+    /// is missing, no reader takes them for the design's model, and the build that saved them takes the
+    /// states that are whole and evaluates the rest.
+    #[test]
+    fn a_body_that_cannot_be_stored_takes_no_other_with_it_and_is_named() {
+        let (doc, model, _) = two_blocks(|_| Some((true, true)));
+        let model = model.unwrap();
+        let unusable: Vec<bool> = model.bodies.iter().map(|b| solidcraft_kernel::measure(b).unwrap().volume > 1050.0).collect();
+        assert!(model.without_unstored(&[false, false]).is_none(), "nothing to leave out");
+        let pieces = vec![Vec::new(); model.bodies.len()];
+        assert!(model.thinned_without(&pieces, usize::MAX, &unusable).is_none(), "its final state is not whole");
+
+        let kept = model.without_unstored(&unusable).unwrap().thinned_without(&pieces, usize::MAX, &unusable).unwrap().0;
+        assert_eq!((kept.bodies.len(), kept.whole_states(), model.whole_states()), (1, 1, 2));
+        let shown = model.final_state().unwrap();
+        assert_eq!(kept.not_stored(), [shown.bodies[1].name.clone()]);
+        assert_eq!(kept.final_state().unwrap().bodies.iter().map(|b| &b.name).collect::<Vec<_>>(), [&shown.bodies[0].name]);
+        assert!(kept.is_partial() && Model::adopt(&doc, &kept).is_err() && Model::adopt_from_another_build(&doc, &kept).is_err());
+
+        let own = kept.with_whole_states_only();
+        assert!(!own.is_partial() && own.final_state().is_err(), "a state it has only part of is none");
+        let again = Model::adopt(&doc, &own).unwrap();
+        let volumes: Vec<f64> = again.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume.round()).collect();
+        assert_eq!((volumes, again.last_recomputed), (vec![1000.0, 1100.0], 1));
     }
 
     /// None readable: no model, and both named.

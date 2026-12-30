@@ -882,7 +882,16 @@ fn freeze_body_snapshot(
     // body that needs repair came back as another shape, and a large component took minutes
     // (#35940, #27695).
     let body = solidcraft_kernel::NativeRecordBody { name: base.name.clone(), body: &geometry, issues: needs_repair(&base.name, &base.body) };
-    let (records, _) = solidcraft_kernel::records_from_bodies(&base.name, &[body])?;
+    let bodies = [body];
+    let (step, records, places) = match solidcraft_kernel::records_from_bodies(&base.name, &bodies) {
+        Ok((records, _)) => ("".into(), Some(records), None),
+        // One the kernel can't write as a record is kept as STEP text.
+        Err(e) => {
+            let Some(kept) = super::remove_history::step_for_unrecordable(&base.name, &bodies) else { return Err(e.into()) };
+            let kept = kept.map_err(|why| bad(CMD, why))?;
+            (kept.step, None, kept.faces.into_iter().next())
+        }
+    };
     // From another design it is named as what it is there, an imported body, numbered as
     // the timeline numbers its features ("BodyImport1").
     let feature_name = if origin.other_design {
@@ -895,10 +904,10 @@ fn freeze_body_snapshot(
     let id = scratch.doc_mut().add_feature_in(
         FeatureKind::Import {
             file: format!("{} independent base", base.name),
-            step: "".into(),
+            step,
             components: Vec::new(),
             skip: Vec::new(),
-            records: Some(records),
+            records,
             body_index: None,
         },
         Some(&feature_name),
@@ -910,7 +919,8 @@ fn freeze_body_snapshot(
     let mut destinations = BTreeMap::new();
     for (index, history) in geometry.history().into_iter().flat_map(|h| &h.faces).enumerate() {
         if let [solidcraft_kernel::history::FaceOrigin::Face { operand: 0, face }] = history.origins.as_slice() {
-            let mapped = Some(format!("F{id}:face:{index}"));
+            let place = places.as_ref().map_or(Some(index), |places| places.get(index).copied().flatten());
+            let mapped = place.map(|place| format!("F{id}:face:{place}"));
             destinations.entry(*face).and_modify(|previous| *previous = None).or_insert(mapped);
         }
     }

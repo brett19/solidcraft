@@ -4633,20 +4633,43 @@ mod tests {
         Ok(())
     }
 
-    /// When the final state holds the body that fails, nothing sound is left to keep: no cache,
-    /// and the refusal names the body and the reason, not the design file budget (#21610).
+    /// When the final state holds the body that fails, the others are kept all the same. The cache's form
+    /// says that a body is missing, so no reader that doesn't know such a cache takes it, and this
+    /// one never takes its final state for the design's (#21610).
+    ///
+    /// Test change: this cache was refused whole, by the test
+    /// `a_failing_body_in_the_final_state_still_refuses_the_cache_naming_it` (decision 285).
     #[test]
-    fn a_failing_body_in_the_final_state_still_refuses_the_cache_naming_it() -> Result<()> {
+    fn a_failing_body_in_the_final_state_leaves_the_others_in_the_cache_and_is_named() -> Result<()> {
         let healthy = solidcraft_kernel::box_solid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::new(10., 20., 30.))?;
         let mut model = held_timeline_model(vec![healthy, unencodable_box()], &[1, 2]);
         model.records["model_bodies"][1]["name"] = json!("CoolingFin");
         let metadata = serde_json::to_vec(&json!({"features": [{"id": 1, "name": "Base"}, {"id": 2, "name": "Fin Import"}]})).map_err(invalid)?;
         take_last_cache_partial();
-        let err = native_cache::encode_model(&model, &metadata, usize::MAX).err().ok_or_else(|| invalid("expected a refusal"))?;
-        assert!(err.to_string().contains("body 'CoolingFin' in feature 'Fin Import' could not be stored exactly"), "{err}");
-        let refusal = take_last_cache_refusal().ok_or_else(|| invalid("a refusal reason"))?;
-        assert!(refusal.contains("CoolingFin") && refusal.contains("Fin Import") && !refusal.contains("design file budget"), "{refusal}");
-        assert!(take_last_cache_partial().is_none());
+        take_last_cache_refusal();
+        let (manifest, _) = native_cache::encode_model(&model, &metadata, usize::MAX)?;
+        let manifest: Value = serde_json::from_slice(&manifest).map_err(invalid)?;
+        assert_eq!(manifest["bodies"].as_array().map(Vec::len), Some(1));
+        assert_eq!(manifest["model"]["not_stored"], json!([{"name": "CoolingFin", "features": [2]}]));
+        // Version 0.77.0 and rounds 55 and 56 work out the form from what they know of the records,
+        // which gives the first part: to them this is a cache of a later version, or none.
+        assert_eq!(manifest["format"], "solidcraft-model-cache/10+bodies-not-stored");
+        assert!(!native_cache::is_later_format("solidcraft-model-cache/10+bodies-not-stored"));
+        let note = take_last_cache_partial().ok_or_else(|| invalid("a note of what was left out"))?;
+        let body = "body 'CoolingFin' in feature 'Fin Import' could not be stored exactly";
+        assert_eq!(note, format!("{body}; 1 feature left without a cached state, which opening this design will evaluate again"));
+        assert!(take_last_cache_refusal().is_none());
+
+        let mut doc = document();
+        doc.features.truncate(2);
+        for ((feature, id), name) in doc.features.iter_mut().zip(1..).zip(["Base", "Fin Import"]) {
+            feature.id = id;
+            feature.name = name.into();
+        }
+        let bytes = write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&model))?;
+        let back = DesignContainerReader::new(Cursor::new(&bytes))?.geometry().ok_or_else(|| invalid("the cache reads back"))?;
+        assert_eq!((back.whole_states(), back.final_state().is_err()), (1, true));
+        assert!(read_design_geometry(&bytes).is_none(), "a design's final state without one of its bodies is none");
         Ok(())
     }
 

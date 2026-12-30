@@ -1131,6 +1131,22 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
     let _span = solidcraft_profile::span("import", "native_records_import_feature");
     let (records, imp) = solidcraft_kernel::records_from_bodies(design_name, bodies)?;
     design::check_step_importable_bytes(records.digest()?.bytes)?;
+    own_bodies_feature("".into(), Some(records), imp, file)
+}
+
+/// [`native_records_import_feature`] of bodies of which one can't be kept as a record
+/// ([`solidcraft_kernel::can_be_recorded`]): `step` is their STEP text and `imp` what it reads as.
+pub fn step_text_import_feature(step: std::sync::Arc<str>, imp: std::sync::Arc<solidcraft_kernel::StepImport>, file: &str) -> Result<StepFeature> {
+    design::check_step_importable_bytes(step.len())?;
+    own_bodies_feature(step, None, imp, file)
+}
+
+fn own_bodies_feature(
+    step: std::sync::Arc<str>,
+    records: Option<solidcraft_kernel::SharedRecords>,
+    imp: std::sync::Arc<solidcraft_kernel::StepImport>,
+    file: &str,
+) -> Result<StepFeature> {
     if imp.bodies.is_empty() {
         return Err(IoError::Invalid(format!("{file}: no bodies could be made of this file")));
     }
@@ -1153,10 +1169,10 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
         invisible,
         kind: solidcraft_doc::FeatureKind::Import {
             file: file_name,
-            step: "".into(),
+            step,
             components: imp.tree.clone(),
             skip: Vec::new(),
-            records: Some(records),
+            records,
             body_index: None,
         },
         warnings: imp.warnings.clone(),

@@ -35,12 +35,15 @@ fn model_format(records: &Value, packed: bool) -> String {
         (false, false) => "",
     };
     let distances = if records.get("own_distances").is_some() { "+own-distances" } else { "" };
-    format!("{version}{walls}{distances}")
+    // The final state lacks bodies the design has ([`SavedModel::without_unstored`]): a reader that
+    // doesn't know that would show a design that lost them.
+    let without = if records.get("not_stored").is_some() { "+bodies-not-stored" } else { "" };
+    format!("{version}{walls}{distances}{without}")
 }
 
 /// The last number of a form this build reads ([`model_format`]), and the first.
 const READ_FORMS: std::ops::RangeInclusive<u32> = 10..=13;
-const FORM_MARKS: [&str; 3] = ["rib-draft", "rib-new-body", "own-distances"];
+const FORM_MARKS: [&str; 4] = ["rib-draft", "rib-new-body", "own-distances", "bodies-not-stored"];
 
 /// Whether `format` names a form of the model cache that came after this build: a later number, a
 /// mark this build doesn't write, or another word altogether. An earlier number is no later form.
@@ -254,9 +257,11 @@ pub(super) fn encode_model(model: &SavedModel, document: &[u8], space: usize) ->
 /// matrix, so it shows that part's display as it did before saving. A model too big for either
 /// budget keeps fewer states, then its final state only ([`SavedModel::thinned`], #3220); an
 /// error when not even that fits. A body that does not survive the round-trip is no reason to
-/// drop the whole cache: the states that hold it are left out (a state lists all its bodies), the
-/// note of what was left out is [`take_last_cache_partial`], and an error naming the body, its
-/// feature and why ([`take_last_cache_refusal`]) only when the final state holds it (#21610).
+/// drop the whole cache: the states that hold it are left out (a state lists all its bodies), but
+/// for the final one, which is kept without it and says so in the cache's form
+/// ([`SavedModel::without_unstored`]). The note of what was left out is [`take_last_cache_partial`];
+/// an error naming the body and its feature ([`take_last_cache_refusal`]) only when no other body
+/// is left to keep (#21610).
 pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file_space: usize, expanded_space: usize) -> Result<(Vec<u8>, Vec<u8>)> {
     if solidcraft_kernel::persistent_cache_backend().is_none() {
         return Err(invalid("model cache disabled after an explicit kernel override"));
@@ -318,9 +323,12 @@ pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file
     // states (each lists all of its bodies) and a body is no record of its own, so what can be
     // kept is the states without such a body: the cache of the model as a whole is not tried,
     // the thinning below leaves those states out, and opening evaluates their features again.
-    // When the final state holds one there is nothing sound to keep: no cache, for the reason
-    // the body gives, not a size budget (#21610).
+    // Of the final state the other bodies are kept, for a rebuild to be compared with, and the
+    // cache's form says that it is not whole.
     let failing = !encoded.failures.is_empty();
+    let without = if failing { model.without_unstored(&encoded.unusable) } else { None };
+    let whole = model;
+    let model = without.as_ref().unwrap_or(whole);
     if failing {
         log::info!("the model cache cannot hold {} body(ies); keeping the states without them", encoded.failures.len());
     } else if total <= expanded_space.min(max_payload) {
@@ -356,6 +364,10 @@ pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file
         .collect();
     for tried in 0..TRIES {
         let Some((thin, kept, counted)) = model.thinned_within(&pieces, max_payload, budget, &encoded.unusable) else { break };
+        // Every body it would keep is one that can't be stored.
+        if failing && kept.is_empty() {
+            break;
+        }
         // Only the final state, which is kept whatever it costs: nothing smaller is left to try.
         // Break early only when its unpacked bytes already exceed the unpacked budget; a final
         // state larger than `file_space` uncompressed may still fit once Deflate-compressed.
@@ -381,10 +393,7 @@ pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file
             Ok(()) => {
                 let features = thin.records.get("features").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
                 if failing {
-                    let with_state = |records: &Value| {
-                        records.get("features").and_then(Value::as_array).map_or(0, |l| l.iter().filter(|f| f.get("state").is_some()).count())
-                    };
-                    let left_out = with_state(&model.records).saturating_sub(with_state(&thin.records));
+                    let left_out = whole.whole_states().saturating_sub(thin.whole_states());
                     let note = partial_note(&encoded.failures, left_out);
                     log::info!("the model cache is partial: {note}");
                     set_last_cache_partial(note);
@@ -410,8 +419,7 @@ pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file
             }
         }
     }
-    // Not a budget problem: a body the cache cannot hold is in the final state (or in every state
-    // that fits), and the reason is the body's own.
+    // Not a budget problem: no body the cache can hold is left, and the reason is the body's own.
     if let (true, None, Some(first)) = (failing, &why, encoded.failures.first()) {
         let refusal = match encoded.failures.len() {
             1 => first.clone(),
@@ -450,7 +458,7 @@ fn tighter(tried: usize, counted: usize, proposed: usize) -> usize {
 }
 
 /// What the save says of a cache kept around bodies it could not store exactly (#21610): each
-/// body with its feature and the reason (as [`Encoded::of`] words it), and how many features were
+/// body with its feature (as [`Encoded::of`] words it), and how many features were
 /// left without a cached state, which opening evaluates again.
 fn partial_note(failures: &[String], left_out: usize) -> String {
     const SHOWN: usize = 5;
@@ -473,7 +481,7 @@ struct Encoded {
     /// Each placed part's slice.
     parts: Vec<usize>,
     /// Why each body that could not be stored exactly was refused (first seen first), naming the
-    /// body, its feature and the reason. A body that has one has no slice: [`NO_SLICE`] stands
+    /// body and its feature. A body that has one has no slice: [`NO_SLICE`] stands
     /// in its place, and no cache keeps it (#21610).
     failures: Vec<String>,
     /// Per model body: whether it, or the part its display shows, is among the failures.
@@ -725,8 +733,8 @@ impl Encoded {
         // A body is kept only when it decodes to itself: one the codec gave back with other
         // topology (two loose vertices more on a pattern copy cut by an extrude) would open as
         // another body. Then no state that holds it is kept (a state lists all of its bodies, so
-        // it cannot be kept without one), and opening the design evaluates those again; when
-        // the final state holds it, nothing is kept ([`encode_model_with_budget`]).
+        // it cannot be kept without one), and opening the design evaluates those again; the
+        // final state is kept without it and says so ([`encode_model_with_budget`]).
         let encoded = solidcraft_kernel::map_on_threads(&work, 16, |(b, kept)| {
             if let Some(bytes) = kept {
                 return Ok(bytes.to_vec());
@@ -807,13 +815,14 @@ impl Encoded {
                     None
                 })
                 .filter(|s| !s.is_empty());
+            // What the user reads names the body and nothing of the kernel's: why is in the log.
             let refusal = match (&body_name, &feature_name) {
-                (Some(b), Some(f)) => format!("body '{b}' in feature '{f}' could not be stored exactly: {detail}"),
-                (Some(b), None) => format!("body '{b}' could not be stored exactly: {detail}"),
-                (None, Some(f)) => format!("a body in feature '{f}' could not be stored exactly: {detail}"),
-                (None, None) => format!("a body could not be stored exactly: {detail}"),
+                (Some(b), Some(f)) => format!("body '{b}' in feature '{f}' could not be stored exactly"),
+                (Some(b), None) => format!("body '{b}' could not be stored exactly"),
+                (None, Some(f)) => format!("a body in feature '{f}' could not be stored exactly"),
+                (None, None) => "a body could not be stored exactly".to_string(),
             };
-            log::info!("the model cache cannot hold a body: {refusal}");
+            log::info!("the model cache cannot hold a body: {refusal}: {detail}");
             failures.push(refusal);
             if let Some(failed) = failed_unique.get_mut(u) {
                 *failed = true;
@@ -1362,6 +1371,7 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
         return Err(invalid("trailing cached data"));
     }
     let another = by_another_build(&manifest);
+    let this_build = manifest.get("evaluation").and_then(Value::as_str) == Some(evaluation().as_str());
     let decoded = solidcraft_kernel::map_on_threads(&parts, 16, |bytes| decode_cached_body(bytes, another));
     let unique: Vec<Option<solidcraft_doc::ReadBody>> = decoded.into_iter().map(Option::flatten).collect();
     if unique.iter().any(Option::is_none) && !another {
@@ -1404,6 +1414,9 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
         return Err(invalid("model cache disabled after an explicit kernel override"));
     }
     let (model, names) = SavedModel::of_read(records, bodies).ok_or_else(|| invalid("cached model"))?;
+    // Of its own model this build takes the states that are whole and evaluates the rest; the part of
+    // the final one that could be stored is there for another build to compare its rebuild with.
+    let model = if this_build { model.map(SavedModel::with_whole_states_only) } else { model };
     let unread = names
         .into_iter()
         .map(|unread| {
