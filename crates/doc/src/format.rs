@@ -290,6 +290,50 @@ const FORMATS: Formats<'static> = Formats { hand: &JSON_STEPS, folded: FOLDED, p
 /// grant support to another reader, so it counts only while this build has the change.
 const DESIGN_ALIASES: [Alias; 1] = [Alias { format: 29, name: "physical-material-cards", known_as: "material-engineering-cards" }];
 
+/// What SolidCraft 0.78.0 fixed format 108 with. This build has 108 pending: 11 of these changes and
+/// others of its own, which that release doesn't have. Taken out when `v108/` comes in from main and
+/// this build's own changes are pending for 109.
+const DESIGN_RELEASED: &[(u32, &[&str])] = &[(
+    108,
+    &[
+        "annotation-plane-placement",
+        "body-visual-styles",
+        "circle-center-past-chamfer",
+        "closed-corner-picks",
+        "cut-kept-piece-by-body-face",
+        "end-plate-turns",
+        "equation-curve-coordinates",
+        "extrude-profile-offset",
+        "flatness-checks",
+        "hole-single-point-onto-face",
+        "import-complex-unit-factors",
+        "joint-mesh-face-centres",
+        "joint-slot-rim",
+        "kept-measurements",
+        "look-emissive",
+        "match-keeps-other-faces",
+        "merged-side-names-by-their-lines",
+        "midsurface-bridges-root-fillets",
+        "model-cache-copied-from",
+        "network-face-history",
+        "patch-loops-3d",
+        "pattern-copy-places",
+        "picked-edge-places",
+        "plane-attachment",
+        "project-to-surface-face-normal",
+        "rib-path-ends",
+        "sheet-rim-edge-names",
+        "sketch-diametral-tapers",
+        "sketch-equal-line-arc",
+        "sketch-link-feature-bodies",
+        "surface-extrude-from",
+        "surface-morph-face-names",
+        "tab-slot-plate-features",
+        "to-object-end-name",
+        "weld-beads-stop-at-holes",
+    ],
+)];
+
 /// Designs (`solidcraft/N`): the upgrade steps written out up to format 22, then the change files
 /// in `src/format/`.
 pub const DESIGN: Family<'static> = Family {
@@ -299,6 +343,7 @@ pub const DESIGN: Family<'static> = Family {
     legacy_prefix: Some(LEGACY_FORMAT_PREFIX),
     untagged: Some(1),
     aliases: &DESIGN_ALIASES,
+    released: DESIGN_RELEASED,
     formats: FORMATS,
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -312,6 +357,7 @@ pub const DRAWING: Family<'static> = Family {
     legacy_prefix: None,
     untagged: None,
     aliases: &[],
+    released: &[],
     formats: Formats { hand: &[], folded: DRAWING_FOLDED, pending: DRAWING_PENDING },
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -925,7 +971,7 @@ pub fn may_hold_pieces(text: &str) -> bool {
     text.as_bytes().windows(2).any(piece)
         && serde_json::from_str::<Says>(text).is_ok_and(|says| {
             let version = says.format.as_deref().and_then(version_of);
-            version.is_some_and(|v| DESIGN.needs_upgrade(v, says.format_pending.as_deref()))
+            version.is_some_and(|v| DESIGN.needs_upgrade(v, DESIGN.listed(v, says.format_pending).as_deref()))
         })
 }
 
@@ -958,7 +1004,8 @@ pub fn may_hold_tied_pieces(text: &str) -> bool {
             1 => f.operation.is_some() || f.kind.as_deref() == Some("split"),
             _ => true,
         };
-        version.is_some_and(|v| !DESIGN.written_with(v, says.format_pending.as_deref(), "tied-piece-order")) && says.features.iter().any(two)
+        says.features.iter().any(two)
+            && version.is_some_and(|v| !DESIGN.written_with(v, DESIGN.listed(v, says.format_pending).as_deref(), "tied-piece-order"))
     })
 }
 
@@ -972,7 +1019,7 @@ pub fn says_newer(text: &str) -> bool {
     serde_json::from_str::<Says>(text)
         .ok()
         .and_then(|says| Some((DESIGN.version_of(&says.format?)?, says.format_pending)))
-        .is_some_and(|(version, applied)| DESIGN.newer(version, applied.as_deref()).is_some())
+        .is_some_and(|(version, applied)| DESIGN.newer(version, DESIGN.listed(version, applied).as_deref()).is_some())
 }
 
 /// The design validator for a design held as a `Value`, which an older design is until it is

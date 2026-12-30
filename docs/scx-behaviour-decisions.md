@@ -2366,3 +2366,13 @@ Each entry says:
 - **Reason:** decision 115 gave the older rules up because scx would have had them for these lofts alone. scx has them now.
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.
+
+### 290. A design saved by SolidCraft 0.78.0 is opened as one from a newer version
+- **The case:** 0.78.0 calls its format 108, as this port did while the changes for that number were still being made. The port lacks 24 of the release's 35 changes and has 24 of its own. A release's file doesn't list its changes, so the port took it for one of its own: it ignored settings it doesn't have without a word and dropped them on saving, and didn't bring older features up to its own changes. Of an Extrude with 0.78.0's profile offset only the plain extrude was left, and a fillet of several edges set to keep edges changed shape (a bar of 3 x 20 x 40 mm with two rounds of 5: 2246.43 instead of 2196.34 mm³).
+- **Now:** a file of format 108 without a list is read as what 0.78.0 fixed. The port says that a newer SolidCraft saved it, names what it can't read, keeps that when it saves, and brings the rest up to its own changes. Files of the port's own builds carry their list and are read by it, as before.
+- **Reason:** nothing in a file may be lost without being said.
+- **Not cured:** a 0.78.0 design that an earlier round has already saved carries that round's list, and what it lost is gone.
+- **Until:** the merge that brings the released format 108 in; the port's own changes are pending for 109 from then on.
+- **On main:** the same happens in nightly builds from before a release ([#45122](https://github.com/tangency-labs/solidcraft/issues/45122)).
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** engine `released_format_108`, format `a_release_s_file_of_a_format_pending_here_is_told_from_this_build_s`.

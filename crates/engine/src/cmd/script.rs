@@ -244,13 +244,15 @@ struct RecordedFormat {
 impl RecordedFormat {
     /// This build's format: what a step that says none is read as.
     fn current() -> Self {
-        use solidcraft_doc::format::{FORMAT, format_string};
-        RecordedFormat {
-            header: Map::from_iter([("format".to_string(), json!(format_string(FORMAT)))]),
-            upgrades: false,
-            version: FORMAT,
-            applied: None,
+        use solidcraft_doc::format::{FORMAT, format_string, pending_names};
+        // With its list, as this build saves a design: without one it could be a release's
+        // (`Family::listed`).
+        let pending = pending_names();
+        let mut header = Map::from_iter([("format".to_string(), json!(format_string(FORMAT)))]);
+        if !pending.is_empty() {
+            header.insert("format_pending".into(), json!(pending));
         }
+        RecordedFormat { header, upgrades: false, version: FORMAT, applied: (!pending.is_empty()).then_some(pending) }
     }
 
     /// Whether reading a design with this header runs the step of the format change `name`
@@ -275,7 +277,9 @@ struct Recorded {
 /// wrote it ([`Family::newer`](solidcraft_doc::format::Family)) is read as this build's own:
 /// `upgrade` runs nothing for it either way, and reading it as a newer design would keep a
 /// feature this build can't read as a placeholder that fails later, where the step is refused
-/// now, as it always was.
+/// now, as it always was. One of a number this build reads that lists changes it doesn't have
+/// (a release's own, [`Family::released`](solidcraft_doc::format::Family)) gets the steps of the
+/// changes it lacks, and is read as having the others it knows.
 fn recorded_format(cmd: &str, p: &Value) -> Result<RecordedFormat> {
     use solidcraft_doc::format::DESIGN;
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
@@ -293,9 +297,15 @@ fn recorded_format(cmd: &str, p: &Value) -> Result<RecordedFormat> {
     let (version, applied) = DESIGN
         .take_version(&mut said)
         .map_err(|e| bad(cmd, format!("`format` and `format_pending` must name a design format as a design file does: {e}")))?;
-    if DESIGN.newer(version, applied.as_deref()).is_some() {
-        return Ok(RecordedFormat::current());
-    }
+    let applied = match DESIGN.newer(version, applied.as_deref()) {
+        None => applied,
+        Some(newer) if newer.format > newer.reads_up_to => return Ok(RecordedFormat::current()),
+        Some(newer) => {
+            let known: Vec<String> = applied.unwrap_or_default().into_iter().filter(|name| !newer.unknown_changes.contains(name)).collect();
+            header.insert("format_pending".into(), json!(known));
+            Some(known)
+        }
+    };
     let upgrades = DESIGN.needs_upgrade(version, applied.as_deref());
     Ok(RecordedFormat { header, upgrades, version, applied })
 }
