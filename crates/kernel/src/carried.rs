@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use solidcraft_math::det::{self, DetMath};
+use solidcraft_math::det;
 use solidcraft_math::vec_geom::Vec3Geom;
 use solidcraft_values::{Vec2, Vec3};
 
@@ -340,26 +340,26 @@ struct Leg {
 
 impl Leg {
     /// The section's frame `s` mm along the path, on this span.
-    fn at(&self, s: f64) -> Station {
+    fn at(&self, s: f64) -> Option<Station> {
         let f = ((s - self.s) / self.length).clamp(0.0, 1.0);
         let turned = |v: Vec3| match self.about {
             Some((_, k, turn)) => rotate_about(v, Vec3::ZERO, k, turn * f),
-            None => v,
+            None => Some(v),
         };
-        Station {
+        Some(Station {
             s,
             origin: match self.about {
-                Some((center, k, turn)) => rotate_about(self.a, center, k, turn * f),
+                Some((center, k, turn)) => rotate_about(self.a, center, k, turn * f)?,
                 None => self.a + self.along * (self.length * f),
             },
-            x: turned(self.x),
-            y: turned(self.y),
+            x: turned(self.x)?,
+            y: turned(self.y)?,
             size: 1.0,
-            along: turned(self.along),
-            bend: turned(self.bend),
+            along: turned(self.along)?,
+            bend: turned(self.bend)?,
             twist: 0.0,
             growth: 0.0,
-        }
+        })
     }
 }
 
@@ -384,7 +384,7 @@ fn legs(path: &[PathSeg], x: Vec3, y: Vec3) -> Option<Vec<Leg>> {
             return None;
         }
         if let Some(before) = out.last() {
-            let end = before.at(s);
+            let end = before.at(s)?;
             if end.origin.dist(a) > MEETS || end.along.dist(along) > MEETS {
                 return None;
             }
@@ -431,11 +431,11 @@ fn sampled(legs: &[Leg], ends: [PathEnd; 2]) -> Option<(Vec<Station>, bool)> {
             i += 1;
         }
         let leg = legs.get(i)?;
-        let mut here = leg.at(s);
+        let mut here = leg.at(s)?;
         if s - leg.s <= SAME
             && let Some(before) = i.checked_sub(1).and_then(|i| legs.get(i))
         {
-            here.bend = (here.bend + before.at(s).bend) * 0.5;
+            here.bend = (here.bend + before.at(s)?.bend) * 0.5;
         }
         out.push(here);
     }
@@ -448,8 +448,8 @@ fn sampled(legs: &[Leg], ends: [PathEnd; 2]) -> Option<(Vec<Station>, bool)> {
         let turn = det::atan2(last.x.dot(first.y), last.x.dot(first.x));
         for p in &mut out {
             let back = -turn * p.s / length;
-            p.x = rotate_about(p.x, Vec3::ZERO, p.along, back);
-            p.y = rotate_about(p.y, Vec3::ZERO, p.along, back);
+            p.x = rotate_about(p.x, Vec3::ZERO, p.along, back)?;
+            p.y = rotate_about(p.y, Vec3::ZERO, p.along, back)?;
             p.twist = -turn / length;
         }
         let bend = (first.bend + last.bend) * 0.5;
@@ -462,17 +462,14 @@ fn sampled(legs: &[Leg], ends: [PathEnd; 2]) -> Option<(Vec<Station>, bool)> {
     Some((out, closed))
 }
 
-/// `p` turned by `angle` about the unit axis `k` through `center` (right hand).
-fn rotate_about(p: Vec3, center: Vec3, k: Vec3, angle: f64) -> Vec3 {
-    let v = p - center;
-    let (s, c) = angle.det_sin_cos();
-    center + v * c + k.cross(v) * s + k * (k.dot(v) * (1.0 - c))
+/// `p` turned by `angle` about the axis `k` through `center` (right hand); `None` where that is not finite.
+fn rotate_about(p: Vec3, center: Vec3, k: Vec3, angle: f64) -> Option<Vec3> {
+    crate::form_queries::transform::rotate(p, center, k, angle, 1.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_math::det::{cos, sin};
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     fn v(x: f64, y: f64, z: f64) -> Vec3 {

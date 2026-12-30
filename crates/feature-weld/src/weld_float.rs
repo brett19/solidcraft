@@ -705,7 +705,10 @@ pub fn float_weld_ended(path: &[PathSeg], up: [f64; 3], section: &FloatSection, 
         let (start, along) = station(&path, 0.0)?;
         let [t, n] = affine::orthonormal_axes(along.into(), up)?;
         let plane = Plane { origin: start, x: left_of(t.into(), n.into())?, y: n.into() };
-        if let Some(weld) = swept_smooth(&plane, &fill.region, &path, ends.map(smooth))? {
+        // At a rounded end's tip the faces all touch, where the kernel can't always tell that they don't
+        // cross: such a weld is left to the smooth sweep with its ends put on.
+        let told = |weld: &Body| !ends.contains(&End::Round) || solidcraft_kernel::validity(weld).check.is_ok();
+        if let Some(weld) = swept_smooth(&plane, &fill.region, &path, ends.map(smooth))?.filter(told) {
             return Ok(FloatWeld { welds: vec![weld], fill, notes: Vec::new() });
         }
     }

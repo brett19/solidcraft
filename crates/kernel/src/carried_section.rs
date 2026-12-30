@@ -407,7 +407,7 @@ mod tests {
         let mut path = Vec::new();
         for (from, to) in way.iter().zip(way.iter().cycle().skip(1)) {
             path.push(PathSeg::Arc { a: at, center: at + *to * radius, axis: from.cross(*to), angle: FRAC_PI_2 });
-            at = at + (*from + *to) * radius;
+            at += (*from + *to) * radius;
         }
         assert!(at.len() < 1e-9, "the path closes");
         let corners = [Vec2::new(-2.0, -2.0), Vec2::new(2.0, -2.0), Vec2::new(2.0, 2.0), Vec2::new(-2.0, 2.0)];
