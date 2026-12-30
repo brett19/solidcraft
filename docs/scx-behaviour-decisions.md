@@ -20,7 +20,7 @@ Each entry says:
 - **Before:** solidcore read the angle as a tangent-plane wedge, so on a curved face the built angle was not the angle asked for.
 - **Now:** the chamfer's angle is the true angle between the faces. Its distance is the straight line from the edge.
 - **Decided:** Brett, 2026-12-08.
-- **Why:** it is what the user asked for. The old reading is recorded as a solidcore bug (`docs/scx-port-bugs.md`).
+- **Why:** it is what the user asked for. The old reading is recorded as a solidcore bug.
 - **Status:** done. A saved chamfer beside a curved face can change shape slightly when its design is reopened.
 
 ### 2. Variable fillet is a rolling ball
