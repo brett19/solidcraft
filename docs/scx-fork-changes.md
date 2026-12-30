@@ -472,6 +472,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Joints | A joint saved by 0.69.0 or older at a curved face's centre stays unsolved, its parts in place, where the old mesh's points on that face can't be worked out. | C | 270 |
 | Surface Match | The sheet's other faces are kept and sewn by scx; a crossing is found by scx's check. | C | 271 |
 | Patch | How far a patch runs past its loop is measured on the finished patch; scx's fill chooses the surface. | C | 273 |
+| Delete Face | A pin whose top alone is picked keeps its wall and the step is refused; main takes the whole pin. | C | 282 |
 | Saving, links | A body the kernel can't write is named and costs no other body its saved shape; links and copies take the bodies as STEP text. | C | 285 |
 | Weld | A shaped end that comes out shorter than asked is said. | C | 289 |
 | Opening | A design saved by SolidCraft 0.78.0 opens with the notice of a newer version, and what this build can't read is kept. | C | 290 |

@@ -2392,6 +2392,16 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.
 
+### 282. A boss or pocket that can't stand after a Delete Face goes whole, unless what is left keeps a closed rim (APP-215)
+- **SolidCraft's main:** where the picked faces of a boss or pocket alone can't go, the rest of it goes along if what is left of it can't close round. So does a face that closing the gap shrinks to nothing.
+- **Before (the port):** neither rule worked, as scx had no test for them, and such a step was refused.
+- **Now:** scx 0.5.0 has both tests, and the same picks work as on main: one side or the top of a box-shaped boss, the slope or a side of a ramp, a side of a pyramid without its tip, a wall or the floor of a pocket, one wall of a notch, one face of a small pyramid. Each leaves the plain plate. The pick alone is tried first, and the reply says which faces went beyond it.
+- **What goes is everything joined to the pick up to the face it stands on.** Two box-shaped bosses that share a wall are one: with the taller one's outer side picked both go, on main too, and the reply counts the faces of both. A boss or pocket larger than half the part, one across the part's edge or over a step, and one with an island, a pin or a hole in it are refused, as on main.
+- **Different from main:** decision 245 holds here too. A pin whose top alone is picked keeps its wall, because that wall has a closed rim at the pin's foot; the step is refused and names it. Main takes the whole pin.
+- **Existing designs:** a step that the port refused builds when it is rebuilt, as in SolidCraft 0.78.0. One that built is not changed, as these rules come only after a refusal.
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** kernel `a_boss_or_pocket_that_cannot_stand_goes_whole`, `one_face_of_a_tetra_or_a_ramp_takes_the_faces_the_heal_empties`, `one_wall_of_a_notch_takes_the_other_wall_along`, `a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along`.
+
 ### 285. A body its kernel can't write costs no other body its saved shape, and doesn't stop a link (APP-220)
 - **The case:** a box 40 x 30 x 20 with a curvature fillet of 4 on one edge, scaled by 0.75. scx builds it (10067.0575 mm³) but can't write it as a record: the scaled face has numbers its record form doesn't take.
 - **Before:** one such body in the design left out the saved shapes of all bodies, as in SolidCraft on solidcore where a body doesn't read back the same. Insert Design, Save Part, Extract, Split into Part Files, Update Links and an independent copy of a component were refused, with scx's own words.
