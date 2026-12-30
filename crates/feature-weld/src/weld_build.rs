@@ -444,6 +444,9 @@ impl WeldNotice {
                 "The path turns {:.0}° out of the sketch's plane: the weld's section is carried round the corner.",
                 angle.to_degrees()
             )),
+            Self::Float(crate::weld_float::FloatNote::EndShort { asked, made }) => Some(format!(
+                "The weld's shaped end is {made:.2} mm long instead of {asked:.2} mm: along this curve it could not be made longer."
+            )),
             Self::Curved(what) | Self::CurvedRootsLeftOut(what) => Some(what.clone()),
             // the fit-up notices the builders give in their own words (pg-guide-s2: FG07, FG08,
             // BF06, BF09, ED29, ST14, ST15 built with nothing said)

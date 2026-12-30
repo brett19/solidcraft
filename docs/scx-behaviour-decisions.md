@@ -2392,6 +2392,14 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.
 
+### 289. A weld along a spline whose shaped end comes out shorter than asked says so (APP-210)
+
+- **The case:** a fillet weld along a path of many short pieces, as a spline is, with a tapered or rounded start or end.
+- **Before:** the end was shaped within the path's first or last piece, however short that is, and nothing was said.
+- **Now:** the weld and its ends are one solid with a face a side, the ends as long as asked. Where that isn't built, or the kernel's check can't decide a rounded end's tip, the ends are put on as before, within the first or last piece, and the weld says how long the end is and how long it was asked.
+- **Ends:** when scx sweeps a section smoothly along lines and arcs with shaped ends (scx #3252).
+- **Tests:** feature-weld `a_rounded_end_shorter_than_asked_says_so`, `a_shorter_end_is_said_in_words`, `along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side`.
+
 ### 290. A design saved by SolidCraft 0.78.0 is opened as one from a newer version
 - **The case:** 0.78.0 calls its format 108, as this port did while the changes for that number were still being made. The port lacks 24 of the release's 35 changes and has others of its own. A release's file doesn't list its changes, so the port took it for one of its own: it ignored settings it doesn't have without a word and dropped them on saving, and didn't bring older features up to its own changes. Of an Extrude with 0.78.0's profile offset only the plain extrude was left, and a fillet of several edges set to keep edges changed shape (a bar of 3 x 20 x 40 mm with two rounds of 5: 2246.43 instead of 2196.34 mm³).
 - **Now:** a file of format 108 without a list is read as what 0.78.0 fixed. The port says that a newer SolidCraft saved it, names what it can't read, keeps that when it saves, and brings the rest up to its own changes. Files of the port's own builds carry their list and are read by it, as before.

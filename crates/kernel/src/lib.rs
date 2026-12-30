@@ -33,6 +33,7 @@ pub mod arc_plane;
 pub mod assemble;
 pub mod bead;
 pub use arc_fit::fit_arcs;
+mod carried;
 mod carried_section;
 mod joint_chain;
 pub mod mesh_distance;

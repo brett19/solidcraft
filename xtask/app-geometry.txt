@@ -68,6 +68,16 @@
 # runs_along, parted, mass, cylinder, label_place, loop_close and vec changes are named in the c36 move.
 # Round 56 (scx 0.5.0): SolidCraft's own reader of bodies saved before scx brings five sites and Forms' drawing of a fitted
 # surface one (bherbruck's fork PR #6); they are named with their reasons in the round 56 move.
+# Round 57 debt (coordinator ruling, 2026-12-30): the weld along a spline as a few smooth faces, a copy of main's
+# cad_geom::carried, until scx #3252 (they go when scx sweeps a section smoothly along lines and arcs):
+#   crates/kernel/src/carried.rs:Station::arm
+#   crates/kernel/src/carried.rs:Station::speed
+#   crates/kernel/src/carried.rs:clear
+#   crates/kernel/src/carried.rs:holds
+#   crates/kernel/src/carried.rs:legs
+#   crates/kernel/src/carried.rs:sampled
+#   crates/kernel/src/carried.rs:stations
+#   crates/kernel/src/carried_section.rs:written
 apps/solidcraft-cli/src/bench_agent.rs:Script::tube components=8,sqrt=1
 apps/solidcraft-cli/src/bench_assistant.rs:check components=3
 apps/solidcraft-cli/src/kernel_cases.rs:check_case components=5,powi=3,sqrt=1,triangles=3
@@ -2757,6 +2767,14 @@ crates/kernel/src/cage_profile/revolve.rs:reach_from_axis normalized=1
 crates/kernel/src/cage_profile/revolve.rs:reaches_axis dot=1
 crates/kernel/src/cage_profile/revolve.rs:revolved cross=3,dot=1,normalized=1
 crates/kernel/src/cage_profile/revolve.rs:trimmed dot=1,normalized=1
+crates/kernel/src/carried.rs:Station::arm components=3
+crates/kernel/src/carried.rs:Station::speed components=1,cross=1,dot=1
+crates/kernel/src/carried.rs:clear cross=1,dot=1
+crates/kernel/src/carried.rs:holds dot=1
+crates/kernel/src/carried.rs:legs cross=1,normalized=3
+crates/kernel/src/carried.rs:sampled dot=2
+crates/kernel/src/carried.rs:stations dot=1
+crates/kernel/src/carried_section.rs:written cross=1
 crates/kernel/src/closed_loft.rs:blend normalized=1
 crates/kernel/src/closed_loft.rs:folds_back dot=1,normalized=2
 crates/kernel/src/curvature_comb.rs:face_min_radius components=2
