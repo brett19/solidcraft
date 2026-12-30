@@ -4,10 +4,11 @@
 //! whose tag differs.
 //!
 //! Every family's number is scx's results epoch (`scx_epoch::EPOCH`, the digest scx keeps of its
-//! own kernel source), its first eight hex digits, plus those of the digest of this repository's
-//! own modelling source ([`set_source`]): any change to either gives every family another number,
-//! and nobody has to raise one by hand. A saved result holds only from a build with both the
-//! same. The adapter does
+//! own kernel source), its first eight hex digits, mixed with those of the digest of the reader of
+//! bodies saved before scx (`solidcraft_solidcore_compat::SOURCE`), plus those of the digest of this
+//! repository's own modelling source ([`set_source`]): any change to one of the three gives every
+//! family another number, and nobody has to raise one by hand. A saved result holds only from a
+//! build with all three the same. The adapter does
 //! not mark which families each operation belongs to, so every feature counts as using every
 //! family ([`take_used`]): never a result kept from a build that may make another, at the cost of
 //! replaying a feature that used no kernel operation when scx changes.
@@ -81,16 +82,23 @@ fn digits(digest: &str) -> Option<u32> {
     digest.get(..8).and_then(|h| u32::from_str_radix(h, 16).ok())
 }
 
-/// [`version`] for a build whose modelling source has the number `source`.
-fn number(source: Option<u32>) -> u32 {
-    digits(scx_epoch::EPOCH).unwrap_or(0).wrapping_add(source.unwrap_or(0))
+/// The first eight hex digits of `epoch` and of `reader`, combined bit by bit (exclusive or), plus
+/// the number `source` of our own modelling source: another one of any of the three gives another
+/// number.
+fn number(epoch: &str, reader: &str, source: Option<u32>) -> u32 {
+    (digits(epoch).unwrap_or(0) ^ digits(reader).unwrap_or(0)).wrapping_add(source.unwrap_or(0))
 }
 
-/// This build's number for `family`: the first eight hex digits of scx's results epoch, plus those
-/// of our own modelling source ([`set_source`]).
+/// [`version`] for a build whose modelling source has the number `source`.
+fn number_with(source: Option<u32>) -> u32 {
+    number(scx_epoch::EPOCH, solidcraft_solidcore_compat::SOURCE, source)
+}
+
+/// This build's number for `family`: [`number`] of scx's results epoch, the reader's digest and our
+/// own modelling source ([`set_source`]).
 #[must_use]
 pub fn version(_family: Family) -> u32 {
-    number(SOURCE.get().copied().flatten())
+    number_with(SOURCE.get().copied().flatten())
 }
 
 /// The families some work used, as [`take_used`] gives them.
@@ -164,7 +172,7 @@ fn held<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>, source: Option<Option
     let mut used = Used::default();
     for (name, saved) in tag {
         let family = Family::named(name)?;
-        if u64::from(number(source.flatten())) != saved {
+        if u64::from(number_with(source.flatten())) != saved {
             return None;
         }
         used = used.with(family);
@@ -187,6 +195,17 @@ mod tests {
         assert_eq!(from_tag([]), Some(Used::default()));
     }
 
+    /// A build whose reader of bodies saved before scx is another one, on the same scx, may make
+    /// another body of an old design, so its saved results are not this build's.
+    #[test]
+    fn a_tag_of_a_build_with_another_reader_does_not_hold() {
+        let (epoch, reader) = (scx_epoch::EPOCH, solidcraft_solidcore_compat::SOURCE);
+        assert_eq!((reader.len(), number(epoch, reader, None)), (32, version(Family::Make)));
+        let other = format!("{:08x}{}", u32::from_str_radix(&reader[..8], 16).unwrap() ^ 1, &reader[8..]);
+        assert_eq!(from_tag([("make", u64::from(number(epoch, &other, None)))]), None);
+        assert_ne!(crate::results_key(), crate::results_key_of(&crate::scx_epoch(), &other));
+    }
+
     /// A change of our own modelling source on the same scx gives every step another number, so a
     /// result the build before saved is made again; the same source keeps it. A program whose source
     /// could not be hashed keeps none, not even one with its own number.
@@ -195,7 +214,7 @@ mod tests {
         let one = digits("0000000a5c").unwrap();
         let other = digits("fffffff05c").unwrap();
         assert_eq!((one, other), (10, 0xffff_fff0));
-        let saved = |source| [("blend", u64::from(number(source)))];
+        let saved = |source| [("blend", u64::from(number_with(source)))];
         let blend = Some(Used::default().with(Family::Blend));
         assert_eq!(held(saved(Some(one)), Some(Some(one))), blend);
         assert_eq!(held(saved(Some(one)), Some(Some(other))), None, "our source changed");

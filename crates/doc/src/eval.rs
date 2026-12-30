@@ -16,6 +16,7 @@ pub use placed_mesh::{
 };
 #[path = "placement_reuse.rs"]
 mod placement_reuse;
+pub(crate) use placement_reuse::same_built_shapes;
 #[path = "eval_plane_trim.rs"]
 mod plane_trim;
 
@@ -27261,8 +27262,12 @@ fn evaluate_form_surface(
     let tolerance = val(vals, tolerance, Kind::Length)?;
     let (base, _) = resolved.resolve(&source)?;
     let name = base.name.clone();
-    let crate::forms::ProfileFit { open, patch, solid, patch_roots, report, .. } = resolved.fit(&source, &cage, &definition.placement, tolerance)?;
+    let crate::forms::ProfileFit { open, patch, solid, patch_roots, report, note, .. } =
+        resolved.fit(&source, &cage, &definition.placement, tolerance)?;
     note_past_loop(warning, "surface", &report);
+    if let Some(note) = note {
+        append_warning(warning, note);
+    }
     let open = Traced::step(open, &[&base.traced()]);
     // The filling's edges come from the open source; its face belongs to this Form.
     let roles = patch_roots.map_or_else(

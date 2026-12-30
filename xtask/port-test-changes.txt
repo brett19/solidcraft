@@ -27,6 +27,7 @@ crates/doc/src/eval.rs::a_propagated_chain_past_a_smaller_round_builds_its_tight
 crates/doc/src/eval.rs::a_refusal_names_only_the_results_own_inputs_that_failed_the_check D11 the lifted-edge block failed solidcore's check (its edge 2 µm off its face, the file stating 1e-6 mm), and...
 crates/doc/src/eval.rs::a_two_distance_chamfer_whose_line_meets_the_boss_before_its_foot_builds D39+D99+PF4599+PF5783 it failed inside the blend (status 1001) before the port to scx and was then refused naming the scale of...
 crates/doc/src/eval_cost_tests.rs::a_failing_import_is_refused_once_with_certify_geometry_off D16 it was retried certified (2 reads)
+crates/doc/src/eval_cost_tests.rs::a_grouped_modelled_thread_cuts_and_checks_each_target_once D25 main cuts an older design's flanks in half turns; scx's are whole
 crates/doc/src/eval_cost_tests.rs::a_hole_classifies_the_faces_it_reads_not_every_face_of_the_design unknown the port asks the kernel for the exact faces at the point, of the one body whose box holds it, and measures none one by one
 crates/doc/src/eval_cost_tests.rs::a_refused_round_that_names_no_radius_to_try_does_not_search_for_one unknown scx builds the 5 mm round the pin refused (the mitred body above, a valid solid of the section integral's...
 crates/doc/src/eval_cost_tests.rs::a_round_too_large_is_refused_once_with_certify_geometry_off unknown the round was the ball-trimmed block's r 5 of...
@@ -59,6 +60,7 @@ crates/doc/src/name_lookup.rs::a_named_curved_edge_is_found_at_a_point_of_its_ex
 crates/doc/src/name_lookup.rs::a_numbered_edge_keeps_its_pick_and_a_stopped_lookup_finds_no_other unknown main's test backend fails the exact distance query; the port has one kernel, so the box is scx's, whose query answers
 crates/doc/src/name_lookup.rs::body_edges_match_exact_incidence_independently_of_reference_mesh unknown the port's lookup holds no mesh, so each edge's drawn line is what the test takes away
 crates/doc/src/name_lookup.rs::old_sphere_numbers_require_their_saved_face_edge_or_vertex_picks unknown the pin's sphere seam crossed the left rim here, so two arcs touched the saved point and the old piece...
+crates/doc/src/named_projection_tests.rs::a_projected_edge_keeps_its_curve_where_a_cut_put_a_vertex_on_it unknown main puts a vertex where the cut touches; scx leaves the edge whole, with its name
 crates/doc/src/parting_draft.rs::each_kernel_cause_reads_as_its_method_s_advice unknown main makes the solidcore refusal the cause is read from; here the cause comes with the error's place
 crates/doc/src/placed_mesh.rs::failed_reference_mesh_never_becomes_a_cached_body_or_placement D42 main also fails a mesh made from a display plan, and the port's reference mesh is never made from one
 crates/doc/src/project.rs::a_curved_edge_read_as_a_line_off_its_vertex_still_closes_its_face unknown main edited a box's record by hand (the edge's curve, and its tolerance set to 1e-2 mm) and read it...
@@ -256,10 +258,12 @@ crates/engine/src/tests/blend_fit.rs::a_chamfer_0_74_0_made_too_wide_across_a_se
 crates/engine/src/tests/blend_fit.rs::a_chamfer_across_a_cylinders_seam_has_its_size_wherever_the_seam_is D99 the ends stand the distance from the edge along each face; volumes integrated anew apart from the kernel
 crates/engine/src/tests/blend_fit.rs::a_chamfer_of_which_0_73_0_saved_only_the_chip_gets_its_body_back D99 the ends stand the distance from the edge along each face; volumes integrated anew apart from the kernel
 crates/engine/src/tests/blend_fit.rs::a_chamfer_that_would_free_a_pin_or_cut_past_a_slot_is_refused D125+D154+PF7468 both are built: the pin keeps its column (a test of its own), the chamfer stops flat where the picked edge ends
+crates/engine/src/tests/blend_fit.rs::a_distance_angle_chamfer_on_an_oval_mouth_saved_by_0_69_0_gets_its_true_angle D1 the angle is the true one to the top; the volume integrated along the oval rim
 crates/engine/src/tests/blend_fit.rs::a_huge_round_whose_corner_fails_is_reduced_to_one_that_builds PF2590 the pin could not build the corner and named no size
 crates/engine/src/tests/blend_fit.rs::a_peg_on_a_wall_a_round_takes_is_carried_on_to_the_round D187 main left the peg loose and said two pieces; scx carries its walls on to the round
 crates/engine/src/tests/blend_fit.rs::a_pin_left_floating_by_a_round_saved_by_0_69_0_is_said_and_rebuilds_joined D134+D136+PF7858 the file asks keep_edges, so the rebuilt round ends at the step's foot (4020.097572 mm³) where main rolls past it (4019.306116)
 crates/engine/src/tests/blend_fit.rs::a_reduced_round_saved_by_0_69_0_whose_radius_parameter_changes_says_so D181 a refusal names a size that builds, not the largest that fits
+crates/engine/src/tests/blend_fit.rs::a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds D99 the chamfer round the leaning uprights is another one; its volume integrated by hand
 crates/engine/src/tests/blend_fit.rs::a_round_past_a_full_round_builds_the_pointed_arch_of_both_rounds D39+PF3326 past 3 the two rounds on each 6 mm end were refused as too large, naming 3 mm and the edge
 crates/engine/src/tests/blend_fit.rs::a_round_saved_by_0_70_0_that_notched_a_peg_is_said_and_rebuilds_whole D125 the peg stays whole through the round too; its bare part added in closed form
 crates/engine/src/tests/blend_fit.rs::a_strip_chamfer_beside_a_slot_saved_by_0_70_0_stays_as_saved D188+PF9591 the parted edge gets one chamfer behind the slot, as 0.70.0 saved it; main leaves an ear between the pieces
@@ -293,17 +297,20 @@ crates/engine/src/tests/chamfer_beside_round_faces.rs::both_chamfers_of_a_flat_s
 crates/engine/src/tests/chamfer_beside_round_faces.rs::both_edges_of_a_flat_in_one_chamfer_are_built_at_the_size_asked D99+D195 the distance on the shaft is an arc round it, not a chord
 crates/engine/src/tests/chamfer_beside_round_faces.rs::chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say_so D99+D195 scx builds the three chamfers main refuses, at the size asked; the volume derived by hand
 crates/engine/src/tests/chamfer_beside_round_faces.rs::the_edges_of_two_flats_in_one_chamfer_are_built_at_the_size_asked D99 the second distance is an arc round the shaft, not a chord
+crates/engine/src/tests/chamfer_slanted_rim_width_saved.rs::a_chamfer_0_69_0_made_too_narrow_on_a_slanted_rim_gets_its_width D99 the distance is along the bending side; the volume integrated along the rim
 crates/engine/src/tests/chamfer_slanted_rim_width_saved.rs::chamfers_0_70_0_made_too_small_on_two_pin_rims_get_their_size D99 the distance is an arc along the bar and the pin; the volume integrated under that rule
 crates/engine/src/tests/chamfer_two_distance_saved.rs::a_chamfer_between_a_cone_and_a_flat_saved_by_0_69_0_says_it_came_out_differently D99 the distance is an arc along the cone, not a chord
 crates/engine/src/tests/chord_g2_band_features.rs::a_round_that_would_remove_the_middle_of_a_short_pin_is_refused D125+PF7468 the rounds keep the pin, at the derived volume
 crates/engine/src/tests/chord_g2_band_features.rs::chord_and_g2_rounds_beside_a_pin_keep_it D125+PF7468 scx builds these rounds with the pin whole where main refuses them
 crates/engine/src/tests/chord_g2_band_features.rs::rounds_0_69_0_lost_a_pin_and_a_hole_to_say_so_when_opened D125+PF7468 the rebuild has the chord round and the pin, not a refusal
 crates/engine/src/tests/chord_g2_band_features.rs::rounds_keep_the_piece_of_a_short_pin_that_stands_out D125+PF7468 the rounds keep the pin, at the derived volume
+crates/engine/src/tests/convert_mesh_crossing_cavity_saved.rs::mesh_parts_on_an_edge_0_71_0_left_overlapping_are_united unknown #36263 unites the parts of older designs (#40036 kept them apart until then): 1142 less the 90 they share
 crates/engine/src/tests/copied_hole_wall_piece_saved.rs::a_new_pick_on_a_merged_side_stays_on_its_piece_once_the_side_parts D172 the moved piece covers its whole neighbour, a face of 26.67 x 6 mm, and the user is told; main says nothing
 crates/engine/src/tests/copied_hole_wall_piece_saved.rs::a_pick_saved_by_0_70_0_on_a_merged_side_stays_on_its_piece_once_the_side_parts D172 the moved piece covers its whole neighbour, a face of 26.67 x 6 mm, and the user is told; main says nothing
 crates/engine/src/tests/copied_hole_wall_piece_saved.rs::a_pull_on_a_merged_side_stays_on_the_piece_picked D32 a gap thinner than the model's resolution was closed, and that is said; volume as before
 crates/engine/src/tests/cube_hair_notch_saved.rs::a_hairline_notch_0_69_0_left_out_of_a_cube_is_cut unknown the saved cube's area was main's kernel's reading, 2399.99982620; scx reads the cube's own 6 x 20^2; a notch as wide as scx's zone is said to be unverified, with both face counts
 crates/engine/src/tests/delete_face_cone_saved.rs::a_boss_deleted_over_a_hole_from_below_by_0_71_0_opens_as_saved_and_says_why_it_is_refused unknown the same refusal in scx's words: the plate's top carried on would run through the hole
+crates/engine/src/tests/delete_face_cone_saved.rs::a_hole_filled_over_its_chamfer_stays_as_saved_and_is_never_filled_again D245+PF11984 scx 0.5.0 builds the chamfered hole's pit, so the rebuild is the pit and no refusal is accepted any more
 crates/engine/src/tests/drafted_off_xy_saved.rs::a_feature_refused_at_a_narrow_bump_names_it D181 a refusal names a size that builds, not the largest that fits
 crates/engine/src/tests/ellipse_rim_chamfer_saved.rs::a_round_along_an_ellipse_cut_plate_saved_by_0_71_0_rebuilds_with_the_right_volume unknown main pins 742.8152, which 0.71.0 measured by counting a strip at each crease twice; held to the volume from the sizes
 crates/engine/src/tests/fillet_cone_run_out_saved.rs::a_round_run_out_onto_cone_frusta_saved_by_0_67_1_opens_rebuilt_on_the_cones D97 the round's ends capped by the cones and not by spline faces on them: the same solid, opened as rebuilt
@@ -483,6 +490,7 @@ crates/kernel/src/blend.rs::a_concave_round_is_whole_where_it_stands_over_the_bo
 crates/kernel/src/blend.rs::a_concave_round_just_past_its_face_builds unknown one face from the edge alone, not two
 crates/kernel/src/blend.rs::a_corner_chamfer_beside_a_separate_circular_tube_builds D181 a refusal names a size that builds, not the largest that fits
 crates/kernel/src/blend.rs::a_distance_and_angle_chamfer_by_a_wall_runs_on_past_the_tops_end unknown this asserted scx refuses the chamfer plain (the concave chain's overflow, row BL16, not built)
+crates/kernel/src/blend.rs::a_distance_and_angle_chamfer_reaching_past_the_carried_on_slab_keeps_the_plain_refusal unknown the plain chamfer builds at 88.7 degrees, held to the closed form
 crates/kernel/src/blend.rs::a_distance_and_angle_chamfer_runs_on_past_where_its_face_turns_into_a_round unknown one face from the edge alone, not two
 crates/kernel/src/blend.rs::a_distance_angle_chamfer_a_little_too_large_is_refused unknown main also counts the work of solidcore's sampling, which scx has not.
 crates/kernel/src/blend.rs::a_round_cutting_through_a_thin_wall_into_the_hollow_is_refused_naming_the_largest_that_fits PF5315 the refusal is the TooLarge kind, read from the typed error
@@ -496,6 +504,7 @@ crates/kernel/src/blend.rs::a_two_sided_chamfer_that_is_not_carried_on_is_the_pl
 crates/kernel/src/blend.rs::boss_chamfer_sides_section D99+PF5783 the foot on the boss's circle was the chord from the edge, not the distance round it
 crates/kernel/src/blend.rs::scx_overflow_gap D56 row codes are kept out of the user's words, in the log and the code alone)
 crates/kernel/src/blend.rs::the_largest_chamfer_of_a_bored_ball_s_rims_is_found D99 the distance is measured along the wall, so the rims' chamfers meet at half of it, 9.798
+crates/kernel/src/blend.rs::wall_blends_run_on_past_the_tops_end unknown the plain chamfer builds past the top's end too, held to the same closed form
 crates/kernel/src/blend_corner.rs::corners_refuse_what_they_cannot_build D18 b's pick is carried, not dropped, so its R2 round is cut too where it lies inside what R25 leaves
 crates/kernel/src/blend_variable.rs::fine_volume D30+PF3378 this was the volume of a 5e-4 mm chord mesh, from when measure took a coarser mesh at a blend closed to a...
 crates/kernel/src/blend_variable.rs::taper_follows_the_room_along_the_edge D49+PF5378+PF5401 the ledge's R3 was asserted refused as too large, the case the taper was written for (#293, #749)
@@ -507,9 +516,13 @@ crates/kernel/src/chamfer_sides_curved_tests.rs::open_pocket_chamfer D99+PF5783 
 crates/kernel/src/corner_g2_tests.rs::a_mixed_convexity_corner_is_refused PF5803 scx now refuses a setback at a corner of both convexities up front, naming the corner
 crates/kernel/src/corner_g2_tests.rs::a_setback_too_short_for_the_fill_does_not_claim_to_build_the_g2_corner PF2026 the port's version expected scx's "1.017 times them builds it" and a G2 corner built at 3.57
 crates/kernel/src/corner_g2_tests.rs::a_shell_under_a_g2_corner_is_sized_by_the_patch_on_its_face PF5742 the 2 wall's refusal offered a thinner wall that the hint had tried and built
+crates/kernel/src/delete_face.rs::a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along D245+PF11984 scx 0.5.0 builds the chamfered hole's pit, so its volume is measured on the exact faces, not a mesh
 crates/kernel/src/delete_face.rs::delete_fillet_chamfer_hole_and_boss_faces D98 the refusal named the deleted face by its index from 0
+crates/kernel/src/delete_face.rs::deleting_a_blind_chamfered_holes_wall_trims_the_cone_by_a_hole_across_it D245 the wall alone leaves the floor nobody picked, where main takes it along
+crates/kernel/src/delete_face.rs::deleting_a_blind_chamfered_holes_wall_trims_the_cone_by_the_underside D245 the wall alone leaves the floor nobody picked, where main takes it along
 crates/kernel/src/delete_face.rs::deleting_a_pocket_flat_alone_is_refused unknown the refusal names the end walls to select too, and with them the shaft is whole again, 4000 pi; main asks for planar neighbours only
 crates/kernel/src/delete_face.rs::deleting_a_round_between_curved_supports_restores_the_sharp_rim D144+PF7072+PF7158 the round is one face where main has two
+crates/kernel/src/delete_face.rs::deleting_every_chamfer_of_a_tube_does_not_ask_for_more_round_faces unknown both chamfers come off and the tube is whole, where main refuses
 crates/kernel/src/delete_face.rs::deleting_two_of_three_tangent_rounds_names_the_third unknown the corner's round is an exact torus on scx, a free-form face in main, so the straight ones are told by their radius and axis
 crates/kernel/src/display_plan_tests.rs::a_face_a_display_plan_leaves_out_is_kept_with_the_body D30+D42+D98 this read "the whole proved display replaces the holed sampled one"
 crates/kernel/src/display_plan_tests.rs::a_plan_with_a_face_left_out_is_noted_as_a_hole D98 the notes read "face 2", "edge 3" for face index 2 and edge index 3
@@ -519,6 +532,7 @@ crates/kernel/src/distance_tests.rs::solids_whose_round_walls_all_but_touch_are_
 crates/kernel/src/fill_general_tests.rs::a_patch_through_a_point_that_folds_at_the_rims_corners_says_so D175 scx 0.4.0 refuses the patch over the raised rim, as it would fold over itself; before it was built with a notice
 crates/kernel/src/fill_general_tests.rs::a_saddle_hole_of_fewer_than_three_corners_is_patched_on_any_count_of_edges unknown scx's patch comes stitched to the part, so the closed body is what is checked
 crates/kernel/src/fillet_setback_tests.rs::a_setback_off_the_rounded_corner_is_refused_or_noted D29+PF3114 that corner's setback was refused
+crates/kernel/src/helix.rs::a_lead_screw_coil_of_281_turns_builds unknown main has a wall each half turn; scx has three whole walls, the same volume
 crates/kernel/src/inset_tests.rs::a_curved_or_bent_surface_is_refused_by_name PF9935 the refusal is in the port's words
 crates/kernel/src/inset_tests.rs::an_inset_that_would_reach_the_edges_and_bad_inputs_are_refused PF9935 the refusal is in the port's words
 crates/kernel/src/issue_1080_tests.rs::a_chamfer_past_a_ball_pocket_s_opening_leaves_no_wall_in_it D99+PF5783 the foot on the ball was the chord d, not d along its meridian
@@ -538,7 +552,11 @@ crates/kernel/src/mesh_memo_tests.rs::cylinder_face_reaches_the_peak_of_a_traced
 crates/kernel/src/mesh_memo_tests.rs::face_list_keeps_the_exterior_faces_of_a_partitioned_solid unknown scx counts a shell for each region's side (ruling 2026-12-23, row 14)
 crates/kernel/src/modify_history_tests.rs::a_ball_on_a_corner_shells_or_names_a_thinner_wall_that_builds unknown main expects the refusal, for a gap solidcore leaves open; a shell that builds is as good an answer.
 crates/kernel/src/modify_history_tests.rs::a_closed_shell_of_crossing_bosses_says_their_insets_part D53+PF4420 this read TopologyChanges, scx's general refusal
+crates/kernel/src/modify_history_tests.rs::a_drafted_or_turned_floor_through_the_underside_is_refused unknown the floor opens the underside, held to the volume by hand, where main refuses
+crates/kernel/src/modify_history_tests.rs::a_floor_between_walls_that_lean_the_same_way_slides_as_it_goes unknown the bore passed whole is built, held to the volume by hand, where main refuses
+crates/kernel/src/modify_history_tests.rs::a_floor_moved_past_a_slot_or_onto_the_underside_past_a_bore_is_refused unknown the slot passed whole is built, held to the volume by hand, where main refuses
 crates/kernel/src/modify_history_tests.rs::a_floor_turned_or_drafted_past_a_bore_or_a_hollow_opens_it unknown scx builds the two moves past the bore that main refuses, to volumes worked out in the comment
+crates/kernel/src/modify_history_tests.rs::a_floor_with_a_chamfer_on_its_way_out_is_refused_with_no_false_limit unknown a chamfer at the foot leaves a boss of the hole's section, where main refuses
 crates/kernel/src/modify_history_tests.rs::a_fold_names_its_room_as_the_largest_wall_and_tries_no_thinner_wall PF5384+PF5742 this test (PF5384) expected no largest wall for a fold and the hint to try thinner walls under its limit
 crates/kernel/src/modify_history_tests.rs::a_move_that_gives_back_one_piece_of_three_is_not_the_body unknown main also asks its own step that puts back a piece solidcore lost, which is not here.
 crates/kernel/src/modify_history_tests.rs::a_round_beside_a_face_moved_over_a_piece_goes_along unknown main tells of no round in the first, which its kernel's own move refuses and the swept space makes; here...
@@ -555,11 +573,13 @@ crates/kernel/src/record_tests.rs::clockwise_loops_and_a_circle_of_arcs_keep_the
 crates/kernel/src/repair.rs::partial_repair_populates_remaining_check_failures_on_report D11 main's part was a STEP block with two gaps, which scx proves as it reads it; an open box with a cusp in an edge here
 crates/kernel/src/repair.rs::patching_a_loose_lid_cannot_hide_behind_the_volume_of_the_box unknown the port's errors of an operation begin with "the operation failed"
 crates/kernel/src/repair.rs::repair_heals_2d_uv_trim_cusp_and_3d_bspline_cusp_without_raising_tolerances D119 main wrote the two parts as solidcore records; the same box and cusps are made as scx bodies
+crates/kernel/src/same_solid.rs::two_faces_whose_gap_runs_out_three_times_end_undecided D234 the pair is proved the same now with the usual work, so the test gives a face less work to reach the undecided way out
 crates/kernel/src/scx/ops/blend/refusal.rs::a_kept_edge_that_does_not_finish_is_a_refusal D48+D56+PF3892 scx writes this refusal's row "(row PF3892)" into its message
 crates/kernel/src/scx/ops/blend/tests.rs::a_chamfer_wider_than_the_rounded_corners_builds_a_cone_to_the_setback_corner D50+PF3899 this asserted a 3 mm chamfer is refused naming a fit of at most 2.5 (the rounds' radius)
 crates/kernel/src/scx/ops/blend/tests.rs::a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported D38+D39 the bar's four uprights at 3.5 used to be refused naming 3
 crates/kernel/src/scx/ops/blend/tests.rs::a_round_beside_a_face_that_narrows_to_a_point_is_cut_off_by_the_base_s_wall PF5476+PF5488 the round builds at every radius here
-crates/kernel/src/splitface.rs::offset_face_keeps_split_pocket_regardless_of_spline_outline_direction unknown the volume is now the closed form within a derived band, not 1_477_519.984 within 0.05, and the two...
+crates/kernel/src/splitface.rs::a_boundary_surface_over_a_pocket_s_edge_splits_the_plate unknown the wedge under the Boundary Surface is the plain Coons patch's closed form, not the volume of the pin's fit
+crates/kernel/src/splitface.rs::offset_face_keeps_split_pocket_regardless_of_spline_outline_direction unknown the volume is now the closed form within a derived band, not 1_477_519.984 within 0.05, and the two...; the healed tube is held to its volume, not to its face count
 crates/kernel/src/step_in/tests.rs::a_blend_on_a_loose_imported_edge_is_built_or_names_the_edge_at_every_gap_and_size D204 in place of an_edge_is_loose_for_a_blend_by_the_files_accuracy_or_by_the_blends_size, whose thresholds were measured with main's kernel
 crates/kernel/src/step_in/tests.rs::a_blend_that_fails_beside_a_loose_imported_edge_names_that_edge D204 scx makes the round and the check refuses it: the refusal names the edge, or the round has the right volume
 crates/kernel/src/step_in/tests.rs::a_blend_that_fails_on_a_loose_imported_edge_names_the_edge_and_the_file D204 the part is held at scx's zone, 0.00001 mm, not 0.000001
@@ -569,14 +589,18 @@ crates/kernel/src/step_in/tests.rs::a_cut_ball_whose_sphere_face_has_a_slit_impo
 crates/kernel/src/step_in/tests.rs::a_face_winding_two_turns_round_its_cylinder_imports_whole unknown this matched the bound to four digits (4.165e-5), a recorded value that moved to 4.164e-5 when scx's gap...
 crates/kernel/src/step_in/tests.rs::a_flat_that_contradicts_its_loop_is_turned_and_a_loop_run_like_the_flats_leaves_the_patch PF9330 the flat clockwise is the ball less the cap, 500pi/3 - 52pi/3, with the note of a turned face: both loops agree against the flat's normal; was a_plane_that_does_not_confirm_a_sphere_faces_loop_leaves_it_the_patch, which expected the cap
 crates/kernel/src/step_in/tests.rs::a_lone_sliver_planar_face_is_kept_whole D17 its two edges are within the document's coincidence of each other all along, so the face is thinner than...
+crates/kernel/src/step_in/tests.rs::a_loose_part_reads_the_same_with_certify_geometry_off unknown main reads the file's seven faces as five; the stored body is held to what was read
 crates/kernel/src/step_in/tests.rs::a_mapped_item_placed_by_an_operator_with_axis1_along_y_and_no_axis2_takes_z_cross_x PF3206 scx left the cube unplaced, and the import warned that its placement was not known
 crates/kernel/src/step_in/tests.rs::a_mapping_brings_no_other_main_shape_with_it unknown scx lists a part's bodies by representation
 crates/kernel/src/step_in/tests.rs::a_mesh_two_parts_share_is_left_out_of_each_for_itself D177 the import also says how many bodies of other shapes it left out
+crates/kernel/src/step_in/tests.rs::a_part_healed_of_a_narrow_side_takes_a_cut unknown main drops the narrow side, scx keeps it; the cuts' volumes are as they were
 crates/kernel/src/step_in/tests.rs::a_part_whose_context_names_no_unit_says_what_it_is_read_in unknown it was said of the cube too until SolidCraft main's #37899, which names a missing angle unit only where...
+crates/kernel/src/step_in/tests.rs::a_part_with_a_narrow_side_off_its_top_comes_in_healed unknown main drops the narrow side, scx keeps it; the check and the volume are as they were
 crates/kernel/src/step_in/tests.rs::a_part_with_alternative_shapes_comes_in_once D177 the import also says how many bodies of other shapes it left out
 crates/kernel/src/step_in/tests.rs::a_part_with_alternative_shapes_is_placed_once_at_each_place D177 a body number of a new import counts the bodies it has
 crates/kernel/src/step_in/tests.rs::a_plane_along_an_edge_tilted_inside_its_corner_tolerance_splits_the_part unknown main edits a record; here scx's own vertex takes the point and accuracy
 crates/kernel/src/step_in/tests.rs::a_refused_solid_with_a_cavity_comes_in_as_surfaces unknown the port's import words a left-out face differently, with the reason
+crates/kernel/src/step_in/tests.rs::a_seam_vertex_on_a_fitted_edge_across_a_closed_spline_start_stays_on_its_piece unknown main cuts the file's three walls in five; the volume is as it was
 crates/kernel/src/step_in/tests.rs::a_shape_a_design_does_not_hold_stays_out_of_it unknown scx lists a part's exact bodies before its meshes
 crates/kernel/src/step_in/tests.rs::alternative_shapes_do_not_renumber_the_bodies D177 the old numbers are those of designs from before
 crates/kernel/src/step_in/tests.rs::an_exact_alternative_comes_in_for_a_mesh_that_is_the_main_shape D177 the import also says how many bodies of other shapes it left out
@@ -592,6 +616,7 @@ crates/kernel/src/surface_offset.rs::face_samples unknown main's c18 offset test
 crates/kernel/src/surface_offset.rs::faces_whose_offsets_lie_on_each_other_stay_two_faces D139+PF7474 it was faces_whose_offsets_lie_on_each_other_are_refused_by_the_stitch_as_on_main and wanted the stitch's refusal: two faces now, 2 x 100 x 60 = 12000
 crates/kernel/src/surface_offset.rs::joined_on_the_z_axis unknown main joins the walls' solidcore records by hand into a Y; the port stitches them
 crates/kernel/src/surface_offset.rs::same unknown main compares the joined and apart offsets' solidcore records; the port compares faces, edges, shells, area and box
+crates/kernel/src/surface_offset.rs::the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again unknown the second offset lies within the kernel's tolerance, 0.00001 mm, of its distance, not within 0.000001
 crates/kernel/src/surface_offset.rs::walls_that_lean_together_cross_once_moved_past_the_middle unknown scx's check compares the faces themselves, so it finds the two faces main's finds no edge through
 crates/kernel/src/surface_trim.rs::an_unmeasurable_keep_pick_refuses_the_trim unknown scx's distance gives no reason of its own, so the port says there is no face there
 crates/kernel/src/surfaces.rs::a_stitch_across_too_wide_a_gap_says_so_and_what_helps unknown scx draws the upright sheet to the seam, so the strip across the gap belongs to it
@@ -599,6 +624,7 @@ crates/kernel/src/surfaces.rs::a_tube_with_a_lid_too_far_below_it_is_refused_wit
 crates/kernel/src/surfaces.rs::a_wall_mitred_across_an_open_fold_names_every_edge_it_stands_on unknown main's constant Thicken leaves a wall over two edges without an origin; scx names it after the first, and all are named where asked
 crates/kernel/src/surfaces.rs::faces_crossed_from_takes_the_faces_a_seam_runs_across unknown main reads outline_bounds, exact there for planes; the port's is grown by each entity's accuracy, so the exact box is read
 crates/kernel/src/surfaces.rs::stitch_ranked_numbers_the_faces_by_their_bodies_ranks unknown main keeps the three faces that meet together (their shell); scx numbers every face by its body's rank,...
+crates/kernel/src/sweeps_tests.rs::a_sweep_round_a_half_disc_keeps_the_corners_between_the_line_and_the_arc unknown scx names the two faces at the outer mitres by their side of the profile
 crates/kernel/src/sweeps_tests.rs::a_sweep_wider_than_a_bend_says_so_moved_and_in_a_boolean unknown main builds the joined body and refuses it when it is checked; scx refuses the join itself, since only a...
 crates/kernel/src/sweeps_tests.rs::a_sweep_wider_than_a_free_form_bend_is_refused_with_the_place_and_sizes unknown scx builds the folded sweep marked, for a cut alone to take, so the reason is read off the body, not off...
 crates/kernel/src/sweeps_tests.rs::a_sweep_with_a_mitre_near_the_plane_is_checked_where_it_is_made unknown main also asserts that solidcore's check verdict is kept for the feature's end; scx has no such store
@@ -620,6 +646,8 @@ crates/kernel/src/tests.rs::fillet_max_finds_the_largest_radius_that_works D39 t
 crates/kernel/src/tests.rs::hostile_inputs_are_errors D218+PF11202 a box side of exactly 1e-5 mm is a box, only a thinner one is refused
 crates/kernel/src/tests.rs::rounds_of_opposite_edges_that_just_meet_are_built PF3326 rule B: past where they meet the two rounds end in a ridge, held to what they leave of the block
 crates/kernel/src/tests.rs::rounds_of_opposite_edges_that_run_into_each_other_meet_in_a_ridge_until_nothing_is_left PF3326 rule B: main refuses these; was ..._are_refused_with_the_largest_that_fits
+crates/kernel/src/tests.rs::rounds_of_two_edges_that_would_turn_the_block_inside_out_are_refused D39 the two R50 rounds leave a lens, held to its closed form, where main refuses
+crates/kernel/src/tests.rs::tapered_extrudes_to_a_top_as_narrow_as_the_tolerance unknown how a top narrower than the tolerance closes is not counted for the two general outlines; volume and height are
 crates/kernel/src/thread_tests.rs::a_ring_past_the_sweeps_limits_is_refused_past_a_free_end_too unknown main asserts the refusal by solidcore's largest coordinate, which scx does not have
 crates/kernel/src/thread_tests.rs::material_past_the_ends_of_a_shaft_face unknown main also reads solidcore's call trace for whether a probe solid was made; only the answers are read here
 crates/kernel/src/tspline.rs::sculpted_open_subdivision_charts_sew_into_one_sheet D57+PF5388 a pole is not an edge: it counted eight of them

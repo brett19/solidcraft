@@ -454,6 +454,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Faces | Delete Face never takes a chamfer, round or wall along that keeps a closed rim; the refusal names the face. | C | 245 |
 | Saved designs | A saved step's number is scx's results epoch plus the digest of our own modelling sources. Open for main, whose numbers per kind of step are raised by hand: with the digest every saved step is rebuilt after each release that touches a modelling crate. Not part of any pull request until bherbruck has decided. | C | 245 |
 | Names | Pieces of one step with the same first face name are named by all their faces, and the design keeps that order. | C, D | 236 |
+| Opening a design | A saved body and its rebuild are the same also where a rim ends up to twice the reach (2e-5 mm) away, for no longer than one reach. | C | 234 |
 | Surfaces | An older revolved sheet turned a whole turn, and an older loft between closed outlines, face the way solidcore faced them. | C | 237 |
 | Chamfer | A chamfer keeps its distance round a leaning rounded corner; solidcore's doesn't. No change in the code. | C | 239 |
 | Names | A sketch on a face told by a count stays in the plane it was saved in, where exactly one face fits. | C | 240 |
@@ -472,4 +473,6 @@ The groups are those of section 1. The figures above don't count these rows.
 | Surface Match | The sheet's other faces are kept and sewn by scx; a crossing is found by scx's check. | C | 271 |
 | Patch | How far a patch runs past its loop is measured on the finished patch; scx's fill chooses the surface. | C | 273 |
 | Opening | A design saved by SolidCraft 0.78.0 opens with the notice of a newer version, and what this build can't read is kept. | C | 290 |
+| Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
+| Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |

@@ -12,6 +12,7 @@ mod deflate;
 mod drawing;
 mod import_cache;
 mod native_cache;
+mod newer_model;
 mod provenance;
 mod repeats;
 mod text;
@@ -772,6 +773,9 @@ fn write_container(
     }
     // Before the model cache, which is made again from the design: these cannot be.
     unread::write(&mut writer, doc, budget)?;
+    // A model a newer version saved, which this one can't read, stays the file's model as long as the
+    // design builds what it shows: this version's own would take its place.
+    let geometry = if newer_model::write(&mut writer, doc, &metadata, budget)? { None } else { geometry };
     // The model cache is optional: one that does not fit the container keeps fewer states, or is
     // left out, never a failed save. Encoding it is a save's longest step: not begun once cancelled.
     if crate::safe_write::cancelled() {
@@ -1424,6 +1428,12 @@ impl<R: Read + Seek> DesignContainerReader<R> {
     /// inspected, so this never decodes or evaluates geometry (#18815).
     pub fn has_model_cache(&self) -> bool {
         native_cache::ENTRIES.iter().all(|entry| self.reader.has_part(entry))
+    }
+
+    /// Whether the file's model is in a form that came after this build
+    /// ([`solidcraft_doc::newer_model`]).
+    pub fn holds_newer_model(&mut self) -> bool {
+        newer_model::holds(&mut self.reader)
     }
 
     /// The saved model, when this build wrote it for exactly this document.
@@ -2631,6 +2641,7 @@ fn read_document_within<R: Read + Seek>(reader: &mut PackageReader<R>, record_bo
             }
         }
     }
+    newer_model::hydrate(&mut doc, reader, &bytes);
     Ok(doc)
 }
 
@@ -5907,6 +5918,19 @@ mod tests {
             let bytes = with(&[("evaluation", other_source.as_str()), (key, value)]);
             assert!(DesignContainerReader::new(Cursor::new(&bytes)).unwrap().cache_before_document().is_none(), "{key}");
         }
+        // An earlier form is no later version's ([`newer_model`]); nor is one saved with another design.
+        for (format, document, kept) in [
+            ("solidcraft-model-cache/9", None, false),
+            ("solidcraft-model-cache/10+own-distances", None, false),
+            ("solidcraft-model-cache/11+later-mark", None, true),
+            ("solidcraft-model-cache/12", None, true),
+            ("solidcraft-model-cache/12", Some("0"), false),
+            ("solidcraft-models/1", None, true),
+        ] {
+            let named = document.map(|digest| ("document", digest));
+            let bytes = with(&[("format", format)].into_iter().chain(named).collect::<Vec<_>>());
+            assert_eq!(crate::read_design(&bytes).unwrap().newer_model.is_some(), kept, "{format} {document:?}");
+        }
         // An older build's cache (no evaluation source recorded) is evaluated again.
         let mut entries = original.clone();
         let mut manifest = written(&entries);
@@ -5948,7 +5972,7 @@ mod tests {
         occt_identity.as_array_mut().unwrap().push(json!("occt"));
         assert_eq!(native_cache::identity_for_kernel("occt"), occt_identity);
         let mut scx_identity = base;
-        scx_identity.as_array_mut().unwrap().extend([json!("scx"), json!(solidcraft_kernel::scx_epoch())]);
+        scx_identity.as_array_mut().unwrap().extend([json!("scx"), json!(solidcraft_kernel::results_key())]);
         assert_eq!(native_cache::identity_for_kernel("scx"), scx_identity);
         assert_eq!(native_cache::identity(), native_cache::identity_for_kernel(active));
         // A route that asks a registered kernel for an operation keeps caches of its own; the
@@ -5977,13 +6001,17 @@ mod tests {
     /// with another scx results epoch must not trust this build's cache.
     #[test]
     fn the_scx_epoch_keys_the_cache() {
-        let here = solidcraft_kernel::scx_epoch();
+        let here = solidcraft_kernel::results_key();
         assert_eq!(native_cache::identity_for_kernel("scx"), native_cache::identity_with_epoch("scx", &here));
         assert_ne!(native_cache::identity_with_epoch("scx", &here), native_cache::identity_with_epoch("scx", "scx-record 1 epoch other"));
         assert_eq!(native_cache::identity_with_epoch("occt", &here), native_cache::identity_with_epoch("occt", "other"), "only scx carries it");
         // The model a design keeps and the kept imports are this build's only on the same scx.
         assert_eq!(native_cache::evaluation(), native_cache::evaluation_on(&here));
         assert_ne!(native_cache::evaluation(), native_cache::evaluation_on("scx-record 1 epoch other"));
+        // Nor on the same scx with another reader of bodies saved before scx.
+        let other_reader = solidcraft_kernel::results_key_of(&solidcraft_kernel::scx_epoch(), "other");
+        assert_ne!(native_cache::identity_with_epoch("scx", &here), native_cache::identity_with_epoch("scx", &other_reader));
+        assert_ne!(native_cache::evaluation(), native_cache::evaluation_on(&other_reader));
         assert!(import_store_identity().is_none_or(|who| who.contains(&native_cache::evaluation())));
     }
 

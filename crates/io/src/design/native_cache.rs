@@ -38,6 +38,22 @@ fn model_format(records: &Value, packed: bool) -> String {
     format!("{version}{walls}{distances}")
 }
 
+/// The last number of a form this build reads ([`model_format`]), and the first.
+const READ_FORMS: std::ops::RangeInclusive<u32> = 10..=13;
+const FORM_MARKS: [&str; 3] = ["rib-draft", "rib-new-body", "own-distances"];
+
+/// Whether `format` names a form of the model cache that came after this build: a later number, a
+/// mark this build doesn't write, or another word altogether. An earlier number is no later form.
+pub(super) fn is_later_format(format: &str) -> bool {
+    let Some(rest) = format.strip_prefix("solidcraft-model-cache/") else { return true };
+    let mut parts = rest.split('+');
+    match parts.next().and_then(|n| n.parse::<u32>().ok()) {
+        Some(n) if n < *READ_FORMS.start() => false,
+        Some(n) if READ_FORMS.contains(&n) => parts.any(|mark| !FORM_MARKS.contains(&mark)),
+        _ => true,
+    }
+}
+
 const PRODUCER: &str = "solidcraft-truck-adapter/4";
 const MANIFEST: &str = "cache/model.json";
 const PAYLOAD: &str = "cache/bodies.bin";
@@ -78,10 +94,10 @@ fn build() -> String {
 /// computes the same numbers, so only caches of that source are its results. An update that left
 /// that source as it was (only the interface or the commands changed) reads the caches of the
 /// build before it; one that changed it (a kernel fix, the codec) evaluates the design again.
-/// scx's source is not in that digest, so its results epoch is named beside it: a build of the same
-/// source on another scx computes other numbers.
+/// scx's source is not in that digest, so the kernel's results key, which holds scx's results
+/// epoch, is named beside it: a build of the same source on another scx computes other numbers.
 pub(super) fn evaluation() -> String {
-    evaluation_on(&solidcraft_kernel::scx_epoch())
+    evaluation_on(&solidcraft_kernel::results_key())
 }
 
 /// [`evaluation`] with the scx key given.
@@ -105,9 +121,10 @@ pub(super) fn kept_identity() -> Value {
 }
 
 /// The cache identity for `kernel`. scx lives outside this repository, so its source is not in
-/// the evaluation digest; its results epoch ([`solidcraft_kernel::scx_epoch`]) stands for it.
+/// the evaluation digest; the kernel's results key ([`solidcraft_kernel::results_key`]: scx's
+/// results epoch and the digest of the reader of bodies saved before scx) stands for it.
 pub(super) fn identity_for_kernel(kernel: &str) -> Value {
-    identity_with_epoch(kernel, &solidcraft_kernel::scx_epoch())
+    identity_with_epoch(kernel, &solidcraft_kernel::results_key())
 }
 
 /// [`identity_for_kernel`] with the scx key given, so a test can vary it.
@@ -1013,7 +1030,7 @@ pub enum CacheStanding {
 
 /// The kernel whose caches scx reads as stale ones: solidcore, the kernel SolidCraft saved
 /// designs with before scx. Its bodies are `SCBREP05` files, which
-/// [`solidcraft_kernel::decode_native_body`] opens through `scx_import_sc` (scx PF5137).
+/// [`solidcraft_kernel::decode_native_body`] opens through `solidcraft_solidcore_compat` (scx PF5137).
 const SAVED_BEFORE_SCX: &str = "solidcore";
 
 /// How `manifest` stands to this build for `document`: `None` when it is not a model cache of

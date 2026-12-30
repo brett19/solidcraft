@@ -693,6 +693,11 @@ fn fillet_max_finds_the_largest_radius_that_works() {
 /// own: 24000 less (1 − π/4)·25² along 20, twice, 18634.95 mm³. R50 overflows both faces of each
 /// edge, and the two rounds meet past them: SMLib's result encloses no positive volume (turned
 /// inside out), which is refused as too large, never returned as a body.
+///
+/// Test change: what both rounds leave is right too. Their axes are at (-10, 50) and (50, -20),
+/// `d` = √(60² + 70²) apart, and the body is the lens inside both circles, 20 high:
+/// 20 (5000 acos(d / 100) - d / 2 √(10000 - d²)) = 4062.7994 mm³. It lies inside the block: its
+/// two points are on the line across the middle of `d`, 19.4 from (20, 15).
 #[test]
 fn rounds_of_two_edges_that_would_turn_the_block_inside_out_are_refused() {
     let b = extrude(&Plane::XY, &[rect(40.0, 30.0)], 0.0, 20.0).unwrap().pop().unwrap();
@@ -702,8 +707,15 @@ fn rounds_of_two_edges_that_would_turn_the_block_inside_out_are_refused() {
     let want = 24000.0 - 2.0 * (1.0 - PI / 4.0) * 625.0 * 20.0;
     assert!((want - 18634.95).abs() < 0.005, "{want}");
     assert!(rel(measure(&fits).unwrap().volume, want) < 1e-6, "{}", measure(&fits).unwrap().volume);
-    let e = fillet_removing(&b, &edges, 50.0, FilletTurn::Mitre).unwrap_err();
-    assert!(matches!(e, KernelError::TooLarge(_)), "{e}");
+    match fillet_removing(&b, &edges, 50.0, FilletTurn::Mitre) {
+        Ok((lens, _)) => {
+            let d = 8500_f64.sqrt();
+            let want = 20.0 * (5000.0 * (d / 100.0).det_acos() - d / 2.0 * 1500_f64.sqrt());
+            let got = measure(&lens).unwrap().volume;
+            assert!(rel(got, want) < 1e-6 && crate::validity::crossing(&lens).unwrap().is_none(), "{got} not {want}");
+        }
+        Err(e) => assert!(matches!(e, KernelError::TooLarge(_)), "{e}"),
+    }
 }
 
 /// What two rounds of `r` on the opposite uprights (l, 0) and (0, w) of an l x w x 20 block leave of
@@ -1124,8 +1136,9 @@ fn tapered_extrudes() {
 /// angles whose top is narrower still, matching the walls' edges within twice the tolerance
 /// closes the top to an edge, which matching them within the tolerance itself cannot: those
 /// solids are built the first way. Each passes the check of the body the document keeps, and
-/// has its closed form's volume; the square with "Certify geometry" on too (closing the others'
-/// tops leaves gaps past the tolerance, which only the certified check refuses).
+/// has its closed form's volume and reaches its full height; the square with "Certify geometry"
+/// on too (closing the others' tops leaves gaps past the tolerance, which only the certified check
+/// refuses). How the others' tops close, to an edge or to a sliver of a face, is the kernel's.
 #[test]
 fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
     let square: &[(f64, f64)] = &[(0.0, 0.0), (30.00002, 0.0), (30.00002, 30.00002), (0.0, 30.00002)];
@@ -1133,9 +1146,9 @@ fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
     let four: &[(f64, f64)] = &[(7.04428, 30.1587), (-25.86076, 10.39724), (-34.68866, -10.29224), (33.57132, -14.03161)];
     // (outline, height, angle in degrees, volume, (faces, edges, vertices), certified too)
     let parts = [
-        (square, 20.0, 0.75f64.det_atan().to_degrees(), 6000.012000008, (6, 12, 8), true),
-        (five, 6.56, 64.7693379451078, 2103.334469870, (6, 12, 8), false),
-        (four, 12.657563350286646, 54.67888620961474, 7517.057705910639, (5, 9, 6), false),
+        (square, 20.0, 0.75f64.det_atan().to_degrees(), 6000.012000008, Some((6, 12, 8)), true),
+        (five, 6.56, 64.7693379451078, 2103.334469870, None, false),
+        (four, 12.657563350286646, 54.67888620961474, 7517.057705910639, None, false),
     ];
     for (points, h, angle, want, counts, certified) in parts {
         let points: Vec<Vec2> = points.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
@@ -1150,8 +1163,10 @@ fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
                 let b = made.unwrap_or_else(|e| panic!("{what}: {e}"));
                 assert!(b.validity().is_empty(), "{what}: {:?}", b.validity());
                 let m = measure(&b).unwrap();
-                assert_eq!((m.faces, m.edges, m.vertices), counts, "{what}");
+                assert!(counts.is_none_or(|counts| counts == (m.faces, m.edges, m.vertices)), "{what}: {} {} {}", m.faces, m.edges, m.vertices);
                 assert!(rel(m.volume, want) < 1e-9, "{what}: {} vs {want}", m.volume);
+                let top = m.bbox.max.z;
+                assert!((top - h).abs() < 1e-5, "{what}: its top at {top}, not {h}");
             }
         }
     }

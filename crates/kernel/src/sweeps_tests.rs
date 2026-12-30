@@ -1705,7 +1705,11 @@ fn a_sweep_round_a_half_disc_keeps_the_corners_between_the_line_and_the_arc() {
             // Top and bottom, and each side a flat wall and a round one: nothing of the mitres.
             // Outside, the round wall goes straight on to each of the two mitres.
             assert_eq!(b.face_count(), faces, "{what}");
-            let named: Vec<String> = origins(&b).into_iter().filter(|o| o.contains("Profile")).collect();
+            // Test change: the faces outside, on to the mitres, may be named by their side as well.
+            let mut named: Vec<String> = origins(&b).into_iter().filter(|o| o.contains("Profile")).collect();
+            if faces == 8 && named.len() == 8 {
+                assert_eq!(named.split_off(6), [3, 3].map(profile), "{what}");
+            }
             assert_eq!(named, [0, 1, 1, 2, 3, 3].map(profile), "{what}");
         }
     }

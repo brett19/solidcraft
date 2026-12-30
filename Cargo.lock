@@ -6307,19 +6307,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "scx-import-sc"
-version = "0.6.0"
-dependencies = [
- "scx-brep",
- "scx-curve",
- "scx-num",
- "scx-nurbs",
- "scx-nurbs-surface",
- "scx-stitch",
- "scx-surface",
-]
-
-[[package]]
 name = "scx-interchange"
 version = "0.6.0"
 dependencies = [
@@ -7945,7 +7932,6 @@ dependencies = [
  "scx-frames",
  "scx-hlr",
  "scx-iges",
- "scx-import-sc",
  "scx-interchange",
  "scx-local",
  "scx-make",
@@ -7984,6 +7970,7 @@ dependencies = [
  "solidcraft-kernel-services",
  "solidcraft-math",
  "solidcraft-profile",
+ "solidcraft-solidcore-compat",
  "solidcraft-values",
  "sysinfo",
  "thiserror 2.0.21",
@@ -8152,6 +8139,26 @@ dependencies = [
  "ttf-parser",
  "unicode-bidi",
  "winreg",
+]
+
+[[package]]
+name = "solidcraft-solidcore-compat"
+version = "0.77.0"
+dependencies = [
+ "proptest",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-make",
+ "scx-mass",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-repair",
+ "scx-stitch",
+ "scx-surface",
+ "sha2 0.10.9",
 ]
 
 [[package]]
