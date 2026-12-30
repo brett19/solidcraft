@@ -1418,6 +1418,8 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
     let how = loft_how(shape, sections)?.with_rules(loft_shape::rules_along(loft_rules(shape, sections), fit));
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
+    let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
+    crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
     let fit = rail_fit(fit);
     let made = crate::scx::with_cx(|cx| {
         if rails.is_empty() && joins.is_none() {
@@ -1428,7 +1430,6 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
         } else if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
-            let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
             let tolerance = loft_shape::rail_tolerance(cx, size)?;
             scx_make::loft::loft_rails(&given, &how, &rails, fit, tolerance, cx)
         }
@@ -1638,7 +1639,7 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
 
 /// A matched section's segments as SolidCraft's, one each: matching cuts lines, arcs, cubics and
 /// conics into their own kinds, so an ellipse arc (several conics) is not met.
-fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
+pub(crate) fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
     m.segments
         .iter()
         .map(|s| match s.to_loose().as_slice() {
@@ -1649,7 +1650,7 @@ fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
 }
 
 /// The plane of a frame scx's loft reads a section in.
-fn frame_plane(f: &scx_num::frame::Frame) -> Result<Plane> {
+pub(crate) fn frame_plane(f: &scx_num::frame::Frame) -> Result<Plane> {
     let v = |u: scx_num::vector3d::Vec3| Vec3::from(u.to_array());
     Plane::new(Vec3::from(f.origin().to_array()), v(f.x().into()), v(f.y().into()))
         .ok_or_else(|| KernelError::Failed("loft: a matched section's frame is not a plane".into()))

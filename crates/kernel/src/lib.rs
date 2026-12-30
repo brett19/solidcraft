@@ -152,6 +152,7 @@ mod loft_centerline;
 #[cfg(test)]
 mod loft_centerline_tests;
 mod loft_rails;
+mod loft_rails_pass;
 #[cfg(test)]
 mod loft_rails_tests;
 #[cfg(test)]

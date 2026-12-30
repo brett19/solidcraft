@@ -200,7 +200,7 @@ impl<'a> Rims<'a> {
         let loops = self.body.topology().face_edge_loops(f)?;
         let beside = loops.iter().flatten().flat_map(|&(e, _)| self.query.edge_faces(e as usize));
         let cylinder = beside.filter_map(|g| match self.body.face_exact(g)? {
-            Surface::Cylinder(c) => Some(Start::of(&c.frame())),
+            Surface::Cylinder(c) => Some(Start::of(c.frame())),
             _ => None,
         });
         Some(cylinder.into_iter().find(|c| own.about(c, self.body.tolerance())).unwrap_or(own))

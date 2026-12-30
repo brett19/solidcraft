@@ -1317,6 +1317,15 @@ mod hole_support_tests {
         (0..body.face_count()).find(|&f| matches!(face_surface(body, f), Some(FaceSurface::Cylinder { .. }))).unwrap()
     }
 
+    /// Each face's surface, and its edges with the faces along them and their circles.
+    fn faces_of(body: &Body) -> String {
+        let edges = |f: usize| -> Vec<_> {
+            let of = crate::surface_kind::face_edge_indices(body, f).into_iter();
+            of.map(|e| (e, body.topology().edge_faces(e), crate::surface_kind::edge_circle(body, e))).collect()
+        };
+        (0..body.face_count()).map(|f| format!("\n{f}: {:?}, cone {:?}, {:?}", face_surface(body, f), super::cone_face(body, f), edges(f))).collect()
+    }
+
     /// The hole chamfered 3 mm by 45° at the top: a screw head sits on the top face, on the
     /// chamfer's rim of radius 4 + 3; from below, on the bottom face at the hole's own rim.
     #[test]
@@ -1324,7 +1333,8 @@ mod hole_support_tests {
         let body = chamfer(&drilled(20.0), &[Vec3::new(24.0, 20.0, 10.0)], 3.0).unwrap();
         for (z, radius, widened) in [(10.0, 7.0, true), (0.0, 4.0, false)] {
             let centre = Vec3::new(20.0, 20.0, z);
-            let on = flat_hole_support(&body, wall(&body), centre).unwrap();
+            let on =
+                flat_hole_support(&body, wall(&body), centre).unwrap_or_else(|| panic!("nothing carries a head at z = {z}: {}", faces_of(&body)));
             let out = if widened { Vec3::Z } else { -Vec3::Z };
             assert!((on.radius - radius).abs() < 1e-9 && on.centre.dist(centre) < 1e-9, "{on:?}");
             assert!(on.outward.dist(out) < 1e-9 && on.widened == widened, "{on:?}");

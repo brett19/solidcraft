@@ -1031,7 +1031,7 @@ fn a_part_at_a_curved_faces_centre_stays_there_at_the_first_change_after_run_in(
 #[test]
 fn a_saved_centre_is_0_69_0s_beside_every_kind_of_curved_face() {
     let half = |s: &mut Session, x: f64| {
-        run(s, "solid.box", json!({"length": 60, "width": 100, "height": 100, "corner": [x - 60.0, -50, -40], "operation": "cut"}));
+        run(s, "solid.box", json!({"length": 60, "width": 100, "height": 130, "corner": [x - 60.0, -50, -40], "operation": "cut"}));
     };
     let disc = |s: &mut Session, x: f64, h: f64| run(s, "solid.cylinder", json!({"radius": 20, "height": h, "base": [x, 0, 0]}));
     let outline =

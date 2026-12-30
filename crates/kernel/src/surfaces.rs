@@ -3585,11 +3585,12 @@ fn lofted_sheet(
     let how = loft_how(shape, sections)?.with_rules(loft_shape::rules_along(loft_rules(shape, sections), fit));
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
+    let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
+    crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
     let made = with_cx(|cx| {
         if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
-            let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
             let tolerance = crate::loft_shape::rail_tolerance(cx, size)?;
             scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx)
         }

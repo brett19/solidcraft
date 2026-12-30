@@ -832,8 +832,8 @@ mod tests {
 
     /// The sheet of [`sheet_and_slope`] with its Ø6 hole filled by a disc, the two stitched in the
     /// order `bodies`, and the coplanar sheet `Next` whose edge x = 25 a match picks. The body has
-    /// the first one's name and, as the stitch numbers them, the last one's face first: its area
-    /// is `first`.
+    /// the first one's name and, as the stitch numbers them, its face first: that face's area is
+    /// `first`.
     fn filled_hole(s: &mut Session, bodies: [&str; 2], first: f64) {
         sheet_and_slope(s, true);
         run(s, "surface.patch", json!({"sketch": "H", "body_name": "Disc"}));
@@ -850,13 +850,16 @@ mod tests {
     /// centroid (10, 10) lies in its hole, on the disc that fills it. The plate is rebuilt to x =
     /// 25 and the disc stays in its hole: 25 × 20 = 500 mm² in two faces, 4 + 1 kernel edges, and
     /// nothing to warn of.
+    ///
+    /// Test change: the plate is stitched first. scx's stitch numbers the faces in the order of the
+    /// bodies it is given, where solidcore's numbered those of the last body first.
     #[test]
     fn surface_match_without_a_pick_rebuilds_the_first_face_round_a_filled_hole() {
         let mut s = Session::default();
-        filled_hole(&mut s, ["Disc", "A"], 400.0 - 9.0 * std::f64::consts::PI);
-        let r = run(&mut s, "surface.match", json!({"body": "Disc", "target": "Next", "edges": [[25, 10, 0]], "order": "g1"}));
+        filled_hole(&mut s, ["A", "Disc"], 400.0 - 9.0 * std::f64::consts::PI);
+        let r = run(&mut s, "surface.match", json!({"body": "A", "target": "Next", "edges": [[25, 10, 0]], "order": "g1"}));
         assert!(r["warning"].is_null(), "{r}");
-        let (area, edges) = area_and_edges_of(&mut s, "Disc");
+        let (area, edges) = area_and_edges_of(&mut s, "A");
         assert!((area - 500.0).abs() < 1e-3, "area {area}");
         assert_eq!(edges, 5);
     }
@@ -864,12 +867,16 @@ mod tests {
     /// The same sheet stitched the other way round: the disc (9π mm²) is the first face, so it is
     /// the one a match with no pick rebuilds, as 0.69.0 did, from its far side x = 7 to x = 25: over
     /// the plate, which stays. The reply says the two cross.
+    ///
+    /// Test change: the disc is stitched first (scx's stitch numbers the faces in the order of the
+    /// bodies it is given), and the words name the crossing alone, which scx finds (behaviour decision
+    /// 271).
     #[test]
     fn surface_match_says_a_rebuilt_disc_lies_over_the_plate_round_it() {
         let mut s = Session::default();
-        filled_hole(&mut s, ["A", "Disc"], 9.0 * std::f64::consts::PI);
-        let r = run(&mut s, "surface.match", json!({"body": "A", "target": "Next", "edges": [[25, 10, 0]], "order": "g1"}));
-        assert!(r["warning"].as_str().is_some_and(|w| w.contains("the rebuilt face crosses or ends on another face of the body")), "{r}");
+        filled_hole(&mut s, ["Disc", "A"], 9.0 * std::f64::consts::PI);
+        let r = run(&mut s, "surface.match", json!({"body": "Disc", "target": "Next", "edges": [[25, 10, 0]], "order": "g1"}));
+        assert!(r["warning"].as_str().is_some_and(|w| w.contains("the rebuilt face crosses another face of the body")), "{r}");
     }
 
     /// A match that closes the sheet leaves a surface body, no solid (Stitch makes one). A 10 mm box

@@ -207,6 +207,7 @@ crates/engine/src/cmd/surface.rs::a_square_lofts_to_a_round_edge_the_same_howeve
 crates/engine/src/cmd/surface.rs::a_stitch_of_three_sheets_saved_by_0_69_2_opens_the_same D194 the third sheet's own edge on the z axis is the joined one now: 9 free edges, not 10
 crates/engine/src/cmd/surface.rs::a_surface_chamfer_whose_finished_body_is_refused_keeps_the_nearest_side D232 the body with both legs bevelled is sound in scx, so both are, at the area worked out by hand
 crates/engine/src/cmd/surface.rs::a_surface_fillet_that_fits_at_no_side_is_refused_as_at_the_nearest_alone unknown (APP-175) scx names the limit worked out by hand, 2.960499, where main names 2.96, a size its search met
+crates/engine/src/cmd/surface.rs::a_thicken_across_an_open_seam_never_leaves_a_body_without_a_volume unknown scx makes the middle surface on the walls' own edges, so a tolerance opens no seam; one wall is moved 0.0001 mm away
 crates/engine/src/cmd/surface.rs::a_trim_of_three_crossing_sheets_keeps_and_stitches_every_part PF6623 every sheet that meets on an edge is joined to it, where main joins two and says the others are left
 crates/engine/src/cmd/surface.rs::a_trim_onto_the_middle_of_a_sheet_stitches_as_a_stitch_after_it_does PF6623 every sheet that meets on an edge is joined to it, where main joins two and says the others are left
 crates/engine/src/cmd/surface.rs::a_trim_that_meets_a_circular_seam_stitches_as_a_stitch_after_it_does PF6623 every sheet that meets on an edge is joined to it, where main joins two and says the others are left
@@ -223,6 +224,8 @@ crates/engine/src/cmd/surface.rs::surface_fillet_brings_both_feet_of_an_arch_dow
 crates/engine/src/cmd/surface_analysis.rs::a_body_with_curved_sides_has_work_for_two_rays_a_point unknown a flatter block: scx draws main's with more points than the test has work for
 crates/engine/src/cmd/surface_analysis.rs::a_plate_with_a_hole_is_as_thick_at_every_angle unknown 233 is the number of points of solidcore's display mesh; every angle measures the same points
 crates/engine/src/cmd/surface_boundary_tests.rs::a_network_of_curves_that_run_past_saved_by_0_71_0_opens_live D180 the kept body stays, one undo step from the rebuilt one
+crates/engine/src/cmd/surface_match.rs::surface_match_says_a_rebuilt_disc_lies_over_the_plate_round_it D271 scx's stitch numbers faces in the order of the bodies given, and scx finds the crossing, so the words name that alone
+crates/engine/src/cmd/surface_match.rs::surface_match_without_a_pick_rebuilds_the_first_face_round_a_filled_hole unknown scx's stitch numbers faces in the order of the bodies given, solidcore's the last body's first
 crates/engine/src/drawing_view_exact.rs::a_view_of_other_bodies_waits_for_no_other_view unknown main's views draw from shared copies of the bodies; scx reads the bodies themselves, so no view waits
 crates/engine/src/kernel_case_tests.rs::wall PF5383 the refused fillet was the two top edges of a 30 x 2 x 10 wall at R1.5, which rule B builds as the two...
 crates/engine/src/plugin/tests.rs::nested_plugin_edits_save_their_current_token_without_retagging_at_acceptance D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
@@ -384,6 +387,9 @@ crates/engine/src/tests/tube_under_a_fillet.rs::a_low_step_s_rounds_the_hole_sto
 crates/engine/src/tests/tube_under_a_fillet.rs::blends_at_the_foot_of_a_low_step_roll_on_over_its_top_round D99 a chamfer's distance runs along each face, on from the flat wall into the round; main's feet are where the ball of that radius touches
 crates/engine/src/tests/tube_under_a_fillet.rs::both_edges_of_a_low_step_are_rounded_where_the_rounds_meet D267+PF10632 main cuts the foot's round off at the block's front; it rests on the floor's front edge and says so, the volume by hand in the test
 crates/engine/src/tests/tube_under_a_fillet.rs::every_fillet_rolls_on_over_a_hole_in_a_low_step_s_wall_and_leaves_it_open D222 main refuses the curvature and the chord round here (only_a_plain_fillet_rolls_on_over_a_hole_in_a_low_step_s_wall); built whole with the hole open, volume by hand
+crates/engine/src/tests/variable_round_of_cut_rims_saved.rs::a_variable_round_of_a_cut_rim_is_whole_without_proofs_too unknown 0.78.0's volume was pinned; the sum over the rolling balls is 0.107 mm3 more, and scx gives that (#45195)
+crates/engine/src/tests/variable_round_of_cut_rims_saved.rs::a_variable_round_of_a_pocket_s_rim_cut_open_by_a_hole_builds D103 one law runs round the two joined arcs, not the whole law on each; the volume is worked out for that
+crates/engine/src/tests/variable_round_on_a_closed_rim.rs::a_variable_round_along_a_whole_cylinder_rim_builds unknown the two large volumes were 0.78.0's; the test's own sum gives others (#45195)
 crates/engine/src/tests/variable_round_one_face_saved.rs::a_copy_of_a_variable_round_saved_by_0_70_0_and_0_73_0_is_still_there_and_follows_the_height unknown the saved round is 0.0237 mm3 off its inputs, so it is kept and that is said; the rebuild is held to the exact volume and area, its faces not counted
 crates/engine/src/tests/variable_round_one_face_saved.rs::a_notch_through_a_variable_round_saved_by_0_73_0_follows_the_height D99 the saved chamfer is set back 0.563 and 0.567 for 0.5 on the side, so it is kept and that is said; the rebuild is held to the exact volume
 crates/engine/src/thread_tests.rs::a_modelled_thread_keeps_each_flank_as_one_face D58 the saved pick is a point of the exact flank (the face's spot projected onto it, as a named face's point...
@@ -549,6 +555,9 @@ crates/kernel/src/issue_851_tests.rs::a_ball_as_wide_as_the_round_it_rolls_on_is
 crates/kernel/src/loft_rails_tests.rs::sections_alike_within_a_millionth_share_their_knots_and_build PF4876 the outcome, not the count of knot lines (an internal of how the joint is held)
 crates/kernel/src/loft_rails_tests.rs::sections_of_an_arc_and_a_line_take_rails D6+PF8785 the rail is held to the tolerance ordered, 1e-4 of the sections' diagonal (0.006 mm); main asked 0.001
 crates/kernel/src/match_sheet_tests.rs::a_face_that_crosses_the_one_it_is_sewn_to_says_so D271 scx finds two faces that cross, so the words name that alone
+crates/kernel/src/match_sheet_tests.rs::a_match_saved_before_gives_the_rebuilt_face_alone unknown scx's stitch numbers faces in the order of the bodies given, solidcore's the last body's first
+crates/kernel/src/match_sheet_tests.rs::a_turned_target_turns_the_joined_faces_too D253 a saved match on a target turned by Reverse Normal comes out on the turned side
+crates/kernel/src/match_sheet_tests.rs::picks_across_coplanar_faces_still_build unknown scx's stitch numbers faces in the order of the bodies given, solidcore's the last body's first
 crates/kernel/src/matchsurf_tests.rs::a_match_keeps_the_faces_holes_where_they_were unknown scx takes a cut chain's curves in any direction, so head to tail is checked as the loop runs them
 crates/kernel/src/measure.rs::a_volume_to_say_is_measured_once_and_said_as_far_as_it_is_certain D251 "48019" for an error of 3 mm³ gave digits nobody knows; it is "about 48020"
 crates/kernel/src/mesh_memo_tests.rs::cylinder_face_reaches_the_peak_of_a_traced_rim unknown the edge's curve is read from scx, not from a record

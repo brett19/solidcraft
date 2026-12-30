@@ -182,8 +182,23 @@ enum Lies {
     /// With u and v swapped; where `backward`, scx also runs v, which is across the loft's
     /// sections, the other way.
     Swapped { backward: bool },
+    /// With u, or v, run the other way: solidcore used the face against its surface, and scx turned
+    /// the surface itself over.
+    Backward { u: bool },
     /// The steps before it don't tell.
     Untold,
+}
+
+/// The direction in which scx turned over the surface of a face solidcore used against it (the
+/// edit's `same_sense` false), as it does with a face Surface Match rebuilds against its target:
+/// the one whose parameters, 0 to 1 as the surface was made, run from -1 to 0. `None` where that is
+/// neither or both, as on a face reversed again since.
+fn turned_along(made_on: &EditFaceBase, net: &FaceNet) -> Option<Lies> {
+    if made_on.domain.is_some() || made_on.same_sense != Some(false) || net.same_sense != Some(true) {
+        return None;
+    }
+    let [u, v] = net.domain.map(|d| d == [-1.0, 0.0]);
+    (u != v).then_some(Lies::Backward { u })
 }
 
 /// How the net of a step solidcore made on a sheet loft (`loft_net`) lies to `net`, by what came
@@ -193,7 +208,9 @@ enum Lies {
 /// across the sections. Anything else was turned over since, and a loft of closed curves has a net on
 /// solidcore whose directions don't follow the order of the sections: neither is told.
 fn saved_net_lies(made_on: &EditFaceBase, loft_net: Option<SavedLoftNet>, net: &FaceNet) -> Lies {
-    let Some(loft_net) = loft_net.filter(|_| made_on.domain.is_none()) else { return Lies::Same };
+    let Some(loft_net) = loft_net.filter(|_| made_on.domain.is_none()) else {
+        return if loft_net.is_none() { turned_along(made_on, net).unwrap_or(Lies::Same) } else { Lies::Same };
+    };
     if net.same_sense != Some(true) || closes_along_u(net) {
         return Lies::Untold;
     }
@@ -280,6 +297,17 @@ pub(super) fn eval(vals: &BTreeMap<String, Value>, f: &Feature, st: &mut ModelSt
                 domain: None,
                 corners: None,
             };
+            (&swapped_field, &swapped_base)
+        }
+        Lies::Backward { u } => {
+            swapped_field = if u { transposed(&backward_along_v(transposed(field))) } else { backward_along_v(field.clone()) };
+            let along = if u { swapped_field.count.u } else { swapped_field.count.v } as usize;
+            for (at, _) in moves.iter_mut().flat_map(|m| &mut m.points) {
+                let [i, j] = at;
+                let i = if u { i } else { j };
+                *i = along.saturating_sub(*i + 1);
+            }
+            swapped_base = EditFaceBase { same_sense: net.same_sense, ..*made_on };
             (&swapped_field, &swapped_base)
         }
         Lies::Untold => {
@@ -460,6 +488,9 @@ mod tests {
             (forward, Some(AsLofted), true, Lies::Untold),
             (forward, Some(Edited), false, Lies::Untold),
             (forward, None, false, Lies::Same),
+            // no loft: the surface turned over for a face solidcore used against it
+            (backward, None, false, Lies::Backward { u: false }),
+            (backward, None, true, Lies::Same),
             (forward, None, true, Lies::Same),
         ] {
             let mut net = open.clone();
@@ -468,6 +499,11 @@ mod tests {
             let here = EditFaceBase { domain: Some(net.domain), ..base(sense) };
             assert_eq!(saved_net_lies(&here, loft_net, &net), Lies::Same, "made here");
         }
+        let mut along_u = open.clone();
+        along_u.domain = [backward, forward];
+        assert_eq!(saved_net_lies(&base(false), None, &along_u), Lies::Backward { u: true });
+        along_u.domain = [backward, backward];
+        assert_eq!(saved_net_lies(&base(false), None, &along_u), Lies::Same, "neither direction is told");
         // a loft of closed curves: the first and last points of each curve are one
         let mut tube = open;
         tube.count = [3, 2];

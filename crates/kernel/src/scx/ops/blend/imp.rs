@@ -658,6 +658,7 @@ pub(super) fn blend_setback(body: &Body, kind: Kind, edges: &[Vec3], sizes: &[f6
         .map_err(|e| {
             setback_too_short(brep, what, opts, &e)
                 .or_else(|| setback_too_long(brep, what, &e))
+                .or_else(|| setback_within_rails(brep, what, &e))
                 .unwrap_or_else(|| corner_style_named(brep, pick_tolerance(body), &[], &e, refusal_on(brep, what, false, &e)))
         })
         .map_err(|e| crate::blend::noting_causes(e, next, body, &asked_edges(body, &asks)))?;
@@ -745,6 +746,36 @@ fn setback_too_long(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Optio
         KernelError::TooLarge(
             format!("the setback{at} of the {what} reaches past the room along its edge: at most {} mm fits", crate::blend::trimmed_mm(largest.mm()))
                 .into(),
+        )
+        .at(place),
+    )
+}
+
+/// Setbacks a corner at the other end of an edge holds short, with no fill certified within them
+/// (scx's `FillError::SetbackUncertifiedWithinRails`): too large, naming how far they reach, in
+/// main's words (#13832).
+fn setback_within_rails(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Option<KernelError> {
+    let InsertError::Fill { vertex, cause: scx_blend::FillError::SetbackUncertifiedWithinRails { reach }, .. } = e else {
+        return None;
+    };
+    // The corner's point, as the refusal's place (decision 86).
+    let (at, place) = brep
+        .vertex(*vertex)
+        .map(|v| v3(v.point()))
+        .map(|p| {
+            crate::failure::location::place(
+                format!(" for the corner at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z),
+                crate::failure::location::Site::point(p),
+            )
+        })
+        .unwrap_or_default();
+    Some(
+        KernelError::TooLarge(
+            format!(
+                "the {what} is larger than the faces beside its edges allow{at}: no patch tried is certified within the setbacks that the corner at the other end of an edge limits to {} mm",
+                crate::blend::trimmed_mm(reach.mm())
+            )
+            .into(),
         )
         .at(place),
     )
