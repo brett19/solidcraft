@@ -20,9 +20,6 @@ pub use crate::carried::PathEnd;
 use crate::carried::{Station, keeps_clear, rail, rail_knots, stations};
 use crate::{Body, KernelError, PathSeg, Result};
 
-/// The model's tolerance, mm: its points, curves and faces agree to rounding.
-const TOLERANCE: f64 = 1e-6;
-
 /// One side of the section as a NURBS curve in its plane: its control points with their weights, on
 /// its knots, from 0 to `end`.
 struct Side {
@@ -179,7 +176,8 @@ impl Writer {
         Writer {
             model: model::Model {
                 units: model::LengthUnit::Millimetre,
-                tolerance: Some(TOLERANCE),
+                // None stated: everything here agrees to rounding, and the reader takes scx's own zone.
+                tolerance: None,
                 description: Vec::new(),
                 bodies: vec![model::Body {
                     id: body.clone(),
