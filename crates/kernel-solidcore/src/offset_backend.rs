@@ -1008,14 +1008,16 @@ pub(crate) fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) ->
 /// `at` leaves behind (#42589): their moving takes the round's place away, and the kernel cannot
 /// make it again. `motion` is [`transform_face`]'s translation, origin, axis and angle, none for
 /// [`offset_faces`]. An arc somebody drew can look the same: only the design knows. None for a mesh,
-/// a body another kernel holds, or one whose face order is not known. With each the moved face
-/// that holds the edge, none where the wall the round is tangent to moves.
+/// or a body whose face order is not known. With each the moved face that holds the edge, none
+/// where the wall the round is tangent to moves. Of a body another kernel holds, solidcore reads
+/// the record to find them (a fallback, counted): "none" without looking would let the move
+/// leave the round behind with nothing said (#45193).
 ///
 /// # Errors
 /// A point on no face; the kernel's failure.
 pub fn rounds_left_on_edges(b: &Body, at: &[Vec3], motion: Option<(Vec3, Vec3, Vec3, f64)>) -> Result<Vec<(usize, Option<usize>)>> {
     const NAME: &str = "rounds on edges";
-    if b.is_mesh() || b.held_body().is_some() {
+    if b.is_mesh() {
         return Ok(Vec::new());
     }
     let (sb, order) = smlib_operand_ordered(b)?;
@@ -1651,5 +1653,35 @@ mod tests {
         require_volume(&wall).unwrap();
         let volume = crate::measure(&wall).unwrap().volume;
         assert!((volume - 200.0).abs() < 1e-6, "{volume}");
+    }
+
+    /// #45193: the rounds a move leaves behind are found on a body another kernel holds too. A
+    /// block 80 x 20 x 24 with a slot from x 5 to 13 in its front, a rib with its wall at x 3, and
+    /// a round of 3 at the rib's foot: wider than the strip of 2 to the slot, so it rests on the
+    /// slot's edge. The rib's wall and the slot's wall each leave it behind; the block's back
+    /// does not touch it.
+    #[test]
+    #[cfg(feature = "backend-loopback")]
+    fn a_round_on_an_edge_is_found_on_a_body_another_kernel_holds() {
+        let block = |x: [f64; 2], y: [f64; 2], z: [f64; 2]| crate::box_solid(Vec3::new(x[0], y[0], z[0]), Vec3::new(x[1], y[1], z[1])).unwrap();
+        let made = |a: &Body, b: &Body, op| crate::boolean(a, b, op).unwrap().unwrap();
+        let part = block([-40.0, 40.0], [-20.0, 0.0], [0.0, 24.0]);
+        let part = made(&part, &block([5.0, 13.0], [-5.0, 1.0], [-1.0, 12.0]), crate::BoolOp::Cut);
+        let part = made(&part, &block([-3.0, 3.0], [-1.0, 8.0], [0.0, 10.0]), crate::BoolOp::Union);
+        let part = crate::fillet(&part, &[Vec3::new(3.0, 0.0, 5.0)], 3.0).unwrap();
+        let held = crate::loopback::hold(part.clone());
+        assert!(held.held_body().is_some(), "the loopback holds the part");
+
+        let along_x = Some((Vec3::new(0.5, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), 0.0));
+        for (what, at, motion, left) in [
+            ("the rib's wall", Vec3::new(3.0, 7.0, 5.0), None, 1),
+            ("the rib's wall, transformed", Vec3::new(3.0, 7.0, 5.0), along_x, 1),
+            ("the slot's wall", Vec3::new(5.0, -3.0, 5.0), None, 1),
+            ("the block's back", Vec3::new(0.0, -20.0, 5.0), None, 0),
+        ] {
+            let found = |b: &Body| rounds_left_on_edges(b, &[at], motion).unwrap();
+            assert_eq!(found(&part).len(), left, "{what} of solidcore's own part");
+            assert_eq!(found(&held), found(&part), "{what} of the held part");
+        }
     }
 }
