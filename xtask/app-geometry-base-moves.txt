@@ -5,44 +5,56 @@
 # crates have it at `main` (a hand-port of solidcore's cad-geom into crates/math is the port's,
 # not main's). Each baseline move rewrites this file: set the three commits, run
 # `cargo xtask app-geometry --print-moves`, and give each site its reason. Sorted.
-base f913cc3fb0
-previous 345f0cd4ed
-main 42939542c5
-crates/doc/src/eval_frame_trim.rs:CornerStop::straighten c41 main's corner trim: a post trimmed to the material at a mitred corner; app-only
-crates/doc/src/eval_frame_trim.rs:corner_stops c41 main's corner trim: a post trimmed to the material at a mitred corner; app-only
-crates/doc/src/eval_frame_trim.rs:shared_seat c41 main's corner trim: a post trimmed to the material at a mitred corner; app-only
-crates/doc/src/eval_frame_trim.rs:split_spans c41 main's corner trim: a post trimmed to the material at a mitred corner; app-only
-crates/doc/src/eval_more.rs:copied_ends c41 main's copied flange (#43456): each end where the copy of the flange has it; app-only
-crates/doc/src/eval_more.rs:flange_ends c41 main's copied flange (#43456): a flange's set-backs and extensions as lengths; app-only
-crates/engine/src/cmd/forms_prototype/revolve.rs:create c41 main's Form Revolve (#36222): the axis of the command; app-only
-crates/geom/src/fill_iso.rs:corner_orders c41 main's patch over a loop: how far the neighbours agree at a corner; scx-make's patch/iso.rs has its own, goes with the patches the port still builds itself
-crates/geom/src/ring.rs:foot_gluing c41 foot_gluing of fill_iso.rs, listed before, moved to ring.rs by main; scx-make's patch/iso.rs has it
-crates/kernel/src/cage_profile.rs:Section::new c41 main's cad-geom cage_profile.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:Axis::split c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:on_axis c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:oriented c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:pointed c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:reach_from_axis c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:reaches_axis c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:revolved c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/cage_profile/revolve.rs:trimmed c41 main's cad-geom cage_profile/revolve.rs (#36222), Form Revolve's cage; scx has none by name yet (PF11642)
-crates/kernel/src/matchsurf.rs:Patch::turned_over c41 main's Match reads the side a turned-over sheet's target looks to from the solidcore record; the port reads it from the face's normal; scx has none by name yet (PF11642)
-crates/kernel/src/midsurface_ops/outline.rs:cone_section c41 main's mid_outline (#43300): a tapered hole's exact section in a drafted wall; goes when scx-bodyq has it (PF11836)
-crates/kernel/src/numbered.rs:merged_into_chord c41 main's cad-geom numbered.rs (#35798): a drawn line merged into a chord; scx has none by name yet (PF11642)
-crates/kernel/src/passing.rs:covers_side c41 main's cad-geom passing.rs (#42186): whether a frame member covers another's side; scx has none by name yet (PF11642)
-crates/kernel/src/passing.rs:stands_off c41 main's cad-geom passing.rs (#42186): whether a frame member covers another's side; scx has none by name yet (PF11642)
-crates/kernel/src/passing.rs:within_width c41 main's cad-geom passing.rs (#42186): whether a frame member covers another's side; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_round.rs:halfway c41 main's cad-geom sheet_round.rs (#40300): a sheet's rounded corner; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_round.rs:runs_along c41 main's cad-geom sheet_round.rs (#40300): a sheet's rounded corner; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:SectionPiece::past_end c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:bend_line c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:panel_band c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:polygon c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:ring_piece c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:seen c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:stretched c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/sheet_section.rs:through_slab c41 main's cad-geom sheet_section.rs (#41371): the section of a folded sheet; scx has none by name yet (PF11642)
-crates/kernel/src/surface_trim.rs:points_beside c41 main's solidcore-ops beside.rs: points a step beside a curve on a surface; scx has none by name yet (PF11642)
-crates/math/src/rigid.rs:Rigid3::farthest_off c41 main's cad-geom rigid.rs (#43456); scx has none by name yet (PF11642)
-crates/math/src/rigid.rs:Rigid3::on_surface c41 main's cad-geom rigid.rs (#43456); scx has none by name yet (PF11642)
-crates/math/src/sketch.rs:sine_onto_segment c41 main's cad-geom sketch.rs (#43456); scx has none by name yet (PF11642)
+base f79d7f9c6f
+previous f913cc3fb0
+main ad0b97bd24
+crates/doc/src/naming.rs:FaceIndex::face_and_dist_at_with_normal c42 main's face lookup with a normal; the triangle's normal it took from solidcore's FaceIndex is written out here; app-only
+crates/doc/src/project_sampled.rs:held_section c42 the port's: whether a saved section's lines still lie on the exact one; app-only
+crates/feature-fabrication/src/undercut.rs:report_body_until c42 main's undercut report, with a caller's stop; solidcore's record replaced by the kernel's topology
+crates/kernel/services/src/chain_curve.rs:Carrier::carry c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
+crates/kernel/services/src/chain_curve.rs:Carrier::fit c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
+crates/kernel/services/src/chain_curve.rs:length c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
+crates/kernel/services/src/chain_curve.rs:parameters c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
+crates/kernel/src/fill.rs:past_loop c42 main's PatchReport::past (decision 273), read off scx's patch; scx has none by name yet (PF11642)
+crates/kernel/src/loft_shape.rs:on_one_circle c42 main's rule for a loft's ends above g0 (decision 276): whether a section is one circle; goes when scx picks the rule for each end (APP-218)
+crates/kernel/src/point_path.rs:scaled_dist c42 main's cad-geom polyline.rs, lengths that neither overflow nor vanish; scx has none by name yet (PF11642)
+crates/kernel/src/point_path.rs:segment_length_and_unit c42 main's cad-geom polyline.rs, lengths that neither overflow nor vanish; scx has none by name yet (PF11642)
+crates/kernel/src/saved_face_centres.rs:Rims::curvature c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_face_centres.rs:Rims::quarters_from c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_rim.rs:loops_centre c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_rim.rs:rim_points c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/surface_trim.rs:to_next c42 extrude_to_next's own line, split off: a start partly inside the bodies (decision 272)
+crates/kernel/src/surfaces.rs:one_side_by_majority c42 the sides of a legacy revolve's walls after a full turn (APP-163, decision 237), split off legacy_revolve_sides; app-only
+crates/kernel/src/surfaces.rs:square_to c42 the sides of a legacy revolve's walls after a full turn (APP-163, decision 237), split off legacy_revolve_sides; app-only
+crates/math/src/heavier_glyph.rs:crossing c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
+crates/math/src/heavier_glyph.rs:move_sides c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
+crates/math/src/heavier_glyph.rs:trimmed c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
+crates/math/src/heavier_glyph.rs:without_tight_turn c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips.rs:View::across c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips.rs:View::along c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips.rs:faces_away c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips.rs:outline_offset c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips.rs:own_view c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/seen.rs:Seen::height c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/seen.rs:Seen::new c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/seen.rs:facing_part c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/seen.rs:holds c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/seen.rs:hull c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/seen.rs:plane_height c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/strips.rs:Measure::of c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/strips.rs:Sweep::pieces c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/strips.rs:covered c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/strips.rs:crossing c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/strips.rs:nearest c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:Course::beside c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:Course::crossings c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:Course::on_surface c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:Wall::of c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:Wall::rise c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:height_at c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:highest c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:is_wall c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:meet c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/shadow_strips/walls.rs:stuck_by c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
+crates/math/src/space_section.rs:arc_hull c42 main's cad-geom space_section.rs: hulls of a section's curves in space; scx has none by name yet (PF11642)
+crates/math/src/stepped_lines.rs:hulls_along_one_line c42 main's cad-geom stepped_lines.rs: stepped lines; scx has none by name yet (PF11642)
