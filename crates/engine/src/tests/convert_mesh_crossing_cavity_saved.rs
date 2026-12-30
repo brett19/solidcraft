@@ -158,14 +158,21 @@ fn a_block_on_parts_0_72_0_left_apart_for_a_shared_edge_stays_on_its_face() {
 }
 
 /// The same design of 0.71.0 opened and saved over in 0.72.0, which kept the three bodies as they were
-/// saved, each in a step of its own ("Mesh Saved Model"). It opens as 0.72.0 left it: the same steps
-/// and bodies, and nothing new comes out differently.
+/// saved, each in a step of its own ("Mesh Saved Model"). It opens with the bodies as 0.72.0 left them,
+/// and nothing new comes out differently.
+///
+/// Test change: it counted the three steps with a kept copy. Extrude1 and Extrude2 find their
+/// sketches' facets of the mesh again and build, so the copies kept for them are left out and it is
+/// said; the mesh's stays. The volumes and places are the same three.
 #[test]
 fn an_older_converted_mesh_saved_over_in_0_72_0_opens_as_it_was_left() {
     let (mut s, said) = opened("convert-mesh-post-through-plate-0.71.0-saved-in-0.72.0.sc");
     assert!(!said.contains("came out differently"), "{said}");
     let kept: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).filter(|name| name.ends_with("Saved Model")).collect();
-    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_eq!(kept, ["Mesh Saved Model"]);
+    for (step, body) in [("Extrude1", "Side"), ("Extrude2", "Post")] {
+        assert!(said.contains(&format!("{step} builds {body} again")), "{said}");
+    }
     let (mesh, _) = body_of(&mut s, "Mesh");
     assert!(rel(mesh, 800.0 + 8.0 * 108.000_988_88) < 1e-9, "{mesh}");
     for (name, want) in [("Side", [10.0, 0.0, 0.0, 12.0, 1.0, 1.0]), ("Post", [0.0, 0.0, 7.0, 1.0, 1.0, 9.0])] {

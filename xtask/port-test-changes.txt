@@ -304,6 +304,7 @@ crates/engine/src/tests/chord_g2_band_features.rs::a_round_that_would_remove_the
 crates/engine/src/tests/chord_g2_band_features.rs::chord_and_g2_rounds_beside_a_pin_keep_it D125+PF7468 scx builds these rounds with the pin whole where main refuses them
 crates/engine/src/tests/chord_g2_band_features.rs::rounds_0_69_0_lost_a_pin_and_a_hole_to_say_so_when_opened D125+PF7468 the rebuild has the chord round and the pin, not a refusal
 crates/engine/src/tests/chord_g2_band_features.rs::rounds_keep_the_piece_of_a_short_pin_that_stands_out D125+PF7468 the rounds keep the pin, at the derived volume
+crates/engine/src/tests/convert_mesh_crossing_cavity_saved.rs::an_older_converted_mesh_saved_over_in_0_72_0_opens_as_it_was_left unknown two of the three steps build again on scx, so only the mesh keeps its saved copy
 crates/engine/src/tests/convert_mesh_crossing_cavity_saved.rs::mesh_parts_on_an_edge_0_71_0_left_overlapping_are_united unknown #36263 unites the parts of older designs (#40036 kept them apart until then): 1142 less the 90 they share
 crates/engine/src/tests/copied_hole_wall_piece_saved.rs::a_new_pick_on_a_merged_side_stays_on_its_piece_once_the_side_parts D172 the moved piece covers its whole neighbour, a face of 26.67 x 6 mm, and the user is told; main says nothing
 crates/engine/src/tests/copied_hole_wall_piece_saved.rs::a_pick_saved_by_0_70_0_on_a_merged_side_stays_on_its_piece_once_the_side_parts D172 the moved piece covers its whole neighbour, a face of 26.67 x 6 mm, and the user is told; main says nothing
