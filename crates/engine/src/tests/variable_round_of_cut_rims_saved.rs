@@ -93,6 +93,11 @@ fn a_variable_round_that_runs_on_past_its_edges_end_still_builds() {
 /// growing to 0.75 mm, and takes off more than the constant round of 0.5 and less than that of
 /// 0.75. The hole's arc is two edges, split at its seam 0.17 mm from the corner, and the round runs
 /// along both, so nothing stays sharp and the feature has no warning.
+///
+/// Test change: it pinned 5676.443294, which is 0.5 to 0.75 on each arc by itself. Here one law runs
+/// round the joined arcs by their length (behaviour decision 103): 0.5 to 0.7245 along the pocket's
+/// 29.4126 mm, on to 0.75 along the hole's 3.3419 mm. Under each point the deeper of the two arcs'
+/// rolling balls, integrated over the top, leaves 5676.431762; the same sum gives the constant rounds.
 #[test]
 fn a_variable_round_of_a_pocket_s_rim_cut_open_by_a_hole_builds() {
     let edges = json!([[10, 10, 10], [21, 10, 10]]);
@@ -107,7 +112,7 @@ fn a_variable_round_of_a_pocket_s_rim_cut_open_by_a_hole_builds() {
     };
     let (v, said) =
         rounded(json!({"edges": edges, "radius": 0.5, "radius2": 0.75, "type": "variable", "start": [10, 10, 10], "tangent_chain": true}));
-    assert!(rel(v, 5676.443294413748) < 1e-8, "{v}");
+    assert!(rel(v, 5676.431762) < 1e-8, "{v}");
     assert!(said.is_empty(), "{said:?}");
     let (most, less) = (rounded(json!({"edges": edges, "radius": 0.5})).0, rounded(json!({"edges": edges, "radius": 0.75})).0);
     assert!(less < v && v < most, "{v} not between {less} and {most}");
@@ -123,6 +128,10 @@ fn a_variable_round_of_a_pocket_s_rim_cut_open_by_a_hole_builds() {
 /// edges together. The picked one alone builds there only in a way that is new with #29650, so it
 /// isn't taken (5638.0158 mm3, half the rim, with a warning): the feature runs again certified and
 /// rounds the whole rim, as before #29650.
+///
+/// Test change: it pinned 5618.0804, what 0.78.0 measures. The balls rolling along the rim, their radius
+/// linear in its length, integrated over the top out to the wedge's walls, leave 5618.187846 (#45195);
+/// the same sum gives constant rounds to 12 digits.
 #[test]
 fn a_variable_round_of_a_cut_rim_is_whole_without_proofs_too() {
     let at = [-11.163354548476606, -0.19167739826762134, 15.176];
@@ -138,7 +147,7 @@ fn a_variable_round_of_a_cut_rim_is_whole_without_proofs_too() {
             }
             run(&mut s, "solid.fillet", json!({"edges": [at], "type": "variable", "radius": 2.112, "radius2": 3.943, "start": at}));
             let v = volume(&mut s);
-            assert!((v - 5618.0804).abs() < 1e-3, "certified {certified}: {v}");
+            assert!((v - 5618.187_846).abs() < 1e-3, "certified {certified}: {v}");
             assert!(s.model.results.iter().all(|r| r.warning.is_none()), "certified {certified}: {:?}", s.model.results);
         }
     });

@@ -18279,8 +18279,9 @@ mod tests {
     }
 
     /// #38961: two walls, each a control-point spline extruded 10, with a tangent Boundary Surface
-    /// between them, stitched into `WB`. All lengths times `k`; `mirrored`: x turned over.
-    fn walls_joined_by_a_tangent_surface(k: f64, mirrored: bool, tolerance: Option<&str>) -> Session {
+    /// between them, stitched into `WB`. All lengths times `k`; `mirrored`: x turned over. `apart`:
+    /// `WB` moved that far away along y first.
+    fn walls_joined_by_a_tangent_surface(k: f64, mirrored: bool, tolerance: Option<&str>, apart: f64) -> Session {
         let x = if mirrored { -k } else { k };
         let mut s = Session::default();
         let spline = |s: &mut Session, plane: Value, points: [[f64; 2]; 4]| {
@@ -18317,6 +18318,9 @@ mod tests {
                 "body_name": "MID"
             }),
         );
+        if apart > 0.0 {
+            run(&mut s, "solid.move", json!({"bodies": ["WB"], "translate": [0, apart, 0]}));
+        }
         let mut stitch = json!({"bodies": ["WB", "MID", "WA"], "allow_open": true});
         if let Some(tolerance) = tolerance {
             stitch["tolerance"] = json!(tolerance);
@@ -18347,7 +18351,7 @@ mod tests {
     #[test]
     fn walls_joined_by_a_tangent_surface_thicken_to_either_side() {
         for (k, mirrored) in [(1.0, false), (1.5, true)] {
-            let mut s = walls_joined_by_a_tangent_surface(k, mirrored, None);
+            let mut s = walls_joined_by_a_tangent_surface(k, mirrored, None, 0.0);
             let st = s.world_state().unwrap();
             let sheet = &st.body("WB").unwrap().body;
             assert_eq!([sheet.face_count(), sheet.edge_count(), sheet.open_edge_count().unwrap()], [3, 10, 8], "size {k}");
@@ -18379,8 +18383,8 @@ mod tests {
         }
     }
 
-    /// #38961: a typed tolerance of 0.0000155 mm, about what Stitch picks by itself at this size,
-    /// joins one seam and leaves the other open: 3 * 4 - 1 = 11 edges, all but the joined one open.
+    /// #38961: a typed tolerance joins one seam and leaves the other open: 3 * 4 - 1 = 11 edges, all but
+    /// the joined one open.
     /// SolidCraft 0.71.0 kept walls that enclose no volume, or refused. The two pieces are now
     /// thickened each to its own side, and the wall holds what they hold.
     ///
@@ -18391,10 +18395,14 @@ mod tests {
     /// the tangent 17 / 6, 1.231504 rad. `M` = 6.157519, and turning this one wall over changes the
     /// wall of the closed sheet by `2 M t |t|`. The pieces meet in the seam alone, so nothing is
     /// counted twice, and each keeps its own side face there: 14 faces and 2.
+    ///
+    /// Test change: 0.0000155 mm lay between the two seams' gaps. scx makes the middle surface on the
+    /// walls' own edges, so both seams close at any tolerance. `WB` is moved 0.0001 mm away instead and the
+    /// sheet stitched at 0.00001 mm, which changes the volume by less than 1e-5 of it.
     #[test]
     fn a_thicken_across_an_open_seam_never_leaves_a_body_without_a_volume() {
-        let sheet = |tolerance: Option<&str>, open: [usize; 3]| {
-            let s = walls_joined_by_a_tangent_surface(1.0, false, tolerance);
+        let sheet = |tolerance: Option<&str>, apart: f64, open: [usize; 3]| {
+            let s = walls_joined_by_a_tangent_surface(1.0, false, tolerance, apart);
             let st = s.world_state().unwrap();
             let sheet = &st.body("WB").unwrap().body;
             assert_eq!([sheet.face_count(), sheet.edge_count(), sheet.open_edge_count().unwrap()], open);
@@ -18411,8 +18419,8 @@ mod tests {
             run(s, "edit.undo", json!({}));
             v
         };
-        let mut closed = sheet(None, [3, 10, 8]);
-        let mut open = sheet(Some("0.0000155"), [3, 11, 10]);
+        let mut closed = sheet(None, 0.0, [3, 10, 8]);
+        let mut open = sheet(Some("0.00001"), 1e-4, [3, 11, 10]);
         for t in [-1.0_f64, 2.0] {
             let want = wall(&mut closed, t, 14) + 2.0 * 6.157_519 * t * t.abs();
             let got = wall(&mut open, t, 16);

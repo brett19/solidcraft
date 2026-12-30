@@ -16,13 +16,17 @@ fn rounded(s: &mut Session, at: [f64; 3], start: [f64; 3], r: f64, mid: f64) -> 
 /// off the height down to the lowest of the balls that roll along the rim, integrated from the wall
 /// to the balls' line of contact with the top. The same sum on a round of one radius gives Pappus's
 /// volume to 13 digits.
+///
+/// Test change: the two large rims pinned 875697.2359 and 4693996.7181, what 0.78.0 measures. The sum
+/// above, the highest of all the balls taken under each point and the radius linear along the rim,
+/// gives 875696.8602 and 4693995.4145 (#45195), and the first two volumes as they were.
 #[test]
 fn a_variable_round_along_a_whole_cylinder_rim_builds() {
     for (radius, height, r, mid, want) in [
         (5.24, 19.71, 0.712, 0.471, 1_697.755_2),
         (11.52, 30.39, 1.494, 1.239, 12_641.945_9),
-        (80.0, 44.535891, 14.845297, 12.729011, 875_697.235_9),
-        (150.0, 67.644912, 22.548304, 19.70121, 4_693_996.718_1),
+        (80.0, 44.535891, 14.845297, 12.729011, 875_696.860_2),
+        (150.0, 67.644912, 22.548304, 19.70121, 4_693_995.414_5),
     ] {
         let mut s = Session::default();
         run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "radius": radius, "height": height, "operation": "new", "body_name": "B"}));
