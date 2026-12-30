@@ -1022,6 +1022,101 @@ fn a_part_at_a_curved_faces_centre_stays_there_at_the_first_change_after_run_in(
     }
 }
 
+/// Eleven flat faces with curved edges, each measured by the 0.69.0 release (a joint made there at
+/// the face, `joint.inspect`'s origin of it; the shapes below are its script, a component each). They
+/// lie beside a cylinder, a round, a chamfer, a cone, a ball, an ellipse's and a spline's wall, square to
+/// the axis and at a slant: 0.69.0 cut each round face open along a line, a quarter of an arc's points
+/// start there, and the points beside a tightly curved face are closer. The exact centres are up to
+/// 0.03 mm away.
+#[test]
+fn a_saved_centre_is_0_69_0s_beside_every_kind_of_curved_face() {
+    let half = |s: &mut Session, x: f64| {
+        run(s, "solid.box", json!({"length": 60, "width": 100, "height": 100, "corner": [x - 60.0, -50, -40], "operation": "cut"}));
+    };
+    let disc = |s: &mut Session, x: f64, h: f64| run(s, "solid.cylinder", json!({"radius": 20, "height": h, "base": [x, 0, 0]}));
+    let outline =
+        |s: &mut Session, origin: Value, y: Value| run(s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": [1, 0, 0], "y_dir": y}}));
+    let up = |s: &mut Session, h: f64| {
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"distance": h}));
+    };
+    // The shape, a point on the face and 0.69.0's centre, all from the shape's own place.
+    let cases: [(&str, [f64; 3], [f64; 3]); 11] = [
+        ("tall", [2.5, 0.0, 80.0], [2.525_278_499_822, -0.012_880_326_628, 80.0]),
+        ("ellipse", [0.0, 5.0, 5.0], [0.0, 5.091_455_200_154, 5.0]),
+        ("spline", [30.0, -10.0, 6.0], [30.231_738_907_783, -1.374_101_115_486, 6.0]),
+        ("round", [8.0, 0.0, 8.0], [7.632_191_187_772, -0.002_247_938_481, 8.0]),
+        ("chamfer", [8.0, 0.0, 8.0], [7.627_627_690_604, 0.003_141_831_413, 8.0]),
+        ("corner", [20.0, 15.0, 5.0], [24.519_987_324_995, 14.735_412_979_368, 5.0]),
+        ("ball", [8.0, 0.0, 8.0], [7.753_830_846_754, 0.0, 8.0]),
+        ("bite", [-5.0, 0.0, 6.0], [-1.581_444_917_071, -0.000_320_289_129, 6.0]),
+        ("slant", [1.0, 1.0, 20.5], [0.002_126_882_267, 0.000_702_050_266, 20.001_063_441_134]),
+        ("half slant", [8.0, 1.0, 24.0], [8.472_713_661_157, 0.011_503_622_547, 24.236_356_830_578]),
+        ("cone", [3.0, 0.0, 24.0], [3.384_049_217_251, 0.0, 24.0]),
+    ];
+    for (shape, pick, want) in cases {
+        let mut s = Session::default();
+        let s = &mut s;
+        match shape {
+            "tall" => {
+                run(s, "solid.cylinder", json!({"radius": 6, "height": 80, "base": [0, 0, 0]}));
+                half(s, 0.0);
+            }
+            "ellipse" => {
+                outline(s, json!([0, 0, 0]), json!([0, 1, 0]));
+                run(s, "sketch.ellipse", json!({"center": [0, 0], "major": [30, 0], "minor": [0, 12]}));
+                up(s, 5.0);
+                run(s, "solid.box", json!({"length": 80, "width": 40, "height": 9, "corner": [-40, -40, -2], "operation": "cut"}));
+            }
+            "spline" => {
+                outline(s, json!([0, 0, 0]), json!([0, 1, 0]));
+                run(s, "sketch.spline.control_point", json!({"points": [[0, 0], [5, 30], [25, -5], [45, 40], [60, 0]]}));
+                run(s, "sketch.line", json!({"points": [[60, 0], [60, -20], [0, -20], [0, 0]]}));
+                up(s, 6.0);
+            }
+            "round" | "chamfer" => {
+                disc(s, 0.0, 8.0);
+                let (command, size) = if shape == "round" { ("solid.fillet", "radius") } else { ("solid.chamfer", "distance") };
+                run(s, command, json!({"edges": [[20, 0, 8]], size: 2}));
+                half(s, 0.0);
+            }
+            "corner" => {
+                run(s, "solid.box", json!({"length": 50, "width": 30, "height": 5, "corner": [0, 0, 0]}));
+                run(s, "solid.fillet", json!({"edges": [[50, 30, 2.5]], "radius": 12}));
+            }
+            "ball" => {
+                run(s, "solid.sphere", json!({"radius": 20, "center": [0, 0, 0]}));
+                run(s, "solid.box", json!({"length": 60, "width": 60, "height": 30, "corner": [-30, -30, 8], "operation": "cut"}));
+                half(s, 0.0);
+            }
+            "bite" => {
+                disc(s, 0.0, 6.0);
+                run(s, "solid.cylinder", json!({"radius": 9, "height": 10, "base": [20, 0, -2], "operation": "cut"}));
+            }
+            "slant" | "half slant" => {
+                disc(s, 0.0, 45.0);
+                // All above the plane z = 20 + x / 2, up to z = 40.
+                outline(s, json!([0, 0, 0]), json!([0, 0, 1]));
+                run(s, "sketch.line", json!({"points": [[-40, 0], [40, 40], [-40, 40], [-40, 0]]}));
+                run(s, "sketch.finish", json!({}));
+                run(s, "solid.extrude", json!({"distance": 50, "operation": "cut", "direction": "symmetric"}));
+                if shape == "half slant" {
+                    run(s, "solid.box", json!({"length": 60, "width": 100, "height": 90, "corner": [-60, -50, -5], "operation": "cut"}));
+                }
+            }
+            _ => {
+                run(s, "solid.cone", json!({"radius": 20, "top_radius": 8, "height": 24, "base": [0, 0, 0]}));
+                half(s, 0.0);
+            }
+        }
+        let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+        let origin = solidcraft_doc::joints::JointOrigin::new(0, Snap::FaceCenter { pick: v(pick), face: None, x: None, mesh_centre: true });
+        let m = solidcraft_doc::joints::resolve_origin(&s.doc, &s.model.state(), &origin).unwrap_or_else(|e| panic!("{shape}: {e}"));
+        let at = Vec3::new(m[3][0], m[3][1], m[3][2]);
+        assert!(at.dist(v(want)) < 1e-8, "{shape}: {at:?}, not {want:?}");
+    }
+}
+
 #[test]
 fn origins_on_a_body_placed_by_an_offset_agree_named_or_not() {
     // A plate made at the origin, then placed by an offset (turned a quarter about x, moved):

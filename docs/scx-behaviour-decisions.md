@@ -2319,9 +2319,10 @@ Each entry says:
 - **SolidCraft main:** reads those origins off solidcore's old display mesh again ([#39653](https://github.com/tangency-labs/solidcraft/issues/39653)), so the joined parts stay where they were.
 - **Now:** as on main. The port works out the points that mesh had along the face's edges (kernel `saved_rim`) and takes the centre between them. A joint made or picked again since 0.70.0 has the exact centre.
 - **Different from main:** where those points can't be worked out (an edge that is no line, circle, ellipse or spline), the joint is not solved. Its parts keep their places, and the message says to pick the face again.
-- **Not shown to be the same:** the points on a rim beside a curved face depend on how strongly solidcore found that face to curve, which the port reads at 81 places of the face. Only main's half disc is compared with 0.69.0's own number (to 2e-9 mm).
+- **Checked against 0.69.0:** main's half disc and eleven more faces, beside cylinders, a round, a chamfer, a cone, a ball, an ellipse's and a spline's wall, square and slanted, each measured by the 0.69.0 release. solidcore cut a round face open along a line and split its rims there; scx has no such line, so the port works out where it was.
+- **Not shown to be the same:** a rim that is a spline on a round face (two cylinders meeting) is not split there. Beside a tightly curved face the spacing also depends on the body's length across, and on such a body that is worked out without those splits.
 - **Decided:** the port coordinator, 2026-12-30.
-- **Tests:** main's two in engine `joints_face_tests`, unchanged: `a_part_at_a_curved_faces_centre_stays_where_0_69_0_saved_it_until_picked_again`, `a_part_at_a_curved_faces_centre_stays_there_at_the_first_change_after_run_in`; kernel `saved_rim`.
+- **Tests:** main's two in engine `joints_face_tests`, unchanged: `a_part_at_a_curved_faces_centre_stays_where_0_69_0_saved_it_until_picked_again`, `a_part_at_a_curved_faces_centre_stays_there_at_the_first_change_after_run_in`, and `a_saved_centre_is_0_69_0s_beside_every_kind_of_curved_face`; kernel `saved_rim`.
 
 ### 271. Surface Match keeps the sheet's other faces, sewn by scx
 - **The case:** the matched edge belongs to a face in a sheet of several faces. Main keeps the others and sews them to the rebuilt face again ([#36287](https://github.com/tangency-labs/solidcraft/issues/36287)).
