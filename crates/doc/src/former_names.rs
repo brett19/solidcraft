@@ -185,6 +185,19 @@ fn piece_of_a_blend(name: &str) -> bool {
     numbered(name) && FaceName::parse(name).is_ok_and(|f| matches!(f.base, Base::Blend { .. }))
 }
 
+/// Whether `name` is on a face of a converted mesh: told by its place in a conversion that a digest
+/// of its mesh, its tolerance and the order of its faces tells from every other.
+fn of_converted_mesh(name: &str) -> bool {
+    !name.starts_with(LEGACY_MARK) && name.contains(":mesh:")
+}
+
+/// Whether the face `name` is told by a count of its feature's faces: `F2:face:4`, and also a frame
+/// member's `F2:l2:face:7`, whichever piece of it.
+fn counted(name: &str) -> bool {
+    let count = strip_piece(name).rsplit_once(":face:").filter(|(of, _)| !of.contains('(') && !of.starts_with(LEGACY_MARK));
+    count.is_some_and(|(_, count)| !count.is_empty() && count.bytes().all(|c| c.is_ascii_digit()))
+}
+
 /// Whether `name` tells a face by its place alone ([`placed_by`]).
 fn by_place(name: &str) -> bool {
     !placed_by(name).is_empty()
@@ -247,7 +260,7 @@ impl Pass {
     /// leaves it.
     fn takes(self, name: &str) -> Option<(usize, &str)> {
         match self {
-            Pass::All(set) => (numbered(name) || (set == 0 && by_place(name))).then_some((set, name)),
+            Pass::All(set) => (numbered(name) || (set == 0 && (by_place(name) || of_converted_mesh(name)))).then_some((set, name)),
             Pass::Waiting => match Marked::of(name)? {
                 Marked::Waiting(set) if set < NUMBERINGS.len() => legacy_name(name).map(|bare| (set, bare)),
                 _ => None,
@@ -274,7 +287,7 @@ fn may_be_lost(text: &str) -> bool {
 fn may_hold(text: &str, pass: Pass) -> bool {
     text.contains("\\u")
         || match pass {
-            Pass::All(set) => numbered(text) || (set == 0 && by_place(text)),
+            Pass::All(set) => numbered(text) || (set == 0 && (by_place(text) || of_converted_mesh(text))),
             Pass::Waiting => text.contains("\"???"),
             Pass::Lost => may_be_lost(text),
         }
@@ -297,7 +310,8 @@ struct Saved<'a> {
     /// A pick of a round or chamfer that runs on along each edge's tangent chain.
     chained: bool,
     /// Of a face attachment, whose certificate says which face it is ([`crate::config::FaceCertificate`]):
-    /// by its place in the imported file, say. None is made on a face that only its place tells.
+    /// by its place in the imported file, say. One on a face that a count tells goes by the plane it
+    /// was saved in ([`attach_in_saved_planes`]).
     certified: bool,
     /// On another body than the one its feature changes: a trim's tool face.
     elsewhere: bool,
@@ -431,6 +445,7 @@ fn visit_object(o: &mut Map<String, Value>, key: &str, mut around: Around<'_>, f
             });
         }
     }
+    let of_edge = o.get("edge_name").and_then(Value::as_str).map(str::to_string);
     for (k, v) in o.iter_mut().filter(|(k, _)| !foreign(k)) {
         let one = match k.as_str() {
             "name" => reference,
@@ -491,6 +506,13 @@ fn visit_object(o: &mut Map<String, Value>, key: &str, mut around: Around<'_>, f
             }
             _ => {}
         }
+    }
+    // The curve of a link to one edge names that edge too, without a point of its own.
+    if let Some(was) = of_edge
+        && let Some(now) = o.get("edge_name").and_then(Value::as_str).filter(|now| *now != was && legacy_name(now).is_none()).map(str::to_string)
+        && let Some(Value::Array(curves)) = o.get_mut("curve_edges")
+    {
+        curves.iter_mut().filter(|name| name.as_str() == Some(was.as_str())).for_each(|name| *name = now.clone().into());
     }
     // The walls' names order them, and the second gives the frame's z: the same wall as before.
     let Some([a, b]) = ordered else { return };
@@ -875,7 +897,10 @@ fn under_point(states: &States<'_>, r: &Follow<'_>, places: &Places, along_piece
     if owners.iter().any(|b| b.body.is_mesh()) {
         return Now::Kept;
     }
-    let Some(on) = names_at(&owners, r, at, edge, piece_of_a_blend(r.name)).filter(|_| !states.spoilt(r)) else { return Now::Wait };
+    let Some(mut on) = names_at(&owners, r, at, edge, piece_of_a_blend(r.name)).filter(|_| !states.spoilt(r)) else { return Now::Wait };
+    if edge && on.len() > 1 {
+        without_seams(&mut on, r.name);
+    }
     let mut on = on.into_iter();
     let (Some(now), None) = (on.next(), on.next()) else { return Now::PickAgain };
     // An end of a coil is one face in both kernels, so its edges are whole in both.
@@ -931,6 +956,21 @@ fn names_at(bodies: &[&ModelBody], r: &Follow<'_>, at: Vec3, edge: bool, exactly
     Some(on)
 }
 
+/// The names of the edges of `bodies` that the point `at` of `r` lies on within a saved point's
+/// rounding; `None` where that could not be measured.
+fn edges_exactly_at(bodies: &[&ModelBody], r: &Follow<'_>, at: Vec3) -> Option<BTreeSet<String>> {
+    let mut on = BTreeSet::new();
+    for b in bodies {
+        let (p, reach) = ((r.frame)(b, at)?, crate::name_lookup::saved_point_tolerance(b));
+        for (i, name) in edge_names(b).iter().enumerate() {
+            if solidcraft_kernel::edge_closest_point(&b.body, i, p).ok()??.dist(p) <= reach {
+                on.insert(name.clone());
+            }
+        }
+    }
+    Some(on)
+}
+
 /// The piece of an edge that the pick `r`, saved on solidcore, is of, where its number gives another
 /// one (`now`) that its point is not on (decision 192): the one edge the point is on, if that is a
 /// piece of the same edge, or an edge named the same but for the numbers in its faces' names (the
@@ -952,6 +992,26 @@ fn sibling_at_point(states: &States<'_>, r: &Follow<'_>, now: &Now) -> Option<St
     (at_point != given && same()).then_some(at_point)
 }
 
+/// Leaves the edges `on` a point without the seams among them, where the edge `name` tells of lies
+/// between two faces: a closed edge's saved point is its start, and the seams of the round faces it
+/// lies between can end there (two crossing tori). A seam has one face on both its sides, so it is not
+/// that edge. Only where what is left is one edge between faces that the same features made;
+/// otherwise all stay, and the point tells nothing.
+fn without_seams(on: &mut BTreeSet<String>, name: &str) {
+    let makers = |name: &str| {
+        let mut makers: Vec<BTreeSet<u64>> = EdgeName::parse(name).ok()?.faces.iter().map(own_makers).collect();
+        makers.sort();
+        Some(makers)
+    };
+    let Some(wanted) = makers(name).filter(|faces| faces.len() == 2) else { return };
+    let mut between = on.iter().filter(|now| makers(now).is_none_or(|faces| faces.len() != 1));
+    if let (Some(only), None) = (between.next().cloned(), between.next())
+        && makers(&only).as_ref() == Some(&wanted)
+    {
+        *on = BTreeSet::from([only]);
+    }
+}
+
 /// Whether the edge or face called `now`, that the point of `r` is on, may be what the last of the
 /// features `wanted` made: no later one made it, and that one did, or it was not there before (a
 /// dome's faces are pieces of the wall it stands on here, and its own on solidcore). Or that one made
@@ -969,6 +1029,12 @@ fn made_there(states: &States<'_>, r: &Follow<'_>, places: &Places, (now, at, ed
     let before = || {
         let st = (states.before)(*last)?;
         let bodies: Vec<&ModelBody> = st.bodies.iter().filter(|b| (r.owner)(b) && !b.body.is_mesh()).collect();
+        // A point just on the edge now, within a saved point's rounding, was on no edge that only
+        // came within a pick's reach of it: a sheet unfolded lies beside where it is folded.
+        let own: Vec<&ModelBody> = states.own.bodies.iter().filter(|b| (r.owner)(b) && !b.body.is_mesh()).collect();
+        if edge && edges_exactly_at(&own, r, at)?.contains(now) {
+            return edges_exactly_at(&bodies, r, at);
+        }
         names_at(&bodies, r, at, edge, false)
     };
     of.contains(last) || before().is_some_and(|on| on.is_empty() || (!edge && places.longer.contains(last) && on.len() == 1 && on.contains(now)))
@@ -1001,12 +1067,13 @@ fn told_of(name: &str) -> Option<BTreeSet<u64>> {
 /// The features that made what `name` names: [`told_of`] without the faces around a piece, which only
 /// say which piece it is, as made by any feature since.
 fn makers_of(name: &str) -> Option<BTreeSet<u64>> {
-    let read = EdgeName::parse(name).ok()?;
-    let own = |f: &FaceName| {
-        let copies = f.suffixes.iter().filter(|s| matches!(s, Suffix::Copy { .. })).cloned().collect();
-        FaceName { base: f.base.clone(), suffixes: copies }.features()
-    };
-    Some(read.faces.iter().flat_map(own).map(|f| f.0).collect())
+    Some(EdgeName::parse(name).ok()?.faces.iter().flat_map(own_makers).collect())
+}
+
+/// The features that made the face `f`, without those of the faces around it that say which piece it is.
+fn own_makers(f: &FaceName) -> BTreeSet<u64> {
+    let copies = f.suffixes.iter().filter(|s| matches!(s, Suffix::Copy { .. })).cloned().collect();
+    FaceName { base: f.base.clone(), suffixes: copies }.features().into_iter().map(|f| f.0).collect()
 }
 
 /// A name no numbering has, looked for by its faces and its point, as a lookup finds a name whose
@@ -1422,7 +1489,8 @@ fn rewrite(
 ) -> crate::Result<Option<Model>> {
     let mut holding: Vec<usize> = Vec::new();
     for (i, part) in design.features.iter().enumerate() {
-        if may_hold(part, pass) && holds(&DesignText::value(part)?, pass, |v, f| visit_feature(v, &[], f)) {
+        let attached = pass == Pass::All(0) && part.contains("\"anchor\"") && part.contains(":face:");
+        if attached || (may_hold(part, pass) && holds(&DesignText::value(part)?, pass, |v, f| visit_feature(v, &[], f))) {
             holding.push(i);
         }
     }
@@ -1506,6 +1574,7 @@ fn rewrite(
         .collect();
     let lifted: RefCell<Option<Timeline>> = RefCell::default();
     let mut own = Timeline::new(doc);
+    let conversions = Conversions::default();
     let mut learnt = 0;
     let mut stops = holding;
     if !sections.is_empty() || !drawn.is_empty() {
@@ -1591,7 +1660,7 @@ fn rewrite(
         let mut one = |what: &str, s: Saved<'_>| {
             let seams = seams.as_ref().filter(|_| s.chained);
             let certified = s.certified;
-            let unsure = |set: usize, bare: &str| set == 0 && !certified && places.unsure(bare);
+            let unsure = |set: usize, bare: &str| set == 0 && !certified && (places.unsure(bare) || conversions.same(&states, doc, bare));
             let taken = if beside.get() { None } else { pass.takes(s.name).filter(|(set, bare)| numbered(bare) || unsure(*set, bare)) };
             if taken.is_none() && !(beside.get() && seams.is_some()) {
                 return;
@@ -1689,9 +1758,19 @@ fn rewrite(
         };
         if index < end {
             let (what, picks) = own.doc.features.get(index).map(|f| (f.name.clone(), faces_at(&f.kind))).unwrap_or_default();
-            let (mut turned, mut whole) = (false, None);
+            let (mut turned, mut whole, mut attached) = (false, None, false);
+            let in_plane = |plane: &crate::PlaneRef| {
+                let crate::PlaneRef::Face { plane, at, anchor: Some(anchor), .. } = plane else { return None };
+                let name = &anchor.target.name;
+                if of_converted_mesh(name) && !conversions.same(&states, doc, name) {
+                    return None;
+                }
+                let body = state.body(&anchor.target.body).filter(|b| !failing(None, b))?;
+                doc.counted_face_in_plane(anchor, doc.features.get(index)?.component, &state, body, (plane, *at))
+            };
             design.edit(index, |slot| {
                 let held = kept_walls(slot);
+                attached = pass == Pass::All(0) && attach_in_saved_planes(slot, &in_plane);
                 along_piece.set(slot.as_object().and_then(runs_on) == Some(false));
                 // One law along all the pieces of an edge is that edge's, picked once.
                 whole = seams.as_ref().and_then(|s| whole_law(slot, &states, s, &gone_since));
@@ -1716,7 +1795,7 @@ fn rewrite(
             if turned {
                 warnings.push(older_reader(&what));
             }
-            changed |= whole.is_some();
+            changed |= whole.is_some() || attached;
             if changed && let Some(Ok(mut feature)) = design.features.get(index).map(|part| crate::format::typed_feature(part)) {
                 // Marked on the document alone, as reading marks it.
                 if let Some(marked) = own.doc.features.get(index) {
@@ -1752,6 +1831,73 @@ fn rewrite(
         }
     }
     Ok(Some(own.model))
+}
+
+/// Names anew each face attachment in `v` whose face a count tells ([`counted`]), where `face` gives
+/// the face it is on ([`Document::counted_face_in_plane`]). Gives whether it named any.
+fn attach_in_saved_planes(v: &mut Value, face: &dyn Fn(&crate::PlaneRef) -> Option<(String, String)>) -> bool {
+    match v {
+        Value::Array(a) => a.iter_mut().fold(false, |any, v| attach_in_saved_planes(v, face) || any),
+        Value::Object(o) => {
+            let told = o.get("anchor").and_then(|a| a.pointer("/target/name")).and_then(Value::as_str);
+            if told.is_some_and(counted)
+                && let Ok(plane) = serde_json::from_value::<crate::PlaneRef>(Value::Object(o.clone()))
+                && let Some((name, target)) = face(&plane)
+            {
+                if let Some(held) = o.get_mut("name") {
+                    *held = name.into();
+                }
+                if let Some(held) = o.get_mut("anchor").and_then(|a| a.pointer_mut("/target/name")) {
+                    *held = target.into();
+                }
+                return true;
+            }
+            o.values_mut().fold(false, |any, v| attach_in_saved_planes(v, face) || any)
+        }
+        _ => false,
+    }
+}
+
+/// The digests solidcore gave the Convert Mesh features of a design ([`crate::lineage::digests_on_solidcore`]),
+/// each worked out once.
+#[derive(Default)]
+struct Conversions(RefCell<HashMap<u64, Option<[String; 2]>>>);
+
+impl Conversions {
+    /// Whether `name` is on faces of converted meshes, each saved on solidcore from the mesh and the
+    /// tolerance that its feature has here. An edit of either since makes other faces, and a name
+    /// that says what a reduced or repaired mesh was made from goes by that
+    /// ([`crate::name_lookup::reconverted_face_on`]).
+    fn same(&self, states: &States<'_>, doc: &Document, name: &str) -> bool {
+        if !of_converted_mesh(name) {
+            return false;
+        }
+        let Ok(read) = EdgeName::parse(name) else { return false };
+        let mut found = false;
+        for face in &read.faces {
+            let Some((digest, inputs)) = crate::name_lookup::conversion_of(face) else { continue };
+            let Some(feature) = face.made_by().filter(|_| inputs.is_none()).map(|f| f.0) else { return false };
+            let mut known = self.0.borrow_mut();
+            let digests = known.entry(feature).or_insert_with(|| Self::digests(states, doc, feature));
+            if !digests.as_ref().is_some_and(|digests| digests.iter().any(|d| d == digest)) {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
+    fn digests(states: &States<'_>, doc: &Document, feature: u64) -> Option<[String; 2]> {
+        let crate::FeatureKind::MeshConvert { body, tolerance, method: crate::MeshConvertMethod::Standard, repair: false, .. } =
+            &doc.feature(feature)?.kind
+        else {
+            return None;
+        };
+        let before = (states.before)(feature)?;
+        let (positions, triangles) = before.bodies.iter().find(|b| &b.name == body)?.body.triangle_mesh()?;
+        let tolerance = crate::eval::val(&doc.param_values().0, tolerance, crate::expr::Kind::Length).ok()?;
+        Some(crate::lineage::digests_on_solidcore(positions, triangles, tolerance))
+    }
 }
 
 /// The marks reading gives a feature's kind and no step does, of `marked` on `kind`, the same
