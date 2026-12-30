@@ -20,7 +20,7 @@ crates/doc/src/end_cap.rs:END_TOL tolerance
 crates/doc/src/end_cap.rs:samples sampling
 crates/doc/src/end_plate.rs:ANGLE_TOL tolerance
 crates/doc/src/end_plate.rs:TOL tolerance
-crates/doc/src/eval_more.rs:sample_chain sampling
+crates/doc/src/eval_more.rs:chain_samples sampling
 crates/doc/src/eval_net_edit.rs:MAX_REBUILD_TOLERANCE_MM tolerance
 crates/doc/src/eval_surface.rs:boundary_frames sampling
 crates/doc/src/eval_tab_slot.rs:JOINT_TOL tolerance
@@ -39,6 +39,7 @@ crates/doc/src/joints.rs:keep_in_place_params::POS_TOL tolerance
 crates/doc/src/joints_reach.rs:REACH_TOL tolerance
 crates/doc/src/midsurface.rs:FREE_TOLERANCE_CAP tolerance
 crates/doc/src/midsurface.rs:FREE_TOLERANCE_SHARE tolerance
+crates/doc/src/midsurface.rs:RATIO_TOL tolerance
 crates/doc/src/name_lookup.rs:SAVED_POINT_TOL tolerance
 crates/doc/src/profile_refs.rs:SIDE_TOL tolerance
 crates/doc/src/project.rs:merge_split_circles::TOL tolerance
@@ -48,6 +49,7 @@ crates/doc/src/sheet.rs:SEGMENT_JOIN_EPS tolerance
 crates/doc/src/sheet.rs:loop_lies_on::TOL tolerance
 crates/doc/src/sheet_surface_convert.rs:HELIX_TOL tolerance
 crates/doc/src/sheet_surface_convert.rs:SurfaceSheet::FULL_COUNTERSINK_TOL tolerance
+crates/doc/src/sheet_surface_features.rs:SurfaceSheet::round_ends sampling
 crates/doc/src/sheet_surface_fold.rs:CHAIN_TOL tolerance
 crates/doc/src/sheet_surface_fold.rs:Folded::split_wide_roll_segs sampling
 crates/doc/src/sheet_surface_fold.rs:TWIN_TOL tolerance
@@ -198,6 +200,7 @@ crates/geom/src/fill_general.rs:CORNER_ANGLE_TOL tolerance
 crates/geom/src/fill_iso.rs:BREAK_TOL tolerance
 # main's fill (c35): the most a knot may move, as a share of its piece; nothing is drawn.
 crates/geom/src/fill_iso.rs:MOST_CUT_TOL tolerance
+crates/geom/src/fill_iso.rs:Quilt::ring sampling
 crates/geom/src/fill_iso.rs:WEIGHT_TOL tolerance
 crates/geom/src/fill_iso.rs:linkage sampling
 crates/geom/src/fill_iso.rs:nearest sampling
@@ -231,6 +234,7 @@ crates/kernel/src/prism.rs:PLANAR_FIT_TOL tolerance
 crates/kernel/src/services.rs:form_transform::MAX_STEPS tolerance
 crates/kernel/src/services/form_affine.rs:ANGLE_TOLERANCE tolerance
 crates/math/src/ellipse_distance.rs:TOLERANCE tolerance
+crates/math/src/heavier_glyph.rs:crossing sampling
 crates/math/src/lib.rs:EPS tolerance
 crates/math/src/placed_copy.rs:PLACED_COPY_NORMAL_TOLERANCE tolerance
 crates/math/src/placed_copy.rs:PLACED_COPY_TOLERANCE tolerance
