@@ -230,7 +230,7 @@ fn mirrored_ring(count: usize, points: usize, sum: usize) -> Result<Vec<usize>> 
     let sum = if points % 2 == 1 && sum % 2 == 1 { sum + points } else { sum };
     // Points are at the half steps of one parity from the mirror: even where a point is on it.
     let parity = sum % 2;
-    let on_mirror = parity == 0 && (count % 2 == 1 || points % 2 == 0);
+    let on_mirror = parity == 0 && (count % 2 == 1 || points.is_multiple_of(2));
     if !on_mirror && count % 2 == 1 {
         return Err(bad(EVEN_HANDLES));
     }
