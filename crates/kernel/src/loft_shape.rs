@@ -630,15 +630,7 @@ pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelEr
         LoftRefusal::WallsCross { .. } => {
             "the loft walls cross between its sections: turn or move a section, or add a guide rail or a connector".into()
         }
-        // Main's words for two rails that pass each other round the sections (6b85c1cdf5d).
-        LoftRefusal::RailsMeetApart { span, .. } => {
-            let (a, b) = (section(span), section(span + 1));
-            format!(
-                "the two guide rails pass each other round the sections between sections {} and {}: each has to end on its own side of the other, or cross it at one point",
-                a.min(b),
-                a.max(b)
-            )
-        }
+        LoftRefusal::RailsMeetApart { span, .. } => return crate::loft_rails_pass::passing(section(span).min(section(span + 1))),
         // scx PF4923: the rails bring the loft's sides together.
         LoftRefusal::WidthLost { span, .. } => {
             let (a, b) = (section(span), section(span + 1));
@@ -788,6 +780,12 @@ pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>, size: f64) -> std::resul
     let asked = if size.is_finite() { (size * 1e-4).max(zone.mm()) } else { f64::NAN };
     scx_num::units::Accuracy::new(scx_num::units::Length::from_mm(asked))
         .ok_or_else(|| scx_make::MakeError::from(scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { section: 0 })))
+}
+
+/// How near (mm) two guide rails of a loft of `size` are at one point: [`rail_tolerance`]'s share of
+/// it, and main's least.
+pub(crate) fn rails_together(size: f64) -> f64 {
+    (size * 1e-4).max(1e-6)
 }
 
 /// How far (mm) a guide rail handed over as points may lie off its curve in a loft of `size`: a
