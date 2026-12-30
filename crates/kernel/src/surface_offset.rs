@@ -552,6 +552,7 @@ mod tests {
     /// at 5°): the proof that the straight edges lie on their faces ran out of steps.
     #[test]
     fn a_leaning_l_joins_across_a_long_sharp_edge() {
+        use solidcraft_geom::Vec3Geom as _;
         use solidcraft_values::{Plane, Seg2, Vec2};
         let turned = |axis: Vec3, deg: f64, v: Vec3| {
             let (a, t) = (axis * (1.0 / axis.len()), deg.to_radians());

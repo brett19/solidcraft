@@ -10716,8 +10716,14 @@ fn failing_part(good: &solidcraft_doc::ModelBody, failures: usize) -> (solidcraf
         fn as_any(&self) -> &dyn std::any::Any {
             self
         }
-        fn export(&self) -> std::result::Result<api::Exported, api::BackendError> {
-            Ok(api::Exported { record: self.good.body.try_record().unwrap().clone(), history: None })
+        fn to_neutral(&self) -> Option<std::result::Result<api::NeutralBody, api::BackendError>> {
+            self.good.body.held_body()?.to_neutral()
+        }
+        fn bounds(&self) -> Option<[[f64; 3]; 2]> {
+            self.good.body.held_body()?.bounds()
+        }
+        fn is_sheet(&self) -> Option<bool> {
+            self.good.body.held_body()?.is_sheet()
         }
         fn tessellate(&self, _: f64, _: Option<f64>) -> Option<std::result::Result<api::HeldMesh, api::BackendError>> {
             if self.calls.fetch_add(1, Relaxed) < self.failures {

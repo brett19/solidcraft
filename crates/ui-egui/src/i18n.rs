@@ -1408,7 +1408,8 @@ mod tests {
 
     #[test]
     fn body_tessellation_failure_translates_the_hint_and_keeps_the_name_and_reason() {
-        use solidcraft_engine::{doc::ModelBody, kernel, kernel::api::record::Vec3, view};
+        use solidcraft_engine::{doc::ModelBody, kernel, view};
+        use solidcraft_values::Vec3;
 
         install();
         let _scope = scope("de");

@@ -131,6 +131,29 @@ fn of_held(s: HeldSurface) -> Option<FaceSurface> {
     })
 }
 
+impl FaceSurface {
+    /// Whether every number of the surface is finite and in range: a radius more than 0 (a torus's
+    /// ring radius may be negative, down to more than minus its tube's), a cone's half-angle more
+    /// than 0 and less than a right angle.
+    #[must_use]
+    pub fn well_formed(&self) -> bool {
+        let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        let positive = |r: f64| r.is_finite() && r > 0.0;
+        match *self {
+            FaceSurface::Plane { normal, point } => finite(normal.vec()) && finite(point),
+            FaceSurface::Cylinder { origin, axis, radius } => finite(origin) && finite(axis.vec()) && positive(radius),
+            FaceSurface::Cone { apex, axis, half_angle } => {
+                finite(apex) && finite(axis.vec()) && positive(half_angle) && half_angle < std::f64::consts::FRAC_PI_2
+            }
+            FaceSurface::Sphere { center, radius } => finite(center) && positive(radius),
+            // A negative ring radius is a lemon: only where the tube is wider than the ring.
+            FaceSurface::Torus { center, axis, major, minor } => {
+                finite(center) && finite(axis.vec()) && positive(minor) && (positive(major) || (positive(-major) && -major < minor))
+            }
+        }
+    }
+}
+
 /// What kind of surface a face lies on, with the defining data of an analytic one
 /// ([`face_surface_kind`]). Unlike [`crate::SurfaceKind`] (a refused face's kind in a refusal
 /// report), a torus held as a spline is a torus here and a spline is told from other kinds.

@@ -10,7 +10,6 @@ use std::f64::consts::PI;
 use serde_json::{Value, json};
 use solidcraft_doc::{FeatureKind, SweepRail};
 use solidcraft_geom::Vec3Geom;
-use solidcraft_math::det::DetMath;
 
 use crate::Session;
 

@@ -1074,8 +1074,8 @@ fn points_held_by_typed_points_are_not_joined_to_where_they_start() {
 /// Slot keeps its centre line between the arc centres with no outer end points.
 #[test]
 fn overall_slot_keeps_outer_end_points_and_overall_centre_line() {
-    use solidcraft_kernel::api::record::Vec2;
     use solidcraft_sketch::CurveKind;
+    use solidcraft_values::Vec2;
 
     let near = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6;
     let span_sq = |a: Vec2, b: Vec2| {

@@ -330,12 +330,15 @@ pub(super) fn flat_centre(b: &ModelBody, f: &solidcraft_kernel::FaceInfo, n: Vec
     if let Some(middle) = outline_centre(&b.body, f.index, f.centroid, n) {
         return Ok(middle);
     }
-    if mesh_centre
-        && !b.body.is_mesh()
-        && has_curved_edge(&b.body, f.index)
-        && let Some(centre) = b.joint_mesh_centre(f.index)?
-    {
-        return Ok(centre);
+    if mesh_centre && !b.body.is_mesh() && has_curved_edge(&b.body, f.index) {
+        // The exact centre would move the part without a word: the joint stays unsolved instead.
+        return b.joint_mesh_centre(f.index)?.ok_or_else(|| {
+            DocError::Invalid(
+                "this joint was saved by SolidCraft 0.69.0 or older, and where that version had the centre of its face can't be told: \
+                 its parts stay where they were saved. Pick the face again to join them at its exact centre"
+                    .into(),
+            )
+        });
     }
     Ok(f.centroid)
 }
@@ -344,7 +347,7 @@ pub(super) fn flat_centre(b: &ModelBody, f: &solidcraft_kernel::FaceInfo, n: Vec
 fn has_curved_edge(body: &solidcraft_kernel::Body, face: usize) -> bool {
     let line = |e: u32| {
         let edge = body.edge_exact(e as usize);
-        edge.is_some_and(|edge| matches!(edge.parameters(), solidcraft_kernel::api::record::brep::Curve::Line { .. }))
+        edge.is_some_and(|(curve, _)| matches!(curve, scx_curve::Curve::Line(_)))
     };
     body.topology().face_edge_loops(face).is_none_or(|loops| loops.iter().flatten().any(|&(e, _)| !line(e)))
 }

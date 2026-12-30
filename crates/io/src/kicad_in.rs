@@ -10,7 +10,7 @@
 //! rotation alone. 3D models are authored for the front and get a half turn about X on a back
 //! footprint, which also puts them below the board.
 
-use solidcraft_math::aabb2::Aabb2;
+use solidcraft_math::Aabb2;
 use solidcraft_math::annotation;
 use solidcraft_math::det;
 use solidcraft_math::det::DetMath;

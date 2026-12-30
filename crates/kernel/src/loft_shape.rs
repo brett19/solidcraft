@@ -16,6 +16,9 @@ use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
 use crate::{KernelError, Result};
 
+/// How near two arcs' centres and radii are for them to be on one circle (mm).
+const ZONE: f64 = scx_num::consts::ZONE_DEFAULT;
+
 /// A point as scx's.
 pub(crate) fn xp(v: Vec3) -> Point3 {
     Point3::new(v.x, v.y, v.z)
@@ -183,6 +186,29 @@ pub(crate) const fn rules_of(homogeneous_spacing: bool, steady_halves: bool) -> 
     LoftRules::new().with_weighted_spacing(homogeneous_spacing).with_steady_halves(steady_halves)
 }
 
+/// Whether the curves `segs` all run on one circle, within the zone.
+fn on_one_circle(segs: &[Seg2]) -> bool {
+    let circle = |seg: &Seg2| match *seg {
+        Seg2::Arc { center, radius, .. } => Some((center, radius)),
+        _ => None,
+    };
+    let Some(first) = segs.first().and_then(circle) else { return false };
+    segs.iter().all(|s| circle(s).is_some_and(|c| crate::affine::same_circle(first, c, ZONE)))
+}
+
+/// Whether the control points of a loft's `square` ends each leave by their own distance to the
+/// next section, and not all by one (scx's `LoftRules::own_end_speeds`, behaviour decision 276): as
+/// SolidCraft main, at an end that is not between two circles, and at every one where
+/// `control_point_ends` asks for it. scx takes one answer for both ends, so a loft with one end
+/// between circles and the other not has one distance at both.
+pub(crate) fn own_end_speeds(control_point_ends: bool, square: [bool; 2], sections: &[&[Seg2]]) -> bool {
+    let round = |section: Option<&&[Seg2]>| section.is_some_and(|s| on_one_circle(s));
+    let mut from_end = sections.iter().rev();
+    let between_circles = [round(sections.first()) && round(sections.get(1)), round(from_end.next()) && round(from_end.next())];
+    let any = square.contains(&true);
+    control_point_ends || (any && !square.iter().zip(between_circles).any(|(square, circles)| *square && circles))
+}
+
 /// A surface loft through curve sections (`scx_make::loft::loft_sheet`) whose end angles are held
 /// by `rule`: the one call of it, as [`loft_by`] is for the others.
 pub(crate) fn sheet_by(
@@ -214,12 +240,13 @@ pub struct LoftShape {
     /// The sections are spaced as before #33625, by the distances between their homogeneous
     /// control points, so a loft through arcs, ellipses or conics keeps the shape it was made with
     /// then. Off, they are spaced by points on them, and where the loft lies does not change it.
-    /// scx's `LoftRules::weighted_spacing` (behaviour decision 275).
+    /// scx's `LoftRules::weighted_spacing` (behaviour decision 276).
     pub homogeneous_spacing: bool,
     /// An end above `g0` between two circles leaves by the distances between their arcs' control
     /// points, as before #38055, so a loft made then keeps the shape it had, creased at the arcs'
-    /// ends (scx's `LoftRules::own_end_speeds`). Off, scx takes one distance for the whole section
-    /// (`scx_make::loft`, "Ends"), which leaves no crease.
+    /// ends. Off, such an end leaves by one distance for the whole section, which leaves no crease;
+    /// an end between any other sections leaves by its control points' distances either way
+    /// ([`own_end_speeds`]).
     pub control_point_ends: bool,
     /// Where an open section has fewer curves than another, its longest is cut in half, and of two
     /// equally long ones always the last. Off, the rounding of their lengths says which, as before
@@ -250,9 +277,17 @@ impl LoftShape {
         self.connectors.is_empty() && self.leaves_default() && self.free_ends() && !self.homogeneous_spacing
     }
 
-    /// The older ways to build it that a saved loft asks for, as scx takes them.
+    /// The older ways to build it that a saved loft asks for, as scx takes them. Its ends above
+    /// `g0` take [`Self::rules_through`].
     pub(crate) const fn rules(&self) -> LoftRules {
         rules_of(self.homogeneous_spacing, self.steady_halves).with_own_end_speeds(self.control_point_ends)
+    }
+
+    /// [`Self::rules`] of the loft through `sections`, in the order given, whose ends above `g0`
+    /// leave as [`own_end_speeds`] says.
+    pub(crate) fn rules_through(&self, sections: &[&[Seg2]]) -> LoftRules {
+        let square = [0, 1].map(|e| self.continuity[e] != crate::Continuity::G0 && self.draft[e] == 0.0);
+        self.rules().with_own_end_speeds(own_end_speeds(self.control_point_ends, square, sections))
     }
 
     /// Whether both ends only pass through their sections (`g0`).
@@ -934,6 +969,35 @@ pub(crate) fn loft_body(made: scx_make::Made<scx_make::loft::LoftFaces>, counts:
 mod tests {
     use solidcraft_geom::LINEAR_TOL;
     use solidcraft_values::Loop2;
+
+    use super::{Seg2, Vec2, own_end_speeds};
+
+    /// SolidCraft main measures an end's speed along the curves where the end section and its
+    /// neighbour each run on one circle, and at the control points anywhere else (#38055).
+    #[test]
+    fn only_an_end_between_two_circles_leaves_by_one_distance() {
+        use std::f64::consts::PI;
+        let half = |radius: f64, start: f64| Seg2::Arc { center: Vec2::new(1.0, 2.0), radius, start, sweep: PI };
+        let line = |a: [f64; 2], b: [f64; 2]| Seg2::Line { a: Vec2::new(a[0], a[1]), b: Vec2::new(b[0], b[1]) };
+        let small = [half(5.0, 0.0), half(5.0, PI)];
+        let large = [half(8.0, 0.0), half(8.0, PI)];
+        let triangle = [line([0.0, 0.0], [9.0, 0.0]), line([9.0, 0.0], [0.0, 9.0]), line([0.0, 9.0], [0.0, 0.0])];
+        // Two arcs, not of one circle.
+        let lens = [half(5.0, 0.0), half(5.5, PI)];
+        let own = |old, square, sections: &[&[Seg2]]| own_end_speeds(old, square, sections);
+        for square in [[true, false], [false, true], [true, true]] {
+            assert!(!own(false, square, &[&small, &large]));
+            assert!(own(true, square, &[&small, &large]), "saved before #38055");
+            assert!(own(false, square, &[&small, &triangle]));
+            assert!(own(false, square, &[&small, &lens]));
+        }
+        assert!(!own(false, [false; 2], &[&small, &triangle]), "no end above g0");
+        // Three sections: each end asks for the two it lies between.
+        let three: [&[Seg2]; 3] = [&small, &large, &triangle];
+        assert!(!own(false, [true, false], &three));
+        assert!(own(false, [false, true], &three));
+        assert!(!own(false, [true, true], &three), "scx has one answer for both ends");
+    }
 
     use super::*;
 

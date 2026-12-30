@@ -1342,10 +1342,15 @@ fn loft_sections(sections: &[(Plane, Loop2)], joins: LoftJoins) -> Result<Vec<sc
     Ok(out)
 }
 
-/// The loft's connectors and ends as scx takes them, the sections in the order given.
-pub(crate) fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
+/// The rules of the loft through `sections`, its ends' among them.
+fn loft_rules(shape: &LoftShape, sections: &[(Plane, Loop2)]) -> scx_make::loft::LoftRules {
+    shape.rules_through(&sections.iter().map(|(_, l)| l.segs.as_slice()).collect::<Vec<_>>())
+}
+
+/// The connectors and ends of the loft through `sections` as scx takes them, in the order given.
+pub(crate) fn loft_how(shape: &LoftShape, sections: &[(Plane, Loop2)]) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-    let mut how = loft_shape::loft_by(shape.angle_rule).with_rules(shape.rules()).with_connectors(connectors);
+    let mut how = loft_shape::loft_by(shape.angle_rule).with_rules(loft_rules(shape, sections)).with_connectors(connectors);
     if let Some([a, b]) = shape.ends(false)? {
         how = how.with_ends(a, b);
     } else if !shape.leaves_default() {
@@ -1410,7 +1415,7 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
         }
     }
     let given = loft_sections(sections, joins)?;
-    let how = loft_how(shape)?.with_rules(loft_shape::rules_along(shape.rules(), fit));
+    let how = loft_how(shape, sections)?.with_rules(loft_shape::rules_along(loft_rules(shape, sections), fit));
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let fit = rail_fit(fit);
@@ -1504,7 +1509,7 @@ pub fn loft_sections_to_point(
 pub(crate) fn loft_end_frames(sections: &[(Plane, Loop2)], joins: &[bool], shape: &LoftShape) -> Result<[crate::LoftEndFrame; 2]> {
     loft_sections_ok(sections)?;
     let given = loft_sections(sections, Some(joins))?;
-    let how = loft_how(shape)?;
+    let how = loft_how(shape, sections)?;
     let middle = scx_make::loft::SectionPoint { segment: 0, fraction: 0.5 };
     let frames =
         crate::scx::with_cx(|cx| scx_make::loft::loft_end_frames(&given, &how, [middle; 2], cx)).map_err(|e| loft_error(e, sections.len()))?;

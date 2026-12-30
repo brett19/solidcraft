@@ -775,16 +775,10 @@ impl ModelBody {
 
     /// Where builds before #34711 had the centre of face `face` for a joint origin: on the mesh at
     /// [`ModelBody::joint_chord`]. Only for origins they saved (`Snap::FaceCenter`'s `mesh_centre`).
-    /// Worked out once for this geometry, as [`ModelBody::joint_faces`]. `None` where the body can't
-    /// be meshed.
+    /// Worked out once for this geometry, as [`ModelBody::joint_faces`]. `None` where that place
+    /// can't be told.
     pub(crate) fn joint_mesh_centre(&self, face: usize) -> Result<Option<Vec3>> {
-        let measure = || match self.body.saved_joint_face_centres(self.joint_chord()) {
-            Err(e) if !matches!(e, kernel::KernelError::Stopped(_)) => {
-                log::warn!("a joint saved by an older version takes its face's exact centre: {e}");
-                Ok(Vec::new())
-            }
-            centres => centres,
-        };
+        let measure = || self.body.saved_joint_face_centres(self.joint_chord());
         let at = |centres: &[Option<Vec3>]| centres.get(face).copied().flatten();
         if let Some((_, centres)) = self.joint_mesh_centres.get().filter(|(body, _)| body.same(&self.body)) {
             return Ok(at(centres));
@@ -29425,7 +29419,7 @@ fn feature_tools_with_constructor(
                     draft,
                     // (Circles start where the one before does unless a connector pins them, as the choice's
                     // own does above: scx has no other way, so it needs no field.)
-                    // The older spacing and end speeds of a loft saved before (behaviour decision 275).
+                    // The older spacing and end speeds of a loft saved before (behaviour decision 276).
                     homogeneous_spacing: !*measured_spacing,
                     control_point_ends: !*measured_ends,
                     ..loft_shape::kernel_shape(connectors, leave, *angle_along_end, &shaped)?

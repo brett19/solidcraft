@@ -42,7 +42,6 @@ pub mod heavier_glyph;
 pub mod interval;
 pub mod label_place;
 pub mod lay_against;
-pub mod least;
 pub mod least_width;
 pub mod line_pair;
 pub mod loop_close;

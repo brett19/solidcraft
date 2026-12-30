@@ -5076,8 +5076,8 @@ fn build_scene_published(app: &SolveApp) -> (GpuScene, PublishedBlocks) {
     let st = crate::open_meshing::drawn_world(app);
     // The blocks the last scene built, reused when their bodies come back as they were.
     let mut kept = app.viewport.blocks.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
-    let (thin, lod) = (thin_edges(app, st).0, lod_generation(app));
-    let (mut sc, made, draws) = body_scene(app, st, |_| true, true, &mut kept);
+    let (thin, lod) = (thin_edges(app, &st).0, lod_generation(app));
+    let (mut sc, made, draws) = body_scene(app, &st, |_| true, true, &mut kept);
     app.viewport.simplified_edges.prune();
     app.viewport.bead_meshes.prune();
     app.viewport.bead_strips.prune();

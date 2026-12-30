@@ -215,7 +215,6 @@ mod tests {
         area_and_edges_of(s, "A")
     }
 
-    #[cfg(feature = "solidcore")]
     /// [`area_and_edges`] of body `name`.
     fn area_and_edges_of(s: &mut Session, name: &str) -> (f64, u64) {
         let m = run(s, "inspect.measure", json!({}));
@@ -378,7 +377,6 @@ mod tests {
         assert_eq!(edges, 6);
     }
 
-    #[cfg(feature = "solidcore")]
     /// A plane sheet over the rectangle `p0`–`p1` of `plane`.
     fn flat(s: &mut Session, plane: &str, name: &str, p0: [f64; 2], p1: [f64; 2]) {
         run(s, "sketch.create", json!({"plane": plane, "name": format!("{name} sketch")}));
@@ -387,7 +385,6 @@ mod tests {
         run(s, "surface.patch", json!({"sketch": format!("{name} sketch"), "body_name": name}));
     }
 
-    #[cfg(feature = "solidcore")]
     /// #36287's design: sheet `A` of the 10 × 10 floor in XY and an upright 10 × 10 face at x =
     /// `at`, stitched (200 mm²), and the coplanar sheet `Tg` over x 15..30 whose edge x = 15 a
     /// match picks.
@@ -399,7 +396,6 @@ mod tests {
         flat(s, "XY", "Tg", [15.0, 0.0], [30.0, 10.0]);
     }
 
-    #[cfg(feature = "solidcore")]
     /// The names of `A`'s faces, sorted, each with its area to 1e-3 mm².
     fn named_faces(s: &Session) -> Vec<(String, String)> {
         let st = s.world_state().unwrap();
@@ -411,7 +407,6 @@ mod tests {
         out
     }
 
-    #[cfg(feature = "solidcore")]
     /// #36287, the issue's own design: the floor's edge x = 10 matched to x = 15. The rebuilt
     /// floor is the plane over x 0..15 (150 mm²) and the upright face (100 mm²) stays, joined at
     /// x = 0: 250 mm², 4 + 4 − 1 = 7 kernel edges, no warning. Both faces keep their names, so what
@@ -442,7 +437,6 @@ mod tests {
         assert_eq!(named_faces(&cold), after);
     }
 
-    #[cfg(feature = "solidcore")]
     /// #36287: the upright on the matched edge x = 10. The rebuilt floor leaves it, so the upright
     /// stays in `A` on its own (150 + 100 mm²), and the reply says so and nothing else. Its corners
     /// (10, 0) and (10, 10) lie on the floor's two long sides, which the sewing splits there: 4 + 2
@@ -460,7 +454,6 @@ mod tests {
         assert_eq!(edges, 10);
     }
 
-    #[cfg(feature = "solidcore")]
     /// #36287 in a component moved 100 mm along X, matched from the root with picks where the
     /// sheet is shown: both faces are kept, 250 mm², shown over x 100..115 and up to z = 10.
     #[test]
@@ -488,7 +481,6 @@ mod tests {
         assert!((b.min.y - 50.0).abs() < 1e-3 && (b.max.y - 60.0).abs() < 1e-3 && (b.max.x - 115.0).abs() < 1e-3, "{b:?}");
     }
 
-    #[cfg(feature = "solidcore")]
     /// The fixture `file`, opened, and checked again as the app does in the background: nothing came
     /// out differently.
     fn opened(file: &str) -> Session {
@@ -500,13 +492,11 @@ mod tests {
         s
     }
 
-    #[cfg(feature = "solidcore")]
     /// The design of `s` built from nothing, as a file without saved bodies is.
     fn from_nothing(s: &Session) -> Session {
         Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap())
     }
 
-    #[cfg(feature = "solidcore")]
     /// What the match `name` saves in `keep_other_faces`, and its warning.
     fn keeps(s: &Session, name: &str) -> (Option<bool>, String) {
         let f = s.doc.find_feature(name).unwrap();
@@ -514,7 +504,6 @@ mod tests {
         (saved, s.model.result(f.id).and_then(|r| r.warning.clone()).unwrap_or_default())
     }
 
-    #[cfg(feature = "solidcore")]
     /// The parameters the match `name` is stored with, those of `surface.match`.
     fn stored(s: &Session, name: &str) -> Value {
         let mut params = serde_json::to_value(&s.doc.find_feature(name).unwrap().kind).unwrap();
@@ -524,7 +513,6 @@ mod tests {
         params
     }
 
-    #[cfg(feature = "solidcore")]
     /// The match `name` sent again with the picks it has and continuity `order`, as OK in its window
     /// does, which knows nothing of `keep_other_faces`: the match has what it had there.
     fn press_ok(s: &mut Session, name: &str, order: &str) {
@@ -536,7 +524,6 @@ mod tests {
         assert_eq!(keeps(s, name).0, was, "{name}");
     }
 
-    #[cfg(feature = "solidcore")]
     /// The match `name` sent again as it is stored, asked to keep the other faces.
     fn keep_others(s: &mut Session, name: &str) {
         let mut params = stored(s, name);
@@ -545,11 +532,9 @@ mod tests {
         assert_eq!(keeps(s, name).0, Some(true), "{name}");
     }
 
-    #[cfg(feature = "solidcore")]
     /// What a match saved without the other faces says to get them back.
     const TO_KEEP: &str = "To keep them, make the match again, or edit it with `keep_other_faces: true` in a script. An Edit Face made on the rebuilt face may then have to be made again.";
 
-    #[cfg(feature = "solidcore")]
     /// #36287's design saved by 0.69.0 (its release CLI, the issue's repro), whose match kept
     /// 150 mm² in one face. It keeps that: opened, checked again, built from nothing, pasted, and
     /// with its continuity changed, by `timeline.edit` or by OK in its window. Its warning names the
@@ -602,7 +587,6 @@ mod tests {
         is(&mut s, "A", "Match1", false, "both undone");
     }
 
-    #[cfg(feature = "solidcore")]
     /// `keep_other_faces` as a parameter, on the sheet of [`floor_and_upright`] matched to x = 15: a new
     /// match keeps both faces (250 mm²) without it, and with `true` or null; with `false` it leaves the
     /// rebuilt one (150 mm²) and says so, and anything else is refused. The parameters a match is
@@ -640,7 +624,6 @@ mod tests {
         assert!(refused.contains("`keep_other_faces` must be true or false"), "{refused}");
     }
 
-    #[cfg(feature = "solidcore")]
     /// `match-then-changed-0.74.0.sc`, saved by the 0.74.0 release CLI: four matches on sheets of two
     /// faces whose design doesn't fit the whole sheet, each 5 mm longer.
     /// - `A`: a 10 × 10 floor, an upright on its side y = 0. Edit Face then moves a point of that side,
@@ -771,7 +754,6 @@ mod tests {
         as_saved(&mut s, "the edit of C undone");
     }
 
-    #[cfg(feature = "solidcore")]
     /// Features saved on a matched face of a sheet, by the 0.74.0 release CLI, whose match gave that
     /// face alone. In each design three 10 × 10 floors with an upright 10 × 10 face stitched on
     /// (`A` on the side y = 0, `D` and `E` on x = 0, 40 mm apart along y) have their edge x = 10
@@ -848,7 +830,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "solidcore")]
     /// The sheet of [`sheet_and_slope`] with its Ø6 hole filled by a disc, the two stitched in the
     /// order `bodies`, and the coplanar sheet `Next` whose edge x = 25 a match picks. The body has
     /// the first one's name and, as the stitch numbers them, the last one's face first: its area
@@ -865,7 +846,6 @@ mod tests {
         assert!((area - first).abs() < 1.0, "the first face: {area} mm²");
     }
 
-    #[cfg(feature = "solidcore")]
     /// With no pick, a match rebuilds the body's first face: here the plate (400 − 9π mm²), whose
     /// centroid (10, 10) lies in its hole, on the disc that fills it. The plate is rebuilt to x =
     /// 25 and the disc stays in its hole: 25 × 20 = 500 mm² in two faces, 4 + 1 kernel edges, and
@@ -881,7 +861,6 @@ mod tests {
         assert_eq!(edges, 5);
     }
 
-    #[cfg(feature = "solidcore")]
     /// The same sheet stitched the other way round: the disc (9π mm²) is the first face, so it is
     /// the one a match with no pick rebuilds, as 0.69.0 did, from its far side x = 7 to x = 25: over
     /// the plate, which stays. The reply says the two cross.
@@ -893,7 +872,6 @@ mod tests {
         assert!(r["warning"].as_str().is_some_and(|w| w.contains("the rebuilt face crosses or ends on another face of the body")), "{r}");
     }
 
-    #[cfg(feature = "solidcore")]
     /// A match that closes the sheet leaves a surface body, no solid (Stitch makes one). A 10 mm box
     /// of sheets whose lid stops at x = 8: its edge matched onto the plane sheet that starts at the
     /// box's rim x = 10 makes the lid whole, sewn to the rim all round. Six faces of 100 mm², and a
@@ -911,7 +889,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "solidcore")]
     /// [`surface_match_that_closes_the_sheet_leaves_a_surface_body`] for one target, facing `down` or
     /// not; an Offset of the lid alone lies at z = `alone`.
     fn closes_the_sheet(target: &str, down: bool, alone: f64) {

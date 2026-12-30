@@ -240,6 +240,8 @@ pub mod revolve_plane;
 pub mod route;
 pub mod same_solid;
 mod sampled_display;
+mod saved_face_centres;
+mod saved_rim;
 mod seam_ends;
 #[cfg(test)]
 mod seam_ends_tests;

@@ -988,7 +988,7 @@ Each entry says:
   - **Not told (open point, APP-26 in the port's app rows: a warning on open naming each such loft):** a design file that holds no saved model, or one saved while its checks were still running, has nothing to compare the rebuild with. Such an old loft (both kinds here) opens in its new shape, and nothing says so.
 - **Decided:** scx coordinator, 2026-12-22 (the section spacing too).
 - **Tests:** engine `loft_rails_tests::a_loft_along_three_rails_saved_by_0_69_0_keeps_its_shape_until_it_is_edited` (Test change).
-- **Status:** the rule is in place, and so is main's `Use Rebuilt Body` (#36535), merged with main 0711cd35e3 (c28): the paragraph "Until that merge" describes builds before it. From scx 0.6.0 the older rules are back, see 275.
+- **Status:** the rule is in place, and so is main's `Use Rebuilt Body` (#36535), merged with main 0711cd35e3 (c28): the paragraph "Until that merge" describes builds before it. With this scx version the older rules are back, see 276.
 
 ### 116. What a saved pick finds, and what an operation says, where three sheets share one edge (scx PF6623)
 - **Before:** solidcore stitched the three sheets of a T with two edges lying on each other, one between two of the sheets and one with the third alone. scx makes one edge of three faces. A pick saved on either old edge asked to be picked again, Fillet and Chamfer on the new edge said it was an open rim of one face, Extend said it was between two faces, and Thicken said only that the sheet isn't built yet. A pick on one of the sheets, saved by its number (`F5:face:0`), took whichever sheet has that number now.
@@ -2314,52 +2314,54 @@ Each entry says:
 - **Decided:** Brett (scx D165); the port coordinator for these two bodies, 2026-12-30.
 - **Tests:** engine `both_edges_of_a_low_step_are_rounded_where_the_rounds_meet`, `low_steps_saved_with_the_foot_s_round_cut_off_are_kept_and_said`; the short check's `low_step_...` parts.
 
-### 269. A joint saved by SolidCraft 0.69.0 or older at a curved face's centre stands at the exact centre
-- **The case:** a joint origin at the centre of a flat face with a curved edge. SolidCraft up to 0.69.0 read that centre off the face's display mesh.
+### 270. A joint saved by SolidCraft 0.69.0 or older at a curved face's centre stays where it was saved
+- **The case:** a joint origin at the centre of a flat face with a curved edge. SolidCraft up to 0.69.0 read that centre off the face's display mesh, up to 0.2 % of the body's size away from the exact one: 0.436 mm on main's example, a half disc of radius 500 mm.
 - **SolidCraft main:** reads those origins off solidcore's old display mesh again ([#39653](https://github.com/tangency-labs/solidcraft/issues/39653)), so the joined parts stay where they were.
-- **Now:** the exact centre, as every joint made since 0.70.0 has it. The saved mark (`mesh_centre`) stays in the file.
-- **Reason:** that mesh is solidcore's own. scx's mesh has other points on the same edge, so its centre would be a third place, neither the saved one nor the right one.
-- **What changes:** the part can move by the difference between the two centres. This isn't told yet.
-- **Decided:** this port, 2026-12-30; the port coordinator has yet to confirm it.
-- **Tests:** none yet.
+- **Now:** as on main. The port works out the points that mesh had along the face's edges (kernel `saved_rim`) and takes the centre between them. A joint made or picked again since 0.70.0 has the exact centre.
+- **Different from main:** where those points can't be worked out (an edge that is no line, circle, ellipse or spline), the joint is not solved. Its parts keep their places, and the message says to pick the face again.
+- **Not shown to be the same:** the points on a rim beside a curved face depend on how strongly solidcore found that face to curve, which the port reads at 81 places of the face. Only main's half disc is compared with 0.69.0's own number (to 2e-9 mm).
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** main's two in engine `joints_face_tests`, unchanged: `a_part_at_a_curved_faces_centre_stays_where_0_69_0_saved_it_until_picked_again`, `a_part_at_a_curved_faces_centre_stays_there_at_the_first_change_after_run_in`; kernel `saved_rim`.
 
-### 270. Surface Match keeps the sheet's other faces, sewn by scx
+### 271. Surface Match keeps the sheet's other faces, sewn by scx
 - **The case:** the matched edge belongs to a face in a sheet of several faces. Main keeps the others and sews them to the rebuilt face again ([#36287](https://github.com/tangency-labs/solidcraft/issues/36287)).
 - **Now:** the same, with scx's stitch. The faces are sewn within ten times the sheet's tolerance, or twice the widest edge they shared. What can't be sewn stays beside the rebuilt face and is said.
 - **Different:** a face that crosses the rebuilt one is found by scx's own check of two faces, and the message says "crosses another face". Main's says "crosses or ends on another face".
 - **Decided:** this port, 2026-12-30.
 - **Tests:** kernel `match_sheet_tests.rs`. Not taken: two tests of solidcore's own proof that an edge runs along another.
 
-### 271. A Cut To Next from a profile partly outside the body cuts what starts inside it (scx 0.6.0)
+### 272. A Cut To Next from a profile partly outside the body cuts what starts inside it
 - **The case:** the sketch profile lies partly over a body and partly in air, as for a slot from the edge of a plate ([#42468](https://github.com/tangency-labs/solidcraft/issues/42468)).
 - **Before:** refused, with the advice to split the profile.
 - **Now:** as on main. The part that starts inside runs to where it leaves the material, and the part in air cuts nothing. A join or a new body from such a profile is refused as before.
 - **Still refused:** a part inside that widens past the start, such as a cut from the top of a block that stands on a wider foot.
 - **Decided:** SolidCraft main; the port takes scx's `MixedStart::KeepInside`, 2026-12-30.
 
-### 272. A patch says how far it runs past its loop
+### 273. A patch says how far it runs past its loop
 - **The case:** a smooth patch over a loop with a corner that is nearly straight seen from above can run far above or below the loop.
 - **SolidCraft main:** fills such a loop with several patches where it can, and says how far the surface runs out where it can't.
 - **Now:** scx's fill chooses the surface. How far it leaves the loop is measured on the finished patch and said from the same limit on: a tenth of the loop's height.
 - **Decided:** this port, 2026-12-30.
 
-### 273. A fillet reduced to fit rounds the edges its larger radius would have removed
+### 274. A fillet reduced to fit rounds the edges its larger radius would have removed
 - **The case:** a radius too large for its edges takes a small neighbouring edge away. The fillet is then reduced to what fits, and at that radius the edge is still there.
 - **Now:** as on main: the reduced fillet gets those edges back and rounds them too. An edge that is gone at the final radius too stays out.
 - **Decided:** SolidCraft main, 2026-12-30.
 - **Tests:** kernel `a_reduced_fillet_gives_back_the_edge_its_larger_round_removes`.
 
-### 274. A STEP length or angle unit whose factor is a complex instance is read at its real size
+### 275. A STEP length or angle unit whose factor is a complex instance is read at its real size
 - **The case:** a STEP file states the inch through a conversion factor that is itself written as a complex instance ([#33773](https://github.com/tangency-labs/solidcraft/issues/33773)). Such an inch was read as 1 mm.
 - **Now:** as on main: an import made from now on reads the real size, and the import saves that it does (`complex_unit_factors`). A design saved before keeps the size it was read with, also where a later step scales the part.
 - **Decided:** SolidCraft main, 2026-12-30.
 - **Tests:** kernel `an_inch_written_as_a_complex_instance_reads_as_an_inch`.
 
-### 275. A loft saved with an older rule is built by that rule again (scx 0.6.0)
+### 276. A loft saved with an older rule is built by that rule again
 - **The case:** main changed how a loft is built four times and marks the lofts it changed: the spacing of the sections (#33625), the fit along three or more rails (#36339), the ends between two circles (#38055) and which of two equal halves is cut (#38790). scx had one rule for each, so such a loft came out in another shape and its saved body was put in front of it (decision 115).
 - **Now:** the marks reach scx's `LoftRules`, and the loft is built as it was made. A new open loft cuts the last of two equal halves, as on main, and saves that it does.
 - **Still different:** sections whose arcs turn by unlike angles, along rails or along a centerline (up to 1e-3 of the volume). Their saved body stays in front as before.
-- **Not decided:** main's newer rule for ends above g0 is for two circles only; any other section there still leaves by its control points' own distances. scx leaves by one distance for the whole section, and the port keeps that, for new lofts and for main's saved ones: the port's own designs carry the same mark, so the two can't be told apart.
+- **Ends above g0** follow main's rule: between two circles one distance for the whole section (#38055), or each control point its own where the loft was saved before that; between any other sections each control point its own, in new lofts too. The port's earlier builds took one distance everywhere, so a loft one of them saved between other sections can come out differently; its saved body then stays in front, with the message.
+- **Different from main between two circles:** scx's one distance is the mean over all control points of the section, main's the distance between the curves' points. From a circle of radius 10 to one of 20 mm, 20 mm apart, both ends G1, the loft leaves at 23.428 instead of 22.361 mm and holds 14941.15 instead of 14928.38 mm³ (+0.09 %, by hand; 0.77.0 and round 55 measure the same two). Asked of scx; scx's distance stays until then.
+- **Still one distance at both ends:** a loft of three sections or more with one end between two circles and the other not. scx has one answer for both ends (APP-218).
 - **Reason:** decision 115 gave the older rules up because scx would have had them for these lofts alone. scx has them now.
-- **Decided:** this port, 2026-12-30, by the port coordinator's order.
+- **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** none yet; the ones decision 115 changed go back to main's text when they have run.

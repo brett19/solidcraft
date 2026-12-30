@@ -7,16 +7,15 @@
 
 use std::collections::BTreeMap;
 
+use solidcraft_geom::Aabb3;
 use solidcraft_kernel::query::Query;
 use solidcraft_kernel::runtime::{CancelToken, stop_token};
+use solidcraft_kernel::topology::face_places;
 use solidcraft_kernel::{Body, FaceSurface, KernelError, Result, face_surface, guard};
-use solidcraft_kernel_api::topology::{BodyTopology, TopoLoop, TopoShell};
-use solidcraft_kernel_api::watch;
-use solidcraft_math::Aabb3;
-use solidcraft_math::constraint::values::distinct_points;
 use solidcraft_math::shadow_strips::{
     Halt, Part, Patch, Poll, Shade, Shaded, Shades, Shape, Tolerances, faces_away, outline_area, outline_offset, shade,
 };
+use solidcraft_math::vec_geom::Vec3Geom;
 use solidcraft_values::Vec3;
 
 /// The angle, in radians, within which a face runs along the pull.
@@ -122,12 +121,21 @@ pub struct Undercuts {
 /// body, a body with an open shell or without faces. [`KernelError::Stopped`] when the work was
 /// asked to stop.
 pub fn report_body(body: &Body, direction: [f64; 3], limit: Option<u64>) -> Result<Undercuts> {
+    report_body_until(body, direction, limit, &|| false)
+}
+
+/// As [`report_body`], and stopped also when `asked` says so. It is asked at places fixed by the
+/// work, never by a clock.
+///
+/// # Errors
+/// As [`report_body`].
+pub fn report_body_until(body: &Body, direction: [f64; 3], limit: Option<u64>, asked: &dyn Fn() -> bool) -> Result<Undercuts> {
     body.require_brep("an undercut check")?;
     // Scaled first, so that a huge or a tiny pull keeps its direction.
     let Some((_, up)) = solidcraft_math::vector::length_and_unit(direction) else {
         return Err(KernelError::Invalid("an undercut check needs a pull direction that is finite and not zero".into()));
     };
-    if body.is_surface() || !body.topology().open_face_shells().is_empty() {
+    if body.is_surface() || body.open_edge_count()? > 0 {
         return Err(KernelError::Invalid("an undercut check needs a solid body; a surface body has no inside".into()));
     }
     if body.face_count() == 0 {
@@ -135,7 +143,7 @@ pub fn report_body(body: &Body, direction: [f64; 3], limit: Option<u64>) -> Resu
     }
     guard("undercut check", || {
         let token = stop_token();
-        let stopped = || token.as_ref().is_some_and(CancelToken::is_cancelled) || watch::cancelled();
+        let stopped = || token.as_ref().is_some_and(CancelToken::is_cancelled) || asked();
         measure(body, up.into(), limit, &stopped)
     })
 }
@@ -169,7 +177,7 @@ struct Face {
 
 fn measure(body: &Body, up: Vec3, limit: Option<u64>, stopped: &dyn Fn() -> bool) -> Result<Undercuts> {
     let mut faces = Vec::with_capacity(body.face_count());
-    for (f, (solid, sealed)) in places(body).into_iter().enumerate() {
+    for (f, (solid, sealed)) in places(body)?.into_iter().enumerate() {
         if stopped() {
             return Err(stop());
         }
@@ -237,30 +245,11 @@ fn finish(faces: Vec<FaceUndercut>, poll: &Poll<'_>, limit_reached: bool, lean: 
 }
 
 /// Of each face, the solid it belongs to and whether it lies in a closed hollow.
-fn places(body: &Body) -> Vec<(usize, bool)> {
-    let topology = body.topology();
-    // The bounded regions: whether each is empty, and its shells. The first one is outside.
-    let regions: Vec<(bool, &[u32])> = match topology {
-        BodyTopology::Record(r) => r.regions.iter().skip(1).map(|r| (r.void, r.shells.as_slice())).collect(),
-        BodyTopology::Held(t) => t.regions.iter().skip(1).map(|r| (r.void, r.shells.as_slice())).collect(),
-    };
-    let shells = topology.shells();
+fn places(body: &Body) -> Result<Vec<(usize, bool)>> {
+    let places = face_places(body)?;
     // A face of no solid counts as one of its own, which everything may block.
-    let mut places: Vec<(usize, bool)> = (0..body.face_count()).map(|f| (regions.len() + f, false)).collect();
-    for (region, (void, members)) in regions.iter().enumerate() {
-        for shell in members.iter().filter_map(|&s| shells.get(s as usize)) {
-            let TopoShell::Faces { faces, .. } = shell else { continue };
-            for &(face, _) in faces {
-                let Some((solid, sealed)) = places.get_mut(face as usize) else { continue };
-                if *void {
-                    *sealed = true;
-                } else {
-                    *solid = region;
-                }
-            }
-        }
-    }
-    places
+    let own = body.face_count();
+    Ok(places.into_iter().enumerate().map(|(f, place)| (place.solid.unwrap_or(own + f), place.sealed)).collect())
 }
 
 /// A face nothing was measured of: sealed, or unchecked for `reason` unless it has its own. One
@@ -451,26 +440,27 @@ struct Outline {
 /// The ring made of a loop's edges, each once and in the loop's order, and whether two that
 /// follow each other lie further than `join` apart.
 fn closed(runs: Vec<Vec<Vec3>>, join: f64) -> (Vec<Vec3>, bool) {
-    let (mut ring, mut gap) = (Vec::new(), false);
+    let (mut ring, mut gap) = (Vec::<Vec3>::new(), false);
     for run in runs {
         // The end of the last edge stands for the start of this one.
         let mut points = run.into_iter();
         if let Some(&end) = ring.last()
             && let Some(start) = points.next()
         {
-            gap |= distinct_points(end, start, join);
+            gap |= (end - start).length() > join;
         }
         ring.extend(points);
     }
     // The first point closes the ring.
     if let (Some(end), Some(&start)) = (ring.pop(), ring.first()) {
-        gap |= distinct_points(end, start, join);
+        gap |= (end - start).length() > join;
     }
     (ring, gap)
 }
 
 /// The body's edges as short lines, each read once.
 struct Edges<'a> {
+    body: &'a Body,
     query: Query<'a>,
     /// How far the lines may lie from the edge.
     sag: f64,
@@ -483,7 +473,7 @@ impl<'a> Edges<'a> {
     fn new(body: &'a Body, sag: f64) -> Edges<'a> {
         let query = Query::of(body);
         let join = query.tolerance().max(SAG);
-        Edges { query, sag, join, read: BTreeMap::new() }
+        Edges { body, query, sag, join, read: BTreeMap::new() }
     }
 
     /// The points of edge `e` from its start to its end.
@@ -508,11 +498,10 @@ impl<'a> Edges<'a> {
 
     /// The outline of face `f`; `None` when it has none or an edge can't be read.
     fn outline(&mut self, f: usize, poll: &mut Poll<'_>) -> std::result::Result<Option<Outline>, Halt> {
-        let Some(loops) = self.query.face_loops(f) else { return Ok(None) };
+        let Some(loops) = self.body.topology().face_edge_loops(f) else { return Ok(None) };
         let mut outline = Outline { rings: Vec::with_capacity(loops.len()), straight: true, gap: false };
-        for l in loops {
-            // A loop of one vertex bounds nothing.
-            let TopoLoop::Edges(uses) = l else { continue };
+        // A loop of one vertex bounds nothing and is left out.
+        for uses in loops {
             let mut runs = Vec::with_capacity(uses.len());
             for (e, forward) in uses {
                 outline.straight &= self.query.edge_is_line(e as usize);

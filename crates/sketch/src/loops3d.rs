@@ -134,7 +134,7 @@ struct Link {
 /// Control points whose hull holds the 3D curve `w`: a drawn arc's or spline's own, a linked
 /// spline's, or the points of a curve that is its polyline. `None` for other linked curves.
 fn wire_hull(w: &Wire) -> Option<Vec<[f64; 3]>> {
-    use solidcraft_kernel::api::record::brep::Curve;
+    use crate::exact_curve::ExactCurve as Curve;
     let all = |points: &[Vec3]| points.iter().map(|&p| p.into()).collect::<Vec<[f64; 3]>>();
     if let Some(arc) = &w.arc {
         return arc_hull(arc.start, arc.center, arc.normal, crate::wire::arc_sweep(arc)).map(|points| all(&points));

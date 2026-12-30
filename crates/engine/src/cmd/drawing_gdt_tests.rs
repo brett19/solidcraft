@@ -4036,8 +4036,8 @@ fn step_export_with_pmi_keeps_a_removed_faces_datum_off_the_surviving_face() {
         let reply = run(s, "file.export_step", json!({"path": path.to_string_lossy(), "pmi": true}));
         let report = &reply["pmi"];
         let text = std::fs::read_to_string(path).unwrap();
-        let ex = solidcraft_kernel::api::record::step::p21::parse(&text).unwrap();
-        let named = |kind: &str| ex.entities.iter().filter(|(_, e)| e.name() == kind).map(|(id, e)| (*id, e)).collect::<Vec<_>>();
+        let ex = scx_p21::parse(&text).unwrap().exchange;
+        let named = |kind: &str| ex.instances().filter(|(_, e)| e.name() == kind).collect::<Vec<_>>();
         let target = |aspect: u64| {
             let faces: Vec<_> = named("GEOMETRIC_ITEM_SPECIFIC_USAGE")
                 .into_iter()

@@ -300,7 +300,7 @@ fn bent(x: f64, r: f64, sweep: f64) -> Body {
 /// x = 20. The floor rebuilt to x = 25 (250 mm²) stays sewn at x = 0 and passes through it there:
 /// said, though it is a face the floor is sewn to.
 /// Test change (scx port): scx finds two faces that cross, so the words name that alone; main's
-/// "crosses or ends on" stands for a check that can't tell the two (behaviour decision 270).
+/// "crosses or ends on" stands for a check that can't tell the two (behaviour decision 271).
 #[test]
 fn a_face_that_crosses_the_one_it_is_sewn_to_says_so() {
     let sheet = sewn_up(&[&floor(), &bent(10.0, 10.0, -1.5 * std::f64::consts::PI)], 1);

@@ -2,16 +2,14 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::PI;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use solidcraft_feature_fabrication::undercut::{FaceUndercut, Reason, Undercuts, report_body};
+use solidcraft_feature_fabrication::undercut::{FaceUndercut, Reason, Undercuts, report_body, report_body_until};
 use solidcraft_kernel::ops::transform;
 use solidcraft_kernel::query::Query;
 use solidcraft_kernel::{
     Body, BoolOp, FaceSurface, KernelError, Stop, as_surface, boolean, box_solid, cylinder, face_surface, join_apart, mesh_body, sphere, step_import,
 };
-use solidcraft_kernel_api::watch::{Watch, watching};
 use solidcraft_math::det::DetMath;
 use solidcraft_math::vec_geom::Vec3Geom;
 use solidcraft_values::Vec3;
@@ -556,15 +554,6 @@ fn four_hundred_posts_are_all_checked() {
     assert_eq!(totals(&report)[6], 0.0);
 }
 
-struct Cancelled;
-
-impl Watch for Cancelled {
-    fn cancelled(&self) -> bool {
-        true
-    }
-    fn progress(&self, _: &'static str, _: usize, _: usize) {}
-}
-
 #[test]
 fn a_stopped_check_ends_without_a_result() {
     let body = posts(3);
@@ -572,7 +561,7 @@ fn a_stopped_check_ends_without_a_result() {
     let within = stop.within(|| report_body(&body, Z, None));
     assert!(within.is_ok());
     stop.stop();
-    for stopped in [stop.within(|| report_body(&body, Z, None)), watching(Arc::new(Cancelled), || report_body(&body, Z, None))] {
+    for stopped in [stop.within(|| report_body(&body, Z, None)), report_body_until(&body, Z, None, &|| true)] {
         assert!(matches!(stopped, Err(KernelError::Stopped(_))), "{stopped:?}");
     }
     assert_eq!(within.unwrap(), check(&body, Z));
@@ -585,21 +574,18 @@ struct StopsLater {
 }
 
 impl StopsLater {
-    fn new(after: usize) -> Arc<StopsLater> {
-        Arc::new(StopsLater { after, asked: 0.into() })
+    fn new(after: usize) -> StopsLater {
+        StopsLater { after, asked: 0.into() }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::Relaxed) >= self.after
     }
 
     /// Whether it has said so.
     fn said(&self) -> bool {
         self.asked.load(Ordering::Relaxed) > self.after
     }
-}
-
-impl Watch for StopsLater {
-    fn cancelled(&self) -> bool {
-        self.asked.fetch_add(1, Ordering::Relaxed) >= self.after
-    }
-    fn progress(&self, _: &'static str, _: usize, _: usize) {}
 }
 
 /// Wherever the stop comes, in either pass, no half result is given.
@@ -609,7 +595,7 @@ fn a_stop_at_any_time_gives_no_result() {
     let (full, mut stops) = (check(&body, Z), 0);
     for after in 0.. {
         let watch = StopsLater::new(after);
-        match watching(watch.clone(), || report_body(&body, Z, None)) {
+        match report_body_until(&body, Z, None, &|| watch.cancelled()) {
             Err(KernelError::Stopped(_)) => stops += 1,
             Ok(report) => {
                 assert_eq!(report, full);
@@ -630,7 +616,7 @@ fn a_stop_wins_over_a_spent_limit() {
         let mut stops = 0;
         for after in 0.. {
             let watch = StopsLater::new(after);
-            match watching(watch.clone(), || report_body(&body, Z, Some(limit))) {
+            match report_body_until(&body, Z, Some(limit), &|| watch.cancelled()) {
                 Err(KernelError::Stopped(_)) => stops += 1,
                 Ok(report) => {
                     assert!(report.limit_reached && !watch.said(), "limit {limit}, stop {after}");

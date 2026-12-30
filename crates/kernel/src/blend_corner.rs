@@ -1149,11 +1149,11 @@ mod tests {
         let top = fillet(&block, &rim(12.0), 2.5).unwrap();
         let both = fillet(&top, &rim(0.0), 5.0).unwrap();
         let pick = [Vec3::new(30.0, 20.0, 7.25)];
-        let (edges, _) = crate::blend_smlib::picked_edges(&both, &pick).unwrap();
+        let (edges, _) = crate::scx::ops::blend::picked_edges(&both, &pick).unwrap();
         let upright = edges[0];
         let (later, _) = later_corners(&both, &edges, &[5.0], crate::FilletTurn::Auto, OnRecord::All).unwrap().unwrap();
         assert_eq!(later.seams.len(), 2);
-        let (rounded, dropped) = crate::blend_smlib::fillet_removing(&both, &pick, 5.0, crate::FilletTurn::Auto).unwrap();
+        let (rounded, dropped) = crate::scx::ops::blend::fillet_removing(&both, &pick, 5.0, crate::FilletTurn::Auto).unwrap();
         assert!(dropped.is_empty());
         assert!(rounded.validity().is_empty(), "{:?}", rounded.validity());
         assert_eq!(rounded.rounds().unwrap().1, &[(upright, 5.0)]);
@@ -1165,7 +1165,7 @@ mod tests {
         let levels = round_levels(&rounded);
         assert_eq!(levels.len(), 3);
         let over_block = &levels[2].1;
-        let (original, _) = crate::blend_smlib::picked_edges(&block, &pick).unwrap();
+        let (original, _) = crate::scx::ops::blend::picked_edges(&block, &pick).unwrap();
         let original_upright = origin(original[0]);
         assert_eq!(over_block.faces[cylinder].origins, [original_upright]);
         let topology = rounded.topology();
@@ -1189,7 +1189,7 @@ mod tests {
                 4 => 12.0,
                 _ => panic!("unexpected patch neighbours {neighbours:?}"),
             };
-            let (rim_edges, _) = crate::blend_smlib::picked_edges(&block, &rim(z)[1..=2]).unwrap();
+            let (rim_edges, _) = crate::scx::ops::blend::picked_edges(&block, &rim(z)[1..=2]).unwrap();
             let mut expected = [origin(rim_edges[0]), origin(rim_edges[1])];
             expected.sort_unstable();
             let strips = both.topology().edge_faces(seam);

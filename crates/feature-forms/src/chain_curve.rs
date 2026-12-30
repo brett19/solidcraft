@@ -2,11 +2,11 @@
 //! in which order. The curve through the chain and the points' places on it are the kernel's.
 use super::symmetry::Symmetry;
 use super::{Result, bad};
-use solidcraft_kernel::form_services::form_cage;
+use solidcraft_geom::form_services::form_cage;
 use solidcraft_values::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use solidcraft_kernel::form_services::form_cage::{ChainCurve, MAX_CURVE_HANDLES};
+pub use solidcraft_geom::form_services::form_cage::{ChainCurve, MAX_CURVE_HANDLES};
 
 /// The points of a chain of edges in order. A closed chain goes on from its last point to its
 /// first, which is listed once.

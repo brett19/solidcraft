@@ -130,20 +130,21 @@ impl BodyFaces {
     /// call a point made the time grow with the square of the holes on one face (#42840). Where
     /// one plane face alone can be a hole's at an end, and it shares an edge with the hole's wall,
     /// the rim is on it: it is the hole's radius away, with nothing to measure. The others are
-    /// measured in one kernel call; what is left out here is measured there.
+    /// measured in one kernel call a face; what is left out here is measured there.
     fn measure_ahead(&mut self, body: &Body, open: &[OpenRun]) {
-        if body.held_body().is_some() {
+        if body.held_elsewhere() {
             return;
         }
-        let Ok(record) = body.try_record() else { return };
         let mut meeting: HashSet<(usize, usize)> = HashSet::new();
-        for edge in &record.edges {
-            for a in &edge.uses {
-                meeting.extend(edge.uses.iter().map(|b| (a.face as usize, b.face as usize)));
+        let topology = body.topology();
+        for edge in 0..topology.edge_count() {
+            let faces = topology.edge_faces(edge);
+            for &a in &faces {
+                meeting.extend(faces.iter().map(|&b| (a, b)));
             }
         }
         let boxes = self.boxes.get_or_init(|| body.face_boxes());
-        let mut pairs = Vec::new();
+        let mut pairs: BTreeMap<usize, Vec<[f64; 3]>> = BTreeMap::new();
         for hole in open {
             let radius = hole.run.r_lo.max(hole.run.r_hi);
             let reach = radius * 1.001 + 1e-6;
@@ -159,15 +160,14 @@ impl BodyFaces {
                     (&[face], Some(wall)) if meeting.contains(&(face, wall)) => {
                         self.measured.insert((face, point_key(end)), r);
                     }
-                    _ => pairs.extend(near.iter().map(|&face| (face, [end.x, end.y, end.z]))),
+                    _ => near.iter().for_each(|&face| pairs.entry(face).or_default().push([end.x, end.y, end.z])),
                 }
             }
         }
-        if !pairs.is_empty()
-            && let Ok(found) = body.closest_on_faces(&pairs)
-        {
-            let known = pairs.iter().zip(found).filter_map(|(&(face, p), c)| Some(((face, p.map(f64::to_bits)), c?.distance)));
-            self.measured.extend(known);
+        for (face, points) in pairs {
+            if let Ok(found) = body.closest_to_points(&[face], &points) {
+                self.measured.extend(points.iter().zip(found).filter_map(|(p, c)| Some(((face, p.map(f64::to_bits)), c?.distance))));
+            }
         }
     }
 

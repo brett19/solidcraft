@@ -3,7 +3,6 @@
 use crate::Session;
 use solidcraft_derive::json;
 
-#[cfg(feature = "solidcore")]
 #[test]
 fn a_bent_tube_end_takes_a_sketch_at_sixty_degrees() {
     let mut s = Session::default();

@@ -295,7 +295,7 @@ fn picture_mesh(body: &solidcraft_doc::ModelBody, quality: solidcraft_doc::displ
         (None, true) => None,
         // No sampled display: the body's own mesh, never made under the stop, which would keep
         // a stopped mesh with the body. A mesh body's is its own triangles, quick to read.
-        (None, false) => Some(body.mesh_uncached()),
+        (None, false) => body.mesh_uncached().ok(),
     }
 }
 

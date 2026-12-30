@@ -3620,13 +3620,14 @@ impl Body {
     }
 
     /// Where builds before #34711 had each face's centre, for the joint origins they saved
-    /// (#39653): on solidcore's display mesh of 0.69.0 at a chord tolerance.
+    /// (#39653): on the points the mesh of 0.69.0 had along its edges at a chord tolerance.
+    /// `None` for a face that is not flat, or with an edge whose points there can't be told.
     ///
     /// # Errors
-    /// Always [`KernelError::Unported`]: that mesh is solidcore's own, and scx's has other points,
-    /// so its centres would be a third place. The caller takes the exact centre.
-    pub fn saved_joint_face_centres(&self, _tol: f64) -> Result<Vec<Option<Vec3>>> {
-        Err(crate::route::unported(crate::scx::gaps::Gap::Helper, "a face's centre on the display mesh of SolidCraft 0.69.0"))
+    /// A mesh body; [`KernelError::Stopped`] when the evaluation is cancelled.
+    pub fn saved_joint_face_centres(&self, tol: f64) -> Result<Vec<Option<Vec3>>> {
+        self.require_brep("a saved joint's face centre")?;
+        crate::saved_face_centres::saved_face_centres(self, tol)
     }
 
     /// Points strictly inside the body's material, at most one just under each face, from at most

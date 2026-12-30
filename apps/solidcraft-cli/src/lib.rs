@@ -3178,7 +3178,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "solidcore")]
     #[test]
     fn snapshot_and_render_fail_before_writing_when_a_visible_body_cannot_mesh() {
         use solidcraft_engine::kernel::{api, held_kernel};
@@ -3200,9 +3199,6 @@ mod tests {
             }
             fn as_any(&self) -> &dyn std::any::Any {
                 self
-            }
-            fn export(&self) -> Result<api::Exported, api::BackendError> {
-                Err(api::BackendError::Unsupported("no record".into()))
             }
             fn bounds(&self) -> Option<[[f64; 3]; 2]> {
                 Some([[0.; 3], [10.; 3]])

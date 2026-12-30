@@ -563,7 +563,7 @@ fn samples_up_to(m: &Mesh, nf: usize, most: usize) -> Vec<Vec<(Vec3, Option<Vec3
     let mut per: Vec<Vec<(Vec3, Option<Vec3>)>> = vec![Vec::new(); nf];
     for (t, f) in m.triangles.iter().zip(&m.tri_face) {
         if let (Some(v), Some([a, b, c])) = (per.get_mut(*f as usize), m.tri(t)) {
-            v.push(((a + b + c) * (1.0 / 3.0), solidcraft_math::retained_triangle::triangle_unit_normal([a, b, c])));
+            v.push(((a + b + c) * (1.0 / 3.0), (b - a).cross(c - a).normalized()));
         }
     }
     per.into_iter()
@@ -656,8 +656,11 @@ impl FaceIndex {
                     best_any = Some((d, i));
                 }
                 if let Some(n) = normal
-                    && solidcraft_math::retained_triangle::triangle_unit_normal(*tri)
-                        .is_some_and(|tn| solidcraft_math::facing::normals_agree(tn, n, 0.5))
+                    && {
+                        let [a, b, c] = *tri;
+                        (b - a).cross(c - a).normalized()
+                    }
+                    .is_some_and(|tn| solidcraft_math::facing::normals_agree(tn, n, 0.5))
                     && best_aligned.is_none_or(|(bd, _)| d < bd)
                 {
                     best_aligned = Some((d, i));

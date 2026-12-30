@@ -18361,7 +18361,7 @@ mod tests {
                 let body = &st.body("Wall").unwrap().body;
                 let what = format!("size {k}, thickness {t}");
                 assert!(!body.is_surface() && body.shell_count() == 1, "{what}");
-                assert!(matches!(solidcraft_kernel::validity(body).smlib, Some(solidcraft_kernel::SmlibCheck::Valid)), "{what}");
+                assert!(body.validity().is_empty(), "{what}");
                 assert_eq!(body.face_count(), 14, "{what}");
                 let v = volume(&s, "Wall");
                 run(&mut s, "edit.undo", json!({}));
@@ -18405,7 +18405,7 @@ mod tests {
             let st = s.world_state().unwrap();
             let body = &st.body("Wall").unwrap().body;
             assert!(!body.is_surface(), "thickness {t}");
-            assert!(matches!(solidcraft_kernel::validity(body).smlib, Some(solidcraft_kernel::SmlibCheck::Valid)), "thickness {t}");
+            assert!(body.validity().is_empty(), "thickness {t}");
             assert_eq!(body.face_count(), faces, "thickness {t}");
             let v = volume(s, "Wall");
             run(s, "edit.undo", json!({}));
