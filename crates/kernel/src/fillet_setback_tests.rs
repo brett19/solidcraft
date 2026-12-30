@@ -150,7 +150,7 @@ fn a_setback_too_short_for_the_fill_is_refused_naming_the_one_that_builds() {
 fn a_corner_no_setback_builds_is_named_with_the_cause() {
     let b = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 3.55)).unwrap();
     let edges = [Vec3::new(20.0, 30.0, 3.55), Vec3::new(40.0, 15.0, 3.55), Vec3::new(40.0, 30.0, 1.775)];
-    let why = match fillet_setback(&b, &edges, 3.0, &[(Vec3::new(40.0, 30.0, 3.55), 3.5)]) {
+    let why = match fillet_setback(&b, &edges, 3.0, &[(Vec3::new(40.0, 30.0, 3.55), 3.5)]).map_err(|e| e.into_parts().0) {
         Err(KernelError::TooLarge(why)) => why,
         other => panic!("{:?}", other.map(|b| b.face_count())),
     };
@@ -171,7 +171,7 @@ fn a_corner_whose_rounds_are_cut_before_a_patch_builds_names_that_reach() {
     let b = boolean(&block, &cylinder(Vec3::new(40.0, 40.0, -2.0), Vec3::Z, 20.0, 24.0).unwrap(), BoolOp::Cut).unwrap().unwrap();
     let d = 200f64.sqrt();
     let edges = [Vec3::new(16.5, 40.0, 20.0), Vec3::new(20.0, 40.0, 10.0), Vec3::new(40.0 - d, 40.0 - d, 20.0), Vec3::new(13.0, 20.0, 20.0)];
-    let why = match fillet_setback(&b, &edges, 2.0, &[(Vec3::new(20.0, 40.0, 20.0), 4.0)]) {
+    let why = match fillet_setback(&b, &edges, 2.0, &[(Vec3::new(20.0, 40.0, 20.0), 4.0)]).map_err(|e| e.into_parts().0) {
         Err(KernelError::TooLarge(why)) => why,
         other => panic!("{:?}", other.map(|b| b.face_count())),
     };

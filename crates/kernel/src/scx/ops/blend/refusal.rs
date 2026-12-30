@@ -295,10 +295,16 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
         // What stands on the material the blend takes (scx PF8065), and a peg or a rib that stands out of
         // a cut the blend reaches (scx PF12377).
         InsertError::Kept { cause: scx_blend::KeepError::SupportTaken { .. }, .. }
-        | InsertError::WholeRim { cause: scx_blend::KeepError::SupportTaken { .. }, .. } => Refusal::Refused(format!(
-            "the {what} takes away all the material another part of the body stands on, which would leave that part loose: use a smaller {word}, or pick fewer edges ({})",
-            e.name()
-        )),
+        | InsertError::WholeRim { cause: scx_blend::KeepError::SupportTaken { .. }, .. } => {
+            let why = format!(
+                "the {what} would take away all the material under the boss that stands beside the edge; use a smaller {word}, or add the boss after the {what}"
+            );
+            if what.contains("chamfer") {
+                Refusal::Refused(why)
+            } else {
+                too_large(format!("the {what} is larger than the faces beside its edges allow: {why}"), None)
+            }
+        }
         InsertError::Kept { cause: scx_blend::KeepError::StandsInCut { .. }, .. } => Refusal::Refused(format!(
             "the {what} reaches a part that stands out of a cut beside the edge: use a smaller {word}, or make the {what} before that part ({})",
             e.name()

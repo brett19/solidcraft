@@ -444,7 +444,8 @@ pub(crate) fn edge_near(body: &Body, p: Vec3) -> Option<usize> {
     let edges = &held.ids().edges;
     let mut budget = crate::scx::budget();
     let stop = crate::scx::call_stop();
-    let near = scx_bodyq::closest_to_point(held.brep(), &[], edges, xp(p), &mut budget, &stop).ok()??;
+    let near = scx_bodyq::closest_to_point(held.brep(), &[], edges, xp(p), &mut budget, &stop);
+    let near = budget.answer(near)??;
     let Entity::Edge(e) = near.member else { return None };
     (near.distance.mm() <= body.size() * 0.05 + 1e-6).then(|| held.ids().edge_index(e)).flatten()
 }
@@ -461,7 +462,10 @@ pub(crate) fn rim_for_seam(body: &Body, e: usize, p: Vec3) -> usize {
     let Some(&picked) = all.get(e).filter(|id| seam(**id)) else { return e };
     let mut budget = crate::scx::budget();
     let stop = crate::scx::call_stop();
-    let mut nearest = |edges: &[EdgeId]| scx_bodyq::closest_to_point(brep, &[], edges, xp(p), &mut budget, &stop).ok().flatten();
+    let mut nearest = |edges: &[EdgeId]| {
+        let near = scx_bodyq::closest_to_point(brep, &[], edges, xp(p), &mut budget, &stop);
+        budget.answer(near).flatten()
+    };
     let Some(here) = nearest(&[picked]) else { return e };
     let others: Vec<EdgeId> = all.iter().copied().filter(|&id| !seam(id)).collect();
     // As near: within a billionth of the body's size.

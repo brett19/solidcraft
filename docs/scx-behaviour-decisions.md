@@ -2378,8 +2378,9 @@ Each entry says:
 ### 275. A STEP length or angle unit whose factor is a complex instance is read at its real size
 - **The case:** a STEP file states the inch through a conversion factor that is itself written as a complex instance ([#33773](https://github.com/tangency-labs/solidcraft/issues/33773)). Such an inch was read as 1 mm.
 - **Now:** as on main: an import made from now on reads the real size, and the import saves that it does (`complex_unit_factors`). A design saved before keeps the size it was read with, also where a later step scales the part.
-- **Decided:** SolidCraft main, 2026-12-30.
-- **Tests:** kernel `an_inch_written_as_a_complex_instance_reads_as_an_inch`.
+- **Designs from the prereleases on scx:** they read such an inch at its real size all along. One saved before decision 177 (its kernel stamp names scx, and its list of changes lacks `import-main-shapes-only`) keeps that. Later ones mark their own imports. A design that SolidCraft made is read as SolidCraft read it, also where a later prerelease saved it; up to round 56 such a part came out 25.4 times too large each way.
+- **Decided:** SolidCraft main, 2026-12-30; the prereleases' designs, the port coordinator, 2026-12-30.
+- **Tests:** kernel `an_inch_written_as_a_complex_instance_reads_as_an_inch`; doc `imports_an_early_build_on_scx_saved_keep_their_size`; engine `a_0_73_0_design_with_an_inch_part_scaled_by_hand_keeps_its_size`, `update_links_leaves_both_shapes_of_a_0_75_0_inch_part_while_its_file_is_the_same`.
 
 ### 276. A loft saved with an older rule is built by that rule again
 - **The case:** main changed how a loft is built four times and marks the lofts it changed: the spacing of the sections (#33625), the fit along three or more rails (#36339), the ends between two circles (#38055) and which of two equal halves is cut (#38790). scx had one rule for each, so such a loft came out in another shape and its saved body was put in front of it (decision 115).

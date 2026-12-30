@@ -41,4 +41,24 @@ mod tests {
         let again = crate::format::read(&opened.to_json()).unwrap();
         assert_eq!(again.features, opened.features);
     }
+
+    /// The builds on scx read such a unit at its real size before SolidCraft did. A design one of them
+    /// saved before it marked its imports (`import-main-shapes-only`) keeps that; one a later build
+    /// saved says by its marks which imports are its own, and SolidCraft's designs read as they did.
+    #[test]
+    fn imports_an_early_build_on_scx_saved_keep_their_size() {
+        let mut file: serde_json::Value = serde_json::from_str(&crate::Document::new("A").to_json()).unwrap();
+        file["features"] = json!([{
+            "id": 1, "name": "Import1", "suppressed": false, "type": "import", "file": "block.step",
+            "step": "ISO-10303-21;\nEND-ISO-10303-21;", "param_names": []
+        }]);
+        let early = json!(["chamfer-one-plane"]);
+        let later = json!(["chamfer-one-plane", "import-main-shapes-only"]);
+        for (kernel, applied, want) in [("scx", &early, true), ("scx", &later, false), ("solidcore", &json!([]), false)] {
+            file["kernel"] = json!({"route": {"*": kernel}});
+            file["format_pending"] = applied.clone();
+            let opened = crate::format::read(&file.to_string()).unwrap();
+            assert_eq!(opened.features[0].complex_unit_factors, want, "{kernel} {applied}");
+        }
+    }
 }

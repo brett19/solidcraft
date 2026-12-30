@@ -32,8 +32,10 @@ fn v3(p: scx_num::vector3d::Point3) -> Vec3 {
 /// Whether `curve` over `ts` strays from the chord between its two points by more than `limit`.
 fn strays(curve: &scx_nurbs::NurbsCurve<3>, ts: [f64; 2], chord: [Vec3; 2], limit: f64) -> bool {
     // The knots the stretch runs over, its two ends included: its pieces are between them.
+    // A knot as near an end as rounding puts it is that end.
+    let near = (ts[1] - ts[0]) * 1e-9;
     let mut knots = vec![ts[0]];
-    knots.extend(curve.knots().iter().filter(|k| **k > ts[0] && **k < ts[1]));
+    knots.extend(curve.knots().iter().filter(|k| **k > ts[0] + near && **k < ts[1] - near));
     knots.push(ts[1]);
     knots.dedup();
     if knots.len() == 2 && curve.degree() <= 3 {
