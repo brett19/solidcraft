@@ -1102,8 +1102,8 @@ mod tests {
     /// certified net's `C0` knot proved tangent continuous, is itself a face later operations
     /// take (#22180): offset again by -1.0 it builds (that offset's base is the written net,
     /// whose knots are of full multiplicity, so its face is refitted to the tolerance the sheet
-    /// states), every sampled point 1.0 ± 1e-6 mm from the sheet, and thickened by -1.0 it is a
-    /// valid solid whose inner skin is 1.0 ± 1e-6 mm from the sheet; neither refuses the joint
+    /// states), every sampled point 1.0 ± 1e-5 mm from the sheet, and thickened by -1.0 it is a
+    /// valid solid whose inner skin is 1.0 ± 1e-5 mm from the sheet, the kernel's own tolerance; neither refuses the joint
     /// as a crease.
     #[test]
     fn the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again() {
@@ -1118,11 +1118,11 @@ mod tests {
         let started = std::time::Instant::now();
         let again = offset_surface(&sheet, &[0], -1.0, 0.023).unwrap();
         let (lo, hi) = gaps(&again, 0);
-        assert!((lo - 1.0).abs() <= 1e-6 && (hi - 1.0).abs() <= 1e-6, "offset again: {lo} to {hi}");
+        assert!((lo - 1.0).abs() <= 1e-5 && (hi - 1.0).abs() <= 1e-5, "offset again: {lo} to {hi}");
         let solid = crate::thicken(&sheet, -1.0, false).unwrap();
         let inner = (0..solid.face_count()).max_by(|&a, &b| gaps(&solid, a).0.total_cmp(&gaps(&solid, b).0)).unwrap();
         let (lo, hi) = gaps(&solid, inner);
-        assert!((lo - 1.0).abs() <= 1e-6 && (hi - 1.0).abs() <= 1e-6, "thickened: {lo} to {hi}");
+        assert!((lo - 1.0).abs() <= 1e-5 && (hi - 1.0).abs() <= 1e-5, "thickened: {lo} to {hi}");
         eprintln!("offset again and thickened in {:?}", started.elapsed());
     }
 

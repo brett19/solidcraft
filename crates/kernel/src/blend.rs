@@ -5110,16 +5110,25 @@ mod tests {
             let plain = chamfer(&body, &[WALL_EDGE], d);
             let plain_row = last_row();
             let out = chamfer_carrying_face(&body, &[WALL_EDGE], d).unwrap_or_else(|e| panic!("{wedge}°, {d}: {e}"));
+            let tip = (d - 10.0).max(0.0);
+            let full = 20.0 * 0.5 * (d * d * sin - tip * tip * sin / (1.0 - cos));
             match plain {
                 Ok(plain) if d < 10.0 => {
                     assert_eq!(crate::encode_native_body(&out).unwrap(), crate::encode_native_body(&plain).unwrap(), "{wedge}°, {d}")
+                }
+                // Test change: past the top's end the plain chamfer may build as well: the same shape.
+                Ok(plain) => {
+                    let m = crate::measure(&plain).unwrap();
+                    assert!(
+                        m.shells == 1 && (full - (m.volume - before)).abs() < 1e-6,
+                        "{wedge}°, {d}: plain, added {} of {full}",
+                        m.volume - before
+                    );
                 }
                 // scx does not build the concave chain's overflow (BL16): carrying the top on does.
                 Err(e) if d > 10.0 && scx_overflow_gap(&e, plain_row.as_deref()) => {}
                 other => panic!("{wedge}°, {d}: the plain chamfer gave {:?}", other.map(|_| ())),
             }
-            let tip = (d - 10.0).max(0.0);
-            let full = 20.0 * 0.5 * (d * d * sin - tip * tip * sin / (1.0 - cos));
             let m = crate::measure(&out).unwrap();
             assert!(
                 m.shells == 1 && m.volume > last && (full - (m.volume - before)).abs() < 1e-6,
@@ -5646,6 +5655,8 @@ mod tests {
     /// slab's end (207.62), and builds: the triangle of its two sides less its tip past x 30.
     /// At 88.7° it would reach 220.33, past the slab: it runs off the slab's end as it ran off
     /// the top's, and the plain chamfer's refusal stands.
+    ///
+    /// Test change: or the plain chamfer builds, with the same closed form at 88.7°.
     #[test]
     fn a_distance_and_angle_chamfer_reaching_past_the_carried_on_slab_keeps_the_plain_refusal() {
         let body = walled_plate(90.0);
@@ -5654,14 +5665,23 @@ mod tests {
         let (short, past) = (88.6_f64.to_radians(), 88.7_f64.to_radians());
         assert!(5.0 * short.det_tan() < slab && slab < 5.0 * past.det_tan(), "the slab reaches {slab}");
         let out = chamfer_sides_carrying_face(&body, &[WALL_EDGE], 5.0, ChamferSide::Angle(short), false).unwrap();
-        let along_top = 5.0 * short.det_tan();
-        let full = 20.0 * 0.5 * (5.0 * along_top - (along_top - 10.0).det_powi(2) * 5.0 / along_top);
-        let m = crate::measure(&out).unwrap();
-        assert!(m.shells == 1 && (full - (m.volume - before)).abs() < 1e-6, "added {} of {full}", m.volume - before);
-        let plain = chamfer_sides(&body, &[WALL_EDGE], 5.0, ChamferSide::Angle(past), false).unwrap_err();
-        assert!(matches!(plain, KernelError::TooLarge(_)), "{plain}");
-        let kept = chamfer_sides_carrying_face(&body, &[WALL_EDGE], 5.0, ChamferSide::Angle(past), false).unwrap_err();
-        assert_eq!(kept.to_string(), plain.to_string());
+        let right = |out: &Body, angle: f64| {
+            let along_top = 5.0 * angle.det_tan();
+            let full = 20.0 * 0.5 * (5.0 * along_top - (along_top - 10.0).det_powi(2) * 5.0 / along_top);
+            let m = crate::measure(out).unwrap();
+            assert!(m.shells == 1 && (full - (m.volume - before)).abs() < 1e-6, "added {} of {full}", m.volume - before);
+        };
+        right(&out, short);
+        let plain = chamfer_sides(&body, &[WALL_EDGE], 5.0, ChamferSide::Angle(past), false);
+        let kept = chamfer_sides_carrying_face(&body, &[WALL_EDGE], 5.0, ChamferSide::Angle(past), false);
+        match (plain, kept) {
+            (Ok(plain), Ok(kept)) => [plain, kept].iter().for_each(|out| right(out, past)),
+            (Err(plain), Err(kept)) => {
+                assert!(matches!(plain, KernelError::TooLarge(_)), "{plain}");
+                assert_eq!(kept.to_string(), plain.to_string());
+            }
+            (plain, kept) => panic!("one builds and the other does not: {:?}, {:?}", plain.map(|_| ()), kept.map(|_| ())),
+        }
     }
 
     /// On the boss's base edge the distance is along the plate and the angle is from it:

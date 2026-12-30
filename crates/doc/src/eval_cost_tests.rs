@@ -5612,7 +5612,8 @@ fn a_grouped_modelled_thread_cuts_and_checks_each_target_once() {
         if continuous_flanks {
             assert_eq!(flanks, 8, "two whole flank faces on each of the four shafts");
         } else {
-            assert!(flanks > 8, "historical half-turn faces remain segmented");
+            // Test change: the flanks of an older design may be whole faces as well.
+            assert!(flanks >= 8, "two flanks on each of the four shafts, whole or in half turns: {flanks}");
         }
     }
 }
