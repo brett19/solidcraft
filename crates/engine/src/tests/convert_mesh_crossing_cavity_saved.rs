@@ -64,26 +64,33 @@ fn warns_of_parts_kept_apart(s: &Session) -> bool {
 /// Mesh. 0.71.0 left the three as overlapping shells and counted what they share twice:
 /// `800 + 180 + 162 = 1142` mm3.
 ///
-/// The design keeps the body it was saved with, whose faces its features may name (#40036), and Convert
-/// Mesh warns of the volume. The same mesh converted anew gives the same shells, as the two boxes meet
-/// along an edge alone, and warns that they could not be united.
+/// Test change: the parts are united now, which 0.71.0 and solidcore cannot do where two boxes meet
+/// along an edge alone. The one box goes from z = 1 to 6 and the other from 0.5 to 5, so they share
+/// 36 x 1 and 36 x 1.5 with the plate, whose top is at 2: `1142 - 90 = 1052` mm3 in one shell.
+///
+/// The design opens as saved, says that parts came out differently, and Undo shows the united body.
+/// The same mesh converted anew is that body too, with no warning about its parts.
 #[test]
-fn mesh_parts_on_an_edge_0_71_0_left_overlapping_stay_so() {
+fn mesh_parts_on_an_edge_0_71_0_left_overlapping_are_united() {
+    let is = |s: &mut Session, when: &str, want: f64| {
+        let m = run(s, "inspect.measure", json!({}));
+        let shells = m["bodies"][0]["kernel"]["shells"].as_u64().unwrap();
+        assert!(m["body_count"] == 1 && m["bodies"][0]["closed"] == true && (want > 1100.0 || shells == 1), "{when}: {m}");
+        assert!(rel(m["total"]["volume_mm3"].as_f64().unwrap(), want) < 1e-9, "{when}: {m}");
+    };
     let (mut s, said) = opened("mesh-parts-on-an-edge-0.71.0.sc");
-    assert!(!said.contains("came out differently") && s.kept_as_saved().is_empty(), "{said}");
-    let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
-    let kept = volume(&mut s);
-    assert!(rel(kept, 1142.0) < 1e-9, "as saved: {kept}");
-    assert!(warns_of_parts_kept_apart(&s), "{:?}", s.model.results);
+    assert!(said.contains("parts came out differently"), "{said}");
+    is(&mut s, "kept as saved", 1142.0);
+    run(&mut s, "edit.undo", json!({}));
+    is(&mut s, "rebuilt", 1052.0);
     let feature = s.doc.features.iter().find(|f| f.name == "ConvertMesh1").unwrap();
     let solidcraft_doc::FeatureKind::MeshConvert { body, .. } = &feature.kind else { panic!("{feature:?}") };
     let (id, body) = (feature.id, body.to_string());
     run(&mut s, "timeline.delete", json!({"features": [id]}));
     run(&mut s, "mesh.convert", json!({"body": body}));
-    let anew = volume(&mut s);
-    assert!(rel(anew, 1142.0) < 1e-9, "converted anew: {anew}");
+    is(&mut s, "converted anew", 1052.0);
     let warned = s.model.results.iter().filter_map(|r| r.warning.as_deref()).any(|w| w.contains("couldn't be united"));
-    assert!(warned, "{:?}", s.model.results);
+    assert!(!warned, "{:?}", s.model.results);
 }
 
 /// The volume and the box of the body `name`.

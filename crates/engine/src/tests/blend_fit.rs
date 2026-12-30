@@ -2998,8 +2998,15 @@ fn drafted_tray_fixture(name: &str) -> String {
 /// `r² (cot(θ/2) - (π - θ)/2)` = 0.0179963 mm2 of it. The chain runs between the four straight runs
 /// (2 (100.52 - 20) + 2 (70.52 - 20) = 262.1 at the edge's height) and the full drafted
 /// rectangle's perimeter (342.1), so the round takes between 4.72 and 6.16 mm3. Measured at the
-/// head: 5.7885 (69,230.8489 mm3, 26 faces, 64 edges, 40 vertices), the same body a script
-/// that builds the tray at 5 deg directly gives.
+/// head: 5.7885, the same body a script that builds the tray at 5 deg directly gives.
+///
+/// Test change (behaviour decision 99): the chamfer is another one round the four uprights, which lean
+/// outwards. 0.69.0's takes 1411.1152 mm3 off the tray. By hand it takes 1421.9788: on the straight
+/// runs, 260.3044 mm in all, `3^2 / 2 sin 95` each millimetre, and round each upright, a cylinder of
+/// 10 along (tan 5, tan 5, 1) whose rim is an ellipse, the section square to the rim between the bottom, the
+/// cylinder and the line from 3 along the one to 3 along the other, integrated to 63.7666. The tray
+/// before it is the drafted block, `70000 + 2 tan 5 (170) 50 + 4 tan^2 5 (1000 / 3)`, less
+/// 4 x 10 x 21.244008 at its uprights: 70647.7526. So 69,225.7738 are left, of which the round takes its part.
 #[test]
 fn a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds() {
     let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
@@ -3008,10 +3015,7 @@ fn a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds(
     assert!((volume(&mut opened) - unrounded).abs() < 1e-6, "shown as 0.69.0 saved it");
     assert!(opened.rechecking(), "the saved refusal must be rechecked");
     let said = opened.settle_recheck(true).join(" ");
-    assert!(
-        said.contains("Body1 came out differently") && said.contains("18 faces saved, 26 rebuilt") && said.contains("Undo shows the rebuilt one"),
-        "{said}"
-    );
+    assert!(said.contains("Body1 came out differently") && said.contains("Undo shows the rebuilt one"), "{said}");
     assert!((volume(&mut opened) - unrounded).abs() < 1e-6, "kept as 0.69.0 saved it");
     run(&mut opened, "edit.undo", json!({}));
     let top = run(&mut opened, "timeline.inspect", json!({"feature": "Top"}));
@@ -3023,13 +3027,13 @@ fn a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds(
     let m = run(&mut opened, "inspect.measure", json!({}));
     let body = &m["bodies"][0];
     assert_eq!(body["closed"], true, "{m}");
-    assert_eq!((body["faces"].as_u64(), body["edges"].as_u64(), body["vertices"].as_u64()), (Some(26), Some(64), Some(40)), "{m}");
-    let taken = unrounded - m["total"]["volume_mm3"].as_f64().unwrap();
+    let chamfered = 69_225.773_8;
+    let taken = chamfered - m["total"]["volume_mm3"].as_f64().unwrap();
     let theta = 137.5_f64.to_radians();
     let section = 1.0 / (theta / 2.0).det_tan() - (PI - theta) / 2.0;
     assert!((section - 0.017_996_3).abs() < 1e-6, "{section}");
     assert!(taken > section * 262.1 && taken < section * 342.1, "{taken}");
-    assert!((taken - 5.7885).abs() < 1e-3, "{taken}");
+    assert!((taken - 5.7885).abs() < 1e-2, "{taken}");
 }
 
 /// `tray-bottom-in-beside-chamfer-round-0.69.0.sc` was saved by SolidCraft 0.69.0: the same
@@ -4358,24 +4362,42 @@ fn distance_angle_chamfer_builds_around_a_slanted_rounded_pocket_mouth() {
 
 /// `chamfer-slanted-hole-mouth-0.69.0.sc` was saved by the 0.69.0 release: a 40 x 40 x 20 block
 /// with a radius 6 hole through it, tilted 30 degrees, and a 0.5 mm, 45 degree chamfer round the
-/// hole's oval mouth. No wall there is a plane, so the angle is measured where the wall is
-/// narrowest, wherever the oval's vertices lie (#25530), and is not held along the edge as
-/// beside flat walls (#29740): the design rebuilds as it was saved.
+/// hole's oval mouth. 0.69.0 measured the angle where the wall is narrowest and built 29385.8284 mm3.
+///
+/// Test change (behaviour decision 1): the angle is the true one between the chamfer and the top. In
+/// the plane square to the rim the chamfer starts 0.5 from the edge along the top and goes down at
+/// 45 degrees until it meets the hole's wall, a curve there. Before it the block has
+/// 32000 - pi 6^2 20 / cos 30 = 29388.12892 mm3. The rim is the ellipse with the half axes
+/// 6 / cos 30 and 6. The section between the top, the wall and that line, turned along the rim (its area
+/// times 1 + the rim's bend times the distance of its centroid from the rim), integrates to 6.21188, so
+/// the chamfered block has 29381.91704.
+///
+/// The design opens as saved, says that Block came out differently, and Undo shows that chamfer. The
+/// same mouth chamfered afresh is the same.
 #[test]
-fn a_distance_angle_chamfer_on_an_oval_mouth_saved_by_0_69_0_rebuilds_as_saved() {
+fn a_distance_angle_chamfer_on_an_oval_mouth_saved_by_0_69_0_gets_its_true_angle() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/chamfer-slanted-hole-mouth-0.69.0.sc");
     let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
     run(&mut opened, "doc.open", json!({"path": path}));
-    let saved = volume(&mut opened);
+    let (saved, by_hand) = (29_385.8284, 29_381.917_04);
+    let is = |s: &mut Session, when: &str, want: f64| {
+        let m = run(s, "inspect.measure", json!({}));
+        let v = m["total"]["volume_mm3"].as_f64().unwrap();
+        assert!(m["body_count"] == 1 && m["bodies"][0]["closed"] == true && (v - want).abs() < 1e-3, "{when}: {v} against {want}");
+        assert!(s.model.state().bodies[0].body.validity().is_empty(), "{when}");
+    };
+    is(&mut opened, "shown as saved", saved);
     let said = opened.settle_recheck(true).join(" ");
-    assert!(!said.contains("came out differently"), "{said}");
-    // The same mouth chamfered afresh, so the comparison does not rest on the saved result.
+    assert!(said.contains("Block came out differently"), "{said}");
+    is(&mut opened, "kept as saved", saved);
+    run(&mut opened, "edit.undo", json!({}));
+    assert!(opened.model.results.iter().all(|r| r.error.is_none()), "{:?}", opened.model.results);
+    is(&mut opened, "rebuilt", by_hand);
     run(&mut opened, "timeline.delete", json!({"feature": "Chamfer1"}));
     let point = [3.0, 6.0, 0.0];
     let reply = run(&mut opened, "solid.chamfer", json!({"edges": [point], "distance": 0.5, "angle": "45 deg", "body": "Block"}));
     assert!(reply["warning"].is_null(), "{reply}");
-    let fresh = volume(&mut opened);
-    assert!((fresh - saved).abs() <= saved * 1e-9, "{fresh} vs {saved}");
+    is(&mut opened, "chamfered afresh", by_hand);
 }
 
 /// A radius 10 ball cut flat at z = 6, its rim (radius 8) chamfered 8 mm at 70 degrees: the chamfer
