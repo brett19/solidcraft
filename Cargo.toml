@@ -112,8 +112,8 @@ solidcraft-bookmarks = { path = "crates/bookmarks" }
 cad-values = { path = "solidcore/crates/cad-values" }
 # Main's `sin`, `cos` and `hypot`, to list sketch regions of one size in its order (decision 258).
 libm = "0.2.16"
-# scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
-# Not pinned: the prototype tracks scx main.
+# The scx kernel (tangency-labs/scx), a checkout beside this one at ../scx, at the commit the newest
+# prerelease names (docs/scx-prototype.md).
 scx-num = { path = "../scx/crates/scx-num" }
 scx-algo = { path = "../scx/crates/scx-algo" }
 scx-cadir = { path = "../scx/crates/scx-cadir" }
