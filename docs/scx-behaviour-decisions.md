@@ -2045,10 +2045,10 @@ these ends only, where Run on was refused.
 - **Now:** where the piece is proved to share no material with any saved body, it is shown beside the kept one, and the message gives its name and volume and says that it was not in the design when it was saved.
 - **The proof:** the kernel's interference test. Where it can't tell (the body 0.71.0 saved has two faces that cross near a rim), the intersection of the two is worked out: it must be empty either way round, and no point may lie inside both. A piece for which that fails is left out.
 - **Left out, and said by name:** a piece that may share material with a saved body without lying wholly in it, since the material would be there twice; and a new body that the rebuild gave the name of a saved one. The message says that it may overlap, and that Undo or Use Rebuilt Body shows it. A copy that a later step makes of such a piece is left out too, even where it lies clear of every saved body; the message gives as the reason that it is made from a part of a kept body.
-- **Nothing is said** of a piece that lies wholly in a body kept as saved, or would had the later Moves of that body moved it too: its material is there. For a moved one that is proved by volume (the two share all of the piece's); where the proof fails, the piece is named.
+- **Nothing is said** of a piece that lies wholly in a body kept as saved, or would had the later Moves of that body moved it too: its material is there. For a moved one that is proved by volume (the two share all of the piece's); where the proof fails, the piece is named. After a join a piece no longer records what it was split off. Then the saved body must also add up: its volume is that of the piece and of the body rebuilt under its name, and those two share nothing.
 - **Unchanged:** a new body of the same step as a saved one is left out and said (decision 208). A saved body that the rebuild lacks is kept, and said to be no longer built.
 - **Decided:** the port coordinator, 2026-12-29, after a report by SolidCraft's maintainers.
-- **Tests:** engine `an_intersection_0_71_0_saved_with_a_lost_piece_is_shown_as_saved_and_reported`, `pieces_only_the_rebuild_has_are_shown_and_named_beside_a_kept_body`, `pieces_of_a_body_saved_whole_are_not_shown_beside_it_and_saved_pieces_are_kept`, `copies_of_the_pieces_of_a_board_kept_whole_are_left_out_by_name`, `a_gap_0_74_0_lost_and_a_later_cut_frees_is_shown_beside_the_kept_plate`, `a_rebuild_with_one_body_more_leaves_no_saved_body_in_twice`.
+- **Tests:** engine `an_intersection_0_71_0_saved_with_a_lost_piece_is_shown_as_saved_and_reported`, `pieces_only_the_rebuild_has_are_shown_and_named_beside_a_kept_body`, `pieces_of_a_body_saved_whole_are_not_shown_beside_it_and_saved_pieces_are_kept`, `copies_of_the_pieces_of_a_board_kept_whole_are_left_out_by_name`, `a_gap_0_74_0_lost_and_a_later_cut_frees_is_shown_beside_the_kept_plate`, `a_rebuild_with_one_body_more_leaves_no_saved_body_in_twice`, `a_design_saved_before_a_notch_tip_parted_its_block_opens_without_a_piece_beside_it`.
 
 ### 248. A tilted face that goes below its plate cuts in or stops there, as the step says
 - **What it is about:** Transform Face (Move Face) turns the top of a block that stands on a plate, so far that part of the top would lie below the plate.
@@ -2107,3 +2107,15 @@ these ends only, where Run on was refused.
 - **Seen in:** 4 of the 1045 designs in the repository. Only the one above came out in another shape.
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** doc `a_number_inside_a_walls_name_gives_way_to_the_saved_point`, `a_round_saved_under_another_walls_number_is_on_the_edge_it_was_picked_on`, `numbers_inside_a_blends_name_are_told_from_what_it_is_named_after`; engine `a_round_on_a_thickened_lofts_rim_saved_by_0_69_0_rebuilds`.
+
+### 255. A spline wall goes on past its end by its own curve, and an end moved in cuts a crest of the wall off
+- **What it is about:** a part whose wall is a spline that leans or rises past the part's flat end, and Offset Face on the wall or Transform Face (Move Face) on the end.
+- **SolidCraft's main:** the wall goes on straight past the spline's end. An end moved in so far that it would cut a crest of the wall off is refused.
+- **Now** (scx's rules, D201 for the second):
+  - The wall goes on by its own curve. The lip or crest beside the moved wall stays, as in main.
+  - The end cuts the wall where its new plane meets it, and what stood past that plane is gone.
+- **Example:** a part turn of 219.17° whose wall leans over the end by 0.22 mm, the wall moved out by 0.3: 2890.298 mm³, in main 2890.807. A part whose wall dips by 0.016 mm beside the end and rises to a crest 1.27 mm past it, the end moved in by 0.05: 5205.408 mm³ without the crest, 5370.842 before.
+- **Not yet:** a message that the crest was cut off (scx PF12327).
+- **Existing designs:** the same rule; the port has built them so since scx 0.3.0 at the latest. A design saved by SolidCraft that differs is reported as come out differently.
+- **Decided:** scx, 2026-12-30.
+- **Tests:** engine `a_spline_wall_the_end_meets_twice_keeps_its_lip` (still red for two moves of the end that scx refuses because the result doesn't close).
