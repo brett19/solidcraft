@@ -19,8 +19,12 @@ fn extruded(lines: serde_json::Value, extrude: serde_json::Value) -> [(&'static 
 /// Three variable rounds that built before a rim's stations could be taken past its nearer end
 /// (#29650), and were refused where every station was: a cone's and a cylinder's rim, each cut open
 /// by a slanted wedge, whose rounds run on into the gap, and a wavy spline wall, whose ends are
-/// 42 mm apart. Each volume is the one 0.69.0 and 0.70.0 build, between the constant rounds of the
-/// least and the greatest radius.
+/// 42 mm apart. Each volume lies between the constant rounds of the least and the greatest radius.
+///
+/// Test change: it pinned what 0.69.0 and 0.70.0 build, 3271.749368 and 23178.386290 for the first two.
+/// The balls rolling along the rim, their radius following its law in the rim's length, integrated over
+/// the top out to the wedge's walls, leave 3271.758190 and 23178.386734 (#45195); the same sum gives the
+/// constant rounds to 11 digits. The wall's volume is still theirs.
 #[test]
 fn a_variable_round_that_runs_on_past_its_edges_end_still_builds() {
     let cone = [("solid.cone", json!({"radius": 12.8, "top_radius": 8, "height": 10, "base": [0, 0, 0], "operation": "new", "body_name": "P"}))]
@@ -58,12 +62,12 @@ fn a_variable_round_that_runs_on_past_its_edges_end_still_builds() {
     ];
     let on_wall = [1018.0, -702.9976847153182, 10.0];
     let cases = [
-        ("cone", cone, json!({"edges": [on_cone], "type": "variable", "radius": 2, "radius2": 3, "start": on_cone}), 3271.749368274912, [2.0, 3.0]),
+        ("cone", cone, json!({"edges": [on_cone], "type": "variable", "radius": 2, "radius2": 3, "start": on_cone}), 3_271.758_189_738, [2.0, 3.0]),
         (
             "cylinder",
             cylinder,
             json!({"edges": [on_cylinder], "type": "spline", "radius": 0.1, "radii": [0.18, 0.12, 0.1], "knots": [0, 0, 0, 0.5, 1, 1, 1], "start": on_cylinder}),
-            23178.386290137092,
+            23_178.386_734_422,
             [0.1, 0.18],
         ),
         (
@@ -147,7 +151,7 @@ fn a_variable_round_of_a_cut_rim_is_whole_without_proofs_too() {
             }
             run(&mut s, "solid.fillet", json!({"edges": [at], "type": "variable", "radius": 2.112, "radius2": 3.943, "start": at}));
             let v = volume(&mut s);
-            assert!((v - 5618.187_846).abs() < 1e-3, "certified {certified}: {v}");
+            assert!((v - 5_618.187_846).abs() < 1e-3, "certified {certified}: {v}");
             assert!(s.model.results.iter().all(|r| r.warning.is_none()), "certified {certified}: {:?}", s.model.results);
         }
     });
