@@ -27,6 +27,22 @@ fn model_format(records: &Value) -> String {
     format!("{version}{walls}{distances}")
 }
 
+/// The last number of a form this build reads ([`model_format`]), and the first.
+const READ_FORMS: std::ops::RangeInclusive<u32> = 10..=11;
+const FORM_MARKS: [&str; 3] = ["rib-draft", "rib-new-body", "own-distances"];
+
+/// Whether `format` names a form of the model cache that came after this build: a later number, a
+/// mark this build doesn't write, or another word altogether. An earlier number is no later form.
+pub(super) fn is_later_format(format: &str) -> bool {
+    let Some(rest) = format.strip_prefix("solidcraft-model-cache/") else { return true };
+    let mut parts = rest.split('+');
+    match parts.next().and_then(|n| n.parse::<u32>().ok()) {
+        Some(n) if n < *READ_FORMS.start() => false,
+        Some(n) if READ_FORMS.contains(&n) => parts.any(|mark| !FORM_MARKS.contains(&mark)),
+        _ => true,
+    }
+}
+
 const PRODUCER: &str = "solidcraft-truck-adapter/4";
 const MANIFEST: &str = "cache/model.json";
 const PAYLOAD: &str = "cache/bodies.bin";
@@ -991,6 +1007,8 @@ fn standing(manifest: &Value, document: &[u8]) -> Option<CacheStanding> {
 pub(super) struct OtherRounds {
     /// `None` where this build wrote the cache.
     rounds: Option<solidcraft_doc::saved_radii::RecordedRounds>,
+    /// The bodies before and after each feature.
+    held: solidcraft_doc::saved_net_corners::RecordedBodies,
     slices: Value,
     bodies: Value,
     payload: Value,
@@ -1003,8 +1021,9 @@ impl OtherRounds {
         if rounds.is_none() {
             return Self::default();
         }
+        let held = manifest.get("model").map(solidcraft_doc::saved_net_corners::bodies_in_records).unwrap_or_default();
         let part = |k: &str| manifest.get(k).cloned().unwrap_or(Value::Null);
-        Self { rounds, slices: part("slices"), bodies: part("bodies"), payload: part("payload") }
+        Self { rounds, held, slices: part("slices"), bodies: part("bodies"), payload: part("payload") }
     }
 
     /// Whether another build wrote the cache.
@@ -1017,9 +1036,19 @@ impl OtherRounds {
     /// round is not all here are returned ([`Document::keep_saved_radii`]).
     pub(super) fn keep<R: Read + Seek>(&self, reader: &mut PackageReader<R>, doc: &mut Document) -> Vec<String> {
         let Some(rounds) = &self.rounds else { return Vec::new() };
+        doc.keep_saved_radii(rounds, &mut self.bodies(reader))
+    }
+
+    /// Give `doc`'s edits of analytic faces the corners those had here ([`Document::keep_edited_corners`]).
+    pub(super) fn keep_corners<R: Read + Seek>(&self, reader: &mut PackageReader<R>, doc: &mut Document) {
+        doc.keep_edited_corners(&self.held, &mut self.bodies(reader));
+    }
+
+    /// Reads a body by its index in the cache, each once.
+    fn bodies<'a, R: Read + Seek>(&'a self, reader: &'a mut PackageReader<R>) -> impl FnMut(usize) -> Option<solidcraft_kernel::Body> + 'a {
         let mut data: Option<Option<Vec<u8>>> = None;
         let mut read = std::collections::BTreeMap::new();
-        let mut body = |i: usize| -> Option<solidcraft_kernel::Body> {
+        move |i: usize| -> Option<solidcraft_kernel::Body> {
             let number = |v: Option<&Value>| v.and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok());
             let slice = number(self.bodies.get(i)?.get(0))?;
             let data = data.get_or_insert_with(|| {
@@ -1034,8 +1063,7 @@ impl OtherRounds {
                     decode_cached_body(data.get(offset..offset.checked_add(length)?)?, true).map(|read| read.body)
                 })
                 .clone()
-        };
-        doc.keep_saved_radii(rounds, &mut body)
+        }
     }
 }
 

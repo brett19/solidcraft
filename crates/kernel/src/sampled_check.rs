@@ -302,7 +302,10 @@ impl SampledCheck {
             | Owed::BesideTangent
             | Owed::RimCornerLeave
             | Owed::RimParting
-            | Owed::OneTouchHeld => Self::FacesTouch,
+            | Owed::OneTouchHeld
+            | Owed::RingRodSide
+            | Owed::RingRodNet
+            | Owed::SetsTouch => Self::FacesTouch,
             Owed::SurfaceCover
             | Owed::CoincidentRange
             | Owed::CoincidentPatches

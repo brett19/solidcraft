@@ -804,7 +804,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                     None => modified_or_created_bodies_owned_by(doc, components, before, after, f.component, true),
                 }
         }
-        FeatureKind::Draft { faces: _, angle: _, neutral, pull: _, tangent: _, body } => {
+        FeatureKind::Draft { faces: _, angle: _, neutral, pull: _, tangent: _, from_pull: _, body } => {
             no_edge_attachments(f)
                 && local_plane(neutral, 0)
                 && face_names_owned_by(doc, components, before, f, f.component)
@@ -1342,6 +1342,8 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         weld_touches: _,
         // Read by an open alone, never an input.
         midsurface_facing_unsaid: _,
+        // Said beside a feature's result, never an input.
+        regions_to_check: _,
         // Read from the evaluation, never an input.
         copied_bodies: _,
         body_name_log: _,
@@ -1433,6 +1435,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         markup_images: _,
         // Bytes of saved shapes this version can't read: nothing is built from them.
         unread_bodies: _,
+        newer_model: _,
         // Display only: where a plugin's canvas is drawn shapes nothing.
         plugin_screens: _,
         // Container provenance is informational and cannot affect geometry.
@@ -1493,6 +1496,37 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         && *visibility == b.visibility
         && *hidden_sketch_copies == b.hidden_sketch_copies
         && *point_clouds == b.point_clouds
+}
+
+/// Whether `now` builds the bodies `then` built, for a model saved with `then`
+/// ([`Document::newer_model_stands`]): every input of [`same_geometry_inputs`] but those that only
+/// name, describe or show the design, and the placements, which it leaves out.
+pub(crate) fn same_built_shapes(now: &Document, then: &Document) -> bool {
+    let mut like = now.clone();
+    like.render = then.render.clone();
+    like.format.clone_from(&then.format);
+    like.format_pending.clone_from(&then.format_pending);
+    like.name.clone_from(&then.name);
+    like.certify_geometry = then.certify_geometry;
+    like.metadata = then.metadata.clone();
+    // Where a linked file is (a save elsewhere writes it anew); its bodies are in its feature.
+    like.links.clone_from(&then.links);
+    like.favorites.clone_from(&then.favorites);
+    like.param_comments.clone_from(&then.param_comments);
+    like.materials.clone_from(&then.materials);
+    like.user_materials.clone_from(&then.user_materials);
+    like.print_faces.clone_from(&then.print_faces);
+    like.appearances = then.appearances.clone();
+    like.identification = then.identification.clone();
+    like.browser_groups.clone_from(&then.browser_groups);
+    like.browser_order.clone_from(&then.browser_order);
+    like.timeline_groups.clone_from(&then.timeline_groups);
+    like.named_views.clone_from(&then.named_views);
+    like.home_view = then.home_view.clone();
+    like.saved_sections.clone_from(&then.saved_sections);
+    like.visibility = then.visibility.clone();
+    like.hidden_sketch_copies = then.hidden_sketch_copies.clone();
+    same_geometry_inputs(&like, then) && now.occurrences == then.occurrences && now.assembly == then.assembly && now.cable_routes == then.cable_routes
 }
 
 /// Compare component fields that geometry evaluation can read; display and metadata fields

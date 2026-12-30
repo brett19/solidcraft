@@ -381,3 +381,68 @@ fn an_opened_round_is_open_or_refused() {
     let over: Vec<_> = [45.0, 60.0, 75.0].iter().flat_map(|turn| [0.4, 1.6, 4.0].map(|out| off_round(12.0, *turn, out))).collect();
     assert!(is_solid(&s, &over).iter().all(|solid| !solid));
 }
+
+/// #42675: where metal is left over the opening, the Shell says so. A pocket with rounded corners, one of its
+/// walls opened, walls outward: the rounds beside it can't be moved out here so that they end flush, and the
+/// walls of 2 mm run on over the opened one. Direction Inside keeps it clear and says nothing.
+#[test]
+fn metal_left_over_an_opening_is_said() {
+    let said = |direction: &str| {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 16}));
+        run(&mut s, "solid.box", json!({"corner": [10, 8, 6], "length": 20, "width": 14, "height": 12, "operation": "cut"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[10, 8, 11], [30, 8, 11], [10, 22, 11], [30, 22, 11]], "radius": 3}));
+        run(&mut s, "solid.shell", json!({"faces": [[20, 8, 11]], "thickness": 2, "direction": direction}));
+        s.model.results.last().unwrap().warning.clone().unwrap_or_default()
+    };
+    let outside = said("outside");
+    assert!(outside.contains("metal stands over the opening near ["), "{outside}");
+    let inside = said("inside");
+    assert!(!inside.contains("over the opening"), "{inside}");
+}
+
+/// A Shell to the outside never leaves metal over its opening without a word: the body is the one worked out by
+/// hand, or the note names the opening. A small part with its round opened, and a plate round a boss with a
+/// round at its foot; main's #42675 builds both.
+#[test]
+fn metal_over_an_opening_is_never_silent() {
+    use std::f64::consts::PI;
+    let check = |mut s: Session, faces: serde_json::Value, t: f64, want: f64, over: [f64; 3]| {
+        run(&mut s, "solid.shell", json!({"faces": faces, "thickness": t, "direction": "outside"}));
+        let m = s.execute("inspect.measure", &json!({})).unwrap();
+        let got = m["total"]["volume_mm3"].as_f64().unwrap();
+        let said = s.model.results.last().unwrap().warning.clone().unwrap_or_default();
+        let exact = (got - want).abs() < 1e-6 * want;
+        assert!(exact || said.contains("metal stands over the opening near ["), "{over:?}: volume {got}, want {want}, said {said:?}");
+        assert!(!(exact && is_solid(&s, &[over])[0]), "{over:?}: the opening is not clear");
+    };
+    let (l, w) = (30.0, 22.5);
+    let (h, r, t) = (12.0, 2.4_f64, 0.6);
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": l, "width": w, "height": h}));
+    run(&mut s, "solid.fillet", json!({"edges": [[l / 2.0, 0, h]], "radius": r}));
+    let near = r * (1.0 - 0.5_f64.sqrt());
+    let section = |o: f64| (w + 2.0 * o) * (h + 2.0 * o) - ((r + o) * (r + o) - PI / 4.0 * r * r);
+    let want = section(t) * (l + 2.0 * t) - section(0.0) * l;
+    // just inside the round's end on the top, over the round
+    check(s, json!([[l / 2.0, near, h - near]]), t, want, [l / 2.0, r - 0.1, h + 0.5 * t]);
+
+    let (plate, top, boss, foot_r, t) = (6.0, 15.0, 5.25, 2.25, 1.5);
+    let joint = boss + foot_r;
+    // the ring under a hollow quarter round of radius `q` that ends level at the joint
+    let foot = |q: f64| PI * (joint * joint - (joint - q) * (joint - q)) * q - PI * PI / 2.0 * q * q * (joint - 4.0 * q / (3.0 * PI));
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": l, "width": w, "height": plate}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"base": [l / 2.0, w / 2.0, plate], "radius": boss, "height": top - plate, "axis": [0, 0, 1], "operation": "join"}),
+    );
+    run(&mut s, "solid.fillet", json!({"edges": [[l / 2.0 + boss, w / 2.0, plate]], "radius": foot_r}));
+    let tray = (l + 2.0 * t) * (w + 2.0 * t) * (plate + t) - l * w * plate;
+    let grown = boss + t;
+    let cap = PI * grown * grown * (top + t - plate) + PI * (joint * joint - grown * grown) * t + foot(foot_r - t);
+    let want = tray + cap - PI * boss * boss * (top - plate) - foot(foot_r);
+    // just past the foot's end, over the plate
+    check(s, json!([[2, 2, plate]]), t, want, [l / 2.0 + joint + 0.1, w / 2.0, plate + 0.5 * t]);
+}

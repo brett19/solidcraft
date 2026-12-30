@@ -16,6 +16,7 @@ pub use placed_mesh::{
 };
 #[path = "placement_reuse.rs"]
 mod placement_reuse;
+pub(crate) use placement_reuse::same_built_shapes;
 #[path = "eval_plane_trim.rs"]
 mod plane_trim;
 
@@ -3980,11 +3981,11 @@ impl UpgradeEvaluation {
     pub(crate) fn upgrading_drawings<T>(
         drawings: Vec<crate::drawing::Drawing>,
         upgrade: impl FnOnce() -> crate::Result<T>,
-    ) -> crate::Result<(UpgradeEvaluation, T, Vec<crate::drawing::Drawing>, Vec<String>)> {
+    ) -> crate::Result<(UpgradeEvaluation, T, Vec<crate::drawing::Drawing>, crate::former_names::ToSay)> {
         UPGRADE_EVALUATION.with(|slot| slot.borrow_mut().take());
         let done = crate::former_names::with_drawings(drawings, upgrade);
         let made = UPGRADE_EVALUATION.with(|slot| slot.borrow_mut().take());
-        done.map(|(told, drawings, warnings)| (UpgradeEvaluation(Arc::new(std::sync::Mutex::new(made))), told, drawings, warnings))
+        done.map(|(told, drawings, to_say)| (UpgradeEvaluation(Arc::new(std::sync::Mutex::new(made))), told, drawings, to_say))
     }
 
     /// Hand `model`'s results on from a format step to the document being read
@@ -15825,6 +15826,9 @@ impl Model {
                     // Held while a check before it, or its own, runs.
                     checks.store(i, entry, &self.cache, &self.kept);
                 }
+                // Not in the cached result: how the design was opened says it, not what was built.
+                let (warning, location) =
+                    if error.is_none() { doc.with_regions_to_check(f, &before, &state, warning, location) } else { (warning, location) };
                 // Not in the cached result: its notes follow the sketches as they are now (`renote`
                 // below).
                 reuse &= error.is_some() == unkept_error;
@@ -23201,6 +23205,11 @@ fn chamfers_meet_scope(kind: &FeatureKind) -> Option<kernel::ChamfersMeetScope> 
     Some(kernel::chamfers_meet_scope(if *one_plane { kernel::ChamfersMeet::OnePlane } else { kernel::ChamfersMeet::Ridge }))
 }
 
+/// What a Draft's angle is measured from ([`FeatureKind::Draft::from_pull`], behaviour decision 262).
+const fn draft_measured_from(from_pull: bool) -> kernel::DraftFrom {
+    if from_pull { kernel::DraftFrom::Pull } else { kernel::DraftFrom::Face }
+}
+
 /// Held while the rounds of `kind` are built: they end on a curved face that stops at the wall as the
 /// Fillet says ([`FeatureKind::Fillet::curved_end`], behaviour decision 182). `None` for any other
 /// feature, whose rounds follow the face.
@@ -26998,7 +27007,13 @@ struct PreparedForm {
     refused: bool,
 }
 
-fn evaluate_form_surface(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut ModelState) -> Result<()> {
+fn evaluate_form_surface(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &mut ModelState,
+    warning: &mut Option<String>,
+) -> Result<()> {
     let FeatureKind::Form { definition, tolerance, .. } = &f.kind else {
         return Err(DocError::Invalid("expected a Form Surface".into()));
     };
@@ -27011,7 +27026,10 @@ fn evaluate_form_surface(doc: &Document, vals: &BTreeMap<String, Value>, f: &Fea
     let tolerance = val(vals, tolerance, Kind::Length)?;
     let (base, _) = resolved.resolve(&source)?;
     let name = base.name.clone();
-    let crate::forms::ProfileFit { open, patch, solid, patch_roots, .. } = resolved.fit(&source, &cage, &definition.placement, tolerance)?;
+    let crate::forms::ProfileFit { open, patch, solid, patch_roots, note, .. } = resolved.fit(&source, &cage, &definition.placement, tolerance)?;
+    if let Some(note) = note {
+        append_warning(warning, note);
+    }
     let open = Traced::step(open, &[&base.traced()]);
     // The filling's edges come from the open source; its face belongs to this Form.
     let roles = patch_roots.map_or_else(
@@ -39027,7 +39045,7 @@ fn replay_planned(
                     *p = *q;
                 }
             }
-            if let FeatureKind::Draft { faces, angle, neutral, pull, tangent, body } = &found.kind {
+            if let FeatureKind::Draft { faces, angle, neutral, pull, tangent, from_pull, body } = &found.kind {
                 let a = val(vals, angle, Kind::Angle)?;
                 let pl = doc.resolve_plane_in(vals, neutral, 0, src.component, Some(st))?;
                 let picked: Vec<Vec3> = crate::plain(faces);
@@ -39049,7 +39067,7 @@ fn replay_planned(
                     let nb = if *tangent {
                         crate::tangent_draft::draft(&mb, &moved, &neutral, pull, a)?
                     } else {
-                        Traced::step(kernel::draft(&mb.body, &moved, &neutral, pull, a)?, &[&mb.traced()])
+                        Traced::step(kernel::draft_from(&mb.body, &moved, &neutral, pull, a, draft_measured_from(*from_pull))?, &[&mb.traced()])
                     };
                     if let Some(slot) = st.bodies.get_mut(i) {
                         *slot = mb.remade(nb);
@@ -43522,7 +43540,7 @@ fn eval_feature_kind(
         FeatureKind::NewerFileFeature { raw } => Err(DocError::Invalid(raw.why())),
         FeatureKind::Form { definition, operation, .. } => {
             if definition.profile.is_some() {
-                return evaluate_form_surface(doc, vals, f, st);
+                return evaluate_form_surface(doc, vals, f, st, warning);
             }
             if *operation == Operation::NewBody {
                 return place_form(doc, f, st, form_tool(doc, vals, f, st, true)?, warning);
@@ -44161,9 +44179,15 @@ fn eval_feature_kind(
                             Err(stop) if rebuild_stopped(&stop) => return Err(stop),
                             asked => asked.unwrap_or_default(),
                         };
-                        let thin =
-                            thin.map(|p| kernel::warned_at(crate::shell_outward::thin_wall_notice(p), kernel::failure::location::Site::point(p)));
-                        (cut, vec![outer, cavity], thin.into_iter().collect())
+                        // On a small part the flats beside an opened round can run on over it instead.
+                        let over = match crate::shell_outward::runs_over(&mb.body, &cut, &open_whole, out) {
+                            Err(stop) if rebuild_stopped(&stop) => return Err(stop),
+                            asked => asked.unwrap_or_default(),
+                        };
+                        let note = |p, what: fn(Vec3) -> String| kernel::warned_at(what(p), kernel::failure::location::Site::point(p));
+                        let thin = thin.map(|p| note(p, crate::shell_outward::thin_wall_notice));
+                        let over = over.map(|p| note(p, crate::shell_outward::over_opening_notice));
+                        (cut, vec![outer, cavity], thin.into_iter().chain(over).collect())
                     }
                     o => return Err(DocError::Invalid(format!("unknown shell direction `{o}` (inside, outside or both)"))),
                 })
@@ -44219,7 +44243,7 @@ fn eval_feature_kind(
             }
             Ok(())
         }
-        FeatureKind::Draft { faces, angle, neutral, pull, tangent, body } => {
+        FeatureKind::Draft { faces, angle, neutral, pull, tangent, from_pull, body } => {
             let a = val(vals, angle, Kind::Angle)?;
             let pl = doc.resolve_plane_in(vals, neutral, 0, f.component, Some(st))?;
             let i = body_at(st, body, &crate::plain(faces))?;
@@ -44228,7 +44252,7 @@ fn eval_feature_kind(
                 crate::tangent_draft::draft(&mb, &crate::plain(faces), &pl, pull.0, a)?
             } else {
                 // A face the kernel refuses is listed by the dialog and lit in the view.
-                let drafted = kernel::draft(&mb.body, &crate::plain(faces), &pl, pull.0, a).map_err(|e| {
+                let drafted = kernel::draft_from(&mb.body, &crate::plain(faces), &pl, pull.0, a, draft_measured_from(*from_pull)).map_err(|e| {
                     let along = kernel::pull_side::Pull { origin: pl.origin, direction: pull.0, on_plane: (mb.body.size() * 1e-9).max(1e-9) };
                     crate::refused_faces::of_kernel(doc, &mb, e, crate::RefusedHead::Draft { degrees: a.to_degrees() }, &along)
                 })?;
@@ -45746,7 +45770,11 @@ fn eval_feature_kind(
             // at the next build (decision 206).
             if end_rules.asks_a_style() {
                 let what = if matches!(f.kind, FeatureKind::Chamfer { .. }) { "chamfer" } else { "fillet" };
-                st.blend_ends.insert(f.id, crate::blend_ends::settled(f, what, &built_ends, suppressed_count + unnamed_lost > 0));
+                let ends = crate::blend_ends::settled(f, what, &built_ends, suppressed_count + unnamed_lost > 0);
+                // A new feature whose ends all go by its own rule has none to save.
+                if !(ends.is_empty() && end_rules.at.is_empty()) {
+                    st.blend_ends.insert(f.id, ends);
+                }
             }
             if reduced {
                 st.fitted.insert(f.id, fitted);
@@ -46604,9 +46632,9 @@ fn eval_feature_kind(
                 });
                 let body = was.map_or(body, |was| &was.body);
                 let imported = kernel::rigor::with_fast_blend_faces(body.clone().with_import_certificate(&digest, f.id)?);
-                let b = match b.face_numbers.as_ref().filter(|_| was.is_none()) {
-                    Some(numbers) => crate::lineage::imported_tool(imported, f.id, carried, source, numbers),
-                    None => crate::lineage::linked_tool_from(imported, f.id, carried, source),
+                let b = match was {
+                    None => crate::lineage::imported_tool(imported, f.id, carried, source, &b.body, b.face_numbers.as_deref()),
+                    Some(_) => crate::lineage::linked_tool_from(imported, f.id, carried, source),
                 };
                 for record in f.link_threads.get(k).into_iter().flatten() {
                     if !record.axis_point.is_finite()

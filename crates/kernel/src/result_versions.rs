@@ -5,9 +5,10 @@
 //!
 //! Every family's number is taken from the key of the scx the program was built with
 //! ([`crate::scx_key`]), the first eight hex digits of its digest, mixed with those of the digest of
-//! the reader of bodies saved before scx (`solidcraft_solidcore_compat::SOURCE`): another scx or
-//! another reader gives every family another number, so a saved result holds only from a build of
-//! the same scx and the same reader. A program that does not know its scx takes no result by them
+//! the reader of bodies saved before scx (`solidcraft_solidcore_compat::SOURCE`), plus those of the
+//! digest of this repository's own modelling source ([`set_source`]): any change to one of the three
+//! gives every family another number, and nobody has to raise one by hand. A saved result holds only
+//! from a build with all three the same. A program that does not know its scx takes no result by them
 //! ([`from_tag`]). The adapter does
 //! not mark which families each operation belongs to, so every feature counts as using every
 //! family ([`take_used`]): never a result kept from a build that may make another, at the cost of
@@ -65,17 +66,41 @@ impl Family {
     }
 }
 
-/// This build's number for `family`: [`number`] of the scx key and the reader's digest.
-#[must_use]
-pub fn version(_family: Family) -> u32 {
-    number(crate::scx_key(), solidcraft_solidcore_compat::SOURCE)
+/// The number of this repository's own modelling source: `None` in the lock when that source could
+/// not be hashed, and nothing in it when no program recorded one (a test or an example).
+static SOURCE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+
+/// Records the digest of this repository's modelling source, which each program carries and hands on
+/// when it starts (`solidcraft_io::set_evaluation_source`). The key of scx does not see a change of our
+/// own code: without this a design saved by the build before would keep the old result as this
+/// build's, and nothing would be said. The first call wins.
+pub fn set_source(digest: &str) {
+    let _ = SOURCE.set(digits(digest));
 }
 
-/// The first eight hex digits of `scx_key`'s digest and of `reader`, combined bit by bit (exclusive or), so
-/// another one of either gives another number.
-fn number(scx_key: &str, reader: &str) -> u32 {
-    let first = |digest: &str| digest.get(..8).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0);
-    first(scx_key.rsplit(' ').next().unwrap_or_default()) ^ first(reader)
+/// The first eight hex digits of `digest`; `None` when it has none (`"unknown"`).
+fn digits(digest: &str) -> Option<u32> {
+    digest.get(..8).and_then(|h| u32::from_str_radix(h, 16).ok())
+}
+
+/// The first eight hex digits of `scx_key`'s digest and of `reader`, combined bit by bit (exclusive or),
+/// plus the number `source` of our own modelling source: another one of any of the three gives another
+/// number.
+fn number(scx_key: &str, reader: &str, source: Option<u32>) -> u32 {
+    let scx = scx_key.rsplit(' ').next().unwrap_or_default();
+    (digits(scx).unwrap_or(0) ^ digits(reader).unwrap_or(0)).wrapping_add(source.unwrap_or(0))
+}
+
+/// [`version`] for a build whose modelling source has the number `source`.
+fn number_with(source: Option<u32>) -> u32 {
+    number(crate::scx_key(), solidcraft_solidcore_compat::SOURCE, source)
+}
+
+/// This build's number for `family`: [`number`] of the scx key, the reader's digest and our own
+/// modelling source ([`set_source`]).
+#[must_use]
+pub fn version(_family: Family) -> u32 {
+    number_with(SOURCE.get().copied().flatten())
 }
 
 /// The families some work used, as [`take_used`] gives them.
@@ -134,20 +159,24 @@ pub fn tag(used: Used) -> Vec<(&'static str, u32)> {
 }
 
 /// The families a saved tag names, when every number in it is this build's: a result this build
-/// makes the same. `None` when a family is not this build's number or not known to it, or when this
-/// build does not know its scx: another such build has the same numbers. (Tests, which know none, turn
-/// on `trust-unknown-scx` through their dev-dependencies.)
+/// makes the same. `None` when a family is not this build's number or not known to it, always in a
+/// program whose own source could not be hashed, and always where this build does not know its scx: such
+/// a program can't tell which build made a result. (Tests, which know no scx, turn on
+/// `trust-unknown-scx` through their dev-dependencies.)
 #[must_use]
 pub fn from_tag<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>) -> Option<Used> {
-    held_by(tag, crate::scx_key() != "unknown" || cfg!(any(test, feature = "trust-unknown-scx")))
+    held(tag, SOURCE.get().copied(), crate::scx_key() != "unknown" || cfg!(any(test, feature = "trust-unknown-scx")))
 }
 
-/// [`from_tag`], where the numbers say something (`known`) or not.
-fn held_by<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>, known: bool) -> Option<Used> {
+/// [`from_tag`] with what [`SOURCE`] holds given, and whether the scx is `known`.
+fn held<'a>(tag: impl IntoIterator<Item = (&'a str, u64)>, source: Option<Option<u32>>, known: bool) -> Option<Used> {
+    if source == Some(None) || !known {
+        return None;
+    }
     let mut used = Used::default();
-    for (name, number) in tag {
+    for (name, saved) in tag {
         let family = Family::named(name)?;
-        if !known || u64::from(version(family)) != number {
+        if u64::from(number_with(source.flatten())) != saved {
             return None;
         }
         used = used.with(family);
@@ -175,9 +204,9 @@ mod tests {
     #[test]
     fn a_tag_of_a_build_with_another_reader_does_not_hold() {
         let (key, reader) = (crate::scx_key(), solidcraft_solidcore_compat::SOURCE);
-        assert_eq!((reader.len(), number(key, reader)), (32, version(Family::Make)));
+        assert_eq!((reader.len(), number(key, reader, None)), (32, version(Family::Make)));
         let other = format!("{:08x}{}", u32::from_str_radix(&reader[..8], 16).unwrap() ^ 1, &reader[8..]);
-        assert_eq!(from_tag([("make", u64::from(number(key, &other)))]), None);
+        assert_eq!(from_tag([("make", u64::from(number(key, &other, None)))]), None);
         assert_ne!(crate::results_key(), crate::results_key_of(crate::scx_key(), &other));
     }
 
@@ -186,11 +215,29 @@ mod tests {
     #[test]
     fn another_scx_gives_other_numbers_and_an_unknown_one_holds_nothing() {
         let reader = solidcraft_solidcore_compat::SOURCE;
-        let of = |digest: &str| number(&format!("0.1.0 {digest}"), reader);
+        let of = |digest: &str| number(&format!("0.1.0 {digest}"), reader, None);
         assert_ne!(of(&"1".repeat(32)), of(&"2".repeat(32)));
         assert_eq!(crate::scx_key(), "unknown");
         let saved: Vec<(&str, u64)> = tag(take_used()).into_iter().map(|(f, v)| (f, u64::from(v))).collect();
-        assert_eq!(held_by(saved.iter().copied(), true), Some(take_used()));
-        assert_eq!(held_by(saved.iter().copied(), false), None);
+        assert_eq!(held(saved.iter().copied(), None, true), Some(take_used()));
+        assert_eq!(held(saved.iter().copied(), None, false), None);
+    }
+
+    /// A change of our own modelling source on the same scx gives every step another number, so a
+    /// result the build before saved is made again; the same source keeps it. A program whose source
+    /// could not be hashed keeps none, not even one with its own number.
+    #[test]
+    fn a_result_holds_only_with_the_same_modelling_source() {
+        let one = digits("0000000a5c").unwrap();
+        let other = digits("fffffff05c").unwrap();
+        assert_eq!((one, other), (10, 0xffff_fff0));
+        let saved = |source| [("blend", u64::from(number_with(source)))];
+        let blend = Some(Used::default().with(Family::Blend));
+        assert_eq!(held(saved(Some(one)), Some(Some(one)), true), blend);
+        assert_eq!(held(saved(Some(one)), Some(Some(other)), true), None, "our source changed");
+        assert_eq!(held(saved(Some(other)), Some(Some(other)), true), blend, "past the largest number");
+        assert_eq!(digits("unknown"), None);
+        assert_eq!(held(saved(None), Some(None), true), None, "the source could not be hashed");
+        assert_eq!(held(saved(None), None, true), blend, "no program: a test");
     }
 }

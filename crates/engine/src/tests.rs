@@ -1497,9 +1497,16 @@ pub(crate) mod hardware_holes_read {
     }
 }
 
+/// Runs a command that has to work. Its warning is printed: in a failed test's output it tells whether a body that
+/// came out differently came with a message.
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     match s.execute(id, &p) {
-        Ok(v) => v,
+        Ok(v) => {
+            if let Some(warning) = v["warning"].as_str() {
+                eprintln!("said: {id}: {}", warning.replace('\n', " "));
+            }
+            v
+        }
         Err(e) => panic!("{id} {p}: {e}"),
     }
 }
@@ -2570,6 +2577,21 @@ fn a_spoked_wheel_saved_by_0_69_0_keeps_the_names_it_was_saved_with() {
     assert!((wheel - HUB).abs() < 1e-3 && hub > 8285.0, "rebuilt: Wheel {wheel}, Wheel (1) {hub}");
 }
 
+/// APP-163: a revolved sheet from before `faced`, turned by -360 degrees, saved by 0.76.0: a flat
+/// ring 5 to 15 and a tube on its rim, 6 high, thickened by 1. The ring comes first, so the sheet
+/// faces into the tube. By hand: a disc 5 to 14, 1 thick, and a tube 14 to 15, 6 high.
+#[test]
+fn an_older_sheet_turned_whole_is_thickened_to_the_side_it_was_saved_with() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/legacy-sheet-turned-whole-0.76.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let said = s.settle_recheck(true).join(" ");
+    assert!(!said.contains("came out differently"), "{said}");
+    let by_hand = std::f64::consts::PI * ((14.0 * 14.0 - 5.0 * 5.0) + (15.0 * 15.0 - 14.0 * 14.0) * 6.0);
+    let got = named_body_volume(&mut s, "Wall");
+    assert!((got - by_hand).abs() < 1e-6 * by_hand, "{got}, by hand {by_hand}");
+}
+
 /// #39228: three cylinders whose whole rim has a smooth variable round, saved by SolidCraft 0.71.0.
 /// Each opens with its round and is the same when it is saved and opened again. 0.72.0 refused to
 /// build these rounds; that a body with such a gap at its round's edge can be kept is
@@ -3128,6 +3150,27 @@ fn join_touching_along_an_edge_keeps_a_separate_body() {
     assert_eq!(r["notice"]["message"], "These bodies only touch along an edge, so they were kept as separate bodies.", "{r}");
     assert_eq!(r["notice"]["action"]["params"]["set"], json!({"touching": "one_body"}), "{r}");
     assert_eq!(s.model.state().bodies.len(), 2);
+}
+
+/// A ring and a rod that stand in each other by less than the resolution share one point (scx's
+/// `Pinched`, PF5039): the join leaves two bodies and says so, naming the point contact. The ring is 20
+/// and 5 about z; the rod of radius 3 lies across the diagonal, its axis 28 - 0.0000042 mm from the
+/// ring's, where 25 + 3 is touching. By hand: 2 pi^2 x 20 x 25 and pi x 9 x 80, the overlap being
+/// far below what the volume shows.
+#[test]
+fn a_ring_and_a_rod_that_overlap_by_a_hair_stay_two_bodies_and_say_so() {
+    use std::f64::consts::PI;
+    // The rod's line and its start, 40 back along it, on steps of 2^-22 as scx's own test has them.
+    let (off, back) = (83_042_970.0 / 4_194_304.0, 118_632_828.0 / 4_194_304.0);
+    let mut s = Session::default();
+    run(&mut s, "solid.torus", json!({"major": 20, "minor": 5, "center": [0, 0, 0], "operation": "new", "body_name": "Ring"}));
+    let rod = json!({"radius": 3, "height": 80, "base": [off + back, off - back, 0], "axis": [-1, 1, 0], "operation": "join", "targets": ["Ring"]});
+    let r = run(&mut s, "solid.cylinder", rod);
+    assert_eq!(r["notice"]["contact"], "at_point", "{r}");
+    assert_eq!(r["notice"]["message"], "These bodies only touch at a point, so they were kept as separate bodies.", "{r}");
+    let volumes: Vec<f64> = s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).collect();
+    let [ring, rod] = volumes[..] else { panic!("two bodies: {volumes:?}") };
+    assert!(rel(ring, 2.0 * PI * PI * 20.0 * 25.0) < 1e-6 && rel(rod, PI * 9.0 * 80.0) < 1e-6, "{volumes:?}");
 }
 
 /// #34911: two parallel cylinders overlapping by one tolerance (0.00001 mm) or tangent over a
