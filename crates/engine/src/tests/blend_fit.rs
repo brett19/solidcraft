@@ -2997,8 +2997,7 @@ fn drafted_tray_fixture(name: &str) -> String {
 /// equal-distance chamfer cuts that corner's isosceles triangle), so a round of r takes
 /// `r² (cot(θ/2) - (π - θ)/2)` = 0.0179963 mm2 of it. The chain runs between the four straight runs
 /// (2 (100.52 - 20) + 2 (70.52 - 20) = 262.1 at the edge's height) and the full drafted
-/// rectangle's perimeter (342.1), so the round takes between 4.72 and 6.16 mm3. Measured at the
-/// head: 5.7885, the same body a script that builds the tray at 5 deg directly gives.
+/// rectangle's perimeter (342.1), so the round takes between 4.72 and 6.16 mm3.
 ///
 /// Test change (behaviour decision 99): the chamfer is another one round the four uprights, which lean
 /// outwards. 0.69.0's takes 1411.1152 mm3 off the tray. By hand it takes 1421.9788: on the straight
@@ -3007,6 +3006,13 @@ fn drafted_tray_fixture(name: &str) -> String {
 /// cylinder and the line from 3 along the one to 3 along the other, integrated to 63.7666. The tray
 /// before it is the drafted block, `70000 + 2 tan 5 (170) 50 + 4 tan^2 5 (1000 / 3)`, less
 /// 4 x 10 x 21.244008 at its uprights: 70647.7526. So 69,225.7738 are left, of which the round takes its part.
+///
+/// By hand that part is 5.791: on the straight runs 260.3044 x 0.0179963 = 4.6845, and 0.2767 round each
+/// upright, where the ball of 1 rolls between the upright's cylinder and the chamfer's face. Its section
+/// there is `tan(a/2) - a/2`, with the turn `a` from 42.6 degrees at the ends to 41.5 in the middle, along the
+/// way of that section's centroid. The chamfer's face bends by about 1.6 degrees where a straight run meets an
+/// upright, and how the round crosses these eight creases is not in the sum: that is estimated at a few
+/// thousandths of a mm3, so the round is held to 0.01.
 #[test]
 fn a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds() {
     let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
@@ -3033,7 +3039,7 @@ fn a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds(
     let section = 1.0 / (theta / 2.0).det_tan() - (PI - theta) / 2.0;
     assert!((section - 0.017_996_3).abs() < 1e-6, "{section}");
     assert!(taken > section * 262.1 && taken < section * 342.1, "{taken}");
-    assert!((taken - 5.7885).abs() < 1e-2, "{taken}");
+    assert!((taken - 5.791).abs() < 1e-2, "{taken}");
 }
 
 /// `tray-bottom-in-beside-chamfer-round-0.69.0.sc` was saved by SolidCraft 0.69.0: the same
