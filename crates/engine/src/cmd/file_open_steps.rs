@@ -97,8 +97,9 @@ impl OpenSteps {
         let reused = kept.is_some() && saved.is_some();
         // The file's cache from another build is neither taken, shown nor compared with a kept
         // model taken: it is read only otherwise (#29815).
-        // Or for the names it has the pieces of the design's joins under (#37253).
-        if !reused || doc.pieces_named_before || doc.rounds_named_before {
+        // Or for the names it has the pieces of the design's joins under (#37253), and the sides of
+        // its Boundary Surfaces.
+        if !reused || doc.pieces_named_before || doc.rounds_named_before || super::super::open_network_sides::unsettled(&doc) {
             super::read_stale(&mut file.stale, &mut unread, &mut file.unread);
         }
         solidcraft_doc::unread_body::add(&mut doc.unread_bodies, &file.unread);

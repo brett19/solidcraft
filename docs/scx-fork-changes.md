@@ -197,9 +197,10 @@ The list also holds decisions that are not built yet, such as 216. This table do
 | 176 | File format | `import-construction-left-out`: a new import is marked as leaving construction geometry out. | D | 186 | `ad80e18aa77` | not started | yes |
 | 177 | File format | `import-main-shapes-only`: a new import is marked as leaving plies and alternative shapes out. | D | 177 | `b168981569d` | not started | yes |
 | 178 | File format | `loft-angle-along-end`: a loft saves that it holds its end angle along the whole end. | D | 159 | `236a4da4eab` | not started | yes |
-| 179 | File format | `midsurface-saved-pair-order`: a Midsurface's saved pair says which way its sheet faces. | D | 121 | `858104729fd` | not started | no |
+| 179 | File format | `midsurface-saved-pair-order`: a Midsurface's saved pair says which way its sheet faces. When main's #45066 (`sheet_sides`) comes in with a catch-up, theirs replaces this, and designs of our rounds are carried over in that merge: see decision 287. | D | 121 | `858104729fd` | not started | no |
 | 180 | File format | `pole-edge-numbers`: names saved while poles were edges are rewritten, and a joint origin saves which face gives its height. | D | 57 | `284c919cac8`, `8e41ae7e673`, `9cb3bd092ac` | not started | yes |
 | 181 | File format | `ruled-surface-side`: a Ruled Surface saves the side it faces. | D | 231 | `a18e04a02e2` | not started | no |
+| 197 | File format | `boundary-surface-side`: a Boundary Surface through a curve network saves the side it faces, and an older one takes it from the saved model. | D | 287 | round 57 | follows main's #45066 (Midsurface); own pull request after it | no |
 | 182 | File format | `split-face-attachment`: a feature saves which targets and faces stand for a whole that a cut may split. | D | 94 | `a4a78772fa7` | not started | no |
 | 183 | File format | `tied-profile-order`: picks of profiles with equal areas saved up to 0.61.0 are rewritten to main's order. `tied-profiles-largest-first`: the same for picks saved by 0.62.0 and 0.63.0 and by the port's own test builds, whose bodies of one size also keep their names. | D | 258 | `ffb3bdd277c`, `4b4b66b186e` | not started | no |
 | 184 | File format | `torus-side-face-name`: a torus's face saves its role as its name. | D | 104 | `b3c7d9fee89` | not started | no |
@@ -395,9 +396,10 @@ These need no new decision, but the connecting code has to keep them.
 
 **Behaviour decisions:** 208, numbered 1 to 233 with gaps. The titles of four say they were withdrawn or are gone: 34, 194, 197 and 229. The last rule of 233 is withdrawn for now.
 
-**Format changes against main:** 19, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
+**Format changes against main:** 21, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
 
 - `blend-ends` (topic 167)
+- `boundary-surface-side` (topic 197)
 - `chamfer-one-plane` (topic 168)
 - `draft-from-pull` (topic 196)
 - `edit-and-rebuild-loft-net` (topic 169)

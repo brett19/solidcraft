@@ -3756,6 +3756,10 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     {
         *keeps_alone = false;
     }
+    if matches!(f.kind, FeatureKind::SurfaceNetwork { .. }) && sets_path(set, "side") {
+        return Err(bad(cmd, "`side` can't be set: a Boundary Surface saves the side it faces as it is made. Reverse Normal turns it over"));
+    }
+    solidcraft_doc::keep_network_side(&f.kind, &mut nf.kind);
     if !sets_path(set, "side") {
         if matches!(nf.kind, FeatureKind::SurfaceRuled { .. }) {
             s.flush_deferred_edits();
@@ -7637,6 +7641,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     keep_blend_ends(&old, &mut new, &params);
     keep_rebuild_directions(&old.kind, &mut new.kind);
     keep_ruled_side(s, &old, &mut new);
+    solidcraft_doc::keep_network_side(&old.kind, &mut new.kind);
     keep_match_side(&old.kind, &mut new.kind);
     keep_pick_clamped_for_the_same_picks(&old, &mut new);
     let resized = keep_saved_radii_for_the_same_round(s, &old, &mut new);

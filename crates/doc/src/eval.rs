@@ -2645,6 +2645,12 @@ impl ModelState {
         self.pattern_body_layouts.get(&feature)
     }
 
+    /// The side the sheet of Boundary Surface `feature` faces as this evaluation left it, for the step
+    /// to save. Only an evaluation gives it: `None` in a state read from a file.
+    pub fn network_side_built(&self, feature: u64) -> Option<kernel::NetworkSide> {
+        self.network_sides.get(&feature).copied()
+    }
+
     /// The ends with a rule of their own that Fillet or Chamfer `feature` saves after this build;
     /// `None` where all of its ends are as before the choice (decision 206).
     pub fn blend_ends(&self, feature: u64) -> Option<&[crate::BlendEndAt]> {
@@ -2827,6 +2833,9 @@ pub struct ModelState {
     /// The ends with a rule of their own a Fillet or Chamfer saves after its build (by feature id,
     /// [`crate::BlendEndAt`], decision 206); none for one whose ends are all as before the choice.
     blend_ends: BTreeMap<u64, Vec<crate::BlendEndAt>>,
+    /// The side each Boundary Surface that made a sheet body faces, said by its curves (by feature
+    /// id, decision 287). Not in the digest: the feature and its curves decide it.
+    network_sides: BTreeMap<u64, kernel::NetworkSide>,
     /// The radius spline of each edge a fillet tapered (a point on the edge with it, by feature
     /// id, see `FilletFit::Taper`).
     tapered: BTreeMap<u64, Vec<(Vec3, kernel::Taper)>>,
@@ -3076,6 +3085,7 @@ impl ModelState {
             rib_bounds,
             fitted,
             blend_ends,
+            network_sides,
             tapered,
             kept_separate,
             split_off,
@@ -3127,6 +3137,7 @@ impl ModelState {
             rib_bounds: rib_bounds.clone(),
             fitted: fitted.clone(),
             blend_ends: blend_ends.clone(),
+            network_sides: network_sides.clone(),
             tapered: tapered.clone(),
             kept_separate: kept_separate.clone(),
             split_off: split_off.clone(),
@@ -10507,6 +10518,7 @@ struct ModelChange {
     blend: Option<Vec<Vec3>>,
     fitted: Option<Vec<f64>>,
     blend_ends: Option<Vec<crate::BlendEndAt>>,
+    network_side: Option<kernel::NetworkSide>,
     tapered: Option<Vec<(Vec3, kernel::Taper)>>,
     /// A join's touching pieces it kept as bodies of their own.
     kept_separate: Option<KeptSeparate>,
@@ -11028,6 +11040,7 @@ impl ModelState {
             && self.blend_edges == before.blend_edges
             && self.fitted == before.fitted
             && self.blend_ends == before.blend_ends
+            && self.network_sides == before.network_sides
             && self.tapered.keys().eq(before.tapered.keys())
             && self.kept_separate == before.kept_separate
             && self.split_off == before.split_off
@@ -11086,6 +11099,7 @@ impl ModelState {
             && others_same(&self.blend_edges, &before.blend_edges, feature)
             && others_same(&self.fitted, &before.fitted, feature)
             && others_same(&self.blend_ends, &before.blend_ends, feature)
+            && others_same(&self.network_sides, &before.network_sides, feature)
             && self.tapered.keys().filter(|k| **k != feature).eq(before.tapered.keys().filter(|k| **k != feature))
             && others_same(&self.kept_separate, &before.kept_separate, feature)
             && others_same(&self.split_off, &before.split_off, feature)
@@ -11173,6 +11187,7 @@ impl ModelState {
             blend: self.blend_edges.get(&feature).cloned(),
             fitted: self.fitted.get(&feature).cloned(),
             blend_ends: self.blend_ends.get(&feature).cloned(),
+            network_side: self.network_sides.get(&feature).copied(),
             tapered: self.tapered.get(&feature).cloned(),
             kept_separate: self.kept_separate.get(&feature).copied(),
             split_off: self.split_off.get(&feature).cloned(),
@@ -11312,12 +11327,16 @@ impl ModelState {
         next.blend_edges.remove(&feature);
         next.fitted.remove(&feature);
         next.blend_ends.remove(&feature);
+        next.network_sides.remove(&feature);
         next.tapered.remove(&feature);
         if let Some(b) = &change.blend {
             next.blend_edges.insert(feature, b.clone());
         }
         if let Some(r) = &change.fitted {
             next.fitted.insert(feature, r.clone());
+        }
+        if let Some(side) = change.network_side {
+            next.network_sides.insert(feature, side);
         }
         if let Some(e) = &change.blend_ends {
             next.blend_ends.insert(feature, e.clone());

@@ -187,7 +187,9 @@ fn network(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`operation` join needs a curve on a body's edges: the surface is sewn into that body"));
     }
     let omit_construction = super::surface::omit_construction(p, cmd)?;
-    add_feature(s, p, FeatureKind::SurfaceNetwork { u, v, operation, omit_construction })
+    // Open: the side the sheet is built with is saved after it ([`Session::note_network_sides`]).
+    let side = (operation == Operation::NewBody).then_some(solidcraft_doc::NetworkSide::Open);
+    add_feature(s, p, FeatureKind::SurfaceNetwork { u, v, operation, omit_construction, side })
 }
 
 /// One direction of a network (`key` is `u` or `v`), checked: each curve sketch curves that exist
