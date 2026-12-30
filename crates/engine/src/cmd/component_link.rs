@@ -3762,7 +3762,7 @@ fn session_bodies(part: &Session, shown: &str, structure: bool, joints: bool) ->
                 }
                 *names = there;
             }
-            solidcraft_io::step_text_import_feature(kept.step, kept.read, shown).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?
+            solidcraft_io::own_step_import_feature(kept.step, kept.read, shown).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?
         }
     };
     // The import names a placeholder body (`Body1`) after the design, its product. That fits the

@@ -1136,7 +1136,7 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
 
 /// [`native_records_import_feature`] of bodies of which one can't be kept as a record
 /// ([`solidcraft_kernel::can_be_recorded`]): `step` is their STEP text and `imp` what it reads as.
-pub fn step_text_import_feature(step: std::sync::Arc<str>, imp: std::sync::Arc<solidcraft_kernel::StepImport>, file: &str) -> Result<StepFeature> {
+pub fn own_step_import_feature(step: std::sync::Arc<str>, imp: std::sync::Arc<solidcraft_kernel::StepImport>, file: &str) -> Result<StepFeature> {
     design::check_step_importable_bytes(step.len())?;
     own_bodies_feature(step, None, imp, file)
 }
