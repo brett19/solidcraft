@@ -107,7 +107,7 @@ const TABLES: [(&str, &str); 4] = [
 const ALTERNATIVE: &str = "alternative shape representation";
 
 /// Whether `text` may mark shapes as alternatives.
-pub(super) fn names_alternatives(text: &str) -> bool {
+pub fn names_alternatives(text: &str) -> bool {
     // The record's name first: a search for it is quick, and most files have none.
     let name = ALTERNATIVE.as_bytes();
     text.contains("NAME_ATTRIBUTE") && text.as_bytes().windows(name.len()).any(|w| w.eq_ignore_ascii_case(name))

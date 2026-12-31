@@ -36,7 +36,7 @@ pub use checks::ImportCheckWait;
 pub use checks::ImportChecks;
 pub use checks::ImportHeals;
 use p21::{Exchange, Param};
-pub use read_as::StepReadAs;
+pub use read_as::{StepReadAs, names_alternatives};
 use scx_p21::product::representation_params;
 use scx_p21::units::{UndefinedPrefix, UnitKind};
 pub use shapes::PartShape;

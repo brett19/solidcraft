@@ -446,15 +446,11 @@ fn a_0_73_0_design_with_an_inch_part_scaled_by_hand_keeps_its_size() {
 /// unchanged, Update Links leaves the design as it is: read anew, it would lose the second body,
 /// which the scale works on. Once the file changed it is read anew, at its real size.
 ///
-/// Test change (scx port, decision 177): a link's file is read as the version that made the link chose
-/// its shapes, so no body is lost and nothing keeps the units from being read as the file states them.
-/// Both blocks stay, unchanged file or not, at the real size times the 25.4 of the scale made to
-/// correct it, which the update says to take out, as for an inch part of one shape. Without the scale
-/// they have the real size.
+/// Test change (scx port, decision 177): a changed file is read in the shapes the link was saved with, so
+/// both blocks stay, at the real size times the 25.4 of the scale, which the update says to take out.
 #[test]
 fn update_links_leaves_both_shapes_of_a_0_75_0_inch_part_while_its_file_is_the_same() {
     let real = 1.6 * 1.2 * 0.4 * 25.4f64.det_powi(3);
-    let scaled = real * 25.4f64.det_powi(3);
     let near = |got: f64, want: f64| (got - want).abs() < 1e-9 * want;
     let dir = tempfile::tempdir().unwrap();
     let (path, step_path) = (dir.path().join("scaled.sc"), dir.path().join("two-shapes.step"));
@@ -485,18 +481,14 @@ fn update_links_leaves_both_shapes_of_a_0_75_0_inch_part_while_its_file_is_the_s
     let mut s = open();
     for again in 0..2 {
         let updated = s.execute("component.update_links", &json!({})).unwrap();
-        assert_eq!(updated["updated"].as_array().map(Vec::len), Some(1 - again), "{again}: {updated}");
-        assert_eq!(updated["warnings"].to_string().contains("take out a scale"), again == 0, "{again}: {updated}");
+        assert_eq!(updated["updated"], json!([]), "{again}: {updated}");
+        assert!(updated["warnings"].to_string().contains("left at the size it was saved with"), "{again}: {updated}");
         s.execute("timeline.compute_all", &json!({})).unwrap();
         assert!(s.model.results.iter().all(|r| r.error.is_none()), "{again}");
         let bodies = volumes(&mut s);
         assert_eq!(bodies.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Block", "Block (2)"]);
-        assert!(bodies.iter().all(|(_, volume)| near(*volume, scaled)), "{again}: {bodies:?}");
+        assert!(bodies.iter().all(|(_, volume)| near(*volume, real)), "{again}: {bodies:?}");
     }
-    let scale = s.doc.features.iter().find(|f| f.name.starts_with("Scale")).unwrap().id;
-    s.execute("timeline.delete", &json!({"feature": scale})).unwrap();
-    let bodies = volumes(&mut s);
-    assert!(bodies.len() == 2 && bodies.iter().all(|(_, volume)| near(*volume, real)), "{bodies:?}");
 
     std::fs::write(&step_path, text.replacen("DATA;", "DATA;\n#99100=DIRECTION('',(1.,0.,0.));", 1)).unwrap();
     let mut s = open();
@@ -504,6 +496,7 @@ fn update_links_leaves_both_shapes_of_a_0_75_0_inch_part_while_its_file_is_the_s
     assert_eq!(updated["updated"].as_array().map(Vec::len), Some(1), "{updated}");
     assert!(updated["warnings"].to_string().contains("take out a scale"), "{updated}");
     let bodies = volumes(&mut s);
+    let scaled = real * 25.4f64.det_powi(3);
     assert!(bodies.len() == 2 && bodies.iter().all(|(_, volume)| near(*volume, scaled)), "{bodies:?}");
 }
 

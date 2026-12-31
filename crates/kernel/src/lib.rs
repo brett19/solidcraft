@@ -1110,7 +1110,7 @@ pub use step_in::PartShape;
 pub use step_in::StepImport;
 pub use step_in::StepMetadata;
 pub use step_in::StepNode;
-pub use step_in::StepReadAs;
+pub use step_in::{StepReadAs, names_alternatives as step_names_alternatives};
 pub use step_in::StepReading;
 pub use step_in::finish_kept_imports;
 pub use step_in::forget_recent_step_imports;

@@ -357,12 +357,15 @@ fn reads_units_anew(doc: &Document, link: &DesignLink, step: &str) -> bool {
         && solidcraft_geom::step_text::complex_measures(step)
 }
 
-/// Whether `import`, a new read of the STEP file of `link`, takes other shapes of the file's parts
-/// than the design holds ([`solidcraft_kernel::StepImport::chose_other_shapes_than`]). A body the
-/// design selected is read whichever shape it is of.
-fn reads_other_shapes(doc: &Document, link: &DesignLink, import: &solidcraft_kernel::StepImport) -> bool {
-    matches!(doc.feature(link.feature).map(|f| &f.kind),
-        Some(FeatureKind::Import { components, body_index: None, .. }) if import.chose_other_shapes_than(components))
+/// Whether a new import of the STEP file of `link` (`step`, its text) takes other shapes of the file's
+/// parts than the design holds: `import`, read as the link's version chose its shapes, does
+/// ([`solidcraft_kernel::StepImport::chose_other_shapes_than`]), or that version took every shape for a
+/// body (behaviour decision 177). A body the design selected is read whichever shape it is of.
+fn reads_other_shapes(doc: &Document, link: &DesignLink, step: &str, import: &solidcraft_kernel::StepImport) -> bool {
+    doc.feature(link.feature).is_some_and(|f| {
+        let every_shape = !f.step_read_as().main_shapes_only && solidcraft_kernel::step_names_alternatives(step);
+        matches!(&f.kind, FeatureKind::Import { components, body_index: None, .. } if every_shape || import.chose_other_shapes_than(components))
+    })
 }
 
 fn step_import_mode(doc: &Document, comp: u64, link: &DesignLink) -> StepImportMode {
@@ -6078,10 +6081,10 @@ fn apply_evaluated_link(
     }
     let took = mesh_changed || threads_changed || took;
     let same_file = matches!(&eval.kind, FeatureKind::Import { step, records, .. } if *step == old.0 && *records == old.1);
-    // The file did not change, and a new read would take other shapes of its parts than the design
-    // holds: the bodies its later steps work on would go. The part stays as it was saved.
+    // The file did not change, and a new import would take other shapes of its parts than the design
+    // holds. The part stays as it was saved, at the size its later steps (a scale) are made for.
     let older_units = !ctx.keep_units && reads_units_anew(&ctx.s.doc, link, &old.0);
-    let keeps_shapes = older_units && same_file && reads_other_shapes(&ctx.s.doc, link, &import);
+    let keeps_shapes = older_units && same_file && reads_other_shapes(&ctx.s.doc, link, &old.0, &import);
     let units_anew = older_units && !keeps_shapes;
     if keeps_shapes {
         ctx.link_warnings[slot].push(format!(
