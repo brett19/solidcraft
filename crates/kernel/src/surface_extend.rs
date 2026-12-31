@@ -726,6 +726,8 @@ fn too_long(e: &KernelError) -> bool {
 fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body, mode: ExtendMode) -> Result<(Body, Vec<usize>)> {
     let inside = (0..body.face_count()).map(|f| crate::surface_untrim::face_point(body, f)).collect::<Result<Vec<_>>>()?;
     let along = one_way(body, picked)?;
+    // The sheet has faces that aren't extended.
+    let others = (0..body.face_count()).any(|f| picked.iter().all(|(_, p)| *p != f));
     let mut shortened = false;
     // the longest shortened extension that missed part of the body:
     // where no length is cut whole, the faces it meets first may still stop it
@@ -733,7 +735,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     let attempt = |length: f64| -> Result<Option<(Body, Vec<usize>)>> {
         let (long, _) = continued(body, picked, length, mode).inspect_err(|e| shortened |= too_long(e))?;
         let stopped = match along {
-            Some(along) => crate::surface_trim::stop_extension_along(&long, body, target, along),
+            Some(along) => crate::surface_trim::stop_extension_along(&long, body, target, along, others),
             None => crate::surface_trim::stop_extension(&long, body, &inside, target),
         };
         match stopped {
@@ -747,7 +749,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
                 Ok(None)
             }
             // the whole extension passes the body by in part: the faces it meets first stop it
-            Ok(None) => met_first(body, &long, picked, &inside, target, never_meets()).map(Some),
+            Ok(None) => met_first(body, &long, picked, &inside, target, along, never_meets()).map(Some),
             Err(e) => Err(e),
         }
     };
@@ -762,7 +764,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
         // Where that refuses too, the search's own answer is said.
         _ => {
             if let Some((_, long)) = longest {
-                match met_first(body, &long, picked, &inside, target, never_meets()) {
+                match met_first(body, &long, picked, &inside, target, along, never_meets()) {
                     Ok(cut) => return Ok(cut),
                     Err(e) if halts(&e) => return Err(e),
                     Err(_) => {}
@@ -833,11 +835,41 @@ fn first_strip(body: &Body, edges: &BTreeSet<usize>, toward: Option<Toward>, lon
 /// `long`, an extension of `body` that passes `target` by in part (`missed`, the stop's refusal),
 /// stopped by the surfaces of the target's faces it meets first ([`stopping_faces`],
 /// [`past_the_body`]), with those faces.
-fn met_first(body: &Body, long: &Body, picked: &[(usize, usize)], inside: &[Vec3], target: &Body, missed: KernelError) -> Result<(Body, Vec<usize>)> {
+#[allow(clippy::too_many_arguments)]
+fn met_first(
+    body: &Body,
+    long: &Body,
+    picked: &[(usize, usize)],
+    inside: &[Vec3],
+    target: &Body,
+    along: Option<Vec3>,
+    missed: KernelError,
+) -> Result<(Body, Vec<usize>)> {
+    let extended: Vec<usize> = picked.iter().map(|(_, f)| *f).collect::<BTreeSet<_>>().into_iter().collect();
     let met = crate::surface_trim::faces_met_first(long, body, inside, target)?;
-    let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
+    let StoppingFaces { kept, dropped } = stopping_faces(body, &extended, target, met, missed)?;
     let cut = past_the_body(body, long, picked, inside, target, &kept, &dropped)?;
-    Ok((cut, kept.into_iter().map(|(f, _)| f).collect()))
+    let whole = match along {
+        Some(along) if extended.len() < body.face_count() => stopped_as_it_is(body, long, &extended, target, along)?,
+        _ => false,
+    };
+    Ok((cut, if whole { Vec::new() } else { kept.into_iter().map(|(f, _)| f).collect() }))
+}
+
+/// Whether `target` as it is stops the faces `extended` of `body`, taken without the sheet's other
+/// faces, all along: then none of its faces need be extended, though the other faces kept the
+/// stop from being made on the whole sheet ([`crate::surface_trim::stop_extension_along`]).
+fn stopped_as_it_is(body: &Body, long: &Body, extended: &[usize], target: &Body, along: Vec3) -> Result<bool> {
+    let less = |b: &Body, keep: &[usize]| {
+        let others: Vec<usize> = (0..b.face_count()).filter(|f| !keep.contains(f)).collect();
+        if others.is_empty() { Ok(b.clone()) } else { crate::surfaces::faces_taken_away(b, &others) }
+    };
+    let (alone, grown) = (less(body, extended)?, less(long, &pieces_of(long, extended)?)?);
+    match crate::surface_trim::stop_extension_along(&grown, &alone, target, along, false) {
+        Ok(stopped) => Ok(stopped.is_some()),
+        Err(e) if halts(&e) => Err(e),
+        Err(_) => Ok(false),
+    }
 }
 
 /// The most faces of a target whose surfaces, extended, cut an extension past it.
@@ -857,8 +889,9 @@ struct StoppingFaces {
 /// extension runs nearly along, a face slanting back over the edge) is left out while others stop
 /// the extension in front of it ([`check_dropped_not_crossed`] refuses the rest); where none is
 /// left, that is refused. `missed` (the stop's refusal) is told where no face is met from in front
-/// at all.
-fn stopping_faces(body: &Body, target: &Body, met: Vec<(usize, Vec<Vec3>)>, missed: KernelError) -> Result<StoppingFaces> {
+/// at all. Only the faces `extended` count as the surface here: they alone are cut
+/// ([`past_the_body`]), so a face that crosses another face of the sheet still stops them.
+fn stopping_faces(body: &Body, extended: &[usize], target: &Body, met: Vec<(usize, Vec<Vec3>)>, missed: KernelError) -> Result<StoppingFaces> {
     if met.is_empty() {
         return Err(missed);
     }
@@ -867,12 +900,11 @@ fn stopping_faces(body: &Body, target: &Body, met: Vec<(usize, Vec<Vec3>)>, miss
             "not supported yet: an extension that meets more than {MAX_STOP_FACES} faces of the body it extends up to first"
         )));
     }
-    let all: Vec<usize> = (0..body.face_count()).collect();
     let mut kept = Vec::with_capacity(met.len());
     let mut dropped = Vec::new();
     for (face, points) in met {
         let tool = SplitTool::Face { body: target, face };
-        match crate::splitface::split_if_crossed(body, &all, &tool).map_err(KernelError::from) {
+        match crate::splitface::split_if_crossed(body, extended, &tool).map_err(KernelError::from) {
             Ok(None) => kept.push((face, points)),
             // It crosses the surface, or runs into it and ends there.
             Ok(Some(_)) | Err(KernelError::Invalid(_)) => dropped.push((face, points)),
@@ -1401,7 +1433,8 @@ fn law_past_the_body(
 ) -> Result<(Body, Vec<usize>)> {
     let Ok(long) = law(body, at, edges.len(), angle, reach) else { return Err(missed) };
     let met = crate::surface_trim::faces_met_first(&long, body, inside, target)?;
-    let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
+    let all: Vec<usize> = (0..body.face_count()).collect();
+    let StoppingFaces { kept, dropped } = stopping_faces(body, &all, target, met, missed)?;
     let tools: Vec<SplitTool> = kept.iter().map(|(face, _)| SplitTool::Face { body: target, face: *face }).collect();
     // Already sewn to the surface.
     let out = law_up_to_tools(body, at, edges, angle, &tools, (reach, reach)).map_err(|e| match e {
@@ -3195,10 +3228,113 @@ mod tests {
                 assert_eq!(out.face_count(), 4, "{mode:?}");
             }
         }
-        // Narrower than the lip, so the surface of its side is what stops the extension.
-        let post = crate::box_solid(Vec3::new(25.0, 5.0, -10.0), Vec3::new(30.0, 15.0, 10.0)).unwrap();
-        let out = extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&post), true)).unwrap();
-        assert!(rel(area(&out), 2500.0) < 1e-9, "{}", area(&out));
+    }
+
+    /// The lip of [`channel`] as a sheet of its own, 10 x 20.
+    fn lip() -> Body {
+        let l = crate::extrude_sheet(&Plane::XZ, &[vec![Seg2::Line { a: Vec2::new(10.0, 0.0), b: Vec2::new(0.0, 0.0) }]], -20.0, 0.0).unwrap();
+        assert!(rel(area(&l), 200.0) < 1e-9, "{}", area(&l));
+        l
+    }
+
+    /// Up to a whole body it is the same (APP-255): the channel's lip, 20 wide, grows by 15 to the
+    /// box at x = 25, and the other three faces stay as they are, 2200 + 15 x 20 = 2500. The upright
+    /// side lies farthest back there and is no edge the extension runs from. The post is narrower
+    /// than the lip, so the surface of its side is what stops the extension, as it does where the
+    /// lip is a sheet of its own (10 x 20 grown to 500); the faces grown for it are told alike.
+    #[test]
+    fn an_extension_up_to_a_body_leaves_the_other_faces_whole() {
+        for (what, y0, y1) in [("wider", -2.0, 22.0), ("narrower", 5.0, 15.0)] {
+            let target = crate::box_solid(Vec3::new(25.0, y0, -10.0), Vec3::new(30.0, y1, 10.0)).unwrap();
+            let mut told = Vec::new();
+            for (sheet, want, faces) in [(lip(), 500.0, 1), (channel(), 2500.0, 4)] {
+                let how = with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true);
+                let mut notes = Vec::new();
+                let (out, grown) =
+                    extend_meeting(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &how, &mut notes).unwrap_or_else(|e| panic!("{what}, {faces} faces: {e}"));
+                assert!(notes.is_empty(), "{what}: {} notes", notes.len());
+                assert!(rel(area(&out), want) < 1e-9, "{what}: {} for {want}", area(&out));
+                assert_eq!(out.face_count(), faces, "{what}");
+                told.push(grown);
+            }
+            assert_eq!(told[0], told[1], "{what}");
+            assert_eq!(told[0].len(), usize::from(what == "narrower"), "{what}: {told:?}");
+        }
+    }
+
+    /// Extending the target as well: an upright sheet at x = 25 wider than the lip stays as it is, one
+    /// 10 wide and 20 high grows to the lip's 20, 400 in all, for the channel as for its lip alone.
+    #[test]
+    fn a_target_grows_for_a_face_of_a_sheet_as_for_the_face_alone() {
+        for (what, y0, y1, want) in [("wider", -2.0, 22.0, None), ("narrower", 5.0, 15.0, Some(400.0))] {
+            let line = Seg2::Line { a: Vec2::new(25.0, y0), b: Vec2::new(25.0, y1) };
+            let target = crate::extrude_sheet(&Plane::XY, &[vec![line]], -10.0, 10.0).unwrap();
+            for (sheet, long) in [(lip(), 500.0), (channel(), 2500.0)] {
+                let how = with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true);
+                let (out, grown) =
+                    extend_surface_growing_target(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &how).unwrap_or_else(|e| panic!("{what}, {long}: {e}"));
+                assert!(rel(area(&out), long) < 1e-9, "{what}: {} for {long}", area(&out));
+                assert_eq!(grown.is_some(), want.is_some(), "{what}, {long}");
+                if let (Some(grown), Some(want)) = (grown, want) {
+                    assert!(rel(area(&grown), want) < 1e-6, "{what}, {long}: {} for {want}", area(&grown));
+                }
+            }
+        }
+    }
+
+    /// The other faces of the sheet don't decide: up to a post beside the lip, one with a slanted near
+    /// side and a round one, the channel does what its lip alone does, refused in the same words or
+    /// grown by as much.
+    #[test]
+    fn an_extension_up_to_an_awkward_post_is_as_of_the_face_alone() {
+        let prism = |pts: &[[f64; 2]]| {
+            let pts: Vec<Vec2> = pts.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+            crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&pts), holes: vec![] }], -10.0, 10.0).unwrap().remove(0)
+        };
+        let beside = prism(&[[25.0, 30.0], [30.0, 30.0], [30.0, 40.0], [25.0, 40.0]]);
+        let slanted = prism(&[[25.0, 5.0], [40.0, 5.0], [40.0, 15.0], [28.0, 15.0]]);
+        let round = crate::cylinder(Vec3::new(30.0, 10.0, -10.0), Vec3::Z, 5.0, 20.0).unwrap();
+        for (what, target) in [("beside", &beside), ("slanted", &slanted), ("round", &round)] {
+            let how = with(ExtendMode::Natural, ExtendLimit::UpToBody(target), true);
+            let at = [Vec3::new(10.0, 10.0, 0.0)];
+            let alone = extend_meeting(&lip(), &at, &how, &mut Vec::new());
+            let whole = extend_meeting(&channel(), &at, &how, &mut Vec::new());
+            eprintln!("{what}: {:?} / {:?}", alone.as_ref().map(|(b, f)| (area(b), f.clone())), whole.as_ref().map(|(b, f)| (area(b), f.clone())));
+            match (alone, whole) {
+                (Ok((a, fa)), Ok((w, fw))) => {
+                    assert!((area(&w) - area(&a) - 2000.0).abs() < 1e-6, "{what}: {} and {}", area(&w), area(&a));
+                    assert_eq!(fa, fw, "{what}");
+                }
+                (Err(a), Err(w)) => assert_eq!(a.to_string(), w.to_string(), "{what}"),
+                (a, w) => panic!("{what}: alone {:?}, in the sheet {:?}", a.map(|(b, _)| area(&b)), w.map(|(b, _)| area(&b))),
+            }
+        }
+    }
+
+    /// The same where the floor starts farther back than the lip and runs the lip's way, so its end is the
+    /// one farthest back: a sheet 20 wide through (10, 0), (0, 0), (-5, -20) and (60, -20). The lip grows
+    /// from 10 to 25 long: 20 (25 + sqrt(425) + 65).
+    #[test]
+    fn an_extension_up_to_a_body_starts_at_the_extended_face() {
+        let points = [(10.0, 0.0), (0.0, 0.0), (-5.0, -20.0), (60.0, -20.0)].map(|(x, y)| Vec2::new(x, y));
+        let line = points.windows(2).map(|p| Seg2::Line { a: p[0], b: p[1] }).collect::<Vec<_>>();
+        let sheet = crate::extrude_sheet(&Plane::XZ, &[line], -20.0, 0.0).unwrap();
+        let target = crate::box_solid(Vec3::new(25.0, -2.0, -10.0), Vec3::new(30.0, 22.0, 10.0)).unwrap();
+        let out = extend_surface(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)).unwrap();
+        let want = 20.0 * (90.0 + 425f64.sqrt());
+        assert!(rel(area(&out), want) < 1e-9, "{} for {want}", area(&out));
+        assert_eq!(out.face_count(), 3);
+    }
+
+    /// A box that passes through the floor as well cuts nothing off it: the lip is stopped on the box
+    /// (2500), or it is refused. It never comes out smaller.
+    #[test]
+    fn an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it() {
+        let target = crate::box_solid(Vec3::new(25.0, -2.0, -30.0), Vec3::new(30.0, 22.0, 10.0)).unwrap();
+        match extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)) {
+            Ok(out) => assert!(rel(area(&out), 2500.0) < 1e-9, "{}", area(&out)),
+            Err(e) => assert!(matches!(&e, KernelError::Invalid(m) if !m.contains('_')), "{e}"),
+        }
     }
 
     /// Several picks on one edge extend it once (#41769), as one pick does: a tube of radius 5,
