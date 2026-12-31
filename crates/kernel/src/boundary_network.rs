@@ -11,6 +11,10 @@
 //! The two-curve bridge with G0–G3 against a sketch's plane is [`crate::boundary`]; this is the
 //! general case: three or four sides, interior curves, 3D curves and edges.
 
+mod side;
+
+pub use side::{NetworkSide, SheetsFace, SideOf, network_side, network_turned_over, sheets_face};
+
 use scx_make::{EndOrder, PatchSide};
 use scx_num::extent1d::Extent1d;
 use scx_num::vector3d::Point3;
@@ -108,11 +112,28 @@ fn describe(e: BridgeError, u: &[BoundaryCurve], v: &[BoundaryCurve]) -> KernelE
                 turn.to_degrees()
             )).at(crate::failure::location::Site::at([at.x, at.y, at.z])),
         BridgeError::PointInside { curve } => invalid(format!("{} lies inside the network: a point can only stand for a side", label(curve))),
-        BridgeError::NoSide { a, b } => invalid(format!(
-            "it can't be told which way the surface faces, or which curve meets which, from {} and {}: draw one of the two the other way round, or move their ends further apart",
-            label(a),
-            label(b)
-        )),
+        // Two points in one direction and the two curves between them: without the points the same
+        // surface is a loft, which faces by the order of its curves. Drawing one curve the other way
+        // is no advice: an arc is stored the same way from either end (#2640 of scx).
+        BridgeError::NoSide { a, b } => {
+            let points: Vec<&str> = if a < u.len() { v } else { u }
+                .iter()
+                .filter(|c| matches!(c.source, CurveSource::Point(_)))
+                .map(|c| c.label.as_str())
+                .collect();
+            invalid(match points.as_slice() {
+                [p, q] => format!(
+                    "{} and {} both run between the points {p} and {q}, so it can't be told which way the surface faces: leave out the two points, and the surface runs through the two curves alone",
+                    label(a),
+                    label(b)
+                ),
+                _ => format!(
+                    "the ends of {} or {} lie so close together that it can't be told which curve meets which: move them further apart",
+                    label(a),
+                    label(b)
+                ),
+            })
+        }
         BridgeError::Miss { a, b, gap } => {
             invalid(format!("{} and {} don't meet: their ends are {} mm apart", label(a), label(b), crate::blend::trimmed_mm(gap.mm())))
         }
@@ -351,6 +372,31 @@ mod tests {
         let brep = body.scx().unwrap();
         let face = brep.faces().next().unwrap();
         assert!(matches!(face.surface(), scx_surface::Surface::Nurbs(_)), "a B-spline face");
+    }
+
+    /// Two curves between the same two points, with those points given as the other direction: what
+    /// helps is named, and it does help.
+    #[test]
+    fn two_points_that_give_no_side_are_to_be_left_out() {
+        let bow = |label: &str, up: Vec3| BoundaryCurve {
+            label: label.into(),
+            source: CurveSource::Points(vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0) + up, Vec3::new(20.0, 0.0, 0.0)]),
+            continuity: Continuity::G0,
+            strength: 1.0,
+        };
+        let point = |label: &str, x: f64| BoundaryCurve {
+            label: label.into(),
+            source: CurveSource::Point(Vec3::new(x, 0.0, 0.0)),
+            continuity: Continuity::G0,
+            strength: 1.0,
+        };
+        let curves = || [bow("C1", Vec3::new(0.0, 3.0, 0.0)), bow("C2", Vec3::new(0.0, 0.0, 5.0))];
+        let ends = || [point("P1", 0.0), point("P2", 20.0)];
+        for e in [boundary_surface(&curves(), &ends()).unwrap_err(), boundary_surface(&ends(), &curves()).unwrap_err()] {
+            let said = e.to_string();
+            assert!(said.contains("C1 and C2 both run between the points P1 and P2") && said.contains("leave out the two points"), "{said}");
+        }
+        assert_eq!(boundary_surface(&curves(), &[]).unwrap().face_count(), 1);
     }
 
     /// G3 and G4 are more than a network holds: refused, naming the curve, never a panic.

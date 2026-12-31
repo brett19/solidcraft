@@ -4966,6 +4966,12 @@ pub enum FeatureKind {
         /// build a side from a construction curve.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         omit_construction: bool,
+        /// The side a new sheet body faces, said by its curves: a rebuild turns the sheet to it,
+        /// however the kernel took it (decision 287). New steps save it as they are first built.
+        /// Missing in older designs, whose sheet faces as it is built until an open finds the side
+        /// in the saved model. Not used where the surface joins a body.
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::network_side::read_side")]
+        side: Option<crate::network_side::NetworkSide>,
     },
     /// One face of a surface body rebuilt against another body (`surface.match`): the rebuilt
     /// boundary nearest the chain of `edges` on `target` takes that chain's place and repeats the

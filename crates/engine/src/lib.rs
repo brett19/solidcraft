@@ -5663,6 +5663,7 @@ impl Session {
         }
         self.pin_body_names_pass();
         self.note_blend_ends();
+        self.note_network_sides();
         self.note_copied_bodies();
         self.names_pinned = Some((self.doc.clone(), Arc::downgrade(&self.model.state())));
     }
@@ -5696,6 +5697,48 @@ impl Session {
             }
         }
         // They are what the ends were built by: no result changes, so none is evaluated.
+        self.model.refingerprint_shared(&self.doc, keep);
+    }
+
+    /// Save with each Boundary Surface that asks for it the side its sheet was built facing (behaviour
+    /// decision 287), and again where its first curve, a body's edge, has turned well away from the
+    /// way saved: a side is told by that way only while the two are not square to each other. An
+    /// older one that says nothing is left alone: opening it asks the saved model
+    /// ([`cmd::keep_network_sides`]).
+    pub(crate) fn note_network_sides(&mut self) {
+        if self.model.is_stale() || self.model.is_shown_only() {
+            return;
+        }
+        let mut found = Vec::new();
+        for f in &self.doc.features {
+            // One the file has unreadable stays, with its warning, until the step is edited.
+            let Some(Some(saved)) = solidcraft_doc::network_side_of(&f.kind) else { continue };
+            if matches!(saved, solidcraft_doc::NetworkSide::Unreadable(_)) {
+                continue;
+            }
+            let Some(r) = self.model.result(f.id).filter(|r| r.error.is_none() && !r.skipped && !r.stale && !r.is_unkept()) else { continue };
+            let Some(built) = r.state.network_side_built(f.id) else { continue };
+            if saved.said().is_none_or(|said| !built.says_as_much(&said)) {
+                found.push((f.id, built));
+            }
+        }
+        self.save_network_sides(found);
+    }
+
+    /// Write the sides `found` into their Boundary Surfaces. They are how their sheets face already:
+    /// no result changes, so none is evaluated.
+    pub(crate) fn save_network_sides(&mut self, found: Vec<(u64, kernel::NetworkSide)>) {
+        if found.is_empty() {
+            return;
+        }
+        let ids: Vec<u64> = found.iter().map(|(id, _)| *id).collect();
+        let keep = self.model.pinned_prefix(&self.doc, &ids);
+        let doc = self.doc_mut();
+        for (id, built) in found {
+            if let Some(side) = doc.feature_mut(id).and_then(|f| solidcraft_doc::network_side_mut(&mut f.kind)) {
+                *side = Some(solidcraft_doc::NetworkSide::Said(built));
+            }
+        }
         self.model.refingerprint_shared(&self.doc, keep);
     }
 

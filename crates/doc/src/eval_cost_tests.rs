@@ -14839,6 +14839,7 @@ fn planar_surface_network_in_moved_component_recomputes_and_matches_fresh() {
                 v: vec![nc("v0"), nc("v1")],
                 operation: Operation::NewBody,
                 omit_construction: false,
+                side: None,
             },
             None,
         )
@@ -18526,6 +18527,7 @@ fn cached_feature_replay_clones_carried_bodies_once() {
         mating: None,
         plane_trim_pieces: None,
         name_kept_by: None,
+        network_side: None,
         pattern_left_out: None,
         moved: None,
         pattern_body_layout: None,

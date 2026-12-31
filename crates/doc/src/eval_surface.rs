@@ -949,7 +949,7 @@ pub(super) fn eval(
             }
             Ok(())
         }
-        FeatureKind::SurfaceNetwork { u, v, operation, omit_construction } => {
+        FeatureKind::SurfaceNetwork { u, v, operation, omit_construction, side } => {
             if !matches!(operation, crate::Operation::NewBody | crate::Operation::Join) {
                 return Err(DocError::Invalid("a boundary surface is a new body or joins the body of its edges".into()));
             }
@@ -958,7 +958,8 @@ pub(super) fn eval(
             }
             let us = network_sources(doc, vals, st, f, u, ("U", 0))?;
             let vs = network_sources(doc, vals, st, f, v, ("V", u.iter().map(|c| c.edges.len()).sum()))?;
-            let (made, notes) = kernel::boundary_surface_noted(&network_curves(&us), &network_curves(&vs))?;
+            let (us, vs) = (network_curves(&us), network_curves(&vs));
+            let (made, notes) = kernel::boundary_surface_noted(&us, &vs)?;
             for note in &notes {
                 append_warning(warning, boundary_notice(note));
             }
@@ -977,6 +978,7 @@ pub(super) fn eval(
                 }
                 return Ok(());
             }
+            let made = facing_as_saved(st, f.id, side.as_ref(), made, (&us, &vs), warning)?;
             // Its face named by its place from history, so a sketch on a flat one keeps it. One saved
             // before that (`Feature::network_face_history`) is named from geometry, as its stored
             // names mean.
@@ -2573,6 +2575,41 @@ fn network_sources(
         out.push((label, source, c.continuity, strength));
     }
     Ok(out)
+}
+
+/// `made`, the sheet Boundary Surface `id` built through `curves`, turned to the side `saved` says
+/// (decision 287). The side it then faces is recorded in `st` for the step to save.
+fn facing_as_saved(
+    st: &mut ModelState,
+    id: u64,
+    saved: Option<&crate::NetworkSide>,
+    made: kernel::Body,
+    (u, v): (&[kernel::BoundaryCurve], &[kernel::BoundaryCurve]),
+    warning: &mut Option<String>,
+) -> Result<kernel::Body> {
+    let built = match kernel::network_side(&made, u, v) {
+        Err(e @ kernel::KernelError::Stopped(_)) => return Err(e.into()),
+        // The surface is built all the same: it only doesn't say its side.
+        Err(_) => None,
+        Ok(side) => side,
+    };
+    if let Some(crate::NetworkSide::Unreadable(_)) = saved {
+        append_warning(
+            warning,
+            "the side saved for this surface could not be read, so it faces as it was built: check every offset or thicken made from it".into(),
+        );
+    }
+    let Some(built) = built else {
+        if saved.is_some_and(|s| s.said().is_some()) {
+            append_warning(warning, "this surface may face the other way than it was saved: its curves no longer tell its sides apart. Check every offset or thicken made from it".into());
+        }
+        return Ok(made);
+    };
+    // A side measured against something else (a curve that was open and is a ring now) says nothing
+    // of this sheet: it is saved anew.
+    let turn = saved.and_then(crate::NetworkSide::said).and_then(|said| built.faces_as(&said)) == Some(false);
+    st.network_sides.insert(id, if turn { built.turned() } else { built });
+    if turn { Ok(kernel::network_turned_over(&made)?) } else { Ok(made) }
 }
 
 /// What Boundary Surface says of a side whose tangent, at its full length, turns the surface back

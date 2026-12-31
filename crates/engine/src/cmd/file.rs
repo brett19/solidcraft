@@ -2946,7 +2946,8 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let mut opened = opened.located_with(Some(path), checked.chain.clone());
     // The pieces a join of an older design split a body into, named as that design has them, and the
     // faces of its rounds, named as today. One taken as saved is looked at when its rebuild ends.
-    if !rebuild && (opened.doc.pieces_named_before || opened.doc.rounds_named_before) {
+    let sides = super::open_network_sides::unsettled(&opened.doc);
+    if !rebuild && (opened.doc.pieces_named_before || opened.doc.rounds_named_before || sides) {
         read_stale(&mut file.stale, &mut unread, &mut file.unread);
         linked.extend(super::piece_names::settle_pieces(&mut opened, file.stale.as_ref()));
     }
@@ -3132,7 +3133,8 @@ impl OpenedEvaluation {
                     f.name_kept_by.as_ref().is_some_and(Vec::is_empty) || super::piece_names::first_record(&opened.doc, f, &r.state).is_some()
                 })
         };
-        if opened.model.results.iter().any(decides_piece) {
+        // Nor which side an older Boundary Surface was built facing.
+        if opened.model.results.iter().any(decides_piece) || super::open_network_sides::unsettled(&opened.doc) {
             return None;
         }
         let (saved, pending) = saved_geometry_now(opened, &opened.doc)?;
@@ -4563,8 +4565,8 @@ impl Session {
         if let Some(keep) = keep {
             keep.write(&opened);
         }
-        if opened.doc.pieces_named_before || opened.doc.rounds_named_before {
-            // Only the names of its pieces and of its rounds' faces are taken from an older build's
+        if opened.doc.pieces_named_before || opened.doc.rounds_named_before || super::open_network_sides::unsettled(&opened.doc) {
+            // Only the names of its pieces and of its rounds' faces, and the sides of its Boundary Surfaces, are taken from an older build's
             // model (#37253, #36528).
             warnings.extend(super::piece_names::settle_pieces(&mut opened, stale.get()));
         }

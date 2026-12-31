@@ -198,7 +198,7 @@ fn joined_sheets(model: &Model, id: u64) -> Vec<ModelBody> {
 
 /// The first feature after `id` that depends on which way the sheets `names` face, whether it reads
 /// them or what a feature between made of them.
-fn first_dependent(doc: &Document, model: &Model, id: u64, names: Vec<String>) -> Option<u64> {
+pub(super) fn first_dependent(doc: &Document, model: &Model, id: u64, names: Vec<String>) -> Option<u64> {
     let mut bodies: BTreeSet<String> = names.into_iter().collect();
     let mut makers = BTreeSet::from([id]);
     let evaluated = doc.features.iter().take(doc.marker.unwrap_or(usize::MAX));

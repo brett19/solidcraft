@@ -3149,6 +3149,17 @@ impl Body {
         Ok(Some(self.edge_points(edge.id(), tol)?))
     }
 
+    /// [`Body::edge_polyline`] read from the edge's curve alone: it answers beside a face without a
+    /// curvature bound too, where the display's points are refused.
+    pub(crate) fn edge_run(&self, index: usize, tol: f64) -> Result<Option<Vec<Vec3>>> {
+        if self.mesh.is_some() {
+            return self.edge_polyline(index, tol);
+        }
+        let body = self.scx()?;
+        let Some(edge) = crate::scx::edges_of(body).nth(index) else { return Ok(None) };
+        Ok(Some(self.edge_curve_points(edge.id(), tol)?))
+    }
+
     /// Two boxes, one of which holds every point [`Body::edges`] and [`Body::edge_polylines`]
     /// give, up to the rounding of evaluating them, read from scx's edge boxes (each edge grown by
     /// its accuracy and the body's resolution) without sampling the edges. The same box twice: an

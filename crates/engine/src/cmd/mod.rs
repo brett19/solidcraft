@@ -402,6 +402,7 @@ mod notes;
 pub(crate) mod old_sections;
 #[cfg(test)]
 mod open_kept_tests;
+mod open_network_sides;
 mod open_saved_facing;
 #[cfg(test)]
 mod open_saved_facing_tests;

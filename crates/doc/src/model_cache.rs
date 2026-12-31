@@ -1338,7 +1338,8 @@ impl SavedModel {
     /// build may make otherwise: one whose tag of kernel families and their numbers
     /// (`kernel::result_versions`) is not this build's, or that has no tag, or a sketch whose tag
     /// names no sketch solve (saved before sketches were numbered), or a Midsurface of a design
-    /// saved before its pairs' order said the facing (`Document::midsurface_facing_unsaid`): that
+    /// saved before its pairs' order said the facing (`Document::midsurface_facing_unsaid`), or a
+    /// Boundary Surface that doesn't save its side: that
     /// rule is this app's, so the kernel's numbers do not tell. That feature and every one
     /// after it lose their states, so [`Model::adopt`] evaluates them again as it does those a
     /// file left out; the features before keep that build's results, whose fingerprints must
@@ -1356,7 +1357,9 @@ impl SavedModel {
                 let feature = doc.features.get(i);
                 let faced_otherwise =
                     doc.midsurface_facing_unsaid && feature.is_some_and(|f| matches!(f.kind, FeatureKind::SurfaceMidsurface { .. }));
-                faced_otherwise || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
+                // One whose step doesn't say its side either: only an evaluation tells the one built.
+                let side_unsaid = feature.is_some_and(|f| matches!(crate::network_side_of(&f.kind), Some(None)));
+                faced_otherwise || side_unsaid || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
             })
             .unwrap_or(features.len());
         if first == 0 {
@@ -1829,6 +1832,8 @@ impl SavedModel {
                     Some(v) => decode(v).map_err(invalid)?,
                     None => BTreeMap::new(),
                 },
+                // The feature itself saves the side; only an evaluation gives the one it built.
+                network_sides: BTreeMap::new(),
                 // Older saved models have none. A design whose feature copies read them is not
                 // adopted without the `move_records` mark; any other reads none, and a copier
                 // added later changes its Moves' fingerprints, so they are evaluated again.
