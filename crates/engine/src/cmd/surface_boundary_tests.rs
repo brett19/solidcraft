@@ -1138,7 +1138,9 @@ fn far_end_tolerances(s: &Session) -> Vec<f64> {
 /// the curves given in order.
 #[test]
 fn an_out_of_order_boundary_surface_saved_by_0_69_0_proves_its_far_end_when_rebuilt() {
-    let base = 800f64.sqrt() * 1e-6;
+    // Test change: solidcore states an edge's tolerance as a full width, scx as the distance to one
+    // side, so the 20√2 · 1e-6 mm in the file is read as half of it.
+    let base = 800f64.sqrt() * 1e-6 / 2.0;
     let mut in_order = Session::default();
     half_rings(&mut in_order, [0, 10, 20]);
     let proved = far_end_tolerances(&in_order).into_iter().fold(0.0, f64::max);
