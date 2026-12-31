@@ -306,6 +306,9 @@ crates/engine/src/tests/chamfer_beside_round_faces.rs::both_chamfers_of_a_flat_s
 crates/engine/src/tests/chamfer_beside_round_faces.rs::both_edges_of_a_flat_in_one_chamfer_are_built_at_the_size_asked D99+D195 the distance on the shaft is an arc round it, not a chord
 crates/engine/src/tests/chamfer_beside_round_faces.rs::chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say_so D99+D195 scx builds the three chamfers main refuses, at the size asked; the volume derived by hand
 crates/engine/src/tests/chamfer_beside_round_faces.rs::the_edges_of_two_flats_in_one_chamfer_are_built_at_the_size_asked D99 the second distance is an arc round the shaft, not a chord
+crates/engine/src/tests/chamfer_round_rim_saved.rs::a_chamfer_0_69_0_made_too_small_under_the_top_gets_its_size D99 the distance is measured along the hole's wall; the volume integrated anew apart from the kernel
+crates/engine/src/tests/chamfer_round_rim_saved.rs::a_chamfer_that_meets_itself_has_its_size_where_a_seam_splits_the_rim D99 the distance is measured along the hole's wall; the volume integrated anew apart from the kernel
+crates/engine/src/tests/chamfer_round_rim_saved.rs::a_chamfer_that_meets_itself_under_the_top_has_its_size D99 the distance is measured along the hole's wall; the volume integrated anew apart from the kernel
 crates/engine/src/tests/chamfer_slanted_rim_width_saved.rs::a_chamfer_0_69_0_made_too_narrow_on_a_slanted_rim_gets_its_width D99 the distance is along the bending side; the volume integrated along the rim
 crates/engine/src/tests/chamfer_slanted_rim_width_saved.rs::chamfers_0_70_0_made_too_small_on_two_pin_rims_get_their_size D99 the distance is an arc along the bar and the pin; the volume integrated under that rule
 crates/engine/src/tests/chamfer_two_distance_saved.rs::a_chamfer_between_a_cone_and_a_flat_saved_by_0_69_0_says_it_came_out_differently D99 the distance is an arc along the cone, not a chord

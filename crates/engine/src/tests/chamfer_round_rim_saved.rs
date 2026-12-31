@@ -16,13 +16,18 @@ const HOLE_Y: f64 = 20.029;
 const REPORTED: Part = Part { block: [45.0, 30.0, 15.0], slant: 5.93, hole_x: 4.314, radius: 2.011, chamfer: 0.739 };
 
 /// What the chamfer of 0.739 takes off the rim. At the angle `f` round the hole the wall and the
-/// slanted face have their outward normals `b` apart, `cos b = cos f / sqrt(2)`; a chamfer of
-/// distance `d` touches both where a ball of radius `d / tan(b / 2)` inside the material does, and
-/// the straight lines between the two touching points make its face. This is the volume between
-/// it and the two faces, below the top at `z = 15`, integrated all round the hole from that alone,
-/// not read from a build. The rim is only 0.395 higher than the top where it is highest, so the
-/// chamfer is below the top there too: it goes on past the rim's ends, all the way round.
-const TAKEN: f64 = 3.68544;
+/// slanted face have their outward normals `b` apart, `cos b = cos f / sqrt(2)`. In the plane square
+/// to the rim there, the chamfer's face is the straight line between two feet, each `d` from the rim
+/// along its face (decision 99): straight down the slant, and along the ellipse in which the plane
+/// cuts the wall. This is the volume between that line and the two faces, below the top at `z = 15`,
+/// integrated all round the hole from that alone, not read from a build. The rim is only 0.395 higher
+/// than the top where it is highest, so the chamfer is below the top there too: it goes on past the
+/// rim's ends, all the way round.
+///
+/// Main's 3.68544 has the feet where a ball of radius `d / tan(b / 2)` touches the two faces. Between
+/// flat faces that is `d` from the rim, but not beside the hole's wall. With `d` straight across to
+/// the wall instead of along it, it would be 3.43277.
+const TAKEN: f64 = 3.42998;
 
 /// `part`, turned `turn` degrees about the hole's upright line before the hole is drilled. Returns
 /// what the rim's chamfer took off.
@@ -48,6 +53,8 @@ fn slanted_rim_chamfered(s: &mut Session, part: &Part, turn: f64) -> f64 {
 /// #38749: the chamfer's lower line runs under the short arc the top leaves of the hole's end, so
 /// its two ends run into each other. It was made with one offset for the whole rim instead, which
 /// took 1.081. `turn` moves the hole's seam round the rim.
+///
+/// Test change (D99): the distance is measured along the hole's wall; see [`TAKEN`].
 #[test]
 fn a_chamfer_that_meets_itself_under_the_top_has_its_size() {
     for turn in [0.0, 80.0, 160.0, 320.0] {
@@ -63,18 +70,23 @@ fn a_chamfer_that_meets_itself_under_the_top_has_its_size() {
 
 /// #38749: another such part, turned so that a seam splits the whole rim the chamfer is made on
 /// into two edges. What it takes is worked out as [`TAKEN`] is.
+///
+/// Test change (D99): the distance is measured along the hole's wall, which gives 3.28683; main's
+/// ball gives 3.4403, and `d` straight across to the wall 3.28795.
 #[test]
 fn a_chamfer_that_meets_itself_has_its_size_where_a_seam_splits_the_rim() {
     let part = Part { block: [45.0, 40.0, 17.73], slant: 7.344, hole_x: 4.949, radius: 2.584, chamfer: 0.625 };
     for turn in [120.0, 280.0] {
         let got = slanted_rim_chamfered(&mut Session::default(), &part, turn);
-        assert!((got - 3.4403).abs() < 1e-3, "turned {turn}: took {got}");
+        assert!((got - 3.28683).abs() < 1e-3, "turned {turn}: took {got}");
     }
 }
 
 /// #38749: `chamfer-hole-rim-round-under-the-top-0.69.0.sc`, saved by SolidCraft 0.69.0, is
 /// [`REPORTED`] with no turn. It opens as saved, the note says A came out
 /// differently, and Undo shows the chamfer of its set size.
+///
+/// Test change (D99): the distance is measured along the hole's wall; see [`TAKEN`].
 #[test]
 fn a_chamfer_0_69_0_made_too_small_under_the_top_gets_its_size() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/chamfer-hole-rim-round-under-the-top-0.69.0.sc");
