@@ -105,7 +105,7 @@ fn edge_points(body: &Body, at: &[Vec3]) -> Result<Vec<Vec3>> {
     let (chain, _) = edge_chain(body, at)?;
     let mut points: Vec<Vec3> = Vec::new();
     for (edge, forward) in chain {
-        let mut piece = body.edge_polyline(edge, coarse(body.size()))?.unwrap_or_default();
+        let mut piece = body.edge_run(edge, coarse(body.size()))?.unwrap_or_default();
         if !forward {
             piece.reverse();
         }
@@ -182,7 +182,7 @@ fn rim_runs_with(made: &Body, trace: &Trace) -> Result<Option<bool>> {
         if topology.edge_uses(edge).is_none_or(|uses| uses.len() != 1) {
             continue;
         }
-        let points = made.edge_polyline(edge, coarse(made.size()))?.unwrap_or_default();
+        let points = made.edge_run(edge, coarse(made.size()))?.unwrap_or_default();
         let Some((d, along)) = (Trace { points, of_edges: false }).nearest(at) else { continue };
         if best.is_none_or(|(least, _)| d < least) {
             best = Some((d, if forward { along } else { along * -1.0 }));

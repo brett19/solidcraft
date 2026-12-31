@@ -2587,7 +2587,12 @@ fn facing_as_saved(
     (u, v): (&[kernel::BoundaryCurve], &[kernel::BoundaryCurve]),
     warning: &mut Option<String>,
 ) -> Result<kernel::Body> {
-    let built = kernel::network_side(&made, u, v)?;
+    let built = match kernel::network_side(&made, u, v) {
+        Err(e @ kernel::KernelError::Stopped(_)) => return Err(e.into()),
+        // The surface is built all the same: it only doesn't say its side.
+        Err(_) => None,
+        Ok(side) => side,
+    };
     if let Some(crate::NetworkSide::Unreadable(_)) = saved {
         append_warning(
             warning,
