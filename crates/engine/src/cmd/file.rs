@@ -9333,9 +9333,9 @@ Shape { geometry Box { size 2 2 2 } }",
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("posts.igs");
             let mut s = Session::default();
-            let post = json!({"radius": 5, "height": 40, "origin": [0, 0, -20], "axis": [0, 0, 1], "operation": "new", "body_name": "S"});
+            let post = json!({"radius": 5, "height": 40, "base": [0, 0, -20], "axis": [0, 0, 1], "operation": "new", "body_name": "S"});
             s.execute("solid.cylinder", &post).unwrap();
-            s.execute("solid.cylinder", &json!({"radius": 4, "height": 40, "origin": [-20, 0.5, 3], "axis": [1, 0, 0], "operation": "join"}))
+            s.execute("solid.cylinder", &json!({"radius": 4, "height": 40, "base": [-20, 0.5, 3], "axis": [1, 0, 0], "operation": "join"}))
                 .unwrap();
             let faces = s.model.state().body("S").unwrap().body.unchecked_faces();
             assert!(!faces.is_empty(), "built off, the crossing isn't proved");
