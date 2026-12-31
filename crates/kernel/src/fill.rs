@@ -3,8 +3,8 @@
 //! otherwise, made tangent to the planes and cylinders round it at G1 and G2). The result is the
 //! body with its hole closed; its history is over `[body]` from scx's changes.
 //!
-//! Points to pass through go to scx as asked. What the general fill did beyond that (a crown,
-//! G3 and G4, orders that differ edge to edge) is not supported yet.
+//! Points to pass through, a crown and orders up to G4 go to scx as asked. Orders that differ edge
+//! to edge are not supported yet.
 
 mod path;
 
@@ -265,35 +265,37 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
     }
     let order = orders.first().copied().unwrap_or(spec.continuity);
     if orders.iter().any(|g| *g != order) {
-        return Err(KernelError::from(not_yet("a patch whose edges ask different continuity (scx_repair::patch_loop takes one order for the loop)")));
+        return Err(KernelError::from(not_yet("a patch whose edges ask different continuity")));
     }
     let continuity = match order {
         Continuity::G0 => scx_repair::Continuity::G0,
         Continuity::G1 => scx_repair::Continuity::G1,
         Continuity::G2 => scx_repair::Continuity::G2,
-        Continuity::G3 | Continuity::G4 => {
-            return Err(KernelError::from(not_yet(format!("a {order:?} patch (scx_repair::patch_loop builds G0 to G2)"))));
-        }
+        Continuity::G3 => scx_repair::Continuity::G3,
+        Continuity::G4 => scx_repair::Continuity::G4,
     };
-    if spec.crown != 0.0 {
-        return Err(KernelError::from(not_yet("a crowned patch (scx_repair::patch_loop's crown is not taken up here yet)")));
-    }
     let points: Vec<scx_num::vector3d::Point3> = spec.points.iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect();
-    patched(body, &picked, continuity, &points)
+    patched(body, &picked, continuity, &points, spec.crown)
 }
 
 /// The hole of `body` bounded by its edges `edges` (indices) patched with `continuity`, through
-/// `points` (scx refuses what it does not build).
-fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, points: &[scx_num::vector3d::Point3]) -> Result<(Body, PatchReport)> {
+/// `points` and raised by `crown` (scx refuses what it does not build).
+fn patched(
+    body: &Body,
+    edges: &[usize],
+    continuity: scx_repair::Continuity,
+    points: &[scx_num::vector3d::Point3],
+    crown: f64,
+) -> Result<(Body, PatchReport)> {
     let held = body.scx_held()?;
     let ids = edges.iter().map(|e| body.edge_id(*e)).collect::<Result<Vec<_>>>()?;
-    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, 0.0, cx));
+    let done = crate::scx::with_cx(|cx| scx_repair::patch_loop(held.brep(), &ids, continuity, points, crown, cx));
     #[cfg(test)]
     crate::test_repro::call(
         "patch_loop",
         &[("body", held.brep())],
         &format!(
-            "scx_repair::patch_loop(body, &edges, {continuity:?}, &points, 0.0, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedges = {ids:?}\npoints = {points:?}\n{}\n",
+            "scx_repair::patch_loop(body, &edges, {continuity:?}, &points, {crown}, cx) on with_cx (PlainCx::with_budget(work_budget()))\nedges = {ids:?}\npoints = {points:?}\n{}\n",
             match &done {
                 Ok(d) => format!("Ok: {} faces; holes {:#?}", d.done.body.faces().count(), d.holes),
                 Err(e) => format!("Err: {e}\n{e:#?}"),
@@ -523,7 +525,7 @@ pub(crate) fn matched_patch(body: &Body, chain: &[(usize, bool)], curvature_tol:
         return Err(KernelError::Invalid("a patch needs a loop of two or more edges".into()));
     }
     let edges: Vec<usize> = chain.iter().map(|(e, _)| *e).collect();
-    let (made, report) = patched(body, &edges, scx_repair::Continuity::G2, &[])?;
+    let (made, report) = patched(body, &edges, scx_repair::Continuity::G2, &[], 0.0)?;
     let jump = report.jumps.get(2).copied().flatten();
     if curvature_tol.is_finite() && jump.is_none() {
         return Err(KernelError::Failed("a G2 patch does not say how far its curvature jumps across the hole's edges".into()));

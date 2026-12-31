@@ -555,6 +555,8 @@ crates/kernel/src/display_plan_tests.rs::a_plan_with_a_face_left_out_is_noted_as
 crates/kernel/src/display_plan_tests.rs::the_sampled_display_draws_the_body_as_the_proved_one_does D20+PF4407 this read "analytic faces are proved", deferred_faces() == 0
 crates/kernel/src/distance_tests.rs::blocks_that_touch_are_settled_by_the_first_look unknown main counts the polls of solidcore's work; here the answer comes within scx's budget for a first look
 crates/kernel/src/distance_tests.rs::solids_whose_round_walls_all_but_touch_are_compared_with_little_work unknown main counts the polls of solidcore's work; here the answer comes within scx's budget for a first look
+crates/kernel/src/fill_general_tests.rs::a_corner_of_three_rounds_patched_g2_meets_the_rounds D303 G3 and G4 are passed on to scx now, before they were refused
+crates/kernel/src/fill_general_tests.rs::a_crown_fills_the_patch_out_or_draws_it_in D303 a crown is passed on to scx now, before it was refused
 crates/kernel/src/fill_general_tests.rs::a_patch_through_a_point_that_folds_at_the_rims_corners_says_so D175 scx 0.4.0 refuses the patch over the raised rim, as it would fold over itself; before it was built with a notice
 crates/kernel/src/fill_general_tests.rs::a_saddle_hole_of_fewer_than_three_corners_is_patched_on_any_count_of_edges unknown scx's patch comes stitched to the part, so the closed body is what is checked
 crates/kernel/src/fillet_setback_tests.rs::a_setback_off_the_rounded_corner_is_refused_or_noted D29+PF3114 that corner's setback was refused

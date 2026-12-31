@@ -477,16 +477,24 @@ fn open_partial_or_hostile_picks_are_refused() {
     assert!(patch_edges(&open, &[Vec3::new(500.0, 500.0, 500.0)]).is_err());
 }
 
-/// Crown 0 is the plain patch. scx's patch has no crown, so any other crown is refused by name
-/// (it filled the middle out before); a hostile crown is refused before anything is built.
+/// Crown 0 is the plain patch; a crown above 0 fills the middle out and one below draws it in, so
+/// the closed cup holds more or less than the plain one. A hostile crown is refused before
+/// anything is built.
+///
+/// Test change: a crown other than 0 was refused as not passed on to scx; it is now (decision 303).
 #[test]
-fn crowns_are_the_plain_patch_or_refused() {
+fn a_crown_fills_the_patch_out_or_draws_it_in() {
     let (_, open, rim) = cup(&regular(5, 0.3), Vec2::ZERO);
     let plain = patch_edges(&open, &rim).unwrap();
     let same = patch_edges_crowned(&open, &rim, 0.0).unwrap();
     assert_eq!(measure(&plain).unwrap().volume, measure(&same).unwrap().volume, "crown 0 is patch_edges");
+    let flat = measure(&plain).unwrap().volume;
     for crown in [0.25, -0.25] {
-        assert!(unsupported(&patch_edges_crowned(&open, &rim, crown)), "crown {crown}");
+        let closed = patch_edges_crowned(&open, &rim, crown).unwrap();
+        check_closed("crowned pentagon", &open, &closed);
+        let volume = measure(&closed).unwrap().volume;
+        eprintln!("crown {crown}: volume {volume:.3} against {flat:.3} plain");
+        assert!((volume - flat) * crown > 0.0, "crown {crown}: {volume} against {flat}");
     }
     for crown in [f64::NAN, f64::INFINITY, 3.01, -0.91, 1e300] {
         let e = patch_edges_crowned(&open, &rim, crown).unwrap_err();
@@ -807,7 +815,6 @@ fn per_edge_continuity_and_hostile_specs() {
     for crown in [f64::NAN, 3.5, -1.0] {
         assert!(bad(PatchSpec { crown, ..g1.clone() }), "crown {crown}");
     }
-    assert!(unsupported(&patch_edges_report(&open, &rim, &PatchSpec { crown: 0.1, ..g1.clone() })), "a crown");
     // The edges of a closed solid lie between two faces: G1 has no one face to meet.
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
@@ -827,8 +834,10 @@ fn continuity_analysis(closed: &Body, hole: &[Vec3]) -> Vec<Option<Continuity>> 
 /// A box's corner where a round of 8 up the vertical edge meets the rounds of 4 along the top;
 /// the blend face at the corner taken off and the hole patched G2. scx makes the patch tangent
 /// and bounds the curvature jump across each side (its report), so the Continuity Analysis reads
-/// each seam G1 at least. G3 and G4 are refused by name (scx's patch builds G0 to G2);
-/// so is G3 on a closed box's edges.
+/// each seam G1 at least. G3 and G4 hold the tangent planes too, and say how far the third
+/// derivative jumps. G3 on a closed box's edges is refused.
+///
+/// Test change: G3 and G4 were refused as not passed on to scx; they are now (decision 303).
 #[test]
 fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
     let solid = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 30.0)).unwrap();
@@ -849,7 +858,13 @@ fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
         assert!(order.is_some_and(|g| g >= Continuity::G1), "the tangent planes meet along each seam: {analysed:?}");
     }
     for g in [Continuity::G3, Continuity::G4] {
-        assert!(unsupported(&patch_edges_report(&open, &hole, &spec(g))), "{g:?}");
+        let (closed, r) = patch_edges_report(&open, &hole, &spec(g)).unwrap();
+        report("three-round corner g3 or g4", &r);
+        check_closed("three-round corner g3 or g4", &open, &closed);
+        for order in &continuity_analysis(&closed, &hole) {
+            assert!(order.is_some_and(|o| o >= Continuity::G1), "{g:?}: the tangent planes meet along each seam");
+        }
+        assert!(r.jumps[3].is_some(), "{g:?}: the third order's jump is told: {:?}", r.jumps);
     }
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();

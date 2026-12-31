@@ -2626,7 +2626,8 @@ Each entry says:
   - what it doesn't do: "not supported yet: …", in plain words;
   - what it does, but not with these values: "refused: …" with its reason, or "invalid input: …" where a value is out of range;
   - what it should have done and didn't: a failure, which is reported like any other.
+- **A patch on a body's edges** takes G3, G4 and a crown now; scx had them and SolidCraft stopped before asking.
 - **Connected instead of refused,** through the kernel interface only (the application's own features took these ways already): a set-back corner, a two-sided chamfer where both faces lean alike (the edge's first face has the first distance), and a loft through sections with holes.
 - **Why:** a person can act on a refusal, wait for a missing feature, and report a fault; "unported" said none of the three.
 - **Decided:** Brett, 2026-12-31 (#42580).
-- **Tests:** kernel `scxs_kind_says_what_the_error_is`, `a_held_set_back_corner_is_the_kernels_own`, `the_timeline_error_of_a_refused_blend_has_no_row_code`.
+- **Tests:** kernel `scxs_kind_says_what_the_error_is`, `a_held_set_back_corner_is_the_kernels_own`, `the_timeline_error_of_a_refused_blend_has_no_row_code`, `nothing_of_ours_calls_a_missing_feature_a_matter_of_the_port`, `a_crown_fills_the_patch_out_or_draws_it_in`, `a_corner_of_three_rounds_patched_g2_meets_the_rounds`.
