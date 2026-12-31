@@ -1445,6 +1445,30 @@ mod tests {
         assert_eq!(face_surface_kind(&cyl, cyl.face_count()), FaceSurfaceKind::Other);
     }
 
+    /// The cones a 1 mm chamfer leaves at both mouths of a hole r 3.3 through a plate 20 thick widen
+    /// outwards: r 3.3 at z = 19 and 4.3 at z = 20, so the apex is at z = 19 - 3.3, and at 1 + 3.3
+    /// for the mouth below.
+    #[test]
+    fn a_chamfered_mouths_cone_opens_outwards() {
+        let plate = crate::box_solid(Vec3::new(-15.0, -15.0, 0.0), Vec3::new(15.0, 15.0, 20.0)).unwrap();
+        let bore = crate::cylinder(Vec3::new(0.0, 0.0, -5.0), Vec3::Z, 3.3, 30.0).unwrap();
+        let holed = crate::boolean(&plate, &bore, crate::BoolOp::Cut).unwrap().unwrap();
+        let b = crate::chamfer(&holed, &[Vec3::new(3.3, 0.0, 20.0), Vec3::new(3.3, 0.0, 0.0)], 1.0).unwrap();
+        let mut found = Vec::new();
+        for f in 0..b.face_count() {
+            let Some(FaceSurface::Cone { apex, axis, half_angle }) = face_surface(&b, f) else { continue };
+            let (cone, half) = crate::cone_face(&b, f).unwrap();
+            assert!((half_angle - std::f64::consts::FRAC_PI_4).abs() < 1e-9 && (half - half_angle).abs() < 1e-9, "{half_angle} {half}");
+            assert!(cone.axis_point.dist(apex) < 1e-9 && cone.axis.vec().dist(axis.vec()) < 1e-9 && cone.internal, "{cone:?}");
+            assert!((cone.radius - 4.3).abs() < 1e-9, "{cone:?}");
+            found.push((apex, axis.vec()));
+        }
+        found.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
+        let want = [(Vec3::new(0.0, 0.0, 4.3), -Vec3::Z), (Vec3::new(0.0, 0.0, 15.7), Vec3::Z)];
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().zip(want).all(|(g, w)| g.0.dist(w.0) < 1e-9 && g.1.dist(w.1) < 1e-9), "{found:?}");
+    }
+
     /// #24340: with no analytic surface found, a face held as a NURBS surface is `Spline` (a flat
     /// one too: the kind it is held as is read, not its shape); a mesh body's face and an index
     /// past the faces are `Other`.
