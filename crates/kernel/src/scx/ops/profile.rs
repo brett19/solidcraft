@@ -593,11 +593,12 @@ fn revolve_region(
                         walls.entry(f).or_default().extend(numbers);
                     }
                 }
-                scx_make::Wall::Split { .. } => {
-                    return Err(unported(
-                        Gap::RevolveOptions,
-                        "scx_make::revolve splits a segment touching the axis inside itself into two walls: not compared against solidcore's one",
-                    ));
+                // An arc that touches the axis inside itself: a face to each side of the touch, both
+                // the arc's, as solidcore names its two.
+                scx_make::Wall::Split { before, after } => {
+                    for f in [before, after] {
+                        walls.entry(*f).or_default().extend(numbers);
+                    }
                 }
             }
         }

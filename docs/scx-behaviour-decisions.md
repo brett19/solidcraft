@@ -2403,6 +2403,16 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** kernel `an_offset_that_does_not_reach_its_tolerance_is_refused_with_how_far_off_it_is`, `a_smooth_offset_asked_finer_than_its_stations_reach_is_refused`; engine `an_offset_curve_saved_past_its_tolerance_keeps_its_shape_when_opened`; weld `a_spot_rows_line_past_its_tolerance_is_named_as_that`.
 
+### 281. A revolve whose arc touches the axis inside itself has a face on each side of that point (APP-214)
+- **The case:** a profile drawn across its axis' side with an arc that comes down to the axis, touches it at one point and goes off again. Turned, that point stays where it is and the wall is pinched there.
+- **SolidCraft on solidcore (0.77.0):** a part of a turn builds. A whole turn is refused, as SMLib will not have a pole inside a face.
+- **Before (the port):** refused at every turn, as not connected.
+- **Now:** both build. The arc leaves two faces that meet in the point, and both carry the arc's name, so a pick on either follows the arc.
+- **Not yet:** a spline that touches the axis so. 0.77.0 refuses it as well.
+- **Existing designs:** a part of a turn that the port refused builds when it is rebuilt, with 0.77.0's volume.
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** kernel `an_arc_that_touches_the_axis_inside_itself_turns_to_a_face_on_each_side` (a quarter, a half each way and a whole turn against the volume by hand).
+
 ### 282. A boss or pocket that can't stand after a Delete Face goes whole, unless what is left keeps a closed rim (APP-215)
 - **SolidCraft's main:** where the picked faces of a boss or pocket alone can't go, the rest of it goes along if what is left of it can't close round. So does a face that closing the gap shrinks to nothing.
 - **Before (the port):** neither rule worked, as scx had no test for them, and such a step was refused.

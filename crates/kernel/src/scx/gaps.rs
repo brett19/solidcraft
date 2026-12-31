@@ -13,9 +13,6 @@ use solidcraft_kernel_api::BackendError;
 /// A missing piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gap {
-    /// A revolve whose profile touches the axis partway along a segment: scx builds two walls
-    /// there, and they are not mapped to the one segment yet.
-    RevolveOptions,
     /// A tapered extrusion whose profile lies inside or outside its span: scx takes the profile as
     /// the section at the span's start.
     TaperFromFoot,
@@ -75,7 +72,6 @@ impl Gap {
     /// What is missing, in the words a person reads in the message.
     pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::RevolveOptions => "revolve touching its axis",
             Self::TaperFromFoot => "taper off its profile",
             Self::CarriedFace => "blend past its face",
             Self::OpenCorners => "set-back corners",
@@ -112,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_message_names_what_is_missing() {
-        assert_eq!(unported(Gap::RevolveOptions, "two walls").to_string(), "unported (revolve touching its axis): two walls");
+        assert_eq!(unported(Gap::Helper, "a corner").to_string(), "unported (missing helper): a corner");
         assert_eq!(unported(Gap::ScxRefuses, "a roll-on piece").to_string(), "unported (refused by scx): a roll-on piece");
     }
 }
