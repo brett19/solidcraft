@@ -2614,8 +2614,8 @@ Each entry says:
 
 ### 302. A dome with Reverse is cut into the body
 - **The case:** Dome on a flat face with Reverse on.
-- **On solidcore, and before on scx:** refused, as not supported yet.
+- **On solidcore (0.79.0), and before on scx:** refused: "a dome cut into the body is not supported yet".
 - **Now (scx 0.10.0, scx issue 3411):** built. The hollow is the outward dome mirrored in the face, so it takes 2/3 of the face's area times the depth: a box 10 a side with a dome 5 deep keeps 2000/3 mm³.
-- **Refused:** where the hollow would reach another face or leave the body, and an elliptical one under a wall that leans in below the face.
-- **Decided:** this port, 2026-12-31 (scx's behaviour; nothing that built before changes).
+- **Refused:** where the hollow would reach another face (named by its number) or leave the body, and an elliptical one under a wall that leans in below the face.
+- **Decided:** scx (0.10.0 builds it), 2026-12-31.
 - **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`.

@@ -10773,7 +10773,12 @@ fn a_reversed_dome_is_cut_into_the_box() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Stock"}));
     let e = s.execute("solid.dome", &json!({"face":[5,5,10],"height":12,"reverse":true}));
-    assert!(e.is_err(), "deeper than the box: {e:?}");
+    let words = e.expect_err("deeper than the box").to_string();
+    let number = words
+        .split_once("the hollow would reach face ")
+        .and_then(|(_, rest)| rest.split_once(" of the body: make the dome less high"))
+        .map(|(n, _)| n);
+    assert!(number.is_some_and(|n| n.parse::<usize>().is_ok()), "a face by its shown number: {words}");
     assert!((body_volume(&s, "Stock") - 1000.0).abs() < 1e-6);
     run(&mut s, "solid.dome", json!({"face":[5,5,10],"height":5,"reverse":true}));
     assert!(s.model.results.iter().all(|f| f.error.is_none()), "{:?}", s.model.results);
