@@ -296,7 +296,9 @@ impl SampledCheck {
             | Owed::NodeArmUnread
             | Owed::LineBesideTouch
             | Owed::SharedCut => Self::FacesCross,
-            Owed::ChordTouch | Owed::MeetingsSeeded | Owed::CrossPairSeeded | Owed::LongOverlapSampled => Self::CurvesCross,
+            Owed::ChordTouch | Owed::MeetingsSeeded | Owed::CrossPairSeeded | Owed::LongOverlapSampled | Owed::InnerMeetings => {
+                Self::CurvesCross
+            }
             Owed::TangentContact
             | Owed::TangentTrace
             | Owed::TacnodeSpan
