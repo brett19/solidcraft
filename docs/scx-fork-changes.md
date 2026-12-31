@@ -483,6 +483,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
 | Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
+| Fasteners, Joint | A point half way up a cone counts to its wide rim, not to whichever rounding gives. | B | 294 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
 | Sketches | Regions of one area are listed in main's order again; picks saved by number keep their region. | C | 258 |
 | Draft | A draft on a leaning face adds its angle to the lean, as on main; designs of the port's earlier builds keep their shape. | C | 262 |

@@ -39,6 +39,24 @@ fn a_fastener_picked_on_a_chamfered_mouth_sits_outside_the_plate() {
     }
 }
 
+/// The same hole chamfered 3 mm, wider than the screw's head. A point half way up the cone is as near
+/// to one rim as to the other: the wide one, on the plate's face, is taken at both mouths.
+#[test]
+fn a_screw_picked_half_way_up_a_wide_mouth_sits_on_the_face() {
+    for (pick, seat, out) in [([24.8, 15.0, 18.5], 20.0, 1.0), ([24.8, 15.0, 1.5], 0.0, -1.0)] {
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Base", "grounded": true, "activate": true}));
+        run(&mut s, "solid.box", json!({"length": 60, "width": 30, "height": 20, "body_name": "Plate"}));
+        run(&mut s, "solid.hole", json!({"position": [20, 15, 20], "diameter": 6.6}));
+        run(&mut s, "solid.chamfer", json!({"edges": [[23.3, 15, 20], [23.3, 15, 0]], "distance": 3}));
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        run(&mut s, "parts.fastener", json!({"family": "socket_head_cap_screw", "size": "M6", "at": pick}));
+        let (at, z) = place(&mut s, "SHCS M6x16:1");
+        assert!(at.dist(Vec3::new(20.0, 15.0, seat)) < 1e-6, "{pick:?}: sits at {at:?}");
+        assert!(z.dist(Vec3::new(0.0, 0.0, out)) < 1e-9, "{pick:?}: points {z:?}");
+    }
+}
+
 fn threaded(tip: &str) -> Session {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"corner": [-15, -15, 0], "length": 30, "width": 30, "height": 10, "body_name": "B"}));

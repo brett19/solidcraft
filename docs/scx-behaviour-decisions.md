@@ -2490,3 +2490,10 @@ Each entry says:
 - **Still refused:** a face where neither direction, or both, were turned, as after a Reverse Normal put before the edit; and an edit made on scx, which has its box.
 - **Decided:** this port, 2026-12-30.
 - **Tests:** doc `a_solidcore_edit_of_a_loft_lies_as_the_steps_before_it_say`; engine `features_on_a_matched_face_saved_by_0_74_0_stay_on_it`, `what_was_made_on_a_match_saved_by_0_74_0_stays_as_it_was`.
+
+### 294. A point half way up a cone counts to its wide rim
+- **The case:** a screw, nut or joint placed by a point (`at`) on a hole's chamfer goes to the rim nearer the point. Exactly half way up neither is, and rounding decided: a screw at one mouth sat on the face, at the other at the chamfer's foot, pointing down.
+- **Now:** half way up, within the body's tolerance, the wide rim is taken, at every mouth.
+- **Unchanged:** any other point, and the end of a cone found by its name.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** engine `a_screw_picked_half_way_up_a_wide_mouth_sits_on_the_face`.
