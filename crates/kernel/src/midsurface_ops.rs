@@ -863,13 +863,14 @@ pub fn without_slits(polygon: &[[f64; 3]]) -> Result<Option<Vec<[f64; 3]>>> {
     if region.outer_reversed() {
         kept.reverse();
     }
-    let opened = |p: &Point2| lines.iter().any(|l| l.ends.iter().zip(l.on_loop).any(|(end, on)| on && end.distance(*p) <= zone));
+    let opened = |p: &Point2| lines.iter().any(|l| l.ends.iter().zip(l.on_loop).any(|(end, on)| on && end.closer_than(zone, *p)));
     let straight_through = |i: usize| {
         let n = kept.len();
         let at = |k: usize| kept.get(k % n).and_then(|&c| flat.get(c)).copied();
         let (Some(a), Some(b), Some(c)) = (at(i + n - 1), at(i), at(i + 1)) else { return false };
-        let (ab, bc, ac) = (b - a, c - b, c - a);
-        opened(&b) && ab.dot(bc) > 0.0 && ac.cross(ab).abs() <= zone * ac.length()
+        // Strictly between its neighbours, on the line from one to the other.
+        let (off, along) = scx_num::line::segment_point_distance_2d(a, c, b);
+        opened(&b) && 0.0 < along && along < 1.0 && off <= zone
     };
     let whole: Vec<[f64; 3]> = kept.iter().enumerate().filter(|(i, _)| !straight_through(*i)).filter_map(|(_, &c)| polygon.get(c).copied()).collect();
     Ok((whole.len() >= 3).then_some(whole))
@@ -879,8 +880,9 @@ pub fn without_slits(polygon: &[[f64; 3]]) -> Result<Option<Vec<[f64; 3]>>> {
 /// about; `None` for one with no area.
 fn laid_flat(corners: &[Point3]) -> Option<Vec<Point2>> {
     let origin = *corners.first()?;
-    let next = corners.iter().cycle().skip(1);
-    let normal = corners.iter().zip(next).fold(Vec3::new(0.0, 0.0, 0.0), |sum, (a, b)| sum + (*a - origin).cross(*b - origin));
+    // Measured from a corner of it: an outline far from the origin keeps its digits.
+    let beside: Vec<Point3> = corners.iter().map(|c| (*c - origin).to_point()).collect();
+    let normal = scx_num::polygon::vector_area(&beside);
     let far = corners.iter().map(|c| *c - origin).max_by(|a, b| a.length().total_cmp(&b.length()))?;
     let frame = scx_num::frame::Frame::new(origin, normal, far)?;
     Some(corners.iter().map(|c| frame.to_local(*c)).map(|p| Point2::new(p.x, p.y)).collect())
