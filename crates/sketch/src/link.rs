@@ -52,7 +52,7 @@ impl SurfaceDirection {
 }
 
 /// The side of its source curve a [`LinkSource::FaceOffset`] goes to, seen along the curve's
-/// direction with the normal of the face's surface pointing up.
+/// direction with the face's front up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceOffsetSide {
@@ -67,6 +67,20 @@ pub enum FaceOffsetSide {
 pub struct PickedSide {
     pub side: FaceOffsetSide,
     pub at: Vec3,
+    /// Who saved `side`, where that kernel did not tell every side by the face's front; none: it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_by: Option<SideToldBy>,
+}
+
+/// The kernel that saved a [`PickedSide`] and told some sides by the normal of the face's surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideToldBy {
+    /// The first builds on scx, on every face. Where the front is against that normal (a hole's wall)
+    /// they also kept sides solidcore had saved, so `at` says the side there.
+    EarlyScx,
+    /// solidcore, on a face that closes on itself only: a whole ball or ring.
+    Solidcore,
 }
 
 /// What a [`LinkSource::Helix`] is given besides where it starts and ends.

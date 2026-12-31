@@ -1833,7 +1833,7 @@ fn faces_cut(body: &Body, faces: &[usize], tool: &crate::splitface::SplitTool, s
 /// history is over `bodies`.
 pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
     let _ = tol;
-    stitch_using(bodies, None)
+    stitch_using(bodies, None, false)
 }
 
 /// Sew for the explicit Sew command at its requested gap (main #30637): open edges and ends of
@@ -1842,7 +1842,7 @@ pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
 /// finite and above 0 sews at the resolution, as [`stitch`]). A gap wider than [`WIDEST_GAP`]
 /// is refused ([`within_widest_gap`]). The result's history is over `bodies`.
 pub fn stitch_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Result<Body> {
-    stitch_using(bodies, Some(tol))
+    stitch_using(bodies, Some(tol), false)
 }
 
 /// [`stitch`] for sheets that are to face one way (main's #41608): a sheet that meets the others
@@ -1861,10 +1861,11 @@ pub fn stitch_sheets_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Resul
 /// surface (main's #34787): where its shells close it holds nothing, as [`as_surface`] makes a
 /// solid, so [`Body::is_surface`] says a surface and its volume is 0. A later stitch of it makes
 /// the solid. Its faces, edges and history are the stitch's. `one_way` asks for its sheets to face one
-/// way ([`stitch_sheets`]), which scx's stitch does whether asked or not.
+/// way ([`stitch_sheets`]), which scx's stitch does whether asked or not. Closed shells that run through
+/// each other, which are no solids, are kept as the sheets they are.
 pub fn stitch_as_surface(bodies: &[&Body], tol: f64, requested: bool, one_way: bool) -> Result<Body> {
     let _ = one_way;
-    holding_nothing(if requested { stitch_at_requested_tolerance(bodies, tol)? } else { stitch(bodies, tol)? }, bodies)
+    holding_nothing(stitch_using(bodies, requested.then_some(tol), true)?, bodies)
 }
 
 /// [`stitch`], the result's faces numbered by the `rank` of the body each came from (one rank a
@@ -1895,16 +1896,23 @@ pub fn stitch_order(bodies: &[&Body], tol: f64) -> Result<Option<Vec<usize>>> {
     Ok(sewn.history().and_then(|h| h.faces.iter().map(body_of).collect()))
 }
 
-/// [`stitch`], or [`stitch_at_requested_tolerance`] within `gap`.
-fn stitch_using(bodies: &[&Body], gap: Option<f64>) -> Result<Body> {
+/// [`stitch`], or [`stitch_at_requested_tolerance`] within `gap`. With `crossing`, closed shells that run
+/// through each other are left as sheets, not refused.
+fn stitch_using(bodies: &[&Body], gap: Option<f64>, crossing: bool) -> Result<Body> {
     if bodies.is_empty() {
         return Err(invalid("nothing to stitch"));
     }
     let breps = bodies.iter().map(|b| b.require_brep("stitch").and_then(|()| b.scx())).collect::<Result<Vec<_>>>()?;
-    let s = with_cx(|cx| match gap {
-        Some(gap) => scx_stitch::stitch_within(&breps, scx_num::units::Length::from_mm(gap), scx_stitch::Want::Closed, cx),
-        None => scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx),
-    });
+    let sew = |want| {
+        with_cx(|cx| match gap {
+            Some(gap) => scx_stitch::stitch_within(&breps, scx_num::units::Length::from_mm(gap), want, cx),
+            None => scx_stitch::stitch(&breps, want, cx),
+        })
+    };
+    let mut s = sew(scx_stitch::Want::Closed);
+    if crossing && let Err(scx_stitch::StitchError::Refused(scx_stitch::StitchRefusal::NotSolid { why: scx_stitch::SolidFault::Crossing, .. })) = &s {
+        s = sew(scx_stitch::Want::Sheets);
+    }
     #[cfg(test)]
     {
         let labels: Vec<String> = (0..breps.len()).map(|i| format!("sheet{i}")).collect();
@@ -3450,7 +3458,7 @@ fn rails_space(
     crate::sweeps::check_rail_count(rails.len())?;
     let first = planes.first().and_then(Option::as_ref);
     let rails = rails.iter().map(|r| loft_shape::rail_curve(r, first)).collect::<Result<Vec<_>>>()?;
-    let made = with_cx(|cx| {
+    let given = with_cx(|cx| {
         let zone = cx.doc.resolution().zone().mm();
         let joined = match open {
             // Matched as the pin's app matches open sections (`open_sections` / `open_space_sections`:
@@ -3499,11 +3507,13 @@ fn rails_space(
             };
             given.push(scx_make::loft::CurveSection { curve, plane });
         }
-        let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
-        let tolerance = crate::loft_shape::rail_tolerance(cx, size).map_err(|_| invalid("the loft's tolerance"))?;
-        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
-            .map_err(|e| sheet_loft_error(e, count))
+        Ok::<_, KernelError>(given)
     })?;
+    let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
+    let made = loft_shape::along_rails(size, |tolerance, cx| {
+        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
+    })
+    .map_err(|e| sheet_loft_error(e, count))?;
     crate::validation::loft_warnings(&made.warnings());
     let faces = match &made.faces.skin {
         scx_make::loft::SpaceSkin::Sheet(f) => vec![*f],
@@ -3591,14 +3601,11 @@ fn lofted_sheet(
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
     crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
-    let made = with_cx(|cx| {
-        if rails.is_empty() {
-            scx_make::loft::loft(&given, &how, cx)
-        } else {
-            let tolerance = crate::loft_shape::rail_tolerance(cx, size)?;
-            scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx)
-        }
-    })
+    let made = if rails.is_empty() {
+        with_cx(|cx| scx_make::loft::loft(&given, &how, cx))
+    } else {
+        loft_shape::along_rails(size, |tolerance, cx| scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx))
+    }
     .map_err(|e| {
         let given: Vec<(&Plane, &[Seg2])> = sections.iter().map(|(p, segs)| (p, segs.as_slice())).collect();
         loft_shape::rail_off_section(&e, &given, drawn, false).unwrap_or_else(|| sheet_loft_error(e, sections.len()))

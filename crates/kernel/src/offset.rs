@@ -5,7 +5,6 @@
 use scx_brep::{EdgeShape, Face, FaceSide};
 use scx_surface::Surface as XSurface;
 use solidcraft_geom::prelude::*;
-use solidcraft_math::det::DetMath as _;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;

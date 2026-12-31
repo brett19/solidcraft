@@ -246,7 +246,8 @@ impl SampledCheck {
             | Owed::NetOverTolerance
             | Owed::BlendFaceFold
             | Owed::MovedRoundBeside
-            | Owed::BendRolled => Self::RoundShape,
+            | Owed::BendRolled
+            | Owed::RoundWidth => Self::RoundShape,
             Owed::FitSize | Owed::FitFoot | Owed::FitSheet | Owed::CrossingUndecided | Owed::BandCutSections | Owed::BandSectionSolve | Owed::RoomCross | Owed::RimsApart | Owed::StallFit => {
                 Self::RoundSize
             }
@@ -290,6 +291,7 @@ impl SampledCheck {
             | Owed::NodeArmRead
             | Owed::SphereEdgeMeetings
             | Owed::CornerPass
+            | Owed::PassedCorner
             | Owed::StartUnheld
             | Owed::NodeArmUnread
             | Owed::LineBesideTouch

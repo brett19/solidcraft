@@ -5,31 +5,51 @@
 # crates have it at `main` (a hand-port of solidcore's cad-geom into crates/math is the port's,
 # not main's). Each baseline move rewrites this file: set the three commits, run
 # `cargo xtask app-geometry --print-moves`, and give each site its reason. Sorted.
-base f79d7f9c6f
-previous f913cc3fb0
+base 0eda152d15
+previous c4ac1cb087
 main ad0b97bd24
+crates/doc/src/joints_face.rs:wide_end_on_tie r57 which rim of a chamfer a part placed half way between them takes (decision 294); app-only
 crates/doc/src/naming.rs:FaceIndex::face_and_dist_at_with_normal c42 main's face lookup with a normal; the triangle's normal it took from solidcore's FaceIndex is written out here; app-only
-crates/doc/src/project_sampled.rs:held_section c42 the port's: whether a saved section's lines still lie on the exact one; app-only
 crates/feature-fabrication/src/undercut.rs:report_body_until c42 main's undercut report, with a caller's stop; solidcore's record replaced by the kernel's topology
 crates/kernel/services/src/chain_curve.rs:Carrier::carry c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
 crates/kernel/services/src/chain_curve.rs:Carrier::fit c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
 crates/kernel/services/src/chain_curve.rs:length c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
 crates/kernel/services/src/chain_curve.rs:parameters c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
+crates/kernel/src/boundary_network/side.rs:NetworkSide::faces_as r57 the side a Boundary Surface faces, told by its curves' order and direction (APP-221, decision 287); app-only
+crates/kernel/src/boundary_network/side.rs:NetworkSide::says_as_much r57 the side a Boundary Surface faces, told by its curves' order and direction (APP-221, decision 287); app-only
+crates/kernel/src/boundary_network/side.rs:Trace::middle r57 the side a Boundary Surface faces, told by its curves' order and direction (APP-221, decision 287); app-only
+crates/kernel/src/boundary_network/side.rs:Trace::nearest r57 the side a Boundary Surface faces, told by its curves' order and direction (APP-221, decision 287); app-only
+crates/kernel/src/boundary_network/side.rs:rim_runs_with r57 the side a Boundary Surface faces, told by its curves' order and direction (APP-221, decision 287); app-only
+crates/kernel/src/boundary_network/side.rs:sheets_face r57 the side a Boundary Surface faces, told by its curves' order and direction (APP-221, decision 287); app-only
+crates/kernel/src/carried.rs:Station::arm bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried.rs:Station::speed bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried.rs:clear bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried.rs:holds bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried.rs:legs bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried.rs:sampled bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried.rs:stations bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
+crates/kernel/src/carried_section.rs:written bead copy of main's cad_geom::carried (a section carried along lines and arcs as one face a side), until scx #3252
 crates/kernel/src/fill.rs:past_loop c42 main's PatchReport::past (decision 273), read off scx's patch; scx has none by name yet (PF11642)
 crates/kernel/src/loft_shape.rs:on_one_circle c42 main's rule for a loft's ends above g0 (decision 276): whether a section is one circle; goes when scx picks the rule for each end (APP-218)
+crates/kernel/src/matchsurf.rs:match_surface_read c42 match_surface_with_warning's own lines, split off so that a stop is told from a refusal
 crates/kernel/src/point_path.rs:scaled_dist c42 main's cad-geom polyline.rs, lengths that neither overflow nor vanish; scx has none by name yet (PF11642)
 crates/kernel/src/point_path.rs:segment_length_and_unit c42 main's cad-geom polyline.rs, lengths that neither overflow nor vanish; scx has none by name yet (PF11642)
+crates/kernel/src/saved_face_centres.rs:Oval::crossings c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_face_centres.rs:Rims::across c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_face_centres.rs:Rims::along_opening c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
 crates/kernel/src/saved_face_centres.rs:Rims::curvature c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
-crates/kernel/src/saved_face_centres.rs:Rims::quarters_from c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_face_centres.rs:Rims::rim c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_face_centres.rs:Start::about c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
+crates/kernel/src/saved_face_centres.rs:strays c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
 crates/kernel/src/saved_rim.rs:loops_centre c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
 crates/kernel/src/saved_rim.rs:rim_points c42 the points and centre SolidCraft 0.69.0's mesh gave a flat face, for joints it saved (decision 270); app-only
 crates/kernel/src/surface_trim.rs:to_next c42 extrude_to_next's own line, split off: a start partly inside the bodies (decision 272)
-crates/kernel/src/surfaces.rs:one_side_by_majority c42 the sides of a legacy revolve's walls after a full turn (APP-163, decision 237), split off legacy_revolve_sides; app-only
-crates/kernel/src/surfaces.rs:square_to c42 the sides of a legacy revolve's walls after a full turn (APP-163, decision 237), split off legacy_revolve_sides; app-only
 crates/math/src/heavier_glyph.rs:crossing c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
 crates/math/src/heavier_glyph.rs:move_sides c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
 crates/math/src/heavier_glyph.rs:trimmed c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
 crates/math/src/heavier_glyph.rs:without_tight_turn c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
+crates/math/src/rails_pass.rs:crossing_near c42 main's check for guide rails that pass each other (#42736); goes when scx refuses them (PF12938)
+crates/math/src/rails_pass.rs:segments_apart c42 main's check for guide rails that pass each other (#42736); goes when scx refuses them (PF12938)
 crates/math/src/shadow_strips.rs:View::across c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
 crates/math/src/shadow_strips.rs:View::along c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
 crates/math/src/shadow_strips.rs:faces_away c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)

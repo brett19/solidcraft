@@ -1,0 +1,23 @@
+{
+  "en": {
+    "diagnostic.loft_off_rails": "The loft could not follow its guide rails closely everywhere: it stays within {within} mm of them"
+  },
+  "de": {
+    "diagnostic.loft_off_rails": "Die Erhebung konnte ihren Leitkurven nicht überall genau folgen: Sie weicht bis zu {within} mm von ihnen ab"
+  },
+  "ja": {
+    "diagnostic.loft_off_rails": "ロフトがレールに正確に沿えない箇所があります: レールからのずれは {within} mm 以内です"
+  },
+  "zh": {
+    "diagnostic.loft_off_rails": "放样无法在所有位置都紧密跟随其导轨：它与导轨的偏差在 {within} mm 以内"
+  },
+  "vi": {
+    "diagnostic.loft_off_rails": "Loft không thể bám sát các đường ray dẫn hướng ở mọi chỗ: nó lệch khỏi chúng tối đa {within} mm"
+  },
+  "ar": {
+    "diagnostic.loft_off_rails": "تعذر على التشكيل الانتقالي اتباع الأدلة بدقة في كل موضع: يبتعد عنها بما لا يزيد على {within} مم"
+  },
+  "he": {
+    "diagnostic.loft_off_rails": "הלופט לא הצליח לעקוב במדויק אחר המסילות בכל מקום: הוא סוטה מהן בעד {within} מ\"מ"
+  }
+}

@@ -89,6 +89,7 @@ pub use design::read_design_with_stale_model;
 pub use design::read_drawing;
 pub use design::read_drawing_file;
 pub use design::read_recovery_container;
+pub use design::read_saved_body;
 pub use design::read_stale_model;
 pub use design::reads_saved_body;
 pub use design::saved_model_level;
@@ -7249,6 +7250,19 @@ pub const BRACKET_FCSTD_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/n
 #[cfg(any(test, feature = "test-support"))]
 pub fn bracket_with_drawing_views() -> Vec<u8> {
     with_drawing_views(BRACKET_FCSTD, "Bracket")
+}
+
+/// The bodies part of a saved model unpacked, `length` bytes long (its manifest's `unpacked`), for a
+/// test that changes a body in it; [`packed_bodies_for_tests`] packs it again.
+#[cfg(any(test, feature = "test-support"))]
+pub fn unpacked_bodies_for_tests(packed: &[u8], length: usize) -> Option<Vec<u8>> {
+    design::repeats::unpack(packed, length)
+}
+
+/// `bodies` as a saved model's part holds them.
+#[cfg(any(test, feature = "test-support"))]
+pub fn packed_bodies_for_tests(bodies: &[u8]) -> Vec<u8> {
+    design::repeats::pack(bodies)
 }
 
 /// The FreeCAD file `bytes` with two drawing views of its object `of` added, one placed by a

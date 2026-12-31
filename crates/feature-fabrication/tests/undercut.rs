@@ -481,7 +481,7 @@ fn bad_input_is_refused() {
 /// the plane shows only against the kernel's own point of the plane, not against a corner.
 #[test]
 fn a_damaged_import_is_never_clear() {
-    let open = import(&fixture("crates/kernel-solidcore/tests/fixtures/loose_step_part.step"));
+    let open = import(&fixture("crates/kernel/tests/fixtures/loose_step_part.step"));
     match report_body(&open, Z, None) {
         Err(KernelError::Invalid(why)) => assert!(why.contains("surface body"), "{why}"),
         other => panic!("{other:?}"),
@@ -509,7 +509,7 @@ fn a_damaged_import_is_never_clear() {
 
 #[test]
 fn an_import_with_loose_edges_still_adds_up() {
-    let body = import(&fixture("crates/kernel-solidcore/tests/fixtures/edges-off-their-faces.step"));
+    let body = import(&fixture("crates/kernel/tests/fixtures/edges-off-their-faces.step"));
     assert_eq!(totals(&check(&body, Z))[3..], [0.0; 4]);
 }
 

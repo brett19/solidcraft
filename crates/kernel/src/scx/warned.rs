@@ -272,6 +272,12 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
             let whole = trimmed_mm((largest.mm() * 1e6).floor() / 1e6);
             format!("the {what}: the wall beside {place}, next to the opening, is {thin}. A wall up to {whole} mm keeps its full thickness there")
         }
+        WarningKind::ThinBehindPick { at_least, asked } => {
+            let index = if let (Some(b), Entity::Face(f)) = (on, w.entity) { b.face_index(f) } else { None };
+            face(on, w.entity, sites);
+            let note = crate::FeatureNote::ShellWallThin { face: index, at_least: at_least.map(|t| t.mm()), wall: asked.mm() };
+            format!("the {what}: {}", note.words())
+        }
         WarningKind::StepFootKeptItsPlace { needs, has } => {
             let place = edge_place(on, w.entity, sites);
             format!(

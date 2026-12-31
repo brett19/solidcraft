@@ -624,10 +624,6 @@ fn rail_fit(fit: solidcraft_kernel_api::RailFit) -> scx_make::RailFit {
     }
 }
 
-fn rail_tolerance(cx: &scx_brep::op::Cx<'_>, sections: &[(&Plane, &Loop2)]) -> Result<scx_num::units::Accuracy, scx_make::MakeError> {
-    crate::loft_shape::rail_tolerance(cx, crate::loft_shape::sections_size(sections.iter().map(|(p, l)| (*p, l.segs.as_slice()))))
-}
-
 pub(crate) fn loft_to_point(
     k: &ScxKernel,
     plane: &Plane,
@@ -640,30 +636,23 @@ pub(crate) fn loft_to_point(
     Some((|| {
         let s = loft_section(plane, section)?;
         let rails = loft_rails(rails, plane)?;
-        with_cx(|cx| {
-            let made = if rails.is_empty() {
-                scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx)
-                    .map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
-            } else {
-                let tolerance = rail_tolerance(cx, &[(plane, section)]).map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?;
-                scx_make::loft::loft_rails_to_point_by(
-                    core::slice::from_ref(&s),
-                    p3(apex),
-                    &rails,
-                    rail_fit(fit),
-                    tolerance,
-                    crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit),
-                    cx,
-                )
-                .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
-            };
-            crate::validation::loft_warnings(&made.warnings());
-            let mut roles = Roles::default();
-            roles.cap(made.faces.start, false);
-            roles.cap(made.faces.end, true);
-            loft_walls(&mut roles, &made.faces.walls, &made.faces.sources, &[section.segs.len()])?;
-            roles.held(made.body)
-        })
+        let made = if rails.is_empty() {
+            with_cx(|cx| scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx))
+                .map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
+        } else {
+            let size = crate::loft_shape::sections_size([(plane, section.segs.as_slice())]);
+            let rules = crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit);
+            crate::loft_shape::along_rails(size, |tolerance, cx| {
+                scx_make::loft::loft_rails_to_point_by(core::slice::from_ref(&s), p3(apex), &rails, rail_fit(fit), tolerance, rules, cx)
+            })
+            .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
+        };
+        crate::validation::loft_warnings(&made.warnings());
+        let mut roles = Roles::default();
+        roles.cap(made.faces.start, false);
+        roles.cap(made.faces.end, true);
+        loft_walls(&mut roles, &made.faces.walls, &made.faces.sources, &[section.segs.len()])?;
+        roles.held(made.body)
     })())
 }
 
@@ -707,25 +696,24 @@ pub(crate) fn loft(
         let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd).with_rules(rules);
         let size = crate::loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
         crate::loft_rails_pass::refuse(&made_sections, &how, &rails, fit, crate::loft_shape::rails_together(size))?;
-        with_cx(|cx| {
-            let made = if rails.is_empty() {
-                // The sections carry no joins here: each matched piece skinned at its own
-                // parameter, as solidcore's plain skin (`smlib_sweeps::loft`) builds it.
-                scx_make::loft::loft_piecewise(&made_sections, cx).map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
-            } else {
-                let given: Vec<(&Plane, &Loop2)> = sections.iter().map(|(p, l)| (p, l)).collect();
-                let tolerance = rail_tolerance(cx, &given).map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?;
+        let made = if rails.is_empty() {
+            // The sections carry no joins here: each matched piece skinned at its own
+            // parameter, as solidcore's plain skin (`smlib_sweeps::loft`) builds it.
+            with_cx(|cx| scx_make::loft::loft_piecewise(&made_sections, cx))
+                .map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
+        } else {
+            crate::loft_shape::along_rails(size, |tolerance, cx| {
                 scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx)
-                    .map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?
-            };
-            crate::validation::loft_warnings(&made.warnings());
-            let mut roles = Roles::default();
-            roles.cap(made.faces.start, false);
-            roles.cap(made.faces.end, true);
-            let counts: Vec<usize> = sections.iter().map(|(_, l)| l.segs.len()).collect();
-            loft_walls(&mut roles, &made.faces.walls, &made.faces.sources, &counts)?;
-            roles.held(made.body)
-        })
+            })
+            .map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?
+        };
+        crate::validation::loft_warnings(&made.warnings());
+        let mut roles = Roles::default();
+        roles.cap(made.faces.start, false);
+        roles.cap(made.faces.end, true);
+        let counts: Vec<usize> = sections.iter().map(|(_, l)| l.segs.len()).collect();
+        loft_walls(&mut roles, &made.faces.walls, &made.faces.sources, &counts)?;
+        roles.held(made.body)
     })())
 }
 

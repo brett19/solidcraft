@@ -242,6 +242,63 @@ fn a_large_design_has_its_drafts_marked_by_who_saved_it() {
     }
 }
 
+/// So has it its Delete Faces (`delete-face-closed-in`, behaviour decision 286): the model saved with it says that the
+/// floor `floor` went with the wall `w` picked alone, or that it stayed.
+#[test]
+fn a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it() {
+    let names = |faces: &[(&str, &[&str])]| {
+        let info: Vec<Value> = faces.iter().map(|(_, round)| json!([[], round, true, []])).collect();
+        json!({"faces": faces.iter().map(|f| f.0).collect::<Vec<_>>(), "info": info})
+    };
+    let mut doc = design(vec![ball()]);
+    doc.add_feature(kind(json!({"type": "delete_face", "body": "Plate", "faces": [[0, 0, 0]], "face_names": ["w"], "grow": true})), None).unwrap();
+    let mut file = saved(&doc, By::Release);
+    file["format_pending"].as_array_mut().unwrap().retain(|n| n != "delete-face-closed-in");
+    let large = with_large_sketches(&file);
+    assert!(crate::json_budget::from_str_bounded(&large, crate::json_budget::MAX_VALUE_MEMORY_BYTES).is_err(), "too large to hold");
+    let before = names(&[("side", &["top"]), ("top", &["w", "side"]), ("w", &["top", "floor"]), ("floor", &["w"])]);
+    for (after, want) in [
+        (names(&[("side", &["top"]), ("top", &["side"])]), true),
+        (names(&[("side", &["top"]), ("top", &["floor", "side"]), ("floor", &["top"])]), false),
+    ] {
+        let model = json!({
+            "features": [
+                {"id": doc.features[0].id, "state": 0, "skipped": false},
+                {"id": doc.features[1].id, "state": 1, "skipped": false}
+            ],
+            "states": [{"bodies": [[0, 1]]}, {"bodies": [[1, 1]]}],
+            "model_bodies": [{"name": "Plate", "names": 0, "key": "a"}, {"name": "Plate", "names": 1, "key": "b"}],
+            "names": [before, after]
+        });
+        let model = std::sync::Arc::new(crate::saved_pieces::SavedPieces::read(model).unwrap());
+        let parts = crate::render_resources::ContainerParts { model_names: Some(model), ..Default::default() };
+        let (opened, _) = crate::render_resources::with_container_parts(parts, || Document::from_json(&large).unwrap());
+        assert!(matches!(opened.features[1].kind, crate::FeatureKind::DeleteFace { closed_in, .. } if closed_in == want), "{want}");
+    }
+}
+
+/// So has it the sides of its offset curves (`offset-side-by-face-front`, behaviour decision 297): each says
+/// which kernel told it.
+#[test]
+fn a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it() {
+    for (by, want) in [(By::EarlyScx, "early_scx"), (By::Release, "solidcore")] {
+        let mut sketch = solidcraft_sketch::Sketch::new();
+        let source = json!({"type": "face_offset", "body": "B", "at": [1, 0, 0], "distance": 4, "side": {"side": "left", "at": [1, 0, 0]},
+            "from": {"type": "sketch_curve", "sketch": 1, "curve": "l1"}});
+        sketch.links.push(serde_json::from_value(json!({"id": "k1", "kind": "project", "source": source})).unwrap());
+        let mut doc = design(vec![ball()]);
+        doc.add_feature(crate::FeatureKind::Sketch { plane: crate::PlaneRef::Origin { name: "XY".into() }, sketch }, None).unwrap();
+        let mut file = saved(&doc, by);
+        file["format_pending"].as_array_mut().unwrap().retain(|n| n != "offset-side-by-face-front");
+        let large = with_large_sketches(&file);
+        assert!(crate::json_budget::from_str_bounded(&large, crate::json_budget::MAX_VALUE_MEMORY_BYTES).is_err(), "too large to hold");
+        let opened = Document::from_json(&large).unwrap();
+        let crate::FeatureKind::Sketch { sketch, .. } = &opened.features[1].kind else { panic!("{:?}", opened.features[1].kind) };
+        let link = serde_json::to_value(&sketch.links[0]).unwrap();
+        assert_eq!(link["source"]["side"]["told_by"], json!(want), "{link}");
+    }
+}
+
 /// A rib with a draft and a pull across its sides has another shape since behaviour decision 262 where a build on scx
 /// saved it before: opening it says so by name, whether the file has its saved bodies or not. Nothing is said of one
 /// whose sides stand along the pull, of one without a pull, a draft or an angle, of one saved on solidcore, or once

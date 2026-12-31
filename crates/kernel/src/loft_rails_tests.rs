@@ -758,6 +758,36 @@ fn rails_up_a_loft_whose_stations_are_a_hair_off_their_planes() {
     assert!(v > want && v < want * 1.01 * 1.01, "bent rail: volume {v} vs {want}");
 }
 
+/// Two rectangles 400 x 300, 500 apart, and a straight rail beside the middle of one side, `off` mm
+/// outside both. The loft is held to its rails within 0.01 mm (decision 296), and a rail counts as on
+/// a section up to 10⁻⁴ of the loft's size, 0.0707 mm here: one 0.03 off is built as before, one
+/// 0.2 off is refused. The loft moves by the rail's distance at most, on each side.
+#[test]
+fn a_rail_a_little_off_a_large_loft_s_sections_still_builds() {
+    let loop_ = Loop2::polygon(&[Vec2::ZERO, Vec2::new(400.0, 0.0), Vec2::new(400.0, 300.0), Vec2::new(0.0, 300.0)]);
+    let sections = [(at(0.0), loop_.clone()), (at(-500.0), loop_)];
+    let along = |off: f64| {
+        let rail = vec![Vec3::new(400.0 + off, 150.0, 0.0), Vec3::new(400.0 + off, 150.0, -500.0)];
+        crate::loft_with_rails_joined(&sections, &[false; 8], &[rail], RailFit::Scale)
+    };
+    for off in [0.0, 0.03] {
+        let _ = crate::take_feature_notes();
+        let v = measure(&along(off).unwrap_or_else(|e| panic!("{off} off: {e:?}"))).unwrap().volume;
+        let grown = 500.0 * (400.0 + 2.0 * off) * (300.0 + 2.0 * off) - 6e7;
+        assert!((v - 6e7).abs() <= grown + 0.6, "{off} off: {v}");
+        // Said only where the loft is farther from its rail than 0.01 mm, and by how much at most.
+        match crate::take_feature_notes().as_slice() {
+            [] => assert!(off <= 0.01, "{off} off, and nothing said"),
+            [note @ crate::FeatureNote::LoftOffRails { by }] => {
+                assert!(off > 0.01 && *by >= off - 1e-9 && *by <= 0.0708, "{off} off: {}", note.words());
+            }
+            other => panic!("{off} off: {other:?}"),
+        }
+    }
+    assert!(along(0.2).is_err());
+    assert!(crate::take_feature_notes().is_empty(), "a refused loft says nothing of its rails");
+}
+
 /// The same between sections of lines alone, a strip's joints and arcs left out: an outline with
 /// a notch whose corner moves by 0.207 mm from one section to the other. Its stations are up to
 /// 0.0090 mm off a plane by half their thickness and 0.0114 mm by their farthest corner.

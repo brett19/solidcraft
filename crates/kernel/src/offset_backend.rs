@@ -364,19 +364,21 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
         Ok(done) => {
             let gone = cavity_gone(b, &done.report.warnings, thickness);
             let openings = openings_said(b, &done.report.warnings);
-            // Said by `cavity_gone` and `openings_said`.
+            let thin = thin_behind(b, &done.report.warnings);
+            // Said by `cavity_gone`, `openings_said` and `thin_behind`.
             let out = result("shell", b, done, |k| {
                 use scx_brep::op::NotHonoured as N;
                 matches!(
                     k,
                     WarningKind::CavityGone
                         | WarningKind::RoundOpenedAcross
+                        | WarningKind::ThinBehindPick { .. }
                         | WarningKind::PickNotHonoured { why: N::ShellWallsMeet | N::ShellCavityGone { .. } | N::ShellSealed | N::ShellNotOpened }
                 )
             })?;
             openings.into_iter().for_each(crate::validation::notice);
             // Said only for a shell that built.
-            for n in gone {
+            for n in gone.into_iter().chain(thin) {
                 crate::validation::feature_note_on(b, n);
             }
             Ok(out)
@@ -455,6 +457,23 @@ fn openings_said(b: &Body, warnings: &[scx_brep::op::Warning]) -> Vec<String> {
         ));
     }
     said
+}
+
+/// What a shell of `b` says of the walls behind the faces asked open that stay closed
+/// ([`openings_said`]): each that may be thinner than asked (scx PF11994), once per face, in `b`'s
+/// face order.
+fn thin_behind(b: &Body, warnings: &[scx_brep::op::Warning]) -> Vec<crate::FeatureNote> {
+    let mut notes: Vec<(Option<usize>, crate::FeatureNote)> = Vec::new();
+    for w in warnings {
+        let WarningKind::ThinBehindPick { at_least, asked } = w.kind else { continue };
+        let face = if let scx_brep::Entity::Face(f) = w.entity { b.face_index(f) } else { None };
+        let note = crate::FeatureNote::ShellWallThin { face, at_least: at_least.map(|t| t.mm()), wall: asked.mm() };
+        if !notes.iter().any(|(_, n)| *n == note) {
+            notes.push((face, note));
+        }
+    }
+    notes.sort_by_key(|(face, _)| *face);
+    notes.into_iter().map(|(_, n)| n).collect()
 }
 
 /// The notes of a shell of `wall` on `b` that left no cavity (the owner's 12-12 ruling,
@@ -1118,16 +1137,23 @@ pub(crate) fn draft_of(b: &Body, faces: Draft<'_>, neutral: &solidcraft_values::
     // scx_offset's draft carries the blends on the drafted faces (made again on the drafted
     // faces' new edges); with none beside them it is scx_local's draft, to the bit (PF2679).
     let done = with_cx(|cx| {
-        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, from.ops(angle), cx).map_err(|e| match e {
-            OffsetError::Local(e) => {
-                let place = moved_place(b, &chosen, &e);
-                let drafted = || scx_local::draft_surfaces(b.scx().ok()?, &chosen, &plane, pull, from.ops(angle)).ok();
-                match narrow_strip(b, &e, drafted) {
-                    Some((said, at)) => KernelError::Invalid(format!("draft: {said}")).at(at.or(place)),
-                    None => draft_refused(b, e).at(place),
+        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, from.ops(angle), cx).map_err(|e| {
+            let code = draft_code(&e);
+            let refused = match e {
+                OffsetError::Local(e) => {
+                    let place = moved_place(b, &chosen, &e);
+                    let drafted = || scx_local::draft_surfaces(b.scx().ok()?, &chosen, &plane, pull, from.ops(angle)).ok();
+                    match narrow_strip(b, &e, drafted) {
+                        Some((said, at)) => KernelError::Invalid(format!("draft: {said}")).at(at.or(place)),
+                        None => draft_refused(b, e).at(place),
+                    }
                 }
-            }
-            e => refused_on(Some(b), "draft", None, e),
+                e => refused_on(Some(b), "draft", None, e),
+            };
+            // The refusal is this call's failure, its code kept with the error whatever its words.
+            crate::route::runtime::record_failure(code);
+            crate::failure::said(&refused.to_string());
+            refused
         })
     })?;
     let mut said = straightened(b, &done.report.warnings, chosen.len() > 1);
@@ -1398,6 +1424,23 @@ fn edge_between(b: Option<&Body>, edge: scx_brep::EdgeId) -> String {
 fn fitting_degrees(radians: f64) -> String {
     let degrees = radians * (180.0 / std::f64::consts::PI);
     format!("{:.4}", (degrees * 1e4).trunc() / 1e4)
+}
+
+/// The failure code of scx's refusal `e` of a draft.
+fn draft_code(e: &OffsetError) -> solidcraft_kernel_api::runtime::FailureCode {
+    use solidcraft_kernel_api::runtime::FailureCode;
+    let kind = e.kind();
+    FailureCode {
+        call: "draft",
+        kind: crate::failure::scx_kind(kind),
+        operation: match kind {
+            scx_num::error::ErrorKind::Refused => "scx_offset::draft::Refused",
+            scx_num::error::ErrorKind::Unsupported => "scx_offset::draft::Unsupported",
+            _ => "scx_offset::draft",
+        },
+        class: crate::failure::scx_class(kind),
+        row: None,
+    }
 }
 
 /// The error for scx's refusal of a draft: a refusal is the input's (`Invalid`), in the

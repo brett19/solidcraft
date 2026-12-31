@@ -41,6 +41,9 @@
 //! verified. Whether the design's saved picks and attachments still resolve is not this check's:
 //! they resolve on the rebuild as any evaluation resolves them.
 //!
+//! A Boundary Surface saved on solidcore is a fit, up to 1e-4 mm off its curves, and its record can state
+//! less than that: such a sheet, as its step made it, is held to that fit (decision 295).
+//!
 //! Two sheets of one shape are then compared by which way their faces face
 //! ([`super::open_saved_facing`]), which also turns an older design's Midsurface pairs to the
 //! facing its saved model shows before anything is kept as saved.
@@ -85,6 +88,9 @@ const BASE_TOL: f64 = 1e-6;
 const SNUG: f64 = 0.01;
 /// How near each other their edges must lie for that (mm): well under [`SNUG`].
 const EDGES_MEET: f64 = SNUG / 10.0;
+/// How far (mm) solidcore lets a Boundary Surface it fits lie from its curves: scx's, the exact one where
+/// there is one, may lie as far from the saved one (decision 295).
+const NETWORK_FIT: f64 = 1e-4;
 
 /// How a body's rebuild differs from it as saved.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +130,12 @@ fn work(name: &str, a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) ->
 /// How the rebuilt body `rebuilt` differs from `saved`, in plain words; `None` when it is the
 /// same solid (see the module notes).
 pub(crate) fn difference(saved: &ModelBody, rebuilt: Option<&ModelBody>) -> Option<Differs> {
+    difference_within(saved, rebuilt, None)
+}
+
+/// [`difference`] of a `saved` body that lies up to `fit` mm from what it was fitted to, where that is
+/// known ([`fitted_within`]).
+fn difference_within(saved: &ModelBody, rebuilt: Option<&ModelBody>, fit: Option<f64>) -> Option<Differs> {
     use solidcraft_kernel::same_solid::{Finding, SolidMatch, same_solid};
     let Some(rebuilt) = rebuilt else { return Some(Differs::Changed("it is no longer built".into())) };
     let (a, b) = (&saved.body, &rebuilt.body);
@@ -141,12 +153,19 @@ pub(crate) fn difference(saved: &ModelBody, rebuilt: Option<&ModelBody>) -> Opti
         }
         found => found,
     };
+    let found = match (found, fit) {
+        (differs @ SolidMatch::Differs(_), Some(fit)) => match same_solid(a, b, fit, work(&saved.name, a, b)) {
+            SolidMatch::Same(measured) if measured.widest_edge <= fit => SolidMatch::Same(measured),
+            _ => differs,
+        },
+        (found, _) => found,
+    };
     match found {
         // The comparison takes no notice of the side a sheet faces: that is asked for itself.
         SolidMatch::Same(_) => super::open_saved_facing::facing_difference(saved, rebuilt)
             .map(Differs::Changed)
             .or_else(|| super::open_saved_facing::facing_unavailable(saved, rebuilt).map(Differs::Unverified))
-            .or_else(|| inconsistent(saved, rebuilt).map(Differs::Unverified)),
+            .or_else(|| inconsistent(saved, rebuilt, fit).map(Differs::Unverified)),
         SolidMatch::Differs(found) => {
             // A flat side drawn with a spline came back following a narrow bump in it (#36318).
             let curved = matches!(found, Finding::FaceOff { .. }) && bulged(a, b);
@@ -155,6 +174,16 @@ pub(crate) fn difference(saved: &ModelBody, rebuilt: Option<&ModelBody>) -> Opti
         }
         SolidMatch::Unverified(found) => Some(Differs::Unverified(diagnosed(words(&found), saved, rebuilt))),
     }
+}
+
+/// How far the body `saved` may lie from what it was fitted to: [`NETWORK_FIT`] for a sheet a Boundary
+/// Surface made and no later step changed, in a design saved on solidcore, which fits every one with a
+/// spline. `None` for any other body, and for a design saved on another kernel ([`Document::kernel`]).
+fn fitted_within(doc: &Document, model: &solidcraft_doc::Model, saved: &ModelBody, rebuilt: &ModelBody) -> Option<f64> {
+    let network = |id: u64| doc.feature(id).is_some_and(|f| solidcraft_doc::network_side_of(&f.kind).is_some());
+    let as_made = || model.result(rebuilt.feature).is_some_and(|r| r.state.body(&rebuilt.name).is_some_and(|made| made.body.same(&rebuilt.body)));
+    let alone = saved.feature == rebuilt.feature && saved.body.is_surface() && rebuilt.body.is_surface();
+    (doc.kernel.is_none() && alone && network(rebuilt.feature) && as_made()).then_some(NETWORK_FIT)
 }
 
 /// Whether a spline face of `b` runs along one of `a`'s flat faces, all round its edges, and leaves
@@ -234,13 +263,20 @@ fn diagnosed(what: String, saved: &ModelBody, rebuilt: &ModelBody) -> String {
 /// Why a rebuild the comparison found the same is not taken as it: its volume or area disagrees
 /// with the saved body's past what their tolerances allow (a consistency check of the comparison,
 /// never a way to a match), or could not be measured to be checked. `None` when they agree.
-fn inconsistent(saved: &ModelBody, rebuilt: &ModelBody) -> Option<String> {
+///
+/// A sheet that bends by half a turn and lies `fit` farther out has more area by π·`fit` for each
+/// millimetre of its straight side, so at most that for each millimetre of its whole rim.
+fn inconsistent(saved: &ModelBody, rebuilt: &ModelBody, fit: Option<f64>) -> Option<String> {
     let (Ok(s), Ok(r)) = (solidcraft_kernel::measure_mass(&saved.body), solidcraft_kernel::measure_mass(&rebuilt.body)) else {
         return Some("its boundary matches, but its volume and area could not be measured to check it".into());
     };
     let area = s.area.abs().max(r.area.abs());
     let volume_slack = 1e-6 * s.volume.abs().max(r.volume.abs()).max(1.0) + BASE_TOL * area;
-    let area_slack = 1e-6 * area.max(1.0);
+    let rim = |b: &solidcraft_kernel::Body| -> f64 {
+        let length = |(curve, interval)| solidcraft_kernel::curves::arc_length(&curve, Some(interval)).ok();
+        (0..b.edge_count()).filter_map(|e| b.edge_exact(e).and_then(length)).sum()
+    };
+    let area_slack = 1e-6 * area.max(1.0) + fit.map_or(0.0, |fit| std::f64::consts::PI * fit * rim(&rebuilt.body));
     ((s.volume - r.volume).abs() > volume_slack || (s.area - r.area).abs() > area_slack).then(|| {
         format!(
             "its boundary matches, but its volume ({:.6} mm³ saved, {:.6} mm³ rebuilt) or area ({:.6} mm² saved, {:.6} mm² rebuilt) does not",
@@ -607,7 +643,7 @@ fn differing<'a, 'b>(
             loses(doc, model, body, now)
                 .then(|| Differs::Changed(format!("{} faces saved, {} rebuilt", body.body.face_count(), now.body.face_count())))
         };
-        match difference(body, now) {
+        match difference_within(body, now, now.and_then(|now| fitted_within(doc, model, body, now))) {
             Some(Differs::Changed(why)) => Some(Differs::Changed(joined(turned(&why), why))),
             Some(Differs::Unverified(why)) => Some(Differs::Unverified(joined(turned(&why), why))),
             None => now.and_then(lost),

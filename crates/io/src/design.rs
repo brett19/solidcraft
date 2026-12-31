@@ -14,14 +14,15 @@ mod import_cache;
 mod native_cache;
 mod newer_model;
 mod provenance;
-mod repeats;
+pub(crate) mod repeats;
 mod text;
 mod thumbnail;
 mod unread;
 pub use drawing::{FileKind, file_kind, read_drawing, read_drawing_file, write_drawing_container};
 pub use import_cache::ImportCache;
 pub use native_cache::{
-    CacheStanding, import_store_identity, max_model_records, read_design_geometry, reads_saved_body, take_last_cache_partial, take_last_cache_refusal,
+    CacheStanding, import_store_identity, max_model_records, read_design_geometry, read_saved_body, reads_saved_body, take_last_cache_partial,
+    take_last_cache_refusal,
 };
 pub use provenance::{
     OpenPgpSignature, OpenPgpSigner, ProvenanceChain, ProvenanceRecord, ProvenanceReport, ProvenanceSave, ProvenanceSigner, ProvenanceStatus,
@@ -772,7 +773,7 @@ fn write_container(
         ContainerContents::Design | ContainerContents::AsIs | ContainerContents::Recovery(None) => {}
     }
     // Before the model cache, which is made again from the design: these cannot be.
-    unread::write(&mut writer, doc, budget)?;
+    unread::write(&mut writer, doc, geometry, budget)?;
     // A model a newer version saved, which this one can't read, stays the file's model as long as the
     // design builds what it shows: this version's own would take its place.
     let geometry = if newer_model::write(&mut writer, doc, &metadata, budget)? { None } else { geometry };
@@ -2749,7 +2750,7 @@ fn read_known_document<R: Read + Seek>(
 fn read_imports<R: Read + Seek>(refs: &ContainerRefs, reader: &mut PackageReader<R>, records: &mut RecordsParts) -> BTreeMap<usize, ImportPart> {
     let mut one = |of: &FeatureBlobRefs| -> Result<ImportPart> {
         if let Some(name) = &of.step_blob {
-            let step = std::str::from_utf8(reader.blob_named(name, "step")?).map_err(invalid)?.into();
+            let step = std::str::from_utf8(read_inflated_blob(reader, name, "step")?).map_err(invalid)?.into();
             let records = match &of.records_blob {
                 BlobField::Present(Some(name)) => Some(solidcraft_kernel::SharedRecords::from(records.get_named(reader, name)?)),
                 _ => None,
@@ -2770,7 +2771,7 @@ fn read_imports<R: Read + Seek>(refs: &ContainerRefs, reader: &mut PackageReader
                 fan_diagonals: none(),
                 color: None,
             };
-            decode_mesh(reader.blob_named(name, "mesh")?, &mut mesh)?;
+            decode_mesh(read_inflated_blob(reader, name, "mesh")?, &mut mesh)?;
             meshes.push(mesh);
         }
         Ok(ImportPart::Meshes(meshes))
@@ -4654,8 +4655,8 @@ mod tests {
         assert_eq!(manifest["model"]["not_stored"], json!([{"name": "CoolingFin", "features": [2]}]));
         // Version 0.77.0 and rounds 55 and 56 work out the form from what they know of the records,
         // which gives the first part: to them this is a cache of a later version, or none.
-        assert_eq!(manifest["format"], "solidcraft-model-cache/10+bodies-not-stored");
-        assert!(!native_cache::is_later_format("solidcraft-model-cache/10+bodies-not-stored"));
+        assert_eq!(manifest["format"], "solidcraft-model-cache/12+bodies-not-stored");
+        assert!(!native_cache::is_later_format("solidcraft-model-cache/12+bodies-not-stored"));
         let note = take_last_cache_partial().ok_or_else(|| invalid("a note of what was left out"))?;
         let body = "body 'CoolingFin' in feature 'Fin Import' could not be stored exactly";
         assert_eq!(note, format!("{body}; 1 feature left without a cached state, which opening this design will evaluate again"));
@@ -5945,9 +5946,9 @@ mod tests {
         for (format, document, kept) in [
             ("solidcraft-model-cache/9", None, false),
             ("solidcraft-model-cache/10+own-distances", None, false),
-            ("solidcraft-model-cache/11+later-mark", None, true),
-            ("solidcraft-model-cache/12", None, true),
-            ("solidcraft-model-cache/12", Some("0"), false),
+            ("solidcraft-model-cache/13+later-mark", None, true),
+            ("solidcraft-model-cache/99", None, true),
+            ("solidcraft-model-cache/99", Some("0"), false),
             ("solidcraft-models/1", None, true),
         ] {
             let named = document.map(|digest| ("document", digest));

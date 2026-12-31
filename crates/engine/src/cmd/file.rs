@@ -35,7 +35,7 @@ use crate::schema::file::GpgKeyInfo;
 use crate::schema::file::{
     ExportResult, GpgKeysParams, GpgKeysResult, NewerFileReport, OpenElsewhere, OpenReply, OpenResult, OpenedDesign, OpenedDrawing, OpenedFile,
     OpenedPointCloud, RecoverParams, RecoverResult, RecoveredDesign, RecoveryDiscardParams, RecoveryDiscardResult, RecoveryListParams,
-    RecoveryListResult, SignatureRecord, SignatureReport, VerifyParams, VerifyResult,
+    RecoveryListResult, SignatureRecord, SignatureReport, Unproved, UnprovedBody, VerifyParams, VerifyResult,
 };
 use crate::schema::insert_mesh::{InsertMeshParams, MeshInserted};
 use crate::schema::insert_step::{InsertStepParams, StepImportHeader, StepInserted, SurfaceBody};
@@ -2881,6 +2881,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     // the design, or did not take it: it is read then (#29815).
     if !kept_current {
         read_stale(&mut file.stale, &mut unread, &mut file.unread);
+        leave_out_put_back(&mut doc.unread_bodies, file.stale.as_ref());
     }
     // Bodies whose saved shape cannot be read: the design keeps the bytes and the open tells of
     // them. Before the design becomes a session's, so keeping them is no edit.
@@ -2936,7 +2937,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if !kept_taken && unread.is_some() {
         read_stale(&mut file.stale, &mut unread, &mut file.unread);
-        opened.keep_unread_bodies(&file.unread);
+        opened.keep_unread_bodies(&file.unread, file.stale.as_ref());
     }
     // Another build's model taken as it is is never kept as this build's, even when it evaluated
     // the features whose state a thinned file left out: its rebuild beside the window decides.
@@ -3380,6 +3381,14 @@ fn read_stale(
     }
 }
 
+/// Leave out of `kept` the shapes an earlier version could not read that reading `stale` put back into
+/// it ([`solidcraft_doc::SavedModel::put_back`]): from here on they are the design's saved ones.
+pub(super) fn leave_out_put_back(kept: &mut Vec<solidcraft_doc::unread_body::UnreadBody>, stale: Option<&solidcraft_doc::SavedModel>) {
+    if stale.is_some_and(|model| !model.is_unchecked()) {
+        kept.retain(|body| !body.goes_back() || !solidcraft_io::reads_saved_body(&body.bytes));
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     // How many stale model caches opens read (`read_stale`).
@@ -3448,7 +3457,11 @@ fn opened_design(
     let compared = if kept.is_empty() { Compared::Same } else { Compared::Told };
     // `None` for a signed file, whose saved shapes are never read as the design's.
     let told = unread.map(|found| super::unread_saved::to_tell(s, found)).unwrap_or_default();
+    let found = unread;
     let mut unread = super::unread_saved::notices(s, &told);
+    if let Some(found) = found {
+        unread.extend(super::unread_saved::settle_kept(s, found));
+    }
     unread.extend(super::unread_saved::not_stored(s, saved));
     unread.extend(super::unread_saved::newer_model_opened(s));
     // Built on another kernel route than this run's: what differs here (`kernel_stamp`). It opens
@@ -5806,7 +5819,7 @@ fn export_step_assembly(
     curves: Option<&export_curves::Request>,
 ) -> Result<Value> {
     let name = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| s.doc.name.clone());
-    let proof_notes = prove_for_export(s, &[])?;
+    let mut proof = prove_for_export(s, &[])?;
     let painted = solidcraft_profile::scope("export", "painted", || s.doc.painted(&s.model.state()));
     let mut said = Vec::new();
     let sets = match curves {
@@ -5818,14 +5831,15 @@ fn export_step_assembly(
         }
         None => solidcraft_io::ComponentCurves::new(),
     };
-    let (bytes, mut warnings) =
-        solidcraft_profile::scope("export", "write", || solidcraft_io::step_assembly_from(&s.doc, &painted, &sets, &name, root, options))?;
+    let (bytes, mut warnings) = proof.writing(|| {
+        solidcraft_profile::scope("export", "write", || solidcraft_io::step_assembly_from(&s.doc, &painted, &sets, &name, root, options))
+    })?;
     warnings.extend(said);
     if s.moved_uncaptured() {
         warnings.push("a moved component is written where it was before the move: component.capture_position keeps the move".into());
     }
     let (bytes, stamped) = if stamp { stamp_step(s, cmd, bytes)? } else { (bytes, None) };
-    write_export_reply(path, Format::STEP, &bytes, warnings, proof_notes, stamped)
+    write_export_reply(path, Format::STEP, &bytes, warnings, proof, stamped)
 }
 
 /// The STEP of `bodies`, chosen in a design with components: they keep the components they are
@@ -5843,7 +5857,7 @@ fn export_chosen_step(
     curves: Option<&export_curves::Request>,
 ) -> Result<Value> {
     let name = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| s.doc.name.clone());
-    let proof_notes = prove_for_export(s, bodies)?;
+    let mut proof = prove_for_export(s, bodies)?;
     let posed;
     let doc: &solidcraft_doc::Document = if s.pending_poses.is_some() {
         let mut shown = (*s.doc).clone();
@@ -5864,13 +5878,14 @@ fn export_chosen_step(
         }
         None => solidcraft_io::PlacedCurves::default(),
     };
-    let (bytes, mut warnings) = solidcraft_io::step_assembly_of(doc, &s.doc.painted(&s.model.state()), &name, &chosen, &sets, options)?;
+    let (bytes, mut warnings) =
+        proof.writing(|| solidcraft_io::step_assembly_of(doc, &s.doc.painted(&s.model.state()), &name, &chosen, &sets, options))?;
     warnings.extend(said);
     if s.moved_uncaptured() {
         warnings.push("a moved component is written where it was before the move: component.capture_position keeps the move".into());
     }
     let (bytes, stamped) = if stamp { stamp_step(s, cmd, bytes)? } else { (bytes, None) };
-    write_export_reply(path, Format::STEP, &bytes, warnings, proof_notes, stamped)
+    write_export_reply(path, Format::STEP, &bytes, warnings, proof, stamped)
 }
 
 /// [`export_to`]; a STEP file with `stamp` carries the design's provenance stamp in its header.
@@ -5910,14 +5925,17 @@ fn export_to_stamped(
     // What meshing the bodies reported (STL and 3MF): each face the mesh path left short of the
     // smallest angle or the chord tolerance, as the reply's warnings.
     let mut warnings = Vec::new();
-    // With Certify Geometry on, the blends are proved before the file is written ([`prove_for_export`]);
-    // off, the bodies are written as built.
-    let proof_notes = if format == Format::STEP && !written.only_curves { prove_for_export(s, bodies)? } else { Vec::new() };
+    // With Certify Geometry on, the blends are proved before an exact file is written
+    // ([`prove_for_export`]); off, the bodies are written as built.
+    let exact = format == Format::STEP || format == Format::IGES;
+    let mut proof = if exact && !written.only_curves { prove_for_export(s, bodies)? } else { ExportProof::default() };
     let bytes = if written.curves.is_some() {
         let WrittenState { state, sets, warnings: said } = written.world(s, cmd)?;
         let bytes;
-        (bytes, warnings) = solidcraft_profile::scope("export", "write", || {
-            solidcraft_io::export_with_curves_noted(&state, bodies, &sets, format, &name, &s.doc.metadata, quality)
+        (bytes, warnings) = proof.writing(|| {
+            solidcraft_profile::scope("export", "write", || {
+                solidcraft_io::export_with_curves_noted(&state, bodies, &sets, format, &name, &s.doc.metadata, quality)
+            })
         })?;
         warnings.extend(said);
         bytes
@@ -5935,40 +5953,39 @@ fn export_to_stamped(
         let world = solidcraft_profile::scope("export", "world_state", || s.world_state())?;
         let painted = solidcraft_profile::scope("export", "painted", || s.doc.painted(&world));
         let thumbnail = export_thumbnail(s, format, bodies);
-        (bytes, warnings) = solidcraft_profile::scope("export", "write", || {
-            solidcraft_io::export_with_parts_noted(&painted, bodies, parts, format, &name, &s.doc.metadata, quality, thumbnail.as_deref())
+        (bytes, warnings) = proof.writing(|| {
+            solidcraft_profile::scope("export", "write", || {
+                solidcraft_io::export_with_parts_noted(&painted, bodies, parts, format, &name, &s.doc.metadata, quality, thumbnail.as_deref())
+            })
         })?;
         bytes
     };
     let (bytes, stamped) = if stamp && format == Format::STEP { stamp_step(s, cmd, bytes)? } else { (bytes, None) };
-    write_export_reply(path, format, &bytes, warnings, proof_notes, stamped)
+    write_export_reply(path, format, &bytes, warnings, proof, stamped)
 }
 
-/// Writes the file and replies; `proof_notes` are the blends an exact export could not prove
-/// ([`prove_for_export`]), reported after what the exporter skipped.
+/// Writes the file and replies; `proof` is what the checks of an exact export said
+/// ([`prove_for_export`]), reported after what the exporter skipped, with what isn't proved in a
+/// field of its own.
 fn write_export_reply(
     path: &str,
     format: Format,
     bytes: &[u8],
     mut warnings: Vec<String>,
-    proof_notes: Vec<String>,
+    proof: ExportProof,
     stamp: Option<crate::schema::export_stamp::StampReport>,
 ) -> Result<Value> {
     write_export_file(path, bytes)?;
     let skipped = skipped_from_warnings(&warnings);
-    warnings.extend(proof_notes);
-    // The file says what in it is not certified (scx's Provenance, its `not certified` lines):
-    // the reply says it too.
-    let provenance = solidcraft_kernel::take_export_provenance();
-    if !provenance.is_empty() {
-        warnings.push(format!("the file is marked as holding geometry not certified: {}", provenance.join("; ")));
-    }
+    let unproved = proof.unproved(true).map(Box::new);
+    warnings.extend(proof.notes);
     let reply = ExportResult {
         path: path.to_string(),
         bytes: bytes.len(),
         format: format!("{format:?}"),
         skipped,
         warnings,
+        unproved,
         stamp,
         ..ExportResult::default()
     };
@@ -6025,6 +6042,16 @@ fn refuse_cancelled_export() -> Result<()> {
     Ok(())
 }
 
+/// The bodies of the model that an export of `bodies` (by the names they have where they are placed;
+/// every body when empty) writes, by their place in it. A body chosen at a second placement is named
+/// by that placement (`Pin (Pin:2)`), and its shape is the one body's.
+fn written_bodies(s: &Session, bodies: &[String]) -> std::collections::HashSet<usize> {
+    if bodies.is_empty() {
+        return (0..s.model.state().bodies.len()).collect();
+    }
+    chosen_placements(s, bodies).into_keys().map(|(_, body)| body).collect()
+}
+
 /// The full check of each of `bodies` (every body when empty), in body order: its name with the
 /// report, or why the check could not run (`None` from a worker that failed). Save and STEP
 /// export carry these as warnings and never refuse; a check on request gives them whole.
@@ -6034,7 +6061,8 @@ fn refuse_cancelled_export() -> Result<()> {
 /// bounds the check, not the sum of them all.
 pub(super) fn full_checks(s: &Session, bodies: &[String]) -> Vec<(String, Option<FullCheck>)> {
     let state = s.model.state();
-    let checked: Vec<&solidcraft_doc::ModelBody> = state.bodies.iter().filter(|b| bodies.is_empty() || bodies.contains(&b.name)).collect();
+    let written = written_bodies(s, bodies);
+    let checked: Vec<&solidcraft_doc::ModelBody> = state.bodies.iter().enumerate().filter(|(i, _)| written.contains(i)).map(|(_, b)| b).collect();
     let found = solidcraft_kernel::map_on_threads(&checked, FULL_CHECK_THREADS, |b| solidcraft_kernel::full_check_report(&b.body));
     checked.iter().zip(found).map(|(b, found)| (b.name.clone(), found)).collect()
 }
@@ -6071,16 +6099,16 @@ fn undecided_line(name: &str, found: Option<&FullCheck>) -> Option<String> {
 /// way. With the setting off (the default) nothing is proved and the bodies are written as
 /// built, as other CAD programs write theirs; a check on request (`diagnostics.validation` with
 /// `prove`) still proves them.
-fn prove_for_export(s: &Session, bodies: &[String]) -> Result<Vec<String>> {
+fn prove_for_export(s: &Session, bodies: &[String]) -> Result<ExportProof> {
     let _span = solidcraft_profile::span("export", "prove");
     // The STEP export's report carries the full check's failures, and the file is written.
-    // Provenance left by an earlier write on this thread is not this file's.
-    let _ = solidcraft_kernel::take_export_provenance();
     let checks = full_checks(s, bodies);
     let mut notes: Vec<String> =
         checks.iter().flat_map(|(name, found)| [full_check_line(name, found.as_ref()), undecided_line(name, found.as_ref())]).flatten().collect();
     let state = s.model.state();
-    for b in state.bodies.iter().filter(|b| bodies.is_empty() || bodies.contains(&b.name)) {
+    let written = written_bodies(s, bodies);
+    let mut open = Vec::new();
+    for (_, b) in state.bodies.iter().enumerate().filter(|(i, _)| written.contains(i)) {
         // Off, the faces built with Certify Geometry off are written as built (decision 8); on,
         // the export proves them first, and those it cannot are written as built too. Either way
         // the file marks them (scx's Provenance), and the reply names them.
@@ -6093,8 +6121,7 @@ fn prove_for_export(s: &Session, bodies: &[String]) -> Result<Vec<String>> {
             b.body.unchecked_faces()
         };
         if !unproved.is_empty() {
-            let list = unproved.iter().map(|f| format!("face {}", f + 1)).collect::<Vec<_>>().join(", ");
-            notes.push(format!("{}: {list} built with Certify Geometry off, not proved, written as built", b.name));
+            open.push(UnprovedBody { body: b.name.clone(), faces: unproved });
         }
         // (a check that could not run is a note too: the export refuses nothing but a cancel)
         match solidcraft_kernel::crossing(&b.body) {
@@ -6104,7 +6131,86 @@ fn prove_for_export(s: &Session, bodies: &[String]) -> Result<Vec<String>> {
             Err(e) => notes.push(format!("{}: whether two of its faces cross could not be checked ({e}); it is written as built", b.name)),
         }
     }
-    Ok(notes)
+    Ok(ExportProof { notes, bodies: open, not_certified: Vec::new() })
+}
+
+/// The faces of the bodies an export of `bodies` writes that aren't proved, with no check run: for a
+/// format whose writer may keep only some bodies exact.
+fn unproved_as_built(s: &Session, bodies: &[String]) -> ExportProof {
+    let written = written_bodies(s, bodies);
+    let state = s.model.state();
+    let open = state.bodies.iter().enumerate().filter(|(i, _)| written.contains(i)).filter_map(|(_, b)| {
+        let faces = b.body.unchecked_faces();
+        (!faces.is_empty()).then(|| UnprovedBody { body: b.name.clone(), faces })
+    });
+    ExportProof { bodies: open.collect(), ..ExportProof::default() }
+}
+
+/// What an exact export says of the proof of what it writes.
+#[derive(Default)]
+struct ExportProof {
+    /// What the checks before the write found, for the reply's `warnings`.
+    notes: Vec<String>,
+    /// The faces written as built, not proved.
+    bodies: Vec<UnprovedBody>,
+    /// The `not certified` lines of the kernel's writer ([`Self::writing`]).
+    not_certified: Vec<String>,
+}
+
+impl ExportProof {
+    /// What `write` gives, with what the kernel's writer says of the file kept here.
+    fn writing<T>(&mut self, write: impl FnOnce() -> T) -> T {
+        let (made, lines) = solidcraft_kernel::with_export_provenance(write);
+        self.not_certified = lines;
+        made
+    }
+
+    /// The reply's `unproved`: always given where something written isn't proved, whatever Certify
+    /// Geometry says (decision 8). `marked`: whether a file of this kind carries the lines itself.
+    fn unproved(&self, marked: bool) -> Option<Unproved> {
+        if self.bodies.is_empty() && self.not_certified.is_empty() {
+            return None;
+        }
+        let mut warnings: Vec<String> = Vec::new();
+        for b in &self.bodies {
+            let list = b.faces.iter().map(|f| format!("face {}", f + 1)).collect::<Vec<_>>().join(", ");
+            warnings.push(format!("{}: {list} built with Certify Geometry off, not proved, written as built", b.body));
+        }
+        let marked = marked && !self.not_certified.is_empty();
+        if !self.not_certified.is_empty() {
+            let says = if marked { "the file is marked as holding" } else { "the file can't be marked, but it holds" };
+            warnings.push(format!("{says} geometry not certified: {}", self.not_certified.join("; ")));
+        }
+        Some(Unproved { bodies: self.bodies.clone(), not_certified: self.not_certified.clone(), marked, warnings })
+    }
+}
+
+/// The steps of a body `S` with a round that Certify Geometry off leaves unproved: a spline-sided
+/// extrusion with a taper of 0.3 degrees, one of its top edges rounded, so the round is traced.
+#[cfg(test)]
+fn sampled_round() -> Vec<(&'static str, Value)> {
+    vec![
+        ("sketch.create", json!({"plane": "XY"})),
+        ("sketch.line", json!({"points": [[0, 0], [60, 0]]})),
+        ("sketch.line", json!({"points": [[60, 0], [60, 20]]})),
+        ("sketch.spline.fit_point", json!({"points": [[60, 20], [45, 30], [30, 20], [15, 10], [0, 20]]})),
+        ("sketch.line", json!({"points": [[0, 20], [0, 0]]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"distance": 20, "body_name": "S", "taper": 0.3})),
+        ("solid.fillet", json!({"edges": [[40.26, 28.78, 20]], "radius": 2, "tangent_chain": false})),
+    ]
+}
+
+/// A session with [`sampled_round`], after `before`, and the faces of `S` that aren't proved.
+#[cfg(test)]
+pub(super) fn with_sampled_round(before: &[(&str, Value)]) -> (Session, Vec<usize>) {
+    let mut s = Session::default();
+    for (id, p) in before.iter().map(|(id, p)| (*id, p.clone())).chain(sampled_round()) {
+        s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+    }
+    let faces = s.model.state().body("S").map(|b| b.body.unchecked_faces()).unwrap_or_default();
+    assert!(!faces.is_empty(), "built off, the round isn't proved");
+    (s, faces)
 }
 
 #[cfg(test)]
@@ -6856,7 +6962,7 @@ fn export_step_edition(s: &mut Session, cmd: &str, p: &Value, edition: solidcraf
             return Err(bad(cmd, "supply bodies to export PMI in a flat STEP file for an assembly"));
         }
         let name = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| s.doc.name.clone());
-        let proof_notes = prove_for_export(s, &bodies)?;
+        let mut proof = prove_for_export(s, &bodies)?;
         let WrittenState { state, sets, warnings: said } = written.world(s, cmd)?;
         // The planes as the model is now (RFC 0025: worked out when read), so each dimension
         // writes what it measures on the geometry exported; one whose geometry is gone is listed.
@@ -6869,19 +6975,21 @@ fn export_step_edition(s: &mut Session, cmd: &str, p: &Value, edition: solidcraf
             plane.sketch.constraints.retain(|c| !fresh.lost.contains(&c.id));
         }
         let sketches = s.doc.sketch_pmi(&s.model);
-        let (bytes, mut warnings, mut report) = solidcraft_io::export_step_with_pmi(
-            &state,
-            &bodies,
-            &sets,
-            Some(&names),
-            persistent,
-            &name,
-            &s.doc.metadata,
-            edition,
-            &now,
-            &sketches,
-            &s.doc.units,
-        )?;
+        let (bytes, mut warnings, mut report) = proof.writing(|| {
+            solidcraft_io::export_step_with_pmi(
+                &state,
+                &bodies,
+                &sets,
+                Some(&names),
+                persistent,
+                &name,
+                &s.doc.metadata,
+                edition,
+                &now,
+                &sketches,
+                &s.doc.units,
+            )
+        })?;
         warnings.extend(said);
         report.not_written.extend(gone);
         // Notes are personal documentation (#1631), not PMI, so none is written; the reply says
@@ -6892,7 +7000,7 @@ fn export_step_edition(s: &mut Session, cmd: &str, p: &Value, edition: solidcraf
             n => report.not_written.push(format!("{n} notes: notes are not written to STEP")),
         }
         let (bytes, stamped) = if stamp { stamp_step(s, cmd, bytes)? } else { (bytes, None) };
-        let mut reply = write_export_reply(path, Format::STEP, &bytes, warnings, proof_notes, stamped)?;
+        let mut reply = write_export_reply(path, Format::STEP, &bytes, warnings, proof, stamped)?;
         reply["pmi"] = serde_json::to_value(crate::schema::file::PmiWritten {
             datums: report.datums,
             tolerances: report.tolerances,
@@ -6929,15 +7037,17 @@ fn export_step_edition(s: &mut Session, cmd: &str, p: &Value, edition: solidcraf
         ));
     }
     let name = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| s.doc.name.clone());
-    let proof_notes = if only_curves { Vec::new() } else { prove_for_export(s, &bodies)? };
-    let (bytes, mut warnings) = if products {
-        solidcraft_io::export_step_products_with_curves(&state, &bodies, &sets, &name, &s.doc.metadata, edition)?
-    } else {
-        solidcraft_io::export_named_step_with_curves(&state, &bodies, &sets, &names, persistent, &name, &s.doc.metadata, edition)?
-    };
+    let mut proof = if only_curves { ExportProof::default() } else { prove_for_export(s, &bodies)? };
+    let (bytes, mut warnings) = proof.writing(|| {
+        if products {
+            solidcraft_io::export_step_products_with_curves(&state, &bodies, &sets, &name, &s.doc.metadata, edition)
+        } else {
+            solidcraft_io::export_named_step_with_curves(&state, &bodies, &sets, &names, persistent, &name, &s.doc.metadata, edition)
+        }
+    })?;
     warnings.extend(said);
     let (bytes, stamped) = if stamp { stamp_step(s, cmd, bytes)? } else { (bytes, None) };
-    write_export_reply(path, Format::STEP, &bytes, warnings, proof_notes, stamped)
+    write_export_reply(path, Format::STEP, &bytes, warnings, proof, stamped)
 }
 
 fn export_stl(s: &mut Session, p: &Value) -> Result<Value> {
@@ -7551,8 +7661,13 @@ fn export_cadmpeg(
         default_colour: viewer.then_some(solidcraft_io::GLB_DEFAULT_COLOR),
         omit_instance_suffix,
     };
-    let (bytes, written) =
-        solidcraft_io::cadmpeg_export(&doc, &s.model.state(), &world, bodies, &options, path, quality.quality, format).map_err(EngineError::Other)?;
+    let mut proof = unproved_as_built(s, bodies);
+    let (bytes, written) = proof
+        .writing(|| solidcraft_io::cadmpeg_export(&doc, &s.model.state(), &world, bodies, &options, path, quality.quality, format))
+        .map_err(EngineError::Other)?;
+    // cadmpeg's document has no place for the kernel's mark, so the reply alone says it. Without a
+    // line from the writer no exact shape with such a face is in the file (each is a mesh there).
+    let unproved = if proof.not_certified.is_empty() { None } else { proof.unproved(false).map(Box::new) };
     warnings.extend(written);
     warnings.extend(held.iter().map(|name| held_warning(name)));
     let label = format.label();
@@ -7570,7 +7685,8 @@ fn export_cadmpeg(
         }
     }
     write_export_file(path, &bytes)?;
-    let reply = ExportResult { path: path.to_string(), bytes: bytes.len(), format: format!("{format:?}"), warnings, ..ExportResult::default() };
+    let reply =
+        ExportResult { path: path.to_string(), bytes: bytes.len(), format: format!("{format:?}"), warnings, unproved, ..ExportResult::default() };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
@@ -9166,6 +9282,105 @@ Shape { geometry Box { size 2 2 2 } }",
             for (cmd, p) in &exports {
                 assert_eq!(proofs(&mut s, cmd, p), 1, "Certify Geometry on: {cmd} {p} proves the one body first");
             }
+        });
+    }
+
+    /// Decision 8: an exact file with geometry that isn't proved is always said to have it, in the
+    /// reply's `unproved` and, where the format has a place, in the file, STEP and IGES alike. The
+    /// faces are those the body itself says are unproved. `warnings` has none of it, so an app can
+    /// choose what to show. A stamp leaves the file's lines last, where they are read from.
+    #[test]
+    fn an_exact_export_says_what_is_not_proved_apart_from_its_warnings() {
+        solidcraft_kernel::rigor::following_designs(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut s, faces) = with_sampled_round(&[]);
+            for (name, cmd, stamp) in [
+                ("a.step", "file.export", false),
+                ("b.step", "file.export_step", false),
+                ("c.step", "file.export_step", true),
+                ("d.igs", "file.export", false),
+            ] {
+                let path = dir.path().join(name);
+                let mut p = json!({"path": path});
+                if stamp {
+                    p["stamp"] = json!(true);
+                }
+                let reply = s.execute(cmd, &p).unwrap();
+                let said = &reply["unproved"];
+                assert_eq!(said["bodies"], json!([{"body": "S", "faces": faces}]), "{name}: {reply}");
+                assert_eq!(said["marked"], json!(true), "{name}: {reply}");
+                let lines: Vec<&str> = said["not_certified"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                assert!(!lines.is_empty() && lines.iter().all(|l| l.starts_with("not certified: ")), "{name}: {reply}");
+                assert_eq!(said["warnings"].as_array().map(Vec::len), Some(2), "one for the body, one for the file: {reply}");
+                assert!(!reply["warnings"].to_string().contains("not proved") && !reply["warnings"].to_string().contains("not certified"), "{reply}");
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(text.contains("not certified: "), "{name} says it itself");
+                if name.ends_with(".step") {
+                    let header = &text[..text.find("FILE_NAME").unwrap()];
+                    let last = header.rfind("not certified: ").unwrap();
+                    assert_eq!(header.contains("solidcraft:design="), stamp, "{header}");
+                    assert!(header.rfind("solidcraft:").is_none_or(|at| at < last), "the stamp comes before the lines: {header}");
+                }
+            }
+        });
+    }
+
+    /// A body chosen by the name of its second placement is the one body: its unproved faces are
+    /// named, and with Certify Geometry on it is proved before it is written, as at its first.
+    #[test]
+    fn a_body_chosen_at_its_second_placement_is_proved_and_said_like_the_first() {
+        solidcraft_kernel::rigor::following_designs(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("second.step");
+            let (mut s, faces) = with_sampled_round(&[("component.create", json!({"name": "Part"}))]);
+            s.execute("component.activate", &json!({"component": "root"})).unwrap();
+            s.execute("occurrence.copy", &json!({"component": "Part", "translate": [100, 0, 0]})).unwrap();
+            let placed: Vec<String> = s.world_state().unwrap().bodies.iter().map(|b| b.name.clone()).collect();
+            let [first, second] = &placed[..] else { panic!("two placements: {placed:?}") };
+            assert!(first == "S" && second != "S", "{placed:?}");
+            for name in [first, second] {
+                let reply = s.execute("file.export_step", &json!({"path": path, "bodies": [name]})).unwrap();
+                assert_eq!(reply["unproved"]["bodies"], json!([{"body": "S", "faces": faces}]), "{name}: {reply}");
+            }
+            s.execute("document.certify_geometry", &json!({"on": true})).unwrap();
+            for name in [first, second] {
+                let before = EXPORT_PROOFS.with(std::cell::Cell::get);
+                s.execute("file.export_step", &json!({"path": path, "bodies": [name]})).unwrap();
+                assert_eq!(EXPORT_PROOFS.with(std::cell::Cell::get) - before, 1, "{name} is proved before it is written");
+            }
+        });
+    }
+
+    /// STEP text written as a step of something else (a weld or a paste keeps a body as it) says
+    /// nothing of the next file: a mesh export after it has no `unproved`.
+    #[test]
+    fn step_text_made_inside_a_command_says_nothing_of_the_next_export() {
+        solidcraft_kernel::rigor::following_designs(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut s, _) = with_sampled_round(&[]);
+            let body = s.model.state().body("S").unwrap().body.clone();
+            let text = solidcraft_kernel::step_export(&[&body], "kept").unwrap();
+            assert!(text.contains("not certified: "), "the text itself says it");
+            for name in ["next.stl", "next.3mf"] {
+                let reply = s.execute("file.export", &json!({"path": dir.path().join(name)})).unwrap();
+                assert!(reply.get("unproved").is_none() && !reply.to_string().contains("not certified"), "{reply}");
+            }
+        });
+    }
+
+    /// cadmpeg's writers have no place for the kernel's lines, so the reply says it and that the
+    /// file is not marked: a STEP file by cadmpeg's writer here.
+    #[test]
+    fn a_file_cadmpeg_writes_is_said_not_to_carry_the_mark() {
+        solidcraft_kernel::rigor::following_designs(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("other.step");
+            let (mut s, faces) = with_sampled_round(&[]);
+            let reply = s.execute("file.export", &json!({"path": path, "writer": "cadmpeg"})).unwrap();
+            assert!(std::fs::read_to_string(&path).unwrap().contains("MANIFOLD_SOLID_BREP"), "written exact: {reply}");
+            assert_eq!(reply["unproved"]["bodies"], json!([{"body": "S", "faces": faces}]), "{reply}");
+            assert_eq!(reply["unproved"]["marked"], json!(false), "{reply}");
+            assert!(reply["unproved"]["not_certified"].as_array().is_some_and(|l| !l.is_empty()), "{reply}");
         });
     }
 

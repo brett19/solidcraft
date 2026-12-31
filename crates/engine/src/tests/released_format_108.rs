@@ -46,7 +46,7 @@ fn a_design_of_0_78_0_is_a_newer_version_s_and_gets_this_build_s_steps() {
     assert!(newer.notice().contains("Saved by a newer SolidCraft (format 108 with `"), "{}", newer.notice());
     assert!(newer.not_understood.iter().any(|what| what.contains("profile_offset")), "{:?}", newer.not_understood);
     assert!(keeps_alone(&doc));
-    assert!((bar(&doc) - 2196.336_713).abs() < 1e-5, "{}", bar(&doc));
+    assert!((bar(&doc) - 2_196.336_713).abs() < 1e-5, "{}", bar(&doc));
 
     let saved = doc.to_json();
     let json: Value = serde_json::from_str(&saved).unwrap();
@@ -75,7 +75,7 @@ fn a_design_of_an_earlier_scx_build_gets_only_the_steps_it_misses() {
     assert!(listed.len() == 25 && listed.iter().any(|name| name == "fillet-keeps-alone"));
     let doc = Document::from_json(&text).unwrap();
     assert!(doc.newer_file.is_none() && !keeps_alone(&doc));
-    assert!((bar(&doc) - 2246.427_629).abs() < 1e-5, "{}", bar(&doc));
+    assert!((bar(&doc) - 2_246.427_629).abs() < 1e-5, "{}", bar(&doc));
     assert_eq!(doc.format_pending, pending_names());
 }
 

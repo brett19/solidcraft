@@ -73,6 +73,9 @@ pub struct SendToAppResult {
     /// Warnings of the export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// For STEP: what in the file isn't proved, as `file.export` reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproved: Option<super::file::Unproved>,
     /// The command that was started (or would have been, when it did not start), with its real
     /// values: the program, then each argument as it was handed over. No shell reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

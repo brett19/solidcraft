@@ -235,10 +235,11 @@ fn grown(body: &Body, faces: &[usize], closed_rims_too: bool) -> Result<Grown> {
         let LeftOver { open, closed } = left_over_faces(body, &del);
         if closed_rims_too { vec![open.into_iter().chain(closed).collect()] } else { vec![open] }
     };
-    // A pin's wall is all that is left of it, and keeps its rim: it stays, as above.
+    // A face that keeps a closed rim stays, as above, but for the one wall of a pin whose end is
+    // picked: it is all that is left of the pin and would end nowhere (decision 245).
     let lump = || {
         let rest = fallen_lump(body, &del);
-        let stays = !closed_rims_too && left_over_faces(body, &del).closed.iter().any(|f| rest.contains(f));
+        let stays = !closed_rims_too && left_over_faces(body, &del).closed.iter().any(|f| rest.contains(f)) && !is_a_pins_wall(body, &del, &rest);
         if stays { Vec::new() } else { vec![rest] }
     };
     // The faces an open-gap refusal names are tried before the corner solve's guess: the
@@ -305,6 +306,21 @@ fn emptied_rounds(body: &Body, del: &BTreeSet<usize>) -> Vec<Vec<usize>> {
 fn fallen_lump(body: &Body, del: &BTreeSet<usize>) -> Vec<usize> {
     let Ok((scx, ids)) = picked_in_scx(body, del) else { return Vec::new() };
     scx_local::fallen_lump(scx, &ids).map_or_else(Vec::new, |added| indices(body, &added))
+}
+
+/// Whether `rest`, what is left of the lump the picks are on ([`fallen_lump`]), is the one wall of a
+/// pin or round island whose flat end is all that is picked: the wall stands behind the end. Round a
+/// hole's floor it stands in front.
+fn is_a_pins_wall(body: &Body, del: &BTreeSet<usize>, rest: &[usize]) -> bool {
+    use solidcraft_math::vec_geom::Vec3Geom as _;
+
+    let (Some(&end), 1, &[wall]) = (del.first(), del.len(), rest) else { return false };
+    if !is_plane(body, end) || is_plane(body, wall) {
+        return false;
+    }
+    let points = [end, wall].map(|f| crate::surface_untrim::face_point(body, f));
+    let [Ok(on_end), Ok(on_wall)] = points else { return false };
+    matches!(body.face_normal_at(end, on_end), Ok(Some(out)) if (on_wall - on_end).dot(out) < 0.0)
 }
 
 /// The body and the faces `del` of it as scx holds them.
@@ -382,7 +398,7 @@ fn open_gap_with_faces_to_add(body: &Body, faces: &[usize]) -> Option<KernelErro
 
 /// The refusal of an open gap beside a face that keeps a closed rim ([`LeftOver::closed`]) and that
 /// the kernel can't carry on over the gap: the chamfer, round or countersink of a hole whose wall is
-/// picked, the wall of a pin whose top is. It names the first such face with its place. Such a face
+/// picked, the wall of a pin whose chamfered end is. It names the first such face with its place. Such a face
 /// is never taken along (decision 245); it is said to go only where the heal with it works. `None`
 /// keeps the plain refusal.
 fn rim_that_stays_refusal(body: &Body, faces: &[usize]) -> Option<KernelError> {
@@ -2830,9 +2846,6 @@ mod tests {
         let pin = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 10.0, 22.0).unwrap();
         let holed = boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap();
         let rim = [Vec3::new(30.0, 15.0, 20.0)];
-        let thin = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
-        let post = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 8.0, 10.0).unwrap();
-        let bossed = boolean(&thin, &post, BoolOp::Union).unwrap().unwrap();
         let of = |b: &crate::Body, keep: &dyn Fn(&Surf) -> bool| -> Vec<usize> {
             (0..b.face_count()).filter(|&f| surf_of(b, f).is_some_and(|s| keep(&s))).collect()
         };
@@ -2842,11 +2855,12 @@ mod tests {
         let [cone, sink] = [&chamfered, &sunk].map(|b| of(b, &|s| matches!(s, Surf::Cone { .. })));
         let torus = of(&rounded, &|s| matches!(s, Surf::Torus { .. }));
         let pit = 24000.0 - 1331.0 * std::f64::consts::PI / 3.0;
+        // Test change: a plain pin's wall was a case here; it goes with the pin's end since decision 245
+        // was changed (`a_pins_one_wall_goes_with_its_end_and_a_holes_wall_never`).
         for (what, body, pick, left, whole, alone) in [
             ("chamfer", &chamfered, cylinder_faces(&chamfered), cone, 24000.0, Some(pit)),
             ("countersink", &sunk, cylinder_faces(&sunk), sink, 24000.0, Some(24000.0 - 243.0 * std::f64::consts::PI)),
             ("round", &rounded, cylinder_faces(&rounded), torus, 24000.0, None),
-            ("pin", &bossed, picked_faces(&bossed, &[Vec3::new(20.0, 15.0, 15.0)]), cylinder_faces(&bossed), 6000.0, None),
         ] {
             assert_eq!((pick.len(), left.len()), (1, 1), "{what}");
             match delete_faces_grown(body, &pick) {
@@ -2866,6 +2880,41 @@ mod tests {
             }
             let both = delete_faces(body, &[pick[0], left[0]]).unwrap();
             assert!((volume(&both) - whole).abs() < 1e-6 * whole, "{what}: {}", volume(&both));
+        }
+    }
+
+    /// The one wall of a pin or round island goes with its flat end picked alone (decision 245): on a
+    /// plate 60 x 40 x 10, and in a pocket 40 x 30 and 6 deep, below its rim and above it. It stays,
+    /// and the pick is refused or heals alone, where more than that wall is left of the pin (its
+    /// end chamfered or rounded, the edge's face not picked) and for the floor of a round blind hole.
+    #[test]
+    fn a_pins_one_wall_goes_with_its_end_and_a_holes_wall_never() {
+        use super::{Growth, delete_faces_grown};
+
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let sunk = boolean(&plate, &box_solid(Vec3::new(10.0, 5.0, 4.0), Vec3::new(50.0, 35.0, 11.0)).unwrap(), BoolOp::Cut).unwrap().unwrap();
+        let centre = |z: f64| Vec3::new(30.0, 20.0, z);
+        let with =
+            |base: &crate::Body, z: f64, h: f64| boolean(base, &cylinder(centre(z), Vec3::Z, 5.0, h).unwrap(), BoolOp::Union).unwrap().unwrap();
+        let (pin, low, high) = (with(&plate, 10.0, 10.0), with(&sunk, 4.0, 3.0), with(&sunk, 4.0, 12.0));
+        for (name, body, top, left) in [("pin", &pin, 20.0, 24000.0), ("low island", &low, 7.0, 16800.0), ("high island", &high, 16.0, 16800.0)] {
+            let grown = delete_faces_grown(body, &picked_faces(body, &[centre(top)])).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((grown.added, grown.growth), (cylinder_faces(body), Some(Growth::Lump)), "{name}");
+            assert!((volume(&grown.body) - left).abs() < 1e-6 * left, "{name}: {}", volume(&grown.body));
+        }
+
+        let edge = [Vec3::new(35.0, 20.0, 20.0)];
+        let hole = boolean(&plate, &cylinder(centre(5.0), Vec3::Z, 5.0, 6.0).unwrap(), BoolOp::Cut).unwrap().unwrap();
+        for (name, body, at) in [
+            ("chamfered pin", chamfer(&pin, &edge, 1.0).unwrap(), 20.0),
+            ("rounded pin", fillet(&pin, &edge, 1.0).unwrap(), 20.0),
+            ("blind hole's floor", hole, 5.0),
+        ] {
+            let picked = picked_faces(&body, &[centre(at)]);
+            assert_eq!(picked.len(), 1, "{name}");
+            if let Ok(grown) = delete_faces_grown(&body, &picked) {
+                assert!(grown.added.is_empty(), "{name}: {:?} went too", grown.added);
+            }
         }
     }
 
@@ -3020,10 +3069,6 @@ mod tests {
     /// What is left of a boss or pocket that no longer closes round goes whole: a box boss short
     /// of a side or its top, a ramp short of a side, a truncated pyramid short of a side, a pocket
     /// short of a wall or its floor. Each gives the plate back.
-    ///
-    /// Test change: a pin short of its top is no such case here. Its wall keeps its closed rim and is
-    /// never taken along (decision 245, `a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along`).
-    /// The solid its top stands for takes it.
     #[test]
     fn a_boss_or_pocket_that_cannot_stand_goes_whole() {
         use super::Growth;
@@ -3059,6 +3104,7 @@ mod tests {
             ("box boss top", &boss, Vec3::new(30.0, 20.0, 20.0), 4),
             ("ramp side", &ramp, Vec3::new(35.0, 10.0, 12.0), 3),
             ("truncated pyramid side", &frustum, Vec3::new(22.5, 20.0, 12.5), 4),
+            ("pin top", &pin, Vec3::new(30.0, 20.0, 20.0), 1),
             ("pocket wall", &pocket, Vec3::new(20.0, 20.0, 7.0), 4),
             ("pocket floor", &pocket, Vec3::new(30.0, 20.0, 5.0), 4),
         ];
@@ -3066,11 +3112,6 @@ mod tests {
             let face = body.nearest_face(at).unwrap().1;
             grows_to_the_plate(name, body, face, added, Growth::Lump, 24000.0);
         }
-        let top = pin.nearest_face(Vec3::new(30.0, 20.0, 20.0)).unwrap().1;
-        assert!(super::delete_faces_grown(&pin, &[top]).map_or(true, |g| g.added.is_empty()));
-        let whole = super::delete_faces_grown_whole(&pin, &[top]).unwrap();
-        assert_eq!(whole.added.len(), 1);
-        assert!((volume(&whole.body) - 24000.0).abs() < 1e-6 * 24000.0);
     }
 
     /// A lump that still closes round, or is not a lump on a base, keeps the plain refusal word
