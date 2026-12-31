@@ -256,8 +256,11 @@ fn a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it() {
     file["format_pending"].as_array_mut().unwrap().retain(|n| n != "delete-face-closed-in");
     let large = with_large_sketches(&file);
     assert!(crate::json_budget::from_str_bounded(&large, crate::json_budget::MAX_VALUE_MEMORY_BYTES).is_err(), "too large to hold");
-    let before = names(&[("top", &["w"]), ("w", &["top", "floor"]), ("floor", &["w"])]);
-    for (after, want) in [(names(&[("top", &[])]), true), (names(&[("top", &["floor"]), ("floor", &["top"])]), false)] {
+    let before = names(&[("side", &["top"]), ("top", &["w", "side"]), ("w", &["top", "floor"]), ("floor", &["w"])]);
+    for (after, want) in [
+        (names(&[("side", &["top"]), ("top", &["side"])]), true),
+        (names(&[("side", &["top"]), ("top", &["floor", "side"]), ("floor", &["top"])]), false),
+    ] {
         let model = json!({
             "features": [
                 {"id": doc.features[0].id, "state": 0, "skipped": false},

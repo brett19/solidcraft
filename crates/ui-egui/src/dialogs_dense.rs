@@ -5475,7 +5475,8 @@ mod tests {
         assert_eq!(sent(&h), (Some(json!("square")), Some(one)));
         h.step(&json!({"widget":"Cancel"})).unwrap();
 
-        // At a step to a wider part there is no choice now (scx PF12622): the window still shows what is saved.
+        // At a step to a wider part an end has the choice too: the window sends what is saved, and says of no
+        // setting that it is not used.
         h.app.run("solid.box", json!({"corner": [50, 0, 0], "length": 20, "width": 10, "height": 20, "body_name": "Step"})).unwrap();
         h.app
             .run("solid.box", json!({"corner": [45, 10, 0], "length": 30, "width": 10, "height": 20, "operation": "join", "targets": ["Step"]}))
@@ -5492,7 +5493,7 @@ mod tests {
             h.frames(4);
             let tree = h.output.accesskit_update.as_ref().unwrap();
             let shown = tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|t| t.contains("own setting (Run On)")));
-            assert_eq!(shown, styles.is_some(), "the end's own setting");
+            assert!(!shown, "a setting that is used");
             assert!(row(&mut h), "the row for all ends");
             h.step(&json!({"key":"Escape"})).unwrap();
             assert_eq!(sent(&h), (ends, styles));
