@@ -5,9 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use solidcraft_math::det::DetMath;
 use serde_json::{Value, json};
 use solidcraft_doc::FeatureKind;
+use solidcraft_math::det::DetMath;
 
 use crate::Session;
 
