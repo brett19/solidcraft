@@ -7,7 +7,7 @@
     "parts_library.card_size": "Txartelaren tamaina",
     "prefs.kernel": "Nukleoa",
     "prefs.kernel_build_on": "Eraiki diseinuak hemen",
-    "prefs.kernel_note": "Beste nukleo bat aukeratzean, irekitako diseinuak horretan berreraikitzen dira. Hark egiten ez duena solidcore-n exekutatzen da oraindik.",
+    "prefs.kernel_note": "Beste nukleo bat aukeratzean, irekitako diseinuak horretan berreraikitzen dira.",
     "ui.contact_unchecked_mesh": "Ez da egiaztatu: {body} ({occurrence}) sare-gorputza da, eta Egiaztatu kontaktua-k ez ditu horiek egiaztatzen.",
     "ui.contact_unchecked_not_in_component": "Ez da egiaztatu: {body} ez dago osagai batean ere. Gaitu kontaktu guztiak osagaien gorputzak egiaztatzeko.",
     "ui.contact_unchecked_other": "Ez da egiaztatu: {body} ({occurrence}).",
