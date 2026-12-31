@@ -476,6 +476,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Patch | How far a patch runs past its loop is measured on the finished patch; scx's fill chooses the surface. | C | 273 |
 | Revolve | An arc that touches the axis inside itself builds, a whole turn too, with a face on each side of the point. | C | 281 |
 | Delete Face | A pin whose top alone is picked keeps its wall and the step is refused; main takes the whole pin. | C | 282 |
+| Saving | A shape an older version could not read, and kept, is the body's saved one again for a version that can, while the steps are unchanged. | C | 283 |
 | Saving, links | A body the kernel can't write is named and costs no other body its saved shape; links and copies take the bodies as STEP text. | C | 285 |
 | Delete Face | An older design's step that took the faces its pick closed in is marked as it opens and still takes them after edits. | C | 286 |
 | Weld | A shaped end that comes out shorter than asked is said. | C | 289 |

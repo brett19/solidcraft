@@ -645,7 +645,13 @@ fn decode_cached_body(bytes: &[u8], another: bool) -> Option<solidcraft_doc::Rea
 /// not ([`solidcraft_doc::unread_body`]).
 #[must_use]
 pub fn reads_saved_body(bytes: &[u8]) -> bool {
-    decode_cached_body(bytes, true).is_some()
+    read_saved_body(bytes).is_some()
+}
+
+/// The shape `bytes` hold, where [`reads_saved_body`].
+#[must_use]
+pub fn read_saved_body(bytes: &[u8]) -> Option<solidcraft_kernel::Body> {
+    decode_cached_body(bytes, true).map(|read| read.body)
 }
 
 /// Pre-encode identity key for deduplicating identical bodies (same record/mesh, size, colour,
@@ -1434,7 +1440,13 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
     }
     let said = |key: &str| manifest.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let (app, kernel) = (said("app"), said("kernel"));
-    let records = manifest.get_mut("model").map(Value::take).ok_or_else(|| invalid("cached model"))?;
+    let mut records = manifest.get_mut("model").map(Value::take).ok_or_else(|| invalid("cached model"))?;
+    if another {
+        // Shapes the version that wrote this model could not read, and this one can, are the saved ones.
+        let kept = unread::unchanged(reader);
+        let kept = kept.iter().filter_map(|body| Some((decode_cached_body(&body.bytes, true)?, body))).collect();
+        SavedModel::put_back(&mut records, &mut bodies, kept);
+    }
     if solidcraft_kernel::persistent_cache_backend().is_none() {
         return Err(invalid("model cache disabled after an explicit kernel override"));
     }
@@ -1452,6 +1464,8 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
                 app: app.clone(),
                 kernel: kernel.clone(),
                 bytes: (*bytes).into(),
+                record: Some(std::sync::Arc::new(unread.record)),
+                opened: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;

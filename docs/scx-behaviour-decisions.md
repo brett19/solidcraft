@@ -2427,6 +2427,15 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** kernel `a_boss_or_pocket_that_cannot_stand_goes_whole`, `one_face_of_a_tetra_or_a_ramp_takes_the_faces_the_heal_empties`, `one_wall_of_a_notch_takes_the_other_wall_along`, `a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along`.
 
+### 283. A shape an older version could not read is the saved one again for a version that can
+- **The case:** a design saved by a newer version is opened and saved by an older one that can't read the shape of a body. The older one rebuilds the body from its steps, says so, and keeps the bytes in the file (decision 123).
+- **Before:** the newer version then opened that file with the older one's rebuild and said nothing, though its own shape was still in the file. The body could differ from the one that was saved.
+- **Now:** where the design's steps, parameters and placements are those the shape was saved with, the newer version takes it for the body's saved shape. If its own rebuild differs, the body is kept as it was saved, with the usual message that it came out differently. It doesn't matter what the older version had built, or whether it built the body at all. The kept bytes aren't written again.
+- **Steps changed in the older version:** its save leaves the bytes out where it builds the body, since the shape is of another design by then. Where the body is missing, they stay. A change that was undone counts as none.
+- **Files of the versions before this one** don't say whether the steps were changed. What the steps build is shown, and where the kept shape differs, the open says so once.
+- **Why:** the shape is what the user made, and passing through an older version must not change it without a word.
+- **Tests:** engine `cmd::unread_saved_tests` (`a_kept_shape_...`).
+
 ### 285. A body its kernel can't write costs no other body its saved shape, and doesn't stop a link (APP-220)
 - **The case:** a box 40 x 30 x 20 with a curvature fillet of 4 on one edge, scaled by 0.75. scx builds it (10067.0575 mm³) but can't write it as a record: the scaled face has numbers its record form doesn't take.
 - **Before:** one such body in the design left out the saved shapes of all bodies, as in SolidCraft on solidcore where a body doesn't read back the same. Insert Design, Save Part, Extract, Split into Part Files, Update Links and an independent copy of a component were refused, with scx's own words.

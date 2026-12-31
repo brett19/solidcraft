@@ -8,6 +8,7 @@
 //!   of that state are kept to compare a rebuild with ([`SavedModel::is_partial`]).
 
 use super::{Json, MAX_HELD, SavedModel, json, runs};
+use crate::unread_body::UnreadBody;
 use solidcraft_kernel::Body;
 
 /// A kernel body of a saved model as it was read.
@@ -30,6 +31,8 @@ pub struct UnreadName {
     pub features: Vec<u64>,
     /// Which of the model's kernel bodies is its shape.
     pub body: usize,
+    /// What the model says of it (`body`), and of its faces (`faces`), for [`SavedModel::put_back`].
+    pub record: Json,
 }
 
 fn index(v: Option<&Json>, len: usize) -> Option<usize> {
@@ -104,6 +107,62 @@ impl SavedModel {
         Some((Some(model), names))
     }
 
+    /// Put the shapes `kept` ([`super::unread_body`]) back into the final state of the model `records`
+    /// describe, whose kernel bodies are `read`: a version that could not read them saved what it
+    /// rebuilt in their place, or nothing. The earliest saved of one name is the design's. A model
+    /// saved while its checks ran is compared with nothing, so none goes into it.
+    pub fn put_back(records: &mut Json, read: &mut Vec<Option<ReadBody>>, kept: Vec<(ReadBody, &UnreadBody)>) -> Option<()> {
+        if records.get("unchecked").and_then(Json::as_bool) == Some(true) {
+            return None;
+        }
+        let states = list(records, "states")?;
+        let last = final_state_index(records)?;
+        let mut state = states.get(last)?.clone();
+        let added = states.len();
+        let (model_bodies, names) = (list(records, "model_bodies")?, list(records, "names")?);
+        let mut shown = bodies_of(&state, model_bodies.len())?;
+        let (mut new_bodies, mut new_names, mut new_read) = (Vec::new(), Vec::new(), Vec::new());
+        let mut done = std::collections::BTreeSet::new();
+        for (shape, body) in kept {
+            let Some(record) = body.record.as_deref() else { continue };
+            let (Some(mut r), Some(faces)) = (record.get("body").and_then(Json::as_object).cloned(), record.get("faces").filter(|f| f.is_object()))
+            else {
+                continue;
+            };
+            if r.get("name").and_then(Json::as_str) != Some(body.name.as_str()) || !done.insert(body.name.as_str()) {
+                continue;
+            }
+            r.insert("body".into(), json!(read.len().checked_add(new_read.len())?));
+            r.insert("names".into(), json!(names.len().checked_add(new_names.len())?));
+            let place = model_bodies.len().checked_add(new_bodies.len())?;
+            let called = |m: &usize| model_bodies.get(*m).and_then(|r| r.get("name")).and_then(Json::as_str) == Some(body.name.as_str());
+            match shown.iter_mut().find(|m| called(m)) {
+                Some(m) => *m = place,
+                None => shown.push(place),
+            }
+            new_bodies.push(Json::Object(r));
+            new_names.push(faces.clone());
+            new_read.push(Some(shape));
+        }
+        if new_bodies.is_empty() {
+            return None;
+        }
+        state.as_object_mut()?.insert("bodies".into(), json!(runs(&shown)));
+        // The states of the steps before keep what they had; those that share the last one do not.
+        let built = |f: &Json| f.get("skipped").and_then(Json::as_bool) == Some(false) && f.get("errored").and_then(Json::as_bool) != Some(true);
+        let from = list(records, "features")?.iter().rposition(built)?;
+        for f in records.get_mut("features")?.as_array_mut()?.iter_mut().skip(from).filter_map(Json::as_object_mut) {
+            if index(f.get("state"), added) == Some(last) {
+                f.insert("state".into(), json!(added));
+            }
+        }
+        records.get_mut("states")?.as_array_mut()?.push(state);
+        records.get_mut("model_bodies")?.as_array_mut()?.extend(new_bodies);
+        records.get_mut("names")?.as_array_mut()?.extend(new_names);
+        read.extend(new_read);
+        Some(())
+    }
+
     /// Whether bodies are missing from it that could not be read ([`SavedModel::of_read`]) or stored
     /// ([`SavedModel::without_unstored`]): what it has may be compared with and kept body by body,
     /// but it is never a design's model.
@@ -147,6 +206,13 @@ impl SavedModel {
         let out = records.as_object_mut()?;
         out.insert("not_stored".into(), json!(names.iter().map(|n| json!({"name": n.name, "features": n.features})).collect::<Vec<_>>()));
         Some(SavedModel { records, bodies: self.bodies.clone() })
+    }
+
+    /// Whether its final state has a body called `name`.
+    pub fn shows(&self, name: &str) -> bool {
+        let Some(model_bodies) = list(&self.records, "model_bodies") else { return false };
+        let shown = final_bodies(&self.records, model_bodies.len()).unwrap_or_default();
+        shown.iter().any(|m| model_bodies.get(*m).and_then(|r| r.get("name")).and_then(Json::as_str) == Some(name))
     }
 
     /// The names of the bodies its final state had that the file was saved without.
@@ -230,7 +296,9 @@ fn unread_names(records: &Json, unread: &[bool]) -> Option<Vec<UnreadName>> {
         if unread.get(body) == Some(&true) {
             let name = r.get("name")?.as_str()?.to_string();
             let features = features_of(records, &name, r.get("feature")?.as_u64()?)?;
-            out.push(UnreadName { name, features, body });
+            let faces = index(r.get("names"), list(records, "names")?.len()).and_then(|n| list(records, "names")?.get(n));
+            let record = json!({"body": r, "faces": faces});
+            out.push(UnreadName { name, features, body, record });
         }
     }
     Some(out)

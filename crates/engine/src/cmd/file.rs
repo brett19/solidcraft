@@ -2881,6 +2881,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     // the design, or did not take it: it is read then (#29815).
     if !kept_current {
         read_stale(&mut file.stale, &mut unread, &mut file.unread);
+        leave_out_put_back(&mut doc.unread_bodies, file.stale.as_ref());
     }
     // Bodies whose saved shape cannot be read: the design keeps the bytes and the open tells of
     // them. Before the design becomes a session's, so keeping them is no edit.
@@ -2936,7 +2937,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if !kept_taken && unread.is_some() {
         read_stale(&mut file.stale, &mut unread, &mut file.unread);
-        opened.keep_unread_bodies(&file.unread);
+        opened.keep_unread_bodies(&file.unread, file.stale.as_ref());
     }
     // Another build's model taken as it is is never kept as this build's, even when it evaluated
     // the features whose state a thinned file left out: its rebuild beside the window decides.
@@ -3380,6 +3381,14 @@ fn read_stale(
     }
 }
 
+/// Leave out of `kept` the shapes an earlier version could not read that reading `stale` put back into
+/// it ([`solidcraft_doc::SavedModel::put_back`]): from here on they are the design's saved ones.
+pub(super) fn leave_out_put_back(kept: &mut Vec<solidcraft_doc::unread_body::UnreadBody>, stale: Option<&solidcraft_doc::SavedModel>) {
+    if stale.is_some_and(|model| !model.is_unchecked()) {
+        kept.retain(|body| !body.goes_back() || !solidcraft_io::reads_saved_body(&body.bytes));
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     // How many stale model caches opens read (`read_stale`).
@@ -3448,7 +3457,11 @@ fn opened_design(
     let compared = if kept.is_empty() { Compared::Same } else { Compared::Told };
     // `None` for a signed file, whose saved shapes are never read as the design's.
     let told = unread.map(|found| super::unread_saved::to_tell(s, found)).unwrap_or_default();
+    let found = unread;
     let mut unread = super::unread_saved::notices(s, &told);
+    if let Some(found) = found {
+        unread.extend(super::unread_saved::settle_kept(s, found));
+    }
     unread.extend(super::unread_saved::not_stored(s, saved));
     unread.extend(super::unread_saved::newer_model_opened(s));
     // Built on another kernel route than this run's: what differs here (`kernel_stamp`). It opens

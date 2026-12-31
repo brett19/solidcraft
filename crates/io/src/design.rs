@@ -21,7 +21,8 @@ mod unread;
 pub use drawing::{FileKind, file_kind, read_drawing, read_drawing_file, write_drawing_container};
 pub use import_cache::ImportCache;
 pub use native_cache::{
-    CacheStanding, import_store_identity, max_model_records, read_design_geometry, reads_saved_body, take_last_cache_partial, take_last_cache_refusal,
+    CacheStanding, import_store_identity, max_model_records, read_design_geometry, read_saved_body, reads_saved_body, take_last_cache_partial,
+    take_last_cache_refusal,
 };
 pub use provenance::{
     OpenPgpSignature, OpenPgpSigner, ProvenanceChain, ProvenanceRecord, ProvenanceReport, ProvenanceSave, ProvenanceSigner, ProvenanceStatus,
@@ -772,7 +773,7 @@ fn write_container(
         ContainerContents::Design | ContainerContents::AsIs | ContainerContents::Recovery(None) => {}
     }
     // Before the model cache, which is made again from the design: these cannot be.
-    unread::write(&mut writer, doc, budget)?;
+    unread::write(&mut writer, doc, geometry, budget)?;
     // A model a newer version saved, which this one can't read, stays the file's model as long as the
     // design builds what it shows: this version's own would take its place.
     let geometry = if newer_model::write(&mut writer, doc, &metadata, budget)? { None } else { geometry };

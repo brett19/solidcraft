@@ -84,12 +84,14 @@ fn failing(s: &Session, body: &UnreadBody) -> Vec<String> {
 impl Session {
     /// Have the design just opened carry `unread` ([`solidcraft_doc::Document::unread_bodies`]).
     /// Nothing it is changes, so it stays as saved.
-    pub(super) fn keep_unread_bodies(&mut self, unread: &[UnreadBody]) {
-        if unread.is_empty() {
+    /// Those that went back into `stale`, the saved model read with them, are left out.
+    pub(super) fn keep_unread_bodies(&mut self, unread: &[UnreadBody], stale: Option<&solidcraft_doc::SavedModel>) {
+        if unread.is_empty() && self.doc.unread_bodies.is_empty() {
             return;
         }
         let as_saved = Arc::ptr_eq(&self.doc, &self.saved);
         let mut doc = (*self.doc).clone();
+        super::file::leave_out_put_back(&mut doc.unread_bodies, stale);
         solidcraft_doc::unread_body::add(&mut doc.unread_bodies, unread);
         self.set_doc(doc);
         if as_saved {
@@ -99,21 +101,66 @@ impl Session {
     }
 }
 
+/// Settle the design's names, so that settling them later is no change of it, then `note` it as it was
+/// opened. A design as it was saved stays so.
+fn with_names_settled(s: &mut Session, note: impl FnOnce(&mut Session)) {
+    let as_saved = Arc::ptr_eq(&s.doc, &s.saved) || !s.document_differs();
+    s.pin_body_names();
+    s.pin_dropped_link_names();
+    s.settle_cap_names();
+    note(s);
+    if as_saved {
+        s.saved = s.doc.clone();
+        s.forget_dirty_answer();
+    }
+}
+
+/// Settle the shapes the design just opened in `s` keeps, `found` being those this open could not read.
+/// One an earlier version kept and this one reads, which did not go back into the saved model (nothing
+/// says that its steps are unchanged), is compared with what is shown: a difference is said, once, and
+/// the design keeps the shape no longer. One whose body is missing stays, and is said.
+pub(super) fn settle_kept(s: &mut Session, found: &[UnreadBody]) -> Vec<String> {
+    if s.doc.unread_bodies.is_empty() {
+        return Vec::new();
+    }
+    let (mut said, mut done) = (Vec::new(), Vec::new());
+    for body in &s.doc.unread_bodies {
+        let Some(shape) = solidcraft_io::read_saved_body(&body.bytes) else { continue };
+        let (name, by) = (&body.name, if body.app.is_empty() { "another version".into() } else { format!("version {}", body.app) });
+        if missing(s, body) {
+            said.push(format!(
+                "{name}: the design no longer builds this body, but the file still holds the shape SolidCraft {by} saved for it, and saving the design keeps it there"
+            ));
+            continue;
+        }
+        done.push(body.clone());
+        let state = s.model.state();
+        let Some(shown) = state.body(name) else { continue };
+        let saved = solidcraft_doc::ModelBody::new(name.clone(), shape, shown.feature);
+        if super::open_saved_model::difference(&saved, Some(shown)).is_some() {
+            said.push(format!(
+                "{name}: the file also holds another shape of it, saved by SolidCraft {by}, that the version which saved the design last could not read. What is shown is rebuilt from the design's steps, which may have been changed since; saving the design leaves the other shape out"
+            ));
+        }
+    }
+    with_names_settled(s, |s| {
+        let mut doc = s.design().into_owned();
+        doc.unread_bodies.retain(|body| !done.contains(body));
+        doc.note_unread_opened(found);
+        s.doc_mut().unread_bodies = doc.unread_bodies;
+    });
+    said
+}
+
 /// What the open says, once for the design just opened in `s`, when a newer version saved its shapes
 /// in a form this one can't read ([`solidcraft_doc::newer_model`]). The design's names are settled
 /// first, so that settling them later is no change of it.
 pub(super) fn newer_model_opened(s: &mut Session) -> Option<String> {
     let model = s.doc.newer_model.clone()?;
-    let as_saved = Arc::ptr_eq(&s.doc, &s.saved) || !s.document_differs();
-    s.pin_body_names();
-    s.pin_dropped_link_names();
-    s.settle_cap_names();
-    let opened = s.design().into_owned();
-    s.doc_mut().keep_newer_model(&model, opened);
-    if as_saved {
-        s.saved = s.doc.clone();
-        s.forget_dirty_answer();
-    }
+    with_names_settled(s, |s| {
+        let opened = s.design().into_owned();
+        s.doc_mut().keep_newer_model(&model, opened);
+    });
     let failed: Vec<&str> =
         s.model.results.iter().filter(|r| !r.skipped && r.error.is_some()).filter_map(|r| s.doc.feature(r.id)).map(|f| f.name.as_str()).collect();
     let by = if model.app.is_empty() { String::new() } else { format!(" ({})", model.app) };
