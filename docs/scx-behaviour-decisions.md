@@ -164,9 +164,9 @@ Each entry says:
 - **Rule:**
   - "Certify geometry" off runs each scx call under `Proofs::Sample`, not `Proofs::Defer`: the refinement-only proofs are deferred, and at scx's named sites a decision is taken on a sample, as the pin took it (research 104, PF3301), recorded `Basis::Decided`. Certified stays `Proofs::Prove`.
   - A face with a Decided record on it, or on one of its edges or vertices, is unchecked like a Sampled or Deferred one (`Body::unchecked_faces`): a check on request, or a save or export with the setting on, proves it (decision 8).
-  - With the setting off, a save writes the model cache as built, still in fast mode, its unchecked faces marked, and runs no full check: the per-feature check already ran on each feature. This amends decision 7 for fast mode only. An export with the setting off still lists the faces it wrote unproved.
+  - With the setting off, a save writes the model cache as built, still in fast mode, its unchecked faces marked, and runs no full check: the per-feature check already ran on each feature. This amends decision 7 for fast mode only. An export with the setting off still gives the kernel's warning, names the faces it wrote unproved in its reply and marks the file; only whether the app shows that to the user is the app's choice (decision 8).
 - **Open:** decision 16 (a fast failure is not run again certified) rests on fast mode deciding every branch as Prove does. Under Sample a decision taken on a sample can differ from the proved one, so a refusal in fast mode may not be the certified run's. Until scx's sites sample (PF3301), Sample is Defer and nothing changes; when they do, decision 16 needs revisiting.
-- **Decided:** Brett, 2026-12-12 (via the coordinator).
+- **Decided:** Brett, 2026-12-12 (via the coordinator); the export's warning, 2026-12-30.
 - **Status:** done on scx-prototype (round 8).
 
 ### 36. A sweep mitre-trims its legs at a sharp path corner
@@ -202,10 +202,14 @@ Each entry says:
 - **Now:** each scx call runs under `Proofs::Defer` (`Proofs::Sample` since decision 35). Refinement-only proofs are deferred; every proof that decides a result still runs, so shapes are the same, except at scx's sampled decision sites under Sample. Faces built that way report as Unchecked.
   - Which faces: read from the body's records (`Body::unchecked_faces`): a face with a Sampled or Deferred record on it, on one of its edges or vertices, or its own skipped fit proof (`Owed::OffsetFit`, PF3341). No check runs to list them, and the model cache keeps them with the body's records.
   - Proving them (`Body::prove`: a check on request, `diagnostics.validation` with `prove`, and an export with the setting on): scx's full check under `Proofs::Prove`, which proves every bound it reads, Deferred records' too. Where it proves the body, each face looked at is Proved, else Unchecked and kept as built. The records are not rewritten, so the faces stay marked; a feature is never run again certified for them (decision 16).
-  - An export with the setting off writes the bodies as built and proves nothing. From scx gate 776 the writers say which faces they wrote sampled or deferred (`Written` with its `Provenance`): the export's notes take that list then, in place of the check.
-- **Decided:** Brett asked for fast mode wired in, 2026-12-09.
+  - An export with the setting off writes the bodies as built and proves nothing. That the file holds geometry not certified is always said, whatever the setting:
+    - The kernel gives the warning. scx's writers count what they wrote sampled, deferred or decided on a sample (`Written` with its `Provenance`), and the export's reply says it.
+    - The reply names the faces that are not proved, body by body (`Body::unchecked_faces`).
+    - The file is marked: the `not certified` lines in its header.
+    - Whether the app shows the reply's two lines to the user with the setting off is the app's choice. An app may leave them out of its display; it doesn't take them out of the kernel's answer, the reply or the file.
+- **Decided:** Brett asked for fast mode wired in, 2026-12-09. The warning is always given and its display is the app's, Brett, 2026-12-30.
 - **Tracking:** commit cc848c3a58; the marking and proof, branch scx-unchecked (2026-12-12). Until then `unchecked_faces` was a stub that marked no face, so PF3341 looked like scx's.
-- **Status:** done. Export provenance follows at gate 776.
+- **Status:** done, with the writers' own marks.
 
 ### 16. A feature refused with "Certify geometry" off is not run again certified
 - **Before:** on solidcore, a feature that failed in fast mode ran again certified, except for a few error types measured to fail the same way, because solidcore's proofs could refine a failure away.
