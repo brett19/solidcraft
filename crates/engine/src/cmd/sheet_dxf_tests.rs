@@ -1779,7 +1779,6 @@ mod byte_regressions {
     }
 
     #[test]
-    #[ignore = "scx gap (K, kept after its round-26 conversion to outcome checks): scx_planar::Region::new refuses the cut-out of three sides of a 20 x 20 square closed by a G4 sketch.blend_curve (one Bezier of degree 9 from (40, 20) to (40, 40), its end tangents opposite): 'segment 0 of the outer loop is not proved to turn less than a half turn' (scx 235922e35; repro region_bezier_half_turn)"]
     fn flat_export_preserves_original_bytes() {
         let mut capture = BytePins::new(&EXPECTED_CASES);
 
