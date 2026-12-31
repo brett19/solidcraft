@@ -7,7 +7,10 @@
 //! given and whether it ran without a word. That is what is checked (decision 151); it is no proof
 //! that the cut in the wall was a seam.
 
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::naming::strip_piece;
 use crate::persistent_name::FaceName;
@@ -61,6 +64,50 @@ struct SavedBody {
 #[derive(Debug, Deserialize)]
 struct SavedNames {
     faces: Vec<String>,
+    #[serde(default)]
+    info: Vec<SavedInfo>,
+}
+
+/// What the model says of a face beside its name ([`crate::history_names::FaceInfo`]).
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SavedInfo {
+    /// Its aliases, the names of the faces round it, whether those are exact, its synonyms and, where it has
+    /// them, its former names.
+    Known(IgnoredAny, BTreeSet<String>, bool, IgnoredAny, #[serde(default)] IgnoredAny, #[serde(default)] IgnoredAny),
+    /// Written with more in it, or in another way: nothing is taken from it.
+    Other(IgnoredAny),
+}
+
+impl SavedNames {
+    /// The walls the faces are of ([`strip_piece`]).
+    fn walls(&self) -> BTreeSet<&str> {
+        self.faces.iter().map(|f| strip_piece(f)).collect()
+    }
+
+    /// The walls whose every neighbour is one of `picked`, without those themselves. `None` where a face says
+    /// nothing of its neighbours.
+    fn closed_in(&self, picked: &BTreeSet<&str>) -> Option<BTreeSet<&str>> {
+        if self.info.len() != self.faces.len() {
+            return None;
+        }
+        let (mut inside, mut open) = (BTreeSet::new(), BTreeSet::new());
+        for (face, info) in self.faces.iter().zip(&self.info) {
+            let SavedInfo::Known(_, round, true, ..) = info else { return None };
+            let wall = strip_piece(face);
+            if picked.contains(wall) {
+                continue;
+            }
+            let all = !round.is_empty() && round.iter().all(|f| picked.contains(strip_piece(f)));
+            if all {
+                inside.insert(wall)
+            } else {
+                open.insert(wall)
+            };
+        }
+        inside.retain(|wall| !open.contains(wall));
+        Some(inside)
+    }
 }
 
 /// Whether a round's whole warning is the sentence the releases wrote for a radius reduced to fit.
@@ -98,6 +145,44 @@ impl SavedPieces {
         let held = |&(first, count): &(usize, usize)| self.model_bodies.get(first..first.checked_add(count)?);
         let body = state.bodies.iter().filter_map(held).flatten().find(|b| b.name == body)?;
         self.names.get(body.names).map(|n| n.faces.as_slice())
+    }
+
+    /// Whether the Delete Face `id`, which picked the faces named `picked` (of `body`, where it says which),
+    /// took the faces they closed in as well, and no other. So it was where the body it changed lacks the walls
+    /// picked and every wall whose neighbours were all picked, has all the others, and has no new one. Anything
+    /// the model does not say, or a word of warning, counts as no.
+    pub(crate) fn took_closed_in(&self, id: u64, body: Option<&str>, picked: &[String]) -> bool {
+        self.closed_in_taken(id, body, picked).unwrap_or(false)
+    }
+
+    fn closed_in_taken(&self, id: u64, body: Option<&str>, picked: &[String]) -> Option<bool> {
+        let at = self.features.iter().position(|f| f.id == id)?;
+        let (last, own) = (self.features.get(at.checked_sub(1)?)?, self.features.get(at)?);
+        if last.errored || !own.ran() || own.warning.as_ref().is_some_and(|w| !w.is_null()) {
+            return None;
+        }
+        let bodies = |of: &SavedFeature| -> Option<Vec<&SavedBody>> {
+            let run = |&(first, count): &(usize, usize)| self.model_bodies.get(first..first.checked_add(count)?);
+            Some(self.states.get(of.state?)?.bodies.iter().map(run).collect::<Option<Vec<_>>>()?.into_iter().flatten().collect())
+        };
+        let (before, after) = (bodies(last)?, bodies(own)?);
+        let mut changed = before.into_iter().filter_map(|was| {
+            let now = after.iter().find(|b| b.name == was.name)?;
+            (was.key.is_some() && now.key.is_some() && now.key != was.key).then_some((was, now))
+        });
+        let (Some((was, now)), None) = (changed.next(), changed.next()) else { return None };
+        if body.is_some_and(|name| name != was.name) {
+            return None;
+        }
+        let (was, now) = (self.names.get(was.names)?, self.names.get(now.names)?);
+        let picked: BTreeSet<&str> = picked.iter().map(|f| strip_piece(f)).collect();
+        let (had, has) = (was.walls(), now.walls());
+        if picked.is_empty() || !picked.is_subset(&had) || !has.is_subset(&had) {
+            return None;
+        }
+        let inside = was.closed_in(&picked)?;
+        let gone: BTreeSet<&str> = had.difference(&has).copied().collect();
+        Some(!inside.is_empty() && gone == picked.union(&inside).copied().collect())
     }
 
     /// What the release had, on `body` as feature `id` was given it, of the walls that `faces` are, or

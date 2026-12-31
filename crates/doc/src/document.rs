@@ -2843,6 +2843,11 @@ pub enum FeatureKind {
         /// Face in error in an old design does not start removing faces after an update.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         grow: bool,
+        /// The faces the pick closes in go too, also where the pick heals without them: an older
+        /// design's step that was saved so (`format/pending/delete-face-closed-in.rs`). No new step
+        /// has it, and an edit of what is picked takes it off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed_in: bool,
     },
     /// A box around bodies, grown by a margin.
     BoundingSolid {

@@ -39357,7 +39357,7 @@ fn replay_planned(
                     *p = *q;
                 }
             }
-            if let FeatureKind::DeleteFace { faces, body, heal, grow } = &found.kind {
+            if let FeatureKind::DeleteFace { faces, body, heal, grow, closed_in } = &found.kind {
                 let picked: Vec<Vec3> = crate::plain(faces);
                 let picks = PickFrames::new(doc, st, own, src);
                 let per_instance = instance_body_targets(doc, st, f.id, src.id, body, mats, true);
@@ -39372,7 +39372,7 @@ fn replay_planned(
                     };
                     let (_m, moved, i) = resolve_replayed_face_target(st, &picks, &placement.transform, &picked, body, instance_body)?;
                     let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
-                    let (left, _) = deleted_faces(&mb, &moved, *heal, *grow, Vec::new())?;
+                    let (left, _) = deleted_faces(&mb, &moved, *heal, Beyond::of(*grow, *closed_in), Vec::new())?;
                     if let Some(slot) = st.bodies.get_mut(i) {
                         *slot = mb.remade(Traced::step(left, &[&mb.traced()]));
                     }
@@ -46403,10 +46403,10 @@ fn eval_feature_kind(
             st.named_faces.entry(f.id).or_insert_with(|| vec![face.0]);
             Ok(())
         }
-        FeatureKind::DeleteFace { faces, body, heal, grow } => {
+        FeatureKind::DeleteFace { faces, body, heal, grow, closed_in } => {
             let i = body_at(st, body, &crate::plain(faces))?;
             let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
-            let (left, grown) = deleted_faces(&mb, &crate::plain(faces), *heal, *grow, earlier_bodies(history, st, &mb))?;
+            let (left, grown) = deleted_faces(&mb, &crate::plain(faces), *heal, Beyond::of(*grow, *closed_in), earlier_bodies(history, st, &mb))?;
             st.grown_pick.remove(&f.id);
             if let Some(grown) = grown {
                 st.grown_pick.insert(f.id, grown);
@@ -47323,12 +47323,32 @@ fn moved_in_place(body: &ModelBody, moved: Body, motion: &Mat) -> ModelBody {
     out
 }
 
+/// What a Delete Face may take beyond its pick.
+#[derive(Clone, Copy)]
+enum Beyond {
+    Nothing,
+    /// What the pick needs to heal (`grow`).
+    Needed,
+    /// The faces it closes in first, needed or not (`closed_in`), then as [`Beyond::Needed`].
+    ClosedIn,
+}
+
+impl Beyond {
+    fn of(grow: bool, closed_in: bool) -> Beyond {
+        match (grow, closed_in) {
+            (false, _) => Beyond::Nothing,
+            (true, false) => Beyond::Needed,
+            (true, true) => Beyond::ClosedIn,
+        }
+    }
+}
+
 /// What Delete Face leaves of `mb` once the faces at `at` go, with every face on the same surface
 /// joined to them: the gap healed (by deleting more faces where the picked ones alone do not heal
-/// and `grow` allows it) or, without `heal`, left open. With the faces it deleted beyond the pick,
+/// and `beyond` allows it) or, without `heal`, left open. With the faces it deleted beyond the pick,
 /// when it grew any. `before`: per face of `mb`, the feature that made it and the body before it
 /// ([`kernel::knowing_earlier_bodies`]), so a later feature in the way can be undone and done again.
-fn deleted_faces(mb: &ModelBody, at: &[Vec3], heal: bool, grow: bool, before: Vec<Option<(usize, Body)>>) -> Result<(Body, Option<GrownFaces>)> {
+fn deleted_faces(mb: &ModelBody, at: &[Vec3], heal: bool, beyond: Beyond, before: Vec<Option<(usize, Body)>>) -> Result<(Body, Option<GrownFaces>)> {
     let mut picked: Vec<usize> = Vec::new();
     for p in at {
         let fi = crate::appearance::face_index_at(mb, *p).ok_or_else(|| DocError::Invalid(format!("Delete Face: no face of {} at {p}", mb.name)))?;
@@ -47339,14 +47359,19 @@ fn deleted_faces(mb: &ModelBody, at: &[Vec3], heal: bool, grow: bool, before: Ve
     let all = kernel::with_same_surface(&mb.body, &picked);
     let took: Vec<usize> = all.iter().copied().filter(|fi| !picked.contains(fi)).collect();
     let named = |e| name_faces_taken_along(e, &took);
-    Ok(match (heal, grow) {
-        (true, true) => {
-            let grown = kernel::knowing_earlier_bodies(before, || kernel::delete_faces_grown(&mb.body, &all)).map_err(named)?;
+    let grown: Option<fn(&Body, &[usize]) -> kernel::Result<kernel::Grown>> = match beyond {
+        Beyond::Nothing => None,
+        Beyond::Needed => Some(kernel::delete_faces_grown),
+        Beyond::ClosedIn => Some(kernel::delete_faces_closed_in),
+    };
+    Ok(match (heal, grown) {
+        (true, Some(grown)) => {
+            let grown = kernel::knowing_earlier_bodies(before, || grown(&mb.body, &all)).map_err(named)?;
             let beyond =
                 grown.growth.filter(|_| !grown.added.is_empty()).map(|growth| GrownFaces { body: mb.name.clone(), faces: grown.added, growth });
             (grown.body, beyond)
         }
-        (true, false) => (kernel::knowing_earlier_bodies(before, || kernel::delete_faces(&mb.body, &all)).map_err(named)?, None),
+        (true, None) => (kernel::knowing_earlier_bodies(before, || kernel::delete_faces(&mb.body, &all)).map_err(named)?, None),
         (false, _) => (kernel::remove_faces(&mb.body, &all).map_err(named)?, None),
     })
 }

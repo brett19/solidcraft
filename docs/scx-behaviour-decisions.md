@@ -2094,6 +2094,7 @@ Each entry says:
 | at least one closed loop, in one edge or several | chamfer, round, countersink, ball-shaped mouth, a pin's wall | the face stays; the step is refused and names it with its place |
 
 - **The refusal**, for example: "the conical face at (30.5, 15, 19.5) can't be carried on to close it. Select it too if it should go." It is only given where the step works with that face picked too.
+- **New steps only:** an older design's step whose saved shape shows that the closed-in floor went along keeps doing so (decision 286).
 - **It is said now:** the reply of `face.delete` lists in `warnings` what went beyond the pick. The window showed it already.
 - **Example:** a plate 40 x 30 x 20, a hole of radius 10 with a 1 mm chamfer, the hole's wall picked: refused with scx 0.4.0; before that 24000 mm³, the plain plate. Right is 22606.180 mm³, a pit 11 mm deep; scx 0.5.0 (PF11984) builds it, and a countersink from radius 4 to 9 in the same plate, 23236.593 mm³. The rule stays for what scx still refuses.
 - **Existing designs:** a design saved with a hole filled that way keeps its saved shape, also through edits elsewhere, and says why the step no longer builds. With the chamfer picked too the step fills the hole again.
@@ -2432,6 +2433,18 @@ Each entry says:
 - **Words:** what scx says is only in the log. The messages name the body and the feature.
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests** (the writer is made to fail, so they don't hang on what scx can write): doc `a_body_that_cannot_be_stored_takes_no_other_with_it_and_is_named`; io `a_failing_body_in_the_final_state_leaves_the_others_in_the_cache_and_is_named`; engine `a_body_that_cannot_be_written_is_named_by_the_save_and_leaves_the_other_in_the_file`, `another_version_keeps_the_written_body_and_says_which_one_the_file_lacks`, `a_design_with_a_body_that_cannot_be_written_is_linked_with_its_shapes_and_face_names`, `a_body_that_cannot_be_written_is_kept_in_an_independent_copy`, `a_body_that_cannot_be_written_beside_a_flawed_one_is_refused_by_name`.
+
+### 286. An older design's Delete Face that took a chamfered blind hole's floor along still does
+- **The case:** a blind hole with a chamfered mouth, and a Delete Face on its wall alone. The chamfer's cone is carried on downwards.
+- **SolidCraft on solidcore (0.77.0):** the floor goes along, although nobody picked it, and the cone runs on past it. With a pocket's flat walls under a chamfer the floor stays.
+- **The port:** the floor stays and the cone stops on it (decision 245). A saved design kept its shape when it was opened, but the first edit of an earlier step changed it.
+- **Now:** such a step gets a mark in the design file (`closed_in`), and with it the faces that the pick closes in go first, as they did.
+- **When a step gets the mark:** when the design is first opened, and only where the shapes saved in the file show it without doubt: the picked walls and every wall they closed in are gone, all the others are there, none is new, and the step gave no warning. Otherwise the step is built as a new one, and the open says so where the shape differs. That goes for a design without its saved shapes, too.
+- **No mark** for a design from one of our own earlier builds in which the floor stayed, and none for a new step.
+- **It stays** through saves and through edits of other steps. Editing the step's own picks takes it off: the step is then a new one and leaves the floor. An edit that changes nothing keeps it.
+- **Example:** a plate 40 x 30 x 5, a hole of radius 10 and 4 deep with a 1 mm chamfer. 0.77.0 gives 4832.375 mm³, and so does the port on opening. With the plate 50 long it is 6332.375 mm³; without the mark it would be 6465.369.
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** doc `a_delete_face_is_marked_only_where_just_the_face_it_closed_in_went_too`; engine `a_chamfered_blind_holes_floor_that_went_with_the_wall_goes_after_edits_too`, `a_chamfered_pockets_floor_that_stayed_gets_no_mark`, `a_blind_holes_floor_that_stayed_gets_no_mark`, `a_design_without_its_saved_model_gets_no_mark`.
 
 ### 287. A Boundary Surface saves the side it faces (APP-221)
 - **The case:** a Boundary Surface through a curve network, thickened or offset to the side it faces. Which side that is came from the kernel: solidcore takes it from the order the curves come in, scx from how they are drawn, and an edge of a body runs whichever way the kernel stored it ([scx #2640](https://github.com/tangency-labs/scx/issues/2640)). Of designs made by 0.77.0 on a body's edges, half turned over when rebuilt in round 55 without their saved bodies, and so did the slab made from them.

@@ -985,6 +985,31 @@ pub fn may_hold_pieces(text: &str) -> bool {
         })
 }
 
+/// Whether a design's text has a Delete Face saved before such a step could say that it takes the faces its
+/// pick closes in: its saved model may tell (`pending/delete-face-closed-in.rs`).
+pub fn may_hold_closed_in(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Says {
+        format: Option<String>,
+        format_pending: Option<Vec<String>>,
+        #[serde(default)]
+        features: Vec<Step>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Step {
+        #[serde(default, rename = "type")]
+        kind: Option<String>,
+        #[serde(default)]
+        grow: bool,
+    }
+    text.contains("delete_face")
+        && serde_json::from_str::<Says>(text).is_ok_and(|says| {
+            let version = says.format.as_deref().and_then(version_of);
+            version.is_some_and(|v| !DESIGN.written_with(v, says.format_pending.as_deref(), "delete-face-closed-in"))
+                && says.features.iter().any(|f| f.grow && f.kind.as_deref() == Some("delete_face"))
+        })
+}
+
 /// Whether a design's text says a newer build saved it, read before anything else in it is.
 pub fn says_newer(text: &str) -> bool {
     #[derive(serde::Deserialize)]

@@ -195,6 +195,22 @@ pub(crate) fn delete_faces_grown_whole(body: &Body, faces: &[usize]) -> Result<G
     grown(body, faces, true)
 }
 
+/// [`delete_faces_grown`] for an older design's step that took the faces its pick closed in: those go
+/// first, also where the pick heals without them.
+pub fn delete_faces_closed_in(body: &Body, faces: &[usize]) -> Result<Grown> {
+    let del: BTreeSet<usize> = faces.iter().copied().collect();
+    if !body.is_mesh() && del.iter().all(|f| *f < body.face_count()) {
+        let added = enclosed_faces(body, &del);
+        let with: Vec<usize> = del.iter().chain(&added).copied().collect();
+        if !added.is_empty()
+            && let Ok(body) = delete_faces(body, &with)
+        {
+            return Ok(Grown { body, added, growth: Some(Growth::Enclosed) });
+        }
+    }
+    grown(body, faces, false)
+}
+
 fn grown(body: &Body, faces: &[usize], closed_rims_too: bool) -> Result<Grown> {
     let (refused, undersides) = match healed_or_undersides(body, faces) {
         Ok(body) => return Ok(Grown { body, added: Vec::new(), growth: None }),

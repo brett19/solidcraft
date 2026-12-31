@@ -477,6 +477,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Revolve | An arc that touches the axis inside itself builds, a whole turn too, with a face on each side of the point. | C | 281 |
 | Delete Face | A pin whose top alone is picked keeps its wall and the step is refused; main takes the whole pin. | C | 282 |
 | Saving, links | A body the kernel can't write is named and costs no other body its saved shape; links and copies take the bodies as STEP text. | C | 285 |
+| Delete Face | An older design's step that took the faces its pick closed in is marked as it opens and still takes them after edits. | C | 286 |
 | Weld | A shaped end that comes out shorter than asked is said. | C | 289 |
 | Opening | A design saved by SolidCraft 0.78.0 opens with the notice of a newer version, and what this build can't read is kept. | C | 290 |
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |

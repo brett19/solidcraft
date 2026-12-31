@@ -3158,6 +3158,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         *half_turn_flanks = *was;
         *drilled_then_sized = *drilled;
     }
+    keep_closed_in(&f.kind, &mut nf.kind);
     // A Thread of an older design that takes its series from its designation's words
     // (`series_from_designation`) does so until it is edited: an edit that changes it saves the
     // series it is built in, that of the words its designation comes to now (or the series the edit
@@ -7546,6 +7547,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         *after = *before;
         *drilled_after = *drilled_before;
     }
+    keep_closed_in(&old.kind, &mut new.kind);
     // The older design's drill the edit keeps (above), with its mark.
     if let Some((drill, size, follows)) = saved_drill
         && let FeatureKind::Hole { diameter, saved_drill_for, auto_thread_diameter, .. } = &mut new.kind
@@ -8215,6 +8217,15 @@ fn dependents(s: &mut Session, p: &Value) -> Result<Value> {
     let broken: Vec<String> = newly_broken_in_history(&s.doc, &s.model, &next, &after).into_iter().map(|(n, _)| n).collect();
     let lost_canvases = s.doc.canvases_losing_sketch(&next);
     reply(cmd, TimelineDependentsResult { deleted_with_it: names(&gone), would_fail: broken, lost_canvases, param_warnings: Vec::new() })
+}
+
+/// An older design's Delete Face that takes the faces its pick closes in (`closed_in`) does so through an
+/// edit that leaves its picks as they are. Picked anew it is a step made now. No edit sets the mark.
+fn keep_closed_in(old: &FeatureKind, new: &mut FeatureKind) {
+    if let FeatureKind::DeleteFace { faces, body, heal, grow, closed_in } = new {
+        *closed_in = matches!(old, FeatureKind::DeleteFace { faces: f, body: b, heal: h, grow: g, closed_in: true }
+            if f == faces && b == body && h == heal && g == grow);
+    }
 }
 
 #[cfg(test)]

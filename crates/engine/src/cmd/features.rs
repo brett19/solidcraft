@@ -12028,7 +12028,13 @@ fn delete_face(s: &mut Session, p: &Value) -> Result<Value> {
         &picked,
         s,
         p,
-        FeatureKind::DeleteFace { faces: faces.into_iter().map(FacePick).collect(), body: picked.body.clone().map(BodyName), heal, grow },
+        FeatureKind::DeleteFace {
+            faces: faces.into_iter().map(FacePick).collect(),
+            body: picked.body.clone().map(BodyName),
+            heal,
+            grow,
+            closed_in: false,
+        },
     )?;
     // What went beyond the pick is said in the reply only, not as a lasting warning on the feature.
     let beyond = reply.get("feature").and_then(Value::as_u64).and_then(|id| s.model.state().grown_faces(id).map(solidcraft_doc::GrownFaces::notice));

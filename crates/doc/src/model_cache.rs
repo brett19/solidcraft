@@ -3759,7 +3759,11 @@ mod tests {
         .unwrap();
         // The round's middle: its axis runs along x at y = 2, z = 18.
         let on_round = Vec3::new(10.0, 2.0 - std::f64::consts::SQRT_2, 18.0 + std::f64::consts::SQRT_2);
-        doc.add_feature(FeatureKind::DeleteFace { faces: vec![crate::FacePick(on_round)], body: None, heal: true, grow: false }, None).unwrap();
+        doc.add_feature(
+            FeatureKind::DeleteFace { faces: vec![crate::FacePick(on_round)], body: None, heal: true, grow: false, closed_in: false },
+            None,
+        )
+        .unwrap();
         let mut model = Model::new();
         model.evaluate(&doc);
         assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results);
@@ -3965,7 +3969,13 @@ mod tests {
         block(&mut opened, ["20", "20", "20"]);
         opened
             .add_feature(
-                FeatureKind::DeleteFace { faces: vec![crate::FacePick(Vec3::new(10.0, 10.0, 20.0))], body: None, heal: false, grow: false },
+                FeatureKind::DeleteFace {
+                    faces: vec![crate::FacePick(Vec3::new(10.0, 10.0, 20.0))],
+                    body: None,
+                    heal: false,
+                    grow: false,
+                    closed_in: false,
+                },
                 None,
             )
             .unwrap();
