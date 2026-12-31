@@ -32,6 +32,20 @@ fn open_in(s: &mut Session, path: &Path) -> Vec<String> {
 /// `s` saved as another version's design, the bytes of each body called one of `lost` damaged at
 /// their start, so that they are no form this version knows. Returns those bytes too.
 fn saved_with_lost(s: &Session, lost: &[&str], path: PathBuf) -> (PathBuf, Vec<Vec<u8>>) {
+    saved_with(s, lost, path, |bytes| bytes[..8].copy_from_slice(b"NOFORM99"))
+}
+
+/// A stored body's scx record put to the format number 65535, which no build writes: the number
+/// follows the kernel's mark and the record's own.
+fn in_a_later_format(bytes: &mut [u8]) {
+    let mark = b"SCXHELD3";
+    let at = bytes.windows(mark.len()).position(|w| w == mark).unwrap() + mark.len() + 4;
+    bytes[at..at + 2].copy_from_slice(&[0xff; 2]);
+}
+
+/// `s` saved as another version's design, the bytes of each body called one of `lost` changed by
+/// `change`. Returns those bytes too.
+fn saved_with(s: &Session, lost: &[&str], path: PathBuf, change: fn(&mut [u8])) -> (PathBuf, Vec<Vec<u8>>) {
     let saved = s.model.saved(&s.doc).unwrap();
     let bytes = solidcraft_io::write_design_container_with_cache(&s.doc, solidcraft_io::DesignCompression::Fast, None, Some(&saved)).unwrap();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
@@ -52,7 +66,7 @@ fn saved_with_lost(s: &Session, lost: &[&str], path: PathBuf) -> (PathBuf, Vec<V
         let slice = manifest["bodies"][body][0].as_u64().unwrap() as usize;
         let of = |k: usize| manifest["slices"][slice][k].as_u64().unwrap() as usize;
         let range = of(0)..of(0) + of(1);
-        parts[payload_at].1[range.start..range.start + 8].copy_from_slice(b"NOFORM99");
+        change(&mut parts[payload_at].1[range.clone()]);
         damaged.push(parts[payload_at].1[range].to_vec());
     }
     manifest["payload"] = json!(sha2::Sha256::digest(&parts[payload_at].1).iter().map(|b| format!("{b:02x}")).collect::<String>());
@@ -105,6 +119,107 @@ fn a_body_whose_saved_shape_cannot_be_read_is_rebuilt_said_and_kept_in_the_file(
     // A plain JSON design has no place for them, so it is refused rather than losing them.
     let e = s.execute("file.save_as", &json!({"path": dir.path().join("plain.json")})).unwrap_err().to_string();
     assert!(e.contains("saved shapes this version can't read"), "{e}");
+}
+
+/// "Lost" without its history, in a record of a later format: no step can rebuild it, so it is
+/// missing. Every open names it, before and after this version saved the design, and the bytes stay.
+/// "Read" is in such a record too, but its step rebuilds it: only the first open says so.
+#[test]
+fn a_body_in_a_later_record_is_named_at_every_open_while_the_file_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = two_blocks(10);
+    s.execute("body.remove_history", &json!({"body": "Lost"})).unwrap();
+    let (cached, bytes) = saved_with(&s, &["Lost", "Read"], dir.path().join("cached.sc"), in_a_later_format);
+    // The step that holds "Lost" has it in a record of its own, put to a later format too.
+    let path = dir.path().join("later.sc");
+    std::fs::copy(&cached, &path).unwrap();
+    super::unreadable_body_tests::put_records_to_a_later_version(&path);
+    let path = with_cache_of(&path, &cached, dir.path().join("other.sc"));
+    let step = s.doc.features.iter().find(|f| f.name.starts_with("Lost")).unwrap().name.clone();
+    let missing = format!(
+        "Lost: its shape was saved, but this version of SolidCraft could not read it, and rebuilding it failed at {step}. The file still holds the saved shape, and saving the design keeps it there"
+    );
+    let mut from = path;
+    let rebuilt = format!("Read: {REBUILT}");
+    for (to, also) in [("first.sc", Some(rebuilt)), ("second.sc", None), ("third.sc", None)] {
+        let (mut s, mut said) = open(&from);
+        said.sort();
+        assert_eq!(said, std::iter::once(missing.clone()).chain(also).collect::<Vec<_>>(), "{from:?}");
+        assert_eq!(volumes(&s), [("Read".to_string(), 1000.0)]);
+        let to = dir.path().join(to);
+        s.execute("file.save_as", &json!({"path": to})).unwrap();
+        let mut kept = solidcraft_io::read_design(&std::fs::read(&to).unwrap()).unwrap().unread_bodies;
+        kept.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(kept.iter().map(|b| (b.name.as_str(), &b.bytes[..])).collect::<Vec<_>>(), [("Lost", &bytes[0][..]), ("Read", &bytes[1][..])]);
+        from = to;
+    }
+    // A window says the same.
+    let mut s = Session { open_stale: Some(Box::new(|_| ())), ..Session::default() };
+    let said = open_in(&mut s, &from);
+    assert!(said.contains(&missing), "{said:?}");
+    // The app opens a design in steps.
+    let mut steps = crate::OpenSteps::start(&json!({"path": from}), Default::default()).unwrap().expect("a design");
+    while steps.step() {}
+    let reply = steps.finish(&mut Session::default()).unwrap();
+    assert!(reply["warnings"].as_array().unwrap().contains(&json!(missing)), "{reply}");
+}
+
+/// Of the shapes a design keeps, only those are told of again whose body is missing for them: not one
+/// this version reads by now, nor one whose steps are gone or build.
+#[test]
+fn a_kept_shape_is_told_of_again_only_where_its_body_is_missing_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut design = two_blocks(10);
+    design.execute("solid.fillet", &json!({"edges": [[60, 0, 5]], "radius": 1})).unwrap();
+    let kept = |name: &str, change: fn(&mut [u8])| saved_with(&two_blocks(10), &["Lost"], dir.path().join(name), change).1.remove(0);
+    let (whole, later) = (kept("whole.sc", |_| ()), kept("later.sc", in_a_later_format));
+    let ids: Vec<u64> = design.doc.features.iter().map(|f| f.id).collect();
+    let body = |name: &str, made: u64, bytes: &[u8]| UnreadBody {
+        name: name.into(),
+        features: vec![made],
+        app: "0.1.0".into(),
+        kernel: "scx".into(),
+        bytes: bytes.into(),
+    };
+    let mut doc = (*design.doc).clone();
+    // The third step fails, the others build.
+    if let solidcraft_doc::FeatureKind::Fillet { radius, .. } = &mut doc.features[2].kind {
+        *radius = "50".into();
+    }
+    let missing = body("Gone", ids[2], &later);
+    doc.unread_bodies = vec![
+        missing.clone(),
+        body("Gone", ids[2], &whole),
+        body("Gone", ids[0], &later),
+        body("Gone", ids[2] + 100, &later),
+        body("Read", ids[0], &later),
+    ];
+    let s = Session::new(doc);
+    assert!(s.model.result(ids[2]).unwrap().error.is_some());
+    assert_eq!(super::unread_saved::to_tell(&s, &[]), [missing]);
+}
+
+/// The design at `design` with the model cache of `cached`, its key the bytes of the design.
+fn with_cache_of(design: &Path, cached: &Path, to: PathBuf) -> PathBuf {
+    let mut manifest: Value = serde_json::from_slice(&part_of(cached, "cache/model.json")).unwrap();
+    let document = part_of(design, "document.json");
+    manifest["document"] = json!(sha2::Sha256::digest(&document).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(design).unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&to).unwrap());
+    let mut put = |name: &str, data: &[u8]| {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(data).unwrap();
+    };
+    for i in 0..archive.len() {
+        let name = archive.by_index(i).unwrap().name().unwrap().to_string();
+        if !name.starts_with("cache/") {
+            put(&name, &part_of(design, &name));
+        }
+    }
+    put("cache/model.json", &serde_json::to_vec(&manifest).unwrap());
+    put("cache/bodies.bin", &part_of(cached, "cache/bodies.bin"));
+    zip.finish().unwrap();
+    to
 }
 
 /// A window does not take that model for the design's, which would show it without the body: it
@@ -307,4 +422,150 @@ fn a_model_in_a_later_form_names_the_steps_that_did_not_build() {
     let saved = s.execute("file.save_as", &json!({"path": to})).unwrap();
     assert!(!saved.to_string().contains("Model cache saved partially"), "{saved}");
     holds_the_later_model(&to, &path, &bodies);
+}
+
+/// The volume of "Lost" in [`two_unusual_blocks`], which no other test's body has.
+const UNWRITABLE: f64 = 20.0 * 10.0 * 5.0317;
+
+/// Blocks "Read", 10 x 10 x `height`, and "Lost", which [`UNWRITABLE`] keeps from being written.
+fn two_unusual_blocks(height: u32) -> Session {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"body_name": "Read", "length": 10, "width": 10, "height": height})).unwrap();
+    s.execute("solid.box", &json!({"body_name": "Lost", "corner": [50, 0, 0], "length": 20, "width": 10, "height": 5.0317})).unwrap();
+    s
+}
+
+/// A body its kernel can't write: the save keeps the other and names that one in words a user can
+/// read; the same version opens the design whole and without a word.
+#[test]
+fn a_body_that_cannot_be_written_is_named_by_the_save_and_leaves_the_other_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("own.sc");
+    let mut s = two_unusual_blocks(10);
+    let feature = s.doc.features[1].name.clone();
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let saved = s.execute("file.save_as", &json!({"path": path})).unwrap();
+    drop(held);
+    let said = format!(
+        "Model cache saved partially: body 'Lost' in feature '{feature}' could not be stored exactly; 1 feature left without a cached state, which opening this design will evaluate again."
+    );
+    assert!(saved["warnings"].as_array().unwrap().iter().any(|w| *w == json!(said)), "{saved}");
+    assert!(saved.get("cache_not_saved").is_none(), "{saved}");
+
+    let (again, said) = open(&path);
+    assert_eq!(said, [""; 0]);
+    assert_eq!(volumes(&again), [("Read".to_string(), 1000.0), ("Lost".to_string(), 1006.0)]);
+    assert_eq!(again.model.last_recomputed, 1, "the block that was written is not built again");
+}
+
+/// Another version compares the body that was written with its rebuild, keeps it as it was saved,
+/// and says of the other that it can't tell; it never takes it for a new body or a lost one.
+#[test]
+fn another_version_keeps_the_written_body_and_says_which_one_the_file_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let (tall, _) = saved_with_lost(&two_unusual_blocks(12), &[], dir.path().join("tall.sc"));
+    let (low, _) = saved_with_lost(&two_unusual_blocks(10), &[], dir.path().join("low.sc"));
+    drop(held);
+    let lacks = "Lost: its shape could not be saved with the design, so what is shown is rebuilt and may differ from it";
+    let (s, said) = open(&low);
+    assert_eq!(said, [lacks]);
+    assert_eq!(volumes(&s), [("Read".to_string(), 1000.0), ("Lost".to_string(), 1006.0)]);
+
+    let (s, said) = open(&with_model_of(&low, &tall, dir.path().join("mixed.sc")));
+    assert_eq!((said.len(), said[0].as_str()), (2, lacks), "{said:?}");
+    assert!(said[1].starts_with("Read came out differently"), "{said:?}");
+    let mut got = volumes(&s);
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, [("Lost".to_string(), 1006.0), ("Read".to_string(), 1200.0)]);
+}
+
+/// Each face name a link carries, with the middle of its face, by body.
+fn linked_faces(s: &Session, feature: u64) -> Vec<Vec<(String, [f64; 3])>> {
+    let carried = s.doc.feature(feature).unwrap().link_faces.clone();
+    let state = s.model.state();
+    let of = |(names, body): (&Vec<String>, &solidcraft_doc::ModelBody)| {
+        assert_eq!(names.len(), body.body.face_count());
+        let middle = |i: usize| body.body.face_centroid(i).unwrap().unwrap().1;
+        let mut faces: Vec<_> = names.iter().enumerate().map(|(i, n)| (n.clone(), middle(i))).map(|(n, p)| (n, [p.x, p.y, p.z])).collect();
+        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        faces
+    };
+    carried.iter().zip(&state.bodies).map(of).collect()
+}
+
+/// A design with such a body is linked all the same: its bodies come as STEP text, each the same
+/// shape, and every face keeps its name.
+#[test]
+fn a_design_with_a_body_that_cannot_be_written_is_linked_with_its_shapes_and_face_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("part.sc");
+    two_unusual_blocks(10).execute("file.save_as", &json!({"path": part})).unwrap();
+    let insert = || {
+        let mut s = Session::default();
+        let feature = s.execute("component.insert_design", &json!({"path": part})).unwrap()["feature"].as_u64().unwrap();
+        (s, feature)
+    };
+    let (plain, plain_feature) = insert();
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let (mut s, feature) = insert();
+    let kind = &s.doc.feature(feature).unwrap().kind;
+    let solidcraft_doc::FeatureKind::Import { step, records, .. } = kind else { panic!("{kind:?}") };
+    assert!(!step.is_empty() && records.is_none());
+    assert_eq!(volumes(&s), volumes(&plain));
+    let (now, then) = (linked_faces(&s, feature), linked_faces(&plain, plain_feature));
+    assert_eq!(now.iter().map(Vec::len).collect::<Vec<_>>(), [6, 6]);
+    for ((name, at), (other, was)) in now.iter().flatten().zip(then.iter().flatten()) {
+        assert!(!name.is_empty() && name == other, "{name:?} {other:?}");
+        assert!(at.iter().zip(was).all(|(a, b)| (a - b).abs() < 1e-6), "{name}: {at:?} {was:?}");
+    }
+    // Update Links brings a changed one the same way.
+    let mut taller = two_unusual_blocks(11);
+    taller.execute("file.save_as", &json!({"path": part})).unwrap();
+    let updated = s.execute("component.update_links", &json!({})).unwrap();
+    assert_eq!(updated["updated"].as_array().map(Vec::len), Some(1), "{updated}");
+    assert_eq!(volumes(&s).iter().map(|(_, v)| *v).collect::<Vec<_>>(), [1100.0, 1006.0]);
+    drop(held);
+}
+
+/// An independent copy of a component keeps such a body, and what is on its faces, too.
+#[test]
+fn a_body_that_cannot_be_written_is_kept_in_an_independent_copy() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length": 2, "width": 3, "height": 4.0317, "body_name": "Cube", "operation": "new"})).unwrap();
+    let part = s.execute("component.create", &json!({"name": "Part", "grounded": false})).unwrap()["component"].as_u64().unwrap();
+    s.execute("component.move_bodies", &json!({"component": part, "bodies": ["Cube"]})).unwrap();
+    s.execute("component.activate", &json!({"component": 0})).unwrap();
+    let held = solidcraft_kernel::unwritable_for_tests(2.0 * 3.0 * 4.0317);
+    let reply = s.execute("component.paste_new", &json!({"component": part, "translate": [20, 0, 0]})).unwrap();
+    drop(held);
+    assert_eq!((&reply["frozen_bodies"], &reply["notices"]), (&json!(["Cube"]), &json!([])), "{reply}");
+    let state = s.model.state();
+    let sizes: Vec<f64> = state.bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).collect();
+    assert_eq!(sizes.len(), 2);
+    assert!(sizes.iter().all(|v| (v - 2.0 * 3.0 * 4.0317).abs() < 1e-6), "{sizes:?}");
+}
+
+/// Where STEP text can't stand in, the refusal names the body and why; where every body can be written,
+/// it has nothing to say.
+#[test]
+fn a_body_that_cannot_be_written_beside_a_flawed_one_is_refused_by_name() {
+    let s = two_unusual_blocks(10);
+    let state = s.model.state();
+    let issue = solidcraft_kernel::ImportIssue {
+        kind: solidcraft_kernel::IssueKind::NeedsRepair,
+        item: None,
+        part: "Read".into(),
+        paths: Vec::new(),
+        faces: 0,
+        times: 1,
+        detail: "solid 'Read': needs repair".into(),
+    };
+    let entry = |i: usize, issues| solidcraft_kernel::NativeRecordBody { name: state.bodies[i].name.clone(), body: &state.bodies[i].body, issues };
+    let bodies = [entry(0, vec![issue]), entry(1, Vec::new())];
+    assert!(super::remove_history::step_for_unrecordable("Part", &bodies).is_none());
+    let held = solidcraft_kernel::unwritable_for_tests(UNWRITABLE);
+    let refused = super::remove_history::step_for_unrecordable("Part", &bodies).unwrap().err().unwrap();
+    drop(held);
+    assert!(refused.starts_with("the shape of Lost can't be stored exactly.") && refused.contains("wrong with Read"), "{refused}");
 }

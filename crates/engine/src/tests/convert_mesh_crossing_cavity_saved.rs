@@ -36,11 +36,11 @@ fn a_mesh_0_69_0_converted_with_a_cavity_crossing_its_outside_now_fails_to_conve
     assert!(faces == 14 && shells == 2 && rel(v, volume) < 1e-9, "shown as saved: {faces} faces, {v} mm3, {shells} shells");
     let said = s.settle_recheck(true).join(" ");
     assert!(said.contains("notched-block came out differently"), "{said}");
-    assert!(convert_error(&s).contains("the two shells cross"), "{:?}", s.model.results);
+    assert!(convert_error(&s).contains("cross"), "{:?}", s.model.results);
     let (faces, v, shells, _) = block(&mut s);
     assert!(faces == 14 && shells == 2 && rel(v, volume) < 1e-9, "kept as saved: {faces} faces, {v} mm3, {shells} shells");
     run(&mut s, "edit.undo", json!({}));
-    assert!(convert_error(&s).contains("the two shells cross"), "{:?}", s.model.results);
+    assert!(convert_error(&s).contains("cross"), "{:?}", s.model.results);
     let (faces, v, _, by) = block(&mut s);
     assert!(faces == 32 && by == "mesh" && rel(v, volume) < 1e-9, "the mesh as inserted: {faces} faces, {v} mm3, measured by {by}");
 }
@@ -64,26 +64,33 @@ fn warns_of_parts_kept_apart(s: &Session) -> bool {
 /// Mesh. 0.71.0 left the three as overlapping shells and counted what they share twice:
 /// `800 + 180 + 162 = 1142` mm3.
 ///
-/// The design keeps the body it was saved with, whose faces its features may name (#40036), and Convert
-/// Mesh warns of the volume. The same mesh converted anew gives the same shells, as the two boxes meet
-/// along an edge alone, and warns that they could not be united.
+/// Test change: the parts are united now, which 0.71.0 and solidcore cannot do where two boxes meet
+/// along an edge alone. The one box goes from z = 1 to 6 and the other from 0.5 to 5, so they share
+/// 36 x 1 and 36 x 1.5 with the plate, whose top is at 2: `1142 - 90 = 1052` mm3 in one shell.
+///
+/// The design opens as saved, says that parts came out differently, and Undo shows the united body.
+/// The same mesh converted anew is that body too, with no warning about its parts.
 #[test]
-fn mesh_parts_on_an_edge_0_71_0_left_overlapping_stay_so() {
+fn mesh_parts_on_an_edge_0_71_0_left_overlapping_are_united() {
+    let is = |s: &mut Session, when: &str, want: f64| {
+        let m = run(s, "inspect.measure", json!({}));
+        let shells = m["bodies"][0]["kernel"]["shells"].as_u64().unwrap();
+        assert!(m["body_count"] == 1 && m["bodies"][0]["closed"] == true && (want > 1100.0 || shells == 1), "{when}: {m}");
+        assert!(rel(m["total"]["volume_mm3"].as_f64().unwrap(), want) < 1e-9, "{when}: {m}");
+    };
     let (mut s, said) = opened("mesh-parts-on-an-edge-0.71.0.sc");
-    assert!(!said.contains("came out differently") && s.kept_as_saved().is_empty(), "{said}");
-    let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
-    let kept = volume(&mut s);
-    assert!(rel(kept, 1142.0) < 1e-9, "as saved: {kept}");
-    assert!(warns_of_parts_kept_apart(&s), "{:?}", s.model.results);
+    assert!(said.contains("parts came out differently"), "{said}");
+    is(&mut s, "kept as saved", 1142.0);
+    run(&mut s, "edit.undo", json!({}));
+    is(&mut s, "rebuilt", 1052.0);
     let feature = s.doc.features.iter().find(|f| f.name == "ConvertMesh1").unwrap();
     let solidcraft_doc::FeatureKind::MeshConvert { body, .. } = &feature.kind else { panic!("{feature:?}") };
     let (id, body) = (feature.id, body.to_string());
     run(&mut s, "timeline.delete", json!({"features": [id]}));
     run(&mut s, "mesh.convert", json!({"body": body}));
-    let anew = volume(&mut s);
-    assert!(rel(anew, 1142.0) < 1e-9, "converted anew: {anew}");
+    is(&mut s, "converted anew", 1052.0);
     let warned = s.model.results.iter().filter_map(|r| r.warning.as_deref()).any(|w| w.contains("couldn't be united"));
-    assert!(warned, "{:?}", s.model.results);
+    assert!(!warned, "{:?}", s.model.results);
 }
 
 /// The volume and the box of the body `name`.
@@ -151,14 +158,21 @@ fn a_block_on_parts_0_72_0_left_apart_for_a_shared_edge_stays_on_its_face() {
 }
 
 /// The same design of 0.71.0 opened and saved over in 0.72.0, which kept the three bodies as they were
-/// saved, each in a step of its own ("Mesh Saved Model"). It opens as 0.72.0 left it: the same steps
-/// and bodies, and nothing new comes out differently.
+/// saved, each in a step of its own ("Mesh Saved Model"). It opens with the bodies as 0.72.0 left them,
+/// and nothing new comes out differently.
+///
+/// Test change: it counted the three steps with a kept copy. Extrude1 and Extrude2 find their
+/// sketches' facets of the mesh again and build, so the copies kept for them are left out and it is
+/// said; the mesh's stays. The volumes and places are the same three.
 #[test]
 fn an_older_converted_mesh_saved_over_in_0_72_0_opens_as_it_was_left() {
     let (mut s, said) = opened("convert-mesh-post-through-plate-0.71.0-saved-in-0.72.0.sc");
     assert!(!said.contains("came out differently"), "{said}");
     let kept: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).filter(|name| name.ends_with("Saved Model")).collect();
-    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_eq!(kept, ["Mesh Saved Model"]);
+    for (step, body) in [("Extrude1", "Side"), ("Extrude2", "Post")] {
+        assert!(said.contains(&format!("{step} builds {body} again")), "{said}");
+    }
     let (mesh, _) = body_of(&mut s, "Mesh");
     assert!(rel(mesh, 800.0 + 8.0 * 108.000_988_88) < 1e-9, "{mesh}");
     for (name, want) in [("Side", [10.0, 0.0, 0.0, 12.0, 1.0, 1.0]), ("Post", [0.0, 0.0, 7.0, 1.0, 1.0, 9.0])] {

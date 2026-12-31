@@ -33,6 +33,7 @@ pub mod arc_plane;
 pub mod assemble;
 pub mod bead;
 pub use arc_fit::fit_arcs;
+mod carried;
 mod carried_section;
 mod joint_chain;
 pub mod mesh_distance;
@@ -154,11 +155,13 @@ mod loft_centerline;
 #[cfg(test)]
 mod loft_centerline_tests;
 mod loft_rails;
+mod loft_rails_pass;
 #[cfg(test)]
 mod loft_rails_tests;
 #[cfg(test)]
 mod loft_region_tests;
 mod loft_shape;
+mod match_sheet;
 mod matchsurf;
 mod measure;
 mod memory;
@@ -242,6 +245,8 @@ pub mod revolve_plane;
 pub mod route;
 pub mod same_solid;
 mod sampled_display;
+mod saved_face_centres;
+mod saved_rim;
 mod seam_ends;
 #[cfg(test)]
 mod seam_ends_tests;
@@ -338,6 +343,7 @@ pub use blend::fillet_keep_edge;
 pub use blend::fillet_least_setback;
 pub use blend::fillet_max;
 pub use blend::fillet_max_each;
+pub use blend::fillet_max_each_removing;
 pub use blend::fillet_max_why;
 pub use blend::fillet_two_distances;
 pub use blend::found_fit_note;
@@ -421,9 +427,15 @@ pub use boundary_network::MAX_EDGE_PICKS;
 pub use boundary_network::MAX_NETWORK_CURVES;
 pub use boundary_network::MAX_TANGENT_STRENGTH;
 pub use boundary_network::MIN_TANGENT_STRENGTH;
+pub use boundary_network::NetworkSide;
+pub use boundary_network::SheetsFace;
+pub use boundary_network::SideOf;
 pub use boundary_network::boundary_join;
 pub use boundary_network::boundary_surface;
 pub use boundary_network::boundary_surface_noted;
+pub use boundary_network::network_side;
+pub use boundary_network::network_turned_over;
+pub use boundary_network::sheets_face;
 pub use bridge::Frame;
 pub use bridge::blend_between;
 pub use bridge::bridge;
@@ -487,7 +499,7 @@ pub use curvature_comb::edge_middle;
 pub use curvature_comb::edge_middle_offset;
 pub use curvature_comb::face_min_radius;
 pub use curvature_comb::iso_comb;
-pub use delete_face::{Grown, Growth, delete_faces, delete_faces_grown, knowing_earlier_bodies};
+pub use delete_face::{Grown, Growth, delete_faces, delete_faces_closed_in, delete_faces_grown, knowing_earlier_bodies};
 pub use distance::BodyDistance;
 pub use distance::DistanceShape;
 pub use distance::Members;
@@ -556,6 +568,7 @@ pub use fill::patch_edges_across;
 pub use fill::patch_edges_crowned;
 pub use fill::patch_edges_report;
 pub use fill::patch_edges_with;
+pub use fill::{PastLoop, patch_path};
 pub use flat_region::flat_space_region;
 pub use helix::HELIX_CURVE_MAX_TURNS;
 pub use helix::MAX_HELIX_TURNS;
@@ -623,6 +636,8 @@ pub use native::native_preview_mesh;
 pub use native::shared_brep_record;
 pub use native::{EncodedIdentity, encoded_identity};
 pub use native::{SavedBody, decode_native_body, decode_saved_body};
+#[doc(hidden)]
+pub use native::{UnwritableForTests, unwritable_for_tests};
 pub use offset::with_same_surface;
 pub use offset_backend::{DraftFrom, KeptRounds, kept_rounds_scope};
 pub use offset_curve::CurveSide;
@@ -822,7 +837,7 @@ pub use solidcraft_geom::measure::directions_aligned;
 pub use solidcraft_kernel_api::PATH_JOIN;
 /// The cosine between two directions of any length: main's `solidcraft_kernel` name for it.
 pub use solidcraft_math::affine::direction_cosine;
-pub use support::{leaves_support_edge, trim_and_union};
+pub use support::{first_support_distance, leaves_support_edge, trim_and_union};
 pub use sweeps::{folded_sweep_said, folded_sweep_words};
 pub use swept_volume::{TURN_AXIS_INSIDE, TURN_CORNER, TURN_GAP, WHOLE_TURN_TILTED};
 pub use swept_volume::{swept_parts, swept_volume_along, swept_volume_direct};
@@ -899,7 +914,7 @@ pub mod api {
     pub use crate::KernelCase;
     pub use solidcraft_kernel_api::*;
     /// The kernels a route names (main's `kernel_api::route`): the port has one, scx, and no
-    /// route to choose; main's preference names solidcore, which this build does not have.
+    /// route to choose. A saved Kernel preference may name main's.
     pub mod route {
         /// main's shipped kernel, as its routes name it: not in this build ([`crate::held_kernel::offered`]
         /// never lists it).
@@ -1107,7 +1122,6 @@ pub use step_in::PartShape;
 pub use step_in::StepImport;
 pub use step_in::StepMetadata;
 pub use step_in::StepNode;
-pub use step_in::StepReadAs;
 pub use step_in::StepReading;
 pub use step_in::finish_kept_imports;
 pub use step_in::forget_recent_step_imports;
@@ -1129,7 +1143,6 @@ pub use step_in::records::SharedRecords;
 pub use step_in::records::body_of_scx_record_text;
 pub use step_in::records::record_note;
 pub use step_in::records::records_digest;
-pub use step_in::records::records_from_bodies;
 pub use step_in::records::records_import;
 pub use step_in::records::records_import_shared;
 pub use step_in::records::records_import_shared_with_workers;
@@ -1137,6 +1150,7 @@ pub use step_in::records::records_noted;
 pub use step_in::records::records_stating_their_gaps;
 pub use step_in::records::records_text;
 pub use step_in::records::scx_record_text;
+pub use step_in::records::{can_be_recorded, records_from_bodies};
 pub use step_in::set_import_store;
 pub use step_in::step_cache_alive;
 pub use step_in::step_import;
@@ -1151,6 +1165,7 @@ pub use step_in::step_orientation_errors;
 pub use step_in::step_validate;
 pub use step_in::wait_for_kept_imports;
 pub use step_in::with_import_store;
+pub use step_in::{StepReadAs, names_alternatives as step_names_alternatives};
 pub use step_out::Ap242Edition;
 pub use step_out::CurveSet;
 pub use step_out::ExportBody;
@@ -1259,7 +1274,7 @@ pub use surface_trim::trim;
 pub use surface_trim::trim_dropped_keep;
 pub use surface_trim::trim_sheet_keep;
 pub use surface_trim::{FurtherSide, OtherThere, ShortSides};
-pub use surface_trim::{extrude_to_next, wall_to_next};
+pub use surface_trim::{cut_to_next, extrude_to_next, wall_to_next};
 pub use surface_untrim::untrim;
 pub use surfaces::SheetFacings;
 pub use surfaces::SpaceLoftSection;
@@ -1351,6 +1366,7 @@ pub use topo::running_on_vertices;
 pub use topo::seam_face_pairs;
 pub use topo::seam_flags;
 pub use topo::whole_edge;
+pub use topo::{FlatHoleSupport, flat_hole_support};
 pub use tspline::fitted_nurbs_region_sheet;
 pub use tspline::fitted_nurbs_sheet;
 pub use tspline::nurbs_region_sheet;
@@ -1440,7 +1456,7 @@ pub enum KernelError {
     /// What the kernel does not build yet.
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to scx: `gap` names the missing piece (`docs/scx-gaps.md`), `why` what the
+    /// Not ported to scx: `gap` names the missing piece (`crate::scx::gaps::Gap`), `why` what the
     /// operation needed of it.
     #[error("unported ({gap}): {why}")]
     Unported { gap: String, why: String },
@@ -1467,6 +1483,10 @@ pub enum KernelError {
     /// kernel names them. The same words as an invalid input.
     #[error("invalid input: {}", fold_words(.op, .largest, .at))]
     WallFolds { op: String, largest: Option<f64>, at: Option<[f64; 3]> },
+    /// An offset of a curve along a face that could only be brought within `deviation` mm of the
+    /// true one, where `tolerance` was asked (decision 277).
+    #[error("invalid input: {}", offset_curve::past_tolerance_words(*.deviation, *.tolerance))]
+    OffsetPastTolerance { deviation: f64, tolerance: f64 },
     /// A datum construction the inputs do not allow (parallel planes, a curve that is not a
     /// circle, ...), as scx states it: the caller words it for the construct asked.
     #[error("invalid input: {0}")]

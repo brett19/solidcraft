@@ -693,6 +693,11 @@ fn fillet_max_finds_the_largest_radius_that_works() {
 /// own: 24000 less (1 − π/4)·25² along 20, twice, 18634.95 mm³. R50 overflows both faces of each
 /// edge, and the two rounds meet past them: SMLib's result encloses no positive volume (turned
 /// inside out), which is refused as too large, never returned as a body.
+///
+/// Test change: what both rounds leave is right too. Their axes are at (-10, 50) and (50, -20),
+/// `d` = √(60² + 70²) apart, and the body is the lens inside both circles, 20 high:
+/// 20 (5000 acos(d / 100) - d / 2 √(10000 - d²)) = 4062.7994 mm³. It lies inside the block: its
+/// two points are on the line across the middle of `d`, 19.4 from (20, 15).
 #[test]
 fn rounds_of_two_edges_that_would_turn_the_block_inside_out_are_refused() {
     let b = extrude(&Plane::XY, &[rect(40.0, 30.0)], 0.0, 20.0).unwrap().pop().unwrap();
@@ -702,8 +707,15 @@ fn rounds_of_two_edges_that_would_turn_the_block_inside_out_are_refused() {
     let want = 24000.0 - 2.0 * (1.0 - PI / 4.0) * 625.0 * 20.0;
     assert!((want - 18634.95).abs() < 0.005, "{want}");
     assert!(rel(measure(&fits).unwrap().volume, want) < 1e-6, "{}", measure(&fits).unwrap().volume);
-    let e = fillet_removing(&b, &edges, 50.0, FilletTurn::Mitre).unwrap_err();
-    assert!(matches!(e, KernelError::TooLarge(_)), "{e}");
+    match fillet_removing(&b, &edges, 50.0, FilletTurn::Mitre) {
+        Ok((lens, _)) => {
+            let d = 8500_f64.sqrt();
+            let want = 20.0 * (5000.0 * (d / 100.0).det_acos() - d / 2.0 * 1500_f64.sqrt());
+            let got = measure(&lens).unwrap().volume;
+            assert!(rel(got, want) < 1e-6 && crate::validity::crossing(&lens).unwrap().is_none(), "{got} not {want}");
+        }
+        Err(e) => assert!(matches!(e, KernelError::TooLarge(_)), "{e}"),
+    }
 }
 
 /// What two rounds of `r` on the opposite uprights (l, 0) and (0, w) of an l x w x 20 block leave of
@@ -931,6 +943,45 @@ fn fillet_max_each_reduces_only_where_the_radius_does_not_fit() {
     assert!(rel(measure(&b).unwrap().volume, SLOT_FULL_ROUND) < 1e-9, "{}", measure(&b).unwrap().volume);
 }
 
+/// A stepped ring, 22 high with a top 4 wide, turned 200 degrees. A round wider than 4 on the top's
+/// inner edge takes the ring's whole top off, and the edge at its end with it: a reduced fillet gives
+/// that pick back, where one edge alone is reduced (the slanted edge at the far end, asked 6) and
+/// where all take one radius (with the lowest upright there, asked 9). The body is the same as
+/// without the end edge picked. The end edge and the slanted one, asked 6, are reduced too, but no
+/// round of theirs takes an edge away at any size that builds: none is given back, whether the search
+/// starts from a size the refusal named or not.
+#[test]
+fn a_reduced_fillet_gives_back_the_edge_its_larger_round_removes() {
+    let section = [(4.0, 0.0), (18.0, 0.0), (18.0, -6.0), (9.0, -14.0), (8.0, -22.0), (4.0, -22.0)];
+    let outer = Loop2::polygon(&section.map(|(x, y)| Vec2::new(x, y)));
+    let turn = 200f64.to_radians();
+    let ring = revolve(&Plane::XZ, &[Region2 { outer, holes: vec![] }], Vec2::ZERO, Vec2::new(0.0, -1.0), turn).unwrap().pop().unwrap();
+    let at = |angle: f64, r: f64, z: f64| Vec3::new(r * angle.det_cos(), r * angle.det_sin(), z);
+    let (top, end) = (at(turn / 2.0, 4.0, 22.0), at(0.0, 6.0, 22.0));
+    let (slanted, upright) = (at(turn, 13.5, 10.0), at(turn, 18.0, 3.0));
+    let led = |picks: &[Vec3], radius: f64, hint: Option<f64>| {
+        let made = fillet_max_each_removing(&ring, picks, radius, FilletTurn::Mitre, hint).unwrap();
+        let (radii, b, gone) = made.unwrap_or_else(|| panic!("{picks:?} at {radius}: nothing builds"));
+        (radii, measure(&b).unwrap().volume, gone)
+    };
+    let reduced = |picks: &[Vec3], radius: f64| led(picks, radius, None);
+    for (far, radius, one_for_all) in [(slanted, 6.0, false), (upright, 9.0, true)] {
+        let (without_radii, without, gone) = reduced(&[top, far], radius);
+        assert_eq!(gone, vec![], "{without_radii:?}");
+        for picks in [[top, end, far], [far, end, top]] {
+            let (radii, v, gone) = reduced(&picks, radius);
+            assert_eq!(gone, vec![end], "{radii:?}");
+            assert!(radii.iter().any(|r| *r < radius) && radii.iter().all(|r| *r > 4.0), "{radii:?}");
+            assert_eq!(radii.iter().all(|r| *r == radii[0]), one_for_all, "{radii:?}");
+            assert!(rel(v, without) < 1e-9, "{v}, without the end edge {without}");
+        }
+    }
+    for hint in [None, Some(1.368)] {
+        let (radii, _, gone) = led(&[end, slanted], 6.0, hint);
+        assert!(radii.iter().any(|r| *r < 6.0) && gone.is_empty(), "{hint:?}: {radii:?}, {gone:?}");
+    }
+}
+
 /// R21 on an edge of a 20 mm cube overflows on its tangent sides, which a round may, taking all
 /// of both faces beside the edge: its circle about (y, z) = (21, 21) meets them only at 21, past
 /// the cube. What is left is the square [0, 20]² inside that circle, with u = 21 − y,
@@ -1085,8 +1136,13 @@ fn tapered_extrudes() {
 /// angles whose top is narrower still, matching the walls' edges within twice the tolerance
 /// closes the top to an edge, which matching them within the tolerance itself cannot: those
 /// solids are built the first way. Each passes the check of the body the document keeps, and
-/// has its closed form's volume; the square with "Certify geometry" on too (closing the others'
-/// tops leaves gaps past the tolerance, which only the certified check refuses).
+/// has its closed form's volume and reaches its full height; the square with "Certify geometry"
+/// on too (closing the others' tops leaves gaps past the tolerance, which only the certified check
+/// refuses). How the others' tops close, to an edge or to a sliver of a face, is the kernel's.
+///
+/// Test change: faces, edges and vertices are counted for the square alone. The other two are held
+/// to their closed form's volume and full height, since a top narrower than the tolerance may close
+/// either way.
 #[test]
 fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
     let square: &[(f64, f64)] = &[(0.0, 0.0), (30.00002, 0.0), (30.00002, 30.00002), (0.0, 30.00002)];
@@ -1094,9 +1150,9 @@ fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
     let four: &[(f64, f64)] = &[(7.04428, 30.1587), (-25.86076, 10.39724), (-34.68866, -10.29224), (33.57132, -14.03161)];
     // (outline, height, angle in degrees, volume, (faces, edges, vertices), certified too)
     let parts = [
-        (square, 20.0, 0.75f64.det_atan().to_degrees(), 6000.012000008, (6, 12, 8), true),
-        (five, 6.56, 64.7693379451078, 2103.334469870, (6, 12, 8), false),
-        (four, 12.657563350286646, 54.67888620961474, 7517.057705910639, (5, 9, 6), false),
+        (square, 20.0, 0.75f64.det_atan().to_degrees(), 6000.012000008, Some((6, 12, 8)), true),
+        (five, 6.56, 64.7693379451078, 2103.334469870, None, false),
+        (four, 12.657563350286646, 54.67888620961474, 7517.057705910639, None, false),
     ];
     for (points, h, angle, want, counts, certified) in parts {
         let points: Vec<Vec2> = points.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
@@ -1111,8 +1167,10 @@ fn tapered_extrudes_to_a_top_as_narrow_as_the_tolerance() {
                 let b = made.unwrap_or_else(|e| panic!("{what}: {e}"));
                 assert!(b.validity().is_empty(), "{what}: {:?}", b.validity());
                 let m = measure(&b).unwrap();
-                assert_eq!((m.faces, m.edges, m.vertices), counts, "{what}");
+                assert!(counts.is_none_or(|counts| counts == (m.faces, m.edges, m.vertices)), "{what}: {} {} {}", m.faces, m.edges, m.vertices);
                 assert!(rel(m.volume, want) < 1e-9, "{what}: {} vs {want}", m.volume);
+                let top = m.bbox.max.z;
+                assert!((top - h).abs() < 1e-5, "{what}: its top at {top}, not {h}");
             }
         }
     }
@@ -1542,6 +1600,62 @@ fn a_regular_tetrahedron_grown_keeps_tight_edges_at_its_corner_balls() {
     assert!(worst <= tol, "an edge's tolerance grew to {worst}, past the body's {tol}");
     let worst = (0..grown.vertex_count()).map(|v| grown.vertex_tolerance(v).unwrap()).fold(0.0, f64::max);
     assert!(worst <= tol, "a vertex's tolerance grew to {worst}, past the body's {tol}");
+}
+
+/// A loft through four circles (radius 6.01926 at z = 0, 8.91362 about (2.45792, -1.74334) at
+/// z = 13.33333, 6.94253 about (0.4572, 0.99964) at z = 26.66667, 7.90644 about (-1.26332,
+/// -2.18484) at z = 40), grown by 0.6 with sharp edges as a cut's tool and cut from the block
+/// x and y -30..30, z -15..60. The net the grown wall is written with turns along its seam by
+/// 1.17 degrees at the loft's last section, so the wall keeps the seam edge it has: on the net's
+/// seam the edge was a curve SMLib's check refuses (`SmBSplineCurve` test #8, "Kink at interior
+/// knot"), and the tool with it.
+///
+/// 260 989.866 is what the cut block measured before the seam edge was put on the net (main at
+/// 4b74f0ed1f, where this cut built): the body is to stay that one. The grown loft states its
+/// wall within 6e-5 (a ten-thousandth of the distance) and has an area of 2 621.70 with its two
+/// ends (the cut block's 27 821.70 less the block's own 25 200): 0.16 at most.
+#[test]
+fn a_loft_through_four_circles_grown_sharp_cuts_a_block() {
+    let circle = |z: f64, x: f64, y: f64, r: f64| (Plane::XY.offset(z), Loop2::circle(Vec2::new(x, y), r));
+    let loft = loft(&[
+        circle(0.0, 0.0, 0.0, 6.01926),
+        circle(13.33333, 2.45792, -1.74334, 8.91362),
+        circle(26.66667, 0.4572, 0.99964, 6.94253),
+        circle(40.0, -1.26332, -2.18484, 7.90644),
+    ])
+    .unwrap();
+    let tool = offset_tool(&loft, None, 0.6, None).unwrap_or_else(|e| panic!("the grown loft: {e}"));
+    assert!(tool.validity().is_empty(), "the grown loft: {:?}", tool.validity());
+    let block = box_solid(Vec3::new(-30.0, -30.0, -15.0), Vec3::new(30.0, 30.0, 60.0)).unwrap();
+    let cut = boolean(&block, &tool, BoolOp::Cut).unwrap_or_else(|e| panic!("the cut: {e}")).unwrap();
+    assert!(cut.validity().is_empty(), "the cut block: {:?}", cut.validity());
+    let left = measure(&cut).unwrap().volume;
+    assert!((left - 260_989.866).abs() < 0.16, "{left}");
+}
+
+/// A loft through four circles (radius 52.5764 at z = 0, 41.03795 about (-10.50052, -20.71072) at
+/// z = 400 / 3, 71.56533 about (-14.65442, 13.60982) at z = 800 / 3, 65.79964 about (20.19382,
+/// 16.90538) at z = 400), grown by 22 with sharp edges as a cut's tool and cut from the block x and
+/// y -600..600, z -400..800. The UV trim the grown wall's seam holds on its offset is one SMLib's
+/// check refuses (`SmBSplineCurve` test #7, "Kink at interior knot"), so it is not kept on the
+/// wall's net and the seam's curve there is not known beforehand. Left as it was for that, the
+/// wall kept the refused trim; on its net the trim is made again, and the tool and the cut block
+/// pass the full check.
+#[test]
+fn a_grown_loft_whose_seams_trim_is_refused_goes_on_its_net() {
+    let circle = |z: f64, x: f64, y: f64, r: f64| (Plane::XY.offset(z), Loop2::circle(Vec2::new(x, y), r));
+    let loft = loft(&[
+        circle(0.0, 0.0, 0.0, 52.5764),
+        circle(400.0 / 3.0, -10.50052, -20.71072, 41.03795),
+        circle(800.0 / 3.0, -14.65442, 13.60982, 71.56533),
+        circle(400.0, 20.19382, 16.90538, 65.79964),
+    ])
+    .unwrap();
+    let tool = offset_tool(&loft, None, 22.0, None).unwrap_or_else(|e| panic!("the grown loft: {e}"));
+    assert!(tool.validity().is_empty(), "the grown loft: {:?}", tool.validity());
+    let block = box_solid(Vec3::new(-600.0, -600.0, -400.0), Vec3::new(600.0, 600.0, 800.0)).unwrap();
+    let cut = boolean(&block, &tool, BoolOp::Cut).unwrap_or_else(|e| panic!("the cut: {e}")).unwrap();
+    assert!(cut.validity().is_empty(), "the cut block: {:?}", cut.validity());
 }
 
 /// The regular tetrahedron of the test above filleted r = 1 on all six edges, the fillet's
@@ -6638,6 +6752,28 @@ fn polyline_fraction_and_point_measure_by_length() {
     assert_eq!(polyline_fraction_at(&still, Vec3::new(0.0, 0.0, 0.0)), None);
     assert_eq!(polyline_point_at(&still, 0.5), None);
     assert_eq!(polyline_point_at(&line, f64::NAN), None);
+}
+
+#[test]
+fn polyline_rejects_non_finite_queries_or_total_and_handles_large_segments() {
+    let unit = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
+    // NaN or infinite query point must return None, never Some(NaN).
+    assert_eq!(polyline_fraction_at(&unit, Vec3::new(f64::NAN, 0.0, 0.0)), None);
+    assert_eq!(polyline_fraction_at(&unit, Vec3::new(f64::INFINITY, 0.0, 0.0)), None);
+
+    // Large finite segment (> 1.34e154) must not overflow l * l into Some(NaN).
+    let huge_seg = [Vec3::ZERO, Vec3::new(1e200, 0.0, 0.0)];
+    let f = polyline_fraction_at(&huge_seg, Vec3::new(0.5e200, 0.0, 0.0)).unwrap();
+    assert!((f - 0.5).abs() < 1e-12, "{f}");
+    let p = polyline_point_at(&huge_seg, 0.5).unwrap();
+    assert!((p.x - 0.5e200).abs() <= 1e188 && p.y == 0.0 && p.z == 0.0, "{p:?}");
+
+    // Infinite total length must be rejected by both functions instead of returning
+    // Some(line.last()) or Some(NaN).
+    let inf_line = [Vec3::ZERO, Vec3::new(f64::MAX, 0.0, 0.0), Vec3::new(f64::MAX, f64::MAX, 0.0)];
+    assert_eq!(polyline_point_at(&inf_line, 0.0), None);
+    assert_eq!(polyline_point_at(&inf_line, 0.5), None);
+    assert_eq!(polyline_fraction_at(&inf_line, Vec3::ZERO), None);
 }
 
 /// #28696: a body revolved from one Bézier that leaves the axis square to it (a smooth nose)

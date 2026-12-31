@@ -3154,4 +3154,239 @@ mod tests {
         assert!((bb.min.y + 10.0).abs() < 1e-6 && (bb.max.y - 15.0).abs() < 1e-6, "{bb:?}");
         assert_eq!(edges(&partial), edges(&sheet) + 2);
     }
+
+    /// A wall standing on the plan curve `on`, z −5…5.
+    fn wall_on(on: Seg2) -> Body {
+        crate::extrude_sheet(&Plane::XY, &[vec![on]], -5.0, 5.0).unwrap()
+    }
+
+    /// The flat sheet of the outline `pts` on `plane`.
+    fn flat_outline(plane: &Plane, pts: &[[f64; 2]]) -> Body {
+        let pts: Vec<Vec2> = pts.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        patch_region(plane, &Region2 { outer: Loop2::polygon(&pts), holes: vec![] }).unwrap()
+    }
+
+    /// A channel, y 0…20: a lip at z = 0 from x = 10 to 0, down to z = −20, along to x = 60 and up
+    /// to z = 0. Its area is 20 (10 + 20 + 60 + 20) = 2200.
+    fn channel() -> Body {
+        let pts = [[10.0, 0.0], [0.0, 0.0], [0.0, -20.0], [60.0, -20.0], [60.0, 0.0]].map(|p| Vec2::new(p[0], p[1]));
+        let chain: Vec<Seg2> = pts.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
+        let c = crate::extrude_sheet(&Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z }, &[chain], 0.0, 20.0).unwrap();
+        assert!(rel(area(&c), 2200.0) < 1e-9, "{}", area(&c));
+        c
+    }
+
+    /// Several picks on one edge extend it once (#41769), as one pick does: a tube of radius 5,
+    /// 10 high, by 3 at its top rim is 13 high, 2π·5·13; half of it, whose rim is no closed
+    /// edge, 2π·5·13 / 2. Each pick more used to extend the edge again.
+    #[test]
+    fn picks_on_one_edge_extend_it_once() {
+        for (sweep, want) in [(2.0 * PI, 130.0 * PI), (PI, 65.0 * PI)] {
+            let arc = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 5.0, start: 0.0, sweep }];
+            let wall = crate::extrude_sheet(&Plane::XY, &[arc], 0.0, 10.0).unwrap();
+            let rim = [Vec3::new(0.0, 5.0, 10.0), Vec3::new(3.0, 4.0, 10.0), Vec3::new(-3.0, 4.0, 10.0)];
+            for picks in [&rim[..1], &rim[..]] {
+                let out = extend_surface(&wall, picks, &natural(3.0)).unwrap();
+                assert!(rel(area(&out), want) < 1e-9, "{} picks: {} for {want}", picks.len(), area(&out));
+            }
+        }
+    }
+
+    /// A tube of radius 10 trimmed by the plane z = 20 - 0.3 (x cos a + y sin a), its slanted rim
+    /// extended by 2 (#41769). The rim is one ellipse: which way `a` the plane leans turns the
+    /// tube round, no more, so every direction gives the same, whichever part of the rim is
+    /// picked, also two picks on it: 400π for the tube, and 2 L for the band (L the ellipse's
+    /// length, 10 ∫ √(1 + 0.09 cos² t) dt round it; a closed band between parallel curves on a
+    /// cylinder has no more). The rim, stored in two pieces but for the plane leaning to -X, is
+    /// one edge then, and the face is still the tube's.
+    #[test]
+    fn a_tube_trimmed_at_a_slant_extends_at_its_rim_whichever_way_it_leans() {
+        let circle = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: 2.0 * PI }];
+        let tube = crate::extrude_sheet(&Plane::XY, &[circle], 0.0, 30.0).unwrap();
+        let n = 256;
+        let length = (0..n).map(|i| (1.0 + 0.09 * (2.0 * PI * f64::from(i) / f64::from(n)).det_cos().det_powi(2)).sqrt()).sum::<f64>() * 20.0 * PI
+            / f64::from(n);
+        let want = 400.0 * PI + 2.0 * length;
+        assert!((want - 1385.08).abs() < 5e-3, "{want}");
+        for lean in [0.0f64, 90.0, 180.0, 270.0, 37.0] {
+            let (sin, cos) = lean.to_radians().det_sin_cos();
+            let l = 1.09f64.sqrt();
+            let slant = Plane { origin: Vec3::new(0.0, 0.0, 20.0), x: Vec3::new(-sin, cos, 0.0), y: Vec3::new(-cos / l, -sin / l, 0.3 / l) };
+            let trimmed = crate::trim_keep(&tube, &SplitTool::Plane(slant), TrimKeep::Regions(&[Vec3::new(0.0, 10.0, 2.0)])).unwrap();
+            assert!(rel(area(&trimmed), 400.0 * PI) < 1e-9);
+            let on_rim = |turn: f64| {
+                let (y, x) = turn.to_radians().det_sin_cos();
+                Vec3::new(10.0 * x, 10.0 * y, 20.0 - 3.0 * (x * cos + y * sin))
+            };
+            for picks in [vec![on_rim(30.0)], vec![on_rim(200.0)], vec![on_rim(100.0), on_rim(280.0)]] {
+                for mode in [ExtendMode::Natural, ExtendMode::Curvature] {
+                    let what = format!("leaning {lean}, {} picks from {:?}, {mode:?}", picks.len(), picks[0]);
+                    let out =
+                        extend_surface(&trimmed, &picks, &with(mode, ExtendLimit::Distance(2.0), true)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert!(rel(area(&out), want) < 1e-6, "{what}: {} for {want}", area(&out));
+                    assert_eq!((out.face_count(), edges(&out)), (1, 3), "{what}");
+                    let history = out.history().unwrap_or_else(|| panic!("{what}: no history"));
+                    assert_eq!(history.faces[0].origins, [FaceOrigin::Face { operand: 0, face: 0 }], "{what}");
+                }
+            }
+        }
+    }
+
+    /// A spline wall cut square at half its height, turned any way, grows as the level one does
+    /// (#41915): its cut edge is the wall's own cubic, not a curve fitted along it in a hundred
+    /// pieces that every later step works through, so the grown sheet's edges have as many
+    /// control points as the level one's. By hand its area is the profile's length times 180,
+    /// and the uncut wall's is that length times 300.
+    #[test]
+    fn a_turned_wall_cut_square_grows_with_as_few_points_as_a_level_one() {
+        let v = Vec2::new;
+        let profile = Seg2::Cubic { p0: v(0.0, -80.0), p1: v(250.0, 260.0), p2: v(350.0, -330.0), p3: v(600.0, -40.0) };
+        let grown = |plane: &Plane| -> (usize, f64) {
+            let at = |x: f64, y: f64, z: f64| plane.origin + plane.x * x + plane.y * y + plane.normal() * z;
+            let wall = crate::extrude_sheet(plane, &[vec![profile]], 0.0, 300.0).unwrap();
+            let mut level = *plane;
+            level.origin = at(0.0, 0.0, 150.0);
+            let half = crate::trim(&wall, &SplitTool::Plane(level), at(0.0, -80.0, 20.0)).unwrap();
+            let out = extend_surface(&half, &[at(300.0, -41.25, 150.0)], &natural(30.0)).unwrap();
+            let count = |e: usize| match crate::bridge::edge_curve(&out, e).unwrap().0 {
+                scx_curve::Curve::Nurbs(c) => c.points().len(),
+                _ => 0,
+            };
+            let points = (0..out.edge_count()).map(count).sum();
+            (points, area(&out) * 300.0 / (area(&wall) * 180.0))
+        };
+        let (level, share) = grown(&Plane::XY);
+        assert!((share - 1.0).abs() < 1e-6, "{share}");
+        for normal in [Vec3::new(0.36, -0.07, 0.93), Vec3::new(1.0, 2.0, 3.0), Vec3::new(-0.3, 0.8, -0.1)] {
+            let (turned, share) = grown(&Plane::from_normal(Vec3::new(3.0, -7.0, 11.0), normal).unwrap());
+            assert!(turned <= level, "{normal:?}: {turned} control points, {level} on the level wall");
+            assert!((share - 1.0).abs() < 1e-6, "{normal:?}: {share}");
+        }
+    }
+
+    /// #38955: a law strip off the edge x = 10, y 0…20, up to a wall over the line from (12, 0) to
+    /// (28, 20) reaches all of it: 2 wide at y = 0 and 18 at y = 20, 200 more. The wall passes by
+    /// another part of the sheet that lies in the strip's plane, x from 22.5 and y up to 12, where
+    /// the wall is at x = 21.6. A strip tried 13 to 15 long is short of the wall for the highest y
+    /// and has a corner on that part, which passed for a strip that reaches the wall.
+    ///
+    /// That part is a second lip of a channel, 37.5 × 12 (2200 + 450), or lies across a slot in the
+    /// very face the strip leaves (60 × 10 below the slot, 5 × 10 and 10 × 20 left of it, 37.5 × 22
+    /// right of it: 1675). Up to a post that crosses only part of the strip's way (a cylinder of
+    /// radius 3 about (22, 19)) no strip reaches, with or without that part beside it.
+    #[test]
+    fn a_law_strip_reaches_its_wall_past_another_part_of_the_sheet() {
+        let lip = flat_outline(&Plane::XY, &[[22.5, 0.0], [60.0, 0.0], [60.0, 12.0], [22.5, 12.0]]);
+        let lipped = crate::stitch(&[&channel(), &lip], 0.0).unwrap();
+        let slotted = flat_outline(
+            &Plane::XY,
+            &[
+                [0.0, -20.0],
+                [60.0, -20.0],
+                [60.0, 12.0],
+                [22.5, 12.0],
+                [22.5, -10.0],
+                [5.0, -10.0],
+                [5.0, 0.0],
+                [10.0, 0.0],
+                [10.0, 20.0],
+                [0.0, 20.0],
+            ],
+        );
+        let at = [Vec3::new(10.0, 10.0, 0.0)];
+        let slant = wall_on(Seg2::Line { a: Vec2::new(12.0, 0.0), b: Vec2::new(28.0, 20.0) });
+        let up_to = SplitTool::Face { body: &slant, face: 0 };
+        for (s, was) in [(&lipped, 2650.0), (&slotted, 1675.0)] {
+            assert!(rel(area(s), was) < 1e-9, "{} against {was}", area(s));
+            let out = extend_surface(s, &at, &law(0.0, ExtendLimit::UpTo(&up_to))).unwrap();
+            assert!(rel(area(&out), was + 200.0) < 1e-9, "{} against {}", area(&out), was + 200.0);
+            assert_eq!(out.face_count(), s.face_count() + 1);
+        }
+        let post = wall_on(Seg2::Arc { center: Vec2::new(22.0, 19.0), radius: 3.0, start: 0.0, sweep: PI });
+        let up_to = SplitTool::Face { body: &post, face: 0 };
+        for s in [&channel(), &slotted] {
+            let e = extend_surface(s, &at, &law(0.0, ExtendLimit::UpTo(&up_to))).unwrap_err().to_string();
+            assert!(e.contains("never reaches the face"), "{e}");
+        }
+    }
+
+    /// #38955 for a face continued in its own surface as for a law strip: the channel's lip up to a
+    /// round wall, whose arc runs from (22, 0) over (25.5, 10) to (22, 20), so its radius is
+    /// (10² + 3.5²) / 7. The lip gains 12 × 20 and the arc's segment, r² asin(10 / r) − 10 √(r² − 10²).
+    /// The first length tried is 1.25 times the 12 to the wall, to x = 25: both far corners are past
+    /// the wall and only the middle is short of it. A panel in the plane y = 0 holds one of those
+    /// corners, and the lip came out cut off square at x = 25. Twice as long, a corner lies on the
+    /// panel at x = 40, past the wall: that is the panel's, not a part of the strip kept. The same holds
+    /// up to the slanted wall of the test above, 200 more.
+    ///
+    /// The panel stands on the channel's floor and passes the lip by: (60 + 44) / 2 × 10 + 44 × 30 on
+    /// the outline below.
+    #[test]
+    fn a_strip_reaches_a_round_wall_beside_a_panel_of_the_sheet() {
+        let side = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let outline = [[0.0, -20.0], [60.0, -20.0], [55.0, -10.0], [55.0, 20.0], [11.0, 20.0], [11.0, -10.0]];
+        let sheet = crate::stitch(&[&channel(), &flat_outline(&side, &outline)], 0.0).unwrap();
+        let was = 2200.0 + (60.0 + 44.0) / 2.0 * 10.0 + 44.0 * 30.0;
+        assert!(rel(area(&sheet), was) < 1e-9, "{} against {was}", area(&sheet));
+        let r: f64 = (100.0 + 3.5 * 3.5) / 7.0;
+        let half = (10.0 / r).det_asin();
+        let round = wall_on(Seg2::Arc { center: Vec2::new(25.5 - r, 10.0), radius: r, start: -half, sweep: 2.0 * half });
+        let up_to = SplitTool::Face { body: &round, face: 0 };
+        let slant = wall_on(Seg2::Line { a: Vec2::new(12.0, 0.0), b: Vec2::new(28.0, 20.0) });
+        let to_slant = SplitTool::Face { body: &slant, face: 0 };
+        for (tool, more) in [(&up_to, 240.0 + r * r * half - 10.0 * (r * r - 100.0).sqrt()), (&to_slant, 200.0)] {
+            for opts in [with(ExtendMode::Natural, ExtendLimit::UpTo(tool), true), law(0.0, ExtendLimit::UpTo(tool))] {
+                let out = extend_surface(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &opts).unwrap();
+                assert!(rel(area(&out), was + more) < 1e-6, "{:?}: {} against {}", opts.mode, area(&out), was + more);
+            }
+        }
+    }
+
+    /// Two faces grown at once, each past an edge of its own, up to one round wall (#38955): the lip as
+    /// in the test above, and a panel in the plane y = 0 whose edge at x = 23 is carried back to the
+    /// wall, which is at x = 22 there. The arc runs on 1 past the sheet at both sides. A strip tried 14
+    /// long has the lip's far corner at (24, 0, 0), on the panel, which grows too: the lip came out cut
+    /// off square there. The lip gains 240 and the segment as above, the panel 1 × 32.
+    ///
+    /// The panel is 32 × 32 from x = 23 to 55, 25 × 4 under it, and (60 + 25) / 2 × 4 on the floor.
+    #[test]
+    fn two_faces_grown_at_once_both_reach_a_round_wall() {
+        let side = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let outline = [[0.0, -20.0], [60.0, -20.0], [55.0, -16.0], [55.0, 20.0], [23.0, 20.0], [23.0, -12.0], [30.0, -12.0], [30.0, -16.0]];
+        let sheet = crate::stitch(&[&channel(), &flat_outline(&side, &outline)], 0.0).unwrap();
+        let was = 2200.0 + 1024.0 + 100.0 + 170.0;
+        assert!(rel(area(&sheet), was) < 1e-9, "{} against {was}", area(&sheet));
+        let r: f64 = (100.0 + 3.5 * 3.5) / 7.0;
+        let half = (11.0 / r).det_asin();
+        let arc = Seg2::Arc { center: Vec2::new(25.5 - r, 10.0), radius: r, start: -half, sweep: 2.0 * half };
+        let round = crate::extrude_sheet(&Plane::XY, &[vec![arc]], -13.0, 27.0).unwrap();
+        let up_to = SplitTool::Face { body: &round, face: 0 };
+        let at = [Vec3::new(10.0, 10.0, 0.0), Vec3::new(23.0, 0.0, 17.0)];
+        let out = extend_surface(&sheet, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&up_to), true)).unwrap();
+        let want = was + 240.0 + r * r * (10.0 / r).det_asin() - 10.0 * (r * r - 100.0).sqrt() + 32.0;
+        assert!(rel(area(&out), want) < 1e-6, "{} against {want}", area(&out));
+    }
+
+    /// A lip sewn over a gap of 1e-4 to a channel, y 0…2, reaches a wall 0.8 out: the edge they share
+    /// keeps the channel's curve, off the lip by more than the far edge is told by (1e-5 of the size,
+    /// 6.6, and the length together). It is still the lip's own edge, not a far edge the wall missed.
+    /// 2 (1 + 2 + 4 + 2 + 2 + 0.8) = 23.6.
+    #[test]
+    fn a_lip_sewn_over_a_gap_reaches_its_wall() {
+        let sheet = |z: f64, pts: &[[f64; 2]]| {
+            let chain: Vec<Seg2> = pts.windows(2).map(|w| Seg2::Line { a: Vec2::new(w[0][0], w[0][1]), b: Vec2::new(w[1][0], w[1][1]) }).collect();
+            crate::extrude_sheet(&Plane { origin: Vec3::new(0.0, 2.0, z), x: Vec3::X, y: Vec3::Z }, &[chain], 0.0, 2.0).unwrap()
+        };
+        let lip = sheet(1e-4, &[[0.0, 0.0], [1.0, 0.0]]);
+        let channel = sheet(0.0, &[[0.0, 0.0], [0.0, -2.0], [4.0, -2.0], [4.0, 0.0], [6.0, 0.0]]);
+        let sewn = crate::stitch(&[&lip, &channel], 3e-4).unwrap();
+        assert_eq!((sewn.face_count(), edges(&sewn)), (5, 16));
+        let line = Seg2::Line { a: Vec2::new(1.8, 0.0), b: Vec2::new(1.8, 2.0) };
+        let wall = crate::extrude_sheet(&Plane::XY, &[vec![line]], -0.5, 0.5).unwrap();
+        let up_to = SplitTool::Face { body: &wall, face: 0 };
+        for opts in [with(ExtendMode::Natural, ExtendLimit::UpTo(&up_to), true), law(0.0, ExtendLimit::UpTo(&up_to))] {
+            let out = extend_surface(&sewn, &[Vec3::new(1.0, 1.0, 1e-4)], &opts).unwrap();
+            assert!(rel(area(&out), 23.6) < 1e-6, "{:?}: {}", opts.mode, area(&out));
+        }
+    }
 }

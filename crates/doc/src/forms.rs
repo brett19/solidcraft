@@ -360,7 +360,7 @@ fn convert_once(
     refused: &mut bool,
 ) -> Result<(crate::kernel::Body, ConversionReport, FittedSource)> {
     #[cfg(test)]
-    tests::fit_started();
+    tests::fit_started()?;
     validate_definition(definition)?;
     #[cfg(test)]
     let timing = std::time::Instant::now();
@@ -2293,30 +2293,26 @@ mod tests {
             assert_eq!(fit.note, note);
         }
     }
-    /// A box whose top was sewn on across a gap of 0.04 mm records that gap on its rim, half of it at least wherever the
-    /// sewn edges lie: a Form Surface on the top is refused at 0.01 mm, with both figures, and built at a tolerance the rim
-    /// holds (APP-212).
+    /// A box whose top was sewn on across a gap of 0.04 mm has the sewn edges on its walls, and they record the gap to the
+    /// top: a Form Surface on a wall is refused at 0.01 mm, with both figures, and built at a tolerance the rim holds
+    /// (APP-212). On the top itself, which the edges lie off, none can be started.
     #[test]
     fn a_surface_fit_on_a_rim_looser_than_the_tolerance_is_refused_with_both_figures() {
         use crate::kernel;
         use solidcraft_values::Vec3;
         let body = kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 2.0)).unwrap();
-        let up = |body: &kernel::Body| {
-            (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().z.abs() > 0.99 && p.origin.z > 1.0)).unwrap()
-        };
-        let top = up(&body);
+        let top = (0..body.face_count()).find(|&i| body.planar_face(i).is_some_and(|p| p.normal().z > 0.99)).unwrap();
         let others: Vec<usize> = (0..body.face_count()).filter(|i| *i != top).collect();
         let (cup, lid) = (kernel::remove_faces(&body, &[top]).unwrap(), kernel::remove_faces(&body, &others).unwrap());
         let lid = kernel::transform(&lid, Vec3::Z * 0.04, Vec3::ZERO, Vec3::Z, 0.0).unwrap();
         let sewn = kernel::stitch_at_requested_tolerance(&[&cup, &lid], 0.05).unwrap();
         let loosest = (0..sewn.edge_count()).filter_map(|e| sewn.edge_tolerance(e)).fold(0.0, f64::max);
         assert!(!sewn.is_surface() && loosest > 0.01 && loosest < 0.05, "the rim must record the gap: {loosest}");
-        let top = up(&sewn);
+        let wall = (0..sewn.face_count()).find(|&i| sewn.planar_face(i).is_some_and(|p| p.normal().x.abs() > 0.99 && p.origin.x > 5.0)).unwrap();
         let mut state = crate::ModelState::default();
         state.bodies.push(crate::ModelBody::new("Support".into(), sewn, 1));
-        let (mut profile, mut cage) = Profile::seed(&state.bodies[0], top, [2, 2], 0).unwrap();
+        let (mut profile, cage) = Profile::seed(&state.bodies[0], wall, [2, 2], 0).unwrap();
         profile.partition = false;
-        cage.points[4].z += 1.0;
         let fit = |tolerance: f64| profile.fit(&state, &cage, &Placement::default(), tolerance);
         let refused = fit(0.01).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(refused.contains("not the 0.01 mm asked for. Ask for a tolerance of 0.0"), "{refused}");
@@ -2740,6 +2736,7 @@ mod tests {
                 body: Some(crate::BodyName("Support".into())),
                 heal: false,
                 grow: false,
+                closed_in: false,
             },
             None,
         )
@@ -3324,18 +3321,32 @@ mod tests {
         /// Fits [`convert_once`] made on this thread, and who cancels as the second one starts.
         static FITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static CANCEL_SECOND: std::cell::RefCell<Option<std::sync::Arc<crate::progress::Progress>>> = const { std::cell::RefCell::new(None) };
+        /// The fits, counted from 1, that end refused by the check, whatever the kernel thinks of them.
+        static REFUSED: std::cell::Cell<&'static [usize]> = const { std::cell::Cell::new(&[]) };
     }
-    pub(super) fn fit_started() {
+    pub(super) fn fit_started() -> Result<()> {
         FITS.with(|fits| fits.set(fits.get() + 1));
         if FITS.get() == 2 {
             CANCEL_SECOND.with_borrow(|progress| progress.iter().for_each(|progress| progress.cancel()));
         }
+        if REFUSED.get().contains(&FITS.get()) {
+            return Err(DocError::Invalid(format!("fit {} failed native validation", FITS.get())));
+        }
+        Ok(())
     }
     /// `f`'s result and the fits it made on this thread.
     fn fits<R>(f: impl FnOnce() -> R) -> (R, usize) {
         FITS.set(0);
         let result = f();
         (result, FITS.get())
+    }
+    /// [`fits`], with the check refusing the fits `refused`: which shapes it refuses by itself is
+    /// the kernel's matter, what follows a refusal is not.
+    fn fits_refusing<R>(refused: &'static [usize], f: impl FnOnce() -> R) -> (R, usize) {
+        REFUSED.set(refused);
+        let out = fits(f);
+        REFUSED.set(&[]);
+        out
     }
     /// A flat sheet of `segments` faces with its points at `positions`, thickened with sharp rims.
     fn thick_sheet(segments: [usize; 3], positions: &[[f64; 3]], creased: &[usize], thickness: f64) -> Definition {
@@ -3384,19 +3395,31 @@ mod tests {
     #[test]
     fn a_form_the_check_refuses_is_fitted_once_more_at_a_fifth_of_the_tolerance() {
         let definition = wavy_sheet();
-        let ((body, report, ..), made) = fits(|| convert_with_selection(&definition, 0.05).unwrap());
-        assert_eq!((made, report.tolerance_mm, report.solid), (2, 0.01, true));
-        assert!(report.sampled_deviation_mm <= 0.01, "{report:?}");
-        // 380 x 470 x 8 mm is 1.43e6 mm³ flat; the waves add a few percent.
-        let volume = crate::kernel::measure_mass(&body).unwrap().volume;
-        assert!((1.43e6..1.5e6).contains(&volume), "{volume}");
+        // Refused by the kernel itself or not, the body the user gets passes the check.
+        for (refused, least) in [(&[][..], 1), (&[1], 2)] {
+            let ((body, report, ..), made) = fits_refusing(refused, || convert_with_selection(&definition, 0.05).unwrap());
+            assert!((least..=2).contains(&made) && report.solid, "{refused:?}: {made} fits");
+            assert_eq!(report.tolerance_mm, if made == 2 { 0.01 } else { 0.05 }, "{refused:?}");
+            assert!(report.sampled_deviation_mm <= report.tolerance_mm, "{refused:?}: {report:?}");
+            assert!(crate::kernel::check_kept(&body).is_ok(), "{refused:?}");
+            // 380 x 470 x 8 mm is 1.43e6 mm³ flat; the waves add a few percent.
+            let volume = crate::kernel::measure_mass(&body).unwrap().volume;
+            assert!((1.43e6..1.5e6).contains(&volume), "{refused:?}: {volume}");
+        }
+        let ((body, ..), _) = fits_refusing(&[1], || convert(&definition, 0.05).unwrap());
 
         let mut document = crate::Document::new("Wavy");
         document.add_feature(form_feature(&definition, crate::Operation::NewBody), None).unwrap();
-        let mut model = crate::Model::new();
-        model.evaluate(&crate::Document::from_json(&document.to_json()).unwrap());
-        assert_eq!(model.results[0].error, None);
-        assert!(model.state().bodies[0].body.same_content(&body));
+        for (refused, least) in [(&[][..], 1), (&[1], 2)] {
+            let mut model = crate::Model::new();
+            let ((), made) = fits_refusing(refused, || model.evaluate(&crate::Document::from_json(&document.to_json()).unwrap()));
+            assert_eq!(model.results[0].error, None, "{refused:?}");
+            assert!((least..=2).contains(&made), "{refused:?}: {made} fits");
+            let state = model.state();
+            let saved = &state.bodies[0].body;
+            assert!(crate::kernel::check_kept(saved).is_ok(), "{refused:?}");
+            assert!(refused.is_empty() || saved.same_content(&body));
+        }
     }
 
     /// A box joined with another, and the sheet joined with that other one, which is part of the
@@ -3437,12 +3460,14 @@ mod tests {
     #[test]
     fn a_combined_form_is_fitted_again_only_where_its_result_is_refused() {
         // Two fits are the boxes'. A second fit of the sheet comes after a first one made again.
-        for (x, bodies, sheet_fits) in [(0.0, 1, 1), (1000.0, 2, 3)] {
+        // A kernel whose check takes the sheet's first fit by itself makes no other.
+        for (x, refused, bodies, sheet_fits) in [(0.0, &[][..], 1, &[1][..]), (1000.0, &[], 2, &[1, 3]), (1000.0, &[3, 4], 2, &[3])] {
             let document = sheet_joined_to_a_post(x);
             let mut model = crate::Model::new();
-            let ((), made) = fits(|| model.evaluate(&document));
+            let ((), made) = fits_refusing(refused, || model.evaluate(&document));
             assert!(model.results.iter().all(|result| result.error.is_none()), "{:?}", model.results[3].error);
-            assert_eq!((model.state().bodies.len(), made), (bodies, 2 + sheet_fits), "box at {x}");
+            assert_eq!(model.state().bodies.len(), bodies, "box at {x}");
+            assert!(sheet_fits.contains(&(made - 2)), "box at {x}, {refused:?} refused: {made} fits");
             let note = model.results[3].warning.clone().unwrap_or_default();
             assert_eq!(note.matches("`Body2` is part of `Body1` now").count(), 1, "box at {x}: {note}");
         }
@@ -3485,10 +3510,26 @@ mod tests {
             [139.8927, 24.3004, -0.491],
         ];
         let definition = thick_sheet([2, 2, 1], &positions, &[6, 1], -3.0308);
-        let first = convert_with(&definition, 0.01, StarFit::Independent).unwrap_err().to_string();
-        assert!(first.contains("failed native validation"), "{first}");
-        let (error, made) = fits(|| convert(&definition, 0.01).unwrap_err().to_string());
-        assert_eq!((error, made), (first, 2));
+        let (error, made) = fits_refusing(&[1], || convert(&definition, 0.01).unwrap_err().to_string());
+        assert!(made == 2 && error.contains("fit 1 failed native validation"), "{made}: {error}");
+        let error = convert(&definition, 0.002).unwrap_err();
+        assert!(!check_refused(&error), "the second fit fails for another reason: {error}");
+        // Left to the kernel: its own refusal of the first fit, there or at the feature's end, or a
+        // body that passes the check.
+        match convert_with(&definition, 0.01, StarFit::Independent) {
+            Err(first) => {
+                assert!(check_refused(&first), "{first}");
+                let (error, made) = fits(|| convert(&definition, 0.01).unwrap_err().to_string());
+                assert_eq!((error, made), (first.to_string(), 2));
+            }
+            // A body the check at the feature's end refuses comes back itself, for that check to say why.
+            Ok((body, report, refused)) => {
+                assert!(report.solid && report.sampled_deviation_mm <= 0.01, "{report:?}");
+                assert_eq!(crate::kernel::check_kept(&body).is_err(), refused);
+                let (kept, made) = fits(|| convert(&definition, 0.01).unwrap().1);
+                assert_eq!((kept.tolerance_mm, made), (0.01, if refused { 2 } else { 1 }));
+            }
+        }
     }
 
     #[test]
@@ -3513,9 +3554,11 @@ mod tests {
         let definition = wavy_sheet();
         let progress = std::sync::Arc::new(crate::progress::Progress::default());
         CANCEL_SECOND.set(Some(progress.clone()));
-        let (error, made) = fits(|| crate::progress::watch(progress.clone(), || convert(&definition, 0.05)).unwrap_err());
+        let (error, made) = fits_refusing(&[1], || crate::progress::watch(progress.clone(), || convert(&definition, 0.05)).unwrap_err());
         CANCEL_SECOND.set(None);
         assert!(made == 2 && !check_refused(&error), "{made}: {error}");
+        let (_, made) = fits_refusing(&[1], || crate::progress::watch(progress.clone(), || convert(&definition, 0.05)).unwrap_err());
+        assert_eq!(made, 1, "a refused fit is not followed by another once the work is cancelled");
         let (error, made) = fits(|| crate::progress::watch(progress, || convert(&definition, 0.05)).unwrap_err());
         assert!(made == 1 && !check_refused(&error), "{made}: {error}");
     }

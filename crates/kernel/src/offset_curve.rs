@@ -211,12 +211,19 @@ pub fn offset_on_face_to(
     let mut out = FaceOffset { curves: Vec::new(), deviation: 0.0, clipped: false, edge_at, side: picked };
     for s in sources {
         let offset = |range: [f64; 2]| sheet.offset(&s.curve, range, distance, s.side, tolerance);
+        // scx stops at its most stations and says how far off it still is: such an offset is
+        // refused, as solidcore refuses it, not handed on.
+        let kept =
+            |o: Made| if o.deviation <= tolerance { Ok(o) } else { Err(KernelError::OffsetPastTolerance { deviation: o.deviation, tolerance }) };
         let offsets = match offset(s.range) {
-            Ok(o) => vec![(o, s.range)],
+            Ok(o) => vec![(kept(o)?, s.range)],
             // Some geodesics leave the face's surface: the runs of the source whose geodesics stay.
             Err(GeodesicOffsetError::LeavesSurface) => {
                 out.clipped = true;
-                staying_runs(&s, &sheet, distance)?.into_iter().map(|r| offset(r).map(|o| (o, r)).map_err(refused)).collect::<Result<Vec<_>>>()?
+                staying_runs(&s, &sheet, distance)?
+                    .into_iter()
+                    .map(|r| offset(r).map_err(refused).and_then(kept).map(|o| (o, r)))
+                    .collect::<Result<Vec<_>>>()?
             }
             Err(e) => return Err(refused(e)),
         };
@@ -294,6 +301,15 @@ fn staying_runs(s: &Source, sheet: &OnSurface<'_>, distance: f64) -> Result<Vec<
 /// past the curve's interval).
 pub(crate) fn probe([a, b]: [f64; 2], k: usize) -> f64 {
     if k >= PROBES { b } else { a + (b - a) * k as f64 / PROBES as f64 }
+}
+
+/// The words of [`KernelError::OffsetPastTolerance`] after "invalid input: ": at a corner of the
+/// source the true offset parts, and no smooth curve follows it across.
+pub(crate) fn past_tolerance_words(deviation: f64, tolerance: f64) -> String {
+    let said = if deviation >= 1e-3 { format!("{deviation:.6}") } else { format!("{deviation:.3e}") };
+    format!(
+        "offset curve: the curve strays up to {said} mm from the true offset, past the tolerance of {tolerance} mm; use a larger tolerance or a smaller distance"
+    )
 }
 
 fn refused(e: GeodesicOffsetError) -> KernelError {

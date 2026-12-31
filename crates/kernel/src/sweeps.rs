@@ -252,6 +252,12 @@ pub(crate) fn path_refused(e: &scx_make::MakeError) -> Option<solidcraft_kernel_
                 "the helix in piece {} of the path is too small beside the rest of the path to be swept with it: sweep it on its own",
                 shown(piece)
             )),
+            R::CoilsMeet { piece, pitch, clear_at } => invalid(format!(
+                "the coils of the helix in piece {} of the path would run into each other: it rises {} mm a turn, and a pitch of {} mm keeps them apart. Use a larger pitch or a smaller profile",
+                shown(piece),
+                mm(pitch),
+                mm(clear_at)
+            )),
             R::MeetsItself { first, second } => invalid(format!(
                 "the sweep may run into itself: the path comes back near itself at {}% and {}% of its length. Lead the path farther from itself there, or make the profile smaller",
                 percent(first),

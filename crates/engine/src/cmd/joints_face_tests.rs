@@ -829,10 +829,10 @@ fn an_origin_without_an_end_or_turn_opens_as_before() {
         z: None,
         x: None,
     });
-    assert_eq!(snap, Snap::CircleCenter { pick: Vec3::new(1.0, 2.0, 3.0), face: Some("F1:side".into()), end: None, x: None });
+    assert_eq!(snap, Snap::CircleCenter { pick: Vec3::new(1.0, 2.0, 3.0), face: Some("F1:side".into()), end: None, past_chamfer: false, x: None });
     let back: Value = serde_json::to_value(&snap).unwrap_or_default();
     assert_eq!(back, json!({"type": "circle_center", "pick": [1.0, 2.0, 3.0], "face": "F1:side"}));
-    let turned = Snap::FaceCenter { pick: Vec3::ZERO, face: None, x: Some(XRef::Face { face: "F2:+x".into(), pick: None }) };
+    let turned = Snap::FaceCenter { pick: Vec3::ZERO, face: None, x: Some(XRef::Face { face: "F2:+x".into(), pick: None }), mesh_centre: false };
     let v = serde_json::to_value(&turned).unwrap_or_default();
     assert_eq!(v["x"], json!({"face": "F2:+x"}));
     assert_eq!(serde_json::from_value::<Snap>(v).ok(), Some(turned));
@@ -955,6 +955,168 @@ fn a_joint_saved_by_0_30_1_under_a_countersink_stays_there_in_a_thicker_plate() 
     seats(&mut s, 25.43);
 }
 
+/// `joint-half-disc-centre-0.69.0.sc`, saved by the 0.69.0 release (`solidcraft-cli run --save`): a
+/// half disc of radius 500, `H` = 5 mm thick, and a pin (its bottom's middle at (1501, 1501, 20) of its
+/// component) joined by `Mount` to the centre of the disc's flat top. 0.69.0 took that centre from the
+/// mesh and measured the pin at (0.034279667, 211.771690495); the exact centre is 4 r / (3 pi) =
+/// 212.206590789 from the straight edge. The pin stays where 0.69.0 saved it when the design opens,
+/// is rebuilt, saved and opened again and gets another thickness (0.69.0 measures it there too, at
+/// 3 mm, where today's display mesh has more points on the rim) or offset. With the face picked again
+/// it goes to the exact centre, as a new joint does (#39653).
+#[test]
+fn a_part_at_a_curved_faces_centre_stays_where_0_69_0_saved_it_until_picked_again() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/joint-half-disc-centre-0.69.0.sc");
+    let seated = |s: &Session, want: Vec3, when: &str| {
+        let at = place(s, "Pin", Vec3::new(1501.0, 1501.0, 20.0));
+        assert!(near(at, want), "{when}: {at:?}, not {want:?}");
+    };
+    let saved = |z: f64| Vec3::new(0.034_279_667, 211.771_690_495, z);
+    let exact = |z: f64| Vec3::new(0.0, 2000.0 / (3.0 * std::f64::consts::PI), z);
+    // As a window opens it, the saved model first, and as a script does.
+    for windowed in [true, false] {
+        let mut s = Session::default();
+        if windowed {
+            s.open_stale = Some(Box::new(|_| {}));
+        }
+        run(&mut s, "doc.open", json!({"path": path}));
+        seated(&s, saved(5.0), "opened");
+        s.settle_recheck(true);
+        seated(&s, saved(5.0), "rebuilt");
+        run(&mut s, "joint.solve", json!({}));
+        seated(&s, saved(5.0), "solved");
+
+        let mut s = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        s.refresh();
+        seated(&s, saved(5.0), "saved and opened again");
+        run(&mut s, "parameters.change", json!({"name": "H", "expression": "3 mm"}));
+        seated(&s, saved(3.0), "3 mm thick");
+        run(&mut s, "joint.edit", json!({"joint": "Mount", "offset": 2}));
+        seated(&s, saved(5.0), "2 mm off the face");
+
+        let half = occ(&s, "Half");
+        run(&mut s, "joint.edit", json!({"joint": "Mount", "offset": 0, "a": {"occurrence": half, "face": [0, 250, 3]}}));
+        seated(&s, exact(3.0), "picked again");
+        run(&mut s, "parameters.change", json!({"name": "H", "expression": "5 mm"}));
+        seated(&s, exact(5.0), "picked again, 5 mm thick");
+    }
+}
+
+/// The same file as `solidcraft-cli run --in` opens it ([`Session::opened_container_at`]): this shows
+/// every part at its saved place and solves the joints at the first change after that. There 0.72.0
+/// moved the pin to the exact centre, (0, 212.206591); at 4 mm thick 0.69.0 has it where it was, at
+/// (0.034280, 211.771690) (#39653). (The plate's cut is 6 mm deep: a thicker one is a full disc on top.)
+#[test]
+fn a_part_at_a_curved_faces_centre_stays_there_at_the_first_change_after_run_in() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/joint-half-disc-centre-0.69.0.sc");
+    let bytes = std::fs::read(&path).unwrap();
+    let (mut s, warnings) = Session::opened_container_at(&bytes, path.to_str().unwrap(), Default::default(), true).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let seated = |s: &Session, z: f64, when: &str| {
+        let at = place(s, "Pin", Vec3::new(1501.0, 1501.0, 20.0));
+        assert!(near(at, Vec3::new(0.034_279_667, 211.771_690_495, z)), "{when}: {at:?}");
+    };
+    seated(&s, 5.0, "opened");
+    for (thickness, z) in [("4 mm", 4.0), ("3 mm", 3.0)] {
+        run(&mut s, "parameters.change", json!({"name": "H", "expression": thickness}));
+        seated(&s, z, thickness);
+    }
+}
+
+/// Eleven flat faces with curved edges, each measured by the 0.69.0 release (a joint made there at
+/// the face, `joint.inspect`'s origin of it; the shapes below are its script, a component each). They
+/// lie beside a cylinder, a round, a chamfer, a cone, a ball, an ellipse's and a spline's wall, square to
+/// the axis and at a slant: 0.69.0 cut each round face open along a line, a quarter of an arc's points
+/// start there, and the points beside a tightly curved face are closer. The exact centres are up to
+/// 0.03 mm away.
+#[test]
+fn a_saved_centre_is_0_69_0s_beside_every_kind_of_curved_face() {
+    let half = |s: &mut Session, x: f64| {
+        run(s, "solid.box", json!({"length": 60, "width": 100, "height": 130, "corner": [x - 60.0, -50, -40], "operation": "cut"}));
+    };
+    let disc = |s: &mut Session, x: f64, h: f64| run(s, "solid.cylinder", json!({"radius": 20, "height": h, "base": [x, 0, 0]}));
+    let outline =
+        |s: &mut Session, origin: Value, y: Value| run(s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": [1, 0, 0], "y_dir": y}}));
+    let up = |s: &mut Session, h: f64| {
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"distance": h}));
+    };
+    // The shape, a point on the face and 0.69.0's centre, all from the shape's own place.
+    let cases: [(&str, [f64; 3], [f64; 3]); 11] = [
+        ("tall", [2.5, 0.0, 80.0], [2.525_278_499_822, -0.012_880_326_628, 80.0]),
+        ("ellipse", [0.0, 5.0, 5.0], [0.0, 5.091_455_200_154, 5.0]),
+        ("spline", [30.0, -10.0, 6.0], [30.231_738_907_783, -1.374_101_115_486, 6.0]),
+        ("round", [8.0, 0.0, 8.0], [7.632_191_187_772, -0.002_247_938_481, 8.0]),
+        ("chamfer", [8.0, 0.0, 8.0], [7.627_627_690_604, 0.003_141_831_413, 8.0]),
+        ("corner", [20.0, 15.0, 5.0], [24.519_987_324_995, 14.735_412_979_368, 5.0]),
+        ("ball", [8.0, 0.0, 8.0], [7.753_830_846_754, 0.0, 8.0]),
+        ("bite", [-5.0, 0.0, 6.0], [-1.581_444_917_071, -0.000_320_289_129, 6.0]),
+        ("slant", [1.0, 1.0, 20.5], [0.002_126_882_267, 0.000_702_050_266, 20.001_063_441_134]),
+        ("half slant", [8.0, 1.0, 24.0], [8.472_713_661_157, 0.011_503_622_547, 24.236_356_830_578]),
+        ("cone", [3.0, 0.0, 24.0], [3.384_049_217_251, 0.0, 24.0]),
+    ];
+    for (shape, pick, want) in cases {
+        let mut s = Session::default();
+        let s = &mut s;
+        match shape {
+            "tall" => {
+                run(s, "solid.cylinder", json!({"radius": 6, "height": 80, "base": [0, 0, 0]}));
+                half(s, 0.0);
+            }
+            "ellipse" => {
+                outline(s, json!([0, 0, 0]), json!([0, 1, 0]));
+                run(s, "sketch.ellipse", json!({"center": [0, 0], "major": [30, 0], "minor": [0, 12]}));
+                up(s, 5.0);
+                run(s, "solid.box", json!({"length": 80, "width": 40, "height": 9, "corner": [-40, -40, -2], "operation": "cut"}));
+            }
+            "spline" => {
+                outline(s, json!([0, 0, 0]), json!([0, 1, 0]));
+                run(s, "sketch.spline.control_point", json!({"points": [[0, 0], [5, 30], [25, -5], [45, 40], [60, 0]]}));
+                run(s, "sketch.line", json!({"points": [[60, 0], [60, -20], [0, -20], [0, 0]]}));
+                up(s, 6.0);
+            }
+            "round" | "chamfer" => {
+                disc(s, 0.0, 8.0);
+                let (command, size) = if shape == "round" { ("solid.fillet", "radius") } else { ("solid.chamfer", "distance") };
+                run(s, command, json!({"edges": [[20, 0, 8]], size: 2}));
+                half(s, 0.0);
+            }
+            "corner" => {
+                run(s, "solid.box", json!({"length": 50, "width": 30, "height": 5, "corner": [0, 0, 0]}));
+                run(s, "solid.fillet", json!({"edges": [[50, 30, 2.5]], "radius": 12}));
+            }
+            "ball" => {
+                run(s, "solid.sphere", json!({"radius": 20, "center": [0, 0, 0]}));
+                run(s, "solid.box", json!({"length": 60, "width": 60, "height": 30, "corner": [-30, -30, 8], "operation": "cut"}));
+                half(s, 0.0);
+            }
+            "bite" => {
+                disc(s, 0.0, 6.0);
+                run(s, "solid.cylinder", json!({"radius": 9, "height": 10, "base": [20, 0, -2], "operation": "cut"}));
+            }
+            "slant" | "half slant" => {
+                disc(s, 0.0, 45.0);
+                // All above the plane z = 20 + x / 2, up to z = 40.
+                outline(s, json!([0, 0, 0]), json!([0, 0, 1]));
+                run(s, "sketch.line", json!({"points": [[-40, 0], [40, 40], [-40, 40], [-40, 0]]}));
+                run(s, "sketch.finish", json!({}));
+                run(s, "solid.extrude", json!({"distance": 50, "operation": "cut", "direction": "symmetric"}));
+                if shape == "half slant" {
+                    run(s, "solid.box", json!({"length": 60, "width": 100, "height": 90, "corner": [-60, -50, -5], "operation": "cut"}));
+                }
+            }
+            _ => {
+                run(s, "solid.cone", json!({"radius": 20, "top_radius": 8, "height": 24, "base": [0, 0, 0]}));
+                half(s, 0.0);
+            }
+        }
+        let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+        let origin = solidcraft_doc::joints::JointOrigin::new(0, Snap::FaceCenter { pick: v(pick), face: None, x: None, mesh_centre: true });
+        let m = solidcraft_doc::joints::resolve_origin(&s.doc, &s.model.state(), &origin).unwrap_or_else(|e| panic!("{shape}: {e}"));
+        let at = Vec3::new(m[3][0], m[3][1], m[3][2]);
+        assert!(at.dist(v(want)) < 1e-8, "{shape}: {at:?}, not {want:?}");
+    }
+}
+
 #[test]
 fn origins_on_a_body_placed_by_an_offset_agree_named_or_not() {
     // A plate made at the origin, then placed by an offset (turned a quarter about x, moved):
@@ -978,13 +1140,13 @@ fn origins_on_a_body_placed_by_an_offset_agree_named_or_not() {
         (Vec3::new(m[3][0], m[3][1], m[3][2]), Vec3::new(m[2][0], m[2][1], m[2][2]))
     };
     // The top face's centre: by its name, and by the point alone.
-    let named = resolve(Snap::FaceCenter { pick: top_pick, face: top, x: None });
-    let unnamed = resolve(Snap::FaceCenter { pick: top_pick, face: None, x: None });
+    let named = resolve(Snap::FaceCenter { pick: top_pick, face: top, x: None, mesh_centre: false });
+    let unnamed = resolve(Snap::FaceCenter { pick: top_pick, face: None, x: None, mesh_centre: false });
     assert!(near(named.0, unnamed.0) && near(named.1, unnamed.1), "{named:?} {unnamed:?}");
     assert!(near(named.1, up) && (named.0 - at(Vec3::new(0.0, 0.0, 5.0))).dot(up).abs() < 1e-6, "{named:?}");
     // The hole's top end (the pick nearer it): by the wall's name, and by the point alone.
-    let named = resolve(Snap::CircleCenter { pick: wall_pick, face: wall, end: None, x: None });
-    let unnamed = resolve(Snap::CircleCenter { pick: wall_pick, face: None, end: None, x: None });
+    let named = resolve(Snap::CircleCenter { pick: wall_pick, face: wall, end: None, past_chamfer: false, x: None });
+    let unnamed = resolve(Snap::CircleCenter { pick: wall_pick, face: None, end: None, past_chamfer: false, x: None });
     assert!(near(named.0, unnamed.0) && near(named.1, unnamed.1), "{named:?} {unnamed:?}");
     assert!(near(named.0, at(Vec3::new(20.0, 20.0, 5.0))) && near(named.1, up), "{named:?}");
 }
@@ -1031,7 +1193,7 @@ fn a_face_centre_stays_put_when_a_hole_in_its_face_moves_or_goes() {
     let top = face_name(&mut s, "Plate", pick);
     run(&mut s, "joint.origin", json!({"name": "Top", "face": top}));
     let by_point = |s: &Session| {
-        let o = solidcraft_doc::joints::JointOrigin::new(occ(s, "Plate"), Snap::FaceCenter { pick, face: None, x: None });
+        let o = solidcraft_doc::joints::JointOrigin::new(occ(s, "Plate"), Snap::FaceCenter { pick, face: None, x: None, mesh_centre: false });
         let m = solidcraft_doc::joints::resolve_origin(&s.doc, &s.model.state(), &o).ok()?;
         Some((Vec3::new(m[3][0], m[3][1], m[3][2]), Vec3::new(m[2][0], m[2][1], m[2][2])))
     };
@@ -1544,7 +1706,10 @@ fn joint_create_and_edit_face_on_cylinder_hole_resolves_axis_on_identity_and_rot
     assert!(near(vec(&info["joints"][0]["a"]["frame"]["z"]), Vec3::Z), "{info}");
 
     // 5. Legacy saved `Snap::FaceCenter` naming a cylinder resolves to the cylinder axis, not the distant plane.
-    let legacy = solidcraft_doc::joints::JointOrigin::new(plate1, Snap::FaceCenter { pick: local_pick, face: Some(hole_wall.clone()), x: None });
+    let legacy = solidcraft_doc::joints::JointOrigin::new(
+        plate1,
+        Snap::FaceCenter { pick: local_pick, face: Some(hole_wall.clone()), x: None, mesh_centre: false },
+    );
     let m = solidcraft_doc::joints::resolve_origin(&s.doc, &s.model.state(), &legacy).unwrap();
     let legacy_origin = Vec3::new(m[3][0], m[3][1], m[3][2]);
     let legacy_z = Vec3::new(m[2][0], m[2][1], m[2][2]);
@@ -2307,7 +2472,7 @@ fn torus_joint_origin_tilted_partial_offset_and_redefine() {
     }
 
     // Legacy `Snap::FaceCenter` naming a torus face also resolves to its centre and axis.
-    let legacy = solidcraft_doc::joints::JointOrigin::new(0, Snap::FaceCenter { pick, face: Some(face_name), x: None });
+    let legacy = solidcraft_doc::joints::JointOrigin::new(0, Snap::FaceCenter { pick, face: Some(face_name), x: None, mesh_centre: false });
     let m = solidcraft_doc::joints::resolve_origin(&s.doc, &s.model.state(), &legacy).unwrap();
     assert!(near(Vec3::new(m[3][0], m[3][1], m[3][2]), Vec3::new(25.0, -10.0, 5.0)));
     assert!(near(Vec3::new(m[2][0], m[2][1], m[2][2]), Vec3::Z));

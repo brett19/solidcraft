@@ -20,6 +20,8 @@ pub use scx_forms::pipe as form_pipe;
 pub use scx_forms::subdivision as form_subdivision;
 /// View queries for the forms workspace (scx-forms `view_queries`).
 pub use scx_forms::view_queries as forms_view_queries;
+/// Edit by Curve: a chain of cage points carried by a curve through handles (main's; scx has none).
+pub mod chain_curve;
 /// The Forms fits that hold boundary tangents (the shared tangent plane at a star point).
 pub mod form_fit;
 /// A Form sheet's controls offset so that its limit surface is (main's #40710; scx has none).

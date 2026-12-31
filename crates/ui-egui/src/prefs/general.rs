@@ -395,8 +395,8 @@ fn saved_model_compression_row(app: &mut SolveApp, ui: &mut egui::Ui, labels: f3
     });
 }
 
-/// The kernel the designs are built on (`Prefs::kernel`): solidcore, or another kernel this build
-/// has (`solidcraft_kernel::held_kernel::offered`). Shown only in a build with more than one, so
+/// The kernel the designs are built on (`Prefs::kernel`): scx, or another kernel this build has
+/// (`solidcraft_kernel::held_kernel::offered`). Shown only in a build with more than one, so
 /// the builds we ship show no row. Choosing one switches the kernel and rebuilds the open designs ([`super::apply_kernel`]).
 fn kernel_section(app: &mut SolveApp, ui: &mut egui::Ui, labels: f32) {
     let offered = solidcraft_engine::kernel::held_kernel::offered();
@@ -409,13 +409,13 @@ fn kernel_section(app: &mut SolveApp, ui: &mut egui::Ui, labels: f32) {
             ui_kit::row(ui, tr!(app, "prefs.kernel_build_on"), |ui| {
                 ui_kit::settings_control_width(ui, t.space_24 * 11.0 + t.space_16, |ui| {
                     let chosen = super::kernel_shown(&app.preferences.kernel, &offered);
-                    let choice = ui_kit::dropdown_menu(ui, "pref_kernel", chosen.unwrap_or(solidcraft_engine::kernel::api::route::SOLIDCORE), |ui| {
+                    let choice = ui_kit::dropdown_menu(ui, "pref_kernel", chosen.unwrap_or(solidcraft_engine::kernel::scx::NAME), |ui| {
                         for name in std::iter::once(None).chain(offered.iter().copied().map(Some)) {
-                            let label = name.unwrap_or(solidcraft_engine::kernel::api::route::SOLIDCORE);
+                            let label = name.unwrap_or(solidcraft_engine::kernel::scx::NAME);
                             let response = ui_kit::list_picker(ui, label, label, chosen == name);
                             crate::scenario::publish_rect(&format!("prefs:kernel_{label}"), response.rect);
                             if response.clicked() {
-                                app.preferences.kernel = name.unwrap_or(solidcraft_engine::kernel::api::route::SOLIDCORE).to_owned();
+                                app.preferences.kernel = name.unwrap_or(solidcraft_engine::kernel::scx::NAME).to_owned();
                                 ui.close();
                             }
                         }

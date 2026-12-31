@@ -284,3 +284,35 @@ pub(crate) fn failing_sample_steps() -> Vec<(&'static str, Value)> {
         ("parameters.change", json!({"name": "groove_round", "expression": "4 mm"})),
     ]
 }
+
+/// `model`'s body, held by a backend that cannot make its display triangles.
+pub(crate) fn untessellatable_body(name: &str, model: &solidcraft_engine::doc::ModelBody) -> solidcraft_engine::doc::ModelBody {
+    use solidcraft_engine::kernel::{Body, api};
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct Broken(Body);
+    impl api::HeldBody for Broken {
+        fn backend(&self) -> api::BackendId {
+            api::BackendId("test")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn to_neutral(&self) -> Option<Result<api::NeutralBody, api::BackendError>> {
+            self.0.held_body()?.to_neutral()
+        }
+        fn bounds(&self) -> Option<[[f64; 3]; 2]> {
+            self.0.held_body()?.bounds()
+        }
+        fn is_sheet(&self) -> Option<bool> {
+            self.0.held_body()?.is_sheet()
+        }
+        fn tessellate(&self, _: f64, _: Option<f64>) -> Option<Result<api::HeldMesh, api::BackendError>> {
+            Some(Err(api::BackendError::Failed("missing boss boundary".into())))
+        }
+    }
+
+    let broken = Body::held(Arc::new(Broken(model.body.clone())));
+    solidcraft_engine::doc::ModelBody::new(name.into(), broken, 2)
+}

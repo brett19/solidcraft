@@ -1013,6 +1013,67 @@ pub fn cone_face(b: &Body, face: usize) -> Option<(CylinderFace, f64)> {
     (radius.is_finite() && radius > 1e-9).then_some((CylinderFace { axis_point: apex, axis, radius, start, end, internal: !convex }, half_angle))
 }
 
+/// The flat face around a hole ([`flat_hole_support`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatHoleSupport {
+    /// The flat face's index.
+    pub face: usize,
+    /// A point on its circular rim.
+    pub point: Vec3,
+    /// The rim's centre.
+    pub centre: Vec3,
+    /// The direction out of the material.
+    pub outward: Vec3,
+    /// The rim's radius.
+    pub radius: f64,
+    /// Whether the walk crossed any cone.
+    pub widened: bool,
+}
+
+/// The flat face a screw head or a washer sits on at a hole: from the whole rim of the wall `wall`
+/// nearest `near`, out over the internal cones that widen it, to a flat face square to their axis
+/// (main's walk, `solidcore_kernel::query::circle_edge::flat_support`). With no cone it is the face
+/// at the wall's own rim. `None` for an interrupted rim, a cone that narrows, and a face that is not
+/// flat or leans. Each cone's rim is wider than the one before it and no face is met twice, so the
+/// walk ends.
+pub fn flat_hole_support(b: &Body, wall: usize, near: Vec3) -> Option<FlatHoleSupport> {
+    let tolerance = b.tolerance().max(1e-6);
+    let topology = b.topology();
+    let rims = |face: usize| -> Vec<(usize, crate::EdgeCircle)> {
+        let circle = |edge| crate::surface_kind::edge_circle(b, edge).filter(|c| c.start.dist(c.end) <= tolerance).map(|c| (edge, c));
+        crate::surface_kind::face_edge_indices(b, face).into_iter().filter_map(circle).collect()
+    };
+    let mut rim = rims(wall).into_iter().min_by(|(_, a), (_, c)| a.center.dist(near).total_cmp(&c.center.dist(near)))?;
+    let mut axis: Option<Vec3> = None;
+    let mut visited = vec![wall];
+    loop {
+        let from = *visited.last()?;
+        let next = topology.edge_faces(rim.0).into_iter().find(|&f| f != from).filter(|f| !visited.contains(f))?;
+        visited.push(next);
+        if let Some((cone, _)) = cone_face(b, next).filter(|(c, _)| c.internal) {
+            let wide = rims(next).into_iter().max_by(|(_, a), (_, c)| a.radius.total_cmp(&c.radius))?;
+            if !(wide.1.radius.is_finite() && wide.1.radius > rim.1.radius + tolerance) {
+                return None;
+            }
+            (rim, axis) = (wide, Some(*cone.axis));
+            continue;
+        }
+        let crate::FaceSurface::Plane { normal, .. } = crate::face_surface(b, next)? else { return None };
+        if axis.is_some_and(|axis| normal.dist(axis) > 1e-6) {
+            return None;
+        }
+        let circle = rim.1;
+        return Some(FlatHoleSupport {
+            face: next,
+            point: circle.start,
+            centre: circle.center,
+            outward: *normal,
+            radius: circle.radius,
+            widened: axis.is_some(),
+        });
+    }
+}
+
 impl CylinderFace {
     /// How far `p` is from the face: off its cylinder, and past its ends along the axis.
     pub fn off(&self, p: Vec3) -> f64 {
@@ -1235,6 +1296,59 @@ fn cylinder_extent(b: &Body, face: usize, axis: UnitVec3, ap: Vec3, r: f64, inte
         Err(_) => return None,
     };
     (lo.is_finite() && hi.is_finite()).then_some(CylinderFace { axis_point: ap, axis, radius: r, start: lo, end: hi, internal })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod hole_support_tests {
+    use super::flat_hole_support;
+    use crate::{Body, BoolOp, FaceSurface, boolean, box_solid, chamfer, cylinder, face_surface};
+    use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
+
+    /// A 40 × 40 × 10 block with an 8 mm hole through it about (`x`, 20).
+    fn drilled(x: f64) -> Body {
+        let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 10.0)).unwrap();
+        let drill = cylinder(Vec3::new(x, 20.0, -5.0), Vec3::Z, 4.0, 20.0).unwrap();
+        boolean(&block, &drill, BoolOp::Cut).unwrap().unwrap()
+    }
+
+    fn wall(body: &Body) -> usize {
+        (0..body.face_count()).find(|&f| matches!(face_surface(body, f), Some(FaceSurface::Cylinder { .. }))).unwrap()
+    }
+
+    /// Each face's surface, and its edges with the faces along them and their circles.
+    fn faces_of(body: &Body) -> String {
+        let edges = |f: usize| -> Vec<_> {
+            let of = crate::surface_kind::face_edge_indices(body, f).into_iter();
+            of.map(|e| (e, body.topology().edge_faces(e), crate::surface_kind::edge_circle(body, e))).collect()
+        };
+        (0..body.face_count()).map(|f| format!("\n{f}: {:?}, cone {:?}, {:?}", face_surface(body, f), super::cone_face(body, f), edges(f))).collect()
+    }
+
+    /// The hole chamfered 3 mm by 45° at the top: a screw head sits on the top face, on the
+    /// chamfer's rim of radius 4 + 3; from below, on the bottom face at the hole's own rim.
+    #[test]
+    fn a_hole_is_carried_by_the_flat_face_past_its_countersink() {
+        let body = chamfer(&drilled(20.0), &[Vec3::new(24.0, 20.0, 10.0)], 3.0).unwrap();
+        for (z, radius, widened) in [(10.0, 7.0, true), (0.0, 4.0, false)] {
+            let centre = Vec3::new(20.0, 20.0, z);
+            let on =
+                flat_hole_support(&body, wall(&body), centre).unwrap_or_else(|| panic!("nothing carries a head at z = {z}: {}", faces_of(&body)));
+            let out = if widened { Vec3::Z } else { -Vec3::Z };
+            assert!((on.radius - radius).abs() < 1e-9 && on.centre.dist(centre) < 1e-9, "{on:?}");
+            assert!(on.outward.dist(out) < 1e-9 && on.widened == widened, "{on:?}");
+            assert!((on.point.dist(centre) - radius).abs() < 1e-9, "{on:?}");
+            assert!(matches!(face_surface(&body, on.face), Some(FaceSurface::Plane { .. })), "{on:?}");
+        }
+    }
+
+    /// The hole runs out of the block's side: its rim is no whole circle, so nothing carries a head.
+    #[test]
+    fn a_hole_cut_by_the_blocks_side_has_no_support() {
+        let body = drilled(1.0);
+        assert_eq!(flat_hole_support(&body, wall(&body), Vec3::new(1.0, 20.0, 10.0)), None);
+    }
 }
 
 #[cfg(test)]

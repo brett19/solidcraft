@@ -1342,10 +1342,15 @@ fn loft_sections(sections: &[(Plane, Loop2)], joins: LoftJoins) -> Result<Vec<sc
     Ok(out)
 }
 
-/// The loft's connectors and ends as scx takes them, the sections in the order given.
-pub(crate) fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
+/// The rules of the loft through `sections`, its ends' among them.
+fn loft_rules(shape: &LoftShape, sections: &[(Plane, Loop2)]) -> scx_make::loft::LoftRules {
+    shape.rules_through(&sections.iter().map(|(_, l)| l.segs.as_slice()).collect::<Vec<_>>())
+}
+
+/// The connectors and ends of the loft through `sections` as scx takes them, in the order given.
+pub(crate) fn loft_how(shape: &LoftShape, sections: &[(Plane, Loop2)]) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-    let mut how = loft_shape::loft_by(shape.angle_rule).with_connectors(connectors);
+    let mut how = loft_shape::loft_by(shape.angle_rule).with_rules(loft_rules(shape, sections)).with_connectors(connectors);
     if let Some([a, b]) = shape.ends(false)? {
         how = how.with_ends(a, b);
     } else if !shape.leaves_default() {
@@ -1388,8 +1393,8 @@ fn loft_sections_ok(sections: &[(Plane, Loop2)]) -> Result<()> {
     Ok(())
 }
 
-/// scx's rail fit. scx warps along three or more rails one way only, square to them, for new and
-/// saved lofts alike (#36339, decision 115), so the saved lofts' leaning warp is the same fit.
+/// scx's rail fit. The saved lofts' leaning warp is the same fit with a rule of its own
+/// ([`loft_shape::rules_along`]).
 const fn rail_fit(fit: RailFit) -> scx_make::RailFit {
     match fit {
         RailFit::Scale | RailFit::LeaningWarp => scx_make::RailFit::Scale,
@@ -1410,9 +1415,11 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
         }
     }
     let given = loft_sections(sections, joins)?;
-    let how = loft_how(shape)?;
+    let how = loft_how(shape, sections)?.with_rules(loft_shape::rules_along(loft_rules(shape, sections), fit));
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
+    let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
+    crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
     let fit = rail_fit(fit);
     let made = crate::scx::with_cx(|cx| {
         if rails.is_empty() && joins.is_none() {
@@ -1423,7 +1430,6 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
         } else if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
-            let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
             let tolerance = loft_shape::rail_tolerance(cx, size)?;
             scx_make::loft::loft_rails(&given, &how, &rails, fit, tolerance, cx)
         }
@@ -1471,6 +1477,7 @@ pub fn loft_sections_to_point(
     let end = scx_num::vector3d::Point3::new(apex.x, apex.y, apex.z);
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, Some(plane))).collect::<Result<Vec<_>>>()?;
+    let rules = loft_shape::rules_along(loft_shape::rules_of(false, false), fit);
     let fit = rail_fit(fit);
     let made = crate::scx::with_cx(|cx| {
         if rails.is_empty() {
@@ -1478,7 +1485,7 @@ pub fn loft_sections_to_point(
         }
         let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
         let tolerance = loft_shape::rail_tolerance(cx, size)?;
-        scx_make::loft::loft_rails_to_point(&given, end, &rails, fit, tolerance, cx)
+        scx_make::loft::loft_rails_to_point_by(&given, end, &rails, fit, tolerance, rules, cx)
     })
     .map_err(|e| match &e {
         scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(scx_make::loft::LoftRefusal::ApexNotAhead)) => {
@@ -1503,7 +1510,7 @@ pub fn loft_sections_to_point(
 pub(crate) fn loft_end_frames(sections: &[(Plane, Loop2)], joins: &[bool], shape: &LoftShape) -> Result<[crate::LoftEndFrame; 2]> {
     loft_sections_ok(sections)?;
     let given = loft_sections(sections, Some(joins))?;
-    let how = loft_how(shape)?;
+    let how = loft_how(shape, sections)?;
     let middle = scx_make::loft::SectionPoint { segment: 0, fraction: 0.5 };
     let frames =
         crate::scx::with_cx(|cx| scx_make::loft::loft_end_frames(&given, &how, [middle; 2], cx)).map_err(|e| loft_error(e, sections.len()))?;
@@ -1588,7 +1595,7 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
             })
             .collect::<Result<Vec<_>>>()?;
         // The matching alone: sections with holes take no end angle.
-        let how = loft_shape::loft_by(shape.angle_rule);
+        let how = loft_shape::loft_by(shape.angle_rule).with_rules(shape.rules());
         let matched =
             crate::scx::with_cx(|cx| scx_make::loft::matched_sections(&scx_sections, &how, &[], cx)).map_err(|e| loft_error(e, sections.len()))?;
         if matched.len() != sections.len() {
@@ -1602,7 +1609,8 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
         }
     }
     let degree = (sections.len() - 1).min(3);
-    let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops(&loops, degree, cx)).map_err(|e| loft_error(e, sections.len()))?;
+    let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops_by(&loops, degree, shape.rules(), cx))
+        .map_err(|e| loft_error(e, sections.len()))?;
     crate::validation::loft_warnings(&made.warnings());
     // Each wall from the profile segments of the matched segments it covers.
     let mut roles: crate::surfaces::Roles = std::collections::HashMap::new();
@@ -1631,7 +1639,7 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
 
 /// A matched section's segments as SolidCraft's, one each: matching cuts lines, arcs, cubics and
 /// conics into their own kinds, so an ellipse arc (several conics) is not met.
-fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
+pub(crate) fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
     m.segments
         .iter()
         .map(|s| match s.to_loose().as_slice() {
@@ -1642,7 +1650,7 @@ fn matched_segs(m: &scx_make::loft::MatchedSection) -> Result<Vec<Seg2>> {
 }
 
 /// The plane of a frame scx's loft reads a section in.
-fn frame_plane(f: &scx_num::frame::Frame) -> Result<Plane> {
+pub(crate) fn frame_plane(f: &scx_num::frame::Frame) -> Result<Plane> {
     let v = |u: scx_num::vector3d::Vec3| Vec3::from(u.to_array());
     Plane::new(Vec3::from(f.origin().to_array()), v(f.x().into()), v(f.y().into()))
         .ok_or_else(|| KernelError::Failed("loft: a matched section's frame is not a plane".into()))

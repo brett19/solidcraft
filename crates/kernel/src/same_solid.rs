@@ -1000,7 +1000,8 @@ fn turned(b: &Brep, f: FaceId) -> bool {
 /// `curve`'s image over `over` on a spline surface or a round, whose normal scx reads only through one
 /// (`tangent_between`), where it is proved within `reach` of the curve all along: the one `stored`, where
 /// the face has the edge, else its projection. `None` on a surface with a normal of its own, and where it is
-/// not proved.
+/// not proved. A straight line for an image ([`stretch_image`]) is not enough here: with one a saved round was
+/// said to run on smoothly where the rebuilt one has an edge, though it has a crease of its own a hair beside it.
 fn seen_on(run: &Run<'_>, curve: &Curve, surface: &Surface, stored: Option<Curve2>, over: Extent1d, reach: Length) -> Option<Curve2> {
     if !matches!(surface, Surface::Nurbs(_) | Surface::Procedural(_)) {
         return None;

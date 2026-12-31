@@ -3148,9 +3148,9 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         Kind::Surface(k) => {
             enter |= crate::dialogs_surface::rows(host, k, &mut d.inputs, &mut d.active, &mut d.mode_drafts);
             // Extend's Distance drops a kept plane or face (one the dialog couldn't pick), so
-            // going back to To Object needs a new pick, and a stored Each Other; the null clears
-            // it from the feature.
-            if matches!(k, crate::dialogs_surface::Surf::Extend { to_object: false, each_other: false, .. })
+            // going back to To Object needs a new pick, and a stored Each Other or Back to Bounds;
+            // the null clears it from the feature.
+            if matches!(k, crate::dialogs_surface::Surf::Extend { to_object: false, each_other: false, bounds: false, .. })
                 && d.extra.get("up_to").is_some_and(crate::dialogs_surface::extend_dropped_by_distance)
             {
                 d.extra.insert("up_to".into(), Value::Null);
@@ -3160,6 +3160,10 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             }
             if d.legacy_closed_sheet {
                 keep_as_surface_row(host, &mut d.extra);
+            }
+            // Last, so no row moves when Extend's Options show.
+            if let Kind::Surface(k) = &mut d.kind {
+                crate::dialogs_surface::extend_options(app, host, k, &d.inputs);
             }
         }
         Kind::Sheet(k) => enter |= crate::dialogs_sheet::rows(app, host, k, &mut d.inputs, &d.extra),
@@ -5726,7 +5730,7 @@ mod tests {
         for kernel in [
             "body `Body1`: refused: the fillet cannot be built on the faces beside its edge: the edge is a knife edge: no first \
              station can be seeded (trace_knife_edge)",
-            "unported (adapter ScxRefuses): scx refuses the fillet (trace_roll_on): a chain of ask 0: the rail along the edge \
+            "unported (refused by scx): scx refuses the fillet (trace_roll_on): a chain of ask 0: the rail along the edge \
              crosses the boundary edge and rolls on onto the face: the roll-on piece is not built",
         ] {
             assert_eq!(crate::dialogs::fillet_plain_error(kernel, false), failed, "{kernel}");

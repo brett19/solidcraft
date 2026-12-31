@@ -115,7 +115,14 @@ pub(super) fn available_cores() -> usize {
 
 /// Exact [`EvalKey::reads`] cache key for a non-empty [`FeatureKind::Import`] feature whose model
 /// before it gives `depth` ([`depth_digest`]: not 0 past the naming depth limit).
-fn import_reads_key(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, shared_ctx: u64, digests: &ImportDigests, depth: u64) -> u64 {
+pub(super) fn import_reads_key(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    shared_ctx: u64,
+    digests: &ImportDigests,
+    depth: u64,
+) -> u64 {
     let local = fingerprint(doc, 0, f, vals, false, digests) ^ depth;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     "import-reads".hash(&mut h);
@@ -200,7 +207,7 @@ pub(super) fn prefetch_imports(
         last.get(&id).and_then(|j| j.checked_sub(1)).and_then(|j| prev_results.get(j)).map_or(0, |r| depth_digest(&r.state))
     };
     let mut jobs: Vec<ImportJob> = Vec::new();
-    let mut by_digest: HashMap<(u8, u64, usize), Vec<usize>> = HashMap::new();
+    let mut by_digest: HashMap<(Option<kernel::StepReadAs>, u64, usize), Vec<usize>> = HashMap::new();
     let cache_guard = cache.lock().ok();
     for (i, f) in doc.features.iter().enumerate().take(limit) {
         if f.suppressed || subset_imports.contains(&f.id) {
@@ -241,15 +248,12 @@ pub(super) fn prefetch_imports(
         let (bucket_key, payload) = match records {
             Some(r) => {
                 let d = import_digests.records_digest(f.id, r).unwrap_or(0);
-                ((1u8, d, r.bodies.len()), ImportPayload::Records { records: r.clone(), digest: d })
+                ((None, d, r.bodies.len()), ImportPayload::Records { records: r.clone(), digest: d })
             }
             None => {
                 let d = import_digests.get(f.id, step).unwrap_or(0);
                 let read_as = f.step_read_as();
-                let tag = 2 * u8::from(read_as.closed_surface_models)
-                    + 4 * u8::from(read_as.main_shapes_only)
-                    + 8 * u8::from(read_as.construction_left_out);
-                ((tag, d, step.len()), ImportPayload::Step { step: step.clone(), digest: d, read_as, saved: components })
+                ((Some(read_as), d, step.len()), ImportPayload::Step { step: step.clone(), digest: d, read_as, saved: components })
             }
         };
         let existing = by_digest.get(&bucket_key).and_then(|indices| indices.iter().copied().find(|&idx| jobs[idx].payload.same(&payload)));

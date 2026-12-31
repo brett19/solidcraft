@@ -545,6 +545,11 @@ struct Writer {
     /// map includes earlier features too; writing those points per state grows quadratically.
     named_faces: Vec<Json>,
     named_face_index: HashMap<(u64, Vec<[u64; 3]>), usize>,
+    /// The bodies a feature made or changed, each distinct value once. A state's map includes
+    /// earlier features too; writing it with every state grew with the square of the features
+    /// (88 % of a 5,484-feature design's records, past the manifest's limit, #43320).
+    feature_bodies: Vec<Json>,
+    feature_body_index: HashMap<u64, HashMap<Vec<String>, usize>>,
     /// Whether a feature Mirror or Pattern reads an in-place Move's record: only then do the
     /// states keep `moved`, which grows with the Moves times the states after them (#32379).
     keep_moved: bool,
@@ -569,6 +574,36 @@ impl Writer {
         }
         // A map has no order. Reordering features can put their ids in reverse timeline order;
         // sorting by table position keeps the growing set as runs even in that case.
+        indices.sort_unstable();
+        runs(&indices)
+    }
+
+    /// The places of `st`'s `feature_bodies` entries among the written ones. An entry that
+    /// `b.feature == fid` already implies is left out: only modifying features (Combine, Shell,
+    /// Fillet, Move) and features whose bodies were consumed later need one.
+    fn feature_bodies(&mut self, st: &ModelState) -> Vec<[usize; 2]> {
+        let mut made: HashMap<u64, Vec<&str>> = HashMap::new();
+        for b in st.bodies.iter().filter(|b| !b.envelope) {
+            made.entry(b.feature).or_default().push(&b.name);
+        }
+        let mut indices = Vec::new();
+        for (&feature, names) in &st.feature_bodies {
+            if names.iter().map(String::as_str).eq(made.get(&feature).into_iter().flatten().copied()) {
+                continue;
+            }
+            let written = self.feature_body_index.entry(feature).or_default();
+            let at = match written.get(names) {
+                Some(at) => *at,
+                None => {
+                    let at = self.feature_bodies.len();
+                    self.feature_bodies.push(json!([feature, names]));
+                    written.insert(names.clone(), at);
+                    at
+                }
+            };
+            indices.push(at);
+        }
+        // As the face points: sorted by place, so the growing set stays a few runs.
         indices.sort_unstable();
         runs(&indices)
     }
@@ -908,18 +943,9 @@ impl Writer {
         if !st.blend_ends.is_empty() {
             r["blend_ends"] = serde_json::to_value(&st.blend_ends).ok()?;
         }
-        let extra_feature_bodies: BTreeMap<u64, &Vec<String>> = st
-            .feature_bodies
-            .iter()
-            .filter(|(fid, names)| {
-                let mut created = st.bodies.iter().filter(|b| b.feature == **fid && !b.envelope).map(|b| b.name.as_str());
-                let same = names.iter().all(|n| created.next() == Some(n.as_str())) && created.next().is_none();
-                !same
-            })
-            .map(|(fid, names)| (*fid, names))
-            .collect();
-        if !extra_feature_bodies.is_empty() {
-            r["feature_bodies"] = serde_json::to_value(&extra_feature_bodies).ok()?;
+        let feature_bodies = self.feature_bodies(st);
+        if !feature_bodies.is_empty() {
+            r["feature_bodies"] = json!(feature_bodies);
         }
         if !st.pattern_body_layouts.is_empty() {
             r["pattern_body_layouts"] = serde_json::to_value(&st.pattern_body_layouts).ok()?;
@@ -1184,6 +1210,7 @@ impl Model {
                 ("rounds", Json::Array(w.rounds)),
                 ("sketch_key_sets", Json::Array(w.sketch_key_sets)),
                 ("named_faces", Json::Array(w.named_faces)),
+                ("feature_bodies", Json::Array(w.feature_bodies)),
             ]);
             // Evaluated with the tolerance heal off: recorded only then, so the models saved
             // with it on (the default) are as before.
@@ -1311,7 +1338,8 @@ impl SavedModel {
     /// build may make otherwise: one whose tag of kernel families and their numbers
     /// (`kernel::result_versions`) is not this build's, or that has no tag, or a sketch whose tag
     /// names no sketch solve (saved before sketches were numbered), or a Midsurface of a design
-    /// saved before its pairs' order said the facing (`Document::midsurface_facing_unsaid`): that
+    /// saved before its pairs' order said the facing (`Document::midsurface_facing_unsaid`), or a
+    /// Boundary Surface that doesn't save its side: that
     /// rule is this app's, so the kernel's numbers do not tell. That feature and every one
     /// after it lose their states, so [`Model::adopt`] evaluates them again as it does those a
     /// file left out; the features before keep that build's results, whose fingerprints must
@@ -1329,9 +1357,11 @@ impl SavedModel {
                 let feature = doc.features.get(i);
                 let faced_otherwise =
                     doc.midsurface_facing_unsaid && feature.is_some_and(|f| matches!(f.kind, FeatureKind::SurfaceMidsurface { .. }));
+                // One whose step doesn't say its side either: only an evaluation tells the one built.
+                let side_unsaid = feature.is_some_and(|f| matches!(crate::network_side_of(&f.kind), Some(None)));
                 // So is the rule for a Chamfer that doesn't say its first sides (behaviour decision 288).
                 let sided_otherwise = feature.is_some_and(|f| crate::first_sides::has_sides(&f.kind) && f.first_sides.is_empty());
-                faced_otherwise || sided_otherwise || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
+                faced_otherwise || side_unsaid || sided_otherwise || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
             })
             .unwrap_or(features.len());
         if first == 0 {
@@ -1560,6 +1590,20 @@ impl SavedModel {
             face_weight.push(face_weight.last().copied().unwrap_or(0).saturating_add(1).saturating_add(points.len()));
             face_points.push((feature, points));
         }
+        // The bodies features made or changed. A model saved by 0.68 to 0.76 has no such list: its
+        // states hold the entries themselves.
+        let mut feature_bodies: Vec<(u64, Vec<String>)> = Vec::new();
+        let mut feature_body_weight = vec![0usize];
+        if records.get("feature_bodies").is_some() {
+            for r in list("feature_bodies")? {
+                let (feature, names): (u64, Vec<String>) = decode(r).map_err(|_| bad("saved model: feature bodies"))?;
+                // What each entry costs to clone: itself, its names and their text.
+                let text = names.iter().fold(0usize, |n, name| n.saturating_add(name.len())) / 64;
+                let weight = names.len().saturating_add(text).saturating_add(1);
+                feature_body_weight.push(feature_body_weight.last().copied().unwrap_or(0).saturating_add(weight));
+                feature_bodies.push((feature, names));
+            }
+        }
         // The sketch-key sets, each the changes from an earlier one (`base`): a short record can
         // stand for a large set, so what they hold counts towards MAX_HELD as they are built.
         let mut key_sets: Vec<BTreeMap<u64, u64>> = Vec::new();
@@ -1622,7 +1666,16 @@ impl SavedModel {
             }
             // These are cloned deeply into every state: count a marking's text and a face
             // entry's points, so short runs of large records cannot exhaust memory.
-            for (key, weights, len) in [("threads", &thread_weight, threads.len()), ("named_faces", &face_weight, face_points.len())] {
+            let shared = [
+                ("threads", &thread_weight, threads.len()),
+                ("named_faces", &face_weight, face_points.len()),
+                ("feature_bodies", &feature_body_weight, feature_bodies.len()),
+            ];
+            for (key, weights, len) in shared {
+                // A state that needs no feature bodies names none; 0.68 to 0.76 wrote them in the state.
+                if key == "feature_bodies" && s.get(key).is_none_or(Json::is_object) {
+                    continue;
+                }
                 for run in s.get(key).and_then(Json::as_array).ok_or_else(|| bad("saved model: state"))? {
                     let first = index(run.get(0), len)?;
                     let count = run.get(1).and_then(Json::as_u64).and_then(|n| usize::try_from(n).ok()).ok_or_else(|| bad("saved model: run"))?;
@@ -1761,8 +1814,19 @@ impl SavedModel {
                 sketch_keys,
                 blend_edges: decode(field("blend_edges")?).map_err(invalid)?,
                 feature_bodies: match s.get("feature_bodies") {
-                    Some(v) => serde_json::from_value(v.clone()).map_err(invalid)?,
                     None => BTreeMap::new(),
+                    // Saved by 0.68 to 0.76: the entries themselves.
+                    Some(v @ Json::Object(_)) => decode(v).map_err(invalid)?,
+                    Some(_) => {
+                        let mut map = BTreeMap::new();
+                        for i in ids("feature_bodies", feature_bodies.len())? {
+                            let (feature, names) = feature_bodies.get(i).ok_or_else(|| bad("saved model: feature bodies"))?;
+                            if map.insert(*feature, names.clone()).is_some() {
+                                return Err(bad("saved model: duplicate feature bodies"));
+                            }
+                        }
+                        map
+                    }
                 },
                 fitted: decode(field("fitted")?).map_err(invalid)?,
                 tapered: decode(field("tapered")?).map_err(invalid)?,
@@ -1770,6 +1834,8 @@ impl SavedModel {
                     Some(v) => decode(v).map_err(invalid)?,
                     None => BTreeMap::new(),
                 },
+                // The feature itself saves the side; only an evaluation gives the one it built.
+                network_sides: BTreeMap::new(),
                 // Older saved models have none. A design whose feature copies read them is not
                 // adopted without the `move_records` mark; any other reads none, and a copier
                 // added later changes its Moves' fingerprints, so they are evaluated again.
@@ -2179,8 +2245,11 @@ impl SavedModel {
         let threads = list("threads").cloned().unwrap_or_default();
         let key_sets = list("sketch_key_sets").cloned().unwrap_or_default();
         let named_faces = list("named_faces")?.clone();
-        let mut used =
-            [&surface_sheets, &threads, &key_sets, &named_faces].iter().flat_map(|l| bytes(l.as_slice())).fold(0usize, |t, b| t.saturating_add(b));
+        let feature_bodies = list("feature_bodies").cloned().unwrap_or_default();
+        let mut used = [&surface_sheets, &threads, &key_sets, &named_faces, &feature_bodies]
+            .iter()
+            .flat_map(|l| bytes(l.as_slice()))
+            .fold(0usize, |t, b| t.saturating_add(b));
         // Of those, what the bodies take.
         let mut bodies_used = 0usize;
         // Per model body: whether it, or a body its rounds were made on, cannot be stored.
@@ -2321,6 +2390,9 @@ impl SavedModel {
         if let (Some(_), Some(out)) = (self.records.get("surface_sheets"), records.as_object_mut()) {
             out.insert("surface_sheets".into(), Json::Array(surface_sheets));
         }
+        if let (Some(_), Some(out)) = (self.records.get("feature_bodies"), records.as_object_mut()) {
+            out.insert("feature_bodies".into(), Json::Array(feature_bodies));
+        }
         // The check mode the results were evaluated under, as the model records it (a model
         // that records none stays without one: adopting it is refused either way).
         if let (Some(validation), Some(out)) = (self.records.get("validation"), records.as_object_mut()) {
@@ -2358,6 +2430,11 @@ impl SavedModel {
         }
         if self.is_unchecked() {
             records["unchecked"] = json!(true);
+        }
+        for partial in ["partial", "not_stored"] {
+            if let Some(said) = self.records.get(partial) {
+                records[partial] = said.clone();
+            }
         }
         let kept: Vec<usize> = (0..self.bodies.len()).filter(|i| kernel_used.get(*i) == Some(&true)).collect();
         let bodies = kept.iter().filter_map(|i| self.bodies.get(*i).cloned()).collect();
@@ -3684,7 +3761,11 @@ mod tests {
         .unwrap();
         // The round's middle: its axis runs along x at y = 2, z = 18.
         let on_round = Vec3::new(10.0, 2.0 - std::f64::consts::SQRT_2, 18.0 + std::f64::consts::SQRT_2);
-        doc.add_feature(FeatureKind::DeleteFace { faces: vec![crate::FacePick(on_round)], body: None, heal: true, grow: false }, None).unwrap();
+        doc.add_feature(
+            FeatureKind::DeleteFace { faces: vec![crate::FacePick(on_round)], body: None, heal: true, grow: false, closed_in: false },
+            None,
+        )
+        .unwrap();
         let mut model = Model::new();
         model.evaluate(&doc);
         assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results);
@@ -3890,7 +3971,13 @@ mod tests {
         block(&mut opened, ["20", "20", "20"]);
         opened
             .add_feature(
-                FeatureKind::DeleteFace { faces: vec![crate::FacePick(Vec3::new(10.0, 10.0, 20.0))], body: None, heal: false, grow: false },
+                FeatureKind::DeleteFace {
+                    faces: vec![crate::FacePick(Vec3::new(10.0, 10.0, 20.0))],
+                    body: None,
+                    heal: false,
+                    grow: false,
+                    closed_in: false,
+                },
                 None,
             )
             .unwrap();

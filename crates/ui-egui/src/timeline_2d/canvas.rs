@@ -637,7 +637,13 @@ pub fn paint_timeline_2d(app: &mut SolveApp, ui: &mut Ui, floating: bool) {
                         let resp = if state.drag.is_none() {
                             let res = app.session.model.result(fid);
                             let inactive = (!is_active).then(|| col_idx.saturating_sub(marker_visual_col) + 1);
-                            resp.on_hover_text(chip_tooltip(&f.name, f.kind.type_name(), res, is_suppressed, inactive))
+                            resp.on_hover_text(chip_tooltip(
+                                &f.name,
+                                &crate::timeline::type_label(f.kind.default_name_kind()),
+                                res,
+                                is_suppressed,
+                                inactive,
+                            ))
                         } else {
                             resp
                         };

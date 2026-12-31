@@ -372,6 +372,7 @@ crates/geom/src/fill_iso.rs:QuadCapPiece seeded 2026-12-18 (c13)
 crates/geom/src/fill_iso.rs:SpokeEnd seeded 2026-12-18 (c13)
 crates/geom/src/fill_iso.rs:corner_agreement seeded 2026-12-18 (c13)
 crates/geom/src/fill_iso.rs:iso_fill seeded 2026-12-18 (c13)
+crates/geom/src/fill_iso.rs:iso_fill_until scx has no equivalent: PF11642 (main's patch past its loop, cad-geom fill_iso.rs, with ad0b97bd24)
 crates/geom/src/fill_iso.rs:quad_cap seeded 2026-12-18 (c13)
 crates/geom/src/fill_iso.rs:quad_cap_support seeded 2026-12-18 (c13)
 crates/geom/src/fill_iso.rs:turn seeded 2026-12-18 (c13)
@@ -724,6 +725,7 @@ crates/geom/src/spline_space.rs:Space::with_breaks seeded 2026-12-18 (c13)
 crates/geom/src/spline_space.rs:embed seeded 2026-12-18 (c13)
 crates/geom/src/spline_space.rs:embedding scx has no equivalent: PF7491
 crates/geom/src/stderr.rs:note seeded 2026-12-18 (c13)
+crates/geom/src/step_text.rs:complex_measures scx has no equivalent: PF11642 (main's units given as complex STEP instances, cad-geom step_text.rs, with ad0b97bd24; it reads text, so app-only fits too)
 crates/geom/src/step_text.rs:file_name_timestamp seeded 2026-12-18 (c13)
 crates/geom/src/step_text.rs:normalize_header_timestamps seeded 2026-12-18 (c13)
 crates/geom/src/surface_jet.rs:SurfaceJet seeded 2026-12-18 (c13)
@@ -1118,6 +1120,7 @@ crates/math/src/frame.rs:ZFrameRefused scx has no equivalent: PF6092
 crates/math/src/frame.rs:frame scx has no equivalent: PF10918
 crates/math/src/frame.rs:tilt_turns scx has no equivalent: PF7808
 crates/math/src/frame.rs:z_frame scx has no equivalent: PF6092
+crates/math/src/heavier_glyph.rs:heavier_glyph scx has no equivalent: PF11642 (main's heavier drawing text, cad-geom heavier_glyph.rs, with ad0b97bd24)
 crates/math/src/interval.rs:Interval seeded 2026-12-18 (c13)
 crates/math/src/interval.rs:Interval::CENTERED seeded 2026-12-18 (c13)
 crates/math/src/interval.rs:Interval::UNIT seeded 2026-12-18 (c13)
@@ -1249,6 +1252,8 @@ crates/math/src/path.rs:DashPhase seeded 2026-12-18 (c13)
 crates/math/src/path.rs:DashPhase::advance seeded 2026-12-18 (c13)
 crates/math/src/path.rs:DashPhase::end seeded 2026-12-18 (c13)
 crates/math/src/path.rs:DashPhase::reset seeded 2026-12-18 (c13)
+crates/math/src/path_trim.rs:path_end_ray scx has no equivalent: PF11642 (main's open path cut at its ends, cad-geom path_trim.rs, with ad0b97bd24)
+crates/math/src/path_trim.rs:trim_open_path scx has no equivalent: PF11642 (main's open path cut at its ends, cad-geom path_trim.rs, with ad0b97bd24)
 crates/math/src/placed_copy.rs:PLACED_COPY_NORMAL_TOLERANCE seeded 2026-12-18 (c13)
 crates/math/src/placed_copy.rs:PLACED_COPY_TOLERANCE seeded 2026-12-18 (c13)
 crates/math/src/placed_copy.rs:mesh_is_placed_copy seeded 2026-12-18 (c13)
@@ -1330,6 +1335,11 @@ crates/math/src/profile.rs:bezier seeded 2026-12-18 (c13)
 crates/math/src/profile.rs:binom seeded 2026-12-18 (c13)
 crates/math/src/profile.rs:coordinates seeded 2026-12-18 (c13)
 crates/math/src/profile.rs:regions_apart seeded 2026-12-18 (c13)
+crates/math/src/rails_pass.rs:between_places scx has no equivalent: PF12938 (scx #3659, refuses such rails itself)
+crates/math/src/rails_pass.rs:crossing_near scx has no equivalent: PF12938 (scx #3659, refuses such rails itself)
+crates/math/src/rails_pass.rs:guided_place scx has no equivalent: PF12938 (scx #3659, refuses such rails itself)
+crates/math/src/rails_pass.rs:guided_points_meet scx has no equivalent: PF12938 (scx #3659, refuses such rails itself)
+crates/math/src/rails_pass.rs:polylines_apart scx has no equivalent: PF12938 (scx #3659, refuses such rails itself)
 crates/math/src/rigid.rs:Rigid2 seeded 2026-12-18 (c13)
 crates/math/src/rigid.rs:Rigid2::IDENTITY seeded 2026-12-18 (c13)
 crates/math/src/rigid.rs:Rigid2::along_unit seeded 2026-12-18 (c13)
@@ -1372,6 +1382,22 @@ crates/math/src/runs_along.rs:runs_along scx has no equivalent: PF10581
 crates/math/src/runs_along.rs:share_a_stretch scx has no equivalent: PF10581
 crates/math/src/runs_along.rs:sides_beside scx has no equivalent: PF10581
 crates/math/src/runs_along.rs:stays_near scx has no equivalent: PF10581
+crates/math/src/shadow_strips.rs:Halt scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Part scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Patch scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Poll scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Poll::new scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Poll::tick scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Poll::used scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Shade scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Shaded scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Shades scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Shape scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:Tolerances scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:faces_away scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:outline_area scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:outline_offset scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
+crates/math/src/shadow_strips.rs:shade scx has no equivalent: PF11642 (main's shadow strips of the reference planes, cad-geom shadow_strips.rs, with ad0b97bd24)
 crates/math/src/sheet_crossing.rs:bend_end_overruns app-only, no scx row: #36749 is app-only (scx ruling, 2026-12-26): how far a hem runs past a bend
 crates/math/src/sheet_tear.rs:bend_end_alongside app-only, no scx row: #37042 is app-only (scx ruling, 2026-12-26): where a Tear corner's rip meets a bend
 crates/math/src/sheet_tear.rs:plane_along_at app-only, no scx row: #37042 is app-only (scx ruling, 2026-12-26): where a Tear corner's rip meets a bend
@@ -1443,7 +1469,9 @@ crates/math/src/sketch.rs:slid_along seeded 2026-12-18 (c13)
 crates/math/src/sketch.rs:turns_in_within scx has no equivalent: PF7808
 crates/math/src/sketch.rs:width_across seeded 2026-12-18 (c13)
 crates/math/src/sketch.rs:with_corner scx has no equivalent: PF10643
+crates/math/src/space_section.rs:arc_hull scx has no equivalent: PF11642 (main's hulls of a section's curves in space, cad-geom space_section.rs, with ad0b97bd24)
 crates/math/src/space_section.rs:points_on_one_line app-only, no scx row: #33026 is app-only (scx ruling, 2026-12-26): a 3D sketch curve known only as points
+crates/math/src/space_section.rs:segment_hull scx has no equivalent: PF11642 (main's hulls of a section's curves in space, cad-geom space_section.rs, with ad0b97bd24)
 crates/math/src/split_curve.rs:ArcPiece scx has no equivalent: PF7808
 crates/math/src/split_curve.rs:JoinedArcs scx has no equivalent: PF7808
 crates/math/src/split_curve.rs:PIECE_END scx has no equivalent: PF7808
@@ -1465,6 +1493,7 @@ crates/math/src/stepped_lines.rs:Stretch app-only, no scx row: #38654 is app-onl
 crates/math/src/stepped_lines.rs:ahead app-only, no scx row: #38654 is app-only (scx ruling, 2026-12-26): how Midsurface parts the lines of a stepped wall
 crates/math/src/stepped_lines.rs:cut_in_the_way app-only, no scx row: #38654 is app-only (scx ruling, 2026-12-26): how Midsurface parts the lines of a stepped wall
 crates/math/src/stepped_lines.rs:cut_strips app-only, no scx row: #38654 is app-only (scx ruling, 2026-12-26): how Midsurface parts the lines of a stepped wall
+crates/math/src/stepped_lines.rs:hulls_along_one_line scx has no equivalent: PF11642 (main's stepped lines, cad-geom stepped_lines.rs, with ad0b97bd24)
 crates/math/src/stepped_lines.rs:line_changes app-only, no scx row: #38654 is app-only (scx ruling, 2026-12-26): how Midsurface parts the lines of a stepped wall
 crates/math/src/stepped_lines.rs:nearest_on_line app-only, no scx row: #38654 is app-only (scx ruling, 2026-12-26): how Midsurface parts the lines of a stepped wall
 crates/math/src/stepped_lines.rs:offset_from_line app-only, no scx row: #38654 is app-only (scx ruling, 2026-12-26): how Midsurface parts the lines of a stepped wall

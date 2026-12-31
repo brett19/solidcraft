@@ -615,7 +615,7 @@ pub(crate) fn realign_imports(doc: &mut solidcraft_doc::Document) -> Vec<std::sy
         }
         // Deduplicate identical STEP or records payloads so shared imports decode once across worker threads.
         let mut unique: Vec<RealignPayload> = Vec::new();
-        let mut by_key: HashMap<(u8, u64, usize), Vec<usize>> = HashMap::new();
+        let mut by_key: HashMap<(Option<solidcraft_kernel::StepReadAs>, u64, usize), Vec<usize>> = HashMap::new();
         let mut target_job: Vec<usize> = Vec::with_capacity(targets.len());
         for &idx in &targets {
             let FeatureKind::Import { step, records, components, .. } = &doc.features[idx].kind else { continue };
@@ -623,27 +623,18 @@ pub(crate) fn realign_imports(doc: &mut solidcraft_doc::Document) -> Vec<std::sy
             let (key, payload) = match records {
                 Some(r) => {
                     let (hash, len) = solidcraft_doc::kernel::records_digest(r).map_or((0, 0), |d| (d.hash, d.bytes));
-                    ((1u8, hash, len), RealignPayload::Records(r.clone()))
+                    ((None, hash, len), RealignPayload::Records(r.clone()))
                 }
                 None => {
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     step.hash(&mut h);
-                    (
-                        (
-                            2 * u8::from(read_as.closed_surface_models)
-                                + 4 * u8::from(read_as.main_shapes_only)
-                                + 8 * u8::from(read_as.construction_left_out),
-                            h.finish(),
-                            step.len(),
-                        ),
-                        RealignPayload::Step(step.clone(), read_as, components),
-                    )
+                    ((Some(read_as), h.finish(), step.len()), RealignPayload::Step(step.clone(), read_as, components))
                 }
             };
             let found = by_key.get(&key).and_then(|jobs| {
                 jobs.iter().copied().find(|&j| match (&unique[j], &payload) {
-                    (RealignPayload::Step(a, ca, ta), RealignPayload::Step(b, cb, tb)) => {
-                        ca == cb && (std::sync::Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref()) && ta == tb
+                    (RealignPayload::Step(a, ma, ta), RealignPayload::Step(b, mb, tb)) => {
+                        ma == mb && (std::sync::Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref()) && ta == tb
                     }
                     (RealignPayload::Records(a), RealignPayload::Records(b)) => a == b,
                     _ => false,
@@ -1199,6 +1190,7 @@ pub(crate) fn add_design_in(s: &mut Session, design: &solidcraft_io::NativeDesig
         .chain(s.doc.body_components.keys().cloned())
         .chain(s.doc.body_offsets.keys().cloned())
         .collect();
+    let left_out = s.doc_mut().ids_for_left_out_sources(&source.features, false)?;
     let mut made = Vec::new();
     for f in &source.features {
         let mut kind = f.kind.clone();
@@ -1253,6 +1245,7 @@ pub(crate) fn add_design_in(s: &mut Session, design: &solidcraft_io::NativeDesig
             nf.suppressed = f.suppressed;
             nf.edge_refs = edge_refs;
             nf.edge_names = edge_names;
+            nf.copy_places = f.copy_places_with(&sketches, &left_out);
         }
         let new_name = s.doc.feature(id).map(|x| x.name.clone()).unwrap_or_default();
         sketches.insert(f.id, id);

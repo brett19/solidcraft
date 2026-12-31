@@ -219,7 +219,7 @@ fn a_footed_taper_matches_solidcore() {
     assert_eq!(signature(&ours), signature(&theirs));
 }
 
-/// Whole circles seamed at different angles keep their sketch seams on scx (gap 6): a ring
+/// Whole circles seamed at different angles keep their sketch seams on scx: a ring
 /// whose outer circle is seamed at a quarter turn and its hole at none.
 #[test]
 fn circles_keep_their_seams() {
@@ -237,7 +237,7 @@ fn circles_keep_their_seams() {
     assert_eq!(signature(&ours), signature(&theirs));
 }
 
-/// Profile pieces scx now reads (gap 4): a parabola (a conic of weight 1), a hyperbola (above
+/// Profile pieces scx now reads: a parabola (a conic of weight 1), a hyperbola (above
 /// 1) and a Bézier of degree 5, each extruded as solidcore extrudes it.
 #[test]
 fn conics_and_high_beziers_extrude() {
@@ -272,8 +272,8 @@ fn conics_and_high_beziers_extrude() {
     }
 }
 
-/// One wall over a run of pieces of one curve (gap 5, `extrude_joined`/`revolve_joined`) and a
-/// revolve that keeps an arc per wall or joins arcs of one circle (gap 7, `revolve_joined` /
+/// One wall over a run of pieces of one curve (`extrude_joined`/`revolve_joined`) and a
+/// revolve that keeps an arc per wall or joins arcs of one circle (`revolve_joined` /
 /// `revolve_arcs_joined`).
 #[test]
 fn runs_join_as_solidcore_joins_them() {

@@ -606,7 +606,7 @@ fn loft_walls(roles: &mut Roles, walls: &[FaceId], sources: &[Vec<Vec<usize>>], 
 
 pub(crate) fn loft_regions(k: &ScxKernel, sections: &[(Plane, Region2)]) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if sections.iter().any(|(_, r)| !r.holes.is_empty()) {
-        return Some(Err(unported(Gap::LoftHoles, "a loft through sections with holes: scx_make::loft::loft_capped_loops")));
+        return Some(Err(unported(Gap::LoftHoles, "a loft through sections with holes")));
     }
     let loops: Vec<(Plane, Loop2)> = sections.iter().map(|(p, r)| (*p, r.outer.clone())).collect();
     loft(k, &loops, &[], solidcraft_kernel_api::RailFit::Scale)
@@ -646,8 +646,16 @@ pub(crate) fn loft_to_point(
                     .map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
             } else {
                 let tolerance = rail_tolerance(cx, &[(plane, section)]).map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?;
-                scx_make::loft::loft_rails_to_point(core::slice::from_ref(&s), p3(apex), &rails, rail_fit(fit), tolerance, cx)
-                    .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
+                scx_make::loft::loft_rails_to_point_by(
+                    core::slice::from_ref(&s),
+                    p3(apex),
+                    &rails,
+                    rail_fit(fit),
+                    tolerance,
+                    crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit),
+                    cx,
+                )
+                .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
             };
             crate::validation::loft_warnings(&made.warnings());
             let mut roles = Roles::default();
@@ -694,14 +702,17 @@ pub(crate) fn loft(
             Some((first, _)) => loft_rails(rails, first)?,
             None => Vec::new(),
         };
+        // Free ends: no angle for the rule to hold.
+        let rules = crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit);
+        let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd).with_rules(rules);
+        let size = crate::loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
+        crate::loft_rails_pass::refuse(&made_sections, &how, &rails, fit, crate::loft_shape::rails_together(size))?;
         with_cx(|cx| {
             let made = if rails.is_empty() {
                 // The sections carry no joins here: each matched piece skinned at its own
                 // parameter, as solidcore's plain skin (`smlib_sweeps::loft`) builds it.
                 scx_make::loft::loft_piecewise(&made_sections, cx).map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
             } else {
-                // Free ends: no angle for the rule to hold.
-                let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd);
                 let given: Vec<(&Plane, &Loop2)> = sections.iter().map(|(p, l)| (p, l)).collect();
                 let tolerance = rail_tolerance(cx, &given).map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?;
                 scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx)

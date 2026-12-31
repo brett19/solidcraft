@@ -72,7 +72,7 @@ pub(crate) const EVALUATION_CRATES: &[&str] = &[
 ];
 /// The other files the saved model depends on, relative to the workspace root.
 pub(crate) const EVALUATION_FILES: &[&str] =
-    &["apps/solidcraft-cli/evaluation_source.rs", "crates/io/src/design/native_cache.rs", ".cargo/config.toml"];
+    &["apps/solidcraft-cli/evaluation_source.rs", "crates/io/src/design/native_cache.rs", "crates/io/src/design/repeats.rs", ".cargo/config.toml"];
 /// The crates outside `crates/` that the modelling crates are built from (points, planes and the
 /// like), relative to the workspace root. scx is not one: its own epoch stands for it.
 pub(crate) const EVALUATION_OUTSIDE: &[&str] = &["solidcore/crates/cad-values"];

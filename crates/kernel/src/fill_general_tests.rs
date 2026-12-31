@@ -519,11 +519,11 @@ fn a_loop_across_two_surfaces_follows_edges_that_moved_within_the_picks_reach() 
         assert!((area - 100.0).abs() < 1e-9, "the square's area: {area}");
     };
     let moved = [Vec3::new(5.0, 0.3, 5.0), Vec3::new(9.7, 5.0, 5.0), Vec3::new(5.0, 9.7, 5.0), Vec3::new(0.3, 5.0, 5.0)];
-    square(&patch_edges_across(&[&first, &second], &moved, &spec).unwrap());
+    square(&patch_edges_across(&[&first, &second], &moved, &spec).unwrap().0);
     // The same loop asked of the other wall first, and picked on the edges themselves.
-    square(&patch_edges_across(&[&second, &first], &moved, &spec).unwrap());
+    square(&patch_edges_across(&[&second, &first], &moved, &spec).unwrap().0);
     let on = [Vec3::new(5.0, 0.0, 5.0), Vec3::new(10.0, 5.0, 5.0), Vec3::new(5.0, 10.0, 5.0), Vec3::new(0.0, 5.0, 5.0)];
-    square(&patch_edges_across(&[&first, &second], &on, &spec).unwrap());
+    square(&patch_edges_across(&[&first, &second], &on, &spec).unwrap().0);
     // Past the reach of both walls: no edge there.
     let far = [Vec3::new(5.0, 1.0, 5.0), moved[1], moved[2], moved[3]];
     let e = patch_edges_across(&[&first, &second], &far, &spec).unwrap_err();
@@ -547,7 +547,7 @@ fn a_loop_across_two_surfaces_keeps_each_edges_own_continuity() {
     let (back, front) = (wall(0.0), wall(PI));
     let rim = [Vec3::new(0.0, 10.0, 10.0), Vec3::new(0.0, -10.0, 10.0)];
     let own = |g: [Continuity; 2]| PatchSpec { edges: rim.iter().copied().zip(g).collect(), ..PatchSpec::default() };
-    let patch = |bodies: [&Body; 2], spec: &PatchSpec| patch_edges_across(&bodies, &rim, spec).unwrap();
+    let patch = |bodies: [&Body; 2], spec: &PatchSpec| patch_edges_across(&bodies, &rim, spec).unwrap().0;
     // The largest angle (degrees) between the patch's normal and the wall's along the edge on the
     // side `y` of the axis, clear of the edge's ends.
     let off_the_wall = |lid: &Body, y: f64| {
