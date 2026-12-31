@@ -251,7 +251,8 @@ fn a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it() {
         json!({"faces": faces.iter().map(|f| f.0).collect::<Vec<_>>(), "info": info})
     };
     let mut doc = design(vec![ball()]);
-    doc.add_feature(kind(json!({"type": "delete_face", "body": "Plate", "faces": [[0, 0, 0]], "face_names": ["w"], "grow": true})), None).unwrap();
+    doc.add_feature(kind(json!({"type": "delete_face", "body": "Plate", "faces": [[0, 0, 0]], "grow": true})), None).unwrap();
+    doc.features.last_mut().unwrap().face_names = vec!["w".into()];
     let mut file = saved(&doc, By::Release);
     file["format_pending"].as_array_mut().unwrap().retain(|n| n != "delete-face-closed-in");
     let large = with_large_sketches(&file);
