@@ -354,6 +354,10 @@ fn a_cylinder_top_is_rolled_about_its_top_line() {
 /// seventh face, where the part has 5717.173 (0.73.0, and `main` of 26 December 2026). Now the move is
 /// refused and the block stays as it was. Moved the other way, which gives the same part turned
 /// round, the seam is not in the way and the corner is the cylinder's.
+///
+/// Test change: here the first move builds too, with the corner on the cylinder. The block is square and
+/// the cylinder runs along its diagonal, so the moves (4, -4) and (-4, 4) give one part and its half
+/// turn: the volume is the same 5717.172838130, and both have six faces.
 #[test]
 fn a_round_top_moved_past_its_seam_does_not_lose_a_corner() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
@@ -361,7 +365,7 @@ fn a_round_top_moved_past_its_seam_does_not_lose_a_corner() {
         let faces = run(s, "model.faces", json!({"body": "B"}));
         faces.as_array().or_else(|| faces["faces"].as_array()).unwrap().len()
     };
-    for (x, y, want) in [(1.0, -1.0, Some(5_969.505_849_594)), (4.0, -4.0, None), (-4.0, 4.0, Some(5_717.172_838_130))] {
+    for (x, y, want) in [(1.0, -1.0, Some(5_969.505_849_594)), (4.0, -4.0, Some(5_717.172_838_130)), (-4.0, 4.0, Some(5_717.172_838_130))] {
         let mut s = block_under_a_cylinder(16.0, 16.0, 18.0, [half, half, 0.0]);
         let before = volume(&mut s);
         let moved = s.execute("solid.transform_face", &json!({"body": "B", "face": [0, 0, 24], "translate": [x, y, 0]}));

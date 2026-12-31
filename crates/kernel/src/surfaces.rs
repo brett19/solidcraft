@@ -1833,7 +1833,7 @@ fn faces_cut(body: &Body, faces: &[usize], tool: &crate::splitface::SplitTool, s
 /// history is over `bodies`.
 pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
     let _ = tol;
-    stitch_using(bodies, None)
+    stitch_using(bodies, None, false)
 }
 
 /// Sew for the explicit Sew command at its requested gap (main #30637): open edges and ends of
@@ -1842,7 +1842,7 @@ pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
 /// finite and above 0 sews at the resolution, as [`stitch`]). A gap wider than [`WIDEST_GAP`]
 /// is refused ([`within_widest_gap`]). The result's history is over `bodies`.
 pub fn stitch_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Result<Body> {
-    stitch_using(bodies, Some(tol))
+    stitch_using(bodies, Some(tol), false)
 }
 
 /// [`stitch`] for sheets that are to face one way (main's #41608): a sheet that meets the others
@@ -1861,10 +1861,11 @@ pub fn stitch_sheets_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Resul
 /// surface (main's #34787): where its shells close it holds nothing, as [`as_surface`] makes a
 /// solid, so [`Body::is_surface`] says a surface and its volume is 0. A later stitch of it makes
 /// the solid. Its faces, edges and history are the stitch's. `one_way` asks for its sheets to face one
-/// way ([`stitch_sheets`]), which scx's stitch does whether asked or not.
+/// way ([`stitch_sheets`]), which scx's stitch does whether asked or not. Closed shells that run through
+/// each other, which are no solids, are kept as the sheets they are.
 pub fn stitch_as_surface(bodies: &[&Body], tol: f64, requested: bool, one_way: bool) -> Result<Body> {
     let _ = one_way;
-    holding_nothing(if requested { stitch_at_requested_tolerance(bodies, tol)? } else { stitch(bodies, tol)? }, bodies)
+    holding_nothing(stitch_using(bodies, requested.then_some(tol), true)?, bodies)
 }
 
 /// [`stitch`], the result's faces numbered by the `rank` of the body each came from (one rank a
@@ -1895,16 +1896,23 @@ pub fn stitch_order(bodies: &[&Body], tol: f64) -> Result<Option<Vec<usize>>> {
     Ok(sewn.history().and_then(|h| h.faces.iter().map(body_of).collect()))
 }
 
-/// [`stitch`], or [`stitch_at_requested_tolerance`] within `gap`.
-fn stitch_using(bodies: &[&Body], gap: Option<f64>) -> Result<Body> {
+/// [`stitch`], or [`stitch_at_requested_tolerance`] within `gap`. With `crossing`, closed shells that run
+/// through each other are left as sheets, not refused.
+fn stitch_using(bodies: &[&Body], gap: Option<f64>, crossing: bool) -> Result<Body> {
     if bodies.is_empty() {
         return Err(invalid("nothing to stitch"));
     }
     let breps = bodies.iter().map(|b| b.require_brep("stitch").and_then(|()| b.scx())).collect::<Result<Vec<_>>>()?;
-    let s = with_cx(|cx| match gap {
-        Some(gap) => scx_stitch::stitch_within(&breps, scx_num::units::Length::from_mm(gap), scx_stitch::Want::Closed, cx),
-        None => scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx),
-    });
+    let sew = |want| {
+        with_cx(|cx| match gap {
+            Some(gap) => scx_stitch::stitch_within(&breps, scx_num::units::Length::from_mm(gap), want, cx),
+            None => scx_stitch::stitch(&breps, want, cx),
+        })
+    };
+    let mut s = sew(scx_stitch::Want::Closed);
+    if crossing && let Err(scx_stitch::StitchError::Refused(scx_stitch::StitchRefusal::NotSolid { why: scx_stitch::SolidFault::Crossing, .. })) = &s {
+        s = sew(scx_stitch::Want::Sheets);
+    }
     #[cfg(test)]
     {
         let labels: Vec<String> = (0..breps.len()).map(|i| format!("sheet{i}")).collect();

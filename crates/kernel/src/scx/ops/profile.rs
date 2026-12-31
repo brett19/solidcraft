@@ -451,7 +451,11 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         }
         let held = hold(body, &roles)?;
         crate::validation::ended_short(&warnings);
-        crate::scx::warned::say("extrusion", None, &warnings, |k| matches!(k, scx_brep::op::WarningKind::EndedShort { .. }));
+        // Of a taper `FaceUsedUp` says that its walls meet just at the end asked for: it ends where it
+        // was asked to, and nothing is said.
+        crate::scx::warned::say("extrusion", None, &warnings, |k| {
+            matches!(k, scx_brep::op::WarningKind::EndedShort { .. } | scx_brep::op::WarningKind::FaceUsedUp { .. })
+        });
         Ok(held)
     })())
 }

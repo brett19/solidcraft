@@ -256,8 +256,8 @@ pub enum SheetsFace {
 /// curves is closer (`FIT_TOLERANCE`, 1e-4).
 const APART: f64 = 1e-2;
 
-/// Most places compared.
-const PLACES: usize = 64;
+/// Places compared in each direction of the surface.
+const PLACES: usize = 8;
 
 /// Whether the one-face sheets `was` and `now`, two builds of one surface, face the same way:
 /// said only where they lie together and face one way against each other all over.
@@ -265,11 +265,11 @@ pub fn sheets_face(was: &Body, now: &Body) -> Result<SheetsFace> {
     if !was.is_surface() || !now.is_surface() || was.face_count() != 1 || now.face_count() != 1 {
         return Ok(SheetsFace::Unclear);
     }
-    let mesh = was.mesh(&crate::MeshTolerance::chord(coarse(was.size())))?;
-    let step = mesh.triangles.len().div_ceil(PLACES).max(1);
+    let (surface, [[u0, u1], [v0, v1]]) = crate::bridge::SurfaceEval::of(was, 0)?;
+    let along = |from: f64, to: f64, i: usize| from + (to - from) * (i as f64 + 0.5) / PLACES as f64;
     let mut same = None;
-    for t in mesh.triangles.iter().step_by(step) {
-        let middle = t.iter().filter_map(|i| mesh.positions.get(*i as usize)).fold(Vec3::ZERO, |sum, p| sum + *p) * (1.0 / 3.0);
+    for place in 0..PLACES * PLACES {
+        let Some(middle) = surface.point([along(u0, u1, place % PLACES), along(v0, v1, place / PLACES)]) else { return Ok(SheetsFace::Unclear) };
         let Some(on_was) = was.closest_to_point(&[0], &[], middle.into())? else { return Ok(SheetsFace::Unclear) };
         let Some(on_now) = now.closest_to_point(&[0], &[], on_was.to)? else { return Ok(SheetsFace::Unclear) };
         let (Some(a), Some(b)) = (was.face_normal_at(0, on_was.to.into())?, now.face_normal_at(0, on_now.to.into())?) else {

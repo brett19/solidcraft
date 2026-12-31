@@ -516,6 +516,7 @@ crates/doc/src/joints_face.rs:round_edge_axis_at vector_fn=1
 crates/doc/src/joints_face.rs:round_ends_at vector_fn=2
 crates/doc/src/joints_face.rs:round_face_end_near vector_fn=1
 crates/doc/src/joints_face.rs:single_rim_end vector_fn=1
+crates/doc/src/joints_face.rs:wide_end_on_tie vector_fn=1
 crates/doc/src/joints_handles.rs:axis_of components=5,cross=1,dot=2,normalized=2
 crates/doc/src/joints_handles.rs:motion_axes cross=1,dot=1
 crates/doc/src/joints_reach.rs:Quat::to_zyz components=2
@@ -2710,7 +2711,7 @@ crates/kernel/src/boundary_network/side.rs:NetworkSide::says_as_much dot=1,norma
 crates/kernel/src/boundary_network/side.rs:Trace::middle components=1
 crates/kernel/src/boundary_network/side.rs:Trace::nearest components=2,dot=2,normalized=1
 crates/kernel/src/boundary_network/side.rs:rim_runs_with dot=2
-crates/kernel/src/boundary_network/side.rs:sheets_face dot=1,triangles=2
+crates/kernel/src/boundary_network/side.rs:sheets_face dot=1
 crates/kernel/src/box_pose.rs:aabb_straddles_plane vector_fn=1
 crates/kernel/src/box_pose.rs:canonical_pose_matrix cross=1,dot=2
 crates/kernel/src/bridge.rs:ChainLine::nearest_with_distance dot=1

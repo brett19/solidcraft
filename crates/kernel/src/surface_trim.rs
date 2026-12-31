@@ -254,6 +254,19 @@ pub(crate) fn trim_keep_if_crossed(body: &Body, tool: &SplitTool, keep: TrimKeep
     Ok(Some(keep_pieces(body, &split, tool, keep)?))
 }
 
+/// `body` with its `faces` alone cut where `tool` meets them, `None` where it misses them all: of
+/// those the pieces are kept that the points `at` lie in, or that join on to one of these. Every other
+/// face stays whole, also one that `tool`, carried on past its own edges, would cross.
+pub(crate) fn trim_faces_if_crossed(body: &Body, faces: &[usize], tool: &SplitTool, at: &[Vec3]) -> std::result::Result<Option<Body>, CutFailed> {
+    body.require_brep("trim")?;
+    check_keep(&TrimKeep::Regions(at))?;
+    let Some((split, from)) = crate::splitface::split_if_crossed(body, faces, tool)? else { return Ok(None) };
+    let picked = nearest_faces(&split, at)?;
+    let (region, count) = crate::splitface::regions(&split, tool)?;
+    let kept: Vec<bool> = regions_kept(&region, count, &picked).into_iter().zip(&from).map(|(kept, f)| kept || !faces.contains(f)).collect();
+    Ok(Some(split_less(body, &split, &dropped_of(&kept)?)?))
+}
+
 /// What `keep` says of `split`, `body` split where `tool` meets it ([`trim_keep`]): the side of
 /// one point, or the regions of the faces nearest the points.
 fn keep_pieces(body: &Body, split: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> {
