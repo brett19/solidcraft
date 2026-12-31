@@ -1280,8 +1280,8 @@ fn law(body: &Body, at: &[Vec3], count: usize, angle: f64, distance: f64) -> Res
 
 /// Whether a law strip's failure is its folding ([`scx_surface::ruled_strip::up_to_target`]
 /// takes only the failures named so as folds): one that folds over itself or runs into itself, one whose corners
-/// cut a strip away, and one so near the fold its far edge has a piece shrunk under the
-/// resolution, which scx's region refuses rather than folds.
+/// cut a strip away, and one so near the fold that a side of a face has shrunk under the
+/// resolution (told apart by scx's error, not its words: `surface_ruled`'s `refusal`).
 ///
 /// Only an extension up to a target asks this. The length there is the search's own, never one the
 /// user typed, and a strip is taken only where the target cuts it along the whole of the picked
@@ -1290,10 +1290,8 @@ fn law(body: &Body, at: &[Vec3], count: usize, angle: f64, distance: f64) -> Res
 /// [`law`] once and is refused, never shortened.
 fn strip_folds(e: &KernelError) -> bool {
     match e.peeled() {
-        KernelError::Invalid(m) => ["fold over itself", "run into itself", "cut a strip away entirely"].iter().any(|why| m.contains(why)),
-        e if e.failed_or_refused() => {
-            let m = e.to_string();
-            m.contains("ruled strip") && m.contains("not longer than the resolution")
+        KernelError::Invalid(m) => {
+            ["fold over itself", "run into itself", "cut a strip away entirely", crate::surface_ruled::SHRUNK].iter().any(|why| m.contains(why))
         }
         _ => false,
     }
@@ -3201,12 +3199,17 @@ mod tests {
         patch_region(plane, &Region2 { outer: Loop2::polygon(&pts), holes: vec![] }).unwrap()
     }
 
+    /// The plane y = 20 with x along X and y along Z: a profile on it extruded by 20 is a sheet y 0…20.
+    fn side_plane() -> Plane {
+        Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z }
+    }
+
     /// A channel, y 0…20: a lip at z = 0 from x = 10 to 0, down to z = −20, along to x = 60 and up
     /// to z = 0. Its area is 20 (10 + 20 + 60 + 20) = 2200.
     fn channel() -> Body {
         let pts = [[10.0, 0.0], [0.0, 0.0], [0.0, -20.0], [60.0, -20.0], [60.0, 0.0]].map(|p| Vec2::new(p[0], p[1]));
         let chain: Vec<Seg2> = pts.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
-        let c = crate::extrude_sheet(&Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z }, &[chain], 0.0, 20.0).unwrap();
+        let c = crate::extrude_sheet(&side_plane(), &[chain], 0.0, 20.0).unwrap();
         assert!(rel(area(&c), 2200.0) < 1e-9, "{}", area(&c));
         c
     }
@@ -3232,7 +3235,7 @@ mod tests {
 
     /// The lip of [`channel`] as a sheet of its own, 10 x 20.
     fn lip() -> Body {
-        let l = crate::extrude_sheet(&Plane::XZ, &[vec![Seg2::Line { a: Vec2::new(10.0, 0.0), b: Vec2::new(0.0, 0.0) }]], -20.0, 0.0).unwrap();
+        let l = crate::extrude_sheet(&side_plane(), &[vec![Seg2::Line { a: Vec2::new(10.0, 0.0), b: Vec2::new(0.0, 0.0) }]], 0.0, 20.0).unwrap();
         assert!(rel(area(&l), 200.0) < 1e-9, "{}", area(&l));
         l
     }
@@ -3318,7 +3321,7 @@ mod tests {
     fn an_extension_up_to_a_body_starts_at_the_extended_face() {
         let points = [(10.0, 0.0), (0.0, 0.0), (-5.0, -20.0), (60.0, -20.0)].map(|(x, y)| Vec2::new(x, y));
         let line = points.windows(2).map(|p| Seg2::Line { a: p[0], b: p[1] }).collect::<Vec<_>>();
-        let sheet = crate::extrude_sheet(&Plane::XZ, &[line], -20.0, 0.0).unwrap();
+        let sheet = crate::extrude_sheet(&side_plane(), &[line], 0.0, 20.0).unwrap();
         let target = crate::box_solid(Vec3::new(25.0, -2.0, -10.0), Vec3::new(30.0, 22.0, 10.0)).unwrap();
         let out = extend_surface(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)).unwrap();
         let want = 20.0 * (90.0 + 425f64.sqrt());
