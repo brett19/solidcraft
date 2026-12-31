@@ -759,7 +759,7 @@ fn rails_up_a_loft_whose_stations_are_a_hair_off_their_planes() {
 }
 
 /// Two rectangles 400 x 300, 500 apart, and a straight rail beside the middle of one side, `off` mm
-/// outside both. The loft is held to its rails within 0.01 mm (decision 294), and a rail counts as on
+/// outside both. The loft is held to its rails within 0.01 mm (decision 296), and a rail counts as on
 /// a section up to 10⁻⁴ of the loft's size, 0.0707 mm here: one 0.03 off is built as before, one
 /// 0.2 off is refused. The loft moves by the rail's distance at most, on each side.
 #[test]

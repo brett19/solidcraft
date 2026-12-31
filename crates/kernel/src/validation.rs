@@ -473,7 +473,7 @@ pub enum FeatureNote {
         at: solidcraft_values::Vec3,
     },
     /// A loft that could not be built as near its guide rails as asked for, and was built farther
-    /// from them (behaviour decision 294).
+    /// from them (behaviour decision 296).
     LoftOffRails {
         /// How far from its rails it was proved to stay within, millimetres.
         by: f64,
