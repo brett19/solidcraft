@@ -220,7 +220,11 @@ fn a_side_moved_in_under_two_foot_chamfers_cuts_them() {
 /// corner comes off, and the one at the foot stayed behind: 5817.854 for 5787.573. main refuses it as
 /// 0.73.0 did, the part as it was.
 ///
-/// Test change (scx builds what main refuses): both corners come along, and the part is the 5787.573 it should be.
+/// Test change (scx builds what main refuses): both corners come along, and the part is the right one. Its volume is
+/// worked out from the sizes below, not taken from the issue, and agrees with it: the plate 0.8436
+/// shorter with its two corners rounded again, by formula; the boss; its foot round summed over the part of
+/// each circle about the boss that lies on that plate; less the bore, and less its chamfer summed
+/// likewise about the bore, whose rim runs off the plate at the corner.
 #[test]
 fn a_side_between_a_foot_round_and_a_chamfered_bore_is_refused() {
     let (l, w, t) = (36.224, 37.917, 4.687);
