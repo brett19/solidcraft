@@ -1,11 +1,17 @@
 //! An offset curve's saved side (`"side": {"side": "left", "at": […]}` of a `face_offset` link) is told by
-//! the face's front, as solidcore tells it (behaviour decision 297). The builds on scx before this change
-//! told it by the normal of the face's surface, which on a hole's wall is the other way round. Each side in
-//! a design last saved by one of them (its kernel stamp names scx) gets `by_surface: true` here as it opens:
-//! on such a face the point it was picked by (`at`) then says the side, until the offset curve is edited,
-//! which saves it anew. On every other face, and in a design last saved on solidcore, the side stands as it
-//! is. The last release warns about the newer format number, opens what it can read and keeps the rest: it
-//! ignores `by_surface` and reads the side by the face's front.
+//! the face's front (behaviour decision 297). Older designs say another thing on some faces, so each side in
+//! one gets the kernel that saved it as it opens, by the design's kernel stamp, and is read on the body:
+//!
+//! - `told_by: "early_scx"`: the builds on scx before this change told every side by the normal of the
+//!   face's surface, which on a hole's wall is the other way round. On such a face the point it was picked by
+//!   (`at`) says the side.
+//! - `told_by: "solidcore"`: solidcore goes by the front, but by the surface's normal on a face that closes on
+//!   itself, a whole ball or ring. There the side is swapped where the front is against that normal, and
+//!   the point says it on a sheet that looks inward.
+//!
+//! An edit of the offset curve saves its side anew, without the mark. The last release warns about the newer
+//! format number, opens what it can read and keeps the rest: it ignores `told_by` and reads each side its
+//! own way, so one saved here on a whole ball or ring that looks against its surface is the other side there.
 use crate::design_text::DesignText;
 use serde_json::Value;
 
@@ -13,9 +19,7 @@ use serde_json::Value;
 pub const TEXT_WORDS: &[&str] = &["face_offset"];
 
 pub fn text_step(text: &str, _applied: Option<&[String]>) -> crate::Result<Option<String>> {
-    if !crate::former_names::saved_on_scx(text) {
-        return Ok(None);
-    }
+    let told_by = if crate::former_names::saved_on_scx(text) { "early_scx" } else { "solidcore" };
     let Some(mut design) = DesignText::read(text) else { return Ok(None) };
     let sketches: Vec<usize> =
         design.features.iter().enumerate().filter(|(_, part)| part.contains("face_offset") || part.contains("\\u")).map(|(i, _)| i).collect();
@@ -26,7 +30,7 @@ pub fn text_step(text: &str, _applied: Option<&[String]>) -> crate::Result<Optio
                 if source.get("type").and_then(Value::as_str) == Some("face_offset")
                     && let Some(side) = source.get_mut("side").and_then(Value::as_object_mut)
                 {
-                    side.entry("by_surface").or_insert(Value::Bool(true));
+                    side.entry("told_by").or_insert_with(|| told_by.into());
                 }
             }
         })?;
@@ -39,10 +43,12 @@ mod tests {
     use serde_json::{Value, json};
 
     /// The mark on the side of each offset curve of a design saved without it, on scx or on solidcore, and
-    /// of one that has no side. A save keeps it, and the scx stamp that save gets marks no other.
+    /// none for one that has no side. A save keeps it, and the scx stamp that save gets changes none.
     #[test]
-    fn a_side_saved_on_scx_before_the_mark_gets_it() {
-        for (kernel, want) in [(Some(json!({"route": {"*": "scx"}})), true), (Some(json!({"route": {"*": "solidcore"}})), false), (None, false)] {
+    fn a_side_saved_before_the_mark_says_which_kernel_told_it() {
+        for (kernel, want) in
+            [(Some(json!({"route": {"*": "scx"}})), "early_scx"), (Some(json!({"route": {"*": "solidcore"}})), "solidcore"), (None, "solidcore")]
+        {
             let mut sketch = solidcraft_sketch::Sketch::new();
             for (n, side) in [(1, Some(json!({"side": "left", "at": [1, 0, 0]}))), (2, None)] {
                 let mut source = json!({"type": "face_offset", "body": "B", "at": [1, 0, 0], "distance": 4,
@@ -64,9 +70,9 @@ mod tests {
             }
             let marks = |d: &crate::Document| -> Vec<Value> {
                 let v: Value = serde_json::from_str(&d.to_json()).unwrap();
-                v["features"][0]["sketch"]["links"].as_array().unwrap().iter().map(|l| l["source"]["side"]["by_surface"].clone()).collect()
+                v["features"][0]["sketch"]["links"].as_array().unwrap().iter().map(|l| l["source"]["side"]["told_by"].clone()).collect()
             };
-            let want = [if want { json!(true) } else { Value::Null }, Value::Null];
+            let want = [json!(want), Value::Null];
             let mut opened = crate::format::read(&file.to_string()).unwrap();
             assert_eq!(marks(&opened), want, "{kernel:?}");
             opened.kernel = serde_json::from_value(json!({"route": {"*": "scx"}})).unwrap();

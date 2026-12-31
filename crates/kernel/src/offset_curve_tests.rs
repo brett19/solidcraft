@@ -603,3 +603,40 @@ fn an_offset_runs_across_the_seam_of_a_tube() {
         }
     }
 }
+
+/// How a side solidcore saved reads (behaviour decision 297), measured with 0.78.0: on a face that closes on
+/// itself it went by the surface's normal, so the side is the other one where the front is against it. A
+/// hollow that a bore opens has a rim, and goes by the front like every other face; so does a hole's wall.
+#[test]
+fn a_side_solidcore_saved_is_swapped_only_on_a_closed_face_against_its_surface() {
+    use crate::SolidcoreSide::{AsSaved, Other, Unknown};
+    let block = box_solid(Vec3::new(-30.0, -30.0, -30.0), Vec3::new(30.0, 30.0, 30.0)).unwrap();
+    let ball = sphere(Vec3::ZERO, 10.0).unwrap();
+    let ring = torus(Vec3::ZERO, 20.0, 6.0).unwrap();
+    let mirrored = |b: &Body| transform_matrix(b, [[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+    let cut = |a: &Body, b: &Body| boolean(a, b, BoolOp::Cut).unwrap().unwrap();
+    let bore = cylinder(Vec3::ZERO, Vec3::Z, 4.0, 60.0).unwrap();
+    for (what, whole, x) in [("ball", &ball, 10.0), ("ring", &ring, 26.0)] {
+        let hollow = cut(&block, whole);
+        let sheet = as_surface(whole).unwrap();
+        for (kind, body, want) in [
+            ("plain", whole.clone(), AsSaved),
+            ("mirrored", mirrored(whole), Other),
+            ("hollow", hollow.clone(), Other),
+            ("mirrored hollow", mirrored(&hollow), AsSaved),
+            ("sheet", sheet.clone(), AsSaved),
+            ("sheet turned over", crate::surfaces::reverse_faces(&sheet, &[]).unwrap(), Unknown),
+        ] {
+            let face = body.nearest_face(Vec3::new(x, 0.0, 0.0)).unwrap().1;
+            assert_eq!(crate::solidcore_side(&body, face).unwrap(), want, "{what}, {kind}");
+        }
+    }
+    for (what, body, at) in [
+        ("a hollow ball with a bore", cut(&cut(&block, &ball), &bore), Vec3::new(10.0, 0.0, 0.0)),
+        ("a bore", cut(&block, &bore), Vec3::new(4.0, 0.0, 15.0)),
+    ] {
+        let face = body.nearest_face(at).unwrap().1;
+        assert_eq!(body.face_sense(face), Some(false), "{what}");
+        assert_eq!(crate::solidcore_side(&body, face).unwrap(), AsSaved, "{what}");
+    }
+}

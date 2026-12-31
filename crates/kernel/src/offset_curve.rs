@@ -108,6 +108,41 @@ struct Source {
     side: OffsetSide,
 }
 
+/// How a side of a curve on a face, saved by solidcore, reads as a [`CurveSide`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolidcoreSide {
+    /// As it was saved: both go by the face's front.
+    AsSaved,
+    /// As the other side: solidcore went by the surface's normal, which the front is against.
+    Other,
+    /// Not from the body: the point it was picked by has to say it.
+    Unknown,
+}
+
+/// How a side solidcore saved for a curve on face `face` reads (behaviour decision 297). solidcore goes by
+/// the front, but on a face that closes on itself (a whole ball or ring: no edge between it and anything
+/// else) by the normal of its surface. That runs on a solid as scx's does, a mirrored one included. On a
+/// sheet solidcore turned the face over and left the surface, where scx turns the surface: one that
+/// looks out has not been turned, and one that looks in may have been turned over or mirrored.
+///
+/// # Errors
+///
+/// `face` is none of the body's, or the body has no exact shape.
+pub fn solidcore_side(body: &Body, face: usize) -> Result<SolidcoreSide> {
+    let none = || KernelError::Failed("offset curve: the face has no front".into());
+    let front = body.face_sense(face).ok_or_else(none)?;
+    let topology = body.topology();
+    let seam = |e: u32| topology.edge_uses(e as usize).is_some_and(|uses| uses.len() == 2) && topology.edge_faces(e as usize) == [face];
+    if !crate::offset::face_edges(body, face).into_iter().all(seam) {
+        return Ok(SolidcoreSide::AsSaved);
+    }
+    if !body.is_surface() {
+        return Ok(if front { SolidcoreSide::AsSaved } else { SolidcoreSide::Other });
+    }
+    let looks_in = crate::offset_backend::closed_sides(body)?.get(face).copied().flatten().map(|(_, looks_in)| looks_in);
+    Ok(if looks_in == Some(false) { SolidcoreSide::AsSaved } else { SolidcoreSide::Unknown })
+}
+
 /// `domain`, a face's uv box, for scx's geodesics: a direction the face closes round is one whole
 /// period, which scx's geodesics run across the seam of only where the box is it to the last bits
 /// (`scx_surface::spans_period`). The box of a sheet's loops can fall short of that by a rounding,

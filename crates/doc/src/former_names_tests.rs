@@ -274,11 +274,11 @@ fn a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it() {
     }
 }
 
-/// So has it the sides of its offset curves (`offset-side-by-face-front`, behaviour decision 297): one saved on scx
-/// was told by the face's surface and gets the mark, one saved on solidcore stands as it is.
+/// So has it the sides of its offset curves (`offset-side-by-face-front`, behaviour decision 297): each says
+/// which kernel told it.
 #[test]
 fn a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it() {
-    for (by, want) in [(By::EarlyScx, true), (By::Release, false)] {
+    for (by, want) in [(By::EarlyScx, "early_scx"), (By::Release, "solidcore")] {
         let mut sketch = solidcraft_sketch::Sketch::new();
         let source = json!({"type": "face_offset", "body": "B", "at": [1, 0, 0], "distance": 4, "side": {"side": "left", "at": [1, 0, 0]},
             "from": {"type": "sketch_curve", "sketch": 1, "curve": "l1"}});
@@ -292,7 +292,7 @@ fn a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it() {
         let opened = Document::from_json(&large).unwrap();
         let crate::FeatureKind::Sketch { sketch, .. } = &opened.features[1].kind else { panic!("{:?}", opened.features[1].kind) };
         let link = serde_json::to_value(&sketch.links[0]).unwrap();
-        assert_eq!(link["source"]["side"]["by_surface"] == json!(true), want, "{link}");
+        assert_eq!(link["source"]["side"]["told_by"], json!(want), "{link}");
     }
 }
 
