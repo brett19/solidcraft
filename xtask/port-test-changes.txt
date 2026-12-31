@@ -350,7 +350,7 @@ crates/engine/src/tests/join_copies_saved.rs::a_pattern_0_71_0_split_two_bodies_
 crates/engine/src/tests/join_touching_cylinders_saved.rs::a_join_that_lost_a_cylinder_in_0_70_0_holds_both_once_rechecked D208 the second whole body is made again by scx, and is left out until Undo
 crates/engine/src/tests/leaning_round_walls_saved.rs::a_plug_a_hair_thinner_than_its_hole_is_refused_for_its_walls unknown main can't hold the body and refuses; built with the gap kept, volume by hand
 crates/engine/src/tests/lid_block_cavity_saved.rs::an_inside_out_cavity_saved_by_0_69_0_is_taken_away_when_opened unknown scx takes a shell inside another for a cavity however its faces were written, so the volume is right from the start
-crates/engine/src/tests/loft_between_sizes_saved.rs::a_loft_whose_walls_cross_however_they_are_made_is_refused unknown scx's words for the same refusal
+crates/engine/src/tests/loft_between_sizes_saved.rs::a_loft_whose_walls_cross_however_they_are_made_is_refused D304 scx's words for the same refusal
 crates/engine/src/tests/nudge_slivers.rs::rounds_that_overlap_are_still_refused D39 the rounds were the slab's two long top edges at 2, over half its 3.5 mm thickness, which rule B now...
 crates/engine/src/tests/offset_blunt_rounds_saved.rs::a_shell_beside_a_short_flat_saved_by_0_70_0_is_kept_and_refused_on_undo unknown the refusal names the wall at which the flat closes, 0.963
 crates/engine/src/tests/offset_crease_at_a_corner_saved.rs::a_wall_beside_a_fold_that_is_all_but_flat_is_refused_or_right PF10432 main took the file out with #41177; scx refuses this move or builds it right
@@ -447,8 +447,7 @@ crates/engine/tests/unit/cmd/lineage_face_tests.rs::a_chamfers_piece_picked_in_0
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::a_loft_along_three_rails_saved_by_0_69_0_keeps_its_shape_until_it_is_edited D115 scx has the rule that follows the rails only, so the saved body is kept in front of the loft and the edited...
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::a_small_loft_along_an_arc_every_section_touches_builds D223 the loft bends with its sections: a quarter ring by hand, where main's is up to 1.6 times that
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::an_internal_divider_rail_is_refused_before_covering_within_budget unknown the refusal says how far off the rail is (main #36713), 4/sqrt(2) mm
-crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_misses_its_sections_is_not_taken_instead D131 the loft is refused by name instead of kept with no volume: its wall crosses itself (natural splines through the half axes)
-crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_passes_through_itself_is_not_taken_instead D131 still refused, in decision 131's words
+crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_passes_through_itself_is_not_taken_instead D304 scx makes the wall again between the sizes of the sections, and the solid is sound; main refuses it
 crates/engine/tests/unit/cmd/sketch_flip_tests.rs::a_flipped_sketch_extrudes_the_other_way_and_offsets_along_the_planes_own_normal D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
 crates/engine/tests/unit/cmd/sketch_flip_tests.rs::older_designs_open_rebuild_and_save_unchanged D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
 crates/engine/tests/unit/cmd/sketch_helix_tests.rs::helix_points unknown main evaluates the piece through solidcore's record curve (record_curve, CurveEval::point)

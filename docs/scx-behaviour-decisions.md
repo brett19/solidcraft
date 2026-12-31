@@ -1919,10 +1919,11 @@ Each entry says:
 - **Existing designs:** the same holds for saved lofts. One that comes out differently opens as saved, with the message that it came out differently, and Undo shows the rebuilt one.
 - **Refused by name (scx PF11666):** one rail that crosses that middle, with the place. The rail sizes the loft by how far it is from the middle, so the loft would shrink to nothing there. Between circles of radius 5 at the ends of a quarter bend of radius 20, the straight rail on the outside does so twice; bowed outwards it builds. Solidcore builds that loft.
 - **Refused by name (PF11335):** a section that stands on a short step the rail cuts a corner by, where no section stands at the step's ends.
-- **Warned (PF11526):** a section that may stand across a corner of the rail. The loft runs smoothly through it, and its size beside that section may be wrong; a section at the start and one at the end of the turn settle it.
+- **Along the rail's turns (scx 0.10.0):** between two sections the loft goes round a corner or a bend where the rail does, and tapers evenly along it. With a section on a chord across a corner, the bar is exact now. Before, it ran smoothly through that section and its size beside it could be wrong.
+- **Warned (PF11526):** a section that may stand across a corner of the rail, where the loft still runs smoothly through it; a section at the start and one at the end of the turn settle it.
 - **Known:** where a section only just leans, the volume steps by up to about 12 % from the parallel case (PF11445).
 - **Decided:** Brett (dashboard D191).
-- **Tests:** engine `a_loft_between_two_circles_bends_with_them_along_one_rail`; kernel `a_rail_that_crosses_the_lofts_middle_is_refused_at_its_place`, `a_section_across_a_corner_of_the_rail_is_said`.
+- **Tests:** engine `a_loft_between_two_circles_bends_with_them_along_one_rail`; kernel `a_rail_that_crosses_the_lofts_middle_is_refused_at_its_place`, `a_section_across_a_corner_of_the_rail_is_followed`.
 
 ### 224. A shell grown outward stops at the old face where a smooth round face is opened (D195, #42475)
 - **SolidCraft on solidcore:** the opened round face grows with the walls beside it, and the hollow is cut through it. A block with a rounded end (36 + 10.8 x 21.6 x 12 mm), 2 mm outward with that end open, is 7486.5666 mm³.
@@ -2596,7 +2597,7 @@ Each entry says:
 - **Now:** the faces of the sheet that aren't extended don't decide. The extended face does what it does as a sheet of its own, and the others stay whole: the lip alone comes to 500 mm², the channel to 2500 mm² with its four faces, for a wide box and a narrow one.
 - **A box narrower than the lip:** its near side, carried on past the box, is what stops the extension. A slanted side is carried on in its own plane: from (25, 5) to (28, 15) the lip alone comes to 530 mm², the channel to 2530 mm². The same faces are told as grown as for the lip alone.
 - **Still refused, in the same words as for the lip alone:** a body beside the lip's way, which the extension never meets, and a narrow round post, since no face it meets, carried on, stops the whole width.
-- **A body that also cuts a face that isn't extended:** built where that face lies under the extension, as a box down through the channel's floor (2500 mm², as on 0.79.0; APP-267). Refused in plain words where the body also passes through the channel's far upright side, which 0.79.0 refuses too. The message says to extend up to one face of the body instead, and that builds.
+- **A body that also cuts a face that isn't extended:** refused in plain words, as 0.79.0 refuses it too: a box down through the channel's floor, or one that also passes through its far upright side. The message says to extend up to one face of the body instead, and that builds. (This entry said for a day that the box through the floor builds. That was measured on a channel drawn the other way up, whose floor the box never reached; corrected 2026-12-31, APP-267.)
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** kernel `an_extension_up_to_a_body_leaves_the_other_faces_whole`, `an_extension_up_to_a_body_starts_at_the_extended_face`, `a_target_grows_for_a_face_of_a_sheet_as_for_the_face_alone`, `an_extension_up_to_an_awkward_post_is_as_of_the_face_alone`, `an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it`.
 
@@ -2621,3 +2622,12 @@ Each entry says:
 - **Refused:** where the hollow would reach another face (named by its number) or leave the body, and an elliptical one under a wall that leans in below the face.
 - **Decided:** scx (0.10.0 builds it), 2026-12-31.
 - **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`.
+
+### 304. A loft whose walls would cross is made again between its sections' sizes, also where solidcore refuses it
+- **The case:** a loft whose wall, spaced the usual way, passes through itself between two sections.
+- **On solidcore (0.79.0):** the wall is made again so that every slice lies between the sizes of the sections below and above it, for circles, ellipses and slots. For sections of an arc and its chord it is refused: "loft walls cross between sections".
+- **Before, on scx (up to 0.9):** refused by name (decision 131).
+- **Now (scx 0.10.0):** made again as on solidcore, with the same volume where both build it (36303.326 mm³ for five circles and ellipses), and for an arc and its chord too (964.209 mm³). A loft for which no such wall is sound is still refused, with where the last one tried crosses itself.
+- **Why:** the solid is sound: no two walls cross in 59 slices of its mesh, and its parts add up to it wherever it is cut.
+- **Decided:** scx, 2026-12-31 (0.10.0).
+- **Tests:** engine `a_solid_that_misses_its_sections_is_not_taken_instead` (main's own again), `a_solid_that_passes_through_itself_is_not_taken_instead`, `a_loft_whose_walls_cross_however_they_are_made_is_refused`.

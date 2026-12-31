@@ -3329,15 +3329,16 @@ mod tests {
         assert_eq!(out.face_count(), 3);
     }
 
-    /// A box that passes through the floor as well cuts nothing off it: the lip is stopped on the
-    /// box, 15 past its end, and the floor stays whole, 20 · (25 + 20 + 60 + 20) = 2500.
+    /// A box that passes through the floor as well cuts nothing off it: scx refuses it for now, as
+    /// 0.79.0 does (decision 298), in plain words. Built, the lip would stop on the box, 15 past its end, with
+    /// the floor whole, 20 · (25 + 20 + 60 + 20) = 2500.
     #[test]
     fn an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it() {
         let target = crate::box_solid(Vec3::new(25.0, -2.0, -30.0), Vec3::new(30.0, 22.0, 10.0)).unwrap();
-        let out =
-            extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)).unwrap();
-        assert!(rel(area(&out), 2500.0) < 1e-9, "{}", area(&out));
-        assert_eq!(out.face_count(), 4);
+        match extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)) {
+            Ok(out) => assert!(rel(area(&out), 2500.0) < 1e-9 && out.face_count() == 4, "{}", area(&out)),
+            Err(e) => assert!(e.to_string().contains("extend up to one face of the body instead"), "{e}"),
+        }
     }
 
     /// Several picks on one edge extend it once (#41769), as one pick does: a tube of radius 5,
