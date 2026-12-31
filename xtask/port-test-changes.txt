@@ -368,6 +368,8 @@ crates/engine/src/tests/offset_over_features.rs::a_round_refused_for_a_hole_is_n
 crates/engine/src/tests/offset_over_features.rs::a_round_that_ends_part_way_along_a_sharp_edge_is_refused unknown refused in scx's own words
 crates/engine/src/tests/offset_over_features.rs::a_square_boss_keeps_its_rounded_edge_past_the_moved_face D172 a round whose corner is gone after the move is used up, and said
 crates/engine/src/tests/offset_part_turn_twice.rs::a_spline_wall_the_end_meets_twice_keeps_its_lip D255 a spline wall goes on past its end by its own curve, not straight, and an end moved in cuts a crest of the wall off
+crates/engine/src/tests/offset_side_beside_foot_round.rs::a_leaning_side_that_would_leave_its_corner_behind_is_refused D169 the corner round follows the side, so the move is made with its foot round or chamfer cut; volumes derived from the plate
+crates/engine/src/tests/offset_side_beside_foot_round.rs::a_side_between_a_foot_round_and_a_chamfered_bore_is_refused D169 the corner round follows the side, so the move is made at the volume the issue names
 crates/engine/src/tests/offset_two_bosses_saved.rs::a_shell_saved_by_0_69_0_with_a_thin_wall_past_a_hole_is_kept_and_then_refused unknown scx builds the shell main refuses; the volume integrated from the sizes
 crates/engine/src/tests/old_body_picks_saved.rs::a_pick_made_now_takes_its_own_body_and_so_does_a_saved_step_picked_again D97 the pick lies on T's own face, so scx takes T; the saved body is kept and that is said
 crates/engine/src/tests/old_body_picks_saved.rs::a_saved_pick_with_no_body_keeps_its_body_after_an_edit_elsewhere_and_a_save D97 the pick lies on T's own face, so scx takes T; the saved bodies are kept and that is said

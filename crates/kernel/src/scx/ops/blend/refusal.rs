@@ -427,10 +427,14 @@ fn run_on_words(what: &str, why: scx_blend::RunOnWhy) -> String {
 }
 
 /// The refusal of a blend on an edge where three faces or more meet: scx's own refusal names
-/// the edge and that it is not between two faces. `None` for any other refusal.
+/// the edge and that it is not between two faces, or that its faces (a sheet's) bound no wedge a
+/// blend could be on. `None` for any other refusal.
 pub(super) fn of_many_faces(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Option<String> {
-    let Some(TraceError::NotTwoFaces { edge }) = trace_cause(e) else { return None };
-    let faces = crate::scx::many_faces::on(brep, *edge)?;
+    let edge = match (e, trace_cause(e)) {
+        (InsertError::Wedge { edge, why: scx_blend::WedgeWhy::NoOrder }, _) | (_, Some(TraceError::NotTwoFaces { edge })) => *edge,
+        _ => return None,
+    };
+    let faces = crate::scx::many_faces::on(brep, edge)?;
     Some(format!("This edge joins {faces}. The {what} needs an edge between two faces only."))
 }
 

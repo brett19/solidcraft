@@ -165,16 +165,20 @@ fn a_side_that_would_leave_its_corner_behind_is_refused() {
 /// #41009: a side that leans, its corners of 84.9 and 62.7 degrees narrower than a right angle. A
 /// second try left them where they were: 20364.689 for 20315.565 in the first, 8831.388 for
 /// 8820.409 in the second. In the third (#41187) the corner at the foot, of 84.1 degrees, was taken for
-/// a lug's narrow tip: 14582.113 for 14524.303. Refused, the part as it was.
+/// a lug's narrow tip: 14582.113 for 14524.303. main refuses all three, the part as it was.
+///
+/// Test change (scx builds what main refuses): the corners come along, and each part is the right one. The volumes
+/// are the plate with its side moved and its corners rounded again, by formula, the boss, and the
+/// foot round or chamfer summed over the part of each circle about the boss that lies on that plate.
 #[test]
 fn a_leaning_side_that_would_leave_its_corner_behind_is_refused() {
     let chamfer = Boss { b: 2.108, h: 10.863, f: 0.699, x: 39.383, y: 3.985, chamfer: true };
     let round = Boss { b: 2.907, h: 6.217, f: 0.303, x: 26.244, y: 6.927, chamfer: false };
     let narrow = Boss { b: 2.079, h: 9.463, f: 1.199, x: 23.856, y: 2.678, chamfer: false };
-    for (from, to, t, c, o, side, d) in [
-        ([44.29, 0.0], [40.447, 43.015], 11.409, 7.77, chamfer, [42.306_727_441_739_89, 22.198_925_082_893_28], -0.671),
-        ([35.188, 0.0], [17.625, 34.009], 10.278, 8.826, round, [24.315_095_104_466_55, 21.054_297_249_456_077], -0.078),
-        ([31.436, 0.0], [25.893, 53.299], 9.944, 7.236, narrow, [28.6645, 26.6495], -1.073),
+    for (from, to, t, c, o, side, d, want) in [
+        ([44.29, 0.0], [40.447, 43.015], 11.409, 7.77, chamfer, [42.306_727_441_739_89, 22.198_925_082_893_28], -0.671, 20_315.564_9),
+        ([35.188, 0.0], [17.625, 34.009], 10.278, 8.826, round, [24.315_095_104_466_55, 21.054_297_249_456_077], -0.078, 8_820.391_0),
+        ([31.436, 0.0], [25.893, 53.299], 9.944, 7.236, narrow, [28.6645, 26.6495], -1.073, 14_524.305_8),
     ] {
         let mut s = Session::default();
         let corners = [[0.0, 0.0], from, to, [0.0, to[1]]];
@@ -187,11 +191,10 @@ fn a_leaning_side_that_would_leave_its_corner_behind_is_refused() {
         let edges = [from, to].map(|[x, y]| [x, y, t / 2.0]);
         run(&mut s, "solid.fillet", json!({"body": "P", "radius": c, "edges": edges}));
         o.on_plate(&mut s, t);
-        let before = volume(&mut s);
         let face = [side[0], side[1], t / 2.0];
-        let moved = s.execute("solid.offset_face", &json!({"body": "P", "faces": [face], "distance": d}));
-        assert!(moved.is_err(), "{moved:?}: {}", volume(&mut s));
-        assert!(rel(volume(&mut s), before) < 1e-9);
+        run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [face], "distance": d}));
+        let got = volume(&mut s);
+        assert!((got - want).abs() < 1e-3, "{got}, want {want}");
     }
 }
 
@@ -214,8 +217,10 @@ fn a_side_moved_in_under_two_foot_chamfers_cuts_them() {
 }
 
 /// #41009: a foot round at one corner and a bore with a chamfered edge that cuts the other. Neither
-/// corner comes off, and the one at the foot stayed behind: 5817.854 for 5787.573. Refused as in
-/// 0.73.0, the part as it was.
+/// corner comes off, and the one at the foot stayed behind: 5817.854 for 5787.573. main refuses it as
+/// 0.73.0 did, the part as it was.
+///
+/// Test change (scx builds what main refuses): both corners come along, and the part is the 5787.573 it should be.
 #[test]
 fn a_side_between_a_foot_round_and_a_chamfered_bore_is_refused() {
     let (l, w, t) = (36.224, 37.917, 4.687);
@@ -226,10 +231,9 @@ fn a_side_between_a_foot_round_and_a_chamfered_bore_is_refused() {
     let (x, y, r) = (28.3198, 31.0279, 5.065);
     run(&mut s, "solid.cylinder", json!({"base": [x, y, -1], "radius": r, "height": t + 2.0, "operation": "cut", "targets": ["P"]}));
     run(&mut s, "solid.chamfer", json!({"body": "P", "distance": 1.538, "edges": [[x - r, y, t]]}));
-    let before = volume(&mut s);
-    let moved = s.execute("solid.offset_face", &json!({"body": "P", "faces": [[l, w / 2.0, t / 2.0]], "distance": -0.8436}));
-    assert!(moved.is_err(), "{moved:?}: {}", volume(&mut s));
-    assert!(rel(volume(&mut s), before) < 1e-9);
+    run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[l, w / 2.0, t / 2.0]], "distance": -0.8436}));
+    let got = volume(&mut s);
+    assert!((got - 5787.573).abs() < 1e-3, "{got}");
 }
 
 /// #41187: a foot round at one corner, and a bore whose chamfered edge lies 0.007 mm inside the other
