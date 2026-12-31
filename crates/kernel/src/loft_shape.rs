@@ -771,7 +771,7 @@ pub fn profile_curve_fraction(pieces: &[Seg2], point: Vec2, hint: Option<usize>)
     scx_make::loft::profile_fraction(&segs, Point2::new(point.x, point.y), hint).map_err(|e| query_error("curve fraction", e))
 }
 
-/// How near (mm) a railed loft is held to its rails, where scx can build it so (behaviour decision 294).
+/// How near (mm) a railed loft is held to its rails, where scx can build it so (behaviour decision 296).
 const NEAR_RAIL: f64 = 1e-2;
 
 /// How far (mm) a guide rail may miss a section of a loft of `size` and still count as on it: 10⁻⁴

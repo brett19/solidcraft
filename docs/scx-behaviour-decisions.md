@@ -2510,7 +2510,7 @@ Each entry says:
 - **Decided:** this port, 2026-12-30.
 - **Tests:** doc `a_solidcore_edit_of_a_loft_lies_as_the_steps_before_it_say`; engine `features_on_a_matched_face_saved_by_0_74_0_stay_on_it`, `what_was_made_on_a_match_saved_by_0_74_0_stays_as_it_was`.
 
-### 294. A loft stays within 0.01 mm of its guide rails where it can (scx issue 3657)
+### 296. A loft stays within 0.01 mm of its guide rails where it can (scx issue 3657)
 - **Before:** a loft was held to its rails within 10⁻⁴ of its size, as on solidcore: 0.07 mm on a loft 700 mm across. solidcore came closer than it was asked, scx uses what it is given: up to 0.0152 mm off a bent rail, where solidcore stayed within 0.01.
 - **Now:** at most 0.01 mm is asked for. Lofts up to 100 mm across are built as before.
 - **Still built:** a rail that misses a section by up to 10⁻⁴ of the size, or a loft that scx can't bring that near, is built within the old tolerance. Where it then lies more than 0.01 mm off a rail, the feature says so with the distance scx proved: "The loft could not follow its guide rails closely everywhere: it stays within 0.03 mm of them".
