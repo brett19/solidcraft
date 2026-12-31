@@ -2105,7 +2105,11 @@ pub fn face_offset(st: &ModelState, src: &LinkSource) -> Result<(LinkSource, f64
             // lands on it); without one, or with another point, the side the point is on now.
             let same =
                 |p: Vec3| solidcraft_math::loop_flatten::within(p, *at, size * 1e-6) || solidcraft_math::loop_flatten::within(p, q, size * 1e-6);
-            let toward = match side.filter(|kept| same(kept.at)).map(|kept| kept.side) {
+            // One a test build told by the surface's normal says nothing where the face's front is
+            // against it: that build turned a side SolidCraft had saved, and wrote its own the other
+            // way round (behaviour decision 297). There the point says the side.
+            let told = |kept: &PickedSide| !(kept.by_surface && target.body.face_sense(face) == Some(false));
+            let toward = match side.filter(|kept| same(kept.at)).filter(told).map(|kept| kept.side) {
                 Some(FaceOffsetSide::Left) => OffsetToward::Side(CurveSide::Left),
                 Some(FaceOffsetSide::Right) => OffsetToward::Side(CurveSide::Right),
                 None => OffsetToward::Point(q),
@@ -2121,6 +2125,7 @@ pub fn face_offset(st: &ModelState, src: &LinkSource) -> Result<(LinkSource, f64
             CurveSide::Right => FaceOffsetSide::Right,
         },
         at: q,
+        by_surface: false,
     });
     let found = LinkSource::FaceOffset {
         body: target.name.clone(),

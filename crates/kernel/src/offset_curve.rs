@@ -20,10 +20,11 @@
 //! that folds over itself, a fit past the tolerance) are refused.
 
 use scx_curve::Curve;
+use scx_num::domain::ParamDomain;
 use scx_num::extent1d::Extent1d;
 use scx_num::extent2d::Extent2d;
 use scx_num::units::Length;
-use scx_surface::{GeodesicOffsetError, Side as OffsetSide, Surface};
+use scx_surface::{GeodesicOffsetError, Side as OffsetSide, Surface, spans_period};
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
@@ -65,12 +66,24 @@ pub struct FaceOffset {
     pub side: Option<CurveSide>,
 }
 
-/// A side of a curve lying on a face, seen along the curve's direction with the normal of the
-/// face's surface (`S_u x S_v`) pointing up.
+/// A side of a curve lying on a face, seen along the curve's direction with the face's front up:
+/// out of the material on a solid, the way a sheet faces. On the wall of a hole that is against the
+/// normal of the face's surface (behaviour decision 297).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurveSide {
     Left,
     Right,
+}
+
+impl CurveSide {
+    /// The other side.
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
 }
 
 /// The side of curves lying on a face that their offset goes to.
@@ -93,6 +106,29 @@ struct Source {
     curve: Curve,
     range: [f64; 2],
     side: OffsetSide,
+}
+
+/// `domain`, a face's uv box, for scx's geodesics: a direction the face closes round is one whole
+/// period, which scx's geodesics run across the seam of only where the box is it to the last bits
+/// (`scx_surface::spans_period`). The box of a sheet's loops can fall short of that by a rounding,
+/// and a geodesic then stopped at the seam. The face's own cut at its boundary is made apart
+/// ([`OnFace::cut`]).
+fn round_the_turn(surface: &Surface, domain: Extent2d) -> Extent2d {
+    /// The share of a turn a box may differ from it by and still be all of it: far less than the
+    /// model's resolution on any face.
+    const ROUNDING: f64 = 1e-12;
+    let whole = |side: Extent1d, kind: ParamDomain| -> Extent1d {
+        let ParamDomain::Periodic { period, base, .. } = kind else { return side };
+        let is_turn = |w: &Extent1d| w.length() >= period && spans_period(*w, period);
+        if is_turn(&side) || (side.length() - period).abs() > ROUNDING * (period + side.min().abs()) {
+            return side;
+        }
+        let from = |lo: f64| Extent1d::new(lo, lo + period);
+        // `lo + period` far from zero may round to less than a turn: then the surface's own turn.
+        from(side.min()).filter(is_turn).or_else(|| from(base)).unwrap_or(side)
+    };
+    let kinds = surface.domain();
+    Extent2d::from_intervals(whole(domain.x_interval(), kinds.u), whole(domain.y_interval(), kinds.v))
 }
 
 /// A face's surface over its uv box: what scx's geodesic offset runs on.
@@ -172,7 +208,10 @@ pub fn offset_on_face_to(
     let brep = body.scx()?;
     let f = brep.face(body.face_id(face)?).ok_or_else(|| KernelError::Invalid(format!("the body has no face {face}")))?;
     let domain = f.uv_box().ok_or_else(|| KernelError::Failed("offset curve: the face has no bounded uv box".into()))?;
-    let sheet = OnSurface { surface: f.surface(), domain };
+    let sheet = OnSurface { surface: f.surface(), domain: round_the_turn(f.surface(), domain) };
+    // A side is told by the face's front; scx's offsets by the surface's own normal.
+    let front = body.face_sense(face).ok_or_else(|| KernelError::Failed("offset curve: the face has no front".into()))?;
+    let by_surface = |side: CurveSide| if front { side } else { side.other() };
     let size = body.size().max(1e-9);
     let on = OnFace { trims: &trims, accept: size * 1e-6 + 1e-6, eps: trims.widths(size * 1e-6 + 1e-7) };
     let mut edge_at = None;
@@ -194,13 +233,13 @@ pub fn offset_on_face_to(
             for (curve, range) in curves {
                 on.check_on_face(curve, *range)?;
                 let side = match toward {
-                    OffsetToward::Point(point) => curve_side(curve, *range, &sheet, point, distance, size, on.accept)?,
+                    OffsetToward::Point(point) => by_surface(curve_side(curve, *range, &sheet, point, distance, size, on.accept)?),
                     OffsetToward::Side(side) => side,
                 };
                 sides.push(side);
-                let side = match (flip, side) {
-                    (false, CurveSide::Left) | (true, CurveSide::Right) => OffsetSide::Left,
-                    (false, CurveSide::Right) | (true, CurveSide::Left) => OffsetSide::Right,
+                let side = match by_surface(if flip { side.other() } else { side }) {
+                    CurveSide::Left => OffsetSide::Left,
+                    CurveSide::Right => OffsetSide::Right,
                 };
                 out.push(Source { curve: curve.clone(), range: *range, side });
             }
@@ -376,7 +415,7 @@ fn edge_source(body: &Body, face: usize, at: Vec3, size: f64) -> Result<(Source,
     Ok((Source { curve, range, side }, p))
 }
 
-/// The side of a curve on the face `toward` lies on: an offset by a small step to the left, and
+/// The side of a curve on the face `toward` lies on, told by the surface's own normal: an offset by a small step to the left, and
 /// whether its nearest point to `toward` is nearer than the curve's (each scx's closest point). A
 /// point within `on` (the face's own tolerance) of the curve lies on it; the step is less than
 /// the point's distance, so a point near the curve still has its side.

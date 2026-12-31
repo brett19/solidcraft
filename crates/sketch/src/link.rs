@@ -52,7 +52,7 @@ impl SurfaceDirection {
 }
 
 /// The side of its source curve a [`LinkSource::FaceOffset`] goes to, seen along the curve's
-/// direction with the normal of the face's surface pointing up.
+/// direction with the face's front up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceOffsetSide {
@@ -67,6 +67,10 @@ pub enum FaceOffsetSide {
 pub struct PickedSide {
     pub side: FaceOffsetSide,
     pub at: Vec3,
+    /// `side` was told by the normal of the face's surface, not the face's front, as the test builds
+    /// on scx did: on a face whose front is against that normal (a hole's wall), `at` says the side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_surface: bool,
 }
 
 /// What a [`LinkSource::Helix`] is given besides where it starts and ends.

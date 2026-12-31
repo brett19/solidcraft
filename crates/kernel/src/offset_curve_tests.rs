@@ -485,3 +485,121 @@ fn a_smooth_offset_asked_finer_than_its_stations_reach_is_refused() {
     let e = ask(1e-10).unwrap_err().to_string();
     assert!(e.contains("mm from the true offset, past the tolerance of 0.0000000001 mm"), "{e}");
 }
+
+/// Where the left of a curve is on each kind of face (behaviour decision 297): seen along the curve
+/// with the face's front up, `front x direction`, whichever way the face's surface runs. Radius 10 and
+/// 4 mm along the wall are 0.4 rad about its axis.
+///
+/// The source is the line up z at (10, 0). On a post the front is +x there, so left is -y, the turn by
+/// -0.4 rad; on the wall of a hole it is -x, and left is +y. On a sheet it is the way the sheet faces.
+#[test]
+fn the_left_of_a_curve_is_seen_from_the_face_s_front() {
+    use crate::offset_curve::{CurveSide, OffsetToward, offset_on_face_to};
+    let post = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 20.0).unwrap();
+    let block = cylinder(Vec3::ZERO, Vec3::Z, 30.0, 20.0).unwrap();
+    let bored = boolean(&block, &post, BoolOp::Cut).unwrap().unwrap();
+    // Mirrored in the plane y = 0, each is its own image; its faces still face out.
+    let mirrored = |b: &Body| transform_matrix(b, [[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+    let whole = vec![Loop2::circle(Vec2::ZERO, 10.0).segs];
+    let tube = extrude_sheet(&Plane::XY, &whole, 0.0, 20.0).unwrap();
+    let turned = crate::surfaces::reverse_faces(&tube, &[]).unwrap();
+    let source = [line([10.0, 0.0, 0.0], [10.0, 0.0, 20.0])];
+    let at = |turn: f64| Vec3::new(10.0 * turn.det_cos(), 10.0 * turn.det_sin(), 10.0);
+    for (what, body, outward) in [
+        ("a post", &post, true),
+        ("a post mirrored", &mirrored(&post), true),
+        ("a hole", &bored, false),
+        ("a hole mirrored", &mirrored(&bored), false),
+        ("a tube", &tube, true),
+        ("a tube turned over", &turned, false),
+    ] {
+        let face = body.nearest_face(at(2.0)).unwrap().1;
+        let normal = body.face_normal_at(face, at(2.0)).unwrap().unwrap();
+        assert_eq!(normal.dot(Vec3::new(2f64.det_cos(), 2f64.det_sin(), 0.0)) > 0.0, outward, "{what}: which way it faces");
+        let go = |toward: OffsetToward, flip: bool| {
+            let r = offset_on_face_to(body, face, OffsetFrom::Curves(&source), 4.0, toward, TOL, flip)
+                .unwrap_or_else(|e| panic!("{what}, {toward:?}: {e}"));
+            assert!(!r.clipped && r.curves.len() == 1, "{what}, {toward:?}: {r:?}");
+            assert!((length(&r.curves[0]) - 20.0).abs() < 1e-6, "{what}, {toward:?}");
+            let p = points(&r.curves[0], 8)[4];
+            (p.y.det_atan2(p.x), (p.x.det_hypot(p.y) - 10.0).abs() < 1e-6, r.side)
+        };
+        let left = if outward { -0.4 } else { 0.4 };
+        for (side, turn) in [(CurveSide::Left, left), (CurveSide::Right, -left)] {
+            for (flip, turn) in [(false, turn), (true, -turn)] {
+                let (got, on, reported) = go(OffsetToward::Side(side), flip);
+                assert!((got - turn).abs() < 1e-6 && on, "{what}, {side:?}, flip {flip}: at {got}, not {turn} rad");
+                assert_eq!(reported, Some(side), "{what}: the side asked for");
+            }
+            // The point on that side gives the same line, and the same side back.
+            let (got, _, reported) = go(OffsetToward::Point(at(0.6 * turn.signum())), false);
+            assert!((got - turn).abs() < 1e-6, "{what}, a point at {turn}: at {got}");
+            assert_eq!(reported, Some(side), "{what}: the side the point is on");
+        }
+    }
+}
+
+/// From an edge the offset goes into the face, whichever way the face's front looks: from the lower
+/// rim of a hole of radius 10, 4 up its wall, the circle at z = 4, and from its upper rim z = 16.
+#[test]
+fn an_offset_from_the_rim_of_a_hole_goes_up_its_wall() {
+    let block = cylinder(Vec3::ZERO, Vec3::Z, 30.0, 20.0).unwrap();
+    let post = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 20.0).unwrap();
+    let bored = boolean(&block, &post, BoolOp::Cut).unwrap().unwrap();
+    let face = bored.nearest_face(Vec3::new(0.0, 10.0, 10.0)).unwrap().1;
+    for (rim, z) in [(0.0, 4.0), (20.0, 16.0)] {
+        let r = offset_on_face(&bored, face, OffsetFrom::Edge(Vec3::new(10.0, 0.0, rim)), 4.0, Vec3::new(0.0, 10.0, 10.0), TOL).unwrap();
+        assert!(r.curves.iter().all(|c| points(c, 32).iter().all(|p| (p.z - z).abs() < 1e-6 && (p.x.det_hypot(p.y) - 10.0).abs() < 1e-6)), "{r:?}");
+        assert!((r.curves.iter().map(length).sum::<f64>() - TAU * 10.0).abs() < 1e-3);
+        assert_eq!(r.side, None);
+    }
+}
+
+/// The left on a conical bore: the cone widens from r = 10 at z = 0 to r = 25 at z = 20, so its slant
+/// is 25 long and its half angle a has sin a = 0.6. Unrolled about the apex (z = -40/3) the ruling at
+/// angle 0 runs from s = 10/0.6 to 25/0.6. The point 4 square to it at s lies hypot(s, 4) from the
+/// apex and atan(4/s) round it, which is atan(4/s)/0.6 about the axis. The front looks at the axis, so
+/// left is +y, as in a hole.
+#[test]
+fn the_left_of_a_ruling_in_a_conical_bore_is_seen_from_its_front() {
+    use crate::offset_curve::{CurveSide, OffsetToward, offset_on_face_to};
+    let ring = [Vec2::new(10.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 20.0), Vec2::new(25.0, 20.0)];
+    let ring = Region2 { outer: Loop2::polygon(&ring), holes: vec![] };
+    let bored = revolve(&Plane::XZ, &[ring], Vec2::ZERO, Vec2::Y, TAU).unwrap().pop().unwrap();
+    let face = bored.nearest_face(Vec3::new(-17.5, 0.0, 10.0)).unwrap().1;
+    let source = [line([10.0, 0.0, 0.0], [25.0, 0.0, 20.0])];
+    for (side, sign) in [(CurveSide::Left, 1.0), (CurveSide::Right, -1.0)] {
+        let r = offset_on_face_to(&bored, face, OffsetFrom::Curves(&source), 4.0, OffsetToward::Side(side), TOL, false).unwrap();
+        assert_eq!(r.side, Some(side));
+        for p in r.curves.iter().flat_map(|c| points(c, 16)) {
+            // From the apex along the slant, of which 0.8 is height.
+            let slant = (p.z + 40.0 / 3.0) / 0.8;
+            let s = (slant * slant - 16.0).sqrt();
+            let turn = sign * (4.0 / s).det_atan() / 0.6;
+            let want = Vec3::new(0.6 * slant * turn.det_cos(), 0.6 * slant * turn.det_sin(), p.z);
+            assert!(p.dist(want) < 2.0 * TOL, "{side:?}: {p:?}, not {want:?}");
+        }
+    }
+}
+
+/// An offset runs across the seam of a tube as on a post (APP-244): the wall of a circle of radius 10
+/// extruded as a sheet, whose seam is at angle 0. From the line at `from` rad, 4 mm to either side is
+/// 0.4 rad on, with the seam between, on the source or on the offset; and round the tube at height z a
+/// circle's offset is whole.
+#[test]
+fn an_offset_runs_across_the_seam_of_a_tube() {
+    let tube = extrude_sheet(&Plane::XY, &[Loop2::circle(Vec2::ZERO, 10.0).segs], 0.0, 20.0).unwrap();
+    let at = |turn: f64, z: f64| Vec3::new(10.0 * turn.det_cos(), 10.0 * turn.det_sin(), z);
+    for from in [0.0, 0.1, 0.39, 0.4, -0.1, -0.39, 3.0] {
+        for sign in [1.0, -1.0] {
+            let (a, b) = (at(from, 0.0), at(from, 20.0));
+            let source = [line([a.x, a.y, a.z], [b.x, b.y, b.z])];
+            let r = offset_on_face(&tube, 0, OffsetFrom::Curves(&source), 4.0, at(from + 0.6 * sign, 10.0), TOL)
+                .unwrap_or_else(|e| panic!("from {from} to {sign}: {e}"));
+            assert!(!r.clipped && r.curves.len() == 1, "from {from} to {sign}: {r:?}");
+            let want = from + 0.4 * sign;
+            assert!(points(&r.curves[0], 8).iter().all(|p| p.dist(at(want, p.z)) < 1e-6), "from {from} to {sign}: {r:?}");
+            assert!((length(&r.curves[0]) - 20.0).abs() < 1e-6);
+        }
+    }
+}
