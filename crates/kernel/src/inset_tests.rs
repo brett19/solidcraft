@@ -612,7 +612,7 @@ fn a_curved_or_bent_surface_is_refused_by_name() {
     let (folded, leg) = bent(30.0, PI / 3.0);
     for (body, keep) in [(&quarter, on), (&folded, leg)] {
         let e = inset_face(body, 0, 2.0, &[keep], TOL).unwrap_err().to_string();
-        assert!(e.contains("unported") && e.contains("an inset of a surface that is not flat"), "{e}");
+        assert!(e.contains("not supported yet") && e.contains("an inset of a surface that is not flat"), "{e}");
     }
 }
 

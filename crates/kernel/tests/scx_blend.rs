@@ -32,7 +32,7 @@ fn block() -> Body {
 fn both(make: impl Fn() -> Body) -> (Body, f64, f64) {
     let core = make().volume_at(1e-9).unwrap();
     let scx = held_kernel::with(Arc::new(ScxKernel), &make);
-    assert!(on_scx(&scx), "scx holds the result; fallbacks: {:?}", held_kernel::unported_counts());
+    assert!(on_scx(&scx), "scx holds the result; fallbacks: {:?}", held_kernel::not_made_counts());
     let vs = scx.volume_at(1e-9).unwrap();
     (scx, vs, core)
 }

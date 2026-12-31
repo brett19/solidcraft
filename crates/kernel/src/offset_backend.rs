@@ -360,7 +360,7 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
         use solidcraft_kernel_api::runtime::{ErrorClass, FailureCode};
         let class = match e {
             OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) => ErrorClass::Refusal,
-            OffsetError::Unsupported(_) => ErrorClass::PortFailure,
+            OffsetError::Unsupported(_) => ErrorClass::Unsupported,
             _ => ErrorClass::Refusal,
         };
         crate::route::runtime::record_failure(FailureCode {

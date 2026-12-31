@@ -99,6 +99,6 @@ required-features = ["backend-occt"]
 
 [features]
 # Open CASCADE (OCCT) as a second kernel beside scx, for measurement only
-# (docs/kernel-support.md). Parked: the adapter is not ported to HeldKernel yet, so this builds nothing.
+# (docs/kernel-support.md). Parked: the adapter does not implement HeldKernel yet, so this builds nothing.
 # Off by default; no build we ship, no release and no CI job turns it on.
 backend-occt = ["dep:occt-capi"]

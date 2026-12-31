@@ -2,7 +2,7 @@
 //! tolerances and dimensions), as `solidcraft-io`'s `step_pmi` decides them from annotations, and
 //! the same records as scx's STEP writer takes them ([`scx_step::pmi`]), on the scx ids of the
 //! bodies' faces, edges and vertices. scx checks and writes them: every record, or no file.
-//! Reading them back is not wired up yet ([`crate::scx::gaps::Gap::StepPmi`]).
+//! Reading them back is not wired up yet.
 
 #![allow(missing_docs)]
 
@@ -326,17 +326,13 @@ pub struct ReadPmi {
 
 /// The semantic PMI of `text`, the STEP file `bodies` were imported from. Refused: scx-step
 /// reads them ([`scx_step::pmi::read`]), but an import keeps no edge or vertex of the file to put
-/// them on yet ([`crate::scx::gaps::Gap::StepPmi`]).
+/// them on yet.
 ///
 /// # Errors
-/// The unported refusal.
+/// Not supported yet, always.
 pub fn step_read_pmi(text: &str, bodies: &[crate::ImportedBody]) -> crate::Result<ReadPmi> {
     let _ = (text, bodies);
-    Err(crate::scx::gaps::unported(
-        crate::scx::gaps::Gap::StepPmi,
-        "reading AP242 semantic PMI (datums, geometric tolerances, dimensions) from a STEP file",
-    )
-    .into())
+    Err(crate::scx::told::not_yet("reading AP242 semantic PMI (datums, geometric tolerances, dimensions) from a STEP file").into())
 }
 
 #[cfg(test)]

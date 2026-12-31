@@ -187,11 +187,11 @@ pub fn edge_end(body: &Brep, point_at: [f64; 3], direction: [f64; 3], tolerance:
 
 /// Whether `a` and `b` touch along a tangent generator line on analytic faces (parallel
 /// cylinders, or a cylinder and a plane) within `tol` (main's `bodies_touch_along_line`,
-/// #34981). scx has no such query (row needed): unanswered, counted as unported, so a joined
+/// #34981). scx has no such query (row needed): unanswered, counted as not made, so a joined
 /// pair recorded only by vertex contacts is reported by what its record holds.
 pub fn bodies_touch_along_line(a: &Body, b: &Body, tol: f64) -> Option<bool> {
     let _ = (a, b, tol);
-    super::held_kernel::unported("points::bodies_touch_along_line: scx has no line-contact query between analytic faces");
+    super::held_kernel::not_made("points::bodies_touch_along_line: scx has no line-contact query between analytic faces");
     None
 }
 

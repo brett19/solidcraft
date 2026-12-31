@@ -29,12 +29,13 @@ struct SmoothLevel<'a> {
 
 /// The kernel's smoothing steps over `levels` (main: solidcore's `form_cage::smooth_points`).
 /// scx's Forms services (`scx_forms::cage`) have no smoothing of cage points yet, and the port
-/// takes Form maths from scx only, so it is refused as unported.
-fn kernel_smooth(points: &[Vec3], levels: &[SmoothLevel<'_>], mode: Smoothing, strength: f64, iterations: usize) -> Result<Vec<(usize, Vec3)>> {
+/// takes Form maths from scx only, so it is not supported yet.
+fn kernel_smooth(points: &[Vec3], levels: &[SmoothLevel<'_>], _mode: Smoothing, _strength: f64, _iterations: usize) -> Result<Vec<(usize, Vec3)>> {
     let moving: usize = levels.iter().map(|level| level.moving.len()).sum();
-    let faces: usize = levels.iter().map(|level| level.faces.len() + level.creased_edges.len()).sum();
+    let faces: usize = levels.iter().map(|level| level.faces.len()).sum();
+    let creases: usize = levels.iter().map(|level| level.creased_edges.len()).sum();
     Err(bad(&format!(
-        "unported (missing helper): Form smoothing ({mode:?}, strength {strength}, {iterations} steps, {moving} of {} points, {faces} faces and creases): scx's Forms services have no smoothing of cage points yet",
+        "not supported yet: smoothing a Form's points ({moving} of {} points, across {faces} faces and {creases} creases)",
         points.len()
     )))
 }

@@ -260,7 +260,7 @@ pub fn compiled_kernels() -> Vec<std::sync::Arc<dyn solidcraft_engine::kernel::a
 
 /// Registers the kernel `SOLIDCRAFT_KERNEL` names, of [`compiled_kernels`]: the one place a
 /// binary picks its kernel. Called once at start by the window and the CLI. Its name when the
-/// environment named one, for the run's report of unported steps; `None` for the default.
+/// environment named one, for the run's report of steps not made; `None` for the default.
 ///
 /// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore and nothing is reported (a
 /// command's output, and its empty stderr, stay as they were). solidcore is not in this build: with
@@ -274,12 +274,12 @@ pub fn install_kernel() -> Option<&'static str> {
     held_kernel::install(compiled_kernels())
 }
 
-/// After a run with another kernel registered: every step it did not make (unported).
+/// After a run with another kernel registered: every step it did not make.
 fn report_kernel(kernel: &str) {
-    let unported = solidcraft_engine::kernel::held_kernel::unported_counts();
-    let total: u64 = unported.iter().map(|(_, n)| n).sum();
-    solidcraft_engine::note!("kernel {kernel}: {total} unported step(s)");
-    for (what, n) in &unported {
+    let not_made = solidcraft_engine::kernel::held_kernel::not_made_counts();
+    let total: u64 = not_made.iter().map(|(_, n)| n).sum();
+    solidcraft_engine::note!("kernel {kernel}: {total} step(s) not made");
+    for (what, n) in &not_made {
         solidcraft_engine::note!("  {n:>6}  {what}");
     }
 }

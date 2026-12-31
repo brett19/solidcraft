@@ -642,16 +642,13 @@ fn to_next(prism: &Body, bodies: &[&Body], along: Vec3, mixed: scx_prismatic::Mi
 /// Returns the wall before it is cut, what each of its faces is, and what it found.
 ///
 /// # Errors
-/// Always [`KernelError::Unported`] until scx takes the prism's ends as faces (row PF11633).
+/// Always [`KernelError::Unsupported`] until scx takes the prism's ends as faces (row PF11633).
 pub fn wall_to_next(
     _wall: &solidcraft_math::plane_geom::WallPlanes,
     _draft: Option<(&Plane, Vec3, f64)>,
     _bodies: &[&Body],
 ) -> Result<(Body, Vec<solidcraft_math::plane_geom::WallFace>, ToNextEnd)> {
-    Err(crate::route::unported(
-        crate::scx::gaps::Gap::Helper,
-        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives",
-    ))
+    Err(crate::route::not_yet("a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives"))
 }
 
 /// `o` with its operands renumbered by `renumber` (a face's or an edge's, and both sides' of a

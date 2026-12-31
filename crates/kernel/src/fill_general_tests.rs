@@ -182,8 +182,8 @@ fn report(name: &str, r: &PatchReport) {
 }
 
 /// Whether `r` is a refusal naming what scx does not build.
-fn unported<T: std::fmt::Debug>(r: &crate::Result<T>) -> bool {
-    matches!(r, Err(e) if e.to_string().contains("unported"))
+fn unsupported<T: std::fmt::Debug>(r: &crate::Result<T>) -> bool {
+    matches!(r, Err(e) if e.to_string().contains("not supported yet"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -486,7 +486,7 @@ fn crowns_are_the_plain_patch_or_refused() {
     let same = patch_edges_crowned(&open, &rim, 0.0).unwrap();
     assert_eq!(measure(&plain).unwrap().volume, measure(&same).unwrap().volume, "crown 0 is patch_edges");
     for crown in [0.25, -0.25] {
-        assert!(unported(&patch_edges_crowned(&open, &rim, crown)), "crown {crown}");
+        assert!(unsupported(&patch_edges_crowned(&open, &rim, crown)), "crown {crown}");
     }
     for crown in [f64::NAN, f64::INFINITY, 3.01, -0.91, 1e300] {
         let e = patch_edges_crowned(&open, &rim, crown).unwrap_err();
@@ -666,7 +666,7 @@ fn a_hexagonal_rim_fills_g1_to_walls_meeting_at_angles() {
         }
         Err(e) => {
             eprintln!("hexagon g1: {e}");
-            assert!(e.to_string().contains("unported") || e.to_string().contains("cannot patch"), "{e}");
+            assert!(e.to_string().contains("not supported yet") || e.to_string().contains("cannot patch"), "{e}");
         }
     }
 }
@@ -793,7 +793,7 @@ fn a_patch_through_a_point_that_folds_at_the_rims_corners_says_so() {
 fn per_edge_continuity_and_hostile_specs() {
     let (open, rim) = pentagon_window();
     let mixed = PatchSpec { edges: vec![(rim[0], Continuity::G1), (rim[2], Continuity::G2)], ..PatchSpec::default() };
-    assert!(unported(&patch_edges_report(&open, &rim, &mixed)), "mixed orders");
+    assert!(unsupported(&patch_edges_report(&open, &rim, &mixed)), "mixed orders");
     // Every edge asking G1 by name is the G1 patch.
     let all: Vec<(Vec3, Continuity)> = rim.iter().map(|p| (*p, Continuity::G1)).collect();
     let (closed, _) = patch_edges_report(&open, &rim, &PatchSpec { continuity: Continuity::G1, edges: all, ..PatchSpec::default() }).unwrap();
@@ -807,7 +807,7 @@ fn per_edge_continuity_and_hostile_specs() {
     for crown in [f64::NAN, 3.5, -1.0] {
         assert!(bad(PatchSpec { crown, ..g1.clone() }), "crown {crown}");
     }
-    assert!(unported(&patch_edges_report(&open, &rim, &PatchSpec { crown: 0.1, ..g1.clone() })), "a crown");
+    assert!(unsupported(&patch_edges_report(&open, &rim, &PatchSpec { crown: 0.1, ..g1.clone() })), "a crown");
     // The edges of a closed solid lie between two faces: G1 has no one face to meet.
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
@@ -849,7 +849,7 @@ fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
         assert!(order.is_some_and(|g| g >= Continuity::G1), "the tangent planes meet along each seam: {analysed:?}");
     }
     for g in [Continuity::G3, Continuity::G4] {
-        assert!(unported(&patch_edges_report(&open, &hole, &spec(g))), "{g:?}");
+        assert!(unsupported(&patch_edges_report(&open, &hole, &spec(g))), "{g:?}");
     }
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();

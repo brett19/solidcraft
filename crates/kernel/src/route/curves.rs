@@ -606,16 +606,10 @@ pub struct EllipseClosest {
 /// be ([`EllipseClosest::gap`]).
 ///
 /// # Errors
-/// Unported: scx has no certified ellipse-to-target distance the adapter calls yet.
+/// Not supported yet: scx has no certified ellipse-to-target distance the adapter calls yet.
 pub fn ellipse_closest(ellipse: &Curve, range: [f64; 2], target: &EllipseTarget) -> Result<EllipseClosest, CurveRefused> {
     let _ = (ellipse, range, target);
-    Err(CurveRefused(
-        crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Helper,
-            "the certified closest points of an ellipse and a point, line, arc, plane or ellipse",
-        )
-        .to_string(),
-    ))
+    Err(CurveRefused(crate::scx::told::not_yet("the certified closest points of an ellipse and a point, line, arc, plane or ellipse").to_string()))
 }
 
 /// What a fit spline of cubic `pieces` certifies against the points `near` its fit points.

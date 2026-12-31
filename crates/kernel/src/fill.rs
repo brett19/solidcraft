@@ -4,7 +4,7 @@
 //! body with its hole closed; its history is over `[body]` from scx's changes.
 //!
 //! Points to pass through go to scx as asked. What the general fill did beyond that (a crown,
-//! G3 and G4, orders that differ edge to edge) is refused as unported.
+//! G3 and G4, orders that differ edge to edge) is not supported yet.
 
 mod path;
 
@@ -17,7 +17,7 @@ use solidcraft_values::Vec3;
 use crate::body::Body;
 use crate::bridge::Continuity;
 use crate::failure::location::Site;
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::{KernelError, Result};
 
 /// How far (degrees) a G1 … G4 patch's normal may turn from its neighbour's along the loop.
@@ -265,21 +265,18 @@ pub fn patch_edges_report(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<
     }
     let order = orders.first().copied().unwrap_or(spec.continuity);
     if orders.iter().any(|g| *g != order) {
-        return Err(KernelError::from(unported(
-            Gap::ScxRefuses,
-            "a patch whose edges ask different continuity (scx_repair::patch_loop takes one order for the loop)",
-        )));
+        return Err(KernelError::from(not_yet("a patch whose edges ask different continuity (scx_repair::patch_loop takes one order for the loop)")));
     }
     let continuity = match order {
         Continuity::G0 => scx_repair::Continuity::G0,
         Continuity::G1 => scx_repair::Continuity::G1,
         Continuity::G2 => scx_repair::Continuity::G2,
         Continuity::G3 | Continuity::G4 => {
-            return Err(KernelError::from(unported(Gap::ScxRefuses, format!("a {order:?} patch (scx_repair::patch_loop builds G0 to G2)"))));
+            return Err(KernelError::from(not_yet(format!("a {order:?} patch (scx_repair::patch_loop builds G0 to G2)"))));
         }
     };
     if spec.crown != 0.0 {
-        return Err(KernelError::from(unported(Gap::ScxRefuses, "a crowned patch (scx_repair::patch_loop's crown is not taken up here yet)")));
+        return Err(KernelError::from(not_yet("a crowned patch (scx_repair::patch_loop's crown is not taken up here yet)")));
     }
     let points: Vec<scx_num::vector3d::Point3> = spec.points.iter().map(|p| scx_num::vector3d::Point3::new(p.x, p.y, p.z)).collect();
     patched(body, &picked, continuity, &points)

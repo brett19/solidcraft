@@ -49,23 +49,23 @@ fn booleans_run_on_scx_with_history() {
             assert!(made.face_count() >= faces.min(made.face_count()));
         }
     });
-    println!("fallbacks: {:?}", held_kernel::unported_counts());
+    println!("fallbacks: {:?}", held_kernel::not_made_counts());
 }
 
 /// A body split by a cylinder's face extended is scx's own split now (`scx_boolean::split` takes
-/// quadrics): two parts, nothing unported. (This test used to show an operation scx did not take
-/// being counted unported; the setback fillet and then this split it tried are both scx's now,
-/// and the count itself is `held_kernel`'s `unported_counts_are_per_thread`.)
+/// quadrics): two parts, every step made. (This test used to show an operation scx did not take
+/// being counted; the setback fillet and then this split it tried are both scx's now,
+/// and the count itself is `held_kernel`'s `not_made_counts_are_per_thread`.)
 #[test]
 fn a_split_by_a_cylinder_face_extended_is_scx_s_own() {
     held_kernel::with(Arc::new(ScxKernel), || {
         let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(10.0, 20.0, 30.0)).unwrap();
         let tool = solidcraft_kernel::cylinder(v(5.0, 10.0, -5.0), v(0.0, 0.0, 1.0), 4.0, 40.0).unwrap();
         let side = tool.faces(0.01).unwrap().iter().position(|f| f.plane_normal.is_none()).unwrap();
-        let before = held_kernel::unported_counts().iter().map(|(_, n)| n).sum::<u64>();
+        let before = held_kernel::not_made_counts().iter().map(|(_, n)| n).sum::<u64>();
         let parts = solidcraft_kernel::split_body(&block, &solidcraft_kernel::SplitTool::Face { body: &tool, face: side }).unwrap();
         assert_eq!(parts.len(), 2);
-        assert_eq!(held_kernel::unported_counts().iter().map(|(_, n)| n).sum::<u64>(), before);
+        assert_eq!(held_kernel::not_made_counts().iter().map(|(_, n)| n).sum::<u64>(), before);
     });
 }
 
@@ -117,19 +117,19 @@ fn peg_joined_to_a_cylinder() {
     });
 }
 
-/// Work under a stopped token stops scx too: the step is cancelled, not counted unported.
+/// Work under a stopped token stops scx too: the step is cancelled, not counted as not made.
 #[test]
 fn a_stopped_token_stops_scx() {
     held_kernel::with(Arc::new(ScxKernel), || {
         let block = solidcraft_kernel::box_solid(v(0.0, 0.0, 0.0), v(60.0, 40.0, 25.0)).unwrap();
         let rod = solidcraft_kernel::cylinder(v(30.0, 20.0, -5.0), v(0.0, 0.0, 1.0), 8.0, 35.0).unwrap();
-        let before = held_kernel::unported_counts().iter().map(|(_, n)| n).sum::<u64>();
+        let before = held_kernel::not_made_counts().iter().map(|(_, n)| n).sum::<u64>();
         let stop = solidcraft_kernel::Stop::new();
         stop.stop();
         let cut = stop.within(|| solidcraft_kernel::boolean(&block, &rod, BoolOp::Cut));
         assert!(cut.as_ref().is_err_and(|e| e.to_string().contains("cancelled")), "{:?}", cut.map(|_| ()));
-        let after = held_kernel::unported_counts().iter().map(|(_, n)| n).sum::<u64>();
-        assert_eq!(before, after, "a cancelled step is not unported");
+        let after = held_kernel::not_made_counts().iter().map(|(_, n)| n).sum::<u64>();
+        assert_eq!(before, after, "a cancelled step is not counted");
     });
 }
 

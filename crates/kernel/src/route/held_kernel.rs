@@ -2,7 +2,7 @@
 //! composition root registers another ([`register`]) or a thread runs under one ([`with`]). Its
 //! bodies are held in its own form ([`solidcraft_kernel_api::HeldBody`]). There is no fallback:
 //! an operation the kernel does not take, or fails at, is the step's error, counted per thread
-//! ([`unported_counts`]).
+//! ([`not_made_counts`]).
 
 use std::cell::RefCell;
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
@@ -249,7 +249,7 @@ pub(crate) fn active_kernel() -> Arc<dyn HeldKernel> {
 
 /// `kernel`'s answer to `ask`, `what` naming the operation, or `None` when it does not take the
 /// operation (not counted: the caller decides what runs it instead). A failure is counted
-/// ([`unported_counts`]).
+/// ([`not_made_counts`]).
 pub(crate) fn run_with<T>(
     kernel: &dyn HeldKernel,
     what: &str,
@@ -267,7 +267,7 @@ pub(crate) fn run_with<T>(
             Some(Err(crate::KernelError::from(BackendError::Cancelled(what.to_owned()))))
         }
         Err(e) => {
-            unported(&format!("{what}: {} failed", kernel.backend()));
+            not_made(&format!("{what}: {} failed", kernel.backend()));
             report(what, kernel, Outcome::Failed, Some(&format!("failed ({e})")));
             Some(Err(e))
         }
@@ -275,31 +275,31 @@ pub(crate) fn run_with<T>(
 }
 
 /// The active kernel's answer to `ask`, `what` naming the operation. An operation the kernel
-/// does not take, or fails at, is the step's error (an `unported (<gap>)` error names what is
-/// missing), counted ([`unported_counts`]).
+/// does not take, or fails at, is the step's error (a "not supported yet" error for one
+/// it does not take), counted ([`not_made_counts`]).
 pub(crate) fn run<T>(what: &str, ask: impl FnOnce(&dyn HeldKernel) -> Option<Result<T, BackendError>>) -> crate::Result<T> {
     let kernel = active();
     run_with(&*kernel, what, ask).unwrap_or_else(|| {
-        unported(&format!("{what}: {} does not take it", kernel.backend()));
-        Err(crate::KernelError::Failed(format!("unported ({}): {what}: the kernel does not take it", kernel.backend())))
+        not_made(&format!("{what}: {} does not take it", kernel.backend()));
+        Err(super::not_yet(what))
     })
 }
 
 thread_local! {
-    /// The steps this thread could not make ([`unported_counts`]); per thread, so tests running
+    /// The steps this thread could not make ([`not_made_counts`]); per thread, so tests running
     /// side by side count only their own.
-    static UNPORTED: RefCell<std::collections::BTreeMap<String, u64>> = const { RefCell::new(std::collections::BTreeMap::new()) };
+    static NOT_MADE: RefCell<std::collections::BTreeMap<String, u64>> = const { RefCell::new(std::collections::BTreeMap::new()) };
 }
 
-/// Counts one step that failed because the active kernel did not make it ([`unported_counts`]).
-pub(crate) fn unported(what: &str) {
-    UNPORTED.with(|u| *u.borrow_mut().entry(what.to_owned()).or_insert(0) += 1);
+/// Counts one step that failed because the active kernel did not make it ([`not_made_counts`]).
+pub(crate) fn not_made(what: &str) {
+    NOT_MADE.with(|u| *u.borrow_mut().entry(what.to_owned()).or_insert(0) += 1);
 }
 
 /// Every step on this thread that failed because the active kernel did not make it, by kind,
 /// with counts.
-pub fn unported_counts() -> Vec<(String, u64)> {
-    UNPORTED.with(|u| u.borrow().iter().map(|(k, &n)| (k.clone(), n)).collect())
+pub fn not_made_counts() -> Vec<(String, u64)> {
+    NOT_MADE.with(|u| u.borrow().iter().map(|(k, &n)| (k.clone(), n)).collect())
 }
 
 #[cfg(test)]
@@ -330,12 +330,12 @@ mod tests {
         assert!(choose(Some("probe"), &[]).is_none(), "a build with no kernels compiled in picks none");
     }
 
-    /// The count of unported steps is the thread's own.
+    /// The count of steps not made is the thread's own.
     #[test]
-    fn unported_counts_are_per_thread() {
-        unported("here");
-        let there = std::thread::spawn(unported_counts).join().unwrap();
+    fn not_made_counts_are_per_thread() {
+        not_made("here");
+        let there = std::thread::spawn(not_made_counts).join().unwrap();
         assert!(there.is_empty(), "{there:?}");
-        assert!(unported_counts().iter().any(|(k, n)| k == "here" && *n >= 1));
+        assert!(not_made_counts().iter().any(|(k, n)| k == "here" && *n >= 1));
     }
 }

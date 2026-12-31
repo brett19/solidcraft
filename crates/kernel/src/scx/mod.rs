@@ -13,7 +13,6 @@
 
 use solidcraft_math::det::DetMath as _;
 pub(crate) mod findings;
-pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
 pub(crate) mod many_faces;

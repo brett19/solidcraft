@@ -91,9 +91,8 @@ pub fn untrim(body: &Body, face: usize, holes: UntrimHoles, outer: impl Into<Unt
     // A surface that goes round an axis grown to its full turn: scx's untrim restores the face's
     // own span only. Any other surface (a plane, a free-form one) has nothing past its span.
     if outer == UntrimOuter::Full && goes_round(brep, id) {
-        return Err(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Helper,
-            "untrim to the whole surface: scx_local::untrim restores a surface of revolution to the face's own span, not to its full turn",
+        return Err(crate::scx::told::not_yet(
+            "untrim to the whole surface of a face that turns about an axis: only the face's own span is restored",
         )
         .into());
     }

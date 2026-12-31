@@ -253,7 +253,7 @@ impl Assembly {
         }
         let solid = roles.iter().any(|r| *r != ShellRole::Sheet);
         if solid && roles.contains(&ShellRole::Sheet) {
-            return Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::SheetsAndWires, "a body of solids and sheets rebuilt face by face").into());
+            return Err(crate::scx::told::not_yet("a body of solids and sheets rebuilt face by face").into());
         }
         // The edges a kept face uses.
         let mut used = vec![false; self.edges.len()];

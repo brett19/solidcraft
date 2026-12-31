@@ -822,12 +822,12 @@ pub fn point_closest(p: Vec3, b: &Body, to: Members) -> Result<Option<BodyDistan
 ///
 /// # Errors
 ///
-/// [`KernelError::Failed`] for a B-rep body the kernel can't take, and `unported` for any other.
+/// [`KernelError::Failed`] for a B-rep body the kernel can't take, and not supported yet for any other.
 pub fn point_farthest(_p: Vec3, b: &Body) -> Result<Option<BodyDistance>> {
     if exact_body(b)?.is_none() {
         return Ok(None);
     }
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "the point of a body farthest from a point").into())
+    Err(crate::scx::told::not_yet("the point of a body farthest from a point").into())
 }
 
 /// The closest points of a bounded line segment and the selected faces or edges of a body.

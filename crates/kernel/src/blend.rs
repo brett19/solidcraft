@@ -779,23 +779,17 @@ fn loop_may_carry(e: &KernelError) -> bool {
 /// material the round adds, what stands over the plane's faces joined to the body. So the round
 /// ends where the face ends, carried on square to it. `Ok(None)` where that does not apply or
 /// the round fails on the carried-on body too; also while scx does not measure the loop's slab
-/// ([`carried_on_loop`] stops unported, logged here): the caller keeps scx's refusal. Its steps
+/// ([`carried_on_loop`] answers `None`, logged here): the caller keeps scx's refusal. Its steps
 /// are checked as they are built whatever the evaluation checks.
 fn concave_loop_round(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
-    match crate::validation::validating(crate::Validation::EachStep, || carried_on_loop(body, picks, reach, blend)).0 {
-        Err(e) if matches!(e.peeled(), KernelError::Unported { .. }) => {
-            log::debug!("fillet: a closed loop round a boss's foot not carried on: {e}");
-            Ok(None)
-        }
-        out => out,
-    }
+    crate::validation::validating(crate::Validation::EachStep, || carried_on_loop(body, picks, reach, blend)).0
 }
 
 /// [`concave_loop_round`]'s steps: where it applies (two or more picks, each edge once), the
 /// slab under the loop measured by scx, then main's recipe. scx PF4919: the loop's slab
 /// (main's `carried_loop`: every edge with a use on flat faces of one plane, each vertex at two
-/// of them) is not in gate 988, so where the picks could be such a loop this stops unported
-/// (`Gap::CarriedFace`) and no body is built.
+/// of them) is not in gate 988, so where the picks could be such a loop this answers
+/// `None` and no body is built.
 fn carried_on_loop(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
     if picks.len() < 2 {
         return Ok(None);
@@ -809,11 +803,11 @@ fn carried_on_loop(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body
     }
     // The blend runs on the carried-on body once scx measures the slab (PF4919).
     let _ = &blend;
-    Err(crate::scx::gaps::unported(
-        crate::scx::gaps::Gap::CarriedFace,
-        format!("the slab carrying a boss's foot face on under a closed loop of {} edges rounded {reach}", picked.len()),
-    )
-    .into())
+    log::debug!(
+        "fillet: a closed loop of {} edges round a boss's foot, rounded {reach}, not carried on: scx doesn't measure its slab yet",
+        picked.len()
+    );
+    Ok(None)
 }
 
 /// A concave blend (a round or a chamfer) on one straight edge whose contact line runs off the
@@ -2579,7 +2573,7 @@ pub fn fillet_two_distances(body: &Body, edges: &[Vec3], distances: [f64; 2], fl
 /// Only where a seam crosses more than two faces: its points do not each take their own edge, the
 /// kernel cannot tell the faces or the history does not say which body a face was sewn from
 /// (invalid input), or, along up, the edge's two faces lean alike, which the scx adapter does not order yet
-/// (unported, as the chamfer itself).
+/// (not supported yet, as the chamfer itself).
 pub fn sewn_seam_changing_chamfer_side(sewn: &Body, seams: &[Vec<Vec3>], first: impl Into<FirstFace>) -> Result<Option<usize>> {
     let first = first.into();
     sewn.require_brep("chamfer sides")?;
@@ -2632,9 +2626,8 @@ pub fn sewn_seam_changing_chamfer_side(sewn: &Body, seams: &[Vec<Vec3>], first: 
         })
         .map_err(|_| untold())?;
         if (l1 - l0).abs() <= scx_blend::SIDES_LEAN_APART {
-            return Err(KernelError::from(crate::scx::gaps::unported(
-                crate::scx::gaps::Gap::ChamferSides,
-                "scx adapter: a seam's edge has two faces that lean alike along the chooser's direction",
+            return Err(KernelError::from(crate::scx::told::not_yet(
+                "a chamfer with two distances on a seam whose faces lean alike: give it two equal distances, or chamfer before joining",
             )));
         }
         let face = sewn.face_index(if l1 > l0 { f1 } else { f0 }).ok_or_else(untold)?;

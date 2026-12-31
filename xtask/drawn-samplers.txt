@@ -182,7 +182,7 @@ crates/feature-sheet-metal/src/flat/sheet.rs:LAP_ALONG_TOL tolerance
 # main's weld offset tolerance (c25); row to ask.
 crates/feature-weld/src/weld_build.rs:OFFSET_TOLERANCE tolerance
 crates/feature-weld/src/weld_float.rs:FREE_CURVE_TOL tolerance
-# main's welds release (#35311): the smooth sweep's fit tolerance (main's carried sections; the port's sweep_smooth is unported); row to ask (c23).
+# main's welds release (#35311): the smooth sweep's fit tolerance (main's carried sections; the port's sweep_smooth is not made); row to ask (c23).
 crates/feature-weld/src/weld_float.rs:SMOOTH_TOL tolerance
 # main's welds release (#35311): weld passes' layout tolerance; row to ask (c23).
 crates/feature-weld/src/weld_passes.rs:TOL tolerance

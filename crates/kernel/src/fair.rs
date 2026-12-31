@@ -53,7 +53,7 @@ use solidcraft_geom::bspline::{HPoint, MAX_SPLINE_DEGREE, NurbsSurface, Side, Sp
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::{KernelError, Result};
 
 /// Most steps one fairing run takes (see [`FairOptions::iterations`]).
@@ -827,7 +827,7 @@ pub fn fair_faces(body: &Body, faces: &[usize], opts: &FairOptions) -> Result<(B
         let text = format!("fair: {e}");
         match e.kind() {
             ErrorKind::Refused => KernelError::Invalid(text),
-            ErrorKind::Unsupported => KernelError::from(unported(Gap::ScxRefuses, text)),
+            ErrorKind::Unsupported => KernelError::from(not_yet(text)),
             ErrorKind::Cancelled => crate::watch::cancelled_error("fair"),
             _ => KernelError::Failed(text),
         }

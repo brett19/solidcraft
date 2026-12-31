@@ -3,7 +3,7 @@
 
 use solidcraft_kernel_api::StepRefused;
 
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 
 /// `text` as a STEP string literal, quoted and escaped as scx-p21 writes one; `None` where
 /// scx-p21 did not write it, so a caller keeps what it had rather than write a blank name (main's
@@ -32,7 +32,7 @@ pub fn step_string(text: &str) -> Option<String> {
 /// scx-step's refusal, or a surface `use_form` picks.
 pub fn step_brep_with_forms(body: &scx_brep::Brep, name: &str, use_form: fn(&scx_surface::Surface) -> bool) -> Result<String, StepRefused> {
     if body.faces().any(|f| use_form(f.surface())) {
-        return Err(StepRefused(unported(Gap::Helper, "scx-step writes analytic surfaces by their kind, not by a parameter form").to_string()));
+        return Err(StepRefused(not_yet("writing an analytic surface to STEP by a parameter form").to_string()));
     }
     let bodies = [scx_step::write::Body::new(name, body)];
     let opts = scx_step::write::WriteOptions::default();

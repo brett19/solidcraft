@@ -759,11 +759,11 @@ fn check_construction(s: &solidcraft_engine::Session, want: &Value, tol: f64, c:
     }
 }
 
-/// What the kernel does not build (yet): its `Unsupported` and `Unported` kinds, and a size too
+/// What the kernel does not build (yet): its `Unsupported` kind, and a size too
 /// large for the geometry (`TooLarge`, shown as "not supported yet" before each kind had its own
 /// words, decision 38), by the words each kind begins with (`KERNEL_ERROR_PREFIXES`).
 fn unsupported(e: &str) -> bool {
-    ["not supported yet: ", "unported (", "too large: "].iter().any(|w| e.contains(w)) || solidcraft_engine::kernel::blend_too_large(e)
+    ["not supported yet: ", "too large: "].iter().any(|w| e.contains(w)) || solidcraft_engine::kernel::blend_too_large(e)
 }
 
 /// A panic caught by the engine or the kernel guard.
@@ -1245,17 +1245,13 @@ mod tests {
         d.to_string_lossy().to_string()
     }
 
-    /// A rig case the kernel cannot build is labelled by its error's kind: not supported, unported
+    /// A rig case the kernel cannot build is labelled by its error's kind: not supported
     /// and too large read as unsupported, each by the words its kind begins with, and a refusal
     /// of the geometry or any other failure as a failure.
     #[test]
     fn unsupported_reads_each_kinds_own_words() {
         use solidcraft_kernel::{KERNEL_ERROR_PREFIXES, KernelError};
-        let not_built = [
-            KernelError::Unsupported("swept corners".into()),
-            KernelError::Unported { gap: "G1".into(), why: "a roll-on piece".into() },
-            KernelError::TooLarge("the fillet is larger than the faces allow".into()),
-        ];
+        let not_built = [KernelError::Unsupported("swept corners".into()), KernelError::TooLarge("the fillet is larger than the faces allow".into())];
         for e in not_built {
             let words = e.to_string();
             assert!(KERNEL_ERROR_PREFIXES.iter().any(|p| words.starts_with(p)), "{words}");

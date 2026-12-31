@@ -24,7 +24,7 @@ use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 use crate::body::Body;
 use crate::history::{FaceOrigin, History};
 use crate::loft_shape::{self, LoftShape, LoftShown, frame_of, make_error, section_of, segment_of, xp, xv};
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::scx::{ScxBody, with_cx};
 use crate::surface_trim::{FurtherSide, OtherThere, ShortSides};
 use crate::{KernelError, Result};
@@ -1145,7 +1145,7 @@ pub fn unstitch_edges(body: &Body, at: &[Vec3]) -> Result<(Vec<Body>, Option<Bod
             return Err(invalid(format!("the edge at ({:.3}, {:.3}, {:.3}) bounds one face only: it is open already", p.x, p.y, p.z)).at(site));
         }
         if faces.iter().enumerate().any(|(i, f)| faces.iter().skip(i + 1).any(|g| f == g)) {
-            return Err(unported(Gap::SheetsAndWires, "opening a face along its own seam: split the face there instead").into());
+            return Err(not_yet("opening a face along its own seam: split the face there instead").into());
         }
         opened.insert(e);
     }
@@ -2427,10 +2427,10 @@ pub fn offset_faces(body: &Body, picked: &[usize], distance: f64, tolerance: f64
 /// across it: they move apart, as main moves them, with an [`OffsetKeptApart`] naming that edge.
 /// Any other sharp edge the faces share needs the joined construction, which scx has no
 /// counterpart of yet (`scx_offset::offset_sheets` moves each face on its own): refused as
-/// unported, naming the faces, never built apart in silence.
+/// not supported yet, naming the faces, never built apart in silence.
 ///
 /// # Errors
-/// Those of [`offset_faces`]; the unported refusal above.
+/// Those of [`offset_faces`]; the not-supported refusal above.
 pub fn offset_faces_joined(body: &Body, picked: &[usize], distance: f64, tolerance: f64) -> Result<(Body, Vec<crate::OffsetKeptApart>)> {
     let apart = offset_faces(body, picked, distance, tolerance)?;
     let on: BTreeSet<usize> = picked.iter().copied().collect();
@@ -2460,13 +2460,10 @@ pub fn offset_faces_joined(body: &Body, picked: &[usize], distance: f64, toleran
         return Ok((apart, Vec::new()));
     }
     let faces: Vec<String> = picked.iter().map(|&f| solidcraft_values::numbering::shown(f).to_string()).collect();
-    Err(crate::route::unported(
-        Gap::JoinedSheetOffset,
-        format!(
-            "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross); set Corners to Apart to offset each face on its own",
-            faces.join(", ")
-        ),
-    ))
+    Err(crate::route::not_yet(format!(
+        "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross); set Corners to Apart to offset each face on its own",
+        faces.join(", ")
+    )))
 }
 
 /// A surface extended: the chosen edges (picked by points on them) carried outward by
@@ -2869,11 +2866,11 @@ pub fn sweep_sheet(plane: &Plane, chains: &[Vec<Seg2>], path: &[crate::PathSeg])
     sweep_sheet_with(plane, chains, path, &crate::SweepControl::default())
 }
 
-/// scx's refusal of a surface sweep: a profile it does not place on the path is the
-/// oblique-profile gap.
+/// scx's refusal of a surface sweep: a profile it does not place on the path is
+/// refused, as scx says it (how far off, how far it leans).
 fn sheet_sweep_error(e: scx_make::MakeError) -> KernelError {
     if matches!(e, scx_make::MakeError::Refused(scx_make::Refusal::Placement { .. })) {
-        return unported(Gap::ObliqueProfile, format!("a surface sweep of curves scx does not place on the path: {e}")).into();
+        return KernelError::from(crate::scx::told::told("surface sweep", e.kind(), &e));
     }
     crate::sweeps::path_refused(&e).map_or_else(|| make_error("surface sweep", e), KernelError::from)
 }
@@ -3103,8 +3100,8 @@ pub fn loft_sheet_space_with_rails_legacy_sides(
 
 /// The refusal of connectors in a loft through 3D sketch curves: scx pairs such sections by their
 /// lengths alone and takes no connector on them (`scx_make::loft::loft_open_space`).
-fn space_connectors_unported() -> KernelError {
-    unported(Gap::Sweeps, "a loft with connectors through 3D sketch curves").into()
+fn space_connectors_not_yet() -> KernelError {
+    not_yet("a loft with connectors through 3D sketch curves").into()
 }
 
 /// The sections and connectors of a loft through 3D sketch curves, checked as main checks them
@@ -3134,7 +3131,7 @@ fn check_space_connectors(sections: &[SpaceLoftSection], connectors: &[Vec<crate
 /// its point on every section in loft order.
 ///
 /// # Errors
-/// As [`loft_sheet_space_connected`] for sections and connectors it refuses. Unported: scx does
+/// As [`loft_sheet_space_connected`] for sections and connectors it refuses. Not supported yet: scx does
 /// not say how it pairs sections in space.
 ///
 /// `steady` as [`crate::LoftShape::steady_halves`].
@@ -3146,7 +3143,7 @@ pub fn loft_space_shown(
 ) -> Result<Vec<(Option<usize>, Vec<crate::SpaceLoftPoint>)>> {
     let _ = (joins, steady);
     check_space_connectors(sections, connectors)?;
-    Err(space_connectors_unported())
+    Err(space_connectors_not_yet())
 }
 
 /// The points the loft [`loft_space_shown`] shows pairs with the one at the fraction of a piece of
@@ -3169,7 +3166,7 @@ pub fn loft_space_paired(
     if section >= sections.len() {
         return Ok(None);
     }
-    Err(space_connectors_unported())
+    Err(space_connectors_not_yet())
 }
 
 /// [`loft_sheet_space_with_rails_joined`] without rails, with `connectors` (#34055): each a point
@@ -3178,7 +3175,7 @@ pub fn loft_space_paired(
 ///
 /// # Errors
 /// As [`loft_sheet_space_with_rails_joined`]; invalid input for a connector with not one point a
-/// section; not supported yet for closed sections. Unported with any connector.
+/// section; not supported yet for closed sections, and with any connector.
 ///
 /// `steady` as [`crate::LoftShape::steady_halves`].
 pub fn loft_sheet_space_connected(
@@ -3193,7 +3190,7 @@ pub fn loft_sheet_space_connected(
         return lofted_sheet_space(sections, Some(joins), &[], crate::RailFit::default(), faced, loft_shape::rules_of(homogeneous_spacing, steady));
     }
     check_space_connectors(sections, connectors)?;
-    Err(space_connectors_unported())
+    Err(space_connectors_not_yet())
 }
 
 /// Whether a section of a loft through 3D sketch curves ([`loft_sheet_space_with_rails`]) is
@@ -3554,7 +3551,7 @@ pub(crate) fn refuse_ring_in_one_plane(sections: &[(Plane, Vec<Seg2>)]) -> Resul
         && !rest.is_empty()
         && rest.iter().all(|(plane, _)| crate::planar::same_plane(first, plane))
     {
-        return Err(unported(Gap::Sweeps, "a surface loft between closed sections that lie in one plane").into());
+        return Err(not_yet("a surface loft between closed sections that lie in one plane").into());
     }
     Ok(())
 }
@@ -3767,7 +3764,7 @@ pub fn loft_sheet_relimited(body: &Body, sections: &[SpaceLoftSection], keep: [u
     if a == b || a.max(b) >= sections.len() {
         return Err(invalid("the loft cannot stop at those sections: pick two different sections of it"));
     }
-    Err(unported(Gap::Sweeps, "stopping a surface loft at two of the sections it runs through").into())
+    Err(not_yet("stopping a surface loft at two of the sections it runs through").into())
 }
 
 /// scx's refusal of [`lofted_sheet_space`]'s loft without rails in the app's words: more curves
@@ -3969,7 +3966,7 @@ pub(crate) fn loft_sheet_end_frames(
     let all_closed = sheet_sections_closed(sections)?;
     if !rails.is_empty() {
         // A loft along rails takes no end angle: scx gives no frames of its skin.
-        return Err(unported(Gap::Sweeps, "the end frames of a surface loft along guide rails").into());
+        return Err(not_yet("the end frames of a surface loft along guide rails").into());
     }
     let middle = scx_make::loft::SectionPoint { segment: 0, fraction: 0.5 };
     if !all_closed {
