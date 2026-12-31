@@ -8,6 +8,8 @@
 //! bent centerline the sections are paired as they would lie were it pulled straight. Here the
 //! centerline's segments become its pieces and the sections scx's.
 
+use scx_make::loft::{Centerline, CenterlinePiece};
+use scx_num::error::ErrorKind;
 use solidcraft_values::{Loop2, Plane};
 
 use crate::body::Body;
@@ -16,11 +18,10 @@ use crate::loft_shape::{make_error, section_of, xp, xv};
 use crate::{KernelError, Result};
 
 /// A centerline segment as scx's path piece: a line, or an arc turning the positive way about its
-/// axis. A spline centerline is not supported yet: scx's centerline takes one (`CenterlinePiece::Nurbs`), and
-/// this code does not pass it yet.
-pub(crate) fn piece(seg: &PathSeg) -> Result<scx_make::Piece> {
+/// axis. A free-form curve goes as the spline it is.
+fn piece(seg: &PathSeg) -> Result<CenterlinePiece> {
     match *seg {
-        PathSeg::Line { a, b } => Ok(scx_make::Piece::Line { from: xp(a), to: xp(b) }),
+        PathSeg::Line { a, b } => Ok(scx_make::Piece::Line { from: xp(a), to: xp(b) }.into()),
         // An arc, or a helix, which scx's centerline loft frames in closed form: a turn run
         // backwards is the same turn or screw about the reversed axis, a helix's rise along that
         // axis the same.
@@ -30,14 +31,18 @@ pub(crate) fn piece(seg: &PathSeg) -> Result<scx_make::Piece> {
             Ok(match *seg {
                 PathSeg::Helix { rise, .. } => scx_make::Piece::Helix { centre: xp(center), axis, start: xp(a), angle, rise },
                 _ => scx_make::Piece::Arc { centre: xp(center), axis, start: xp(a), angle },
-            })
+            }
+            .into())
         }
-        PathSeg::Curve { .. } | PathSeg::Bezier(_) => Err(crate::scx::told::not_yet("a loft along a spline centerline: use lines and arcs").into()),
+        PathSeg::Curve { .. } | PathSeg::Bezier(_) => {
+            let spline = crate::loft_rails::loft_curve(&crate::loft_rails::path_seg_nurbs(seg)?)?;
+            Ok(CenterlinePiece::Nurbs(std::sync::Arc::new(spline)))
+        }
     }
 }
 
 /// A loft through `sections` (2…50 closed loops, in order) that follows `centerline`, a chain
-/// of lines and arcs meeting tangent that crosses the plane of every section once, in the
+/// of lines, arcs and splines meeting tangent that crosses the plane of every section once, in the
 /// sections' order.
 ///
 /// `homogeneous_spacing` asks for the sections' spacing of before #33625
@@ -50,7 +55,7 @@ pub fn loft_along_centerline(sections: &[(Plane, Loop2)], centerline: &[PathSeg]
 /// scx's loft of `sections` along a centerline: the solid's or the sheet's.
 type Along = fn(
     &[scx_make::loft::Section],
-    &scx_make::Path,
+    &Centerline,
     scx_make::loft::LoftRules,
     &mut scx_brep::op::Cx<'_>,
 ) -> std::result::Result<scx_make::Made<scx_make::loft::LoftFaces>, scx_make::MakeError>;
@@ -67,7 +72,13 @@ fn lofted(sections: &[(Plane, Loop2)], centerline: &[PathSeg], homogeneous_spaci
     let given = sections.iter().map(|(p, l)| section_of(p, &l.segs)).collect::<Result<Vec<_>>>()?;
     let counts: Vec<usize> = sections.iter().map(|(_, l)| l.segs.len()).collect();
     let made = crate::scx::with_cx(|cx| {
-        let path = scx_make::Path::new(&pieces, cx.doc.resolution()).map_err(|e| KernelError::Invalid(format!("a loft's centerline: {e}")))?;
+        let path = Centerline::new(&pieces, cx.doc.resolution(), &mut cx.budget(), cx.stop).map_err(|e| {
+            if e.kind() == ErrorKind::Refused {
+                KernelError::Invalid(format!("a loft's centerline: {e}"))
+            } else {
+                make_error("a loft's centerline", e)
+            }
+        })?;
         along(&given, &path, crate::loft_shape::rules_of(homogeneous_spacing, false), cx).map_err(|e| match &e {
             scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(r)) => crate::loft_shape::refusal(r, sections.len(), false),
             _ => make_error("loft along a centerline", e),

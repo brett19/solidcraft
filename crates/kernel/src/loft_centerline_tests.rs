@@ -116,8 +116,29 @@ fn a_sheet_along_a_centerline_is_the_solids_walls() {
     }
 }
 
-/// Refused, saying why: a centerline that stops short of the last section's plane, one with a
-/// corner, and one with a spline in it.
+/// The quarter torus again, its centerline drawn as one cubic: the usual quarter circle cubic
+/// (its controls 0.5522847498 R along the tangents) is within 2.8e-4 R of the circle, so the
+/// circle swept square to it holds `250 pi^2` to 1e-3, and it is square to both sections.
+///
+/// Test change: a centerline with a spline was refused as not passed on to scx (decision 303).
+#[test]
+fn equal_circles_along_a_spline_like_a_quarter_circle_make_a_quarter_torus() {
+    let sections = [(standing(Vec3::new(R, 0.0, 0.0), Vec3::X), circle(5.0)), (standing(Vec3::new(0.0, R, 0.0), Vec3::Y), circle(5.0))];
+    let k = 0.552_284_749_8 * R;
+    let seg = Seg2::Cubic { p0: Vec2::new(R, 0.0), p1: Vec2::new(R, k), p2: Vec2::new(k, R), p3: Vec2::new(0.0, R) };
+    let path = [PathSeg::Curve { plane: Plane::XY, seg }];
+    let solid = loft_along_centerline(&sections, &path, false).unwrap();
+    let volume = measure(&solid).unwrap().volume;
+    assert!(close(volume, 250.0 * PI * PI, 2e-3), "volume {volume} vs {}", 250.0 * PI * PI);
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let d = off(&solid, Vec3::new((R + 5.0) * s, (R + 5.0) * s, 0.0));
+    assert!(d <= 2.8e-4 * R + 1e-3, "{d}");
+    let sheet = crate::loft_sheet_along_centerline(&sections, &path, false).unwrap();
+    assert!(sheet.is_surface() && crate::failing_check(&sheet).unwrap().passed());
+}
+
+/// Refused, saying why: a centerline that stops short of the last section's plane and one with a
+/// corner.
 #[test]
 fn a_centerline_the_loft_cannot_follow_is_refused() {
     let sections = [(standing(Vec3::new(R, 0.0, 0.0), Vec3::X), circle(5.0)), (standing(Vec3::new(0.0, R, 0.0), Vec3::Y), circle(5.0))];
@@ -131,9 +152,4 @@ fn a_centerline_the_loft_cannot_follow_is_refused() {
     let corner = Vec3::new(R, R, 0.0);
     let cornered = said(&[PathSeg::Line { a: Vec3::new(R, 0.0, 0.0), b: corner }, PathSeg::Line { a: corner, b: Vec3::new(0.0, R, 0.0) }]);
     assert!(cornered.contains("a centerline with a corner"), "{cornered}");
-    let spline = Seg2::Line { a: Vec2::ZERO, b: Vec2::new(1.0, 0.0) };
-    // A spline centerline is not passed to scx yet: refused by name.
-    let splined =
-        loft_along_centerline(&sections, &[PathSeg::Curve { plane: Plane::XY, seg: spline }], false).err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(splined.contains("not supported yet") && splined.contains("spline centerline"), "{splined}");
 }
