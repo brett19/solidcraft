@@ -124,8 +124,8 @@ enum Note {
     Nearest { built: EndStyle, read: bool },
     /// The end's own rule is to run on, and it has no choice.
     NoChoice,
-    /// The end's own rule is to run on, and a wall ends the edge there, past which scx runs on no more: it did
-    /// into a part that gets wider in a step until 0.5.0, and will again (scx PF12622). The rule is kept.
+    /// The end's own rule is to run on, and a wall ends the edge there, past which scx does not run on. The
+    /// rule is kept.
     AtWall,
     /// The end's own rule is to run on, and scx can't build this blend over the opening there.
     NotFollowed,
