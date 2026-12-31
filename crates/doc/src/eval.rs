@@ -7673,6 +7673,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         plate_face_history,
         network_face_history,
         sheet_walls,
+        first_sides,
         closed_surface_models,
         main_shapes_only,
         construction_left_out,
@@ -7729,6 +7730,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *plate_face_history == b.plate_face_history
         && *network_face_history == b.network_face_history
         && *sheet_walls == b.sheet_walls
+        && *first_sides == b.first_sides
         && *closed_surface_models == b.closed_surface_models
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
@@ -14064,26 +14066,11 @@ impl Model {
     /// radius or distance in millimetres. `None` when `id` is neither, or picks no edge there.
     pub fn offered_blend_ends(&self, doc: &Document, id: u64, size: f64) -> Option<Vec<kernel::OfferedEnd>> {
         let f = doc.feature(id)?;
-        let (FeatureKind::Fillet { edges, body, tangent_chain, .. } | FeatureKind::Chamfer { edges, body, tangent_chain, .. }) = &f.kind else {
-            return None;
-        };
         let before = self.state_before(id);
-        // The edges it blended; where it did not build, those its picks are nearest to.
-        let blended = self.result(id).and_then(|r| r.state.blend_edges.get(&id).cloned());
-        let points = blended.unwrap_or_else(|| crate::plain(edges));
-        let (targets, ..) = blend_bodies(doc, &before, f, body, &points).ok()?;
-        let mut on: Vec<(usize, Vec<Vec3>)> = Vec::new();
-        for (p, target) in points.iter().zip(targets) {
-            let BlendPickTarget::Body(ti) = target else { continue };
-            match on.iter_mut().find(|(t, _)| *t == ti) {
-                Some((_, own)) => own.push(*p),
-                None => on.push((ti, vec![*p])),
-            }
-        }
+        let after = self.result(id).map(|r| r.state.clone());
         let mut offered = Vec::new();
-        for (ti, points) in on {
+        for (ti, points) in blended_points(doc, &before, after.as_deref(), f)? {
             let body = &before.bodies.get(ti)?.body;
-            let points = if *tangent_chain { kernel::tangent_chain(body, &points).unwrap_or(points) } else { points };
             offered.extend(kernel::offered_ends(body, &points, size, matches!(f.kind, FeatureKind::Chamfer { .. })).unwrap_or_default());
         }
         Some(offered)
@@ -22418,6 +22405,32 @@ enum BlendPickTarget {
     Lost,
 }
 
+/// A point on each edge that Fillet or Chamfer `f` blends, by the body (index) of `before`, the model just
+/// before it: the edges it blended in `after`, else those its picks are nearest to, with their tangent
+/// chains where it blends those. `None` where `f` is neither, or picks no edge there.
+pub(crate) fn blended_points(doc: &Document, before: &ModelState, after: Option<&ModelState>, f: &Feature) -> Option<Vec<(usize, Vec<Vec3>)>> {
+    let (FeatureKind::Fillet { edges, body, tangent_chain, .. } | FeatureKind::Chamfer { edges, body, tangent_chain, .. }) = &f.kind else {
+        return None;
+    };
+    let blended = after.and_then(|after| after.blend_edges.get(&f.id).cloned());
+    let points = blended.unwrap_or_else(|| crate::plain(edges));
+    let (targets, ..) = blend_bodies(doc, before, f, body, &points).ok()?;
+    let mut on: Vec<(usize, Vec<Vec3>)> = Vec::new();
+    for (p, target) in points.iter().zip(targets) {
+        let BlendPickTarget::Body(ti) = target else { continue };
+        match on.iter_mut().find(|(t, _)| *t == ti) {
+            Some((_, own)) => own.push(*p),
+            None => on.push((ti, vec![*p])),
+        }
+    }
+    for (ti, points) in &mut on {
+        if *tangent_chain && let Ok(chain) = kernel::tangent_chain(&before.bodies.get(*ti)?.body, points) {
+            *points = chain;
+        }
+    }
+    Some(on)
+}
+
 /// The body (index) each edge of a blend resolves on: the named body (or waiting if its maker is
 /// suppressed); else, for each named edge, the body its stored name finds it on (never jumping to
 /// an unrelated body when the edge is missing or its maker is suppressed); for an unnamed edge, the
@@ -23502,6 +23515,8 @@ fn blend_raw(
     };
     // And what two of its chamfers leave of a flat narrower than both (decision 168).
     let _meet_scope = chamfers_meet_scope(&f.kind);
+    // And which face has a Chamfer's first distance where neither looks up most (decision 288).
+    let _sides_scope = crate::first_sides::scope(f, mb);
     // And how a Fillet's rounds end on a curved face that stops at the wall (decision 182).
     let _end_scope = round_end_scope(&f.kind);
     // And what it does at the far edge of a face it is bigger than (#36390), for the same reason.

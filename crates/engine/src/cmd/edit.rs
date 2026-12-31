@@ -2448,7 +2448,7 @@ fn command_profiles(s: &mut Session, set: &Value, before: &Value, cmd: &str) -> 
 /// Fields of a stored feature left out of its definition: bookkeeping timeline.edit recomputes, and
 /// the name and suppression, which timeline.rename and timeline.suppress change.
 const NOT_EDITABLE: &[&str] =
-    &["id", "type", "name", "suppressed", "param_names", "edge_refs", "edge_names", "face_names", "sheet_walls", "added_by_open"];
+    &["id", "type", "name", "suppressed", "param_names", "edge_refs", "edge_names", "face_names", "sheet_walls", "first_sides", "added_by_open"];
 
 /// Decision 94 on an edit of a feature's targets or picked faces (`was` before, `now` after): of
 /// `now`, those that stand for the whole body or face ([`Feature::whole_targets`],

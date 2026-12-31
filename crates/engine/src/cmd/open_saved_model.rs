@@ -2070,7 +2070,8 @@ fn early_body<'a>(early: &'a Early, renames: &BTreeMap<String, String>, name: &s
 /// suppressed where the bodies that show what it did are kept. The bodies named in `unread` were
 /// saved too, but `saved_state` lacks them, since their shape could not be read. The Midsurface
 /// pairs of a design as it opened are turned to the facing the saved model shows first
-/// ([`super::open_saved_facing::keep_midsurface_facing`]). An edited design is never turned; a
+/// ([`super::open_saved_facing::keep_midsurface_facing`]), and its two-sided Chamfers get the first sides
+/// it shows ([`super::open_saved_sides::keep_first_sides`]). An edited design is never turned; a
 /// sheet that faces the other way in it is kept as saved like any other difference.
 fn keep_bodies(
     s: &mut Session,
@@ -2101,7 +2102,9 @@ fn keep_bodies(
     let clean = !s.document_differs();
     let before = Snapshot::of(s, LABEL);
     let faced = if edited.is_none() && !changes.is_empty() { super::open_saved_facing::keep_midsurface_facing(s, model) } else { Vec::new() };
-    let turned = !faced.is_empty();
+    // And its two-sided Chamfers have their first distance where the saved bodies have it.
+    let sided = if edited.is_none() && !changes.is_empty() { super::open_saved_sides::keep_first_sides(s, model, design) } else { Vec::new() };
+    let turned = !faced.is_empty() || !sided.is_empty();
     // Turned, the design is another rebuild: everything is asked of that one.
     let rebuilt = if turned { s.model.state() } else { first.clone() };
     let (refused, spent) = if turned {

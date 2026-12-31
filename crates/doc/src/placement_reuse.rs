@@ -1589,6 +1589,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         plate_face_history,
         network_face_history,
         sheet_walls,
+        first_sides,
         closed_surface_models,
         main_shapes_only,
         construction_left_out,
@@ -1642,6 +1643,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *plate_face_history == b.plate_face_history
         && *network_face_history == b.network_face_history
         && *sheet_walls == b.sheet_walls
+        && *first_sides == b.first_sides
         && *closed_surface_models == b.closed_surface_models
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
