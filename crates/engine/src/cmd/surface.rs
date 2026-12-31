@@ -833,6 +833,7 @@ pub(super) fn surface_loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKin
         measured_spacing: true,
         angle_along_end: super::features::loft_angle_along_end(p, cmd)?,
         measured_ends: true,
+        skin_rules: solidcraft_kernel::LoftSkinRules::NEW,
         steady_halves: true,
         stays_surface,
         connectors,

@@ -11392,6 +11392,7 @@ pub(super) fn loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKind> {
         measured_spacing: true,
         angle_along_end: loft_angle_along_end(p, cmd)?,
         measured_ends: true,
+        skin_rules: solidcraft_kernel::LoftSkinRules::NEW,
     })
 }
 

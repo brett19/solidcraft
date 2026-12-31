@@ -1345,7 +1345,7 @@ fn loft_sections(sections: &[(Plane, Loop2)], joins: LoftJoins) -> Result<Vec<sc
 /// The loft's connectors and ends as scx takes them, the sections in the order given.
 pub(crate) fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-    let mut how = loft_shape::loft_by(shape.angle_rule).with_connectors(connectors);
+    let mut how = loft_shape::loft_by(shape.angle_rule, shape.skin_rules).with_connectors(connectors);
     if let Some([a, b]) = shape.ends(false)? {
         how = how.with_ends(a, b);
     } else if !shape.leaves_default() {
@@ -1419,7 +1419,7 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
             // Every segment a curve of its own (no joins, so no shape control either): each
             // matched piece skinned at its own parameter, as solidcore's plain skin
             // (`smlib_sweeps::loft`) builds it.
-            scx_make::loft::loft_piecewise(&given, cx)
+            scx_make::loft::loft_piecewise(&given, shape.skin_rules.ops(), cx)
         } else if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
@@ -1588,7 +1588,7 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
             })
             .collect::<Result<Vec<_>>>()?;
         // The matching alone: sections with holes take no end angle.
-        let how = loft_shape::loft_by(shape.angle_rule);
+        let how = loft_shape::loft_by(shape.angle_rule, shape.skin_rules);
         let matched =
             crate::scx::with_cx(|cx| scx_make::loft::matched_sections(&scx_sections, &how, &[], cx)).map_err(|e| loft_error(e, sections.len()))?;
         if matched.len() != sections.len() {
@@ -1602,7 +1602,8 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
         }
     }
     let degree = (sections.len() - 1).min(3);
-    let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops(&loops, degree, cx)).map_err(|e| loft_error(e, sections.len()))?;
+    let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops(&loops, degree, shape.skin_rules.ops(), cx))
+        .map_err(|e| loft_error(e, sections.len()))?;
     crate::validation::loft_warnings(&made.warnings());
     // Each wall from the profile segments of the matched segments it covers.
     let mut roles: crate::surfaces::Roles = std::collections::HashMap::new();

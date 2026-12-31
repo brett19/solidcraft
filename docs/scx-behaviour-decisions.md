@@ -2248,3 +2248,14 @@ Each entry says:
 - **Saved designs:** keep the body they were saved with, and say that it came out differently. That goes for the step 9 high too when it was saved by a test build on scx 0.4.0.
 - **Decided:** Brett (scx D165); the port coordinator for these two bodies, 2026-12-30.
 - **Tests:** engine `both_edges_of_a_low_step_are_rounded_where_the_rounds_meet`, `low_steps_saved_with_the_foot_s_round_cut_off_are_kept_and_said`; the short check's `low_step_...` parts.
+
+### 299. A new loft through three or more curved sections curves as on solidcore; a saved one keeps the way it was made (scx D213)
+- **Before (the port):** scx spaced the sections by their control points, which lie off an arc. Circles of 20, 12 and 20 mm at heights 0, 16 and 160 were pinched to a neck 0.52 mm wide where 24 is drawn.
+- **Now:** a Loft or Surface Loft made from now on is spaced by points on its sections, and its free ends leave as on solidcore. It is saved with `skin_rules`, each rule named by itself.
+- **Saved lofts:** one saved on solidcore gets the rules solidcore made it by when its design opens: `curve_spacing` with the mark `measured_spacing`, `weighted_spacing` without it, and `cubic_ends` always. One saved by an earlier build on scx gets none and keeps its shape. The kernel the design was last saved with decides, not `measured_spacing`: builds on scx wrote that mark too.
+- **Edits:** an edit keeps the rules. A loft made again gets the new ones.
+- **Replaces** in decision 115 the part on section spacing (scx had one spacing only then), for closed flat sections with free ends or along rails. Open surface lofts, lofts to a point and along a centerline are as before.
+- **Never both spacings:** scx refuses the two together (`loft_two_spacings`).
+- **Decided:** Brett, 2026-12-31 (D213). The cases behind it are in scx's `docs/17-loft-decisions.md`.
+- **Tests:** format `a_loft_saved_before_the_rules_keeps_those_its_kernel_made_it_by`; engine `a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape`, and `loft_spacing_tests` for the lofts saved by 0.69.0.
+- **Status:** needs the first scx release after 0.10.0. Not built or run yet.

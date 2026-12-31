@@ -164,11 +164,57 @@ impl LoftAngleRule {
     }
 }
 
-/// An scx loft whose end angles are held by `rule`, free at both ends. Every loft of this crate
-/// starts here: scx's own `new` holds them along the end without asking, so a call that forgot a
-/// saved loft's rule would change its shape in silence (the test `every_loft_names_its_angle_rule`).
-pub(crate) fn loft_by(rule: LoftAngleRule) -> scx_make::loft::Loft {
-    scx_make::loft::Loft::new().with_leave_rule(rule.ops())
+/// The rules a loft's walls are curved by, each stored with the loft by itself. None set, the
+/// default, is a loft made by a build on scx before there was a choice: a loft keeps the way it was
+/// made, and only its caller can say that it is a new one ([`Self::NEW`]). scx's own page
+/// `docs/17-loft-decisions.md` has the cases behind each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LoftSkinRules {
+    /// Three or more curved sections are spaced by the distances between points on their curves, as
+    /// solidcore spaces them since #33625. Never together with [`Self::weighted_spacing`]: scx
+    /// refuses the two (`loft_two_spacings`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub curve_spacing: bool,
+    /// Spaced by the distances between their weighted control points, as solidcore did before #33625.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weighted_spacing: bool,
+    /// A free end whose wall would else dip behind it leaves by a cubic, as on solidcore, also
+    /// through three sections given curve by curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cubic_ends: bool,
+}
+
+impl LoftSkinRules {
+    /// A loft made for the first time.
+    pub const NEW: Self = Self { curve_spacing: true, weighted_spacing: false, cubic_ends: true };
+
+    /// A loft solidcore made: `measured` as its mark `measured_spacing` says.
+    #[must_use]
+    pub const fn of_solidcore(measured: bool) -> Self {
+        Self { curve_spacing: measured, weighted_spacing: !measured, cubic_ends: true }
+    }
+
+    /// Whether none is set, so that nothing is stored.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// As scx takes them.
+    pub(crate) const fn ops(self) -> scx_make::loft::LoftRules {
+        scx_make::loft::LoftRules::as_saved()
+            .with_curve_spacing(self.curve_spacing)
+            .with_weighted_spacing(self.weighted_spacing)
+            .with_cubic_ends(self.cubic_ends)
+    }
+}
+
+/// An scx loft whose end angles are held by `rule` and whose walls are curved by `skin`, free at
+/// both ends. Every loft of this crate starts here: scx's own `new` holds the angles along the end
+/// without asking, so a call that forgot a saved loft's rule would change its shape in silence (the
+/// test `every_loft_names_its_angle_rule`).
+pub(crate) fn loft_by(rule: LoftAngleRule, skin: LoftSkinRules) -> scx_make::loft::Loft {
+    scx_make::loft::Loft::new(skin.ops()).with_leave_rule(rule.ops())
 }
 
 /// A surface loft through curve sections (`scx_make::loft::loft_sheet`) whose end angles are held
@@ -193,6 +239,8 @@ pub struct LoftShape {
     pub leave: [LoftLeave; 2],
     /// Where along each end the angle of its `leave` is held.
     pub angle_rule: LoftAngleRule,
+    /// How its walls curve between its sections.
+    pub skin_rules: LoftSkinRules,
     pub continuity: [crate::Continuity; 2],
     /// The draft (radians) each end above `g0` leaves along: 0 square to the section's plane,
     /// otherwise along the section's extrusion drafted by it, outward from its inside when
@@ -201,9 +249,7 @@ pub struct LoftShape {
     /// The sections are spaced as before #33625, by the distances between their homogeneous
     /// control points, so a loft through arcs, ellipses or conics keeps the shape it was made with
     /// then. Off, they are spaced by points on them, and where the loft lies does not change it.
-    /// scx has only the second spacing (`scx_nurbs_surface::skin`), so an older loft built again
-    /// on it takes that one ([`Self::is_plain`] still tells them apart); its saved body is kept
-    /// until the feature is edited (behaviour decision 115).
+    /// This only tells the two apart ([`Self::is_plain`]); scx is told by [`Self::skin_rules`].
     pub homogeneous_spacing: bool,
     /// An end above `g0` between two circles leaves by the distances between their arcs' control
     /// points, as before #38055, so a loft made then keeps the shape it had, creased at the arcs'
@@ -225,6 +271,7 @@ impl Default for LoftShape {
             connectors: Vec::new(),
             leave: [LoftLeave::default(); 2],
             angle_rule: LoftAngleRule::default(),
+            skin_rules: LoftSkinRules::default(),
             continuity: [crate::Continuity::G0; 2],
             draft: [0.0; 2],
             homogeneous_spacing: false,
@@ -841,7 +888,7 @@ pub fn loft_paired_points(
         .collect::<Result<Vec<_>>>()?;
     let rails = rails.iter().map(|r| rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     // The pairing, which no end angle changes.
-    let how = loft_by(shape.angle_rule).with_connectors(connectors);
+    let how = loft_by(shape.angle_rule, shape.skin_rules).with_connectors(connectors);
     let asked = LoftSectionPoint { segment: point.piece, fraction: point.fraction };
     let paired = crate::scx::with_cx(|cx| scx_make::loft::loft_paired_points(&given, &how, &rails, section, asked, cx))
         .map_err(|e| make_error("loft pairing", e))?;
