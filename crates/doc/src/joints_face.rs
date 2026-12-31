@@ -501,6 +501,17 @@ fn end_by_pick(nf: &NamedFace, own: &RoundFace, raw_pick: Vec3) -> (f64, f64) {
     nearer_end(&own.cyl, nf.local(raw_pick))
 }
 
+/// The wide end of a cone picked half way between its rims, within the body's tolerance, where
+/// [`end_by_pick`] goes by rounding: a part put on a hole's chamfer there sits on the face. For a
+/// new placement only ([`pin_end`]); an origin saved without its end stays where it was.
+fn wide_end_on_tie(nf: &NamedFace, own: &RoundFace, pick: Vec3) -> Option<(f64, f64)> {
+    let [a, b] = <[(f64, f64); 2]>::try_from(own.is_cone().then(|| own.valid_ends(nf.body.body.size()))?).ok()?;
+    let s = solidcraft_kernel::affine::distance_along(own.cyl.axis_point.into(), own.cyl.axis.vec().into(), nf.local(pick).into());
+    let tie = ((s - a.0).abs() - (s - b.0).abs()).abs() <= nf.body.body.tolerance();
+    // Along the axis a cone's radius grows from its apex on (`RoundFace::valid_ends`).
+    tie.then_some(if a.0 > b.0 { a } else { b })
+}
+
 /// A round joint origin worked out: its cylinder (when cylindrical or conical), and the centre
 /// and outward axis of the end or torus it takes (the component's coordinates).
 pub(super) struct Round {
@@ -830,8 +841,8 @@ pub fn single_rim_end(doc: &Document, st: &ModelState, component: u64, pick: Vec
     best.map(|(_, end)| Snap::CircleCenter { pick, face: Some(face.to_string()), end: Some(end), past_chamfer: false, x: None })
 }
 
-/// A conical round face at `pick` (component coordinates) and its circular rim end nearer `pick`
-/// (half way between them the wide one), for an unnamed circle-centre snap on a chamfer or countersink rim.
+/// A conical round face at `pick` (component coordinates) and its circular rim end nearer `pick`,
+/// for an unnamed circle-centre snap on a chamfer or countersink rim.
 pub(super) fn cone_round_at(doc: &Document, st: &ModelState, component: u64, pick: Vec3) -> Option<Round> {
     let mut best: Option<(f64, Round)> = None;
     for b in component_bodies(doc, st, component) {
@@ -865,11 +876,7 @@ pub(super) fn cone_round_at(doc: &Document, st: &ModelState, component: u64, pic
                 rim_pt.dist(p)
             };
             if off <= tol && best.as_ref().is_none_or(|(bo, _)| off < *bo) {
-                // Half way between the rims rounding must not decide: the wide one, the hole's mouth.
-                // `s` runs from the cone's apex, so that is the larger one.
-                let nearest = candidates.iter().map(|(s, _)| (sq - s).abs()).min_by(f64::total_cmp)?;
-                let tie = nearest + b.body.tolerance();
-                let chosen = candidates.into_iter().filter(|(s, _)| (sq - s).abs() <= tie).max_by(|(a, _), (b, _)| a.total_cmp(b))?;
+                let chosen = candidates.into_iter().min_by(|(a, _), (b, _)| (sq - *a).abs().total_cmp(&(sq - *b).abs()))?;
                 best = Some((off, rf.at_end(chosen, &offset)));
             }
         }
@@ -1525,7 +1532,7 @@ pub fn pin_end(doc: &Document, st: &ModelState, component: u64, snap: &mut Snap)
     let Snap::CircleCenter { pick, face: Some(face), end: end @ None, past_chamfer, .. } = snap else { return };
     let Ok(nf) = named_face(doc, st, component, *pick, face) else { return };
     let Some(own) = nf.own_round() else { return };
-    let chosen = end_by_pick(&nf, &own, *pick);
+    let chosen = wide_end_on_tie(&nf, &own, *pick).unwrap_or_else(|| end_by_pick(&nf, &own, *pick));
     let neighbour = if *past_chamfer {
         flat_supports(&nf, &own).into_iter().find(|(end, _)| *end == chosen).map(|(_, support)| support.face)
     } else {

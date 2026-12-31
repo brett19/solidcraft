@@ -2493,7 +2493,7 @@ Each entry says:
 
 ### 294. A point half way up a cone counts to its wide rim
 - **The case:** a screw, nut or joint placed by a point (`at`) on a hole's chamfer goes to the rim nearer the point. Exactly half way up neither is, and rounding decided: a screw at one mouth sat on the face, at the other at the chamfer's foot, pointing down.
-- **Now:** half way up, within the body's tolerance, the wide rim is taken, at every mouth.
-- **Unchanged:** any other point, and the end of a cone found by its name.
+- **Now:** what is placed half way up, within the body's tolerance, takes the wide rim, at every mouth.
+- **Unchanged:** any other point; a joint or fastener placed before; the end of a cone found by its name.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** engine `a_screw_picked_half_way_up_a_wide_mouth_sits_on_the_face`.
