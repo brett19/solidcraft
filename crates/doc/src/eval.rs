@@ -51147,12 +51147,13 @@ mod named_face_lookup_tests {
         let hit = crate::name_lookup::locate_face_on_body(&st, Some("Part7"), &name, top);
         for b in st.bodies.iter().filter(|b| b.name != "Part7") {
             assert!(b.mesh.get().is_none(), "{} was meshed", b.name);
+            assert!(crate::naming::face_names_ready(b).is_none(), "{} was named", b.name);
         }
         let h = hit.unwrap();
         assert_eq!(h.body, 7);
         assert_eq!(found(hit), found(crate::naming::locate_face(&st, &name, top)));
-        // Looking over every body names (and so meshes) them all.
-        assert!(st.bodies.iter().all(|b| b.mesh.get().is_some()));
+        // Looking over every body names them all (a body whose faces have a history without a mesh).
+        assert!(st.bodies.iter().all(|b| crate::naming::face_names_ready(b).is_some()));
     }
 
     /// A name the named body has no face of (it moved to another body: a combine took the face),
