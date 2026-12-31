@@ -2750,10 +2750,8 @@ fn first_directions(body: &Body, edges: &[Vec3], first: FirstFace) -> Option<Vec
 /// The direction each of `edges` is chamfered along by [`chamfer_sides`] on `body` where no
 /// direction or surface is named: up, (0, 0, 1), or down with `flip`, where that alone finds the
 /// edge's first face, and the face's own normal ([`face_singled_out`]) where it does not. Up does
-/// not tell the two faces of an upright edge apart: a tie takes the first face of the edge run
-/// upward ([`runs_down`], decision 195), kept on one side along a tangent chain and across a face
-/// that tied edges share (`scx_blend::sides_kept_along_chains`, #24995, #25844), and with `flip`
-/// the edge's other face, so `flip` swaps the two distances there too.
+/// not tell the two faces of an upright edge apart: [`crate::chamfer_first::by_up`] says which comes
+/// first there (behaviour decision 288), and `flip` takes the edge's other face there too.
 ///
 /// With `normals`, every edge is asked along its face's normal. `None` where up (down) finds every
 /// face and `normals` is off, and where the faces cannot be told (a mesh body, picks that do not
@@ -2769,34 +2767,11 @@ fn directions_by_up(body: &Body, edges: &[Vec3], flip: bool, normals: bool) -> O
             once.push(e);
         }
     }
-    let brep = body.scx().ok()?;
-    let mut leans: Vec<(EdgeId, [(FaceId, f64); 2])> = Vec::with_capacity(once.len());
-    // The face up alone finds for each edge: a tie's first face as the edge runs on the body.
-    let mut by_up: Vec<FaceId> = Vec::with_capacity(once.len());
-    for &e in &once {
-        let id = body.edge_id(e).ok()?;
-        let [(f0, l0), (f1, l1)] = crate::scx::with_cx(|cx| {
-            let mut budget = cx.budget();
-            scx_blend::edge_faces_along(brep, id, to_scx(Vec3::new(0.0, 0.0, 1.0)), &mut budget, cx.stop)
-        })
-        .ok()?;
-        // Alike but for rounding is a tie, as where the chamfer itself chooses.
-        let apart = (l1 - l0).abs() > LEANS_APART;
-        by_up.push(if apart && l1 > l0 { f1 } else { f0 });
-        leans.push((
-            id,
-            match apart {
-                true => [(f0, l0), (f1, l1)],
-                false if runs_down(brep, id) => [(f1, l0), (f0, l0)],
-                false => [(f0, l0), (f1, l0)],
-            },
-        ));
-    }
-    let kept = scx_blend::sides_kept_along_chains(brep, &leans).ok()?;
+    let crate::chamfer_first::ByUp { leans, alone, first } = crate::chamfer_first::by_up(body, &once, crate::chamfer_first::TieRule::AsItRuns)?;
     let up = Vec3::new(0.0, 0.0, if flip { -1.0 } else { 1.0 });
     let mut by_up_alone = true;
     let mut firsts = Vec::with_capacity(once.len());
-    for (((&e, &(_, [(f0, l0), (f1, l1)])), &unflipped), &leaning) in once.iter().zip(&leans).zip(&kept).zip(&by_up) {
+    for (((&e, &(_, [(f0, l0), (f1, l1)])), &unflipped), &leaning) in once.iter().zip(&leans).zip(&first).zip(&alone) {
         if !normals && unflipped == leaning && !(flip && l0 == l1) {
             firsts.push(up);
             continue;
@@ -2818,19 +2793,10 @@ fn directions_by_up(body: &Body, edges: &[Vec3], flip: bool, normals: bool) -> O
     picked.iter().map(|e| once.iter().position(|g| g == e).and_then(|i| firsts.get(i).copied())).collect()
 }
 
-/// Whether the edge `e` of `brep` ends lower than it starts. Which way an edge runs is how the body
-/// was made, and turned round its two faces change places (`scx_blend::edge_faces_along`: the first
-/// is the one whose loop, seen from outside, runs against the edge). A tie is settled as if the
-/// edge ran up, as solidcore's upright edges do, so the same shape gives the same chamfer however
-/// it was made. A level edge keeps the way it runs.
-fn runs_down(brep: &scx_brep::Brep, e: EdgeId) -> bool {
-    brep.edge(e).is_some_and(|e| e.start().point().z > e.end().point().z + solidcraft_geom::LINEAR_TOL)
-}
-
 /// The outward unit normal of `face`, one of the two faces of the edge `e`, at the middle of the
 /// edge, where that face leans clearly more along it than the other ([`LEANS_APART`]), so that a
 /// chamfer asked along it takes that face on any body; `None` otherwise and where it cannot be told.
-fn face_singled_out(body: &Body, e: usize, face: usize) -> Option<Vec3> {
+pub(crate) fn face_singled_out(body: &Body, e: usize, face: usize) -> Option<Vec3> {
     let middle = crate::curvature_comb::edge_middle(body, e).ok()??;
     let n = body.face_normal_at(face, middle).ok()??;
     let [(f, a), (g, b)] = leans_along(body, e, n)?;
@@ -5403,21 +5369,23 @@ mod tests {
 
     /// The two upright edges of a flat on a shaft, each chamfered alone: which face the first distance is
     /// on goes by the shape, not by the way the boolean made the edge run (decision 195). Seen from
-    /// outside, it is the face to the right of the edge: the flat at one end, the shaft at the other, as
-    /// at a box's edges, and the other face with `flip`.
+    /// outside with the shaft's axis upward, it is the face to the right of the edge: the flat at one end,
+    /// the shaft at the other, as at a box's edges, and the other face with `flip`.
+    /// Decision 288 corrected this: a shaft whose axis points down has them the other way round, as
+    /// SolidCraft 0.77.0 builds it; decision 195 had taken the world's up for the axis.
     #[test]
     fn the_first_face_of_a_flats_upright_edges_goes_by_the_shape() {
         let (r, c) = (2.182f64, 0.973f64);
         let x = (r * r - c * c).sqrt();
         let block = crate::box_solid(Vec3::new(-10.0, -10.0, 0.0), Vec3::new(10.0, 0.0, 10.0)).unwrap();
         let shaft = |from: f64, to: f64| crate::cylinder(Vec3::new(0.0, c, from), Vec3::new(0.0, 0.0, to - from), r, (to - from).abs()).unwrap();
-        for (how, shaft) in [("up", shaft(0.0, 10.0)), ("down", shaft(10.0, 0.0)), ("long", shaft(-1.0, 12.0))] {
+        for (how, down, shaft) in [("up", false, shaft(0.0, 10.0)), ("down", true, shaft(10.0, 0.0)), ("long", false, shaft(-1.0, 12.0))] {
             let body = crate::boolean(&block, &shaft, crate::BoolOp::Intersect).unwrap().unwrap();
             for (side, on_flat) in [(1.0, true), (-1.0, false)] {
                 for flip in [false, true] {
                     let out = chamfer_sides(&body, &[Vec3::new(side * x, 0.0, 5.0)], 0.3, ChamferSide::Distance(0.9), flip).unwrap();
                     let foot = |d: f64| has_vertex(&out, Vec3::new(side * (x - d), 0.0, 0.0), 1e-6);
-                    let want = if on_flat != flip { [true, false] } else { [false, true] };
+                    let want = if (on_flat != down) != flip { [true, false] } else { [false, true] };
                     assert_eq!([foot(0.3), foot(0.9)], want, "{how}, side {side}, flip {flip}: the foot on the flat");
                 }
             }

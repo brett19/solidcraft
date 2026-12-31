@@ -50,6 +50,9 @@ mod boundary_network;
 mod bridge;
 pub mod build;
 pub mod cadir;
+mod chamfer_first;
+#[cfg(test)]
+mod chamfer_first_tests;
 #[cfg(test)]
 mod chamfer_sides_curved_tests;
 mod checks;
@@ -450,6 +453,9 @@ pub use build::revolve_about_axis;
 pub use build::slab_sides;
 pub use build::symmetric_offset_intervals;
 pub use build::symmetric_offset_probe_points;
+/// The face with the first distance of a two-sided chamfer where neither of an edge's two looks up most
+/// (behaviour decision 288).
+pub use chamfer_first::{FirstSide, FirstSidesScope, TieRule, TiedEdge, first_side, first_sides_scope, tied_first_faces};
 pub use continuity::ContinuityReport;
 pub use continuity::ContinuityTolerances;
 pub use continuity::DEFAULT_SAMPLES;

@@ -830,6 +830,15 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             nf.plate_face_history = f.plate_face_history;
             // A copied Boundary Surface through a curve network names its face as its original does.
             nf.network_face_history = f.network_face_history;
+            // A copied Chamfer gives its first distance to the faces its original does.
+            nf.first_sides = f
+                .first_sides
+                .iter()
+                .map(|s| solidcraft_doc::first_sides::FirstSide {
+                    edge: solidcraft_doc::remap_topology(&s.edge, &sketches, &bodies),
+                    face: solidcraft_doc::remap_topology(&s.face, &sketches, &bodies),
+                })
+                .collect();
             // A copied Import reads its file as its original does (#35269, behaviour decision 177).
             nf.set_step_read_as(f.step_read_as());
             // A copied Frame Member names its faces as its original does (by line), so a face

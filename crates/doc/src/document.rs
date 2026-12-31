@@ -8187,6 +8187,12 @@ pub struct Feature {
     /// opens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sheet_walls: Vec<SheetWalls>,
+    /// Of a Chamfer by two distances, or a distance and an angle: which face has the first one (before
+    /// `flip`) at each edge where neither looks up most (behaviour decision 288). Written after the
+    /// build that first blended the edge; a design saved before has none and gets them from its saved
+    /// bodies, or by the rule for a new one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub first_sides: Vec<crate::first_sides::FirstSide>,
     /// A Tab and Slot's plates keep the face history of the cuts that made them (#26957), so a
     /// face it only notches keeps its name. Set on a Tab and Slot when it is made; one without it
     /// (saved before then) names its changed plates' faces from geometry, as older builds did.
@@ -11960,6 +11966,7 @@ impl Document {
             section_face_order: false,
             section_whole_sides: false,
             sheet_walls: Vec::new(),
+            first_sides: Vec::new(),
             continuous_pipe_seat: false,
             plate_face_history: false,
             network_face_history: false,

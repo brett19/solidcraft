@@ -773,7 +773,7 @@ fn same_faces_named(faces: &Names, n: &str, wanted: &str) -> bool {
 
 /// The name of the one face that answers to `part` as a synonym; `part` itself when it is a
 /// face's own name or no face, or several, answer to it.
-fn named_now<'a>(faces: &'a Names, part: &'a str) -> &'a str {
+pub(crate) fn named_now<'a>(faces: &'a Names, part: &'a str) -> &'a str {
     if faces.faces.iter().any(|f| f == part) {
         return part;
     }

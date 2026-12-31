@@ -1329,7 +1329,9 @@ impl SavedModel {
                 let feature = doc.features.get(i);
                 let faced_otherwise =
                     doc.midsurface_facing_unsaid && feature.is_some_and(|f| matches!(f.kind, FeatureKind::SurfaceMidsurface { .. }));
-                faced_otherwise || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
+                // So is the rule for a Chamfer that doesn't say its first sides (behaviour decision 288).
+                let sided_otherwise = feature.is_some_and(|f| crate::first_sides::has_sides(&f.kind) && f.first_sides.is_empty());
+                faced_otherwise || sided_otherwise || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
             })
             .unwrap_or(features.len());
         if first == 0 {
