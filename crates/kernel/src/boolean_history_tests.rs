@@ -125,6 +125,14 @@ pub(crate) fn checked<'a>(r: &'a Body, operands: &[&Body], tol: f64, at: Reach, 
                     pts.iter().any(|p| along(o, p)) || ms[*operand].edges[*edge].iter().any(|q| to_edge(&rm, j, *q) < near.max(at.moved)),
                     "edge {j}: {o:?} is not along it"
                 ),
+                // An edge that goes straight on where two faces newly meet is one with that new stretch,
+                // which comes from no edge: the old edge lies along it whole, and what is past the old
+                // one's end lies on both faces' origins.
+                EdgeOrigin::Edge { operand, edge } if !pts.iter().all(|p| along(o, p)) => {
+                    let whole = ms[*operand].edges[*edge].iter().all(|q| to_edge(&rm, j, *q) < near.max(at.moved));
+                    let meets = |p: &Vec3| e.faces.len() == 2 && e.faces.iter().all(|f| h.faces[*f].origins.iter().any(|o| on(o, *p)));
+                    assert!(whole && pts.iter().all(|p| along(o, p) || meets(p)), "edge {j} ({e:?}) does not lie along {o:?}");
+                }
                 _ => assert!(pts.iter().all(|p| along(o, p)), "edge {j} ({e:?}) does not lie along {o:?}"),
             }
         }
