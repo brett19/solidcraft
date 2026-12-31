@@ -5712,8 +5712,22 @@ mod tests {
         assert!(limited.get());
         assert!(adjusted.outer.segs.iter().any(|s| matches!(s, Seg2::Arc { .. })));
         for toe in [Vec2::new(4.0, 0.0), Vec2::new(0.0, 4.0)] {
-            assert!(adjusted.outer.segs.iter().any(|s| matches!(s, Seg2::Line { a, b } if *a == toe || *b == toe)));
+            let at_toe = |p: Vec2| (p.x - toe.x).det_hypot(p.y - toe.y) < 1e-6;
+            assert!(adjusted.outer.segs.iter().any(|s| matches!(s, Seg2::Line { a, b } if at_toe(*a) || at_toe(*b))), "{adjusted:?}");
         }
+        // The arc over the chord between the toes, 4 √2 long, reaches the walls where it leaves each
+        // toe along its wall, 45° from the chord: at a rise of 2 √2 tan 22.5° = 1.1716. The section
+        // has 0.98 of that, found to 3 / 2^16 = 5e-5, so it is the triangle's 8 mm² less the arc's
+        // segment, 3.8 mm² for a millimetre of rise: right to 2e-4. Asked for, 3 deep, it would have
+        // crossed both walls.
+        let chord = 32f64.sqrt();
+        let rise = 0.98 * chord / 2.0 * (std::f64::consts::PI / 8.0).det_tan();
+        let radius = (chord * chord / 4.0 + rise * rise) / (2.0 * rise);
+        let turn = 4.0 * (2.0 * rise / chord).det_atan();
+        let want = 8.0 - radius * radius / 2.0 * (turn - turn.det_sin());
+        let bar = solidcraft_kernel::extrude_planar_regions(&tri.plane, std::slice::from_ref(&adjusted), 0.0, 1.0).unwrap();
+        let area = bar.volume_at(1e-9).unwrap();
+        assert!((area - want).abs() < 1e-3, "{area} mm² is not {want}");
     }
 
     #[test]
