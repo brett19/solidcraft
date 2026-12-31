@@ -92,6 +92,7 @@ pub use design::read_recovery_container;
 pub use design::read_saved_body;
 pub use design::read_stale_model;
 pub use design::reads_saved_body;
+pub use design::saved_model_as_it_is;
 pub use design::saved_model_level;
 pub use design::take_last_cache_partial;
 pub use design::take_last_cache_refusal;

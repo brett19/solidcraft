@@ -4164,7 +4164,27 @@ pub(super) fn measure_written(files: Option<Vec<std::path::PathBuf>>) -> Option<
     files?.into_iter().map(|file| solidcraft_io::vfs::len(&file.to_string_lossy()).ok().map(|len| (file, len))).collect()
 }
 
+/// [`write_design_bytes`]; a design whose rebuild was stopped carries the saved model only for this save.
 fn write_bytes(
+    s: &mut Session,
+    path: &str,
+    format: &str,
+    compression: solidcraft_io::DesignCompression,
+    preview: bool,
+    cache: bool,
+    sign: bool,
+    signing_key: Option<&str>,
+    expected: Option<solidcraft_io::design_lock::FileStamp>,
+) -> Result<Value> {
+    let carries = s.doc.newer_model.is_some();
+    let written = write_design_bytes(s, path, format, compression, preview, cache, sign, signing_key, expected);
+    if !carries && s.doc.newer_model.is_some() {
+        s.doc_mut().newer_model = None;
+    }
+    written
+}
+
+fn write_design_bytes(
     s: &mut Session,
     path: &str,
     format: &str,
@@ -4188,6 +4208,10 @@ fn write_bytes(
         s.recheck = super::open_saved_model::Recheck::start_named(s.doc.clone(), None, s.model.state(), s.validation());
         notes.extend(s.settle_recheck(true));
     }
+    // Stopped by the person: the design is saved now, with the model its file has, unchanged and
+    // under the stamp of the build that computed it, while it still builds what that shows. The next
+    // open compares it with its rebuild again (decision 301).
+    let shown_as_saved = (cache && format == "container" && s.recheck_stopped()).then(|| s.saved_as_it_is());
     // Finalize pending document normalizations (body-name pinning and dropped sketch link names)
     // before serializing bytes and calling `mark_saved`, so the written file matches the final
     // document and post-command execution cannot dirty the session after a successful save.
@@ -4195,7 +4219,10 @@ fn write_bytes(
         s.pin_body_names();
         s.pin_dropped_link_names();
     }
-    // A rebuild still pending (a live link edit holds it): the model shown is another build's,
+    if let Some(before) = &shown_as_saved {
+        s.carry_saved_model(before);
+    }
+    // A rebuild still pending (a live link edit holds it, or it was stopped): the model shown is another build's,
     // which a save never keeps as this build's. The design is saved without it, and opening it
     // evaluates the design.
     let cache = cache && !s.rechecking();
@@ -4300,7 +4327,12 @@ fn write_bytes(
     // Inspect the directory once. A save over the opening limit keeps its history for the next save.
     let mut reader = if format == "container" { DesignContainerReader::from_written_bytes(&bytes).ok() } else { None };
     let newer_model = reader.as_mut().is_some_and(DesignContainerReader::holds_newer_model);
-    if !newer_model {
+    if let Some(before) = shown_as_saved {
+        s.doc_mut().newer_model = None;
+        if !reader.as_ref().is_some_and(DesignContainerReader::has_model_cache) {
+            notes.push(shapes_not_kept(&before, (over_itself && !host_save).then_some(path)));
+        }
+    } else if !newer_model {
         notes.extend(super::unread_saved::newer_model_not_kept(s, (over_itself && !host_save).then_some(path)));
     }
     let limit_warning = save_limit_warning(bytes.len(), reader.as_ref().is_some_and(DesignContainerReader::exceeds_expanded_open_limit));
@@ -4368,6 +4400,20 @@ fn write_bytes(
         });
     }
     Ok(reply)
+}
+
+/// What a save of a design whose rebuild was stopped says when the shapes the design was opened with
+/// are not in the file, `path` being the design's own file when the save replaced it.
+fn shapes_not_kept(before: &super::open_saved_model::SavedAsItIs, path: Option<&str>) -> String {
+    let why = match before {
+        super::open_saved_model::SavedAsItIs::Changed => "its rebuild was stopped and the design was changed since",
+        _ => "its rebuild was stopped and they could not be copied",
+    };
+    let previous = path.map(|path| format!("{path}.bak")).filter(|backup| solidcraft_io::vfs::len(backup).is_ok());
+    let previous = previous.map(|backup| format!(" The previous file, `{backup}`, still has them.")).unwrap_or_default();
+    format!(
+        "The shapes this design was opened with are not in the saved file, because {why}. The next open rebuilds the design from its steps, and it may look different.{previous}"
+    )
 }
 
 /// Write the container with one GnuPG-signed provenance record appended to the session's chain.

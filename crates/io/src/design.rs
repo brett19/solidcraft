@@ -13,6 +13,7 @@ mod drawing;
 mod import_cache;
 mod native_cache;
 mod newer_model;
+pub use newer_model::saved_model_as_it_is;
 mod provenance;
 pub(crate) mod repeats;
 mod text;

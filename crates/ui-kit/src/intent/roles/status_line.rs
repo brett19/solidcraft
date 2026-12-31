@@ -2,7 +2,7 @@
 use crate::{BackingTooltipExt as _, Container, Edge, Surface};
 use egui::{Color32, FontId, Rect, Sense, pos2, vec2};
 use solidcraft_theme::Tokens;
-use solidcraft_ui_intent::{Act, Action, Availability, Described, Intent, IntentSink, Node, NodeKind, Phase};
+use solidcraft_ui_intent::{Act, Action, ActionRef, Availability, Described, Intent, IntentSink, Node, NodeKind, Phase, UiAction};
 
 use super::super::text::resolve;
 
@@ -103,8 +103,10 @@ fn menu_button(ui: &mut egui::Ui, right: f32, node: &Node, action: &Action, spok
     let enabled = action.availability == Availability::Enabled;
     let colour = if enabled { t.text } else { t.text_dim };
     let galley = painter.layout_no_wrap(text, FontId::proportional(t.font_body), colour);
+    // Only a button with a menu has the mark of one.
+    let opens = matches!(action.action, ActionRef::Ui(UiAction::OpenMenu { .. }));
     let chevron = t.space_10;
-    let width = t.space_6 + galley.size().x + t.space_4 + chevron + t.space_6;
+    let width = t.space_6 + galley.size().x + if opens { t.space_4 + chevron } else { 0.0 } + t.space_6;
     let button = Rect::from_min_max(pos2(right - width, r.top() + t.space_3), pos2(right, r.bottom() - t.space_3));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(button, egui::Id::unique(("sc_status_menu", handle)), sense);
@@ -114,8 +116,10 @@ fn menu_button(ui: &mut egui::Ui, right: f32, node: &Node, action: &Action, spok
     }
     let text_at = pos2(button.left() + t.space_6, button.center().y - galley.size().y / 2.0 - egui::galley_cap_ink_rise(painter, &galley));
     painter.galley(text_at, galley, colour);
-    let chevron_rect = Rect::from_center_size(pos2(button.right() - t.space_6 - chevron / 2.0, button.center().y), vec2(chevron, chevron));
-    crate::dropdown_indicator(painter, chevron_rect, t.text_dim);
+    if opens {
+        let chevron_rect = Rect::from_center_size(pos2(button.right() - t.space_6 - chevron / 2.0, button.center().y), vec2(chevron, chevron));
+        crate::dropdown_indicator(painter, chevron_rect, t.text_dim);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
     solidcraft_ui_registry::publish_target(handle, button);
     let response = if let Some(help) = &action.help { response.backing_on_hover_text(resolve(help)) } else { response };
