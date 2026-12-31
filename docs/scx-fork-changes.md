@@ -205,6 +205,7 @@ The list also holds decisions that are not built yet, such as 216. This table do
 | 183 | File format | `tied-profile-order`: picks of profiles with equal areas saved up to 0.61.0 are rewritten to main's order. `tied-profiles-largest-first`: the same for picks saved by 0.62.0 and 0.63.0 and by the port's own test builds, whose bodies of one size also keep their names. | D | 258 | `ffb3bdd277c`, `4b4b66b186e` | not started | no |
 | 184 | File format | `torus-side-face-name`: a torus's face saves its role as its name. | D | 104 | `b3c7d9fee89` | not started | no |
 | 196 | File format | `draft-from-pull`: a Draft saved by the port's earlier builds keeps measuring its angle from the pull direction. | D | 262 | round 55 | not started | no |
+| 198 | File format | `offset-side-by-face-front`: an offset curve's side saved by the port's earlier builds is marked, and in a hole read from its picked point. | D | 297 | round 58 | not started | no |
 | 185 | Checks in `cargo xtask` | New checks: kernel thread stacks, failure locations, decisions taken from meshes, copies of maths functions, hand-made samplers. | A | – | `4914ad58031`, `14fcdbbd98f`, `02bce9c6f53`, `82c84a4fbf3` | not started | yes |
 | 186 | Robustness | Threads that run the kernel get its larger stack. | A | – | `33af9fb4979`, `5661fbff42e`, `ca33d28f19c` | not started | yes |
 | 187 | Tests | The unit-entry recipes work their rule out live and hold no recorded readings. | A | – | `57c6be022ca` | not started | no |
@@ -254,6 +255,7 @@ Two lines in the plan also need correcting:
 | 183 | D | **File format:** `tied-profile-order`, `tied-profiles-largest-first`: picks of profiles with equal areas saved up to 0.63.0, or by the port's test builds, are rewritten to main's order. |
 | 184 | D | **File format:** `torus-side-face-name`: a torus's face saves its role as its name. |
 | 196 | D | **File format:** `draft-from-pull`: a Draft saved by the port's earlier builds keeps measuring its angle from the pull direction. |
+| 198 | D | **File format:** `offset-side-by-face-front`: an offset curve's side saved by the port's earlier builds is marked, and in a hole read from its picked point. |
 | 106 | C | **Picks:** A pick on one piece of a parted edge, at a loft's corner, on a stacked copy or on a round of one face goes by its saved point. |
 | 114 | C | **Sketches:** A saved projection or body section keeps its curves and its regions when the kernel reads them as other curves. |
 | 115 | C | **Saved designs:** Surfaces, lofts and revolves of older designs keep the side and the closing they were saved with. |
@@ -396,7 +398,7 @@ These need no new decision, but the connecting code has to keep them.
 
 **Behaviour decisions:** 208, numbered 1 to 233 with gaps. The titles of four say they were withdrawn or are gone: 34, 194, 197 and 229. The last rule of 233 is withdrawn for now.
 
-**Format changes against main:** 21, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
+**Format changes against main:** 22, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
 
 - `blend-ends` (topic 167)
 - `boundary-surface-side` (topic 197)
@@ -413,6 +415,7 @@ These need no new decision, but the connecting code has to keep them.
 - `import-main-shapes-only` (topic 177)
 - `loft-angle-along-end` (topic 178)
 - `midsurface-saved-pair-order` (topic 179)
+- `offset-side-by-face-front` (topic 198)
 - `pole-edge-numbers` (topic 180)
 - `ruled-surface-side` (topic 181)
 - `split-face-attachment` (topic 182)

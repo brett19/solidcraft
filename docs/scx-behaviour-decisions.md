@@ -2527,3 +2527,14 @@ Each entry says:
 - **Designs saved before:** a loft over 100 mm across along a bent rail can come out a few hundredths of a millimetre different at most.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** kernel `rails_up_a_loft_whose_stations_are_a_hair_off_their_planes`, `a_rail_a_little_off_a_large_loft_s_sections_still_builds`.
+
+### 297. An offset curve's saved side is told by the face's front (APP-243)
+- **The case:** Offset Curve from a sketch curve on a face remembers which side of the curve it was put on, as left or right along the curve.
+- **On solidcore:** left and right are seen from the face's front: from outside a solid, or the way a sheet faces.
+- **Before, on scx:** they were seen along the normal of the face's surface. That is the same on most faces, and the other way round on the wall of a hole: a design saved by SolidCraft on solidcore put the line on the other side of the source when it was rebuilt, without a word. A line 4 mm beside one in a hole of radius 10 about (20, 20) went from (29.21, 23.89) to (29.21, 16.11).
+- **Now:** as on solidcore, for a side read from a design, one picked by a point, and Flip.
+- **Designs saved by our own builds up to round 57:** their files say that scx made them, and each of their saved sides is marked as it opens (`offset-side-by-face-front`). In a hole such a side is not read, since those builds wrote their own the other way round and kept solidcore's as they were: the point it was picked by says the side, as in designs saved before the side was. Other faces keep their side.
+- **What can move:** in a hole, in a design one of those builds saved, a line whose source has since been moved past the point it was picked by goes to the point's side; and one that Flip was used on to mend a solidcore design goes back to where it was. Editing the offset curve saves its side anew.
+- **Across the seam (APP-244):** on the wall of a circle extruded as a surface, an offset that has to cross the seam was refused ("the offset runs off the face everywhere"). It is built now: the face's box fell short of a whole turn by a rounding.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** kernel `the_left_of_a_curve_is_seen_from_the_face_s_front`, `the_left_of_a_ruling_in_a_conical_bore_is_seen_from_its_front`, `an_offset_from_the_rim_of_a_hole_goes_up_its_wall`, `an_offset_runs_across_the_seam_of_a_tube`; engine `offset_curves_in_a_hole_keep_their_side_whoever_saved_them`.

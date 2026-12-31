@@ -3551,6 +3551,7 @@ mod offset_side_beside_foot_round;
 mod offset_two_bosses_saved;
 mod old_body_picks_saved;
 mod old_sections_saved;
+mod offset_curve_in_a_hole_saved;
 mod one_edge_spline_cuts;
 #[cfg(not(target_arch = "wasm32"))]
 mod openusd;
