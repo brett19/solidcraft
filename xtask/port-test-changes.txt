@@ -109,6 +109,7 @@ crates/engine/src/cmd/features.rs::pattern_copies_move_their_corner_styles_with_
 crates/engine/src/cmd/features.rs::rim_rounds_mitre_at_inside_and_outside_corners_by_default PF4667 the full check too, not only the per-feature one
 crates/engine/src/cmd/features.rs::setback_at_a_turn_under_the_default_turn_is_the_swept_patch_not_the_mitre D93+PF5890+PF8521 forced Mitre with a Setback pick was the closed-form mitre (8 faces); it refuses by name (explicit_turn), the closed form kept on the plain Mitre turn; the sharp upright is a side of the fill: 14 faces for 13
 crates/engine/src/cmd/features_more_tests.rs::a_cut_saved_without_its_piece_opens_as_saved_and_says_so D208 the cut builds with the piece the file lacks; it is shown and said, being split off a body another step made
+crates/engine/src/cmd/features_more_tests.rs::a_fast_preview_draft_refusal_keeps_its_faces_and_is_retried_certified D35 on scx a fast run's refusal is the certified run's too, so it is settled at once
 crates/engine/src/cmd/features_more_tests.rs::a_fillet_saved_on_a_piece_of_a_tapered_side_that_is_whole_now_asks_for_its_edge_again PF5388 opening the design marks the name that no longer says which edge it is, so the error quotes it marked
 crates/engine/src/cmd/features_more_tests.rs::a_loft_to_a_point_through_sections_makes_one_wall_per_drawn_curve unknown a rail with a corner makes a crease, so two walls; the same rail without the corner makes one
 crates/engine/src/cmd/features_more_tests.rs::a_refused_coil_names_the_value_at_fault unknown the coil of 900 revolutions builds, with its volume by Pappus
@@ -262,6 +263,9 @@ crates/engine/src/tests/blend_fit.rs::a_chamfer_across_a_cylinders_seam_has_its_
 crates/engine/src/tests/blend_fit.rs::a_chamfer_of_which_0_73_0_saved_only_the_chip_gets_its_body_back D99 the ends stand the distance from the edge along each face; volumes integrated anew apart from the kernel
 crates/engine/src/tests/blend_fit.rs::a_chamfer_that_would_free_a_pin_or_cut_past_a_slot_is_refused D125+D154+PF7468 both are built: the pin keeps its column (a test of its own), the chamfer stops flat where the picked edge ends
 crates/engine/src/tests/blend_fit.rs::a_distance_angle_chamfer_on_an_oval_mouth_saved_by_0_69_0_gets_its_true_angle D1 the angle is the true one to the top; the volume integrated along the oval rim
+crates/engine/src/tests/blend_fit.rs::a_distance_angle_chamfer_refused_by_an_estimate_names_a_distance_that_builds unknown main refuses the chamfer; it builds, 27.6451263 mm³ taken by hand
+crates/engine/src/tests/blend_fit.rs::a_distance_angle_chamfer_refused_near_its_limit_names_a_distance_a_little_below unknown main refuses the chamfer; it builds, 64.8660182 mm³ taken by hand
+crates/engine/src/tests/blend_fit.rs::a_distance_angle_chamfer_too_large_for_a_leaning_boss_names_one_that_builds unknown main refuses the chamfer; it builds, 32.9924 mm³ taken by hand
 crates/engine/src/tests/blend_fit.rs::a_huge_round_whose_corner_fails_is_reduced_to_one_that_builds PF2590 the pin could not build the corner and named no size
 crates/engine/src/tests/blend_fit.rs::a_peg_on_a_wall_a_round_takes_is_carried_on_to_the_round D187 main left the peg loose and said two pieces; scx carries its walls on to the round
 crates/engine/src/tests/blend_fit.rs::a_pin_left_floating_by_a_round_saved_by_0_69_0_is_said_and_rebuilds_joined D134+D136+PF7858 the file asks keep_edges, so the rebuilt round ends at the step's foot (4020.097572 mm³) where main rolls past it (4019.306116)
@@ -537,6 +541,7 @@ crates/kernel/src/delete_face.rs::deleting_a_round_between_curved_supports_resto
 crates/kernel/src/delete_face.rs::deleting_every_chamfer_of_a_tube_does_not_ask_for_more_round_faces unknown both chamfers come off and the tube is whole, where main refuses
 crates/kernel/src/delete_face.rs::deleting_two_of_three_tangent_rounds_names_the_third unknown the corner's round is an exact torus on scx, a free-form face in main, so the straight ones are told by their radius and axis
 crates/kernel/src/display_plan_tests.rs::a_face_a_display_plan_leaves_out_is_kept_with_the_body D30+D42+D98 this read "the whole proved display replaces the holed sampled one"
+crates/kernel/src/display_plan_tests.rs::a_face_whose_edge_cannot_be_sampled_is_left_out_and_the_rest_meshed unknown main leaves the face out of the plan; the import leaves it out by name and the other four are meshed, their area by hand
 crates/kernel/src/display_plan_tests.rs::a_plan_with_a_face_left_out_is_noted_as_a_hole D98 the notes read "face 2", "edge 3" for face index 2 and edge index 3
 crates/kernel/src/display_plan_tests.rs::the_sampled_display_draws_the_body_as_the_proved_one_does D20+PF4407 this read "analytic faces are proved", deferred_faces() == 0
 crates/kernel/src/distance_tests.rs::blocks_that_touch_are_settled_by_the_first_look unknown main counts the polls of solidcore's work; here the answer comes within scx's budget for a first look
@@ -705,6 +710,7 @@ crates/ui-egui/src/loft_rails_dialog_tests.rs::loft_profiles_from_one_sketch_sta
 crates/ui-egui/src/preselect_tests.rs::fillet_radius_fit_reduces_and_shows_the_applied_radius D39 the edges were a 14 x 6 x 10 bar's four uprights at 3.5, reduced to 3
 crates/ui-egui/src/preselect_tests.rs::patch_dialog_sets_a_continuity_per_edge D98 the row read "Cup · edge {index}", the index from 0
 crates/ui-egui/src/preselect_tests.rs::thread_face unknown the pick was the centroid of the face's first mesh triangle, so where along the face it lay (and so which...
+crates/ui-egui/src/preview.rs::a_fast_preview_refusal_with_faces_is_retried_certified_and_keeps_its_list D35 on scx a fast run's refusal is the certified run's too, so it is settled at once
 crates/ui-egui/src/preview_placement_tests.rs::a_fillet_reduced_in_a_component_reports_the_radius_it_used D39 the fillet was on the rail's four long edges, 20 × 18 in section, expected to fit at 9 at most
 crates/ui-egui/src/primitive_units_tests.rs::wedge_dialog_makes_a_wedge_and_edits_it_into_a_prismatoid PF4766 this read the fields after two frames while the preview of the new wedge was still running off the window...
 crates/ui-egui/src/section_browser_tests.rs::section_keeps_a_single_planar_face_in_the_plane_field D98 the label numbers a body's faces from 1

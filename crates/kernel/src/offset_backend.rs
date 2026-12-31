@@ -1137,16 +1137,23 @@ pub(crate) fn draft_of(b: &Body, faces: Draft<'_>, neutral: &solidcraft_values::
     // scx_offset's draft carries the blends on the drafted faces (made again on the drafted
     // faces' new edges); with none beside them it is scx_local's draft, to the bit (PF2679).
     let done = with_cx(|cx| {
-        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, from.ops(angle), cx).map_err(|e| match e {
-            OffsetError::Local(e) => {
-                let place = moved_place(b, &chosen, &e);
-                let drafted = || scx_local::draft_surfaces(b.scx().ok()?, &chosen, &plane, pull, from.ops(angle)).ok();
-                match narrow_strip(b, &e, drafted) {
-                    Some((said, at)) => KernelError::Invalid(format!("draft: {said}")).at(at.or(place)),
-                    None => draft_refused(b, e).at(place),
+        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, from.ops(angle), cx).map_err(|e| {
+            let code = draft_code(&e);
+            let refused = match e {
+                OffsetError::Local(e) => {
+                    let place = moved_place(b, &chosen, &e);
+                    let drafted = || scx_local::draft_surfaces(b.scx().ok()?, &chosen, &plane, pull, from.ops(angle)).ok();
+                    match narrow_strip(b, &e, drafted) {
+                        Some((said, at)) => KernelError::Invalid(format!("draft: {said}")).at(at.or(place)),
+                        None => draft_refused(b, e).at(place),
+                    }
                 }
-            }
-            e => refused_on(Some(b), "draft", None, e),
+                e => refused_on(Some(b), "draft", None, e),
+            };
+            // The refusal is this call's failure, its code kept with the error whatever its words.
+            crate::route::runtime::record_failure(code);
+            crate::failure::said(&refused.to_string());
+            refused
         })
     })?;
     let mut said = straightened(b, &done.report.warnings, chosen.len() > 1);
@@ -1417,6 +1424,23 @@ fn edge_between(b: Option<&Body>, edge: scx_brep::EdgeId) -> String {
 fn fitting_degrees(radians: f64) -> String {
     let degrees = radians * (180.0 / std::f64::consts::PI);
     format!("{:.4}", (degrees * 1e4).trunc() / 1e4)
+}
+
+/// The failure code of scx's refusal `e` of a draft.
+fn draft_code(e: &OffsetError) -> solidcraft_kernel_api::runtime::FailureCode {
+    use solidcraft_kernel_api::runtime::FailureCode;
+    let kind = e.kind();
+    FailureCode {
+        call: "draft",
+        kind: crate::failure::scx_kind(kind),
+        operation: match kind {
+            scx_num::error::ErrorKind::Refused => "scx_offset::draft::Refused",
+            scx_num::error::ErrorKind::Unsupported => "scx_offset::draft::Unsupported",
+            _ => "scx_offset::draft",
+        },
+        class: crate::failure::scx_class(kind),
+        row: None,
+    }
 }
 
 /// The error for scx's refusal of a draft: a refusal is the input's (`Invalid`), in the

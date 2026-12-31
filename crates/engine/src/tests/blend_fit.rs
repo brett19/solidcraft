@@ -4773,10 +4773,33 @@ fn both_pieces_of_an_edge_cut_by_a_slanted_slot_are_blended() {
     }
 }
 
-/// A block cut to a boss that leans 30 degrees, its rounded rectangle's edge chamfered by a
-/// distance and 30 degrees, too large: refused naming the largest distance that fits. The search
-/// for it samples the sizes it tries (each proved, it took up to 84 s), so the size named is
-/// built again and proved: it builds, and one 6% above is refused.
+/// That the chamfer `ask` round a leaning boss's rim takes `taken` mm³ from it by hand, leaves one closed
+/// body that passes the check, and has an edge through each of `feet`: a chamfer with its distance on the
+/// other face takes as much from the straight walls.
+fn takes_from_the_boss(s: &mut Session, ask: serde_json::Value, taken: f64, within: f64, feet: [[f64; 3]; 2]) {
+    let before = volume(s);
+    run(s, "solid.chamfer", ask.clone());
+    let got = before - volume(s);
+    assert!((got - taken).abs() < within, "{ask}: takes {got}, by hand {taken}");
+    closed_counts(s);
+    full_check_clean(s);
+    let state = s.model.state();
+    let [body] = state.bodies.as_slice() else { panic!("{} bodies", state.bodies.len()) };
+    for foot in feet {
+        let edge = body.body.nearest_edge(foot.into(), 1e-3).unwrap();
+        assert!(edge.is_some_and(|(_, off)| off < 1e-6), "{ask}: no edge through {foot:?}: {edge:?}");
+    }
+}
+
+/// A block cut to a boss that leans 30 degrees, its rounded rectangle's rim at the floor chamfered by 1.5
+/// along the wall and 30 degrees.
+///
+/// By hand: in the plane square to the rim the chamfer's line starts 1.5 along the wall from the rim, at 30
+/// degrees to the wall there, and runs to the floor. Summed over the rim, each section less its share for the
+/// rim's bend, `(1 - kappa u)`, that is 32.9924 mm³, to 1e-4 between 640 and 1280 stations. At the upright wall
+/// x = 7 the feet are 1.5 up and `1.5 tan 30°` in.
+///
+/// Test change: main refuses the chamfer and names the largest that fits. scx builds it.
 #[test]
 fn a_distance_angle_chamfer_too_large_for_a_leaning_boss_names_one_that_builds() {
     let mut s = Session::default();
@@ -4787,18 +4810,8 @@ fn a_distance_angle_chamfer_too_large_for_a_leaning_boss_names_one_that_builds()
     run(&mut s, "sketch.rectangle.rounded", json!({"p0": [-7, -6], "p1": [7, 6], "radius": 2.5}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 60, "operation": "intersect", "targets": ["B"]}));
-    let before = volume(&mut s);
-    let chamfer = |d: f64| json!({"edges": [[7, 0, 0]], "distance": d, "angle": "30 deg"});
-    let e = s.execute("solid.chamfer", &chamfer(1.5)).unwrap_err().to_string();
-    let named: f64 = e
-        .split_once("the largest distance that fits is ")
-        .and_then(|(_, rest)| rest.split_once(" mm"))
-        .and_then(|(n, _)| n.parse().ok())
-        .unwrap_or_else(|| panic!("no distance named: {e}"));
-    assert!(named > 0.0 && named < 1.5, "{e}");
-    assert!(s.execute("solid.chamfer", &chamfer(1.06 * named)).is_err(), "{named} is the largest");
-    run(&mut s, "solid.chamfer", chamfer(named));
-    assert!(volume(&mut s) < before, "the chamfer of {named} takes from the boss");
+    let feet = [[7.0, 0.0, 1.5], [7.0 - 1.5 / 3.0_f64.sqrt(), 0.0, 0.0]];
+    takes_from_the_boss(&mut s, json!({"edges": [[7, 0, 0]], "distance": 1.5, "angle": "30 deg"}), 32.9924, 1e-3, feet);
 }
 
 /// A rounded rectangle's prism leaning 30 degrees towards 200 degrees, cut square to a boss 10
@@ -4833,26 +4846,28 @@ fn leaning_prism(half: [f64; 2], corner: f64, post: bool) -> Session {
     s
 }
 
-/// The kernel's estimate of the largest distance by an angle was named without building it: 0.737
-/// here, which is refused. The distance named builds.
+/// The rim at the top of a prism leaning 30 degrees chamfered by 0.8 along the top and 45 degrees.
+///
+/// By hand, as above but with the distance on the top: 27.6451263 mm³. At the wall picked, 98.645 degrees to the
+/// top, the feet are 0.8 in on the top and `0.8 sin 45° / sin 36.355°` = 0.954284 down the wall.
+///
+/// Test change: main refuses the chamfer and names the largest that fits. scx builds it.
 #[test]
 fn a_distance_angle_chamfer_refused_by_an_estimate_names_a_distance_that_builds() {
     let mut s = leaning_prism([8.135399825651906, 9.079344604011641], 1.0, false);
-    let chamfer = |d: f64| json!({"edges": [[-5.42531787566249, 7.240435283078837, 10.0]], "distance": d, "angle": "45 deg"});
-    let e = s.execute("solid.chamfer", &chamfer(0.8)).unwrap_err().to_string();
-    let named: f64 = e
-        .split_once("the largest distance that fits is ")
-        .and_then(|(_, rest)| rest.split_once(" mm"))
-        .and_then(|(n, _)| n.parse().ok())
-        .unwrap_or_else(|| panic!("no distance named: {e}"));
-    assert!(named > 0.0 && named < 0.8, "{e}");
-    run(&mut s, "solid.chamfer", chamfer(named));
+    let ask = json!({"edges": [[-5.42531787566249, 7.240435283078837, 10.0]], "distance": 0.8, "angle": "45 deg"});
+    let feet = [[-5.3593283399193625, 6.443161565230064, 10.0], [-5.437149924913444, 7.383387976863483, 9.056558478641072]];
+    takes_from_the_boss(&mut s, ask, 27.6451263, 1e-5, feet);
 }
 
-/// A boss leaning 17.7 degrees, its edge chamfered 0.59 at 70 degrees from the wall. The kernel's
-/// estimate, 0.5811, does not build; the largest distance tried that does is 0.1746 (0.296 of the
-/// size asked). 1 and 2% below it the proof ran for minutes on two cores and failed. The distance
-/// named lies 5 to 6% below it, and builds.
+/// A boss leaning 17.7 degrees, its rim at the floor chamfered by 0.59 along the floor and 70 degrees. One of its
+/// walls stands at 107.725 degrees to the floor, so the chamfer meets it at 2.275 degrees and runs up it for
+/// `0.59 sin 70° / sin 2.275°` = 13.96 of its 14.7: it just fits.
+///
+/// By hand, as above with the distance on the floor: 64.8660182 mm³. At the upright wall x = 7 the feet are 0.59 in
+/// and `0.59 tan 70°` up.
+///
+/// Test change: main refuses the chamfer above 0.1746 and names a distance a little below. scx builds it.
 #[test]
 fn a_distance_angle_chamfer_refused_near_its_limit_names_a_distance_a_little_below() {
     let mut s = Session::default();
@@ -4863,15 +4878,9 @@ fn a_distance_angle_chamfer_refused_near_its_limit_names_a_distance_a_little_bel
     run(&mut s, "sketch.rectangle.rounded", json!({"p0": [-7, -6], "p1": [7, 6], "radius": 1.5125907908354883}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "P", "distance": 60, "operation": "intersect", "targets": ["B"]}));
-    let chamfer = |d: f64| json!({"edges": [[7, 0, 0]], "distance": d, "angle": "70 deg", "flip": true});
-    let e = s.execute("solid.chamfer", &chamfer(0.5899104084258404)).unwrap_err().to_string();
-    let named: f64 = e
-        .split_once("the largest distance that fits is ")
-        .and_then(|(_, rest)| rest.split_once(" mm"))
-        .and_then(|(n, _)| n.parse().ok())
-        .unwrap_or_else(|| panic!("no distance named: {e}"));
-    assert!(named > 0.94 * 0.1746 && named < 0.1746, "{e}");
-    run(&mut s, "solid.chamfer", chamfer(named));
+    let d = 0.5899104084258404;
+    let feet = [[7.0 - d, 0.0, 0.0], [7.0, 0.0, d * 70.0_f64.to_radians().det_tan()]];
+    takes_from_the_boss(&mut s, json!({"edges": [[7, 0, 0]], "distance": d, "angle": "70 deg", "flip": true}), 64.8660182, 1e-5, feet);
 }
 
 /// At the foot of a post leaning 30 degrees the wedge reaches 120 degrees on a round, though it is
