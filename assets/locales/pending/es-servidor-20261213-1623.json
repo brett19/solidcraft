@@ -5,7 +5,7 @@
     "parts_library.card_size": "Tamaño de las tarjetas",
     "prefs.kernel": "Núcleo",
     "prefs.kernel_build_on": "Construir los diseños sobre",
-    "prefs.kernel_note": "Si eliges otro núcleo, los diseños abiertos se reconstruyen sobre él. Lo que ese núcleo no hace sigue ejecutándose en solidcore.",
+    "prefs.kernel_note": "Si eliges otro núcleo, los diseños abiertos se reconstruyen sobre él.",
     "sketch_text.fallback_font": "Los glifos que faltan usan {families}",
     "sketch_text.missing_script_font": "Esta fuente no tiene glifos de {scripts} y no se encontró ninguna fuente de reserva; elige un archivo de fuente",
     "ui.contact_unchecked_mesh": "Sin comprobar: {body} en {occurrence} es un cuerpo de malla, que Comprobar contacto no comprueba.",
