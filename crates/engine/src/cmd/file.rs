@@ -4299,7 +4299,9 @@ fn write_design_bytes(
         None
     } else {
         let drawings = super::drawing_file::write_all(s, path)?;
-        match solidcraft_io::safe_write::write_design_atomic(std::path::Path::new(path), &bytes, expected.as_ref()) {
+        // The previous version is renewed, unless it alone has the shapes the design was opened with.
+        let backup = !s.backup_has_the_shapes(path);
+        match solidcraft_io::safe_write::write_expected_atomic(std::path::Path::new(path), &bytes, backup, expected.as_ref()) {
             Ok(disk) => disk,
             Err(e) => {
                 let left = drawings.put_back();
@@ -4329,9 +4331,8 @@ fn write_design_bytes(
     let newer_model = reader.as_mut().is_some_and(DesignContainerReader::holds_newer_model);
     if let Some(before) = shown_as_saved {
         s.doc_mut().newer_model = None;
-        if !reader.as_ref().is_some_and(DesignContainerReader::has_model_cache) {
-            notes.push(shapes_not_kept(&before, (over_itself && !host_save).then_some(path)));
-        }
+        let in_file = reader.as_ref().is_some_and(DesignContainerReader::has_model_cache);
+        notes.extend(s.shapes_saved(&before, path, in_file, !over_itself));
     } else if !newer_model {
         notes.extend(super::unread_saved::newer_model_not_kept(s, (over_itself && !host_save).then_some(path)));
     }
@@ -4400,20 +4401,6 @@ fn write_design_bytes(
         });
     }
     Ok(reply)
-}
-
-/// What a save of a design whose rebuild was stopped says when the shapes the design was opened with
-/// are not in the file, `path` being the design's own file when the save replaced it.
-fn shapes_not_kept(before: &super::open_saved_model::SavedAsItIs, path: Option<&str>) -> String {
-    let why = match before {
-        super::open_saved_model::SavedAsItIs::Changed => "its rebuild was stopped and the design was changed since",
-        _ => "its rebuild was stopped and they could not be copied",
-    };
-    let previous = path.map(|path| format!("{path}.bak")).filter(|backup| solidcraft_io::vfs::len(backup).is_ok());
-    let previous = previous.map(|backup| format!(" The previous file, `{backup}`, still has them.")).unwrap_or_default();
-    format!(
-        "The shapes this design was opened with are not in the saved file, because {why}. The next open rebuilds the design from its steps, and it may look different.{previous}"
-    )
 }
 
 /// Write the container with one GnuPG-signed provenance record appended to the session's chain.
