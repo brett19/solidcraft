@@ -11,6 +11,7 @@ use scx_num::units::Length;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
+use crate::failure::location::{Placed as Spot, Site, place};
 use crate::scx::gaps::{Gap, unported};
 use crate::{BeadFit, KernelError, Oversize, Result, guard};
 
@@ -251,24 +252,29 @@ fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
 fn halves_error(all: &[scx_weld::JointFailure]) -> KernelError {
     use std::fmt::Write as _;
     let mut text = format!("{WHAT}: {} joint(s) have no bead:", all.len());
+    // The first joint whose cause names a point is where the weld failed.
+    let mut first = Spot::default();
     for f in all {
-        let _ = write!(text, " joint {}: {};", f.joint, without_fit(&f.error));
+        let (words, at) = without_fit(&f.error);
+        let _ = write!(text, " joint {}: {words};", f.joint);
+        first = first.or(at);
     }
     if text.ends_with(';') {
         text.pop();
     }
     text.push_str(". No replacement size is suggested. The weld must clear both half checks and have room for both legs.");
-    KernelError::TooLarge(text.into())
+    KernelError::TooLarge(text.into()).at(first)
 }
 
 /// What a joint's `cause` says without the size scx found to fit: that size is for the sizes built,
 /// and with a half past its bound on another joint, or legs a throat gives, it need not build when
 /// entered. Every refusal that names a size is worded here, so none of scx's words can bring one in.
-fn without_fit(cause: &scx_weld::BeadError) -> String {
+/// With the point the cause names, if any.
+fn without_fit(cause: &scx_weld::BeadError) -> (String, Spot) {
     use crate::blend::trimmed_mm;
     use scx_weld::{BeadError, BeadRefusal};
-    let at = |p: &scx_num::vector3d::Point3| format!("({:.3}, {:.3}, {:.3})", p.x, p.y, p.z);
-    match cause {
+    let site = |p: &scx_num::vector3d::Point3| Site::at([p.x, p.y, p.z]);
+    let words = match cause {
         BeadError::Refused(BeadRefusal::LegPastFace { leg, .. }) => {
             format!("the leg {} mm passes the trim of the face", trimmed_mm(leg.mm()))
         }
@@ -279,20 +285,32 @@ fn without_fit(cause: &scx_weld::BeadError) -> String {
             format!("half {half}'s sagitta {} mm cuts a face", trimmed_mm(asked.mm()))
         }
         BeadError::Refused(BeadRefusal::ChordCutsFace { leg, at: p, .. }) => {
-            format!(
-                "the flat face between the toes cuts into a round face near {}: the leg {} mm is too long for the other",
-                at(p),
-                trimmed_mm(leg.mm())
-            )
+            return place(
+                format!(
+                    "the flat face between the toes cuts into a round face near ({:.3}, {:.3}, {:.3}): the leg {} mm is too long for the other",
+                    p.x,
+                    p.y,
+                    p.z,
+                    trimmed_mm(leg.mm())
+                ),
+                site(p),
+            );
         }
         BeadError::Refused(BeadRefusal::NoToe { leg, at: p, .. }) => {
-            format!("the face has no toe at the leg {} mm from the joint at {}", trimmed_mm(leg.mm()), at(p))
+            return place(
+                format!("the face has no toe at the leg {} mm from the joint at ({:.3}, {:.3}, {:.3})", trimmed_mm(leg.mm()), p.x, p.y, p.z),
+                site(p),
+            );
         }
         BeadError::Refused(BeadRefusal::ToeOffFace { leg, at: p, .. }) => {
-            format!("the toe at the leg {} mm lies past the trim of the face at {}", trimmed_mm(leg.mm()), at(p))
+            return place(
+                format!("the toe at the leg {} mm lies past the trim of the face at ({:.3}, {:.3}, {:.3})", trimmed_mm(leg.mm()), p.x, p.y, p.z),
+                site(p),
+            );
         }
         other => other.to_string(),
-    }
+    };
+    (words, Spot::default())
 }
 
 /// One weld's beads along `runs` of `body`, as one body (`scx_weld::beads`): profile `face`
@@ -1099,8 +1117,9 @@ mod tests {
         ] {
             let e = BeadError::Refused(r);
             assert!(e.to_string().contains("77"), "scx names the size: {e}");
-            let told = without_fit(&e);
+            let (told, place) = without_fit(&e);
             assert!(told.contains("6.5 mm") && !told.contains("77"), "{told}");
+            assert_eq!(place.located().point, told.contains("(1.000, 2.000, 3.000)").then_some([1.0, 2.0, 3.0]), "{told}");
         }
     }
 }

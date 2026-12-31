@@ -72,8 +72,7 @@ pub fn patch_path(path: &PointPath, crown: f64) -> Result<Body> {
     draft.add_shell(shell).map_err(|e| failed(&e))?;
     let done = crate::scx::with_cx(|cx| -> Result<scx_repair::Patched> {
         let (wire, _) = draft.finish(cx.doc).map_err(|e| failed(&e))?;
-        scx_repair::patch_loop(&wire, &edges, scx_repair::Continuity::G0, &[], crown, cx)
-            .map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {}", super::refused_words(&e))))
+        scx_repair::patch_loop(&wire, &edges, scx_repair::Continuity::G0, &[], crown, cx).map_err(|e| super::refused("cannot patch the loop", &e))
     })?;
     let warnings = super::one_crease(&done.done.report.warnings);
     let made = Body::of_brep(done.done.body);

@@ -54,6 +54,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use solidcraft_feature_holes::ops::bore_copies;
 use solidcraft_feature_sheet_metal::{Cut, Development, EdgeFrom, Fold, Joint, JointKind, Query, Rigid2, Rigid3, Rip, Surface, curve_through};
+use solidcraft_kernel::failure::location::{Placed, Site, place};
 use solidcraft_kernel::topology::TopoLoop;
 use solidcraft_kernel::{Body, BoolOp, FaceSurface, face_surface, planar_regions_boolean};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
@@ -2028,7 +2029,7 @@ fn outline_edge(body: &str, f: &Feature) -> Option<String> {
 /// What [`absorb`] made of a sheet: the sheet read with its body built again and what to warn of,
 /// or why the sheet can't hold the change.
 pub(crate) enum Absorbed {
-    Read(Box<(SurfaceSheet, Body, Vec<String>)>),
+    Read(Box<(SurfaceSheet, Body, Vec<(String, Placed)>)>),
     Refused(String),
     /// The change stays on the body, which is kept as it was saved (see
     /// [`SurfaceSheet::kept_as_saved`]).
@@ -2224,14 +2225,16 @@ pub(crate) struct Noted {
 }
 
 impl Noted {
-    /// What to warn of for feature `name`, which changed `body`.
-    fn notes(&self, body: &str, name: &str) -> Vec<String> {
+    /// What to warn of for feature `name`, which changed `body`, each with its place.
+    fn notes(&self, body: &str, name: &str) -> Vec<(String, Placed)> {
         // The part exists all the same: only its flat runs over itself.
-        let over = self
-            .over
-            .iter()
-            .map(|p| format!("`{body}`: the flat pattern overlaps itself where {name} added material, at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z));
-        lost_note(name, &self.lost).into_iter().chain(over).collect()
+        let over = self.over.iter().map(|p| {
+            place(
+                format!("`{body}`: the flat pattern overlaps itself where {name} added material, at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z),
+                Site::point(*p),
+            )
+        });
+        lost_note(name, &self.lost).into_iter().map(|words| (words, Placed::default())).chain(over).collect()
     }
 }
 

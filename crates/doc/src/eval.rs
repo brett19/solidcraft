@@ -18116,7 +18116,8 @@ fn absorb_sheet_cuts(
                 continue;
             }
         };
-        for note in notes {
+        for (note, at) in notes {
+            kernel::warning_at(at);
             append_warning(warning, note);
         }
         // Read back, the sheet and its holes are the body's again.
