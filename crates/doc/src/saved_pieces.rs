@@ -59,6 +59,9 @@ struct SavedState {
 struct SavedBody {
     name: String,
     names: usize,
+    /// Which build of the body it is: the same in two states while no feature changed it.
+    #[serde(default)]
+    key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
