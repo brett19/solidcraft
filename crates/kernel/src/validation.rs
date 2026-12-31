@@ -908,23 +908,42 @@ pub fn renote(notes: FeatureNotes) {
 }
 
 thread_local! {
-    /// The `not certified` lines of the files the writers on this thread wrote
-    /// ([`take_export_provenance`]).
-    static EXPORT_PROVENANCE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The `not certified` lines of the files the writers on this thread wrote since
+    /// [`with_export_provenance`] began; `None` outside one, where nobody asked for them.
+    static EXPORT_PROVENANCE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
-/// A writer wrote a file that says what in it is not certified (scx's `Provenance`, its
-/// `not certified: ..` lines; research 105 §5.3): kept for the export to report.
-pub(crate) fn note_export_provenance(lines: Vec<String>) {
-    if !lines.is_empty() {
-        EXPORT_PROVENANCE.with(|p| p.borrow_mut().extend(lines));
+/// A writer wrote a file that holds geometry not certified (scx's `Provenance`, its
+/// `not certified: ..` lines): told to the export that runs it ([`with_export_provenance`]), each line
+/// once. A body written as a step of something else (a weld kept as STEP text) has no such export,
+/// and its lines go nowhere: they are not the next file's.
+pub fn note_export_provenance(lines: Vec<String>) {
+    EXPORT_PROVENANCE.with(|p| {
+        if let Some(said) = p.borrow_mut().as_mut() {
+            for line in lines {
+                if !said.contains(&line) {
+                    said.push(line);
+                }
+            }
+        }
+    });
+}
+
+/// What `write` gives, with the `not certified` lines of the files written in it on this thread:
+/// none when every body written was certified.
+pub fn with_export_provenance<T>(write: impl FnOnce() -> T) -> (T, Vec<String>) {
+    /// Puts back what an export around this one gathered, on a panic too.
+    struct Around(Option<Vec<String>>);
+    impl Drop for Around {
+        fn drop(&mut self) {
+            let before = self.0.take();
+            EXPORT_PROVENANCE.with(|p| *p.borrow_mut() = before);
+        }
     }
-}
-
-/// The `not certified` lines of the files written on this thread since the last call, taken:
-/// empty when every body written was certified.
-pub fn take_export_provenance() -> Vec<String> {
-    EXPORT_PROVENANCE.with(|p| std::mem::take(&mut *p.borrow_mut()))
+    let _around = Around(EXPORT_PROVENANCE.with(|p| p.borrow_mut().replace(Vec::new())));
+    let made = write();
+    let lines = EXPORT_PROVENANCE.with(|p| p.borrow_mut().take()).unwrap_or_default();
+    (made, lines)
 }
 
 /// The words a step's refusal has when the check refuses its result.
@@ -1337,6 +1356,31 @@ mod tests {
         stop.stop();
         let r = detached.run();
         assert!(r.as_ref().is_err_and(|e| e.to_string().contains("ancel")), "{r:?}");
+    }
+
+    /// What a writer says is kept for the export that runs it and for no other: not from before it,
+    /// not from an export inside it, and nothing is left after it, or after one that panics.
+    #[test]
+    fn the_lines_of_a_file_go_to_its_own_export_alone() {
+        let line = |n: usize| vec![format!("not certified: unbounded {n}")];
+        note_export_provenance(line(1));
+        let ((), said) = with_export_provenance(|| {
+            note_export_provenance(line(2));
+            note_export_provenance(line(2));
+            let ((), inner) = with_export_provenance(|| note_export_provenance(line(3)));
+            assert_eq!(inner, line(3));
+            note_export_provenance(line(4));
+        });
+        assert_eq!(said, [line(2), line(4)].concat());
+        let stopped = std::panic::catch_unwind(|| {
+            with_export_provenance(|| {
+                note_export_provenance(line(5));
+                std::panic::resume_unwind(Box::new("stop"))
+            })
+        });
+        assert!(stopped.is_err());
+        note_export_provenance(line(6));
+        assert_eq!(with_export_provenance(|| ()).1, Vec::<String>::new());
     }
 
     #[test]

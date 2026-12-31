@@ -59,6 +59,8 @@ pub(crate) struct Written {
     pub faces: Vec<Option<FaceId>>,
     /// The body's resolution (mm), the model's linear tolerance as scx writes it.
     pub tolerance: f64,
+    /// What of the body isn't certified ([`solidcraft_kernel::cadir::Written::uncertified`]).
+    pub uncertified: Vec<String>,
 }
 
 /// `b` appended to `model` (a CADIR document's geometry) as one body named `name`, its ids
@@ -95,7 +97,7 @@ pub(crate) fn write_body(model: &mut Topology, b: &solidcraft_kernel::Body, id_p
     model.procedural_surfaces.extend(out.procedural_surfaces);
     model.curves.extend(out.curves);
     model.pcurves.extend(out.pcurves);
-    Ok(Written { body, faces: by_index, tolerance: written.model.tolerance.unwrap_or(0.0) })
+    Ok(Written { body, faces: by_index, tolerance: written.model.tolerance.unwrap_or(0.0), uncertified: written.uncertified })
 }
 
 /// CADIR's parameter of a curve against scx's: `t' = scale t + shift`, `scale` > 0.

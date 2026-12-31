@@ -153,6 +153,8 @@ impl Writes {
 pub(crate) struct Built {
     pub ir: CadIr,
     pub warnings: Vec<String>,
+    /// What of the exact shapes written isn't certified, each line once.
+    pub uncertified: Vec<String>,
 }
 
 /// The model as CADIR: all of its bodies as the design's product structure when it has one and
@@ -304,6 +306,8 @@ struct Builder<'a> {
     bindings: usize,
     /// The loosest tolerance of the records written.
     tolerance: Option<f64>,
+    /// What of the records written isn't certified ([`Built::uncertified`]).
+    uncertified: Vec<String>,
     /// The estimated size of the meshes so far.
     bytes: usize,
     /// The body being written, by its place in the list the model fills ([`crate::Structure::parts`]
@@ -342,6 +346,7 @@ impl<'a> Builder<'a> {
             bodies: 0,
             bindings: 0,
             tolerance: None,
+            uncertified: Vec::new(),
             bytes: 0,
             index: 0,
             wanted: Vec::new(),
@@ -390,7 +395,7 @@ impl<'a> Builder<'a> {
             self.ir.model.product_definitions.push(root);
         }
         self.ir.finalize();
-        Ok(Built { ir: self.ir, warnings: self.warnings })
+        Ok(Built { ir: self.ir, warnings: self.warnings, uncertified: self.uncertified })
     }
 
     /// The stage with Y up: what the root definition holds moves to a definition of its own, which
@@ -1501,6 +1506,11 @@ impl<'a> Builder<'a> {
         let tolerance = w.tolerance;
         if tolerance.is_finite() && tolerance > 0.0 {
             self.tolerance = Some(self.tolerance.map_or(tolerance, |t| t.max(tolerance)));
+        }
+        for line in &w.uncertified {
+            if !self.uncertified.contains(line) {
+                self.uncertified.push(line.clone());
+            }
         }
         Ok(w)
     }

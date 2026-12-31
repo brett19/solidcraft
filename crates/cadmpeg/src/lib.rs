@@ -785,6 +785,9 @@ pub struct Exported {
     pub bytes: Vec<u8>,
     /// What the file could not carry.
     pub warnings: Vec<String>,
+    /// What of the exact shapes in the file isn't certified (scx's `not certified: ..` lines). The
+    /// file itself doesn't say so: cadmpeg's document has no place for a note on it.
+    pub uncertified: Vec<String>,
 }
 
 /// `model` as a file of `format`, called `options.name`. OpenUSD, Rhino and IGES are written;
