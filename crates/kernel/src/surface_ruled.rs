@@ -7,7 +7,9 @@
 //! module reads the picks and settings and names each face by the edges it stands on.
 
 use scx_brep::{EdgeId, Entity, FaceId, Origin};
+use scx_make::{MakeError, Refusal};
 use scx_num::vector3d::{Point3, Vec3 as XVec};
+use scx_planar::{Degenerate, PlanarError};
 use scx_surfacing::ruled::{Corners, Piece, RuledStrip, Rulings, StripError, StripRefusal};
 use solidcraft_kernel_api::HeldHistory;
 use solidcraft_kernel_api::history::{Change, FaceOrigin, FaceProv};
@@ -217,12 +219,19 @@ fn picked_face(body: &Body, p: Vec3) -> Result<FaceId> {
     body.face_id(crate::surfaces::nearest_face(body, p)?)
 }
 
+/// What [`refusal`] says of a strip a side of whose face has shrunk under the resolution: it is
+/// built so near its fold that it can't be. The law extension shortens such a strip too.
+pub(crate) const SHRUNK: &str = "the strip narrows to nothing at its far edge";
+
 /// scx's refusal in SolidCraft's words.
 fn refusal(e: StripError) -> KernelError {
     match e {
         // The law extension shortens a strip whose corners cut one away, as a folding one.
         StripError::Refused(r @ StripRefusal::CutAway { .. }) => {
             KernelError::Invalid(format!("ruled surface: the corners cut a strip away entirely: try a shorter distance ({r})"))
+        }
+        StripError::Make(MakeError::Refused(Refusal::Profile(PlanarError::Degenerate { why: Degenerate::Short, .. }))) => {
+            KernelError::Invalid(format!("ruled surface: {SHRUNK}: use a shorter distance or a smaller angle"))
         }
         // The law extension shortens these two as well ([`crate::surface_extend`]'s `strip_folds`).
         // PF11819: scx doesn't say yet where the edge bends tightest nor how wide a strip fits there.

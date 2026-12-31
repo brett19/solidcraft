@@ -292,9 +292,10 @@ fn stop_error(name: &str, e: StopError) -> KernelError {
             "not supported yet: {name}: a body stops only part of the walls, so the walls beside it would run on past it ({e})"
         )),
         // scx's other gaps here (`Unsupported`): told as such, never as the input's fault.
-        StopCause::SideUndecided(_) | StopCause::CutsOriginal { .. } | StopCause::NoFoot(_) => {
-            KernelError::Invalid(format!("not supported yet: {name}: {e}"))
-        }
+        StopCause::CutsOriginal { .. } => KernelError::Invalid(format!(
+            "not supported yet: {name}: the body also cuts the surface where it isn't extended: extend up to one face of the body instead"
+        )),
+        StopCause::SideUndecided(_) | StopCause::NoFoot(_) => KernelError::Invalid(format!("not supported yet: {name}: {e}")),
         StopCause::Direction | StopCause::NoStart | StopCause::NotAStartEdge(_) | StopCause::StartNotBehind(_) | StopCause::NotOfExtension => {
             KernelError::Invalid(format!("{name}: {e}"))
         }
