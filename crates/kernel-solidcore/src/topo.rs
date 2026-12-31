@@ -404,6 +404,18 @@ pub fn seam_face_pairs(b: &Body) -> Vec<(usize, usize)> {
     pairs
 }
 
+/// The seams of curved surfaces ([`seam_flags`]) between two faces of `b` of which `one` holds for
+/// at least one, a Split Face line on one or not.
+pub(crate) fn seams_beside(b: &Body, one: impl Fn(usize) -> bool) -> Vec<usize> {
+    let faces = Faces::of(b, surface_tol(b));
+    (0..faces.edge_count())
+        .filter(|&e| {
+            let between = faces.edge_faces(e);
+            matches!(between.as_slice(), &[x, y] if x != y && (one(x) || one(y))) && is_seam(&faces, e, &between)
+        })
+        .collect()
+}
+
 /// Most record edges [`whole_edge`] gathers into one edge.
 pub(crate) const MAX_PIECES: usize = 4096;
 

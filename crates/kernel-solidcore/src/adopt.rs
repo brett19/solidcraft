@@ -339,18 +339,19 @@ pub fn split_tool<'a>(tool: &'a SplitTool, sheet: Option<&'a dyn HeldBody>, kern
     })
 }
 
-/// Another kernel's split of `body`'s faces, adopted as [`made_from`], with the face of `body`
-/// each face of it came from, read from the history the router renumbered.
+/// Another kernel's split of `faces` of `body` by `tool`, adopted as [`made_from`], with the face
+/// of `body` each face of it came from, read from the history the router renumbered.
 ///
 /// # Errors
 /// The history does not check, or does not map each face to one face of the body.
-pub fn split_faces(made: Arc<dyn HeldBody>, body: &Body) -> Result<(Body, Vec<usize>)> {
+pub fn split_faces(made: Arc<dyn HeldBody>, body: &Body, faces: &[usize], tool: &SplitTool) -> Result<(Body, Vec<usize>)> {
     let split = made_from(made, body)?;
     let map = split_map(&split)?;
     // What solidcore's split keeps beside the shape: the lines the faces were split along, so
     // the pieces stay apart.
     let history = split.history.clone().ok_or_else(|| crate::KernelError::Failed("a held split gives no history to map its faces by".into()))?;
-    let split = crate::splitface::with_split_boundary(split, body, &history)?;
+    let seams = crate::splitface::held_seams_on_tool(&split, &map, faces, tool)?;
+    let split = crate::splitface::with_split_boundary(split, body, &history, &seams)?;
     Ok((split, map))
 }
 
@@ -366,8 +367,9 @@ pub fn split_faces_where_crossed(
     body: &Body,
     faces: &[usize],
     ids: &[u64],
+    tool: &SplitTool,
 ) -> Result<(Body, Vec<usize>, Vec<usize>)> {
-    let (split, map) = split_faces(made, body)?;
+    let (split, map) = split_faces(made, body, faces, tool)?;
     let missed = missed
         .iter()
         .map(|m| {

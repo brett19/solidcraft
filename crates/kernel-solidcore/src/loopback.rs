@@ -2848,12 +2848,43 @@ mod tests {
         let want = crate::split_faces(&solid, &[top], &crate::SplitTool::Plane(plane)).unwrap();
         let tool = solidcraft_kernel_api::HeldSplitTool::Plane(plane);
         let made = LoopbackKernel.split_faces(held.held_body().unwrap(), &[top as u64], &tool).unwrap().unwrap();
-        let (got, map) = crate::adopt::split_faces(made, &held).unwrap();
+        let (got, map) = crate::adopt::split_faces(made, &held, &[top], &crate::SplitTool::Plane(plane)).unwrap();
         assert_eq!((got.face_count(), want.face_count()), (7, 7));
         assert_eq!(map.iter().filter(|&&f| f == top).count(), 2, "the top, in two pieces");
         assert_eq!(want.split_keep().len(), 1, "one line across the top");
         assert_eq!(got.split_keep(), want.split_keep());
         assert!(got.regularization_protected && want.regularization_protected, "an authored boundary");
+    }
+
+    /// A ring split through its seam keeps the seam as a split line beside the edge the split
+    /// made, in solidcore's split and in a registered kernel's as the router adopts it, so neither
+    /// half takes the other with it (#45901). A split away from the seam keeps only its own lines.
+    #[test]
+    fn a_split_along_a_seam_keeps_the_seam_as_a_split_line() {
+        use solidcraft_kernel_api::HeldKernel as _;
+        let solid = crate::torus(Vec3::ZERO, 10.0, 3.0).unwrap();
+        assert_eq!(solid.face_count(), 1, "a face closed on itself");
+        let held = hold(solid.clone());
+        let plane = solidcore_record::Plane { origin: Vec3::ZERO, x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
+        let want = crate::split_faces(&solid, &[0], &crate::SplitTool::Plane(plane)).unwrap();
+        let tool = solidcraft_kernel_api::HeldSplitTool::Plane(plane);
+        let made = LoopbackKernel.split_faces(held.held_body().unwrap(), &[0], &tool).unwrap().unwrap();
+        let (got, _) = crate::adopt::split_faces(made, &held, &[0], &crate::SplitTool::Plane(plane)).unwrap();
+        for (what, split) in [("solidcore", &want), ("held", &got)] {
+            assert_eq!(split.face_count(), 2, "{what}");
+            for half in 0..2 {
+                assert_eq!(crate::with_same_surface(split, &[half]), [half], "{what}: half {half} alone");
+            }
+            assert!(crate::topo::seam_face_pairs(split).is_empty(), "{what}: the halves are two faces");
+        }
+        assert_eq!(got.split_keep(), want.split_keep());
+
+        let bar = crate::cylinder(Vec3::ZERO, Vec3::Z, 10.0, 20.0).unwrap();
+        let side = bar.face_at(Vec3::new(0.0, -10.0, 5.0), 1e-6).unwrap();
+        let across = solidcore_record::Plane { origin: Vec3::new(0.0, 0.0, 8.0), ..plane };
+        let split = crate::split_faces(&bar, &[side], &crate::SplitTool::Plane(across)).unwrap();
+        assert!(!split.split_keep().is_empty());
+        assert!(split.split_keep().iter().flatten().all(|p| (p.z - 8.0).abs() < 1e-9), "only the line at z = 8");
     }
 
     /// The loopback's form of a body is what solidcore's adapter exports, imported again: an

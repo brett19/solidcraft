@@ -824,7 +824,7 @@ pub fn split_faces_with_map(body: &Body, faces: &[usize], tool: &SplitTool) -> R
         let sheet = tool_sheet(tool, k);
         k.split_faces(h, &adopt::face_ids(body, k.backend().0, faces)?, &held_tool(tool, sheet.as_ref(), k)?)
     };
-    if let Some(made) = held_as(body, OpKind::Split, ask, |made| adopt::split_faces(made, body)) {
+    if let Some(made) = held_as(body, OpKind::Split, ask, |made| adopt::split_faces(made, body, faces, tool)) {
         return made;
     }
     match which(OpKind::Split) {
@@ -850,7 +850,7 @@ pub fn split_faces_where_crossed(body: &Body, faces: &[usize], tool: &SplitTool)
         made.map(|r| r.map(|(b, missed)| (b, (missed, ids))))
     };
     let adopt = |(made, (missed, ids)): (std::sync::Arc<dyn HeldBody>, (Vec<u64>, Vec<u64>))| {
-        adopt::split_faces_where_crossed(made, &missed, body, faces, &ids)
+        adopt::split_faces_where_crossed(made, &missed, body, faces, &ids, tool)
     };
     if let Some(made) = held_as(body, OpKind::Split, ask, adopt) {
         return made;

@@ -1223,12 +1223,48 @@ fn edges_along(split: &Body, faces: &[usize], fields: &[ToolSide], tol: f64) -> 
             if asked.contains(&a) == asked.contains(&b) {
                 return false;
             }
-            let Some(c) = split.edge_curve(e) else { return false };
-            let [t0, t1] = c.interval();
-            let on = |field: &ToolSide| (0..=4).all(|k| c.point(t0 + (t1 - t0) * f64::from(k) / 4.0).is_some_and(|p| field.holds(p, tol)));
-            fields.iter().any(on)
+            runs_along(split, e, fields, tol)
         })
         .collect()
+}
+
+/// Whether edge `e` of `split` lies along one of the tool's `fields`, within `tol` at its ends and
+/// three points inside.
+fn runs_along(split: &Body, e: usize, fields: &[ToolSide], tol: f64) -> bool {
+    let Some(c) = split.edge_curve(e) else { return false };
+    let [t0, t1] = c.interval();
+    let on = |field: &ToolSide| (0..=4).all(|k| c.point(t0 + (t1 - t0) * f64::from(k) / 4.0).is_some_and(|p| field.holds(p, tol)));
+    fields.iter().any(on)
+}
+
+/// The seams beside the pieces of `faces` that the tool runs along, `split` being the split of
+/// those faces and `map` the face each of its faces came from. A face closed on itself (a whole
+/// cylinder's side, a torus) meets itself at its seam, so a tool through the seam cuts nothing
+/// there, yet it parts the pieces there as it does along the edges it makes. `fields` are the
+/// tool's, asked for only where there is such a seam; where they can't be made, no seam is named.
+///
+/// # Errors
+/// The work was stopped.
+fn seams_on_tool(split: &Body, map: &[usize], faces: &[usize], fields: impl FnOnce() -> Result<Vec<ToolSide>>) -> Result<Vec<usize>> {
+    let mut seams = crate::topo::seams_beside(split, |f| map.get(f).is_some_and(|from| faces.contains(from)));
+    if seams.is_empty() {
+        return Ok(seams);
+    }
+    let Some(fields) = unless_stopped(fields())? else { return Ok(Vec::new()) };
+    let tol = (split.size() * 1e-6).max(1e-9);
+    seams.retain(|&e| runs_along(split, e, &fields, tol));
+    Ok(seams)
+}
+
+/// [`seams_on_tool`] of a split another kernel made of `faces`, whose patches are not known here.
+///
+/// # Errors
+/// The work was stopped.
+pub(crate) fn held_seams_on_tool(split: &Body, map: &[usize], faces: &[usize], tool: &SplitTool) -> Result<Vec<usize>> {
+    seams_on_tool(split, map, faces, || {
+        let pieces: Vec<usize> = (0..map.len()).filter(|f| map.get(*f).is_some_and(|from| faces.contains(from))).collect();
+        ToolSide::fields(tool, &cutters(tool, &reach_of(split), Against::Faces { body: split, faces: &pieces, solid: false, apart: None })?)
+    })
 }
 
 /// A point inside each face of `body` (in its face order), on its surface and inside its trims
@@ -1525,7 +1561,8 @@ fn split_as_given(body: &Body, faces: &[usize], tool: &SplitTool, continued: Con
             .map(|f| f.origins.iter().find_map(|o| if let FaceOrigin::Face { face, .. } = o { Some(*face) } else { None }))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| failed(NAME, "a face of the result comes from no face of the body"))?;
-        let out = with_split_boundary(out, body, &h)?.with_checked_history(Some(h), &record::counts(&[body]));
+        let seams = seams_on_tool(&out, &map, faces, || ToolSide::fields(tool, &groups))?;
+        let out = with_split_boundary(out, body, &h, &seams)?.with_checked_history(Some(h), &record::counts(&[body]));
         Ok(Some((out, map, made)))
     })
 }
@@ -1553,27 +1590,28 @@ fn stops_short(tool: &SplitTool, continued: Option<Continuation>) -> KernelError
 }
 
 /// `split` (a split of `body`'s faces, `h` its history over `[body]`) with the lines its faces
-/// were split along kept: `body`'s and the split's new edges, remembered so that export and later
-/// rebuilds keep the pieces apart (an authored boundary, never merged back). The same for the
+/// were split along kept: `body`'s, the split's new edges and the `seams` the tool runs along
+/// ([`seams_on_tool`]), remembered so that export and later rebuilds keep the pieces apart (an
+/// authored boundary, never merged back). The same for the
 /// split solidcore makes and for one another kernel made of a body it holds, read through the
 /// body's edge curves, so the held one reads no record.
 ///
 /// # Errors
 /// An edge of the split has no curve.
-pub(crate) fn with_split_boundary(split: Body, body: &Body, h: &History) -> Result<Body> {
+pub(crate) fn with_split_boundary(split: Body, body: &Body, h: &History, seams: &[usize]) -> Result<Body> {
     let mut lines: Vec<Vec<Vec3>> = body.split_lines().map(|l| l.to_vec()).unwrap_or_default();
-    lines.extend(new_lines(&split, h)?);
+    lines.extend(new_lines(&split, h, seams)?);
     let mut split = split.with_split_lines(Some(std::sync::Arc::new(lines)));
     split.regularization_protected = true;
     Ok(split)
 }
 
-/// The edges of `split` that no edge of the body was before (its split lines), as polylines
-/// through their exact points.
-fn new_lines(split: &Body, h: &History) -> Result<Vec<Vec<Vec3>>> {
+/// The edges of `split` that no edge of the body was before (its split lines), and its edges
+/// `seams`, as polylines through their exact points.
+fn new_lines(split: &Body, h: &History, seams: &[usize]) -> Result<Vec<Vec<Vec3>>> {
     let mut out = Vec::new();
     for (e, prov) in h.edges.iter().enumerate() {
-        if prov.origins.iter().any(|o| matches!(o, EdgeOrigin::Edge { .. })) {
+        if !seams.contains(&e) && prov.origins.iter().any(|o| matches!(o, EdgeOrigin::Edge { .. })) {
             continue;
         }
         let c = split.edge_curve(e).ok_or_else(|| failed("split face", format!("edge {e} has no curve")))?;
