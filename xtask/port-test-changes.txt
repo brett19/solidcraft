@@ -269,6 +269,7 @@ crates/engine/src/tests/blend_fit.rs::a_reduced_round_saved_by_0_69_0_whose_radi
 crates/engine/src/tests/blend_fit.rs::a_round_along_a_chamfer_on_a_drafted_tray_saved_refused_by_0_69_0_now_builds D99 the chamfer round the leaning uprights is another one; its volume integrated by hand
 crates/engine/src/tests/blend_fit.rs::a_round_past_a_full_round_builds_the_pointed_arch_of_both_rounds D39+PF3326 past 3 the two rounds on each 6 mm end were refused as too large, naming 3 mm and the edge
 crates/engine/src/tests/blend_fit.rs::a_round_saved_by_0_70_0_that_notched_a_peg_is_said_and_rebuilds_whole D125 the peg stays whole through the round too; its bare part added in closed form
+crates/engine/src/tests/blend_fit.rs::a_run_on_at_a_step_saved_by_an_earlier_build_is_kept_and_said D216 scx runs on into the wider part again, so the saved shape is kept and the rebuild differs
 crates/engine/src/tests/blend_fit.rs::a_strip_chamfer_beside_a_slot_saved_by_0_70_0_stays_as_saved D188+PF9591 the parted edge gets one chamfer behind the slot, as 0.70.0 saved it; main leaves an ear between the pieces
 crates/engine/src/tests/blend_fit.rs::an_equal_chamfer_wider_than_its_wall_is_refused_naming_the_largest_that_fits D181 a refusal names a size that builds, not the largest that fits
 crates/engine/src/tests/blend_fit.rs::assert_shallow_boss_fillet_refusal D181 a refusal names a size that builds, not the largest that fits
