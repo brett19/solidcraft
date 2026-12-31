@@ -101,3 +101,29 @@ fn only_edges_whose_faces_lean_alike_are_told() {
     assert_eq!(tied.len(), 1, "{tied:?}");
     assert!(body.edge_face_lists()[tied[0].edge].iter().all(|f| tied[0].faces.contains(&(*f as usize))));
 }
+
+/// Beside a wall extruded from a spline the edges run the way it was extruded, whichever way round the
+/// spline was drawn: seen with the wall behind the flat, the wall has the first distance at the right
+/// edge and the flat at the left one. SolidCraft 0.77.0 gives these for five splines drawn both ways.
+#[test]
+fn a_flat_beside_an_extruded_spline_goes_by_the_extrusion() {
+    use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
+    // The flat is on y = 0 and the wall on the side of `out`.
+    for (out, at_right) in [(1.0, 3.0), (-1.0, 1.0)] {
+        let p = |x: f64, y: f64| Vec2::new(x, y * out);
+        let mut segs = vec![
+            Seg2::Line { a: p(-8.0, 0.0), b: p(8.0, 0.0) },
+            Seg2::Cubic { p0: p(8.0, 0.0), p1: p(8.0, 12.0), p2: p(-8.0, 12.0), p3: p(-8.0, 0.0) },
+        ];
+        if out < 0.0 {
+            segs = vec![
+                Seg2::Line { a: p(8.0, 0.0), b: p(-8.0, 0.0) },
+                Seg2::Cubic { p0: p(-8.0, 0.0), p1: p(-8.0, 12.0), p2: p(8.0, 12.0), p3: p(8.0, 0.0) },
+            ];
+        }
+        let region = Region2 { outer: Loop2 { segs }, holes: vec![] };
+        let body = crate::extrude(&Plane::XY, &[region], 0.0, 30.0).unwrap().remove(0);
+        assert_eq!(along_the_y_face(&body, 8.0, 0.0, 15.0), at_right, "wall towards {out}");
+        assert_eq!(along_the_y_face(&body, -8.0, 0.0, 15.0), 4.0 - at_right, "wall towards {out}");
+    }
+}
