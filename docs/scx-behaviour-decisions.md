@@ -2510,15 +2510,6 @@ Each entry says:
 - **Decided:** this port, 2026-12-30.
 - **Tests:** doc `a_solidcore_edit_of_a_loft_lies_as_the_steps_before_it_say`; engine `features_on_a_matched_face_saved_by_0_74_0_stay_on_it`, `what_was_made_on_a_match_saved_by_0_74_0_stays_as_it_was`.
 
-### 296. A loft stays within 0.01 mm of its guide rails where it can (scx issue 3657)
-- **Before:** a loft was held to its rails within 10⁻⁴ of its size, as on solidcore: 0.07 mm on a loft 700 mm across. solidcore came closer than it was asked, scx uses what it is given: up to 0.0152 mm off a bent rail, where solidcore stayed within 0.01.
-- **Now:** at most 0.01 mm is asked for. Lofts up to 100 mm across are built as before.
-- **Still built:** a rail that misses a section by up to 10⁻⁴ of the size, or a loft that scx can't bring that near, is built within the old tolerance. Where it then lies more than 0.01 mm off a rail, the feature says so with the distance scx proved: "The loft could not follow its guide rails closely everywhere: it stays within 0.03 mm of them".
-- **Not tried again:** a loft refused for its shape, stopped, or out of budget. The first refusal is the answer.
-- **Designs saved before:** a loft over 100 mm across along a bent rail can come out a few hundredths of a millimetre different at most.
-- **Decided:** the port coordinator, 2026-12-31.
-- **Tests:** kernel `rails_up_a_loft_whose_stations_are_a_hair_off_their_planes`, `a_rail_a_little_off_a_large_loft_s_sections_still_builds`.
-
 ### 295. A Boundary Surface saved on solidcore is held to the tolerance it was fitted to
 - **The case:** solidcore fits every Boundary Surface with a spline, up to 1e-4 mm from its curves. scx builds the exact surface where there is one. Through three half circles of radius 10, SolidCraft 0.69.0 and 0.78.0 lie up to 4.95e-5 mm off the half cylinder, along the picked curves too; scx lies 7e-15 mm off it.
 - **Before:** the open compared the two by the tolerance the saved body states. 0.69.0 states 2.83e-5 mm for one end of this one, less than the surface is off, so the open said that the body came out differently and kept the saved one as a base feature.
@@ -2527,3 +2518,12 @@ Each entry says:
 - **Only there:** the design was saved on solidcore, the body is the sheet a Boundary Surface made as a new body, and no later step changed it. A difference between two scx versions is told as before, and so is one in what a later step made of the sheet, and a sheet farther off.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** engine `a_boundary_surface_solidcore_fitted_within_its_tolerance_is_not_told_of`, `an_out_of_order_boundary_surface_saved_by_0_69_0_proves_its_far_end_when_rebuilt`.
+
+### 296. A loft stays within 0.01 mm of its guide rails where it can (scx issue 3657)
+- **Before:** a loft was held to its rails within 10⁻⁴ of its size, as on solidcore: 0.07 mm on a loft 700 mm across. solidcore came closer than it was asked, scx uses what it is given: up to 0.0152 mm off a bent rail, where solidcore stayed within 0.01.
+- **Now:** at most 0.01 mm is asked for. Lofts up to 100 mm across are built as before.
+- **Still built:** a rail that misses a section by up to 10⁻⁴ of the size, or a loft that scx can't bring that near, is built within the old tolerance. Where it then lies more than 0.01 mm off a rail, the feature says so with the distance scx proved: "The loft could not follow its guide rails closely everywhere: it stays within 0.03 mm of them".
+- **Not tried again:** a loft refused for its shape, stopped, or out of budget. The first refusal is the answer.
+- **Designs saved before:** a loft over 100 mm across along a bent rail can come out a few hundredths of a millimetre different at most.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** kernel `rails_up_a_loft_whose_stations_are_a_hair_off_their_planes`, `a_rail_a_little_off_a_large_loft_s_sections_still_builds`.
