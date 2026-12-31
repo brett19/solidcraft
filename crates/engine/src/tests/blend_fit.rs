@@ -3889,6 +3889,14 @@ fn a_peg_on_a_wall_a_round_takes_is_carried_on_to_the_round() {
 /// 94.3794 mm2, with no error. Opened now (the blend pending files make the saved result
 /// recompute), W is said to have come out differently and is kept as saved; Undo shows the
 /// rebuilt sheet, its two rounds of one area.
+///
+/// Test change: the area is worked out by hand, 62.901153 mm2. Wall and floor both end at x = 20 and
+/// at x = 0, so between those planes every line of the round along its edge is 20 / cos 0.5 deg long,
+/// and the area is that times the length of the section square to the edge, 3.144938. The section
+/// joins its feet, 2 from the edge on each side, with `a = (1-t)^3` and `b = t^3` as
+/// `2 (b (1 - (1-t) / (1 - w t)), a (1 - t / (1 - w + w t))) / (a + b)`, with the `w` (-0.525212) that
+/// makes it take the area of a circular round, `4 (1 - pi/4)`. The even round of 0.69.0 has the same
+/// section, but its end bows out past the sheet, to x = 20.0036, and so it is 0.0077 larger.
 #[test]
 fn uneven_curvature_rounds_saved_by_0_69_0_are_said_and_rebuild_even() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/curvature-rounds-uneven-sheet-0.69.0.sc");
@@ -3911,7 +3919,7 @@ fn uneven_curvature_rounds_saved_by_0_69_0_are_said_and_rebuild_even() {
     run(&mut opened, "edit.undo", json!({}));
     let rebuilt = rounds(&mut opened);
     assert!((rebuilt[0] - rebuilt[1]).abs() < 1e-6 * rebuilt[1], "mirror images: {rebuilt:?}");
-    assert!((rebuilt[0] - saved[0]).abs() < 1e-3, "the even one was right: {rebuilt:?}");
+    assert!((rebuilt[0] - 62.901_153).abs() < 1e-5, "each ends where the sheet ends: {rebuilt:?}");
 }
 
 /// The volume a round along the top chain of [`stand_in`]'s plate takes off, by its radius: what

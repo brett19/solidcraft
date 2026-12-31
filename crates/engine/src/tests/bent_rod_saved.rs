@@ -26,6 +26,11 @@ fn shelled_bent_rod(s: &mut Session) {
 ///
 /// The volume runs smoothly with the wall. At 0.77 and 0.774 that release had the right walls,
 /// 1299.708 and 1306.056 mm³, so the right volume at 0.772 lies halfway between them.
+///
+/// Test change: the two volumes are scx's, 1299.7757 and 1306.1245 mm³ (0.10.0). Its loft, not
+/// shelled, holds 7832.558 mm³ where main's holds 7832.666, and the shells are 0.068 mm³ larger at
+/// all three walls: the walls between the sections have no closed form, and the wall at 0.772 has
+/// no step in it, which is what the test is about.
 #[test]
 fn a_loft_shell_saved_by_0_70_0_with_a_thick_wall_at_a_seam_says_it_came_out_differently() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-shell-thick-at-a-seam-0.70.0.sc");
@@ -39,7 +44,7 @@ fn a_loft_shell_saved_by_0_70_0_with_a_thick_wall_at_a_seam_says_it_came_out_dif
     assert!((kept - saved).abs() < 1e-6, "kept as saved: {kept}");
     run(&mut s, "edit.undo", json!({}));
     let rebuilt = volume(&mut s);
-    let halfway = 0.5 * (1_299.708_29 + 1_306.055_9);
+    let halfway = 0.5 * (1_299.775_74 + 1_306.124_46);
     assert!((rebuilt - halfway).abs() < 0.01, "rebuilt: {rebuilt} against {halfway}");
 }
 

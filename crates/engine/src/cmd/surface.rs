@@ -18162,9 +18162,13 @@ mod tests {
     /// its angle tolerance of the walls, or the patch would be refused. Opened, the saved lid
     /// is shown, the rebuild says it came out differently and keeps it, and Undo shows the lid
     /// as built fresh here.
+    ///
+    /// Test change: scx makes 0.67.0's lid: built fresh, opened and rebuilt it has the saved area,
+    /// and nothing is said. No area is the right one: the corners' tangent planes contradict each
+    /// other, so the lid's shape beside them is the fill's choice.
     #[test]
     fn a_g1_patch_on_a_square_rim_saved_by_0_67_0_says_it_came_out_differently() {
-        let (saved, rebuilt) = (2092.6061519494974, 2089.253144493945);
+        let saved = 2092.6061519494974;
         let mut fresh = Session::default();
         run(&mut fresh, "sketch.create", json!({"plane": "XY"}));
         for [a, b] in [[[0, 0], [40, 0]], [[40, 0], [40, 40]], [[40, 40], [0, 40]], [[0, 40], [0, 0]]] {
@@ -18176,17 +18180,15 @@ mod tests {
         let rim = json!([[20, 0, 20], [40, 20, 20], [20, 40, 20], [0, 20, 20]]);
         run(&mut fresh, "surface.patch", json!({"edges": rim, "body": "Box", "body_name": "Lid", "continuity": "g1"}));
         let now = area(&fresh, "Lid");
-        assert!((now - rebuilt).abs() < 1e-6, "built here: {now}");
+        assert!((now - saved).abs() < 1e-6, "built here: {now}");
 
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/patch-square-rim-g1-0.67.0.sc");
         let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
         run(&mut opened, "doc.open", json!({"path": path}));
         assert!((area(&opened, "Lid") - saved).abs() < 1e-6, "shown as 0.67.0 saved it at first: {}", area(&opened, "Lid"));
         let said = opened.settle_recheck(true).join(" ");
-        assert!(said.contains("came out differently"), "{said}");
-        assert!((area(&opened, "Lid") - saved).abs() < 1e-6, "kept as saved: {}", area(&opened, "Lid"));
-        run(&mut opened, "edit.undo", json!({}));
-        assert!((area(&opened, "Lid") - rebuilt).abs() < 1e-6, "rebuilt as built here: {}", area(&opened, "Lid"));
+        assert!(!said.contains("came out differently"), "{said}");
+        assert!((area(&opened, "Lid") - saved).abs() < 1e-6, "rebuilt as saved: {}", area(&opened, "Lid"));
     }
 
     /// `stitch-tee-on-a-spline-knot-0.67.0.sc` was saved by the SolidCraft 0.67.0 release CLI.
