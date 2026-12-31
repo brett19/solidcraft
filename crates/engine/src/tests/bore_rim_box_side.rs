@@ -181,6 +181,9 @@ fn a_wall_a_bore_just_opens_keeps_its_area_in_an_intersect() {
 /// Its side crosses edges of the block twice close together. With a vertex for each crossing, and with
 /// one for both, the kernel can give a closed body that passes the check and is wrong, such as one of
 /// 168.16 mm³, a third too small: the combine is right, or refused with both bodies as they were.
+///
+/// Test change: the groove goes right through the bar, so what they share is in two pieces, and each comes as a
+/// body of its own, as with any Intersect. This asserted one body, at a time when the combine was always refused.
 #[test]
 fn an_answer_with_two_crossings_close_together_is_held_against_the_two_bodies() {
     let commands = [
@@ -214,7 +217,7 @@ fn an_answer_with_two_crossings_close_together_is_held_against_the_two_bodies() 
     let bodies = s.model.state().bodies.len();
     if made.is_ok() && s.model.results.iter().all(|r| r.error.is_none()) {
         // the bar's section inside the block's, summed along the bar
-        assert!(bodies == 1 && rel(volume(&mut s), 245.8805911795312) < 1e-6, "{bodies} bodies, {}", volume(&mut s));
+        assert!(bodies == 2 && rel(volume(&mut s), 245.8805911795312) < 1e-6, "{bodies} bodies, {}", volume(&mut s));
     } else {
         assert_eq!((bodies, volume(&mut s)), (2, apart), "{made:?}");
     }

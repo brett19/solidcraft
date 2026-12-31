@@ -176,6 +176,102 @@ fn a_body_in_a_later_record_is_named_at_every_open_while_the_file_holds_it() {
     assert!(reply["warnings"].as_array().unwrap().contains(&json!(missing)), "{reply}");
 }
 
+/// "Lost" without its history, in a design that this version saved and an older one saved again without
+/// being able to show it, opened by this version: it is there, and the open says that it is back. It is
+/// never called new, nor is the user told to remove it: the file may hold the only copy. So whether the
+/// older version kept the shape beside the design or only the record its step holds, and in a window
+/// once the design is rebuilt.
+#[test]
+fn a_body_without_history_an_older_version_could_not_show_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = two_blocks(10);
+    s.execute("body.remove_history", &json!({"body": "Lost"})).unwrap();
+    let (whole, bytes) = saved_with(&s, &["Lost"], dir.path().join("whole.sc"), |_| ());
+    // To the older version, stood in for by this one, the shape and the step's record are of a later form.
+    let (cached, _) = saved_with(&s, &["Lost"], dir.path().join("cached.sc"), in_a_later_format);
+    let unread = dir.path().join("unread.sc");
+    std::fs::copy(&cached, &unread).unwrap();
+    super::unreadable_body_tests::put_records_to_a_later_version(&unread);
+    let (mut older, said) = open(&with_cache_of(&unread, &cached, dir.path().join("older.sc")));
+    assert!(said.iter().any(|w| w.starts_with("Lost: its shape was saved")), "{said:?}");
+    assert_eq!(volumes(&older), [("Read".to_string(), 1000.0)]);
+    let again = dir.path().join("again.sc");
+    older.execute("file.save_as", &json!({"path": again})).unwrap();
+
+    let back =
+        ["Lost (1000.000 mm³) is back: its shape was in the file, but the version of SolidCraft that saved this design last could not show it"];
+    for beside in [true, false] {
+        let path = with_its_records_readable(&again, &whole, beside.then_some(&bytes[0]), dir.path().join(format!("back-{beside}.sc")));
+        let (mut s, said) = open(&path);
+        assert_eq!(said, back, "kept beside the design: {beside}");
+        let mut got = volumes(&s);
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, [("Lost".to_string(), 1000.0), ("Read".to_string(), 1000.0)]);
+        assert!(!s.is_dirty());
+        // Saved by this version, there is nothing more to say.
+        let to = dir.path().join("own.sc");
+        s.execute("file.save_as", &json!({"path": to})).unwrap();
+        assert_eq!(open(&to).1, [""; 0]);
+
+        let mut s = Session { open_stale: Some(Box::new(|_| ())), ..Session::default() };
+        let mut said = open_in(&mut s, &path);
+        said.extend(s.settle_recheck(true));
+        assert!(said.iter().any(|w| w == back[0]), "{said:?}");
+        assert!(!said.iter().any(|w| w.contains("remove it") || w.contains("was not in the design")), "{said:?}");
+        assert!(volumes(&s).contains(&("Lost".to_string(), 1000.0)));
+    }
+}
+
+/// The design at `again` as a version finds it that reads the record its one step holds, which is as in
+/// `whole`: the model cache is another version's to it. `beside` are the readable bytes of the shape kept
+/// beside the design, without what older versions did not say of it; `None` leaves that shape out.
+fn with_its_records_readable(again: &Path, whole: &Path, beside: Option<&Vec<u8>>, to: PathBuf) -> PathBuf {
+    let hex = |data: &[u8]| sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let names = |path: &Path| -> Vec<String> {
+        let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        archive.file_names().map(|name| name.unwrap().into_owned()).collect()
+    };
+    let record = |path: &Path| names(path).into_iter().find(|name| name.ends_with(".records")).unwrap();
+    let (unreadable, readable) = (record(again), record(whole));
+    assert_ne!(unreadable, readable);
+    let digest = |name: &str| name.trim_start_matches("blobs/").trim_end_matches(".records").to_string();
+    let document = String::from_utf8(part_of(again, "document.json")).unwrap().replace(&digest(&unreadable), &digest(&readable)).into_bytes();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&to).unwrap());
+    for name in names(again) {
+        let json = || serde_json::from_slice::<Value>(&part_of(again, &name)).unwrap();
+        let (name, data) = match name.as_str() {
+            "document.json" => (name, document.clone()),
+            "cache/model.json" => {
+                let mut manifest = json();
+                manifest["document"] = json!(hex(&document));
+                manifest["evaluation"] = json!(format!("{}/x86_64-windows", "0".repeat(64)));
+                (name, serde_json::to_vec(&manifest).unwrap())
+            }
+            "cache/unread.json" | "cache/unread.bin" if beside.is_none() => continue,
+            "cache/unread.json" => {
+                let mut kept = json();
+                kept["payload"] = json!(hex(beside.unwrap()));
+                for body in kept["bodies"].as_array_mut().unwrap() {
+                    let body = body.as_object_mut().unwrap();
+                    body.remove("steps");
+                    body.remove("record");
+                }
+                (name, serde_json::to_vec(&kept).unwrap())
+            }
+            "cache/unread.bin" => (name, beside.unwrap().clone()),
+            _ if name == unreadable => (readable.clone(), part_of(whole, &readable)),
+            _ => {
+                let data = part_of(again, &name);
+                (name, data)
+            }
+        };
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    zip.finish().unwrap();
+    to
+}
+
 /// Of the shapes a design keeps, only those are told of again whose body is missing for them: not one
 /// this version reads by now, nor one whose steps are gone or build.
 #[test]
