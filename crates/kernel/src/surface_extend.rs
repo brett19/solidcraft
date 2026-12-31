@@ -225,8 +225,8 @@ fn extend_meeting(body: &Body, at: &[Vec3], opts: &ExtendOptions, notes: &mut Ve
             back_to_bounds(body, &faces.into_iter().collect::<Vec<_>>()).map(alone)
         }
         ExtendLimit::Distance(d) => {
-            picked_once(at, &picked)?;
-            all_along(body, at, &picked, d, opts.mode, notes).map(alone)
+            let (at, picked) = picked_once(at, &picked);
+            all_along(body, &at, &picked, d, opts.mode, notes).map(alone)
         }
         ExtendLimit::UpTo(tool) => up_to(body, &picked, tool, opts.mode).map(alone),
         ExtendLimit::UpToBody(target) => up_to_body(body, at, &picked, target, opts.mode),
@@ -433,18 +433,11 @@ pub(crate) fn picked_edges(body: &Body, at: &[Vec3]) -> Result<Vec<(usize, usize
     Ok(picked)
 }
 
-/// Refuses a point that picks an edge an earlier point picked (`picked`, each point's edge and
-/// face, in the order of `at`): the pin extends the edges one pick at a time, so its first pick
-/// moves the edge and the second finds no edge there (PF5181). The pin's second pick finds the
-/// moved edge again where the distance is within the pick's reach and extends it twice; here a
-/// repeated pick is refused at any distance (one behaviour: an edge is extended once).
-fn picked_once(at: &[Vec3], picked: &[(usize, usize)]) -> Result<()> {
-    for (k, ((edge, _), p)) in picked.iter().zip(at).enumerate() {
-        if picked.iter().take(k).any(|(e, _)| e == edge) {
-            return Err(KernelError::Invalid(format!("no edge at {p}: its edge is picked already, and the first pick moves it")));
-        }
-    }
-    Ok(())
+/// The points and their edges (`picked`, each point's edge and face, in the order of `at`) without a
+/// point on an edge an earlier one picked: an edge is extended once, as main does (#41769).
+fn picked_once(at: &[Vec3], picked: &[(usize, usize)]) -> (Vec<Vec3>, Vec<(usize, usize)>) {
+    let mut seen = BTreeSet::new();
+    at.iter().zip(picked).filter(|(_, (edge, _))| seen.insert(*edge)).map(|(p, e)| (*p, *e)).unzip()
 }
 
 /// `body` extended by its own `distance` past the edges picked at `at` (`picked`, edge and face):
