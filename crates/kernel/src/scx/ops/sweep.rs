@@ -554,7 +554,12 @@ fn helix_on_scx(plane: &Plane, region: &Region2, helix: &solidcraft_kernel_api::
         let profile = Into2::new(plane, &frame)?.region(region, false, res)?;
         // `scx_make::screw` takes no joins: the parts of a halved cubic are a wall each.
         let numbers = profile.built_numbers()?;
-        let made = scx_make::screw(profile.drawn.region(), &frame, axis, &motion, cx).map_err(|e| refused("scx_make::screw", e))?;
+        let made = scx_make::screw(profile.drawn.region(), &frame, axis, &motion, cx).map_err(|e| match e {
+            e @ scx_make::MakeError::Refused(scx_make::Refusal::Screw(scx_make::ScrewFault::TooFine { .. })) => {
+                refused("scx_make::screw", format!("{}: {e}", crate::SCREW_TOO_FINE))
+            }
+            e => refused("scx_make::screw", e),
+        })?;
         crate::scx::warned::say_all("helix", None, &made.warnings());
         let mut roles = Roles::default();
         for f in &made.faces.start {

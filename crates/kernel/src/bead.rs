@@ -190,13 +190,17 @@ pub fn run_stretches(body: &Body, run: &Run, face: BeadFace, max_angle: f64) -> 
     Err(unported(Gap::Helper, format!("{WHAT}: where a bead stops past an angle or where a toe leaves its face (scx_weld has no stops)")).into())
 }
 
+/// What a bead's refusal says where its convex face can't be proved clear of a curved face beside the
+/// joint (the pin's `WeldGap::ConvexNotProved`): the same bead with a flat face may build.
+pub const CONVEX_NOT_PROVED: &str = "a convex face is not proved to clear the curved face beside the joint";
+
 /// The error for scx's refusal of a `beads` call.
 ///
 /// A half past its bound is read first, before any other cause's advice: the weld stays
 /// [`KernelError::TooLarge`] with each joint's cause, the half and the sagitta asked, and names
 /// no size ([`halves_error`]).
 fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
-    use scx_weld::{BeadError, BeadRefusal, BeadsError};
+    use scx_weld::{BeadError, BeadRefusal, BeadUnsupported, BeadsError};
     match e {
         BeadsError::Stopped => crate::watch::cancelled_error(WHAT),
         BeadsError::NoJoints | BeadsError::NoPart { .. } | BeadsError::TwiceListed { .. } => KernelError::Invalid(format!("{WHAT}: {e}")),
@@ -220,6 +224,11 @@ fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
             }
             match all.first().map(|f| f.error.kind()) {
                 Some(ErrorKind::Refused) => KernelError::Invalid(format!("{WHAT}: {e}")),
+                Some(ErrorKind::Unsupported)
+                    if all.iter().any(|f| matches!(f.error, BeadError::Unsupported(BeadUnsupported::ArcOnSupport { .. }))) =>
+                {
+                    KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {CONVEX_NOT_PROVED}: {e}")))
+                }
                 Some(ErrorKind::Unsupported) => KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {e}"))),
                 Some(ErrorKind::Cancelled) => crate::watch::cancelled_error(WHAT),
                 _ => KernelError::Failed(format!("{WHAT}: {e}")),

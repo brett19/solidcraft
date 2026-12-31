@@ -69,9 +69,7 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         // scx's NoSolid on a shell is its own cause, never told as a want of room: the walls
         // offset from the body wind round nothing (an L, say), whatever room there is (t2 zzLG (a)).
         OffsetError::NoSolid if op == "shell" => KernelError::Invalid(format!("{op}: {NO_SOLID}")),
-        OffsetError::Collapses { .. } | OffsetError::NoSolid | OffsetError::NoRoom { .. } => {
-            KernelError::Invalid(format!("{op}: the wall is too thick: it leaves no room inside the body"))
-        }
+        OffsetError::Collapses { .. } | OffsetError::NoSolid | OffsetError::NoRoom { .. } => KernelError::Invalid(format!("{op}: {WALL_TOO_THICK}")),
         OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) if op == "shell" => {
             let wall = wall.map(|t| format!(" of {} mm", mm(t))).unwrap_or_default();
             KernelError::Invalid(format!("{op}: a wall{wall} does not fit: the walls offset from this body do not close into a solid"))
@@ -307,9 +305,15 @@ pub(crate) fn solid_left(op: &str, made: &scx_brep::Brep) -> Result<()> {
     Err(nothing_left(op))
 }
 
+/// What is said of a wall with no room for its cavity.
+pub const WALL_TOO_THICK: &str = "the wall is too thick: it leaves no room inside the body";
+
+/// What is said of a face moved in past what is behind it.
+pub const FACE_TOO_FAR: &str = "the face moves in too far";
+
 /// The refusal of `op`, an offset that leaves no solid.
 pub(crate) fn no_room_left(op: &str) -> KernelError {
-    KernelError::Invalid(format!("{op}: the face moves in too far: it leaves no room inside the body, so nothing of the body would be left"))
+    KernelError::Invalid(format!("{op}: {FACE_TOO_FAR}: it leaves no room inside the body, so nothing of the body would be left"))
 }
 
 fn nothing_left(op: &str) -> KernelError {

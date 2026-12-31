@@ -7,6 +7,10 @@ use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 use crate::body::Body;
 use crate::{KernelError, Result};
 
+/// What a screw sweep's refusal says where a turn needs more spans than a screw takes to keep its
+/// walls within the resolution: how much fits depends on the sweep's size.
+pub const SCREW_TOO_FINE: &str = "a turn needs more spans than a screw sweep takes";
+
 /// The most turns a helical sweep takes: the kernel's, as many as its spans hold.
 pub const MAX_HELIX_TURNS: f64 = scx_make::Screw::MAX_TURNS;
 /// The fewest turns a helical sweep takes: the screw sweep's lower bound.

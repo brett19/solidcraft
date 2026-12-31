@@ -25,8 +25,8 @@ const TOO_LARGE_FOR_THE_BODY: [&str; 8] = [
     "would break through a wall",
     "runs off a face into the material",
     "is as wide as a face",
-    "the wall may be too thick",
-    "the face may move in too far",
+    kernel::WALL_TOO_THICK,
+    kernel::FACE_TOO_FAR,
 ];
 
 /// `error`, the refusal of `f` on the bodies of `st`, with the note where a face it works on is

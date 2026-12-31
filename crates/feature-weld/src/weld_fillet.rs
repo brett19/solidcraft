@@ -387,21 +387,15 @@ const HALVES_DIFFER: &str = "with different halves on a face they share";
 /// stretch within the angle misses the weld's spans.
 const NO_STRETCH_HOLDS: &str = "stretch holds any of the weld";
 
-/// The kernel's refusal `e` of a bead, with the hint on picking where the halves differ at a
-/// corner.
-/// The words the kernel's refusal of a convex face it cannot prove off a curved face reaches
-/// this layer in (its `WeldGap::ConvexNotProved`, as text inside [`KernelError::Failed`]).
-const CONVEX_UNPROVED: &str = "is built only on planes and on the outside of";
-
-/// `build` with `face`; where the kernel cannot prove a convex face on the joint (FJ20), built
-/// flat once more and `flat` set.
+/// `build` with `face`; where the kernel cannot prove a convex face on the joint (FJ20,
+/// [`bead::CONVEX_NOT_PROVED`]), built flat once more and `flat` set.
 fn convex_or_flat<T>(
     face: BeadFace,
     flat: &std::cell::Cell<bool>,
     build: impl Fn(BeadFace) -> std::result::Result<T, KernelError>,
 ) -> std::result::Result<T, KernelError> {
     match build(face) {
-        Err(e) if face.sagittas().iter().any(|&s| s > 0.0) && e.to_string().contains(CONVEX_UNPROVED) => {
+        Err(e) if face.sagittas().iter().any(|&s| s > 0.0) && e.to_string().contains(bead::CONVEX_NOT_PROVED) => {
             flat.set(true);
             build(BeadFace::Arc(0.0))
         }
@@ -409,6 +403,8 @@ fn convex_or_flat<T>(
     }
 }
 
+/// The kernel's refusal `e` of a bead, with the hint on picking where the halves differ at a
+/// corner.
 fn bead_refusal(e: KernelError) -> FilletRefusal {
     if e.to_string().contains(HALVES_DIFFER) { FilletRefusal::HalvesDifferAtCorner(e) } else { FilletRefusal::Kernel(e) }
 }

@@ -605,9 +605,10 @@ fn validity(b: &ScxBody, found: &scx_check::Findings) -> (Validity, Option<crate
     let lines = |list: &[String]| list.iter().map(|d| format!("{}: {d}", kind(d))).collect::<Vec<_>>().join("\n");
     let definite: Vec<String> = found.list.iter().map(finding_line).collect();
     let undecided: Vec<String> = found.undecided.iter().map(|u| format!("{u:?}")).collect();
-    let failing: Vec<String> = definite.iter().filter(|d| kind(d) != "VertexNotManifold").cloned().collect();
-    if let Some((f, _)) = found.list.iter().zip(&definite).find(|(_, d)| kind(d) != "VertexNotManifold") {
-        return (Validity::Invalid(lines(&failing)), Some(crate::scx::findings::site(b, f)));
+    let fails = |f: &&scx_check::Finding| !matches!(f, scx_check::Finding::VertexNotManifold { .. });
+    if let Some(first) = found.list.iter().find(fails) {
+        let failing: Vec<String> = found.list.iter().filter(fails).map(finding_line).collect();
+        return (Validity::Invalid(lines(&failing)), Some(crate::scx::findings::site(b, first)));
     }
     if definite.is_empty() && undecided.is_empty() {
         return (Validity::Valid, None);
