@@ -99,18 +99,18 @@ pub(crate) fn loft_curve(c: &CurveN<4>) -> Result<scx_nurbs::NurbsCurve<3>> {
 }
 
 /// Whether each of `rails` meets each of the planar `sections`, in loft order, as a loft along them
-/// needs: it crosses each section's plane within the loft's rail tolerance of the section's curves
-/// ([`crate::loft_shape::rail_tolerance`]), each at or after the one before, run one way or the
+/// needs: it crosses each section's plane near enough to the section's curves
+/// ([`crate::loft_shape::rail_reach`]), each at or after the one before, run one way or the
 /// other. The refusal of a rail that runs neither way is that of the way that got further.
 ///
 /// # Errors
 /// The refusal of a rail that misses a section, by the numbers of both.
 pub fn loft_rails_meet(sections: &[(Plane, Vec<Seg2>)], rails: &[Vec<Vec3>]) -> Result<()> {
     let size = crate::loft_shape::sections_size(sections.iter().map(|(p, s)| (p, s.as_slice())));
-    let tol = crate::scx::with_cx(|cx| crate::loft_shape::rail_tolerance(cx, size))
-        .map_err(|e| crate::loft_shape::make_error("a loft's rails", e))?
-        .length()
-        .mm();
+    let tol = crate::loft_shape::rail_reach(size);
+    if tol.is_nan() {
+        return Err(KernelError::Invalid("a loft's rails: a section is not finite".into()));
+    }
     for (which, rail) in rails.iter().enumerate() {
         let back: Vec<Vec3> = rail.iter().rev().copied().collect();
         let (Err((far, first)), Err((further, second))) = (passes(rail, sections, tol, which), passes(&back, sections, tol, which)) else {

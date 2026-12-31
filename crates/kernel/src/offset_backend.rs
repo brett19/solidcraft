@@ -364,19 +364,21 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
         Ok(done) => {
             let gone = cavity_gone(b, &done.report.warnings, thickness);
             let openings = openings_said(b, &done.report.warnings);
-            // Said by `cavity_gone` and `openings_said`.
+            let thin = thin_behind(b, &done.report.warnings);
+            // Said by `cavity_gone`, `openings_said` and `thin_behind`.
             let out = result("shell", b, done, |k| {
                 use scx_brep::op::NotHonoured as N;
                 matches!(
                     k,
                     WarningKind::CavityGone
                         | WarningKind::RoundOpenedAcross
+                        | WarningKind::ThinBehindPick { .. }
                         | WarningKind::PickNotHonoured { why: N::ShellWallsMeet | N::ShellCavityGone { .. } | N::ShellSealed | N::ShellNotOpened }
                 )
             })?;
             openings.into_iter().for_each(crate::validation::notice);
             // Said only for a shell that built.
-            for n in gone {
+            for n in gone.into_iter().chain(thin) {
                 crate::validation::feature_note_on(b, n);
             }
             Ok(out)
@@ -455,6 +457,23 @@ fn openings_said(b: &Body, warnings: &[scx_brep::op::Warning]) -> Vec<String> {
         ));
     }
     said
+}
+
+/// What a shell of `b` says of the walls behind the faces asked open that stay closed
+/// ([`openings_said`]): each that may be thinner than asked (scx PF11994), once per face, in `b`'s
+/// face order.
+fn thin_behind(b: &Body, warnings: &[scx_brep::op::Warning]) -> Vec<crate::FeatureNote> {
+    let mut notes: Vec<(Option<usize>, crate::FeatureNote)> = Vec::new();
+    for w in warnings {
+        let WarningKind::ThinBehindPick { at_least, asked } = w.kind else { continue };
+        let face = if let scx_brep::Entity::Face(f) = w.entity { b.face_index(f) } else { None };
+        let note = crate::FeatureNote::ShellWallThin { face, at_least: at_least.map(|t| t.mm()), wall: asked.mm() };
+        if !notes.iter().any(|(_, n)| *n == note) {
+            notes.push((face, note));
+        }
+    }
+    notes.sort_by_key(|(face, _)| *face);
+    notes.into_iter().map(|(_, n)| n).collect()
 }
 
 /// The notes of a shell of `wall` on `b` that left no cavity (the owner's 12-12 ruling,

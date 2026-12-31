@@ -3450,7 +3450,7 @@ fn rails_space(
     crate::sweeps::check_rail_count(rails.len())?;
     let first = planes.first().and_then(Option::as_ref);
     let rails = rails.iter().map(|r| loft_shape::rail_curve(r, first)).collect::<Result<Vec<_>>>()?;
-    let made = with_cx(|cx| {
+    let given = with_cx(|cx| {
         let zone = cx.doc.resolution().zone().mm();
         let joined = match open {
             // Matched as the pin's app matches open sections (`open_sections` / `open_space_sections`:
@@ -3499,11 +3499,13 @@ fn rails_space(
             };
             given.push(scx_make::loft::CurveSection { curve, plane });
         }
-        let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
-        let tolerance = crate::loft_shape::rail_tolerance(cx, size).map_err(|_| invalid("the loft's tolerance"))?;
-        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
-            .map_err(|e| sheet_loft_error(e, count))
+        Ok::<_, KernelError>(given)
     })?;
+    let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
+    let made = loft_shape::along_rails(size, |tolerance, cx| {
+        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
+    })
+    .map_err(|e| sheet_loft_error(e, count))?;
     crate::validation::loft_warnings(&made.warnings());
     let faces = match &made.faces.skin {
         scx_make::loft::SpaceSkin::Sheet(f) => vec![*f],
@@ -3591,14 +3593,11 @@ fn lofted_sheet(
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
     crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
-    let made = with_cx(|cx| {
-        if rails.is_empty() {
-            scx_make::loft::loft(&given, &how, cx)
-        } else {
-            let tolerance = crate::loft_shape::rail_tolerance(cx, size)?;
-            scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx)
-        }
-    })
+    let made = if rails.is_empty() {
+        with_cx(|cx| scx_make::loft::loft(&given, &how, cx))
+    } else {
+        loft_shape::along_rails(size, |tolerance, cx| scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx))
+    }
     .map_err(|e| {
         let given: Vec<(&Plane, &[Seg2])> = sections.iter().map(|(p, segs)| (p, segs.as_slice())).collect();
         loft_shape::rail_off_section(&e, &given, drawn, false).unwrap_or_else(|| sheet_loft_error(e, sections.len()))

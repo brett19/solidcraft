@@ -771,18 +771,97 @@ pub fn profile_curve_fraction(pieces: &[Seg2], point: Vec2, hint: Option<usize>)
     scx_make::loft::profile_fraction(&segs, Point2::new(point.x, point.y), hint).map_err(|e| query_error("curve fraction", e))
 }
 
-/// The tolerance a railed loft or sweep is held to its rails within: 10⁻⁴ of the loft's `size`
-/// (the diagonal of its sections' points, [`sections_size`]), the rule SolidCraft held its
-/// solidcore lofts to, but never below the document's resolution (its zone), the tightest scx
-/// takes (`scx_make::loft::loft_guided` refuses one below it).
-pub(crate) fn rail_tolerance(cx: &scx_brep::op::Cx<'_>, size: f64) -> std::result::Result<scx_num::units::Accuracy, scx_make::MakeError> {
-    let zone = cx.doc.resolution().zone();
-    let asked = if size.is_finite() { (size * 1e-4).max(zone.mm()) } else { f64::NAN };
-    scx_num::units::Accuracy::new(scx_num::units::Length::from_mm(asked))
-        .ok_or_else(|| scx_make::MakeError::from(scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { section: 0 })))
+/// How near (mm) a railed loft is held to its rails, where scx can build it so (behaviour decision 294).
+const NEAR_RAIL: f64 = 1e-2;
+
+/// How far (mm) a guide rail may miss a section of a loft of `size` and still count as on it: 10⁻⁴
+/// of the size (the diagonal of its sections' points, [`sections_size`]), but never below the
+/// resolution, the tightest scx takes (`scx_make::loft::loft_guided` refuses one below it).
+pub(crate) fn rail_reach(size: f64) -> f64 {
+    let zone = scx_num::units::Resolution::default().zone().mm();
+    if size.is_finite() { (size * 1e-4).max(zone) } else { f64::NAN }
 }
 
-/// How near (mm) two guide rails of a loft of `size` are at one point: [`rail_tolerance`]'s share of
+/// The tolerance a loft of `size` is held to its rails within: [`rail_reach`], but at most
+/// [`NEAR_RAIL`].
+pub(crate) fn rail_tolerance(size: f64) -> f64 {
+    let reach = rail_reach(size);
+    if reach > NEAR_RAIL { NEAR_RAIL } else { reach }
+}
+
+/// A loft along rails that scx made, with how near its rails it was proved to stay.
+pub(crate) trait AlongRails {
+    /// How it was made and proved.
+    fn certificate(&self) -> &scx_make::loft::LoftCertificate;
+}
+
+impl AlongRails for scx_make::Made<scx_make::loft::LoftFaces> {
+    fn certificate(&self) -> &scx_make::loft::LoftCertificate {
+        &self.faces.certificate
+    }
+}
+
+impl AlongRails for scx_make::Made<scx_make::loft::SpaceLoft> {
+    fn certificate(&self) -> &scx_make::loft::LoftCertificate {
+        &self.faces.certificate
+    }
+}
+
+/// How far (mm) at most a loft built within `reach` was proved to be from its rails, a rail held
+/// through a section it misses included; `reach` where nothing nearer was proved.
+fn proved_off_rails(proved: &scx_make::loft::LoftCertificate, reach: f64) -> f64 {
+    let spans = proved.spans.iter().map(|s| match s.bound {
+        scx_surface::certificate::SpanBound::Bounded(l) => l.mm(),
+        scx_surface::certificate::SpanBound::Unbounded => reach,
+    });
+    spans.chain(proved.held.iter().map(|h| h.moved)).reduce(f64::max).unwrap_or(reach)
+}
+
+/// Whether a loft refused with `e` may build within a larger tolerance: a rail farther off a section
+/// or the point than the tolerance, a fit not reached within it, or a step in a rail that shows only
+/// at it. Not a stop, a budget run out or what is wrong with the shape.
+fn refused_for_tolerance(e: &scx_make::MakeError) -> bool {
+    use LoftRefusal as R;
+    let scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(why)) = e else { return false };
+    matches!(
+        why,
+        R::OffSection { .. }
+            | R::OffApex { .. }
+            | R::RailPastStationCap { .. }
+            | R::BendPastStationCap { .. }
+            | R::StationsTogether { .. }
+            | R::StepAtCorner { .. }
+    )
+}
+
+/// `build`, a loft of `size` along rails, held within [`rail_tolerance`]. scx takes a rail to be on a
+/// section by the same tolerance, and may not get that near everywhere: one refused for that alone
+/// ([`refused_for_tolerance`]) is built within [`rail_reach`], and the feature says how near its rails
+/// it stays ([`crate::FeatureNote::LoftOffRails`]). Each is a call of its own.
+pub(crate) fn along_rails<T: AlongRails>(
+    size: f64,
+    build: impl Fn(scx_num::units::Accuracy, &mut scx_brep::op::Cx<'_>) -> std::result::Result<T, scx_make::MakeError>,
+) -> std::result::Result<T, scx_make::MakeError> {
+    let within = |mm: f64| {
+        let tolerance = scx_num::units::Accuracy::new(scx_num::units::Length::from_mm(mm))
+            .ok_or_else(|| scx_make::MakeError::from(scx_make::loft::LoftError::Refused(LoftRefusal::NotFinite { section: 0 })))?;
+        crate::scx::with_cx(|cx| build(tolerance, cx))
+    };
+    let (near, reach) = (rail_tolerance(size), rail_reach(size));
+    match within(near) {
+        Err(e) if near < reach && refused_for_tolerance(&e) => {
+            let made = within(reach)?;
+            let off = proved_off_rails(made.certificate(), reach);
+            if off > near {
+                crate::validation::feature_note(crate::FeatureNote::LoftOffRails { by: off });
+            }
+            Ok(made)
+        }
+        made => made,
+    }
+}
+
+/// How near (mm) two guide rails of a loft of `size` are at one point: [`rail_reach`]'s share of
 /// it, and main's least.
 pub(crate) fn rails_together(size: f64) -> f64 {
     (size * 1e-4).max(1e-6)
@@ -790,10 +869,9 @@ pub(crate) fn rails_together(size: f64) -> f64 {
 
 /// How far (mm) a guide rail handed over as points may lie off its curve in a loft of `size`: a
 /// quarter of [`rail_tolerance`], which scx tells a rail's corners by, so that the points' own bends
-/// aren't corners to it (scx row PF11294), and 0.01 at most.
+/// aren't corners to it (scx row PF11294).
 fn rail_chord(size: f64) -> f64 {
-    let zone = scx_num::units::Resolution::default().zone().mm();
-    if size.is_finite() { (size * 1e-4).max(zone).min(4e-2) / 4.0 } else { 1e-2 }
+    if size.is_finite() { rail_tolerance(size) / 4.0 } else { NEAR_RAIL / 4.0 }
 }
 
 /// [`rail_chord`] for the loft through planar `sections`.
@@ -810,7 +888,7 @@ pub fn space_loft_rail_chord(sections: &[crate::surfaces::SpaceLoftSection]) -> 
     })))
 }
 
-/// The diagonal of the box around `points`: a loft's size for [`rail_tolerance`]. Zero for none.
+/// The diagonal of the box around `points`: a loft's size for [`rail_reach`]. Zero for none.
 pub(crate) fn points_size(points: impl IntoIterator<Item = Vec3>) -> f64 {
     let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -821,7 +899,7 @@ pub(crate) fn points_size(points: impl IntoIterator<Item = Vec3>) -> f64 {
     if lo.x > hi.x { 0.0 } else { (hi - lo).len() }
 }
 
-/// The size of a loft through `sections` for [`rail_tolerance`]: the diagonal of their control
+/// The size of a loft through `sections` for [`rail_reach`]: the diagonal of their control
 /// points (an arc's the box of its whole circle), as solidcore sized a railed loft.
 pub(crate) fn sections_size<'a>(sections: impl IntoIterator<Item = (&'a Plane, &'a [Seg2])>) -> f64 {
     let mut points = Vec::new();

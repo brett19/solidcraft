@@ -653,6 +653,7 @@ crates/kernel/src/tests.rs::a_drafted_trays_chamfer_is_rounded_along_its_top D99
 crates/kernel/src/tests.rs::a_reduced_round_stays_on_the_faces_beside_its_edge_where_the_widest_leaves_a_sliver unknown two rounds of 3.51 on a top 7 wide meet in a ridge under half a degree, so 3.51 is taken
 crates/kernel/src/tests.rs::a_regular_tetrahedron_filleted_on_every_edge_is_the_inner_one_grown PF5714 the edge and vertex tolerances were held under 1e-6, "tight" under the pin's body tolerance of 1e-7
 crates/kernel/src/tests.rs::a_regular_tetrahedron_grown_keeps_tight_edges_at_its_corner_balls PF5714 the edge and vertex tolerances were held under 1e-6, "tight" under the pin's body tolerance of 1e-7
+crates/kernel/src/tests.rs::a_shell_whose_opening_is_walled_off_says_so D149+PF11994 a face asked open that the walls keep closed gets the wall asked for: the hollow ends at z = 3.5, not 4
 crates/kernel/src/tests.rs::a_shell_whose_walls_meet_leaves_the_body_solid_and_says_so D98 the words and the `faces` argument gave the top's index, not its number from 1
 crates/kernel/src/tests.rs::check_mitred_elbow_halves D178+PF10567 main wants one face a chamfered half. It is three (decision 178): the chamfer, and at each tangent point...
 crates/kernel/src/tests.rs::fillet_consuming_a_side_face_makes_a_full_round D39 past 3 the rounds on each 6 mm end used to be refused as too large naming 3, the body unchanged

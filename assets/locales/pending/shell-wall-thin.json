@@ -1,0 +1,44 @@
+{
+  "en": {
+    "diagnostic.shell_wall_thin": "The wall behind face {face}, which stays closed, may be thinner than the {wall} mm asked: it is at least {least} mm",
+    "diagnostic.shell_wall_thin_unread": "The wall behind face {face}, which stays closed, may be thinner than the {wall} mm asked, and how thin could not be told: check it there",
+    "diagnostic.shell_wall_thin_unnumbered": "The wall behind a face asked open that stays closed may be thinner than the {wall} mm asked: it is at least {least} mm",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "The wall behind a face asked open that stays closed may be thinner than the {wall} mm asked, and how thin could not be told: check it"
+  },
+  "de": {
+    "diagnostic.shell_wall_thin": "Die Wand hinter Fläche {face}, die geschlossen bleibt, kann dünner sein als die verlangten {wall} mm: Sie ist mindestens {least} mm dick",
+    "diagnostic.shell_wall_thin_unread": "Die Wand hinter Fläche {face}, die geschlossen bleibt, kann dünner sein als die verlangten {wall} mm; wie dünn, ließ sich nicht feststellen: Prüfen Sie sie dort",
+    "diagnostic.shell_wall_thin_unnumbered": "Die Wand hinter einer zum Öffnen gewählten Fläche, die geschlossen bleibt, kann dünner sein als die verlangten {wall} mm: Sie ist mindestens {least} mm dick",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "Die Wand hinter einer zum Öffnen gewählten Fläche, die geschlossen bleibt, kann dünner sein als die verlangten {wall} mm; wie dünn, ließ sich nicht feststellen: Prüfen Sie sie"
+  },
+  "ja": {
+    "diagnostic.shell_wall_thin": "閉じたままの面 {face} の裏の壁は、指定した {wall} mm より薄い可能性があります。少なくとも {least} mm あります",
+    "diagnostic.shell_wall_thin_unread": "閉じたままの面 {face} の裏の壁は、指定した {wall} mm より薄い可能性があり、厚さは確認できませんでした。その部分を確認してください",
+    "diagnostic.shell_wall_thin_unnumbered": "開くよう指定したのに閉じたままの面の裏の壁は、指定した {wall} mm より薄い可能性があります。少なくとも {least} mm あります",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "開くよう指定したのに閉じたままの面の裏の壁は、指定した {wall} mm より薄い可能性があり、厚さは確認できませんでした。確認してください"
+  },
+  "zh": {
+    "diagnostic.shell_wall_thin": "保持封闭的面 {face} 后面的壁可能比要求的 {wall} mm 薄：至少为 {least} mm",
+    "diagnostic.shell_wall_thin_unread": "保持封闭的面 {face} 后面的壁可能比要求的 {wall} mm 薄，且无法确定有多薄：请检查该处",
+    "diagnostic.shell_wall_thin_unnumbered": "要求开口但保持封闭的面后面的壁可能比要求的 {wall} mm 薄：至少为 {least} mm",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "要求开口但保持封闭的面后面的壁可能比要求的 {wall} mm 薄，且无法确定有多薄：请检查"
+  },
+  "vi": {
+    "diagnostic.shell_wall_thin": "Thành phía sau mặt {face}, mặt vẫn đóng, có thể mỏng hơn {wall} mm đã yêu cầu: dày ít nhất {least} mm",
+    "diagnostic.shell_wall_thin_unread": "Thành phía sau mặt {face}, mặt vẫn đóng, có thể mỏng hơn {wall} mm đã yêu cầu và không xác định được mỏng đến mức nào: hãy kiểm tra chỗ đó",
+    "diagnostic.shell_wall_thin_unnumbered": "Thành phía sau một mặt được yêu cầu mở nhưng vẫn đóng có thể mỏng hơn {wall} mm đã yêu cầu: dày ít nhất {least} mm",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "Thành phía sau một mặt được yêu cầu mở nhưng vẫn đóng có thể mỏng hơn {wall} mm đã yêu cầu và không xác định được mỏng đến mức nào: hãy kiểm tra"
+  },
+  "ar": {
+    "diagnostic.shell_wall_thin": "قد يكون الجدار خلف الوجه {face}، الذي يبقى مغلقًا، أرقّ من {wall} مم المطلوبة: سماكته {least} مم على الأقل",
+    "diagnostic.shell_wall_thin_unread": "قد يكون الجدار خلف الوجه {face}، الذي يبقى مغلقًا، أرقّ من {wall} مم المطلوبة، وتعذّر تحديد مدى رقّته: افحصه هناك",
+    "diagnostic.shell_wall_thin_unnumbered": "قد يكون الجدار خلف وجه طُلب فتحه وبقي مغلقًا أرقّ من {wall} مم المطلوبة: سماكته {least} مم على الأقل",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "قد يكون الجدار خلف وجه طُلب فتحه وبقي مغلقًا أرقّ من {wall} مم المطلوبة، وتعذّر تحديد مدى رقّته: افحصه"
+  },
+  "he": {
+    "diagnostic.shell_wall_thin": "הדופן שמאחורי פאה {face}, שנשארת סגורה, עשויה להיות דקה מ־{wall} מ״מ שהתבקשו: עובייה לפחות {least} מ״מ",
+    "diagnostic.shell_wall_thin_unread": "הדופן שמאחורי פאה {face}, שנשארת סגורה, עשויה להיות דקה מ־{wall} מ״מ שהתבקשו, ולא היה אפשר לקבוע עד כמה: בדקו אותה שם",
+    "diagnostic.shell_wall_thin_unnumbered": "הדופן שמאחורי פאה שהתבקש לפתוח ונשארת סגורה עשויה להיות דקה מ־{wall} מ״מ שהתבקשו: עובייה לפחות {least} מ״מ",
+    "diagnostic.shell_wall_thin_unnumbered_unread": "הדופן שמאחורי פאה שהתבקש לפתוח ונשארת סגורה עשויה להיות דקה מ־{wall} מ״מ שהתבקשו, ולא היה אפשר לקבוע עד כמה: בדקו אותה"
+  }
+}

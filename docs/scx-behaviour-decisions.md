@@ -1292,9 +1292,12 @@ Each entry says:
 ### 149. A shell says when a face asked open stays closed (scx PF7356)
 - **Before (the port):** the face stayed closed and nothing was said, unless the whole hollow was gone.
 - **Now:** the feature names the face and says that the other walls close the hollow before it gets there, or that the reason could not be told. A round asked open between walls so thick that they meet before it is open all the way across, and that is said too.
-- **Decided:** by the port, 2026-12-24, on the rule that no pick is dropped without a word (decision 29).
-- **Tests:** kernel `a_shell_whose_opening_is_walled_off_says_so`.
-- **Status:** needs scx 3d3daf602f.
+- **Since scx 0.8.0 (scx PF11994; Brett's D200, D202 and D203 there):** such a face gets the wall asked for, as if it had not been picked. A ball r 5 cut flat at 4.5 and shelled by 1 keeps 1 mm behind the flat and not 0.5: 254.7308 mm³, not 251.7201. solidcore 0.78.0 leaves the 0.5.
+- **Where that wall can't be built** and another face opens, the shell is made with the thinner wall, and the feature names each such face and says how thick the wall behind it is at least.
+- **Designs saved before:** such a body comes out with more material when it is rebuilt. The saved one is kept and named, and Undo shows the new one.
+- **Decided:** by the port, 2026-12-24, on the rule that no pick is dropped without a word (decision 29); the wall by Brett at scx, 2026-12-30.
+- **Tests:** kernel `a_shell_whose_opening_is_walled_off_says_so`, `a_shell_says_how_thin_the_wall_behind_a_covered_opening_may_be`, `a_thin_wall_s_words_name_only_what_is_known`.
+- **Status:** needs scx 3d3daf602f, and 0.8.0 for the wall.
 
 ### 150. The wall under a dome cut off flat runs on to the outside of the body (scx PF7214, D126)
 - **Before, and in main:** a cylinder under a ball-shaped dome, the dome cut off by a flat, shelled with the dome and the flat both open: for a low cut the wall stopped at the circle where the dome begins, for a high one it ran on. With radius 5, height 10 and a wall of 1, cut at 12, that was 106 pi.
@@ -2490,3 +2493,12 @@ Each entry says:
 - **Still refused:** a face where neither direction, or both, were turned, as after a Reverse Normal put before the edit; and an edit made on scx, which has its box.
 - **Decided:** this port, 2026-12-30.
 - **Tests:** doc `a_solidcore_edit_of_a_loft_lies_as_the_steps_before_it_say`; engine `features_on_a_matched_face_saved_by_0_74_0_stay_on_it`, `what_was_made_on_a_match_saved_by_0_74_0_stays_as_it_was`.
+
+### 294. A loft stays within 0.01 mm of its guide rails where it can (scx issue 3657)
+- **Before:** a loft was held to its rails within 10⁻⁴ of its size, as on solidcore: 0.07 mm on a loft 700 mm across. solidcore came closer than it was asked, scx uses what it is given: up to 0.0152 mm off a bent rail, where solidcore stayed within 0.01.
+- **Now:** at most 0.01 mm is asked for. Lofts up to 100 mm across are built as before.
+- **Still built:** a rail that misses a section by up to 10⁻⁴ of the size, or a loft that scx can't bring that near, is built within the old tolerance. Where it then lies more than 0.01 mm off a rail, the feature says so with the distance scx proved: "The loft could not follow its guide rails closely everywhere: it stays within 0.03 mm of them".
+- **Not tried again:** a loft refused for its shape, stopped, or out of budget. The first refusal is the answer.
+- **Designs saved before:** a loft over 100 mm across along a bent rail can come out a few hundredths of a millimetre different at most.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** kernel `rails_up_a_loft_whose_stations_are_a_hair_off_their_planes`, `a_rail_a_little_off_a_large_loft_s_sections_still_builds`.

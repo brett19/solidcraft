@@ -394,6 +394,17 @@ pub enum FeatureNote {
         /// open stays closed, which the body returned as it was makes true.
         unnumbered: bool,
     },
+    /// The wall behind a face asked open that a shell left closed may be thinner than asked
+    /// (behaviour decision 149, scx PF11994 `ThinBehindPick`).
+    ShellWallThin {
+        /// The face, by its index (from 0; the words count from 1) in the shelled body's face
+        /// order. `None`: it has no number there.
+        face: Option<usize>,
+        /// How thick the wall is at least, millimetres (`None`: not known).
+        at_least: Option<f64>,
+        /// The wall asked for, millimetres.
+        wall: f64,
+    },
     /// What a mutual trim kept of a surface hangs on the side a piece leaves a cut on, which was
     /// read at places along the cut and not proved (behaviour decision 110).
     TrimSideUnproved {
@@ -461,6 +472,12 @@ pub enum FeatureNote {
         /// Where that was, on the section.
         at: solidcraft_values::Vec3,
     },
+    /// A loft that could not be built as near its guide rails as asked for, and was built farther
+    /// from them (behaviour decision 294).
+    LoftOffRails {
+        /// How far from its rails it was proved to stay within, millimetres.
+        by: f64,
+    },
 }
 
 /// What ends where the walls meet ([`FeatureNote::EndedShort`]).
@@ -482,10 +499,12 @@ impl FeatureNote {
     #[must_use]
     pub fn faces(&self) -> Vec<usize> {
         match self {
-            Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } => face.iter().copied().collect(),
+            Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } | Self::ShellWallThin { face, .. } => {
+                face.iter().copied().collect()
+            }
             Self::ShellWallsMeet { openings, .. } | Self::ShellCavityGone { openings, .. } => openings.clone(),
             Self::DraftEndedShort { face, .. } | Self::FaceUsedUp { face, .. } => vec![*face],
-            Self::TrimSideUnproved { .. } | Self::EndedShort { .. } | Self::LoftAngleOff { .. } => Vec::new(),
+            Self::TrimSideUnproved { .. } | Self::EndedShort { .. } | Self::LoftAngleOff { .. } | Self::LoftOffRails { .. } => Vec::new(),
         }
     }
 
@@ -507,6 +526,10 @@ impl FeatureNote {
                 1 => "diagnostic.shell_cavity_gone_open",
                 _ => "diagnostic.shell_cavity_gone_open_many",
             },
+            Self::ShellWallThin { face: Some(_), at_least: Some(_), .. } => "diagnostic.shell_wall_thin",
+            Self::ShellWallThin { face: Some(_), .. } => "diagnostic.shell_wall_thin_unread",
+            Self::ShellWallThin { at_least: Some(_), .. } => "diagnostic.shell_wall_thin_unnumbered",
+            Self::ShellWallThin { .. } => "diagnostic.shell_wall_thin_unnumbered_unread",
             Self::TrimSideUnproved { necks, .. } if !necks.is_empty() => "diagnostic.trim_neck_lost",
             Self::TrimSideUnproved { .. } => "diagnostic.trim_side_unproved",
             Self::EndedShort { what: EndedWhat::Through, .. } => "diagnostic.ended_short_through",
@@ -522,6 +545,7 @@ impl FeatureNote {
             Self::OffsetUsedUp { .. } => "diagnostic.offset_faces_used_up",
             Self::LoftAngleOff { last: false, .. } => "diagnostic.loft_angle_off_first",
             Self::LoftAngleOff { last: true, .. } => "diagnostic.loft_angle_off_last",
+            Self::LoftOffRails { .. } => "diagnostic.loft_off_rails",
         }
     }
 
@@ -544,6 +568,13 @@ impl FeatureNote {
                     let shown = openings.iter().map(|&i| solidcraft_values::numbering::shown(i).to_string());
                     out.push(("faces", shown.collect::<Vec<_>>().join(", ")));
                 }
+                out
+            }
+            // Rounded down, as the words say "at least".
+            Self::ShellWallThin { face, at_least, wall } => {
+                let mut out = vec![("wall", crate::blend::trimmed_mm(*wall))];
+                out.extend(face.map(|f| ("face", solidcraft_values::numbering::shown(f).to_string())));
+                out.extend(at_least.map(|t| ("least", crate::blend::trimmed_mm((t * 1e6).floor() / 1e6))));
                 out
             }
             Self::TrimSideUnproved { body, near, necks } => {
@@ -583,6 +614,8 @@ impl FeatureNote {
                 let tenths = (by * (180.0 / std::f64::consts::PI) * 10.0).ceil().max(1.0);
                 vec![("angle", format!("{:.1}", tenths / 10.0))]
             }
+            // Rounded up, as the words say "within".
+            Self::LoftOffRails { by } => vec![("within", crate::blend::trimmed_mm((by * 1e3).ceil() / 1e3))],
         }
     }
 
@@ -651,6 +684,29 @@ impl FeatureNote {
             "diagnostic.offset_used_up_unnumbered" => format!("The move used up a face: nothing of it is left, near {}", arg("place")),
             "diagnostic.loft_angle_off_first" => format!("The angle at the first section is approximate: up to {}° off", arg("angle")),
             "diagnostic.loft_angle_off_last" => format!("The angle at the last section is approximate: up to {}° off", arg("angle")),
+            "diagnostic.loft_off_rails" => {
+                format!("The loft could not follow its guide rails closely everywhere: it stays within {} mm of them", arg("within"))
+            }
+            "diagnostic.shell_wall_thin" => format!(
+                "The wall behind face {}, which stays closed, may be thinner than the {} mm asked: it is at least {} mm",
+                arg("face"),
+                arg("wall"),
+                arg("least")
+            ),
+            "diagnostic.shell_wall_thin_unread" => format!(
+                "The wall behind face {}, which stays closed, may be thinner than the {} mm asked, and how thin could not be told: check it there",
+                arg("face"),
+                arg("wall")
+            ),
+            "diagnostic.shell_wall_thin_unnumbered" => format!(
+                "The wall behind a face asked open that stays closed may be thinner than the {} mm asked: it is at least {} mm",
+                arg("wall"),
+                arg("least")
+            ),
+            "diagnostic.shell_wall_thin_unnumbered_unread" => format!(
+                "The wall behind a face asked open that stays closed may be thinner than the {} mm asked, and how thin could not be told: check it",
+                arg("wall")
+            ),
             "diagnostic.shell_walls_meet" => {
                 format!("Walls of {} mm meet: the shell leaves no cavity, so the body stays solid", arg("wall"))
             }
