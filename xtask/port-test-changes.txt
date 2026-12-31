@@ -120,6 +120,7 @@ crates/engine/src/cmd/features_more_tests.rs::a_tilted_wall_drafted_to_zero_stan
 crates/engine/src/cmd/features_more_tests.rs::edge_at unknown the seam is left out
 crates/engine/src/cmd/features_more_tests.rs::edge_mid_at_a_floor_just_past_or_short_of_the_nearest_edge unknown the gaps were fixed around the old kernel's edge boxes, as tight as the edges, so the margin (1e-6 of the...
 crates/engine/src/cmd/features_more_tests.rs::emboss_on_a_turned_barrels_side_adds_what_it_did_before_it_was_read_as_a_torus unknown main pinned its kernel's volume, 1.4e-5 mm³ short of the closed form scx adds
+crates/engine/src/cmd/features_more_tests.rs::every_dome_refusal_is_a_command_error_and_changes_nothing D302 a dome with Reverse builds on scx 0.10.0, solidcore says not supported yet
 crates/engine/src/cmd/features_more_tests.rs::fillet_edges_meeting_at_the_front_corner_of_the_arc unknown what a set takes off is measured on the exact bodies, not on display meshes
 crates/engine/src/cmd/features_more_tests.rs::inclined_rib_and_web_round_both_roots_of_each_wall PF11633 the case to the next face waits for scx in a test of its own
 crates/engine/src/cmd/features_more_tests.rs::inclined_rib_checks_every_wall_and_never_substitutes_a_missing_direction PF11633 the wall to the next face waits for scx in a test of its own

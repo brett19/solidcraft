@@ -8,7 +8,7 @@ use crate::scx::{made, with_cx};
 use crate::{DomeShape, KernelError, Result};
 
 /// The dome of `height` on face `face` of `b` (a face index of the body): `shape` is the cap's
-/// way and meridian, and `reverse` turns that way round (inward is refused until scx builds it).
+/// way and meridian, and `reverse` turns that way round (inward it is a hollow in the body, decision 302).
 ///
 /// # Errors
 /// [`KernelError::Dome`] for a face or height the dome cannot take; [`KernelError::Failed`] when

@@ -2611,3 +2611,11 @@ Each entry says:
 - **Not shown:** with the status bar switched off in Preferences there is no mark; the message after X is.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** engine `a_save_cancelled_while_it_waits_for_the_rebuild_ends_and_leaves_the_rebuild`, `a_design_whose_rebuild_was_stopped_is_saved_with_the_model_it_was_opened_with`, `a_design_changed_after_its_rebuild_was_stopped_is_saved_without_the_old_model_and_says_so`, `a_stopped_rebuild_starts_again_and_one_stopped_during_a_save_lets_the_save_go_on`, `autosave_leaves_the_files_of_a_design_whose_rebuild_was_stopped`; window `the_rebuild_of_a_design_another_build_saved_is_stopped_and_started_again`.
+
+### 302. A dome with Reverse is cut into the body
+- **The case:** Dome on a flat face with Reverse on.
+- **On solidcore, and before on scx:** refused, as not supported yet.
+- **Now (scx 0.10.0, scx issue 3411):** built. The hollow is the outward dome mirrored in the face, so it takes 2/3 of the face's area times the depth: a box 10 a side with a dome 5 deep keeps 2000/3 mm³.
+- **Refused:** where the hollow would reach another face or leave the body, and an elliptical one under a wall that leans in below the face.
+- **Decided:** this port, 2026-12-31 (scx's behaviour; nothing that built before changes).
+- **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`.

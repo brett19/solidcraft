@@ -10765,16 +10765,33 @@ fn a_dome_follows_its_face_when_the_box_height_parameter_changes() {
     assert!((body_volume(&s, "Stock") - want).abs() < 1e-3, "{}", body_volume(&s, "Stock"));
 }
 
+/// Decision 302: a dome with Reverse is cut into the body. Its hollow is the outward dome mirrored in
+/// the face, 2/3 of the face's area times the depth, so a box 10 a side keeps
+/// 1000 - 2/3 · 100 · 5 = 2000/3 mm³. One as deep as the box would leave it and is refused.
+#[test]
+fn a_reversed_dome_is_cut_into_the_box() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Stock"}));
+    let e = s.execute("solid.dome", &json!({"face":[5,5,10],"height":12,"reverse":true}));
+    assert!(e.is_err(), "deeper than the box: {e:?}");
+    assert!((body_volume(&s, "Stock") - 1000.0).abs() < 1e-6);
+    run(&mut s, "solid.dome", json!({"face":[5,5,10],"height":5,"reverse":true}));
+    assert!(s.model.results.iter().all(|f| f.error.is_none()), "{:?}", s.model.results);
+    let want = 2000.0 / 3.0;
+    assert!((body_volume(&s, "Stock") - want).abs() < 1e-6 * want, "{} for {want}", body_volume(&s, "Stock"));
+}
+
 /// #19532: every refusal of a dome comes back as the command's error, and the design stays as it
 /// was.
+///
+/// Test change (behaviour decision 302): a dome with Reverse was one of these, "not supported yet" on
+/// solidcore. scx 0.10.0 builds it: `a_reversed_dome_is_cut_into_the_box`.
 #[test]
 fn every_dome_refusal_is_a_command_error_and_changes_nothing() {
     let box_cases = [
         (json!({"face":[5,5,10],"height":0}), "the height must be positive"),
         (json!({"face":[5,5,10],"height":-2}), "the height must be positive"),
         (json!({"face":[5,5,10],"height":5,"shape":"spherical"}), "a spherical dome needs a circular face"),
-        // scx_local::dome does not build an inward dome yet and says so.
-        (json!({"face":[5,5,10],"height":5,"reverse":true}), "dome not supported: a dome cut into the body is not made"),
         (json!({"face":[5,5,10],"height":5,"shape":"cone"}), "unknown shape `cone`"),
         (json!({"height":5}), "`face` must be a point"),
     ];
