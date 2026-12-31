@@ -4178,6 +4178,10 @@ fn write_bytes(
     // A design still rebuilt beside the window (it opened as another build's saved model) is
     // saved as this build computes it: its rebuild ends first.
     let mut notes: Vec<String> = s.settle_recheck(true);
+    // Cancelled while it waited: nothing is written, and the rebuild goes on beside the window.
+    if solidcraft_kernel::watch::cancelled() {
+        return Err(EngineError::Other(format!("{path}: save cancelled")));
+    }
     // No rebuild settled the names of the pieces its joins split bodies into (it was dropped): the
     // file would pass for one whose names are.
     if !s.rechecking() && super::piece_names::unsettled(&s.doc) {

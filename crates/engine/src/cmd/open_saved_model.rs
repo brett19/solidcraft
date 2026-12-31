@@ -2923,6 +2923,9 @@ fn settle_step_doc(
     Some(Arc::new(settled))
 }
 
+/// How often work waiting for a rebuild looks whether it was cancelled ([`Recheck::rebuilt`]).
+const WAIT_LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
 impl Drop for Recheck {
     /// A rebuild nobody takes any more stops at its next feature.
     fn drop(&mut self) {
@@ -3167,7 +3170,8 @@ impl Recheck {
     }
 
     /// The rebuild: `None` while it runs or its display is made (with `wait`, waiting for the
-    /// rebuild alone to end first), `Some(None)` when it was cut short.
+    /// rebuild alone to end first), `Some(None)` when it was cut short. Waiting ends, with `None`,
+    /// when the work that waits is cancelled (a save's Cancel): the rebuild itself goes on.
     fn rebuilt(&self, wait: bool) -> Option<Option<Rebuilt>> {
         if !wait && !self.display.ended() {
             return None;
@@ -3175,7 +3179,10 @@ impl Recheck {
         let (slot, ended) = &*self.done;
         let mut done = slot.lock().ok()?;
         while wait && done.is_none() {
-            done = ended.wait(done).ok()?;
+            if solidcraft_doc::progress::cancelled() || solidcraft_kernel::watch::cancelled() {
+                return None;
+            }
+            done = ended.wait_timeout(done, WAIT_LOOKS_EVERY).ok()?.0;
         }
         done.as_ref().map(Clone::clone)
     }
@@ -5274,6 +5281,7 @@ mod d100_tests {
 
     use serde_json::{Value, json};
     use solidcraft_doc::{FailureCause, Model, SavedModel};
+    use std::sync::Arc;
 
     use crate::Session;
 
@@ -5503,6 +5511,39 @@ mod d100_tests {
             assert_eq!((&lugs.error, lugs.cause), (&s.model.result(ids[0]).unwrap().error, FailureCause::OwnBuild));
             names_lugs(&opened, &opened.model, ids);
         }
+    }
+
+    /// A save waits for the rebuild beside the window. Cancelled while it waits, it ends at once,
+    /// however long the rebuild still takes (here it never ends): nothing is written, and the
+    /// rebuild stays the window's.
+    #[test]
+    fn a_save_cancelled_while_it_waits_for_the_rebuild_ends_and_leaves_the_rebuild() {
+        let (s, _) = lug_refused();
+        let dir = tempfile::tempdir().unwrap();
+        let old = without_causes(&s.model.saved(&s.doc).unwrap());
+        let path = super::super::open_kept_tests::with_stale_model(dir.path(), "old.sc", &s.doc, &old);
+        let opened = open_in_window(&path);
+        // A rebuild that starts and never ends.
+        *opened.recheck.as_ref().unwrap().waiting.lock().unwrap() = Some(Box::new(|| {}));
+        let mut saving = opened.scratch();
+        let to = dir.path().join("saved.sc");
+        let progress = Arc::new(solidcraft_doc::progress::Progress::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (watched, file) = (progress.clone(), to.clone());
+        solidcraft_kernel::kernel_thread("test-save")
+            .spawn(move || {
+                let result = solidcraft_doc::progress::watch(watched, || saving.execute("file.save_as", &json!({"path": file})));
+                let _ = tx.send((result.map_err(|e| e.to_string()), saving.rechecking()));
+            })
+            .unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(500)).is_err(), "the save waits for the rebuild");
+        progress.cancel();
+        let (result, rechecking) = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the cancelled save ends");
+        let said = result.unwrap_err();
+        assert!(said.contains("cancelled"), "{said}");
+        assert!(!to.exists(), "nothing is written");
+        assert!(rechecking && opened.rechecking(), "the rebuild stays the window's");
+        assert!(!opened.recheck.as_ref().unwrap().progress.is_cancelled(), "and goes on");
     }
 
     /// Features after the failure edited while the rebuild is pending. Round's radius: the edit is
