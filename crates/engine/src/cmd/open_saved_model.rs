@@ -14,7 +14,7 @@
 //! there twice once that feature builds again. Where the two are proved the same, the copy is left out
 //! and what was put on it moves to the rebuilt one, as part of the open with nothing to undo (#38762).
 //! Else the kept one stays the only one, in the same undo step ([`settle_built_again`], decision
-//! 180). No step shows the two together.
+//! 180), or with no step where the user made one before the rebuild ended. No step shows the two together.
 //! A body the rebuild has and the saved model has not is left out by a Remove feature where the step
 //! that makes it built when the design was saved too, and said: the design opens as saved. One of a
 //! step refused then, of an import or of a link is shown, and said. One that a body kept as it was
@@ -67,6 +67,10 @@ use std::sync::{Arc, Condvar, Mutex};
 /// The undo step's label: Undo gives the rebuilt bodies back.
 const LABEL: &str = "Keep Saved Model";
 
+/// How the rebuilt body is shown in place of a kept one: where the open has a step to undo, and where it
+/// has none, as the user made steps before the rebuild ended.
+const UNDO_OR_USE_REBUILT: &str = "Undo shows the rebuilt one instead, and so does Use Rebuilt Body";
+const USE_REBUILT: &str = "Use Rebuilt Body shows the rebuilt one instead";
 /// What a body whose flat side came back curved is said to differ by.
 const FOLLOWS_ITS_CURVE: &str = "a flat side now follows the curve it was drawn with";
 /// How the difference starts that [`words`] gives for the area, and the one for the volume.
@@ -1167,7 +1171,7 @@ fn settle_built_again(s: &mut Session, saved: &SavedModel, design: &Document) ->
             &k.body,
             &why,
             &format!(
-                ". {how}. The body as it was saved is still kept, as the base feature {base}, so edits of earlier features will not change it; Undo shows the rebuilt one instead, and so does Use Rebuilt Body"
+                ". {how}. The body as it was saved is still kept, as the base feature {base}, so edits of earlier features will not change it; {UNDO_OR_USE_REBUILT}"
             ),
         ));
         staying.push(pair);
@@ -2828,10 +2832,11 @@ struct KeptDesign {
     /// step, or `None` when it had no doubled body to settle (so takeover skips re-evaluating it).
     steps: Vec<(Arc<Document>, Option<Arc<Document>>)>,
     model: solidcraft_doc::Model,
-    /// The design Undo gives back, each body there once; `None` for the one the bodies were kept in.
+    /// The design Undo gives back, each body there once, where the user has made no step yet; `None`
+    /// for the one the bodies were kept in.
     undo: Option<Document>,
-    /// That design, where it differs from the one that opened only by copies left out
-    /// ([`BuiltAgain::settled`]): part of opening it, so no step goes back past it.
+    /// The design as it opened with each body there once, the kept one where the two differ
+    /// ([`settle_built_again`]): part of opening it, so no step of the user's goes back past it.
     settled: Option<Document>,
     /// What to say.
     said: Vec<String>,
@@ -3010,12 +3015,13 @@ impl Recheck {
                     .filter(|(saved, _)| comparable(&on, saved))
                     .map(|(_, saved)| new_bodies(&on.doc, &refused, saved, &state, &unread))
                     .unwrap_or_default();
-                let twice = !again.said.is_empty() || again.rebuilt.is_some() || again.settled.is_some();
+                let once = (again.rebuilt.is_some() || again.settled.is_some()).then(|| (*on.doc).clone());
+                let twice = !again.said.is_empty() || once.is_some();
                 let found = !differs.is_empty() || !refused.is_empty() || !new.is_empty() || twice;
                 let keep = edited.is_some() || (against.is_some() && found);
                 let sizes_say = against.as_ref().filter(|saved| comparable(&on, saved));
                 let kept = keep.then(|| {
-                    let (undo, settled) = (again.rebuilt.clone(), again.settled.clone());
+                    let (undo, settled) = (again.rebuilt.clone(), once);
                     let (said, first) = solidcraft_doc::progress::watch(watched.clone(), || match (&edited, &against) {
                         (Some(early), _) => {
                             let mut said = std::mem::take(&mut again.said);
@@ -3327,7 +3333,7 @@ impl Session {
             // between edits made during the rebuild does too. The steps have the names of today
             // by now, so each design is looked for with them.
             if let Some(kept) = &kept {
-                if let Some(once) = kept.undo.as_ref().or(kept.settled.as_ref()).filter(|once| ids_fresh || !has_new_ids(&recheck.doc, once)) {
+                if let Some(once) = kept.settled.as_ref().filter(|once| ids_fresh || !has_new_ids(&recheck.doc, once)) {
                     let mut opened = (*recheck.doc).clone();
                     if let Some(realigned) = &realigned {
                         super::piece_names::take(&mut opened, realigned);
@@ -3404,7 +3410,14 @@ impl Session {
         if let Some(KeptDesign { mut doc, model, undo, settled, steps, said, first }) = kept {
             self.issued_ids =
                 [undo.as_ref(), settled.as_ref()].into_iter().flatten().map(|d| d.next_id).fold(self.issued_ids.max(doc.next_id), u64::max);
-            if let Some(settled) = settled {
+            // The user's own steps (an edit, a Hide) come before a step of the open's: with one of those
+            // to undo or redo, the kept bodies are part of opening the design, and only Use Rebuilt Body
+            // shows the rebuilt ones.
+            let has_undo = undo.is_some();
+            let undo = undo.filter(|_| self.undo.is_empty() && self.redo.is_empty());
+            let said: Vec<String> =
+                if has_undo && undo.is_none() { said.into_iter().map(|line| line.replace(UNDO_OR_USE_REBUILT, USE_REBUILT)).collect() } else { said };
+            if let Some(settled) = settled.filter(|_| undo.is_none()) {
                 self.take_settled(settled);
             }
             let checked = self.apply_settled_steps(&steps, None, true, ids_fresh);
@@ -3418,8 +3431,6 @@ impl Session {
             let changed = doc != *self.doc;
             let mut before = Snapshot::of(self, LABEL);
             if let Some(mut undo) = undo {
-                // The steps that hold the design as it opened (a Hide) would show those bodies twice.
-                self.settle_steps(&self.doc.clone(), &undo);
                 undo.name.clone_from(&doc.name);
                 before.doc = Arc::new(undo);
                 before.evaluated = None;

@@ -1859,7 +1859,9 @@ fn a_kept_body_that_builds_again_stays_the_only_one() {
 /// before the rebuild has ended.
 ///
 /// Test change (scx port, decision 180): the box of the same height got an undo step of its own and nothing was
-/// said; now its copy is left out, and Undo only takes the edit back.
+/// said; now its copy is left out, and Undo only takes the edit back. With main #40493 the box of another
+/// height has no step of its own either where the user made one first: Undo takes the edit back and shows the
+/// kept box.
 #[test]
 fn a_kept_body_that_builds_again_beside_the_window_stays_the_only_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -1881,11 +1883,13 @@ fn a_kept_body_that_builds_again_beside_the_window_stays_the_only_one() {
             assert_eq!(said.contains("Block came out differently"), height != 30.0, "{when}: {said}");
             let same = height == 30.0;
             assert_eq!(said.contains("Box1 builds Block again"), same, "{when}: {said}");
-            assert_eq!(s.undo.len(), steps + usize::from(!same), "{when}");
+            assert_eq!(s.undo.len(), steps + usize::from(!same && !edited), "{when}");
+            assert_eq!(said.contains("Undo shows the rebuilt one"), !same && !edited, "{when}: {said}");
+            assert_eq!(said.contains("Use Rebuilt Body"), !same, "{when}: {said}");
             assert_eq!(s.kept_as_saved().is_empty(), same, "{when}");
             while !s.undo.is_empty() {
                 s.execute("edit.undo", &json!({})).unwrap();
-                one_block(&s, height, &format!("{when}, undone"));
+                one_block(&s, if edited { 30.0 } else { height }, &format!("{when}, undone"));
             }
         }
     }
