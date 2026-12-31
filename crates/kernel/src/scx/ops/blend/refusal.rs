@@ -389,6 +389,7 @@ fn end_words(why: &scx_blend::EndAtWhy) -> String {
         EndAtWhy::NoChoice(NoChoice::EndsOnWall) => "Run On would change nothing, as a wall ends the edge there".into(),
         EndAtWhy::NoChoice(NoChoice::NotFollowed) => "the opening widens behind the wall there, and Run On can't follow it with this blend: choose Stop at Edge's End there. Run On takes one constant size on an edge without a seam at its end".into(),
         EndAtWhy::NoChoice(NoChoice::BehindUnread) => "what is behind the wall there could not be read, so Run On can't be used: choose Stop at Edge's End there".into(),
+        EndAtWhy::NoChoice(NoChoice::RiseNotFollowed) => "the top rises beside that end, and Run On can't follow it with this blend: choose Stop at Edge's End there. Run On takes one constant size, and a top that is flat where the blend reaches it".into(),
         EndAtWhy::Unread(cause) => format!("what is past the end could not be read ({})", without_row_codes(&cause.to_string())),
         EndAtWhy::RuleBefore(_) => {
             "it is set to Automatic, whose shape there neither Stop at Edge's End nor Run On gives, while another end is set to one of them: set this end too".into()
@@ -419,6 +420,7 @@ fn run_on_words(what: &str, why: scx_blend::RunOnWhy) -> String {
         RunOnWhy::NotCut => "the cut past the end could not be made".into(),
         RunOnWhy::OverOpening => format!("one end would follow an opening and another go straight on, and one {what} can't do both"),
         RunOnWhy::TakesOtherEnd => "running on at another end would change the cut there".into(),
+        RunOnWhy::RiseNotCut => "the top rises beside the end, and an opening in the wall under it is in the way".into(),
         other => without_row_codes(&other.to_string()),
     };
     format!("{reason}; {instead}")
@@ -578,6 +580,7 @@ mod tests {
             (EndAtWhy::NoChoice(NoChoice::EndsOnWall), "a wall ends the edge"),
             (EndAtWhy::NoChoice(NoChoice::NotFollowed), "choose Stop at Edge's End there"),
             (EndAtWhy::NoChoice(NoChoice::BehindUnread), "behind the wall there could not be read"),
+            (EndAtWhy::NoChoice(NoChoice::RiseNotFollowed), "the top rises beside that end"),
             (EndAtWhy::Unread(Box::new(unread)), "could not be read"),
             (EndAtWhy::RuleBefore(OldRule::NoEquivalent { nearest: EndStyle::Square }), "set this end too"),
         ] {
@@ -598,6 +601,7 @@ mod tests {
             (RunOnWhy::NotCut, "give each picked edge a fillet of its own, or choose"),
             (RunOnWhy::OverOpening, "make a fillet of its own for each of the two, or choose"),
             (RunOnWhy::TakesOtherEnd, "give every end the same setting, or choose"),
+            (RunOnWhy::RiseNotCut, "the top rises beside the end"),
         ] {
             let e = InsertError::RunOn { edge, vertex, why };
             let Refusal::Refused(words) = sort("fillet", false, &e) else { panic!("{why:?}") };

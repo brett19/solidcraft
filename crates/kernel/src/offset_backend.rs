@@ -121,6 +121,10 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
                 None => e,
             }
         }
+        // Which side of the sheet the picked point is on could not be told.
+        OffsetError::Unsupported(OffsetUnsupported::Sheet(SheetWhy::Side(_))) => KernelError::Failed(format!(
+            "{op}: could not tell which side of the surface the picked point is on: pick a point farther from its edges, or choose the direction yourself"
+        )),
         // A sheet with such an edge refused for another place that scx names first: said so, at that edge.
         OffsetError::Unsupported(OffsetUnsupported::Sheet(_)) if op == "thicken" && many_faces(b).is_some() => {
             let (faces, at) = many_faces(b).unwrap_or_default();
