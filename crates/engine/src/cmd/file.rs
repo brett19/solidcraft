@@ -5977,7 +5977,7 @@ fn write_export_reply(
 ) -> Result<Value> {
     write_export_file(path, bytes)?;
     let skipped = skipped_from_warnings(&warnings);
-    let unproved = proof.unproved(true);
+    let unproved = proof.unproved(true).map(Box::new);
     warnings.extend(proof.notes);
     let reply = ExportResult {
         path: path.to_string(),
@@ -7667,7 +7667,7 @@ fn export_cadmpeg(
         .map_err(EngineError::Other)?;
     // cadmpeg's document has no place for the kernel's mark, so the reply alone says it. Without a
     // line from the writer no exact shape with such a face is in the file (each is a mesh there).
-    let unproved = if proof.not_certified.is_empty() { None } else { proof.unproved(false) };
+    let unproved = if proof.not_certified.is_empty() { None } else { proof.unproved(false).map(Box::new) };
     warnings.extend(written);
     warnings.extend(held.iter().map(|name| held_warning(name)));
     let label = format.label();

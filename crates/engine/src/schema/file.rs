@@ -1454,7 +1454,7 @@ pub struct ExportResult {
     pub warnings: Vec<String>,
     /// What in the file isn't proved; absent where everything written is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unproved: Option<Unproved>,
+    pub unproved: Option<Box<Unproved>>,
     /// STEP with `stamp: true`: the provenance stamp its header carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<super::export_stamp::StampReport>,
