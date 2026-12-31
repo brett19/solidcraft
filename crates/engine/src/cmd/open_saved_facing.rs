@@ -25,7 +25,12 @@ use crate::Session;
 /// so no number of faces is given: a face that is several in the other body is looked at in one
 /// place only, and one count would stand for them all.
 pub(super) fn facing_difference(saved: &ModelBody, rebuilt: &ModelBody) -> Option<String> {
-    let [was, now] = turned_from_each(saved, rebuilt);
+    facing_difference_within(saved, rebuilt, 0.0)
+}
+
+/// [`facing_difference`] of two bodies found to be the same shape within `near` (mm).
+pub(super) fn facing_difference_within(saved: &ModelBody, rebuilt: &ModelBody, near: f64) -> Option<String> {
+    let [was, now] = turned_from_each(saved, rebuilt, near);
     if was == 0 && now == 0 {
         return None;
     }
@@ -37,8 +42,8 @@ pub(super) fn facing_difference(saved: &ModelBody, rebuilt: &ModelBody) -> Optio
 /// How many faces of `saved` are turned over in the rebuilt body, and how many of the rebuilt body's
 /// against `saved`. A face that is several in the other body is looked at in one place only, so each
 /// is asked from its own side, and neither says how many sheets of the other body turned.
-fn turned_from_each(saved: &ModelBody, rebuilt: &ModelBody) -> [usize; 2] {
-    [(saved, rebuilt), (rebuilt, saved)].map(|(a, b)| solidcraft_kernel::faces_turned_over(&a.body, &b.body).len())
+fn turned_from_each(saved: &ModelBody, rebuilt: &ModelBody, near: f64) -> [usize; 2] {
+    [(saved, rebuilt), (rebuilt, saved)].map(|(a, b)| solidcraft_kernel::sheet_facings_within(&a.body, &b.body, near).turned.len())
 }
 
 /// What the open adds of a body whose shape came out differently (`why` says how) when sheets of it
@@ -58,9 +63,10 @@ pub(super) fn turned_by_use(name: &str, saved: &ModelBody, rebuilt: &ModelBody) 
 
 /// Why a rebuilt sheet body of the same shape as `saved` is not taken as the same when none of its
 /// faces is known to be turned over: the facing of some could not be compared, from either side.
-/// That is no match. `None` when every face was compared, or for a solid.
-pub(super) fn facing_unavailable(saved: &ModelBody, rebuilt: &ModelBody) -> Option<String> {
-    let of = |a: &ModelBody, b: &ModelBody| solidcraft_kernel::sheet_facings(&a.body, &b.body).unavailable.len();
+/// That is no match. `None` when every face was compared, or for a solid. The two were found to be the
+/// same shape within `near` (mm).
+pub(super) fn facing_unavailable(saved: &ModelBody, rebuilt: &ModelBody, near: f64) -> Option<String> {
+    let of = |a: &ModelBody, b: &ModelBody| solidcraft_kernel::sheet_facings_within(&a.body, &b.body, near).unavailable.len();
     let n = of(saved, rebuilt);
     (n > 0 && of(rebuilt, saved) > 0)
         .then(|| format!("it has the same shape, but which way {n} of its {} faces face could not be compared", saved.body.face_count()))

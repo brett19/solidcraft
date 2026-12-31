@@ -709,6 +709,7 @@ pub fn read(s: &str) -> Result<Document> {
     let imports_unmarked = DESIGN.predates_change(header.version, header.applied.as_deref(), "import-main-shapes-only");
     let noted = |mut d: Document| {
         d.midsurface_facing_unsaid = unsaid;
+        d.first_sides_unsaid = crate::first_sides::left_unsaid(&d);
         if imports_unmarked {
             mark_units_read_on_scx(&mut d, s);
         }

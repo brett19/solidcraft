@@ -10394,6 +10394,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         weld_touches: _,
         // Read by an open alone, when it compares its rebuild with the saved model.
         midsurface_facing_unsaid: _,
+        first_sides_unsaid: _,
         // Said beside a feature's result, never an input.
         regions_to_check: _,
         copied_bodies: _,

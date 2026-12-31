@@ -1294,6 +1294,12 @@ pub struct SheetFacings {
 /// Which way each face of sheet body `was` faces in `now`, at a point inside it. Empty for a solid
 /// or a mesh, on either side.
 pub fn sheet_facings(was: &Body, now: &Body) -> SheetFacings {
+    sheet_facings_within(was, now, 0.0)
+}
+
+/// [`sheet_facings`] of two sheets known to be the same shape within `near` (mm): a face is looked for
+/// that far off too.
+pub fn sheet_facings_within(was: &Body, now: &Body, near: f64) -> SheetFacings {
     let mut out = SheetFacings::default();
     if !was.is_surface() || !now.is_surface() {
         return out;
@@ -1303,7 +1309,7 @@ pub fn sheet_facings(was: &Body, now: &Body) -> SheetFacings {
     // for within what is stated, but never further than this (mm).
     const LOOSE: f64 = 0.01;
     let stated = |b: &Body| (0..b.vertex_count()).filter_map(|v| b.vertex_tolerance(v)).fold(0.0, f64::max);
-    let loose = stated(was).max(stated(now)).min(LOOSE);
+    let loose = stated(was).max(stated(now)).max(near).min(LOOSE);
     // `Some(None)`: the same way.
     let compare = |face: usize| -> Option<Option<Vec3>> {
         let p = was.point_inside_face(face).ok()?;
