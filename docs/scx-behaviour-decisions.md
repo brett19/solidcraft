@@ -2441,8 +2441,9 @@ Each entry says:
 - **Now:** where the design's steps, parameters and placements are those the shape was saved with, the newer version takes it for the body's saved shape. If its own rebuild differs, the body is kept as it was saved, with the usual message that it came out differently. It doesn't matter what the older version had built, or whether it built the body at all. The kept bytes aren't written again.
 - **Steps changed in the older version:** its save leaves the bytes out where it builds the body, since the shape is of another design by then. Where the body is missing, they stay. A change that was undone counts as none.
 - **Files of the versions before this one** don't say whether the steps were changed. What the steps build is shown, and where the kept shape differs, the open says so once.
+- **A body without history that the older version could not show** is in the design again when a version that reads it opens the file. The message says that it is back. Before, it was called new, with the advice to remove it if it should not be there, though the file may hold the only copy.
 - **Why:** the shape is what the user made, and passing through an older version must not change it without a word.
-- **Tests:** engine `cmd::unread_saved_tests` (`a_kept_shape_...`).
+- **Tests:** engine `cmd::unread_saved_tests` (`a_kept_shape_...`, `a_body_without_history_an_older_version_could_not_show_is_back`).
 
 ### 285. A body its kernel can't write costs no other body its saved shape, and doesn't stop a link (APP-220)
 - **The case:** a box 40 x 30 x 20 with a curvature fillet of 4 on one edge, scaled by 0.75. scx builds it (10067.0575 mm³) but can't write it as a record: the scaled face has numbers its record form doesn't take.

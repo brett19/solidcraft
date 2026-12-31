@@ -990,6 +990,9 @@ impl Session {
                 return format!("{name} was saved as {was}. Another body now has that name");
             }
             let size = said_size(&name, &rebuilt);
+            if was_in_the_file(&self.doc, &name, &rebuilt) {
+                return is_back(&name, &size);
+            }
             format!("{name}{size} was not in the design when it was saved: this version of SolidCraft builds it from the same steps. It is used")
         });
         changes.iter().map(line).chain(new).chain(hardware).chain(sketches_differing(&saved, &rebuilt, &self.doc)).collect()
@@ -1290,7 +1293,7 @@ fn keep_whole(s: &mut Session, saved: &SavedModel, opened: &Document) -> Vec<Str
     let (built, rebuilt) = (saved.built_features(), s.model.state());
     let new = new_bodies(&s.doc, &refused_ids(&s.model.results, &built), &saved_state, &rebuilt, &unread);
     let mut said = keep_bodies(s, (saved, opened), &saved_state, &built, None, &unread).0;
-    said.extend(shown_new(&new, &saved_state, &rebuilt, s, str::to_string));
+    said.extend(shown_new(&new, (&saved_state, opened), &rebuilt, s, str::to_string));
     said
 }
 
@@ -1345,15 +1348,41 @@ fn displaced_name<'a>(name: &str, saved: &'a ModelState, rebuilt: &ModelState) -
     (rebuilt.body(&old.name)?.feature != maker).then_some(&old.name)
 }
 
-/// What is said of each of the bodies `new` of `rebuilt` ([`new_bodies`]) that the design `s` still
-/// shows, under the name `now_called` gives: a piece of a body kept as it was saved is gone with it.
-fn shown_new(new: &[String], saved: &ModelState, rebuilt: &ModelState, s: &Session, now_called: impl Fn(&str) -> String) -> Vec<String> {
+/// Whether the body `name` of `rebuilt`, which the saved model lacks, was in the file of `doc` all the
+/// same: the design keeps its saved shape because the version that saved it last could not read it
+/// ([`solidcraft_doc::unread_body`]), or the step that makes it holds the shape itself (a body without
+/// history), and no steps make that one anew.
+fn was_in_the_file(doc: &Document, name: &str, rebuilt: &ModelState) -> bool {
+    let Some(maker) = rebuilt.body(name).map(|body| body.feature) else { return false };
+    doc.unread_bodies.iter().any(|kept| kept.name == name && kept.features.contains(&maker))
+        || doc.feature(maker).is_some_and(|f| matches!(&f.kind, FeatureKind::Import { records: Some(_), .. }))
+}
+
+/// What is said of such a body, called `name` now, with its size ([`said_size`]). Never to remove it:
+/// this may be the only copy.
+fn is_back(name: &str, size: &str) -> String {
+    format!("{name}{size} is back: its shape was in the file, but the version of SolidCraft that saved this design last could not show it")
+}
+
+/// What is said of each of the bodies `new` of `rebuilt` ([`new_bodies`]), against the design as
+/// `saved` and `opened`, that the design `s` still shows, under the name `now_called` gives: a piece of
+/// a body kept as it was saved is gone with it.
+fn shown_new(
+    new: &[String],
+    (saved, opened): (&ModelState, &Document),
+    rebuilt: &ModelState,
+    s: &Session,
+    now_called: impl Fn(&str) -> String,
+) -> Vec<String> {
     let now = s.model.state();
     new.iter()
         .filter(|name| now.body(&now_called(name)).is_some())
         .map(|name| {
             if let Some(was) = displaced_name(name, saved, rebuilt) {
                 return format!("{} was saved as {was}. Another body now has that name", now_called(name));
+            }
+            if was_in_the_file(opened, name, rebuilt) {
+                return is_back(&now_called(name), &said_size(name, rebuilt));
             }
             format!(
                 "{}{} was not in the design when it was saved: this version of SolidCraft builds it from the same steps. It is shown; if it should not be there, remove it",
@@ -2043,12 +2072,12 @@ fn keep_edited(s: &mut Session, early: &Early) -> (Vec<String>, BTreeMap<u64, Mo
         s.set_doc((*edited).clone());
         s.refresh();
         let shown = as_edited(&early.bodies.iter().collect::<Vec<_>>());
-        let new = shown_new(&early.new, &original, &early.rebuilt, s, now_called);
+        let new = shown_new(&early.new, (&original, &early.opened), &early.rebuilt, s, now_called);
         let said = refused.iter().map(no_longer_builds).chain(shown).chain(new).collect();
         return (said, BTreeMap::new());
     }
     said.extend(as_edited(&changed));
-    said.extend(shown_new(&early.new, &original, &early.rebuilt, s, now_called));
+    said.extend(shown_new(&early.new, (&original, &early.opened), &early.rebuilt, s, now_called));
     let first = bodies.iter().filter_map(|(name, _)| Some((*bases.get(name)?, early_body(early, &renames, name)?.clone()))).collect();
     (said, first)
 }
