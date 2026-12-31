@@ -14,7 +14,7 @@ mod import_cache;
 mod native_cache;
 mod newer_model;
 mod provenance;
-mod repeats;
+pub(crate) mod repeats;
 mod text;
 mod thumbnail;
 mod unread;

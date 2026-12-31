@@ -7251,6 +7251,19 @@ pub fn bracket_with_drawing_views() -> Vec<u8> {
     with_drawing_views(BRACKET_FCSTD, "Bracket")
 }
 
+/// The bodies part of a saved model unpacked, `length` bytes long (its manifest's `unpacked`), for a
+/// test that changes a body in it; [`packed_bodies_for_tests`] packs it again.
+#[cfg(any(test, feature = "test-support"))]
+pub fn unpacked_bodies_for_tests(packed: &[u8], length: usize) -> Option<Vec<u8>> {
+    design::repeats::unpack(packed, length)
+}
+
+/// `bodies` as a saved model's part holds them.
+#[cfg(any(test, feature = "test-support"))]
+pub fn packed_bodies_for_tests(bodies: &[u8]) -> Vec<u8> {
+    design::repeats::pack(bodies)
+}
+
 /// The FreeCAD file `bytes` with two drawing views of its object `of` added, one placed by a
 /// projection group's item.
 #[cfg(any(test, feature = "test-support"))]
