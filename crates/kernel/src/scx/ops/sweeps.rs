@@ -18,23 +18,18 @@ use solidcraft_kernel_api::{BackendError, HeldBody, HeldHistory, SweepOptions};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::body::Body;
-use crate::scx::gaps::{Gap, unported};
 use crate::scx::ops::{profile as xprofile, sweep as xsweep};
+use crate::scx::told::{not_yet, told};
 use crate::scx::{ScxBody, ScxKernel, with_cx};
 use crate::sweeps::Piece;
 use crate::{KernelError, Result};
 
-/// The adapter's answer as a kernel result; `None` (the adapter does not take it) is unported.
+/// The adapter's answer as a kernel result; `None` (the adapter does not take it) is not supported yet.
 fn adapter(made: Option<std::result::Result<Arc<dyn HeldBody>, BackendError>>, what: &str) -> Result<Arc<dyn HeldBody>> {
     match made {
         Some(r) => r.map_err(KernelError::from),
-        None => Err(KernelError::from(unported(Gap::Sweeps, format!("{what}: the scx adapter does not take it")))),
+        None => Err(KernelError::from(not_yet(what))),
     }
-}
-
-/// An scx constructor's refusal, named for the gap list.
-fn refused(what: &str, e: impl std::fmt::Display) -> KernelError {
-    KernelError::from(unported(Gap::ScxRefuses, format!("{what}: {e}")))
 }
 
 /// The history of a body made from no operands: each face's roles, in the body's face order.
@@ -101,7 +96,7 @@ fn scx_region(pieces: &[Piece], res: scx_num::units::Resolution) -> Result<scx_p
     let mut loops = crate::sweeps::loops_of(pieces)?.into_iter().map(|l| l.segs.iter().map(segment).collect::<Result<Vec<_>>>());
     let outer = loops.next().ok_or_else(|| KernelError::Invalid("the profile has no loop".into()))??;
     let holes = loops.collect::<Result<Vec<_>>>()?;
-    scx_planar::Region::new(outer, holes, res).map_err(|e| refused("scx_planar::Region::new", e))
+    scx_planar::Region::new(outer, holes, res).map_err(|e| told("the profile", e.kind(), &e).into())
 }
 
 /// The segment as a curve in space on `plane`, on its interval.
@@ -126,10 +121,7 @@ pub(crate) fn path_curve(s: &crate::PathSeg) -> Result<(scx_curve::Curve, [f64; 
         }
         crate::PathSeg::Curve { plane, seg } => curve(&plane, &seg)?,
         crate::PathSeg::Helix { .. } => {
-            return Err(crate::route::unported(
-                crate::scx::gaps::Gap::Helper,
-                "a helix path segment as a curve: scx has no exact helix curve (its helix maker fits a B-spline)",
-            ));
+            return Err(not_yet("a helix as an exact curve").into());
         }
         crate::PathSeg::Bezier(b) => {
             let degree = b.degree();
@@ -161,7 +153,7 @@ fn upright(center: Vec3) -> Result<Frame> {
 /// revolves.
 pub(crate) fn sphere(center: Vec3, radius: f64) -> Result<Body> {
     let frame = upright(center)?;
-    let made = with_cx(|cx| scx_make::sphere(&frame, Length::from_mm(radius), cx)).map_err(|e| refused("scx_make::sphere", e))?;
+    let made = with_cx(|cx| scx_make::sphere(&frame, Length::from_mm(radius), cx)).map_err(|e| told("the sphere", e.kind(), &e))?;
     revolved_primitive("a sphere", made.body)
 }
 
@@ -170,7 +162,7 @@ pub(crate) fn sphere(center: Vec3, radius: f64) -> Result<Body> {
 pub(crate) fn torus(center: Vec3, major: f64, minor: f64) -> Result<Body> {
     let frame = upright(center)?;
     let made =
-        with_cx(|cx| scx_make::torus(&frame, Length::from_mm(major), Length::from_mm(minor), cx)).map_err(|e| refused("scx_make::torus", e))?;
+        with_cx(|cx| scx_make::torus(&frame, Length::from_mm(major), Length::from_mm(minor), cx)).map_err(|e| told("the torus", e.kind(), &e))?;
     revolved_primitive("a torus", made.body)
 }
 
@@ -252,7 +244,7 @@ pub(crate) fn screw_holds_axis(plane: &Plane, pieces: &[Piece], origin: Vec3, ax
             scx_make::MakeError::Refused(scx_make::Refusal::Screw(scx_make::ScrewFault::Axis { .. })) => {
                 KernelError::Invalid(format!("the profile crosses the axis: {e}"))
             }
-            e => refused("scx_make::screw_holds_axis", e),
+            e => told("the helical sweep", e.kind(), &e).into(),
         })
     })
 }

@@ -21,7 +21,7 @@
 //! (twice the body's size by 1e-3, plus 1e-6), widened to every face on the same surface joined
 //! to it (a hole's two halves), then mapped to scx's faces.
 
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::told;
 use std::sync::Arc;
 
 use scx_brep::FaceId;
@@ -32,12 +32,11 @@ use solidcraft_kernel_api::{BackendError, HeldBody, Vec3};
 
 use crate::scx::{ScxBody, ScxKernel, made, ours, point, vector, with_cx};
 
-/// A refusal of scx, named for the gap list: `Unsupported` for what scx does not build yet,
-/// `Failed` for its refusals of the input (solidcore then gives its own).
+/// A refusal of scx: `Unsupported` for what scx does not build yet, `Failed` for the rest.
 fn scx_refused(op: &str, kind: scx_num::error::ErrorKind, e: impl std::fmt::Display) -> BackendError {
     use scx_num::error::ErrorKind;
     match kind {
-        ErrorKind::Unsupported => unported(Gap::ScxRefuses, format!("{op}: {e}")),
+        ErrorKind::Unsupported => told(op, kind, e),
         _ => BackendError::Failed(format!("scx {op}: {e} ({kind:?})")),
     }
 }
@@ -68,9 +67,9 @@ fn picked(b: &ScxBody, points: &[Vec3]) -> Result<Vec<FaceId>, BackendError> {
 }
 
 pub(crate) fn shell(_k: &ScxKernel, body: &dyn HeldBody, open: &[Vec3], thickness: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
-    // Solidcore's shell takes a positive wall, inward; anything else is its refusal to give.
+    // Solidcore's shell takes a positive wall, inward; anything else is refused.
     if !(thickness.is_finite() && thickness > 1e-6) {
-        return Some(Err(unported(Gap::RefusalWords, format!("shell: a wall of {thickness} mm, which solidcore refuses"))));
+        return Some(Err(BackendError::Invalid(format!("shell: the wall must be thicker than 0, not {thickness} mm"))));
     }
     Some((|| {
         let b = ours(body)?;
@@ -113,7 +112,7 @@ pub(crate) fn one_side_to_thicken(body: &dyn HeldBody) -> Result<(), BackendErro
 
 pub(crate) fn thicken(_k: &ScxKernel, body: &dyn HeldBody, thickness: f64, symmetric: bool) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if !(thickness.is_finite() && thickness.abs() > 1e-9) {
-        return Some(Err(unported(Gap::RefusalWords, format!("thicken by {thickness} mm, which solidcore refuses"))));
+        return Some(Err(BackendError::Invalid(format!("thicken: the thickness must be a number other than 0, not {thickness} mm"))));
     }
     Some((|| {
         let b = ours(body)?;
@@ -159,7 +158,7 @@ fn centre(sc: &crate::Body) -> Result<[f64; 3], BackendError> {
 
 pub(crate) fn offset_faces(_k: &ScxKernel, body: &dyn HeldBody, at: &[Vec3], distance: f64) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if !distance.is_finite() || distance.abs() > 1e6 {
-        return Some(Err(unported(Gap::RefusalWords, format!("offset faces by {distance} mm, which solidcore refuses"))));
+        return Some(Err(BackendError::Invalid(format!("offset faces: the distance must be at most 1000000 mm, not {distance} mm"))));
     }
     Some((|| {
         let b = ours(body)?;
@@ -214,8 +213,8 @@ pub(crate) fn transform_face(
                 (true, true) => scx_local::Motion::TurnThenShift { point: at, axis: axis()?, angle, shift: by },
                 (true, false) => scx_local::Motion::Rotate { point: at, axis: axis()?, angle },
                 (false, true) => scx_local::Motion::Translate(by),
-                // No motion: solidcore gives the body unchanged.
-                (false, false) => return Err(unported(Gap::RefusalWords, "transform face: no motion (solidcore keeps the body)")),
+                // The application asks for no such move.
+                (false, false) => return Err(BackendError::Invalid("transform face: give a move or a turn".into())),
             };
             let done = scx_local::move_faces(&b.body, &[face], motion, cx).map_err(refused)?;
             crate::offset_backend::solid_left("transform face", &done.body).map_err(|e| BackendError::Failed(e.to_string()))?;
@@ -234,7 +233,7 @@ pub(crate) fn draft(
     angle: f64,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if !angle.is_finite() || angle == 0.0 || angle.abs() >= std::f64::consts::FRAC_PI_2 - 1e-3 {
-        return Some(Err(unported(Gap::RefusalWords, format!("draft by {angle} rad, which solidcore refuses"))));
+        return Some(Err(BackendError::Invalid(format!("draft: the angle must be between -90° and 90° and not 0, not {}°", angle.to_degrees()))));
     }
     Some((|| {
         let b = ours(body)?;

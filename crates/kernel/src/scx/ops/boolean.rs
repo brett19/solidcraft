@@ -4,9 +4,9 @@
 use scx_boolean::{BooleanError, BooleanRefusal};
 
 use crate::KernelError;
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::told;
 
-/// An scx boolean error as the kernel's: what scx does not answer yet tagged as a gap.
+/// An scx boolean error as the kernel's: what scx does not do yet as not supported yet.
 pub(crate) fn boolean_error(stage: &str, e: &BooleanError) -> KernelError {
     match e {
         // PF6219: a sphere's pole between two faces of the other operand, nearer one than the
@@ -14,7 +14,7 @@ pub(crate) fn boolean_error(stage: &str, e: &BooleanError) -> KernelError {
         BooleanError::Unsupported(scx_boolean::BooleanUnsupported::PoleBetweenFaces { .. }) => {
             KernelError::Invalid(format!("{stage}: {}", crate::POLE_BETWEEN_FACES))
         }
-        BooleanError::Unsupported(_) => unported(Gap::ScxRefuses, format!("{stage}: {e}")).into(),
+        BooleanError::Unsupported(_) => told(stage, e.kind(), e).into(),
         // Brett's 12-10 sub-resolution ruling, clause (f) (PF2789): touches closer than the
         // resolution merge only where one place holds them; a chain carried farther is refused.
         BooleanError::Refused(BooleanRefusal::SpreadPastCoincidence { .. }) => KernelError::Invalid(format!(

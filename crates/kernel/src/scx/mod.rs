@@ -22,6 +22,7 @@ pub(crate) mod picks;
 pub(crate) mod pipe;
 pub(crate) mod queries;
 mod saved_trims;
+pub(crate) mod told;
 pub(crate) mod warned;
 
 use std::sync::Arc;

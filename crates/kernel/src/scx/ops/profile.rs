@@ -17,7 +17,7 @@
 
 mod convert;
 
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::{not_yet, told};
 use scx_brep::op::Outcome as _;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -73,7 +73,7 @@ fn plan(loops: &[&NumberedLoop], map: &Map2) -> Result<PlannedDrawn, BackendErro
     let planned = plan_drawn(loops, map)?;
     match planned.drawn.lobes() {
         [] => Ok(planned),
-        _ => Err(unported(Gap::ScxRefuses, "a profile with a circle outside its outline: scx builds the lobe only in a straight extrusion")),
+        _ => Err(not_yet("a profile with a circle outside its outline, other than in a straight extrusion")),
     }
 }
 
@@ -131,7 +131,7 @@ fn wall_roles(
         if let Some(f) = f
             && roles.insert(f, p).is_some()
         {
-            return Err(unported(Gap::Profiles, "one scx face for a cap and a wall"));
+            return Err(BackendError::Failed("the profile's solid has one face for a cap and a wall".into()));
         }
     }
     Ok(roles)
@@ -206,7 +206,7 @@ fn extrude_region(
         // Arcs of one circle in a run are one wall, as the pin's `join_circle_runs` makes them
         // before it extrudes (sc-911 G6, scx KS57S1).
         let made = with_cx(|cx| scx_make::extrude_arcs_joined(drawn.drawn.region(), &joins, &frame, span, cx))
-            .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::extrude_arcs_joined: {e}")))?;
+            .map_err(|e| told("the extrusion", e.kind(), &e))?;
         let roles = wall_roles(&made.faces.walls, &built, made.faces.start, Some(made.faces.end))?;
         return hold(made.body, &roles);
     }
@@ -214,13 +214,9 @@ fn extrude_region(
     // solid. `scx_make::extrude_drawn` joins only the parts of a halved segment, so a run of one
     // drawn curve's pieces is not one wall there.
     if joins.iter().flatten().any(|j| *j) {
-        return Err(unported(
-            Gap::ScxRefuses,
-            "a profile with a circle outside its outline and a run of one curve's pieces: scx_make::extrude_drawn takes no joins",
-        ));
+        return Err(not_yet("a profile with both a circle outside its outline and a curve in several pieces"));
     }
-    let made = with_cx(|cx| scx_make::extrude_drawn_arcs_joined(&drawn.drawn, &frame, span, cx))
-        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::extrude_drawn_arcs_joined: {e}")))?;
+    let made = with_cx(|cx| scx_make::extrude_drawn_arcs_joined(&drawn.drawn, &frame, span, cx)).map_err(|e| told("the extrusion", e.kind(), &e))?;
     let mut roles = wall_roles(&made.faces.region.walls, &built, made.faces.region.start, Some(made.faces.region.end))?;
     for (j, lobe) in made.faces.lobes.iter().enumerate() {
         let circle = drawn
@@ -233,7 +229,7 @@ fn extrude_region(
         }
         for (f, p) in [(lobe.start, cap_prov(false)), (lobe.end, cap_prov(true))] {
             if roles.insert(f, p).is_some() {
-                return Err(unported(Gap::Profiles, "one scx face for a cap and a wall"));
+                return Err(BackendError::Failed("the profile's solid has one face for a cap and a wall".into()));
             }
         }
     }
@@ -328,8 +324,7 @@ fn plan_drawn(loops: &[&NumberedLoop], map: &Map2) -> Result<PlannedDrawn, Backe
     }
     let mut it = segs.into_iter();
     let outer = it.next().ok_or_else(|| invalid("a profile with no loop"))?;
-    let drawn = Region::drawn(outer, it.collect(), scx_num::units::Resolution::default())
-        .map_err(|e| unported(Gap::ScxRefuses, format!("scx_planar::Region::drawn refuses a profile solidcore takes ({e})")))?;
+    let drawn = Region::drawn(outer, it.collect(), scx_num::units::Resolution::default()).map_err(|e| told("the profile", e.kind(), &e))?;
     Ok(PlannedDrawn { drawn, numbers })
 }
 
@@ -355,6 +350,21 @@ pub(crate) fn extrude_material(
     )
 }
 
+/// scx's refusal of a tapered extrusion that stands straight for its foot, sorted as the part that was not made has it.
+fn footed_refused(e: &scx_taper::FootedError) -> BackendError {
+    use scx_taper::FootedError;
+    const WHAT: &str = "the tapered extrusion";
+    match e {
+        FootedError::Foot { foot, length } => {
+            invalid(format!("the straight foot of {foot} mm must end inside the extrusion, which is {length} mm long"))
+        }
+        FootedError::Prism(e) => told(WHAT, e.kind(), e),
+        FootedError::Slope(e) => told(WHAT, e.kind(), e),
+        FootedError::Join(e) => told(WHAT, e.kind(), e),
+        e => BackendError::Failed(format!("{WHAT}: {e:?}")),
+    }
+}
+
 pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, taper: &Taper) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     Some((|| {
         let (from, to, foot, angle) =
@@ -373,13 +383,10 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         }
         region_ok(region)?;
         if from != 0.0 {
-            return Err(unported(
-                Gap::TaperFromFoot,
-                "scx_taper::extrude takes the region as the section at the span's start: a tapered extrusion whose profile section lies inside or outside its span (Taper.from != 0) needs the section height as an input",
-            ));
+            return Err(not_yet("a tapered extrusion whose profile doesn't lie at its start"));
         }
         if angle == 0.0 {
-            return Err(unported(Gap::Profiles, "a tapered extrusion with no taper (solidcore builds it as a prism)"));
+            return Err(invalid("a tapered extrusion needs a taper angle other than 0°"));
         }
         let n = numbered(region)?.oriented().map_loops(|l| l.merged_lines(crate::build::continues_straight));
         let loops: Vec<&NumberedLoop> = n.loops().collect();
@@ -403,7 +410,7 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         // union), each wall's foot and slope both the segment's, as solidcore names them.
         let (body, start, ends, walls, corners, warnings) = if foot > 0.0 {
             let made = with_cx(|cx| scx_taper::extrude_footed_joined(section, &joins, &frame, span, t, Length::from_mm(foot), cx))
-                .map_err(|e| unported(Gap::ScxRefuses, format!("scx_taper::extrude_footed_joined: {e:?}")))?;
+                .map_err(|e| footed_refused(&e))?;
             let f = made.faces;
             let walls: Vec<Vec<Vec<FaceId>>> = f
                 .walls
@@ -425,7 +432,7 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
             (made.body, f.start, f.ends, walls, f.corners, f.warnings)
         } else {
             let made = with_cx(|cx| scx_taper::extrude_joined(section, &joins, &frame, span, t, cx))
-                .map_err(|e| unported(Gap::ScxRefuses, format!("scx_taper::extrude_joined: {e}")))?;
+                .map_err(|e| told("the tapered extrusion", e.kind(), &e))?;
             let f = made.faces;
             (made.body, f.start, f.ends, f.walls, f.corners, f.warnings)
         };
@@ -546,7 +553,7 @@ fn revolve_region(
     let angle = if axis.cross(radial).dot(normal) < 0.0 { -angle } else { angle };
     let (k, turn) = if angle < 0.0 { (axis * -1.0, -angle) } else { (axis, angle) };
     let turn = turn.min(TAU);
-    let x = radial.normalized().ok_or_else(|| unported(Gap::Profiles, "a revolve profile with no point off its axis"))?;
+    let x = radial.normalized().ok_or_else(|| invalid("the profile of the revolve lies on its axis"))?;
     let n = given.oriented();
     let loops: Vec<&NumberedLoop> = n.loops().collect();
     // Which walls are one: arcs of one circle, and segments `sides` calls pieces of one curve.
@@ -574,11 +581,9 @@ fn revolve_region(
     // `revolve_arcs_joined` makes a run of arcs of one circle one wall; `revolve_joined` keeps
     // each arc as its own wall (scx KS57S3).
     let made = if join_arcs {
-        with_cx(|cx| scx_make::revolve_arcs_joined(section, &joins, &frame, t, cx))
-            .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::revolve_arcs_joined: {e}")))?
+        with_cx(|cx| scx_make::revolve_arcs_joined(section, &joins, &frame, t, cx)).map_err(|e| told("the revolve", e.kind(), &e))?
     } else {
-        with_cx(|cx| scx_make::revolve_joined(section, &joins, &frame, t, cx))
-            .map_err(|e| unported(Gap::ScxRefuses, format!("scx_make::revolve_joined: {e}")))?
+        with_cx(|cx| scx_make::revolve_joined(section, &joins, &frame, t, cx)).map_err(|e| told("the revolve", e.kind(), &e))?
     };
     crate::scx::warned::say_all("revolve", None, &made.warnings());
     // Each wall's segments: a run of arcs of one circle (`join_arcs`) or of one curve (`joins`).

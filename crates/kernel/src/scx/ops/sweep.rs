@@ -13,11 +13,11 @@
 //!   piece skinned at its own parameter, solidcore's plain skin) / `loft_to_point`, or their
 //!   railed forms, through the sections, which scx matches; every wall names the segments it runs
 //!   over.
-//! - [`loft_regions`] with no holes is [`loft`]; [`loft_to_point_tangent`] is scx's dome.
+//! - [`loft_regions`] with no holes is [`loft`], with holes SolidCraft's own (`crate::build::loft_regions`); [`loft_to_point_tangent`] is scx's dome.
 
 mod section;
 
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::{not_yet, told};
 use scx_brep::op::Outcome as _;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -94,13 +94,8 @@ impl Roles {
     }
 }
 
-/// An scx constructor's refusal, named for the gap list.
-fn refused(what: &str, e: impl std::fmt::Display) -> BackendError {
-    unported(Gap::ScxRefuses, format!("{what}: {e}"))
-}
-
 /// scx's refusal of a loft: one of the loft's input (a rail that misses, sections it cannot
-/// pair) in the app's words, `count` sections; anything else as [`refused`].
+/// pair) in the app's words, `count` sections; anything else as [`told`] sorts it.
 fn loft_refused(what: &str, e: scx_make::MakeError, count: usize) -> BackendError {
     if let scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(r)) = &e {
         let plain = |k: crate::KernelError| match k {
@@ -113,7 +108,7 @@ fn loft_refused(what: &str, e: scx_make::MakeError, count: usize) -> BackendErro
             k => plain(k),
         };
     }
-    refused(what, e)
+    told(what, e.kind(), &e)
 }
 
 /// A sweep path as scx's exact pieces where it is all lines and arcs; `None` where a piece is
@@ -160,13 +155,13 @@ pub(crate) fn space_seg(s: &PathSpan) -> Result<scx_paths::PathSeg, BackendError
 }
 
 /// scx's refusal of a sweep: a profile it does not place (oblique to the path, or off it along a
-/// free-form path or by laws) is the oblique-profile gap; the rest are its own refusals.
+/// free-form path or by laws) is not supported yet; the rest are its own refusals.
 fn sweep_refused(what: &str, e: &scx_make::MakeError) -> BackendError {
     if let scx_make::MakeError::Refused(scx_make::Refusal::Placement { tilt, .. }) = e {
         // A tilt of the square root of 2: the profile's normal square to the path, so its plane
         // holds the path's direction.
         let along = if (tilt - std::f64::consts::SQRT_2).abs() <= 1e-9 { " (the profile lies along the path where it starts)" } else { "" };
-        return unported(Gap::ObliqueProfile, format!("{what} does not place this profile on the path{along}: {e}"));
+        return not_yet(format!("{what} of a profile that doesn't stand across its path at the start{along}: {e}"));
     }
     // A profile off the path whose plane the whole path runs in stays in that plane carried
     // along it and sweeps no volume: scx names it (scx PF5046), main's words (#29057).
@@ -187,7 +182,7 @@ fn sweep_refused(what: &str, e: &scx_make::MakeError) -> BackendError {
     if let scx_make::MakeError::Refused(scx_make::Refusal::Law(_)) = e {
         return BackendError::Invalid(format!("the sweep's guide rails or laws: {e}"));
     }
-    crate::sweeps::path_refused(e).unwrap_or_else(|| refused(what, e))
+    crate::sweeps::path_refused(e).unwrap_or_else(|| told(what, e.kind(), e))
 }
 
 /// [`sweep_refused`], a guide rail that ends short of the path's end saying how far short, in mm
@@ -239,11 +234,18 @@ fn stops_at(segs: &[scx_paths::PathSeg], end: Point3) -> Option<(f64, f64)> {
     stop.filter(|s| total > 0.0 && *s < total).map(|s| (s, total))
 }
 
+/// scx's refusal of a sweep's path.
+fn path_refused(e: scx_make::FrameError) -> BackendError {
+    let e = scx_make::MakeError::from(e);
+    told("the sweep's path", e.kind(), &e)
+}
+
 /// [`sweep_refused`] for `scx_paths::sweep_point_path`.
 fn path_sweep_refused(e: &scx_paths::PathSweepCause) -> BackendError {
+    use scx_paths::Caused as _;
     match e {
-        scx_paths::PathSweepCause::Make(m) => sweep_refused("scx_paths::sweep_point_path", m),
-        e => refused("scx_paths::sweep_point_path", format!("{e:?}")),
+        scx_paths::PathSweepCause::Make(m) => sweep_refused("the sweep", m),
+        e => told("the sweep", e.kind(), e.name()),
     }
 }
 
@@ -272,9 +274,9 @@ fn rail(points: &[solidcraft_kernel_api::Vec3]) -> Result<scx_make::Rail, Backen
             let mut knots = vec![0.0];
             knots.extend(at.iter().map(|t| t / total));
             knots.push(1.0);
-            let knots = scx_nurbs::KnotVector::new(1, knots).map_err(|e| refused("scx_nurbs::KnotVector::new (a polyline rail)", e))?;
+            let knots = scx_nurbs::KnotVector::new(1, knots).map_err(|e| told("the sweep's rail", e.kind(), &e))?;
             let curve = scx_nurbs::NurbsCurve::new(knots, points.iter().map(|p| [p.x, p.y, p.z]).collect(), None)
-                .map_err(|e| refused("scx_nurbs::NurbsCurve::new (a polyline rail)", e))?;
+                .map_err(|e| told("the sweep's rail", e.kind(), &e))?;
             Ok(scx_make::Rail::Nurbs(Arc::new(curve)))
         }
         _ => Err(BackendError::Invalid("scx: a rail needs two points at least".into())),
@@ -290,10 +292,7 @@ pub(crate) fn path_frame(options: &solidcraft_kernel_api::SweepOptions) -> Resul
             _ => return Err(BackendError::Invalid(format!("scx: a sweep takes one or two rails, not {}", options.rails.len()))),
         };
         if options.twist != 0.0 || options.scale != 1.0 || options.orientation != SweepOrientation::Perpendicular {
-            return Err(unported(
-                Gap::SweepFrames,
-                "scx_make::PathFrame holds rails or shape laws, never both: rails with a twist, an end scale or an orientation",
-            ));
+            return Err(not_yet("a sweep with rails and also a twist, an end scale or an orientation"));
         }
         let fit = match options.rail_fit {
             solidcraft_kernel_api::RailFit::Scale | solidcraft_kernel_api::RailFit::LeaningWarp => scx_make::RailFit::Scale,
@@ -378,10 +377,10 @@ pub(crate) fn sweep_joined(
         if let Some(pieces) = &exact {
             // The path read for this profile: scx smooths short bridge lines and near-tangent
             // joints only when it knows the profile's reach.
-            let route = scx_make::sweep_path(pieces, profile, res).map_err(|e| refused("scx_make::sweep_path", e))?;
+            let route = scx_make::sweep_path(pieces, profile, res).map_err(path_refused)?;
             if scx_make::has_walls(&route, &frame_kind, res) {
                 let made = scx_make::sweep_joined(profile, joins, &frame, &route, &frame_kind, cx)
-                    .map_err(|e| railed_refused("scx_make::sweep_joined", &e, &segs, &options.rails))?;
+                    .map_err(|e| railed_refused("the sweep", &e, &segs, &options.rails))?;
                 crate::scx::warned::say_all("sweep", None, &made.warnings());
                 return sweep_roles(&made.faces, &numbers).and_then(|roles| roles.held(made.body));
             }
@@ -392,7 +391,7 @@ pub(crate) fn sweep_joined(
         let mut budget = crate::scx::budget();
         let made = scx_paths::sweep_point_path_with(profile, joins, &frame, &route, &frame_kind, scx_paths::SweepFold::Allow, cx, &mut budget)
             .map_err(|e| match &e {
-                scx_paths::PathSweepCause::Make(m) => railed_refused("scx_paths::sweep_point_path", m, &segs, &options.rails),
+                scx_paths::PathSweepCause::Make(m) => railed_refused("the sweep", m, &segs, &options.rails),
                 e => path_sweep_refused(e),
             })?;
         crate::scx::warned::say_all("sweep", None, &made.warnings());
@@ -416,12 +415,12 @@ const CROSSING_STEPS: usize = 64;
 /// plane holds the start, or the path never crosses it.
 fn carried_back(plane: &Plane, region: &Region2, pieces: &[scx_make::Piece], parallel: bool) -> Result<Option<Plane>, BackendError> {
     let res = scx_num::units::Resolution::DEFAULT;
-    let path = scx_make::Path::new(pieces, res).map_err(|e| refused("scx_make::Path::new", e))?;
+    let path = scx_make::Path::new(pieces, res).map_err(path_refused)?;
     let n = normal(plane).ok_or_else(|| BackendError::Invalid("scx: the profile's plane is degenerate".into()))?;
     let o = section::world(plane, solidcraft_kernel_api::Vec2::ZERO);
     let station = |f: f64| -> Result<scx_make::Station, BackendError> {
         scx_make::frames(&path, &[scx_make::Stop::At(f)])
-            .map_err(|e| refused("scx_make::frames", format!("{e:?}")))?
+            .map_err(path_refused)?
             .into_iter()
             .next()
             .ok_or_else(|| BackendError::Failed("scx_make::frames gave no station".into()))
@@ -556,9 +555,9 @@ fn helix_on_scx(plane: &Plane, region: &Region2, helix: &solidcraft_kernel_api::
         let numbers = profile.built_numbers()?;
         let made = scx_make::screw(profile.drawn.region(), &frame, axis, &motion, cx).map_err(|e| match e {
             e @ scx_make::MakeError::Refused(scx_make::Refusal::Screw(scx_make::ScrewFault::TooFine { .. })) => {
-                refused("scx_make::screw", format!("{}: {e}", crate::SCREW_TOO_FINE))
+                told("the helical sweep", e.kind(), format!("{}: {e}", crate::SCREW_TOO_FINE))
             }
-            e => refused("scx_make::screw", e),
+            e => told("the helical sweep", e.kind(), &e),
         })?;
         crate::scx::warned::say_all("helix", None, &made.warnings());
         let mut roles = Roles::default();
@@ -611,7 +610,8 @@ fn loft_walls(roles: &mut Roles, walls: &[FaceId], sources: &[Vec<Vec<usize>>], 
 
 pub(crate) fn loft_regions(k: &ScxKernel, sections: &[(Plane, Region2)]) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     if sections.iter().any(|(_, r)| !r.holes.is_empty()) {
-        return Some(Err(unported(Gap::LoftHoles, "a loft through sections with holes")));
+        let lofted = crate::build::loft_regions(sections).map_err(BackendError::from);
+        return Some(lofted.and_then(|body| body.held.ok_or_else(|| BackendError::Failed("loft: a body with no B-rep".into()))));
     }
     let loops: Vec<(Plane, Loop2)> = sections.iter().map(|(p, r)| (*p, r.outer.clone())).collect();
     loft(k, &loops, &[], solidcraft_kernel_api::RailFit::Scale)
@@ -643,14 +643,14 @@ pub(crate) fn loft_to_point(
         let rails = loft_rails(rails, plane)?;
         let made = if rails.is_empty() {
             with_cx(|cx| scx_make::loft::loft_to_point(&[s], p3(apex), scx_make::loft::LoftEnd::Free, cx))
-                .map_err(|e| loft_refused("scx_make::loft::loft_to_point", e, 1))?
+                .map_err(|e| loft_refused("the loft", e, 1))?
         } else {
             let size = crate::loft_shape::sections_size([(plane, section.segs.as_slice())]);
             let rules = crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit);
             crate::loft_shape::along_rails(size, |tolerance, cx| {
                 scx_make::loft::loft_rails_to_point_by(core::slice::from_ref(&s), p3(apex), &rails, rail_fit(fit), tolerance, rules, cx)
             })
-            .map_err(|e| loft_refused("scx_make::loft::loft_rails_to_point", e, 1))?
+            .map_err(|e| loft_refused("the loft", e, 1))?
         };
         crate::validation::loft_warnings(&made.warnings());
         let mut roles = Roles::default();
@@ -671,8 +671,7 @@ pub(crate) fn loft_to_point_tangent(
     Some((|| {
         let s = loft_section(plane, section)?;
         with_cx(|cx| {
-            let made =
-                scx_make::loft::loft_to_point_tangent(&s, p3(apex), cx).map_err(|e| loft_refused("scx_make::loft::loft_to_point_tangent", e, 1))?;
+            let made = scx_make::loft::loft_to_point_tangent(&s, p3(apex), cx).map_err(|e| loft_refused("the dome", e, 1))?;
             crate::validation::loft_warnings(&made.warnings());
             let mut roles = Roles::default();
             roles.cap(made.faces.start, false);
@@ -704,13 +703,12 @@ pub(crate) fn loft(
         let made = if rails.is_empty() {
             // The sections carry no joins here: each matched piece skinned at its own
             // parameter, as solidcore's plain skin (`smlib_sweeps::loft`) builds it.
-            with_cx(|cx| scx_make::loft::loft_piecewise(&made_sections, cx))
-                .map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
+            with_cx(|cx| scx_make::loft::loft_piecewise(&made_sections, cx)).map_err(|e| loft_refused("the loft", e, sections.len()))?
         } else {
             crate::loft_shape::along_rails(size, |tolerance, cx| {
                 scx_make::loft::loft_rails(&made_sections, &how, &rails, rail_fit(fit), tolerance, cx)
             })
-            .map_err(|e| loft_refused("scx_make::loft::loft_rails", e, sections.len()))?
+            .map_err(|e| loft_refused("the loft", e, sections.len()))?
         };
         crate::validation::loft_warnings(&made.warnings());
         let mut roles = Roles::default();

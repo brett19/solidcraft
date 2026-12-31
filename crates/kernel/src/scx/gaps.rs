@@ -13,49 +13,30 @@ use solidcraft_kernel_api::BackendError;
 /// A missing piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gap {
-    /// A tapered extrusion whose profile lies inside or outside its span: scx takes the profile as
-    /// the section at the span's start.
-    TaperFromFoot,
     /// A round or chamfer carried on past the flat face it rolls on, along a closed loop of edges
     /// or on a body another kernel holds: scx measures the slab for one straight edge
     /// (`scx_blend::carried_faces`).
     CarriedFace,
-    /// A round with set-back corners on a body another kernel holds, or where an edge at the
-    /// corner is not rounded.
-    OpenCorners,
     /// Which face takes a chamfer's first distance where both lean alike.
     ChamferSides,
-    /// A sweep with rails and also a twist, an end scale or an orientation: scx takes either
-    /// (`scx_make::PathFrame`).
-    SweepFrames,
     /// A loft along a centerline with a spline in it: `scx_make::loft::Centerline` takes one, and
     /// this code doesn't pass it yet.
     FreeFormPath,
     /// A sweep whose profile scx does not place on the path (tilted, or away from its start).
     ObliqueProfile,
-    /// A loft through sections with holes, asked through the kernel interface: SolidCraft's own
-    /// loft builds it (`crate::build::loft_regions`).
-    LoftHoles,
     /// A cut along curves whose sheet is not made, a projected curve continued past a face that is
     /// not flat, and a loft leaving edges that run along several faces.
     CurveSheetTools,
-    /// A trim asked through the kernel interface: SolidCraft's own trim builds it
-    /// (`crate::surface_trim`).
-    TrimKeep,
     /// scx's own refusal of this input, with its message.
     ScxRefuses,
     /// Bodies of sheets, wires and lone vertices where only solids are handled.
     SheetsAndWires,
-    /// A profile that is not handled here.
-    Profiles,
     /// A sweep or loft that is not handled here.
     Sweeps,
     /// An offset or a moved face that is not handled here.
     Offsets,
     /// A question about a body that is not answered here.
     Queries,
-    /// A size the old kernel refused in its own words, which are not given yet.
-    RefusalWords,
     /// A helper scx does not have, or that is not called yet.
     Helper,
     /// A surface replaced by a skin face on a base wall: scx gives no contacts of the form's walls.
@@ -72,23 +53,16 @@ impl Gap {
     /// What is missing, in the words a person reads in the message.
     pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::TaperFromFoot => "taper off its profile",
             Self::CarriedFace => "blend past its face",
-            Self::OpenCorners => "set-back corners",
             Self::ChamferSides => "chamfer sides",
-            Self::SweepFrames => "sweep with rails and a twist",
             Self::FreeFormPath => "spline centerline",
             Self::ObliqueProfile => "profile off its path",
-            Self::LoftHoles => "loft with holes",
             Self::CurveSheetTools => "cut along curves",
-            Self::TrimKeep => "trim",
             Self::ScxRefuses => "refused by scx",
             Self::SheetsAndWires => "sheets and wires",
-            Self::Profiles => "profile",
             Self::Sweeps => "sweep or loft",
             Self::Offsets => "offset",
             Self::Queries => "measuring",
-            Self::RefusalWords => "size",
             Self::Helper => "missing helper",
             Self::FormWallContacts => "replaced surface",
             Self::StepPmi => "STEP annotations",

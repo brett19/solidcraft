@@ -7,8 +7,8 @@
 //! circle of the profile's). Each sketch point is carried to the world and back into the frame,
 //! and an arc's sense turns over where the frame's z is the profile's normal reversed.
 
-use crate::scx::gaps::{Gap, unported};
 use crate::scx::ops::profile::PlannedDrawn;
+use crate::scx::told::{not_yet, told};
 use solidcraft_math::det::DetMath as _;
 use std::f64::consts::TAU;
 
@@ -128,11 +128,11 @@ impl Into2 {
             PlanarError::Crossing { a, b } | PlanarError::Touching { a, b } if a == b => {
                 BackendError::Invalid("the profile curve crosses itself".into())
             }
-            e => unported(Gap::ScxRefuses, format!("scx_planar::Region::drawn refuses the profile: {e}")),
+            e => told("the profile", e.kind(), &e),
         })?;
         match drawn.lobes() {
             [] => Ok(PlannedDrawn { drawn, numbers }),
-            _ => Err(unported(Gap::ScxRefuses, "a profile with a circle outside its outline: scx builds the lobe only in a straight extrusion")),
+            _ => Err(not_yet("a profile with a circle outside its outline, other than in a straight extrusion")),
         }
     }
 }

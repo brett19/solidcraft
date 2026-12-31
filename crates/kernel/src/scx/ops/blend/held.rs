@@ -12,25 +12,19 @@
 //! large for its faces is [`BackendError::TooLarge`] (with scx's largest size that builds where it
 //! names one), one whose bands cross or that breaks through a wall too; a refusal of the input's
 //! geometry is [`BackendError::Refused`] in scx's words (decision 38); what scx does not build yet
-//! is [`BackendError::Unported`] naming scx's refusal and its row.
-//!
-//! Not taken (solidcore runs them, counted): the face carried on past a concave blend's flat face
-//! (`chamfer_carrying_face`, `chamfer_sides_carrying_face`) where scx refuses the plain blend, and
-//! a chamfer by two sides where the edge's faces lean alike along the chooser's direction (before
-//! the port to scx, the old kernel took its own first face, which scx's face order does not tell).
+//! is [`BackendError::Unsupported`].
 
-use solidcraft_math::det::DetMath as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use scx_blend::{BlendAsk, BlendOptions, Chamfer, InsertError, SetBack, Size, TurnChoice};
-use scx_brep::{EdgeId, FaceId, VertexId};
+use scx_blend::{BlendAsk, BlendOptions, Chamfer, InsertError, Size};
+use scx_brep::{EdgeId, FaceId};
 use scx_num::units::Length;
 use scx_surface::blend::Section;
 use solidcraft_kernel_api::{BackendError, ChamferSide, FilletTurn, FirstFace, HeldBody, Vec3};
 
 use super::{size_ok, turn_choice};
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::scx::{ScxBody, ScxKernel, made, ours, picks, with_cx};
 
 type Made = Result<Arc<dyn HeldBody>, BackendError>;
@@ -77,7 +71,7 @@ fn refusal(on: &scx_brep::Brep, what: What, e: &InsertError) -> BackendError {
         Refusal::TooLarge { why, largest } => BackendError::TooLarge { why, largest }.at(super::refusal::edge_place(on, e).located()),
         Refusal::TooSmall(why) => BackendError::Invalid(why),
         Refusal::Refused(why) => BackendError::Refused(why),
-        Refusal::Unported(why) => unported(Gap::ScxRefuses, why),
+        Refusal::Unsupported(why) => BackendError::Unsupported(why),
         Refusal::Cancelled => BackendError::Cancelled(what.word().into()),
         Refusal::Exhausted(why) => BackendError::Numerical(why),
         Refusal::Failed(why) => BackendError::Failed(why),
@@ -212,7 +206,7 @@ pub(crate) fn fillet_each(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], ra
 /// (`crate::route::chamfer_sides_carrying_face` asks SolidCraft's own chamfer for that).
 fn first_face(b: &ScxBody, edge: EdgeId, first: FirstFace) -> Result<FaceId, BackendError> {
     if first.sewn_from.is_some() {
-        return Err(unported(Gap::ChamferSides, "a chamfer's first distance along the surface an edge's face was sewn from, on a held body"));
+        return Err(not_yet("a two-sided chamfer by the surface a face was sewn from, on a body without its history"));
     }
     let way = if first.flip { -1.0 } else { 1.0 };
     let [x, y, z] = first.along.map_or([0.0, 0.0, 1.0], crate::scx::arr);
@@ -222,14 +216,8 @@ fn first_face(b: &ScxBody, edge: EdgeId, first: FirstFace) -> Result<FaceId, Bac
         scx_blend::edge_faces_along(&b.body, edge, dir, &mut budget, cx.stop)
     })
     .map_err(|e| BackendError::Failed(format!("scx: scx_blend::edge_faces_along: {e}")))?;
-    if (l1 - l0).abs() <= scx_blend::SIDES_LEAN_APART {
-        return Err(unported(
-            Gap::ChamferSides,
-            "scx adapter: the chamfer's edge has two faces that lean alike along the chooser's direction; the old kernel gave the \
-             first distance to the first face in its own order, which scx's face order does not reproduce",
-        ));
-    }
-    Ok(if l1 > l0 { f1 } else { f0 })
+    // Where both lean alike, the first, as SolidCraft's own chamfer has it.
+    Ok(if l1 > l0 + scx_blend::SIDES_LEAN_APART { f1 } else { f0 })
 }
 
 fn chamfer_by_sides(b: &ScxBody, edges: &[Vec3], d1: f64, side: ChamferSide, first: FirstFace) -> Made {
@@ -275,93 +263,17 @@ pub(crate) fn chamfer_sides(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], 
     Some(ours(body).and_then(|b| chamfer_by_sides(b, edges, d1, side, flip.into())))
 }
 
-/// The vertex of `b` nearest `at`, within solidcore's pick reach (5% of the body's size).
-fn nearest_vertex(b: &ScxBody, at: Vec3) -> Result<VertexId, BackendError> {
-    let p = crate::scx::point(crate::scx::arr(at));
-    let pts: Vec<(VertexId, scx_num::vector3d::Point3)> = b.body.vertices().map(|v| (v.id(), v.point())).collect();
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for (_, q) in &pts {
-        for (i, c) in [q.x, q.y, q.z].into_iter().enumerate() {
-            if let (Some(l), Some(h)) = (lo.get_mut(i), hi.get_mut(i)) {
-                *l = l.min(c);
-                *h = h.max(c);
-            }
-        }
-    }
-    let size = (0..3).map(|i| (hi[i] - lo[i]).det_powi(2)).sum::<f64>().sqrt();
-    let reach = if size.is_finite() { size * 0.05 + 1e-3 } else { 1e-3 };
-    pts.iter().map(|(v, q)| (q.distance(p), *v)).filter(|(d, _)| *d <= reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, v)| v).ok_or_else(|| {
-        BackendError::Invalid(format!("no corner near the setback point ({:.3}, {:.3}, {:.3})", at.x, at.y, at.z))
-            .at(crate::failure::location::Site::at([at.x, at.y, at.z]).into())
-    })
-}
-
+/// Set-back corners, by SolidCraft's own fillet on scx.
 pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Option<Made> {
     let _ = k;
-    // scx's set-back corner is not the old kernel's: on a block's corner (three 4 mm rounds, 8 mm set
-    // back) it leaves 59491.14 mm³ where solidcore leaves 59568.68. Until the corner patches
-    // agree, solidcore builds every set-back corner.
-    if SETBACK_CORNERS_AGREE {
-        setback_on_scx(body, edges, radius, setbacks)
-    } else {
-        Some(Err(unported(Gap::OpenCorners, "a set-back round: scx's corner differs from solidcore's")))
-    }
-}
-
-/// Whether scx's set-back corners match solidcore's (they do not yet; see [`fillet_setback`]).
-const SETBACK_CORNERS_AGREE: bool = false;
-
-fn setback_on_scx(body: &dyn HeldBody, edges: &[Vec3], radius: f64, setbacks: &[(Vec3, f64)]) -> Option<Made> {
-    Some((|| {
-        inputs_ok(What::Fillet, edges, &[radius])?;
-        if setbacks.is_empty() || setbacks.len() > 1000 {
-            return Err(BackendError::Invalid("fillet with corner setbacks: give 1…1000 corners".into()));
-        }
-        if setbacks.iter().any(|(p, d)| ![p.x, p.y, p.z].into_iter().all(f64::is_finite) || !size_ok(*d)) {
-            return Err(BackendError::Invalid("fillet with corner setbacks: each corner is a finite point with a positive, finite setback".into()));
-        }
-        let b = ours(body)?;
-        let (asked, _) = picked(b, edges)?;
-        let mut asked_setbacks: Vec<SetBack> = Vec::new();
-        for &(at, distance) in setbacks {
-            let v = nearest_vertex(b, at)?;
-            // Every edge at the corner is rounded: solidcore sets back no other corner.
-            let at_corner: Vec<EdgeId> = b.body.edges().filter(|e| e.ends().contains(&v)).map(|e| e.id()).collect();
-            if at_corner.is_empty() || at_corner.iter().any(|e| !asked.contains(e)) {
-                return Err(unported(
-                    Gap::OpenCorners,
-                    format!("setting back the corner at ({:.3}, {:.3}, {:.3}): not every edge meeting it is rounded", at.x, at.y, at.z),
-                )
-                .at(crate::failure::location::Site::at([at.x, at.y, at.z]).into()));
-            }
-            for e in at_corner {
-                asked_setbacks.push(SetBack { edge: e, vertex: Some(v), distance: Length::from_mm(distance) });
-            }
-        }
-        let asks = [BlendAsk { edges: asked.clone(), size: Size::Radius(Length::from_mm(radius)), section: Section::Circle }];
-        let opts = BlendOptions { setbacks: asked_setbacks, turn: TurnChoice::Mitre, ..BlendOptions::default() };
-        let (held, rounded) = blended(b, What::Fillet, &asks, &opts)?;
-        all_rounded(What::Fillet, &asked, &rounded)?;
-        Ok(held)
-    })())
-}
-
-/// Where scx refuses the plain chamfer of one edge, solidcore carries the flat face on: scx has no
-/// carried-face query, so that falls back.
-fn or_carried(made: Made, edges: &[Vec3]) -> Made {
-    match (made, edges) {
-        // A refusal of the geometry (too large, too small, or scx's reason) is the answer as it is
-        // (decision 38); only a failure, or what scx does not build, is the missing carried face.
-        (Err(e @ (BackendError::Failed(_) | BackendError::Unsupported(_) | BackendError::Unported { .. })), [_]) => Err(unported(
-            Gap::CarriedFace,
-            format!("the flat face is not carried on past a concave blend that runs off it, and the plain blend is refused: {e}"),
-        )),
-        (made, _) => made,
-    }
+    Some(ours(body).and_then(|b| {
+        let made = crate::blend::fillet_setback(&b.as_body(), edges, radius, setbacks).map_err(BackendError::from)?;
+        made.held.ok_or_else(|| BackendError::Failed("fillet: a body with no B-rep".into()))
+    }))
 }
 
 pub(crate) fn chamfer_carrying_face(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], distance: f64) -> Option<Made> {
-    chamfer(k, body, edges, distance).map(|m| or_carried(m, edges))
+    chamfer(k, body, edges, distance)
 }
 
 pub(crate) fn chamfer_sides_carrying_face(
@@ -373,7 +285,7 @@ pub(crate) fn chamfer_sides_carrying_face(
     first: FirstFace,
 ) -> Option<Made> {
     let _ = k;
-    Some(or_carried(ours(body).and_then(|b| chamfer_by_sides(b, edges, d1, side, first)), edges))
+    Some(ours(body).and_then(|b| chamfer_by_sides(b, edges, d1, side, first)))
 }
 
 pub(crate) fn chamfer(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3], distance: f64) -> Option<Made> {

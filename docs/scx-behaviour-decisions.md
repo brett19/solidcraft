@@ -2619,3 +2619,14 @@ Each entry says:
 - **Refused:** where the hollow would reach another face (named by its number) or leave the body, and an elliptical one under a wall that leans in below the face.
 - **Decided:** scx (0.10.0 builds it), 2026-12-31.
 - **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`.
+
+### 303. "Not supported yet" is said only of what the kernel doesn't do; nothing says "unported"
+- **The case:** a feature stopped with "unported (refused by scx): …" or "unported (missing helper): …". Behind these words stood four different things: something the kernel doesn't do, an input it can't take, a fault of the kernel, and something the kernel does but SolidCraft didn't ask for.
+- **Now, by the kernel's own kind of failure, never by its words:**
+  - what it doesn't do: "not supported yet: …", in plain words;
+  - what it does, but not with these values: "refused: …" with its reason, or "invalid input: …" where a value is out of range;
+  - what it should have done and didn't: a failure, which is reported like any other.
+- **Connected instead of refused,** through the kernel interface only (the application's own features took these ways already): a set-back corner, a two-sided chamfer where both faces lean alike (the edge's first face has the first distance), and a loft through sections with holes.
+- **Why:** a person can act on a refusal, wait for a missing feature, and report a fault; "unported" said none of the three.
+- **Decided:** Brett, 2026-12-31 (#42580).
+- **Tests:** kernel `scxs_kind_says_what_the_error_is`, `a_held_set_back_corner_is_the_kernels_own`, `the_timeline_error_of_a_refused_blend_has_no_row_code`.
