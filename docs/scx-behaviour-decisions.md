@@ -2583,3 +2583,14 @@ Each entry says:
 - **Across the seam (APP-244):** on the wall of a circle extruded as a surface, an offset that has to cross the seam was refused ("the offset runs off the face everywhere"). It is built now: the face's box fell short of a whole turn by a rounding.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** kernel `a_side_solidcore_saved_is_swapped_only_on_a_closed_face_against_its_surface`, `the_left_of_a_curve_is_seen_from_the_face_s_front`, `the_left_of_a_ruling_in_a_conical_bore_is_seen_from_its_front`, `an_offset_from_the_rim_of_a_hole_goes_up_its_wall`, `an_offset_runs_across_the_seam_of_a_tube`; engine `offset_curves_in_a_hole_keep_their_side_whoever_saved_them`, `an_offset_curve_saved_by_solidcore_on_a_whole_ball_or_ring_keeps_its_side`; doc `a_side_saved_before_the_mark_says_which_kernel_told_it`.
+
+### 298. Extend up to a whole body stops the extended face alone (APP-255)
+- **The case:** a surface of several faces, one edge of it extended up to a whole body. A channel 20 wide: a lip 10 long, an upright side and a floor. The lip is extended to a box whose near side is 15 past its end.
+- **On solidcore (0.78.0):** built, 2500 mm² in all, where the box is wider than the lip. Refused where it is narrower.
+- **Before, on scx (rounds 56 and 57):** refused in both cases, with an internal name in the message, because another edge of the sheet lay farther back than the extended one. The lip as a sheet of its own was built.
+- **Now:** the faces of the sheet that aren't extended don't decide. The extended face does what it does as a sheet of its own, and the others stay whole: the lip alone comes to 500 mm², the channel to 2500 mm² with its four faces, for a wide box and a narrow one.
+- **A box narrower than the lip:** its near side, carried on past the box, is what stops the extension. A slanted side is carried on in its own plane: from (25, 5) to (28, 15) the lip alone comes to 530 mm², the channel to 2530 mm². The same faces are told as grown as for the lip alone.
+- **Still refused, in the same words as for the lip alone:** a body beside the lip's way, which the extension never meets, and a narrow round post, since no face it meets, carried on, stops the whole width.
+- **Refused in plain words, though the lip alone builds:** a body that also cuts a face that isn't extended, as a box that goes down through the channel's floor. The message says to extend up to one face of the body instead (APP-267).
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** kernel `an_extension_up_to_a_body_leaves_the_other_faces_whole`, `an_extension_up_to_a_body_starts_at_the_extended_face`, `a_target_grows_for_a_face_of_a_sheet_as_for_the_face_alone`, `an_extension_up_to_an_awkward_post_is_as_of_the_face_alone`, `an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it`.
