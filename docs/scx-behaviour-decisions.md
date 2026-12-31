@@ -2502,6 +2502,24 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-30.
 - **Tests:** engine `released_format_108`, format `a_release_s_file_of_a_format_pending_here_is_told_from_this_build_s`.
 
+### 291. An older Boundary Surface is named from exact points inside it, not from its mesh (APP-232)
+
+- **Before:** a Boundary Surface saved before its face had a history (`Feature::network_face_history`) got its face's name from the proved mesh: up to nine triangles' middles had to lie on the triangles of another body's face. For one saved sheet beside a tight bend that mesh took 173 s, and opening or saving the design waited for it. Counting a body's faces made the mesh too.
+- **Now:** the question is asked of the exact bodies, with no mesh. Fixed points inside the face's trims (`Body::area_samples`, about 8 along the sheet, at most about 64 a face) are each tested on the other bodies' faces (`Body::point_lies_on_face`), within a ten-thousandth of the sheet's size, as before. At least half of the points must lie on faces of one name, and more than on any other's. Else the face is named by its place, `F<feature>:face:<number>`. A body's faces are counted on the body.
+- **What can differ:** a sheet that lies about half on another body's face may be named the other way than before; a saved pick on it is then looked for by its place. The answer is the same at every display quality and with every version of the mesher.
+- **Not changed:** a Boundary Surface made since has its name from history. Picks in the window and the list of faces still wait for the proved mesh (decision 42).
+- **Decided:** the port coordinator, 2026-12-30.
+- **Tests:** engine `an_older_boundary_surface_is_named_without_its_proved_mesh`, `a_boundary_network_on_a_box_s_top_saved_by_0_74_0_keeps_its_names`.
+
+### 292. A Stitch asked for no tolerance closes the gaps it closed on solidcore (APP-230)
+
+- **Before (the port):** without a tolerance only what lies within scx's resolution was sewn, so a lid 0.0003 mm above a box 500 x 300 x 100 stayed open. The Stitch gave a surface with a warning, and a cut in it was refused.
+- **Now:** solidcore's working tolerance: a millionth of the largest body's size and 0.000001 mm more, 0.00058 mm on that box. A tolerance typed in is used as before.
+- **Also:** a pattern or mirror of a Stitch sews its copies at the Stitch's own gap. Before, they were sewn at the resolution, even where the Stitch had a tolerance.
+- **Not changed:** other steps that sew their own pieces (Trim, Patch, Blend Between, Forms).
+- **Decided:** the port coordinator, 2026-12-30: same as SolidCraft on solidcore.
+- **Tests:** kernel `a_lid_lifted_less_than_the_stitch_s_reach_closes_without_a_tolerance`; engine `a_patterned_stitch_closes_the_gap_the_stitch_closes`.
+
 ### 293. An Edit Face on a match saved by SolidCraft on solidcore stays on its point
 - **The case:** a Surface Match rebuilds a face of a sheet, and an Edit Face then moves a point of that face's net. Where the rebuilt face opposes its target, solidcore keeps the surface and uses the face against it; scx turns the surface itself over, so the net's points run the other way along one direction.
 - **Before (this merge's first runs):** the edit was refused with "it was reversed since the edit was made" (decision 205), though nothing had changed.

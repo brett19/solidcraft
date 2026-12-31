@@ -486,6 +486,8 @@ The groups are those of section 1. The figures above don't count these rows.
 | Opening | A design saved by SolidCraft 0.78.0 opens with the notice of a newer version, and what this build can't read is kept. | C | 290 |
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
+| Names | A Boundary Surface saved before its face had a history is named from exact points inside it, with no mesh. | C | 291 |
+| Stitch | Without a tolerance, Stitch closes the small gaps it closes on solidcore; a pattern of a Stitch sews at the same gap. | C | 292 |
 | Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
 | Fasteners, Joint | A point half way up a cone counts to its wide rim, not to whichever rounding gives. | B | 294 |
 | Opening a design | A Boundary Surface saved on solidcore is compared with its rebuild at the 1e-4 mm it was fitted to. | C | 295 |

@@ -1839,10 +1839,21 @@ pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
 /// Sew for the explicit Sew command at its requested gap (main #30637): open edges and ends of
 /// different bodies within `tol` of each other are sewn, and nothing further apart
 /// (`scx_stitch::stitch_within`, the pin's stitch at a caller's tolerance; a `tol` that is not
-/// finite and above 0 sews at the resolution, as [`stitch`]). A gap wider than [`WIDEST_GAP`]
-/// is refused ([`within_widest_gap`]). The result's history is over `bodies`.
+/// finite and above 0 sews within [`stitch_reach`], as solidcore does). A gap wider than
+/// [`WIDEST_GAP`] is refused ([`within_widest_gap`]). The result's history is over `bodies`.
 pub fn stitch_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Result<Body> {
-    stitch_using(bodies, Some(tol), false)
+    stitch_using(bodies, Some(gap_asked(bodies, tol)), false)
+}
+
+/// The gap a Stitch asked for `tol` sews at: `tol` itself, or [`stitch_reach`] where none is asked for.
+fn gap_asked(bodies: &[&Body], tol: f64) -> f64 {
+    if tol.is_finite() && tol > 0.0 { tol } else { stitch_reach(bodies) }
+}
+
+/// How far apart (mm) two open edges may lie for a Stitch asked for no tolerance to sew them:
+/// solidcore's working tolerance for the largest of `bodies` (main's `stitch_reach`).
+fn stitch_reach(bodies: &[&Body]) -> f64 {
+    bodies.iter().map(|b| b.size()).fold(0.0, f64::max) * 1e-6 + 1e-6
 }
 
 /// [`stitch`] for sheets that are to face one way (main's #41608): a sheet that meets the others
@@ -1865,7 +1876,7 @@ pub fn stitch_sheets_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Resul
 /// each other, which are no solids, are kept as the sheets they are.
 pub fn stitch_as_surface(bodies: &[&Body], tol: f64, requested: bool, one_way: bool) -> Result<Body> {
     let _ = one_way;
-    holding_nothing(stitch_using(bodies, requested.then_some(tol), true)?, bodies)
+    holding_nothing(stitch_using(bodies, requested.then(|| gap_asked(bodies, tol)), true)?, bodies)
 }
 
 /// [`stitch`], the result's faces numbered by the `rank` of the body each came from (one rank a
@@ -6155,6 +6166,32 @@ mod requested_tolerance_tests {
                     if joins { [6, 12, 8] } else { [6, 16, 12] },
                     "gap {gap}, tolerance {tolerance}"
                 );
+            }
+        }
+    }
+
+    /// Asked for no tolerance, a Stitch closes what solidcore closes: gaps up to a millionth of the
+    /// largest body's size and 1e-6 mm more. A box 400 x 300 x 1200 is 1300 across, so its lid,
+    /// lifted by 0.0003 or 0.0012 mm, is sewn into a solid that reaches up to the lid, and one
+    /// lifted by 0.0014 mm stays open, until a tolerance spans the gap.
+    #[test]
+    fn a_lid_lifted_less_than_the_stitch_s_reach_closes_without_a_tolerance() {
+        let (x, y, z) = (400.0, 300.0, 1200.0);
+        let cube = box_solid(Vec3::ZERO, Vec3::new(x, y, z)).unwrap();
+        let wall = [(0.5, 0.5, 0.0), (0.5, 0.0, 0.5), (0.5, 1.0, 0.5), (0.0, 0.5, 0.5), (1.0, 0.5, 0.5)];
+        let wall = copy_faces(&cube, &wall.map(|(a, b, c)| Vec3::new(a * x, b * y, c * z))).unwrap();
+        let level = copy_faces(&cube, &[Vec3::new(0.5 * x, 0.5 * y, z)]).unwrap();
+        for (gap, tolerance, closes) in [(0.0003, 0.0, true), (0.0012, 0.0, true), (0.0014, 0.0, false), (0.0014, 0.002, true)] {
+            let lid = crate::transform(&level, Vec3::new(0.0, 0.0, gap), Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), 0.0).unwrap();
+            let sewn = stitch_at_requested_tolerance(&[&wall, &lid], tolerance).unwrap();
+            assert_eq!(!sewn.is_surface(), closes, "gap {gap}, tolerance {tolerance}");
+            // Kept a surface, it is sewn at the same gap: the box's 12 edges, or the lid's 4 beside the walls' 12.
+            let sheet = stitch_as_surface(&[&wall, &lid], tolerance, true, false).unwrap();
+            assert!(sheet.is_surface(), "gap {gap}, tolerance {tolerance}");
+            assert_eq!(sheet.edge_count(), if closes { 12 } else { 16 }, "gap {gap}, tolerance {tolerance}");
+            if closes {
+                let volume = measure(&sewn).unwrap().volume;
+                assert!((volume - x * y * (z + gap)).abs() <= x * y * gap, "gap {gap}: {volume}");
             }
         }
     }

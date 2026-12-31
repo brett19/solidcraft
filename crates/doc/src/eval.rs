@@ -39516,9 +39516,10 @@ fn replay_planned(
                 // face one way across a seam where the Stitch's own do.
                 let made =
                     surface::stitched(&names, &refs, stays_surface.then_some(&surfaces), tol, |bodies| match (*stays_surface, *faces_one_way) {
-                        (true, one_way) => kernel::stitch_as_surface(bodies, tol, false, one_way),
-                        (false, true) => kernel::stitch_sheets(bodies, tol),
-                        (false, false) => kernel::stitch(bodies, tol),
+                        // (at the Stitch's own gap: `stitch` closes none)
+                        (true, one_way) => kernel::stitch_as_surface(bodies, tol, true, one_way),
+                        (false, true) => kernel::stitch_sheets_at_requested_tolerance(bodies, tol),
+                        (false, false) => kernel::stitch_at_requested_tolerance(bodies, tol),
                     })?;
                 let onto = mb.traced();
                 let operands: Vec<&Traced> = std::iter::once(&onto).chain(&copies).collect();

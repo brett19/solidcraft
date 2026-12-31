@@ -8396,6 +8396,26 @@ mod tests {
         }
     }
 
+    /// A pattern of a Stitch sews its copies at the Stitch's own gap (decision 292): A (x 0 to 10) and
+    /// B (x 10.003 to 20) are sewn across 0.003 mm by a tolerance of 0.01, one sheet of two faces and
+    /// 7 edges, and the copy of B, 10 further along, stands 0.003 mm off that sheet's end: three
+    /// faces in a row, their two shared sides one edge each, 10 edges.
+    #[test]
+    fn a_patterned_stitch_closes_the_gap_the_stitch_closes() {
+        let mut s = Session::default();
+        sheet(&mut s, "XY", "A", [0.0, 0.0], [10.0, 10.0]);
+        sheet(&mut s, "XY", "B", [10.003, 0.0], [20.0, 10.0]);
+        run(&mut s, "surface.stitch", json!({"bodies": ["A", "B"], "name": "Sew", "tolerance": "0.01", "allow_open": true}));
+        let counts = |s: &Session| {
+            let st = s.world_state().unwrap();
+            let body = &st.body("A").unwrap().body;
+            (st.bodies.len(), body.face_count(), body.edge_count())
+        };
+        assert_eq!(counts(&s), (1, 2, 7));
+        run(&mut s, "solid.pattern.rectangular", json!({"features": ["Sew"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 10}));
+        assert_eq!(counts(&s), (1, 3, 10));
+    }
+
     /// Two 10 × 10 sheets side by side, A in the root (x 0…10) and B in a part moved 7 mm along
     /// x: B is drawn at x 3…13 so that it is shown at x 10…20, beside A. They are sewn where they
     /// are shown, along their shared side: one sheet of two faces and 7 edges, 200 in area, as
