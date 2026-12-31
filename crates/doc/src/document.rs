@@ -9304,6 +9304,12 @@ pub struct Document {
     /// ignored by equality.
     #[serde(skip)]
     pub midsurface_facing_unsaid: bool,
+    /// The Chamfers that the file this came from has without their first sides, though they can have
+    /// some ([`crate::first_sides`]): the open takes those from the saved model. It asks here, as the
+    /// step gets the sides it is built with as soon as the design is open. Never saved; ignored by
+    /// equality.
+    #[serde(skip)]
+    pub first_sides_unsaid: std::collections::BTreeSet<u64>,
     /// Per feature, the regions it picks by their place in a sketch's list which an older version
     /// may have had at another place: several regions of the sketch are of one size, and the last
     /// digits of their areas, which decided, came from the system it ran on (behaviour decision
@@ -10204,6 +10210,7 @@ impl Document {
             upgrade_evaluation: Default::default(),
             weld_touches: Default::default(),
             midsurface_facing_unsaid: false,
+            first_sides_unsaid: Default::default(),
             regions_to_check: Default::default(),
             copied_bodies: Default::default(),
             render: Default::default(),
@@ -10743,6 +10750,7 @@ impl Document {
             weld_touches: _,
             // what the file it came from left unsaid, not part of the design
             midsurface_facing_unsaid: _,
+            first_sides_unsaid: _,
             regions_to_check: _,
             // read from the evaluation, never an edit
             copied_bodies: _,

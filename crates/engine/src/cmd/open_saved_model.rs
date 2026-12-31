@@ -162,9 +162,9 @@ fn difference_within(saved: &ModelBody, rebuilt: Option<&ModelBody>, fit: Option
     };
     match found {
         // The comparison takes no notice of the side a sheet faces: that is asked for itself.
-        SolidMatch::Same(_) => super::open_saved_facing::facing_difference(saved, rebuilt)
+        SolidMatch::Same(_) => super::open_saved_facing::facing_difference_within(saved, rebuilt, fit.unwrap_or(0.0))
             .map(Differs::Changed)
-            .or_else(|| super::open_saved_facing::facing_unavailable(saved, rebuilt).map(Differs::Unverified))
+            .or_else(|| super::open_saved_facing::facing_unavailable(saved, rebuilt, fit.unwrap_or(0.0)).map(Differs::Unverified))
             .or_else(|| inconsistent(saved, rebuilt, fit).map(Differs::Unverified)),
         SolidMatch::Differs(found) => {
             // A flat side drawn with a spline came back following a narrow bump in it (#36318).

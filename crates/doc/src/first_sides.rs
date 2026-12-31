@@ -25,6 +25,19 @@ pub fn has_sides(kind: &FeatureKind) -> bool {
     matches!(kind, FeatureKind::Chamfer { distance2, angle, .. } if distance2.is_some() || angle.is_some())
 }
 
+/// Whether the file of `doc` says nothing of the first sides of its Chamfer `f`, or nothing is known of
+/// them yet: those it has now are the ones the rule gave it as the design opened.
+#[must_use]
+pub fn unsaid(doc: &Document, f: &Feature) -> bool {
+    has_sides(&f.kind) && (f.first_sides.is_empty() || doc.first_sides_unsaid.contains(&f.id))
+}
+
+/// The Chamfers of `doc`, as read from its file, that don't say their first sides
+/// ([`Document::first_sides_unsaid`]).
+pub(crate) fn left_unsaid(doc: &Document) -> std::collections::BTreeSet<u64> {
+    doc.features.iter().filter(|f| has_sides(&f.kind) && f.first_sides.is_empty()).map(|f| f.id).collect()
+}
+
 /// Held while Chamfer `f` is built on `mb`: its first distance goes to the faces `f` keeps. `None` where
 /// it keeps none.
 pub(crate) fn scope(f: &Feature, mb: &ModelBody) -> Option<kernel::FirstSidesScope> {
@@ -47,8 +60,9 @@ pub(crate) fn scope(f: &Feature, mb: &ModelBody) -> Option<kernel::FirstSidesSco
 }
 
 /// The first sides of Chamfer `f` on its bodies in `before`, the model just before it: those it keeps, and
-/// for an edge it keeps none for what `rule` says. `points` are the edges it blended, by body.
-fn sides(f: &Feature, before: &ModelState, points: &[(usize, Vec<Vec3>)], rule: kernel::TieRule) -> Vec<FirstSide> {
+/// for an edge it keeps none for what `rule` says. `points` are the edges it blended, by body. Each with
+/// the name of the edge's other face.
+fn sides(f: &Feature, before: &ModelState, points: &[(usize, Vec<Vec3>)], rule: kernel::TieRule) -> Vec<(FirstSide, String)> {
     let mut found = Vec::new();
     for (ti, points) in points {
         let Some(mb) = before.bodies.get(*ti).filter(|mb| !mb.body.is_mesh()) else { continue };
@@ -60,8 +74,11 @@ fn sides(f: &Feature, before: &ModelState, points: &[(usize, Vec<Vec3>)], rule: 
             continue;
         }
         let (edges, faces) = (naming::edge_names(mb), naming::face_names(mb));
-        let named = |t: &kernel::TiedEdge| Some(FirstSide { edge: edges.get(t.edge)?.clone(), face: faces.get(t.faces[0])?.clone() });
-        found.extend(tied.iter().filter_map(named).filter(|s| !s.edge.is_empty() && !s.face.is_empty()));
+        let named = |t: &kernel::TiedEdge| {
+            let [first, second] = t.faces;
+            Some((FirstSide { edge: edges.get(t.edge)?.clone(), face: faces.get(first)?.clone() }, faces.get(second)?.clone()))
+        };
+        found.extend(tied.iter().filter_map(named).filter(|(s, _)| !s.edge.is_empty() && !s.face.is_empty()));
     }
     found
 }
@@ -74,6 +91,7 @@ pub fn first_sides_in_use(doc: &Document, before: &ModelState, after: &ModelStat
         return None;
     }
     let found = sides(f, before, &crate::eval::blended_points(doc, before, Some(after), f)?, kernel::TieRule::AsItRuns);
+    let found: Vec<FirstSide> = found.into_iter().map(|(side, _)| side).collect();
     let keeps = |s: &FirstSide| f.first_sides.iter().any(|k| k.edge == s.edge);
     if found.iter().all(keeps) {
         return None;
@@ -100,21 +118,20 @@ pub fn other_first_sides(doc: &Document, before: &ModelState, f: &Feature) -> Ve
     if now.is_empty() {
         return Vec::new();
     }
-    let other = |side: &FirstSide| {
-        let face = crate::name_lookup::split_top_level_bars(&side.edge).into_iter().find(|n| *n != side.face)?;
-        Some(FirstSide { face: face.to_owned(), ..side.clone() })
-    };
-    let mut found = vec![sides(&bare, before, &points, kernel::TieRule::Upward)];
+    let firsts = |sides: Vec<(FirstSide, String)>| -> Vec<FirstSide> { sides.into_iter().map(|(side, _)| side).collect() };
+    let mut found = vec![firsts(sides(&bare, before, &points, kernel::TieRule::Upward))];
     let turned = |only: Option<usize>| -> Vec<FirstSide> {
-        let turn =
-            |(i, side): (usize, &FirstSide)| if only.is_none_or(|k| k == i) { other(side).unwrap_or_else(|| side.clone()) } else { side.clone() };
+        let turn = |(i, (side, other)): (usize, &(FirstSide, String))| {
+            // (an edge's name may number it among those between its two faces: that is no part of a face's)
+            if only.is_none_or(|k| k == i) && !other.is_empty() { FirstSide { face: other.clone(), ..side.clone() } } else { side.clone() }
+        };
         now.iter().enumerate().map(turn).collect()
     };
     if now.len() > 1 {
         found.extend((0..now.len().min(TURNED_ALONE)).map(|k| turned(Some(k))));
     }
     found.push(turned(None));
-    let mut told: Vec<Vec<FirstSide>> = vec![now.clone()];
+    let mut told: Vec<Vec<FirstSide>> = vec![firsts(now)];
     for sides in found {
         if !told.contains(&sides) {
             told.push(sides);

@@ -13,10 +13,10 @@ use solidcraft_doc::{Document, ModelState, SavedModel, first_sides};
 use super::open_saved_model::difference;
 use crate::Session;
 
-/// In the design `s` just opened and rebuilt (`design` as it was read), give each Chamfer that doesn't
-/// say its first sides those of the model `saved` with it, and rebuild. Returns the Chamfers changed.
+/// In the design `s` just opened and rebuilt, give each Chamfer whose file doesn't say its first sides
+/// ([`first_sides::unsaid`] in `design`, as it opened) those of the model `saved` with it, and rebuild. Returns the Chamfers changed.
 pub(super) fn keep_first_sides(s: &mut Session, saved: &SavedModel, design: &Document) -> Vec<u64> {
-    let bare = |id: &u64| design.feature(*id).is_some_and(|f| !f.suppressed && first_sides::has_sides(&f.kind) && f.first_sides.is_empty());
+    let bare = |id: &u64| design.feature(*id).is_some_and(|f| !f.suppressed && first_sides::unsaid(design, f));
     let chamfers: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(bare).collect();
     if chamfers.is_empty() {
         return Vec::new();

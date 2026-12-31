@@ -1360,7 +1360,7 @@ impl SavedModel {
                 // One whose step doesn't say its side either: only an evaluation tells the one built.
                 let side_unsaid = feature.is_some_and(|f| matches!(crate::network_side_of(&f.kind), Some(None)));
                 // So is the rule for a Chamfer that doesn't say its first sides (behaviour decision 288).
-                let sided_otherwise = feature.is_some_and(|f| crate::first_sides::has_sides(&f.kind) && f.first_sides.is_empty());
+                let sided_otherwise = feature.is_some_and(|f| crate::first_sides::unsaid(doc, f));
                 faced_otherwise || side_unsaid || sided_otherwise || saved_results(r, feature.and_then(|f| required_family(&f.kind, &vals))).is_none()
             })
             .unwrap_or(features.len());

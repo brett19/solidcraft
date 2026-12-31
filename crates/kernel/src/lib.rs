@@ -1315,6 +1315,7 @@ pub use surfaces::revolve_sheet;
 pub use surfaces::revolve_sheet_legacy_sides;
 pub use surfaces::revolve_sheet_whole_curves;
 pub use surfaces::sheet_facings;
+pub use surfaces::sheet_facings_within;
 pub use surfaces::space_loft_section_closed;
 pub use surfaces::space_loft_section_meets;
 pub use surfaces::stitch;
