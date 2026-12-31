@@ -492,6 +492,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
 | Fasteners, Joint | A point half way up a cone counts to its wide rim, not to whichever rounding gives. | B | 294 |
 | Opening a design | A Boundary Surface saved on solidcore is compared with its rebuild at the 1e-4 mm it was fitted to. | C | 295 |
+| Opening a design | The rebuild of a design another version saved has a row with a Cancel. Stopped, the design can be saved at once and keeps the shapes it was saved with. | C | 301 |
 | Loft | A loft is held to its guide rails within 0.01 mm where scx can build it so, and says how far it is off where not. | C | 296 |
 | Offset Curve | A saved side is seen from the face's front, as on solidcore, also in a hole; an offset runs across a tube's seam. | C | 297 |
 | Extend | Extend up to a whole body stops the extended face alone: the sheet's other faces stay whole, and a body narrower than the edge stops it with its side carried on. | C | 298 |

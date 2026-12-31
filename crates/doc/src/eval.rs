@@ -289,7 +289,7 @@ fn name_grazing_cut_face<'a>(error: kernel::KernelError, _inputs: impl IntoItera
 /// more spans than it takes. How many turns that is depends on the coil's size, so the kernel's
 /// own text cannot say, and the documented limit is not what stopped it.
 fn coil_sweep_error(error: kernel::KernelError, turns: f64) -> DocError {
-    if error.to_string().contains("too many turns for the tolerance") {
+    if error.to_string().contains(kernel::SCREW_TOO_FINE) {
         return DocError::Invalid(format!(
             "a coil of {turns} revolutions is more than the sweep can build at this size (it needs more spans than a screw sweep takes); a coil makes at most {} revolutions, and fewer at some sizes: give fewer revolutions",
             kernel::MAX_HELIX_TURNS
@@ -46773,7 +46773,7 @@ fn eval_feature_kind(
             }
             let (result, achieved, removed_degenerate) = kernel::reduce_mesh_with_cleanup(&source.body, target).map_err(|error| match error {
                 // The kernel says only that there is a bad edge: say how many, and where to look (#36617).
-                kernel::KernelError::Invalid(why) if why.contains("more than two triangles use it") || why.contains("runs a shared edge") => {
+                kernel::KernelError::Invalid(why) if why.contains(kernel::BAD_EDGE) => {
                     match solidcraft_feature_mesh_fit::bad_edges::bad_edges(positions, triangles) {
                         Some(bad) => {
                             let (bad, at) = bad.said();

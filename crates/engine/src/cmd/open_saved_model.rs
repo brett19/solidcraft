@@ -2763,6 +2763,21 @@ pub struct Recheck {
     /// The rebuild until it starts ([`Session::begin_recheck`]): the window starts it once it
     /// is idle, so it never competes with what the user does first.
     waiting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The person stopped it ([`Session::stop_recheck`]): nothing waits for it or takes it, and
+    /// the design shows what it was opened with until it is started again.
+    stopped: std::sync::atomic::AtomicBool,
+    /// Where a save left the shapes the design was opened with ([`LeftOut`]).
+    left_out: Mutex<LeftOut>,
+}
+
+/// What saves of a design whose rebuild was stopped did with the shapes it was opened with, once its
+/// steps were changed: they are in no file but `holder`, which no save may replace then.
+#[derive(Clone, Default)]
+struct LeftOut {
+    /// The file that has them, and what they name the design in it by.
+    holder: Option<(std::path::PathBuf, String)>,
+    /// A save said so.
+    said: bool,
 }
 
 /// The display meshes and plans of a rebuild's bodies. Its bodies are new ones, with none made,
@@ -2925,6 +2940,52 @@ fn settle_step_doc(
     settled.name.clone_from(&step.name);
     Some(Arc::new(settled))
 }
+
+/// The file a save to `path` replaces, behind any link.
+fn write_target(path: &str) -> Option<std::path::PathBuf> {
+    solidcraft_io::safe_write::atomic_write_path(std::path::Path::new(path)).ok()
+}
+
+/// The model in the design file at `path`, as it is.
+fn model_of(path: &std::path::Path) -> Option<solidcraft_doc::newer_model::NewerModel> {
+    solidcraft_io::saved_model_as_it_is(&solidcraft_io::read_container_bytes(&path.to_string_lossy())?)
+}
+
+/// What a save of a design whose rebuild was stopped says when the shapes the design was opened with
+/// are not in the file: `holder` is the file that still has them, and whether that is the written
+/// file's previous version.
+fn shapes_not_kept(before: &SavedAsItIs, holder: Option<(&std::path::Path, bool)>) -> String {
+    let why = match before {
+        SavedAsItIs::Changed(..) => "its rebuild was stopped and the design was changed since",
+        _ => "its rebuild was stopped and they could not be copied",
+    };
+    let holder = match holder {
+        Some((path, true)) => {
+            format!(
+                " The previous file, `{}`, still has them and keeps them until the design is closed; copy it if you want to keep them.",
+                path.display()
+            )
+        }
+        Some((path, false)) => format!(" `{}` still has them.", path.display()),
+        None => String::new(),
+    };
+    format!(
+        "The shapes this design was opened with are not in the saved file, because {why}. The next open rebuilds the design from its steps, and it may look different.{holder}"
+    )
+}
+
+/// What the file of a design whose rebuild was stopped has for a save ([`Session::saved_as_it_is`]).
+pub(super) enum SavedAsItIs {
+    /// No model, or none that can be read.
+    None,
+    /// The design builds something else by now: the file that has the model, and what that names the
+    /// design by.
+    Changed(std::path::PathBuf, String),
+    Stands(solidcraft_doc::newer_model::NewerModel),
+}
+
+/// How often work waiting for a rebuild looks whether it was cancelled ([`Recheck::rebuilt`]).
+const WAIT_LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl Drop for Recheck {
     /// A rebuild nobody takes any more stops at its next feature.
@@ -3143,6 +3204,8 @@ impl Recheck {
             told: Vec::new(),
             id_floor,
             waiting: Mutex::new(Some(waiting)),
+            stopped: std::sync::atomic::AtomicBool::new(false),
+            left_out: Mutex::default(),
         }))
     }
 
@@ -3169,16 +3232,44 @@ impl Recheck {
         self.waiting.lock().map(|w| w.is_none()).unwrap_or(true)
     }
 
+    fn left_out(&self) -> LeftOut {
+        self.left_out.lock().map(|note| note.clone()).unwrap_or_default()
+    }
+
+    /// Know what `last`, the rebuild this one was started in the place of, knew of the file's shapes.
+    fn take_note(&self, last: &Recheck) {
+        if let Ok(mut note) = self.left_out.lock() {
+            *note = last.left_out();
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The design as it was opened, which the model in its file belongs to.
+    fn opened(&self) -> &Arc<Document> {
+        self.early.as_ref().map_or(&self.doc, |early| &early.opened)
+    }
+
     /// The rebuild: `None` while it runs or its display is made (with `wait`, waiting for the
-    /// rebuild alone to end first), `Some(None)` when it was cut short.
+    /// rebuild alone to end first), `Some(None)` when it was cut short. Waiting ends, with `None`,
+    /// when the work that waits is cancelled (a save's Cancel): the rebuild itself goes on. `None`
+    /// too for one the person stopped.
     fn rebuilt(&self, wait: bool) -> Option<Option<Rebuilt>> {
         if !wait && !self.display.ended() {
             return None;
         }
         let (slot, ended) = &*self.done;
         let mut done = slot.lock().ok()?;
-        while wait && done.is_none() {
-            done = ended.wait(done).ok()?;
+        while wait && done.is_none() && !self.stopped() {
+            if solidcraft_doc::progress::cancelled() || solidcraft_kernel::watch::cancelled() {
+                return None;
+            }
+            done = ended.wait_timeout(done, WAIT_LOOKS_EVERY).ok()?.0;
+        }
+        if self.stopped() {
+            return None;
         }
         done.as_ref().map(Clone::clone)
     }
@@ -3197,6 +3288,119 @@ impl Session {
         if let Some(recheck) = &self.recheck {
             recheck.begin();
         }
+    }
+
+    /// Tests: the rebuild that waits for the window will start and never end.
+    #[doc(hidden)]
+    pub fn hold_recheck_for_tests(&self) {
+        if let Some(mut waiting) = self.recheck.as_ref().and_then(|r| r.waiting.lock().ok()) {
+            *waiting = Some(Box::new(|| {}));
+        }
+    }
+
+    /// How far the rebuild beside the window is, while it runs.
+    pub fn recheck_progress(&self) -> Option<&Arc<solidcraft_doc::progress::Progress>> {
+        self.recheck.as_ref().filter(|r| r.begun() && !r.stopped()).map(|r| &r.progress)
+    }
+
+    /// Whether the person stopped the rebuild beside the window ([`Session::stop_recheck`]).
+    pub fn recheck_stopped(&self) -> bool {
+        self.recheck.as_ref().is_some_and(|r| r.stopped())
+    }
+
+    /// Stop the rebuild beside the window: the design shows on what it was opened with, and a save
+    /// no longer waits. Nothing of it is taken, and [`Session::rechecking`] still holds, so the
+    /// shown model never passes for this build's. `false` when none runs, or it is done and only
+    /// waits to be taken.
+    pub fn stop_recheck(&self) -> bool {
+        let Some(recheck) = self.recheck.as_ref().filter(|r| r.begun() && !r.stopped()) else { return false };
+        if recheck.done.0.lock().is_ok_and(|done| matches!(&*done, Some(Some(_)))) {
+            return false;
+        }
+        // First, so that whoever waits for it doesn't take it for one cut short.
+        recheck.stopped.store(true, std::sync::atomic::Ordering::Release);
+        recheck.progress.cancel();
+        recheck.done.1.notify_all();
+        true
+    }
+
+    /// Start the rebuild the person stopped again, from its beginning. `false` when none was stopped.
+    pub fn resume_recheck(&mut self) -> bool {
+        let Some(stopped) = self.recheck.take_if(|r| r.stopped()) else { return false };
+        // As one still running when the design is edited: of the design as it was opened, compared with
+        // its saved model, and then of the edited one ([`Session::settle_recheck`]). With no saved
+        // model to compare with, of the design as it is now.
+        let doc = if stopped.saved.is_some() { stopped.doc.clone() } else { self.doc.clone() };
+        let steps = self.unsettled_steps();
+        let id_floor = self.issued_ids.max(self.doc.next_id);
+        let (saved, names, early) = (stopped.saved.clone(), stopped.names.clone(), stopped.early.clone());
+        let again = Recheck::start_after(doc, saved, names, early, steps, id_floor, self.model.state(), self.validation());
+        self.recheck = again.map(|again| again.telling(stopped.told.clone())).inspect(|again| again.take_note(&stopped));
+        self.begin_recheck();
+        true
+    }
+
+    /// Have a save of this design, whose rebuild was stopped, write the model in its file back as it
+    /// is ([`solidcraft_doc::newer_model`]), under the stamp of the build that computed it: while the
+    /// design still builds what that model shows. The design's names are settled by the caller
+    /// between the two, so that this is no change of it: `before` says what it was then.
+    pub(super) fn carry_saved_model(&mut self, before: &SavedAsItIs) {
+        if let SavedAsItIs::Stands(model) = before {
+            let opened = self.design().into_owned();
+            self.doc_mut().keep_newer_model(model, opened);
+        }
+    }
+
+    /// The model in the file of this design, whose rebuild was stopped, or in the one a save left it in
+    /// ([`LeftOut`]), and whether the design still builds what it shows.
+    pub(super) fn saved_as_it_is(&self) -> SavedAsItIs {
+        let own = || {
+            let path = self.path.as_deref()?;
+            if solidcraft_io::design_lock::changed_since(path, self.disk.as_ref()?) {
+                return None;
+            }
+            Some((write_target(path)?, model_of(std::path::Path::new(path))?))
+        };
+        let Some(recheck) = self.recheck.as_ref().filter(|r| r.stopped() && self.doc.newer_model.is_none()) else { return SavedAsItIs::None };
+        let left =
+            || recheck.left_out().holder.and_then(|(path, named)| Some((path.clone(), model_of(&path).filter(|m| m.document == Some(named))?)));
+        let Some((holder, model)) = own().or_else(left) else { return SavedAsItIs::None };
+        let mut now = (*self.doc).clone();
+        now.keep_newer_model(&model, (**recheck.opened()).clone());
+        if now.newer_model_stands() { SavedAsItIs::Stands(model) } else { SavedAsItIs::Changed(holder, model.document.unwrap_or_default()) }
+    }
+
+    /// Whether the previous version of the file at `path` is the one file that has the shapes this
+    /// design was opened with, its rebuild stopped: a save over that file keeps it as it is.
+    pub(super) fn backup_has_the_shapes(&self, path: &str) -> bool {
+        let Some(recheck) = self.recheck.as_ref().filter(|r| r.stopped()) else { return false };
+        let Some((holder, named)) = recheck.left_out().holder else { return false };
+        let backup = write_target(path).map(|target| solidcraft_io::safe_write::backup_path(&target));
+        backup.as_ref() == Some(&holder) && model_of(&holder).is_some_and(|m| m.document == Some(named))
+    }
+
+    /// After a save over `path` of this design, whose rebuild was stopped and whose file had `before`:
+    /// note where the shapes it was opened with are, `in_file` when that is the file written. Returns
+    /// what the save says of them, once, and again for a file under another name.
+    pub(super) fn shapes_saved(&self, before: &SavedAsItIs, path: &str, in_file: bool, other_file: bool) -> Option<String> {
+        let recheck = self.recheck.as_ref()?;
+        let mut note = recheck.left_out.lock().ok()?;
+        if in_file {
+            *note = LeftOut::default();
+            return None;
+        }
+        let target = write_target(path);
+        let backup = target.as_deref().map(solidcraft_io::safe_write::backup_path);
+        if let SavedAsItIs::Changed(holder, named) = before {
+            // The file that had them was replaced: its previous version has them.
+            let holder = if target.as_ref() == Some(holder) { backup.clone().unwrap_or_default() } else { holder.clone() };
+            note.holder = Some((holder, named.clone()));
+        }
+        if std::mem::replace(&mut note.said, true) && !other_file {
+            return None;
+        }
+        let holder = note.holder.as_ref().filter(|(path, named)| model_of(path).is_some_and(|m| m.document.as_ref() == Some(named)));
+        Some(shapes_not_kept(before, holder.map(|(path, _)| (path.as_path(), backup.as_ref() == Some(path)))))
     }
 
     /// Have the rebuild make what a window drawing at `quality` draws its bodies from, on its own
@@ -3345,7 +3549,7 @@ impl Session {
 
     fn take_recheck(&mut self, wait: bool) -> Vec<String> {
         let Some(recheck) = self.recheck.take() else { return Vec::new() };
-        if self.live_links.is_some() || self.active_sketch.is_some() || self.provisional {
+        if self.live_links.is_some() || self.active_sketch.is_some() || self.provisional || recheck.stopped() {
             self.recheck = Some(recheck);
             return Vec::new();
         }
@@ -3396,7 +3600,8 @@ impl Session {
             if early.is_some() {
                 let steps = self.unsettled_steps();
                 let id_floor = self.issued_ids.max(self.doc.next_id);
-                self.recheck = Recheck::start_after(self.doc.clone(), None, None, early, steps, id_floor, self.model.state(), self.validation());
+                let again = Recheck::start_after(self.doc.clone(), None, None, early, steps, id_floor, self.model.state(), self.validation());
+                self.recheck = again.inspect(|again| again.take_note(&recheck));
                 let later = if wait { self.settle_recheck(true) } else { Vec::new() };
                 return said_before(to_check, sketches, later);
             }
@@ -3407,7 +3612,9 @@ impl Session {
                     told.push((body, why));
                 }
             }
-            self.recheck = Recheck::start(self.doc.clone(), None, self.model.state(), self.validation()).map(|again| again.telling(told));
+            self.recheck = Recheck::start(self.doc.clone(), None, self.model.state(), self.validation())
+                .map(|again| again.telling(told))
+                .inspect(|again| again.take_note(&recheck));
             let later = if wait { self.settle_recheck(true) } else { Vec::new() };
             return said_before(to_check, sketches, later);
         }
@@ -3430,7 +3637,8 @@ impl Session {
                 id_floor,
                 self.model.state(),
                 self.validation(),
-            );
+            )
+            .inspect(|again| again.take_note(&recheck));
             let later = if wait { self.settle_recheck(true) } else { Vec::new() };
             return to_check.into_iter().chain(later).collect();
         }
@@ -5277,6 +5485,7 @@ mod d100_tests {
 
     use serde_json::{Value, json};
     use solidcraft_doc::{FailureCause, Model, SavedModel};
+    use std::sync::Arc;
 
     use crate::Session;
 
@@ -5506,6 +5715,203 @@ mod d100_tests {
             assert_eq!((&lugs.error, lugs.cause), (&s.model.result(ids[0]).unwrap().error, FailureCause::OwnBuild));
             names_lugs(&opened, &opened.model, ids);
         }
+    }
+
+    /// A save waits for the rebuild beside the window. Cancelled while it waits, it ends at once,
+    /// however long the rebuild still takes (here it never ends): nothing is written, and the
+    /// rebuild stays the window's.
+    #[test]
+    fn a_save_cancelled_while_it_waits_for_the_rebuild_ends_and_leaves_the_rebuild() {
+        let (s, _) = lug_refused();
+        let dir = tempfile::tempdir().unwrap();
+        let old = without_causes(&s.model.saved(&s.doc).unwrap());
+        let path = super::super::open_kept_tests::with_stale_model(dir.path(), "old.sc", &s.doc, &old);
+        let opened = open_in_window(&path);
+        // A rebuild that starts and never ends.
+        *opened.recheck.as_ref().unwrap().waiting.lock().unwrap() = Some(Box::new(|| {}));
+        let mut saving = opened.scratch();
+        let to = dir.path().join("saved.sc");
+        let progress = Arc::new(solidcraft_doc::progress::Progress::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (watched, file) = (progress.clone(), to.clone());
+        solidcraft_kernel::kernel_thread("test-save")
+            .spawn(move || {
+                let result = solidcraft_doc::progress::watch(watched, || saving.execute("file.save_as", &json!({"path": file})));
+                let _ = tx.send((result.map_err(|e| e.to_string()), saving.rechecking()));
+            })
+            .unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(500)).is_err(), "the save waits for the rebuild");
+        progress.cancel();
+        let (result, rechecking) = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the cancelled save ends");
+        let said = result.unwrap_err();
+        assert!(said.contains("cancelled"), "{said}");
+        assert!(!to.exists(), "nothing is written");
+        assert!(rechecking && opened.rechecking(), "the rebuild stays the window's");
+        assert!(!opened.recheck.as_ref().unwrap().progress.is_cancelled(), "and goes on");
+    }
+
+    /// What a file's model manifest says of who computed it, and its bodies' bytes.
+    fn model_in(path: &std::path::Path) -> Option<(Value, Vec<u8>)> {
+        use std::io::Read as _;
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut part = |name: &str| {
+            let mut data = Vec::new();
+            archive.by_name(name).ok()?.read_to_end(&mut data).unwrap();
+            Some(data)
+        };
+        let mut manifest: Value = serde_json::from_slice(&part("cache/model.json")?).unwrap();
+        // The one thing a save changes in it: the design's bytes it names.
+        manifest["document"] = Value::Null;
+        Some((manifest, part("cache/bodies.bin")?))
+    }
+
+    /// A design another build saved, opened in a window, its rebuild started, never ending, and stopped.
+    fn stopped(path: &std::path::Path) -> Session {
+        let opened = open_in_window(path);
+        assert!(!opened.stop_recheck(), "none runs yet");
+        *opened.recheck.as_ref().unwrap().waiting.lock().unwrap() = Some(Box::new(|| {}));
+        opened.begin_recheck();
+        assert!(opened.recheck_progress().is_some());
+        assert!(opened.stop_recheck());
+        assert!(opened.recheck_stopped() && opened.rechecking() && opened.recheck_progress().is_none());
+        opened
+    }
+
+    /// The rebuild beside the window stopped, and the design saved with nothing changed: the save
+    /// waits for nothing and the file has the other build's model as it was, under that build's
+    /// stamp, twice too. The next window opens it as the first one did and rebuilds it.
+    #[test]
+    fn a_design_whose_rebuild_was_stopped_is_saved_with_the_model_it_was_opened_with() {
+        let (s, ids) = lug_refused();
+        let dir = tempfile::tempdir().unwrap();
+        let old = without_causes(&s.model.saved(&s.doc).unwrap());
+        let path = super::super::open_kept_tests::with_stale_model(dir.path(), "old.sc", &s.doc, &old);
+        let before = model_in(&path).unwrap();
+        let mut opened = stopped(&path);
+        assert!(opened.settle_recheck(true).is_empty(), "nothing waits for it, nothing is taken");
+        let to = dir.path().join("saved.sc");
+        let reply = run(&mut opened, "file.save_as", json!({"path": to}));
+        assert!(!reply.to_string().contains("not in the saved file"), "{reply}");
+        assert!(model_in(&to).unwrap() == before, "the model as it was");
+        assert!(opened.doc.newer_model.is_none() && !opened.is_dirty(), "the design carries nothing after the save");
+        run(&mut opened, "file.save", json!({}));
+        assert!(model_in(&to).unwrap() == before, "again");
+        assert!(opened.recheck_stopped(), "still stopped");
+
+        let mut next = open_in_window(&to);
+        assert!(next.settle_recheck(true).is_empty());
+        as_built(&next.model, &s, ids);
+    }
+
+    /// A step changed after the rebuild was stopped: the save leaves the other build's model out, so
+    /// that no open takes it for the changed design's, and says so with the previous file. The next
+    /// open evaluates the design.
+    #[test]
+    fn a_design_changed_after_its_rebuild_was_stopped_is_saved_without_the_old_model_and_says_so() {
+        let (s, _) = lug_refused();
+        let dir = tempfile::tempdir().unwrap();
+        let old = without_causes(&s.model.saved(&s.doc).unwrap());
+        let path = super::super::open_kept_tests::with_stale_model(dir.path(), "old.sc", &s.doc, &old);
+        let first = model_in(&path).unwrap();
+        let mut opened = stopped(&path);
+        run(&mut opened, "timeline.edit", json!({"feature": "Edge", "set": {"radius": 2}}));
+        assert!(opened.recheck_stopped(), "an edit starts nothing");
+        let said = run(&mut opened, "file.save", json!({})).to_string();
+        assert!(
+            said.contains("not in the saved file")
+                && said.contains("the design was changed since")
+                && said.contains("old.sc.bak` still has them and keeps them until the design is closed"),
+            "{said}"
+        );
+        assert!(model_in(&path).is_none(), "no model");
+
+        // Saved again and again: the previous file is the last one with the shapes, and stays.
+        let backup = dir.path().join("old.sc.bak");
+        let kept = std::fs::read(&backup).unwrap();
+        assert!(model_in(&backup).unwrap() == first);
+        for radius in [2.5, 3.0] {
+            run(&mut opened, "timeline.edit", json!({"feature": "Edge", "set": {"radius": radius}}));
+            let said = run(&mut opened, "file.save", json!({})).to_string();
+            assert!(!said.contains("not in the saved file"), "said once: {said}");
+            assert!(std::fs::read(&backup).unwrap() == kept, "the previous file stays ({radius})");
+        }
+
+        let mut next = window();
+        run(&mut next, "doc.open", json!({"path": path}));
+        assert!(next.model.recomputed > 0 && !next.rechecking(), "evaluated as it is opened");
+        drop(next);
+
+        // Changed back: the shapes are taken from the previous file, and once the design's own file
+        // has them, a save replaces the previous one again.
+        run(&mut opened, "timeline.edit", json!({"feature": "Edge", "set": {"radius": 1}}));
+        run(&mut opened, "file.save", json!({}));
+        assert!(model_in(&path).unwrap() == first, "back in the file");
+        assert!(std::fs::read(&backup).unwrap() == kept);
+        run(&mut opened, "file.save", json!({}));
+        assert!(model_in(&path).unwrap() == first && model_in(&backup).unwrap() == first);
+        assert!(std::fs::read(&backup).unwrap() != kept, "replaced");
+
+        // Under another name: the file it was opened from still has them.
+        run(&mut opened, "timeline.edit", json!({"feature": "Edge", "set": {"radius": 2}}));
+        let other = dir.path().join("other.sc");
+        let said = run(&mut opened, "file.save_as", json!({"path": other})).to_string();
+        assert!(said.contains("not in the saved file") && said.contains("old.sc` still has them"), "{said}");
+        assert!(model_in(&other).is_none() && model_in(&path).unwrap() == first);
+    }
+
+    /// Autosave writes its own copy of a design whose rebuild was stopped, and neither the design's
+    /// file nor the previous one.
+    #[test]
+    fn autosave_leaves_the_files_of_a_design_whose_rebuild_was_stopped() {
+        let (s, _) = lug_refused();
+        let dir = tempfile::tempdir().unwrap();
+        let old = without_causes(&s.model.saved(&s.doc).unwrap());
+        let path = super::super::open_kept_tests::with_stale_model(dir.path(), "old.sc", &s.doc, &old);
+        let mut opened = stopped(&path);
+        for radius in [2, 3] {
+            run(&mut opened, "timeline.edit", json!({"feature": "Edge", "set": {"radius": radius}}));
+            run(&mut opened, "file.save", json!({}));
+        }
+        run(&mut opened, "timeline.edit", json!({"feature": "Edge", "set": {"radius": 4}}));
+        let files = || ["old.sc", "old.sc.bak"].map(|name| std::fs::read(dir.path().join(name)).unwrap());
+        let before = files();
+        let copies = tempfile::tempdir().unwrap();
+        let mut saver = crate::recovery::Autosaver::new(copies.path(), std::time::Duration::ZERO).unwrap();
+        assert!(saver.save(&opened).unwrap());
+        assert!(std::fs::read_dir(copies.path()).unwrap().count() > 0, "a copy is written");
+        assert!(files() == before);
+    }
+
+    /// Started again, the rebuild ends and is taken as if it had never been stopped; one stopped while
+    /// a save waits for it lets the save go on.
+    #[test]
+    fn a_stopped_rebuild_starts_again_and_one_stopped_during_a_save_lets_the_save_go_on() {
+        let (s, ids) = lug_refused();
+        let dir = tempfile::tempdir().unwrap();
+        let old = without_causes(&s.model.saved(&s.doc).unwrap());
+        let path = super::super::open_kept_tests::with_stale_model(dir.path(), "old.sc", &s.doc, &old);
+        let mut opened = stopped(&path);
+        assert!(opened.resume_recheck() && !opened.recheck_stopped());
+        assert!(!opened.resume_recheck(), "it runs");
+        assert!(opened.settle_recheck(true).is_empty());
+        assert!(!opened.rechecking());
+        as_built(&opened.model, &s, ids);
+
+        let opened = open_in_window(&path);
+        *opened.recheck.as_ref().unwrap().waiting.lock().unwrap() = Some(Box::new(|| {}));
+        let mut saving = opened.scratch();
+        let to = dir.path().join("saved.sc");
+        let file = to.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        solidcraft_kernel::kernel_thread("test-save")
+            .spawn(move || {
+                let _ = tx.send(saving.execute("file.save_as", &json!({"path": file})).map_err(|e| e.to_string()));
+            })
+            .unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(500)).is_err(), "the save waits for the rebuild");
+        assert!(opened.stop_recheck());
+        rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the save goes on").unwrap();
+        assert!(model_in(&to).unwrap() == model_in(&path).unwrap());
     }
 
     /// Features after the failure edited while the rebuild is pending. Round's radius: the edit is

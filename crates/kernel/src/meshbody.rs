@@ -149,6 +149,10 @@ fn zero_area(t: &[scx_num::vector3d::Point3; 3]) -> bool {
     on(|p| Point2 { x: p.x, y: p.y }) && on(|p| Point2 { x: p.y, y: p.z }) && on(|p| Point2 { x: p.z, y: p.x })
 }
 
+/// What [`reduce_mesh_with_cleanup`] says first of a mesh with an edge that more than two triangles
+/// use, or that two triangles run the same way: a caller can say how many and where.
+pub const BAD_EDGE: &str = "the mesh has a bad edge";
+
 /// Like [`reduce_mesh`], also returning how many exact zero-area facets were dropped.
 pub fn reduce_mesh_with_cleanup(body: &Body, target: usize) -> Result<(Body, usize, usize)> {
     use scx_num::vector3d::{Point3, Vec3 as XVec3};
@@ -168,6 +172,9 @@ pub fn reduce_mesh_with_cleanup(body: &Body, target: usize) -> Result<(Body, usi
         if normals.len() == flat.len() { normals.into_iter().zip(&flat).filter(|(_, f)| !**f).map(|(n, _)| n).collect() } else { normals };
     let normals = (!normals.is_empty()).then_some(normals.as_slice());
     let words = |e: scx_mesh::MeshError| match e {
+        e @ scx_mesh::MeshError::Refused(scx_mesh::MeshRefusal::NonManifoldEdge { .. } | scx_mesh::MeshRefusal::Winding { .. }) => {
+            KernelError::Invalid(format!("mesh reduction failed: {BAD_EDGE}: {e}"))
+        }
         e @ scx_mesh::MeshError::Refused(_) => KernelError::Invalid(format!("mesh reduction failed: {e}")),
         e @ scx_mesh::MeshError::Defect(_) => KernelError::Internal(format!("mesh reduction: {e}")),
         scx_mesh::MeshError::Stopped => KernelError::Failed("mesh reduction failed: cancelled".into()),

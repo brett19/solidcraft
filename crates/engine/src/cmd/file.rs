@@ -4164,7 +4164,27 @@ pub(super) fn measure_written(files: Option<Vec<std::path::PathBuf>>) -> Option<
     files?.into_iter().map(|file| solidcraft_io::vfs::len(&file.to_string_lossy()).ok().map(|len| (file, len))).collect()
 }
 
+/// [`write_design_bytes`]; a design whose rebuild was stopped carries the saved model only for this save.
 fn write_bytes(
+    s: &mut Session,
+    path: &str,
+    format: &str,
+    compression: solidcraft_io::DesignCompression,
+    preview: bool,
+    cache: bool,
+    sign: bool,
+    signing_key: Option<&str>,
+    expected: Option<solidcraft_io::design_lock::FileStamp>,
+) -> Result<Value> {
+    let carries = s.doc.newer_model.is_some();
+    let written = write_design_bytes(s, path, format, compression, preview, cache, sign, signing_key, expected);
+    if !carries && s.doc.newer_model.is_some() {
+        s.doc_mut().newer_model = None;
+    }
+    written
+}
+
+fn write_design_bytes(
     s: &mut Session,
     path: &str,
     format: &str,
@@ -4178,12 +4198,20 @@ fn write_bytes(
     // A design still rebuilt beside the window (it opened as another build's saved model) is
     // saved as this build computes it: its rebuild ends first.
     let mut notes: Vec<String> = s.settle_recheck(true);
+    // Cancelled while it waited: nothing is written, and the rebuild goes on beside the window.
+    if solidcraft_kernel::watch::cancelled() {
+        return Err(EngineError::Other(format!("{path}: save cancelled")));
+    }
     // No rebuild settled the names of the pieces its joins split bodies into (it was dropped): the
     // file would pass for one whose names are.
     if !s.rechecking() && super::piece_names::unsettled(&s.doc) {
         s.recheck = super::open_saved_model::Recheck::start_named(s.doc.clone(), None, s.model.state(), s.validation());
         notes.extend(s.settle_recheck(true));
     }
+    // Stopped by the person: the design is saved now, with the model its file has, unchanged and
+    // under the stamp of the build that computed it, while it still builds what that shows. The next
+    // open compares it with its rebuild again (decision 301).
+    let shown_as_saved = (cache && format == "container" && s.recheck_stopped()).then(|| s.saved_as_it_is());
     // Finalize pending document normalizations (body-name pinning and dropped sketch link names)
     // before serializing bytes and calling `mark_saved`, so the written file matches the final
     // document and post-command execution cannot dirty the session after a successful save.
@@ -4191,7 +4219,10 @@ fn write_bytes(
         s.pin_body_names();
         s.pin_dropped_link_names();
     }
-    // A rebuild still pending (a live link edit holds it): the model shown is another build's,
+    if let Some(before) = &shown_as_saved {
+        s.carry_saved_model(before);
+    }
+    // A rebuild still pending (a live link edit holds it, or it was stopped): the model shown is another build's,
     // which a save never keeps as this build's. The design is saved without it, and opening it
     // evaluates the design.
     let cache = cache && !s.rechecking();
@@ -4268,7 +4299,9 @@ fn write_bytes(
         None
     } else {
         let drawings = super::drawing_file::write_all(s, path)?;
-        match solidcraft_io::safe_write::write_design_atomic(std::path::Path::new(path), &bytes, expected.as_ref()) {
+        // The previous version is renewed, unless it alone has the shapes the design was opened with.
+        let backup = !s.backup_has_the_shapes(path);
+        match solidcraft_io::safe_write::write_expected_atomic(std::path::Path::new(path), &bytes, backup, expected.as_ref()) {
             Ok(disk) => disk,
             Err(e) => {
                 let left = drawings.put_back();
@@ -4296,7 +4329,11 @@ fn write_bytes(
     // Inspect the directory once. A save over the opening limit keeps its history for the next save.
     let mut reader = if format == "container" { DesignContainerReader::from_written_bytes(&bytes).ok() } else { None };
     let newer_model = reader.as_mut().is_some_and(DesignContainerReader::holds_newer_model);
-    if !newer_model {
+    if let Some(before) = shown_as_saved {
+        s.doc_mut().newer_model = None;
+        let in_file = reader.as_ref().is_some_and(DesignContainerReader::has_model_cache);
+        notes.extend(s.shapes_saved(&before, path, in_file, !over_itself));
+    } else if !newer_model {
         notes.extend(super::unread_saved::newer_model_not_kept(s, (over_itself && !host_save).then_some(path)));
     }
     let limit_warning = save_limit_warning(bytes.len(), reader.as_ref().is_some_and(DesignContainerReader::exceeds_expanded_open_limit));
