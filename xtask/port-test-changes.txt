@@ -202,6 +202,7 @@ crates/engine/src/cmd/sketch_project_tests.rs::project_to_surface_lands_a_fitted
 crates/engine/src/cmd/sketch_project_tests.rs::projected_curve_pieces_keep_no_joint_they_run_through_smoothly unknown a curve projected onto a sphere has no closed form, so both kernels fit it, and the fit's kind is not a...
 crates/engine/src/cmd/surface.rs::a_certified_spline_shell_saved_by_0_69_0_opens_the_same unknown main also reads from the record that an offset wall is stored by its definition; the port has no record
 crates/engine/src/cmd/surface.rs::a_fillet_that_lost_stitched_sheets_in_0_70_is_kept_as_saved_and_refused_when_rebuilt D116 one edge joins the three sheets, and the refusal says so
+crates/engine/src/cmd/surface.rs::a_g1_patch_on_a_square_rim_saved_by_0_67_0_says_it_came_out_differently unknown scx makes the lid 0.67.0 made; no area is the right one
 crates/engine/src/cmd/surface.rs::a_large_patch_saved_by_0_64_0_is_made_again_and_thickens D97 a vertex splits the trimmed edge: the same sheet, opened as rebuilt
 crates/engine/src/cmd/surface.rs::a_ruled_strip_wider_than_its_edge_bends_says_so D228 main builds the folded strips and warns; scx refuses a strip that isn't the asked width all along
 crates/engine/src/cmd/surface.rs::a_square_lofts_to_a_round_edge_the_same_however_it_is_drawn D217 the loft is through the square's own sides, so its corners are exact and nothing...
@@ -224,6 +225,7 @@ crates/engine/src/cmd/surface.rs::stitch_says_where_a_third_face_is_left_at_a_sh
 crates/engine/src/cmd/surface.rs::surface_fillet_brings_both_feet_of_an_arch_down_onto_a_split_top unknown one round comes in two faces over the split line; the area is checked, the faces not counted
 crates/engine/src/cmd/surface_analysis.rs::a_body_with_curved_sides_has_work_for_two_rays_a_point unknown a flatter block: scx draws main's with more points than the test has work for
 crates/engine/src/cmd/surface_analysis.rs::a_plate_with_a_hole_is_as_thick_at_every_angle unknown 233 is the number of points of solidcore's display mesh; every angle measures the same points
+crates/engine/src/cmd/surface_boundary_tests.rs::a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets PF9964 G2 only; the G1 surface does not fold at its full tangents, derived in a test of its own
 crates/engine/src/cmd/surface_boundary_tests.rs::a_network_of_curves_that_run_past_saved_by_0_71_0_opens_live D180 the kept body stays, one undo step from the rebuilt one
 crates/engine/src/cmd/surface_boundary_tests.rs::an_out_of_order_boundary_surface_saved_by_0_69_0_proves_its_far_end_when_rebuilt D295 its precondition asks for two tolerances apart, not for the proved one above the base, which is so for solidcore's fit alone; the saved tolerance is a full width and is read as half of it
 crates/engine/src/cmd/surface_match.rs::surface_match_says_a_rebuilt_disc_lies_over_the_plate_round_it D271 scx's stitch numbers faces in the order of the bodies given, and scx finds the crossing, so the words name that alone
@@ -257,6 +259,7 @@ crates/engine/src/tests.rs::parts_of_a_ball_scaled_unevenly_by_0_75_0_say_so_whe
 crates/engine/src/tests/ball_corner_delete_saved.rs::a_round_deleted_beside_a_round_by_0_70_0_rebuilds_closed D97 the message says the rebuild could not be verified; the rebuilt volume is as before
 crates/engine/src/tests/ball_post_rim_round_saved.rs::a_rim_round_0_71_0_built_whole_beside_a_post_rebuilds_and_follows_its_radius D144 the part's own five faces, without the seam's splits
 crates/engine/src/tests/balls_off_their_seam_saved.rs::a_ball_with_a_hole_edge_beside_its_pole_saved_by_0_71_0_comes_out_whole unknown scx cannot read the wrong saved ball and says so; the ball is rebuilt whole at once, its volume integrated from the sizes
+crates/engine/src/tests/bent_rod_saved.rs::a_loft_shell_saved_by_0_70_0_with_a_thick_wall_at_a_seam_says_it_came_out_differently unknown scx's own volumes at the two other walls: its loft holds 0.108 mm3 less than main's
 crates/engine/src/tests/blend_fit.rs::a_bar_s_round_reduced_to_fit_meets_in_a_ridge_and_one_0_69_0_reduced_keeps_its_size D39+PF3326 main reduced the new bar to 4.95, half its height; on scx 5 fits, the rounds meeting in a ridge
 crates/engine/src/tests/blend_fit.rs::a_chamfer_0_69_0_refused_under_a_post_or_across_a_slot_stays_refused_when_opened D125+D154+PF7468 both rebuild: the post on its column, the edge past the slot whole, at the derived volumes
 crates/engine/src/tests/blend_fit.rs::a_chamfer_0_74_0_made_too_wide_across_a_seam_gets_its_size D99 the ends stand the distance from the edge along each face; volumes integrated anew apart from the kernel
@@ -285,6 +288,7 @@ crates/engine/src/tests/blend_fit.rs::crease_round_too_large_for_a_narrow_round_
 crates/engine/src/tests/blend_fit.rs::crease_round_too_large_for_a_narrow_round_rolls_onto_the_side_wall D39+PF3745 0.5 was refused naming a fit between 0.38 and 0.4, as the pin refuses it (its rail leaves the strip)
 crates/engine/src/tests/blend_fit.rs::oversized_fillet_reports_the_fit_size_that_applies_cleanly D39 the two oversized fillets were the 14 x 6 x 10 bar's four uprights at 3.5 (fit 3) and the 80 x 15 x 20...
 crates/engine/src/tests/blend_fit.rs::shallow_circle_boss_round_above_its_height_is_the_edge_contact_round D39+PF4599 0.6 was refused naming 0.29 mm, as the pin refuses it
+crates/engine/src/tests/blend_fit.rs::uneven_curvature_rounds_saved_by_0_69_0_are_said_and_rebuild_even unknown the area by hand: the rounds end where the sheet ends, main's bow out past it
 crates/engine/src/tests/blend_surface_seam_saved.rs::a_blend_folded_at_an_imported_rims_seam_saved_by_0_69_0_says_it_came_out_differently unknown main shows the folded blend as rebuilt because solidcore's saved copy of it does not come back the...
 crates/engine/src/tests/blend_surface_seam_saved.rs::a_stitched_blend_between_two_outlines_is_one_solid_at_every_order D227+PF11619 the one face strayed 0.12 from the edges beside a corner, and G0 and G3 were refused
 crates/engine/src/tests/boundary_crown_saved.rs::a_dome_in_a_plate_with_its_faces_in_another_order_opens_with_no_message unknown the faces are looked for in any order

@@ -731,9 +731,14 @@ fn sheets_cut_along_a_bend(s: &mut Session) {
 ///
 /// A strength the user gave is kept, however near 1: that surface still turns back, the result
 /// says so, and Stitch refuses it.
+///
+/// Test change (PF9964): G2 only, as main has it; scx folds that surface without a word (scx #2693).
+/// With G1 the surface itself does not fold: see
+/// [`a_g1_boundary_surface_beside_a_tight_bend_keeps_its_full_tangent`].
 #[test]
 fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
-    for continuity in ["g1", "g2"] {
+    {
+        let continuity = "g2";
         let boundary = |strength: Value| {
             json!({"u": [
                 {"body": "Left", "edges": [[60, 0, 0]], "continuity": continuity},
@@ -761,6 +766,36 @@ fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
         let mid = first(&made["created_bodies"]);
         let refused = s.execute("surface.stitch", &json!({"bodies": ["Left", "Right", mid]}));
         assert!(refused.is_err(), "{continuity}: {refused:?}");
+    }
+}
+
+/// The G1 surface of [`a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets`] at its full
+/// tangents. Only its net runs backwards. At `v` across, each point is the edge's, moved along the
+/// edge's normal by `300 v (1 - v) (1 - 2v)`: at most `300 / (6 √3) = 28.87` mm, less than the 30.755
+/// mm to the centre of the bend, so no level of the surface turns back, and the levels rise with `v`.
+/// Its area is 50408.12 mm², the integral over that formula. scx's Stitch takes it, so nothing is
+/// shortened and nothing is said; a strength of 0.999999 gives the same.
+#[test]
+fn a_g1_boundary_surface_beside_a_tight_bend_keeps_its_full_tangent() {
+    for strength in [Value::Null, json!(0.999999)] {
+        let mut s = Session::default();
+        sheets_cut_along_a_bend(&mut s);
+        let made = run(
+            &mut s,
+            "surface.boundary",
+            json!({"u": [
+                {"body": "Left", "edges": [[60, 0, 0]], "continuity": "g1"},
+                {"body": "Right", "edges": [[60, 0, 300]], "continuity": "g1", "strength": strength},
+            ], "body_name": "Mid"}),
+        );
+        assert!(made["warning"].is_null(), "{strength}: {made}");
+        let (face, _) = areas(&mut s, "Mid");
+        assert!((face - 50_408.12).abs() < 0.05, "{strength}: {face}");
+        let stitched = run(&mut s, "surface.stitch", json!({"bodies": ["Left", "Right", "Mid"]}));
+        let bodies: Vec<&Value> = ["created_bodies", "changed_bodies"].iter().filter_map(|k| stitched[*k].as_array()).flatten().collect();
+        assert_eq!(bodies.len(), 1, "{strength}: one sheet: {stitched}");
+        let faces = run(&mut s, "model.faces", json!({"body": bodies[0]}));
+        assert_eq!(faces["faces"].as_array().map(Vec::len), Some(3), "{strength}: {faces}");
     }
 }
 
