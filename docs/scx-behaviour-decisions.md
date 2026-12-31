@@ -205,7 +205,8 @@ Each entry says:
   - An export with the setting off writes the bodies as built and proves nothing. That the file holds geometry not certified is always said, whatever the setting:
     - The kernel gives the warning. scx's writers count what they wrote sampled, deferred or decided on a sample (`Written` with its `Provenance`), and the export's reply says it.
     - The reply names the faces that are not proved, body by body (`Body::unchecked_faces`).
-    - The file is marked: the `not certified` lines in its header.
+    - Both are in the reply's own field `unproved`, apart from its `warnings`: the bodies with their faces, the `not certified` lines of this file, whether the file is `marked`, and the two sentences to show. It is there for every export of exact geometry: to a file, along with a save, and to another app as STEP. All faces proved, it is absent.
+    - The file is marked: the `not certified` lines in its header. The formats cadmpeg writes (Rhino, OpenUSD) have no place for the mark; the reply then says that the file can't be marked.
     - Whether the app shows the reply's two lines to the user with the setting off is the app's choice. An app may leave them out of its display; it doesn't take them out of the kernel's answer, the reply or the file.
 - **Decided:** Brett asked for fast mode wired in, 2026-12-09. The warning is always given and its display is the app's, Brett, 2026-12-30.
 - **Tracking:** commit cc848c3a58; the marking and proof, branch scx-unchecked (2026-12-12). Until then `unchecked_faces` was a stub that marked no face, so PF3341 looked like scx's.
@@ -2098,8 +2099,10 @@ Each entry says:
 | these edges | example | what happens |
 |---|---|---|
 | open rows with loose ends | the foot of a wall's last side | the face goes along, as before |
-| at least one closed loop, in one edge or several | chamfer, round, countersink, ball-shaped mouth, a pin's wall | the face stays; the step is refused and names it with its place |
+| at least one closed loop, in one edge or several | chamfer, round, countersink, ball-shaped mouth, a pin's wall under a chamfer | the face stays; the step is refused and names it with its place |
+| a closed loop, and the face is the one wall of a pin or round island whose flat end is picked | the wall of a plain pin | the wall goes along, and the reply says so |
 
+- **The pin's wall (changed 2026-12-31):** it stayed at first, as every face with a closed rim did. But it is all that is left of the pin and would end nowhere, so the pick can only mean the whole pin, as in SolidCraft 0.77.0 and 0.78.0. The rule is for the holes: a wall in front of the picked face, a blind hole's round its floor, stays, and so does a pin's where its end has a chamfer or round that isn't picked.
 - **The refusal**, for example: "the conical face at (30.5, 15, 19.5) can't be carried on to close it. Select it too if it should go." It is only given where the step works with that face picked too.
 - **New steps only:** an older design's step whose saved shape shows that the closed-in floor went along keeps doing so (decision 286).
 - **It is said now:** the reply of `face.delete` lists in `warnings` what went beyond the pick. The window showed it already.
@@ -2426,10 +2429,10 @@ Each entry says:
 - **Before (the port):** neither rule worked, as scx had no test for them, and such a step was refused.
 - **Now:** scx 0.5.0 has both tests, and the same picks work as on main: one side or the top of a box-shaped boss, the slope or a side of a ramp, a side of a pyramid without its tip, a wall or the floor of a pocket, one wall of a notch, one face of a small pyramid. Each leaves the plain plate. The pick alone is tried first, and the reply says which faces went beyond it.
 - **What goes is everything joined to the pick up to the face it stands on.** Two box-shaped bosses that share a wall are one: with the taller one's outer side picked both go, on main too, and the reply counts the faces of both. A boss or pocket larger than half the part, one across the part's edge or over a step, and one with an island, a pin or a hole in it are refused, as on main.
-- **Different from main:** decision 245 holds here too. A pin whose top alone is picked keeps its wall, because that wall has a closed rim at the pin's foot; the step is refused and names it. Main takes the whole pin.
+- **A pin or round island goes whole too** when its flat top alone is picked, as on main (decision 245 as changed 2026-12-31): plate 60 x 40 x 10 with a pin, 24000 mm³. Round 57 refused it and named the wall.
 - **Existing designs:** a step that the port refused builds when it is rebuilt, as in SolidCraft 0.78.0. One that built is not changed, as these rules come only after a refusal.
 - **Decided:** the port coordinator, 2026-12-30.
-- **Tests:** kernel `a_boss_or_pocket_that_cannot_stand_goes_whole`, `one_face_of_a_tetra_or_a_ramp_takes_the_faces_the_heal_empties`, `one_wall_of_a_notch_takes_the_other_wall_along`, `a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along`.
+- **Tests:** kernel `a_boss_or_pocket_that_cannot_stand_goes_whole`, `one_face_of_a_tetra_or_a_ramp_takes_the_faces_the_heal_empties`, `one_wall_of_a_notch_takes_the_other_wall_along`, `a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along`, `a_pins_one_wall_goes_with_its_end_and_a_holes_wall_never`.
 
 ### 283. A shape an older version could not read is the saved one again for a version that can
 - **The case:** a design saved by a newer version is opened and saved by an older one that can't read the shape of a body. The older one rebuilds the body from its steps, says so, and keeps the bytes in the file (decision 123).
@@ -2515,3 +2518,12 @@ Each entry says:
 - **Designs saved before:** a loft over 100 mm across along a bent rail can come out a few hundredths of a millimetre different at most.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** kernel `rails_up_a_loft_whose_stations_are_a_hair_off_their_planes`, `a_rail_a_little_off_a_large_loft_s_sections_still_builds`.
+
+### 295. A Boundary Surface saved on solidcore is held to the tolerance it was fitted to
+- **The case:** solidcore fits every Boundary Surface with a spline, up to 1e-4 mm from its curves. scx builds the exact surface where there is one. Through three half circles of radius 10, SolidCraft 0.69.0 and 0.78.0 lie up to 4.95e-5 mm off the half cylinder, along the picked curves too; scx lies 7e-15 mm off it.
+- **Before:** the open compared the two by the tolerance the saved body states. 0.69.0 states 2.83e-5 mm for one end of this one, less than the surface is off, so the open said that the body came out differently and kept the saved one as a base feature.
+- **Now:** such a sheet and its rebuild are the same when they lie within 1e-4 mm of each other, edges included. Nothing is said, and the rebuilt body is shown.
+- **The area check:** it follows the comparison and allows the same fit. The two areas here are 0.00115 mm² apart, and it allowed 0.00063.
+- **Only there:** the design was saved on solidcore, the body is the sheet a Boundary Surface made as a new body, and no later step changed it. A difference between two scx versions is told as before, and so is one in what a later step made of the sheet, and a sheet farther off.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** engine `a_boundary_surface_solidcore_fitted_within_its_tolerance_is_not_told_of`, `an_out_of_order_boundary_surface_saved_by_0_69_0_proves_its_far_end_when_rebuilt`.

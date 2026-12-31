@@ -475,7 +475,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Surface Match | The sheet's other faces are kept and sewn by scx; a crossing is found by scx's check. | C | 271 |
 | Patch | How far a patch runs past its loop is measured on the finished patch; scx's fill chooses the surface. | C | 273 |
 | Revolve | An arc that touches the axis inside itself builds, a whole turn too, with a face on each side of the point. | C | 281 |
-| Delete Face | A pin whose top alone is picked keeps its wall and the step is refused; main takes the whole pin. | C | 282 |
+| Delete Face | A pin or round island goes whole when its flat top alone is picked, as on main; under an unpicked chamfer or round its wall stays. | C | 245, 282 |
 | Saving | A shape an older version could not read, and kept, is the body's saved one again for a version that can, while the steps are unchanged. | C | 283 |
 | Saving, links | A body the kernel can't write is named and costs no other body its saved shape; links and copies take the bodies as STEP text. | C | 285 |
 | Delete Face | An older design's step that took the faces its pick closed in is marked as it opens and still takes them after edits. | C | 286 |
@@ -484,4 +484,5 @@ The groups are those of section 1. The figures above don't count these rows.
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
 | Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
+| Opening a design | A Boundary Surface saved on solidcore is compared with its rebuild at the 1e-4 mm it was fitted to. | C | 295 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
