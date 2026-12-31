@@ -488,4 +488,6 @@ The groups are those of section 1. The figures above don't count these rows.
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
 | Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
 | Opening a design | A Boundary Surface saved on solidcore is compared with its rebuild at the 1e-4 mm it was fitted to. | C | 295 |
+| Loft | A loft is held to its guide rails within 0.01 mm where scx can build it so, and says how far it is off where not. | C | 296 |
+| Offset Curve | A saved side is seen from the face's front, as on solidcore, also in a hole; an offset runs across a tube's seam. | C | 297 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
