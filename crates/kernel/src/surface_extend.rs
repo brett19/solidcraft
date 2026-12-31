@@ -506,6 +506,13 @@ fn continued(body: &Body, picked: &[(usize, usize)], distance: f64, mode: Extend
     Ok((out, faces))
 }
 
+/// The faces of `made` that are, or are pieces of, the faces `of` of the body its history is over.
+fn pieces_of(made: &Body, of: &[usize]) -> Result<Vec<usize>> {
+    let history = made.history().ok_or_else(|| failed("extend", "the extended faces can't be told from the others"))?;
+    let is = |o: &FaceOrigin| matches!(o, FaceOrigin::Face { operand: 0, face } if of.contains(face));
+    Ok(history.faces.iter().enumerate().filter(|(_, f)| f.origins.iter().any(is)).map(|(i, _)| i).collect())
+}
+
 /// What an extension is for ([`grown`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
@@ -591,7 +598,7 @@ fn edge_middle(body: &Body, e: usize) -> Result<Vec3> {
 }
 
 /// The faces extended past the target and trimmed back where the target meets them, keeping the
-/// pieces the faces themselves lie in. Where the extension long enough to pass the target is too
+/// pieces the faces themselves lie in; the body's other faces stay whole. Where the extension long enough to pass the target is too
 /// long to build ([`too_long`]: a curved edge's offset folds first), a shorter one is built
 /// ([`scx_surface::ruled_strip::up_to_target`] picks the lengths, as a law extension's): only a
 /// target the extension reaches before it is too long is accepted, the target cutting it all along
@@ -614,7 +621,7 @@ fn up_to(body: &Body, picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendM
                 folded = Some(why);
             }
         })?;
-        let cut = match crate::surface_trim::trim_keep_if_crossed(&long, tool, TrimKeep::Regions(&inside))? {
+        let cut = match crate::surface_trim::trim_faces_if_crossed(&long, &pieces_of(&long, &faces)?, tool, &inside)? {
             Some(cut) => cut,
             // a shortened extension the target does not cross yet: too short
             None if length < reach => return Ok(None),
@@ -740,7 +747,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
                 Ok(None)
             }
             // the whole extension passes the body by in part: the faces it meets first stop it
-            Ok(None) => met_first(body, &long, &inside, target, never_meets()).map(Some),
+            Ok(None) => met_first(body, &long, picked, &inside, target, never_meets()).map(Some),
             Err(e) => Err(e),
         }
     };
@@ -755,7 +762,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
         // Where that refuses too, the search's own answer is said.
         _ => {
             if let Some((_, long)) = longest {
-                match met_first(body, &long, &inside, target, never_meets()) {
+                match met_first(body, &long, picked, &inside, target, never_meets()) {
                     Ok(cut) => return Ok(cut),
                     Err(e) if halts(&e) => return Err(e),
                     Err(_) => {}
@@ -826,10 +833,10 @@ fn first_strip(body: &Body, edges: &BTreeSet<usize>, toward: Option<Toward>, lon
 /// `long`, an extension of `body` that passes `target` by in part (`missed`, the stop's refusal),
 /// stopped by the surfaces of the target's faces it meets first ([`stopping_faces`],
 /// [`past_the_body`]), with those faces.
-fn met_first(body: &Body, long: &Body, inside: &[Vec3], target: &Body, missed: KernelError) -> Result<(Body, Vec<usize>)> {
+fn met_first(body: &Body, long: &Body, picked: &[(usize, usize)], inside: &[Vec3], target: &Body, missed: KernelError) -> Result<(Body, Vec<usize>)> {
     let met = crate::surface_trim::faces_met_first(long, body, inside, target)?;
     let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
-    let cut = past_the_body(body, long, inside, target, &kept, &dropped)?;
+    let cut = past_the_body(body, long, picked, inside, target, &kept, &dropped)?;
     Ok((cut, kept.into_iter().map(|(f, _)| f).collect()))
 }
 
@@ -972,16 +979,18 @@ fn ends_on(cut: &Body, points: &[Vec3], tol: f64) -> Result<bool> {
 fn past_the_body(
     body: &Body,
     long: &Body,
+    picked: &[(usize, usize)],
     inside: &[Vec3],
     target: &Body,
     met: &[(usize, Vec<Vec3>)],
     dropped: &[(usize, Vec<Vec3>)],
 ) -> Result<Body> {
     let counts = crate::record::counts(&[long]);
+    let extended = pieces_of(long, &picked.iter().map(|(_, f)| *f).collect::<Vec<_>>())?;
     let mut cut = long.unchanged_step();
     for (face, _) in met {
         let tool = SplitTool::Face { body: target, face: *face };
-        cut = match crate::surface_trim::trim_keep_if_crossed(&cut, &tool, TrimKeep::Regions(inside)).map_err(KernelError::from) {
+        cut = match crate::surface_trim::trim_faces_if_crossed(&cut, &pieces_of(&cut, &extended)?, &tool, inside).map_err(KernelError::from) {
             Ok(Some(next)) => crate::record::after(next, &cut, &counts),
             // Already cut short of this face's surface by another's.
             Ok(None) => cut,
@@ -3167,6 +3176,29 @@ mod tests {
         let c = crate::extrude_sheet(&Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z }, &[chain], 0.0, 20.0).unwrap();
         assert!(rel(area(&c), 2200.0) < 1e-9, "{}", area(&c));
         c
+    }
+
+    /// The lip of the channel up to a flat wall x = 25 that hangs over the floor and touches none of
+    /// the other faces: it gains 15 × 20, and the floor under the wall and the far side stay (APP-248;
+    /// they were cut in the wall's plane and dropped, 1400 of 2500). So with the wall down through the
+    /// floor, and with a box in the wall's place, whose near side is x = 25.
+    #[test]
+    fn an_extension_up_to_a_wall_leaves_the_other_faces_whole() {
+        let line = || vec![Seg2::Line { a: Vec2::new(25.0, -2.0), b: Vec2::new(25.0, 22.0) }];
+        let over = crate::extrude_sheet(&Plane::XY, &[line()], -10.0, 10.0).unwrap();
+        let through = crate::extrude_sheet(&Plane::XY, &[line()], -30.0, 10.0).unwrap();
+        for wall in [&over, &through] {
+            let up_to = SplitTool::Face { body: wall, face: 0 };
+            for mode in [ExtendMode::Natural, ExtendMode::Tangent, ExtendMode::Curvature] {
+                let out = extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(mode, ExtendLimit::UpTo(&up_to), true)).unwrap();
+                assert!(rel(area(&out), 2500.0) < 1e-9, "{mode:?}: {}", area(&out));
+                assert_eq!(out.face_count(), 4, "{mode:?}");
+            }
+        }
+        // Narrower than the lip, so the surface of its side is what stops the extension.
+        let post = crate::box_solid(Vec3::new(25.0, 5.0, -10.0), Vec3::new(30.0, 15.0, 10.0)).unwrap();
+        let out = extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&post), true)).unwrap();
+        assert!(rel(area(&out), 2500.0) < 1e-9, "{}", area(&out));
     }
 
     /// Several picks on one edge extend it once (#41769), as one pick does: a tube of radius 5,
