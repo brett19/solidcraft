@@ -72,7 +72,8 @@ pub(crate) fn surf_from(surface: &XSurface, out: bool) -> Option<Surf> {
         }
         XSurface::Sphere(s) => Surf::Sphere { c: p3(s.frame().origin()), r: s.radius().mm(), convex: convex(s.sense()) },
         XSurface::Cone(c) => {
-            let k = c.half_angle().det_tan();
+            // Along the frame's z: a mirrored cone's own angle is counted the other way.
+            let k = c.slope_along_z();
             if !(k.is_finite() && k != 0.0) {
                 return None;
             }
