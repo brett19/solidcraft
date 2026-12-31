@@ -5100,7 +5100,7 @@ mod tests {
         // `a_large_design_with_a_patterned_combine_saved_by_0_69_0_opens`).
         let on_text: Vec<&str> =
             FOLDED.iter().flat_map(|(_, parts)| *parts).chain(PENDING).filter(|p| p.text_step.is_some()).map(|p| p.name).collect();
-        // Test change: the port has eight of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
+        // Test change: the port has nine of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
         // feature by feature; it opens such a design in `former_names::tests::a_large_design_has_its_net_edits_on_a_loft_told`.
         // `chamfer-one-plane` opens one in
         // `former_names::tests::a_large_design_has_its_chamfers_marked_by_who_saved_it`, and `draft-from-pull` in
@@ -5110,6 +5110,8 @@ mod tests {
         // test builds on scx saved, opens one in `former_names::tests::a_large_design_has_its_picks_by_place_followed`.
         // The eighth, `delete-face-closed-in`, opens one in
         // `former_names::tests::a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it`.
+        // The ninth, `offset-side-by-face-front`, opens one in
+        // `former_names::tests::a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it`.
         // They are pending here, so they come after all of main's: since 0.74.0 `pattern-combine-names` is in format 103.
         assert_eq!(
             on_text,
@@ -5121,6 +5123,7 @@ mod tests {
                 "draft-from-pull",
                 "edit-and-rebuild-loft-net",
                 "exact-piece-numbers",
+                "offset-side-by-face-front",
                 "pole-edge-numbers",
                 "tied-profile-order",
                 "tied-profiles-largest-first"
