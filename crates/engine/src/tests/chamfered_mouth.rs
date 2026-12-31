@@ -1,5 +1,6 @@
 //! What is put on the cone a Chamfer leaves at a hole's mouth: a fastener and a thread's end. The
-//! port read a cone whose sense is turned round as opening the other way.
+//! port read a cone whose sense is turned round as opening the other way, which cut the thread's
+//! end too wide.
 
 use super::*;
 
@@ -23,7 +24,7 @@ fn volume(s: &mut Session) -> f64 {
 #[test]
 fn a_fastener_picked_on_a_chamfered_mouth_sits_outside_the_plate() {
     for (family, name) in [("socket_head_cap_screw", "SHCS M6x16:1"), ("hex_nut", "Hex Nut M6:1")] {
-        for (pick, seat, out) in [([23.8, 15.0, 19.5], 20.0, 1.0), ([23.8, 15.0, 0.5], 0.0, -1.0)] {
+        for (pick, seat, out) in [([24.1, 15.0, 19.8], 20.0, 1.0), ([24.1, 15.0, 0.2], 0.0, -1.0)] {
             let mut s = Session::default();
             run(&mut s, "component.create", json!({"name": "Base", "grounded": true, "activate": true}));
             run(&mut s, "solid.box", json!({"length": 60, "width": 30, "height": 20, "body_name": "Plate"}));
@@ -62,17 +63,18 @@ fn open(file: &str) -> Session {
     opened
 }
 
-/// The screw above picked at (23.8, 15, 19.5) by round 56, which put it upside down at the cone's
-/// foot: its joint names that end of the cone, so it stays there when opened, and nothing is said.
-/// Placed again at the same point it sits on the face, pointing up.
+/// The screw above picked at (23.8, 15, 19.5) in round 56, half way up the cone, where neither rim is
+/// nearer: it went to the cone's foot, pointing down, as SolidCraft up to 0.77.0 seats one picked in
+/// the cone's lower half. Its joint names that end of the cone, so it stays there when opened, and
+/// nothing is said. Placed again by a point near the face it sits on the face, pointing up.
 #[test]
-fn a_screw_saved_upside_down_by_round_56_stays_until_it_is_placed_again() {
+fn a_screw_saved_at_the_foot_of_a_chamfer_stays_until_it_is_placed_again() {
     let mut s = open("chamfered-mouth-screw-scx-round-56.sc");
     let said = s.settle_recheck(true);
     assert!(said.is_empty(), "{said:?}");
     let (at, z) = place(&mut s, "SHCS M6x16:1");
     assert!(at.dist(Vec3::new(20.0, 15.0, 19.0)) < 1e-6 && z.dist(-Vec3::Z) < 1e-9, "{at:?} {z:?}");
-    run(&mut s, "parts.fastener", json!({"family": "socket_head_cap_screw", "size": "M6", "at": [23.8, 15, 19.5]}));
+    run(&mut s, "parts.fastener", json!({"family": "socket_head_cap_screw", "size": "M6", "at": [24.1, 15, 19.8]}));
     let (at, z) = place(&mut s, "SHCS M6x16:2");
     assert!(at.dist(Vec3::new(20.0, 15.0, 20.0)) < 1e-6 && z.dist(Vec3::Z) < 1e-9, "{at:?} {z:?}");
 }
