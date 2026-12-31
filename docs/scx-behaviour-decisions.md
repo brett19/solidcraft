@@ -2175,9 +2175,10 @@ Each entry says:
 - **Now** (scx 0.4.0, PF11450, scx's D196): on a closed surface that knows which space it encloses, a positive thickness goes outward and a negative one inward. A solid's faces sewn into a surface know it.
 - **A surface swept or revolved into itself** doesn't record an inside. There Thicken follows its faces, as on an open surface and as in SolidCraft's main, also after Reverse Normal (Brett, 2026-12-30, scx D204). So a positive thickness can go inward; the arrow on each face in the Thicken window shows the side before OK. Saved designs need no rule for it.
 - **Not yet** (scx PF11954): such a surface looks inward as made on scx, and outward in main.
-- **Reverse Normal** is refused on a closed surface taken from a solid, in every scx version so far (0.1.0, 0.3.0 and the 0.4.0 candidate were tried). Regular SolidCraft turns it. scx will allow it, with the inside kept (PF12274): a positive thickness still goes outside then (Brett, 2026-12-30, scx D207), and Reverse Normal will say so and name the negative thickness for the other side.
+- **Reverse Normal** was refused on a closed surface taken from a solid up to scx 0.7.1. Since 0.8.0 it turns the surface, as in regular SolidCraft, with the inside kept (Brett, 2026-12-30, scx D207): a new Thicken with a positive thickness still goes outside then. Reverse Normal says so and names the negative thickness for the other side.
 - **For users:** on such a surface the sign of the thickness chooses the side: negative goes inward.
-- **For later:** a surface of this kind with faces turned over also thickens to its outside. No command makes one yet, as Reverse Normal is refused.
+- **Some faces turned over:** such a surface also thickens to its outside.
+- **A Thicken saved before the rule** follows the turn, as it did when it was saved: the cube below, turned and thickened by 2, stays 784 mm³ inside it.
 - **Example:** the six faces of a 10 mm cube as one surface, thickened by 2: 1744 mm³ outside it; thickened by -2: 784 mm³ inside it.
 - **Existing designs:** a saved Thicken keeps the side it had, through edits too. A new one is saved with the new rule only where every closed surface it thickens knows its inside.
 - **Known, a design saved by SolidCraft with a swept closed tube:** its faces look outward there and inward in scx, so the wall is rebuilt on the inside, with the message that it came out differently (2 mm on a tube of radius 5 round a circle of radius 40: 18949.64 mm³ saved, 12633.09 mm³ rebuilt). So since scx 0.1.0; belongs to PF11954.

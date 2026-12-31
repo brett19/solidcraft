@@ -530,7 +530,28 @@ fn unstitch(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn reverse_normal(s: &mut Session, p: &Value) -> Result<Value> {
     let (body, faces) = picked_body_faces(s, p, "surface.reverse_normal")?;
-    add_feature(s, p, FeatureKind::ReverseNormal { body: BodyName(body), faces: faces.into_iter().map(Position).collect() })
+    // Such a surface thickens to its outside whichever way its faces look (behaviour decision 249). Said
+    // here, where the turn is made, not by the feature: a Thicken saved before that rule follows the turn.
+    let keeps_its_outside = s
+        .model
+        .state()
+        .body(&body)
+        .filter(|b| b.is_closed_sheet())
+        .map(|b| solidcraft_kernel::closed_sheet_records_its_inside(&b.body))
+        .transpose()
+        .map_err(solidcraft_doc::DocError::from)?
+        .unwrap_or(false);
+    let note = keeps_its_outside.then(|| closed_surface_turned(&body));
+    let mut reply = add_feature(s, p, FeatureKind::ReverseNormal { body: BodyName(body), faces: faces.into_iter().map(Position).collect() })?;
+    if let Some(note) = note {
+        super::features::append_reply_warning(&mut reply, &note);
+    }
+    Ok(reply)
+}
+
+/// What Reverse Normal says of a closed surface that knows its inside.
+fn closed_surface_turned(body: &str) -> String {
+    format!("{body} is closed, so Thicken still builds its wall outside for a positive thickness. For a wall inside, use a negative thickness")
 }
 
 /// `surface.inset`: a surface body trimmed back from its edges by a distance along it.
