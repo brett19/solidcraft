@@ -66,6 +66,9 @@ pub struct ScxBody {
     /// A sweep whose walls fold through themselves round a bend tighter than the profile
     /// (`scx_paths::SweepFold::Allow`): only a cut may take it, by `scx_paths::combine_folded`.
     pub(crate) folded: Option<Arc<scx_make::Made<scx_paths::PathSwept>>>,
+    /// Every crease of the body has been looked at for a place where it turns over
+    /// ([`split_crease_turns`]): the next Boolean looks only at those it makes or changes.
+    pub(crate) creases_read: bool,
 }
 
 /// A body's live face, edge and vertex ids in id order ([`ScxBody::ids`]). SolidCraft's face,
@@ -153,6 +156,7 @@ impl ScxBody {
             joins: std::sync::OnceLock::new(),
             display_holes: Arc::default(),
             folded: None,
+            creases_read: false,
         }
     }
 
@@ -165,6 +169,7 @@ impl ScxBody {
             joins: std::sync::OnceLock::new(),
             display_holes: Arc::default(),
             folded: None,
+            creases_read: false,
         }
     }
 
@@ -193,6 +198,7 @@ impl ScxBody {
             joins: self.joins.clone(),
             display_holes: Arc::clone(&self.display_holes),
             folded: self.folded.clone(),
+            creases_read: self.creases_read,
         })
     }
 }
@@ -589,19 +595,21 @@ impl HeldKernel for ScxKernel {
                 if done.body.faces().len() == 0 {
                     return Ok(None);
                 }
-                let (body, changes) = split_crease_turns(done.body, done.changes);
-                let mut made = ScxBody::hold(body);
+                let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, a.creases_read.then_some(&a.body));
+                let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
                 made.history = Some(history::of(&made, &changes, &[a, b]));
                 return Ok(Some(held(made)));
             }
-            let done = with_cx(|cx| {
+            let (done, whole) = with_cx(|cx| {
                 let (sa, sb) = squeezed_operands(&a.body, &b.body, cx).map_err(|e| failed("boolean: squeezing the operands", e))?;
+                // A squeeze takes edges away: with as many as before, `a` is as it was given.
+                let whole = sa.edges().len() == a.body.edges().len();
                 if !sheet_a && !sheet_b {
-                    return scx_boolean::boolean(&sa, &sb, op, cx).map_err(|e| boolean_failed(e, [&sa, &sb]));
+                    return scx_boolean::boolean(&sa, &sb, op, cx).map(|d| (d, whole)).map_err(|e| boolean_failed(e, [&sa, &sb]));
                 }
                 let (solid, faces) = sheet_rule(op, sheet_a, sheet_b);
                 let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };
-                scx_boolean::combine(&sa, &sb, &rule, cx).map_err(|e| boolean_failed(e, [&sa, &sb]))
+                scx_boolean::combine(&sa, &sb, &rule, cx).map(|d| (d, whole)).map_err(|e| boolean_failed(e, [&sa, &sb]))
             })?;
             // Said by `pinched_boolean`, for a result that is one solid.
             let pinched = |k: &scx_brep::op::WarningKind| matches!(k, scx_brep::op::WarningKind::Pinched { .. });
@@ -610,8 +618,8 @@ impl HeldKernel for ScxKernel {
             if done.body.faces().len() == 0 {
                 return Ok(None);
             }
-            let (body, changes) = split_crease_turns(done.body, done.changes);
-            let mut made = ScxBody::hold(body);
+            let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, (whole && a.creases_read).then_some(&a.body));
+            let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
             made.history = Some(history::of(&made, &changes, &[a, b]));
             Ok(Some(held(made)))
         })())
@@ -1036,15 +1044,26 @@ pub fn surface_kinds(body: &dyn HeldBody) -> Vec<String> {
 /// nowhere ([`scx_bodyq::cylinders_touch`]: their normals are never parallel). The cuts only add
 /// vertices on edges, which the result is whole without, so where one fails the result stands
 /// as it was. The changes are the boolean's and then the cuts', over the boolean's operands.
-fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_brep::Brep, scx_brep::Changes) {
+///
+/// `read`: the first operand, where its creases were all looked at before, so only those the
+/// boolean made or changed are ([`CreasesBefore`]). Joining many bodies one after another would otherwise
+/// look at every earlier crease again at each step. Also given back: whether every crease of the
+/// result has now been looked at.
+fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes, read: Option<&scx_brep::Brep>) -> (scx_brep::Brep, scx_brep::Changes, bool) {
     use scx_surface::Surface;
     let curved = |f: FaceId| body.face(f).map(|x| x.surface().clone()).filter(|s| !matches!(s, Surface::Plane(_)));
     let mut cuts: Vec<(scx_brep::EdgeId, Vec<f64>)> = Vec::new();
+    let mut all_read = true;
+    let before = read.map(|first| CreasesBefore::of(first, &changes));
     let (mut budget, stop) = (scx_num::budget::Budget::new(1 << 28), call_stop());
     for e in body.edges() {
         let faces: Vec<FaceId> = e.fins().map(|fin| fin.face).collect();
-        let [fa, fb] = faces.as_slice() else { continue };
-        if fa == fb {
+        let [fa, fb] = faces.as_slice() else {
+            // It may yet come to lie between two faces, as it is.
+            all_read &= matches!(e.shape(), scx_brep::EdgeShape::Collapsed);
+            continue;
+        };
+        if fa == fb || before.as_ref().is_some_and(|b| b.holds(e.id(), [*fa, *fb])) {
             continue;
         }
         let (Some(sa), Some(sb)) = (curved(*fa), curved(*fb)) else { continue };
@@ -1053,14 +1072,19 @@ fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_
         {
             continue;
         }
+        #[cfg(test)]
+        CREASES.with(|n| n.set(n.get() + 1));
         match scx_bodyq::crease_turns(&body, e.id(), crate::smooth_edges::ANGLE, &mut budget, &stop) {
             Ok(t) if !t.turns.is_empty() => cuts.push((e.id(), t.turns.iter().map(|(t, _)| *t).collect())),
             Ok(_) => {}
-            Err(err) => log::debug!("boolean: edge {:?} left whole where its crease may turn over: {err}", e.id()),
+            Err(err) => {
+                all_read = false;
+                log::debug!("boolean: edge {:?} left whole where its crease may turn over: {err}", e.id());
+            }
         }
     }
     if cuts.is_empty() {
-        return (body, changes);
+        return (body, changes, all_read);
     }
     let mut out = (body.clone(), changes.clone());
     for (edge, mut ts) in cuts {
@@ -1076,10 +1100,51 @@ fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_
                 }
                 Err(e) => {
                     log::debug!("boolean: edges left whole where their crease turns over: {e}");
-                    return (body, changes);
+                    return (body, changes, false);
                 }
             }
         }
     }
-    out
+    (out.0, out.1, all_read)
 }
+
+#[cfg(test)]
+thread_local! {
+    /// How many creases [`split_crease_turns`] has looked at on this thread.
+    static CREASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Which creases an edit left as they were. Where a crease turns over follows from its curve and
+/// its two surfaces, so one with none of them new or changed turns over nowhere it did not before.
+struct CreasesBefore<'a> {
+    first: &'a scx_brep::Brep,
+    changes: &'a scx_brep::Changes,
+    /// The edges and faces that kept their number and took others in, or were cut into pieces. The
+    /// edit need not list them as touched, and which piece keeps the number is scx's own choice.
+    edges: std::collections::BTreeSet<scx_brep::EdgeId>,
+    faces: std::collections::BTreeSet<FaceId>,
+}
+
+impl<'a> CreasesBefore<'a> {
+    fn of(first: &'a scx_brep::Brep, changes: &'a scx_brep::Changes) -> Self {
+        fn parted<I: Copy + Ord>(c: &scx_brep::EntityChanges<I>) -> std::collections::BTreeSet<I> {
+            c.merged.iter().map(|m| m.survivor).chain(c.split.iter().flat_map(|s| s.pieces.iter().copied())).collect()
+        }
+        Self { first, changes, edges: parted(&changes.edges), faces: parted(&changes.faces) }
+    }
+
+    /// Whether `edge`, between `faces`, is the crease it was before the edit: it lay between the
+    /// same two then, and none of the three is new or changed.
+    fn holds(&self, edge: scx_brep::EdgeId, faces: [FaceId; 2]) -> bool {
+        let (e, f) = (&self.changes.edges, &self.changes.faces);
+        let kept = |x: FaceId| !self.faces.contains(&x) && f.origins(x).is_none() && f.touch(x) != Some(scx_brep::Touch::Geometry);
+        let same_faces = || {
+            let before: Vec<FaceId> = self.first.edge(edge).into_iter().flat_map(|e| e.fins().map(|fin| fin.face).collect::<Vec<_>>()).collect();
+            before == faces || before == [faces[1], faces[0]]
+        };
+        !self.edges.contains(&edge) && e.origins(edge).is_none() && e.touch(edge).is_none() && faces.into_iter().all(kept) && same_faces()
+    }
+}
+
+#[cfg(test)]
+mod crease_tests;
