@@ -42,9 +42,10 @@ fn a_step_written_with_a_save_says_what_is_not_proved() {
         let path = dir.join("part.sc").to_string_lossy().into_owned();
         save(&mut s, "file.save_as", json!({"path": path}));
         let reply = save(&mut s, "file.save", json!({"also_export": ["step", "stl"]}));
-        let files = &reply["also_exported"];
-        assert_eq!(files[0]["unproved"]["bodies"], json!([{"body": "S", "faces": faces}]), "{reply}");
-        assert!(files[1].get("unproved").is_none() && files[1].get("error").is_none(), "{reply}");
+        let written =
+            |format: &str| reply["also_exported"].as_array().and_then(|files| files.iter().find(|f| f["format"] == format)).expect("written");
+        assert_eq!(written("step")["unproved"]["bodies"], json!([{"body": "S", "faces": faces}]), "{reply}");
+        assert!(written("stl").get("unproved").is_none() && written("stl").get("error").is_none(), "{reply}");
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

@@ -34,7 +34,7 @@ fn offset_curves_in_a_hole_keep_their_side_whoever_saved_them() {
         on_its_side(&s, file);
         // Saved by this build and opened again, the mark stays with it and so does the line.
         let path = dir.path().join(file);
-        run(&mut s, "doc.save", json!({"path": path}));
+        run(&mut s, "file.save", json!({"path": path}));
         let mut again = Session::default();
         run(&mut again, "doc.open", json!({"path": path}));
         run(&mut again, "timeline.compute_all", json!({}));

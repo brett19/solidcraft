@@ -563,7 +563,8 @@ fn an_offset_from_the_rim_of_a_hole_goes_up_its_wall() {
 #[test]
 fn the_left_of_a_ruling_in_a_conical_bore_is_seen_from_its_front() {
     use crate::offset_curve::{CurveSide, OffsetToward, offset_on_face_to};
-    let ring = [Vec2::new(10.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 20.0), Vec2::new(25.0, 20.0)];
+    // The second axis of XZ is -Z.
+    let ring = [Vec2::new(10.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, -20.0), Vec2::new(25.0, -20.0)];
     let ring = Region2 { outer: Loop2::polygon(&ring), holes: vec![] };
     let bored = revolve(&Plane::XZ, &[ring], Vec2::ZERO, Vec2::Y, TAU).unwrap().pop().unwrap();
     let face = bored.nearest_face(Vec3::new(-17.5, 0.0, 10.0)).unwrap().1;
