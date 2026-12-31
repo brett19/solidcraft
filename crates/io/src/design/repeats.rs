@@ -46,7 +46,7 @@ impl Rolling {
 
 /// `data` with its repeats taken out ([`unpack`] gives it back). The same data gives the same
 /// bytes. Linear in the data's length, with a table of 4 MB beside the result.
-pub(super) fn pack(data: &[u8]) -> Vec<u8> {
+pub(crate) fn pack(data: &[u8]) -> Vec<u8> {
     let mut copies = Vec::new();
     let mut plain = Vec::new();
     // The end of the last copy: the bytes from here on are not written yet.
@@ -105,7 +105,7 @@ pub(super) fn pack(data: &[u8]) -> Vec<u8> {
 /// The data [`pack`] made `packed` of, which is `length` bytes long; `None` where `packed` is not
 /// the packed form of that many bytes. It never makes more than `length` bytes, so a damaged or
 /// hostile file cannot ask for more than its reader allows.
-pub(super) fn unpack(packed: &[u8], length: usize) -> Option<Vec<u8>> {
+pub(crate) fn unpack(packed: &[u8], length: usize) -> Option<Vec<u8>> {
     let (head, rest) = packed.split_first_chunk::<8>()?;
     let (mut copies, mut plain) = rest.split_at_checked(usize::try_from(u64::from_le_bytes(*head)).ok()?)?;
     let mut data = Vec::new();

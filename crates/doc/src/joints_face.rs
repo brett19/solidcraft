@@ -830,8 +830,8 @@ pub fn single_rim_end(doc: &Document, st: &ModelState, component: u64, pick: Vec
     best.map(|(_, end)| Snap::CircleCenter { pick, face: Some(face.to_string()), end: Some(end), past_chamfer: false, x: None })
 }
 
-/// A conical round face at `pick` (component coordinates) and its circular rim end nearer `pick`,
-/// for an unnamed circle-centre snap on a chamfer or countersink rim.
+/// A conical round face at `pick` (component coordinates) and its circular rim end nearer `pick`
+/// (half way between them the wide one), for an unnamed circle-centre snap on a chamfer or countersink rim.
 pub(super) fn cone_round_at(doc: &Document, st: &ModelState, component: u64, pick: Vec3) -> Option<Round> {
     let mut best: Option<(f64, Round)> = None;
     for b in component_bodies(doc, st, component) {
@@ -865,7 +865,11 @@ pub(super) fn cone_round_at(doc: &Document, st: &ModelState, component: u64, pic
                 rim_pt.dist(p)
             };
             if off <= tol && best.as_ref().is_none_or(|(bo, _)| off < *bo) {
-                let chosen = candidates.into_iter().min_by(|(a, _), (b, _)| (sq - *a).abs().total_cmp(&(sq - *b).abs()))?;
+                // Half way between the rims rounding must not decide: the wide one, the hole's mouth.
+                // `s` runs from the cone's apex, so that is the larger one.
+                let nearest = candidates.iter().map(|(s, _)| (sq - s).abs()).min_by(f64::total_cmp)?;
+                let tie = nearest + b.body.tolerance();
+                let chosen = candidates.into_iter().filter(|(s, _)| (sq - s).abs() <= tie).max_by(|(a, _), (b, _)| a.total_cmp(b))?;
                 best = Some((off, rf.at_end(chosen, &offset)));
             }
         }

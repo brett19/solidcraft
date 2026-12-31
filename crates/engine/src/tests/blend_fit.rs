@@ -4385,7 +4385,7 @@ fn a_distance_angle_chamfer_on_an_oval_mouth_saved_by_0_69_0_gets_its_true_angle
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/chamfer-slanted-hole-mouth-0.69.0.sc");
     let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
     run(&mut opened, "doc.open", json!({"path": path}));
-    let (saved, by_hand) = (29_385.8284, 29_381.917_04);
+    let (saved, by_hand) = (29_385.828_4, 29_381.917_04);
     let is = |s: &mut Session, when: &str, want: f64| {
         let m = run(s, "inspect.measure", json!({}));
         let v = m["total"]["volume_mm3"].as_f64().unwrap();

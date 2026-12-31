@@ -487,7 +487,15 @@ The groups are those of section 1. The figures above don't count these rows.
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
 | Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
+| Fasteners, Joint | A point half way up a cone counts to its wide rim, not to whichever rounding gives. | B | 294 |
 | Opening a design | A Boundary Surface saved on solidcore is compared with its rebuild at the 1e-4 mm it was fitted to. | C | 295 |
 | Loft | A loft is held to its guide rails within 0.01 mm where scx can build it so, and says how far it is off where not. | C | 296 |
 | Offset Curve | A saved side is seen from the face's front, as on solidcore, also in a hole; an offset runs across a tube's seam. | C | 297 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
+| Sketches | Regions of one area are listed in main's order again; picks saved by number keep their region. | C | 258 |
+| Draft | A draft on a leaning face adds its angle to the lean, as on main; designs of the port's earlier builds keep their shape. | C | 262 |
+| Extrude | A Cut To Next from a profile partly outside the body cuts what starts inside it, as on main. | B | 272 |
+| Fillet | A fillet reduced to fit rounds the edges its larger radius would have removed, as on main. | B | 274 |
+| Loft | A loft saved with an older rule is built by that rule through scx; sections whose arcs turn by unlike angles, along rails or a centerline, still come out up to 1e-3 of the volume different, and the saved body stays. | C | 276 |
+| Offset curve | One on a face that does not reach its tolerance is refused, with how far off it is. | C | 277 |
+| Surfaces | A Boundary Surface saves the side it faces; main saves none. | C | 287 |

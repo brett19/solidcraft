@@ -4,7 +4,6 @@
 //! indices: a face's (edge's, vertex's) position in the body's live ids ([`ScxBody::ids`]).
 
 use crate::scx::gaps::{Gap, unported};
-use solidcraft_math::det::DetMath as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 

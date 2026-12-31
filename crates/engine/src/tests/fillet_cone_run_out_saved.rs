@@ -77,8 +77,7 @@ fn a_round_run_out_onto_cone_frusta_saved_by_0_67_1_opens_rebuilt_on_the_cones()
 /// volume at once and not 0.69.0's number. That volume, worked out from the sizes alone: at a place `s0`
 /// along the edge and `x` in from the side, the round lies under the top by the least over `s` of
 /// `r(s) - √(r(s)² - (x - r(s))² - (s - s0)²)`; that depth integrated over `x` and `s0` and taken from
-/// 60000 leaves 59953.784954 mm³. scx cannot decide whether the faces turn across one of the edges, so the
-/// message says "could not be verified" for "came out differently" (D97), and still gives both face counts.
+/// 60000 leaves 59953.784954 mm³.
 #[test]
 fn a_variable_round_with_a_slight_law_corner_saved_by_0_69_0_is_rebuilt_split_there() {
     let measured = |s: &mut Session| {
@@ -93,7 +92,7 @@ fn a_variable_round_with_a_slight_law_corner_saved_by_0_69_0_is_rebuilt_split_th
     let slack = volume_slack(&mut opened);
     assert!((saved - 59953.784954).abs() < slack && faces == 7, "shown as saved at first: {saved} with {faces} faces");
     let said = opened.settle_recheck(true).join(" ");
-    assert!(said.contains("could not be verified against the saved body") && said.contains("7 faces saved, 8 rebuilt"), "{said}");
+    assert!(said.contains("came out differently") && said.contains("7 faces saved, 8 rebuilt"), "{said}");
     let (kept, faces) = measured(&mut opened);
     assert!((kept - saved).abs() < 1e-9 && faces == 7, "kept as saved: {kept} with {faces} faces");
     run(&mut opened, "edit.undo", json!({}));

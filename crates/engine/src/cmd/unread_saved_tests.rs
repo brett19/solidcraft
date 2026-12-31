@@ -59,6 +59,9 @@ fn saved_with(s: &Session, lost: &[&str], path: PathBuf, change: fn(&mut [u8])) 
     let at = |name: &str| parts.iter().position(|(n, _)| n == name).unwrap();
     let (manifest_at, payload_at) = (at("cache/model.json"), at("cache/bodies.bin"));
     let mut manifest: Value = serde_json::from_slice(&parts[manifest_at].1).unwrap();
+    // The slices are places in the bodies unpacked; the part's checksum is of its packed bytes.
+    let length = manifest["unpacked"].as_u64().unwrap() as usize;
+    let mut bodies = solidcraft_io::unpacked_bodies_for_tests(&parts[payload_at].1, length).unwrap();
     let mut damaged = Vec::new();
     for name in lost {
         let records = manifest["model"]["model_bodies"].as_array().unwrap();
@@ -66,9 +69,10 @@ fn saved_with(s: &Session, lost: &[&str], path: PathBuf, change: fn(&mut [u8])) 
         let slice = manifest["bodies"][body][0].as_u64().unwrap() as usize;
         let of = |k: usize| manifest["slices"][slice][k].as_u64().unwrap() as usize;
         let range = of(0)..of(0) + of(1);
-        change(&mut parts[payload_at].1[range.clone()]);
-        damaged.push(parts[payload_at].1[range].to_vec());
+        change(&mut bodies[range.clone()]);
+        damaged.push(bodies[range].to_vec());
     }
+    parts[payload_at].1 = solidcraft_io::packed_bodies_for_tests(&bodies);
     manifest["payload"] = json!(sha2::Sha256::digest(&parts[payload_at].1).iter().map(|b| format!("{b:02x}")).collect::<String>());
     manifest["evaluation"] = json!(format!("{}/x86_64-windows", "0".repeat(64)));
     manifest["app"] = json!("0.1.0");
@@ -512,7 +516,7 @@ fn holds_the_later_model(path: &Path, first: &Path, bodies: &[u8]) {
 /// says so once, and the model goes with the design through each save.
 #[test]
 fn a_model_in_a_later_form_is_said_and_kept_through_saves() {
-    for form in ["solidcraft-model-cache/12", "solidcraft-model-cache/13+rib-draft", "solidcraft-packed/1"] {
+    for form in ["solidcraft-model-cache/99", "solidcraft-model-cache/99+rib-draft", "solidcraft-packed/1"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("later.sc");
         let bodies = saved_in_a_later_form(&two_blocks(10), form, &path);
@@ -542,7 +546,7 @@ fn a_model_in_a_later_form_is_said_and_kept_through_saves() {
 fn a_model_in_a_later_form_is_left_out_once_the_design_is_changed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("later.sc");
-    let bodies = saved_in_a_later_form(&two_blocks(10), "solidcraft-model-cache/12", &path);
+    let bodies = saved_in_a_later_form(&two_blocks(10), "solidcraft-model-cache/99", &path);
     let first = dir.path().join("copy.sc");
     std::fs::copy(&path, &first).unwrap();
     let (mut s, _) = open(&path);
@@ -575,7 +579,7 @@ fn a_model_in_a_later_form_names_the_steps_that_did_not_build() {
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("later.sc");
-    let bodies = saved_in_a_later_form(&Session::new(doc), "solidcraft-model-cache/12", &path);
+    let bodies = saved_in_a_later_form(&Session::new(doc), "solidcraft-model-cache/99", &path);
     let (mut s, said) = open(&path);
     let said: Vec<&String> = said.iter().filter(|w| w.starts_with(LATER)).collect();
     assert_eq!(said.len(), 1);
@@ -617,7 +621,8 @@ fn a_body_that_cannot_be_written_is_named_by_the_save_and_leaves_the_other_in_th
     let (again, said) = open(&path);
     assert_eq!(said, [""; 0]);
     assert_eq!(volumes(&again), [("Read".to_string(), 1000.0), ("Lost".to_string(), 1006.0)]);
-    assert_eq!(again.model.last_recomputed, 1, "the block that was written is not built again");
+    // All its evaluations since it was opened: the last one, once the file is read, finds every step built.
+    assert_eq!(again.model.recomputed, 1, "the block that was written is not built again");
 }
 
 /// Another version compares the body that was written with its rebuild, keeps it as it was saved,

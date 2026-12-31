@@ -323,6 +323,10 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             "the {what} is wider than a face beside its edge, and can't keep that face's far edge where it also stops at the edge's end: let it roll past the far edge, or use a smaller {word} ({})",
             e.name()
         )),
+        InsertError::Unrolled { why: scx_blend::RollWhy::Interacts { .. }, .. } => Refusal::Refused(format!(
+            "the {what} of an edge runs past a face that the {what} of another picked edge changes too: leave this edge out, or use a smaller {word} ({})",
+            e.name()
+        )),
         InsertError::CornerPick { why, .. } => {
             Refusal::Refused(format!("the {what}'s corner style cannot be used: {} ({})", without_row_codes(&why.to_string()), why.code()))
         }

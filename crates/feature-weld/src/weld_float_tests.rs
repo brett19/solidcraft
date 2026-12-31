@@ -684,7 +684,7 @@ fn a_rounded_end_shorter_than_asked_says_so() {
             let d = LEG / 2.0_f64.sqrt();
             let held = |u: f64| {
                 let r = LEG * (1.0 - u * u).sqrt();
-                let past = if r > d { r * r * (d / r).acos() - d * (r * r - d * d).sqrt() } else { 0.0 };
+                let past = if r > d { r * r * (d / r).det_acos() - d * (r * r - d * d).sqrt() } else { 0.0 };
                 r * r * std::f64::consts::FRAC_PI_4 - past
             };
             let kept = (0..1000).map(|k| held((f64::from(k) + 0.5) / 1000.0)).sum::<f64>() / 1000.0;
