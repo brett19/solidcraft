@@ -5,9 +5,10 @@
 # crates have it at `main` (a hand-port of solidcore's cad-geom into crates/math is the port's,
 # not main's). Each baseline move rewrites this file: set the three commits, run
 # `cargo xtask app-geometry --print-moves`, and give each site its reason. Sorted.
-base c09841f060
+base 0eda152d15
 previous c4ac1cb087
 main ad0b97bd24
+crates/doc/src/joints_face.rs:wide_end_on_tie r57 which rim of a chamfer a part placed half way between them takes (decision 294); app-only
 crates/doc/src/naming.rs:FaceIndex::face_and_dist_at_with_normal c42 main's face lookup with a normal; the triangle's normal it took from solidcore's FaceIndex is written out here; app-only
 crates/feature-fabrication/src/undercut.rs:report_body_until c42 main's undercut report, with a caller's stop; solidcore's record replaced by the kernel's topology
 crates/kernel/services/src/chain_curve.rs:Carrier::carry c42 main's solidcore-forms chain_curve.rs, the cage row through a chain of edges; scx has none by name yet (PF11642)
