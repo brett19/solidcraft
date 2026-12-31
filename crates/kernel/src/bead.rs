@@ -190,9 +190,10 @@ pub fn run_stretches(body: &Body, run: &Run, face: BeadFace, max_angle: f64) -> 
     Err(unported(Gap::Helper, format!("{WHAT}: where a bead stops past an angle or where a toe leaves its face (scx_weld has no stops)")).into())
 }
 
-/// What a bead's refusal says where its convex face can't be proved clear of a curved face beside the
-/// joint (the pin's `WeldGap::ConvexNotProved`): the same bead with a flat face may build.
-pub const CONVEX_NOT_PROVED: &str = "a convex face is not proved to clear the curved face beside the joint";
+/// What a bead's refusal says where its convex or concave face can't be proved clear of a face beside the
+/// joint (the pin's `WeldGap::ConvexNotProved` and `ConcaveNotProved`): the same bead with a flat face may
+/// build.
+pub const ARC_NOT_PROVED: &str = "a convex or concave bead is not proved to clear a face beside this joint";
 
 /// The error for scx's refusal of a `beads` call.
 ///
@@ -227,7 +228,7 @@ fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
                 Some(ErrorKind::Unsupported)
                     if all.iter().any(|f| matches!(f.error, BeadError::Unsupported(BeadUnsupported::ArcOnSupport { .. }))) =>
                 {
-                    KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {CONVEX_NOT_PROVED}: {e}")))
+                    KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {ARC_NOT_PROVED}: {e}")))
                 }
                 Some(ErrorKind::Unsupported) => KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {e}"))),
                 Some(ErrorKind::Cancelled) => crate::watch::cancelled_error(WHAT),
@@ -248,16 +249,10 @@ fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
 /// throat the legs themselves follow the sagitta. Other causes lose their closing fit
 /// ([`without_fit`]) for the same reason.
 fn halves_error(all: &[scx_weld::JointFailure]) -> KernelError {
-    use scx_weld::{BeadError, BeadRefusal};
     use std::fmt::Write as _;
     let mut text = format!("{WHAT}: {} joint(s) have no bead:", all.len());
     for f in all {
-        let _ = match &f.error {
-            BeadError::Refused(BeadRefusal::HalfCutsFace { half, asked, .. }) => {
-                write!(text, " joint {}: half {half}'s sagitta {} mm cuts a face;", f.joint, crate::blend::trimmed_mm(asked.mm()))
-            }
-            other => write!(text, " joint {}: {};", f.joint, without_fit(&other.to_string())),
-        };
+        let _ = write!(text, " joint {}: {};", f.joint, without_fit(&f.error));
     }
     if text.ends_with(';') {
         text.pop();
@@ -266,13 +261,37 @@ fn halves_error(all: &[scx_weld::JointFailure]) -> KernelError {
     KernelError::TooLarge(text.into())
 }
 
-/// A refusal's words without scx's closing "; X mm fits": the fit scx found at the sizes built,
-/// which with a half past its bound on another joint, or legs a throat gives, need not build
-/// when entered.
-fn without_fit(cause: &str) -> &str {
-    match cause.rfind("; ") {
-        Some(i) if cause.ends_with(" mm fits") => &cause[..i],
-        _ => cause,
+/// What a joint's `cause` says without the size scx found to fit: that size is for the sizes built,
+/// and with a half past its bound on another joint, or legs a throat gives, it need not build when
+/// entered. Every refusal that names a size is worded here, so none of scx's words can bring one in.
+fn without_fit(cause: &scx_weld::BeadError) -> String {
+    use crate::blend::trimmed_mm;
+    use scx_weld::{BeadError, BeadRefusal};
+    let at = |p: &scx_num::vector3d::Point3| format!("({:.3}, {:.3}, {:.3})", p.x, p.y, p.z);
+    match cause {
+        BeadError::Refused(BeadRefusal::LegPastFace { leg, .. }) => {
+            format!("the leg {} mm passes the trim of the face", trimmed_mm(leg.mm()))
+        }
+        BeadError::Refused(BeadRefusal::BeadCutsFace { asked, .. }) => {
+            format!("the sagitta {} mm cuts a face", trimmed_mm(asked.mm()))
+        }
+        BeadError::Refused(BeadRefusal::HalfCutsFace { half, asked, .. }) => {
+            format!("half {half}'s sagitta {} mm cuts a face", trimmed_mm(asked.mm()))
+        }
+        BeadError::Refused(BeadRefusal::ChordCutsFace { leg, at: p, .. }) => {
+            format!(
+                "the flat face between the toes cuts into a round face near {}: the leg {} mm is too long for the other",
+                at(p),
+                trimmed_mm(leg.mm())
+            )
+        }
+        BeadError::Refused(BeadRefusal::NoToe { leg, at: p, .. }) => {
+            format!("the face has no toe at the leg {} mm from the joint at {}", trimmed_mm(leg.mm()), at(p))
+        }
+        BeadError::Refused(BeadRefusal::ToeOffFace { leg, at: p, .. }) => {
+            format!("the toe at the leg {} mm lies past the trim of the face at {}", trimmed_mm(leg.mm()), at(p))
+        }
+        other => other.to_string(),
     }
 }
 
@@ -1060,10 +1079,28 @@ mod tests {
         names_no_size(why, &["half 1's sagitta 0.00002 mm cuts a face"]);
     }
 
+    /// Every refusal that carries a size that fits is told without it, by its own value (77 mm, which
+    /// is none of the sizes asked), whatever words scx has for it.
     #[test]
-    fn a_cause_loses_only_its_closing_fit() {
-        assert_eq!(without_fit("the leg 6.5 mm passes the trim of the face; 3 mm fits"), "the leg 6.5 mm passes the trim of the face");
-        let no_fit = "the toe runs back against the joint at (1, 2; 3)";
-        assert_eq!(without_fit(no_fit), no_fit);
+    fn a_cause_is_told_without_the_size_that_fits() {
+        use scx_num::units::Length;
+        use scx_weld::{BeadError, BeadRefusal as R};
+        let (body, _) = stepped(20.0);
+        let face = body.scx().unwrap().faces().next().unwrap().id();
+        let at = scx_num::vector3d::Point3::new(1.0, 2.0, 3.0);
+        let [leg, fit] = [6.5, 77.0].map(Length::from_mm);
+        for r in [
+            R::LegPastFace { face, leg, room: fit },
+            R::BeadCutsFace { asked: leg, fit },
+            R::HalfCutsFace { half: 2, asked: leg, fit },
+            R::ChordCutsFace { cuts: face, at, face, leg, fit: Some(fit) },
+            R::NoToe { face, leg, at, fit: Some(fit) },
+            R::ToeOffFace { face, leg, at, room: fit },
+        ] {
+            let e = BeadError::Refused(r);
+            assert!(e.to_string().contains("77"), "scx names the size: {e}");
+            let told = without_fit(&e);
+            assert!(told.contains("6.5 mm") && !told.contains("77"), "{told}");
+        }
     }
 }

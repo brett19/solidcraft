@@ -17,17 +17,10 @@ const REACH: f64 = 1e-3;
 const FLAT: f64 = 1e-6;
 /// The refusals whose own reason is a size too large for the body, which straightening a side
 /// doesn't help: a round or chamfer past its faces or through the part, a wall with no room for
-/// its cavity, a face moved in past what is behind it.
-const TOO_LARGE_FOR_THE_BODY: [&str; 8] = [
-    "keeps none of its edge",
-    "take the whole of",
-    "would cut the part in pieces",
-    "would break through a wall",
-    "runs off a face into the material",
-    "is as wide as a face",
-    kernel::WALL_TOO_THICK,
-    kernel::FACE_TOO_FAR,
-];
+/// its cavity, a face moved in past what is behind it. Main leaves the note out for the same ones, and also
+/// for a round or chamfer that takes a face or its corners whole: scx's refusal of that says only that the
+/// blend is too large, as for one a bump is the cause of, so there the note stands.
+const TOO_LARGE_FOR_THE_BODY: [&[&str]; 2] = [&kernel::NO_ROOM_REASONS, &[kernel::NO_ROOM_INSIDE, kernel::INNER_SIDE_CLOSES]];
 
 /// `error`, the refusal of `f` on the bodies of `st`, with the note where a face it works on is
 /// flat but for a narrow bump. Work that was stopped, a refusal of a size too large for the body,
@@ -43,7 +36,7 @@ pub(crate) fn with_bump_note(f: &Feature, st: &ModelState, error: DocError) -> D
     };
     let size = known && {
         let words = error.to_string();
-        TOO_LARGE_FOR_THE_BODY.iter().any(|reason| words.contains(reason))
+        TOO_LARGE_FOR_THE_BODY.iter().copied().flatten().any(|reason| words.contains(reason))
     };
     let Some(at) = (known && !size).then(|| bump_beside(f, st)).flatten() else { return error };
     let [x, y, z] = at.map(|c| if c.abs() < 5e-4 { 0.0 } else { c });

@@ -37,6 +37,21 @@ pub(crate) fn too_large(msg: &str) -> KernelError {
     KernelError::TooLarge(msg.into())
 }
 
+/// The reasons a refused blend gives where its size takes too much of the part, whatever its faces look
+/// like (main's `RoomReason`s of these words). `scx::ops::blend::refusal` says each for scx's own
+/// refusals of that kind. scx's `InsertError::TooLarge` keeps no reason, so its refusal gives none.
+pub const NO_ROOM_REASONS: [&str; 5] = [KEEPS_NO_EDGE, CUTS_THE_PART, BREAKS_THROUGH, INTO_MATERIAL, AS_WIDE_AS_A_FACE];
+/// The blend takes the whole part ([`NO_ROOM_REASONS`]).
+pub(crate) const KEEPS_NO_EDGE: &str = "the round or chamfer runs past its faces and keeps none of its edge";
+/// The blend takes the part apart ([`NO_ROOM_REASONS`]).
+pub(crate) const CUTS_THE_PART: &str = "the blend would cut the part in pieces";
+/// The blend opens a cavity ([`NO_ROOM_REASONS`]).
+pub(crate) const BREAKS_THROUGH: &str = "the blend would break through a wall into the hollow behind it";
+/// The blend's rail ends inside the part ([`NO_ROOM_REASONS`]).
+pub(crate) const INTO_MATERIAL: &str = "the blend runs off a face into the material";
+/// The ball, or a chamfer's offset, stands still on a face of its own size ([`NO_ROOM_REASONS`]).
+pub(crate) const AS_WIDE_AS_A_FACE: &str = "is as wide as a face";
+
 /// The note naming the largest `size` that fits where that is a limit of the shape itself, as a weld
 /// bead's leg on a face too narrow for it: "the largest leg that fits is 3 mm". A blend's refusal said
 /// it of radii and distances too until APP-101, so designs hold such words and they are still read.

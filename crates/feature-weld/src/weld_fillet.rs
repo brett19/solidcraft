@@ -388,14 +388,14 @@ const HALVES_DIFFER: &str = "with different halves on a face they share";
 const NO_STRETCH_HOLDS: &str = "stretch holds any of the weld";
 
 /// `build` with `face`; where the kernel cannot prove a convex face on the joint (FJ20,
-/// [`bead::CONVEX_NOT_PROVED`]), built flat once more and `flat` set.
+/// [`bead::ARC_NOT_PROVED`]), built flat once more and `flat` set.
 fn convex_or_flat<T>(
     face: BeadFace,
     flat: &std::cell::Cell<bool>,
     build: impl Fn(BeadFace) -> std::result::Result<T, KernelError>,
 ) -> std::result::Result<T, KernelError> {
     match build(face) {
-        Err(e) if face.sagittas().iter().any(|&s| s > 0.0) && e.to_string().contains(bead::CONVEX_NOT_PROVED) => {
+        Err(e) if face.sagittas().iter().any(|&s| s > 0.0) && e.to_string().contains(bead::ARC_NOT_PROVED) => {
             flat.set(true);
             build(BeadFace::Arc(0.0))
         }
@@ -2611,6 +2611,38 @@ mod tests {
             solidcraft_kernel::encode_native_body(&rod).unwrap() == before.0 && solidcraft_kernel::encode_native_body(&plate).unwrap() == before.1,
             "a part changed"
         );
+    }
+
+    /// A convex face on the foot of a hole that leans off its floor, where the bead can't be proved to clear
+    /// the hole's side, is built flat and says so: the same body as the flat face asked for. In the
+    /// upright hole it is proved, builds convex, larger than flat, and nothing is said.
+    #[test]
+    fn a_convex_face_not_proved_beside_a_leaning_hole_is_built_flat_and_told() {
+        // A block 10 to 50 high, a rod of radius 15 through (0, 0, 0) cut out of it, on a plate 10 thick.
+        let cup = |lean: f64| {
+            let (sin, cos) = lean.det_sin_cos();
+            let block = box_solid(Vec3::new(-25.0, -25.0, 10.0), Vec3::new(25.0, 25.0, 50.0)).unwrap();
+            let rod = solidcraft_kernel::cylinder(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, -sin, cos), 15.0, 90.0).unwrap();
+            let block = solidcraft_kernel::boolean(&block, &rod, BoolOp::Cut).unwrap().unwrap();
+            let plate = box_solid(Vec3::new(-25.0, -25.0, 0.0), Vec3::new(25.0, 25.0, 10.0)).unwrap();
+            let part = solidcraft_kernel::boolean(&block, &plate, BoolOp::Union).unwrap().unwrap();
+            let shift = sin / cos;
+            (part, vec![FilletPick::Faces([[0.0, -10.0 * shift, 10.0], [15.0, -30.0 * shift, 30.0]])])
+        };
+        let build = |lean: f64, face: FilletFace| {
+            let (part, picks) = cup(lean);
+            fillet_weld(&weld(&part, picks, FilletSize::Legs([3.0, 3.0]), face)).unwrap()
+        };
+        let volume = |f: &Fillet| f.body.volume_at(1e-9).unwrap();
+        let convex = FilletFace::Convex { height: 0.3 };
+        let (flat, asked) = (build(0.1, FilletFace::Flat), build(0.1, convex));
+        assert!(asked.notices.contains(&FilletNotice::ConvexBuiltFlat), "{:?}", asked.notices);
+        assert!(!flat.notices.contains(&FilletNotice::ConvexBuiltFlat), "{:?}", flat.notices);
+        close(volume(&asked), volume(&flat), "built flat");
+        let (flat, asked) = (build(0.0, FilletFace::Flat), build(0.0, convex));
+        assert!(!asked.notices.contains(&FilletNotice::ConvexBuiltFlat), "{:?}", asked.notices);
+        // the arc's segment, about 2/3 x 0.3 x 3 sqrt 2 = 0.85 square, round a circle of about 84
+        assert!(volume(&asked) > volume(&flat) + 50.0, "{} against {}", volume(&asked), volume(&flat));
     }
 
     /// A branch rod of radius `r` along `d` from the axis of a main rod of radius 20 along z, as

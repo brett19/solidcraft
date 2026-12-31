@@ -50,7 +50,7 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         // largest wall that works on that side (parity with the pin); no thinner wall is tried.
         OffsetError::WallTooThin { room, limit: WallLimit::Fold, .. } => KernelError::WallFolds { op: op.into(), largest: Some(room.mm()), at: None },
         OffsetError::WallTooThin { room, asked, .. } => KernelError::Invalid(format!(
-            "{op}: a wall of {} mm does not fit: it leaves no room inside the body; the largest wall that fits is {} mm",
+            "{op}: a wall of {} mm does not fit: {NO_ROOM_INSIDE}; the largest wall that fits is {} mm",
             mm(asked.mm()),
             mm(room.mm())
         )),
@@ -69,7 +69,9 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         // scx's NoSolid on a shell is its own cause, never told as a want of room: the walls
         // offset from the body wind round nothing (an L, say), whatever room there is (t2 zzLG (a)).
         OffsetError::NoSolid if op == "shell" => KernelError::Invalid(format!("{op}: {NO_SOLID}")),
-        OffsetError::Collapses { .. } | OffsetError::NoSolid | OffsetError::NoRoom { .. } => KernelError::Invalid(format!("{op}: {WALL_TOO_THICK}")),
+        OffsetError::Collapses { .. } | OffsetError::NoSolid | OffsetError::NoRoom { .. } => {
+            KernelError::Invalid(format!("{op}: the wall is too thick: {NO_ROOM_INSIDE}"))
+        }
         OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) if op == "shell" => {
             let wall = wall.map(|t| format!(" of {} mm", mm(t))).unwrap_or_default();
             KernelError::Invalid(format!("{op}: a wall{wall} does not fit: the walls offset from this body do not close into a solid"))
@@ -305,15 +307,16 @@ pub(crate) fn solid_left(op: &str, made: &scx_brep::Brep) -> Result<()> {
     Err(nothing_left(op))
 }
 
-/// What is said of a wall with no room for its cavity.
-pub const WALL_TOO_THICK: &str = "the wall is too thick: it leaves no room inside the body";
+/// What every refusal of a wall with no room for its cavity, and of a face moved in past what is behind it,
+/// says of the body.
+pub const NO_ROOM_INSIDE: &str = "it leaves no room inside the body";
 
-/// What is said of a face moved in past what is behind it.
-pub const FACE_TOO_FAR: &str = "the face moves in too far";
+/// What the refusal of a wall whose cavity closes up says, where a thinner wall is named with it.
+pub const INNER_SIDE_CLOSES: &str = "the wall's inner side closes up before it reaches that depth";
 
 /// The refusal of `op`, an offset that leaves no solid.
 pub(crate) fn no_room_left(op: &str) -> KernelError {
-    KernelError::Invalid(format!("{op}: {FACE_TOO_FAR}: it leaves no room inside the body, so nothing of the body would be left"))
+    KernelError::Invalid(format!("{op}: the face moves in too far: {NO_ROOM_INSIDE}, so nothing of the body would be left"))
 }
 
 fn nothing_left(op: &str) -> KernelError {
@@ -612,7 +615,7 @@ fn shell_error_name(e: &OffsetError) -> &'static str {
 /// largest wall that leaves one where scx measures it (the wall less its overshoot).
 pub(crate) fn shell_cause(e: &OffsetError, thickness: f64) -> (&'static str, Option<f64>) {
     match e {
-        OffsetError::Collapses { short } => ("the wall's inner side closes up before it reaches that depth", Some(thickness - short)),
+        OffsetError::Collapses { short } => (INNER_SIDE_CLOSES, Some(thickness - short)),
         // `room` is the bound, not a wall proved to build (#20781): the hint tries under it.
         // scx PF5742: a fold's `room` is the least inward radius of curvature, the wall at which
         // the face's offset begins to fold, as the pin's WallFolds names it (#20961); the shell
@@ -620,11 +623,11 @@ pub(crate) fn shell_cause(e: &OffsetError, thickness: f64) -> (&'static str, Opt
         OffsetError::WallTooThin { room, limit: WallLimit::Fold, .. } => {
             ("the wall is thicker than a face curves, so the face's offset would fold there", Some(room.mm()))
         }
-        OffsetError::WallTooThin { room, .. } => ("it leaves no room inside the body", Some(room.mm())),
+        OffsetError::WallTooThin { room, .. } => (NO_ROOM_INSIDE, Some(room.mm())),
         // scx 1115: an inward shell's wall the room test finds no room for (the pin's
         // `shell_with` WallLeavesNoRoom, PF4924). Its `deepest` is sampled, no bound, so the hint
         // tries half and a quarter of the wall, as the pin's hint does.
-        OffsetError::NoRoom { .. } => ("it leaves no room inside the body", None),
+        OffsetError::NoRoom { .. } => (NO_ROOM_INSIDE, None),
         // scx PF4420, the pin's causes. Every wall thinner than `below` keeps the bosses' insets
         // crossing; at `largest` two opposite faces' insets meet, so the hint tries under it.
         OffsetError::BossInsetsPart { below, .. } => {

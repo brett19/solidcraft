@@ -6414,6 +6414,20 @@ fn a_refused_coil_names_the_value_at_fault() {
     assert!((got - want).abs() < 0.35, "900 revolutions: {got} vs {want}");
 }
 
+/// A coil whose turns need more spans than scx's screw takes is refused in the design's own words, naming
+/// the revolutions it was given, as main refuses its smaller limit: 1500 turns of a 2 m section at a
+/// diameter of 1 km. (scx's limit is on the spans that hold the walls within the design's tolerance, which
+/// grow with the coil's size and turns.)
+#[test]
+fn a_coil_of_more_spans_than_a_screw_takes_names_its_revolutions() {
+    let mut s = Session::default();
+    let coil = json!({"diameter": 1_000_000, "section_size": 2000, "revolutions": 1500, "pitch": 5000});
+    let e = s.execute("solid.coil", &coil).unwrap_err().to_string();
+    assert!(e.contains("a coil of 1500 revolutions is more than the sweep can build at this size") && e.contains("give fewer revolutions"), "{e}");
+    assert!(!e.contains("scx") && !e.contains("unported"), "{e}");
+    assert!(s.doc.features.is_empty());
+}
+
 /// A coil refused for its height says the lengths it was given in millimetres, also in an inch
 /// design (20 in is 508 mm), and with square ends it names the section's extent along the axis, which
 /// the overall height is measured by there, not the section size.

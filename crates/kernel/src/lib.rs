@@ -320,6 +320,7 @@ pub use blend::ChamferSide;
 pub use blend::FilletTurn;
 pub use blend::FitSearch;
 pub use blend::MAX_BLEND_EDGES;
+pub use blend::NO_ROOM_REASONS;
 pub use blend::SETBACK_AT_LEAST;
 pub use blend::blend_edge_groups;
 pub use blend::blend_edge_middles;
@@ -635,7 +636,7 @@ pub use native::{SavedBody, decode_native_body, decode_saved_body};
 #[doc(hidden)]
 pub use native::{UnwritableForTests, unwritable_for_tests};
 pub use offset::with_same_surface;
-pub use offset_backend::{DraftFrom, FACE_TOO_FAR, KeptRounds, WALL_TOO_THICK, kept_rounds_scope};
+pub use offset_backend::{DraftFrom, INNER_SIDE_CLOSES, KeptRounds, NO_ROOM_INSIDE, kept_rounds_scope};
 pub use offset_curve::CurveSide;
 pub use offset_curve::FaceOffset;
 pub use offset_curve::OffsetFrom;
