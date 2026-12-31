@@ -498,6 +498,7 @@ crates/feature-mesh-fit/src/mesh_reconstruction/tests.rs::coplanar_triangles_fac
 crates/feature-mesh-fit/src/mesh_reconstruction/tests.rs::many_holes_keep_the_source_facets_when_analytic_work_is_bounded PF4610 the pin stopped its analytic fit at a fixed count of loops and kept the facets
 crates/feature-mesh-fit/src/ops/mesh.rs::a_folded_sliver_refusal_names_the_failed_check PF4610 the pin refused the sliver (its check failed on the folded base)
 crates/feature-weld/src/weld_build_tests.rs::a_fillet_too_large_names_the_sliverleg_that_fits unknown the refusal carries the leg in its field, as the kernel gives it; the weld no longer reads the words
+crates/feature-weld/src/weld_contact.rs::contact_wrap_limits_only_the_arc_that_reaches_a_wall unknown main asks that the straight sides end on the toes to the last bit; within a millionth of a millimetre here, and the area is checked by hand instead
 crates/io/src/design.rs::a_failing_body_in_the_final_state_leaves_the_others_in_the_cache_and_is_named unknown a body that cannot be written costs no other body its saved shape (decision 285)
 crates/io/src/design.rs::a_model_whose_bodies_pass_the_design_limit_fills_it unknown scx stores the first state's own bodies in a few bytes less than the third's, so the limit is a whole body below 32 of them, not a byte
 crates/io/src/glb_tests.rs::a_body_displayed_with_a_face_left_out_is_refused_not_written_with_a_hole D98 the error named the refused face by its index from 0

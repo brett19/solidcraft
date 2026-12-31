@@ -5715,6 +5715,7 @@ mod tests {
             let at_toe = |p: Vec2| (p.x - toe.x).det_hypot(p.y - toe.y) < 1e-6;
             assert!(adjusted.outer.segs.iter().any(|s| matches!(s, Seg2::Line { a, b } if at_toe(*a) || at_toe(*b))), "{adjusted:?}");
         }
+        // (Test change: the sides ended on the toes to the last bit, and the area was not asked.)
         // The arc over the chord between the toes, 4 √2 long, reaches the walls where it leaves each
         // toe along its wall, 45° from the chord: at a rise of 2 √2 tan 22.5° = 1.1716. The section
         // has 0.98 of that, found to 3 / 2^16 = 5e-5, so it is the triangle's 8 mm² less the arc's
