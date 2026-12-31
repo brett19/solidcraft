@@ -2621,7 +2621,7 @@ Each entry says:
 - **Now (scx 0.10.0, scx issue 3411):** built. The hollow is the outward dome mirrored in the face, so it takes 2/3 of the face's area times the depth: a box 10 a side with a dome 5 deep keeps 2000/3 mm³.
 - **Refused:** where the hollow would reach another face (named by its number) or leave the body, and an elliptical one under a wall that leans in below the face.
 - **Decided:** scx (0.10.0 builds it), 2026-12-31.
-- **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`.
+- **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`; window `dome_body_drives_a_command_without_desktop_widgets`.
 
 ### 304. A loft whose walls would cross is made again between its sections' sizes, also where solidcore refuses it
 - **The case:** a loft whose wall, spaced the usual way, passes through itself between two sections.
