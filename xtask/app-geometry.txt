@@ -619,7 +619,6 @@ crates/doc/src/project3d.rs:tri_dist components=2
 crates/doc/src/project3d.rs:tris triangles=1
 crates/doc/src/project3d.rs:turning_corners cross=1
 crates/doc/src/project_order.rs:boundary_edges cross=2
-crates/doc/src/project_sampled.rs:held_section dot=2
 crates/doc/src/saved_radii.rs:near_face dot=1
 crates/doc/src/saved_radii.rs:read_shapes dot=1
 crates/doc/src/scx_values.rs:circle cross=1
@@ -2706,6 +2705,12 @@ crates/kernel/src/body.rs:Body::transformed_split_lines components=18
 crates/kernel/src/body.rs:placed_mesh components=18
 crates/kernel/src/body.rs:points_across cross=1,triangles=1
 crates/kernel/src/boundary.rs:check_input normalized=1
+crates/kernel/src/boundary_network/side.rs:NetworkSide::faces_as dot=1,normalized=2
+crates/kernel/src/boundary_network/side.rs:NetworkSide::says_as_much dot=1,normalized=2
+crates/kernel/src/boundary_network/side.rs:Trace::middle components=1
+crates/kernel/src/boundary_network/side.rs:Trace::nearest components=2,dot=2,normalized=1
+crates/kernel/src/boundary_network/side.rs:rim_runs_with dot=2
+crates/kernel/src/boundary_network/side.rs:sheets_face dot=1,triangles=2
 crates/kernel/src/box_pose.rs:aabb_straddles_plane vector_fn=1
 crates/kernel/src/box_pose.rs:canonical_pose_matrix cross=1,dot=2
 crates/kernel/src/bridge.rs:ChainLine::nearest_with_distance dot=1
@@ -2897,7 +2902,7 @@ crates/kernel/src/matchsurf.rs:Patch::turned_over dot=1
 crates/kernel/src/matchsurf.rs:angle_deg dot=1
 crates/kernel/src/matchsurf.rs:chain_distance dot=1
 crates/kernel/src/matchsurf.rs:deviation components=4
-crates/kernel/src/matchsurf.rs:match_surface_with_warning dot=2,normalized=1
+crates/kernel/src/matchsurf.rs:match_surface_read dot=2,normalized=1
 crates/kernel/src/matchsurf.rs:seam_continuity dot=1,normalized=1
 crates/kernel/src/matchsurf.rs:shape components=2,dot=6
 crates/kernel/src/matchsurf.rs:support_faces dot=1
@@ -3047,8 +3052,13 @@ crates/kernel/src/route/projection.rs:plane_silhouettes components=3,cross=1,dot
 crates/kernel/src/route/query.rs:Query::cylinder_axial_extent components=5
 crates/kernel/src/route/query.rs:Query::point_near_edges dot=2
 crates/kernel/src/sampled_display.rs:plan_heap_bytes triangles=2
+crates/kernel/src/saved_face_centres.rs:Oval::crossings cross=1,dot=4
+crates/kernel/src/saved_face_centres.rs:Rims::across cross=1,dot=2
+crates/kernel/src/saved_face_centres.rs:Rims::along_opening dot=2
 crates/kernel/src/saved_face_centres.rs:Rims::curvature components=4
-crates/kernel/src/saved_face_centres.rs:Rims::quarters_from dot=4
+crates/kernel/src/saved_face_centres.rs:Rims::rim dot=2
+crates/kernel/src/saved_face_centres.rs:Start::about dot=2
+crates/kernel/src/saved_face_centres.rs:strays components=1
 crates/kernel/src/saved_rim.rs:loops_centre cross=1,dot=1
 crates/kernel/src/saved_rim.rs:rim_points cross=1,dot=1
 crates/kernel/src/scx/history.rs:same_region distance=2
@@ -3183,12 +3193,10 @@ crates/kernel/src/surfaces.rs:legacy_loft_sides cross=1
 crates/kernel/src/surfaces.rs:legacy_revolve_sides components=9,sqrt=2
 crates/kernel/src/surfaces.rs:missing_part cross=1,triangles=1
 crates/kernel/src/surfaces.rs:morph_surface normalized=1
-crates/kernel/src/surfaces.rs:one_side_by_majority dot=1
 crates/kernel/src/surfaces.rs:rails_space dot=1,normalized=4
 crates/kernel/src/surfaces.rs:revolved_sheet cross=2,dot=3,normalized=3
 crates/kernel/src/surfaces.rs:sides_of cross=1
 crates/kernel/src/surfaces.rs:space_loft_sides cross=1
-crates/kernel/src/surfaces.rs:square_to components=6,sqrt=1
 crates/kernel/src/surfaces.rs:straight dot=1,normalized=1
 crates/kernel/src/surfaces.rs:swept_sheet cross=1,dot=4,normalized=1
 crates/kernel/src/sweeps.rs:extrude_sources dot=1,normalized=1
@@ -3434,6 +3442,8 @@ crates/math/src/profile.rs:bezier_derivatives components=1
 crates/math/src/profile.rs:max_clearance components=8,dot=1
 crates/math/src/profile.rs:newton_closest components=1,dot=3
 crates/math/src/profile.rs:segment_distance cross=1,dot=2
+crates/math/src/rails_pass.rs:crossing_near dot=1
+crates/math/src/rails_pass.rs:segments_apart cross=3,dot=3
 crates/math/src/rigid.rs:Rigid2::fitted components=1
 crates/math/src/rigid.rs:Rigid2::onto cross=1,dot=1,normalized=2
 crates/math/src/rigid.rs:Rigid2::vector components=2
