@@ -206,6 +206,7 @@ The list also holds decisions that are not built yet, such as 216. This table do
 | 184 | File format | `torus-side-face-name`: a torus's face saves its role as its name. | D | 104 | `b3c7d9fee89` | not started | no |
 | 196 | File format | `draft-from-pull`: a Draft saved by the port's earlier builds keeps measuring its angle from the pull direction. | D | 262 | round 55 | not started | no |
 | 198 | File format | `offset-side-by-face-front`: an offset curve's saved side is marked with the kernel that saved it, and read on the body by that kernel's rule: in a hole, and on a whole ball or ring. | D | 297 | round 58 | not started | no |
+| 199 | File format | `chamfer-first-sides`: a chamfer with two distances saves which face has the first one at each upright edge, and an older one takes it from the saved body. | D | 288 | round 58 | not started | no |
 | 185 | Checks in `cargo xtask` | New checks: kernel thread stacks, failure locations, decisions taken from meshes, copies of maths functions, hand-made samplers. | A | – | `4914ad58031`, `14fcdbbd98f`, `02bce9c6f53`, `82c84a4fbf3` | not started | yes |
 | 186 | Robustness | Threads that run the kernel get its larger stack. | A | – | `33af9fb4979`, `5661fbff42e`, `ca33d28f19c` | not started | yes |
 | 187 | Tests | The unit-entry recipes work their rule out live and hold no recorded readings. | A | – | `57c6be022ca` | not started | no |
@@ -493,6 +494,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Opening a design | A Boundary Surface saved on solidcore is compared with its rebuild at the 1e-4 mm it was fitted to. | C | 295 |
 | Loft | A loft is held to its guide rails within 0.01 mm where scx can build it so, and says how far it is off where not. | C | 296 |
 | Offset Curve | A saved side is seen from the face's front, as on solidcore, also in a hole; an offset runs across a tube's seam. | C | 297 |
+| Chamfers | At an upright edge the first distance is on the face it is on in SolidCraft 0.77.0, and the chamfer keeps it there; a few edges where a tool lay flush differ. | C | 288 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
 | Sketches | Regions of one area are listed in main's order again; picks saved by number keep their region. | C | 258 |
 | Draft | A draft on a leaning face adds its angle to the lean, as on main; designs of the port's earlier builds keep their shape. | C | 262 |
