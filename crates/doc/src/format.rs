@@ -290,6 +290,50 @@ const FORMATS: Formats<'static> = Formats { hand: &JSON_STEPS, folded: FOLDED, p
 /// grant support to another reader, so it counts only while this build has the change.
 const DESIGN_ALIASES: [Alias; 1] = [Alias { format: 29, name: "physical-material-cards", known_as: "material-engineering-cards" }];
 
+/// What SolidCraft 0.78.0 fixed format 108 with. This build has 108 pending: 11 of these changes and
+/// others of its own, which that release doesn't have. Taken out when `v108/` comes in from main and
+/// this build's own changes are pending for 109.
+const DESIGN_RELEASED: &[(u32, &[&str])] = &[(
+    108,
+    &[
+        "annotation-plane-placement",
+        "body-visual-styles",
+        "circle-center-past-chamfer",
+        "closed-corner-picks",
+        "cut-kept-piece-by-body-face",
+        "end-plate-turns",
+        "equation-curve-coordinates",
+        "extrude-profile-offset",
+        "flatness-checks",
+        "hole-single-point-onto-face",
+        "import-complex-unit-factors",
+        "joint-mesh-face-centres",
+        "joint-slot-rim",
+        "kept-measurements",
+        "look-emissive",
+        "match-keeps-other-faces",
+        "merged-side-names-by-their-lines",
+        "midsurface-bridges-root-fillets",
+        "model-cache-copied-from",
+        "network-face-history",
+        "patch-loops-3d",
+        "pattern-copy-places",
+        "picked-edge-places",
+        "plane-attachment",
+        "project-to-surface-face-normal",
+        "rib-path-ends",
+        "sheet-rim-edge-names",
+        "sketch-diametral-tapers",
+        "sketch-equal-line-arc",
+        "sketch-link-feature-bodies",
+        "surface-extrude-from",
+        "surface-morph-face-names",
+        "tab-slot-plate-features",
+        "to-object-end-name",
+        "weld-beads-stop-at-holes",
+    ],
+)];
+
 /// Designs (`solidcraft/N`): the upgrade steps written out up to format 22, then the change files
 /// in `src/format/`.
 pub const DESIGN: Family<'static> = Family {
@@ -299,6 +343,7 @@ pub const DESIGN: Family<'static> = Family {
     legacy_prefix: Some(LEGACY_FORMAT_PREFIX),
     untagged: Some(1),
     aliases: &DESIGN_ALIASES,
+    released: DESIGN_RELEASED,
     formats: FORMATS,
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -312,6 +357,7 @@ pub const DRAWING: Family<'static> = Family {
     legacy_prefix: None,
     untagged: None,
     aliases: &[],
+    released: &[],
     formats: Formats { hand: &[], folded: DRAWING_FOLDED, pending: DRAWING_PENDING },
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -659,8 +705,13 @@ pub fn read(s: &str) -> Result<Document> {
     let unsaid = !DESIGN.written_with(header.version, header.applied.as_deref(), "midsurface-saved-pair-order");
     // Whether its ribs' drafts may have been measured from a pull across their sides (decision 262).
     let ribs_from_pull = DESIGN.predates_change(header.version, header.applied.as_deref(), "draft-from-pull");
+    // Whether its imports may be of a build on scx from before those had a mark of their own (decision 275).
+    let imports_unmarked = DESIGN.predates_change(header.version, header.applied.as_deref(), "import-main-shapes-only");
     let noted = |mut d: Document| {
         d.midsurface_facing_unsaid = unsaid;
+        if imports_unmarked {
+            mark_units_read_on_scx(&mut d, s);
+        }
         if ribs_from_pull {
             note_ribs_drafted_across(&mut d, s);
         }
@@ -740,6 +791,16 @@ pub fn read(s: &str) -> Result<Document> {
     let mut d = decode(v, version, applied.as_deref(), raw_drawings)?;
     mark_as_saved(&mut d, version, applied.as_deref());
     Ok(noted(d))
+}
+
+/// Mark the imports of `d`, read from `text`, as reading each unit at its real size where a build on
+/// scx saved them last: it read them so before SolidCraft did (#33773). Its later builds mark their
+/// own imports `main_shapes_only`, and leave those of SolidCraft's designs without a mark.
+fn mark_units_read_on_scx(d: &mut Document, text: &str) {
+    let import = |f: &crate::Feature| matches!(f.kind, crate::FeatureKind::Import { .. });
+    if d.features.iter().any(import) && crate::former_names::saved_on_scx(text) {
+        d.features.iter_mut().filter(|f| import(f)).for_each(|f| f.complex_unit_factors = true);
+    }
 }
 
 /// Tell of each rib or web of `d`, read from `text`, whose draft the builds on scx before behaviour decision 262
@@ -920,7 +981,32 @@ pub fn may_hold_pieces(text: &str) -> bool {
     text.as_bytes().windows(2).any(piece)
         && serde_json::from_str::<Says>(text).is_ok_and(|says| {
             let version = says.format.as_deref().and_then(version_of);
-            version.is_some_and(|v| DESIGN.needs_upgrade(v, says.format_pending.as_deref()))
+            version.is_some_and(|v| DESIGN.needs_upgrade(v, DESIGN.listed(v, says.format_pending).as_deref()))
+        })
+}
+
+/// Whether a design's text has a Delete Face saved before such a step could say that it takes the faces its
+/// pick closes in: its saved model may tell (`pending/delete-face-closed-in.rs`).
+pub fn may_hold_closed_in(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Says {
+        format: Option<String>,
+        format_pending: Option<Vec<String>>,
+        #[serde(default)]
+        features: Vec<Step>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Step {
+        #[serde(default, rename = "type")]
+        kind: Option<String>,
+        #[serde(default)]
+        grow: bool,
+    }
+    text.contains("delete_face")
+        && serde_json::from_str::<Says>(text).is_ok_and(|says| {
+            let version = says.format.as_deref().and_then(version_of);
+            version.is_some_and(|v| !DESIGN.written_with(v, says.format_pending.as_deref(), "delete-face-closed-in"))
+                && says.features.iter().any(|f| f.grow && f.kind.as_deref() == Some("delete_face"))
         })
 }
 
@@ -934,7 +1020,7 @@ pub fn says_newer(text: &str) -> bool {
     serde_json::from_str::<Says>(text)
         .ok()
         .and_then(|says| Some((DESIGN.version_of(&says.format?)?, says.format_pending)))
-        .is_some_and(|(version, applied)| DESIGN.newer(version, applied.as_deref()).is_some())
+        .is_some_and(|(version, applied)| DESIGN.newer(version, DESIGN.listed(version, applied).as_deref()).is_some())
 }
 
 /// The design validator for a design held as a `Value`, which an older design is until it is
@@ -1293,6 +1379,7 @@ fn mark_as_saved(d: &mut Document, version: u32, applied: Option<&[String]>) {
     mark_piece_names(d, version, applied);
     d.tangents_estimated = DESIGN.predates_change(version, applied, TANGENTS_EXACT);
     keep_mesh_parts_apart(d, version, applied);
+    keep_mesh_centres(d, version, applied);
     mark_sampled_sections(d, version, applied);
     keep_numbered_pieces(d, version, applied);
     if DESIGN.predates_change(version, applied, CAPS_NAMED_BY_END) {
@@ -1357,6 +1444,18 @@ fn mark_piece_names(d: &mut Document, version: u32, applied: Option<&[String]>) 
 /// The change since which a line or circle tangent to a free-form curve touches the exact curve: see
 /// [`Document::tangents_estimated`].
 pub(crate) const TANGENTS_EXACT: &str = "tangent-to-exact-freeform-curve";
+
+/// The first change of format 99 made after joint origins took a face's exact centre (#34711, which
+/// saved nothing and has no change of its own): 0.70.0 has both, 0.69.0 neither.
+const FACE_CENTRES_EXACT: &str = "import-closed-surface-models";
+
+/// Leave the joint origins of `d`, read from a file of format `version`, at the face centres the
+/// build that saved it had: see [`crate::joints::Assembly::keep_mesh_centres`].
+pub(crate) fn keep_mesh_centres(d: &mut Document, version: u32, applied: Option<&[String]>) {
+    if DESIGN.predates_change(version, applied, FACE_CENTRES_EXACT) {
+        d.assembly.keep_mesh_centres();
+    }
+}
 
 /// The last format change of 0.72.0, the release that began to unite parts of a mesh that run
 /// through each other in Convert Mesh (#37394). That changed no format of its own: a design without
@@ -3097,6 +3196,7 @@ mod tests {
             end_extension: None,
             k_factor: None,
             bend_allowance: None,
+            open_picks: Vec::new(),
         };
         let saved = |document: &Document| -> Value { serde_json::from_str(&document.to_json()).unwrap() };
         // A flange that follows the rule saves neither key, and a design of format 23 opens as it was.
@@ -4653,6 +4753,48 @@ mod tests {
         assert_eq!(d.next_id, 110_000);
     }
 
+    /// Joint origins at a face's centre came from the face's mesh up to 0.69.0 (format 98) and are
+    /// exact from 0.70.0 (format 99): only those an older design holds are kept at the mesh's
+    /// centre, wherever the design has them, and a save keeps the mark (#39653).
+    #[test]
+    fn face_centre_origins_saved_before_format_99_keep_their_mesh_centre() {
+        use crate::joints::{Coupling, Snap};
+        use serde_json::json;
+
+        let centre = json!({"type": "face_center", "pick": [0, 0, 5], "face": "F1:top"});
+        let on = |snap: &Value| json!({"occurrence": 0, "snap": snap});
+        let wall = |name: &str| json!({"pick": [0, 0, 0], "face": name});
+        let between = json!({"type": "between_faces", "a": wall("F1:+x"), "b": wall("F1:-x"), "snap": centre});
+        let rim = json!({"type": "circle_center", "pick": [0, 0, 5], "face": "F1:side"});
+        let saved = |format: u32| {
+            edited(&Document::new("Joined"), |v| {
+                v["format"] = json!(format_string(format));
+                v.as_object_mut().unwrap().remove("format_pending");
+                v["assembly"] = json!({
+                    "joints": [{"id": 100, "name": "Seat", "kind": "rigid", "a": on(&centre), "b": on(&between)}],
+                    "origins": [{"name": "Middle", "origin": on(&centre)}, {"name": "Rim", "origin": on(&rim)}],
+                    "links": [{"a": 100, "b": 100, "ratio": 1.0, "coupling": {
+                        "type": "cam", "profile": {"type": "sketch", "sketch": 1}, "tip": on(&centre)}}]
+                });
+            })
+        };
+        let marked = |snap: &Snap| match snap {
+            Snap::FaceCenter { mesh_centre, .. } => *mesh_centre,
+            Snap::BetweenFaces { snap: Some(inner), .. } => matches!(**inner, Snap::FaceCenter { mesh_centre: true, .. }),
+            other => panic!("{other:?}"),
+        };
+        for (format, kept) in [(98, true), (99, false), (100, false)] {
+            let d = read(&saved(format)).unwrap_or_else(|e| panic!("format {format}: {e}"));
+            let asm = &d.assembly;
+            let Some(Coupling::Cam(cam)) = &asm.links[0].coupling else { panic!("the cam") };
+            let snaps = [&asm.joints[0].a.snap, &asm.joints[0].b.snap, &asm.origins[0].origin.snap, &cam.tip.as_ref().unwrap().snap];
+            assert_eq!(snaps.map(marked), [kept; 4], "format {format}");
+            assert!(matches!(asm.origins[1].origin.snap, Snap::CircleCenter { .. }));
+            assert_eq!(d.to_json().contains("mesh_centre"), kept, "format {format}: nothing is saved without the mark");
+            assert_eq!(read(&d.to_json()).unwrap().assembly, d.assembly, "format {format}: saved and opened again");
+        }
+    }
+
     #[test]
     fn older_auxiliary_ids_advance_the_saved_counter_before_deletion() {
         use serde_json::json;
@@ -4958,7 +5100,7 @@ mod tests {
         // `a_large_design_with_a_patterned_combine_saved_by_0_69_0_opens`).
         let on_text: Vec<&str> =
             FOLDED.iter().flat_map(|(_, parts)| *parts).chain(PENDING).filter(|p| p.text_step.is_some()).map(|p| p.name).collect();
-        // Test change: the port has seven of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
+        // Test change: the port has eight of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
         // feature by feature; it opens such a design in `former_names::tests::a_large_design_has_its_net_edits_on_a_loft_told`.
         // `chamfer-one-plane` opens one in
         // `former_names::tests::a_large_design_has_its_chamfers_marked_by_who_saved_it`, and `draft-from-pull` in
@@ -4966,6 +5108,8 @@ mod tests {
         // design in `former_names::tests::a_large_design_has_its_former_numbers_followed`; the sixth
         // leaves every design past format 88, so any the last release saved, before it builds any of it. The seventh, for designs
         // test builds on scx saved, opens one in `former_names::tests::a_large_design_has_its_picks_by_place_followed`.
+        // The eighth, `delete-face-closed-in`, opens one in
+        // `former_names::tests::a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it`.
         // They are pending here, so they come after all of main's: since 0.74.0 `pattern-combine-names` is in format 103.
         assert_eq!(
             on_text,
@@ -4973,6 +5117,7 @@ mod tests {
                 "patch-3d-loop-arc-names",
                 "pattern-combine-names",
                 "chamfer-one-plane",
+                "delete-face-closed-in",
                 "draft-from-pull",
                 "edit-and-rebuild-loft-net",
                 "exact-piece-numbers",

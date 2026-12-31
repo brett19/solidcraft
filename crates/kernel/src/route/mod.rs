@@ -152,7 +152,7 @@ mod tests {
             KernelError::Internal("caught a panic".into()),
             KernelError::Refused("the edge is a knife edge".into()),
             KernelError::Unsupported("swept corners".into()),
-            KernelError::Unported { gap: "adapter ScxRefuses".into(), why: "a roll-on piece".into() },
+            KernelError::Unported { gap: "refused by scx".into(), why: "a roll-on piece".into() },
         ] {
             assert_eq!(KernelError::from(BackendError::from(e.clone())), e);
         }
@@ -163,8 +163,8 @@ mod tests {
     #[test]
     fn unsupported_reads_as_not_supported_yet() {
         assert_eq!(KernelError::from(BackendError::Unsupported("swept corners".into())).to_string(), "not supported yet: swept corners");
-        let unported = BackendError::Unported { gap: "adapter ScxRefuses".into(), why: "a roll-on piece".into() };
-        assert_eq!(KernelError::from(unported).to_string(), "unported (adapter ScxRefuses): a roll-on piece");
+        let unported = BackendError::Unported { gap: "refused by scx".into(), why: "a roll-on piece".into() };
+        assert_eq!(KernelError::from(unported).to_string(), "unported (refused by scx): a roll-on piece");
         assert_eq!(KernelError::from(BackendError::Refused("the edge is a knife edge".into())).to_string(), "refused: the edge is a knife edge");
         assert_eq!(
             KernelError::TooLarge("the fillet is larger than the faces beside its edges allow".into()).to_string(),

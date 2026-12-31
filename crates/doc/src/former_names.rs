@@ -1837,7 +1837,8 @@ fn rewrite(
 /// the face it is on ([`Document::counted_face_in_plane`]). Gives whether it named any.
 fn attach_in_saved_planes(v: &mut Value, face: &dyn Fn(&crate::PlaneRef) -> Option<(String, String)>) -> bool {
     match v {
-        Value::Array(a) => a.iter_mut().fold(false, |any, v| attach_in_saved_planes(v, face) || any),
+        // `|`, not `||` or `Iterator::any`: those stop at the first one named, and each has to be.
+        Value::Array(a) => a.iter_mut().fold(false, |any, v| any | attach_in_saved_planes(v, face)),
         Value::Object(o) => {
             let told = o.get("anchor").and_then(|a| a.pointer("/target/name")).and_then(Value::as_str);
             if told.is_some_and(counted)
@@ -1852,7 +1853,7 @@ fn attach_in_saved_planes(v: &mut Value, face: &dyn Fn(&crate::PlaneRef) -> Opti
                 }
                 return true;
             }
-            o.values_mut().fold(false, |any, v| attach_in_saved_planes(v, face) || any)
+            o.values_mut().fold(false, |any, v| any | attach_in_saved_planes(v, face))
         }
         _ => false,
     }

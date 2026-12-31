@@ -640,10 +640,14 @@ fn along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side() {
     // its ends shaped, the weld is still one solid: less off a rounded end than a straight one
     let whole = AREA * length;
     let mut left = Vec::new();
-    for (ends, faces) in [([End::Taper; 2], 11), ([End::Round; 2], 5), ([End::Square, End::Taper], 8)] {
+    for (ends, faces) in [([End::Taper; 2], Some(11)), ([End::Round; 2], None), ([End::Square, End::Taper], Some(8))] {
         let got = float_weld_ended(&arcs, UP, &fillet(), &flat(), ends).unwrap();
         check(&got.welds[0], &format!("{ends:?}"));
-        assert_eq!(got.welds[0].face_count(), faces, "{ends:?}");
+        // A rounded end may be put on as a piece of its own, with its own faces, and is said where it is shorter.
+        assert!(got.welds.len() == 1 && faces.is_none_or(|n| got.welds[0].face_count() == n), "{ends:?}: {:?}", got.welds);
+        for note in &got.notes {
+            assert!(ends == [End::Round; 2] && matches!(note, FloatNote::EndShort { asked, made } if made < asked), "{ends:?}: {note:?}");
+        }
         left.push(volume(&got.welds[0]));
     }
     assert!(left[0] < left[2] && left[1] < whole * 1.01 && left.iter().all(|v| *v > 0.9 * whole), "{left:?} of {whole}");
@@ -659,6 +663,106 @@ fn along_a_long_drawn_3d_spline_the_weld_has_a_face_a_side() {
     let (body, notes) = one(&ring, &fillet(), &flat());
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(body.face_count(), 6, "two faces a side and no ends");
+}
+
+/// Rounded ends along a run of many pieces, whichever way the kernel builds them: as long as asked, or
+/// shorter and said so. Of a straight run the volume tells.
+#[test]
+fn a_rounded_end_shorter_than_asked_says_so() {
+    let points: Vec<Vec3> = (0..=20).map(|k| v(2.0 * f64::from(k), 0.0, 0.0)).collect();
+    let got = float_weld_ended(&lines(&points), UP, &fillet(), &flat(), [End::Round; 2]).unwrap();
+    assert_eq!(got.welds.len(), 1);
+    check(&got.welds[0], "a straight run of short pieces");
+    let lost = AREA * 40.0 - volume(&got.welds[0]);
+    match got.notes[..] {
+        // shrunk whole toward the path as an ellipse goes: its area is `1 - u^2`, so a third is lost
+        [] => assert!((lost - 2.0 * AREA * LEG / 3.0).abs() < 0.02 * lost, "{lost}"),
+        // cut by half an ellipsoid round the path: what a disc of radius `r` about the right corner of
+        // the triangle holds of it, `d` from the corner to the slanted side
+        [FloatNote::EndShort { asked, made }] => {
+            assert!((asked - LEG).abs() < 0.02 && (made - 2.0).abs() < 1e-9, "{asked} {made}");
+            let d = LEG / 2.0_f64.sqrt();
+            let held = |u: f64| {
+                let r = LEG * (1.0 - u * u).sqrt();
+                let past = if r > d { r * r * (d / r).det_acos() - d * (r * r - d * d).sqrt() } else { 0.0 };
+                r * r * std::f64::consts::FRAC_PI_4 - past
+            };
+            let kept = (0..1000).map(|k| held((f64::from(k) + 0.5) / 1000.0)).sum::<f64>() / 1000.0;
+            let expected = 2.0 * made * (AREA - kept);
+            assert!((lost - expected).abs() < 0.02 * expected, "{lost} of {expected}");
+        }
+        _ => panic!("{:?}", got.notes),
+    }
+}
+
+/// The notice names both lengths.
+#[test]
+fn a_shorter_end_is_said_in_words() {
+    let words = crate::weld_build::WeldNotice::Float(FloatNote::EndShort { asked: 6.0, made: 2.0 }).text().unwrap();
+    assert!(words.contains("2.00 mm") && words.contains("6.00 mm"), "{words}");
+}
+
+/// `path` with its lines and arcs cut in four, so that it is a run of many pieces.
+fn in_pieces(path: &[PathSeg]) -> Vec<PathSeg> {
+    let quarter = |piece: &PathSeg, k: u32| {
+        let l = piece_length(piece).unwrap() / 4.0;
+        sub_path(&[*piece], [l * f64::from(k), l * f64::from(k + 1)]).unwrap()
+    };
+    path.iter().flat_map(|piece| (0..4).flat_map(move |k| quarter(piece, k))).collect()
+}
+
+/// A weld whose path comes back through it is what its two passes fill together, nothing twice: the smooth
+/// sweep, which would lay one through the other, leaves such a path to the pieces. By hand: each piece by
+/// Pappus (the centroid 2 left of the path and 2 above it), less what both passes fill. Where the path crosses
+/// its start square, in its plane, that is (6 - z)² over z from 0 to 6, 72; where it passes 3 over it,
+/// (6 - z)(9 - z) from 3 to 6, 22.5. With 40 beside its start, 8 away and both passes facing, 4 a mm for 40 mm, and
+/// some more where it swings in. The same loop 60 up is clear, and smooth.
+#[test]
+fn a_weld_that_comes_back_through_itself_fills_it_once() {
+    let flat_arc = |a: Vec3, center: Vec3, turn: f64| PathSeg::Arc { a, center, axis: v(0.0, 0.0, turn.signum()), angle: turn.abs() };
+    let first = line(v(0.0, 0.0, 0.0), v(100.0, 0.0, 0.0));
+    let round = AREA * 28.0 * 1.5 * PI;
+    let crosses = [first, flat_arc(v(100.0, 0.0, 0.0), v(100.0, 30.0, 0.0), 1.5 * PI), line(v(70.0, 30.0, 0.0), v(70.0, -70.0, 0.0))];
+    let (body, _) = one(&in_pieces(&crosses), &fillet(), &flat());
+    close(volume(&body), AREA * 200.0 + round - 72.0, "crossing itself");
+
+    // up by `rise` over two bends of radius 60 (one up toward the centroid, one away from it), round and over
+    let over = |rise: f64| {
+        let turn = (1.0 - rise / 120.0).det_acos();
+        let far = 120.0 * turn.det_sin();
+        let (from, to) = (v(150.0, 0.0, 0.0), v(150.0 + far, 0.0, rise));
+        let back = to + v(-150.0, 150.0, 0.0);
+        let path = [
+            line(v(0.0, 0.0, 0.0), from),
+            PathSeg::Arc { a: from, center: from + v(0.0, 0.0, 60.0), axis: v(0.0, -1.0, 0.0), angle: turn },
+            PathSeg::Arc { a: v(150.0 + far / 2.0, 0.0, rise / 2.0), center: to - v(0.0, 0.0, 60.0), axis: v(0.0, 1.0, 0.0), angle: turn },
+            flat_arc(to, to + v(0.0, 150.0, 0.0), 1.5 * PI),
+            line(back, back - v(0.0, 250.0, 0.0)),
+        ];
+        (path, AREA * (150.0 + 250.0 + turn * (58.0 + 62.0) + 148.0 * 1.5 * PI))
+    };
+    let (path, alone) = over(3.0);
+    let (body, _) = one(&in_pieces(&path), &fillet(), &flat());
+    close(volume(&body), alone - 22.5, "passing 3 over itself");
+    let (path, alone) = over(60.0);
+    let (body, _) = one(&in_pieces(&path), &fillet(), &flat());
+    near(volume(&body), alone, "passing 60 over itself");
+    assert_eq!(body.face_count(), 5, "clear of itself, a face a side");
+
+    // back round 20, then in by 32 over two turns of cosine 0.2 on radius 20, to 8 beside its start
+    let turn = 0.2_f64.det_acos();
+    let across = 20.0 * turn.det_sin();
+    let beside = [
+        first,
+        flat_arc(v(100.0, 0.0, 0.0), v(100.0, 20.0, 0.0), PI),
+        flat_arc(v(100.0, 40.0, 0.0), v(100.0, 20.0, 0.0), turn),
+        flat_arc(v(100.0 - across, 24.0, 0.0), v(100.0 - 2.0 * across, 28.0, 0.0), -turn),
+        line(v(100.0 - 2.0 * across, 8.0, 0.0), v(60.0 - 2.0 * across, 8.0, 0.0)),
+    ];
+    let (body, _) = one(&in_pieces(&beside), &fillet(), &flat());
+    let alone = AREA * (140.0 + 18.0 * (PI + turn) + 22.0 * turn);
+    let twice = alone - volume(&body);
+    assert!(twice > 4.0 * 40.0 && twice < 4.0 * 50.0, "8 beside itself: {twice} filled by both");
 }
 
 /// What a weld along a long drawn 3D spline costs, step by step, against the sweep arc by arc it was

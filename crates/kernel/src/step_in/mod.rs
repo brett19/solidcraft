@@ -36,7 +36,7 @@ pub use checks::ImportCheckWait;
 pub use checks::ImportChecks;
 pub use checks::ImportHeals;
 use p21::{Exchange, Param};
-pub use read_as::StepReadAs;
+pub use read_as::{StepReadAs, names_alternatives};
 use scx_p21::product::representation_params;
 use scx_p21::units::{UndefinedPrefix, UnitKind};
 pub use shapes::PartShape;
@@ -795,6 +795,9 @@ impl Reading {
         let mut ex = parsed.exchange;
         if !read_as.main_shapes_only {
             read_as::forget_layers_and_alternatives(&mut ex);
+        }
+        if !read_as.complex_unit_factors {
+            read_as::forget_complex_factors(&mut ex);
         }
         let ex = Arc::new(ex);
         let pres = scx_step::presentation::presentation(&ex);
@@ -2156,6 +2159,7 @@ struct ReadMode<'a> {
 }
 
 fn step_import_selection_with_workers(text: &str, workers: usize, body_index: Option<usize>, mode: ReadMode) -> Result<std::sync::Arc<StepImport>> {
+    let mode = ReadMode { read_as: mode.read_as.of_text(text), ..mode };
     let (key, heal) = (text_key_mode(text, body_index, mode), crate::heals_tolerance_defects());
     if let Some(imp) = recent(key, heal) {
         return Ok(imp);
@@ -2350,6 +2354,7 @@ impl StepReading {
     /// As [`Self::new_selection`], read as `read_as` says.
     pub fn new_selection_as(text: &str, body_index: Option<usize>, read_as: StepReadAs) -> Result<StepReading> {
         let _span = solidcraft_profile::span("import", "step.read_structure");
+        let read_as = read_as.of_text(text);
         Ok(StepReading {
             reading: Reading::new(text, read_as)?,
             built: false,

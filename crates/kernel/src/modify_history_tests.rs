@@ -540,6 +540,18 @@ fn alike(a: &Body, b: &Body) -> bool {
         && ba.max.dist(bb.max) <= 1e-9
 }
 
+/// `moved` refused in `words`, or a valid body of the volume `want`.
+#[track_caller]
+fn refused_or_right(moved: &crate::Result<Body>, words: &str, want: f64) {
+    match moved {
+        Ok(body) => {
+            let got = body.measured_volume().unwrap();
+            assert!((got - want).abs() < 1e-6 && crate::validity::crossing(body).unwrap().is_none(), "{got} not {want}");
+        }
+        Err(e) => assert!(e.to_string().contains(words), "{e}"),
+    }
+}
+
 /// A 60 x 50 x 20 block with a 14 x 10 pocket whose floor is at z 5 (#36367).
 fn pocketed() -> Body {
     let block = box_solid(Vec3::ZERO, Vec3::new(60.0, 50.0, 20.0)).unwrap();
@@ -931,6 +943,12 @@ fn a_boss_past_a_split_wall_descends_from_each_piece() {
 /// #40942: with a leaning wall beside it (a chamfer at the foot of the hole), or a chamfer at the
 /// mouth, the space the floor sweeps past the mouth is not its own shape: refused, and no limit is
 /// named that is more than the distance asked for.
+///
+/// Test change: with the chamfer at the foot the floor has the hole's whole section again 1 above
+/// the foot, so past the mouth it is a boss of that section, as high as the floor went past it. With
+/// the chamfer at the mouth the floor meets its slope on the way and is as wide as the slope is
+/// there, past the mouth too: t past it the round hole is 7 + t in radius, and the square hole and
+/// the slot, chamfered on one side, are 13 + t wide.
 #[test]
 fn a_floor_with_a_chamfer_on_its_way_out_is_refused_with_no_false_limit() {
     let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0)).unwrap();
@@ -939,12 +957,22 @@ fn a_floor_with_a_chamfer_on_its_way_out_is_refused_with_no_false_limit() {
     let hole = cut(&cylinder(floor, Vec3::Z, 6.0, 10.0).unwrap());
     let square = cut(&box_solid(Vec3::new(14.0, 14.0, 10.0), Vec3::new(26.0, 26.0, 20.0)).unwrap());
     let slot = cut(&box_solid(Vec3::new(-1.0, 14.0, 10.0), Vec3::new(41.0, 26.0, 20.0)).unwrap());
-    for (b, z) in [&hole, &square, &slot].into_iter().flat_map(|b| [(b, 10.0), (b, 20.0)]) {
+    let pi = std::f64::consts::PI;
+    let round = |t: f64| pi * ((7.0 + t) * (7.0 + t) * (7.0 + t) - 343.0) / 3.0;
+    let sloped = |long: f64, t: f64| long * (13.0 * t + 0.5 * t * t);
+    let bosses = |t: f64| [(&hole, [pi * 36.0 * t, round(t)]), (&square, [144.0 * t, sloped(12.0, t)]), (&slot, [480.0 * t, sloped(40.0, t)])];
+    for (which, foot, z) in (0..3).flat_map(|which| [(which, 0, 10.0), (which, 1, 20.0)]) {
+        let b = bosses(0.0)[which].0;
         let side = if std::ptr::eq(b, &slot) { Vec3::new(20.0, 26.0, z) } else { Vec3::new(26.0, 20.0, z) };
         let b = crate::chamfer(b, &[side], 1.0).unwrap();
         for by in [11.5, 14.0] {
-            let e = crate::offset_faces(&b, &[floor], by).map(|r| r.measured_volume()).unwrap_err().to_string();
-            assert!(!e.contains("less than"), "{z} {by}: {e}");
+            match crate::offset_faces(&b, &[floor], by) {
+                Ok(boss) => {
+                    let (got, want) = (boss.measured_volume().unwrap(), 32000.0 + bosses(by - 10.0)[which].1[foot]);
+                    assert!((got - want).abs() < 1e-6 && crate::validity::crossing(&boss).unwrap().is_none(), "{z} {by}: {got} not {want}");
+                }
+                Err(e) => assert!(!e.to_string().contains("less than"), "{z} {by}: {e}"),
+            }
         }
     }
 }
@@ -952,15 +980,20 @@ fn a_floor_with_a_chamfer_on_its_way_out_is_refused_with_no_false_limit() {
 /// #36367: where the pocket's walls are drafted, or the floor turns, the space the floor sweeps is
 /// not its own shape, so a floor all through the underside is refused in words; short of it, it
 /// moves. A turned floor that only partly passes the underside is cut there by the kernel itself.
+///
+/// Test change: past the underside the pocket is a hole through the block, so that shape is right
+/// too. The drafted walls stand 7 - (20 - z) tan 0.1 from the middle, which leaves
+/// 60000 - 10 (14 x 20 - 400 tan 0.1) = 57601.3387; the upright ones 60000 - 14 x 10 x 20 = 57200.
 #[test]
 fn a_drafted_or_turned_floor_through_the_underside_is_refused() {
     let walls = [Vec3::new(17.0, 25.0, 12.0), Vec3::new(31.0, 25.0, 12.0)];
     let drafted = crate::draft(&pocketed(), &walls, &Plane { origin: Vec3::Z * 20.0, ..Plane::XY }, Vec3::Z, 0.1).unwrap();
     let floor = Vec3::new(24.0, 25.0, 5.0);
     let moved = |b: &Body, by: f64, angle: f64| crate::transform_face(b, floor, Vec3::Z * by, floor, Vec3::Y, angle);
-    for (b, by, angle) in [(&drafted, -5.5, 0.0), (&pocketed(), -9.0, 0.2)] {
-        let e = moved(b, by, angle).map(|r| r.measured_volume()).unwrap_err().to_string();
-        assert!(e.contains("transform face: the face would pass through another face of the body; try a smaller distance or angle"), "{e}");
+    let hole = 60000.0 - 10.0 * (14.0 * 20.0 - 400.0 * 0.1_f64.det_tan());
+    for (b, by, angle, through) in [(&drafted, -5.5, 0.0, hole), (&pocketed(), -9.0, 0.2, 57200.0)] {
+        let words = "transform face: the face would pass through another face of the body; try a smaller distance or angle";
+        refused_or_right(&moved(b, by, angle), words, through);
     }
     let volume = |b: &Body| b.measured_volume().unwrap();
     // the turned floor keeps its height at its middle line, so the volume is the flat one's
@@ -1021,6 +1054,11 @@ fn a_floor_turned_or_drafted_past_a_bore_or_a_hollow_opens_it() {
 /// the floor's middle and reaching out past the floor on both sides or on one, is refused; so is
 /// a bore that a drafted pocket's floor passes to land on the underside itself. With nothing
 /// passed the same moves build.
+///
+/// Test change: or it's built. The pocket is 14 x 10 x 19 then and holds 10 of the slot's 50 and 5
+/// of the side pocket's 22: 60000 - 2660 - 2 x 40 = 57260, and 60000 - 2660 - 2 x 17 = 57306. The
+/// drafted one is a hole through the block, 14 - 2 (20 - z) tan 6° wide, which holds that much of
+/// the bore at the bore's middle, z 2.5.
 #[test]
 fn a_floor_moved_past_a_slot_or_onto_the_underside_past_a_bore_is_refused() {
     let cut = |a: &Body, b: &Body| boolean(a, b, BoolOp::Cut).unwrap().unwrap();
@@ -1031,9 +1069,14 @@ fn a_floor_moved_past_a_slot_or_onto_the_underside_past_a_bore_is_refused() {
     let draft = |b: &Body| crate::draft(b, &walls, &Plane { origin: Vec3::Z * 20.0, ..Plane::XY }, Vec3::Z, 6_f64.to_radians()).unwrap();
     let floor = Vec3::new(24.0, 25.0, 5.0);
     let moved = |b: &Body, by: f64, turn: f64| crate::transform_face(b, floor, Vec3::Z * by, floor, Vec3::Y, turn.to_radians());
-    for (b, by, turn) in [(cut(&pocketed(), &slot), -4.0, 2.0), (cut(&pocketed(), &side), -4.0, 2.0), (draft(&cut(&pocketed(), &bore)), -5.0, 0.0)] {
-        let e = moved(&b, by, turn).map(|r| r.measured_volume()).unwrap_err().to_string();
-        assert!(e.contains("the face would pass through another face of the body"), "{by} {turn}: {e}");
+    let lean = 6_f64.to_radians().det_tan();
+    let hole = 60000.0 - 10.0 * (14.0 * 20.0 - 400.0 * lean) - std::f64::consts::PI * (60.0 - (14.0 - 35.0 * lean));
+    for (b, by, turn, passed) in [
+        (cut(&pocketed(), &slot), -4.0, 2.0, 57260.0),
+        (cut(&pocketed(), &side), -4.0, 2.0, 57306.0),
+        (draft(&cut(&pocketed(), &bore)), -5.0, 0.0, hole),
+    ] {
+        refused_or_right(&moved(&b, by, turn), "the face would pass through another face of the body", passed);
     }
     for (b, by, turn) in [(cut(&pocketed(), &slot), -0.5, 2.0), (pocketed(), -4.0, 2.0), (draft(&pocketed()), -5.0, 0.0)] {
         assert!(moved(&b, by, turn).is_ok(), "{by} {turn}");
@@ -1075,9 +1118,12 @@ fn a_hollow_under_a_floor_that_does_not_close_is_not_left_as_the_part() {
 /// side it slides away from is clear of it, so the body is the block less the pocket and all of
 /// the bore, 60000 - 14 x 10 x 19.5 - pi 0.5^2 x 50; one on the other side is passed whole and
 /// refused.
+///
+/// Test change: or it's built, with the 10 of the bore that lie in the pocket no longer taken
+/// off twice. (Where the bore is, z 1 to 2, the pocket has slid 1.5 to 2 and holds it whole.)
 #[test]
 fn a_floor_between_walls_that_lean_the_same_way_slides_as_it_goes() {
-    let want = 60000.0 - 14.0 * 10.0 * 19.5 - std::f64::consts::PI * 0.25 * 50.0;
+    let [want, passed] = [50.0, 40.0].map(|bored| 60000.0 - 14.0 * 10.0 * 19.5 - std::f64::consts::PI * 0.25 * bored);
     let neutral = Plane { origin: Vec3::Z * 5.0, ..Plane::XY };
     let floor = Vec3::new(24.0, 25.0, 5.0);
     let lean = 0.5_f64.det_atan2(1.0);
@@ -1089,13 +1135,11 @@ fn a_floor_between_walls_that_lean_the_same_way_slides_as_it_goes() {
         for x in [17.7, 30.3] {
             let bore = cylinder(Vec3::new(x, -1.0, 1.5), Vec3::Y, 0.5, 52.0).unwrap();
             let b = boolean(&pocket, &bore, BoolOp::Cut).unwrap().unwrap();
-            match crate::transform_face(&b, floor, Vec3::Z * -4.5, floor, Vec3::Z, 0.0) {
-                Ok(r) => {
-                    let got = r.measured_volume().unwrap();
-                    assert!((got - want).abs() < 1e-6, "{x}: {got} not {want}");
-                    built += 1;
-                }
-                Err(e) => assert!(e.to_string().contains("the face would pass through another face of the body"), "{x}: {e}"),
+            let moved = crate::transform_face(&b, floor, Vec3::Z * -4.5, floor, Vec3::Z, 0.0);
+            if moved.as_ref().is_ok_and(|r| (r.measured_volume().unwrap() - want).abs() < 1e-6) {
+                built += 1;
+            } else {
+                refused_or_right(&moved, "the face would pass through another face of the body", passed);
             }
         }
         assert_eq!(built, 1);
@@ -2410,6 +2454,18 @@ mod scx_offset_ops {
             (G::EdgeVanishes { edge }, format!("{between} would shrink to nothing"), beside.clone(), Cause::EdgeVanishes),
             (G::FaceCloses { face }, format!("{named} would close to nothing between the faces beside it"), vec![f], Cause::FaceCloses),
             (G::NoCurve { edge }, format!("the faces beside {between} would no longer meet along it"), beside.clone(), Cause::LoopGap),
+            (
+                G::OtherCrossing { edge },
+                format!("the faces beside {between} would meet along another line than that edge"),
+                beside.clone(),
+                Cause::LoopGap,
+            ),
+            (
+                G::NearTouch { vertex: far },
+                "the faces round the corner at (20, 30, 40) would almost touch, so it can't be told where they meet".to_string(),
+                Vec::new(),
+                Cause::LoopGap,
+            ),
             (
                 G::NoPoint { vertex: far },
                 "the faces round the corner at (20, 30, 40) would no longer meet in one point".to_string(),

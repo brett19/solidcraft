@@ -543,7 +543,11 @@ fn parted_words(b: Option<&Body>, e: &OffsetError) -> Option<(String, Placed)> {
     let OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { cause: Some(scx_offset::TopologyCause::Gap(gap)), .. }) = e else {
         return None;
     };
-    if matches!(gap, G::NoCurve { .. } | G::NoPoint { .. } | G::OffSurface { .. }) { gap_words(b, *gap) } else { None }
+    if matches!(gap, G::NoCurve { .. } | G::OtherCrossing { .. } | G::NoPoint { .. } | G::NearTouch { .. } | G::OffSurface { .. }) {
+        gap_words(b, *gap)
+    } else {
+        None
+    }
 }
 
 /// The refusal of a shell of `thickness` whose walls part at a corner, `said` naming it (main's
@@ -1280,8 +1284,8 @@ pub(crate) fn gap_place(b: &Body, gap: scx_local::GapCause) -> (Vec<usize>, Opti
     match gap {
         G::EdgeVanishes { edge } => (beside(edge), Some(Cause::EdgeVanishes)),
         G::FaceCloses { face } => (b.face_index(face).into_iter().collect(), Some(Cause::FaceCloses)),
-        G::NoCurve { edge } => (beside(edge), Some(Cause::LoopGap)),
-        G::NoPoint { .. } => (Vec::new(), Some(Cause::LoopGap)),
+        G::NoCurve { edge } | G::OtherCrossing { edge } => (beside(edge), Some(Cause::LoopGap)),
+        G::NoPoint { .. } | G::NearTouch { .. } => (Vec::new(), Some(Cause::LoopGap)),
         G::OffSurface { face, .. } => (b.face_index(face).into_iter().collect(), Some(Cause::LoopGap)),
         _ => (Vec::new(), None),
     }
@@ -1301,6 +1305,13 @@ pub(crate) fn gap_words(b: Option<&Body>, gap: scx_local::GapCause) -> Option<(S
         G::EdgeVanishes { edge } => (format!("{} would shrink to nothing", edge_between(b, edge)), Placed::default()),
         G::FaceCloses { face } => (format!("{} would close to nothing between the faces beside it", face_named(b, face)), Placed::default()),
         G::NoCurve { edge } => (format!("the faces beside {} would no longer meet along it", edge_between(b, edge)), Placed::default()),
+        G::OtherCrossing { edge } => {
+            (format!("the faces beside {} would meet along another line than that edge", edge_between(b, edge)), Placed::default())
+        }
+        G::NearTouch { vertex } => {
+            let (corner, at) = corner(vertex);
+            (format!("the faces round {corner} would almost touch, so it can't be told where they meet"), at)
+        }
         G::NoPoint { vertex } => {
             let (corner, at) = corner(vertex);
             (format!("the faces round {corner} would no longer meet in one point"), at)

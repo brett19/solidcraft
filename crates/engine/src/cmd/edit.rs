@@ -233,13 +233,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("edit")
         .contract(&REDEFINE_CONTRACT)
         .output(output_schema_for::<TimelineRedefined>)
-        .params("feature: id|name, command: the feature's command id, params: its parameters (the feature is rebuilt in place; an axis, direction, origin or translation equal to the saved one, in the component's coordinates as timeline.inspect prints it, is kept as saved, any other is read as the command reads it), world?: bool (default false: true reads every one in the world, also where it matches the saved numbers) → feature, recomputed, restored, rolled_back: bool (the feature is after the history marker, so the edit is not built yet; `note` then says so), warning? (also says which values were kept as saved, or read in the world within 1e-9 of the saved ones, where the two readings differ)"),
+        .params("feature: id|name, command: the feature's command id, params: its parameters (the feature is rebuilt in place; an axis, direction, origin or translation equal to the saved one, in the component's coordinates as timeline.inspect prints it, is kept as saved, any other is read as the command reads it), world?: bool (default false: true reads every one in the world, also where it matches the saved numbers) → feature, recomputed, restored, rolled_back: bool (the feature is after the history marker, so the edit is not built yet; `note` then says so), failing?: [{feature, error}] lists later features that worked before the edit and now fail, warning? (also says which values were kept as saved, or read in the world within 1e-9 of the saved ones, where the two readings differ)"),
     CommandSpec::new("timeline.dependents", "Feature Dependents", crate::checked!("timeline.dependents", dependents))
         .icon("graph")
         .noundo()
         .contract(&DEPENDENTS_CONTRACT)
         .output(crate::schema::output_schema_for::<TimelineDependentsResult>)
-        .params("feature: id|name → features deleted with it, and features that would fail without it"),
+        .params("feature: id|name → deleted_with_it, would_fail (features), lost_canvases (if any: canvases that take their size and place from a sketch that would go)"),
     CommandSpec::new("timeline.suppress", "Suppress Feature", crate::checked!("timeline.suppress", suppress))
         .icon("suppress")
         .contract(&SUPPRESS_CONTRACT)
@@ -780,6 +780,7 @@ fn checkpoint(s: &mut Session, p: &Value) -> Result<Value> {
             restored: None,
             form_restored: None,
             document_id: None,
+            recovery_kept: Vec::new(),
             param_warnings: Vec::new(),
         },
     )
@@ -788,7 +789,7 @@ fn checkpoint(s: &mut Session, p: &Value) -> Result<Value> {
 fn restore_checkpoint(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "edit.restore_checkpoint";
     let id = p.get("checkpoint").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "`checkpoint` must be an id from edit.checkpoint"))?;
-    let done = |restored: bool, form_restored: bool, document_id: Option<String>| {
+    let done = |restored: bool, form_restored: bool, document_id: Option<String>, recovery_kept: Vec<String>| {
         reply(
             cmd,
             crate::schema::edit::CheckpointResult {
@@ -797,6 +798,7 @@ fn restore_checkpoint(s: &mut Session, p: &Value) -> Result<Value> {
                 restored: Some(restored),
                 form_restored: form_restored.then_some(true),
                 document_id,
+                recovery_kept,
                 param_warnings: Vec::new(),
             },
         )
@@ -810,8 +812,8 @@ fn restore_checkpoint(s: &mut Session, p: &Value) -> Result<Value> {
         if expected_revision.is_some() {
             return Err(bad(cmd, "`expected_revision` applies to restoring a checkpoint, not `forget`"));
         }
-        s.drop_checkpoint(id);
-        return done(false, false, None);
+        let kept = s.drop_checkpoint(id);
+        return done(false, false, None, kept);
     }
     if let Some(expected) = expected_revision {
         let current = s.design_revision();
@@ -824,7 +826,7 @@ fn restore_checkpoint(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let shown = s.document_id.clone();
     let form_restored = s.restore_checkpoint_keeping(id, keep)?;
-    done(true, form_restored, (s.document_id != shown).then(|| s.document_id.clone()))
+    done(true, form_restored, (s.document_id != shown).then(|| s.document_id.clone()), Vec::new())
 }
 
 fn compute_all(s: &mut Session, _p: &Value) -> Result<Value> {
@@ -3031,9 +3033,17 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // An Align's `from`, `to` and faces are picks; they, its planes and frames and `flip` decide the stored ways again.
     let align = matches!(f.kind, FeatureKind::Align { .. });
-    let align_picks = if align { super::features_more::take_align_picks(&mut set)? } else { [None, None] };
-    let repick_align =
-        align && (align_picks.iter().any(Option::is_some) || super::features_more::ALIGN_WAY_KEYS.iter().any(|k| set.get(k).is_some()));
+    let mut align_picks = if align { super::features_more::take_align_picks(&mut set)? } else { [None, None] };
+    // Which sides were sent, before the saved points among them are dropped.
+    let align_sent = [align_picks[0].is_some(), align_picks[1].is_some()];
+    super::features_more::keep_saved_align_points(&f.kind, &before, &set, &mut align_picks);
+    // Saved points back with no way changed decide nothing again: an older Align keeps its reading of `flip`.
+    let align_resent = align_sent != [false; 2]
+        && align_picks.iter().all(Option::is_none)
+        && super::features_more::ALIGN_WAY_KEYS.iter().all(|k| set.get(k).is_none_or(|v| before.get(k) == Some(v)));
+    let repick_align = align
+        && !align_resent
+        && (align_picks.iter().any(Option::is_some) || super::features_more::ALIGN_WAY_KEYS.iter().any(|k| set.get(k).is_some()));
     // A Frame Member's corner entry may give a Flip, input only: saved as an order below, as `frame.member` saves it.
     let mut flips = Vec::new();
     if matches!(f.kind, FeatureKind::FrameMember { .. }) {
@@ -3118,7 +3128,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     keeps_source(&f.kind, &nf.kind, cmd)?;
     hole_edit_sizes(s, set, &f, &mut nf, cmd)?;
     if repick_align {
-        super::features_more::repick_align(s, id, nf.component, &f.kind, &mut nf.kind, align_picks)?;
+        super::features_more::repick_align(s, id, nf.component, &f.kind, &mut nf.kind, align_picks, align_sent)?;
     }
     // An Endplate Connector's mark, variant and ends are checked against the other types and the
     // model by its command, so only a redefine changes them.
@@ -3148,6 +3158,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         *half_turn_flanks = *was;
         *drilled_then_sized = *drilled;
     }
+    keep_closed_in(&f.kind, &mut nf.kind);
     // A Thread of an older design that takes its series from its designation's words
     // (`series_from_designation`) does so until it is edited: an edit that changes it saves the
     // series it is built in, that of the words its designation comes to now (or the series the edit
@@ -3443,10 +3454,15 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         nf.edge_names = if names.iter().all(String::is_empty) { Vec::new() } else { names };
     }
     // New or reordered flange edges (or edges re-sent at the same coordinates): their names now, so
-    // each edge's own angle and height stay with the edge they were given for.
-    if let (FeatureKind::SheetFlange { edges: a, body, .. }, FeatureKind::SheetFlange { edges: b, .. }) = (&nf.kind, &f.kind) {
+    // each edge's own angle and height stay with the edge they were given for. On another sheet the
+    // names it had find nothing: the edges at the same points there are named anew (#34762).
+    if let (FeatureKind::SheetFlange { edges: a, body, .. }, FeatureKind::SheetFlange { edges: b, body: was, .. }) = (&nf.kind, &f.kind) {
+        let moved = body != was && {
+            s.flush_deferred_edits();
+            !super::features::flange_stays_on_sheet(s, &s.model.state_before(id), &f, &nf)
+        };
         let points = |e: &[solidcraft_doc::FlangeEdge]| e.iter().map(|x| x.point).collect::<Vec<_>>();
-        if points(a) != points(b) || sets_path(set, "edges") {
+        if points(a) != points(b) || sets_path(set, "edges") || moved {
             if unbuilt_before {
                 return Err(picks_past_marker(cmd, &f.name, "picked edges"));
             }
@@ -3469,6 +3485,19 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             nf.edge_names = names;
+        }
+    }
+    // Edges the edit sends that the flange did not have, or has on another sheet now, are new picks
+    // (#34762).
+    if let (FeatureKind::SheetFlange { edges: a, body, .. }, FeatureKind::SheetFlange { edges: b, body: was, .. }) = (&nf.kind, &f.kind)
+        && (body != was || a.iter().map(|x| x.point).ne(b.iter().map(|x| x.point)))
+    {
+        s.flush_deferred_edits();
+        let st = s.model.state_before(id);
+        let old = super::features::flange_stays_on_sheet(s, &st, &f, &nf).then_some(&f);
+        let open = super::features::flange_open_picks(&st, old, a, &nf.edge_names);
+        if let FeatureKind::SheetFlange { open_picks, .. } = &mut nf.kind {
+            *open_picks = open;
         }
     }
     // A hem's or a path flange's edges picked anew: their names now, or the old edge's name would
@@ -3728,6 +3757,10 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     {
         *keeps_alone = false;
     }
+    if matches!(f.kind, FeatureKind::SurfaceNetwork { .. }) && sets_path(set, "side") {
+        return Err(bad(cmd, "`side` can't be set: a Boundary Surface saves the side it faces as it is made. Reverse Normal turns it over"));
+    }
+    solidcraft_doc::keep_network_side(&f.kind, &mut nf.kind);
     if !sets_path(set, "side") {
         if matches!(nf.kind, FeatureKind::SurfaceRuled { .. }) {
             s.flush_deferred_edits();
@@ -6551,6 +6584,10 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     if !constructor {
         return Err(bad(cmd, format!("`{cid}` does not make a feature")));
     }
+    // The features that work now: a later one that fails after the edit is reported (#42977). Why the
+    // edited one itself fails, where that is kept, is the reply's `error`.
+    let mut worked = super::working_features(s);
+    worked.remove(&id);
     let mut params = p.get("params").cloned().unwrap_or_else(|| json!({}));
     let kept_vectors = params.as_object_mut().and_then(|o| o.remove(crate::frames::KEPT_VECTORS));
     rename_the_one_body_first(s, cmd, id, &params)?;
@@ -6701,6 +6738,15 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     {
         parameters.entry("whole_curves").or_insert_with(|| json!(whole_curves));
         parameters.entry("omit_construction").or_insert_with(|| json!(omit_construction));
+    }
+    // A match saved before a sheet's other faces were kept (#36287) leaves the rebuilt face alone
+    // also when it is edited, as its window's OK does: what was made on that face still fits.
+    if let FeatureKind::SurfaceMatch { keep_other_faces, .. } = &old.kind
+        && cid == "surface.match"
+        && params.get("keep_other_faces").is_none_or(Value::is_null)
+        && let Some(parameters) = params.as_object_mut()
+    {
+        parameters.insert("keep_other_faces".into(), json!(keep_other_faces));
     }
     if let FeatureKind::Split { whole_curves, sketch: Some(_), .. } = &old.kind
         && cid == "solid.split_body"
@@ -7501,6 +7547,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         *after = *before;
         *drilled_after = *drilled_before;
     }
+    keep_closed_in(&old.kind, &mut new.kind);
     // The older design's drill the edit keeps (above), with its mark.
     if let Some((drill, size, follows)) = saved_drill
         && let FeatureKind::Hole { diameter, saved_drill_for, auto_thread_diameter, .. } = &mut new.kind
@@ -7596,6 +7643,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     keep_blend_ends(&old, &mut new, &params);
     keep_rebuild_directions(&old.kind, &mut new.kind);
     keep_ruled_side(s, &old, &mut new);
+    solidcraft_doc::keep_network_side(&old.kind, &mut new.kind);
     keep_match_side(&old.kind, &mut new.kind);
     keep_pick_clamped_for_the_same_picks(&old, &mut new);
     let resized = keep_saved_radii_for_the_same_round(s, &old, &mut new);
@@ -8026,6 +8074,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         recomputed: rebuilt + s.model.last_recomputed,
         restored: reused,
         rolled_back,
+        failing: super::newly_failing_features(s, &worked),
         warning,
         note,
         // The ends an Endplate Connector's constructor left out, and why.
@@ -8166,7 +8215,17 @@ fn dependents(s: &mut Session, p: &Value) -> Result<Value> {
     after.evaluate(&next);
     let names = |ids: &[u64]| -> Vec<String> { ids.iter().filter(|x| **x != id).filter_map(|x| s.doc.feature(*x).map(|f| f.name.clone())).collect() };
     let broken: Vec<String> = newly_broken_in_history(&s.doc, &s.model, &next, &after).into_iter().map(|(n, _)| n).collect();
-    reply(cmd, TimelineDependentsResult { deleted_with_it: names(&gone), would_fail: broken, param_warnings: Vec::new() })
+    let lost_canvases = s.doc.canvases_losing_sketch(&next);
+    reply(cmd, TimelineDependentsResult { deleted_with_it: names(&gone), would_fail: broken, lost_canvases, param_warnings: Vec::new() })
+}
+
+/// An older design's Delete Face that takes the faces its pick closes in (`closed_in`) does so through an
+/// edit that leaves its picks as they are. Picked anew it is a step made now. No edit sets the mark.
+fn keep_closed_in(old: &FeatureKind, new: &mut FeatureKind) {
+    if let FeatureKind::DeleteFace { faces, body, heal, grow, closed_in } = new {
+        *closed_in = matches!(old, FeatureKind::DeleteFace { faces: f, body: b, heal: h, grow: g, closed_in: true }
+            if f == faces && b == body && h == heal && g == grow);
+    }
 }
 
 #[cfg(test)]

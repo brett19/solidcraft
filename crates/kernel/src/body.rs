@@ -3149,6 +3149,17 @@ impl Body {
         Ok(Some(self.edge_points(edge.id(), tol)?))
     }
 
+    /// [`Body::edge_polyline`] read from the edge's curve alone: it answers beside a face without a
+    /// curvature bound too, where the display's points are refused.
+    pub(crate) fn edge_run(&self, index: usize, tol: f64) -> Result<Option<Vec<Vec3>>> {
+        if self.mesh.is_some() {
+            return self.edge_polyline(index, tol);
+        }
+        let body = self.scx()?;
+        let Some(edge) = crate::scx::edges_of(body).nth(index) else { return Ok(None) };
+        Ok(Some(self.edge_curve_points(edge.id(), tol)?))
+    }
+
     /// Two boxes, one of which holds every point [`Body::edges`] and [`Body::edge_polylines`]
     /// give, up to the rounding of evaluating them, read from scx's edge boxes (each edge grown by
     /// its accuracy and the body's resolution) without sampling the edges. The same box twice: an
@@ -3601,6 +3612,33 @@ impl Body {
             Ok(n) => Ok(n.map(sv)),
             Err(e) => Err(bodyq_error("face normal", e)),
         }
+    }
+
+    /// Outward unit normals of faces at points, in `queries`'s order, each as
+    /// [`Body::face_normal_at`] answers it. A face past the body's, a point that is not finite and
+    /// a place without a normal (a pole, an apex) give `None` and don't end the batch.
+    ///
+    /// # Errors
+    /// [`KernelError::Stopped`] when the evaluation is cancelled.
+    pub fn face_normals_at(&self, queries: &[(usize, Vec3)]) -> Result<Vec<Option<Vec3>>> {
+        queries
+            .iter()
+            .map(|&(face, point)| match self.face_normal_at(face, point) {
+                Err(e @ KernelError::Stopped(_)) => Err(e),
+                found => Ok(found.ok().flatten()),
+            })
+            .collect()
+    }
+
+    /// Where builds before #34711 had each face's centre, for the joint origins they saved
+    /// (#39653): on the points the mesh of 0.69.0 had along its edges at a chord tolerance.
+    /// `None` for a face that is not flat, or with an edge whose points there can't be told.
+    ///
+    /// # Errors
+    /// A mesh body; [`KernelError::Stopped`] when the evaluation is cancelled.
+    pub fn saved_joint_face_centres(&self, tol: f64) -> Result<Vec<Option<Vec3>>> {
+        self.require_brep("a saved joint's face centre")?;
+        crate::saved_face_centres::saved_face_centres(self, tol)
     }
 
     /// Points strictly inside the body's material, at most one just under each face, from at most

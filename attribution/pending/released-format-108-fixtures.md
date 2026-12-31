@@ -1,0 +1,2 @@
+| `crates/engine/src/tests/fixtures/extrude-offset-and-fillet-0.78.0.sc` | SolidCraft contributors | made for the test of behaviour decision 290, not from anyone's model: an extruded square and a bar with two rounded edges, saved by the SolidCraft 0.78.0 release CLI | MIT OR Apache-2.0 |
+| `crates/engine/src/tests/fixtures/extrude-and-fillet-scx-round-55.sc` | SolidCraft contributors | made for the test of behaviour decision 290, not from anyone's model: the same two bodies, saved by the CLI of the port's round 55 | MIT OR Apache-2.0 |

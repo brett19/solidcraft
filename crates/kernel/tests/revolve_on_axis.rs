@@ -316,3 +316,36 @@ fn a_circle_made_a_little_off_square_is_read_back() {
         assert!((v - want).abs() < 1e-9 * want, "dx {dx:e}: volume {v}, want {want}");
     }
 }
+
+/// An arc that touches the axis inside itself, at its middle: the half circle of radius 4 about
+/// (4, 0) from (4, 4) through the axis x = 0 to (4, -4), closed by three lines round x = 6. Turned,
+/// the arc gives a face to each side of the touch, both named by the arc. The arc's distance from the
+/// axis is 4 - sqrt(16 - y^2) at height y, so a whole turn's volume is the cylinder's, pi 36 8, less
+/// pi times the integral of its square over -4..4: pi (224/3 + 64 pi).
+/// Its area is the arc's, 2 pi (16 pi - 32), the rim's, 2 pi 6 8, and two rings', 2 pi (36 - 16);
+/// a part turn has that share of it and two ends of 16 + 8 pi.
+#[test]
+fn an_arc_that_touches_the_axis_inside_itself_turns_to_a_face_on_each_side() {
+    use solidcraft_kernel_api::history::FaceOrigin;
+
+    let arc = Seg2::Arc { center: Vec2::new(4.0, 0.0), radius: 4.0, start: FRAC_PI_2, sweep: PI };
+    let r = region(vec![arc, line((4.0, -4.0), (6.0, -4.0)), line((6.0, -4.0), (6.0, 4.0)), line((6.0, 4.0), (4.0, 4.0))]);
+    let volume = PI * (224.0 / 3.0 + 64.0 * PI);
+    let area = 2.0 * PI * (16.0 * PI - 32.0) + 96.0 * PI + 40.0 * PI;
+    for turn in [FRAC_PI_2, PI, -PI, TAU] {
+        let body = revolve(&Plane::XY, std::slice::from_ref(&r), Vec2::ZERO, Vec2::new(0.0, 1.0), turn);
+        let body = body.unwrap_or_else(|e| panic!("{turn}: {e}")).pop().unwrap();
+        assert!(body.validity().is_empty(), "{turn}: {:?}", body.validity());
+        let share = turn.abs() / TAU;
+        let (ends, caps) = if share < 1.0 { (2.0 * (16.0 + 8.0 * PI), 2) } else { (0.0, 0) };
+        let m = measure(&body).unwrap();
+        assert!((m.volume - volume * share).abs() < 1e-9 * volume, "{turn}: volume {} instead of {}", m.volume, volume * share);
+        assert!((m.area - area * share - ends).abs() < 1e-9 * area, "{turn}: area {} instead of {}", m.area, area * share + ends);
+        assert_eq!(body.face_count(), 5 + caps, "{turn}");
+        let of = |segment: usize| {
+            let faces = &body.history().unwrap().faces;
+            faces.iter().filter(|f| f.origins.iter().any(|o| matches!(o, FaceOrigin::Profile { segment: s, .. } if *s == segment))).count()
+        };
+        assert_eq!([0, 1, 2, 3].map(of), [2, 1, 1, 1], "{turn}");
+    }
+}

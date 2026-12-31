@@ -412,3 +412,76 @@ fn a_slanted_line_between_opposite_edges_offsets_on_either_side() {
         assert!(((20.0 * p.x - p.z + 10.0) / steep_norm - 0.1).abs() < TOL, "{p:?}");
     }
 }
+
+/// A curve with a corner: along z = 10 from x = 5 to 20, then falling 1 in 10 to x = 35. Its true
+/// offset by 5 upwards is two lines, 5 square from each leg, whose ends at the corner lie
+/// 2 · 5 · sin(θ/2) = 0.4981 apart, θ = atan(1/10). No one curve follows that, so scx's halving of
+/// the spans at the corner runs to its limit, and the offset it gives is off by the distance it
+/// says, checked here against the two lines. Asked within 0.01 that is refused, naming the
+/// distance; asked within more than it, it is given. (APP-228: it was given either way.)
+#[test]
+fn an_offset_that_does_not_reach_its_tolerance_is_refused_with_how_far_off_it_is() {
+    let body = plane_strip();
+    let points = [[5.0, 0.0, 10.0], [20.0, 0.0, 10.0], [35.0, 0.0, 8.5]];
+    let knots = scx_nurbs::KnotVector::new(1, vec![0.0, 0.0, 0.5, 1.0, 1.0]).unwrap();
+    let bent = (Curve::Nurbs(std::sync::Arc::new(scx_nurbs::NurbsCurve::<3>::new(knots, points.to_vec(), None).unwrap())), [0.0, 1.0]);
+    let from = OffsetFrom::Curves(std::slice::from_ref(&bent));
+    let up = Vec3::new(20.0, 0.0, 20.0);
+    let theta = 0.1f64.det_atan2(1.0);
+    let gap = 10.0 * (0.5 * theta).det_sin();
+    assert!((gap - 0.4981).abs() < 1e-4, "{gap}");
+
+    // Within 1 mm it is given: it says how far off it is, no more than the gap and rounding.
+    let r = offset_on_face(&body, 0, from, 5.0, up, 1.0).unwrap();
+    assert_eq!(r.curves.len(), 1, "{r:?}");
+    // How far it really is from the true offset of the same parameter, by hand.
+    let off = |c: &(Curve, [f64; 2])| {
+        (0..=20_000)
+            .map(|k| k as f64 / 20_000.0)
+            .filter(|t| *t != 0.5)
+            .map(|t| {
+                let want = if t < 0.5 {
+                    Vec3::new(5.0 + 30.0 * t, 0.0, 15.0)
+                } else {
+                    let s = 2.0 * t - 1.0;
+                    Vec3::new(20.0 + 15.0 * s + 5.0 * theta.det_sin(), 0.0, 10.0 - 1.5 * s + 5.0 * theta.det_cos())
+                };
+                Vec3::from(c.0.point(t).to_array()).dist(want)
+            })
+            .fold(0.0, f64::max)
+    };
+    assert!(off(&r.curves[0]) > 0.1, "{}", off(&r.curves[0]));
+
+    // Within 0.01 it can't be: the refusal says how far off the best curve still is, which is at
+    // least a quarter of the gap and at most the gap and a half.
+    let e = offset_on_face(&body, 0, from, 5.0, up, 0.01).unwrap_err().to_string();
+    let reached: f64 = e.split("up to ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).unwrap_or_else(|| panic!("{e}"));
+    assert!((0.25 * gap..1.5 * gap).contains(&reached), "{reached} against a gap of {gap}: {e}");
+    assert!(e.contains("past the tolerance of 0.01 mm"), "{e}");
+    // Just above what was reached it is given again, off by what it says.
+    let r = offset_on_face(&body, 0, from, 5.0, up, 1.001 * reached).unwrap();
+    assert!(r.deviation <= 1.001 * reached, "{r:?}");
+
+    // The leg before the corner alone is a line, exact within any tolerance.
+    // (Its own line, not a range of the bent curve that ends at the corner: there scx reads the
+    // direction of the leg after it.)
+    let leg = line([5.0, 0.0, 10.0], [20.0, 0.0, 10.0]);
+    let r = offset_on_face(&body, 0, OffsetFrom::Curves(std::slice::from_ref(&leg)), 5.0, up, TOL).unwrap();
+    assert!(self::points(&r.curves[0], 16).iter().all(|p| (p.z - 15.0).abs() < 1e-9), "{r:?}");
+}
+
+/// A smooth curve no offset of 1025 stations reaches: a disc's rim of radius 100, offset 10
+/// inwards, is the circle of radius 90. A cubic between stations 2π/1024 apart strays from it by
+/// about 90 · (2π/1024)⁴ / 384 = 3.3e-10 mm, so within 1e-10 it is refused, and within 1e-7 given.
+#[test]
+fn a_smooth_offset_asked_finer_than_its_stations_reach_is_refused() {
+    let body = patch_region(&Plane::XY, &Region2 { outer: Loop2::circle(Vec2::ZERO, 100.0), holes: vec![] }).unwrap();
+    let ask = |tolerance: f64| offset_on_face(&body, 0, OffsetFrom::Edge(Vec3::new(100.0, 0.0, 0.0)), 10.0, Vec3::ZERO, tolerance);
+    let r = ask(1e-7).unwrap();
+    assert!(r.deviation <= 1e-7, "{r:?}");
+    for c in &r.curves {
+        assert!(points(c, 4000).iter().all(|p| (p.x.det_hypot(p.y) - 90.0).abs() <= 1.5e-7 && p.z.abs() < 1e-9));
+    }
+    let e = ask(1e-10).unwrap_err().to_string();
+    assert!(e.contains("mm from the true offset, past the tolerance of 0.0000000001 mm"), "{e}");
+}

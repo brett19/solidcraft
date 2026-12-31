@@ -1120,7 +1120,13 @@ pub(crate) fn peek_header<'de>(family: &Family<'_>, s: &'de str, capture_drawing
     if version == 0 {
         return Err(not_ours("format 0".into()));
     }
-    Ok(Header { version, applied, drawings: raw.drawings, has_unit_word_params: raw.has_unit_word_params, too_large: over.get() })
+    Ok(Header {
+        version,
+        applied: family.listed(version, applied),
+        drawings: raw.drawings,
+        has_unit_word_params: raw.has_unit_word_params,
+        too_large: over.get(),
+    })
 }
 
 /// Zero-allocation streaming visitor that enforces the same depth (`<= 64`) and float range

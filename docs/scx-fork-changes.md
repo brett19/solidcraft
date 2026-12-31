@@ -197,9 +197,10 @@ The list also holds decisions that are not built yet, such as 216. This table do
 | 176 | File format | `import-construction-left-out`: a new import is marked as leaving construction geometry out. | D | 186 | `ad80e18aa77` | not started | yes |
 | 177 | File format | `import-main-shapes-only`: a new import is marked as leaving plies and alternative shapes out. | D | 177 | `b168981569d` | not started | yes |
 | 178 | File format | `loft-angle-along-end`: a loft saves that it holds its end angle along the whole end. | D | 159 | `236a4da4eab` | not started | yes |
-| 179 | File format | `midsurface-saved-pair-order`: a Midsurface's saved pair says which way its sheet faces. | D | 121 | `858104729fd` | not started | no |
+| 179 | File format | `midsurface-saved-pair-order`: a Midsurface's saved pair says which way its sheet faces. When main's #45066 (`sheet_sides`) comes in with a catch-up, theirs replaces this, and designs of our rounds are carried over in that merge: see decision 287. | D | 121 | `858104729fd` | not started | no |
 | 180 | File format | `pole-edge-numbers`: names saved while poles were edges are rewritten, and a joint origin saves which face gives its height. | D | 57 | `284c919cac8`, `8e41ae7e673`, `9cb3bd092ac` | not started | yes |
 | 181 | File format | `ruled-surface-side`: a Ruled Surface saves the side it faces. | D | 231 | `a18e04a02e2` | not started | no |
+| 197 | File format | `boundary-surface-side`: a Boundary Surface through a curve network saves the side it faces, and an older one takes it from the saved model. | D | 287 | round 57 | follows main's #45066 (Midsurface); own pull request after it | no |
 | 182 | File format | `split-face-attachment`: a feature saves which targets and faces stand for a whole that a cut may split. | D | 94 | `a4a78772fa7` | not started | no |
 | 183 | File format | `tied-profile-order`: picks of profiles with equal areas saved up to 0.61.0 are rewritten to main's order. `tied-profiles-largest-first`: the same for picks saved by 0.62.0 and 0.63.0 and by the port's own test builds, whose bodies of one size also keep their names. | D | 258 | `ffb3bdd277c`, `4b4b66b186e` | not started | no |
 | 184 | File format | `torus-side-face-name`: a torus's face saves its role as its name. | D | 104 | `b3c7d9fee89` | not started | no |
@@ -395,9 +396,10 @@ These need no new decision, but the connecting code has to keep them.
 
 **Behaviour decisions:** 208, numbered 1 to 233 with gaps. The titles of four say they were withdrawn or are gone: 34, 194, 197 and 229. The last rule of 233 is withdrawn for now.
 
-**Format changes against main:** 19, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
+**Format changes against main:** 21, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
 
 - `blend-ends` (topic 167)
+- `boundary-surface-side` (topic 197)
 - `chamfer-one-plane` (topic 168)
 - `draft-from-pull` (topic 196)
 - `edit-and-rebuild-loft-net` (topic 169)
@@ -445,6 +447,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Surfaces | A closed surface taken from a solid thickens to its outside, whichever way its faces look; a saved Thicken keeps its side. | C | 249 |
 | Surfaces | A Match saved before 0.77.0 on a target turned over by Reverse Normal is rebuilt on the turned side; the opened design says so and keeps the saved body. | C | 253 |
 | Messages | A body printed for debugging shows its name, counts and measured volume, not its geometry. | A | – |
+| Welds | A weld along a spline is one smooth body, a face for each side of the bead, as on main; it had a line across it at every arc. | B | – |
 | Files | The bodies an older version saved in a design are read once while it opens, not twice. | A | – |
 | Bodies | A piece that only the rebuild has is shown and named beside a body kept as saved. | C | 247 |
 | Names | A number inside a face's name gives way to the saved point, as an edge's own number does. | C | 254 |
@@ -468,6 +471,24 @@ The groups are those of section 1. The figures above don't count these rows.
 | Exchange snapshot | An edge where more than two faces meet names all of them, in a new field `also`. | C | 265 |
 | Fillet | A round at a wall's foot that a hole in the wall's top round reaches is built, with the hole open (scx 0.5.0). | C | 266 |
 | Fillet | Both edges of a low step in one fillet: the foot's round keeps its place on a floor narrower than the round, and it is said (scx 0.5.0). | C | 267 |
+| Joints | A joint saved by 0.69.0 or older at a curved face's centre stays unsolved, its parts in place, where the old mesh's points on that face can't be worked out. | C | 270 |
+| Surface Match | The sheet's other faces are kept and sewn by scx; a crossing is found by scx's check. | C | 271 |
+| Patch | How far a patch runs past its loop is measured on the finished patch; scx's fill chooses the surface. | C | 273 |
+| Revolve | An arc that touches the axis inside itself builds, a whole turn too, with a face on each side of the point. | C | 281 |
+| Delete Face | A pin whose top alone is picked keeps its wall and the step is refused; main takes the whole pin. | C | 282 |
+| Saving, links | A body the kernel can't write is named and costs no other body its saved shape; links and copies take the bodies as STEP text. | C | 285 |
+| Delete Face | An older design's step that took the faces its pick closed in is marked as it opens and still takes them after edits. | C | 286 |
+| Weld | A shaped end that comes out shorter than asked is said. | C | 289 |
+| Opening | A design saved by SolidCraft 0.78.0 opens with the notice of a newer version, and what this build can't read is kept. | C | 290 |
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
+| Edit Face | An edit saved on a matched face solidcore used against its surface is laid the way scx's net runs. | C | 293 |
+| Fasteners, Joint | A point half way up a cone counts to its wide rim, not to whichever rounding gives. | B | 294 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
+| Sketches | Regions of one area are listed in main's order again; picks saved by number keep their region. | C | 258 |
+| Draft | A draft on a leaning face adds its angle to the lean, as on main; designs of the port's earlier builds keep their shape. | C | 262 |
+| Extrude | A Cut To Next from a profile partly outside the body cuts what starts inside it, as on main. | B | 272 |
+| Fillet | A fillet reduced to fit rounds the edges its larger radius would have removed, as on main. | B | 274 |
+| Loft | A loft saved with an older rule is built by that rule through scx; sections whose arcs turn by unlike angles, along rails or a centerline, still come out up to 1e-3 of the volume different, and the saved body stays. | C | 276 |
+| Offset curve | One on a face that does not reach its tolerance is refused, with how far off it is. | C | 277 |
+| Surfaces | A Boundary Surface saves the side it faces; main saves none. | C | 287 |

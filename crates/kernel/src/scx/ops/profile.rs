@@ -451,7 +451,11 @@ pub(crate) fn extrude_tapered(_k: &ScxKernel, plane: &Plane, region: &Region2, t
         }
         let held = hold(body, &roles)?;
         crate::validation::ended_short(&warnings);
-        crate::scx::warned::say("extrusion", None, &warnings, |k| matches!(k, scx_brep::op::WarningKind::EndedShort { .. }));
+        // Of a taper `FaceUsedUp` says that its walls meet just at the end asked for: it ends where it
+        // was asked to, and nothing is said.
+        crate::scx::warned::say("extrusion", None, &warnings, |k| {
+            matches!(k, scx_brep::op::WarningKind::EndedShort { .. } | scx_brep::op::WarningKind::FaceUsedUp { .. })
+        });
         Ok(held)
     })())
 }
@@ -593,11 +597,12 @@ fn revolve_region(
                         walls.entry(f).or_default().extend(numbers);
                     }
                 }
-                scx_make::Wall::Split { .. } => {
-                    return Err(unported(
-                        Gap::RevolveOptions,
-                        "scx_make::revolve splits a segment touching the axis inside itself into two walls: not compared against solidcore's one",
-                    ));
+                // An arc that touches the axis inside itself: a face to each side of the touch, both
+                // the arc's, as solidcore names its two.
+                scx_make::Wall::Split { before, after } => {
+                    for f in [before, after] {
+                        walls.entry(*f).or_default().extend(numbers);
+                    }
                 }
             }
         }

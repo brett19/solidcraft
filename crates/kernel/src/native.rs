@@ -138,10 +138,50 @@ pub fn encoded_identity(body: &Body) -> EncodedIdentity {
 /// The first eight bytes of a stored body ([`encode_held`]).
 pub(crate) const HELD_MAGIC: &[u8; 8] = b"SCHELD02";
 
+/// What `write` writes of `body`, but for a body a test has refused ([`unwritable_for_tests`]).
+pub(crate) fn written<T>(body: &Body, write: impl FnOnce() -> Result<T>) -> Result<T> {
+    let refused = f64::from_bits(UNWRITABLE.load(std::sync::atomic::Ordering::Relaxed));
+    if refused > 0.0 && crate::measure(body).is_ok_and(|m| (m.volume - refused).abs() <= 1e-6 * refused) {
+        return Err(invalid("a test has this body refused"));
+    }
+    write()
+}
+
 /// What the kernel holding `body` stores it as ([`solidcraft_kernel_api::HeldBody::store`]),
 /// with its name. A kernel that fails to store its body, or stores none, is a cache miss: the
 /// body is left out and replayed.
 fn held_store(body: &Body) -> Result<(&'static str, solidcraft_kernel_api::StoredBody)> {
+    written(body, || stored_by_its_kernel(body))
+}
+
+/// The volume (its bits) of the bodies a test has every writer refuse ([`unwritable_for_tests`]):
+/// zero, which no body has, outside such a test.
+static UNWRITABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Until it drops, bodies of `volume` (mm³, to a millionth of it) can't be written, neither in the
+/// form of the model cache nor as a record: a test of what is done with a body its kernel can't
+/// write then doesn't hang on a shape the kernel happens not to write yet. Of the whole process, as
+/// a cache is encoded on several threads: give a volume no other test's body has. A second call waits
+/// for the first one's value to drop.
+#[doc(hidden)]
+pub fn unwritable_for_tests(volume: f64) -> UnwritableForTests {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let held = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    UNWRITABLE.store(volume.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    UnwritableForTests(held)
+}
+
+/// See [`unwritable_for_tests`].
+#[doc(hidden)]
+pub struct UnwritableForTests(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for UnwritableForTests {
+    fn drop(&mut self) {
+        UNWRITABLE.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn stored_by_its_kernel(body: &Body) -> Result<(&'static str, solidcraft_kernel_api::StoredBody)> {
     let held = body.held_body().ok_or_else(|| invalid("a body no kernel holds"))?;
     match held.store() {
         None => Err(invalid(format!("{}: the kernel does not store its bodies", held.backend()))),

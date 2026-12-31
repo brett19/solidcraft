@@ -34,7 +34,7 @@ fn kernel_smooth(points: &[Vec3], levels: &[SmoothLevel<'_>], mode: Smoothing, s
     let moving: usize = levels.iter().map(|level| level.moving.len()).sum();
     let faces: usize = levels.iter().map(|level| level.faces.len() + level.creased_edges.len()).sum();
     Err(bad(&format!(
-        "unported (scx Helper): Form smoothing ({mode:?}, strength {strength}, {iterations} steps, {moving} of {} points, {faces} faces and creases): scx's Forms services have no smoothing of cage points yet",
+        "unported (missing helper): Form smoothing ({mode:?}, strength {strength}, {iterations} steps, {moving} of {} points, {faces} faces and creases): scx's Forms services have no smoothing of cage points yet",
         points.len()
     )))
 }

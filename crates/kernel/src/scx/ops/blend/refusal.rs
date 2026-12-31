@@ -292,8 +292,39 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             run_on_words(what, *why),
             why.code()
         )),
+        // What stands on the material the blend takes (scx PF8065), and a peg or a rib that stands out of
+        // a cut the blend reaches (scx PF12377).
+        InsertError::Kept { cause: scx_blend::KeepError::SupportTaken { .. }, .. }
+        | InsertError::WholeRim { cause: scx_blend::KeepError::SupportTaken { .. }, .. } => {
+            let why = format!(
+                "the {what} would take away all the material under the boss that stands beside the edge; use a smaller {word}, or add the boss after the {what}"
+            );
+            if what.contains("chamfer") {
+                Refusal::Refused(why)
+            } else {
+                too_large(format!("the {what} is larger than the faces beside its edges allow: {why}"), None)
+            }
+        }
+        InsertError::Kept { cause: scx_blend::KeepError::StandsInCut { .. }, .. } => Refusal::Refused(format!(
+            "the {what} reaches a part that stands out of a cut beside the edge: use a smaller {word}, or make the {what} before that part ({})",
+            e.name()
+        )),
+        // An upper bound, so no size that fits is promised (scx's RollWhy::Outgrown).
+        InsertError::Unrolled { why: scx_blend::RollWhy::Outgrown { most, .. }, .. } => Refusal::Refused(format!(
+            "the {what} is too large for the face it would run on to past a smooth edge: no {word} above {} mm touches both sides there ({})",
+            crate::blend::trimmed_mm(*most),
+            e.name()
+        )),
+        InsertError::Unrolled { why: scx_blend::RollWhy::EndUnread { .. }, .. } => Refusal::Refused(format!(
+            "it can't be told where the {what} ends at the face past the end of its edge: use a slightly different {word} ({})",
+            e.name()
+        )),
         InsertError::Unrolled { why: scx_blend::RollWhy::FarEdge { .. }, .. } => Refusal::Refused(format!(
             "the {what} is wider than a face beside its edge, and can't keep that face's far edge where it also stops at the edge's end: let it roll past the far edge, or use a smaller {word} ({})",
+            e.name()
+        )),
+        InsertError::Unrolled { why: scx_blend::RollWhy::Interacts { .. }, .. } => Refusal::Refused(format!(
+            "the {what} of an edge runs past a face that the {what} of another picked edge changes too: leave this edge out, or use a smaller {word} ({})",
             e.name()
         )),
         InsertError::CornerPick { why, .. } => {
@@ -640,7 +671,7 @@ mod tests {
 
     /// scx's plan row is kept out of the words a timeline shows for a failed blend (the feature's
     /// error and Copy details), and kept in the failure's code: a refusal scx writes "(row BL14g)"
-    /// into reads "unported (scx ScxRefuses): scx refuses the fillet (blend_crowded): ...", with
+    /// into reads "unported (refused by scx): scx refuses the fillet (blend_crowded): ...", with
     /// no row (round 24, from the BL16 user report).
     #[test]
     fn the_timeline_error_of_a_refused_blend_has_no_row_code() {
