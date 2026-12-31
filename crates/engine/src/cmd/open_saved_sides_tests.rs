@@ -181,3 +181,78 @@ fn an_edit_upstream_does_not_swap_the_distances() {
         assert!(ends(x, 3.0) && ends(x + out * 5.0, 0.0), "3 along the wall, 5 along the front at x = {x}");
     }
 }
+
+/// Every other choice of sides for the Chamfer of `s`, saved without it, comes back at the open, and
+/// nothing is said: the rebuilt body is the saved one.
+fn every_choice_comes_back(s: &Session, ties: usize) {
+    let sorted = |s: &Session| {
+        let mut names = kept(s);
+        names.sort();
+        names
+    };
+    assert_eq!(kept(s).len(), ties, "{:?}", kept(s));
+    let others = first_sides::other_first_sides(&s.doc, &s.model.state_before(chamfer(&s.doc).id), chamfer(&s.doc));
+    assert!(!others.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    for sides in others {
+        let mut old = s.scratch();
+        with_sides(&mut old, sides);
+        assert_ne!(sorted(&old), sorted(s));
+        let (now, said) = opened(&saved_before(dir.path(), &old, true));
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(sorted(&now), sorted(&old));
+    }
+}
+
+/// A body turned or mirrored by a step before its Chamfer: the edges have other places and, mirrored,
+/// may run the other way, and the saved body still says which face has the first distance.
+#[test]
+fn a_turned_and_a_mirrored_body_keep_the_sides_they_were_saved_with() {
+    let mut turned = slotted();
+    run(&mut turned, "solid.move", json!({"bodies": ["P"], "axis": [0, 0, 1], "angle": "90 deg"}));
+    run(
+        &mut turned,
+        "solid.chamfer",
+        json!({"body": "P", "edges": [[0, 20, 20], [0, 40, 20]], "distance": 3, "distance2": 5, "tangent_chain": false}),
+    );
+    every_choice_comes_back(&turned, 2);
+
+    let mut mirrored = slotted();
+    let made = run(&mut mirrored, "solid.mirror", json!({"bodies": ["P"], "plane": "YZ", "operation": "new_body"}));
+    let edges = [[-20, 0, 20], [-40, 0, 20]];
+    let chamfer = json!({"body": made["created_bodies"][0], "edges": edges, "distance": 3, "distance2": 5, "tangent_chain": false});
+    run(&mut mirrored, "solid.chamfer", chamfer);
+    every_choice_comes_back(&mirrored, 2);
+}
+
+/// A flat on an elliptical post, 20 x 16 across with the flat at y = -4.8. SolidCraft 0.77.0 has the first
+/// distance on the wall at both edges there and at one of them for a flat elsewhere, by no rule a new
+/// chamfer could follow, so what it saved must come back from the body alone.
+#[test]
+fn a_flat_on_an_elliptical_post_keeps_the_sides_it_was_saved_with() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.ellipse", json!({"center": [0, 0], "major": [10, 0], "minor_radius": 8}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 30, "body_name": "P"}));
+    run(&mut s, "solid.box", json!({"corner": [-20, -20, -5], "length": 40, "width": 15.2, "height": 40, "operation": "cut", "targets": ["P"]}));
+    run(
+        &mut s,
+        "solid.chamfer",
+        json!({"body": "P", "edges": [[8, -4.8, 15], [-8, -4.8, 15]], "distance": 1, "distance2": 3, "tangent_chain": false}),
+    );
+    every_choice_comes_back(&s, 2);
+}
+
+/// A design of SolidCraft 0.77.0 opened here, saved and opened again keeps 0.77.0's sides, now by name.
+#[test]
+fn a_design_of_0_77_saved_again_keeps_its_sides() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, _) = opened(&saved_before(dir.path(), &chamfered(), true));
+    let again = with_stale_model(dir.path(), "again.sc", &first.doc, &first.model.saved(&first.doc).unwrap());
+    let (second, said) = opened(&again);
+    takes(&second, ON_THE_FRONT);
+    assert!(said.is_empty(), "{said:?}");
+    assert!(!kept(&second).is_empty());
+    assert_eq!(kept(&second), kept(&first));
+}
