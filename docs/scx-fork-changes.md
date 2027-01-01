@@ -395,7 +395,7 @@ These need no new decision, but the connecting code has to keep them.
 
 **Behaviour decisions:** 208, numbered 1 to 233 with gaps. The titles of four say they were withdrawn or are gone: 34, 194, 197 and 229. The last rule of 233 is withdrawn for now.
 
-**Format changes against main:** 19, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
+**Format changes against main:** 20, all in `crates/doc/src/format/pending/`. No step of these names is on main at `91e42b42b24`.
 
 - `blend-ends` (topic 167)
 - `chamfer-one-plane` (topic 168)
@@ -410,6 +410,7 @@ These need no new decision, but the connecting code has to keep them.
 - `import-construction-left-out` (topic 176)
 - `import-main-shapes-only` (topic 177)
 - `loft-angle-along-end` (topic 178)
+- `loft-angle-by-normals` (behaviour decision 306)
 - `midsurface-saved-pair-order` (topic 179)
 - `pole-edge-numbers` (topic 180)
 - `ruled-surface-side` (topic 181)

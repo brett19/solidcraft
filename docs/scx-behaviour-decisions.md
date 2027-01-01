@@ -2247,3 +2247,22 @@ Each entry says:
 - **Saved designs:** keep the body they were saved with, and say that it came out differently. That goes for the step 9 high too when it was saved by a test build on scx 0.4.0.
 - **Decided:** Brett (scx D165); the port coordinator for these two bodies, 2026-12-30.
 - **Tests:** engine `both_edges_of_a_low_step_are_rounded_where_the_rounds_meet`, `low_steps_saved_with_the_foot_s_round_cut_off_are_kept_and_said`; the short check's `low_step_...` parts.
+
+### 306. A loft with an end angle that solidcore 0.72.0 or later saved keeps its shape (APP-280)
+- **The case:** solidcore has turned the control points of an end of arcs by another rule since 0.72.0. A loft it saved with an end angle came out up to 6.9 % smaller here when its steps were rebuilt, and the design said that it came out differently.
+- **Now (scx main 3fccda988d, `LeaveRule::ControlNormals`):** such a loft is rebuilt by solidcore's rule, in the shape it was saved with: 5602.154, 4503.365 and 5705.748 mm³ for two sections, 5513.324 for three.
+- **Which rule a loft has:** a loft made here holds the angle all along the end (decision 159). One without that mark has solidcore's newer rule if solidcore saved its design last, in format 101 or above, and the older rule otherwise. The design saves which it was (`angle_by_normals`), so that saving it here doesn't change it. A loft without an end angle gets no mark: the rules make the same loft there.
+- **Edits:** keep the rule, as in decision 159, until one asks for the angle to be held all along the end.
+- **Not covered:** a design in a format this build doesn't know yet (109 of SolidCraft 0.79.0, until the next merge of SolidCraft's main) is read without the format steps, so its loft gets no mark. It keeps its saved body and says that it came out differently.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** doc `a_loft_solidcore_saved_with_an_end_angle_is_told_by_its_format`; engine `a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was`, `an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved`.
+- **Status:** not built or run yet.
+
+### 307. A loft takes a side drawn in several lines as the whole side
+- **The case:** a section's side is drawn as two lines, or a circle in arcs, and the loft has three sections or more.
+- **On solidcore (0.79.0), and before on scx (up to 0.10.0):** the points where the side is cut counted when the sections were spaced, so the same outline gave another body: 1.2 mm³ of 42,954 more on three squares with one side of the first cut in half, 3.8 with all sides cut.
+- **Now (scx main 493fba0be0, scx issue 1497):** the body is that of the whole side, 42954.449 mm³ by hand. Each part still has a face of its own. Where a loft narrows sharply the change can be much larger, and by scx's note some lofts in parts are refused now, as the whole ones are.
+- **Saved lofts:** one with the mark `angle_along_end`, so made by a test build, is rebuilt by the new rule. One without the mark keeps its shape.
+- **Decided:** scx; to be confirmed for SolidCraft by the port coordinator.
+- **Tests:** the short check's `loft_sides_in_parts_...` parts.
+- **Status:** not built or run yet.
