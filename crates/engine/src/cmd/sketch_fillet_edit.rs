@@ -1,8 +1,8 @@
 //! `sketch.fillet.edit`: rounds already in a sketch take another shape at the radius they have.
 //! `lead_in` is also `sketch.fillet`'s.
-use solidcraft_math::lead_in::{LEAD_IN, LENGTHS, reach_of};
 use serde_json::Value;
 use solidcraft_doc::expr::Kind;
+use solidcraft_math::lead_in::{LEAD_IN, LENGTHS, reach_of};
 use solidcraft_sketch::{RoundRefusal, RoundShape};
 
 use super::super::features;

@@ -79,12 +79,7 @@ fn made_of_routed(of: impl Fn(Body) -> Body) -> Vec<(&'static str, f64, usize, B
     // A cube's top face replaced by the five other faces of a box of half its height on it.
     let cube = boxed(v(0.0, 0.0, -2.0), v(2.0, 2.0, 0.0));
     let hood = without(&boxed(v(0.0, 0.0, 0.0), v(2.0, 2.0, 1.0)), down);
-    out.push((
-        "replace_matched_face",
-        12.0,
-        10,
-        replace_matched_face(&cube, facing(&cube, up), &hood, false, 1e-6).expect("asked").expect("fits"),
-    ));
+    out.push(("replace_matched_face", 12.0, 10, replace_matched_face(&cube, facing(&cube, up), &hood, false, 1e-6).expect("asked").expect("fits")));
     // A 10 mm square cut by a sheet of two faces along y = 3 to x = 5 and up to y = 5 at x = 10.
     let square = given(&|| flat([0.0, 0.0], [10.0, 10.0], 0.0));
     let at = |x: f64, y: f64| Vec2::new(x, y);
@@ -174,10 +169,7 @@ fn refused_of_routed(of: impl Fn(Body) -> Body) -> Vec<(&'static str, String)> {
         ("a face the sheet doesn't have offset", offset_surface(&square, &[7], 1.0, 0.01)),
         ("no face offset", offset_surface(&square, &[], 1.0, 0.01)),
         // A block's top and bottom moved onto the plane half way between them.
-        (
-            "two faces offset onto each other",
-            offset_surface(&tool, &[facing(&tool, v(0.0, 0.0, 1.0)), facing(&tool, v(0.0, 0.0, -1.0))], -1.0, 0.01),
-        ),
+        ("two faces offset onto each other", offset_surface(&tool, &[facing(&tool, v(0.0, 0.0, 1.0)), facing(&tool, v(0.0, 0.0, -1.0))], -1.0, 0.01)),
     ]
     .map(|(what, made)| (what, made.err().map_or_else(|| "made".to_owned(), |e| e.to_string())))
     .to_vec()
@@ -275,8 +267,7 @@ fn lofts() -> Vec<(&'static str, f64, usize, Body)> {
     let g1 = [Continuity::G1; 2];
     let scale = RailFit::Scale;
     let three = [space(0.0), space(10.0), space(20.0)];
-    let long =
-        loft_sheet_space_with_rails_joined(&three, &[vec![false], vec![false], vec![false]], &[], scale, false, true).expect("a long loft");
+    let long = loft_sheet_space_with_rails_joined(&three, &[vec![false], vec![false], vec![false]], &[], scale, false, true).expect("a long loft");
     vec![
         ("loft_along_centerline", 1000.0, 6, loft_along_centerline(&squares, &middle, false).expect("a loft along a line")),
         ("loft_sheet_along_centerline", 400.0, 4, loft_sheet_along_centerline(&squares, &middle, false).expect("its walls")),
@@ -330,8 +321,7 @@ fn a_loft_in_space_with_a_connector_gives_solidcores_shape() {
     // The same two sides in space, and a connector up the edge between them.
     let bent = [0.0, 10.0].map(|z| SpaceLoftSection::Planar { plane: up(z), segs: square.segs.iter().take(2).cloned().collect() });
     let connector = [[0.0, 10.0].map(|z| SpaceLoftPoint { at: v(10.0, 0.0, z), piece: 0, fraction: 1.0 }).to_vec()];
-    let made =
-        loft_sheet_space_connected(&bent, &[vec![false; 2], vec![false; 2]], &connector, true, false, true).expect("connected");
+    let made = loft_sheet_space_connected(&bent, &[vec![false; 2], vec![false; 2]], &connector, true, false, true).expect("connected");
     measures(&[("loft_sheet_space_connected", 200.0, 2, made)]);
 }
 
@@ -485,7 +475,10 @@ fn closed_lofts(cans: &[Body; 2]) -> Result<[ClosedLoft; 2]> {
     let (top, bottom) = ([v(0.0, -10.0, 10.0)], [v(0.0, -10.0, 30.0)]);
     let first = || ClosedLoftSection::Edges { body: &cans[0], edges: &top };
     let loft = |last| closed_loft(&[first(), last], [Continuity::G0; 2], [0.0; 2], 41);
-    Ok([loft(ClosedLoftSection::Edges { body: &cans[1], edges: &bottom })?, loft(ClosedLoftSection::Curves { section: &square, joins: &[], chords: &[] })?])
+    Ok([
+        loft(ClosedLoftSection::Edges { body: &cans[1], edges: &bottom })?,
+        loft(ClosedLoftSection::Curves { section: &square, joins: &[], chords: &[] })?,
+    ])
 }
 
 /// Two round bodies of radius 10 mm, one from 0 to 10 mm up and one from 30 to 40 mm.
@@ -497,15 +490,25 @@ fn cans() -> [Body; 2] {
 /// The closed loft between two rims is the round wall between them, 400 pi mm2
 /// (through 41 stations of each rim, so not to the last digit), without a corner; a square
 /// has corners.
+///
+/// Test change (behaviour decision 217): main samples points of both sections and says that the
+/// square's corners may be rounded. scx lofts flat sections held by position through their own
+/// curves, so each corner of the square is a corner of the sheet, and there is nothing to say.
 #[test]
 fn closed_lofts_give_solidcores_shapes() {
     // (once more between two bodies another kernel gives)
     for cans in [cans(), cans().map(in_the_model)] {
-        let [ClosedLoft { body: wall, corners: round, .. }, ClosedLoft { corners: square, .. }] = closed_lofts(&cans).expect("closed lofts");
+        let [ClosedLoft { body: wall, corners: round, .. }, ClosedLoft { body: to_square, corners: square, .. }] =
+            closed_lofts(&cans).expect("closed lofts");
         let want = 400.0 * std::f64::consts::PI;
         let area = crate::measure_mass(&wall).expect("measured").area;
         assert!((area - want).abs() < 1e-4 * want, "{area}, by hand {want}");
-        assert_eq!((wall.face_count(), round, square), (1, false, true));
+        assert_eq!((wall.face_count(), round, square), (1, false, false));
+        let vertices = to_square.scx().expect("scx's").vertices().map(|v| crate::body::sp(v.point())).collect::<Vec<_>>();
+        for (x, y) in [(20.0, 20.0), (-20.0, 20.0), (-20.0, -20.0), (20.0, -20.0)] {
+            let corner = Vec3::new(x, y, 30.0);
+            assert!(vertices.iter().any(|v| v.dist(corner) <= 1e-6), "the corner at ({x}, {y}) is kept: {vertices:?}");
+        }
     }
 }
 

@@ -3,9 +3,9 @@
 use crate::params::bad;
 use crate::schema::edit::{CheckpointId, InspectPickParams, PickEvidence, PickLine};
 use crate::{Result, Session};
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::{Document, Feature, FeatureKind, Mat, Model, ModelBody, ModelState, apply_point, naming};
+use solidcraft_values::Vec3;
 
 pub const COMMAND: &str = "timeline.inspect_pick";
 

@@ -45,33 +45,19 @@ impl RayFrame {
         if dz < 0.0 {
             std::mem::swap(&mut kx, &mut ky);
         }
-        Some(Self {
-            o,
-            kx,
-            ky,
-            kz,
-            s: [comp(dir, kx) / dz, comp(dir, ky) / dz, 1.0 / dz],
-        })
+        Some(Self { o, kx, ky, kz, s: [comp(dir, kx) / dz, comp(dir, ky) / dz, 1.0 / dz] })
     }
 
     /// A vertex in the ray's frame: (x, y) across the ray, z scaled along it.
     fn frame(&self, p: [f64; 3]) -> (f64, f64, f64) {
         let q = crate::vector::sub(p, self.o);
         let z = comp(q, self.kz);
-        (
-            comp(q, self.kx) - self.s[0] * z,
-            comp(q, self.ky) - self.s[1] * z,
-            self.s[2] * z,
-        )
+        (comp(q, self.kx) - self.s[0] * z, comp(q, self.ky) - self.s[1] * z, self.s[2] * z)
     }
 
     /// The distance along the ray to triangle `[pa, pb, pc]` (`None`: missed, or not in front).
     pub fn hit<P: Into<[f64; 3]>>(&self, [pa, pb, pc]: [P; 3]) -> Option<f64> {
-        let ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) = (
-            self.frame(pa.into()),
-            self.frame(pb.into()),
-            self.frame(pc.into()),
-        );
+        let ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) = (self.frame(pa.into()), self.frame(pb.into()), self.frame(pc.into()));
         let u = cx * by - cy * bx;
         let v = ax * cy - ay * cx;
         let w = bx * ay - by * ax;
@@ -87,14 +73,8 @@ impl RayFrame {
     }
 
     /// The foremost hit in buffer order, ignoring absent triangles. The first wins a tie.
-    pub fn nearest<P: Into<[f64; 3]>>(
-        &self,
-        triangles: impl Iterator<Item = Option<[P; 3]>>,
-    ) -> Option<(f64, usize)> {
-        triangles
-            .enumerate()
-            .filter_map(|(i, triangle)| Some((self.hit(triangle?)?, i)))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+    pub fn nearest<P: Into<[f64; 3]>>(&self, triangles: impl Iterator<Item = Option<[P; 3]>>) -> Option<(f64, usize)> {
+        triangles.enumerate().filter_map(|(i, triangle)| Some((self.hit(triangle?)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 
@@ -106,12 +86,7 @@ impl RayFrame {
 /// met, and which of its facets count and how far away. Each ray starts `behind` before `at`, for a
 /// facet that `at` is on to be met too. `None` where neither way meets one.
 #[must_use]
-pub fn nearest_either_way(
-    at: Vec3,
-    way: Vec3,
-    behind: f64,
-    hit: impl Fn(Vec3, Vec3) -> Option<f64>,
-) -> Option<Vec3> {
+pub fn nearest_either_way(at: Vec3, way: Vec3, behind: f64, hit: impl Fn(Vec3, Vec3) -> Option<f64>) -> Option<Vec3> {
     [way, -way]
         .into_iter()
         .filter_map(|way| Some((hit(at - way * behind, way)? - behind, way)))
@@ -171,23 +146,16 @@ mod tests {
         assert_eq!(frame.hit(triangle), Some(4.0));
         let beside = triangle.map(|[x, y, z]| [x + 2.0, y, z]);
         assert_eq!(frame.hit(beside), None);
-        assert_eq!(
-            frame.nearest([None, Some(beside), Some(triangle)].into_iter()),
-            Some((4.0, 2))
-        );
+        assert_eq!(frame.nearest([None, Some(beside), Some(triangle)].into_iter()), Some((4.0, 2)));
     }
 
     /// Facets square to z at the given heights, and a point between them or on one, with the normal z.
     #[test]
     fn a_point_is_drawn_on_the_nearest_facet_before_or_behind_it() {
         let drawn = |heights: &[f64], z: f64| {
-            let facets = heights
-                .iter()
-                .map(|z| [[-1.0, -1.0, *z], [2.0, -1.0, *z], [-1.0, 2.0, *z]]);
+            let facets = heights.iter().map(|z| [[-1.0, -1.0, *z], [2.0, -1.0, *z], [-1.0, 2.0, *z]]);
             let facets: Vec<_> = facets.map(Some).collect();
-            let hit = |from: Vec3, way: Vec3| {
-                Some(RayFrame::new(from, way)?.nearest(facets.iter().copied())?.0)
-            };
+            let hit = |from: Vec3, way: Vec3| Some(RayFrame::new(from, way)?.nearest(facets.iter().copied())?.0);
             let at = Vec3::new(0.25, 0.25, z);
             let on = nearest_either_way(at, Vec3::new(0.0, 0.0, 1.0), 0.125, hit)?;
             assert_eq!((on.x, on.y), (0.25, 0.25));

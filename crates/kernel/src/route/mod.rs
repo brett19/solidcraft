@@ -113,7 +113,8 @@ impl From<BackendError> for KernelError {
             BackendError::Unsupported(m) => KernelError::Unsupported(m),
             BackendError::TooMuchWork(m) => KernelError::TooMuchWork(m),
             BackendError::ContactUndecided(m) => KernelError::ContactUndecided(m),
-            e @ BackendError::Cancelled(_) => KernelError::Failed(e.to_string()),
+            // A stop, not the kernel's answer about the input; the same words as a failure's.
+            e @ BackendError::Cancelled(_) => KernelError::Stopped(e.to_string()),
             BackendError::NoRoom { why: m, .. }
             | BackendError::Numerical(m)
             | BackendError::InvalidResult(m)

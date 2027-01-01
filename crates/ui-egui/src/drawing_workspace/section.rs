@@ -16,7 +16,6 @@
 //! through them guide both points too, and where two cross. The sketch's suppress-snap keys turn
 //! that off. The third click never snaps: it says a side or a place, not a point of the line.
 
-use solidcraft_math::paper_snap::{PaperSnap, paper_snap};
 use egui::{Color32, Stroke};
 use serde_json::json;
 use solidcraft_engine::doc::DocError;
@@ -29,6 +28,7 @@ use solidcraft_engine::geom::cell::Projection;
 use solidcraft_engine::geom::paper::{Item, ObjectKind};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_kernel::api::Vec2;
+use solidcraft_math::paper_snap::{PaperSnap, paper_snap};
 use solidcraft_theme::Tokens;
 use solidcraft_values::Seg2;
 

@@ -1561,8 +1561,75 @@ fn a_law_along_every_piece_of_an_edge_is_on_the_whole_edge() {
     }
 }
 
+/// A round whose radius varies, with one of the edge's two pieces picked, or two of three, is on the whole
+/// edge too: with the chain switch on, its law ran along all of them. The radius is the saved one at the end
+/// the start is at, whichever piece was picked, and the one between the ends keeps its place.
+#[test]
+fn a_law_along_one_piece_of_an_edge_is_on_the_whole_edge() {
+    const WHOLE: &str = "F1:side|F1:top";
+    let three: Vec<&str> = HALF.into_iter().chain(["F1:side#3"]).collect();
+    for (radii, start, south, north) in [(["2", "3", "4"], SOUTH_END, 2.0, 4.0), (["2", "3", "4"], NORTH_END, 4.0, 2.0)] {
+        let ends = [[0.0, -10.0, 10.0 - south], [0.0, 10.0, 10.0 - north]];
+        let twin = open(&law_along(half_cylinder(), &[(WHOLE, [10.0, 0.0, 10.0])], radii, start));
+        let (volume, there) = built(&twin, &ends);
+        assert_eq!(there, [true, true], "from {start:?}: the twin's ends");
+        for (picks, faces) in
+            [(vec![SOUTH_ARC], &HALF[..]), (vec![NORTH_ARC], &HALF), (vec![NORTH_ARC, NORTH_ARC], &HALF), (vec![SOUTH_ARC, NORTH_ARC], &three)]
+        {
+            let what = format!("from {start:?}, picked {picks:?}");
+            let opened = open_release(&law_along(half_cylinder(), &picks, radii, start), faces);
+            assert_eq!(opened.features[2].edge_names, [WHOLE], "{what}");
+            let (now, there) = built(&opened, &ends);
+            assert!((now - volume).abs() < 1e-9 * volume, "{what}: {now}, drawn today {volume}");
+            assert_eq!(there, [true, true], "{what}");
+        }
+    }
+}
+
+/// 0.67.1 and 0.69.0 could fail to run a varying radius along the chain: they rounded the one piece
+/// picked and said so. Its words, as those builds wrote them, name the place of the pick, so it was not
+/// lost, and the round is on the whole edge now. With another place in them, another note beside them, other
+/// words, or two picks, it asks again.
+#[test]
+fn a_law_that_a_release_ran_along_its_one_piece_alone_is_on_the_whole_edge() {
+    const SHARP: &str = "; 1 edge that the picked edge runs on into smoothly is still sharp because the round takes the picked edges alone \
+                         (to blend it too, pick it in another fillet, which may fail where the edges meet)";
+    const FAILED: &str = "SMLib variable fillet: operation: the blend failed (status 1001): failed: a step of the fillet executive failed \
+                          (the error info says which): Fillet Surface Computation Failure";
+    const RAIL: &str = ": blend::fillet_solver::p5: invalid_input: a rail edge lacks its 3D curve or the UV trim curve the 2D path reads";
+    let alone = |at: &str, cause: &str| {
+        format!(
+            "the radius could not run along the tangent chain of the edge at ({at}), so the round takes that edge alone (the operation failed: {cause})"
+        )
+    };
+    let at = "6.000, -8.000, 10.000";
+    let (older, newer) = (alone(at, FAILED) + SHARP, alone(at, &format!("{FAILED}{RAIL}")) + SHARP + "; a point on it: (6.000, 8.000, 10.000)");
+    let whole = ["F1:side|F1:top".to_string()];
+    let asks = |picks: &[(&str, [f64; 3])]| picks.iter().map(|(n, _)| format!("??{n}")).collect::<Vec<_>>();
+    let lost = "; edge `F1:side#3|F1:top` no longer exists and was skipped";
+    for (what, warning, picks, moved) in [
+        ("0.67.1's words", older.clone(), &[SOUTH_ARC][..], true),
+        ("0.69.0's words", newer.clone(), &[SOUTH_ARC], true),
+        ("the other piece's place", newer.clone(), &[NORTH_ARC], false),
+        ("two picks", newer.clone(), &[SOUTH_ARC, NORTH_ARC], false),
+        ("a lost pick after it", newer.clone() + lost, &[SOUTH_ARC], false),
+        ("a lost pick in it", alone(at, FAILED) + lost + SHARP, &[SOUTH_ARC], false),
+        ("the first half only", alone(at, FAILED), &[SOUTH_ARC], false),
+        ("no place", alone("here", FAILED) + SHARP, &[SOUTH_ARC], false),
+        ("other words", "the round takes that edge alone".into(), &[SOUTH_ARC], false),
+    ] {
+        let file = law_along(half_cylinder(), picks, ["2", "3", "4"], SOUTH_END);
+        let mut model = release_model(&file, &HALF);
+        model["features"][2]["warning"] = json!(warning);
+        let names = open_with(&file, model).features[2].edge_names.clone();
+        assert_eq!(names, if moved { whole.to_vec() } else { asks(picks) }, "{what}");
+    }
+}
+
+/// Test change: a piece that was not picked no longer asks (decision 151, widened on 2027-01-01).
+///
 /// Such a round asks for its edges again where the whole edge may not have the law as it was saved:
-/// a piece not picked; a start between the ends; each piece by itself, the chain switch off; another
+/// a start between the ends; each piece by itself, the chain switch off; another
 /// edge beside them; two edges under one law; a rim that closes, whose start does not tell the
 /// direction; an edge that others continue; both walls in pieces; edges the
 /// release told apart by their place among those of two faces; and a design without its release's model.
@@ -1582,13 +1649,14 @@ fn a_law_that_may_run_otherwise_along_the_whole_edge_is_asked_for_again() {
     let both_walls = ["F1:side#1", "F1:side#2", "F1:top#1", "F1:top#2", "F1:bottom", "F2:+x"];
     let tied = [("F1:side#1|F1:top~1", SOUTH_ARC.1), ("F1:side#1|F1:top~2", NORTH_ARC.1)];
     let each = [("F1:side#1|F1:top~1", SOUTH_ARC.1), ("F1:side#2|F1:top~2", NORTH_ARC.1)];
-    let three: Vec<&str> = HALF.into_iter().chain(["F1:side#3"]).collect();
+    let mut one_alone = half(&[SOUTH_ARC], SOUTH_END);
+    one_alone["features"][2]["tangent_chain"] = json!(false);
     let mut wrong = Vec::new();
     for (what, file, faces) in [
-        ("one piece", half(&[SOUTH_ARC], SOUTH_END), &HALF[..]),
-        ("one piece twice", half(&[NORTH_ARC, NORTH_ARC], SOUTH_END), &HALF),
-        ("a third piece", half(&both, SOUTH_END), &three),
-        ("from the middle", half(&both, [10.0, 0.0, 10.0]), &HALF),
+        ("from the middle", half(&both, [10.0, 0.0, 10.0]), &HALF[..]),
+        ("one piece, from the middle", half(&[SOUTH_ARC], [10.0, 0.0, 10.0]), &HALF),
+        ("one piece, from its far end", half(&[SOUTH_ARC], [8.0, 6.0, 10.0]), &HALF),
+        ("one piece alone", one_alone, &HALF),
         ("from off the edge", half(&both, [0.0, -10.0, 5.0]), &HALF),
         ("each piece alone", alone, &HALF),
         ("another edge too", half(&[SOUTH_ARC, NORTH_ARC, ("F1:top|F2:+x", [0.0, 0.0, 10.0])], SOUTH_END), &HALF),
@@ -1621,6 +1689,8 @@ fn a_law_that_may_run_otherwise_along_the_whole_edge_is_asked_for_again() {
     };
     let file = law_along(slab(), &both, ["2", "3", "2"], SOUTH_END);
     assert_eq!(open_release(&file, &HALF).features[2].edge_names, both.map(|(n, _)| format!("??{n}")));
+    let file_of_one = law_along(slab(), &[SOUTH_ARC], ["2", "3", "2"], SOUTH_END);
+    assert_eq!(open_release(&file_of_one, &HALF).features[2].edge_names, [format!("??{}", SOUTH_ARC.0)]);
     let mut constant = file.clone();
     constant["features"][2]["style"] = json!({"type": "constant"});
     assert_eq!(open_release(&constant, &HALF).features[2].edge_names, ["F1:side|F1:top"; 2]);

@@ -5,9 +5,9 @@
 use crate::dialogs::Kind;
 use crate::scenario::{Harness, handle_at};
 use crate::sketch_modify_ui::Mod;
-use solidcraft_math::det::DetMath;
 use serde_json::json;
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_math::det::DetMath;
 
 fn spacings(h: &Harness) -> (String, String) {
     match h.app.dialog.as_ref().map(|d| &d.kind) {

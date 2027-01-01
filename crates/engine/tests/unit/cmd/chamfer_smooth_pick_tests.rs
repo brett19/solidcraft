@@ -145,12 +145,15 @@ fn a_notched_rim_with_a_middle_radius_is_rounded() {
 /// bore's top rim rounded from its picked half. 0.69.0 rounded only the picked edge of both, with
 /// a warning.
 ///
-/// "Kept" (bore radius 14, 1.5 to 0.05 mm) still cannot be rounded round its whole rim, so it
-/// stays the round it was, and opening it says nothing of it. "Whole rim" (radius 18, 0.5 to
-/// 0.1 mm) is now rounded all along, so it is shown as saved and said to come out differently;
-/// Undo shows it rebuilt. The whole rim's round takes off the section (1 - π/4) r² along π·18 mm,
-/// r² averaging (0.5² + 0.5·0.1 + 0.1²) / 3: 1.254 mm³, and up to 1 % more for the section's
-/// centroid lying outside the rim.
+/// Both are now rounded all along the rim, as their tangent chain asks: "Kept" (bore radius 14, 1.5 to
+/// 0.05 mm) and "Whole rim" (radius 18, 0.5 to 0.1 mm). So both are shown as saved, also after the
+/// rebuild, and said to come out differently; Undo shows them rebuilt. The rim's round takes off the
+/// section (1 - π/4) r² along π·R mm, r² averaging (r1² + r1·r2 + r2²) / 3: 7.323 and 1.254 mm³, and
+/// up to 3 % and 1 % more for the section's centroid lying outside the rim (at most 0.2234·r1 of R).
+///
+/// Test change (scx port, decision 151): "Kept" stayed the round of its one piece, as solidcore fails
+/// along that rim from this end. The saved bodies are read into scx's form, so their volumes agree to
+/// 1e-4 mm³, not 1e-6.
 #[test]
 fn half_bores_saved_by_0_69_0_keep_their_round_or_say_it_came_out_differently() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/variable-fillet-half-bores-0.69.0.sc");
@@ -161,17 +164,20 @@ fn half_bores_saved_by_0_69_0_keep_their_round_or_say_it_came_out_differently() 
         |s: &mut Session, body: &str| run(s, "inspect.measure", json!({"bodies": [body]}))["bodies"][0]["volume_mm3"].as_f64().expect("a volume");
     let (kept, whole) = (20915.242677600327, 18909.60592777759);
     let shown = [volume(&mut opened, "Kept"), volume(&mut opened, "Whole rim")];
-    assert!((shown[0] - kept).abs() < 1e-6 && (shown[1] - whole).abs() < 1e-6, "shown as 0.69.0 saved them: {shown:?}");
+    let as_saved = |v: [f64; 2]| (v[0] - kept).abs() < 1e-4 && (v[1] - whole).abs() < 1e-4;
+    assert!(as_saved(shown), "shown as 0.69.0 saved them: {shown:?}");
     let said = opened.settle_recheck(true).join(" ");
-    assert!(said.contains("Whole rim came out differently"), "{said}");
-    assert!(!said.contains("Kept"), "{said}");
+    assert!(said.contains("Whole rim came out differently") && said.contains("Kept came out differently"), "{said}");
+    let still = [volume(&mut opened, "Kept"), volume(&mut opened, "Whole rim")];
+    assert!(as_saved(still), "kept as saved: {still:?}");
     run(&mut opened, "edit.undo", json!({}));
     let rebuilt = [volume(&mut opened, "Kept"), volume(&mut opened, "Whole rim")];
-    assert!((rebuilt[0] - kept).abs() < 1e-6, "{rebuilt:?}");
     let pi = std::f64::consts::PI;
-    let took = 60.0 * 40.0 * 10.0 - pi * 18.0 * 18.0 / 2.0 * 10.0 - rebuilt[1];
-    let along = (1.0 - pi / 4.0) * (0.5 * 0.5 + 0.5 * 0.1 + 0.1 * 0.1) / 3.0 * pi * 18.0;
-    assert!(took > along && took < 1.01 * along, "took {took}, {along} along the rim");
+    for (rebuilt, radius, r1, r2, more) in [(rebuilt[0], 14.0, 1.5, 0.05, 1.03), (rebuilt[1], 18.0, 0.5, 0.1, 1.01)] {
+        let took = 60.0 * 40.0 * 10.0 - pi * radius * radius / 2.0 * 10.0 - rebuilt;
+        let along = (1.0 - pi / 4.0) * (r1 * r1 + r1 * r2 + r2 * r2) / 3.0 * pi * radius;
+        assert!(took > along && took < more * along, "radius {radius}: took {took}, {along} along the rim");
+    }
 }
 
 /// `chamfer-post-seam-0.67.1.sc` was saved by the SolidCraft 0.67.1 release CLI: the rounded bar

@@ -260,6 +260,36 @@ fn a_saved_import_keeps_its_plies_and_alternative_shapes_and_a_new_one_has_none(
     }
 }
 
+/// Behaviour decision 317: a new import is saved as one that takes its bodies by their places in the
+/// file, and a design saved before that stays one that does not. Either way the bodies are the same
+/// two cubes, built from the file again after saving and opening.
+#[test]
+fn an_import_keeps_the_numbers_it_was_made_with() {
+    use solidcraft_engine::doc::Document;
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/laminate_cubes.step");
+    for new in [true, false] {
+        let mut s = crate::session();
+        s.execute("file.insert_step", &json!({"path": file})).unwrap();
+        assert!(s.doc.features.iter().any(|f| f.file_numbers), "a new import");
+        if !new {
+            let mut saved: serde_json::Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+            for f in saved["features"].as_array_mut().unwrap() {
+                f.as_object_mut().unwrap().remove("file_numbers");
+            }
+            s = Session::new(Document::from_json(&saved.to_string()).unwrap());
+            s.refresh();
+        }
+        let before = volumes(&s);
+        solidcraft_kernel::forget_recent_step_imports();
+        let mut again = Session::new(Document::from_json(&s.doc.to_json()).unwrap());
+        again.refresh();
+        assert!(again.model.results.iter().all(|r| r.error.is_none()));
+        assert_eq!(again.doc.features.iter().any(|f| f.file_numbers), new);
+        assert!(are(&before, &[("Plate", 8.0), ("Rib", 64.0)]), "{before:?}");
+        assert!(are(&volumes(&again), &[("Plate", 8.0), ("Rib", 64.0)]), "{:?}", volumes(&again));
+    }
+}
+
 /// Behaviour decision 186 (scx PF8881): in `construction_cubes.step` a block (a cube of 2 mm), a datum solid (3 mm)
 /// that is construction geometry of it, before it in the file, and a rib (4 mm). A design saved by round 42 or 43
 /// says `main_shapes_only` and nothing of construction geometry: the datum is a body in its old place, so the

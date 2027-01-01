@@ -12,11 +12,11 @@ use std::sync::OnceLock;
 use scx_curve::Curve;
 use scx_nurbs_surface::ParamAxis;
 use scx_surface::Surface;
-use solidcraft_math::UnitVec3;
-use solidcraft_math::det::DetMath;
 use solidcraft_geom::bspline::CurveN;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_kernel::{Body, EdgeCurveKind, FaceSurface, PointClass, face_surface};
+use solidcraft_math::UnitVec3;
+use solidcraft_math::det::DetMath;
 
 use super::{arr, cross, dot, vadd, vscale, vsub, vunit};
 

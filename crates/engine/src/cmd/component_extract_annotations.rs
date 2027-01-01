@@ -5,12 +5,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_doc::annotations::{ModelControls, PlaneSource};
 use solidcraft_doc::model_ref::Status;
 use solidcraft_doc::{Document, Mat, NamedSelection, PlaneRef, WorldNames, apply_point, map_plane, mat_inverse};
 use solidcraft_sketch::{LinkSource, Sketch};
+use solidcraft_values::Vec3;
 
 use super::{Scope, local_path};
 use crate::Session;

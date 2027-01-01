@@ -1,6 +1,5 @@
 use serde_json::Value;
 use solidcraft_derive::json;
-use solidcraft_geom::prelude::*;
 use solidcraft_render::VisualStyle::{Shaded, Visible, VisibleHidden};
 use solidcraft_values::Vec2;
 

@@ -346,7 +346,6 @@ fn a_shell_closes_up_two_short_walls_beside_each_other() {
 /// Bars from the origin, each a radius and a length: the first along `up`, the second leaning from it by
 /// `degrees` towards `across`.
 fn bars(degrees: f64, [(r1, h1), (r2, h2)]: [(f64, f64); 2], [up, across]: [Vec3; 2]) -> Body {
-    use solidcraft_geom::Vec3Geom as _;
     let (sin, cos) = degrees.to_radians().det_sin_cos();
     let upright = cylinder(Vec3::ZERO, up, r1, h1).unwrap();
     let leaning = cylinder(Vec3::ZERO, across * sin + up * cos, r2, h2).unwrap();
@@ -359,7 +358,6 @@ const UPRIGHT: [Vec3; 2] = [Vec3 { x: 0.0, y: 0.0, z: 1.0 }, Vec3 { x: 1.0, y: 0
 /// A point in each of the four flat faces at the ends of [`bars`]: either side of the line the ends
 /// share, halfway to the rims.
 fn flats(degrees: f64, [(r1, h1), (r2, h2)]: [(f64, f64); 2], [up, across]: [Vec3; 2]) -> [Vec3; 4] {
-    use solidcraft_geom::Vec3Geom as _;
     let (sin, cos) = degrees.to_radians().det_sin_cos();
     let line = [(h2 - h1 * cos) / sin, (h1 - h2 * cos) / sin];
     let upright = |x: f64| across * x + up * h1;

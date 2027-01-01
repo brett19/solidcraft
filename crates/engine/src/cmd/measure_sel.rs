@@ -22,9 +22,9 @@ use crate::schema::inspect::{
 use crate::{Result, Sel, Session};
 use scx_curve::Curve;
 use solidcraft_kernel::PathSeg;
+use solidcraft_kernel::curves::{EllipseClosest, EllipseTarget};
 use solidcraft_kernel::topology::TopoLoop;
 use solidcraft_math::round_reach::{Reach, on_arc};
-use solidcraft_kernel::curves::{EllipseClosest, EllipseTarget};
 
 /// Geometry of a picked item, as points or triangles.
 enum Geo {

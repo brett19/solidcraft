@@ -251,8 +251,7 @@ pub(crate) fn derive_by(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, form
     let edges = edge_roles(&named);
     let adjacent = adjacency(h);
     let legacy = lineage.pieces.as_ref().and_then(|_| former_pieces(&named, &adjacent, by_place(&o.feature, b, &order)));
-    let rims =
-        rim_names(&named, &adjacent, by_place(&o.feature, b, &order), lineage, fid, ByPlace { feature: &o.feature, body: b, order: &order });
+    let rims = rim_names(&named, &adjacent, by_place(&o.feature, b, &order), lineage, fid, ByPlace { feature: &o.feature, body: b, order: &order });
     // Every face's name as builds before gave it, where they named some of these from geometry.
     let then = (!unnamed_before.is_empty()).then(|| {
         // Geometry lent them the names the faces before had then, not those they have now.
@@ -519,8 +518,7 @@ pub(crate) fn derive_exact_no_mesh(b: &ModelBody, o: &NamingOrigin, lineage: &Li
     let edges = edge_roles(&named);
     let adjacent = adjacency(h);
     let legacy = lineage.pieces.as_ref().and_then(|_| former_pieces(&named, &adjacent, by_place(&o.feature, b, &order)));
-    let rims =
-        rim_names(&named, &adjacent, by_place(&o.feature, b, &order), lineage, fid, ByPlace { feature: &o.feature, body: b, order: &order });
+    let rims = rim_names(&named, &adjacent, by_place(&o.feature, b, &order), lineage, fid, ByPlace { feature: &o.feature, body: b, order: &order });
     let names = qualify_at(named, &adjacent, by_place(&o.feature, b, &order));
     if needed_centres.get() {
         return None;
@@ -950,7 +948,10 @@ impl<'a> OperandNames<'a> {
                     None => stage
                         .names
                         .get_or_init(|| {
-                            Arc::new(derive(body, o, &stage.lineage).unwrap_or_else(|| geometric(&|tied, axes| crate::naming::piece_order(body, tied, axes))))
+                            Arc::new(
+                                derive(body, o, &stage.lineage)
+                                    .unwrap_or_else(|| geometric(&|tied, axes| crate::naming::piece_order(body, tied, axes))),
+                            )
                         })
                         .clone(),
                 };

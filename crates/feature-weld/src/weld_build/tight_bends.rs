@@ -3,10 +3,10 @@
 //! Between the bend's wall and its axis the bead keeps its whole section; the beads of the walls beside
 //! it run on past the axis, where they meet in a sharp line, as they do in a square corner.
 
-use solidcraft_math::plate_layout::clip_half_plane;
-use solidcraft_math::track::Track;
 use solidcraft_kernel::api::{Region2, Vec2};
 use solidcraft_kernel::{Body, BoolOp, EdgeCurveKind};
+use solidcraft_math::plate_layout::clip_half_plane;
+use solidcraft_math::track::Track;
 
 use super::corners::{Meeting, number};
 use super::{

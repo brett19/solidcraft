@@ -51,7 +51,7 @@ pub(crate) fn back_to_bounds(body: &Body, faces: &[usize], notes: &mut Vec<Exten
         // One of several that can't go back is refused in its own words: it is not the sewing.
         alone = Ok(alone?);
     }
-    let why = match alone.and_then(|alone| sewn_back(body, &alone)) {
+    let why = match alone.as_ref().map_err(Clone::clone).and_then(|alone| sewn_back(body, alone)) {
         Ok(Ok(out)) => return Ok(out),
         Ok(Err(why)) => why,
         Err(e) if halts(&e) && !matches!(e, KernelError::Internal(_)) => return Err(e),
@@ -59,7 +59,12 @@ pub(crate) fn back_to_bounds(body: &Body, faces: &[usize], notes: &mut Vec<Exten
         Err(e) => BoundsApart::NotSewn { why: e.to_string() },
     };
     let [face] = faces else { return Err(not_sewn_back(why)) };
-    let out = in_place(body, *face)?;
+    // scx does not untrim a face in place whose own border others share, so the face that went back
+    // alone is put beside the rest.
+    let out = match alone {
+        Ok(alone) => set_apart(body, &alone)?,
+        Err(_) => in_place(body, *face)?,
+    };
     // A face that shared no edge and no corner has none to lose, and is not said to be left apart.
     if shared_edges(&out) < shared_edges(body) || out.shell_count() > body.shell_count() {
         notes.push(ExtendNote::BoundsLeftApart { why });
@@ -108,6 +113,22 @@ fn each_alone(body: &Body, faces: &[usize]) -> Result<BTreeMap<usize, Body>> {
         .collect()
 }
 
+/// `body` with the faces of `alone` as they are there, each apart from every other face.
+fn set_apart(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<Body> {
+    let untold = || KernelError::Failed("bounds: the faces left apart can't be told from the others".into());
+    let parts: Vec<Body> = alone.values().cloned().chain(the_rest(body, alone)?).collect();
+    let out = crate::join_apart(&parts)?.ok_or_else(untold)?;
+    let inner: Vec<_> = parts.iter().map(|p| p.history()).collect::<Option<_>>().ok_or_else(untold)?;
+    let history = out.history().ok_or_else(untold)?.clone().over(&inner)?;
+    Ok(out.with_checked_history(Some(history), &crate::record::counts(&[body])))
+}
+
+/// The faces of `body` that are not of `alone`, its history over `[body]`; `None` where there are none.
+fn the_rest(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<Option<Body>> {
+    let kept: Vec<(usize, bool)> = (0..body.face_count()).filter(|f| !alone.contains_key(f)).map(|f| (f, false)).collect();
+    if kept.is_empty() { Ok(None) } else { taken(body, &kept).map(Some) }
+}
+
 /// How many edges of `body` two faces share.
 fn shared_edges(body: &Body) -> usize {
     (0..body.edge_count()).filter(|&e| use_faces(body, e).len() == 2).count()
@@ -117,8 +138,7 @@ fn shared_edges(body: &Body) -> usize {
 /// is sewn as far as both faces reach, the longer side running on free past it, and is one edge
 /// again where both do. Or why they are not sewn as they were; nothing is left apart here.
 fn sewn_back(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<std::result::Result<Body, BoundsApart>> {
-    let kept: Vec<(usize, bool)> = (0..body.face_count()).filter(|f| !alone.contains_key(f)).map(|f| (f, false)).collect();
-    let rest = if kept.is_empty() { None } else { Some(taken(body, &kept)?) };
+    let rest = the_rest(body, alone)?;
     let parts: Vec<&Body> = alone.values().chain(&rest).collect();
     let sewn = crate::surfaces::stitch(&parts, 0.0)?;
     if sewn.face_count() != body.face_count() {
@@ -190,7 +210,9 @@ fn whole_seams(body: &Body, sewn: Body, alone: &BTreeMap<usize, Body>) -> Result
     let mut draft = held.brep().edit();
     let mut joined = false;
     for v in new {
-        joined |= draft.join_edges_at(sewn.vertex_id(v as usize)?, &BTreeSet::new(), &doc).is_ok();
+        let v = sewn.vertex_id(v as usize)?;
+        // Two edges that run against each other, or on curves of their own, are joined by the second.
+        joined |= draft.join_edges_at(v, &BTreeSet::new(), &doc).is_ok() || draft.join_curves_at(v, &doc).is_ok();
     }
     if !joined {
         return Ok(sewn);
@@ -199,7 +221,16 @@ fn whole_seams(body: &Body, sewn: Body, alone: &BTreeMap<usize, Body>) -> Result
     let made = Body::held(crate::scx::made(out, &changes, &[held])?);
     let Some(history) = made.kernel_history(Some(&[&sewn])) else { return Ok(sewn) };
     let made = made.with_history(history?, &[&sewn])?;
-    Ok(crate::record::after(made, &sewn, &crate::record::counts(&[body])))
+    let of = faces_before(&made);
+    let out = crate::record::after(made, &sewn, &crate::record::counts(&[body]));
+    // A face beside the seam is as it was: only its edges there are one again.
+    let (Some(of), Some(before), Some(mut history)) = (of, sewn.history(), out.history().cloned()) else { return Ok(out) };
+    for (face, old) in history.faces.iter_mut().zip(of) {
+        if let Some(old) = before.faces.get(old) {
+            face.change = old.change;
+        }
+    }
+    out.with_history(history, &[body])
 }
 
 /// The edges that end at each vertex of `body`.
@@ -242,7 +273,8 @@ fn lie_on(points: &[Vec3], b: &Body, edges: &[usize], tol: f64) -> Result<bool> 
 /// - the whole of each edge two faces shared is shared by them again; else their bounds part there;
 /// - each edge two faces share now lies on those they shared, or on a side of one that went back
 ///   which holds such an edge (the seam runs on past where it ended); else a face came to lie along
-///   another's edge, as it did where a third face's open edge lies on a seam of two others.
+///   another's edge, as it did where a third face's open edge lies on a seam of two others, or is
+///   sewn to that seam as well.
 ///
 /// Edges are compared at [`PLACES`] places and the end.
 fn not_as_before(body: &Body, out: &Body, was: &[usize], alone: &BTreeMap<usize, Body>) -> Result<Option<BoundsApart>> {
@@ -251,6 +283,15 @@ fn not_as_before(body: &Body, out: &Body, was: &[usize], alone: &BTreeMap<usize,
     let none = Vec::new();
     let went_back = |(a, b): &(usize, usize)| alone.contains_key(a) || alone.contains_key(b);
     let as_it_was = |pair: &(usize, usize), old: &[usize], new: &[usize]| !went_back(pair) && old.len() == new.len();
+    // Three faces sewn on one edge: one came to lie along the seam of two others.
+    let crowded = |b: &Body| (0..b.edge_count()).filter(|&e| use_faces(b, e).len() > 2).collect::<Vec<_>>();
+    let crowded_before = crowded(body);
+    for e in crowded(out) {
+        let back = use_faces(out, e).iter().filter_map(|f| was.get(*f)).any(|f| alone.contains_key(f));
+        if back && !lie_on(&along(out, e)?, body, &crowded_before, tol)? {
+            return Ok(Some(BoundsApart::LiesAlong));
+        }
+    }
     for (pair, old) in &before {
         let new = now.get(pair).unwrap_or(&none);
         if as_it_was(pair, old, new) {

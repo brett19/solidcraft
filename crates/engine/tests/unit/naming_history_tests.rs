@@ -1434,7 +1434,7 @@ fn a_round_saved_on_a_start_offset_caps_edge_stays_on_the_edge_it_was_picked_on(
     let (top, bottom) = (axis + rise, axis - rise);
     let (com, cylinders) = lid_rounds(&script, &[]);
     assert!((com - 20.347).abs() < 1e-3, "centre of mass z {com}");
-    assert!(at_z(&cylinders, top_round), "{cylinders:?}");
+    assert!(at_z(&cylinders, top), "{cylinders:?}");
     // It says that its name finds another edge; the same round by today's name does not.
     let says_so = |script: &Value| {
         let mut s = crate::session();

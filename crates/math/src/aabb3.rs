@@ -168,7 +168,10 @@ impl Aabb3 {
             return grown;
         }
         let (min, max) = (grown.min, grown.max);
-        Aabb3 { min: Vec3::new(min.x.next_down(), min.y.next_down(), min.z.next_down()), max: Vec3::new(max.x.next_up(), max.y.next_up(), max.z.next_up()) }
+        Aabb3 {
+            min: Vec3::new(min.x.next_down(), min.y.next_down(), min.z.next_down()),
+            max: Vec3::new(max.x.next_up(), max.y.next_up(), max.z.next_up()),
+        }
     }
     /// Whether `p` lies in the box, its sides included (never in an empty box, never for NaN).
     pub fn contains(&self, p: Vec3) -> bool {

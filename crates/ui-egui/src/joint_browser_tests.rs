@@ -3,9 +3,9 @@
 //! drawing: the joint still constrains and drives. A hidden joint picked in the browser draws
 //! highlighted until the pick goes away.
 
-use solidcraft_values::{Vec2, Vec3};
 use egui::pos2;
 use serde_json::json;
+use solidcraft_values::{Vec2, Vec3};
 
 use crate::context_menu::{self, Target};
 use crate::scenario::Harness;

@@ -53,8 +53,8 @@
 //! sheet at a sharp edge but is not a plane (it is left out).
 
 use scx_num::frame::Frame;
-use solidcraft_math::bend_clearance::{BendSweep, Obstacle, clear_from, clear_start};
 use solidcraft_geom::prelude::*;
+use solidcraft_math::bend_clearance::{BendSweep, Obstacle, clear_from, clear_start};
 use solidcraft_math::det::DetMath;
 use solidcraft_values::wire::Arr;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

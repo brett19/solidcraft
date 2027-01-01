@@ -112,8 +112,8 @@ mod tests {
     use super::super::MAX_FACES;
     use super::*;
     use crate::mirror_plane::{CircularAxis, SymmetryMap};
-    use solidcraft_values::Vec3;
     use solidcraft_geom::Vec3Geom;
+    use solidcraft_values::Vec3;
 
     const ONE_ROW: BridgeOptions = BridgeOptions { segments: 1, offset: 0, blend: 1.0 };
 

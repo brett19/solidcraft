@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use solidcraft_values::Vec3;
 
 use crate::naming::strip_piece;
 use crate::persistent_name::FaceName;
@@ -127,6 +128,32 @@ fn only_reduced(warning: &serde_json::Value) -> bool {
     some.is_some_and(|(size, edges)| sizes(size) && edges.split_once(" of ").is_some_and(|(n, all)| count(n) && count(all)))
 }
 
+/// Whether a round's whole warning is what 0.67.1 and 0.69.0 wrote of a varying radius that failed along
+/// the tangent chain of the one picked edge, at `pick`, and ran on that edge alone. It names the point
+/// picked, so the edge was found: no pick was lost. The file holds no kind beside the text. Another note in
+/// the same text, which they joined with "; ", is no such warning.
+fn only_alone(warning: &serde_json::Value, pick: Vec3) -> bool {
+    const SHARP: &str = "1 edge that the picked edge runs on into smoothly is still sharp because the round takes the picked edges alone \
+                         (to blend it too, pick it in another fillet, which may fail where the edges meet)";
+    let place = |s: &str| -> Option<Vec3> {
+        let [x, y, z] = <[f64; 3]>::try_from(s.split(", ").map(|n| n.parse().ok()).collect::<Option<Vec<f64>>>()?).ok()?;
+        [x, y, z].iter().all(|n: &f64| n.is_finite()).then(|| Vec3::new(x, y, z))
+    };
+    let read = || {
+        let rest = warning.as_str()?.strip_prefix("the radius could not run along the tangent chain of the edge at (")?;
+        let (at, rest) = rest.split_once("), so the round takes that edge alone (the operation failed: SMLib variable fillet: ")?;
+        let (cause, sharp) = rest.split_once("); ")?;
+        let sharp = sharp.strip_prefix(SHARP)?;
+        // 0.69.0 says where the sharp edge is as well.
+        let told = sharp.is_empty() || sharp.strip_prefix("; a point on it: (").and_then(|p| place(p.strip_suffix(')')?)).is_some();
+        // The place is written to three decimals.
+        let near = |a: f64, b: f64| (a - b).abs() <= 5.1e-4;
+        let at = place(at)?;
+        Some(told && !cause.contains("; ") && near(at.x, pick.x) && near(at.y, pick.y) && near(at.z, pick.z))
+    };
+    read().unwrap_or(false)
+}
+
 impl SavedPieces {
     /// Those of a saved model's records (`model` of the container's manifest), which the caller has
     /// found to be a release's for exactly the design being read. `None` when they do not read.
@@ -137,11 +164,14 @@ impl SavedPieces {
     /// The faces of `body` in the model that the round or chamfer `id` was given, which ran without a
     /// word, or with none but that its radius was reduced to fit ([`only_reduced`]): one that builds
     /// may have left out a pick it lost and said so, and nothing saved with a warning tells which
-    /// kind it is. `before` is the feature just before it in the design.
-    fn given(&self, id: u64, before: u64, body: &str) -> Option<&[String]> {
+    /// kind it is. `before` is the feature just before it in the design. `alone`, the place of the one pick
+    /// of a round whose radius varies, lets the warning pass that it ran on that edge alone
+    /// ([`only_alone`]).
+    fn given(&self, id: u64, before: u64, body: &str, alone: Option<Vec3>) -> Option<&[String]> {
         let at = self.features.iter().position(|f| f.id == id)?;
         let (last, own) = (self.features.get(at.checked_sub(1)?)?, self.features.get(at)?);
-        if last.id != before || !last.ran() || !own.ran() || !own.warning.as_ref().is_none_or(only_reduced) {
+        let harmless = |w: &serde_json::Value| only_reduced(w) || alone.is_some_and(|pick| only_alone(w, pick));
+        if last.id != before || !last.ran() || !own.ran() || !own.warning.as_ref().is_none_or(harmless) {
             return None;
         }
         let state = self.states.get(last.state?)?;
@@ -190,16 +220,16 @@ impl SavedPieces {
 
     /// What the release had, on `body` as feature `id` was given it, of the walls that `faces` are, or
     /// are pieces of: each wall whole, or every piece of it.
-    pub(crate) fn pieces_of(&self, id: u64, before: u64, body: &str, faces: &[FaceName]) -> Vec<&str> {
+    pub(crate) fn pieces_of(&self, id: u64, before: u64, body: &str, faces: &[FaceName], alone: Option<Vec3>) -> Vec<&str> {
         let walls: Vec<String> = faces.iter().map(|f| strip_piece(&f.to_string()).to_string()).collect();
-        let given = self.given(id, before, body).unwrap_or_default().iter().map(String::as_str);
+        let given = self.given(id, before, body, alone).unwrap_or_default().iter().map(String::as_str);
         given.filter(|face| walls.iter().any(|w| w == strip_piece(face))).collect()
     }
 
     /// Whether on `body`, as feature `id` was given it, the release had the very `faces` that an
     /// edge's name tells it by, one of them at least a piece beside another of the same wall.
-    pub(crate) fn has_piece(&self, id: u64, before: u64, body: &str, faces: &[FaceName]) -> bool {
-        let Some(given) = self.given(id, before, body) else { return false };
+    pub(crate) fn has_piece(&self, id: u64, before: u64, body: &str, faces: &[FaceName], alone: Option<Vec3>) -> bool {
+        let Some(given) = self.given(id, before, body, alone) else { return false };
         let named: Vec<String> = faces.iter().map(ToString::to_string).collect();
         let has = |face: &String| given.contains(face);
         let beside = |face: &String| given.iter().any(|other| other != face && strip_piece(other) == strip_piece(face));

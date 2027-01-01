@@ -46,9 +46,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::drawing_view::Visibility;
-use solidcraft_math::section_line::{self, LineUp};
-use solidcraft_values::Plane;
-use solidcraft_values::Vec2;
 use serde::Serialize;
 use serde_json::{Value, json};
 use solidcraft_doc::config::RowKey;
@@ -87,7 +84,10 @@ use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_geom::{Aabb2, EPS, Similarity2};
 use solidcraft_io::paper::MAX_PICTURE_DPI;
 use solidcraft_kernel::{affine, planar};
+use solidcraft_math::section_line::{self, LineUp};
 use solidcraft_render::VisualStyle;
+use solidcraft_values::Plane;
+use solidcraft_values::Vec2;
 
 use super::CommandSpec;
 use crate::drawing_dimension_paper::{BAND_MM, ROW_MM};
@@ -1048,7 +1048,8 @@ fn picture_slid(s: &Session, id: u64, edit: impl FnOnce(&mut Drawing) -> Result<
     let turned_round = |p: Vec2| after.dir_to_local(before.dir_to_world(p));
     let middle = before.to_world(was.middle);
     let stood = was.frame.to_paper(middle);
-    let same_way = solidcraft_math::affine::directions_parallel(before.normal().into(), after.normal().into(), solidcraft_math::affine::PARALLEL_ANGLE);
+    let same_way =
+        solidcraft_math::affine::directions_parallel(before.normal().into(), after.normal().into(), solidcraft_math::affine::PARALLEL_ANGLE);
     let by = if same_way { now.frame.to_paper(middle) - turned_round(stood) } else { now.frame.to_paper(after.to_world(now.middle)) - stood };
     Ok((by.len() > EPS).then_some(by))
 }

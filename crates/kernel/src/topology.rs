@@ -194,8 +194,15 @@ fn regions_of(b: &scx_brep::Brep, ids: &crate::scx::Ids, shells: &[scx_brep::She
     let mut members = Vec::new();
     for s in shells.iter().filter(|s| listed(s)) {
         place.extend(index(Some(members.len())).map(|i| (s.id(), i)));
-        let faces: Vec<(u32, bool)> =
-            s.faces().filter_map(|(f, side)| Some((index(ids.face_index(f.id()))?, side == scx_brep::FaceSide::Back))).collect();
+        // An open sheet's shell holds both sides of each face: listed once, as it is seen.
+        let twice = |f: &scx_brep::Face<'_>, side: scx_brep::FaceSide| {
+            side == scx_brep::FaceSide::Front && !s.region().is_solid() && f.shell(side.other()).id() == s.id()
+        };
+        let faces: Vec<(u32, bool)> = s
+            .faces()
+            .filter(|(f, side)| !twice(f, *side))
+            .filter_map(|(f, side)| Some((index(ids.face_index(f.id()))?, side == scx_brep::FaceSide::Back)))
+            .collect();
         let edges: Vec<u32> = s.record().wires.iter().filter_map(|e| index(ids.edge_index(*e))).collect();
         members.push(match s.record().lone_vertices.first() {
             Some(v) if faces.is_empty() && edges.is_empty() => TopoShell::Vertex { vertex: index(ids.vertex_index(*v)).unwrap_or(u32::MAX) },
@@ -580,7 +587,8 @@ mod tests {
             // By the faces they hold, whatever order scx numbers them in.
             let mut found: Vec<usize> = t.regions().iter().map(|r| r.shells.len()).collect();
             let mut want: Vec<usize> = regions.iter().map(Vec::len).collect();
-            (found[1..].sort_unstable(), want[1..].sort_unstable());
+            found[1..].sort_unstable();
+            want[1..].sort_unstable();
             assert_eq!(found, want, "{what}");
         }
     }

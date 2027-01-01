@@ -1,9 +1,9 @@
 //! The standard parts library's families: what `parts.library` lists of a family, and the part
 //! `parts.insert` and `parts.resize` build from its table.
 
-use solidcraft_math::det::DetMath;
 use serde_json::{Value, json};
 use solidcraft_geom::MeshGeom;
+use solidcraft_math::det::DetMath;
 
 use crate::Session;
 

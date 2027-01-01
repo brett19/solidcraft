@@ -54,10 +54,10 @@
 use solidcraft_math::det::DetMath;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
-use solidcraft_kernel::topology::TopoLoop;
 use solidcraft_kernel::bead::End;
 use solidcraft_kernel::curves as curve;
 use solidcraft_kernel::profiles::{self, ProfileCurve as Curve};
+use solidcraft_kernel::topology::TopoLoop;
 use solidcraft_kernel::{Body, BoolOp, KernelError, affine};
 
 use crate::weld::WeldSettings;

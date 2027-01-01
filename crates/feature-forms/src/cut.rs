@@ -39,8 +39,8 @@ impl Cage {
 mod tests {
     use super::*;
     use crate::{EdgeCrease, VertexCrease, primitives::Parameters};
-    use solidcraft_values::Vec3;
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     /// A flat sheet of `nx` by `ny` faces of 10 mm about the origin, looking up.
     fn sheet(nx: usize, ny: usize) -> Cage {

@@ -2,11 +2,11 @@
 //! the edges projected into it as linked curves, so the profile follows them through rebuilds.
 //! The same way a face picked as a profile becomes a sketch on it (`face::sketch_of_face`).
 
-use solidcraft_values::{Plane, Vec3};
 use serde_json::{Value, json};
 use solidcraft_doc::{BodyName, ModelBody, PathEntry, Position};
 use solidcraft_geom::prelude::*;
 use solidcraft_values::Seg2;
+use solidcraft_values::{Plane, Vec3};
 
 use super::features::{curve_foot, edge_foot, edge_reach};
 use crate::params::{bad, str_, vec3};

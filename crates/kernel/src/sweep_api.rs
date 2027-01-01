@@ -2,12 +2,12 @@
 //! ([`solidcraft_kernel_api::sweep`]): copies field for field, for a kernel that takes them.
 
 use solidcraft_geom::prelude::*;
-use solidcraft_math::det::DetMath;
 use solidcraft_kernel_api::{PathSpan, PointPiece, SpaceSpan, SweepOptions};
+use solidcraft_math::det::DetMath;
 use solidcraft_values::{Plane, Vec3};
 
-use crate::point_path::{PathPiece, PointPath};
 use crate::PathSeg;
+use crate::point_path::{PathPiece, PointPath};
 
 pub(crate) fn span(s: &PathSeg) -> PathSpan {
     match *s {

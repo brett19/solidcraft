@@ -1,7 +1,7 @@
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::naming;
+use solidcraft_values::Vec3;
 
 use super::HoleParams;
 use crate::Session;

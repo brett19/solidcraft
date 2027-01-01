@@ -3460,8 +3460,8 @@ mod tests {
 
     /// A 10 mm plate of `segs` and the same with `rims` picks its top edges to chamfer 1 mm.
     fn plate_and_chamfered(segs: Vec<solidcraft_values::Seg2>, rims: impl Fn(Vec3) -> bool) -> (crate::Body, crate::Body) {
-        use solidcraft_values::{Loop2, Plane, Region2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2};
         let plane = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap();
         let plain = crate::extrude(&plane, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 10.0).unwrap().pop().unwrap();
         let top = |p: &Vec3| (p.z - 10.0).abs() < 1e-9 && rims(*p);
@@ -3489,8 +3489,8 @@ mod tests {
     /// wide, its round ends about (20, 20) and (40, 20): profiles that run on smoothly, one round
     /// the outside of its corners and one round the inside.
     fn rounded_plate_with_a_slot() -> crate::Body {
-        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         let quarter = std::f64::consts::FRAC_PI_2;
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
         let arc = |c: (f64, f64), radius: f64, start: f64, sweep: f64| Seg2::Arc { center: Vec2::new(c.0, c.1), radius, start, sweep };
@@ -3579,7 +3579,7 @@ mod tests {
             let stop = crate::stop::Stop::new();
             stop.stop();
             let err = stop.within(|| delete_faces(&shaft, pick)).unwrap_err();
-            assert!(matches!(&err, crate::KernelError::Stopped(_)), "{err:?}");
+            assert!(matches!(&err, crate::KernelError::Failed(why) if why.contains("cancelled")), "{err}");
         }
     }
 
@@ -3888,8 +3888,8 @@ mod tests {
     /// so the other end's strip shares the wall whose outline is made anew.
     #[test]
     fn deleting_a_round_strip_beside_a_narrow_corner_leaves_the_strips_of_both_ends() {
-        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         let (sin, cos) = solidcraft_math::det::sin_cos(16f64.to_radians());
         let tip = (6.0 * cos, 6.0 * sin);
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
@@ -3925,8 +3925,8 @@ mod tests {
     /// only the one on top, which bends away, gets an end face.
     #[test]
     fn deleting_the_chamfer_strip_on_a_rounded_edge_ends_the_strips_beside_it_alike_at_both_sides() {
-        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         let quarter = std::f64::consts::FRAC_PI_2;
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
         let bend = |x: f64, start: f64| Seg2::Arc { center: Vec2::new(x, 3.0), radius: 9.0, start, sweep: quarter };
@@ -4023,9 +4023,7 @@ mod tests {
         let refs = |l: &str| -> Vec<String> {
             l.split('#').skip(2).map(|r| format!("#{}", r.chars().take_while(char::is_ascii_digit).collect::<String>())).collect()
         };
-        let numbers = |l: &str| -> Vec<f64> {
-            l[l.rfind('(').unwrap() + 1..].split([',', ')']).filter_map(|n| n.trim().parse().ok()).collect()
-        };
+        let numbers = |l: &str| -> Vec<f64> { l[l.rfind('(').unwrap() + 1..].split([',', ')']).filter_map(|n| n.trim().parse().ok()).collect() };
         let mut out = text.clone();
         let mut leant = 0;
         for plane in text.lines().filter(|l| l.contains("PLANE(") && !l.contains("SURFACE")) {
@@ -4050,7 +4048,8 @@ mod tests {
             out = out.replace(line(&place), &placed);
         }
         assert_eq!(leant, 1, "one plane at z = 10");
-        let stated = out.find("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(").expect("the file's accuracy") + "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(".len();
+        let stated = out.find("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(").expect("the file's accuracy")
+            + "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(".len();
         let end = stated + out[stated..].find(')').unwrap();
         out.replace_range(stated..end, &format!("{tolerance:?}"));
         crate::step_import(&out).unwrap().bodies.remove(0).body
@@ -4079,8 +4078,8 @@ mod tests {
     /// closes. What is left is the L with the other edges and that strip chamfered.
     #[test]
     fn strips_round_an_inside_corner_leave_the_one_past_the_corner() {
-        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
         let quarter = std::f64::consts::FRAC_PI_2;
         let segs = vec![
@@ -4116,8 +4115,8 @@ mod tests {
     /// no chamfer: a wall takes none beside it along, also where it stands on a straight band.
     #[test]
     fn a_drafted_wall_beside_round_corners_takes_no_other_wall_along() {
-        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         use solidcraft_geom::PlaneGeom;
+        use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
         let quarter = std::f64::consts::FRAC_PI_2;
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
         let arc = |c: (f64, f64), start: f64| Seg2::Arc { center: Vec2::new(c.0, c.1), radius: 8.0, start, sweep: quarter };
@@ -4187,7 +4186,7 @@ mod tests {
             match crate::stop::within_polls(polls, || delete_faces(&chamfered, &end)) {
                 (Ok(_), false) => break,
                 (Ok(_), true) => {}
-                (Err(crate::KernelError::Stopped(_)), true) => stopped_in_the_heal += 1,
+                (Err(crate::KernelError::Failed(why)), true) if why.contains("cancelled") => stopped_in_the_heal += 1,
                 (Err(e), spent) => panic!("stopped {spent} at check {polls}: {e:?}"),
             }
             polls *= 2;
@@ -4226,7 +4225,8 @@ mod tests {
         let pad = box_solid(Vec3::new(30.0, 0.0, 0.0), Vec3::new(60.0, 40.0, 21.0)).unwrap();
         let stepped = boolean(&block, &pad, BoolOp::Union).unwrap().unwrap();
         let top = picked_faces(&stepped, &[Vec3::new(15.0, 20.0, 20.0)]);
-        let across = crate::splitface::SplitTool::Plane(solidcraft_values::Plane { origin: Vec3::new(15.0, 0.0, 0.0), ..solidcraft_values::Plane::YZ });
+        let across =
+            crate::splitface::SplitTool::Plane(solidcraft_values::Plane { origin: Vec3::new(15.0, 0.0, 0.0), ..solidcraft_values::Plane::YZ });
         let split = crate::split_faces(&stepped, &top, &across).unwrap();
         let riser = picked_faces(&split, &[Vec3::new(30.0, 20.0, 20.5)]);
 

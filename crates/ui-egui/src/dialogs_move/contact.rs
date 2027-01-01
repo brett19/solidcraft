@@ -12,14 +12,14 @@ use crate::SolveApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::tool_body::{ToolBody, render};
 use crate::tool_form::{Content, Field};
-use solidcraft_math::affine;
-use solidcraft_math::vec_geom::Vec3Geom as _;
-use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use solidcraft_engine::doc::{Mat, is_identity};
 use solidcraft_engine::{Sel, Session};
+use solidcraft_math::affine;
+use solidcraft_math::vec_geom::Vec3Geom as _;
 use solidcraft_ui_text::{format, tr_by_id};
+use solidcraft_values::Vec3;
 
 const STOP: &str = "stop_at_contact";
 const CLEARANCE: &str = "stop_clearance";

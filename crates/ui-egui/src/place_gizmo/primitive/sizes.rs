@@ -8,12 +8,12 @@
 //! the centre of a sphere or a torus. A coil keeps its axis, its start and its revolutions, or its
 //! pitch where the window sizes it by height and pitch.
 
-use solidcraft_math::size_walls::{Block, Rise, SizeWall, WireSection, ring_walls};
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::{Feature, FeatureKind, Mat, PointExpr, apply_point, apply_vector};
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_math::size_walls::{Block, Rise, SizeWall, WireSection, ring_walls};
+use solidcraft_values::Vec3;
 
 use super::expr_point;
 use crate::SolveApp;

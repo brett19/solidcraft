@@ -16,12 +16,12 @@
 
 use std::sync::{Arc, Weak};
 
-use solidcraft_values::Vec3;
 use egui::Pos2;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::{ModelBody, ModelState, apply_point, apply_vector};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_kernel::topology::TopoLoop;
+use solidcraft_values::Vec3;
 
 use super::Wall;
 use crate::SolveApp;
@@ -218,7 +218,7 @@ fn rim(body: &ModelBody, face: usize, at: Vec3, normal: Vec3, opened: &[usize]) 
     let query = solidcraft_kernel::query::Query::of(&body.body);
     let sag = (body.body.size() * 1e-3).max(1e-4);
     let mut nearest: Option<(f64, Stand)> = None;
-    for round in query.face_loops(face)? {
+    for round in body.body.topology().face_loops(face)? {
         let TopoLoop::Edges(edges) = round else { continue };
         for (edge, _) in edges {
             let edge = edge as usize;

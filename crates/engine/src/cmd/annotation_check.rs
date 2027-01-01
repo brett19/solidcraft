@@ -10,15 +10,15 @@
 
 use std::collections::BTreeMap;
 
-use solidcraft_math::affine::{PARALLEL_ANGLE, directions_parallel};
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::annotations::{AnnotationPlane, ModelControls, PlaneSource, annotated_face};
 use solidcraft_doc::drawing::dimension::Status;
 use solidcraft_doc::drawing::gdt::Attention;
 use solidcraft_doc::{Document, ModelState};
 use solidcraft_geom::PlaneGeom;
+use solidcraft_math::affine::{PARALLEL_ANGLE, directions_parallel};
 use solidcraft_sketch::ConstraintKind;
+use solidcraft_values::Vec3;
 
 use super::CommandSpec;
 use super::annotation::{PlaneNow, plane_now, reference_status, standard_of};

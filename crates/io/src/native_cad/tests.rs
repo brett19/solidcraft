@@ -2240,9 +2240,9 @@ fn a_rebuilt_history_with_the_holes_elsewhere_is_refused() {
 /// another, is still the same.
 #[test]
 fn a_rebuilt_solid_is_told_by_where_its_faces_lie() {
-    use solidcraft_values::Vec3;
     use solidcraft_geom::prelude::*;
     use solidcraft_kernel::{Body, BoolOp, boolean, box_solid, cylinder, transform};
+    use solidcraft_values::Vec3;
     use std::f64::consts::FRAC_PI_2;
     let cut = |a: &Body, b: &Body| boolean(a, b, BoolOp::Cut).unwrap().unwrap();
     let plate = || box_solid(Vec3::new(-30.0, -20.0, 0.0), Vec3::new(30.0, 20.0, 10.0)).unwrap();

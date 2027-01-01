@@ -9,11 +9,11 @@
 //! other, only the value that has the keyboard keeps its grip, or else Diameter and Depth: the
 //! others are typed, or come back with the zoom.
 
-use solidcraft_math::size_walls::Cone;
-use solidcraft_values::{Plane, Vec3};
 use egui::{Id, Pos2, Stroke};
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::geom::PlaneGeom as _;
+use solidcraft_math::size_walls::Cone;
+use solidcraft_values::{Plane, Vec3};
 
 use super::{SHORTEST, Stand, arrow_id, first_inks, pull, pulling, side, wall};
 use crate::SolveApp;

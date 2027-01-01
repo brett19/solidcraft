@@ -1797,6 +1797,7 @@ Feature.edge_refs before
 Feature.equal_piece_by_place frame-equal-piece-by-place
 Feature.exact_box_pick before
 Feature.face_names before
+Feature.file_numbers import-file-numbers
 Feature.first_sides chamfer-first-sides
 Feature.geometry_face_names stitch-geometry-face-names
 Feature.guessed_side_names before

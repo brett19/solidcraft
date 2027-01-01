@@ -622,8 +622,8 @@ fn chain(mut tried: Vec<Measure>) -> Option<Measure> {
 /// the plane: another feature's hole on the same axis may lie nearer. Read from the exact edges of
 /// the design's own bodies; a mesh body has none.
 fn round_edges(s: &Session, state: &ModelState, ss: &SolvedSketch, centre: Vec3, radius: Option<f64>) -> Vec<(EdgePick, ModelEdge)> {
-    use solidcraft_math::vec_geom::line_point_distance;
     use solidcraft_kernel::EdgeCurveKind;
+    use solidcraft_math::vec_geom::line_point_distance;
     let normal = ss.plane.normal();
     let near = |a: f64, b: f64| (a - b).abs() <= AGREES * b.abs().max(1.0);
     let mut found: Vec<(bool, f64, EdgePick, ModelEdge)> = Vec::new();

@@ -4623,10 +4623,9 @@ pub fn keep_ruled_chain_side(doc: &Document, st: &ModelState, before: &Feature, 
             let new_edges_m = new_edges.iter().map(|p| to_model_pt(new_placed.as_ref(), p.0)).collect::<Option<Vec<_>>>();
             let old_side_m = match (old_side, old_kept) {
                 (Some(s), _) => to_model_pt(old_placed.as_ref(), s.point.0).zip(to_model_vec(old_placed.as_ref(), s.tangent.0)),
-                (None, Some(kept)) => old_edges_m
-                    .as_ref()
-                    .and_then(|at| at.get(kept.edge))
-                    .and_then(|&p| Some((p, kernel::ruled_way_at(&mb.body, p, kept.along)?))),
+                (None, Some(kept)) => {
+                    old_edges_m.as_ref().and_then(|at| at.get(kept.edge)).and_then(|&p| Some((p, kernel::ruled_way_at(&mb.body, p, kept.along)?)))
+                }
                 (None, None) => None,
             };
             let kept = match (old_edges_m, new_edges_m) {

@@ -312,7 +312,8 @@ pub(crate) fn revolved_groove_fill(picks: [&GroovePick<'_>; 2], options: &FillOp
         && apart(left_wall, right_wall, tol).is_some_and(|g| g <= zone)
     {
         let (toe, root) = (ends(first).0, ends(last).1);
-        let width = Seam { at: toe, normal: Vec2::new(0.0, 1.0), thickness: solidcraft_math::section_points::drop_to(toe, root), step: 0.0 }.mark_width();
+        let width =
+            Seam { at: toe, normal: Vec2::new(0.0, 1.0), thickness: solidcraft_math::section_points::drop_to(toe, root), step: 0.0 }.mark_width();
         let corners = [
             Vec2::new(toe.x - width / 2.0, toe.y),
             Vec2::new(toe.x + width / 2.0, toe.y),

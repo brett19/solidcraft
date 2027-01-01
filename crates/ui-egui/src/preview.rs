@@ -1995,11 +1995,6 @@ fn compute_outcome(s: &Session, cmds: &[(String, Value)], colors: Colors) -> Wor
     }
 }
 
-/// The whole result of `cmds`, drawn in place of the bodies it changes (a Join as the joined body,
-/// not only its tool). A body the view lights (`lit`) is drawn lit where it is drawn changed, as
-/// the view draws it unchanged. It is drawn where the view shows it, placed through its
-/// component's occurrence (#29475): the model's own frame drew the joined body of a part turned
-/// in the assembly upright beside it. Without components the world is the model.
 /// Tests: where the worker's refusal of `cmds` is, as the preview worker computes it.
 #[cfg(test)]
 pub(crate) fn worker_location(
@@ -2007,10 +2002,15 @@ pub(crate) fn worker_location(
     cmds: &[(String, Value)],
     colors: Colors,
 ) -> (bool, Option<Box<solidcraft_engine::kernel::FailureLocation>>) {
-    let outcome = compute_candidate(s, cmds, colors, false, None, None);
+    let outcome = compute_candidate(s, cmds, colors, false, &PreviewWork::default());
     (outcome.is_refusal(), outcome.location)
 }
 
+/// The whole result of `cmds`, drawn in place of the bodies it changes (a Join as the joined body,
+/// not only its tool). A body the view lights (`lit`) is drawn lit where it is drawn changed, as
+/// the view draws it unchanged. It is drawn where the view shows it, placed through its
+/// component's occurrence (#29475): the model's own frame drew the joined body of a part turned
+/// in the assembly upright beside it. Without components the world is the model.
 #[cfg(test)]
 pub(crate) fn compute_whole(s: &Session, cmds: &[(String, Value)], colors: Colors, lit: &[String]) -> Job {
     compute_whole_outcome(s, cmds, colors, lit).job

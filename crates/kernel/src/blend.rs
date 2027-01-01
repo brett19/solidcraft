@@ -2376,7 +2376,8 @@ fn largest_that_fits_within(size: f64, hint: Option<f64>, blend: impl Fn(f64) ->
                     // floor(hi / sqrt(2)) places a probe between each pair of halving
                     // levels using exact integer arithmetic. Either outcome leaves at
                     // most `cap` grid intervals for the remaining calls to bisect.
-                    (hi.saturating_mul(hi) / 2).isqrt().min(cap)
+                    // Above `lo`, whose sizes are too small to ask for.
+                    (hi.saturating_mul(hi) / 2).isqrt().min(cap).max(lo + 1)
                 };
                 (n, false)
             }
@@ -8391,6 +8392,58 @@ mod tests {
         }
     }
 
+    /// What a foot round of radius `r` adds on a floor below a wall whose top is rounded at `top` and rises
+    /// by `slope` from `low` over 30 mm, where its ball rests on the floor and on that round and not
+    /// on the wall. And no less than the area of the round.
+    ///
+    /// At `y` along the wall the top round's axis is `h - top*q` over the floor and `top` behind the
+    /// wall (`q = sqrt(1 + slope^2)`). The ball's centre is `r` over the floor and `top + r` from that axis.
+    /// Over a point of the floor the round is as high as the lowest of the balls there, and
+    /// what it adds is that height less the top round's, from the centre's line to the line where
+    /// the ball touches the top round.
+    fn foot_on_a_round(low: f64, slope: f64, top: f64, r: f64) -> (f64, f64) {
+        let q = (1.0 + slope * slope).sqrt();
+        let axis = |y: f64| low + slope * y - top * q;
+        // the centre's distance before the wall, by its place along it
+        let centre = |t: f64| top - ((top + r) * (top + r) - ((r - axis(t)) / q) * ((r - axis(t)) / q)).sqrt();
+        let share = r / (top + r);
+        let touch = |t: f64| (t + (r - axis(t)) * slope / (q * q) * share, centre(t) + (top - centre(t)) * share);
+        let lowest_ball = |x: f64, y: f64| {
+            let apart = |t: f64| (x - centre(t)) * (x - centre(t)) + (y - t) * (y - t);
+            let (mut t, e) = (y, 1e-4);
+            for _ in 0..8 {
+                t -= e * (apart(t + e) - apart(t - e)) / (2.0 * (apart(t + e) - 2.0 * apart(t) + apart(t - e)));
+            }
+            r - (r * r - apart(t)).sqrt()
+        };
+        // Simpson's rule: a place from 0 to 1 and its weight
+        let places = |n: usize| {
+            (0..=n).map(move |i| (i as f64 / n as f64, if i == 0 || i == n { 1.0 } else { 2.0 + 2.0 * (i % 2) as f64 } / (3.0 * n as f64)))
+        };
+        let (mut added, mut area) = (0.0, 0.0);
+        for (v, along) in places(16) {
+            let y = 30.0 * v;
+            let mut t = y;
+            for _ in 0..30 {
+                t -= touch(t).0 - y;
+            }
+            let (from, to) = (centre(y), touch(t).1);
+            let mut section = 0.0;
+            for (u, across) in places(120) {
+                // before the wall, by the angle round the ball, which may stand upright at the wall, and
+                // over the top round, whose height starts with a root at the wall
+                let turn = (-from / r).det_asin();
+                section += r * turn * (turn * u).det_cos() * across * lowest_ball(from + r * (turn * u).det_sin(), y);
+                let x = to * u * u;
+                let under = axis(y) + q * (top * top - (top - x) * (top - x)).sqrt();
+                section += 2.0 * to * u * across * (lowest_ball(x, y) - under);
+            }
+            added += 30.0 * along * section;
+            area += 30.0 * along * (to - from);
+        }
+        (added, area)
+    }
+
     /// #42288: extending the low wall must not substitute a plane for the upper round.
     /// The raw volume is `26.099*30*10 + 20*30*(7.717+8.702)/2 = 12755.4` mm³.
     /// With `k = 0.985/30`, the top round removes `30*sqrt(1+k²)*r²*(1-π/4)`:
@@ -8400,11 +8453,14 @@ mod tests {
     /// `30*1.772²*(1-π/4)`. A 5.941 mm foot cannot touch that wall: its ball must touch
     /// the upper cylinder instead. Its floor toe is `sqrt(4r²-d(y)²)-r`, where
     /// `d(y) = (r*(1+sqrt(1+k²))-h(y))/sqrt(1+k²)`, rather than a constant `r`.
-    /// The core refuses that requested round today; keep its refusal and verified smaller fit.
+    /// (Main's kernel refuses that requested round, and its test keeps the refusal and the smaller fit.)
     /// Reflection and reversing the slope preserve all these volumes and support decisions.
     /// A level top at the mean height `h = 8.2095` still builds at the full radius: equal
     /// circular segment terms at the upper/foot contact cancel, leaving the section area
     /// `260.99 + (20-r)*h + h*sqrt(h*(4r-h))/2`, swept 30 mm.
+    ///
+    /// Test change (a refusal turned into a body): scx builds the 5.941 mm foot, so it is asked for one
+    /// sound solid that adds what [`foot_on_a_round`] gives for a ball on the floor and the upper cylinder.
     #[test]
     fn a_sloped_step_keeps_the_requested_support_or_the_core_refusal() {
         let radius = 5.941_f64;
@@ -8440,10 +8496,12 @@ mod tests {
                 assert!((crate::measure(&neighbor).unwrap().volume - expected).abs() < 1e-4);
                 continue;
             }
-            let refused = fillet_removing(&part, &foot, radius, FilletTurn::Auto).err().unwrap();
-            assert!(matches!(&refused, KernelError::TooLarge(_)), "{refused:?}");
-            let fits = crate::named_fit(&refused.to_string()).unwrap_or_else(|| panic!("no radius named: {refused}"));
-            assert!(fits > 0.0 && fits < radius, "named {fits}: {refused}");
+            let (requested, _) = fillet_removing(&part, &foot, radius, FilletTurn::Auto).unwrap();
+            assert!(requested.validity().is_empty(), "{:?}", requested.validity());
+            assert_eq!(requested.material_region_count(), 1);
+            let (added, area) = foot_on_a_round(h0.min(h1) - 10.0, slope, radius, radius);
+            let got = crate::measure(&requested).unwrap().volume - top_volume;
+            assert!((got - added).abs() < solidcraft_geom::LINEAR_TOL * area, "{got}, not {added}");
             // The neighbor that already builds: the contact never leaves either plane.
             let (neighbor, _) = fillet_removing(&part, &foot, small, FilletTurn::Auto).unwrap();
             assert!(neighbor.validity().is_empty(), "{:?}", neighbor.validity());
@@ -8454,10 +8512,13 @@ mod tests {
 
     /// #42288: a step whose top rises by 0.012 mm only, from 7.717 mm. Its wall ends 1.776 to 1.788 mm up,
     /// where it turns smoothly into the top's round, so a 1.8 mm foot runs past the end all along, by
-    /// 0.024 mm at most, where it stands `0.024² / (2*1.8) = 1.6e-4` mm off the wall: less than the 0.0001 of
-    /// the radius under which a ledge counts as none. So it builds and adds `30*1.8²*(1-π/4)`; what it
-    /// lacks of touching the round is under `30*0.024*1.6e-4 = 1.2e-4` mm³. 1.85 mm stands 1.5e-3 mm off the
-    /// wall and is refused.
+    /// 0.024 mm at most.
+    ///
+    /// Test change: the foot round rolls on onto the top's round and touches that, at 1.8 mm and at 1.85 mm.
+    /// Main's kernel leaves the ball on the wall's plane at 1.8, a ledge of `0.024² / (2*1.8) = 1.6e-4` mm
+    /// (`30*1.8²*(1-π/4)` = 20.859281 mm³), and refuses 1.85, where the ledge would be 1.5e-3 mm. scx's ruling:
+    /// the round rolls on. The volume is the integral over the floor of the ball that rests on the floor
+    /// and on the top's round (`foot_on_a_round`): 20.858132 mm³ at 1.8 and 22.017982 at 1.85.
     #[test]
     fn a_foot_round_that_passes_a_smooth_top_by_less_than_a_ledge_builds() {
         let radius = 5.941_f64;
@@ -8468,12 +8529,15 @@ mod tests {
         let (part, _) = fillet_removing(&raw, &[Vec3::new(0.0, 5.0, 17.719)], radius, FilletTurn::Auto).unwrap();
         let before = crate::measure(&part).unwrap().volume;
         let foot = [Vec3::new(0.0, 5.0, 10.0)];
-        let (round, _) = fillet_removing(&part, &foot, 1.8, FilletTurn::Auto).unwrap();
-        assert!(round.validity().is_empty(), "{:?}", round.validity());
-        let added = crate::measure(&round).unwrap().volume - before;
-        assert!((added - 30.0 * 1.8 * 1.8 * (1.0 - PI / 4.0)).abs() < 1.2e-4, "{added}");
-        let refused = fillet_removing(&part, &foot, 1.85, FilletTurn::Auto).err().unwrap();
-        assert!(matches!(refused, KernelError::TooLarge(_)), "{refused}");
+        for (r, integral) in [(1.8, 20.858_132), (1.85, 22.017_982)] {
+            let (want, area) = foot_on_a_round(7.717, 0.012 / 30.0, radius, r);
+            assert!((want - integral).abs() < 2e-6, "the integral at {r}: {want}");
+            let (round, _) = fillet_removing(&part, &foot, r, FilletTurn::Auto).unwrap();
+            assert!(round.validity().is_empty(), "{:?}", round.validity());
+            assert_eq!(round.material_region_count(), 1);
+            let added = crate::measure(&round).unwrap().volume - before;
+            assert!((added - want).abs() < solidcraft_geom::LINEAR_TOL * area, "{r}: {added}, not {want}");
+        }
     }
 
     /// tangency-labs/solidcraft#42206: a block 12 high whose upright edge at `e` lies in an inside
@@ -8624,7 +8688,7 @@ mod tests {
                     assert!((added - full).abs() < 1e-4, "wall {high}, floor {wide}: added {added} of {full}");
                 }
                 // refused for its size, not for anything else
-                Err(e) => assert!(matches!(e, KernelError::TooLarge(_)), "wall {high}, floor {wide}: {e:?}"),
+                Err(e) => assert!(matches!(e.peeled(), KernelError::TooLarge(_)), "wall {high}, floor {wide}: {e:?}"),
             }
         }
         let r = 10.0_f64;
@@ -8693,7 +8757,7 @@ mod tests {
                     let added = crate::measure(&out).unwrap().volume - crate::measure(&body).unwrap().volume;
                     assert!((added - full).abs() < 1e-5, "{case}: added {added} of {full}");
                 }
-                Err(e) => assert!(!fits && matches!(e, KernelError::TooLarge(_)), "{case}: {e:?}"),
+                Err(e) => assert!(!fits && matches!(e.peeled(), KernelError::TooLarge(_)), "{case}: {e:?}"),
             }
         }
     }
@@ -8814,7 +8878,7 @@ mod tests {
         for (x, y, asked, largest, adds) in [(32.0, 22.0, 35.0, 22.0, 7168.0), (32.0, 22.0, 22.5, 22.0, 7168.0), (52.0, 52.0, 60.0, 52.0, 36608.0)] {
             let body = pocketed(x, y);
             let edge = [Vec3::new(4.0 + x / 2.0, 4.0, 4.0)];
-            assert!(matches!(chamfer_carrying_face(&body, &edge, asked), Err(KernelError::TooLarge(_))), "{asked} in {y}");
+            assert!(chamfer_carrying_face(&body, &edge, asked).is_err_and(|e| matches!(e.peeled(), KernelError::TooLarge(_))), "{asked} in {y}");
             for hint in [None, Some(16.0)] {
                 let search = chamfer_max_why(&body, &edge, asked, hint).unwrap();
                 // the sizes tried past the rim count too: one alone would not have found it
@@ -8862,16 +8926,26 @@ mod tests {
         }
     }
 
-    /// #43194: two such ribs apart from each other, all four edges in one fillet. Only a round alone
-    /// in its fillet keeps the rib's far edge. These two roll past it, as in a fillet of the two top
-    /// edges, and the rounds at the feet start on the lower edges they leave.
+    /// #43194: two such ribs apart from each other, all four edges in one fillet, or the two top edges.
+    ///
+    /// Test change: each round keeps its rib's far edge, as it does alone. Main's kernel keeps it for a
+    /// round alone in its fillet only, and its test asks for the sections of rounds that roll past it
+    /// (5.575557 and 7.506102 mm²). scx's ruling: `KeepEdges` keeps the far edge, for one edge or several.
+    /// By hand, the ball of radius `r` touches the rib's side and its far edge, `w` from that side: its
+    /// centre is `r - w` past that edge and `s = sqrt(r² - (r - w)²)` under the top, so the round leaves
+    /// under it `w(h - s)` and the integral of `sqrt(r² - (r - x)²)` for x from 0 to `w`, 5.680457 mm².
+    /// With the foot's round it is the section of the test above, 7.611874 mm².
     #[test]
     fn two_low_ribs_in_one_fillet_are_rounded_past_their_far_edges() {
         let _overflow = crate::fillet_overflow_scope(crate::FilletOverflow::KeepEdges);
         let (r, w, h) = (3.0, 2.5, 3.0);
-        // the section of one rib over the plate by hand, with its foot and without; with the edge
-        // kept they are 7.611874 and 5.680457 mm²
-        for (feet, section) in [(false, 5.575_557), (true, 7.506_102)] {
+        // the integral: a quarter disc less the piece of it from `w` to `r`
+        let past = r - w;
+        let s = (r * r - past * past).sqrt();
+        let under = PI * r * r / 4.0 - 0.5 * (past * s + r * r * (past / r).det_asin());
+        let kept = w * (h - s) + under;
+        assert!((kept - 5.680_457).abs() < 1e-6, "{kept}");
+        for (feet, section) in [(false, kept), (true, 7.611_874)] {
             let mut part = crate::build::box_solid(Vec3::ZERO, Vec3::new(60.0, 60.0, 8.0)).unwrap();
             let mut picks = Vec::new();
             for y in [4.0, 30.0] {
@@ -9031,23 +9105,37 @@ mod tests {
     ///
     /// From the foot on the sphere, `a` about its centre, the chamfer's line leaves the sphere's
     /// tangent by the angle into the material and runs to the cylinder (r = 2).
+    ///
+    /// Test change (behaviour decision 99, and a refusal turned into a body): `a` is the distance along
+    /// the sphere, where main takes the straight one. 0.3 at 5 degrees and 1 at 15 build, where
+    /// main's kernel can't, so they are asked for one sound solid of the size that the sphere,
+    /// the distance and the angle give, within the resolution over the chamfer's area. 1 at 5 degrees would
+    /// leave the sphere past the edge and is refused as before.
     #[test]
     fn a_shallow_angle_on_the_sphere_that_folds_on_its_curve_names_a_distance_that_builds() {
         let pin = sphere_ended_pin();
         let start = 2.0_f64.det_atan2(5.0_f64.sqrt());
-        for (d, angle) in [(0.3, 5.0_f64), (1.0, 5.0), (1.0, 15.0)] {
+        for (d, angle, builds) in [(0.3, 5.0_f64, true), (1.0, 5.0, false), (1.0, 15.0, true)] {
             let side = ChamferSide::Angle(angle.to_radians());
-            let why = chamfer_sides(&pin, &[PIN_EDGE], d, side, true).unwrap_err();
-            let Some(named) = why.largest_fit() else { panic!("{d} at {angle} degrees: {why}") };
-            assert!(named > 0.25 && named < d, "{d} at {angle} degrees: {why}");
-            let out = chamfer_sides(&pin, &[PIN_EDGE], named, side, true).unwrap_or_else(|e| panic!("{named} at {angle} degrees: {e}"));
-            assert!(out.validity().is_empty(), "{named} at {angle} degrees: {:?}", out.validity());
-            let a = start - 2.0 * (named / 6.0).det_asin();
+            let size = if builds {
+                d
+            } else {
+                let why = chamfer_sides(&pin, &[PIN_EDGE], d, side, true).unwrap_err();
+                let Some(named) = why.largest_fit() else { panic!("{d} at {angle} degrees: {why}") };
+                assert!(named > 0.25 && named < d, "{d} at {angle} degrees: {why}");
+                named
+            };
+            let out = chamfer_sides(&pin, &[PIN_EDGE], size, side, true).unwrap_or_else(|e| panic!("{size} at {angle} degrees: {e}"));
+            assert!(out.validity().is_empty(), "{size} at {angle} degrees: {:?}", out.validity());
+            assert_eq!(out.material_region_count(), 1, "{size} at {angle} degrees");
+            let a = start - size / 3.0;
             let foot = [2.0 + 3.0 * a.det_cos(), 3.0 * a.det_sin()];
             let along = a + angle.to_radians();
             let on_cylinder = [foot[0] - (2.0 - foot[1]) / along.det_cos() * along.det_sin(), 2.0];
             let (took, want) = (pin_taken(&out), pin_removed(on_cylinder, foot));
-            assert!((took - want).abs() < 1e-6, "{named} at {angle} degrees: {took}, not {want}");
+            // the chamfer is a cone's band between its two circles
+            let area = PI * (2.0 + foot[1]) * (2.0 - foot[1]) / along.det_cos();
+            assert!((took - want).abs() < solidcraft_geom::LINEAR_TOL * area, "{size} at {angle} degrees: {took}, not {want}");
         }
     }
 
@@ -9179,7 +9267,7 @@ mod tests {
             for (what, rim) in [("first", first), ("second", second)] {
                 let picks = [rim, upright];
                 let at = fillet_removing(&body, &picks, depth, FilletTurn::Mitre).map(|_| ()).map_err(|e| e.to_string());
-                    let under = fillet_removing(&body, &picks, depth - 1e-3, FilletTurn::Mitre).map(|_| ());
+                let under = fillet_removing(&body, &picks, depth - 1e-3, FilletTurn::Mitre).map(|_| ());
                 if at.is_ok() || under.is_err() {
                     wrong.push(format!("{degrees} degrees, {what} rim: {at:?}, just under {under:?}"));
                 }
@@ -9241,6 +9329,6 @@ mod tests {
         let part = fillet(&part, &[Vec3::new(60.0, 20.0, 20.0)], 3.0).unwrap();
         let picks = tangent_chain(&part, &[Vec3::new(60.0, 40.0, 8.0)]).unwrap();
         assert!(picks.len() > 1, "the corner's edge runs on");
-        assert!(matches!(fillet_removing(&part, &picks, 7.0, FilletTurn::Mitre), Err(KernelError::TooLarge(_))));
+        assert!(fillet_removing(&part, &picks, 7.0, FilletTurn::Mitre).is_err_and(|e| matches!(e.peeled(), KernelError::TooLarge(_))));
     }
 }

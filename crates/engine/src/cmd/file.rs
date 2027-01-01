@@ -953,7 +953,14 @@ fn add_step_bytes(
         // The file's sketches come in instead, from the history already read.
         sketches = Some(history.into_sketches());
     }
-    let read = solidcraft_io::step_import_feature_selection(bytes, path, options.names, options.reader, options.body_index, solidcraft_kernel::StepReadAs::NEW);
+    let read = solidcraft_io::step_import_feature_selection(
+        bytes,
+        path,
+        options.names,
+        options.reader,
+        options.body_index,
+        solidcraft_kernel::StepReadAs::NEW,
+    );
     let mut sf = match read {
         Ok(sf) => sf,
         // A FreeCAD file with no solid or surface to import, only sketches (#26882).
@@ -3154,9 +3161,7 @@ fn place_design(s: &mut Session, mut opened: Session, file: ReadDesign, path: &s
     // The pieces a join of an older design split a body into, named as that design has them, and the
     // faces of its rounds, named as today. One taken as saved is looked at when its rebuild ends.
     let sides = super::open_network_sides::unsettled(&opened.doc);
-    if !rebuild
-        && (opened.doc.pieces_named_before || opened.doc.rounds_named_before || opened.doc.has_active_unsettled_unstitch() || sides)
-    {
+    if !rebuild && (opened.doc.pieces_named_before || opened.doc.rounds_named_before || opened.doc.has_active_unsettled_unstitch() || sides) {
         read_stale(&mut stale, &mut unread, &mut lost);
         linked.extend(super::piece_names::settle_pieces(&mut opened, stale.as_ref()));
     }
@@ -11540,16 +11545,16 @@ Shape { geometry Box { size 2 2 2 } }",
 
     /// The records of the STEP file `text`, in lower case, and what is wrong with them, a line for
     /// each kind of mistake with the first instance it is in: a record the edition of AP242 the file
-    /// declares does not have (`xtask/step-records.txt` lists every record with its editions), or one
+    /// declares does not have (`step_record_editions.txt` lists every record with its editions), or one
     /// with another number of attributes than the schema gives it (`step_written_records.txt`).
     fn step_file_records(text: &str) -> (std::collections::BTreeSet<String>, Vec<String>) {
-        use solidcraft_values::step::{p21, protocol};
+        use scx_p21::protocol;
         use std::collections::{BTreeMap, BTreeSet};
         let lines = |list: &'static str| list.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
-        let editions: BTreeMap<&str, (u8, u8)> = lines(include_str!("../../../../xtask/step-records.txt"))
+        let editions: BTreeMap<&str, (u8, u8)> = lines(include_str!("step_record_editions.txt"))
             .map(|line| {
                 let words: Vec<&str> = line.split(' ').collect();
-                let (first, last) = words[2].split_once('-').unwrap_or_else(|| panic!("`{line}`: the third word is `<first>-<last edition>`"));
+                let (first, last) = words[1].split_once('-').unwrap_or_else(|| panic!("`{line}`: the second word is `<first>-<last edition>`"));
                 (words[0], (first.parse().unwrap(), last.parse().unwrap()))
             })
             .collect();
@@ -11559,14 +11564,14 @@ Shape { geometry Box { size 2 2 2 } }",
                 (words[0], (words[1].parse().unwrap(), words[2].parse().unwrap()))
             })
             .collect();
-        let file = p21::parse(text).unwrap();
-        let edition = match protocol::declared(&file.schemas).protocol {
+        let file = scx_p21::parse(text).unwrap().exchange;
+        let edition = match protocol::of_exchange(&file).protocol {
             protocol::Protocol::Ap242(Some(edition)) => edition.number(),
             other => return (BTreeSet::new(), vec![format!("the file declares {other}, not an edition of AP242")]),
         };
         let (mut records, mut wrong) = (BTreeSet::new(), BTreeMap::new());
-        for (id, entity) in &file.entities {
-            for record in &entity.records {
+        for (id, entity) in file.instances() {
+            for record in entity.records() {
                 let (name, written) = (record.name.to_lowercase(), record.params.len());
                 let mistake = match (editions.get(name.as_str()), attributes.get(name.as_str())) {
                     (None, _) => Some(format!("{} is a record of no edition of AP242, and the file declares edition {edition}", record.name)),
@@ -11583,7 +11588,7 @@ Shape { geometry Box { size 2 2 2 } }",
                     }
                 };
                 if let Some(mistake) = mistake {
-                    wrong.entry(mistake).or_insert(*id);
+                    wrong.entry(mistake).or_insert(id);
                 }
                 records.insert(name);
             }

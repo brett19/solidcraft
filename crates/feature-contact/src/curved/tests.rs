@@ -2,12 +2,12 @@
 //! placements near contact against the solids' intersection.
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-use solidcraft_math::det::DetMath;
-use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::{
     Body, BoolOp, PointClass, boolean, box_solid, cylinder, fillet, loft, measure_mass, revolve_whole, sphere, torus, transform_matrix,
 };
+use solidcraft_math::det::DetMath;
 use solidcraft_math::prelude::*;
+use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use super::*;
 

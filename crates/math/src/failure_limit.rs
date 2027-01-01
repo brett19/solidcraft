@@ -145,6 +145,8 @@ fn at_most(count: u64, trials: u64, p: f64, q: f64) -> f64 {
 }
 
 #[cfg(test)]
+// The reference values keep all the digits they were worked out to.
+#[allow(clippy::excessive_precision)]
 mod tests {
     use super::*;
 

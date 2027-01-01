@@ -341,11 +341,11 @@ mod tests {
     }
 
     fn plate_with_pmi() -> Plate {
-        use solidcraft_values::Vec3;
         use solidcraft_kernel::{
             self as kernel, FaceSurface, PmiDatum, PmiDatumRef, PmiDimension, PmiFace, PmiItem, PmiMeasured, PmiQualifier, PmiSize, PmiTolerance,
             PmiToleranceKind, PmiZone, StepPmi,
         };
+        use solidcraft_values::Vec3;
 
         // An independent Part 21 source for the XML example. The synthetic UUID
         // correspondence below is supplied explicitly, never inferred from names.

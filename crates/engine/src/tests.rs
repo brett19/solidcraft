@@ -1472,7 +1472,8 @@ mod weld_tests {
         let bead = s.weld_beads()[0].clone();
         let volume = bead.body.volume_at(1e-6).unwrap();
         s.release_background_forms();
-        assert!(s.weld_beads()[0].body.reads_back().is_ok());
+        assert!(s.weld_beads()[0].body.scx().is_ok());
+        assert_eq!(s.weld_beads()[0].body.validity(), Vec::<String>::new());
         assert!((s.weld_beads()[0].body.volume_at(1e-6).unwrap() - volume).abs() < 1e-9 * volume);
     }
     #[test]
