@@ -1174,7 +1174,7 @@ pub(crate) fn peek_header<'de>(family: &Family<'_>, s: &'de str, capture_drawing
     }
     Ok(Header {
         version,
-        applied: family.listed(version, applied),
+        applied: family.listed(version, applied, || crate::former_names::saved_on_scx(s)),
         drawings: raw.drawings,
         has_unit_word_params: raw.has_unit_word_params,
         too_large: over.get(),

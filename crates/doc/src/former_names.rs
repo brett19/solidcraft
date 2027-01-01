@@ -145,7 +145,12 @@ pub(crate) fn saved_on_scx(text: &str) -> bool {
         kernel: Value,
     }
     let says = serde_json::from_str::<Says>(text).ok();
-    says.as_ref().and_then(|s| s.kernel.get("route")).and_then(Value::as_object).is_some_and(|r| r.values().any(|k| k == "scx"))
+    says.is_some_and(|s| names_scx(&s.kernel))
+}
+
+/// Whether a design's kernel stamp says that a kernel it was saved on is scx.
+pub(crate) fn names_scx(kernel: &Value) -> bool {
+    kernel.get("route").and_then(Value::as_object).is_some_and(|r| r.values().any(|k| k == "scx"))
 }
 
 /// Whether a step of this read has already brought the references to today's numbers.

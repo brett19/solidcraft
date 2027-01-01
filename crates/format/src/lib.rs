@@ -139,10 +139,24 @@ pub struct Family<'a, E> {
     /// lists none, so without this it would be read as having this build's own changes of that
     /// number ([`Family::listed`]). An entry goes when the format's folder comes in.
     pub released: &'a [(u32, &'a [&'a str])],
+    /// Releases' files that an earlier build of ours saved again, if there are such ([`Resaved`]).
+    pub resaved: Option<Resaved<'a>>,
     /// The upgrade path.
     pub formats: Formats<'a, E>,
     /// Reads the text a [`Part::text_step`] gives for a file held whole, within the memory such a file may take.
     pub read: fn(&str) -> Result<Value, E>,
+}
+
+/// Files of a release's format that a build of ours saved again when it didn't know that number yet: it
+/// kept the number and wrote no list, though every change of its own was in them.
+#[derive(Clone, Copy, Debug)]
+pub struct Resaved<'a> {
+    /// The numbers it kept.
+    pub formats: &'a [u32],
+    /// Its own changes.
+    pub changes: &'a [&'a str],
+    /// Whether the file says that such a build saved it.
+    pub says: fn(&Value) -> bool,
 }
 
 /// How a file shows a newer build saved it ([`Family::newer`]).
@@ -218,11 +232,22 @@ impl<E> Family<'_, E> {
     /// The changes a file of format `version` has, given its `format_pending`: that list, or for a
     /// file without one those of the release that fixed the number, where this build has the number
     /// pending ([`Family::released`]). `None` for any other file without a list: it has every
-    /// change of its format this build knows.
-    pub fn listed(&self, version: u32, applied: Option<Vec<String>>) -> Option<Vec<String>> {
+    /// change of its format this build knows. Where a build of ours saved such a file again
+    /// ([`Family::resaved`]; `resaved` says whether it did, and is asked for its formats alone), it has
+    /// that build's changes besides.
+    pub fn listed(&self, version: u32, applied: Option<Vec<String>>, resaved: impl FnOnce() -> bool) -> Option<Vec<String>> {
         applied.or_else(|| {
-            let (_, names) = self.released.iter().find(|(number, _)| *number == version)?;
-            Some(names.iter().map(|name| (*name).to_owned()).collect())
+            let released = self.released.iter().find(|(number, _)| *number == version).map(|(_, names)| names.to_vec());
+            let names = match self.resaved.filter(|r| r.formats.contains(&version) && resaved()) {
+                Some(again) => {
+                    let of_format = || self.formats.parts(version).unwrap_or_default().iter().map(|part| part.name).collect();
+                    let mut names: Vec<&str> = released.unwrap_or_else(of_format);
+                    names.extend(again.changes);
+                    names
+                }
+                None => released?,
+            };
+            Some(names.into_iter().map(str::to_owned).collect())
         })
     }
 
@@ -364,7 +389,8 @@ impl<E: From<FormatError>> Family<'_, E> {
         if version == 0 {
             return Err(not_ours("format 0".into()));
         }
-        Ok((version, self.listed(version, applied)))
+        let listed = self.listed(version, applied, || self.resaved.is_some_and(|r| (r.says)(v)));
+        Ok((version, listed))
     }
 
     /// Bring a file of format `version` up to this build's; `applied` is its `format_pending`

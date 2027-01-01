@@ -380,6 +380,48 @@ const DESIGN_RELEASED: &[(u32, &[&str])] = &[(
     ],
 )];
 
+/// The files of 0.79.0 (109) and 0.80.0 (110) that round 60 of the test builds saved again. It read up to 108
+/// and kept their number, but built and saved them by its own changes: they open as it showed them
+/// (behaviour decision 290).
+const DESIGN_RESAVED: solidcraft_format::Resaved<'static> = solidcraft_format::Resaved {
+    formats: &[109, 110],
+    changes: &[
+        "blend-ends",
+        "boundary-surface-side",
+        "chamfer-first-sides",
+        "chamfer-one-plane",
+        "delete-face-closed-in",
+        "draft-from-pull",
+        "edit-and-rebuild-loft-net",
+        "edit-face-corners",
+        "edit-face-parameter-box",
+        "exact-piece-numbers",
+        "fillet-corner-styles",
+        "fillet-curved-end",
+        "fillet-keeps-alone",
+        "frozen-record-writer",
+        "import-construction-left-out",
+        "import-main-shapes-only",
+        "joint-wall-order",
+        "loft-angle-along-end",
+        "loft-angle-by-normals",
+        "loft-skin-rules",
+        "midsurface-saved-pair-order",
+        "offset-side-by-face-front",
+        "pole-edge-numbers",
+        "ruled-surface-side",
+        "saved-round-outline",
+        "scx-body-record",
+        "split-face-attachment",
+        "thicken-closed-sheet-outside",
+        "tied-profile-order",
+        "tied-profiles-largest-first",
+        "torus-side-face-name",
+        "transform-face-at-plate",
+    ],
+    says: |design| design.get("kernel").is_some_and(crate::former_names::names_scx),
+};
+
 /// Designs (`solidcraft/N`): the upgrade steps written out up to format 22, then the change files
 /// in `src/format/`.
 pub const DESIGN: Family<'static> = Family {
@@ -390,6 +432,7 @@ pub const DESIGN: Family<'static> = Family {
     untagged: Some(1),
     aliases: &DESIGN_ALIASES,
     released: DESIGN_RELEASED,
+    resaved: Some(DESIGN_RESAVED),
     formats: FORMATS,
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -404,6 +447,7 @@ pub const DRAWING: Family<'static> = Family {
     untagged: None,
     aliases: &[],
     released: &[],
+    resaved: None,
     formats: Formats { hand: &[], folded: DRAWING_FOLDED, pending: DRAWING_PENDING },
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -1036,7 +1080,9 @@ pub fn may_hold_pieces(text: &str) -> bool {
     text.as_bytes().windows(2).any(piece)
         && serde_json::from_str::<Says>(text).is_ok_and(|says| {
             let version = says.format.as_deref().and_then(version_of);
-            version.is_some_and(|v| DESIGN.needs_upgrade(v, DESIGN.listed(v, says.format_pending).as_deref()))
+            version.is_some_and(|v| {
+                DESIGN.needs_upgrade(v, DESIGN.listed(v, says.format_pending, || crate::former_names::saved_on_scx(text)).as_deref())
+            })
         })
 }
 
@@ -1060,8 +1106,13 @@ pub fn may_hold_closed_in(text: &str) -> bool {
     text.contains("delete_face")
         && serde_json::from_str::<Says>(text).is_ok_and(|says| {
             let version = says.format.as_deref().and_then(version_of);
-            version.is_some_and(|v| !DESIGN.written_with(v, DESIGN.listed(v, says.format_pending).as_deref(), "delete-face-closed-in"))
-                && says.features.iter().any(|f| f.grow && f.kind.as_deref() == Some("delete_face"))
+            version.is_some_and(|v| {
+                !DESIGN.written_with(
+                    v,
+                    DESIGN.listed(v, says.format_pending, || crate::former_names::saved_on_scx(text)).as_deref(),
+                    "delete-face-closed-in",
+                )
+            }) && says.features.iter().any(|f| f.grow && f.kind.as_deref() == Some("delete_face"))
         })
 }
 
@@ -1072,10 +1123,9 @@ pub fn says_newer(text: &str) -> bool {
         format: Option<String>,
         format_pending: Option<Vec<String>>,
     }
-    serde_json::from_str::<Says>(text)
-        .ok()
-        .and_then(|says| Some((DESIGN.version_of(&says.format?)?, says.format_pending)))
-        .is_some_and(|(version, applied)| DESIGN.newer(version, DESIGN.listed(version, applied).as_deref()).is_some())
+    serde_json::from_str::<Says>(text).ok().and_then(|says| Some((DESIGN.version_of(&says.format?)?, says.format_pending))).is_some_and(
+        |(version, applied)| DESIGN.newer(version, DESIGN.listed(version, applied, || crate::former_names::saved_on_scx(text)).as_deref()).is_some(),
+    )
 }
 
 /// The design validator for a design held as a `Value`, which an older design is until it is

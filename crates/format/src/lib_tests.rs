@@ -81,6 +81,7 @@ const FAMILY: Family<'static, AppError> = Family {
     untagged: Some(1),
     aliases: &ALIASES,
     released: &[],
+    resaved: None,
     formats: Formats { hand: &HAND, folded: &FOLDED, pending: &PENDING },
     read: |text| serde_json::from_str(text).map_err(|e| AppError(e.to_string())),
 };
@@ -269,4 +270,26 @@ fn a_release_s_file_of_a_format_pending_here_is_told_from_this_build_s() {
     assert_eq!(family.newer(version, applied.as_deref()), None);
     assert!(!family.needs_upgrade(version, applied.as_deref()));
     assert_eq!(family.take_version(&mut json!({"format": "app/5"})), Ok((5, None)), "another number's file is read as before");
+}
+
+/// A release's file that a build of ours saved again under the release's number, with no list: it has that
+/// build's own changes beside those of its format. The build wrote "e" and read up to 4.
+#[test]
+fn a_release_s_file_an_earlier_build_of_ours_saved_again_has_its_changes() {
+    let again = Resaved { formats: &[5, 6], changes: &["e"], says: |v| v["by"] == "ours" };
+    let family = Family { released: &[(6, &["d", "f"])], resaved: Some(again), ..FAMILY };
+    let read = |file: Value| {
+        let mut v = file;
+        v["log"] = json!([]);
+        let (version, applied) = family.take_version(&mut v).unwrap();
+        family.upgrade(&mut v, version, applied.as_deref()).unwrap();
+        (applied.map(|names| names.join(" ")), v["log"].clone())
+    };
+    let some = |names: &str| Some(names.to_string());
+    assert_eq!(read(json!({"format": "app/6", "by": "ours"})), (some("d f e"), json!([])));
+    assert_eq!(read(json!({"format": "app/6"})), (some("d f"), json!(["e"])), "the release's own");
+    assert_eq!(read(json!({"format": "app/5", "by": "ours"})), (some("c e"), json!(["d"])));
+    assert_eq!(read(json!({"format": "app/5"})), (None, json!(["d", "e"])), "the release's own");
+    assert_eq!(read(json!({"format": "app/4", "by": "ours"})), (None, json!(["c", "d", "e"])), "a number that build knew");
+    assert_eq!(read(json!({"format": "app/6", "by": "ours", "format_pending": ["d"]})), (some("d"), json!(["e"])), "a list counts alone");
 }
