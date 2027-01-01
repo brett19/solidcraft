@@ -1695,9 +1695,13 @@ mod tests {
     }
 
     /// Two flat rectangles 60 mm high share one side when the stitch spans their gap, and two squares
-    /// that meet at a corner alone are one shell. The feature's check gives the same verdict inline and
+    /// that meet at a corner alone stay two sheets. The feature's check gives the same verdict inline and
     /// detached (#38599), and a detached check heard a stop. (Main also edits solidcore's record and has
     /// it checked; a body of scx's is checked as it was built.)
+    ///
+    /// Test change: main's kernel joins the two squares into one shell at their corner. scx's ruling: a
+    /// stitch joins edges, not lone corners, so there are two shells. The shape is the same: each square
+    /// keeps its four edges, all eight open.
     #[test]
     fn a_detached_check_keeps_the_stitchs_verdict_on_a_flat_gap() {
         use crate::surfaces::{patch_region, stitch_at_requested_tolerance};
@@ -1717,7 +1721,7 @@ mod tests {
             assert_eq!(counts, if joined { (2, 1, 7, 6) } else { (2, 2, 8, 8) }, "gap {gap}, tolerance {tol}");
         }
         for tol in [0.001, 0.05] {
-            assert_eq!(sewn(&flat(0.0, 0.0, 20.0, 20.0), &flat(-20.0, -20.0, -4e-5, 0.0), tol), (2, 1, 8, 8), "corners, tolerance {tol}");
+            assert_eq!(sewn(&flat(0.0, 0.0, 20.0, 20.0), &flat(-20.0, -20.0, -4e-5, 0.0), tol), (2, 2, 8, 8), "corners, tolerance {tol}");
         }
     }
 }
