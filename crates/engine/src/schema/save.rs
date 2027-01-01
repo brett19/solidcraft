@@ -265,6 +265,9 @@ pub struct AlsoExported {
     /// Why it was not written; absent when it was. A file already at `path` is then as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What in the file isn't proved, as `file.export` reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproved: Option<super::file::Unproved>,
 }
 
 /// File → Package: save a copy of the design and everything it links as one plain design file

@@ -94,6 +94,8 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
     let meet = crate::scx::ops::blend::chamfers_meet_held();
     // And how a Fillet's rounds end on a curved face that stops at the wall (decision 182).
     let end = crate::scx::ops::blend::round_end_held();
+    // And the faces a two-sided chamfer gives its first distance (decision 288).
+    let sides = crate::chamfer_first::held();
     // And the rules its ends are built by, with what each was built by (decision 206).
     let rules = crate::scx::ops::blend::ends::held();
     // And whether a blend may open a closed cavity (#34666).
@@ -107,6 +109,7 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
         let _corner = crate::chamfer_corner_scope(corner);
         let _meet = crate::chamfers_meet_scope(meet);
         let _end = crate::round_end_scope(end);
+        let _sides = crate::chamfer_first::within(sides.clone());
         let (r, kept) = crate::scx::ops::blend::within_overflow(overflow, || {
             crate::rigor::with_rigor(rigor, || {
                 crate::tolerance_heal::within_held(held_heal, || {

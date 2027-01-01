@@ -7,6 +7,10 @@
 pub use crate::form_offset::OffsetRefused;
 pub use scx_forms::cage::*;
 
+pub use crate::chain_curve::{
+    ChainCurve, MAX_HANDLES as MAX_CURVE_HANDLES, fitted as fitted_chain_curve, stations as chain_curve_stations, through as chain_curve_through,
+};
+
 use solidcraft_values::Vec3;
 
 /// The most rows of faces a bridge may have (main's bound).

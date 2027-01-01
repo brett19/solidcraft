@@ -32,6 +32,24 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// A STEP file written with a save says what isn't proved in it, as File › Export says it; the STL
+/// beside it holds no exact shape and says nothing.
+#[test]
+fn a_step_written_with_a_save_says_what_is_not_proved() {
+    solidcraft_kernel::rigor::following_designs(|| {
+        let dir = folder("unproved");
+        let (mut s, faces) = crate::cmd::file::with_sampled_round(&[]);
+        let path = dir.join("part.sc").to_string_lossy().into_owned();
+        save(&mut s, "file.save_as", json!({"path": path}));
+        let reply = save(&mut s, "file.save", json!({"also_export": ["step", "stl"]}));
+        let written =
+            |format: &str| reply["also_exported"].as_array().and_then(|files| files.iter().find(|f| f["format"] == format)).expect("written");
+        assert_eq!(written("step")["unproved"]["bodies"], json!([{"body": "S", "faces": faces}]), "{reply}");
+        assert!(written("stl").get("unproved").is_none() && written("stl").get("error").is_none(), "{reply}");
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
 /// Each format asked for is written beside the design with its base name, as File › Export
 /// writes it; none asked for writes nothing but the design.
 #[test]

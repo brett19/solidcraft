@@ -755,6 +755,10 @@ pub struct ExportJoint {
 pub struct ExportPhysics {
     pub joints: Vec<ExportJoint>,
     pub links: Vec<solidcraft_doc::joints::MotionLink>,
+    /// A placement (its path) whose link frame is moved to a point of its component's frame (mm):
+    /// its meshes, mass and joint frames are written about that point, its axes kept, so nothing
+    /// moves in the world.
+    pub base_frame: Option<(Vec<u64>, [f64; 3])>,
 }
 
 /// A design as [`export`] takes it.
@@ -781,6 +785,9 @@ pub struct Exported {
     pub bytes: Vec<u8>,
     /// What the file could not carry.
     pub warnings: Vec<String>,
+    /// What of the exact shapes in the file isn't certified (scx's `not certified: ..` lines). The
+    /// file itself doesn't say so: cadmpeg's document has no place for a note on it.
+    pub uncertified: Vec<String>,
 }
 
 /// `model` as a file of `format`, called `options.name`. OpenUSD, Rhino and IGES are written;

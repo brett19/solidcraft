@@ -133,6 +133,11 @@ pub struct Family<'a, E> {
     pub untagged: Option<u32>,
     /// Other spellings of change names that files may carry.
     pub aliases: &'a [Alias],
+    /// The changes of each format a release has fixed while this build still has some of them
+    /// pending, as that release has them, those this build doesn't have too. A release's file
+    /// lists none, so without this it would be read as having this build's own changes of that
+    /// number ([`Family::listed`]). An entry goes when the format's folder comes in.
+    pub released: &'a [(u32, &'a [&'a str])],
     /// The upgrade path.
     pub formats: Formats<'a, E>,
     /// Reads the text a [`Part::text_step`] gives for a file held whole, within the memory such a file may take.
@@ -207,6 +212,17 @@ impl<E> Family<'_, E> {
             Some(alias) if self.formats.knows_part_name(alias.known_as) => alias.known_as,
             _ => name,
         }
+    }
+
+    /// The changes a file of format `version` has, given its `format_pending`: that list, or for a
+    /// file without one those of the release that fixed the number, where this build has the number
+    /// pending ([`Family::released`]). `None` for any other file without a list: it has every
+    /// change of its format this build knows.
+    pub fn listed(&self, version: u32, applied: Option<Vec<String>>) -> Option<Vec<String>> {
+        applied.or_else(|| {
+            let (_, names) = self.released.iter().find(|(number, _)| *number == version)?;
+            Some(names.iter().map(|name| (*name).to_owned()).collect())
+        })
     }
 
     /// Whether format `version` is made of changes, so a file's `format_pending` beside it says
@@ -347,7 +363,7 @@ impl<E: From<FormatError>> Family<'_, E> {
         if version == 0 {
             return Err(not_ours("format 0".into()));
         }
-        Ok((version, applied))
+        Ok((version, self.listed(version, applied)))
     }
 
     /// Bring a file of format `version` up to this build's; `applied` is its `format_pending`

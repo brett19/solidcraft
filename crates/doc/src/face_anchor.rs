@@ -933,9 +933,30 @@ impl Document {
                 }
             }
         }
+        if let Some(before) = doc.filter(|_| linked) {
+            self.rename_attached_outlines(before);
+        }
         warnings.retain(|warning| !warning.starts_with(OWN_LOOK));
         warnings.extend(flat_lost);
         warnings
+    }
+
+    /// Gives the outline a sketch projected from the face it is on that face's new name, where the
+    /// sketch's attachment has another name now than in `before`: the outline is read only while
+    /// both name the same face (#43684).
+    fn rename_attached_outlines(&mut self, before: &Document) {
+        for feature in &mut self.features {
+            let FeatureKind::Sketch { plane, sketch } = &mut feature.kind else { continue };
+            let Some(now) = plane_face_anchor(plane).map(|anchor| &anchor.target) else { continue };
+            let Some(FeatureKind::Sketch { plane: was, .. }) = before.feature(feature.id).map(|f| &f.kind) else { continue };
+            let Some(was) = plane_face_anchor(was).map(|anchor| &anchor.target).filter(|was| was.name != now.name) else { continue };
+            for link in sketch.links.iter_mut().filter(|link| link.auto_face) {
+                let on_it = matches!(&link.source, solidcraft_sketch::LinkSource::Face { body, .. } if *body == was.body);
+                if on_it && link.face_name.as_deref().is_some_and(|name| crate::persistent_name::same_face(name, &was.name)) {
+                    link.face_name = Some(now.name.clone());
+                }
+            }
+        }
     }
 
     /// Compute the canonical face name and unique `FaceCertificate::Imported` for `old_face_name`
@@ -1823,6 +1844,45 @@ impl Document {
             };
             Ok((cap().ok_or(error)?, None))
         })
+    }
+
+    /// The face an attachment saved on solidcore is on, where its name only counts that feature's
+    /// faces, in an order this build does not make them in (decision 240): the name today of the one
+    /// face of `body` that the same feature made, that lies in the `saved` plane and faces its way,
+    /// and that holds the point picked; and the name an attachment to it takes. `None` where the
+    /// name finds a face in that plane already, and where no face fits, or two do, or one could not be measured.
+    pub(crate) fn counted_face_in_plane(
+        &self,
+        anchor: &FaceAnchor,
+        author: u64,
+        state: &ModelState,
+        body: &ModelBody,
+        (saved, at): (&Plane, Vec3),
+    ) -> Option<(String, String)> {
+        use crate::persistent_name::{is_copy, made_by};
+        let target = &anchor.target;
+        let lineage = matches!(target.certificate, Some(crate::config::FaceCertificate::Lineage)) && !target.piece;
+        if !lineage || body.body.is_mesh() || body.definition_name() != target.body {
+            return None;
+        }
+        let to_body = crate::mat_inverse(&anchor.source_to_author(self, author, body).ok()?)?;
+        let (plane, at) = (crate::map_plane(&to_body, saved)?, crate::apply_point(&to_body, at));
+        let (names, reach) = (crate::naming::names(body), crate::name_lookup::saved_point_tolerance(body));
+        let in_plane =
+            |face: &usize| body.body.planar_face(*face).is_some_and(|now| crate::config::same_oriented_plane(&now, &plane, body.body.size()));
+        // A count this build gives another face finds that one, which does not lie where the design saved it.
+        if self.attachment_face_indices(anchor, author, state, body, (saved, at)).is_ok_and(|(found, _)| found.iter().all(in_plane)) {
+            return None;
+        }
+        let mut fits = Vec::new();
+        for (face, name) in names.faces.iter().enumerate() {
+            let same_maker = made_by(name) == Some(target.origin_feature) && is_copy(name) == is_copy(&target.name);
+            if same_maker && in_plane(&face) && body.body.point_lies_on_face(face, at, reach).ok()?.is_some() {
+                fits.push((face, name));
+            }
+        }
+        let [(face, name)] = fits.as_slice() else { return None };
+        Some(((*name).clone(), self.lineage_face_target(body, *face, at)?.name))
     }
 
     /// The middle of the face an attachment holds, as `state` has it, in the author's frame: the

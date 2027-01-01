@@ -838,15 +838,26 @@ fn a_ring_touching_itself_at_a_vertex_meshes_strictly() {
     assert!((area - 300.0 * PI).abs() < 0.05, "ring area {area}");
 }
 
-/// `rod_doubled_edge` (tests/step-regressions): one of its edges runs twice round its loop, and
-/// sampling it reaches the most nodes an edge may have. The face it bounds is left out of the
-/// plan and named with the edge; the other four faces are meshed, at the display and the export
-/// tolerance alike, where before the whole body was refused.
+/// `rod_doubled_edge` (tests/step-regressions): a rod of radius 20, 60 long, with a bore of radius 4 across
+/// it, whose rim runs twice round its loop. The three faces at that rim, the bore's two halves and the half of
+/// the rod's side it is cut into, are left out on import, each named, and the other four are meshed, at the
+/// display and the export tolerance alike.
+///
+/// By hand: the four are the rod's ends, `2 · 400π`, the bore's floor, `16π`, and the other half of the side,
+/// `π · 20 · 60`: 2016π = 6333.4508 mm².
+///
+/// Test change: main keeps the cut half of the side, whose edge can't be sampled, and leaves it out of the plan.
+/// [`a_face_a_display_plan_leaves_out_is_kept_with_the_body`] has a face left out of a plan.
 #[test]
 fn a_face_whose_edge_cannot_be_sampled_is_left_out_and_the_rest_meshed() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/step-regressions/rod_doubled_edge.step")).unwrap();
     let import = ok(crate::step_import(&text));
+    for face in ["#1192", "#1644", "#1709"] {
+        assert!(import.warnings.iter().any(|w| w.contains(&format!("left out: face {face}:"))), "{face}: {:?}", import.warnings);
+    }
     let body = &import.bodies[0].body;
+    let area: f64 = (0..body.face_count()).map(|f| body.face_area(f).unwrap().unwrap()).sum();
+    assert!((area - 2016.0 * PI).abs() < 1e-6, "{area} against {}", 2016.0 * PI);
     let faces = &body.ids().unwrap().faces;
     let slots = faces.iter().map(|f| f.index() + 1).max().unwrap_or(0);
     for t in [crate::MeshTolerance::display_of(body.size()), crate::MeshTolerance::export_of(body.size())] {
@@ -855,10 +866,8 @@ fn a_face_whose_edge_cannot_be_sampled_is_left_out_and_the_rest_meshed() {
             Err(e) => panic!("{t:?}: {e}"),
         };
         let has = plan.faces_with_triangles(slots);
-        assert_eq!(faces.iter().filter(|f| has[f.index()]).count(), faces.len() - 1, "{t:?}: {has:?}");
-        let [left_out] = stats.unmeshed.as_slice() else { panic!("{t:?}: {:?}", stats.unmeshed) };
-        assert!(!has[left_out.face.index()], "{t:?}");
-        assert!(left_out.reason.to_string().contains("nodes"), "{t:?}: {}", left_out.reason);
+        assert!(faces.len() == 4 && faces.iter().all(|f| has[f.index()]), "{t:?}: {has:?}");
+        assert!(stats.unmeshed.is_empty(), "{t:?}: {:?}", stats.unmeshed);
     }
 }
 

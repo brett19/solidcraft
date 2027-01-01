@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::p21::{Exchange, Param};
+use super::p21::{Exchange, Instance, Param, Record};
 
 /// How a STEP file's bodies are read. A new import reads as [`StepReadAs::NEW`]; one of a saved
 /// design as the version read that made it.
@@ -20,11 +20,26 @@ pub struct StepReadAs {
     /// (`false`: they are, each in its place among the others, for designs saved before behaviour
     /// decision 186). Independent of `main_shapes_only`: some designs were saved between the two.
     pub construction_left_out: bool,
+    /// A length or angle unit whose conversion factor is a complex instance has the size the file
+    /// states (`false`: the factor is read by its first record, as designs saved before #33773 have
+    /// it; where that record is empty, as in the alphabetical order of ISO 10303-21, the unit is
+    /// 1 mm or 1 radian).
+    pub complex_unit_factors: bool,
 }
 
 impl StepReadAs {
     /// As a new import reads.
-    pub const NEW: StepReadAs = StepReadAs { closed_surface_models: true, main_shapes_only: true, construction_left_out: true };
+    pub const NEW: StepReadAs =
+        StepReadAs { closed_surface_models: true, main_shapes_only: true, construction_left_out: true, complex_unit_factors: true };
+}
+
+impl StepReadAs {
+    /// The same reading of `text`, whose units read alike either way where no factor of theirs is a
+    /// complex instance: such reads share what is kept of them.
+    pub(super) fn of_text(self, text: &str) -> StepReadAs {
+        let complex_unit_factors = self.complex_unit_factors || !solidcraft_geom::step_text::complex_measures(text);
+        StepReadAs { complex_unit_factors, ..self }
+    }
 }
 
 impl Default for StepReadAs {
@@ -92,7 +107,7 @@ const TABLES: [(&str, &str); 4] = [
 const ALTERNATIVE: &str = "alternative shape representation";
 
 /// Whether `text` may mark shapes as alternatives.
-pub(super) fn names_alternatives(text: &str) -> bool {
+pub fn names_alternatives(text: &str) -> bool {
     // The record's name first: a search for it is quick, and most files have none.
     let name = ALTERNATIVE.as_bytes();
     text.contains("NAME_ATTRIBUTE") && text.as_bytes().windows(name.len()).any(|w| w.eq_ignore_ascii_case(name))
@@ -123,6 +138,56 @@ pub(super) fn forget_layers_and_alternatives(ex: &mut Exchange) {
                 } else if let Some(old) = old_name(&r.name) {
                     r.name = old.to_string();
                 }
+            }
+            (*id, e)
+        });
+        *section = scx_p21::DataSection::new(section.params.clone(), instances.collect()).0;
+    }
+}
+
+/// Whether `r` holds a measure's value and unit.
+fn states_measure(r: &Record) -> bool {
+    matches!(r.params.as_slice(), [value, Param::Ref(_), ..] if value.as_f64().is_some())
+}
+
+/// Write the units of `ex` whose conversion factor is a complex instance as designs saved before
+/// #33773 have them: by the factor's first record, or as 1 mm or 1 radian where that one doesn't
+/// state it. What else reads such a unit (a density) reads it so too.
+pub(super) fn forget_complex_factors(ex: &mut Exchange) {
+    let mut units = Vec::new();
+    for (id, e) in ex.sections.iter().flat_map(|s| s.instances()) {
+        let Some(Param::Ref(factor)) = e.record("CONVERSION_BASED_UNIT").and_then(|p| p.get(1)) else { continue };
+        let Some(Instance::Complex(records)) = ex.get(*factor) else { continue };
+        units.push((*id, *factor, records.first().is_some_and(states_measure)));
+    }
+    if units.is_empty() {
+        return;
+    }
+    let si = |unit: &Instance| {
+        let (prefix, name) = if unit.has("LENGTH_UNIT") {
+            (Param::Enum("MILLI".into()), "METRE")
+        } else if unit.has("PLANE_ANGLE_UNIT") {
+            (Param::Unset, "RADIAN")
+        } else {
+            return None;
+        };
+        Some(vec![prefix, Param::Enum(name.into())])
+    };
+    for section in ex.sections.iter_mut() {
+        let instances = section.instances().iter().map(|(id, e)| {
+            let mut e = e.clone();
+            // Only the first record speaks.
+            if units.iter().any(|(_, factor, stated)| *stated && factor == id)
+                && let Instance::Complex(records) = &mut e
+            {
+                records.iter_mut().skip(1).for_each(|r| r.params.clear());
+            }
+            if units.iter().any(|(unit, _, stated)| !*stated && unit == id)
+                && let Some(params) = si(&e)
+                && let Instance::Complex(records) = &mut e
+                && let Some(r) = records.iter_mut().find(|r| r.name == "CONVERSION_BASED_UNIT")
+            {
+                *r = Record { name: "SI_UNIT".into(), params };
             }
             (*id, e)
         });

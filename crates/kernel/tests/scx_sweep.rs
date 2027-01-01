@@ -160,7 +160,7 @@ fn a_profile_with_a_cubic_sweeps_into_its_prism() {
 }
 
 /// A loft between sections of different segment counts (a square to a triangle): scx pairs
-/// them and names each wall by the segments of each section it runs over (gap 26).
+/// them and names each wall by the segments of each section it runs over.
 #[test]
 fn a_loft_between_unlike_sections_names_its_walls() {
     let tri = Loop2::polygon(&[Vec2::new(-4.0, -3.0), Vec2::new(4.0, -3.0), Vec2::new(0.0, 4.0)]);

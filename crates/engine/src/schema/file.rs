@@ -862,6 +862,12 @@ pub struct ExportParams {
     /// stops the pair first. Default: 0.
     #[serde(default)]
     pub follower_margin: Option<f64>,
+    /// OpenUSD physics only: a named joint origin (`joint.origin`) on a part placed in the design
+    /// itself: that part's link is written about the origin's point (an IMU's, so the base's
+    /// velocity is the one it measures), its axes kept; its meshes, mass and joint frames follow,
+    /// so nothing moves in the world. Default: the part's own frame.
+    #[serde(default)]
+    pub base_frame: Option<String>,
     /// OpenUSD physics only: whether an articulation's links collide with each other
     /// (`physxArticulation:enabledSelfCollisions`). Default: not written, the simulator decides.
     #[serde(default)]
@@ -1147,6 +1153,7 @@ impl<'de> Deserialize<'de> for ExportParams {
             follower_margin: None,
             link_names: None,
             self_collision: None,
+            base_frame: None,
             writer: None,
             name: None,
             is_static: None,
@@ -1247,6 +1254,9 @@ impl<'de> Deserialize<'de> for ExportParams {
         out.floating_base = usd_flag("floating_base")?;
         out.physics_scene = usd_flag("physics_scene")?;
         out.self_collision = usd_flag("self_collision")?;
+        out.base_frame = usd_key("base_frame")?
+            .map(|v| v.as_str().map(str::to_string).ok_or_else(|| refuse("`base_frame` must name a joint origin")))
+            .transpose()?;
         out.couplings =
             usd_key("couplings")?.map(|v| UsdCouplings::deserialize(v).map_err(|_| refuse("`couplings` must be mimic or joints"))).transpose()?;
         out.follower_margin = usd_key("follower_margin")?
@@ -1388,6 +1398,34 @@ impl<'de> Deserialize<'de> for ExportParams {
     }
 }
 
+/// What in an exact file (STEP, IGES, Rhino, OpenUSD) isn't proved: geometry built with Certify
+/// Geometry off, or that a proof could not hold, written as it was built. It is given whatever the
+/// setting. It stands apart from the reply's `warnings`, so an app can choose how to show it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Unproved {
+    /// The bodies with such faces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<UnprovedBody>,
+    /// What the kernel's writer counted in the file, a line for each group (`not certified: ..`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_certified: Vec<String>,
+    /// Whether the file carries those lines itself. STEP and IGES files SolidCraft writes do;
+    /// files cadmpeg writes have no place for them.
+    pub marked: bool,
+    /// The same in words, a line for each body and one for the file.
+    pub warnings: Vec<String>,
+}
+
+/// A body with faces that aren't proved, in [`Unproved`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UnprovedBody {
+    /// The body's name in the design.
+    pub body: String,
+    /// Its faces that aren't proved, by index from 0 as `model.faces` lists them. The words in
+    /// `warnings` count them from 1.
+    pub faces: Vec<usize>,
+}
+
 /// What `file.export_step`, `file.export_stl`, `file.export_3mf` and `file.export_obj` return.
 #[derive(Debug, Default, Serialize, JsonSchema)]
 pub struct ExportResult {
@@ -1414,6 +1452,9 @@ pub struct ExportResult {
     /// as it lies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// What in the file isn't proved; absent where everything written is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproved: Option<Box<Unproved>>,
     /// STEP with `stamp: true`: the provenance stamp its header carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<super::export_stamp::StampReport>,
@@ -2439,6 +2480,9 @@ pub struct RecoveryDiscardParams {
 pub struct RecoveryDiscardResult {
     /// The ids deleted.
     pub discarded: Vec<String>,
+    /// The ids that are deleted once the batch this is a step of stands. One taken back keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after_batch: Vec<String>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

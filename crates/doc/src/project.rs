@@ -397,7 +397,7 @@ struct BodyIdentity {
     name: String,
     body: solidcraft_kernel::WeakBodyIdentity,
     sheet: bool,
-    mesh_cell: std::sync::Weak<std::sync::OnceLock<std::sync::Arc<Mesh>>>,
+    mesh_cell: std::sync::Weak<crate::eval::MeshCell>,
     names_cell: std::sync::Weak<std::sync::OnceLock<std::sync::Arc<crate::history_names::Names>>>,
     placement_cell: crate::eval::PlacementCell,
 }
@@ -2052,6 +2052,27 @@ fn reversed(c: &WireCurve) -> Option<WireCurve> {
     Some(WireCurve { curve, interval })
 }
 
+/// The side `kept` names on face `face` of `body`, told by the face's front (behaviour decision 297).
+/// `None`: only the point it was picked by can say it. On a face whose front is against its surface the
+/// first builds on scx wrote their own sides the other way round and kept solidcore's as they were.
+fn side_by_front(kept: &PickedSide, body: &crate::kernel::Body, face: usize) -> Result<Option<CurveSide>> {
+    use crate::kernel::SolidcoreSide;
+    use solidcraft_sketch::SideToldBy;
+    let side = match kept.side {
+        FaceOffsetSide::Left => CurveSide::Left,
+        FaceOffsetSide::Right => CurveSide::Right,
+    };
+    Ok(match kept.told_by {
+        None => Some(side),
+        Some(SideToldBy::EarlyScx) => (body.face_sense(face) != Some(false)).then_some(side),
+        Some(SideToldBy::Solidcore) => match crate::kernel::solidcore_side(body, face)? {
+            SolidcoreSide::AsSaved => Some(side),
+            SolidcoreSide::Other => Some(side.other()),
+            SolidcoreSide::Unknown => None,
+        },
+    })
+}
+
 /// The offset a [`LinkSource::FaceOffset`] gives in `st` ([`crate::kernel::offset_on_face_to`]):
 /// the source as found again (the face's point moved onto it, the body named), the size of the
 /// face's body, and the kernel's result: its curves, how far they may be from the true offset,
@@ -2105,9 +2126,8 @@ pub fn face_offset(st: &ModelState, src: &LinkSource) -> Result<(LinkSource, f64
             // lands on it); without one, or with another point, the side the point is on now.
             let same =
                 |p: Vec3| solidcraft_math::loop_flatten::within(p, *at, size * 1e-6) || solidcraft_math::loop_flatten::within(p, q, size * 1e-6);
-            let toward = match side.filter(|kept| same(kept.at)).map(|kept| kept.side) {
-                Some(FaceOffsetSide::Left) => OffsetToward::Side(CurveSide::Left),
-                Some(FaceOffsetSide::Right) => OffsetToward::Side(CurveSide::Right),
+            let toward = match side.filter(|kept| same(kept.at)) {
+                Some(kept) => side_by_front(&kept, &target.body, face)?.map_or(OffsetToward::Point(q), OffsetToward::Side),
                 None => OffsetToward::Point(q),
             };
             let r = crate::kernel::offset_on_face_to(&target.body, face, crate::kernel::OffsetFrom::Curves(&curves), *distance, toward, tol, *flip)?;
@@ -2121,6 +2141,7 @@ pub fn face_offset(st: &ModelState, src: &LinkSource) -> Result<(LinkSource, f64
             CurveSide::Right => FaceOffsetSide::Right,
         },
         at: q,
+        told_by: None,
     });
     let found = LinkSource::FaceOffset {
         body: target.name.clone(),
@@ -4562,28 +4583,34 @@ pub(crate) fn refresh_sketch_links_with(
                         .and_then(|id| doc.sketch(id).ok())
                         .and_then(|stored| stored.link(&l.id))
                         .is_some_and(|stored| stored.source == source));
-            if let Ok(solidcraft_sketch::SavedTextGeometry { note: Some(note), .. }) = &outlines
+            // Bold made up here would replace them too, by letters of another shape (#5004).
+            let missing_glyphs = |out: &solidcraft_sketch::SavedTextGeometry| {
+                let active_font = if out.used_builtin { None } else { font.as_deref() };
+                solidcraft_sketch::missing_glyph_warning(active_font, &out.missing)
+                    .map(|w| format!("{}: {w}", source.describe_with(&|id| doc.feature_label(id))))
+            };
+            if let Ok(out) = &outlines
+                && (out.note.is_some() || out.heavier)
                 && source == l.source
                 && style.path.is_none()
                 && same_saved_source
                 && !l.lost
                 && !sk.link_curves(&l.id).is_empty()
             {
-                warn.push(format!("{}: kept saved outlines: {}", source.describe_with(&|id| doc.feature_label(id)), note.reason()));
+                match &out.note {
+                    Some(note) => {
+                        warn.push(format!("{}: kept saved outlines: {}", source.describe_with(&|id| doc.feature_label(id)), note.reason()));
+                    }
+                    None => warn.extend(missing_glyphs(out)),
+                }
                 continue;
             }
             outlines.map_err(DocError::from).and_then(|out| {
                 if out.geom.is_empty() {
                     return Err(DocError::Invalid(format!("the {} makes no outline", source.describe_with(&|id| doc.feature_label(id)))));
                 }
-                warn.extend(out.note.map(|note| format!("{}: {note}", source.describe_with(&|id| doc.feature_label(id)))));
-                if !out.missing.is_empty() {
-                    let active_font = if out.used_builtin { None } else { font.as_deref() };
-                    warn.extend(
-                        solidcraft_sketch::missing_glyph_warning(active_font, &out.missing)
-                            .map(|w| format!("{}: {w}", source.describe_with(&|id| doc.feature_label(id)))),
-                    );
-                }
+                warn.extend(out.note.as_ref().map(|note| format!("{}: {note}", source.describe_with(&|id| doc.feature_label(id)))));
+                warn.extend(missing_glyphs(&out));
                 Ok(Resolved { geom: out.geom, source: source.clone(), ..Default::default() })
             })
         } else if l.auto_face {

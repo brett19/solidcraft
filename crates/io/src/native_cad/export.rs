@@ -56,5 +56,8 @@ pub(super) fn from_design(
         }
         done => done,
     };
-    exported.map(|e| (e.bytes, e.warnings)).map_err(|e| e.to_string())
+    let e = exported.map_err(|e| e.to_string())?;
+    // Of the file made at last: a body tried first and then meshed is not in it.
+    solidcraft_kernel::note_export_provenance(e.uncertified);
+    Ok((e.bytes, e.warnings))
 }

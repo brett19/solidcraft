@@ -8,6 +8,7 @@ use solidcraft_values::Vec3;
 use solidcraft_values::wire::Arr;
 pub mod cage_check;
 pub mod cage_symmetry;
+pub mod chain_curve;
 pub mod edit;
 pub mod fitting;
 pub mod hierarchy;

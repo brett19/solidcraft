@@ -832,14 +832,60 @@ pub fn sides_on_line(polygon: &[[f64; 3]], line: &Line, near: &Near) -> Result<V
     sides_along(polygon, &Along::Line(*line), near.coincidence().mm())
 }
 
-/// `polygon` (a planar outline, no repeated closing point) without its slits: a slit is a side run
-/// out along a line and back, as a wall that starts at a sheet's edge and stops inside it leaves.
-/// `None` where there is none to take out.
+/// `polygon` (a planar outline, no repeated closing point) without its slits, as main's: a slit is a
+/// side run out along a line and back, as a wall that starts at a sheet's edge and stops inside it
+/// leaves. The corner a slit opened at goes with it where the side runs straight on through it; every
+/// other corner stays, the way round it was given. `None` where there is none to take out, and for
+/// an outline that is nothing but slits.
 ///
-/// scx has no such operation yet (PF9511), so none is ever taken out here: a sheet with a slit
-/// goes on to be built from its outline as it is, and is refused there as before (#38185).
-pub fn without_slits(_polygon: &[[f64; 3]]) -> Result<Option<Vec<[f64; 3]>>> {
-    Ok(None)
+/// scx takes the slits out (`scx_planar::outline_region`, which gives them as lines beside the region
+/// that is left). An outline it refuses for something else is left as it is, for the sheet built
+/// from it to say so.
+///
+/// # Errors
+/// Fewer than three corners, too many, or one that is not finite.
+pub fn without_slits(polygon: &[[f64; 3]]) -> Result<Option<Vec<[f64; 3]>>> {
+    let corners = corners_of(polygon)?;
+    let Some(flat) = laid_flat(&corners) else { return Ok(None) };
+    let res = Resolution::DEFAULT;
+    let Ok((region, lines)) = scx_planar::outline_region(&flat, &[], res) else { return Ok(None) };
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    let zone = res.zone().mm();
+    // The region's corners are corners given, each in its place to the last digit.
+    let mut kept: Vec<usize> = Vec::new();
+    for s in region.outer().segments() {
+        let start = s.start();
+        let given = flat.iter().position(|p| p.x == start.x && p.y == start.y);
+        kept.push(given.ok_or_else(|| fail("a corner of the outline without its slits is none it was given"))?);
+    }
+    if region.outer_reversed() {
+        kept.reverse();
+    }
+    let opened = |p: &Point2| lines.iter().any(|l| l.ends.iter().zip(l.on_loop).any(|(end, on)| on && end.closer_than(zone, *p)));
+    let straight_through = |i: usize| {
+        let n = kept.len();
+        let at = |k: usize| kept.get(k % n).and_then(|&c| flat.get(c)).copied();
+        let (Some(a), Some(b), Some(c)) = (at(i + n - 1), at(i), at(i + 1)) else { return false };
+        // Strictly between its neighbours, on the line from one to the other.
+        let (off, along) = scx_num::line::segment_point_distance_2d(a, c, b);
+        opened(&b) && 0.0 < along && along < 1.0 && off <= zone
+    };
+    let whole: Vec<[f64; 3]> = kept.iter().enumerate().filter(|(i, _)| !straight_through(*i)).filter_map(|(_, &c)| polygon.get(c).copied()).collect();
+    Ok((whole.len() >= 3).then_some(whole))
+}
+
+/// The corners of a planar outline in its own plane, seen from the side it runs counter-clockwise
+/// about; `None` for one with no area.
+fn laid_flat(corners: &[Point3]) -> Option<Vec<Point2>> {
+    let origin = *corners.first()?;
+    // Measured from a corner of it: an outline far from the origin keeps its digits.
+    let beside: Vec<Point3> = corners.iter().map(|c| (*c - origin).to_point()).collect();
+    let normal = scx_num::polygon::vector_area(&beside);
+    let far = corners.iter().map(|c| *c - origin).max_by(|a, b| a.length().total_cmp(&b.length()))?;
+    let frame = scx_num::frame::Frame::new(origin, normal, far)?;
+    Some(corners.iter().map(|c| frame.to_local(*c)).map(|p| Point2::new(p.x, p.y)).collect())
 }
 
 /// `polygon` with its edge `edge` moved onto `line`, its neighbours stretched to meet it, or why
@@ -1106,6 +1152,62 @@ mod tests {
         assert_eq!(read(30.0), vec![corner.clone()]);
         assert_eq!(read(0.3), vec![corner]);
         assert_eq!(read(0.0), vec![]);
+    }
+
+    /// A plate 100 x 60 at z = 2 whose outline runs in along a line and straight back, as a rib that
+    /// starts at its edge leaves it, is the plate without it: its four corners, 6000 mm², whichever
+    /// corner it is given from and either way round. As main's test of its own rule.
+    #[test]
+    fn a_slit_in_an_outline_is_taken_out_and_a_thin_notch_stays() {
+        let at = |c: &[[f64; 2]]| c.iter().map(|[x, y]| [*x, *y, 2.0]).collect::<Vec<_>>();
+        // Twice the area, positive counter-clockwise seen from above.
+        let twice = |c: &[[f64; 3]]| c.iter().zip(c.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum::<f64>();
+        let plate = at(&[[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]);
+        assert_eq!(without_slits(&plate), Ok(None));
+        let rest = [[50.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]];
+        let slit = |inside: &[[f64; 2]]| at(&[&[[0.0, 0.0], [50.0, 0.0]], inside, &rest].concat());
+        let one = slit(&[[50.0, 40.0], [50.0, 40.0]]);
+        let bent = slit(&[[50.0, 40.0], [80.0, 40.0], [50.0, 40.0]]);
+        let branched = slit(&[[50.0, 40.0], [20.0, 40.0], [50.0, 40.0], [80.0, 40.0], [50.0, 40.0]]);
+        // Two from one side, one from its corner, and a corner at x = 80 where none opens: it stays.
+        let more = at(&[
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 30.0],
+            [20.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [50.0, 0.0],
+            [80.0, 0.0],
+            [100.0, 0.0],
+            [70.0, 30.0],
+            [100.0, 0.0],
+            [100.0, 60.0],
+            [0.0, 60.0],
+        ]);
+        for (what, given, corners) in [("one", one, 4), ("bent", bent, 4), ("branched", branched, 4), ("more", more, 5)] {
+            for start in 0..given.len() {
+                for back in [false, true] {
+                    let mut turned = given.clone();
+                    turned.rotate_left(start);
+                    if back {
+                        turned.reverse();
+                    }
+                    let whole = without_slits(&turned).unwrap().unwrap_or_else(|| panic!("{what} from {start}"));
+                    assert_eq!(whole.len(), corners, "{what} from {start}: {whole:?}");
+                    assert!(plate.iter().all(|c| whole.contains(c)), "{what} from {start}: {whole:?}");
+                    assert_eq!(corners == 5, whole.contains(&[80.0, 0.0, 2.0]), "{what} from {start}: {whole:?}");
+                    let want = if back { -12_000.0 } else { 12_000.0 };
+                    assert!((twice(&whole) - want).abs() < 1e-9, "{what} from {start}, back {back}: {whole:?}");
+                }
+            }
+        }
+        // A notch a thousandth wide is a notch; nothing but a slit is no sheet.
+        let notch = at(&[[0.0, 0.0], [50.0, 0.0], [50.0, 40.0], [50.001, 40.0], [50.001, 0.0], [100.0, 0.0], [100.0, 60.0]]);
+        assert_eq!(without_slits(&notch), Ok(None));
+        assert_eq!(without_slits(&at(&[[0.0, 0.0], [50.0, 0.0], [20.0, 0.0]])), Ok(None));
+        assert!(without_slits(&plate[..2]).is_err());
+        assert!(without_slits(&[[0.0; 3], [1.0, f64::NAN, 0.0], [0.0, 1.0, 0.0]]).is_err());
     }
 
     /// A sheet's side read along an edge and moved onto a line (main's test of its shipped kernel,

@@ -827,7 +827,7 @@ pub fn point_farthest(_p: Vec3, b: &Body) -> Result<Option<BodyDistance>> {
     if exact_body(b)?.is_none() {
         return Ok(None);
     }
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "the point of a body farthest from a point (PF10448)").into())
+    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "the point of a body farthest from a point").into())
 }
 
 /// The closest points of a bounded line segment and the selected faces or edges of a body.

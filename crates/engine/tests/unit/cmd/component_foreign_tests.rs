@@ -598,3 +598,34 @@ fn a_solid_and_a_closed_surface_from_another_design_keep_their_names() {
     let volume = solidcraft_kernel::measure(&block.body).unwrap().volume;
     assert!((volume - 8000.0).abs() < 1e-6, "{volume}: {kinds:?}");
 }
+
+/// A two-sided Chamfer keeps the faces with its first distance in the copy (behaviour decision 288), also
+/// where a new chamfer would take the others.
+#[test]
+fn a_pasted_chamfer_has_its_first_distance_on_the_same_faces() {
+    use solidcraft_doc::{Feature, FeatureKind, first_sides};
+    let chamfer = |s: &Session| -> Feature { s.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::Chamfer { .. })).unwrap().clone() };
+    let mut source = design("Block");
+    let (_, at) = created(&mut source, "Slotted");
+    run(&mut source, "solid.box", json!({"corner": [0, 0, 0], "length": 60, "width": 40, "height": 30, "body_name": "P"}));
+    run(&mut source, "solid.box", json!({"corner": [20, -5, 12], "length": 20, "width": 29, "height": 30, "operation": "cut", "targets": ["P"]}));
+    let edges = json!([[20, 12, 30], [40, 12, 30], [30, 24, 30], [20, 0, 20], [40, 0, 20], [30, 0, 12]]);
+    run(&mut source, "solid.chamfer", json!({"body": "P", "edges": edges, "distance": 3, "distance2": 5}));
+    let new = chamfer(&source);
+    let walls = first_sides::other_first_sides(&source.doc, &source.model.state_before(new.id), &new).swap_remove(0);
+    source.doc_mut().feature_mut(new.id).unwrap().first_sides = walls;
+    source.refresh();
+    run(&mut source, "component.activate", json!({"component": 0}));
+
+    let mut s = design("Frame");
+    // Its steps get other numbers here, and the names with them.
+    run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "body_name": "Cube"}));
+    s.foreign_copy = copied(&source, vec![at]);
+    run(&mut s, "component.paste_from_design", json!({}));
+    let (was, is) = (chamfer(&source), chamfer(&s));
+    assert_ne!(was.id, is.id);
+    assert_eq!(is.first_sides.len(), 2, "{:?}", is.first_sides);
+    // By hand, as in the open's tests: 974 with the 3 along the slot's walls, 946 with it along the front.
+    let volume = solidcraft_kernel::measure(&s.model.state().body("P").unwrap().body).unwrap().volume;
+    assert!((60.0 * 40.0 * 30.0 - 20.0 * 24.0 * 18.0 - volume - 974.0).abs() < 1e-5, "{volume}");
+}

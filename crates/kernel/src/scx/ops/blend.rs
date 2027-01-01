@@ -573,7 +573,12 @@ pub(crate) fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: Fi
 /// removed whole.
 fn removing(body: &Body, what: &str, kind: Kind, edges: &[Vec3], size: f64) -> Result<(Body, Vec<Vec3>)> {
     let (b, dropped) = imp::blend_dropping(body, what, kind, edges, &vec![size; edges.len()])?;
-    Ok((b, edges.iter().zip(dropped).filter(|(_, d)| *d).map(|(p, _)| *p).collect()))
+    Ok((b, gone(edges, &dropped)))
+}
+
+/// The picks marked in `dropped`, in the order picked.
+fn gone(edges: &[Vec3], dropped: &[bool]) -> Vec<Vec3> {
+    edges.iter().zip(dropped).filter(|(_, d)| **d).map(|(p, _)| *p).collect()
 }
 
 /// How far a pick may lie from the edge a blend takes for it.
@@ -581,13 +586,19 @@ pub(crate) fn pick_reach(body: &Body) -> f64 {
     imp::pick_tolerance(body)
 }
 
-/// Each edge rounded at its own radius ([`crate::fillet_each`]), turning at side edges as `turn`
-/// says.
+/// [`fillet_each_removing`], the body alone.
 pub(crate) fn fillet_each(body: &Body, edges: &[Vec3], radii: &[f64], turn: FilletTurn) -> Result<Body> {
+    fillet_each_removing(body, edges, radii, turn).map(|(b, _)| b)
+}
+
+/// Each edge rounded at its own radius ([`crate::fillet_each`]), turning at side edges as `turn`
+/// says, with the picks whose edges a larger, overflowing round removed whole.
+pub(crate) fn fillet_each_removing(body: &Body, edges: &[Vec3], radii: &[f64], turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     if radii.len() != edges.len() {
         return Err(KernelError::Invalid("one radius per edge".into()));
     }
-    imp::blend(body, "fillet", Kind::Round(turn), edges, radii)
+    let (b, dropped) = imp::blend_dropping(body, "fillet", Kind::Round(turn), edges, radii)?;
+    Ok((b, gone(edges, &dropped)))
 }
 
 /// A constant-radius round whose corners at `setbacks` (a point at each corner's vertex, and the

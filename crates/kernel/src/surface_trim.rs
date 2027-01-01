@@ -254,6 +254,19 @@ pub(crate) fn trim_keep_if_crossed(body: &Body, tool: &SplitTool, keep: TrimKeep
     Ok(Some(keep_pieces(body, &split, tool, keep)?))
 }
 
+/// `body` with its `faces` alone cut where `tool` meets them, `None` where it misses them all: of
+/// those the pieces are kept that the points `at` lie in, or that join on to one of these. Every other
+/// face stays whole, also one that `tool`, carried on past its own edges, would cross.
+pub(crate) fn trim_faces_if_crossed(body: &Body, faces: &[usize], tool: &SplitTool, at: &[Vec3]) -> std::result::Result<Option<Body>, CutFailed> {
+    body.require_brep("trim")?;
+    check_keep(&TrimKeep::Regions(at))?;
+    let Some((split, from)) = crate::splitface::split_if_crossed(body, faces, tool)? else { return Ok(None) };
+    let picked = nearest_faces(&split, at)?;
+    let (region, count) = crate::splitface::regions(&split, tool)?;
+    let kept: Vec<bool> = regions_kept(&region, count, &picked).into_iter().zip(&from).map(|(kept, f)| kept || !faces.contains(f)).collect();
+    Ok(Some(split_less(body, &split, &dropped_of(&kept)?)?))
+}
+
 /// What `keep` says of `split`, `body` split where `tool` meets it ([`trim_keep`]): the side of
 /// one point, or the regions of the faces nearest the points.
 fn keep_pieces(body: &Body, split: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> {
@@ -279,9 +292,10 @@ fn stop_error(name: &str, e: StopError) -> KernelError {
             "not supported yet: {name}: a body stops only part of the walls, so the walls beside it would run on past it ({e})"
         )),
         // scx's other gaps here (`Unsupported`): told as such, never as the input's fault.
-        StopCause::SideUndecided(_) | StopCause::CutsOriginal { .. } | StopCause::NoFoot(_) => {
-            KernelError::Invalid(format!("not supported yet: {name}: {e}"))
-        }
+        StopCause::CutsOriginal { .. } => KernelError::Invalid(format!(
+            "not supported yet: {name}: the body also cuts the surface where it isn't extended: extend up to one face of the body instead"
+        )),
+        StopCause::SideUndecided(_) | StopCause::NoFoot(_) => KernelError::Invalid(format!("not supported yet: {name}: {e}")),
         StopCause::Direction | StopCause::NoStart | StopCause::NotAStartEdge(_) | StopCause::StartNotBehind(_) | StopCause::NotOfExtension => {
             KernelError::Invalid(format!("{name}: {e}"))
         }
@@ -504,6 +518,24 @@ pub enum ToNextEnd {
 /// kept solid's faces are each the prism's face or the body's face it is a piece of: its history is
 /// over `[prism, bodies…]`.
 pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {
+    let refuse = scx_prismatic::MixedStart::Refuse;
+    to_next(prism, bodies, along, refuse)?.ok_or_else(|| KernelError::Internal("the extrude To Next: nothing kept".into()))
+}
+
+/// [`extrude_to_next`] for the tool of a cut: where the profile starts partly inside `bodies` and
+/// partly outside, the part that starts inside runs until it leaves the material, and the part in
+/// air, which has nothing at the profile to cut, is left out. A profile that starts wholly outside
+/// is told as [`extrude_to_next`] tells it.
+pub fn cut_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {
+    match to_next(prism, bodies, along, scx_prismatic::MixedStart::KeepInside)? {
+        Some(end) => Ok(end),
+        None => extrude_to_next(prism, bodies, along),
+    }
+}
+
+/// [`extrude_to_next`], a start partly inside the bodies answered as `mixed` says. `None` where
+/// `mixed` keeps the part inside and nothing starts inside.
+fn to_next(prism: &Body, bodies: &[&Body], along: Vec3, mixed: scx_prismatic::MixedStart) -> Result<Option<ToNextEnd>> {
     use scx_prismatic::{FeatureError, NextFace, UpToCause};
     const NAME: &str = "the extrude To Next";
     let _span = solidcraft_profile::span("kernel", "extrude_to_next");
@@ -520,7 +552,7 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
         }
     }
     if given.is_empty() {
-        return Ok(ToNextEnd::NoBody);
+        return Ok(Some(ToNextEnd::NoBody));
     }
     let from = prism.scx_held()?;
     let held: Vec<&crate::scx::ScxBody> = given
@@ -539,17 +571,18 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
     // The prism's caps are square to its way: the sketch's plane and the same plane carried along it.
     let found = with_cx(|cx| {
         let ends = scx_prismatic::PrismEnds::square(&from.body, dir, cx)?;
-        scx_prismatic::prism_to_next(&from.body, &ends, dir, &breps, scx_prismatic::MixedStart::Refuse, cx)
+        scx_prismatic::prism_to_next(&from.body, &ends, dir, &breps, mixed, cx)
     });
     let next = match found {
         Ok(next) => next,
         Err(FeatureError::Op { cause, .. }) => {
             return match cause {
-                UpToCause::NothingWithin => Ok(ToNextEnd::NoBody),
-                UpToCause::PartlyClear { near } => Ok(ToNextEnd::Missed { near: Vec3::new(near.x, near.y, near.z) }),
-                UpToCause::RunsOnPast { body, face } => face_of(body, face).map(|(body, face)| ToNextEnd::RunsOnPast { body, face }),
-                UpToCause::Unproved { body, face } => face_of(body, face).map(|(body, face)| ToNextEnd::Unproved { body, face }),
-                UpToCause::Mixed => Ok(ToNextEnd::Mixed),
+                UpToCause::NothingWithin => Ok(Some(ToNextEnd::NoBody)),
+                UpToCause::NoneInside => Ok(None),
+                UpToCause::PartlyClear { near } => Ok(Some(ToNextEnd::Missed { near: Vec3::new(near.x, near.y, near.z) })),
+                UpToCause::RunsOnPast { body, face } => face_of(body, face).map(|(body, face)| Some(ToNextEnd::RunsOnPast { body, face })),
+                UpToCause::Unproved { body, face } => face_of(body, face).map(|(body, face)| Some(ToNextEnd::Unproved { body, face })),
+                UpToCause::Mixed => Ok(Some(ToNextEnd::Mixed)),
                 UpToCause::Cancelled => Err(crate::watch::cancelled_error("extrude To Next")),
                 UpToCause::Boolean(e) => Err(crate::scx::ops::boolean::boolean_error(NAME, &e)),
                 UpToCause::Direction
@@ -597,7 +630,7 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
     history.operands = 1 + bodies.len();
     kept.history = Some(history);
     let body = Body::held(crate::scx::held(kept)).with_color(prism.color());
-    Ok(ToNextEnd::Stopped { body: Box::new(body), hit, inside: next.inside })
+    Ok(Some(ToNextEnd::Stopped { body: Box::new(body), hit, inside: next.inside }))
 }
 
 /// A straight wall run To Next: the solid between the planes of `wall`, cut where each part of it
@@ -617,7 +650,7 @@ pub fn wall_to_next(
 ) -> Result<(Body, Vec<solidcraft_math::plane_geom::WallFace>, ToNextEnd)> {
     Err(crate::route::unported(
         crate::scx::gaps::Gap::Helper,
-        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives (PF11633)",
+        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives",
     ))
 }
 
@@ -652,8 +685,11 @@ fn renumber_edge(o: &mut solidcraft_kernel_api::history::EdgeOrigin, renumber: &
 /// original's alone for [`stop_extension`] to keep; the stop starts instead from `long`'s
 /// boundary edges farthest back along `along`, which the extension did not cross. `None` for an
 /// extension part of which never meets the target, and where only a corner lies farthest back.
+/// Also `None` where the original has faces that aren't extended (`others`) and they get in this
+/// stop's way: an edge of theirs lies farthest back, or the target cuts them. They stay as they
+/// are, so the faces the extension meets first are asked for instead.
 /// The history is over `[long]`.
-pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, along: Vec3) -> Result<Option<Body>> {
+pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, along: Vec3, others: bool) -> Result<Option<Body>> {
     const NAME: &str = "the imprint of the body the surface extends up to";
     let _span = solidcraft_profile::span("kernel", "stop_extension_along");
     if target.is_mesh() {
@@ -678,9 +714,11 @@ pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, 
     }
     let start = Start { edges: &edges, along: XVec3::new(unit.x, unit.y, unit.z) };
     let (o, t) = (original.scx()?, target.scx()?);
-    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(l, start, Reach::Extension { original: o }, &[t], cx)).map_err(|e| stop_error(NAME, e))? {
-        Stop::Clear { .. } => Ok(None),
-        Stop::Stopped(done) => held(long, *done).map(Some),
+    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(l, start, Reach::Extension { original: o }, &[t], cx)) {
+        Ok(Stop::Clear { .. }) => Ok(None),
+        Ok(Stop::Stopped(done)) => held(long, *done).map(Some),
+        Err(e) if others && matches!(e.cause, StopCause::StartNotBehind(_) | StopCause::CutsOriginal { .. }) => Ok(None),
+        Err(e) => Err(stop_error(NAME, e)),
     }
 }
 
@@ -5982,5 +6020,26 @@ mod tests {
             let sewn = stitch(&[&ts, &tp], 0.0).unwrap();
             assert_eq!(crate::sewn_seams(&sewn).unwrap().len(), 2, "{swapped}");
         }
+    }
+
+    /// Test change (scx port): main's words hold the reason of its record's distance; scx's distance has
+    /// none, so the port says that there is no face there. The trim is refused either way.
+    #[test]
+    fn an_unmeasurable_keep_pick_refuses_the_trim() {
+        let sheet = rect(&Plane::XY, 0.0, 0.0, 100.0, 100.0);
+        let cut = SplitTool::Plane(Plane::new(Vec3::new(0.0, 1.0, 0.0), Vec3::X, Vec3::Z).unwrap());
+        let near = Vec3::new(50.0, 2.0, 0.0);
+        let kept = trim_keep(&sheet, &cut, TrimKeep::Regions(&[near])).unwrap();
+        assert_eq!((kept.face_count(), kept.edge_count(), kept.vertex_count(), kept.shell_count()), (1, 4, 4, 1));
+        assert!(kept.planar_face(0).is_some());
+        let bounds = kept.exact_bounds().unwrap();
+        assert!(bounds.min.dist(Vec3::new(0.0, 1.0, 0.0)) < 1e-6, "{bounds:?}");
+        assert!(bounds.max.dist(Vec3::new(100.0, 100.0, 0.0)) < 1e-6, "{bounds:?}");
+        assert!((area(&kept) - 9_900.0).abs() < 1e-6);
+
+        // Both coordinates are finite, but the diagonal distance to the sheet exceeds f64::MAX.
+        let far = Vec3::new(-f64::MAX, -f64::MAX, 0.0);
+        let error = trim_keep(&sheet, &cut, TrimKeep::Regions(&[near, far])).unwrap_err();
+        assert!(matches!(&error, KernelError::Invalid(why) if why.contains("no face there")), "{error:?}");
     }
 }

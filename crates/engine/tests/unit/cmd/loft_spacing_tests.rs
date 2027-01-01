@@ -550,20 +550,9 @@ fn made_between(s: &mut Session, body: &str, sections: &[(f64, [f64; 2])], area:
 }
 
 /// The old spacing is taken only for a solid that has its sections. Through these circles and
-/// ellipses (radii and heights in mm) neither gives one. The new one's has no volume, which its
-/// measure says, and it stays: walls straight between the sections hold 29917 mm3, while what
-/// 0.69.0 made measured 5615 mm3 and had the middle of no inner section inside it.
-///
-/// Test change (r45): decision 131. The new spacing's loft is refused by name instead of kept with no
-/// volume, because its wall passes through itself. Drawn along x and along y as natural cubic
-/// splines through the sections' half axes, spaced by their distances (the mean of the two), the
-/// wall climbs over the fourth section's rim, comes back down below its plane and has to cross
-/// its own way up to reach the last section: at radius 19.70, height 25.89 along x and at radius
-/// 16.26, height 26.15 along y.
-///
-/// Main (#38194, #38783) now makes the wall again here, between the sizes its sections give
-/// ([`made_between`]); scx still refuses it by name (PF10470), which the assertion below keeps until
-/// it makes such a wall.
+/// ellipses (radii and heights in mm) neither gives one: the new one's has no volume, and what
+/// 0.69.0 made measured 5615 mm3 and had the middle of no inner section inside it. The wall is
+/// made again instead (#38194).
 #[test]
 fn a_solid_that_misses_its_sections_is_not_taken_instead() {
     let mut s = crate::session();
@@ -573,7 +562,9 @@ fn a_solid_that_misses_its_sections_is_not_taken_instead() {
         (24.689454516540565, 49.91066677196755, None),
         (26.618747174817408, 9.75027445186738, None),
     ]);
+    let mut sizes = vec![];
     for (i, (z, major, minor)) in rounds.enumerate() {
+        sizes.push((z, [major, minor.unwrap_or(major)]));
         let name = format!("Round{i}");
         run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
         match minor {
@@ -583,17 +574,16 @@ fn a_solid_that_misses_its_sections_is_not_taken_instead() {
         run(&mut s, "sketch.finish", json!({}));
         picked.push(json!({"sketch": name}));
     }
-    let made = s.execute("solid.loft", &json!({"sections": picked, "body_name": "Pinched"}));
-    assert!(made.as_ref().is_err_and(|e| e.to_string().contains("wall would come back through")), "{made:?}");
-    assert!(s.world_state().unwrap().body("Pinched").is_none(), "nothing is made");
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Pinched"}));
+    made_between(&mut s, "Pinched", &sizes, |[a, b]| std::f64::consts::PI * a * b);
 }
 
 /// Nor is a solid taken whose walls pass through each other: between these three arcs closed by
 /// their chords (heights in mm) 0.69.0 made one of 660.78 mm3 whose halves, cut at its middle
 /// height, did not add up to it. The new spacing refuses it because its walls cross.
 ///
-/// Test change (r45): decision 131. The loft is still refused and no other solid is taken, in
-/// decision 131's words for a segment whose arc and chord run into each other.
+/// Test change (decision 304): main refuses it. scx 0.10.0 makes the wall again between the sections' sizes,
+/// here too, and it is sound: cut at any height its two parts add up to it, which the old solid's did not.
 #[test]
 fn a_solid_that_passes_through_itself_is_not_taken_instead() {
     let mut s = crate::session();
@@ -611,9 +601,18 @@ fn a_solid_that_passes_through_itself_is_not_taken_instead() {
         run(&mut s, "sketch.finish", json!({}));
         picked.push(json!({"sketch": name}));
     }
-    let made = s.execute("solid.loft", &json!({"sections": picked, "body_name": "Crossed"}));
-    assert!(made.as_ref().is_err_and(|e| e.to_string().contains("the loft would thin to nothing between its sections")), "{made:?}");
-    assert!(s.world_state().unwrap().body("Crossed").is_none(), "nothing is made");
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Crossed"}));
+    let check = solidcraft_kernel::validity(&s.world_state().unwrap().body("Crossed").unwrap().body);
+    assert!(check.ok(), "{check:?}");
+    let whole = size(&mut s, "Crossed");
+    for height in [2.0, 7.125, 10.63, 13.0] {
+        run(&mut s, "solid.split_body", json!({"body": "Crossed", "plane": {"origin": [0, 0, height], "normal": [0, 0, 1]}}));
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        let parts: Vec<f64> = measured["bodies"].as_array().unwrap().iter().map(|b| b["volume_mm3"].as_f64().unwrap()).collect();
+        assert!(parts.len() == 2 && parts.iter().all(|v| *v > 0.0), "{height}: {parts:?}");
+        assert!((parts.iter().sum::<f64>() - whole).abs() < 1e-6, "{height}: {parts:?} of {whole}");
+        run(&mut s, "edit.undo", json!({}));
+    }
 }
 
 /// Nor where the wall that passes through the others is nearly flat: through these five circles on

@@ -109,7 +109,7 @@ const OPEN_WINDOWS: &[OpenWindow] = &[
     OpenWindow { commands: &["parameters.change"], open: crate::params_dialog::is_open, close: crate::params_dialog::close },
     OpenWindow {
         commands: &["document.metadata", "document.metadata.set"],
-        open: |app| app.design_properties.is_some(),
+        open: |app| app.design_properties.as_ref().is_some_and(|d| !d.edits_component()),
         close: |app| app.design_properties = None,
     },
     OpenWindow { commands: &["sketch.inspect"], open: |app| app.sketch_report.is_some(), close: |app| app.sketch_report = None },
@@ -1131,6 +1131,8 @@ pub fn save(app: &mut SolveApp) {
     if app.disk_prompt {
         return;
     }
+    // A file that is writable again is saved to, with no question.
+    crate::open_elsewhere::recheck_shown(app);
     if app.session.path.is_none() {
         save_as(app);
     } else if app.session.read_only {
@@ -1458,6 +1460,12 @@ pub(crate) fn exported(app: &mut SolveApp, path: &str, result: &Value, visible_o
     exported_design(app, path, result, visible_only, has_pmi);
 }
 
+/// What an export's reply says isn't proved in its file (`unproved`), in words: the lines the app shows
+/// beside the reply's warnings. The reply and the file say it whether or not they are shown.
+pub(crate) fn unproved_lines(result: &Value) -> Vec<String> {
+    result["unproved"]["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
 /// [`exported`] for a design that may not be the one shown any more; `has_pmi`: it has GD&T or
 /// dimensions, so a STEP file without them says so.
 pub(crate) fn exported_design(app: &mut SolveApp, path: &str, result: &Value, visible_only: bool, has_pmi: bool) {
@@ -1466,7 +1474,8 @@ pub(crate) fn exported_design(app: &mut SolveApp, path: &str, result: &Value, vi
     let listed = |key: &str| -> Vec<String> {
         result.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
     };
-    let warnings = listed("warnings");
+    let mut warnings = listed("warnings");
+    warnings.extend(unproved_lines(result));
     let language = solidcraft_ui_text::Locale::for_language(&app.preferences.language);
     for warning in &warnings {
         let text = language.diagnostic(warning);
@@ -5281,6 +5290,17 @@ mod header_report_tests {
 
         exported(&mut h.app, "part.step", &json!({"path": "part.step"}), false);
         assert_eq!(h.app.status.as_ref().map(|s| s.0.as_str()), Some("Exported part.step"));
+    }
+
+    /// What isn't proved in the file (the reply's `unproved`) is shown with the reply's warnings.
+    #[test]
+    fn an_export_shows_what_is_not_proved_with_its_warnings() {
+        let mut h = crate::scenario::Harness::new();
+        let result =
+            json!({"path": "part.step", "warnings": ["Hidden: skipped"], "unproved": {"marked": true, "warnings": ["S: face 3 not proved"]}});
+        exported(&mut h.app, "part.step", &result, false);
+        let messages: Vec<String> = h.app.messages.iter().map(|m| m.text.clone()).collect();
+        assert!(["Hidden: skipped", "S: face 3 not proved"].iter().all(|w| messages.iter().any(|m| m.contains(w))), "{messages:?}");
     }
 
     /// The export status names the file. A file named like an English engine sentence keeps its

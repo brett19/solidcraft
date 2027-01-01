@@ -33,9 +33,12 @@ pub(crate) fn settle(s: &mut Session, saved: Option<&SavedModel>) -> Vec<String>
     settle_pieces(s, saved)
 }
 
-/// [`settle`] after the names of the caps have already been settled.
+/// [`settle`] after the names of the caps have already been settled. The sheets of older Boundary
+/// Surfaces are turned to the side saved first ([`super::open_network_sides`]): what is made from
+/// them is compared then.
 pub(super) fn settle_pieces(s: &mut Session, saved: Option<&SavedModel>) -> Vec<String> {
-    let said = name_pieces(s, saved);
+    let mut said = super::open_network_sides::settle(s, saved);
+    said.extend(name_pieces(s, saved));
     super::round_names::settle(s, saved);
     said
 }
@@ -150,7 +153,9 @@ fn never_asked(doc: &Document) -> BTreeSet<u64> {
 /// Whether an older build saved `doc` with a step on a face of a round, or with a join that may split
 /// a body into pieces and stores no name for them, which [`settle`] has not looked at yet.
 pub(crate) fn unsettled(doc: &Document) -> bool {
-    doc.pieces_named_before && doc.features.iter().any(|f| !f.suppressed && nameless(f)) || super::round_names::unsettled(doc)
+    doc.pieces_named_before && doc.features.iter().any(|f| !f.suppressed && nameless(f))
+        || super::round_names::unsettled(doc)
+        || super::open_network_sides::unsettled(doc)
 }
 
 /// Whether `f` is a join that may split a body into pieces and stores no name for them.
@@ -476,6 +481,7 @@ pub(crate) fn take(doc: &mut Document, from: &Document) -> bool {
     // The rounds' first: the caps' are taken for a step that differs from its settled one in them alone.
     let mut taken = super::round_names::take(doc, from);
     taken |= super::cap_names::take(doc, from);
+    taken |= super::open_network_sides::take(doc, from);
     for f in &from.features {
         if is_one_as_saved(from, f)
             && let Some(mine) = doc.feature_mut(f.id).filter(|mine| mine.name_kept_by.is_none() && mine.touching == Touching::Separate)

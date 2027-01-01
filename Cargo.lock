@@ -6251,6 +6251,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-forms-clearance"
+version = "0.11.0"
+dependencies = [
+ "scx-bodyq",
+ "scx-brep",
+ "scx-forms-model",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-surface",
+]
+
+[[package]]
 name = "scx-forms-model"
 version = "0.11.0"
 dependencies = [
@@ -6296,19 +6309,6 @@ dependencies = [
  "scx-nurbs",
  "scx-p21",
  "scx-step",
-]
-
-[[package]]
-name = "scx-import-sc"
-version = "0.11.0"
-dependencies = [
- "scx-brep",
- "scx-curve",
- "scx-num",
- "scx-nurbs",
- "scx-nurbs-surface",
- "scx-stitch",
- "scx-surface",
 ]
 
 [[package]]
@@ -7495,6 +7495,7 @@ dependencies = [
  "scx-curve",
  "scx-num",
  "scx-nurbs",
+ "scx-p21",
  "scx-surface",
  "semver",
  "serde",
@@ -7634,6 +7635,7 @@ dependencies = [
  "scx-num",
  "scx-surface",
  "solidcraft-feature-holes",
+ "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",
@@ -7934,10 +7936,10 @@ dependencies = [
  "scx-dxf",
  "scx-epoch",
  "scx-forms",
+ "scx-forms-clearance",
  "scx-frames",
  "scx-hlr",
  "scx-iges",
- "scx-import-sc",
  "scx-interchange",
  "scx-local",
  "scx-make",
@@ -7976,6 +7978,7 @@ dependencies = [
  "solidcraft-kernel-services",
  "solidcraft-math",
  "solidcraft-profile",
+ "solidcraft-solidcore-compat",
  "solidcraft-values",
  "sysinfo",
  "thiserror 2.0.21",
@@ -8006,6 +8009,7 @@ version = "0.77.0"
 dependencies = [
  "scx-brep",
  "scx-forms",
+ "scx-forms-model",
  "scx-mesh",
  "scx-num",
  "scx-nurbs",
@@ -8143,6 +8147,26 @@ dependencies = [
  "ttf-parser",
  "unicode-bidi",
  "winreg",
+]
+
+[[package]]
+name = "solidcraft-solidcore-compat"
+version = "0.77.0"
+dependencies = [
+ "proptest",
+ "scx-boolean",
+ "scx-brep",
+ "scx-check",
+ "scx-curve",
+ "scx-make",
+ "scx-mass",
+ "scx-num",
+ "scx-nurbs",
+ "scx-nurbs-surface",
+ "scx-repair",
+ "scx-stitch",
+ "scx-surface",
+ "sha2 0.10.9",
 ]
 
 [[package]]

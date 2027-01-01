@@ -19,7 +19,6 @@ crates/doc/src/lineage.rs:order_legacy_family Body::nearest_face, solidcraft_ker
 crates/doc/src/naming.rs:FaceIndex::new Body::face_at / scx_bodyq::pick_at | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4
 crates/doc/src/naming.rs:blend_seams Body::{edge_face_lists, face_count, face_normal_at} | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4
 crates/doc/src/naming.rs:carried_face_names Face::inner_point + Body::face_at | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4
-crates/doc/src/naming.rs:face_count Body::{edge_face_lists, face_count, face_normal_at} | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4
 crates/doc/src/naming.rs:face_spot scx_brep::Face::inner_point / FaceRecord::inner_uvs | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4
 crates/doc/src/naming.rs:face_spots scx_brep::Face::inner_point / FaceRecord::inner_uvs | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4
 crates/doc/src/naming.rs:normals Body::{edge_face_lists, face_count, face_normal_at} | kept: conversion owed, seeded 2026-12-18 from audit c13 area 4

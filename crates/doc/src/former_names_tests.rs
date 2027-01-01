@@ -242,6 +242,64 @@ fn a_large_design_has_its_drafts_marked_by_who_saved_it() {
     }
 }
 
+/// So has it its Delete Faces (`delete-face-closed-in`, behaviour decision 286): the model saved with it says that the
+/// floor `floor` went with the wall `w` picked alone, or that it stayed.
+#[test]
+fn a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it() {
+    let names = |faces: &[(&str, &[&str])]| {
+        let info: Vec<Value> = faces.iter().map(|(_, round)| json!([[], round, true, []])).collect();
+        json!({"faces": faces.iter().map(|f| f.0).collect::<Vec<_>>(), "info": info})
+    };
+    let mut doc = design(vec![ball()]);
+    doc.add_feature(kind(json!({"type": "delete_face", "body": "Plate", "faces": [[0, 0, 0]], "grow": true})), None).unwrap();
+    doc.features.last_mut().unwrap().face_names = vec!["w".into()];
+    let mut file = saved(&doc, By::Release);
+    file["format_pending"].as_array_mut().unwrap().retain(|n| n != "delete-face-closed-in");
+    let large = with_large_sketches(&file);
+    assert!(crate::json_budget::from_str_bounded(&large, crate::json_budget::MAX_VALUE_MEMORY_BYTES).is_err(), "too large to hold");
+    let before = names(&[("side", &["top"]), ("top", &["w", "side"]), ("w", &["top", "floor"]), ("floor", &["w"])]);
+    for (after, want) in [
+        (names(&[("side", &["top"]), ("top", &["side"])]), true),
+        (names(&[("side", &["top"]), ("top", &["floor", "side"]), ("floor", &["top"])]), false),
+    ] {
+        let model = json!({
+            "features": [
+                {"id": doc.features[0].id, "state": 0, "skipped": false},
+                {"id": doc.features[1].id, "state": 1, "skipped": false}
+            ],
+            "states": [{"bodies": [[0, 1]]}, {"bodies": [[1, 1]]}],
+            "model_bodies": [{"name": "Plate", "names": 0, "key": "a"}, {"name": "Plate", "names": 1, "key": "b"}],
+            "names": [before, after]
+        });
+        let model = std::sync::Arc::new(crate::saved_pieces::SavedPieces::read(model).unwrap());
+        let parts = crate::render_resources::ContainerParts { model_names: Some(model), ..Default::default() };
+        let (opened, _) = crate::render_resources::with_container_parts(parts, || Document::from_json(&large).unwrap());
+        assert!(matches!(opened.features[1].kind, crate::FeatureKind::DeleteFace { closed_in, .. } if closed_in == want), "{want}");
+    }
+}
+
+/// So has it the sides of its offset curves (`offset-side-by-face-front`, behaviour decision 297): each says
+/// which kernel told it.
+#[test]
+fn a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it() {
+    for (by, want) in [(By::EarlyScx, "early_scx"), (By::Release, "solidcore")] {
+        let mut sketch = solidcraft_sketch::Sketch::new();
+        let source = json!({"type": "face_offset", "body": "B", "at": [1, 0, 0], "distance": 4, "side": {"side": "left", "at": [1, 0, 0]},
+            "from": {"type": "sketch_curve", "sketch": 1, "curve": "l1"}});
+        sketch.links.push(serde_json::from_value(json!({"id": "k1", "kind": "project", "source": source})).unwrap());
+        let mut doc = design(vec![ball()]);
+        doc.add_feature(crate::FeatureKind::Sketch { plane: crate::PlaneRef::Origin { name: "XY".into() }, sketch }, None).unwrap();
+        let mut file = saved(&doc, by);
+        file["format_pending"].as_array_mut().unwrap().retain(|n| n != "offset-side-by-face-front");
+        let large = with_large_sketches(&file);
+        assert!(crate::json_budget::from_str_bounded(&large, crate::json_budget::MAX_VALUE_MEMORY_BYTES).is_err(), "too large to hold");
+        let opened = Document::from_json(&large).unwrap();
+        let crate::FeatureKind::Sketch { sketch, .. } = &opened.features[1].kind else { panic!("{:?}", opened.features[1].kind) };
+        let link = serde_json::to_value(&sketch.links[0]).unwrap();
+        assert_eq!(link["source"]["side"]["told_by"], json!(want), "{link}");
+    }
+}
+
 /// A rib with a draft and a pull across its sides has another shape since behaviour decision 262 where a build on scx
 /// saved it before: opening it says so by name, whether the file has its saved bodies or not. Nothing is said of one
 /// whose sides stand along the pull, of one without a pull, a draft or an angle, of one saved on solidcore, or once
@@ -2160,6 +2218,174 @@ fn a_round_saved_under_another_walls_number_is_on_the_edge_it_was_picked_on() {
         let body = plate(&open(&saved(&doc, By::ThisBuild)), 4);
         for (side, at) in SQUARE_SIDES.iter().enumerate() {
             assert_eq!(rounded(&body, *at), side == wins, "side {side}, the box moved by {box_moved}");
+        }
+    }
+}
+
+/// Two tori about one axis: a ring of radius 5 at 20 from it, and one of radius 4 at 14 from it and
+/// 3 higher. They cross in two circles, whose radii and heights are where the two sections meet. A
+/// circle's saved point is its start, where the seams of both tori end too, so three edges are
+/// there; only the circle lies between the two. An edge between the two bands solidcore made of one
+/// torus is none of them, and asks.
+#[test]
+fn the_edge_where_two_tori_cross_is_found_where_their_seams_end() {
+    let torus = |z: f64, major: &str, minor: &str, operation: &str| json!({"type": "torus", "center": [0.0, 0.0, z], "major": major, "minor": minor, "operation": operation});
+    let tori = || vec![torus(0.0, "20", "5", "new_body"), torus(3.0, "14", "4", "join")];
+    // The sections are circles about (20, 0) and (14, 3) in the plane of the axis.
+    let apart = 45.0_f64.sqrt();
+    let along = (25.0 - 16.0 + 45.0) / (2.0 * apart);
+    let across = (25.0 - along * along).sqrt();
+    let (to, side) = ([-6.0 / apart, 3.0 / apart], [3.0 / apart, 6.0 / apart]);
+    for turn in [-1.0, 1.0] {
+        let [r, z] = [0, 1].map(|i| [20.0, 0.0][i] + to[i] * along + side[i] * across * turn);
+        let named = |name: &str| {
+            let mut doc = design(tori());
+            round(&mut doc, name, [r, 0.0, z]);
+            let opened = open(&saved(&doc, By::Release));
+            (last_name(&opened), opened)
+        };
+        let (name, opened) = named("F1:face:0|F2:face:1");
+        assert!(opened.load_warnings.is_empty(), "{:?}", opened.load_warnings);
+        assert!(name.starts_with("F1:face:0|F2:side"), "{name}");
+        assert!((height(&design(tori()), &name, Vec3::new(r, 0.0, z)) - z).abs() < 1e-9, "the circle at that height");
+        let (band, _) = named("F2:face:1|F2:face:2");
+        assert!(band.starts_with(LEGACY_MARK), "no edge here is between two faces of one torus: {band}");
+    }
+}
+
+/// A block 500 long whose top was moved up by 1 mm, less than a pick's reach on a part that size
+/// (2/1000 of it). The top's edge is at the saved point only since the move, so it is the edge the
+/// move's face is on. A point on the bottom's edge, which was there before, asks.
+#[test]
+fn an_edge_a_feature_moved_by_less_than_a_picks_reach_is_told_from_the_edge_before() {
+    let block = json!({"type": "box", "corner": [0.0, 0.0, 0.0], "length": "500", "width": "80", "height": "30", "operation": "new_body"});
+    let raise = json!({"type": "offset_face", "faces": [[250.0, 40.0, 30.0]], "distance": "1"});
+    let named = |at: [f64; 3]| {
+        let mut doc = design(vec![block.clone(), raise.clone()]);
+        round(&mut doc, "F1:+x|F2:face:3", at);
+        last_name(&open(&saved(&doc, By::Release)))
+    };
+    let top = named([500.0, 40.0, 31.0]);
+    assert!(!top.starts_with(LEGACY_MARK), "{top}");
+    let bottom = named([500.0, 40.0, 0.0]);
+    assert!(bottom.starts_with(LEGACY_MARK), "there before the move: {bottom}");
+}
+
+/// The one face of the body `features` make that `at` lies on.
+fn under(features: &[Value], at: Vec3) -> usize {
+    let mut model = Model::new();
+    model.evaluate(&design(features.to_vec()));
+    let body = model.state().bodies[0].clone();
+    let on: Vec<usize> = (0..body.body.face_count()).filter(|&f| body.body.point_lies_on_face(f, at, 1e-6).unwrap().is_some()).collect();
+    assert_eq!(on.len(), 1, "{at:?} on {on:?}");
+    on[0]
+}
+
+/// The body `features` make, and a sketch attached to its face `face` with the pick `at`, after them.
+fn attached(features: &[Value], face: usize, at: Vec3) -> (Document, crate::ModelBody) {
+    let mut doc = design(features.to_vec());
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results);
+    let body = model.state().bodies[0].clone();
+    let plane = solidcraft_values::Plane { origin: at, ..body.body.planar_face(face).unwrap() };
+    let anchor = doc.capture_face_anchor(&body, face, &plane, &[], 0, &[]).unwrap();
+    let plane = crate::PlaneRef::Face { plane, at, name: Some(face_names(&body)[face].clone()), anchor: Some(Box::new(anchor)), centred: false };
+    doc.add_feature(crate::FeatureKind::Sketch { plane, sketch: Default::default() }, Some("On")).unwrap();
+    (doc, body)
+}
+
+/// `doc`, whose last feature is a sketch on a face, opened as solidcore saved it with the face named
+/// `name`: the face's name now, and the plane the sketch is built in, or why it is not.
+fn reattached(doc: &Document, name: &str) -> (String, std::result::Result<solidcraft_values::Plane, String>) {
+    let mut file = saved(doc, By::Release);
+    let last = doc.features.len() - 1;
+    file["features"][last]["plane"]["name"] = json!(name);
+    file["features"][last]["plane"]["anchor"]["target"]["name"] = json!(crate::naming::strip_piece(name));
+    let opened = open(&file);
+    let mut model = Model::new();
+    model.evaluate(&opened);
+    let id = opened.features[last].id;
+    let built = match &model.result(id).unwrap().error {
+        Some(error) => Err(error.to_string()),
+        None => Ok(model.state().sketch(id).unwrap().plane),
+    };
+    let crate::FeatureKind::Sketch { plane: crate::PlaneRef::Face { name, .. }, .. } = &opened.features[last].kind else { panic!("on a face") };
+    (name.clone().unwrap(), built)
+}
+
+/// A sketch on a face that a count alone tells, here on the four outer sides and an end of a square
+/// tube 40 x 40 x 3, 200 long: whatever count solidcore gave the face, the sketch stays in the plane
+/// it was saved in, on the face under its pick, and does not move to the face that has that count
+/// now. Where the side was split through the pick, two faces fit, and a count no face has is still lost.
+#[test]
+fn a_sketch_on_a_counted_face_stays_in_the_plane_it_was_saved_in() {
+    let path = json!({"type": "sketch", "plane": {"type": "origin", "name": "XY"}, "sketch": {
+        "points": [{"id": "origin", "fixed": true, "pos": [0.0, 0.0]}, {"id": "a", "fixed": false, "pos": [0.0, 0.0]},
+            {"id": "b", "fixed": false, "pos": [200.0, 0.0]}],
+        "curves": [{"id": "l1", "type": "line", "a": 1, "b": 2, "construction": false}], "constraints": []}});
+    let tube = json!({"type": "frame_member", "path_sketch": 1,
+        "profile": {"source": "library", "profile": {"kind": "rect_tube", "width": "40", "height": "40", "wall": "3"}}});
+    let member = [path, tube];
+    let faces = faces_of(&member);
+    let side = [100.0, 20.0, 0.0];
+    for at in [side, [100.0, -20.0, 0.0], [100.0, 0.0, 20.0], [100.0, 0.0, -20.0], [200.0, 18.5, 0.0]] {
+        let point = Vec3::new(at[0], at[1], at[2]);
+        let face = under(&member, point);
+        let (doc, body) = attached(&member, face, point);
+        let on = body.body.planar_face(face).unwrap();
+        for count in 0..faces.len() + 2 {
+            let (now, built) = reattached(&doc, &format!("F2:l1:face:{count}"));
+            let built = built.unwrap_or_else(|e| panic!("{at:?} counted {count}: {e}"));
+            assert_eq!(now, faces[face].0, "{at:?} counted {count}");
+            assert!(built.normal().dot(on.normal()) > 1.0 - 1e-12 && built.origin.dist(point) < 1e-9, "{at:?} counted {count}: {built:?}");
+        }
+    }
+    let split = json!({"type": "split_face", "faces": [side],
+        "plane": {"type": "custom", "plane": {"origin": side, "x_dir": [0.0, 1.0, 0.0], "y_dir": [0.0, 0.0, 1.0]}}});
+    let parted = [member[0].clone(), member[1].clone(), split];
+    assert_eq!(faces_of(&parted).len(), faces.len() + 1, "the side in two");
+    // Attached to the whole side at the pick, with the split made before the sketch.
+    let point = Vec3::new(side[0], side[1], side[2]);
+    let (mut doc, _) = attached(&member, under(&member, point), point);
+    let on = doc.features.pop().unwrap();
+    doc.add_feature(kind(parted[2].clone()), None).unwrap();
+    doc.add_feature(on.kind, Some("On")).unwrap();
+    let (now, built) = reattached(&doc, "F2:l1:face:30");
+    assert!(now == "F2:l1:face:30" && built.is_err(), "two pieces hold the pick: {now}, {built:?}");
+}
+
+/// A 20 x 10 x 5 mm block given as 12 triangles and made a solid by Convert Mesh. A design saved on
+/// solidcore names its faces with the digest of the mesh, the tolerance and solidcore's order of
+/// faces: with the same mesh and tolerance the sketch on any of them stays in its plane, whatever
+/// the count. A name with the digest of another tolerance is of another conversion, and stays lost.
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn a_sketch_on_a_converted_mesh_saved_on_solidcore_stays_only_on_the_same_conversion() {
+    let positions: Vec<Vec3> = (0..8).map(|i| Vec3::new([0.0, 20.0][i & 1], [0.0, 10.0][i >> 1 & 1], [0.0, 5.0][i >> 2])).collect();
+    let triangles: [[u32; 3]; 12] =
+        [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+    let flat: Vec<f64> = positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+    let mesh = [
+        json!({"type": "mesh_import", "file": "block.stl", "body_names": ["Mesh"],
+            "meshes": [{"name": "Mesh", "positions": flat, "triangles": triangles.concat()}]}),
+        json!({"type": "mesh_convert", "body": "Mesh", "tolerance": "0.01 mm"}),
+    ];
+    let faces = faces_of(&mesh);
+    assert_eq!(faces.len(), 6);
+    let [flat_faces, facets] = crate::lineage::digests_on_solidcore(&positions, &triangles, 0.01);
+    let [other, _] = crate::lineage::digests_on_solidcore(&positions, &triangles, 0.02);
+    for (face, (name, at)) in faces.iter().enumerate() {
+        let (doc, _) = attached(&mesh, face, Vec3::new(at[0], at[1], at[2]));
+        for count in 0..6 {
+            for digest in [&flat_faces, &facets] {
+                let (now, built) = reattached(&doc, &format!("F2:mesh:{digest}:face:{count}"));
+                assert_eq!(now, *name, "counted {count}");
+                assert!(built.unwrap().origin.dist(Vec3::new(at[0], at[1], at[2])) < 1e-9);
+            }
+            let lost = format!("F2:mesh:{other}:face:{count}");
+            let (now, built) = reattached(&doc, &lost);
+            assert!(now == lost && built.is_err(), "another tolerance: {now}, {built:?}");
         }
     }
 }

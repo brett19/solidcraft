@@ -546,6 +546,42 @@ mod tests {
         }
     }
 
+    /// #41894: an L of two flat faces, legs of 100, drawn on a plane that leans and extruded `long`,
+    /// joins across its sharp edge however long the edge is: `long` (200 ± 2 d), 7 edges. On a
+    /// leaning plane it came apart past a length that depends on the lean alone (262.8 at 45°, 1513
+    /// at 5°): the proof that the straight edges lie on their faces ran out of steps.
+    #[test]
+    fn a_leaning_l_joins_across_a_long_sharp_edge() {
+        use solidcraft_geom::Vec3Geom as _;
+        use solidcraft_values::{Plane, Seg2, Vec2};
+        let turned = |axis: Vec3, deg: f64, v: Vec3| {
+            let (a, t) = (axis * (1.0 / axis.len()), deg.to_radians());
+            v * t.det_cos() + a.cross(v) * t.det_sin() + a * (a.dot(v) * (1.0 - t.det_cos()))
+        };
+        let corners = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)];
+        let legs: Vec<Seg2> = corners.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
+        // (each length is 1% past the one where it came apart, then far past it)
+        for (axis, deg, past) in
+            [(Vec3::X, 45.0, 265.4), (Vec3::X, 30.0, 306.5), (Vec3::Y, 20.0, 412.9), (Vec3::new(1.0, 2.0, 3.0), 37.0, 447.4), (Vec3::X, 5.0, 1528.0)]
+        {
+            let plane = Plane { origin: Vec3::ZERO, x: turned(axis, deg, Vec3::X), y: turned(axis, deg, Vec3::Y) };
+            for long in [past, 3000.0] {
+                let l = crate::surfaces::extrude_sheet(&plane, std::slice::from_ref(&legs), 0.0, long).unwrap();
+                for d in [10.0, -10.0] {
+                    let row = format!("{deg}° about {axis:?}, {long} long, by {d}");
+                    let (out, kept_apart) = offset_surface_with(&l, &[0, 1], d, 0.01, OffsetCorners::Extended).unwrap();
+                    assert!(kept_apart.is_empty(), "{row}: {kept_apart:?}");
+                    assert_eq!((out.face_count(), edges(&out)), (2, 7), "{row}");
+                    let area = measure(&out).unwrap().area;
+                    // the corner turns left, towards the faces' back: a move forward grows them
+                    let want = long * (200.0 + 2.0 * d);
+                    assert!(rel(area, want) < 1e-9, "{row}: {area} vs {want}");
+                    offsets_of(&out, &[0, 1]);
+                }
+            }
+        }
+    }
+
     /// Rows 2, 3 and 14: at 45° and 135° each leg grows or shrinks by d cot(θ/2); at 45° moved
     /// in by 20, leg a is 1.7157 long; by 21 it would vanish: the faces move apart, as 0.65.0
     /// moves them, with a note naming it.
@@ -1102,9 +1138,12 @@ mod tests {
     /// certified net's `C0` knot proved tangent continuous, is itself a face later operations
     /// take (#22180): offset again by -1.0 it builds (that offset's base is the written net,
     /// whose knots are of full multiplicity, so its face is refitted to the tolerance the sheet
-    /// states), every sampled point 1.0 ± 1e-6 mm from the sheet, and thickened by -1.0 it is a
-    /// valid solid whose inner skin is 1.0 ± 1e-6 mm from the sheet; neither refuses the joint
+    /// states), every sampled point 1.0 ± 1e-5 mm from the sheet, and thickened by -1.0 it is a
+    /// valid solid whose inner skin is 1.0 ± 1e-5 mm from the sheet, the kernel's own tolerance; neither refuses the joint
     /// as a crease.
+    ///
+    /// Test change: the distance was held to 1e-6 mm, tighter than the tolerance of 1e-5 mm the
+    /// face is refitted to.
     #[test]
     fn the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again() {
         let base = crate::step_import(&elliptic_loft_step()).unwrap().bodies.remove(0).body;
@@ -1118,11 +1157,11 @@ mod tests {
         let started = std::time::Instant::now();
         let again = offset_surface(&sheet, &[0], -1.0, 0.023).unwrap();
         let (lo, hi) = gaps(&again, 0);
-        assert!((lo - 1.0).abs() <= 1e-6 && (hi - 1.0).abs() <= 1e-6, "offset again: {lo} to {hi}");
+        assert!((lo - 1.0).abs() <= 1e-5 && (hi - 1.0).abs() <= 1e-5, "offset again: {lo} to {hi}");
         let solid = crate::thicken(&sheet, -1.0, false).unwrap();
         let inner = (0..solid.face_count()).max_by(|&a, &b| gaps(&solid, a).0.total_cmp(&gaps(&solid, b).0)).unwrap();
         let (lo, hi) = gaps(&solid, inner);
-        assert!((lo - 1.0).abs() <= 1e-6 && (hi - 1.0).abs() <= 1e-6, "thickened: {lo} to {hi}");
+        assert!((lo - 1.0).abs() <= 1e-5 && (hi - 1.0).abs() <= 1e-5, "thickened: {lo} to {hi}");
         eprintln!("offset again and thickened in {:?}", started.elapsed());
     }
 

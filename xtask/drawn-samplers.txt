@@ -20,7 +20,7 @@ crates/doc/src/end_cap.rs:END_TOL tolerance
 crates/doc/src/end_cap.rs:samples sampling
 crates/doc/src/end_plate.rs:ANGLE_TOL tolerance
 crates/doc/src/end_plate.rs:TOL tolerance
-crates/doc/src/eval_more.rs:sample_chain sampling
+crates/doc/src/eval_more.rs:chain_samples sampling
 crates/doc/src/eval_net_edit.rs:MAX_REBUILD_TOLERANCE_MM tolerance
 crates/doc/src/eval_surface.rs:boundary_frames sampling
 crates/doc/src/eval_tab_slot.rs:JOINT_TOL tolerance
@@ -75,7 +75,7 @@ crates/engine/src/cmd/component_matrix.rs:TOLERANCE tolerance
 crates/engine/src/cmd/drawing_note.rs:off_paper::EPS tolerance
 crates/engine/src/cmd/fastener_stack.rs:AXIS_TOLERANCE tolerance
 crates/engine/src/cmd/fastener_stack.rs:LENGTH_EPS tolerance
-# Forms Pull (main #32523) is unported until scx has it: its clearance tolerance goes with it when Pull comes from scx (scx PF5753, c17).
+# Forms Pull (main #32523): how much of the offset asked for may be missing, which scx's proof takes as an argument (scx_forms_clearance::Want).
 crates/engine/src/cmd/forms_prototype/pull.rs:CLEARANCE_TOLERANCE tolerance
 # main's frame sections from a file (6589c047a1): how far apart a DXF's line ends may lie, and how finely a nesting check draws an outline.
 crates/engine/src/cmd/frame_profile_file.rs:DXF_JOIN_TOLERANCE_MM tolerance
@@ -198,7 +198,6 @@ crates/geom/src/fill_general.rs:CORNER_ANGLE_TOL tolerance
 crates/geom/src/fill_iso.rs:BREAK_TOL tolerance
 # main's fill (c35): the most a knot may move, as a share of its piece; nothing is drawn.
 crates/geom/src/fill_iso.rs:MOST_CUT_TOL tolerance
-crates/geom/src/fill_iso.rs:Quilt::ring sampling
 crates/geom/src/fill_iso.rs:WEIGHT_TOL tolerance
 crates/geom/src/fill_iso.rs:linkage sampling
 crates/geom/src/fill_iso.rs:nearest sampling
@@ -232,6 +231,7 @@ crates/kernel/src/prism.rs:PLANAR_FIT_TOL tolerance
 crates/kernel/src/services.rs:form_transform::MAX_STEPS tolerance
 crates/kernel/src/services/form_affine.rs:ANGLE_TOLERANCE tolerance
 crates/math/src/ellipse_distance.rs:TOLERANCE tolerance
+crates/math/src/heavier_glyph.rs:crossing sampling
 crates/math/src/lib.rs:EPS tolerance
 crates/math/src/placed_copy.rs:PLACED_COPY_NORMAL_TOLERANCE tolerance
 crates/math/src/placed_copy.rs:PLACED_COPY_TOLERANCE tolerance

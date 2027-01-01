@@ -101,6 +101,9 @@ pub enum FloatNote {
     CornerOutOfPlane { joint: usize, angle: f64 },
     /// At joint `joint` the path doubles back on itself: the weld is split there into two.
     UTurn { joint: usize },
+    /// A tapered or rounded end along a path of many pieces (a spline) is put on shorter than asked:
+    /// the first or last piece of the path holds only `made` mm of the `asked`.
+    EndShort { asked: f64, made: f64 },
 }
 
 /// Why a floating weld is refused.
@@ -696,7 +699,8 @@ pub fn float_weld_ended(path: &[PathSeg], up: [f64; 3], section: &FloatSection, 
     }
     let fill = fill_section(section, options)?;
     let shape = EndShape::of(section, &fill.region)?;
-    if path.len() >= SMOOTH_PIECES && matches!(section, FloatSection::Fillet { .. }) {
+    let along_many = path.len() >= SMOOTH_PIECES && matches!(section, FloatSection::Fillet { .. });
+    if along_many {
         let smooth = |end: End| match end {
             End::Square => PathEnd::Square,
             End::Taper => PathEnd::Taper((shape.high - shape.low).min(length / 2.0)),
@@ -705,7 +709,10 @@ pub fn float_weld_ended(path: &[PathSeg], up: [f64; 3], section: &FloatSection, 
         let (start, along) = station(&path, 0.0)?;
         let [t, n] = affine::orthonormal_axes(along.into(), up)?;
         let plane = Plane { origin: start, x: left_of(t.into(), n.into())?, y: n.into() };
-        if let Ok(Some(weld)) = sweep_smooth(&plane, &fill.region, &path, SMOOTH_TOL, ends.map(smooth)) {
+        // At a rounded end's tip the faces all touch, where the kernel can't always tell that they don't
+        // cross: such a weld is left to the smooth sweep with its ends put on.
+        let told = |weld: &Body| !ends.contains(&End::Round) || solidcraft_kernel::validity(weld).check.is_ok();
+        if let Some(weld) = swept_smooth(&plane, &fill.region, &path, ends.map(smooth))?.filter(told) {
             return Ok(FloatWeld { welds: vec![weld], fill, notes: Vec::new() });
         }
     }
@@ -736,6 +743,14 @@ pub fn float_weld_ended(path: &[PathSeg], up: [f64; 3], section: &FloatSection, 
         match on {
             Some(weld) => *weld = united(&[weld.clone(), tip])?,
             None => welds.push(tip),
+        }
+    }
+    if along_many {
+        // the end that falls shortest of what it is asked
+        let asked = |end: End| (if end == End::Taper { shape.high - shape.low } else { shape.reach }).min(length / 2.0);
+        let short = [(ends[0], a), (ends[1], b)].into_iter().filter(|(end, _)| *end != End::Square).map(|(end, made)| (asked(end), made));
+        if let Some((asked, made)) = short.max_by(|p, q| (p.0 - p.1).total_cmp(&(q.0 - q.1))).filter(|(asked, made)| made + zone < *asked) {
+            notes.push(FloatNote::EndShort { asked, made });
         }
     }
     Ok(FloatWeld { welds, fill, notes })
@@ -1037,6 +1052,15 @@ fn lines_and_arcs(path: &[PathSeg]) -> Result<(Vec<PathSeg>, Vec<usize>)> {
     Ok((out, from))
 }
 
+/// [`sweep_smooth`] within [`SMOOTH_TOL`]. What the kernel refuses is `None`, for its sweep piece by piece is
+/// the same weld with more faces; stopped work stops (main's #44862).
+fn swept_smooth(plane: &Plane, region: &Region2, path: &[PathSeg], ends: [PathEnd; 2]) -> Result<Option<Body>> {
+    match sweep_smooth(plane, region, path, SMOOTH_TOL, ends) {
+        Err(e @ KernelError::Stopped(_)) => Err(e.into()),
+        made => Ok(made.ok().flatten()),
+    }
+}
+
 /// The bodies of `run`, pieces that carry on one another tangent, each with its section's plane: a
 /// run of many, a spline's fitted arcs, as one smooth solid of few faces ([`sweep_smooth`]); else, or
 /// where it cannot be swept so, its exact sweep ([`exact_bodies`]).
@@ -1045,7 +1069,7 @@ fn run_bodies(region: &Region2, run: &[(PathSeg, Plane)]) -> Result<Vec<Body>> {
         && let Some((_, plane)) = run.first()
     {
         let pieces: Vec<PathSeg> = run.iter().map(|(piece, _)| *piece).collect();
-        if let Ok(Some(body)) = sweep_smooth(plane, region, &pieces, SMOOTH_TOL, [PathEnd::Square; 2]) {
+        if let Some(body) = swept_smooth(plane, region, &pieces, [PathEnd::Square; 2])? {
             return Ok(vec![body]);
         }
     }

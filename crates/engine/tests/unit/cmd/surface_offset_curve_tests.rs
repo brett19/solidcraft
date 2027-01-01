@@ -719,3 +719,46 @@ fn offset_curve_link_edit_reads_a_captured_control_spline_where_it_was_captured(
     assert!(at(26.0, p), "{p:?}");
     assert!((length(p) - 30.0).abs() < 1e-6);
 }
+
+/// A design whose offset an older version accepted past its tolerance (APP-228) opens with the
+/// curve as it was: a disc's rim of radius 100 offset 10 inwards, the circle of radius 90, its
+/// link then asking for 1e-10 mm, which no offset reaches (about 3e-10). The link is marked, the
+/// curve stays; the same made anew is refused with the distance reached.
+#[test]
+fn an_offset_curve_saved_past_its_tolerance_keeps_its_shape_when_opened() {
+    fn tighten(v: &mut Value) -> usize {
+        match v {
+            Value::Object(o) if o.get("type").and_then(Value::as_str) == Some("face_offset") => {
+                o.insert("tolerance".into(), json!(1e-10));
+                1
+            }
+            Value::Object(o) => o.values_mut().map(tighten).sum(),
+            Value::Array(a) => a.iter_mut().map(tighten).sum(),
+            _ => 0,
+        }
+    }
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Rim"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 100}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "surface.patch", json!({"sketch": "Rim", "body_name": "Disc"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Inner"}));
+    let call = |tolerance: f64| json!({"face": [0, 0, 0], "body": "Disc", "from": {"edge": [100, 0, 0]}, "distance": 10, "tolerance": tolerance});
+    let made = run(&mut s, "surface.offset_curve", call(1e-6));
+    let on_circle = |s: &Session| {
+        let p = wire_points(s, &made, 200).concat();
+        assert!(p.iter().all(|q| (q.x.det_hypot(q.y) - 90.0).abs() < 1e-5 && q.z.abs() < 1e-9), "{p:?}");
+    };
+    on_circle(&s);
+    let e = s.execute("surface.offset_curve", &call(1e-10)).unwrap_err().to_string();
+    assert!(e.contains("past the tolerance"), "{e}");
+    run(&mut s, "sketch.finish", json!({}));
+    let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    assert_eq!(tighten(&mut saved), 1);
+    let mut opened = Session::new(solidcraft_doc::Document::from_json(&saved.to_string()).unwrap());
+    run(&mut opened, "sketch.edit", json!({"sketch": "Inner"}));
+    on_circle(&opened);
+    let st = opened.model.state();
+    let sketch = &st.sketch(opened.active_sketch.unwrap()).unwrap().sketch;
+    assert!(sketch.links.iter().all(|l| l.lost), "the link says it could not be made again");
+}

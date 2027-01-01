@@ -54,6 +54,37 @@ pub struct TopoUse {
     pub position: u32,
 }
 
+/// Where a face of a body lies among its solids ([`face_places`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FacePlace {
+    /// The solid it bounds, by its place among the body's solids; `None` for a face of no solid.
+    pub solid: Option<usize>,
+    /// Whether a closed hollow of the body lies on one side of it.
+    pub sealed: bool,
+}
+
+/// Of each face of `b`, in face order, the solid it bounds and whether it lies in a closed hollow.
+///
+/// # Errors
+/// A mesh body.
+pub fn face_places(b: &crate::Body) -> crate::Result<Vec<FacePlace>> {
+    let brep = b.scx()?;
+    let mut places = vec![FacePlace::default(); b.face_count()];
+    let mut solids = 0;
+    for region in brep.regions().filter(|r| !r.is_outside()) {
+        for (face, _) in region.shells().flat_map(scx_brep::Shell::faces) {
+            let Some(place) = b.face_index(face.id()).and_then(|f| places.get_mut(f)) else { continue };
+            if region.is_solid() {
+                place.solid = Some(solids);
+            } else {
+                place.sealed = true;
+            }
+        }
+        solids += usize::from(region.is_solid());
+    }
+    Ok(places)
+}
+
 fn bad(what: &str) -> KernelError {
     KernelError::Invalid(format!("a held body's topology: {what}"))
 }

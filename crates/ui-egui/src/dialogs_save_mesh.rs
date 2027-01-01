@@ -1357,8 +1357,12 @@ fn report_app(app: &mut SolveApp, result: &Value) {
         line = format!("{line}. {}", tr!("ui.slicer_stl_fallback"));
     }
     // Bodies the exporter left out are named, in a warning that stays until it is dismissed.
-    let warnings: Vec<&str> =
-        result.get("warnings").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let mut warnings: Vec<String> = result
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    warnings.extend(crate::toolbar::unproved_lines(result));
     if warnings.is_empty() {
         app.set_status(line, false);
     } else {

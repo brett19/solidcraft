@@ -49,7 +49,7 @@ mod tests {
     fn a_loft_saved_before_the_rules_keeps_those_its_kernel_made_it_by() {
         let loft = |id: u64, measured: bool, says: Option<Value>| {
             let mut f = json!({"id": id, "name": format!("Loft{id}"), "suppressed": false, "type": "loft",
-                "sections": [{"sketch": 1}, {"sketch": 2}], "operation": "new_body", "targets": [], "param_names": []});
+                "sections": [{"sketch": 1, "profiles": {"type": "all"}}, {"sketch": 2, "profiles": {"type": "all"}}], "operation": "new_body", "targets": [], "param_names": []});
             if measured {
                 f["measured_spacing"] = json!(true);
             }

@@ -177,3 +177,61 @@ fn faces_of_one_body_have_no_meeting_curve() {
     assert!((length - 75.0).abs() < 1e-6, "{edges:?}");
     assert!(edges.iter().all(|e| e.points.iter().all(|p| p.x.abs() < 1e-9 && (p.z - 50.0).abs() < 1e-9)), "{edges:?}");
 }
+
+/// The cubic Bézier pieces of the C1 spline through `fit` (each point's tangent half the chord of
+/// its neighbours), as a sketch's fit spline gives them.
+fn c1_pieces(fit: &[[f64; 2]]) -> Vec<solidcraft_values::Seg2> {
+    use solidcraft_values::{Seg2, Vec2};
+    let p: Vec<Vec2> = fit.iter().map(|q| Vec2::new(q[0], q[1])).collect();
+    let n = p.len();
+    let t: Vec<Vec2> = (0..n).map(|i| (p[(i + 1).min(n - 1)] - p[i.saturating_sub(1)]) * 0.5).collect();
+    (0..n - 1).map(|i| Seg2::Cubic { p0: p[i], p1: p[i] + t[i] / 3.0, p2: p[i + 1] - t[i + 1] / 3.0, p3: p[i + 1] }).collect()
+}
+
+/// #41870: the tube fits between the four sides. Each horizontal face therefore meets it
+/// in a full circle about z. A rim at one end comes after the crossing in tube-first order.
+#[test]
+fn a_tube_ending_on_a_box_keeps_its_rim_beside_the_crossing() {
+    use solidcraft_values::{Plane, Seg2, Vec2};
+    use std::f64::consts::TAU;
+
+    let block = crate::box_solid(Vec3::new(-30.0, -30.0, 0.0), Vec3::new(60.0, 60.0, 10.0)).unwrap();
+    for (radius, from, to) in [(9.5, 0.0, 20.0), (9.6, 0.0, 20.0), (10.0, 0.0, 20.0), (10.0, -5.0, 10.0), (10.0, -5.0, 15.0)] {
+        let round = Seg2::Arc { center: Vec2::new(0.0, 0.0), radius, start: 0.0, sweep: TAU };
+        let tube = crate::extrude_sheet(&Plane::XY, &[vec![round]], from, to).unwrap();
+        for (tube_first, a, b) in [(true, &tube, &block), (false, &block, &tube)] {
+            let edges = crate::intersection::meeting_edges(a, None, b, None, 1e-2).unwrap();
+            let case = format!("radius {radius}, z {from}..{to}, tube first {tube_first}");
+            assert_eq!(edges.len(), 2, "{case}");
+            assert!(!edges[0].on_own_edge, "{case}");
+            for z in [0.0, 10.0] {
+                let edge = edges.iter().find(|e| (e.points[0].z - z).abs() < 1e-8).unwrap_or_else(|| panic!("{case}: missing z = {z}"));
+                assert_eq!(edge.on_own_edge, tube_first && (z == from || z == to), "{case}");
+                let length = crate::route::curves::arc_length(&edge.curve, Some(edge.interval)).unwrap();
+                assert!((length - TAU * radius).abs() < 1e-7, "{case}: {length}");
+                assert!(edge.points[0].dist(*edge.points.last().unwrap()) < 1e-8, "{case}");
+                let centre = Vec3::new(0.0, 0.0, z);
+                assert!(edge.points.iter().all(|p| (p.z - z).abs() < 1e-8 && (p.dist(centre) - radius).abs() < 1e-8), "{case}");
+            }
+        }
+    }
+}
+
+/// The wall lies inside all four sides, so its foot and its crossing each run
+/// along the whole spline, from (-18, 2) to (18, -2) in the xy plane.
+#[test]
+fn a_wavy_wall_keeps_both_its_foot_and_its_crossing() {
+    use solidcraft_values::Plane;
+    let fit: Vec<_> = (0..10).map(|i| [4.0 * f64::from(i) - 18.0, if i % 2 == 0 { 2.0 } else { -2.0 }]).collect();
+    let wall = crate::extrude_sheet_whole_curves(&Plane::XY, &[c1_pieces(&fit)], 0.0, 20.0, &|_, _| true).unwrap();
+    let block = crate::box_solid(Vec3::new(-30.0, -30.0, 0.0), Vec3::new(60.0, 60.0, 10.0)).unwrap();
+    let edges = crate::intersection::meeting_edges(&wall, None, &block, None, 1e-2).unwrap();
+    assert_eq!(edges.len(), 2);
+    for (e, z) in edges.iter().zip([10.0, 0.0]) {
+        assert_eq!(e.on_own_edge, z == 0.0);
+        let a = Vec3::new(-18.0, 2.0, z);
+        let b = Vec3::new(18.0, -2.0, z);
+        let (p, q) = (e.points[0], *e.points.last().unwrap());
+        assert!(p.dist(a).max(q.dist(b)).min(p.dist(b).max(q.dist(a))) < 1e-5);
+    }
+}

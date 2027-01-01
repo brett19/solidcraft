@@ -197,9 +197,9 @@ fn a_sheet_that_could_not_be_compared_is_no_match_in_facing() {
         s.model.state().body("Sheet").unwrap().clone()
     };
     let (here, there) = (patch(0.0), patch(20.0));
-    assert!(facing_unavailable(&here, &here).is_none());
+    assert!(facing_unavailable(&here, &here, 0.0).is_none());
     assert!(facing_difference(&here, &there).is_none(), "not known to be turned");
-    assert!(facing_unavailable(&here, &there).unwrap().contains("which way 1 of its 1 faces face could not be compared"));
+    assert!(facing_unavailable(&here, &there, 0.0).unwrap().contains("which way 1 of its 1 faces face could not be compared"));
 }
 
 /// A 40 x 30 plate 2 thick and its Midsurface, Halfway, at z = 1.

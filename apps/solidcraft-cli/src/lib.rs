@@ -263,8 +263,8 @@ pub fn compiled_kernels() -> Vec<std::sync::Arc<dyn solidcraft_engine::kernel::a
 /// environment named one, for the run's report of unported steps; `None` for the default.
 ///
 /// scx-prototype: with no `SOLIDCRAFT_KERNEL`, scx replaces solidcore and nothing is reported (a
-/// command's output, and its empty stderr, stay as they were); `SOLIDCRAFT_KERNEL=solidcore`
-/// runs solidcore alone, for comparison.
+/// command's output, and its empty stderr, stay as they were). solidcore is not in this build: with
+/// `SOLIDCRAFT_KERNEL=solidcore` a warning is logged and scx runs.
 pub fn install_kernel() -> Option<&'static str> {
     use solidcraft_engine::kernel::held_kernel;
     if std::env::var_os(held_kernel::KERNEL_ENV).is_none() {
@@ -386,6 +386,10 @@ pub fn run() -> ExitCode {
     // The device that drew this run's pictures closes before the process exits: with it open, a
     // driver's exit handler can crash after the work is done (#19431).
     solidcraft_viewport_gpu::capture::close_shared_before_exit();
+    exit_code(r)
+}
+
+fn exit_code(r: Result<(), String>) -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -3171,6 +3175,61 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn snapshot_and_render_fail_before_writing_when_a_visible_body_cannot_mesh() {
+        use solidcraft_engine::kernel::{api, held_kernel};
+        use std::sync::Arc;
+
+        #[derive(Debug)]
+        struct MissingBoundary;
+        impl api::HeldKernel for MissingBoundary {
+            fn backend(&self) -> api::BackendId {
+                api::BackendId("missing-boundary")
+            }
+            fn primitive(&self, _: &api::Primitive) -> Option<Result<Arc<dyn api::HeldBody>, api::BackendError>> {
+                Some(Ok(Arc::new(Self)))
+            }
+        }
+        impl api::HeldBody for MissingBoundary {
+            fn backend(&self) -> api::BackendId {
+                api::HeldKernel::backend(self)
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn bounds(&self) -> Option<[[f64; 3]; 2]> {
+                Some([[0.; 3], [10.; 3]])
+            }
+            fn counts(&self) -> Option<(usize, usize)> {
+                Some((0, 0))
+            }
+            fn is_sheet(&self) -> Option<bool> {
+                Some(false)
+            }
+            fn mass(&self) -> Option<Result<api::HeldMass, api::BackendError>> {
+                Some(Ok(api::HeldMass { volume: 1000., area: 600., centroid: [5.; 3] }))
+            }
+            fn tessellate(&self, _: f64, _: Option<f64>) -> Option<Result<api::HeldMesh, api::BackendError>> {
+                Some(Err(api::BackendError::Failed("missing boss boundary".into())))
+            }
+        }
+
+        solidcraft_engine_app::install();
+        let file = |ext| Temp(std::env::temp_dir().join(format!("solidcraft-missing-boundary-{}.{ext}", std::process::id())));
+        let script = file("json");
+        let out = file("png");
+        let part = json!([{"command":"solid.box","params":{"length":10,"width":10,"height":10,"body_name":"Plate"}}]);
+        std::fs::write(&script.0, part.to_string()).unwrap();
+        for command in ["snapshot", "render"] {
+            let args = strs(&[command, script.0.to_str().unwrap(), "--out", out.0.to_str().unwrap()]);
+            let result = held_kernel::with(Arc::new(MissingBoundary), || super::run_command(&args));
+            let error = result.as_ref().unwrap_err();
+            assert!(error.contains("Plate") && error.contains("missing boss boundary"), "{command}: {error}");
+            assert_eq!(super::exit_code(result), std::process::ExitCode::FAILURE);
+            assert!(!out.0.exists(), "{command} wrote an incomplete picture");
         }
     }
 

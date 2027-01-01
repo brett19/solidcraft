@@ -112,7 +112,7 @@ pub(super) fn send(s: &mut Session, r: Send<'_>) -> Result<Value> {
 
 /// Write the bodies into the slicer folder.
 fn write_in_folder(s: &mut Session, r: &Send<'_>) -> Result<Value> {
-    let Exported { bytes, ext, fell_back, bodies, laid } = export_for(s, r)?;
+    let Exported { bytes, ext, fell_back, bodies, laid, unproved } = export_for(s, r)?;
     if let Some(copy) = &r.copy {
         // The file the user keeps: named after the design (or the one body sent), in their folder,
         // and the slicer opens it.
@@ -136,6 +136,7 @@ fn write_in_folder(s: &mut Session, r: &Send<'_>) -> Result<Value> {
             out["version"] = json!(n);
         }
         laid.report(&mut out);
+        say_unproved(unproved, &mut out)?;
         return Ok(out);
     }
     let dir = slicer_files::dir().ok_or_else(|| bad(r.cmd, "no per-user folder on this system"))?;
@@ -153,7 +154,16 @@ fn write_in_folder(s: &mut Session, r: &Send<'_>) -> Result<Value> {
     let (file, numbered) = slicer_files::write(&dir, &stem, ext, &bytes).map_err(|e| EngineError::Other(format!("{}: {e}", dir.display())))?;
     let mut out = json!({"path": file.to_string_lossy(), "bytes": bytes.len(), "format": ext, "numbered": numbered, "stl_fallback": fell_back});
     laid.report(&mut out);
+    say_unproved(unproved, &mut out)?;
     Ok(out)
+}
+
+/// `unproved` in the reply `out`, where the file has something that isn't proved.
+fn say_unproved(unproved: Option<crate::schema::file::Unproved>, out: &mut Value) -> Result<()> {
+    if let Some(unproved) = unproved {
+        out["unproved"] = serde_json::to_value(unproved).map_err(|e| EngineError::Other(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Whether `<dir>/<stem>.<ext>` is the file the design was opened from or last saved to.
@@ -176,7 +186,7 @@ fn export_for(s: &Session, r: &Send<'_>) -> Result<Exported> {
         };
         let at = dir.join("design.sc");
         let bytes = super::design_copy_bytes(s, r.cmd, &at.to_string_lossy())?;
-        return Ok(Exported { bytes, ext: "sc", fell_back: false, bodies: Vec::new(), laid: Default::default() });
+        return Ok(Exported { bytes, ext: "sc", fell_back: false, bodies: Vec::new(), laid: Default::default(), unproved: None });
     }
     export_bodies_as(s, r.cmd, &r.bodies, r.format, r.separate)
 }
@@ -469,6 +479,24 @@ mod tests {
         let out = write_in_folder(&mut s, &design_send(copy(false))).unwrap();
         assert_eq!(file(&out), "Aux-v1.sc", "{out}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A body sent to an app as STEP says what isn't proved in it, as an export of it does, also
+    /// where the file is the user's own copy.
+    #[test]
+    fn a_step_send_says_what_is_not_proved() {
+        solidcraft_kernel::rigor::following_designs(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut s, faces) = super::super::with_sampled_round(&[]);
+            for copy in [None, Some(Copy { dir: dir.path().to_path_buf(), overwrite: false })] {
+                let mut request = design_send(copy);
+                (request.design, request.format, request.bodies) = (false, Format::STEP, vec!["S".into()]);
+                let out = write_in_folder(&mut s, &request).unwrap();
+                assert_eq!(out["unproved"]["bodies"], json!([{"body": "S", "faces": faces}]), "{out}");
+                assert_eq!(out["unproved"]["marked"], json!(true), "{out}");
+                assert!(std::fs::read_to_string(out["path"].as_str().unwrap()).unwrap().contains("not certified: "));
+            }
+        });
     }
 
     #[test]

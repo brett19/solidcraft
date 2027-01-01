@@ -96,6 +96,13 @@ fn a_chamfer_into_a_chamfered_mouth_refused_by_0_70_0_builds_when_opened() {
 /// both at the feet of the point `r = tan(w / 2)` inside each. The straight lines between the feet
 /// make the chamfer's face; the volume under it and under the rest of the top is 4412.79341.
 ///
+/// Test change (behaviour decision 99): 1 is measured along each face in the plane square to the rim,
+/// and the bar's side bends there, which the lines above leave out. The rim is the ellipse with the half axes
+/// 8 / cos(25) and 8. The section between the top, the side and the line from 1 along the one to 1
+/// along the other, its area times 1 - the rim's bend times the distance of its centroid from the rim,
+/// integrates to 24.30484 round the rim. The bar without the chamfer has
+/// pi 8^2 20 / cos(25) = 4436.94587, so 4412.64103 are left.
+///
 /// The design opens as saved, the note says Bar came out differently, and Undo shows the new chamfer.
 #[test]
 fn a_chamfer_0_69_0_made_too_narrow_on_a_slanted_rim_gets_its_width() {
@@ -109,7 +116,10 @@ fn a_chamfer_0_69_0_made_too_narrow_on_a_slanted_rim_gets_its_width() {
     holds(&mut s, "kept as saved", &saved);
     run(&mut s, "edit.undo", json!({}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
-    holds(&mut s, "rebuilt", &[("Bar", 4412.79341025, 5)]);
+    let m = run(&mut s, "inspect.measure", json!({}));
+    let v = m["total"]["volume_mm3"].as_f64().unwrap();
+    assert!(m["body_count"] == 1 && m["bodies"][0]["closed"] == true && (v - 4412.64103).abs() < 1e-3, "rebuilt: {m}");
+    assert!(s.model.state().bodies[0].body.validity().is_empty(), "rebuilt");
 }
 
 /// A post of radius 4 along Z, cut off above the plane `z = 12 + slope y`, with a notch `x` in -2

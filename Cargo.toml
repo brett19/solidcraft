@@ -46,6 +46,8 @@ solidcraft-sketch = { path = "crates/sketch", default-features = false }
 # The kernel boundary, implemented with scx (crates/kernel).
 solidcraft-kernel = { path = "crates/kernel" }
 solidcraft-kernel-services = { path = "crates/kernel/services" }
+# Opens the bodies SolidCraft saved before scx (solidcore's records) as scx bodies; the kernel adapter's only
+solidcraft-solidcore-compat = { path = "crates/solidcore-compat" }
 # The kernel interface: the trait a kernel's adapter implements (docs/design/kernel-layer.md)
 solidcraft-kernel-api = { path = "crates/kernel-api" }
 # A kernel of its own built against the kernel interface alone (tests of the seam)
@@ -110,8 +112,8 @@ solidcraft-bookmarks = { path = "crates/bookmarks" }
 cad-values = { path = "solidcore/crates/cad-values" }
 # Main's `sin`, `cos` and `hypot`, to list sketch regions of one size in its order (decision 258).
 libm = "0.2.16"
-# scx prototype (branch scx-prototype): the scx kernel (brett19/scx), a sibling checkout at ../scx.
-# Not pinned: the prototype tracks scx main.
+# The scx kernel (tangency-labs/scx), a checkout beside this one at ../scx, at the commit the newest
+# prerelease names (docs/scx-prototype.md).
 scx-num = { path = "../scx/crates/scx-num" }
 scx-algo = { path = "../scx/crates/scx-algo" }
 scx-cadir = { path = "../scx/crates/scx-cadir" }
@@ -138,7 +140,6 @@ scx-weld = { path = "../scx/crates/scx-weld" }
 scx-brep = { path = "../scx/crates/scx-brep" }
 scx-boolean = { path = "../scx/crates/scx-boolean" }
 scx-step = { path = "../scx/crates/scx-step" }
-scx-import-sc = { path = "../scx/crates/scx-import-sc" }
 scx-curve = { path = "../scx/crates/scx-curve" }
 scx-surface = { path = "../scx/crates/scx-surface" }
 scx-nurbs-surface = { path = "../scx/crates/scx-nurbs-surface" }
@@ -157,6 +158,8 @@ scx-record = { path = "../scx/crates/scx-record" }
 scx-epoch = { path = "../scx/crates/scx-epoch" }
 scx-nurbs = { path = "../scx/crates/scx-nurbs" }
 scx-forms = { path = "../scx/crates/scx-forms" }
+scx-forms-clearance = { path = "../scx/crates/scx-forms-clearance" }
+scx-forms-model = { path = "../scx/crates/scx-forms-model" }
 scx-mesh = { path = "../scx/crates/scx-mesh" }
 # test tooling: a dev-dependency only (xtask/src/layers.rs)
 solidcraft-testkit = { path = "crates/testkit" }
@@ -498,13 +501,15 @@ opt-level = 3
 opt-level = 3
 [profile.web-release.package.scx-forms]
 opt-level = 3
+[profile.web-release.package.scx-forms-clearance]
+opt-level = 3
+[profile.web-release.package.scx-forms-model]
+opt-level = 3
 [profile.web-release.package.scx-frames]
 opt-level = 3
 [profile.web-release.package.scx-hlr]
 opt-level = 3
 [profile.web-release.package.scx-iges]
-opt-level = 3
-[profile.web-release.package.scx-import-sc]
 opt-level = 3
 [profile.web-release.package.scx-interchange]
 opt-level = 3
@@ -559,6 +564,9 @@ opt-level = 3
 [profile.web-release.package.scx-threads]
 opt-level = 3
 [profile.web-release.package.scx-weld]
+opt-level = 3
+# Opens old designs: as fast as when it was one of scx's crates.
+[profile.web-release.package.solidcraft-solidcore-compat]
 opt-level = 3
 [profile.web-release.package.solidcraft-kernel]
 opt-level = 3

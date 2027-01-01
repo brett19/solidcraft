@@ -331,13 +331,7 @@ pub(crate) fn taken(body: &Body, picked: &[(usize, bool)]) -> Result<Body> {
             return made_body(brep, &changes, &[body]);
         }
         let mut draft = brep.edit();
-        draft.turn_over(cx.doc, &turn).map_err(|e| match e {
-            // scx turns the faces of a sheet with one shell round both sides only (scx PF12274).
-            scx_brep::ReverseError::NotSheet { .. } => invalid(
-                "this surface is closed and belongs to a solid's skin, so its direction can't be turned yet. To thicken the other way, use a negative thickness",
-            ),
-            e => scx_err("turning faces over", format!("{e:?}")),
-        })?;
+        draft.turn_over(cx.doc, &turn).map_err(|e| scx_err("turning faces over", format!("{e:?}")))?;
         let (turned, more) = draft.finish(cx.doc).map_err(|e| scx_err("turning faces over", format!("{e:?}")))?;
         // Each face is the body's own (turned over or not), each edge the body's.
         let mut held = ScxBody::hold(turned);
@@ -444,7 +438,8 @@ pub(crate) fn edge_near(body: &Body, p: Vec3) -> Option<usize> {
     let edges = &held.ids().edges;
     let mut budget = crate::scx::budget();
     let stop = crate::scx::call_stop();
-    let near = scx_bodyq::closest_to_point(held.brep(), &[], edges, xp(p), &mut budget, &stop).ok()??;
+    let near = scx_bodyq::closest_to_point(held.brep(), &[], edges, xp(p), &mut budget, &stop);
+    let near = budget.answer(near)??;
     let Entity::Edge(e) = near.member else { return None };
     (near.distance.mm() <= body.size() * 0.05 + 1e-6).then(|| held.ids().edge_index(e)).flatten()
 }
@@ -461,7 +456,10 @@ pub(crate) fn rim_for_seam(body: &Body, e: usize, p: Vec3) -> usize {
     let Some(&picked) = all.get(e).filter(|id| seam(**id)) else { return e };
     let mut budget = crate::scx::budget();
     let stop = crate::scx::call_stop();
-    let mut nearest = |edges: &[EdgeId]| scx_bodyq::closest_to_point(brep, &[], edges, xp(p), &mut budget, &stop).ok().flatten();
+    let mut nearest = |edges: &[EdgeId]| {
+        let near = scx_bodyq::closest_to_point(brep, &[], edges, xp(p), &mut budget, &stop);
+        budget.answer(near).flatten()
+    };
     let Some(here) = nearest(&[picked]) else { return e };
     let others: Vec<EdgeId> = all.iter().copied().filter(|&id| !seam(id)).collect();
     // As near: within a billionth of the body's size.
@@ -1290,6 +1288,12 @@ pub struct SheetFacings {
 /// Which way each face of sheet body `was` faces in `now`, at a point inside it. Empty for a solid
 /// or a mesh, on either side.
 pub fn sheet_facings(was: &Body, now: &Body) -> SheetFacings {
+    sheet_facings_within(was, now, 0.0)
+}
+
+/// [`sheet_facings`] of two sheets known to be the same shape within `near` (mm): a face is looked for
+/// that far off too.
+pub fn sheet_facings_within(was: &Body, now: &Body, near: f64) -> SheetFacings {
     let mut out = SheetFacings::default();
     if !was.is_surface() || !now.is_surface() {
         return out;
@@ -1299,7 +1303,7 @@ pub fn sheet_facings(was: &Body, now: &Body) -> SheetFacings {
     // for within what is stated, but never further than this (mm).
     const LOOSE: f64 = 0.01;
     let stated = |b: &Body| (0..b.vertex_count()).filter_map(|v| b.vertex_tolerance(v)).fold(0.0, f64::max);
-    let loose = stated(was).max(stated(now)).min(LOOSE);
+    let loose = stated(was).max(stated(now)).max(near).min(LOOSE);
     // `Some(None)`: the same way.
     let compare = |face: usize| -> Option<Option<Vec3>> {
         let p = was.point_inside_face(face).ok()?;
@@ -1829,16 +1833,27 @@ fn faces_cut(body: &Body, faces: &[usize], tool: &crate::splitface::SplitTool, s
 /// history is over `bodies`.
 pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
     let _ = tol;
-    stitch_using(bodies, None)
+    stitch_using(bodies, None, false)
 }
 
 /// Sew for the explicit Sew command at its requested gap (main #30637): open edges and ends of
 /// different bodies within `tol` of each other are sewn, and nothing further apart
 /// (`scx_stitch::stitch_within`, the pin's stitch at a caller's tolerance; a `tol` that is not
-/// finite and above 0 sews at the resolution, as [`stitch`]). A gap wider than [`WIDEST_GAP`]
-/// is refused ([`within_widest_gap`]). The result's history is over `bodies`.
+/// finite and above 0 sews within [`stitch_reach`], as solidcore does). A gap wider than
+/// [`WIDEST_GAP`] is refused ([`within_widest_gap`]). The result's history is over `bodies`.
 pub fn stitch_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Result<Body> {
-    stitch_using(bodies, Some(tol))
+    stitch_using(bodies, Some(gap_asked(bodies, tol)), false)
+}
+
+/// The gap a Stitch asked for `tol` sews at: `tol` itself, or [`stitch_reach`] where none is asked for.
+fn gap_asked(bodies: &[&Body], tol: f64) -> f64 {
+    if tol.is_finite() && tol > 0.0 { tol } else { stitch_reach(bodies) }
+}
+
+/// How far apart (mm) two open edges may lie for a Stitch asked for no tolerance to sew them:
+/// solidcore's working tolerance for the largest of `bodies` (main's `stitch_reach`).
+fn stitch_reach(bodies: &[&Body]) -> f64 {
+    bodies.iter().map(|b| b.size()).fold(0.0, f64::max) * 1e-6 + 1e-6
 }
 
 /// [`stitch`] for sheets that are to face one way (main's #41608): a sheet that meets the others
@@ -1857,10 +1872,11 @@ pub fn stitch_sheets_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Resul
 /// surface (main's #34787): where its shells close it holds nothing, as [`as_surface`] makes a
 /// solid, so [`Body::is_surface`] says a surface and its volume is 0. A later stitch of it makes
 /// the solid. Its faces, edges and history are the stitch's. `one_way` asks for its sheets to face one
-/// way ([`stitch_sheets`]), which scx's stitch does whether asked or not.
+/// way ([`stitch_sheets`]), which scx's stitch does whether asked or not. Closed shells that run through
+/// each other, which are no solids, are kept as the sheets they are.
 pub fn stitch_as_surface(bodies: &[&Body], tol: f64, requested: bool, one_way: bool) -> Result<Body> {
     let _ = one_way;
-    holding_nothing(if requested { stitch_at_requested_tolerance(bodies, tol)? } else { stitch(bodies, tol)? }, bodies)
+    holding_nothing(stitch_using(bodies, requested.then(|| gap_asked(bodies, tol)), true)?, bodies)
 }
 
 /// [`stitch`], the result's faces numbered by the `rank` of the body each came from (one rank a
@@ -1891,16 +1907,23 @@ pub fn stitch_order(bodies: &[&Body], tol: f64) -> Result<Option<Vec<usize>>> {
     Ok(sewn.history().and_then(|h| h.faces.iter().map(body_of).collect()))
 }
 
-/// [`stitch`], or [`stitch_at_requested_tolerance`] within `gap`.
-fn stitch_using(bodies: &[&Body], gap: Option<f64>) -> Result<Body> {
+/// [`stitch`], or [`stitch_at_requested_tolerance`] within `gap`. With `crossing`, closed shells that run
+/// through each other are left as sheets, not refused.
+fn stitch_using(bodies: &[&Body], gap: Option<f64>, crossing: bool) -> Result<Body> {
     if bodies.is_empty() {
         return Err(invalid("nothing to stitch"));
     }
     let breps = bodies.iter().map(|b| b.require_brep("stitch").and_then(|()| b.scx())).collect::<Result<Vec<_>>>()?;
-    let s = with_cx(|cx| match gap {
-        Some(gap) => scx_stitch::stitch_within(&breps, scx_num::units::Length::from_mm(gap), scx_stitch::Want::Closed, cx),
-        None => scx_stitch::stitch(&breps, scx_stitch::Want::Closed, cx),
-    });
+    let sew = |want| {
+        with_cx(|cx| match gap {
+            Some(gap) => scx_stitch::stitch_within(&breps, scx_num::units::Length::from_mm(gap), want, cx),
+            None => scx_stitch::stitch(&breps, want, cx),
+        })
+    };
+    let mut s = sew(scx_stitch::Want::Closed);
+    if crossing && let Err(scx_stitch::StitchError::Refused(scx_stitch::StitchRefusal::NotSolid { why: scx_stitch::SolidFault::Crossing, .. })) = &s {
+        s = sew(scx_stitch::Want::Sheets);
+    }
     #[cfg(test)]
     {
         let labels: Vec<String> = (0..breps.len()).map(|i| format!("sheet{i}")).collect();
@@ -2434,7 +2457,7 @@ pub fn offset_faces_joined(body: &Body, picked: &[usize], distance: f64, toleran
     Err(crate::route::unported(
         Gap::JoinedSheetOffset,
         format!(
-            "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross, main #32959); set Corners to Apart to offset each face on its own",
+            "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross); set Corners to Apart to offset each face on its own",
             faces.join(", ")
         ),
     ))
@@ -2715,7 +2738,13 @@ fn revolved_sheet(
         } else {
             // The pin's turn axis k: the frame's y, against it for a negative sweep.
             let k = if sweep < 0.0 { y * -1.0 } else { y };
-            sides.extend(legacy_revolve_sides(plane, chain, base, (axis_origin, d), k, round));
+            let raw = legacy_revolve_sides(plane, chain, base, (axis_origin, d), k, round);
+            if matches!(turn, scx_make::Turn::Full) {
+                let along = sides_of(plane, chain, base, false, round);
+                sides.extend(one_side_by_majority(raw, along, |k| chain.get(k - base), d, sweep > 0.0));
+            } else {
+                sides.extend(raw);
+            }
         }
         let to_frame = |p: Vec2| {
             let w = plane.to_world(p) - o;
@@ -2745,6 +2774,41 @@ fn revolved_sheet(
     sheet_of(pieces, Some(sides.as_slice()))
 }
 
+/// Whether `s` is a line square to the axis direction `d`: turned about the axis, a flat ring.
+fn square_to(s: &Seg2, d: Vec2) -> bool {
+    let Seg2::Line { a, b } = *s else { return false };
+    let flat = |v: Vec2| xv(Vec3::new(v.x, v.y, 0.0));
+    flat(b - a).is_perpendicular_to(flat(d), 1e-9)
+}
+
+/// The sides of a legacy revolve's walls after a full turn (APP-163, decision 237). The pin faces
+/// such a sheet as one, the way most of its walls would face on their own; with as many either way,
+/// as the chain's first wall would. On its own a wall faces the side `raw` gives it, but a flat
+/// ring the other one than in a partial turn, and a free-form wall (one for each span) by the way
+/// its curve runs and turns. `along` is one side of the chain throughout; `d` the axis direction.
+///
+/// Measured on solidcore 0.70.0 and 0.76.0, not read: SMLib makes the choice.
+fn one_side_by_majority<'a>(raw: Vec<Side>, along: Vec<Side>, seg: impl Fn(usize) -> Option<&'a Seg2>, d: Vec2, forward: bool) -> Vec<Side> {
+    let vote = |segment: usize, side: Vec3| -> Option<bool> {
+        let s = seg(segment)?;
+        if !matches!(s, Seg2::Line { .. } | Seg2::Arc { .. }) {
+            return Some(!forward);
+        }
+        // None: a line on the axis, which leaves no wall.
+        let own = raw.iter().find(|r| r.0 == segment)?.2;
+        Some((xv(own).alignment(xv(side), std::f64::consts::FRAC_PI_3) == Alignment::Same) != square_to(s, d))
+    };
+    let votes: Vec<bool> = along.iter().filter_map(|&(segment, _, side)| vote(segment, side)).collect();
+    let Some(&first) = votes.first() else { return Vec::new() };
+    let with = votes.iter().filter(|v| **v).count();
+    let against = votes.len() - with;
+    let keep = if with == against { first } else { with > against };
+    if keep {
+        return along;
+    }
+    along.into_iter().map(|(segment, at, side)| (segment, at, side * -1.0)).collect()
+}
+
 /// The sides of the walls the pin's legacy revolve (designs saved before `faced`) gives, each
 /// along its surface's own normal there, whichever way the curve runs (sc-911 G29, scx PF4623;
 /// solidcore's raw SMLib revolve, kernel-solidcore `revolved_sheet` without `faced_by_curves`):
@@ -2771,7 +2835,7 @@ fn legacy_revolve_sides(
                     if len <= 0.0 || !len.is_finite() {
                         return None;
                     }
-                    if ((t.x * d.x + t.y * d.y) / len).abs() < 1e-9 {
+                    if square_to(s, d) {
                         k * -1.0
                     } else {
                         let w = m - axis_origin;
@@ -2993,13 +3057,13 @@ pub enum SpaceLoftSection {
 
 /// [`loft_sheet_with_rails`] for sections that include 3D sketch curves, all open.
 pub fn loft_sheet_space_with_rails(sections: &[SpaceLoftSection], rails: &[Vec<Vec3>], fit: crate::RailFit) -> Result<Body> {
-    lofted_sheet_space(sections, None, rails, fit, true)
+    lofted_sheet_space(sections, None, rails, fit, true, loft_shape::rules_of(false, false))
 }
 
 /// [`loft_sheet_space_with_rails`] where the pieces of one drawn curve are one curve for the loft.
 ///
 /// `homogeneous_spacing` asks for the sections' spacing of before #33625
-/// ([`crate::LoftShape::homogeneous_spacing`]); scx spaces them by points on them either way.
+/// ([`crate::LoftShape::homogeneous_spacing`]).
 ///
 /// `steady` as [`crate::LoftShape::steady_halves`].
 pub fn loft_sheet_space_with_rails_joined(
@@ -3010,15 +3074,14 @@ pub fn loft_sheet_space_with_rails_joined(
     homogeneous_spacing: bool,
     steady: bool,
 ) -> Result<Body> {
-    let _ = (homogeneous_spacing, steady);
-    lofted_sheet_space(sections, Some(joins), rails, fit, true)
+    lofted_sheet_space(sections, Some(joins), rails, fit, true, loft_shape::rules_of(homogeneous_spacing, steady))
 }
 
 /// [`loft_sheet_space_with_rails_joined`] as designs saved before it faced its faces built it:
 /// each wall as scx builds it.
 ///
 /// `homogeneous_spacing` asks for the sections' spacing of before #33625
-/// ([`crate::LoftShape::homogeneous_spacing`]); scx spaces them by points on them either way.
+/// ([`crate::LoftShape::homogeneous_spacing`]).
 ///
 /// `steady` as [`crate::LoftShape::steady_halves`].
 pub fn loft_sheet_space_with_rails_legacy_sides(
@@ -3029,8 +3092,7 @@ pub fn loft_sheet_space_with_rails_legacy_sides(
     homogeneous_spacing: bool,
     steady: bool,
 ) -> Result<Body> {
-    let _ = (homogeneous_spacing, steady);
-    lofted_sheet_space(sections, Some(joins), rails, fit, false)
+    lofted_sheet_space(sections, Some(joins), rails, fit, false, loft_shape::rules_of(homogeneous_spacing, steady))
 }
 
 /// The refusal of connectors in a loft through 3D sketch curves: scx pairs such sections by their
@@ -3121,9 +3183,8 @@ pub fn loft_sheet_space_connected(
     homogeneous_spacing: bool,
     steady: bool,
 ) -> Result<Body> {
-    let _ = (homogeneous_spacing, steady);
     if connectors.is_empty() {
-        return lofted_sheet_space(sections, Some(joins), &[], crate::RailFit::default(), faced);
+        return lofted_sheet_space(sections, Some(joins), &[], crate::RailFit::default(), faced, loft_shape::rules_of(homogeneous_spacing, steady));
     }
     check_space_connectors(sections, connectors)?;
     Err(space_connectors_unported())
@@ -3263,16 +3324,21 @@ fn section_bases(counts: impl IntoIterator<Item = usize>) -> Vec<usize> {
 /// A rail fit as scx's.
 fn rail_fit(fit: crate::RailFit) -> scx_make::RailFit {
     match fit {
-        // As the solid loft: one warp, square to the rails, for new and saved lofts (#36339).
+        // As the solid loft: the leaning warp is a rule beside the fit (`loft_shape::rules_along`).
         crate::RailFit::Scale | crate::RailFit::LeaningWarp => scx_make::RailFit::Scale,
         crate::RailFit::Stretch => scx_make::RailFit::Stretch,
     }
 }
 
-/// The loft's ends as scx takes them.
-fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
+/// The rules of the loft through `sections`, its ends' among them.
+fn loft_rules(shape: &LoftShape, sections: &[(Plane, Vec<Seg2>)]) -> scx_make::loft::LoftRules {
+    shape.rules_through(&sections.iter().map(|(_, c)| c.as_slice()).collect::<Vec<_>>())
+}
+
+/// The ends of the loft through `sections` as scx takes them.
+fn loft_how(shape: &LoftShape, sections: &[(Plane, Vec<Seg2>)]) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-    let mut how = loft_shape::loft_by(shape.angle_rule, shape.skin_rules).with_connectors(connectors);
+    let mut how = loft_shape::loft_by(shape.angle_rule, loft_rules(shape, sections)).with_connectors(connectors);
     if let Some([a, b]) = shape.ends(false)? {
         how = how.with_ends(a, b);
     } else if !shape.leaves_default() {
@@ -3305,6 +3371,8 @@ fn open_sheet(made: scx_make::Made<scx_make::loft::LoftSheet>, bases: &[usize], 
 /// without `faced_at_section`; `build::loft_reversed`: last first when the step from the first
 /// section's centre to the last's has a negative largest component; each section wound as the
 /// first). Sampled at the middle of each segment of that first section (sc-911 G29, scx PF4623).
+/// A closed section counts counter-clockwise about its plane's normal, whichever way it was drawn
+/// (APP-163, decision 237).
 fn legacy_loft_sides(sections: &[(Plane, Vec<Seg2>)], closed: bool) -> Option<Vec<Side>> {
     let centre = |(plane, segs): &(Plane, Vec<Seg2>)| {
         let n = segs.len().max(1) as f64;
@@ -3320,8 +3388,9 @@ fn legacy_loft_sides(sections: &[(Plane, Vec<Seg2>)], closed: bool) -> Option<Ve
     } else {
         (first, sections.get(1)?, 0)
     };
-    let across = centre(next) - centre(lead);
     let (plane, segs) = lead;
+    let backwards = closed && solidcraft_values::Loop2 { segs: segs.clone() }.signed_area() < 0.0;
+    let across = (centre(next) - centre(lead)) * if backwards { -1.0 } else { 1.0 };
     Some(
         segs.iter()
             .enumerate()
@@ -3394,18 +3463,22 @@ fn rails_space(
     sides: Option<&[Side]>,
     count: usize,
     open: Option<&[scx_make::loft::OpenSection]>,
+    rules: scx_make::loft::LoftRules,
 ) -> Result<Body> {
+    let rules = loft_shape::rules_along(rules, fit);
     crate::sweeps::check_rail_count(rails.len())?;
     let first = planes.first().and_then(Option::as_ref);
     let rails = rails.iter().map(|r| loft_shape::rail_curve(r, first)).collect::<Result<Vec<_>>>()?;
-    let made = with_cx(|cx| {
+    let given = with_cx(|cx| {
         let zone = cx.doc.resolution().zone().mm();
         let joined = match open {
             // Matched as the pin's app matches open sections (`open_sections` / `open_space_sections`:
             // runs paired, a section running against the one before it turned round).
-            Some(given) => {
-                scx_make::loft::open_space_curves(given, cx).map_err(|e| sheet_loft_error(e, count))?.into_iter().map(|c| c.curve).collect::<Vec<_>>()
-            }
+            Some(given) => scx_make::loft::open_space_curves_by(given, rules, cx)
+                .map_err(|e| sheet_loft_error(e, count))?
+                .into_iter()
+                .map(|c| c.curve)
+                .collect::<Vec<_>>(),
             None => curves
                 .iter()
                 .enumerate()
@@ -3445,11 +3518,13 @@ fn rails_space(
             };
             given.push(scx_make::loft::CurveSection { curve, plane });
         }
-        let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
-        let tolerance = crate::loft_shape::rail_tolerance(cx, size).map_err(|_| invalid("the loft's tolerance"))?;
-        scx_make::loft::loft_rails_space(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, cx)
-            .map_err(|e| sheet_loft_error(e, count))
+        Ok::<_, KernelError>(given)
     })?;
+    let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
+    let made = loft_shape::along_rails(size, |tolerance, cx| {
+        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
+    })
+    .map_err(|e| sheet_loft_error(e, count))?;
     crate::validation::loft_warnings(&made.warnings());
     let faces = match &made.faces.skin {
         scx_make::loft::SpaceSkin::Sheet(f) => vec![*f],
@@ -3473,7 +3548,7 @@ pub(crate) fn refuse_ring_in_one_plane(sections: &[(Plane, Vec<Seg2>)]) -> Resul
         && !rest.is_empty()
         && rest.iter().all(|(plane, _)| crate::planar::same_plane(first, plane))
     {
-        return Err(unported(Gap::Sweeps, "a surface loft between closed sections that lie in one plane (scx PF11209)").into());
+        return Err(unported(Gap::Sweeps, "a surface loft between closed sections that lie in one plane").into());
     }
     Ok(())
 }
@@ -3514,35 +3589,33 @@ fn lofted_sheet(
             if !rails.is_empty() {
                 let planes = sections.iter().map(|(p, _)| Some(*p)).collect::<Vec<_>>();
                 let open: Vec<scx_make::loft::OpenSection> = given.iter().cloned().map(scx_make::loft::OpenSection::Flat).collect();
-                return rails_space(&curves, &planes, rails, fit, &counts, sides.as_deref(), sections.len(), Some(&open));
+                return rails_space(&curves, &planes, rails, fit, &counts, sides.as_deref(), sections.len(), Some(&open), shape.rules());
             }
             // End angles: the sheet through the sections' curves as given (`loft_sheet`), its
             // ends left as the shape says.
             let leaves = shape.leaves(false)?;
             let patches: Vec<Vec<scx_make::PatchSide>> = curves.iter().map(|c| patch_sides(c)).collect();
-            let made = with_cx(|cx| loft_shape::sheet_by(&patches, SHEET_DEGREE, leaves, shape.angle_rule, cx))
+            let made = with_cx(|cx| loft_shape::sheet_by(&patches, SHEET_DEGREE, leaves, shape.angle_rule, shape.rules(), cx))
                 .map_err(|e| sheet_loft_error(e, sections.len()))?;
             return open_sheet(made, &bases, sides.as_deref());
         }
         let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-        let made = with_cx(|cx| scx_make::loft::loft_open(&given, &connectors, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
+        let made =
+            with_cx(|cx| scx_make::loft::loft_open_by(&given, &connectors, shape.rules(), cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return open_sheet(made, &bases, sides.as_deref());
     }
     if rails.is_empty() && shape.free_ends() {
         refuse_ring_in_one_plane(sections)?;
     }
-    let how = loft_how(shape)?;
+    let how = loft_how(shape, sections)?.with_rules(loft_shape::rules_along(loft_rules(shape, sections), fit));
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
-    let made = with_cx(|cx| {
-        if rails.is_empty() {
-            scx_make::loft::loft(&given, &how, cx)
-        } else {
-            let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
-            let tolerance = crate::loft_shape::rail_tolerance(cx, size)?;
-            scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx)
-        }
-    })
+    let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
+    let made = if rails.is_empty() {
+        with_cx(|cx| scx_make::loft::loft(&given, &how, cx))
+    } else {
+        loft_shape::along_rails(size, |tolerance, cx| scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx))
+    }
     .map_err(|e| {
         let given: Vec<(&Plane, &[Seg2])> = sections.iter().map(|(p, segs)| (p, segs.as_slice())).collect();
         loft_shape::rail_off_section(&e, &given, drawn, false).unwrap_or_else(|| sheet_loft_error(e, sections.len()))
@@ -3569,7 +3642,7 @@ pub(crate) fn loft_closed_sheet(sections: &[(Plane, Vec<Seg2>)], joins: &[Vec<bo
         let pairs = loft_shown(sections, &[], &[], &shape, false)?;
         shape.connectors.extend(pairs.into_iter().min_by(|a, b| long(a).total_cmp(&long(b))).map(|pair| pair.points));
     }
-    let how = loft_how(&shape)?;
+    let how = loft_how(&shape, sections)?;
     let made = with_cx(|cx| scx_make::loft::loft_uncapped(&given, &how, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
     let counts: Vec<usize> = sections.iter().map(|(_, c)| c.len()).collect();
     let sides = sections.first().map(|(plane, segs)| first_section_sides(plane, segs, true));
@@ -3622,9 +3695,8 @@ pub fn loft_section_spans_plane(chain: &[Seg2]) -> bool {
 /// Both ends `g0`, an end past `g3`, a crown outside −0.9 to 3, and what scx refuses.
 ///
 /// `homogeneous_spacing` asks for the sections' spacing of before #33625
-/// ([`crate::LoftShape::homogeneous_spacing`]); scx spaces them by points on them either way.
-/// `control_point_ends` as [`crate::LoftShape::control_point_ends`]: scx has one way for an end to
-/// leave either way.
+/// ([`crate::LoftShape::homogeneous_spacing`]).
+/// `control_point_ends` as [`crate::LoftShape::control_point_ends`].
 ///
 /// `steady` as [`crate::LoftShape::steady_halves`].
 pub fn loft_sheet_square_ends(
@@ -3637,7 +3709,6 @@ pub fn loft_sheet_square_ends(
     control_point_ends: bool,
     steady: bool,
 ) -> Result<Body> {
-    let _ = (homogeneous_spacing, control_point_ends, steady);
     use scx_make::loft::LoftEnd;
     if continuity == [crate::Continuity::G0; 2] {
         return Err(invalid("a surface loft with square ends needs an end above g0"));
@@ -3652,6 +3723,9 @@ pub fn loft_sheet_square_ends(
             *end = LoftEnd::Square { weight: 1.0 + c, order: g.order() };
         }
     }
+    let square = continuity.map(|g| g != crate::Continuity::G0);
+    let own = loft_shape::own_end_speeds(control_point_ends, square, &sections.iter().map(|(_, c)| c.as_slice()).collect::<Vec<_>>());
+    let rules = loft_shape::rules_of(homogeneous_spacing, steady).with_own_end_speeds(own);
     let all_closed = sheet_sections_closed(sections)?;
     let sides = match sections.first() {
         Some((plane, segs)) if faced => Some(first_section_sides(plane, segs, all_closed)),
@@ -3662,14 +3736,14 @@ pub fn loft_sheet_square_ends(
     if all_closed {
         let given = scx_sections(sections, Some(joins).filter(|j| !j.is_empty()), true)?;
         let [a, b] = ends;
-        // Square ends ask no angle for the rule to hold, and scx's spacing rules are for free ends.
-        let how = loft_shape::loft_by(crate::LoftAngleRule::AlongEnd, crate::LoftSkinRules::default()).with_ends(a, b);
+        // Square ends ask no angle for the rule to hold, and scx's newer spacing rules are for free ends.
+        let how = loft_shape::loft_by(crate::LoftAngleRule::AlongEnd, rules).with_ends(a, b);
         let made = with_cx(|cx| scx_make::loft::loft(&given, &how, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return capless_sheet(made, &bases, &counts, sides.as_deref());
     }
     let curves = sections.iter().map(|(p, c)| chain_curves(p, c)).collect::<Result<Vec<_>>>()?;
     let patches: Vec<Vec<scx_make::PatchSide>> = curves.iter().map(|c| patch_sides(c)).collect();
-    let made = with_cx(|cx| scx_make::loft::loft_sheet_with_ends(&patches, ends, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
+    let made = with_cx(|cx| scx_make::loft::loft_sheet_with_ends_by(&patches, ends, rules, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
     open_sheet(made, &bases, sides.as_deref())
 }
 
@@ -3755,6 +3829,7 @@ fn lofted_sheet_space(
     rails: &[Vec<Vec3>],
     fit: crate::RailFit,
     face: bool,
+    rules: scx_make::loft::LoftRules,
 ) -> Result<Body> {
     if sections.len() < 2 || sections.len() > 50 {
         return Err(invalid("a loft needs 2…50 sections"));
@@ -3797,10 +3872,10 @@ fn lofted_sheet_space(
             }
         };
         let open = if sections.iter().any(closed) { None } else { Some(open_space_sections(sections, joins.filter(|j| !j.is_empty()))?.0) };
-        return rails_space(&curves, &planes, rails, fit, &counts, sides.as_deref(), sections.len(), open.as_deref());
+        return rails_space(&curves, &planes, rails, fit, &counts, sides.as_deref(), sections.len(), open.as_deref(), rules);
     }
     let (given, counts) = open_space_sections(sections, joins.filter(|j| !j.is_empty()))?;
-    let made = with_cx(|cx| scx_make::loft::loft_open_space(&given, cx)).map_err(|e| space_loft_error(e, sections.len()))?;
+    let made = with_cx(|cx| scx_make::loft::loft_open_space_by(&given, rules, cx)).map_err(|e| space_loft_error(e, sections.len()))?;
     let sides = space_loft_sides(sections, face)?;
     open_sheet(made, &section_bases(counts), sides.as_deref())
 }
@@ -3893,12 +3968,12 @@ pub(crate) fn loft_sheet_end_frames(
     if !all_closed {
         // The sheet end angles build: through the curves as given.
         let patches = sections.iter().map(|(p, c)| Ok(patch_sides(&chain_curves(p, c)?))).collect::<Result<Vec<_>>>()?;
-        let frames = with_cx(|cx| scx_make::loft::loft_sheet_end_frames(&patches, SHEET_DEGREE, [middle; 2], cx))
+        let frames = with_cx(|cx| scx_make::loft::loft_sheet_end_frames_by(&patches, SHEET_DEGREE, [middle; 2], shape.rules(), cx))
             .map_err(|e| sheet_loft_error(e, sections.len()))?;
         return Ok(frames.map(crate::LoftEndFrame::of));
     }
     let given = scx_sections(sections, Some(joins).filter(|j| !j.is_empty()), true)?;
-    let how = loft_how(shape)?;
+    let how = loft_how(shape, sections)?;
     let frames = with_cx(|cx| scx_make::loft::loft_end_frames(&given, &how, [middle; 2], cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
     Ok(frames.map(crate::LoftEndFrame::of))
 }
@@ -3921,11 +3996,12 @@ pub(crate) fn loft_shown(
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
     if closed {
         let rails = rails.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
-        let how = loft_shape::loft_by(shape.angle_rule, shape.skin_rules).with_connectors(connectors);
+        let how = loft_shape::loft_by(shape.angle_rule, shape.rules()).with_connectors(connectors);
         let list = with_cx(|cx| scx_make::loft::loft_connectors(&given, &how, &rails, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return Ok(loft_shape::shown(list, false));
     }
-    let list = with_cx(|cx| scx_make::loft::open_connectors(&given, &connectors, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
+    let list =
+        with_cx(|cx| scx_make::loft::open_connectors_by(&given, &connectors, shape.rules(), cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
     let last = sections.first().map_or(0, |(_, c)| c.len().saturating_sub(1));
     let at_end = |c: &scx_make::loft::Connector| {
         c.points.first().is_some_and(|p| (p.segment == 0 && p.fraction <= 1e-9) || (p.segment == last && p.fraction >= 1.0 - 1e-9))
@@ -4758,15 +4834,13 @@ mod tests {
 
     /// scx PF11450 (D196, behaviour decision 249): the faces of a 10 mm cube, holding nothing, grow by 1 to
     /// their outside, 12^3 - 10^3; a step from before
-    /// goes the way they look: outward here. Half each way is the same. Turning such faces over is refused in
-    /// plain words until scx allows it.
+    /// goes the way they look: outward here. Half each way is the same.
+    ///
+    /// Test change (behaviour decision 249, scx D207): this asserted that such faces can't be turned over, which
+    /// scx allows since 0.8.0. Turned, they still grow to their outside, and a step from before goes inward.
     #[test]
     fn a_closed_sheet_that_records_its_inside_grows_outward() {
         let cube = as_surface(&box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap()).unwrap();
-        for picks in [&[][..], &[Vec3::new(5.0, 5.0, 10.0)]] {
-            let e = reverse_faces(&cube, picks).unwrap_err().to_string();
-            assert!(e.contains("use a negative thickness") && !e.contains("NotSheet"), "{e}");
-        }
         let grown = |b: &Body, t: f64, symmetric: bool, side: ThickenSide| measure(&thicken_to(b, t, symmetric, side).unwrap()).unwrap().volume;
         let (out, inward) = (1728.0 - 1000.0, 1000.0 - 512.0);
         for side in [ThickenSide::Outside, ThickenSide::AsFacesLook] {
@@ -4776,6 +4850,17 @@ mod tests {
             }
             let v = grown(&cube, 2.0, true, side);
             assert!((v - (1728.0 - 512.0)).abs() < 1e-6, "{side:?}, each way: {v}");
+        }
+        let turned = reverse_faces(&cube, &[]).unwrap();
+        assert!(turned.is_surface() && turned.face_count() == 6 && closed_sheet_records_its_inside(&turned).unwrap());
+        for (side, t, want) in [
+            (ThickenSide::Outside, 1.0, out),
+            (ThickenSide::Outside, -1.0, inward),
+            (ThickenSide::AsFacesLook, 1.0, inward),
+            (ThickenSide::AsFacesLook, -1.0, out),
+        ] {
+            let v = grown(&turned, t, false, side);
+            assert!((v - want).abs() < 1e-6, "turned, {side:?}, {t}: {v} not {want}");
         }
     }
 
@@ -5734,6 +5819,78 @@ mod tests {
         }
     }
 
+    /// A legacy revolve's full turn faces one way throughout: the way most of its walls would face
+    /// on their own, and in a tie the chain's first (APP-163, decision 237: solidcore's sides).
+    /// Which side it is shows in the volume thickened by 1, worked out by hand.
+    #[test]
+    fn a_legacy_revolve_turned_whole_faces_one_way() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
+        let sheet =
+            |segs: Vec<Seg2>, sweep: f64| revolve_sheet_legacy_sides(&Plane::XY, &[segs], Vec2::ZERO, Vec2::new(0.0, 1.0), 0.0, sweep).unwrap();
+        // A flat ring on its own, whichever way it is drawn: a full turn faces it against the way
+        // a partial one does.
+        for (sweep, up) in [(TAU, -1.0), (-TAU, 1.0), (FRAC_PI_2, 1.0), (-FRAC_PI_2, -1.0)] {
+            for ring in [line((5.0, 3.0), (15.0, 3.0)), line((15.0, 3.0), (5.0, 3.0))] {
+                let n = normals_through(&sheet(vec![ring], sweep), Vec3::new(10.0, 3.0, 0.0));
+                assert_eq!(n.len(), 1, "sweep {sweep}: {n:?}");
+                assert!((n[0].y - up).abs() < 1e-9, "sweep {sweep}: {n:?}");
+            }
+        }
+        let thick = |segs: Vec<Seg2>, sweep: f64, t: f64| {
+            let body = thicken(&sheet(segs, sweep), t, false).unwrap();
+            measure(&body).unwrap().volume
+        };
+        let near = |got: f64, want: f64, what: &str| assert!((got - want).abs() < 1e-6 * want, "{what}: {got}, by hand {want}");
+        // The ring 5 to 15 at height 3 and the tube from its rim up to 9: one wall each, so the
+        // first of the chain decides. Outside is under the ring and round the tube.
+        let outside = PI * (15.0 * 15.0 - 5.0 * 5.0) + PI * (16.0 * 16.0 - 15.0 * 15.0) * 7.0;
+        let inside = PI * (14.0 * 14.0 - 5.0 * 5.0) + PI * (15.0 * 15.0 - 14.0 * 14.0) * 6.0;
+        let ring_first = || vec![line((5.0, 3.0), (15.0, 3.0)), line((15.0, 3.0), (15.0, 9.0))];
+        let tube_first = || vec![line((15.0, 9.0), (15.0, 3.0)), line((15.0, 3.0), (5.0, 3.0))];
+        near(thick(ring_first(), TAU, 1.0), outside, "ring first");
+        near(thick(ring_first(), TAU, -1.0), inside, "ring first, the other way");
+        near(thick(ring_first(), -TAU, 1.0), inside, "ring first, turned back");
+        near(thick(ring_first(), -TAU, -1.0), outside, "ring first, turned back, the other way");
+        near(thick(tube_first(), TAU, 1.0), outside, "tube first");
+        near(thick(tube_first(), -TAU, 1.0), outside, "tube first, turned back");
+        // Walls count, not their area: two low tubes, 3 and 30 round, outvote the wide ring between.
+        let low = || vec![line((3.0, 0.0), (3.0, 4.0)), line((3.0, 4.0), (30.0, 4.0)), line((30.0, 4.0), (30.0, 8.0))];
+        let want = PI * (4.0 * 4.0 - 3.0 * 3.0) * 3.0 + PI * (31.0 * 31.0 - 3.0 * 3.0) + PI * (31.0 * 31.0 - 30.0 * 30.0) * 4.0;
+        near(thick(low(), TAU, 1.0), want, "two tubes and a ring");
+        near(thick(low(), -TAU, 1.0), want, "two tubes and a ring, turned back");
+    }
+
+    /// Free-form walls in the vote of a legacy revolve's full turn (APP-163): one each, by the way
+    /// the curve runs and turns.
+    #[test]
+    fn a_legacy_revolve_counts_its_free_form_walls() {
+        use std::f64::consts::TAU;
+        let p = |x: f64, y: f64| Vec2::new(x, y);
+        let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
+        let bow = Seg2::Cubic { p0: p(9.0, 0.0), p1: p(11.0, 3.0), p2: p(8.0, 6.0), p3: p(12.0, 9.0) };
+        let up = |segs: Vec<Seg2>, sweep: f64| {
+            let sheet = revolve_sheet_legacy_sides(&Plane::XY, &[segs], Vec2::ZERO, Vec2::new(0.0, 1.0), 0.0, sweep).unwrap();
+            let n = normals_through(&sheet, Vec3::new(6.0, 0.0, 0.0));
+            assert_eq!(n.len(), 1, "{n:?}");
+            n[0].y
+        };
+        let ring = line(p(4.0, 0.0), p(9.0, 0.0));
+        // Spline and ring: a tie, the ring first. With a tube on top both others outvote the
+        // spline, or it and the ring the tube, as it is turned.
+        let tube = line(p(12.0, 9.0), p(12.0, 14.0));
+        assert!((up(vec![ring, bow], TAU) + 1.0).abs() < 1e-9);
+        assert!((up(vec![ring, bow], -TAU) - 1.0).abs() < 1e-9);
+        assert!((up(vec![ring, bow, tube], TAU) + 1.0).abs() < 1e-9);
+        assert!((up(vec![ring, bow, tube], -TAU) + 1.0).abs() < 1e-9);
+        // Drawn the other way the spline faces the other way too: with the ring, not against it,
+        // and so also against a tube under it.
+        let post = line(p(4.0, 0.0), p(4.0, -5.0));
+        let back = Seg2::Cubic { p0: p(12.0, 9.0), p1: p(8.0, 6.0), p2: p(11.0, 3.0), p3: p(9.0, 0.0) };
+        assert!((up(vec![back, line(p(9.0, 0.0), p(4.0, 0.0))], TAU) + 1.0).abs() < 1e-9);
+        assert!((up(vec![back, line(p(9.0, 0.0), p(4.0, 0.0)), post], -TAU) - 1.0).abs() < 1e-9);
+    }
+
     /// A quarter turn of a square profile, its faces facing out of it, trimmed and split by the
     /// plane through the axis halfway round: each wall left keeps facing out (#13640, #19447).
     /// Some of its faces are turned over in the record (`forward: false`), which the kernel
@@ -5815,6 +5972,35 @@ mod tests {
             let strip = loft_sheet(&[(at(0.0), vec![first]), (at(5.0), vec![line(0.0, 10.0)])]).unwrap();
             let n = normal(&strip, Vec3::new(5.0, 0.0, 2.5));
             assert!((n.y - side).abs() < 1e-9, "{first:?}: {n:?}");
+        }
+    }
+
+    /// A legacy loft between closed outlines takes each counter-clockwise about its plane's
+    /// normal, whichever way it was drawn (APP-163, decision 237): with the normal along the way
+    /// the loft runs it faces in, against it out. Rectangles 20 x 10 and 12 x 6, 20 apart, on z.
+    #[test]
+    fn a_legacy_loft_of_closed_outlines_faces_by_their_plane_and_not_by_how_they_were_drawn() {
+        use solidcraft_values::Loop2;
+        let up = |z: f64| Plane::XY.offset(z);
+        // The same planes with x and y changed over, so that their normal is -z.
+        let down = |z: f64| Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::Y, y: Vec3::X };
+        for (turned, side) in [(false, 1.0), (true, -1.0)] {
+            for (clockwise, height) in [(false, 20.0), (true, 20.0), (false, -20.0), (true, -20.0)] {
+                let rect = |a: f64, z: f64| {
+                    let (w, h) = if turned { (a / 2.0, a) } else { (a, a / 2.0) };
+                    let mut corners = [(-w, -h), (w, -h), (w, h), (-w, h)].map(|(x, y)| Vec2::new(x, y));
+                    if clockwise {
+                        corners.reverse();
+                    }
+                    (if turned { down(z) } else { up(z) }, Loop2::polygon(&corners).segs)
+                };
+                let sheet = loft_sheet_with_rails_legacy_sides(&[rect(10.0, 0.0), rect(6.0, height)], &[], &[], crate::RailFit::Scale).unwrap();
+                // Halfway up, the wall on the y = -4 side; inwards is +y there.
+                let through = normals_through(&sheet, Vec3::new(0.0, -4.0, height / 2.0));
+                assert_eq!(through.len(), 1, "one wall there: {through:?}");
+                let n = through[0];
+                assert!(n.y * side > 0.99, "turned {turned}, clockwise {clockwise}, to {height}: {n:?}");
+            }
         }
     }
 
@@ -5988,6 +6174,32 @@ mod requested_tolerance_tests {
                     if joins { [6, 12, 8] } else { [6, 16, 12] },
                     "gap {gap}, tolerance {tolerance}"
                 );
+            }
+        }
+    }
+
+    /// Asked for no tolerance, a Stitch closes what solidcore closes: gaps up to a millionth of the
+    /// largest body's size and 1e-6 mm more. A box 400 x 300 x 1200 is 1300 across, so its lid,
+    /// lifted by 0.0003 or 0.0012 mm, is sewn into a solid that reaches up to the lid, and one
+    /// lifted by 0.0014 mm stays open, until a tolerance spans the gap.
+    #[test]
+    fn a_lid_lifted_less_than_the_stitch_s_reach_closes_without_a_tolerance() {
+        let (x, y, z) = (400.0, 300.0, 1200.0);
+        let cube = box_solid(Vec3::ZERO, Vec3::new(x, y, z)).unwrap();
+        let wall = [(0.5, 0.5, 0.0), (0.5, 0.0, 0.5), (0.5, 1.0, 0.5), (0.0, 0.5, 0.5), (1.0, 0.5, 0.5)];
+        let wall = copy_faces(&cube, &wall.map(|(a, b, c)| Vec3::new(a * x, b * y, c * z))).unwrap();
+        let level = copy_faces(&cube, &[Vec3::new(0.5 * x, 0.5 * y, z)]).unwrap();
+        for (gap, tolerance, closes) in [(0.0003, 0.0, true), (0.0012, 0.0, true), (0.0014, 0.0, false), (0.0014, 0.002, true)] {
+            let lid = crate::transform(&level, Vec3::new(0.0, 0.0, gap), Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), 0.0).unwrap();
+            let sewn = stitch_at_requested_tolerance(&[&wall, &lid], tolerance).unwrap();
+            assert_eq!(!sewn.is_surface(), closes, "gap {gap}, tolerance {tolerance}");
+            // Kept a surface, it is sewn at the same gap: the box's 12 edges, or the lid's 4 beside the walls' 12.
+            let sheet = stitch_as_surface(&[&wall, &lid], tolerance, true, false).unwrap();
+            assert!(sheet.is_surface(), "gap {gap}, tolerance {tolerance}");
+            assert_eq!(sheet.edge_count(), if closes { 12 } else { 16 }, "gap {gap}, tolerance {tolerance}");
+            if closes {
+                let volume = measure(&sewn).unwrap().volume;
+                assert!((volume - x * y * (z + gap)).abs() <= x * y * gap, "gap {gap}: {volume}");
             }
         }
     }

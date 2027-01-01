@@ -1042,6 +1042,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             end_extension: _,
             k_factor: _,
             bend_allowance: _,
+            open_picks: _,
             profile,
         } => {
             // A flange from a profile sketch (#3516) is reused only with its own sketch.
@@ -1344,6 +1345,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         weld_touches: _,
         // Read by an open alone, never an input.
         midsurface_facing_unsaid: _,
+        first_sides_unsaid: _,
         // Said beside a feature's result, never an input.
         regions_to_check: _,
         // Read from the evaluation, never an input.
@@ -1437,6 +1439,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         markup_images: _,
         // Bytes of saved shapes this version can't read: nothing is built from them.
         unread_bodies: _,
+        newer_model: _,
         // Display only: where a plugin's canvas is drawn shapes nothing.
         plugin_screens: _,
         // Container provenance is informational and cannot affect geometry.
@@ -1499,6 +1502,37 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         && *point_clouds == b.point_clouds
 }
 
+/// Whether `now` builds the bodies `then` built, for a model saved with `then`
+/// ([`Document::newer_model_stands`]): every input of [`same_geometry_inputs`] but those that only
+/// name, describe or show the design, and the placements, which it leaves out.
+pub(crate) fn same_built_shapes(now: &Document, then: &Document) -> bool {
+    let mut like = now.clone();
+    like.render = then.render.clone();
+    like.format.clone_from(&then.format);
+    like.format_pending.clone_from(&then.format_pending);
+    like.name.clone_from(&then.name);
+    like.certify_geometry = then.certify_geometry;
+    like.metadata = then.metadata.clone();
+    // Where a linked file is (a save elsewhere writes it anew); its bodies are in its feature.
+    like.links.clone_from(&then.links);
+    like.favorites.clone_from(&then.favorites);
+    like.param_comments.clone_from(&then.param_comments);
+    like.materials.clone_from(&then.materials);
+    like.user_materials.clone_from(&then.user_materials);
+    like.print_faces.clone_from(&then.print_faces);
+    like.appearances = then.appearances.clone();
+    like.identification = then.identification.clone();
+    like.browser_groups.clone_from(&then.browser_groups);
+    like.browser_order.clone_from(&then.browser_order);
+    like.timeline_groups.clone_from(&then.timeline_groups);
+    like.named_views.clone_from(&then.named_views);
+    like.home_view = then.home_view.clone();
+    like.saved_sections.clone_from(&then.saved_sections);
+    like.visibility = then.visibility.clone();
+    like.hidden_sketch_copies = then.hidden_sketch_copies.clone();
+    same_geometry_inputs(&like, then) && now.occurrences == then.occurrences && now.assembly == then.assembly && now.cable_routes == then.cable_routes
+}
+
 /// Compare component fields that geometry evaluation can read; display and metadata fields
 /// (`history_hidden`, `identification_color`, `metadata`, etc.) never affect geometry (#22662).
 fn same_eval_component(a: &crate::Component, b: &crate::Component) -> bool {
@@ -1558,11 +1592,14 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         plate_face_history,
         network_face_history,
         sheet_walls,
+        first_sides,
         closed_surface_models,
         main_shapes_only,
         construction_left_out,
+        complex_unit_factors,
         pattern_names_in_order,
         pattern_names_by_place,
+        copy_places,
         inactive_pattern_pieces: _, // Only used to settle names after rebuilding.
         made_component,
         link_faces,
@@ -1609,11 +1646,14 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *plate_face_history == b.plate_face_history
         && *network_face_history == b.network_face_history
         && *sheet_walls == b.sheet_walls
+        && *first_sides == b.first_sides
         && *closed_surface_models == b.closed_surface_models
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
+        && *complex_unit_factors == b.complex_unit_factors
         && *pattern_names_in_order == b.pattern_names_in_order
         && *pattern_names_by_place == b.pattern_names_by_place
+        && *copy_places == b.copy_places
         && *made_component == b.made_component
         && *link_faces == b.link_faces
         && *link_threads == b.link_threads

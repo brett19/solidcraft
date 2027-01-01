@@ -325,7 +325,7 @@ pub fn step_export_bodies_with_curves(
 }
 
 /// The file's text, its `not certified` lines kept for the export to report
-/// ([`crate::take_export_provenance`]): a sampled or deferred body is written as built and says
+/// ([`crate::with_export_provenance`]): a sampled or deferred body is written as built and says
 /// so in the file (scx's `Provenance`).
 fn written_text(written: sw::Written) -> String {
     for (part, omitted) in &written.omitted {

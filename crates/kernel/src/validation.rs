@@ -424,6 +424,17 @@ pub enum FeatureNote {
         /// open stays closed, which the body returned as it was makes true.
         unnumbered: bool,
     },
+    /// The wall behind a face asked open that a shell left closed may be thinner than asked
+    /// (behaviour decision 149, scx PF11994 `ThinBehindPick`).
+    ShellWallThin {
+        /// The face, by its index (from 0; the words count from 1) in the shelled body's face
+        /// order. `None`: it has no number there.
+        face: Option<usize>,
+        /// How thick the wall is at least, millimetres (`None`: not known).
+        at_least: Option<f64>,
+        /// The wall asked for, millimetres.
+        wall: f64,
+    },
     /// What a mutual trim kept of a surface hangs on the side a piece leaves a cut on, which was
     /// read at places along the cut and not proved (behaviour decision 110).
     TrimSideUnproved {
@@ -491,6 +502,12 @@ pub enum FeatureNote {
         /// Where that was, on the section.
         at: solidcraft_values::Vec3,
     },
+    /// A loft that could not be built as near its guide rails as asked for, and was built farther
+    /// from them (behaviour decision 296).
+    LoftOffRails {
+        /// How far from its rails it was proved to stay within, millimetres.
+        by: f64,
+    },
 }
 
 /// What ends where the walls meet ([`FeatureNote::EndedShort`]).
@@ -512,14 +529,17 @@ impl FeatureNote {
     #[must_use]
     pub fn faces(&self) -> Vec<usize> {
         match self {
-            Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } => face.iter().copied().collect(),
+            Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } | Self::ShellWallThin { face, .. } => {
+                face.iter().copied().collect()
+            }
             Self::ShellWallsMeet { openings, .. } | Self::ShellCavityGone { openings, .. } => openings.clone(),
             Self::DraftEndedShort { face, .. } | Self::FaceUsedUp { face, .. } => vec![*face],
             Self::CheckFound { .. }
             | Self::CheckUndecided { .. }
             | Self::TrimSideUnproved { .. }
             | Self::EndedShort { .. }
-            | Self::LoftAngleOff { .. } => Vec::new(),
+            | Self::LoftAngleOff { .. }
+            | Self::LoftOffRails { .. } => Vec::new(),
         }
     }
 
@@ -544,6 +564,10 @@ impl FeatureNote {
                 1 => "diagnostic.shell_cavity_gone_open",
                 _ => "diagnostic.shell_cavity_gone_open_many",
             },
+            Self::ShellWallThin { face: Some(_), at_least: Some(_), .. } => "diagnostic.shell_wall_thin",
+            Self::ShellWallThin { face: Some(_), .. } => "diagnostic.shell_wall_thin_unread",
+            Self::ShellWallThin { at_least: Some(_), .. } => "diagnostic.shell_wall_thin_unnumbered",
+            Self::ShellWallThin { .. } => "diagnostic.shell_wall_thin_unnumbered_unread",
             Self::TrimSideUnproved { necks, .. } if !necks.is_empty() => "diagnostic.trim_neck_lost",
             Self::TrimSideUnproved { .. } => "diagnostic.trim_side_unproved",
             Self::EndedShort { what: EndedWhat::Through, .. } => "diagnostic.ended_short_through",
@@ -559,6 +583,7 @@ impl FeatureNote {
             Self::OffsetUsedUp { .. } => "diagnostic.offset_faces_used_up",
             Self::LoftAngleOff { last: false, .. } => "diagnostic.loft_angle_off_first",
             Self::LoftAngleOff { last: true, .. } => "diagnostic.loft_angle_off_last",
+            Self::LoftOffRails { .. } => "diagnostic.loft_off_rails",
         }
     }
 
@@ -589,6 +614,13 @@ impl FeatureNote {
                     let shown = openings.iter().map(|&i| solidcraft_values::numbering::shown(i).to_string());
                     out.push(("faces", shown.collect::<Vec<_>>().join(", ")));
                 }
+                out
+            }
+            // Rounded down, as the words say "at least".
+            Self::ShellWallThin { face, at_least, wall } => {
+                let mut out = vec![("wall", crate::blend::trimmed_mm(*wall))];
+                out.extend(face.map(|f| ("face", solidcraft_values::numbering::shown(f).to_string())));
+                out.extend(at_least.map(|t| ("least", crate::blend::trimmed_mm((t * 1e6).floor() / 1e6))));
                 out
             }
             Self::TrimSideUnproved { body, near, necks } => {
@@ -628,6 +660,8 @@ impl FeatureNote {
                 let tenths = (by * (180.0 / std::f64::consts::PI) * 10.0).ceil().max(1.0);
                 vec![("angle", format!("{:.1}", tenths / 10.0))]
             }
+            // Rounded up, as the words say "within".
+            Self::LoftOffRails { by } => vec![("within", crate::blend::trimmed_mm((by * 1e3).ceil() / 1e3))],
         }
     }
 
@@ -705,6 +739,29 @@ impl FeatureNote {
             "diagnostic.offset_used_up_unnumbered" => format!("The move used up a face: nothing of it is left, near {}", arg("place")),
             "diagnostic.loft_angle_off_first" => format!("The angle at the first section is approximate: up to {}° off", arg("angle")),
             "diagnostic.loft_angle_off_last" => format!("The angle at the last section is approximate: up to {}° off", arg("angle")),
+            "diagnostic.loft_off_rails" => {
+                format!("The loft could not follow its guide rails closely everywhere: it stays within {} mm of them", arg("within"))
+            }
+            "diagnostic.shell_wall_thin" => format!(
+                "The wall behind face {}, which stays closed, may be thinner than the {} mm asked: it is at least {} mm",
+                arg("face"),
+                arg("wall"),
+                arg("least")
+            ),
+            "diagnostic.shell_wall_thin_unread" => format!(
+                "The wall behind face {}, which stays closed, may be thinner than the {} mm asked, and how thin could not be told: check it there",
+                arg("face"),
+                arg("wall")
+            ),
+            "diagnostic.shell_wall_thin_unnumbered" => format!(
+                "The wall behind a face asked open that stays closed may be thinner than the {} mm asked: it is at least {} mm",
+                arg("wall"),
+                arg("least")
+            ),
+            "diagnostic.shell_wall_thin_unnumbered_unread" => format!(
+                "The wall behind a face asked open that stays closed may be thinner than the {} mm asked, and how thin could not be told: check it",
+                arg("wall")
+            ),
             "diagnostic.shell_walls_meet" => {
                 format!("Walls of {} mm meet: the shell leaves no cavity, so the body stays solid", arg("wall"))
             }
@@ -912,23 +969,42 @@ pub fn renote(notes: FeatureNotes) {
 }
 
 thread_local! {
-    /// The `not certified` lines of the files the writers on this thread wrote
-    /// ([`take_export_provenance`]).
-    static EXPORT_PROVENANCE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The `not certified` lines of the files the writers on this thread wrote since
+    /// [`with_export_provenance`] began; `None` outside one, where nobody asked for them.
+    static EXPORT_PROVENANCE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
-/// A writer wrote a file that says what in it is not certified (scx's `Provenance`, its
-/// `not certified: ..` lines; research 105 §5.3): kept for the export to report.
-pub(crate) fn note_export_provenance(lines: Vec<String>) {
-    if !lines.is_empty() {
-        EXPORT_PROVENANCE.with(|p| p.borrow_mut().extend(lines));
+/// A writer wrote a file that holds geometry not certified (scx's `Provenance`, its
+/// `not certified: ..` lines): told to the export that runs it ([`with_export_provenance`]), each line
+/// once. A body written as a step of something else (a weld kept as STEP text) has no such export,
+/// and its lines go nowhere: they are not the next file's.
+pub fn note_export_provenance(lines: Vec<String>) {
+    EXPORT_PROVENANCE.with(|p| {
+        if let Some(said) = p.borrow_mut().as_mut() {
+            for line in lines {
+                if !said.contains(&line) {
+                    said.push(line);
+                }
+            }
+        }
+    });
+}
+
+/// What `write` gives, with the `not certified` lines of the files written in it on this thread:
+/// none when every body written was certified.
+pub fn with_export_provenance<T>(write: impl FnOnce() -> T) -> (T, Vec<String>) {
+    /// Puts back what an export around this one gathered, on a panic too.
+    struct Around(Option<Vec<String>>);
+    impl Drop for Around {
+        fn drop(&mut self) {
+            let before = self.0.take();
+            EXPORT_PROVENANCE.with(|p| *p.borrow_mut() = before);
+        }
     }
-}
-
-/// The `not certified` lines of the files written on this thread since the last call, taken:
-/// empty when every body written was certified.
-pub fn take_export_provenance() -> Vec<String> {
-    EXPORT_PROVENANCE.with(|p| std::mem::take(&mut *p.borrow_mut()))
+    let _around = Around(EXPORT_PROVENANCE.with(|p| p.borrow_mut().replace(Vec::new())));
+    let made = write();
+    let lines = EXPORT_PROVENANCE.with(|p| p.borrow_mut().take()).unwrap_or_default();
+    (made, lines)
 }
 
 /// The words a step's refusal has when the check refuses its result.
@@ -951,22 +1027,45 @@ pub fn check_kept(body: &Body) -> Result<()> {
 /// the feature): the edge gaps are asked only of the edges the feature changed
 /// ([`held_check_since`]). With no `base` (a body the feature made new) it is [`check_kept`].
 pub fn check_kept_since(body: &Body, base: Option<&Body>) -> Result<()> {
-    check_kept_decided(body, base).map(|_| ())
+    check_kept_decided(body, base, &[]).map(|_| ())
 }
 
 /// [`check_kept_since`], saying whether the check decided everything it asked: `false` where it
 /// found nothing wrong but left a question open (behaviour decision 311).
 ///
+/// `inputs` are the bodies the feature took: a corner at which a face of one of them has no normal
+/// already refuses nothing, as the feature didn't make it (a split of an oloid's wall).
+///
 /// # Errors
 ///
 /// As [`check_kept_since`]'s.
-pub fn check_kept_decided(body: &Body, base: Option<&Body>) -> Result<bool> {
+pub fn check_kept_decided(body: &Body, base: Option<&Body>, inputs: &[&Body]) -> Result<bool> {
     if body.is_mesh() {
         return Ok(true);
     }
-    let checked = held_check_since(body, base.filter(|b| !b.is_mesh()));
+    let base = base.filter(|b| !b.is_mesh());
+    let mut checked = held_check_since(body, base);
+    if let Ok(Verdict::Refused(detail, _)) = &checked
+        && detail.lines().any(|l| l.contains("FlatCorner"))
+        && !inputs.is_empty()
+    {
+        let flat = InputCorners { at: Vec::new(), ..InputCorners::of_bodies(inputs.iter().copied()) };
+        checked = without(body, base, &flat).map(|left| left.unwrap_or(Verdict::Valid));
+    }
     let decided = !matches!(checked, Ok(Verdict::Undecided));
     verdict("check", checked).map(|()| decided)
+}
+
+/// The check of `body` again, without what only says what `input` has ([`crate::scx::bends`]); `None`
+/// for a body scx doesn't hold.
+fn without(body: &Body, base: Option<&Body>, input: &InputCorners) -> Result<Option<Verdict>> {
+    fn scx_of(b: &Body) -> Option<&crate::scx::ScxBody> {
+        b.held_body()?.as_any().downcast_ref()
+    }
+    let Some(held) = scx_of(body) else { return Ok(None) };
+    let (left, site) =
+        crate::guard("body check", || crate::scx::queries::check_without(held, base.and_then(scx_of), input).map_err(KernelError::from))?;
+    Ok(Some(read(body, left, site)))
 }
 
 /// What [`fault_found`] finds of a body.
@@ -980,31 +1079,27 @@ pub enum KeptFound {
     Fault(FeatureNote),
 }
 
-/// The check [`fault_found`] runs: [`held_check_since`], and where it finds a corner of a curve or
-/// across a face, what is left of its findings without the corners of the feature's input.
+/// The check [`fault_found`] runs: [`held_check_since`], and where it finds what the feature's input
+/// may have had already, what is left of its findings without that.
 fn fault_since(body: &Body, base: Option<&Body>, input: &dyn Fn() -> InputCorners) -> Result<Verdict> {
-    fn scx_of(b: &Body) -> Option<&crate::scx::ScxBody> {
-        b.held_body()?.as_any().downcast_ref()
-    }
     let found = held_check_since(body, base)?;
     let Verdict::Refused(detail, _) = &found else { return Ok(found) };
-    let corner = |l: &str| l.starts_with("CurveShape") && l.contains("Kink") || l.starts_with("SurfaceFlaw") && l.contains("Crease");
-    let Some(held) = scx_of(body).filter(|_| detail.lines().any(corner)) else { return Ok(found) };
-    let input = input();
-    if input.at.is_empty() {
+    let drawn = |l: &str| {
+        l.starts_with("CurveShape") && (l.contains("Kink") || l.contains("Radius"))
+            || l.starts_with("SurfaceFlaw") && (l.contains("Crease") || l.contains("FlatCorner"))
+            || l.starts_with("VerticesWithinCoincidence")
+    };
+    if !detail.lines().any(drawn) {
         return Ok(found);
     }
-    let (left, site) =
-        crate::guard("body check", || crate::scx::queries::check_without(held, base.and_then(scx_of), &input).map_err(KernelError::from))?;
-    Ok(read(body, left, site))
+    Ok(without(body, base, &input())?.unwrap_or(found))
 }
 
 /// The check [`check_kept_since`] runs, of body `name` of a feature whose steps left it none (most
 /// surface steps, a split, an extrusion on its own): what it finds is a note, never a refusal
 /// (behaviour decision 311). Where the fault is, is kept as the warning's place
-/// ([`warning_at`]). A check that can't run leaves the body undecided. A corner that what the feature
-/// was built from has too is no fault (`input` gives those corners; it is asked only where the check
-/// finds one).
+/// ([`warning_at`]). A check that can't run leaves the body undecided. What the feature was built from
+/// having too is no fault (`input` gives that; it is asked only where the check finds such a thing).
 ///
 /// # Errors
 ///
@@ -1306,18 +1401,18 @@ pub fn detach_kept_since(body: &Body, base: Option<&Body>) -> KeptCheck {
 impl KeptCheck {
     /// The check: [`check_kept`]'s result for the body it was detached from.
     pub fn run(self) -> Result<()> {
-        self.run_decided().map(|_| ())
+        self.run_decided(&[]).map(|_| ())
     }
 
     /// [`KeptCheck::run`], saying whether the check decided everything it asked
-    /// ([`check_kept_decided`]).
+    /// ([`check_kept_decided`], which says what `inputs` are).
     ///
     /// # Errors
     ///
     /// As [`KeptCheck::run`]'s.
-    pub fn run_decided(self) -> Result<bool> {
+    pub fn run_decided(self, inputs: &[&Body]) -> Result<bool> {
         let KeptCheck(kept, base, stop) = self;
-        crate::stop::scoped(stop, || kept.map_or(Ok(true), |body| check_kept_decided(&body, base.as_deref())))
+        crate::stop::scoped(stop, || kept.map_or(Ok(true), |body| check_kept_decided(&body, base.as_deref(), inputs)))
     }
 }
 
@@ -1426,6 +1521,31 @@ mod tests {
         stop.stop();
         let r = detached.run();
         assert!(r.as_ref().is_err_and(|e| e.to_string().contains("ancel")), "{r:?}");
+    }
+
+    /// What a writer says is kept for the export that runs it and for no other: not from before it,
+    /// not from an export inside it, and nothing is left after it, or after one that panics.
+    #[test]
+    fn the_lines_of_a_file_go_to_its_own_export_alone() {
+        let line = |n: usize| vec![format!("not certified: unbounded {n}")];
+        note_export_provenance(line(1));
+        let ((), said) = with_export_provenance(|| {
+            note_export_provenance(line(2));
+            note_export_provenance(line(2));
+            let ((), inner) = with_export_provenance(|| note_export_provenance(line(3)));
+            assert_eq!(inner, line(3));
+            note_export_provenance(line(4));
+        });
+        assert_eq!(said, [line(2), line(4)].concat());
+        let stopped = std::panic::catch_unwind(|| {
+            with_export_provenance(|| {
+                note_export_provenance(line(5));
+                std::panic::resume_unwind(Box::new("stop"))
+            })
+        });
+        assert!(stopped.is_err());
+        note_export_provenance(line(6));
+        assert_eq!(with_export_provenance(|| ()).1, Vec::<String>::new());
     }
 
     #[test]

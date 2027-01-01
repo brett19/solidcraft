@@ -395,6 +395,32 @@ fn a_feature_refused_at_a_narrow_bump_names_it() {
     }
 }
 
+/// The port's own part of [`a_feature_refused_at_a_narrow_bump_names_it`]: a size too large for the part,
+/// which straightening the side doesn't help, is refused beside a narrow bump without the note on it,
+/// as main refuses it; a round along the bump itself, on the same part, still has the note.
+///
+/// The part is 8 x 4 x 10, the bump on its side y = 0 at x = 2.84, hollowed from below to z = 9 with walls
+/// of 0.5: the round of the upright edge at (8, 0) uncovers the hollow's corner (7.5, -0.5) where
+/// sqrt2 (r - 0.5) = r, r = 1.707. Its side moved in 5 has the part's 4 behind it.
+#[test]
+fn a_size_too_large_beside_a_narrow_bump_is_refused_without_naming_the_bump() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    let points: Vec<[f64; 2]> = (0..=200).map(|i| [f64::from(i) * 0.04, if i == 71 { 0.3 } else { 0.0 }]).collect();
+    run(&mut s, "sketch.spline.control_point", json!({"points": points}));
+    run(&mut s, "sketch.line", json!({"points": [[8, 0], [8, -4], [0, -4], [0, 0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 10}));
+    let refused = |s: &mut Session, id: &str, params: Value| s.execute(id, &params).map(|_| ()).unwrap_err().to_string();
+    let moved = refused(&mut s, "solid.offset_face", json!({"faces": [[5, 0, 5]], "distance": -5}));
+    assert!(moved.contains("the face moves in too far") && !moved.contains("narrow bump"), "{moved}");
+    run(&mut s, "solid.box", json!({"corner": [0.5, -3.5, -1], "length": 7, "width": 3, "height": 10, "operation": "cut"}));
+    let opens = refused(&mut s, "solid.fillet", json!({"edges": [[8, 0, 5]], "radius": 1.9}));
+    assert!(opens.contains("the blend would break through a wall into the hollow behind it") && !opens.contains("narrow bump"), "{opens}");
+    let along = refused(&mut s, "solid.fillet", json!({"edges": [[5, 0, 10]], "radius": 3}));
+    assert!(along.contains("The flat side at (2.840, 0.000, 5.000) has a narrow bump"), "{along}");
+}
+
 /// The port's own part of [`a_feature_refused_at_a_narrow_bump_names_it`]: a refusal in this
 /// kernel's own kinds (what scx does not build, a refusal that carries its place) names the bump
 /// too, after the refusal's own words, and keeps the place it carries.

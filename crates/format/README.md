@@ -15,7 +15,7 @@ knows the current format: all translation lives in the steps.
 
 | Item | What it does |
 |---|---|
-| `Family { app, noun, prefix, legacy_prefix, untagged, aliases, formats }` | One kind of file: its tag, its messages, its versions |
+| `Family { app, noun, prefix, legacy_prefix, untagged, aliases, released, formats }` | One kind of file: its tag, its messages, its versions |
 | `Formats { hand, folded, pending }` | A family's versions: hand-written steps, folded formats and their changes, pending changes |
 | `Part { name, step }` | One change: its file's name, and its JSON step if it has one |
 | `Step<E>` | `fn(&mut Value) -> Result<(), E>`: a JSON-level step, returning the app's error |
@@ -55,7 +55,7 @@ and its format module includes them, with its error type:
 type Part = solidcraft_format::Part<AppError>;
 include!(concat!(env!("OUT_DIR"), "/format_parts.rs"));
 pub const DESIGN: solidcraft_format::Family<'static, AppError> = solidcraft_format::Family {
-    app: "App", noun: "design", prefix: "app/", legacy_prefix: None, untagged: None, aliases: &[],
+    app: "App", noun: "design", prefix: "app/", legacy_prefix: None, untagged: None, aliases: &[], released: &[],
     formats: solidcraft_format::Formats { hand: &[], folded: FOLDED, pending: PENDING },
 };
 ```

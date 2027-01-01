@@ -304,7 +304,7 @@ pub(crate) fn fillet_setback(k: &ScxKernel, body: &dyn HeldBody, edges: &[Vec3],
     if SETBACK_CORNERS_AGREE {
         setback_on_scx(body, edges, radius, setbacks)
     } else {
-        Some(Err(unported(Gap::OpenCorners, "a set-back round: scx's corner differs from solidcore's (SETBACK_CORNERS_AGREE)")))
+        Some(Err(unported(Gap::OpenCorners, "a set-back round: scx's corner differs from solidcore's")))
     }
 }
 
@@ -354,10 +354,7 @@ fn or_carried(made: Made, edges: &[Vec3]) -> Made {
         // (decision 38); only a failure, or what scx does not build, is the missing carried face.
         (Err(e @ (BackendError::Failed(_) | BackendError::Unsupported(_) | BackendError::Unported { .. })), [_]) => Err(unported(
             Gap::CarriedFace,
-            format!(
-                "no carried-face blend (the flat face carried on past a concave blend that runs off it; inventory `CarriedFace`, \
-             ledger PT204), and the plain blend is refused: {e}"
-            ),
+            format!("the flat face is not carried on past a concave blend that runs off it, and the plain blend is refused: {e}"),
         )),
         (made, _) => made,
     }

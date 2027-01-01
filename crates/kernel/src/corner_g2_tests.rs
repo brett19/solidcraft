@@ -120,7 +120,7 @@ fn a_corner_patch_past_the_curvature_allowed_is_refused() {
     let set_back = [(Vec3::new(60., 40., 20.), crate::corner_g2::DEFAULT_SETBACK_FACTOR * 5.)];
     let open = crate::scx::ops::blend::fillet_setback_open(&body, &edges, 5., &set_back, false).unwrap();
     let patch = |allowed: f64| crate::fill::matched_patch(&open.sheet, &open.holes[0], allowed);
-    let miss = patch(f64::INFINITY).unwrap().1.jumps[2];
+    let miss = patch(f64::INFINITY).unwrap().1.jumps[2].unwrap();
     assert!(miss > 0.0 && miss <= CURVATURE_SHARE / 5.0, "{miss}");
     assert!(patch(miss).is_ok());
     let refused = patch(0.5 * miss).unwrap_err().to_string();

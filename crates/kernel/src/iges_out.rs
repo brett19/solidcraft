@@ -40,6 +40,10 @@ pub fn iges_export_bodies(bodies: &[ExportBody], header: &StepHeader) -> Result<
     let opts = scx_iges::WriteOptions::default().with_file_name(file_name);
     let written = crate::scx::with_cx(|cx| scx_iges::write_bodies(&list, &opts, cx)).map_err(|e| match e {
         scx_iges::IgesError::Nothing => KernelError::Invalid("nothing to export".into()),
+        scx_iges::IgesError::Body { body, cause } => {
+            let name = bodies.get(body).map_or("", |eb| eb.name.as_str());
+            KernelError::Failed(format!("IGES export: `{name}` can't be written: {cause}"))
+        }
         e => KernelError::Failed(format!("IGES export: {e}")),
     })?;
     // A sampled or deferred body is written as built, and the file says so (scx's Provenance).

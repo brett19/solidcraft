@@ -195,6 +195,22 @@ pub(crate) fn delete_faces_grown_whole(body: &Body, faces: &[usize]) -> Result<G
     grown(body, faces, true)
 }
 
+/// [`delete_faces_grown`] for an older design's step that took the faces its pick closed in: those go
+/// first, also where the pick heals without them.
+pub fn delete_faces_closed_in(body: &Body, faces: &[usize]) -> Result<Grown> {
+    let del: BTreeSet<usize> = faces.iter().copied().collect();
+    if !body.is_mesh() && del.iter().all(|f| *f < body.face_count()) {
+        let added = enclosed_faces(body, &del);
+        let with: Vec<usize> = del.iter().chain(&added).copied().collect();
+        if !added.is_empty()
+            && let Ok(body) = delete_faces(body, &with)
+        {
+            return Ok(Grown { body, added, growth: Some(Growth::Enclosed) });
+        }
+    }
+    grown(body, faces, false)
+}
+
 fn grown(body: &Body, faces: &[usize], closed_rims_too: bool) -> Result<Grown> {
     let (refused, undersides) = match healed_or_undersides(body, faces) {
         Ok(body) => return Ok(Grown { body, added: Vec::new(), growth: None }),
@@ -219,7 +235,13 @@ fn grown(body: &Body, faces: &[usize], closed_rims_too: bool) -> Result<Grown> {
         let LeftOver { open, closed } = left_over_faces(body, &del);
         if closed_rims_too { vec![open.into_iter().chain(closed).collect()] } else { vec![open] }
     };
-    let lump = || vec![fallen_lump(body, &del)];
+    // A face that keeps a closed rim stays, as above, but for the one wall of a pin whose end is
+    // picked: it is all that is left of the pin and would end nowhere (decision 245).
+    let lump = || {
+        let rest = fallen_lump(body, &del);
+        let stays = !closed_rims_too && left_over_faces(body, &del).closed.iter().any(|f| rest.contains(f)) && !is_a_pins_wall(body, &del, &rest);
+        if stays { Vec::new() } else { vec![rest] }
+    };
     // The faces an open-gap refusal names are tried before the corner solve's guess: the
     // refusal has already healed with them.
     let rules: [(Growth, &dyn Fn() -> Vec<Vec<usize>>); 5] = [
@@ -263,33 +285,53 @@ fn with_undersides(body: &Body, del: &BTreeSet<usize>, mut undersides: Vec<usize
     }
 }
 
-/// The faces [`Growth::Emptied`] adds, round by round (main: at most 3 rounds, each adding the
-/// neighbours the corner solve of the selection so far leaves with fewer than three corners).
-/// The corner solve is the old kernel's own; `scx_local::delete_faces` gives no face it shrinks
-/// to nothing, so the rule yields no selection to try: no face is guessed.
+/// The faces [`Growth::Emptied`] adds, round by round: at most 3 rounds, each adding the flat
+/// neighbours that closing the gap of the selection so far leaves with fewer than three corners
+/// ([`scx_local::emptied_rounds`]). None where that cannot be worked out.
 fn emptied_rounds(body: &Body, del: &BTreeSet<usize>) -> Vec<Vec<usize>> {
-    // scx gap: no corner solve naming the faces a heal empties (scx_local::delete_faces).
-    log::debug!(
-        "Delete Face grown by Emptied: {} (faces {del:?} of {})",
-        crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "the corner solve naming the faces a heal shrinks to nothing"),
-        body.face_count()
-    );
-    Vec::new()
+    let Ok((scx, ids)) = picked_in_scx(body, del) else { return Vec::new() };
+    match with_cx(|cx| scx_local::emptied_rounds(scx, &ids, cx)) {
+        Ok(rounds) => rounds.iter().map(|added| indices(body, added)).collect(),
+        Err(e) => {
+            log::debug!("Delete Face grown by Emptied: {e:?} (faces {del:?} of {})", body.face_count());
+            Vec::new()
+        }
+    }
 }
 
 /// The rest of the boss or pocket the picks are on, where what is left of it cannot stand
-/// ([`Growth::Lump`]). Main finds its faces from the picks across edges, bounded by whole inner
-/// loops of faces outside it, and asks the kernel whether what is left still closes round
-/// (`lump::stands`); scx has no such test yet, so the rule yields no face (an empty selection,
-/// never tried): a face is never deleted that the rule cannot justify.
+/// ([`Growth::Lump`]): its faces across edges from the picks, bounded by whole inner loops of faces
+/// outside it, where they no longer close round ([`scx_local::fallen_lump`]). None otherwise: a face
+/// is never deleted that the rule cannot justify.
 fn fallen_lump(body: &Body, del: &BTreeSet<usize>) -> Vec<usize> {
-    // scx PF4915: lump::stands (not in gate 988).
-    log::debug!(
-        "Delete Face grown by Lump: {} (faces {del:?} of {})",
-        crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "PF4915 lump::stands, whether what is left of a boss or pocket closes round"),
-        body.face_count()
-    );
-    Vec::new()
+    let Ok((scx, ids)) = picked_in_scx(body, del) else { return Vec::new() };
+    scx_local::fallen_lump(scx, &ids).map_or_else(Vec::new, |added| indices(body, &added))
+}
+
+/// Whether `rest`, what is left of the lump the picks are on ([`fallen_lump`]), is the one wall of a
+/// pin or round island whose flat end is all that is picked: the wall stands behind the end. Round a
+/// hole's floor it stands in front.
+fn is_a_pins_wall(body: &Body, del: &BTreeSet<usize>, rest: &[usize]) -> bool {
+    use solidcraft_math::vec_geom::Vec3Geom as _;
+
+    let (Some(&end), 1, &[wall]) = (del.first(), del.len(), rest) else { return false };
+    if !is_plane(body, end) || is_plane(body, wall) {
+        return false;
+    }
+    let points = [end, wall].map(|f| crate::surface_untrim::face_point(body, f));
+    let [Ok(on_end), Ok(on_wall)] = points else { return false };
+    matches!(body.face_normal_at(end, on_end), Ok(Some(out)) if (on_wall - on_end).dot(out) < 0.0)
+}
+
+/// The body and the faces `del` of it as scx holds them.
+fn picked_in_scx<'a>(body: &'a Body, del: &BTreeSet<usize>) -> Result<(&'a scx_brep::Brep, Vec<FaceId>)> {
+    Ok((body.scx()?, del.iter().map(|&f| body.face_id(f)).collect::<Result<_>>()?))
+}
+
+/// The indices of scx's `faces` in `body`; none where one of them is not the body's, as a
+/// selection short of a face is not the rule's.
+fn indices(body: &Body, faces: &[FaceId]) -> Vec<usize> {
+    faces.iter().map(|&f| body.face_index(f)).collect::<Option<_>>().unwrap_or_default()
 }
 
 /// The edges (indices) of each face of `body`.
@@ -356,7 +398,7 @@ fn open_gap_with_faces_to_add(body: &Body, faces: &[usize]) -> Option<KernelErro
 
 /// The refusal of an open gap beside a face that keeps a closed rim ([`LeftOver::closed`]) and that
 /// the kernel can't carry on over the gap: the chamfer, round or countersink of a hole whose wall is
-/// picked, the wall of a pin whose top is. It names the first such face with its place. Such a face
+/// picked, the wall of a pin whose chamfered end is. It names the first such face with its place. Such a face
 /// is never taken along (decision 245); it is said to go only where the heal with it works. `None`
 /// keeps the plain refusal.
 fn rim_that_stays_refusal(body: &Body, faces: &[usize]) -> Option<KernelError> {
@@ -1660,25 +1702,40 @@ mod tests {
 
     /// Both chamfers of a tube picked (every blend face there is): the refusal does not ask for
     /// "all the round faces" (#31702).
+    ///
+    /// Test change: or the tube is whole again, pi (20² - 14²) 60; with its bore picked too, the
+    /// round bar, pi 20² 60.
     #[test]
     fn deleting_every_chamfer_of_a_tube_does_not_ask_for_more_round_faces() {
         let tube = turned(&[(14.0, 0.0), (20.0, 0.0), (20.0, 60.0), (14.0, 60.0)]);
         let chamfered = chamfer(&tube, &[Vec3::new(14.0, 0.0, 60.0), Vec3::new(20.0, 0.0, 60.0)], 2.0).unwrap();
         let cones = cone_faces(&chamfered, false);
         assert_eq!(cones.len(), 2, "{cones:?}");
-        let e = delete_faces(&chamfered, &cones).unwrap_err().to_string();
-        assert!(!e.contains("select all the round faces"), "{e}");
-        assert!(e.contains("no round or chamfer could be taken off"), "{e}");
+        let whole = |body: &crate::Body, want: f64| {
+            let v = body.volume_at(1e-6).unwrap();
+            assert!((v - want).abs() < 1e-7 * want && crate::validity::crossing(body).unwrap().is_none(), "{v} not {want}");
+        };
+        match delete_faces(&chamfered, &cones).map_err(|e| e.to_string()) {
+            Ok(tube) => whole(&tube, 12240.0 * std::f64::consts::PI),
+            Err(e) => {
+                assert!(!e.contains("select all the round faces"), "{e}");
+                assert!(e.contains("no round or chamfer could be taken off"), "{e}");
+            }
+        }
         // The issue's second row: both chamfers and the bore wall (radius 14). Neither wall is a
         // round, so no face is offered as one worth adding.
         let bore = (0..chamfered.face_count())
             .find(|&i| matches!(crate::offset::surf_of(&chamfered, i), Some(crate::offset::Surf::Cylinder { r, .. }) if (r - 14.0).abs() < 1e-6))
             .expect("the bore wall");
         let picked: Vec<usize> = cones.iter().copied().chain([bore]).collect();
-        let e = delete_faces(&chamfered, &picked).unwrap_err().to_string();
-        assert!(e.contains("no round or chamfer could be taken off"), "{e}");
-        assert!(!e.contains("worth adding") && !e.contains("select all the round faces"), "{e}");
-        assert!(!e.contains("is only") && !e.contains("Include face"), "no face is offered as a round: {e}");
+        match delete_faces(&chamfered, &picked).map_err(|e| e.to_string()) {
+            Ok(bar) => whole(&bar, 24000.0 * std::f64::consts::PI),
+            Err(e) => {
+                assert!(e.contains("no round or chamfer could be taken off"), "{e}");
+                assert!(!e.contains("worth adding") && !e.contains("select all the round faces"), "{e}");
+                assert!(!e.contains("is only") && !e.contains("Include face"), "no face is offered as a round: {e}");
+            }
+        }
     }
 
     /// Two of the three tangent rounds round a corner picked: the refusal names the third.
@@ -2777,8 +2834,9 @@ mod tests {
     /// names it, and picked too it goes. A 40 x 30 x 20 plate with a hole of radius 10 through it,
     /// its rim chamfered 1 or rounded 2, the wall picked: 24000 with the chamfer or round picked too.
     /// And a 40 x 30 x 5 plate with a pin of radius 8 on it, only the pin's top picked: 6000 with
-    /// its wall. Where the kernel can carry the face on, the pick heals with nothing added: the plate
-    /// less a cone 11 deep (24000 - 1331 pi / 3).
+    /// its wall. The chamfer's cone runs on to its point instead, with nothing added: the plate less a
+    /// cone 11 deep (24000 - 1331 pi / 3). So does a countersink's, from radius 4 to 9: a cone 9 deep
+    /// (24000 - 243 pi).
     #[test]
     fn a_face_that_keeps_a_closed_rim_is_named_and_never_taken_along() {
         use super::delete_faces_grown;
@@ -2788,29 +2846,33 @@ mod tests {
         let pin = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 10.0, 22.0).unwrap();
         let holed = boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap();
         let rim = [Vec3::new(30.0, 15.0, 20.0)];
-        let thin = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
-        let post = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 8.0, 10.0).unwrap();
-        let bossed = boolean(&thin, &post, BoolOp::Union).unwrap().unwrap();
         let of = |b: &crate::Body, keep: &dyn Fn(&Surf) -> bool| -> Vec<usize> {
             (0..b.face_count()).filter(|&f| surf_of(b, f).is_some_and(|s| keep(&s))).collect()
         };
         let (chamfered, rounded) = (chamfer(&holed, &rim, 1.0).unwrap(), fillet(&holed, &rim, 2.0).unwrap());
-        let cone = of(&chamfered, &|s| matches!(s, Surf::Cone { .. }));
+        let narrow = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 4.0, 22.0).unwrap();
+        let sunk = chamfer(&boolean(&plate, &narrow, BoolOp::Cut).unwrap().unwrap(), &[Vec3::new(24.0, 15.0, 20.0)], 5.0).unwrap();
+        let [cone, sink] = [&chamfered, &sunk].map(|b| of(b, &|s| matches!(s, Surf::Cone { .. })));
         let torus = of(&rounded, &|s| matches!(s, Surf::Torus { .. }));
         let pit = 24000.0 - 1331.0 * std::f64::consts::PI / 3.0;
+        // Test change: a plain pin's wall was a case here; it goes with the pin's end since decision 245
+        // was changed (`a_pins_one_wall_goes_with_its_end_and_a_holes_wall_never`).
         for (what, body, pick, left, whole, alone) in [
             ("chamfer", &chamfered, cylinder_faces(&chamfered), cone, 24000.0, Some(pit)),
+            ("countersink", &sunk, cylinder_faces(&sunk), sink, 24000.0, Some(24000.0 - 243.0 * std::f64::consts::PI)),
             ("round", &rounded, cylinder_faces(&rounded), torus, 24000.0, None),
-            ("pin", &bossed, picked_faces(&bossed, &[Vec3::new(20.0, 15.0, 15.0)]), cylinder_faces(&bossed), 6000.0, None),
         ] {
             assert_eq!((pick.len(), left.len()), (1, 1), "{what}");
             match delete_faces_grown(body, &pick) {
                 Ok(grown) => {
                     assert!(grown.added.is_empty(), "{what}: {:?}", grown.added);
-                    let (v, want) = (volume(&grown.body), alone.unwrap_or(f64::NAN));
+                    // Test change: scx 0.5.0 carries the cone on to its point, so this case is measured now, on the
+                    // exact faces: a mesh of the cone is 0.14 mm3 off (decision 245, scx PF11984).
+                    let (v, want) = (grown.body.volume_at(1e-9).unwrap(), alone.unwrap_or(f64::NAN));
                     assert!((v - want).abs() < 1e-6 * want, "{what}: {v} against {want}");
                 }
                 Err(e) => {
+                    assert!(alone.is_none(), "{what}: the cone runs on to its point: {e}");
                     let (e, at) = (e.to_string(), crate::surface_untrim::face_point(body, left[0]).unwrap());
                     let (named, _) = super::face_in_words(body, left[0], Some(at));
                     assert!(e.contains(&named) && e.contains("Select it too if it should go"), "{what}: {e}");
@@ -2818,6 +2880,41 @@ mod tests {
             }
             let both = delete_faces(body, &[pick[0], left[0]]).unwrap();
             assert!((volume(&both) - whole).abs() < 1e-6 * whole, "{what}: {}", volume(&both));
+        }
+    }
+
+    /// The one wall of a pin or round island goes with its flat end picked alone (decision 245): on a
+    /// plate 60 x 40 x 10, and in a pocket 40 x 30 and 6 deep, below its rim and above it. It stays,
+    /// and the pick is refused or heals alone, where more than that wall is left of the pin (its
+    /// end chamfered or rounded, the edge's face not picked) and for the floor of a round blind hole.
+    #[test]
+    fn a_pins_one_wall_goes_with_its_end_and_a_holes_wall_never() {
+        use super::{Growth, delete_faces_grown};
+
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let sunk = boolean(&plate, &box_solid(Vec3::new(10.0, 5.0, 4.0), Vec3::new(50.0, 35.0, 11.0)).unwrap(), BoolOp::Cut).unwrap().unwrap();
+        let centre = |z: f64| Vec3::new(30.0, 20.0, z);
+        let with =
+            |base: &crate::Body, z: f64, h: f64| boolean(base, &cylinder(centre(z), Vec3::Z, 5.0, h).unwrap(), BoolOp::Union).unwrap().unwrap();
+        let (pin, low, high) = (with(&plate, 10.0, 10.0), with(&sunk, 4.0, 3.0), with(&sunk, 4.0, 12.0));
+        for (name, body, top, left) in [("pin", &pin, 20.0, 24000.0), ("low island", &low, 7.0, 16800.0), ("high island", &high, 16.0, 16800.0)] {
+            let grown = delete_faces_grown(body, &picked_faces(body, &[centre(top)])).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((grown.added, grown.growth), (cylinder_faces(body), Some(Growth::Lump)), "{name}");
+            assert!((volume(&grown.body) - left).abs() < 1e-6 * left, "{name}: {}", volume(&grown.body));
+        }
+
+        let edge = [Vec3::new(35.0, 20.0, 20.0)];
+        let hole = boolean(&plate, &cylinder(centre(5.0), Vec3::Z, 5.0, 6.0).unwrap(), BoolOp::Cut).unwrap().unwrap();
+        for (name, body, at) in [
+            ("chamfered pin", chamfer(&pin, &edge, 1.0).unwrap(), 20.0),
+            ("rounded pin", fillet(&pin, &edge, 1.0).unwrap(), 20.0),
+            ("blind hole's floor", hole, 5.0),
+        ] {
+            let picked = picked_faces(&body, &[centre(at)]);
+            assert_eq!(picked.len(), 1, "{name}");
+            if let Ok(grown) = delete_faces_grown(&body, &picked) {
+                assert!(grown.added.is_empty(), "{name}: {:?} went too", grown.added);
+            }
         }
     }
 
@@ -2912,8 +3009,7 @@ mod tests {
     }
 
     /// A lump the corner solve shrinks to nothing goes with the pick: any one face of a tetra on
-    /// a plate, or a ramp wedge's slope, gives the plate back. Waits on scx for the corner solve
-    /// (`emptied_rounds` yields nothing until then).
+    /// a plate, or a ramp wedge's slope, gives the plate back.
     #[test]
     fn one_face_of_a_tetra_or_a_ramp_takes_the_faces_the_heal_empties() {
         use super::Growth;
@@ -2971,9 +3067,8 @@ mod tests {
     }
 
     /// What is left of a boss or pocket that no longer closes round goes whole: a box boss short
-    /// of a side or its top, a ramp short of a side, a truncated pyramid short of a side, a pin
-    /// short of its top, a pocket short of a wall or its floor. Each gives the plate back. Waits
-    /// on scx PF4915 (`lump::stands`; `fallen_lump` yields nothing until then).
+    /// of a side or its top, a ramp short of a side, a truncated pyramid short of a side, a pocket
+    /// short of a wall or its floor. Each gives the plate back.
     #[test]
     fn a_boss_or_pocket_that_cannot_stand_goes_whole() {
         use super::Growth;
@@ -3077,12 +3172,15 @@ mod tests {
         }
     }
 
-    /// #36310: a blind hole (r 10, 4 deep) under a 1 mm chamfer, its wall and floor deleted, or its
-    /// wall alone, which grows to take the floor. The chamfer's cone is `z = t - 11 + r` for a plate `t` thick, so in 5 mm it
-    /// comes out through the underside with radius 6: `6000 - 5 pi (11² + 11 6 + 6²) / 3`, where
+    /// #36310: a blind hole (r 10, 4 deep) under a 1 mm chamfer, its wall and floor deleted. The
+    /// chamfer's cone is `z = t - 11 + r` for a plate `t` thick, so in 5 mm it comes out through the underside with radius 6: `6000 - 5 pi (11² + 11 6 + 6²) / 3`, where
     /// the plain heal gave the whole cone's 6000 - 1331 pi / 3 with its tip 6 below the plate.
     /// In 10.95 mm only the last 0.05 comes out. In 20 mm the tip is inside and the plain heal
     /// is right, so it is kept as it was.
+    ///
+    /// Test change: the wall deleted alone leaves the floor, which nobody picked. The cone stops on
+    /// it with radius 7, in a plate of any thickness: `1200 t - pi (11³ - 7³) / 3`. Main takes the
+    /// floor along and gives the first volume for both.
     #[test]
     #[allow(clippy::disallowed_methods)] // closed-form volumes, not geometry
     fn deleting_a_blind_chamfered_holes_wall_trims_the_cone_by_the_underside() {
@@ -3092,22 +3190,23 @@ mod tests {
             let out = (11.0_f64 - thick).max(0.0);
             let expected = 1200.0 * thick - PI * (1331.0 - out.powi(3)) / 3.0;
             let wall = cylinder_faces(&blind);
-            let floor = faces_where(&blind, |p| (p.z - (thick - 4.0)).abs() < 1e-9 && (p.x - 20.0).hypot(p.y - 15.0) < 10.1);
+            let floor = faces_where(&blind, |p| (p.z - (thick - 4.0)).abs() < 1e-9 && (p.x - 20.0).det_hypot(p.y - 15.0) < 10.1);
             assert_eq!((wall.len(), floor.len()), (1, 1), "{thick}");
-            let picks = [wall[0], floor[0]];
-            let grown = super::delete_faces_grown(&blind, &wall).unwrap();
-            assert_eq!(grown.added, floor, "{thick}");
-            for healed in [delete_faces(&blind, &picks).unwrap(), grown.body] {
+            let stopped = 1200.0 * thick - PI * (1331.0 - 343.0) / 3.0;
+            for (picks, expected, faces) in [(vec![wall[0], floor[0]], expected, 7), (wall, stopped, 8)] {
+                let grown = super::delete_faces_grown(&blind, &picks).unwrap();
+                assert!(grown.added.is_empty(), "{thick} {picks:?}: {:?}", grown.added);
+                let healed = grown.body;
                 let v = healed.volume_at(1e-6).unwrap();
                 assert!((v - expected).abs() < 1e-7 * expected, "{thick} {picks:?}: {v} vs {expected}");
-                assert_eq!(healed.face_count(), 7, "{thick} {picks:?}");
+                assert_eq!(healed.face_count(), faces, "{thick} {picks:?}");
                 assert_eq!(cone_faces(&healed, false).len(), 1, "{thick} {picks:?}");
                 assert_eq!(crate::validity::crossing(&healed).unwrap(), None, "{thick} {picks:?}");
                 // the cone is still the chamfer's face, and every other face its own
                 let history = healed.history().unwrap();
                 let from: std::collections::BTreeSet<_> = history.faces.iter().flat_map(|f| f.origins.iter().copied()).collect();
                 let kept: std::collections::BTreeSet<_> = (0..blind.face_count())
-                    .filter(|f| *f != wall[0] && *f != floor[0])
+                    .filter(|f| !picks.contains(f))
                     .map(|face| crate::history::FaceOrigin::Face { operand: 0, face })
                     .collect();
                 assert_eq!(from, kept, "{thick} {picks:?}");
@@ -3192,11 +3291,17 @@ mod tests {
         let shared: f64 = (0..n).map(slice).sum();
         let expected = 24000.0 - 1331.0 * PI / 3.0 - (40.0 * PI - shared);
         let wall: Vec<usize> = cylinder_faces(&blind).into_iter().filter(|f| faces_where(&blind, |p| p.z > 15.9).contains(f)).collect();
-        assert_eq!(wall.len(), 1, "{wall:?}");
-        let healed = super::delete_faces_grown(&blind, &wall).unwrap().body;
-        let v = healed.volume_at(1e-6).unwrap();
-        assert!((v - expected).abs() < 1e-7 * expected, "{v} vs {expected}");
-        assert_eq!(crate::validity::crossing(&healed).unwrap(), None);
+        let floor = faces_where(&blind, |p| (p.z - 16.0).abs() < 1e-9 && (p.x - 20.0).det_hypot(p.y - 15.0) < 10.1);
+        assert_eq!((wall.len(), floor.len()), (1, 1), "{wall:?} {floor:?}");
+        // Test change: the wall alone leaves the floor, which nobody picked, and the cone stops on
+        // it with radius 7, 4 above the bore. Main takes the floor along and gives `expected`.
+        let stopped = 24000.0 - (1331.0 - 343.0) * PI / 3.0 - 40.0 * PI;
+        for (picks, expected) in [(vec![wall[0], floor[0]], expected), (wall, stopped)] {
+            let healed = super::delete_faces_grown(&blind, &picks).unwrap().body;
+            let v = healed.volume_at(1e-6).unwrap();
+            assert!((v - expected).abs() < 1e-7 * expected, "{picks:?}: {v} vs {expected}");
+            assert_eq!(crate::validity::crossing(&healed).unwrap(), None, "{picks:?}");
+        }
     }
 
     /// A plate 40 x 30 x `thick` less `bore`, with a hole r 10 and 4 deep at its middle, its rim

@@ -48,6 +48,11 @@ fn unreadable_design(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// The one record of the design at `path` put to a version no build writes, its cache left out.
+pub(super) fn put_records_to_a_later_version(path: &Path) {
+    rewrite_record(path, |value| value["bodies"][0]["scx"] = json!(unread(&value["bodies"][0])));
+}
+
 /// The record text of `body` with the version 65000, which no build writes.
 fn unread(body: &Value) -> String {
     let (magic, rest) = body["scx"].as_str().unwrap().split_once(' ').unwrap();

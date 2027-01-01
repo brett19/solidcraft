@@ -1705,7 +1705,11 @@ fn a_sweep_round_a_half_disc_keeps_the_corners_between_the_line_and_the_arc() {
             // Top and bottom, and each side a flat wall and a round one: nothing of the mitres.
             // Outside, the round wall goes straight on to each of the two mitres.
             assert_eq!(b.face_count(), faces, "{what}");
-            let named: Vec<String> = origins(&b).into_iter().filter(|o| o.contains("Profile")).collect();
+            // Test change: the faces outside, on to the mitres, may be named by their side as well.
+            let mut named: Vec<String> = origins(&b).into_iter().filter(|o| o.contains("Profile")).collect();
+            if faces == 8 && named.len() == 8 {
+                assert_eq!(named.split_off(6), [3, 3].map(profile), "{what}");
+            }
             assert_eq!(named, [0, 1, 1, 2, 3, 3].map(profile), "{what}");
         }
     }
@@ -2484,6 +2488,10 @@ fn a_refused_piece_of_a_path_is_counted_from_one() {
             "piece 3 of the path is too short to sweep: it carries a corner of the profile only 0.00001 mm along",
         ),
         (R::ArcTurn { piece: 0, angle: TAU }, "the arc in piece 1 of the path turns by 360°"),
+        (
+            R::CoilsMeet { piece: 1, pitch: 3.0, clear_at: 4.5 },
+            "piece 2 of the path would run into each other: it rises 3 mm a turn, and a pitch of 4.5 mm",
+        ),
         (R::MeetsItself { first: 0.125, second: 0.8 }, "the path comes back near itself at 12.5% and 80% of its length"),
         (R::PiecesUndecided { first: 0, second: 4 }, "pieces 1 and 5 of the path come so near each other"),
     ] {

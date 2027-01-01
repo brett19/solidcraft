@@ -309,11 +309,12 @@ fn a_rail_that_crosses_the_lofts_middle_is_refused_at_its_place() {
 }
 
 /// A bar 10 x 10 round a corner of 60 degrees, on a rail up its outer side whose corner is cut off by a
-/// chord, with a section on the chord. A chord 8 long may be a corner's or a bend's: the loft is built and
-/// the user is told which section, given either way round, as a solid and as a surface (scx PF11526). A
-/// step 1 long is refused by that section and its length (PF11335). A straight bar says nothing.
+/// chord, with a section on the chord. With a chord 8 long the bar goes along the legs and the chord as the
+/// rail does, given either way round, as a solid and as a surface: it ran smooth over the turn before scx
+/// 0.10.0, which it said (scx PF11526), and is exact now, so nothing is said. A step 1 long is refused
+/// by that section and its length (PF11335). A straight bar says nothing.
 #[test]
-fn a_section_across_a_corner_of_the_rail_is_said() {
+fn a_section_across_a_corner_of_the_rail_is_followed() {
     let turn = PI / 3.0;
     let (s, c) = (turn.det_sin(), turn.det_cos());
     let (half_s, half_c) = ((turn / 2.0).det_sin(), (turn / 2.0).det_cos());
@@ -331,10 +332,25 @@ fn a_section_across_a_corner_of_the_rail_is_said() {
             bar(-30.0 * s, 30.0 * c, turn, -5.0, 5.0),
         ];
         let rail = [(5.0, -30.0), (5.0, t - off), (5.0 - off * s, t + off * c), (-30.0 * s + 5.0 * c, 30.0 * c + 5.0 * s)];
-        (sections, rail.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec())
+        // The bar seen from above: the rail with the chord's middle on it, and its far side. That is as far off as
+        // the bar is wide, which goes evenly along the rail from 10 at each end to the section on the
+        // chord, and lies on the plane that halves the turn at each joint.
+        let ([a, b, c1, d], wide) = (rail, 10.0 / half_c - off * half_s);
+        let leg = (b.1 - a.1).abs();
+        let at_joint = (10.0 + (wide - 10.0) * leg / (leg + long / 2.0)) / (turn / 4.0).det_cos();
+        let middle = ((b.0 + c1.0) / 2.0, (b.1 + c1.1) / 2.0);
+        let near = [(a, 0.0, 10.0), (b, 1.0, at_joint), (middle, 2.0, wide), (c1, 3.0, at_joint), (d, 4.0, 10.0)];
+        let far = near.map(|((x, y), quarters, w)| {
+            let heading = turn / 4.0 * quarters;
+            (x - w * heading.det_cos(), y - w * heading.det_sin())
+        });
+        let ring: Vec<(f64, f64)> = near.iter().map(|n| n.0).chain(far.into_iter().rev()).collect();
+        let area = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(p, q)| p.0 * q.1 - q.0 * p.1).sum::<f64>().abs() / 2.0;
+        (sections, rail.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec(), 10.0 * area)
     };
-    let straight = ([-30.0, 0.0, 30.0].map(|y| bar(0.0, y, 0.0, -5.0, 5.0)).to_vec(), vec![Vec3::new(5.0, -30.0, 0.0), Vec3::new(5.0, 30.0, 0.0)]);
-    for ((mut sections, mut rail), said, refused) in [(bent(8.0), true, false), (bent(1.0), false, true), (straight, false, false)] {
+    let straight =
+        ([-30.0, 0.0, 30.0].map(|y| bar(0.0, y, 0.0, -5.0, 5.0)).to_vec(), vec![Vec3::new(5.0, -30.0, 0.0), Vec3::new(5.0, 30.0, 0.0)], 6000.0);
+    for ((mut sections, mut rail, volume), refused) in [(bent(8.0), false), (bent(1.0), true), (straight, false)] {
         for back in [false, true] {
             if back {
                 sections.reverse();
@@ -342,7 +358,7 @@ fn a_section_across_a_corner_of_the_rail_is_said() {
             }
             let open: Vec<(Plane, Vec<Seg2>)> = sections.iter().map(|(p, l)| (*p, l.segs.clone())).collect();
             for sheet in [false, true] {
-                let what = format!("said {said}, refused {refused}, back {back}, sheet {sheet}");
+                let what = format!("volume {volume}, refused {refused}, back {back}, sheet {sheet}");
                 let _ = crate::take_feature_notices();
                 let rails = std::slice::from_ref(&rail);
                 let made =
@@ -353,11 +369,69 @@ fn a_section_across_a_corner_of_the_rail_is_said() {
                     assert!(words.contains("the guide rail cuts the corner at section 2 by a step 1 mm long"), "{what}: {words}");
                     continue;
                 }
-                made.unwrap();
-                let named = notes.iter().filter(|n| n.starts_with("section 2 of the loft may stand across a corner of the guide rail")).count();
-                assert_eq!((named, notes.len()), (usize::from(said), usize::from(said)), "{what}: {notes:?}");
+                let made = made.unwrap();
+                assert!(notes.is_empty(), "{what}: {notes:?}");
+                if !sheet {
+                    let got = crate::measure(&made).unwrap().volume;
+                    assert!((got - volume).abs() < 1e-6 * volume, "{what}: {got}");
+                }
             }
         }
+    }
+}
+
+/// The public sheet and solid entry points must both refuse rails that pass each
+/// other at two-thirds of the height, where the guided chord has no length.
+#[test]
+fn public_scale_lofts_name_rails_passing_round_sections() {
+    let sections = [(at(0.0), square(10.0)), (at(40.0), square(10.0))];
+    let rails = [vec![Vec3::new(-10.0, -10.0, 0.0), Vec3::new(10.0, 0.0, 40.0)], vec![Vec3::new(10.0, -10.0, 0.0), Vec3::new(10.0, -10.0, 40.0)]];
+    let sheet: Vec<_> = sections.iter().map(|(plane, shape)| (*plane, shape.segs.clone())).collect();
+    for made in [loft_with_rails(&sections, &rails, RailFit::Scale), loft_sheet_with_rails(&sheet, &rails, RailFit::Scale)] {
+        match made {
+            Err(KernelError::Invalid(m)) => assert!(m.contains("guide rails 1 and 2 pass each other between sections 1 and 2"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Rails that cross at one point keep their loft. One runs along the squares' lower side from
+/// corner to corner, the other from its middle to a quarter: at 0.4 of the height both are at
+/// (-2, -10, 16) and guide that point of the section, so every section stays where it is and the
+/// loft is the plain prism, 20 · 20 · 40. The same second rail bent 2 mm outwards passes the first
+/// 0.96 mm away and is refused.
+#[test]
+fn scale_rails_that_cross_at_one_point_keep_the_prism() {
+    let sections = [(at(0.0), square(10.0)), (at(40.0), square(10.0))];
+    let along = vec![Vec3::new(-10.0, -10.0, 0.0), Vec3::new(10.0, -10.0, 40.0)];
+    let rails = [along.clone(), vec![Vec3::new(0.0, -10.0, 0.0), Vec3::new(-5.0, -10.0, 40.0)]];
+    for order in [rails.clone(), [rails[1].clone(), rails[0].clone()]] {
+        let v = volume(&loft_with_rails(&sections, &order, RailFit::Scale).unwrap());
+        assert!(close(v, 16_000.0, 1e-7), "volume {v} vs 16000");
+    }
+    let sheet: Vec<_> = sections.iter().map(|(plane, shape)| (*plane, shape.segs.clone())).collect();
+    let area = measure(&loft_sheet_with_rails(&sheet, &rails, RailFit::Scale).unwrap()).unwrap().area;
+    assert!(close(area, 3200.0, 1e-7), "area {area} vs 3200");
+
+    let bent = (0..=40).map(|i| f64::from(i) / 40.0).map(|f| Vec3::new(-5.0 * f, -10.0 - 4.0 * f * (1.0 - f), 40.0 * f)).collect();
+    match loft_with_rails(&sections, &[along, bent], RailFit::Scale) {
+        Err(KernelError::Invalid(m)) => assert!(m.contains("guide rails 1 and 2 pass each other between sections 1 and 2"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Three squares going down are lofted last first; the rails pass each other between the first two
+/// as they are given, and the refusal says those two.
+#[test]
+fn rails_that_pass_name_the_sections_as_given() {
+    let sections = [0.0, -40.0, -80.0].map(|z| (at(z), square(10.0)));
+    let rails = [
+        vec![Vec3::new(-10.0, -10.0, 0.0), Vec3::new(10.0, 0.0, -40.0), Vec3::new(10.0, 0.0, -80.0)],
+        vec![Vec3::new(10.0, -10.0, 0.0), Vec3::new(10.0, -10.0, -40.0), Vec3::new(10.0, -10.0, -80.0)],
+    ];
+    match loft_with_rails(&sections, &rails, RailFit::Scale) {
+        Err(KernelError::Invalid(m)) => assert!(m.contains("pass each other between sections 1 and 2,"), "{m}"),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -613,6 +687,139 @@ fn arcs_of_different_turns_take_rails() {
     assert!(volume(&b) > 40.0 * 25.0 * PI && volume(&b) < 40.0 * 100.0 * PI / 3.0, "volume {}", volume(&b));
     let worst = r.iter().map(|p| off(&b, *p)).fold(0.0, f64::max);
     assert!(worst < 1e-6, "the rail is {worst} mm off the loft");
+}
+
+/// The second section's plane of the lofts below: turned 20° about y from the first's.
+fn turned_20() -> Plane {
+    let t = 20f64.to_radians();
+    Plane { origin: Vec3::new(-83.0, 0.0, -250.0), x: Vec3::new(t.det_cos(), 0.0, -t.det_sin()), y: Vec3::Y }
+}
+
+/// The volume of the loft of `sections` along `rails`, each segment drawn on its own.
+fn volume_along(sections: &[(Plane, Loop2)], rails: &[Vec<Vec3>]) -> (crate::Body, f64) {
+    let joins = vec![false; sections.iter().map(|(_, l)| l.segs.len()).sum()];
+    let b = crate::loft_with_rails_joined(sections, &joins, rails, RailFit::Scale).unwrap_or_else(|e| panic!("{} rails: {e:?}", rails.len()));
+    let v = measure(&b).unwrap().volume;
+    (b, v)
+}
+
+/// A rail from `p` on the first section to `q` on [`turned_20`]'s, bent by `bend` halfway.
+fn bent_rail(p: Vec2, q: Vec2, bend: Vec3) -> Vec<Vec3> {
+    let second = turned_20();
+    let (a, b) = (Vec3::new(p.x, p.y, 0.0), second.origin + second.x * q.x + second.y * q.y);
+    (0..=80).map(|i| f64::from(i) / 80.0).map(|t| a + (b - a) * t + bend * (4.0 * t * (1.0 - t))).collect()
+}
+
+/// Straight rails up a loft's own corners leave it as it is without them, where its stations
+/// are off their planes by about the tolerance (#41951, refused with status 1001).
+///
+/// Both sections are 10 mm strips bent by 1.5°: the first a 400 mm line, an arc (radius 800
+/// below, 790 above) and a 250 mm line, square across at its end; the second two lines, 400 and
+/// 350 mm, upright at its end, on a plane turned 20° about y. A point halfway between two
+/// matching points is then not quite in one plane with the others: the stations are 0.012 mm
+/// off, by half their thickness 0.009, either side of the 0.01 mm a section may be off a plane.
+///
+/// The volume, by hand. Matching points (x, y) of the first and (X, Y) of the second are joined
+/// by lines, so the point at v is (1 - v)(x, y, 0) + v(-83 + cX, Y, -250 - sX), c = cos 20°,
+/// s = sin 20°. The field (0, y, 0) has divergence 1 and runs along both end planes, so only the
+/// walls count, and integrating over v from 0 to 1 leaves an integral round the outline:
+///
+///   V = |∮ (250 + sX)(y/3 + Y/6) dx + (250c + s(83 + x))(y/6 + Y/3) dX|.
+///
+/// The points match by their share of the length of each long side, cut at both sections'
+/// corners: below, the first's 400 + 800a + 250 = 670.9440 mm (a = 1.5° = 0.0261799) to the
+/// second's 750 mm, so x = 0, 357.8368, 400 go with X = 0, 400, 447.1151 and so on. On a pair of
+/// lines the integrand is a cubic of the share, which Simpson's rule takes exactly, and on the
+/// 1.5° arcs within 1e-3 mm³: over the ten walls, 2,686,000.116 mm³.
+///
+/// A bent rail on the same outline was refused alike. Bent 3 mm outwards it swells the
+/// stations about their middles, more than 300 mm away, so the volume grows by less than
+/// (1 + 3/300)² - 1.
+#[test]
+fn rails_up_a_loft_whose_stations_are_a_hair_off_their_planes() {
+    let a = 1.5f64.to_radians();
+    let (along, up) = (Vec2::new(a.det_cos(), a.det_sin()), Vec2::new(-a.det_sin(), a.det_cos()));
+    let centre = Vec2::new(400.0, 800.0);
+    let (low, high) = (centre - up * 800.0, centre - up * 790.0);
+    let (low_end, high_end) = (low + along * 250.0, high + along * 250.0);
+    let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
+    let first = Loop2 {
+        segs: vec![
+            line(Vec2::ZERO, Vec2::new(400.0, 0.0)),
+            Seg2::Arc { center: centre, radius: 800.0, start: -PI / 2.0, sweep: a },
+            line(low, low_end),
+            line(low_end, high_end),
+            line(high_end, high),
+            Seg2::Arc { center: centre, radius: 790.0, start: a - PI / 2.0, sweep: -a },
+            line(Vec2::new(400.0, 10.0), Vec2::new(0.0, 10.0)),
+            line(Vec2::new(0.0, 10.0), Vec2::ZERO),
+        ],
+    };
+    let end = Vec2::new(400.0, 0.0) + along * 350.0;
+    let end_up = end + Vec2::new(0.0, 10.0);
+    let second = Loop2::polygon(&[Vec2::ZERO, Vec2::new(400.0, 0.0), end, end_up, Vec2::new(400.0, 10.0), Vec2::new(0.0, 10.0)]);
+    let sections = [(at(0.0), first), (turned_20(), second)];
+    let want = 2_686_000.116;
+
+    let still = Vec3::ZERO;
+    let rails =
+        [bent_rail(Vec2::ZERO, Vec2::ZERO, still), bent_rail(low_end, end, still), bent_rail(Vec2::new(0.0, 10.0), Vec2::new(0.0, 10.0), still)];
+    for n in 0..=rails.len() {
+        let (b, v) = volume_along(&sections, &rails[..n]);
+        assert!(close(v, want, 1e-7), "{n} rails: volume {v} vs {want}");
+        assert_eq!(b.face_count(), 12, "{n} rails: ten walls and two ends");
+    }
+
+    let r = bent_rail(Vec2::ZERO, Vec2::ZERO, Vec3::new(-3.0, 0.0, 0.0));
+    let (b, v) = volume_along(&sections, std::slice::from_ref(&r));
+    let worst = r.iter().map(|p| off(&b, *p)).fold(0.0, f64::max);
+    assert!(worst < 1e-2, "the bent rail is {worst} mm off the loft");
+    assert!(v > want && v < want * 1.01 * 1.01, "bent rail: volume {v} vs {want}");
+}
+
+/// Two rectangles 400 x 300, 500 apart, and a straight rail beside the middle of one side, `off` mm
+/// outside both. The loft is held to its rails within 0.01 mm (decision 296), and a rail counts as on
+/// a section up to 10⁻⁴ of the loft's size, 0.0707 mm here: one 0.03 off is built as before, one
+/// 0.2 off is refused. The loft moves by the rail's distance at most, on each side.
+#[test]
+fn a_rail_a_little_off_a_large_loft_s_sections_still_builds() {
+    let loop_ = Loop2::polygon(&[Vec2::ZERO, Vec2::new(400.0, 0.0), Vec2::new(400.0, 300.0), Vec2::new(0.0, 300.0)]);
+    let sections = [(at(0.0), loop_.clone()), (at(-500.0), loop_)];
+    let along = |off: f64| {
+        let rail = vec![Vec3::new(400.0 + off, 150.0, 0.0), Vec3::new(400.0 + off, 150.0, -500.0)];
+        crate::loft_with_rails_joined(&sections, &[false; 8], &[rail], RailFit::Scale)
+    };
+    for off in [0.0, 0.03] {
+        let _ = crate::take_feature_notes();
+        let v = measure(&along(off).unwrap_or_else(|e| panic!("{off} off: {e:?}"))).unwrap().volume;
+        let grown = 500.0 * (400.0 + 2.0 * off) * (300.0 + 2.0 * off) - 6e7;
+        assert!((v - 6e7).abs() <= grown + 0.6, "{off} off: {v}");
+        // Said only where the loft is farther from its rail than 0.01 mm, and by how much at most.
+        match crate::take_feature_notes().as_slice() {
+            [] => assert!(off <= 0.01, "{off} off, and nothing said"),
+            [note @ crate::FeatureNote::LoftOffRails { by }] => {
+                assert!(off > 0.01 && *by >= off - 1e-9 && *by <= 0.0708, "{off} off: {}", note.words());
+            }
+            other => panic!("{off} off: {other:?}"),
+        }
+    }
+    assert!(along(0.2).is_err());
+    assert!(crate::take_feature_notes().is_empty(), "a refused loft says nothing of its rails");
+}
+
+/// The same between sections of lines alone, a strip's joints and arcs left out: an outline with
+/// a notch whose corner moves by 0.207 mm from one section to the other. Its stations are up to
+/// 0.0090 mm off a plane by half their thickness and 0.0114 mm by their farthest corner.
+/// Corner goes with corner, so the integral above over the five pairs of sides is a sum of
+/// cubics: 5,516,018.7257 mm³.
+#[test]
+fn a_rail_up_a_notched_loft_whose_stations_are_a_hair_off_their_planes() {
+    let notched = |x: f64| Loop2::polygon(&[Vec2::ZERO, Vec2::new(200.0, 0.0), Vec2::new(200.0, 100.0), Vec2::new(x, 90.0), Vec2::new(0.0, 100.0)]);
+    let sections = [(at(0.0), notched(190.0)), (turned_20(), notched(190.207))];
+    let rail = bent_rail(Vec2::ZERO, Vec2::ZERO, Vec3::ZERO);
+    let (b, v) = volume_along(&sections, &[rail]);
+    assert!(close(v, 5_516_018.725_7, 1e-8), "volume {v}");
+    assert_eq!(b.face_count(), 7);
 }
 
 // The hull side from #16754 as sketch splines draw it: the natural cubic through the issue's

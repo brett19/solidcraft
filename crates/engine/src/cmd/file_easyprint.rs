@@ -23,6 +23,8 @@ pub(super) struct Exported {
     pub bodies: Vec<String>,
     /// The bodies laid on their print face, and the ones that couldn't be.
     pub laid: super::print_face::Laid,
+    /// What in a STEP file isn't proved.
+    pub unproved: Option<crate::schema::file::Unproved>,
 }
 
 /// Export the bodies (the selected ones when none are named), each laid on its print face (a STEP
@@ -52,6 +54,8 @@ pub(super) fn export_bodies_as(s: &Session, cmd: &str, named: &[String], format:
     let parts = if together { sent_component_parts(s, &bodies) } else { Vec::new() };
     let mut doc = s.doc.painted(&*s.world_state()?);
     let mut laid = super::print_face::lay_on_print_faces(s, &mut doc, &bodies, &parts);
+    // A STEP is proved first with Certify Geometry on, as an export is, and says what it isn't.
+    let mut proof = if format == Format::STEP { super::prove_for_export(s, &bodies)? } else { super::ExportProof::default() };
     // What meshing the bodies reported goes with the print-face warnings. Only a 3MF has parts.
     let write = |format: Format| {
         let parts = if format.takes("objects") { parts.as_slice() } else { &[] };
@@ -68,7 +72,7 @@ pub(super) fn export_bodies_as(s: &Session, cmd: &str, named: &[String], format:
         )
     };
     let mut fell_back = false;
-    let ((bytes, notes), ext) = match (format, write(format)) {
+    let ((bytes, notes), ext) = match (format, proof.writing(|| write(format))) {
         (_, Ok(b)) => (b, format.extension()),
         (f, Err(_)) if f == Format::THREE_MF => {
             fell_back = true;
@@ -77,7 +81,9 @@ pub(super) fn export_bodies_as(s: &Session, cmd: &str, named: &[String], format:
         (_, Err(e)) => return Err(e.into()),
     };
     laid.warnings.extend(notes);
-    Ok(Exported { bytes, ext, fell_back, bodies, laid })
+    let unproved = proof.unproved(true);
+    laid.warnings.extend(proof.notes);
+    Ok(Exported { bytes, ext, fell_back, bodies, laid, unproved })
 }
 
 /// The placed components with two or more of the sent `bodies`, each with those bodies: the 3MF
