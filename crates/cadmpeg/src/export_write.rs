@@ -242,5 +242,5 @@ pub(crate) fn write(model: &ExportModel, target_format: Target, options: &Export
     }
     let mut out = Vec::new();
     plan.write_to(&mut out).map_err(|e| unwritable(format!("{name}: could not write {label}: {e}")))?;
-    Ok(Exported { bytes: out, warnings })
+    Ok(Exported { bytes: out, warnings, uncertified: built.uncertified })
 }

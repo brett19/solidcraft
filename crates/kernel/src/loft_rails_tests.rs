@@ -309,11 +309,12 @@ fn a_rail_that_crosses_the_lofts_middle_is_refused_at_its_place() {
 }
 
 /// A bar 10 x 10 round a corner of 60 degrees, on a rail up its outer side whose corner is cut off by a
-/// chord, with a section on the chord. A chord 8 long may be a corner's or a bend's: the loft is built and
-/// the user is told which section, given either way round, as a solid and as a surface (scx PF11526). A
-/// step 1 long is refused by that section and its length (PF11335). A straight bar says nothing.
+/// chord, with a section on the chord. With a chord 8 long the bar goes along the legs and the chord as the
+/// rail does, given either way round, as a solid and as a surface: it ran smooth over the turn before scx
+/// 0.10.0, which it said (scx PF11526), and is exact now, so nothing is said. A step 1 long is refused
+/// by that section and its length (PF11335). A straight bar says nothing.
 #[test]
-fn a_section_across_a_corner_of_the_rail_is_said() {
+fn a_section_across_a_corner_of_the_rail_is_followed() {
     let turn = PI / 3.0;
     let (s, c) = (turn.det_sin(), turn.det_cos());
     let (half_s, half_c) = ((turn / 2.0).det_sin(), (turn / 2.0).det_cos());
@@ -331,10 +332,25 @@ fn a_section_across_a_corner_of_the_rail_is_said() {
             bar(-30.0 * s, 30.0 * c, turn, -5.0, 5.0),
         ];
         let rail = [(5.0, -30.0), (5.0, t - off), (5.0 - off * s, t + off * c), (-30.0 * s + 5.0 * c, 30.0 * c + 5.0 * s)];
-        (sections, rail.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec())
+        // The bar seen from above: the rail with the chord's middle on it, and its far side. That is as far off as
+        // the bar is wide, which goes evenly along the rail from 10 at each end to the section on the
+        // chord, and lies on the plane that halves the turn at each joint.
+        let ([a, b, c1, d], wide) = (rail, 10.0 / half_c - off * half_s);
+        let leg = (b.1 - a.1).abs();
+        let at_joint = (10.0 + (wide - 10.0) * leg / (leg + long / 2.0)) / (turn / 4.0).det_cos();
+        let middle = ((b.0 + c1.0) / 2.0, (b.1 + c1.1) / 2.0);
+        let near = [(a, 0.0, 10.0), (b, 1.0, at_joint), (middle, 2.0, wide), (c1, 3.0, at_joint), (d, 4.0, 10.0)];
+        let far = near.map(|((x, y), quarters, w)| {
+            let heading = turn / 4.0 * quarters;
+            (x - w * heading.det_cos(), y - w * heading.det_sin())
+        });
+        let ring: Vec<(f64, f64)> = near.iter().map(|n| n.0).chain(far.into_iter().rev()).collect();
+        let area = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(p, q)| p.0 * q.1 - q.0 * p.1).sum::<f64>().abs() / 2.0;
+        (sections, rail.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec(), 10.0 * area)
     };
-    let straight = ([-30.0, 0.0, 30.0].map(|y| bar(0.0, y, 0.0, -5.0, 5.0)).to_vec(), vec![Vec3::new(5.0, -30.0, 0.0), Vec3::new(5.0, 30.0, 0.0)]);
-    for ((mut sections, mut rail), said, refused) in [(bent(8.0), true, false), (bent(1.0), false, true), (straight, false, false)] {
+    let straight =
+        ([-30.0, 0.0, 30.0].map(|y| bar(0.0, y, 0.0, -5.0, 5.0)).to_vec(), vec![Vec3::new(5.0, -30.0, 0.0), Vec3::new(5.0, 30.0, 0.0)], 6000.0);
+    for ((mut sections, mut rail, volume), refused) in [(bent(8.0), false), (bent(1.0), true), (straight, false)] {
         for back in [false, true] {
             if back {
                 sections.reverse();
@@ -342,7 +358,7 @@ fn a_section_across_a_corner_of_the_rail_is_said() {
             }
             let open: Vec<(Plane, Vec<Seg2>)> = sections.iter().map(|(p, l)| (*p, l.segs.clone())).collect();
             for sheet in [false, true] {
-                let what = format!("said {said}, refused {refused}, back {back}, sheet {sheet}");
+                let what = format!("volume {volume}, refused {refused}, back {back}, sheet {sheet}");
                 let _ = crate::take_feature_notices();
                 let rails = std::slice::from_ref(&rail);
                 let made =
@@ -353,9 +369,12 @@ fn a_section_across_a_corner_of_the_rail_is_said() {
                     assert!(words.contains("the guide rail cuts the corner at section 2 by a step 1 mm long"), "{what}: {words}");
                     continue;
                 }
-                made.unwrap();
-                let named = notes.iter().filter(|n| n.starts_with("section 2 of the loft may stand across a corner of the guide rail")).count();
-                assert_eq!((named, notes.len()), (usize::from(said), usize::from(said)), "{what}: {notes:?}");
+                let made = made.unwrap();
+                assert!(notes.is_empty(), "{what}: {notes:?}");
+                if !sheet {
+                    let got = crate::measure(&made).unwrap().volume;
+                    assert!((got - volume).abs() < 1e-6 * volume, "{what}: {got}");
+                }
             }
         }
     }
@@ -756,6 +775,36 @@ fn rails_up_a_loft_whose_stations_are_a_hair_off_their_planes() {
     let worst = r.iter().map(|p| off(&b, *p)).fold(0.0, f64::max);
     assert!(worst < 1e-2, "the bent rail is {worst} mm off the loft");
     assert!(v > want && v < want * 1.01 * 1.01, "bent rail: volume {v} vs {want}");
+}
+
+/// Two rectangles 400 x 300, 500 apart, and a straight rail beside the middle of one side, `off` mm
+/// outside both. The loft is held to its rails within 0.01 mm (decision 296), and a rail counts as on
+/// a section up to 10⁻⁴ of the loft's size, 0.0707 mm here: one 0.03 off is built as before, one
+/// 0.2 off is refused. The loft moves by the rail's distance at most, on each side.
+#[test]
+fn a_rail_a_little_off_a_large_loft_s_sections_still_builds() {
+    let loop_ = Loop2::polygon(&[Vec2::ZERO, Vec2::new(400.0, 0.0), Vec2::new(400.0, 300.0), Vec2::new(0.0, 300.0)]);
+    let sections = [(at(0.0), loop_.clone()), (at(-500.0), loop_)];
+    let along = |off: f64| {
+        let rail = vec![Vec3::new(400.0 + off, 150.0, 0.0), Vec3::new(400.0 + off, 150.0, -500.0)];
+        crate::loft_with_rails_joined(&sections, &[false; 8], &[rail], RailFit::Scale)
+    };
+    for off in [0.0, 0.03] {
+        let _ = crate::take_feature_notes();
+        let v = measure(&along(off).unwrap_or_else(|e| panic!("{off} off: {e:?}"))).unwrap().volume;
+        let grown = 500.0 * (400.0 + 2.0 * off) * (300.0 + 2.0 * off) - 6e7;
+        assert!((v - 6e7).abs() <= grown + 0.6, "{off} off: {v}");
+        // Said only where the loft is farther from its rail than 0.01 mm, and by how much at most.
+        match crate::take_feature_notes().as_slice() {
+            [] => assert!(off <= 0.01, "{off} off, and nothing said"),
+            [note @ crate::FeatureNote::LoftOffRails { by }] => {
+                assert!(off > 0.01 && *by >= off - 1e-9 && *by <= 0.0708, "{off} off: {}", note.words());
+            }
+            other => panic!("{off} off: {other:?}"),
+        }
+    }
+    assert!(along(0.2).is_err());
+    assert!(crate::take_feature_notes().is_empty(), "a refused loft says nothing of its rails");
 }
 
 /// The same between sections of lines alone, a strip's joints and arcs left out: an outline with

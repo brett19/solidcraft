@@ -90,10 +90,12 @@ fn shell_of_a_revolved_barrel() {
 /// centre (x = -10 + sqrt(13^2 - u^2), u = z - 13.4), which stays off the axis only for
 /// |u| < sqrt(13^2 - 10^2) = sqrt(69): a lemon, tip on the axis at z = 13.4 - sqrt(69) = 5.09,
 /// 5.09 above the opened bottom cap, so the opening never reaches the cavity. The top cap,
-/// offset 11 down, is the plane z = 26.8 - 11 = 15.8 (u = 2.4). The cavity is the lemon from its
-/// lower tip to that plane, closed inside the barrel: the integral of pi x(u)^2 over
-/// [-sqrt(69), 2.4] ([`integral`] at r = 13), 194.407413 mm3, and the body is the barrel,
-/// 13673.689217 mm3, less it: 13479.281804 mm3. The surfaces are exact (planes and the arc's
+/// offset 11 down, is the plane z = 26.8 - 11 = 15.8 (u = 2.4).
+/// Decision 149 (scx D200, since scx 0.8.0): the bottom cap stays closed, so it gets the wall asked for
+/// too, and the cavity starts at z = 11 (u = -2.4) instead of the lemon's tip. The cavity is the lemon
+/// between those planes: the integral of pi x(u)^2 over [-2.4, 2.4] ([`integral`] at r = 13),
+/// 129.150631 mm3, and the body is the barrel, 13673.689217 mm3, less it: 13544.538586 mm3. The
+/// surfaces are exact (planes and the arc's
 /// surfaces of revolution), so the body's volume is that up to scx's integration accuracy
 /// (1e-9 of it, `measure`), plus the closed form's rounding (under 1e-12 of it). A shell of 24
 /// leaves no side at all (radius 0) and is still refused.
@@ -115,13 +117,12 @@ fn barrel_shell_opens_either_or_both_caps_keeps_a_lemon_void_at_11_and_refuses_a
     let void = shell(&barrel, &[Vec3::ZERO], 11.0).unwrap();
     assert!(void.validity().is_empty(), "{:?}", void.validity());
     assert_eq!(solidcraft_kernel::full_check_findings(&void).unwrap(), None, "Full check");
-    let tip = HALF_HEIGHT - 69.0_f64.sqrt();
-    let lemon = integral(RADIUS - 11.0, 2.0 * HALF_HEIGHT - 11.0) - integral(RADIUS - 11.0, tip);
+    let lemon = integral(RADIUS - 11.0, 2.0 * HALF_HEIGHT - 11.0) - integral(RADIUS - 11.0, 11.0);
     let want = integral(RADIUS, 2.0 * HALF_HEIGHT) - integral(RADIUS, 0.0) - lemon;
     let volume = measure(&void).unwrap().volume;
     assert!((volume - want).abs() <= (1e-9 + 1e-12) * want, "{volume} vs {want} (the lemon {lemon})");
-    // Material below the lemon's tip and round it; the lemon's middle (3 mm round at z = 13.4) empty.
-    assert_eq!(void.classify_point(Vec3::new(0.0, 0.0, 2.5)).unwrap(), PointClass::Inside, "below the tip");
+    // Material below the cavity and round it; the lemon's middle (3 mm round at z = 13.4) empty.
+    assert_eq!(void.classify_point(Vec3::new(0.0, 0.0, 10.0)).unwrap(), PointClass::Inside, "the wall behind the cap");
     assert_eq!(void.classify_point(Vec3::new(0.0, 0.0, HALF_HEIGHT)).unwrap(), PointClass::Outside, "in the lemon");
     assert_eq!(void.classify_point(Vec3::new(8.0, 0.0, HALF_HEIGHT)).unwrap(), PointClass::Inside, "round the lemon");
     assert!(shell(&barrel, &[Vec3::ZERO], 24.0).is_err());

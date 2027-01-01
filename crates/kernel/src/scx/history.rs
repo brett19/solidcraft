@@ -102,7 +102,7 @@ fn kept(f: FaceId, created: Option<&scx_brep::Origins>, changes: &Changes, made:
 }
 
 /// Where scx face `f` of the result came from.
-fn face_prov(f: FaceId, changes: &Changes, made: &ScxBody, ops: &[&ScxBody], pieces: usize) -> FaceProv {
+fn face_prov(f: FaceId, changes: &Changes, made: &ScxBody, ops: &[&ScxBody]) -> FaceProv {
     let c = &changes.faces;
     let mut origins: Vec<Origin> = Vec::new();
     let created = c.origins(f);
@@ -140,9 +140,9 @@ fn face_prov(f: FaceId, changes: &Changes, made: &ScxBody, ops: &[&ScxBody], pie
         Change::Merged
     } else if faces == 0 {
         Change::Generated
-    } else if c.split_of(f).is_none() && pieces == 1 && kept(f, created, changes, made, ops) {
+    } else if c.split_of(f).is_none() && kept(f, created, changes, made, ops) {
         Change::Kept
-    } else if pieces > 1 || c.split_of(f).is_some() {
+    } else if c.split_of(f).is_some() {
         Change::Split
     } else {
         Change::Modified
@@ -152,21 +152,10 @@ fn face_prov(f: FaceId, changes: &Changes, made: &ScxBody, ops: &[&ScxBody], pie
 
 /// The history of `made` over `ops`, from scx's `changes`.
 pub(crate) fn of(made: &ScxBody, changes: &Changes, ops: &[&ScxBody]) -> HeldHistory {
-    // How many result faces come from each operand face: a face found in several is split.
-    let mut provs: Vec<FaceProv> = made.ids().faces.iter().map(|&f| face_prov(f, changes, made, ops, 1)).collect();
-    let mut seen: std::collections::HashMap<FaceOrigin, usize> = std::collections::HashMap::new();
-    for p in &provs {
-        if let [o @ FaceOrigin::Face { .. }] = p.origins[..] {
-            *seen.entry(o).or_insert(0) += 1;
-        }
-    }
-    for p in &mut provs {
-        if let [o @ FaceOrigin::Face { .. }] = p.origins[..]
-            && seen.get(&o).copied().unwrap_or(0) > 1
-        {
-            p.change = Change::Split;
-        }
-    }
+    let mut provs: Vec<FaceProv> = made.ids().faces.iter().map(|&f| face_prov(f, changes, made, ops)).collect();
+    // A face that comes from one face alone, where another of the result comes from that one too,
+    // is a piece of it: also where the other took in more.
+    solidcraft_kernel_api::history::mark_shared_split(&mut provs);
     let faces = provs.iter().cloned().enumerate().map(|(i, p)| (i as u64, p)).collect();
     // The faces (by index) an edge of `made` bounds.
     let made_faces = |e: scx_brep::EdgeId| -> Vec<usize> {

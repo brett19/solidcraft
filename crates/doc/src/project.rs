@@ -2052,6 +2052,27 @@ fn reversed(c: &WireCurve) -> Option<WireCurve> {
     Some(WireCurve { curve, interval })
 }
 
+/// The side `kept` names on face `face` of `body`, told by the face's front (behaviour decision 297).
+/// `None`: only the point it was picked by can say it. On a face whose front is against its surface the
+/// first builds on scx wrote their own sides the other way round and kept solidcore's as they were.
+fn side_by_front(kept: &PickedSide, body: &crate::kernel::Body, face: usize) -> Result<Option<CurveSide>> {
+    use crate::kernel::SolidcoreSide;
+    use solidcraft_sketch::SideToldBy;
+    let side = match kept.side {
+        FaceOffsetSide::Left => CurveSide::Left,
+        FaceOffsetSide::Right => CurveSide::Right,
+    };
+    Ok(match kept.told_by {
+        None => Some(side),
+        Some(SideToldBy::EarlyScx) => (body.face_sense(face) != Some(false)).then_some(side),
+        Some(SideToldBy::Solidcore) => match crate::kernel::solidcore_side(body, face)? {
+            SolidcoreSide::AsSaved => Some(side),
+            SolidcoreSide::Other => Some(side.other()),
+            SolidcoreSide::Unknown => None,
+        },
+    })
+}
+
 /// The offset a [`LinkSource::FaceOffset`] gives in `st` ([`crate::kernel::offset_on_face_to`]):
 /// the source as found again (the face's point moved onto it, the body named), the size of the
 /// face's body, and the kernel's result: its curves, how far they may be from the true offset,
@@ -2105,9 +2126,8 @@ pub fn face_offset(st: &ModelState, src: &LinkSource) -> Result<(LinkSource, f64
             // lands on it); without one, or with another point, the side the point is on now.
             let same =
                 |p: Vec3| solidcraft_math::loop_flatten::within(p, *at, size * 1e-6) || solidcraft_math::loop_flatten::within(p, q, size * 1e-6);
-            let toward = match side.filter(|kept| same(kept.at)).map(|kept| kept.side) {
-                Some(FaceOffsetSide::Left) => OffsetToward::Side(CurveSide::Left),
-                Some(FaceOffsetSide::Right) => OffsetToward::Side(CurveSide::Right),
+            let toward = match side.filter(|kept| same(kept.at)) {
+                Some(kept) => side_by_front(&kept, &target.body, face)?.map_or(OffsetToward::Point(q), OffsetToward::Side),
                 None => OffsetToward::Point(q),
             };
             let r = crate::kernel::offset_on_face_to(&target.body, face, crate::kernel::OffsetFrom::Curves(&curves), *distance, toward, tol, *flip)?;
@@ -2121,6 +2141,7 @@ pub fn face_offset(st: &ModelState, src: &LinkSource) -> Result<(LinkSource, f64
             CurveSide::Right => FaceOffsetSide::Right,
         },
         at: q,
+        told_by: None,
     });
     let found = LinkSource::FaceOffset {
         body: target.name.clone(),

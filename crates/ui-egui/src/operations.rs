@@ -110,6 +110,8 @@ enum Cancel {
     ImportCheck(u64),
     /// The kernel checks of the last features' bodies.
     FeatureChecks,
+    /// The rebuild beside the window of a design another version saved.
+    OpenRebuild,
     /// A saved design's signature check.
     Verify,
     /// A Thickness analysis measuring beside the window.
@@ -242,6 +244,13 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
     }
     if let Some(check) = app.session.model.running_feature_checks() {
         rows.push(feature_check_row(check));
+    }
+    if let Some(progress) = app.session.recheck_progress() {
+        rows.push(Row {
+            steps: evaluation_steps(progress),
+            cancel: Some(Cancel::OpenRebuild),
+            ..Row::new(open_rebuild_key(app), tr!("operations.open_rebuild").to_string())
+        });
     }
     if let Some(verifying) = &app.verifying {
         rows.push(Row {
@@ -381,6 +390,11 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
         rows.push(Row { queued: true, agent: true, cancel: Some(Cancel::AgentQueued(serial)), ..Row::new(format!("{HELD}{serial}"), label) });
     }
     rows
+}
+
+/// The key of the row of the rebuild beside the window ([`solidcraft_engine::Session::recheck_progress`]).
+pub(crate) fn open_rebuild_key(app: &SolveApp) -> String {
+    format!("open-rebuild:{}", app.session.uid)
 }
 
 /// The operations panel's row for an import's background check or heal: one stage each, since
@@ -557,6 +571,15 @@ pub fn cancel(app: &mut SolveApp, key: &str) -> Result<(), String> {
             if !app.session.model.cancel_feature_checks() {
                 return Err(format!("no operation `{}` is under way", row.key));
             }
+        }
+        // The design stays as it was saved, and the status bar offers the rebuild again.
+        Cancel::OpenRebuild => {
+            if !app.session.stop_recheck() {
+                return Err(format!("no operation `{}` is under way", row.key));
+            }
+            record(&mut app.operations, &row.key, row.label.clone(), Outcome::Cancelled);
+            app.set_status(tr!("open_rebuild.stopped_status"), false);
+            return Ok(());
         }
         // Dropping the check's answer is the cancel: the worker's read cannot be cut short, and
         // nothing it finds is applied.

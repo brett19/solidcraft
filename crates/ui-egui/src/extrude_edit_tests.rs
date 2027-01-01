@@ -282,12 +282,8 @@ fn a_parameter_value_changed_while_the_editor_opens_is_kept() {
     assert_whole(&h, 10.0, "the value undone");
 }
 
-// A design another build saved opens with that build's model and is rebuilt beside the window,
-// which takes the rebuild once idle. Taken under an editor opened meanwhile, it left OK and
-// Cancel refusing the design as changed, with the marker still rolled back (#29683). The rebuild
-// waits for the editor to close, and is taken after it, on the design as OK or Cancel left it.
-#[test]
-fn an_editor_open_when_another_builds_design_is_rebuilt_keeps_ok_and_cancel() {
+/// The bytes of a design file whose model another day's build computed.
+fn saved_by_another_build() -> Vec<u8> {
     use std::io::{Read as _, Write as _};
     let mut built = make(json!({}));
     // The window leaves the SMLib checks of the last features running beside it, and a model is
@@ -318,7 +314,65 @@ fn an_editor_open_when_another_builds_design_is_rebuilt_keeps_ok_and_cancel() {
         zip.write_all(&data).unwrap();
     }
     zip.finish().unwrap();
-    let file = file.into_inner();
+    file.into_inner()
+}
+
+/// The rebuild of a design another build saved has a row in the operations panel. Its Cancel stops
+/// it: the design stays, the status bar says so, and a click there starts it again.
+#[test]
+fn the_rebuild_of_a_design_another_build_saved_is_stopped_and_started_again() {
+    use crate::ui_intent::{Act, Intent, ModuleId, NodeId, Phase, TestHost};
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let path = h.dir.join("another-build.sc");
+    std::fs::write(&path, saved_by_another_build()).unwrap();
+    h.app.open_path_async(&path.to_string_lossy());
+    let began = std::time::Instant::now();
+    while !h.app.file_load.idle() && began.elapsed() < std::time::Duration::from_secs(120) {
+        h.frame_with(vec![egui::Event::PointerMoved(egui::pos2(640.0, 400.0))]);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(h.app.session.recheck_waiting(), "opened as that build saved it");
+    let row = |h: &Harness| crate::operations::current(&h.app).into_iter().find(|r| r.key == crate::operations::open_rebuild_key(&h.app));
+    assert!(row(&h).is_none(), "none while it waits for the window");
+    h.app.session.hold_recheck_for_tests();
+    h.app.session.begin_recheck();
+    let running = row(&h).expect("it has a row while it runs");
+    assert_eq!(running.label, "Rebuilding the design");
+    assert!(running.cancellable());
+    crate::operations::cancel(&mut h.app, &running.key).unwrap();
+    assert!(row(&h).is_none() && h.app.session.recheck_stopped());
+    h.frames(240);
+    assert!(h.app.session.recheck_stopped(), "an idle window doesn't start it again");
+
+    // The status bar is off by default, and only one that is shown takes clicks.
+    h.app.preferences.status_bar = true;
+    let mut rt = std::mem::take(&mut h.app.ui_runtime);
+    rt.visible.insert(ModuleId::new("status").unwrap());
+    let mut host = TestHost::default();
+    rt.frame(&mut h.app, &mut host);
+    let node = NodeId::new("status/rebuild").unwrap();
+    assert!(host.find(&node).is_some(), "the status bar says it was stopped");
+    let instance = host.last_frame().unwrap().modules.iter().find(|m| m.root.id.as_str() == "status").unwrap().instance.clone();
+    host.queue(Intent { node: node.clone(), instance, act: Act::Activate, phase: Phase::Commit });
+    rt.frame(&mut h.app, &mut host);
+    h.app.ui_runtime = rt;
+    assert!(!h.app.session.recheck_stopped() && h.app.session.rechecking(), "started again");
+    let began = std::time::Instant::now();
+    while h.app.session.rechecking() && began.elapsed() < std::time::Duration::from_secs(120) {
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!h.app.session.rechecking(), "and taken once it ends");
+}
+
+// A design another build saved opens with that build's model and is rebuilt beside the window,
+// which takes the rebuild once idle. Taken under an editor opened meanwhile, it left OK and
+// Cancel refusing the design as changed, with the marker still rolled back (#29683). The rebuild
+// waits for the editor to close, and is taken after it, on the design as OK or Cancel left it.
+#[test]
+fn an_editor_open_when_another_builds_design_is_rebuilt_keeps_ok_and_cancel() {
+    let file = saved_by_another_build();
     for ok in [true, false] {
         let mut h = Harness::new();
         h.app.home.open = false;

@@ -292,9 +292,10 @@ fn stop_error(name: &str, e: StopError) -> KernelError {
             "not supported yet: {name}: a body stops only part of the walls, so the walls beside it would run on past it ({e})"
         )),
         // scx's other gaps here (`Unsupported`): told as such, never as the input's fault.
-        StopCause::SideUndecided(_) | StopCause::CutsOriginal { .. } | StopCause::NoFoot(_) => {
-            KernelError::Invalid(format!("not supported yet: {name}: {e}"))
-        }
+        StopCause::CutsOriginal { .. } => KernelError::Invalid(format!(
+            "not supported yet: {name}: the body also cuts the surface where it isn't extended: extend up to one face of the body instead"
+        )),
+        StopCause::SideUndecided(_) | StopCause::NoFoot(_) => KernelError::Invalid(format!("not supported yet: {name}: {e}")),
         StopCause::Direction | StopCause::NoStart | StopCause::NotAStartEdge(_) | StopCause::StartNotBehind(_) | StopCause::NotOfExtension => {
             KernelError::Invalid(format!("{name}: {e}"))
         }
@@ -684,8 +685,11 @@ fn renumber_edge(o: &mut solidcraft_kernel_api::history::EdgeOrigin, renumber: &
 /// original's alone for [`stop_extension`] to keep; the stop starts instead from `long`'s
 /// boundary edges farthest back along `along`, which the extension did not cross. `None` for an
 /// extension part of which never meets the target, and where only a corner lies farthest back.
+/// Also `None` where the original has faces that aren't extended (`others`) and they get in this
+/// stop's way: an edge of theirs lies farthest back, or the target cuts them. They stay as they
+/// are, so the faces the extension meets first are asked for instead.
 /// The history is over `[long]`.
-pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, along: Vec3) -> Result<Option<Body>> {
+pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, along: Vec3, others: bool) -> Result<Option<Body>> {
     const NAME: &str = "the imprint of the body the surface extends up to";
     let _span = solidcraft_profile::span("kernel", "stop_extension_along");
     if target.is_mesh() {
@@ -710,9 +714,11 @@ pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, 
     }
     let start = Start { edges: &edges, along: XVec3::new(unit.x, unit.y, unit.z) };
     let (o, t) = (original.scx()?, target.scx()?);
-    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(l, start, Reach::Extension { original: o }, &[t], cx)).map_err(|e| stop_error(NAME, e))? {
-        Stop::Clear { .. } => Ok(None),
-        Stop::Stopped(done) => held(long, *done).map(Some),
+    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(l, start, Reach::Extension { original: o }, &[t], cx)) {
+        Ok(Stop::Clear { .. }) => Ok(None),
+        Ok(Stop::Stopped(done)) => held(long, *done).map(Some),
+        Err(e) if others && matches!(e.cause, StopCause::StartNotBehind(_) | StopCause::CutsOriginal { .. }) => Ok(None),
+        Err(e) => Err(stop_error(NAME, e)),
     }
 }
 

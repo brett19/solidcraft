@@ -50,6 +50,9 @@ pub struct ExportStamp {
 }
 
 /// The stamp's keys, as every format writes them.
+/// How each string starts that the kernel's writers end a `FILE_DESCRIPTION` with where the file holds
+/// geometry not certified; they are read from the list's end, so nothing may follow them.
+const NOT_CERTIFIED: &str = "not certified: ";
 const KEYS: [&str; 8] = ["design", "drawing", "revision", "design-hash", "provenance-head", "signer", "signer-fingerprint", "version"];
 
 impl ExportStamp {
@@ -176,18 +179,32 @@ impl ExportStamp {
         out
     }
 
-    /// `step` with the stamp as extra strings of its `FILE_DESCRIPTION` list. A file whose header
-    /// can't be read that way is refused rather than written unstamped.
+    /// `step` with the stamp as extra strings of its `FILE_DESCRIPTION` list, before the kernel's
+    /// `not certified: ..` strings where the file has them: a reader takes those from the list's end.
+    /// A file whose header can't be read that way is refused rather than written unstamped.
     pub fn into_step(&self, step: &str) -> Result<String, String> {
         let open = step.find("FILE_DESCRIPTION((").ok_or("the STEP header has no FILE_DESCRIPTION")? + "FILE_DESCRIPTION((".len();
-        let close = open + strings_end(&step[open..]).ok_or("the STEP FILE_DESCRIPTION could not be read")?;
+        let (list, close) = strings(&step[open..]).ok_or("the STEP FILE_DESCRIPTION could not be read")?;
+        let close = open + close;
+        let marks = list.iter().rev().take_while(|line| line.starts_with(NOT_CERTIFIED)).count();
+        // Where the first of the marks opens: the list's strings before it are read again alone.
+        let at = match list.len() - marks {
+            _ if marks == 0 => close,
+            before => open + string_start(&step[open..close], before).ok_or("the STEP FILE_DESCRIPTION could not be read")?,
+        };
         let mut out = String::with_capacity(step.len() + 512);
-        out.push_str(&step[..close]);
-        for (key, value) in self.entries() {
-            out.push(',');
+        out.push_str(&step[..at]);
+        for (i, (key, value)) in self.entries().enumerate() {
+            // After the strings before it, or before the first mark: one comma between each two.
+            if marks == 0 && !(i == 0 && list.is_empty()) {
+                out.push(',');
+            }
             out.push_str(&p21_string(&format!("solidcraft:{key}={value}")));
+            if marks > 0 {
+                out.push(',');
+            }
         }
-        out.push_str(&step[close..]);
+        out.push_str(&step[at..]);
         Ok(out)
     }
 }
@@ -348,8 +365,30 @@ fn strings(text: &str) -> Option<(Vec<String>, usize)> {
     }
 }
 
-fn strings_end(text: &str) -> Option<usize> {
-    strings(text).map(|(_, end)| end)
+/// Where string `n` of a list opens, its quote, in `text`: the list past its `(`, up to its `)`.
+fn string_start(text: &str, n: usize) -> Option<usize> {
+    let mut inside = false;
+    let mut opened = 0;
+    // A doubled quote closes and opens again at once, with no string between: it opens none.
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(b) = bytes.get(i) {
+        if *b == b'\'' {
+            if inside && bytes.get(i + 1) == Some(&b'\'') {
+                i += 2;
+                continue;
+            }
+            inside = !inside;
+            if inside {
+                if opened == n {
+                    return Some(i);
+                }
+                opened += 1;
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Which kind of file a stamp was read from.
@@ -511,6 +550,24 @@ mod tests {
         assert!(stamped.is_ascii());
         assert_eq!(read(stamped.as_bytes()), Some((StampedKind::Step, Some(s))));
         assert_eq!(read(step.as_bytes()), Some((StampedKind::Step, None)));
+    }
+
+    /// The kernel's `not certified` strings stay the last of the list, where they are read from, with
+    /// the stamp before them; a quote or a comma inside a string doesn't move where they begin.
+    #[test]
+    fn a_step_stamp_comes_before_the_not_certified_lines() {
+        let marks = "'not certified: sampled march_cert 1','not certified: unbounded 1'";
+        for (before, own) in [("'It''s a part, ''so'''", 1), ("", 0), ("'','not certified: mine','b'", 3)] {
+            let comma = if own == 0 { "" } else { "," };
+            let step = format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(({before}{comma}{marks}),'2;1');\nENDSEC;\n");
+            let stamped = stamp().into_step(&step).unwrap();
+            assert!(stamped.contains(&format!(",{marks}),'2;1');")), "{stamped}");
+            let open = stamped.find("((").unwrap() + 2;
+            let (list, _) = strings(&stamped[open..]).unwrap();
+            assert_eq!(list.len(), own + stamp().entries().count() + 2, "{list:?}");
+            assert!(list[own].starts_with("solidcraft:design="), "{list:?}");
+            assert_eq!(read(stamped.as_bytes()), Some((StampedKind::Step, Some(stamp()))));
+        }
     }
 
     /// A STEP file to check is anyone's file: an escape holding characters of several bytes where

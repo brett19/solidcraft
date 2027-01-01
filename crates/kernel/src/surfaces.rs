@@ -331,13 +331,7 @@ pub(crate) fn taken(body: &Body, picked: &[(usize, bool)]) -> Result<Body> {
             return made_body(brep, &changes, &[body]);
         }
         let mut draft = brep.edit();
-        draft.turn_over(cx.doc, &turn).map_err(|e| match e {
-            // scx turns the faces of a sheet with one shell round both sides only (scx PF12274).
-            scx_brep::ReverseError::NotSheet { .. } => invalid(
-                "this surface is closed and belongs to a solid's skin, so its direction can't be turned yet. To thicken the other way, use a negative thickness",
-            ),
-            e => scx_err("turning faces over", format!("{e:?}")),
-        })?;
+        draft.turn_over(cx.doc, &turn).map_err(|e| scx_err("turning faces over", format!("{e:?}")))?;
         let (turned, more) = draft.finish(cx.doc).map_err(|e| scx_err("turning faces over", format!("{e:?}")))?;
         // Each face is the body's own (turned over or not), each edge the body's.
         let mut held = ScxBody::hold(turned);
@@ -1294,6 +1288,12 @@ pub struct SheetFacings {
 /// Which way each face of sheet body `was` faces in `now`, at a point inside it. Empty for a solid
 /// or a mesh, on either side.
 pub fn sheet_facings(was: &Body, now: &Body) -> SheetFacings {
+    sheet_facings_within(was, now, 0.0)
+}
+
+/// [`sheet_facings`] of two sheets known to be the same shape within `near` (mm): a face is looked for
+/// that far off too.
+pub fn sheet_facings_within(was: &Body, now: &Body, near: f64) -> SheetFacings {
     let mut out = SheetFacings::default();
     if !was.is_surface() || !now.is_surface() {
         return out;
@@ -1303,7 +1303,7 @@ pub fn sheet_facings(was: &Body, now: &Body) -> SheetFacings {
     // for within what is stated, but never further than this (mm).
     const LOOSE: f64 = 0.01;
     let stated = |b: &Body| (0..b.vertex_count()).filter_map(|v| b.vertex_tolerance(v)).fold(0.0, f64::max);
-    let loose = stated(was).max(stated(now)).min(LOOSE);
+    let loose = stated(was).max(stated(now)).max(near).min(LOOSE);
     // `Some(None)`: the same way.
     let compare = |face: usize| -> Option<Option<Vec3>> {
         let p = was.point_inside_face(face).ok()?;
@@ -1839,10 +1839,21 @@ pub fn stitch(bodies: &[&Body], tol: f64) -> Result<Body> {
 /// Sew for the explicit Sew command at its requested gap (main #30637): open edges and ends of
 /// different bodies within `tol` of each other are sewn, and nothing further apart
 /// (`scx_stitch::stitch_within`, the pin's stitch at a caller's tolerance; a `tol` that is not
-/// finite and above 0 sews at the resolution, as [`stitch`]). A gap wider than [`WIDEST_GAP`]
-/// is refused ([`within_widest_gap`]). The result's history is over `bodies`.
+/// finite and above 0 sews within [`stitch_reach`], as solidcore does). A gap wider than
+/// [`WIDEST_GAP`] is refused ([`within_widest_gap`]). The result's history is over `bodies`.
 pub fn stitch_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Result<Body> {
-    stitch_using(bodies, Some(tol), false)
+    stitch_using(bodies, Some(gap_asked(bodies, tol)), false)
+}
+
+/// The gap a Stitch asked for `tol` sews at: `tol` itself, or [`stitch_reach`] where none is asked for.
+fn gap_asked(bodies: &[&Body], tol: f64) -> f64 {
+    if tol.is_finite() && tol > 0.0 { tol } else { stitch_reach(bodies) }
+}
+
+/// How far apart (mm) two open edges may lie for a Stitch asked for no tolerance to sew them:
+/// solidcore's working tolerance for the largest of `bodies` (main's `stitch_reach`).
+fn stitch_reach(bodies: &[&Body]) -> f64 {
+    bodies.iter().map(|b| b.size()).fold(0.0, f64::max) * 1e-6 + 1e-6
 }
 
 /// [`stitch`] for sheets that are to face one way (main's #41608): a sheet that meets the others
@@ -1865,7 +1876,7 @@ pub fn stitch_sheets_at_requested_tolerance(bodies: &[&Body], tol: f64) -> Resul
 /// each other, which are no solids, are kept as the sheets they are.
 pub fn stitch_as_surface(bodies: &[&Body], tol: f64, requested: bool, one_way: bool) -> Result<Body> {
     let _ = one_way;
-    holding_nothing(stitch_using(bodies, requested.then_some(tol), true)?, bodies)
+    holding_nothing(stitch_using(bodies, requested.then(|| gap_asked(bodies, tol)), true)?, bodies)
 }
 
 /// [`stitch`], the result's faces numbered by the `rank` of the body each came from (one rank a
@@ -3458,7 +3469,7 @@ fn rails_space(
     crate::sweeps::check_rail_count(rails.len())?;
     let first = planes.first().and_then(Option::as_ref);
     let rails = rails.iter().map(|r| loft_shape::rail_curve(r, first)).collect::<Result<Vec<_>>>()?;
-    let made = with_cx(|cx| {
+    let given = with_cx(|cx| {
         let zone = cx.doc.resolution().zone().mm();
         let joined = match open {
             // Matched as the pin's app matches open sections (`open_sections` / `open_space_sections`:
@@ -3507,11 +3518,13 @@ fn rails_space(
             };
             given.push(scx_make::loft::CurveSection { curve, plane });
         }
-        let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
-        let tolerance = crate::loft_shape::rail_tolerance(cx, size).map_err(|_| invalid("the loft's tolerance"))?;
-        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
-            .map_err(|e| sheet_loft_error(e, count))
+        Ok::<_, KernelError>(given)
     })?;
+    let size = loft_shape::points_size(given.iter().flat_map(|s| s.curve.points().iter().map(|p| Vec3::new(p[0], p[1], p[2]))));
+    let made = loft_shape::along_rails(size, |tolerance, cx| {
+        scx_make::loft::loft_rails_space_by(&given, &rails, rail_fit(fit), tolerance, scx_make::loft::SpaceEnds::Open, rules, cx)
+    })
+    .map_err(|e| sheet_loft_error(e, count))?;
     crate::validation::loft_warnings(&made.warnings());
     let faces = match &made.faces.skin {
         scx_make::loft::SpaceSkin::Sheet(f) => vec![*f],
@@ -3599,14 +3612,11 @@ fn lofted_sheet(
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
     crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
-    let made = with_cx(|cx| {
-        if rails.is_empty() {
-            scx_make::loft::loft(&given, &how, cx)
-        } else {
-            let tolerance = crate::loft_shape::rail_tolerance(cx, size)?;
-            scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx)
-        }
-    })
+    let made = if rails.is_empty() {
+        with_cx(|cx| scx_make::loft::loft(&given, &how, cx))
+    } else {
+        loft_shape::along_rails(size, |tolerance, cx| scx_make::loft::loft_rails(&given, &how, &rails, rail_fit(fit), tolerance, cx))
+    }
     .map_err(|e| {
         let given: Vec<(&Plane, &[Seg2])> = sections.iter().map(|(p, segs)| (p, segs.as_slice())).collect();
         loft_shape::rail_off_section(&e, &given, drawn, false).unwrap_or_else(|| sheet_loft_error(e, sections.len()))
@@ -4825,15 +4835,13 @@ mod tests {
 
     /// scx PF11450 (D196, behaviour decision 249): the faces of a 10 mm cube, holding nothing, grow by 1 to
     /// their outside, 12^3 - 10^3; a step from before
-    /// goes the way they look: outward here. Half each way is the same. Turning such faces over is refused in
-    /// plain words until scx allows it.
+    /// goes the way they look: outward here. Half each way is the same.
+    ///
+    /// Test change (behaviour decision 249, scx D207): this asserted that such faces can't be turned over, which
+    /// scx allows since 0.8.0. Turned, they still grow to their outside, and a step from before goes inward.
     #[test]
     fn a_closed_sheet_that_records_its_inside_grows_outward() {
         let cube = as_surface(&box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap()).unwrap();
-        for picks in [&[][..], &[Vec3::new(5.0, 5.0, 10.0)]] {
-            let e = reverse_faces(&cube, picks).unwrap_err().to_string();
-            assert!(e.contains("use a negative thickness") && !e.contains("NotSheet"), "{e}");
-        }
         let grown = |b: &Body, t: f64, symmetric: bool, side: ThickenSide| measure(&thicken_to(b, t, symmetric, side).unwrap()).unwrap().volume;
         let (out, inward) = (1728.0 - 1000.0, 1000.0 - 512.0);
         for side in [ThickenSide::Outside, ThickenSide::AsFacesLook] {
@@ -4843,6 +4851,17 @@ mod tests {
             }
             let v = grown(&cube, 2.0, true, side);
             assert!((v - (1728.0 - 512.0)).abs() < 1e-6, "{side:?}, each way: {v}");
+        }
+        let turned = reverse_faces(&cube, &[]).unwrap();
+        assert!(turned.is_surface() && turned.face_count() == 6 && closed_sheet_records_its_inside(&turned).unwrap());
+        for (side, t, want) in [
+            (ThickenSide::Outside, 1.0, out),
+            (ThickenSide::Outside, -1.0, inward),
+            (ThickenSide::AsFacesLook, 1.0, inward),
+            (ThickenSide::AsFacesLook, -1.0, out),
+        ] {
+            let v = grown(&turned, t, false, side);
+            assert!((v - want).abs() < 1e-6, "turned, {side:?}, {t}: {v} not {want}");
         }
     }
 
@@ -6156,6 +6175,32 @@ mod requested_tolerance_tests {
                     if joins { [6, 12, 8] } else { [6, 16, 12] },
                     "gap {gap}, tolerance {tolerance}"
                 );
+            }
+        }
+    }
+
+    /// Asked for no tolerance, a Stitch closes what solidcore closes: gaps up to a millionth of the
+    /// largest body's size and 1e-6 mm more. A box 400 x 300 x 1200 is 1300 across, so its lid,
+    /// lifted by 0.0003 or 0.0012 mm, is sewn into a solid that reaches up to the lid, and one
+    /// lifted by 0.0014 mm stays open, until a tolerance spans the gap.
+    #[test]
+    fn a_lid_lifted_less_than_the_stitch_s_reach_closes_without_a_tolerance() {
+        let (x, y, z) = (400.0, 300.0, 1200.0);
+        let cube = box_solid(Vec3::ZERO, Vec3::new(x, y, z)).unwrap();
+        let wall = [(0.5, 0.5, 0.0), (0.5, 0.0, 0.5), (0.5, 1.0, 0.5), (0.0, 0.5, 0.5), (1.0, 0.5, 0.5)];
+        let wall = copy_faces(&cube, &wall.map(|(a, b, c)| Vec3::new(a * x, b * y, c * z))).unwrap();
+        let level = copy_faces(&cube, &[Vec3::new(0.5 * x, 0.5 * y, z)]).unwrap();
+        for (gap, tolerance, closes) in [(0.0003, 0.0, true), (0.0012, 0.0, true), (0.0014, 0.0, false), (0.0014, 0.002, true)] {
+            let lid = crate::transform(&level, Vec3::new(0.0, 0.0, gap), Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), 0.0).unwrap();
+            let sewn = stitch_at_requested_tolerance(&[&wall, &lid], tolerance).unwrap();
+            assert_eq!(!sewn.is_surface(), closes, "gap {gap}, tolerance {tolerance}");
+            // Kept a surface, it is sewn at the same gap: the box's 12 edges, or the lid's 4 beside the walls' 12.
+            let sheet = stitch_as_surface(&[&wall, &lid], tolerance, true, false).unwrap();
+            assert!(sheet.is_surface(), "gap {gap}, tolerance {tolerance}");
+            assert_eq!(sheet.edge_count(), if closes { 12 } else { 16 }, "gap {gap}, tolerance {tolerance}");
+            if closes {
+                let volume = measure(&sewn).unwrap().volume;
+                assert!((volume - x * y * (z + gap)).abs() <= x * y * gap, "gap {gap}: {volume}");
             }
         }
     }

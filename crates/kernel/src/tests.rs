@@ -1915,9 +1915,14 @@ fn a_shell_whose_walls_meet_keeps_the_place_of_the_face_it_names() {
 }
 
 /// Decision 149 (scx PF7356): a ball r 5 cut flat at z = 4.5 and shelled by 1, open at the flat.
-/// The hollow, the ball r 4, ends at z = 4 and never reaches the flat, so the wall seals it: the
-/// flat stays, the feature says so, and the body is the cut ball less a whole ball,
-/// 500 pi/3 - pi h² (15 - h)/3 (h = 1/2) - 256 pi/3.
+/// The hollow of the ball's own wall, the ball r 4, ends at z = 4 and never reaches the flat, so
+/// the flat stays, the feature says so, and the flat gets the wall asked for as any other face
+/// (scx PF11994): the hollow ends at z = 3.5. The body is the cut ball less the ball r 4 cut
+/// there: 500 pi/3 - pi h² (15 - h)/3 - (256 pi/3 - pi h² (12 - h)/3), h = 1/2 both times, which is
+/// 244 pi/3 - pi/4 = 254.7308.
+///
+/// Test change (scx 0.8.0, decision 149): the hollow was the whole ball r 4 (251.7201), which left
+/// 0.5 mm behind the flat where 1 was asked.
 #[test]
 fn a_shell_whose_opening_is_walled_off_says_so() {
     use std::f64::consts::PI;
@@ -1929,9 +1934,69 @@ fn a_shell_whose_opening_is_walled_off_says_so() {
     let said = take_feature_notices();
     let want = format!("shell: face {}, asked open, stays closed: the walls of the other faces close the hollow before it gets there", flat + 1);
     assert_eq!(said, vec![want]);
-    let want = 500.0 * PI / 3.0 - PI * 0.25 * 14.5 / 3.0 - 256.0 * PI / 3.0;
+    let cap = |r: f64, h: f64| PI * h * h * (3.0 * r - h) / 3.0;
+    let want = (500.0 * PI / 3.0 - cap(5.0, 0.5)) - (256.0 * PI / 3.0 - cap(4.0, 0.5));
     let m = measure(&s).unwrap();
     assert!(rel(m.volume, want) < 1e-6, "{} vs {want}", m.volume);
+    assert!(take_feature_notes().is_empty(), "the wall behind the flat is as thick as asked");
+}
+
+/// Decision 149 (scx PF11994): two bars r 13, 80 long, from one point, their axes 17 degrees apart,
+/// hollowed by 2 and open at every end. Where the ends meet, each has a narrow segment that the
+/// other bar's wall keeps closed, and no shell has the whole wall behind it. Each segment is named
+/// with the least its wall is. By hand, in the plane of the axes: the segment runs on z = 80 from
+/// the bars' V, x = 80 (1 - c)/s, to the rim at 13; the nearest of the other bar's hollow is its
+/// rim, 11 off that bar's axis at 80 along it, (80 s - 11 c, 80 c + 11 s): 0.27953 mm.
+#[test]
+fn a_shell_says_how_thin_the_wall_behind_a_covered_opening_may_be() {
+    let (s, c) = (17f64.to_radians().det_sin(), 17f64.to_radians().det_cos());
+    let bar = |axis: Vec3| cylinder(Vec3::ZERO, axis, 13.0, 80.0).unwrap();
+    let b = boolean(&bar(Vec3::Z), &bar(Vec3::new(s, 0.0, c)), BoolOp::Union).unwrap().unwrap();
+    let v = 80.0 * (1.0 - c) / s;
+    let mid = (v + 13.0) / 2.0;
+    let other = |t: f64| Vec3::new(80.0 * s + t * c, 0.0, 80.0 * c - t * s);
+    let segments = [Vec3::new(mid, 0.0, 80.0), other(-mid)];
+    let _ = (take_feature_notices(), take_feature_notes());
+    shell(&b, &[Vec3::new(0.0, 0.0, 80.0), segments[0], other(0.0), segments[1]], 2.0).unwrap_or_else(|e| panic!("{e}"));
+    let rim = Vec3::new(80.0 * s - 11.0 * c, 0.0, 80.0 * c + 11.0 * s);
+    let want = (rim - Vec3::new(rim.x.clamp(v, 13.0), 0.0, 80.0)).len();
+
+    let mut faces = segments.map(|p| b.face_within(p, 1e-6).unwrap().unwrap());
+    faces.sort_unstable();
+    let notes = take_feature_notes();
+    assert_eq!(notes.iter().flat_map(FeatureNote::faces).collect::<Vec<_>>(), faces, "{notes:?}");
+    for (note, face) in notes.iter().zip(faces) {
+        let FeatureNote::ShellWallThin { at_least: Some(least), wall, .. } = *note else { panic!("{note:?}") };
+        assert!(least <= want + 1e-9 && least > want - 1e-4 && wall == 2.0, "{least} for {want}");
+        assert_eq!(note.key(), "diagnostic.shell_wall_thin");
+        let words = note.words();
+        assert!(words.starts_with(&format!("The wall behind face {}, which stays closed, may be thinner than the 2 mm asked", face + 1)), "{words}");
+    }
+    let said = take_feature_notices();
+    assert!(!said.iter().any(|w| w.contains("no words for")), "{said:?}");
+}
+
+/// The words of [`FeatureNote::ShellWallThin`] in each case: the thickness rounded down, and a
+/// face or a thickness that is not known is not made up.
+#[test]
+fn a_thin_wall_s_words_name_only_what_is_known() {
+    let words = |face, at_least| FeatureNote::ShellWallThin { face, at_least, wall: 2.0 }.words();
+    assert_eq!(
+        words(Some(3), Some(0.279_530_9)),
+        "The wall behind face 4, which stays closed, may be thinner than the 2 mm asked: it is at least 0.27953 mm"
+    );
+    assert_eq!(
+        words(Some(3), None),
+        "The wall behind face 4, which stays closed, may be thinner than the 2 mm asked, and how thin could not be told: check it there"
+    );
+    assert_eq!(
+        words(None, Some(0.5)),
+        "The wall behind a face asked open that stays closed may be thinner than the 2 mm asked: it is at least 0.5 mm"
+    );
+    assert_eq!(
+        words(None, None),
+        "The wall behind a face asked open that stays closed may be thinner than the 2 mm asked, and how thin could not be told: check it"
+    );
 }
 
 /// The contrast to the shell above: at 1.9 mm the long walls leave a gap of 4 - 2 * 1.9 = 0.2 mm,
@@ -5993,7 +6058,7 @@ fn whole_edge_keeps_corners_tangent_arcs_and_authored_splits_apart() {
 }
 
 /// Points along edge `e` of `body` (its polyline within 1 µm), each end included.
-fn edge_points(body: &Body, e: usize) -> Vec<Vec3> {
+pub(crate) fn edge_points(body: &Body, e: usize) -> Vec<Vec3> {
     body.edge_polyline(e, 1e-3).unwrap().unwrap_or_default()
 }
 
@@ -6064,6 +6129,12 @@ fn a_mitred_elbows_seam_is_two_edges_where_its_tubes_are_tangent() {
 /// Two tubes of radius 40 mitred on x + z = 80: the upright one, and the level one along x,
 /// each as `upright` and `level` give them, joined.
 pub(crate) fn mitred_elbow(upright: &Body, level: &Body) -> Body {
+    let [low, high] = mitred_tubes(upright, level);
+    boolean(&low, &high, BoolOp::Union).unwrap().unwrap()
+}
+
+/// The two tubes of [`mitred_elbow`], each cut at the mitre and not yet joined.
+pub(crate) fn mitred_tubes(upright: &Body, level: &Body) -> [Body; 2] {
     let outline = Loop2 {
         segs: vec![
             Seg2::Line { a: Vec2::new(-50.0, 130.0), b: Vec2::new(90.0, -10.0) },
@@ -6075,7 +6146,7 @@ pub(crate) fn mitred_elbow(upright: &Body, level: &Body) -> Body {
     let beyond = extrude(&plane, &[Region2 { outer: outline, holes: vec![] }], -60.0, 60.0).unwrap().pop().unwrap();
     let low = boolean(upright, &beyond, BoolOp::Cut).unwrap().unwrap();
     let high = boolean(level, &beyond, BoolOp::Intersect).unwrap().unwrap();
-    boolean(&low, &high, BoolOp::Union).unwrap().unwrap()
+    [low, high]
 }
 
 /// What a chamfer of `d` changes at each half of the mitre of two tubes of radius `r`, axes z and -x, mitred

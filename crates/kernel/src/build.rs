@@ -1421,19 +1421,16 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
     let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
     crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
     let fit = rail_fit(fit);
-    let made = crate::scx::with_cx(|cx| {
-        if rails.is_empty() && joins.is_none() {
-            // Every segment a curve of its own (no joins, so no shape control either): each
-            // matched piece skinned at its own parameter, as solidcore's plain skin
-            // (`smlib_sweeps::loft`) builds it.
-            scx_make::loft::loft_piecewise(&given, cx)
-        } else if rails.is_empty() {
-            scx_make::loft::loft(&given, &how, cx)
-        } else {
-            let tolerance = loft_shape::rail_tolerance(cx, size)?;
-            scx_make::loft::loft_rails(&given, &how, &rails, fit, tolerance, cx)
-        }
-    })
+    let made = if rails.is_empty() && joins.is_none() {
+        // Every segment a curve of its own (no joins, so no shape control either): each
+        // matched piece skinned at its own parameter, as solidcore's plain skin
+        // (`smlib_sweeps::loft`) builds it.
+        crate::scx::with_cx(|cx| scx_make::loft::loft_piecewise(&given, cx))
+    } else if rails.is_empty() {
+        crate::scx::with_cx(|cx| scx_make::loft::loft(&given, &how, cx))
+    } else {
+        loft_shape::along_rails(size, |tolerance, cx| scx_make::loft::loft_rails(&given, &how, &rails, fit, tolerance, cx))
+    }
     .map_err(|e| railed_loft_error(e, sections, drawn))?;
     let counts: Vec<usize> = sections.iter().map(|(_, l)| l.segs.len()).collect();
     loft_shape::loft_body(made, &counts)
@@ -1479,14 +1476,12 @@ pub fn loft_sections_to_point(
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, Some(plane))).collect::<Result<Vec<_>>>()?;
     let rules = loft_shape::rules_along(loft_shape::rules_of(false, false), fit);
     let fit = rail_fit(fit);
-    let made = crate::scx::with_cx(|cx| {
-        if rails.is_empty() {
-            return scx_make::loft::loft_to_point(&given, end, scx_make::loft::LoftEnd::Free, cx);
-        }
+    let made = if rails.is_empty() {
+        crate::scx::with_cx(|cx| scx_make::loft::loft_to_point(&given, end, scx_make::loft::LoftEnd::Free, cx))
+    } else {
         let size = loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
-        let tolerance = loft_shape::rail_tolerance(cx, size)?;
-        scx_make::loft::loft_rails_to_point_by(&given, end, &rails, fit, tolerance, rules, cx)
-    })
+        loft_shape::along_rails(size, |tolerance, cx| scx_make::loft::loft_rails_to_point_by(&given, end, &rails, fit, tolerance, rules, cx))
+    }
     .map_err(|e| match &e {
         scx_make::MakeError::Loft(scx_make::loft::LoftError::Refused(scx_make::loft::LoftRefusal::ApexNotAhead)) => {
             KernelError::Invalid("loft to a point: the point must lie past the last section, on the side away from the section before it".into())

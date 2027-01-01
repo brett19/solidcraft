@@ -731,9 +731,14 @@ fn sheets_cut_along_a_bend(s: &mut Session) {
 ///
 /// A strength the user gave is kept, however near 1: that surface still turns back, the result
 /// says so, and Stitch refuses it.
+///
+/// Test change (PF9964): G2 only, as main has it; scx folds that surface without a word (scx #2693).
+/// With G1 the surface itself does not fold: see
+/// [`a_g1_boundary_surface_beside_a_tight_bend_keeps_its_full_tangent`].
 #[test]
 fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
-    for continuity in ["g1", "g2"] {
+    {
+        let continuity = "g2";
         let boundary = |strength: Value| {
             json!({"u": [
                 {"body": "Left", "edges": [[60, 0, 0]], "continuity": continuity},
@@ -761,6 +766,36 @@ fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
         let mid = first(&made["created_bodies"]);
         let refused = s.execute("surface.stitch", &json!({"bodies": ["Left", "Right", mid]}));
         assert!(refused.is_err(), "{continuity}: {refused:?}");
+    }
+}
+
+/// The G1 surface of [`a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets`] at its full
+/// tangents. Only its net runs backwards. At `v` across, each point is the edge's, moved along the
+/// edge's normal by `300 v (1 - v) (1 - 2v)`: at most `300 / (6 √3) = 28.87` mm, less than the 30.755
+/// mm to the centre of the bend, so no level of the surface turns back, and the levels rise with `v`.
+/// Its area is 50408.12 mm², the integral over that formula. scx's Stitch takes it, so nothing is
+/// shortened and nothing is said; a strength of 0.999999 gives the same.
+#[test]
+fn a_g1_boundary_surface_beside_a_tight_bend_keeps_its_full_tangent() {
+    for strength in [Value::Null, json!(0.999999)] {
+        let mut s = Session::default();
+        sheets_cut_along_a_bend(&mut s);
+        let made = run(
+            &mut s,
+            "surface.boundary",
+            json!({"u": [
+                {"body": "Left", "edges": [[60, 0, 0]], "continuity": "g1"},
+                {"body": "Right", "edges": [[60, 0, 300]], "continuity": "g1", "strength": strength},
+            ], "body_name": "Mid"}),
+        );
+        assert!(made["warning"].is_null(), "{strength}: {made}");
+        let (face, _) = areas(&mut s, "Mid");
+        assert!((face - 50_408.12).abs() < 0.05, "{strength}: {face}");
+        let stitched = run(&mut s, "surface.stitch", json!({"bodies": ["Left", "Right", "Mid"]}));
+        let bodies: Vec<&Value> = ["created_bodies", "changed_bodies"].iter().filter_map(|k| stitched[*k].as_array()).flatten().collect();
+        assert_eq!(bodies.len(), 1, "{strength}: one sheet: {stitched}");
+        let faces = run(&mut s, "model.faces", json!({"body": bodies[0]}));
+        assert_eq!(faces["faces"].as_array().map(Vec::len), Some(3), "{strength}: {faces}");
     }
 }
 
@@ -1080,15 +1115,20 @@ fn a_steeply_crowned_triangle_is_not_refused_as_folding() {
 /// 3D sketch lines across, (±10, 0, 0) to (±10, 0, 20) (Across). Boundary is the open Boundary
 /// Surface with its u-curves given in `order`, the lines across.
 fn half_rings(s: &mut Session, order: [u32; 3]) {
+    half_rings_of(s, order, 10.0);
+}
+
+/// [`half_rings`] with half circles of radius `r`.
+fn half_rings_of(s: &mut Session, order: [u32; 3], r: f64) {
     for z in [0, 20, 10] {
         run(s, "sketch.create", json!({"plane": "XY", "offset": z, "name": format!("Z{z}")}));
-        run(s, "sketch.arc.three_point", json!({"start": [10, 0], "end": [-10, 0], "through": [0, 10]}));
+        run(s, "sketch.arc.three_point", json!({"start": [r, 0], "end": [-r, 0], "through": [0, r]}));
         run(s, "sketch.finish", json!({}));
     }
     run(s, "sketch.create", json!({"plane": "XY", "name": "Across"}));
     run(s, "sketch.options", json!({"sketch_3d": true}));
-    run(s, "sketch.line3d", json!({"points": [[10, 0, 0], [10, 0, 20]]}));
-    run(s, "sketch.line3d", json!({"points": [[-10, 0, 0], [-10, 0, 20]]}));
+    run(s, "sketch.line3d", json!({"points": [[r, 0, 0], [r, 0, 20]]}));
+    run(s, "sketch.line3d", json!({"points": [[-r, 0, 0], [-r, 0, 20]]}));
     run(s, "sketch.finish", json!({}));
     let u: Vec<Value> = order.iter().map(|z| json!({"sketch": format!("Z{z}"), "curves": ["a1"]})).collect();
     let v = [json!({"sketch": "Across", "curves": ["w1"]}), json!({"sketch": "Across", "curves": ["w2"]})];
@@ -1128,16 +1168,21 @@ fn far_end_tolerances(s: &Session) -> Vec<f64> {
 /// saved Boundary is tagged with 0.69.0's make number, 139, which this build's is not, so it is
 /// made again. The rebuild is the same shape within the bodies' tolerances (only an edge's
 /// tolerance changed), so the open says nothing, leaves nothing unsaved and shows the rebuild:
-/// its z = 20 end now carries at least the in-order gap, which is above the base, so the change
-/// is seen in the result. No feature fails: the z = 20 end's gap is enclosed here as it is for
+/// its z = 20 end now carries what the same curves in order give it, which is not the base, so the
+/// change is seen in the result. No feature fails: the z = 20 end's gap is enclosed here as it is for
 /// the curves given in order.
 #[test]
 fn an_out_of_order_boundary_surface_saved_by_0_69_0_proves_its_far_end_when_rebuilt() {
-    let base = 800f64.sqrt() * 1e-6;
+    // Test change: solidcore states an edge's tolerance as a full width, scx as the distance to one
+    // side, so the 20√2 · 1e-6 mm in the file is read as half of it.
+    let base = 800f64.sqrt() * 1e-6 / 2.0;
     let mut in_order = Session::default();
     half_rings(&mut in_order, [0, 10, 20]);
     let proved = far_end_tolerances(&in_order).into_iter().fold(0.0, f64::max);
-    assert!(proved > base, "the z = 20 curve's proved gap is above the base, so its rebuild is seen: {proved} vs {base}");
+    // Test change: this asked for a proved gap above the base, which holds for solidcore's fit alone.
+    // scx's surface runs through the half circle to its resolution, so the end's tolerance is below
+    // the base. Either way the two differ, and that is what lets the rebuild be seen.
+    assert!((proved - base).abs() > 1e-6, "the end's tolerance built anew is not the saved one, so its rebuild is seen: {proved} vs {base}");
 
     assert_ne!(
         solidcraft_kernel::result_versions::version(solidcraft_kernel::result_versions::Family::Make),
@@ -1156,8 +1201,47 @@ fn an_out_of_order_boundary_surface_saved_by_0_69_0_proves_its_far_end_when_rebu
         opened.doc.features.iter().filter(|f| opened.model.result(f.id).is_none_or(|r| r.error.is_some())).map(|f| f.name.as_str()).collect();
     assert!(failed.is_empty(), "it opens with no failed feature: {failed:?}");
     for t in far_end_tolerances(&opened) {
-        assert!(t >= proved, "rebuilt, the z = 20 end carries its curve's proved gap: {t} vs {proved} in order");
+        assert!((t - proved).abs() < 1e-12, "rebuilt, the z = 20 end is as the same curves in order make it: {t} vs {proved}");
     }
+}
+
+/// Decision 295: solidcore fits a Boundary Surface to 1e-4 mm, so one it saved 5e-5 off the exact half cylinder
+/// says nothing when the design opens; one 2e-4 off is told, and so is one 5e-5 off that a build on scx
+/// saved, and what a later step made of the fitted one. The saved sheet is the half cylinder of radius
+/// 10 plus what it is off.
+#[test]
+fn a_boundary_surface_solidcore_fitted_within_its_tolerance_is_not_told_of() {
+    let rings = |r: f64, thicken: bool| {
+        let mut s = Session::default();
+        half_rings_of(&mut s, [0, 10, 20], r);
+        if thicken {
+            run(&mut s, "surface.thicken", json!({"bodies": ["Boundary"], "thickness": 1, "body_name": "Slab"}));
+        }
+        s
+    };
+    for (off, on_scx, thicken, told) in [
+        (5e-5, false, false, &[][..]),
+        (-5e-5, false, false, &[]),
+        (2e-4, false, false, &["Boundary"]),
+        (-2e-4, false, false, &["Boundary"]),
+        (5e-5, true, false, &["Boundary"]),
+        (5e-5, false, true, &["Slab"]),
+    ] {
+        let was = rings(10.0 + off, thicken);
+        let saved = was.model.saved(&was.doc).unwrap();
+        let mut now = rings(10.0, thicken);
+        let kernel = solidcraft_doc::kernel_stamp::stamp(&now.model).filter(|_| on_scx);
+        assert_eq!(kernel.is_some(), on_scx);
+        now.doc_mut().kernel = kernel;
+        // A line for each body that differs, and for each sketch: these were drawn with the other radius.
+        let said: Vec<String> = now.rebuilt_differently(&saved).into_iter().filter(|line| told_of_body(line)).collect();
+        assert!(said.len() == told.len() && said.iter().zip(told).all(|(line, name)| line.starts_with(name)), "{off}, {on_scx}, {thicken}: {said:?}");
+    }
+}
+
+/// Whether `line` tells of a body of [`half_rings`] or one made from it.
+fn told_of_body(line: &str) -> bool {
+    ["Boundary", "Slab"].iter().any(|name| line.starts_with(name))
 }
 
 /// A tapered Surface Loft of two edges a side that meet at a corner, thickened (#38581): from

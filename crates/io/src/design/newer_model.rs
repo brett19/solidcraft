@@ -47,6 +47,19 @@ pub(super) fn hydrate<R: Read + Seek>(doc: &mut Document, reader: &mut PackageRe
     doc.keep_newer_model(&model, opened);
 }
 
+/// The model cache in `bytes`, a design file, as it is in there, where it belongs to the design in it:
+/// for a save that has nothing of its own to put in its place, under the stamp of the build that wrote it.
+pub fn saved_model_as_it_is(bytes: &[u8]) -> Option<NewerModel> {
+    let mut reader = PackageReader::new(Cursor::new(bytes)).ok()?;
+    let document = reader.limited_part("document.json", max_design()).ok()?;
+    let (read, _) = native_cache::read_manifest(&mut reader, &document).ok()?;
+    let [manifest, payload] = native_cache::ENTRIES;
+    let manifest = reader.limited_part(manifest, native_cache::max_manifest()).ok()?;
+    let payload = reader.limited_part(payload, max_design()).ok()?;
+    let text = |key: &str| read.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(NewerModel::new(text("app").unwrap_or_default(), text("format")?, text("document"), manifest.into(), payload.into()))
+}
+
 /// Write the one `doc` carries as the file's model, `metadata` being the design's bytes in it.
 /// `false` when there is none, the design no longer builds what it shows, or the file has no room.
 pub(super) fn write(writer: &mut PackageWriter, doc: &Document, metadata: &[u8], budget: usize) -> Result<bool> {

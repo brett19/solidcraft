@@ -16,6 +16,7 @@ use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::bridge::Continuity;
+use crate::failure::location::Site;
 use crate::scx::gaps::{Gap, unported};
 use crate::{KernelError, Result};
 
@@ -302,7 +303,7 @@ fn patched(body: &Body, edges: &[usize], continuity: scx_repair::Continuity, poi
             }
         ),
     );
-    let done = done.map_err(|e| KernelError::Invalid(format!("cannot patch the loop: {}", refused_words(&e))))?;
+    let done = done.map_err(|e| refused("cannot patch the loop", &e))?;
     let mut report = PatchReport::default();
     let asked = continuity.order();
     for hole in &done.holes {
@@ -375,17 +376,28 @@ fn rim_gap(body: &scx_brep::Brep, faces: &[scx_brep::FaceId]) -> Result<f64> {
 }
 
 /// Why scx made no patch, in the user's words: scx's own text of a patch's cause is only its name for the kind
-/// ("patch_iso_rim_corner"), which goes to the log.
-fn refused_words(e: &scx_repair::RepairError) -> String {
-    use scx_make::{PatchError, PatchRefusal, PatchUnsupported};
+/// ("patch_iso_rim_corner"), which goes to the log. `what` failed; the error is at the point scx names, if any.
+fn refused(what: &str, e: &scx_repair::RepairError) -> KernelError {
     use scx_repair::{PatchCause, RepairCause, RepairError};
     if let RepairError::Cause(RepairCause::Patch(PatchCause::Obstructed { at, .. })) = e {
         log::info!("patch refused: {e}");
-        let place = at.map(|p| format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
-        return format!(
-            "another part of the body stands in the opening{place}, and the patch would run through it: patch the opening before that part is made, or divide the opening"
-        );
+        let through = "and the patch would run through it: patch the opening before that part is made, or divide the opening";
+        return match at {
+            Some(p) => KernelError::Invalid(format!(
+                "{what}: another part of the body stands in the opening at ({:.3}, {:.3}, {:.3}), {through}",
+                p.x, p.y, p.z
+            ))
+            .at(Site::at([p.x, p.y, p.z])),
+            None => KernelError::Invalid(format!("{what}: another part of the body stands in the opening, {through}")),
+        };
     }
+    KernelError::Invalid(format!("{what}: {}", refused_words(e)))
+}
+
+/// The words of [`refused`] for a cause that names no point.
+fn refused_words(e: &scx_repair::RepairError) -> String {
+    use scx_make::{PatchError, PatchRefusal, PatchUnsupported};
+    use scx_repair::{PatchCause, RepairCause, RepairError};
     let RepairError::Cause(RepairCause::Patch(PatchCause::Patch { edges, cause })) = e else { return e.to_string() };
     log::info!("patch refused: {e}");
     match cause {
@@ -492,7 +504,7 @@ pub fn crown_loop_sheet(sheet: &Body, crown: f64, orders: &[Continuity]) -> Resu
         RepairError::Cause(RepairCause::Patch(PatchCause::NotOneLoop { .. })) => {
             KernelError::Invalid("not supported yet: a crown on a sheet that is not one face inside one loop".into())
         }
-        e => KernelError::Invalid(format!("cannot crown the loop: {}", refused_words(&e))),
+        e => refused("cannot crown the loop", &e),
     })?;
     crate::scx::warned::say_all("patch", None, &done.done.report.warnings);
     Ok(Body::held(crate::scx::made(done.done.body, &done.done.changes, &[held]).map_err(KernelError::from)?))

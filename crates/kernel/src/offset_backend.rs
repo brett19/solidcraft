@@ -50,7 +50,7 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         // largest wall that works on that side (parity with the pin); no thinner wall is tried.
         OffsetError::WallTooThin { room, limit: WallLimit::Fold, .. } => KernelError::WallFolds { op: op.into(), largest: Some(room.mm()), at: None },
         OffsetError::WallTooThin { room, asked, .. } => KernelError::Invalid(format!(
-            "{op}: a wall of {} mm does not fit: it leaves no room inside the body; the largest wall that fits is {} mm",
+            "{op}: a wall of {} mm does not fit: {NO_ROOM_INSIDE}; the largest wall that fits is {} mm",
             mm(asked.mm()),
             mm(room.mm())
         )),
@@ -70,7 +70,7 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         // offset from the body wind round nothing (an L, say), whatever room there is (t2 zzLG (a)).
         OffsetError::NoSolid if op == "shell" => KernelError::Invalid(format!("{op}: {NO_SOLID}")),
         OffsetError::Collapses { .. } | OffsetError::NoSolid | OffsetError::NoRoom { .. } => {
-            KernelError::Invalid(format!("{op}: the wall is too thick: it leaves no room inside the body"))
+            KernelError::Invalid(format!("{op}: the wall is too thick: {NO_ROOM_INSIDE}"))
         }
         OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { .. }) if op == "shell" => {
             let wall = wall.map(|t| format!(" of {} mm", mm(t))).unwrap_or_default();
@@ -121,6 +121,10 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
                 None => e,
             }
         }
+        // Which side of the sheet the picked point is on could not be told.
+        OffsetError::Unsupported(OffsetUnsupported::Sheet(SheetWhy::Side(_))) => KernelError::Failed(format!(
+            "{op}: could not tell which side of the surface the picked point is on: pick a point farther from its edges, or choose the direction yourself"
+        )),
         // A sheet with such an edge refused for another place that scx names first: said so, at that edge.
         OffsetError::Unsupported(OffsetUnsupported::Sheet(_)) if op == "thicken" && many_faces(b).is_some() => {
             let (faces, at) = many_faces(b).unwrap_or_default();
@@ -307,9 +311,16 @@ pub(crate) fn solid_left(op: &str, made: &scx_brep::Brep) -> Result<()> {
     Err(nothing_left(op))
 }
 
+/// What every refusal of a wall with no room for its cavity, and of a face moved in past what is behind it,
+/// says of the body.
+pub const NO_ROOM_INSIDE: &str = "it leaves no room inside the body";
+
+/// What the refusal of a wall whose cavity closes up says, where a thinner wall is named with it.
+pub const INNER_SIDE_CLOSES: &str = "the wall's inner side closes up before it reaches that depth";
+
 /// The refusal of `op`, an offset that leaves no solid.
 pub(crate) fn no_room_left(op: &str) -> KernelError {
-    KernelError::Invalid(format!("{op}: the face moves in too far: it leaves no room inside the body, so nothing of the body would be left"))
+    KernelError::Invalid(format!("{op}: the face moves in too far: {NO_ROOM_INSIDE}, so nothing of the body would be left"))
 }
 
 fn nothing_left(op: &str) -> KernelError {
@@ -364,19 +375,21 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
         Ok(done) => {
             let gone = cavity_gone(b, &done.report.warnings, thickness);
             let openings = openings_said(b, &done.report.warnings);
-            // Said by `cavity_gone` and `openings_said`.
+            let thin = thin_behind(b, &done.report.warnings);
+            // Said by `cavity_gone`, `openings_said` and `thin_behind`.
             let out = result("shell", b, done, |k| {
                 use scx_brep::op::NotHonoured as N;
                 matches!(
                     k,
                     WarningKind::CavityGone
                         | WarningKind::RoundOpenedAcross
+                        | WarningKind::ThinBehindPick { .. }
                         | WarningKind::PickNotHonoured { why: N::ShellWallsMeet | N::ShellCavityGone { .. } | N::ShellSealed | N::ShellNotOpened }
                 )
             })?;
             openings.into_iter().for_each(crate::validation::notice);
             // Said only for a shell that built.
-            for n in gone {
+            for n in gone.into_iter().chain(thin) {
                 crate::validation::feature_note_on(b, n);
             }
             Ok(out)
@@ -455,6 +468,23 @@ fn openings_said(b: &Body, warnings: &[scx_brep::op::Warning]) -> Vec<String> {
         ));
     }
     said
+}
+
+/// What a shell of `b` says of the walls behind the faces asked open that stay closed
+/// ([`openings_said`]): each that may be thinner than asked (scx PF11994), once per face, in `b`'s
+/// face order.
+fn thin_behind(b: &Body, warnings: &[scx_brep::op::Warning]) -> Vec<crate::FeatureNote> {
+    let mut notes: Vec<(Option<usize>, crate::FeatureNote)> = Vec::new();
+    for w in warnings {
+        let WarningKind::ThinBehindPick { at_least, asked } = w.kind else { continue };
+        let face = if let scx_brep::Entity::Face(f) = w.entity { b.face_index(f) } else { None };
+        let note = crate::FeatureNote::ShellWallThin { face, at_least: at_least.map(|t| t.mm()), wall: asked.mm() };
+        if !notes.iter().any(|(_, n)| *n == note) {
+            notes.push((face, note));
+        }
+    }
+    notes.sort_by_key(|(face, _)| *face);
+    notes.into_iter().map(|(_, n)| n).collect()
 }
 
 /// The notes of a shell of `wall` on `b` that left no cavity (the owner's 12-12 ruling,
@@ -589,7 +619,7 @@ fn shell_error_name(e: &OffsetError) -> &'static str {
 /// largest wall that leaves one where scx measures it (the wall less its overshoot).
 pub(crate) fn shell_cause(e: &OffsetError, thickness: f64) -> (&'static str, Option<f64>) {
     match e {
-        OffsetError::Collapses { short } => ("the wall's inner side closes up before it reaches that depth", Some(thickness - short)),
+        OffsetError::Collapses { short } => (INNER_SIDE_CLOSES, Some(thickness - short)),
         // `room` is the bound, not a wall proved to build (#20781): the hint tries under it.
         // scx PF5742: a fold's `room` is the least inward radius of curvature, the wall at which
         // the face's offset begins to fold, as the pin's WallFolds names it (#20961); the shell
@@ -597,11 +627,11 @@ pub(crate) fn shell_cause(e: &OffsetError, thickness: f64) -> (&'static str, Opt
         OffsetError::WallTooThin { room, limit: WallLimit::Fold, .. } => {
             ("the wall is thicker than a face curves, so the face's offset would fold there", Some(room.mm()))
         }
-        OffsetError::WallTooThin { room, .. } => ("it leaves no room inside the body", Some(room.mm())),
+        OffsetError::WallTooThin { room, .. } => (NO_ROOM_INSIDE, Some(room.mm())),
         // scx 1115: an inward shell's wall the room test finds no room for (the pin's
         // `shell_with` WallLeavesNoRoom, PF4924). Its `deepest` is sampled, no bound, so the hint
         // tries half and a quarter of the wall, as the pin's hint does.
-        OffsetError::NoRoom { .. } => ("it leaves no room inside the body", None),
+        OffsetError::NoRoom { .. } => (NO_ROOM_INSIDE, None),
         // scx PF4420, the pin's causes. Every wall thinner than `below` keeps the bosses' insets
         // crossing; at `largest` two opposite faces' insets meet, so the hint tries under it.
         OffsetError::BossInsetsPart { below, .. } => {
@@ -1118,16 +1148,23 @@ pub(crate) fn draft_of(b: &Body, faces: Draft<'_>, neutral: &solidcraft_values::
     // scx_offset's draft carries the blends on the drafted faces (made again on the drafted
     // faces' new edges); with none beside them it is scx_local's draft, to the bit (PF2679).
     let done = with_cx(|cx| {
-        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, from.ops(angle), cx).map_err(|e| match e {
-            OffsetError::Local(e) => {
-                let place = moved_place(b, &chosen, &e);
-                let drafted = || scx_local::draft_surfaces(b.scx().ok()?, &chosen, &plane, pull, from.ops(angle)).ok();
-                match narrow_strip(b, &e, drafted) {
-                    Some((said, at)) => KernelError::Invalid(format!("draft: {said}")).at(at.or(place)),
-                    None => draft_refused(b, e).at(place),
+        scx_offset::draft_faces(b.scx()?, &chosen, &plane, pull, from.ops(angle), cx).map_err(|e| {
+            let code = draft_code(&e);
+            let refused = match e {
+                OffsetError::Local(e) => {
+                    let place = moved_place(b, &chosen, &e);
+                    let drafted = || scx_local::draft_surfaces(b.scx().ok()?, &chosen, &plane, pull, from.ops(angle)).ok();
+                    match narrow_strip(b, &e, drafted) {
+                        Some((said, at)) => KernelError::Invalid(format!("draft: {said}")).at(at.or(place)),
+                        None => draft_refused(b, e).at(place),
+                    }
                 }
-            }
-            e => refused_on(Some(b), "draft", None, e),
+                e => refused_on(Some(b), "draft", None, e),
+            };
+            // The refusal is this call's failure, its code kept with the error whatever its words.
+            crate::route::runtime::record_failure(code);
+            crate::failure::said(&refused.to_string());
+            refused
         })
     })?;
     let mut said = straightened(b, &done.report.warnings, chosen.len() > 1);
@@ -1236,7 +1273,11 @@ fn moved_place(b: &Body, moved: &[FaceId], e: &scx_local::LocalError) -> crate::
 fn narrow_strip(b: &Body, e: &scx_local::LocalError, onto: impl FnOnce() -> Option<Vec<(FaceId, scx_surface::Surface)>>) -> Option<(String, Placed)> {
     use scx_local::{LocalCause, LocalError, LocalRefusal};
     use scx_surface::Surface;
-    if !matches!(e, LocalError::Refused(LocalRefusal::Replace(_)) | LocalError::Unsupported(LocalCause::Replace(_) | LocalCause::Move(_))) {
+    if !matches!(
+        e,
+        LocalError::Refused(LocalRefusal::Replace(_) | LocalRefusal::Move(scx_local::MoveRefusal::PassesEnd { .. }))
+            | LocalError::Unsupported(LocalCause::Replace(_) | LocalCause::Move(_))
+    ) {
         return None;
     }
     let brep = b.scx().ok()?;
@@ -1398,6 +1439,23 @@ fn edge_between(b: Option<&Body>, edge: scx_brep::EdgeId) -> String {
 fn fitting_degrees(radians: f64) -> String {
     let degrees = radians * (180.0 / std::f64::consts::PI);
     format!("{:.4}", (degrees * 1e4).trunc() / 1e4)
+}
+
+/// The failure code of scx's refusal `e` of a draft.
+fn draft_code(e: &OffsetError) -> solidcraft_kernel_api::runtime::FailureCode {
+    use solidcraft_kernel_api::runtime::FailureCode;
+    let kind = e.kind();
+    FailureCode {
+        call: "draft",
+        kind: crate::failure::scx_kind(kind),
+        operation: match kind {
+            scx_num::error::ErrorKind::Refused => "scx_offset::draft::Refused",
+            scx_num::error::ErrorKind::Unsupported => "scx_offset::draft::Unsupported",
+            _ => "scx_offset::draft",
+        },
+        class: crate::failure::scx_class(kind),
+        row: None,
+    }
 }
 
 /// The error for scx's refusal of a draft: a refusal is the input's (`Invalid`), in the

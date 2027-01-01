@@ -5664,8 +5664,37 @@ impl Session {
         self.pin_body_names_pass();
         self.note_blend_ends();
         self.note_network_sides();
+        self.note_first_sides();
         self.note_copied_bodies();
         self.names_pinned = Some((self.doc.clone(), Arc::downgrade(&self.model.state())));
+    }
+
+    /// Save with each Chamfer by two sizes which face has the first one where neither looks up most, as
+    /// it was built (behaviour decision 288). One that didn't build keeps what it has.
+    fn note_first_sides(&mut self) {
+        if self.model.is_stale() || self.model.is_shown_only() {
+            return;
+        }
+        let mut found: Vec<(u64, Vec<solidcraft_doc::first_sides::FirstSide>)> = Vec::new();
+        for f in self.doc.features.iter().filter(|f| solidcraft_doc::first_sides::has_sides(&f.kind)) {
+            let Some(r) = self.model.result(f.id).filter(|r| r.error.is_none() && !r.skipped && !r.stale && !r.is_unkept()) else { continue };
+            if let Some(sides) = solidcraft_doc::first_sides::first_sides_in_use(&self.doc, &self.model.state_before(f.id), &r.state, f) {
+                found.push((f.id, sides));
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        let ids: Vec<u64> = found.iter().map(|(id, _)| *id).collect();
+        // As built: no result changes, so none is evaluated.
+        let keep = self.model.pinned_prefix(&self.doc, &ids);
+        let doc = self.doc_mut();
+        for (id, sides) in found {
+            if let Some(f) = doc.feature_mut(id) {
+                f.first_sides = sides;
+            }
+        }
+        self.model.refingerprint_shared(&self.doc, keep);
     }
 
     /// Save with each Fillet and Chamfer that asks how it ends the rule each of its ends was built by, as
@@ -10365,6 +10394,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         weld_touches: _,
         // Read by an open alone, when it compares its rebuild with the saved model.
         midsurface_facing_unsaid: _,
+        first_sides_unsaid: _,
         // Said beside a feature's result, never an input.
         regions_to_check: _,
         copied_bodies: _,

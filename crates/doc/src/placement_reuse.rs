@@ -1343,6 +1343,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         weld_touches: _,
         // Read by an open alone, never an input.
         midsurface_facing_unsaid: _,
+        first_sides_unsaid: _,
         // Said beside a feature's result, never an input.
         regions_to_check: _,
         // Read from the evaluation, never an input.
@@ -1589,6 +1590,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         plate_face_history,
         network_face_history,
         sheet_walls,
+        first_sides,
         closed_surface_models,
         main_shapes_only,
         construction_left_out,
@@ -1642,6 +1644,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *plate_face_history == b.plate_face_history
         && *network_face_history == b.network_face_history
         && *sheet_walls == b.sheet_walls
+        && *first_sides == b.first_sides
         && *closed_surface_models == b.closed_surface_models
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out

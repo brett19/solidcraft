@@ -1311,7 +1311,8 @@ pub(crate) fn tick_open_rebuild(app: &mut SolveApp, ctx: &egui::Context) {
         ctx.data_mut(|d| d.insert_temp(last, now));
     }
     // Stamped while nothing rebuilds too: the frame a file finished loading in is not idle.
-    if !app.session.rechecking() {
+    // One the person stopped waits for them ([`solidcraft_engine::Session::resume_recheck`]).
+    if !app.session.rechecking() || app.session.recheck_stopped() {
         return;
     }
     if editing {
@@ -1330,7 +1331,11 @@ pub(crate) fn tick_open_rebuild(app: &mut SolveApp, ctx: &egui::Context) {
     app.session.begin_recheck();
     let wake = ctx.clone();
     app.session.on_recheck_end(std::sync::Arc::new(move || wake.request_repaint()));
+    let row = crate::operations::open_rebuild_key(app);
     let said = app.session.settle_recheck(false);
+    if app.session.recheck_progress().is_none() {
+        crate::operations::ended(app, &row, crate::operations::Outcome::Done);
+    }
     if !said.is_empty() {
         app.set_status(said.join(" "), false);
         app.status_use_rebuilt = rebuilt_to_use(app);

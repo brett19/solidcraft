@@ -101,6 +101,7 @@ impl OpenSteps {
         // its Boundary Surfaces.
         if !reused || doc.pieces_named_before || doc.rounds_named_before || super::super::open_network_sides::unsettled(&doc) {
             super::read_stale(&mut file.stale, &mut unread, &mut file.unread);
+            super::leave_out_put_back(&mut doc.unread_bodies, file.stale.as_ref());
         }
         solidcraft_doc::unread_body::add(&mut doc.unread_bodies, &file.unread);
         let names = if reused { file.stale.take() } else { None };

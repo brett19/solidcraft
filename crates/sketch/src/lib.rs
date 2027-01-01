@@ -185,6 +185,7 @@ pub use link::NameNow;
 pub use link::PickedSide;
 pub use link::SKETCH_AXIS_HALF;
 pub use link::SectionReading;
+pub use link::SideToldBy;
 pub use link::SketchPlacement;
 pub use link::SurfaceDirection;
 pub use link::TextExprs;

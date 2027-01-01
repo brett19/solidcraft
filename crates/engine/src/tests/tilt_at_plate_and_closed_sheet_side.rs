@@ -126,11 +126,14 @@ fn wall(s: &Session) -> f64 {
 }
 
 /// Decision 249 (scx PF11450, D196): a closed surface whose record tells its inside thickens to its outside,
-/// 14^3 - 10^3 with square corners, and a step saved before keeps its side, through an edit too. Turning such a
-/// surface over is refused with what to do instead.
+/// 14^3 - 10^3 with square corners, and a step saved before keeps its side, through an edit too.
+///
+/// Test change (decision 249, scx D207): this asserted that Reverse Normal refuses such a surface. Since scx 0.8.0
+/// it turns it, and says that Thicken still goes outward and how to go inward. A step saved before the rule goes
+/// inward after the turn, 10^3 - 6^3, as SolidCraft on solidcore made it.
 #[test]
 fn a_closed_surface_of_a_solid_thickens_outward_and_a_saved_step_keeps_its_side() {
-    let outside = 14.0 * 14.0 * 14.0 - 1000.0;
+    let (outside, inside) = (14.0 * 14.0 * 14.0 - 1000.0, 1000.0 - 6.0 * 6.0 * 6.0);
     let s = thickened(cube(), "Cube", false);
     assert!((wall(&s) - outside).abs() < 1e-6, "new: {} not {outside}", wall(&s));
     assert_eq!(step(&s, "Wall")["closed_outside"], json!(true));
@@ -139,8 +142,19 @@ fn a_closed_surface_of_a_solid_thickens_outward_and_a_saved_step_keeps_its_side(
     run(&mut old, "timeline.edit", json!({"feature": "Wall", "set": {"thickness": "2 mm"}}));
     assert_eq!(step(&old, "Wall").get("closed_outside"), None);
     assert!((wall(&old) - outside).abs() < 1e-6, "edited: {} not {outside}", wall(&old));
-    let refused = cube().execute("surface.reverse_normal", &json!({"body": "Cube"})).unwrap_err().to_string();
-    assert!(refused.contains("use a negative thickness"), "{refused}");
+
+    let said = cube().execute("surface.reverse_normal", &json!({"body": "Cube"})).unwrap()["warning"].clone();
+    let want = "Cube is closed, so Thicken still builds its wall outside for a positive thickness. For a wall inside, use a negative thickness";
+    assert_eq!(said, json!(want));
+    let mut s = thickened(cube(), "Cube", true);
+    assert!((wall(&s) - outside).abs() < 1e-6, "turned: {} not {outside}", wall(&s));
+    let old = saved_before(&s, "closed_outside", "thicken-closed-sheet-outside");
+    assert!((wall(&old) - inside).abs() < 1e-6, "turned, saved: {} not {inside}", wall(&old));
+    run(&mut s, "timeline.edit", json!({"feature": "Wall", "set": {"thickness": "-2 mm"}}));
+    assert!((wall(&s) - inside).abs() < 1e-6, "turned, the other way: {} not {inside}", wall(&s));
+    // A tube tells no inside: there Thicken follows the turn, and nothing is said.
+    let said = tube().execute("surface.reverse_normal", &json!({"body": "Tube"})).unwrap()["warning"].clone();
+    assert!(said.is_null(), "{said}");
 }
 
 /// A surface with one shell round both sides of its faces tells no inside (scx PF11954), so a step made on it

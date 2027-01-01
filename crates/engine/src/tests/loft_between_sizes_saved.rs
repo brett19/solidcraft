@@ -72,7 +72,7 @@ fn a_loft_older_versions_folded_between_circles_opens_as_saved_and_rebuilds_righ
 /// itself. The loft used to build one that does; it is refused, with what to do about it.
 ///
 /// Test change (scx's words for the same refusal): main says that the walls cross between the sections, scx
-/// where: the wall comes back through the inside of the first or the last one.
+/// that the last wall it tried crosses itself between two of them, where, and what may help.
 #[test]
 fn a_loft_whose_walls_cross_however_they_are_made_is_refused() {
     // The centre, half the width and height, and the corners' radius.
@@ -101,5 +101,5 @@ fn a_loft_whose_walls_cross_however_they_are_made_is_refused() {
     }
     let list: Vec<_> = (0..4).map(|i| json!({"sketch": format!("S{i}")})).collect();
     let said = s.execute("solid.loft", &json!({"sections": list, "operation": "new"})).unwrap_err().to_string();
-    assert!(said.contains("the loft's wall would come back through the inside of an end section"), "{said}");
+    assert!(said.contains("no sound wall was found for the loft") && said.contains("crosses itself between two sections"), "{said}");
 }

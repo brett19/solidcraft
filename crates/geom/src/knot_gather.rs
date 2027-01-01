@@ -36,14 +36,10 @@ pub fn gather_knots<T>(
     let (Some(&lo), Some(&hi)) = (knots.first(), knots.last()) else {
         return false;
     };
-    let count = degree
-        .checked_add(1)
-        .and_then(|d| d.checked_add(points.len()));
+    let count = degree.checked_add(1).and_then(|d| d.checked_add(points.len()));
     let fits = degree >= 1 && points.len() > degree && count == Some(knots.len());
-    let ordered = knots.iter().all(|k| k.is_finite())
-        && !knots.windows(2).any(|w| matches!(w, [a, b] if b < a));
-    let clamped = knots.iter().take(degree + 1).all(|k| *k == lo)
-        && knots.iter().rev().take(degree + 1).all(|k| *k == hi);
+    let ordered = knots.iter().all(|k| k.is_finite()) && !knots.windows(2).any(|w| matches!(w, [a, b] if b < a));
+    let clamped = knots.iter().take(degree + 1).all(|k| *k == lo) && knots.iter().rev().take(degree + 1).all(|k| *k == hi);
     let wide = hi - lo > 4.0 * tol;
     if !(fits && ordered && clamped && wide) || excess_knots(degree, knots).any(|(_, _, n)| n > 0) {
         return false;
@@ -56,11 +52,7 @@ pub fn gather_knots<T>(
         } else if hi - *k <= tol {
             hi
         } else {
-            places
-                .iter()
-                .copied()
-                .find(|b| (b - *k).abs() <= tol && b - lo > tol && hi - b > tol)
-                .unwrap_or(*k)
+            places.iter().copied().find(|b| (b - *k).abs() <= tol && b - lo > tol && hi - b > tol).unwrap_or(*k)
         };
         if to != *k {
             *k = to;
@@ -117,10 +109,7 @@ pub fn one_point_within(points: &[HPoint], most: f64) -> impl Fn(&HPoint, &HPoin
     let least = points.iter().map(|p| p.w).fold(f64::INFINITY, f64::min);
     let places: Vec<Vec3> = points.iter().filter_map(|p| p.project()).collect();
     let whole = least > 0.0 && places.len() == points.len();
-    let length: f64 = places
-        .windows(2)
-        .map(|w| if let [a, b] = w { a.dist(*b) } else { 0.0 })
-        .sum();
+    let length: f64 = places.windows(2).map(|w| if let [a, b] = w { a.dist(*b) } else { 0.0 }).sum();
     move |a, b| {
         let (Some(p), Some(q)) = (a.project(), b.project()) else {
             return false;
@@ -138,10 +127,7 @@ enum RunEnd {
 
 /// Each run of equal knots: where it starts, whether it is an end of the vector, and how many
 /// knots it has beyond a clamped continuous spline's (`degree` inside, `degree + 1` at an end).
-fn excess_knots(
-    degree: usize,
-    knots: &[f64],
-) -> impl Iterator<Item = (usize, Option<RunEnd>, usize)> + '_ {
+fn excess_knots(degree: usize, knots: &[f64]) -> impl Iterator<Item = (usize, Option<RunEnd>, usize)> + '_ {
     let mut at = 0;
     knots.chunk_by(|a, b| a == b).map(move |run| {
         let start = at;
@@ -187,61 +173,29 @@ mod tests {
         // (degree, knots, what they become)
         let cases: [(usize, Vec<f64>, Vec<f64>); 6] = [
             // One knot just under the place, and one just over it.
-            (
-                2,
-                vec![0., 0., 0., 0.5 - e, 1., 1., 1.],
-                vec![0., 0., 0., 0.5, 1., 1., 1.],
-            ),
-            (
-                2,
-                vec![0., 0., 0., 0.5 + e, 1., 1., 1.],
-                vec![0., 0., 0., 0.5, 1., 1., 1.],
-            ),
+            (2, vec![0., 0., 0., 0.5 - e, 1., 1., 1.], vec![0., 0., 0., 0.5, 1., 1., 1.]),
+            (2, vec![0., 0., 0., 0.5 + e, 1., 1., 1.], vec![0., 0., 0., 0.5, 1., 1., 1.]),
             // Two that meet there, within the degree and past it.
-            (
-                2,
-                vec![0., 0., 0., 0.5 - e, 0.5 + e, 1., 1., 1.],
-                vec![0., 0., 0., 0.5, 0.5, 1., 1., 1.],
-            ),
-            (
-                1,
-                vec![0., 0., 0.5 - e, 0.5 + e, 1., 1.],
-                vec![0., 0., 0.5, 1., 1.],
-            ),
+            (2, vec![0., 0., 0., 0.5 - e, 0.5 + e, 1., 1., 1.], vec![0., 0., 0., 0.5, 0.5, 1., 1., 1.]),
+            (1, vec![0., 0., 0.5 - e, 0.5 + e, 1., 1.], vec![0., 0., 0.5, 1., 1.]),
             // Beside the start and the end.
-            (
-                2,
-                vec![0., 0., 0., e, 0.3, 1., 1., 1.],
-                vec![0., 0., 0., 0.3, 1., 1., 1.],
-            ),
-            (
-                1,
-                vec![0., 0., 0.3, 1. - 2. * e, 1. - e, 1., 1.],
-                vec![0., 0., 0.3, 1., 1.],
-            ),
+            (2, vec![0., 0., 0., e, 0.3, 1., 1., 1.], vec![0., 0., 0., 0.3, 1., 1., 1.]),
+            (1, vec![0., 0., 0.3, 1. - 2. * e, 1. - e, 1., 1.], vec![0., 0., 0.3, 1., 1.]),
         ];
         for (degree, knots, want) in cases {
             // Points of a curve whose control polygon's steps shrink with the spans, as a
             // curve of bounded speed has them: the samples of 3t + 1 at the Greville abscissae,
             // which are the line 3t + 1 itself.
-            let points: Vec<f64> = (0..knots.len() - degree - 1)
-                .map(|i| 1.0 + 3.0 * knots[i + 1..=i + degree].iter().sum::<f64>() / degree as f64)
-                .collect();
+            let points: Vec<f64> =
+                (0..knots.len() - degree - 1).map(|i| 1.0 + 3.0 * knots[i + 1..=i + degree].iter().sum::<f64>() / degree as f64).collect();
             let (mut k, mut p) = (knots.clone(), points.clone());
-            assert!(
-                gather_knots(degree, &mut k, &mut p, &[0.5], 1e-12, |a, b| (a - b).abs()
-                    <= 1e-10),
-                "{knots:?}"
-            );
+            assert!(gather_knots(degree, &mut k, &mut p, &[0.5], 1e-12, |a, b| (a - b).abs() <= 1e-10), "{knots:?}");
             assert_eq!(k, want);
             assert_eq!(k.len(), p.len() + degree + 1);
             assert_eq!((p.first(), p.last()), (points.first(), points.last()));
             for s in 0..=64 {
                 let t = f64::from(s) / 64.0;
-                assert!(
-                    (at(degree, &k, &p, t) - (1.0 + 3.0 * t)).abs() <= 1e-11,
-                    "{knots:?} at {t}"
-                );
+                assert!((at(degree, &k, &p, t) - (1.0 + 3.0 * t)).abs() <= 1e-11, "{knots:?} at {t}");
             }
         }
     }
@@ -265,17 +219,11 @@ mod tests {
             vec![0., 0., 0., 1e-13, 2e-13, 2e-13, 2e-13],
         ] {
             let (mut k, mut p) = (bad.clone(), points.clone());
-            assert!(
-                !gather_knots(2, &mut k, &mut p, &[0.25 + 1e-13], 1e-12, one_point),
-                "{bad:?}"
-            );
+            assert!(!gather_knots(2, &mut k, &mut p, &[0.25 + 1e-13], 1e-12, one_point), "{bad:?}");
             assert_eq!(p, points);
         }
         // A spline that jumps at 0.5 keeps its jump.
-        let (mut k, mut p) = (
-            vec![0., 0., 0.5, 0.5, 0.5 + 1e-13, 1., 1.],
-            vec![0, 1, 2, 3, 4],
-        );
+        let (mut k, mut p) = (vec![0., 0., 0.5, 0.5, 0.5 + 1e-13, 1., 1.], vec![0, 1, 2, 3, 4]);
         assert!(!gather_knots(1, &mut k, &mut p, &[0.5], 1e-12, one_point));
         assert_eq!(p.len(), 5);
     }

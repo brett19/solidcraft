@@ -400,7 +400,18 @@ kernel that saved it, and its length. Every later save carries both on, also one
 `cache: false` and a recovery copy. They are no part of the document: no hash or signature
 covers them, keeping them is no unsaved change, and a release that does not know them opens the
 file as before (and leaves them out when it saves). A plain JSON design cannot hold them, so
-saving one as JSON is refused. A signed file's cache is never read as its model, so nothing is
+saving one as JSON is refused.
+
+As long as the design builds what it built when such a shape was saved (no feature, parameter,
+component or placement was changed since the design was opened, or the change was undone), a save
+adds `"steps": "unchanged"` to its entry, and in `"record"` what the saved model said of the body
+and its faces. A version that can read the shape then takes it for the body's saved one, in place of
+the one the cache holds, compares it with the rebuild as always, and leaves the kept bytes out of its
+own save. Once the steps are changed, a save leaves the shape out where the design still has the
+body. An entry without those two fields (an earlier version wrote it) is only compared with what the
+design shows; a difference is told once.
+
+A signed file's cache is never read as its model, so nothing is
 told of it.
 
 A cache in a form that came after this version (a later number than those above, a mark after it

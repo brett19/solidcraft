@@ -16,8 +16,10 @@ use solidcraft_math::det::DetMath as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use scx_brep::{EdgeId, FaceId};
+use scx_brep::op::{Cx, OwedMark, Proofs};
+use scx_brep::{Document, EdgeId, FaceId};
 use scx_curve::{Circle, Curve, Line};
+use scx_num::budget::{Budget, Stop};
 use scx_num::frame::{Frame, Sense};
 use scx_num::units::Length;
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
@@ -1067,6 +1069,16 @@ pub(crate) fn assemble(parts: Parts, solid: bool) -> Result<Assembled> {
 
 /// [`assemble`] with each shell's role given, and the shells scx turned. `only`: assemble the
 /// faces of that shell alone (`roles` then has its one role).
+///
+/// Under fast work, where a face is a spline's or a procedural surface's, how far each edge lies
+/// from such a face is first left to the edge's fitted pcurve
+/// ([`scx_step::assemble::Assembler::under`]). That is done under `Proofs::Defer`, the assembly's
+/// and its context's, not under fast work's `Proofs::Sample`, so which way a shell faces is
+/// certified all the same. Where the body is refused, or its import check finds a fault or leaves
+/// anything undecided, it is assembled again with every gap proved, so an edge is never kept off
+/// its face unsaid. What that check left unproved stays recorded on the body kept
+/// ([`Body::unchecked_faces`](crate::Body::unchecked_faces)). Both tries share one budget, and a
+/// stopped assembly is not tried again.
 fn assemble_as(
     parts: &Parts,
     users: &[Vec<usize>],
@@ -1075,81 +1087,136 @@ fn assemble_as(
     solid: bool,
     only: Option<usize>,
 ) -> Result<(Assembled, Vec<usize>)> {
+    crate::scx::with_cx(|cx| {
+        let filled = |budget: &mut Budget| filled(parts, users, group_of, roles, solid, only, cx.doc, budget, cx.stop);
+        let mut budget = cx.budget();
+        let mut asm = filled(&mut budget)?;
+        let mark = cx.scratch.owed_mark();
+        if !cx.proves() && asm.has_spline_face() {
+            let settings = cx.settings.with_proofs(Proofs::Defer);
+            let mut deferring = Cx::new(cx.doc, &settings, &mut *cx.scratch, cx.stop, cx.trace);
+            let first = finished(asm.under(Proofs::Defer), parts.faces.len(), &mut budget, mark, &mut deferring);
+            if cx.stop.is_set() {
+                return Err(first.err().unwrap_or_else(|| KernelError::Stopped("sew: stopped".into())));
+            }
+            if let Ok((made, turned, true)) = first {
+                return Ok((made, turned));
+            }
+            // What the body not kept owes goes with it.
+            drop(cx.scratch.take_owed(mark));
+            asm = filled(&mut budget)?;
+        }
+        finished(asm, parts.faces.len(), &mut budget, mark, cx).map(|(made, turned, _)| (made, turned))
+    })
+}
+
+/// scx's assembly of the faces [`assemble_as`] wants, given its vertices, edges and faces and not
+/// finished, under `Proofs::Prove` until it is told otherwise.
+fn filled<'a>(
+    parts: &Parts,
+    users: &[Vec<usize>],
+    group_of: &[usize],
+    roles: &[ShellRole],
+    solid: bool,
+    only: Option<usize>,
+    doc: &'a Document,
+    budget: &mut Budget,
+    stop: &Stop,
+) -> Result<Assembler<'a>> {
     let failed = |e: &dyn std::fmt::Display| KernelError::Failed(format!("sew: {e}"));
     let wanted = |face: usize| only.is_none_or(|k| group_of.get(face) == Some(&k));
-    crate::scx::with_cx(|cx| {
-        let shells = roles.iter().enumerate().map(|(k, role)| ShellSpec { entity: k as u64, role: *role, reversed: false }).collect();
-        let kind = if solid { SolidOrSheet::Solid } else { SolidOrSheet::Sheet };
-        let mut asm = Assembler::new(cx.doc, kind, Uncertainty::Stated(parts.tolerance), scx_step::ProvedTo::Document, shells, None);
-        let mut budget = cx.budget();
-        // The vertices of the edges the faces assembled use (a vertex no edge ends would be a
-        // lone vertex of no shell).
-        let edge_used = |i: usize| users.get(i).is_some_and(|u| u.iter().any(|f| wanted(*f)));
-        let mut used = vec![false; parts.vertices.len()];
-        for (i, e) in parts.edges.iter().enumerate() {
-            if edge_used(i) {
-                for v in e.vertices {
-                    if let Some(slot) = used.get_mut(v as usize) {
-                        *slot = true;
-                    }
+    let shells = roles.iter().enumerate().map(|(k, role)| ShellSpec { entity: k as u64, role: *role, reversed: false }).collect();
+    let kind = if solid { SolidOrSheet::Solid } else { SolidOrSheet::Sheet };
+    let mut asm = Assembler::new(doc, kind, Uncertainty::Stated(parts.tolerance), scx_step::ProvedTo::Document, shells, None);
+    // The vertices of the edges the faces assembled use (a vertex no edge ends would be a
+    // lone vertex of no shell).
+    let edge_used = |i: usize| users.get(i).is_some_and(|u| u.iter().any(|f| wanted(*f)));
+    let mut used = vec![false; parts.vertices.len()];
+    for (i, e) in parts.edges.iter().enumerate() {
+        if edge_used(i) {
+            for v in e.vertices {
+                if let Some(slot) = used.get_mut(v as usize) {
+                    *slot = true;
                 }
             }
         }
-        let mut corners = Vec::with_capacity(parts.vertices.len());
-        for (i, p) in parts.vertices.iter().enumerate() {
-            let corner = if used.get(i).copied().unwrap_or(false) {
-                Some(asm.add_vertex(i as u64, Point3::new(p[0], p[1], p[2])).map_err(|e| failed(&e))?)
-            } else {
-                None
-            };
-            corners.push(corner);
+    }
+    let mut corners = Vec::with_capacity(parts.vertices.len());
+    for (i, p) in parts.vertices.iter().enumerate() {
+        let corner = if used.get(i).copied().unwrap_or(false) {
+            Some(asm.add_vertex(i as u64, Point3::new(p[0], p[1], p[2])).map_err(|e| failed(&e))?)
+        } else {
+            None
+        };
+        corners.push(corner);
+    }
+    // Each edge some face uses, with whether it runs the way it was given.
+    let mut edges: Vec<Option<(EdgeId, Sense)>> = Vec::with_capacity(parts.edges.len());
+    for (i, e) in parts.edges.iter().enumerate() {
+        if !edge_used(i) {
+            edges.push(None);
+            continue;
         }
-        // Each edge some face uses, with whether it runs the way it was given.
-        let mut edges: Vec<Option<(EdgeId, Sense)>> = Vec::with_capacity(parts.edges.len());
-        for (i, e) in parts.edges.iter().enumerate() {
-            if !edge_used(i) {
-                edges.push(None);
-                continue;
-            }
-            let [s, t] = e.vertices;
-            let (Some(Some(start)), Some(Some(end))) = (corners.get(s as usize), corners.get(t as usize)) else {
-                return Err(KernelError::Failed("sew: vertex reference".into()));
-            };
-            let spec = AsmEdge { entity: i as u64, curve_entity: i as u64, curve: e.curve.clone(), start: *start, end: *end, same_sense: true };
-            edges.push(Some(asm.add_edge(spec, &mut budget, cx.stop).map_err(|e| failed(&e))?));
+        let [s, t] = e.vertices;
+        let (Some(Some(start)), Some(Some(end))) = (corners.get(s as usize), corners.get(t as usize)) else {
+            return Err(KernelError::Failed("sew: vertex reference".into()));
+        };
+        let spec = AsmEdge { entity: i as u64, curve_entity: i as u64, curve: e.curve.clone(), start: *start, end: *end, same_sense: true };
+        edges.push(Some(asm.add_edge(spec, budget, stop).map_err(|e| failed(&e))?));
+    }
+    for (fi, f) in parts.faces.iter().enumerate() {
+        if !wanted(fi) {
+            continue;
         }
-        for (fi, f) in parts.faces.iter().enumerate() {
-            if !wanted(fi) {
-                continue;
+        let mut bounds = Vec::with_capacity(f.loops.len());
+        for (li, l) in f.loops.iter().enumerate() {
+            let mut uses = Vec::with_capacity(l.len());
+            for u in l {
+                let Some(Some((id, sense))) = edges.get(u.edge as usize) else {
+                    return Err(KernelError::Failed("sew: edge reference".into()));
+                };
+                let sense = if u.forward { *sense } else { sense.reversed() };
+                // A use of an edge given again for another wedge of material.
+                asm.copy_use(u64::from(u.edge), sense);
+                uses.push((*id, sense));
             }
-            let mut bounds = Vec::with_capacity(f.loops.len());
-            for (li, l) in f.loops.iter().enumerate() {
-                let mut uses = Vec::with_capacity(l.len());
-                for u in l {
-                    let Some(Some((id, sense))) = edges.get(u.edge as usize) else {
-                        return Err(KernelError::Failed("sew: edge reference".into()));
-                    };
-                    let sense = if u.forward { *sense } else { sense.reversed() };
-                    // A use of an edge given again for another wedge of material.
-                    asm.copy_use(u64::from(u.edge), sense);
-                    uses.push((*id, sense));
-                }
-                bounds.push(BoundSpec { uses, outer: li == 0, pcurves: Vec::new() });
-            }
-            let shell = if only.is_some() { 0 } else { group_of.get(fi).copied().unwrap_or(0) };
-            asm.add_face(AsmFace { entity: fi as u64, shell, surface: f.surface.clone(), natural: f.forward, bounds, points: Vec::new() });
+            bounds.push(BoundSpec { uses, outer: li == 0, pcurves: Vec::new() });
         }
-        let (body, said) = asm.finish(cx).map_err(|e| failed(&e))?;
-        let turned =
-            said.notes.iter().filter_map(|n| if let Note::TurnedShell { shell } = n { usize::try_from(*shell).ok() } else { None }).collect();
-        let mut faces = vec![None; parts.faces.len()];
-        for (key, id) in &said.faces {
-            if let Some(slot) = usize::try_from(*key).ok().and_then(|k| faces.get_mut(k)) {
-                *slot = Some(*id);
+        let shell = if only.is_some() { 0 } else { group_of.get(fi).copied().unwrap_or(0) };
+        asm.add_face(AsmFace { entity: fi as u64, shell, surface: f.surface.clone(), natural: f.forward, bounds, points: Vec::new() });
+    }
+    Ok(asm)
+}
+
+/// The body of `asm`, of `faces` faces given, with the shells scx turned; it carries the notes made
+/// since `mark`. Last, whether nothing is left for a second assembly: every gap was proved, or the
+/// import check found no fault and left nothing undecided. What that check left unproved is
+/// recorded on the body.
+fn finished(asm: Assembler<'_>, faces: usize, budget: &mut Budget, mark: OwedMark, cx: &mut Cx<'_>) -> Result<(Assembled, Vec<usize>, bool)> {
+    let failed = |e: &dyn std::fmt::Display| KernelError::Failed(format!("sew: {e}"));
+    let (mut body, said) = asm.finish_on(cx, budget).map_err(|e| failed(&e))?;
+    let mut sound = true;
+    if said.left_to_fit {
+        let found = cx.metered(budget, |cx| scx_check::check_proved(&body, &said.proofs, cx, scx_check::Scope::Import));
+        sound = found.as_ref().is_ok_and(|f| f.list.is_empty() && f.undecided.is_empty());
+        // Most are of edges that record it already; a second record could send later work on them
+        // another way.
+        let recorded: std::collections::BTreeSet<_> = scx_brep::op::deferred(&body).into_iter().map(|(e, _)| e).collect();
+        for (entity, owed) in found.into_iter().flat_map(|f| f.unchecked) {
+            if !recorded.contains(&entity) {
+                cx.defer_at(owed, Some(entity));
             }
         }
-        Ok((Assembled { body, faces }, turned))
-    })
+    }
+    scx_brep::op::settle(&mut body, cx.scratch, mark);
+    let turned = said.notes.iter().filter_map(|n| if let Note::TurnedShell { shell } = n { usize::try_from(*shell).ok() } else { None }).collect();
+    let mut of = vec![None; faces];
+    for (key, id) in &said.faces {
+        if let Some(slot) = usize::try_from(*key).ok().and_then(|k| of.get_mut(k)) {
+            *slot = Some(*id);
+        }
+    }
+    Ok((Assembled { body, faces: of }, turned, sound))
 }
 
 #[cfg(test)]
@@ -1498,6 +1565,75 @@ mod tests {
         let m = crate::measure(&body).unwrap();
         assert!((m.volume - 27.6).abs() < 2e-3, "{}", m.volume);
         assert!((m.bbox.max.x - 4.75).abs() < 1e-3, "{:?}", m.bbox);
+    }
+
+    /// Fast work leaves how far an edge lies from a spline wall to the edge's fitted pcurve. A wall
+    /// ruled between chains that stand off its bottom and top edges, by a fifth more than the zone
+    /// or by a hundred zones, is assembled again with the gaps proved: the edges record the gap
+    /// certified work gives them. With the wall on its edges, and within the zone of them, fast work
+    /// keeps its first assembly, sound too.
+    #[test]
+    fn fast_work_never_keeps_an_edge_off_its_ruled_wall_unsaid() {
+        use crate::rigor::{Rigor, with_rigor};
+        let gaps = |b: &Body| {
+            let brep = b.scx().unwrap();
+            let mut all: Vec<f64> = brep.edges().filter_map(|e| e.accuracy()).map(|r| r.acc.length().mm()).collect();
+            all.sort_by(f64::total_cmp);
+            all
+        };
+        for off in [0.0, 5e-6, 1.2e-5, 1e-3] {
+            let mut faces = bulged_box(bulge(0.0), bulge(2.0));
+            let moved = |e: EdgeSpec| {
+                let EdgeSpec::Chain { degree, ctrl } = e else { panic!("a chain") };
+                let last = ctrl.len() - 1;
+                // The inner control points out by `off`: the ends stay, the middle stands `off` out.
+                let out = |(i, p): (usize, &Vec3)| if i == 0 || i == last { *p } else { *p + Vec3::X * off };
+                EdgeSpec::Chain { degree, ctrl: ctrl.iter().enumerate().map(out).collect() }
+            };
+            let Some(SurfSpec::Ruled { a, b }) = faces.last().map(|f| f.surface.clone()) else { panic!("a ruled wall") };
+            if let Some(f) = faces.last_mut() {
+                f.surface = SurfSpec::Ruled { a: moved(a), b: moved(b) };
+            }
+            let [sure, fast] = [Rigor::Certified, Rigor::Fast].map(|r| with_rigor(r, || sew(&faces)).unwrap_or_else(|e| panic!("{off} {r:?}: {e}")));
+            for b in [&sure, &fast] {
+                assert_eq!(b.face_count(), 6);
+                assert!(b.validity().is_empty(), "{off}: {:?}", b.validity());
+            }
+            // The wall's gap is said to be unproved while it is; an assembly made again owes nothing
+            // of the one before it.
+            assert_eq!(sure.unchecked_faces(), Vec::<usize>::new(), "{off}");
+            assert_eq!(fast.unchecked_faces().is_empty(), off > 1e-5, "{off}: {:?}", fast.unchecked_faces());
+            if off > 1e-5 {
+                let (sure, fast) = (gaps(&sure), gaps(&fast));
+                assert_eq!(sure, fast, "{off}");
+                // Proved to within a quarter of the zone (1e-5).
+                assert!(sure.iter().filter(|g| (off..=off + 2.5e-6).contains(*g)).count() == 2, "{off}: {sure:?}");
+            }
+        }
+    }
+
+    /// A box with a spline wall whose faces are all given inside out comes back right side out, under
+    /// fast work as under certified work: which way it faces is never left to an estimate.
+    #[test]
+    fn a_solid_given_inside_out_is_turned_under_fast_work_too() {
+        use crate::rigor::{Rigor, with_rigor};
+        let right = bulged_box(bulge(0.0), bulge(2.0));
+        let turned: Vec<FaceSpec> = right
+            .iter()
+            .map(|f| FaceSpec {
+                loops: f.loops.iter().map(|l| l.iter().rev().map(EdgeSpec::reversed).collect()).collect(),
+                surface: f.surface.clone(),
+                probe: f.probe.map(|(p, n)| (p, n * -1.0)),
+            })
+            .collect();
+        let want = crate::measure(&sew(&right).unwrap()).unwrap().volume;
+        assert!(want > 24.0, "{want}");
+        for r in [Rigor::Certified, Rigor::Fast] {
+            let body = with_rigor(r, || sew(&turned)).unwrap();
+            let got = crate::measure(&body).unwrap().volume;
+            assert!((got - want).abs() < 1e-6 * want, "{r:?}: {got}, not {want}");
+            assert!(body.validity().is_empty(), "{r:?}: {:?}", body.validity());
+        }
     }
 
     #[test]

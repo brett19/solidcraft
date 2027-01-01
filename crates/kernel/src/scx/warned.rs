@@ -6,7 +6,7 @@
 //! warning is never dropped in silence. An operation with typed notes of its own for some kinds
 //! ([`crate::FeatureNote`]) names those kinds to [`say`] and says them itself.
 
-use scx_brep::op::{Ended, Mm, NotHonoured, Undrafted, Warning, WarningKind};
+use scx_brep::op::{Ended, LeftUnderRise, Mm, NotHonoured, Undrafted, Warning, WarningKind};
 use scx_brep::{Entity, FaceId, VertexId};
 
 use crate::Body;
@@ -165,6 +165,19 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
                 numbered(on, f, sites)
             )
         }
+        // The blend stops on the level top its edge ends on, and what rises beside it stays (scx PF12983, D209).
+        WarningKind::BlendStoppedUnderRise { end, face: f, by, left } => {
+            let place = end_place(on, w.entity, end, sites);
+            let rises = by.map_or_else(|| "rises above that end".to_string(), |by| format!("rises {} mm above that end", trimmed_mm(by.mm())));
+            let stays = match left {
+                LeftUnderRise::Ledge => "it leaves a ledge below the higher part",
+                LeftUnderRise::Lip => "the sharp corner above it stays, as a lip over the cut",
+            };
+            format!(
+                "the {what} stops level at the end of its edge at {place}, but beside it {} {rises}, so {stays}. To carry it on up, set that end to Run On",
+                numbered(on, f, sites)
+            )
+        }
         WarningKind::RailEndMoved { on: p, .. } => {
             format!("the {what}: a tip thinner than the model's resolution was left out at {}", at(p, sites))
         }
@@ -271,6 +284,12 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
             let thin = thinnest.map_or_else(|| "thinner than asked".to_string(), |t| format!("only {} mm thick", trimmed_mm(t.mm())));
             let whole = trimmed_mm((largest.mm() * 1e6).floor() / 1e6);
             format!("the {what}: the wall beside {place}, next to the opening, is {thin}. A wall up to {whole} mm keeps its full thickness there")
+        }
+        WarningKind::ThinBehindPick { at_least, asked } => {
+            let index = if let (Some(b), Entity::Face(f)) = (on, w.entity) { b.face_index(f) } else { None };
+            face(on, w.entity, sites);
+            let note = crate::FeatureNote::ShellWallThin { face: index, at_least: at_least.map(|t| t.mm()), wall: asked.mm() };
+            format!("the {what}: {}", note.words())
         }
         WarningKind::StepFootKeptItsPlace { needs, has } => {
             let place = edge_place(on, w.entity, sites);
@@ -430,6 +449,28 @@ mod tests {
         });
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].starts_with("the shell: face ") && notes[0].contains("is accurate to 0.00019 mm"), "{notes:?}");
+    }
+
+    /// A blend that stops below a rising top (scx D209) says where, how far the top rises past the end and
+    /// what stays there, and what else to choose; where the rise is not measured, no number.
+    #[test]
+    fn a_blend_that_stops_below_a_rising_top_says_what_stays() {
+        use scx_brep::op::{LeftUnderRise, Mm, Warning, WarningKind};
+        let body = block([0.0; 3], [10.0; 3]);
+        let b = body.scx().unwrap();
+        let (edge, face) = (b.edges().next().unwrap().id(), b.faces().next().unwrap().id());
+        let end = b.vertices().next().unwrap().id();
+        for (by, left, says) in [
+            (Some(Mm::new(1.5)), LeftUnderRise::Ledge, ["rises 1.5 mm above that end", "a ledge below the higher part"]),
+            (None, LeftUnderRise::Lip, ["rises above that end", "a lip over the cut"]),
+        ] {
+            let mut sites = Vec::new();
+            let w = Warning { kind: WarningKind::BlendStoppedUnderRise { end, face, by, left }, entity: scx_brep::Entity::Edge(edge) };
+            let words = super::words("fillet", Some(&body), &w, &mut sites);
+            assert!(says.iter().all(|s| words.contains(s)) && words.contains("set that end to Run On"), "{words}");
+            assert!(words.starts_with("the fillet stops level at the end of its edge at ("), "{words}");
+            assert!(sites.first().is_some_and(|s| s.edge.is_some()), "shown on the edge");
+        }
     }
 
     /// Two blocks that overlap are joined without a word.

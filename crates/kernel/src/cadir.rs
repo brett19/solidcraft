@@ -98,6 +98,8 @@ pub struct Written {
     pub model: x::Model,
     /// Each face written: its index in the body's face order and its id in the model.
     pub faces: Vec<(usize, String)>,
+    /// What of the body isn't certified (scx's `not certified: ..` lines); none for a certified one.
+    pub uncertified: Vec<String>,
 }
 
 /// `body` written as scx's neutral model (`scx_cadir::write`).
@@ -113,8 +115,7 @@ pub fn write(body: &crate::Body) -> Result<Written, String> {
     let faces = written.faces.iter().filter_map(|(f, id)| Some((held.ids().face_index(*f)?, id.clone()))).collect();
     // A sampled or deferred body is written as built; its model's description says so.
     let (model, provenance) = written.into_parts();
-    crate::validation::note_export_provenance(provenance.lines());
-    Ok(Written { model, faces })
+    Ok(Written { model, faces, uncertified: provenance.lines() })
 }
 
 /// scx's refusal to write a body in the neutral model, in the user's words where the body itself is
@@ -135,7 +136,7 @@ fn refused(e: &scx_cadir::WriteError) -> String {
 /// # Errors
 /// As [`write`], or a face the writer did not name, or a number that is not finite.
 pub fn write_json(body: &crate::Body) -> Result<serde_json::Value, String> {
-    let Written { mut model, faces } = write(body)?;
+    let Written { mut model, faces, .. } = write(body)?;
     let place: std::collections::HashMap<&str, usize> = faces.iter().map(|(i, id)| (id.as_str(), *i)).collect();
     if model.faces.iter().any(|f| !place.contains_key(f.id.as_str())) {
         return Err("a face of the model names no face of the body".into());

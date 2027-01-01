@@ -289,7 +289,7 @@ fn name_grazing_cut_face<'a>(error: kernel::KernelError, _inputs: impl IntoItera
 /// more spans than it takes. How many turns that is depends on the coil's size, so the kernel's
 /// own text cannot say, and the documented limit is not what stopped it.
 fn coil_sweep_error(error: kernel::KernelError, turns: f64) -> DocError {
-    if error.to_string().contains("too many turns for the tolerance") {
+    if error.to_string().contains(kernel::SCREW_TOO_FINE) {
         return DocError::Invalid(format!(
             "a coil of {turns} revolutions is more than the sweep can build at this size (it needs more spans than a screw sweep takes); a coil makes at most {} revolutions, and fewer at some sizes: give fewer revolutions",
             kernel::MAX_HELIX_TURNS
@@ -7673,6 +7673,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         plate_face_history,
         network_face_history,
         sheet_walls,
+        first_sides,
         closed_surface_models,
         main_shapes_only,
         construction_left_out,
@@ -7729,6 +7730,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *plate_face_history == b.plate_face_history
         && *network_face_history == b.network_face_history
         && *sheet_walls == b.sheet_walls
+        && *first_sides == b.first_sides
         && *closed_surface_models == b.closed_surface_models
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
@@ -14064,26 +14066,11 @@ impl Model {
     /// radius or distance in millimetres. `None` when `id` is neither, or picks no edge there.
     pub fn offered_blend_ends(&self, doc: &Document, id: u64, size: f64) -> Option<Vec<kernel::OfferedEnd>> {
         let f = doc.feature(id)?;
-        let (FeatureKind::Fillet { edges, body, tangent_chain, .. } | FeatureKind::Chamfer { edges, body, tangent_chain, .. }) = &f.kind else {
-            return None;
-        };
         let before = self.state_before(id);
-        // The edges it blended; where it did not build, those its picks are nearest to.
-        let blended = self.result(id).and_then(|r| r.state.blend_edges.get(&id).cloned());
-        let points = blended.unwrap_or_else(|| crate::plain(edges));
-        let (targets, ..) = blend_bodies(doc, &before, f, body, &points).ok()?;
-        let mut on: Vec<(usize, Vec<Vec3>)> = Vec::new();
-        for (p, target) in points.iter().zip(targets) {
-            let BlendPickTarget::Body(ti) = target else { continue };
-            match on.iter_mut().find(|(t, _)| *t == ti) {
-                Some((_, own)) => own.push(*p),
-                None => on.push((ti, vec![*p])),
-            }
-        }
+        let after = self.result(id).map(|r| r.state.clone());
         let mut offered = Vec::new();
-        for (ti, points) in on {
+        for (ti, points) in blended_points(doc, &before, after.as_deref(), f)? {
             let body = &before.bodies.get(ti)?.body;
-            let points = if *tangent_chain { kernel::tangent_chain(body, &points).unwrap_or(points) } else { points };
             offered.extend(kernel::offered_ends(body, &points, size, matches!(f.kind, FeatureKind::Chamfer { .. })).unwrap_or_default());
         }
         Some(offered)
@@ -18129,7 +18116,8 @@ fn absorb_sheet_cuts(
                 continue;
             }
         };
-        for note in notes {
+        for (note, at) in notes {
+            kernel::warning_at(at);
             append_warning(warning, note);
         }
         // Read back, the sheet and its holes are the body's again.
@@ -22418,6 +22406,32 @@ enum BlendPickTarget {
     Lost,
 }
 
+/// A point on each edge that Fillet or Chamfer `f` blends, by the body (index) of `before`, the model just
+/// before it: the edges it blended in `after`, else those its picks are nearest to, with their tangent
+/// chains where it blends those. `None` where `f` is neither, or picks no edge there.
+pub(crate) fn blended_points(doc: &Document, before: &ModelState, after: Option<&ModelState>, f: &Feature) -> Option<Vec<(usize, Vec<Vec3>)>> {
+    let (FeatureKind::Fillet { edges, body, tangent_chain, .. } | FeatureKind::Chamfer { edges, body, tangent_chain, .. }) = &f.kind else {
+        return None;
+    };
+    let blended = after.and_then(|after| after.blend_edges.get(&f.id).cloned());
+    let points = blended.unwrap_or_else(|| crate::plain(edges));
+    let (targets, ..) = blend_bodies(doc, before, f, body, &points).ok()?;
+    let mut on: Vec<(usize, Vec<Vec3>)> = Vec::new();
+    for (p, target) in points.iter().zip(targets) {
+        let BlendPickTarget::Body(ti) = target else { continue };
+        match on.iter_mut().find(|(t, _)| *t == ti) {
+            Some((_, own)) => own.push(*p),
+            None => on.push((ti, vec![*p])),
+        }
+    }
+    for (ti, points) in &mut on {
+        if *tangent_chain && let Ok(chain) = kernel::tangent_chain(&before.bodies.get(*ti)?.body, points) {
+            *points = chain;
+        }
+    }
+    Some(on)
+}
+
 /// The body (index) each edge of a blend resolves on: the named body (or waiting if its maker is
 /// suppressed); else, for each named edge, the body its stored name finds it on (never jumping to
 /// an unrelated body when the edge is missing or its maker is suppressed); for an unnamed edge, the
@@ -23502,6 +23516,8 @@ fn blend_raw(
     };
     // And what two of its chamfers leave of a flat narrower than both (decision 168).
     let _meet_scope = chamfers_meet_scope(&f.kind);
+    // And which face has a Chamfer's first distance where neither looks up most (decision 288).
+    let _sides_scope = crate::first_sides::scope(f, mb);
     // And how a Fillet's rounds end on a curved face that stops at the wall (decision 182).
     let _end_scope = round_end_scope(&f.kind);
     // And what it does at the far edge of a face it is bigger than (#36390), for the same reason.
@@ -39516,9 +39532,10 @@ fn replay_planned(
                 // face one way across a seam where the Stitch's own do.
                 let made =
                     surface::stitched(&names, &refs, stays_surface.then_some(&surfaces), tol, |bodies| match (*stays_surface, *faces_one_way) {
-                        (true, one_way) => kernel::stitch_as_surface(bodies, tol, false, one_way),
-                        (false, true) => kernel::stitch_sheets(bodies, tol),
-                        (false, false) => kernel::stitch(bodies, tol),
+                        // (at the Stitch's own gap: `stitch` closes none)
+                        (true, one_way) => kernel::stitch_as_surface(bodies, tol, true, one_way),
+                        (false, true) => kernel::stitch_sheets_at_requested_tolerance(bodies, tol),
+                        (false, false) => kernel::stitch_at_requested_tolerance(bodies, tol),
                     })?;
                 let onto = mb.traced();
                 let operands: Vec<&Traced> = std::iter::once(&onto).chain(&copies).collect();
@@ -46757,7 +46774,7 @@ fn eval_feature_kind(
             }
             let (result, achieved, removed_degenerate) = kernel::reduce_mesh_with_cleanup(&source.body, target).map_err(|error| match error {
                 // The kernel says only that there is a bad edge: say how many, and where to look (#36617).
-                kernel::KernelError::Invalid(why) if why.contains("more than two triangles use it") || why.contains("runs a shared edge") => {
+                kernel::KernelError::Invalid(why) if why.contains(kernel::BAD_EDGE) => {
                     match solidcraft_feature_mesh_fit::bad_edges::bad_edges(positions, triangles) {
                         Some(bad) => {
                             let (bad, at) = bad.said();
@@ -51146,12 +51163,13 @@ mod named_face_lookup_tests {
         let hit = crate::name_lookup::locate_face_on_body(&st, Some("Part7"), &name, top);
         for b in st.bodies.iter().filter(|b| b.name != "Part7") {
             assert!(b.mesh.get().is_none(), "{} was meshed", b.name);
+            assert!(crate::naming::face_names_ready(b).is_none(), "{} was named", b.name);
         }
         let h = hit.unwrap();
         assert_eq!(h.body, 7);
         assert_eq!(found(hit), found(crate::naming::locate_face(&st, &name, top)));
-        // Looking over every body names (and so meshes) them all.
-        assert!(st.bodies.iter().all(|b| b.mesh.get().is_some()));
+        // Looking over every body names them all (a body whose faces have a history without a mesh).
+        assert!(st.bodies.iter().all(|b| crate::naming::face_names_ready(b).is_some()));
     }
 
     /// A name the named body has no face of (it moved to another body: a combine took the face),

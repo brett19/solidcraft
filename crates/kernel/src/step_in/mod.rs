@@ -845,13 +845,16 @@ impl Reading {
     /// gap proved to the file's own stated accuracy (`ProvedTo::Source`: what the file's
     /// uncertainty already covers is not searched tighter, as solidcore read a file to its
     /// uncertainty), a solid no B-rep can be made of kept as surfaces of the faces that can (as
-    /// solidcore imported it), and the import's check healing a part it faults when `heal`.
+    /// solidcore imported it), and the import's check healing a part it faults when `heal`. Bodies
+    /// and faces are numbered as scx 0.8.0 did, by which designs hold their picks of an import; scx's
+    /// rule since 0.10.0 (`Numbering::File`) gives other numbers.
     fn options(heal: bool) -> scx_step::ReadOptions {
         let opts = scx_step::ReadOptions::default()
             .assuming_units(scx_p21::units::Units::default())
             .closing_gaps()
             .keeping_refused_as_surfaces()
-            .proving_to(scx_step::ProvedTo::Source);
+            .proving_to(scx_step::ProvedTo::Source)
+            .numbering_by(scx_step::Numbering::V0_8);
         if heal { opts.healing() } else { opts }
     }
 
@@ -1458,6 +1461,12 @@ impl Reading {
                 scx_step::ImportWarning::ClosedShellsApart { shells, .. } => {
                     let said = format!(
                         "a surface model of the file has open surfaces beside {shells} closed ones: each was imported as a body of its own, without a check whether one lies inside another. If one was meant as a hollow, cut it out with Combine"
+                    );
+                    self.note(IssueKind::File, None, 0, said);
+                }
+                scx_step::ImportWarning::ShellLeftOut { model, shell } => {
+                    let said = format!(
+                        "one closed surface (#{shell}) of a surface model (#{model}) could not be made a body and is missing. If it was meant as a hollow, the body around it was imported solid"
                     );
                     self.note(IssueKind::File, None, 0, said);
                 }

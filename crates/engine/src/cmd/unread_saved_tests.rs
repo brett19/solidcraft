@@ -113,7 +113,15 @@ fn a_body_whose_saved_shape_cannot_be_read_is_rebuilt_said_and_kept_in_the_file(
         s.execute("file.save_as", &json!({"path": to})).unwrap();
         let kept = solidcraft_io::read_design(&std::fs::read(&to).unwrap()).unwrap().unread_bodies;
         let features = vec![s.doc.features[1].id];
-        let want = UnreadBody { name: "Lost".into(), features, app: "0.1.0".into(), kernel: "scx".into(), bytes: bytes[0].as_slice().into() };
+        let want = UnreadBody {
+            name: "Lost".into(),
+            features,
+            app: "0.1.0".into(),
+            kernel: "scx".into(),
+            bytes: bytes[0].as_slice().into(),
+            record: None,
+            opened: None,
+        };
         assert_eq!(kept, [want], "{name}, from {from:?}");
         let (again, said) = open(&to);
         assert_eq!(said, [""; 0], "{name}");
@@ -168,6 +176,102 @@ fn a_body_in_a_later_record_is_named_at_every_open_while_the_file_holds_it() {
     assert!(reply["warnings"].as_array().unwrap().contains(&json!(missing)), "{reply}");
 }
 
+/// "Lost" without its history, in a design that this version saved and an older one saved again without
+/// being able to show it, opened by this version: it is there, and the open says that it is back. It is
+/// never called new, nor is the user told to remove it: the file may hold the only copy. So whether the
+/// older version kept the shape beside the design or only the record its step holds, and in a window
+/// once the design is rebuilt.
+#[test]
+fn a_body_without_history_an_older_version_could_not_show_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = two_blocks(10);
+    s.execute("body.remove_history", &json!({"body": "Lost"})).unwrap();
+    let (whole, bytes) = saved_with(&s, &["Lost"], dir.path().join("whole.sc"), |_| ());
+    // To the older version, stood in for by this one, the shape and the step's record are of a later form.
+    let (cached, _) = saved_with(&s, &["Lost"], dir.path().join("cached.sc"), in_a_later_format);
+    let unread = dir.path().join("unread.sc");
+    std::fs::copy(&cached, &unread).unwrap();
+    super::unreadable_body_tests::put_records_to_a_later_version(&unread);
+    let (mut older, said) = open(&with_cache_of(&unread, &cached, dir.path().join("older.sc")));
+    assert!(said.iter().any(|w| w.starts_with("Lost: its shape was saved")), "{said:?}");
+    assert_eq!(volumes(&older), [("Read".to_string(), 1000.0)]);
+    let again = dir.path().join("again.sc");
+    older.execute("file.save_as", &json!({"path": again})).unwrap();
+
+    let back =
+        ["Lost (1000.000 mm³) is back: its shape was in the file, but the version of SolidCraft that saved this design last could not show it"];
+    for beside in [true, false] {
+        let path = with_its_records_readable(&again, &whole, beside.then_some(&bytes[0]), dir.path().join(format!("back-{beside}.sc")));
+        let (mut s, said) = open(&path);
+        assert_eq!(said, back, "kept beside the design: {beside}");
+        let mut got = volumes(&s);
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, [("Lost".to_string(), 1000.0), ("Read".to_string(), 1000.0)]);
+        assert!(!s.is_dirty());
+        // Saved by this version, there is nothing more to say.
+        let to = dir.path().join("own.sc");
+        s.execute("file.save_as", &json!({"path": to})).unwrap();
+        assert_eq!(open(&to).1, [""; 0]);
+
+        let mut s = Session { open_stale: Some(Box::new(|_| ())), ..Session::default() };
+        let mut said = open_in(&mut s, &path);
+        said.extend(s.settle_recheck(true));
+        assert!(said.iter().any(|w| w == back[0]), "{said:?}");
+        assert!(!said.iter().any(|w| w.contains("remove it") || w.contains("was not in the design")), "{said:?}");
+        assert!(volumes(&s).contains(&("Lost".to_string(), 1000.0)));
+    }
+}
+
+/// The design at `again` as a version finds it that reads the record its one step holds, which is as in
+/// `whole`: the model cache is another version's to it. `beside` are the readable bytes of the shape kept
+/// beside the design, without what older versions did not say of it; `None` leaves that shape out.
+fn with_its_records_readable(again: &Path, whole: &Path, beside: Option<&Vec<u8>>, to: PathBuf) -> PathBuf {
+    let hex = |data: &[u8]| sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let names = |path: &Path| -> Vec<String> {
+        let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        archive.file_names().map(|name| name.unwrap().into_owned()).collect()
+    };
+    let record = |path: &Path| names(path).into_iter().find(|name| name.ends_with(".records")).unwrap();
+    let (unreadable, readable) = (record(again), record(whole));
+    assert_ne!(unreadable, readable);
+    let digest = |name: &str| name.trim_start_matches("blobs/").trim_end_matches(".records").to_string();
+    let document = String::from_utf8(part_of(again, "document.json")).unwrap().replace(&digest(&unreadable), &digest(&readable)).into_bytes();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&to).unwrap());
+    for name in names(again) {
+        let json = || serde_json::from_slice::<Value>(&part_of(again, &name)).unwrap();
+        let (name, data) = match name.as_str() {
+            "document.json" => (name, document.clone()),
+            "cache/model.json" => {
+                let mut manifest = json();
+                manifest["document"] = json!(hex(&document));
+                manifest["evaluation"] = json!(format!("{}/x86_64-windows", "0".repeat(64)));
+                (name, serde_json::to_vec(&manifest).unwrap())
+            }
+            "cache/unread.json" | "cache/unread.bin" if beside.is_none() => continue,
+            "cache/unread.json" => {
+                let mut kept = json();
+                kept["payload"] = json!(hex(beside.unwrap()));
+                for body in kept["bodies"].as_array_mut().unwrap() {
+                    let body = body.as_object_mut().unwrap();
+                    body.remove("steps");
+                    body.remove("record");
+                }
+                (name, serde_json::to_vec(&kept).unwrap())
+            }
+            "cache/unread.bin" => (name, beside.unwrap().clone()),
+            _ if name == unreadable => (readable.clone(), part_of(whole, &readable)),
+            _ => {
+                let data = part_of(again, &name);
+                (name, data)
+            }
+        };
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    zip.finish().unwrap();
+    to
+}
+
 /// Of the shapes a design keeps, only those are told of again whose body is missing for them: not one
 /// this version reads by now, nor one whose steps are gone or build.
 #[test]
@@ -184,6 +288,8 @@ fn a_kept_shape_is_told_of_again_only_where_its_body_is_missing_for_it() {
         app: "0.1.0".into(),
         kernel: "scx".into(),
         bytes: bytes.into(),
+        record: None,
+        opened: None,
     };
     let mut doc = (*design.doc).clone();
     // The third step fails, the others build.
@@ -282,6 +388,151 @@ fn with_model_of(design: &Path, model: &Path, to: PathBuf) -> PathBuf {
     to
 }
 
+/// `design`'s file with the model cache of `model`, "Read" in it in a later format, opened and saved by
+/// this version after `edit`. Returns the saved file, and "Read"'s bytes as the later version wrote them.
+fn saved_without_reading(dir: &Path, design: &Session, model: &Session, edit: impl FnOnce(&mut Session)) -> (PathBuf, Vec<u8>) {
+    let (own, _) = saved_with(design, &[], dir.join("own.sc"), |_| ());
+    let (later, _) = saved_with(model, &["Read"], dir.join("later.sc"), in_a_later_format);
+    let (_, mut bytes) = saved_with(model, &["Read"], dir.join("whole.sc"), |_| ());
+    let (mut s, said) = open(&with_model_of(&own, &later, dir.join("unread.sc")));
+    assert!(said.contains(&format!("Read: {REBUILT}")), "{said:?}");
+    edit(&mut s);
+    let to = dir.join("kept.sc");
+    s.execute("file.save_as", &json!({"path": to})).unwrap();
+    (to, bytes.remove(0))
+}
+
+/// The file at `path` as a version finds it that reads the shape kept in it, `bytes`: its model cache
+/// is another version's to it. `said` changes what the file says of the shape.
+fn read_by_a_later_version(path: &Path, bytes: &[u8], to: PathBuf, said: fn(&mut Value)) -> PathBuf {
+    let hex = |data: &[u8]| json!(sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&to).unwrap());
+    for i in 0..archive.len() {
+        let name = archive.by_index(i).unwrap().name().unwrap().to_string();
+        let mut data = part_of(path, &name);
+        let mut change = |by: &dyn Fn(&mut Value)| {
+            let mut value: Value = serde_json::from_slice(&data).unwrap();
+            by(&mut value);
+            data = serde_json::to_vec(&value).unwrap();
+        };
+        match name.as_str() {
+            "cache/model.json" => change(&|v| v["evaluation"] = json!(format!("{}/x86_64-windows", "0".repeat(64)))),
+            "cache/unread.json" => change(&|v| {
+                v["payload"] = hex(bytes);
+                v["bodies"].as_array_mut().unwrap().iter_mut().for_each(said);
+            }),
+            "cache/unread.bin" => data = bytes.to_vec(),
+            _ => {}
+        }
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    zip.finish().unwrap();
+    to
+}
+
+fn kept_in(path: &Path) -> Vec<UnreadBody> {
+    solidcraft_io::read_design(&std::fs::read(path).unwrap()).unwrap().unread_bodies
+}
+
+/// A version that reads the shape an earlier one could not, of a design whose steps are unchanged, has
+/// "Read" as it was first saved, 12 high, whether the earlier one's rebuild of it (10 or 11 high) is its
+/// own or not. It says so as of any saved body, and needs the kept bytes no more.
+#[test]
+fn a_kept_shape_is_the_saved_one_again_for_a_version_that_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kept, bytes) = saved_without_reading(dir.path(), &two_blocks(10), &two_blocks(12), |_| ());
+    let (other, _) = saved_with(&two_blocks(11), &[], dir.path().join("eleven.sc"), |_| ());
+    let later = read_by_a_later_version(&kept, &bytes, dir.path().join("read.sc"), |_| ());
+    let differs = with_model_of(&later, &other, dir.path().join("differs.sc"));
+    for path in [&later, &differs] {
+        let (mut s, said) = open(path);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("Read came out differently"), "{said:?}");
+        let mut got = volumes(&s);
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, [("Lost".to_string(), 1000.0), ("Read".to_string(), 1200.0)], "{path:?}");
+        let to = dir.path().join("again.sc");
+        s.execute("file.save_as", &json!({"path": to})).unwrap();
+        assert_eq!(kept_in(&to), []);
+        // A window shows it at once.
+        let mut s = Session { open_stale: Some(Box::new(|_| ())), ..Session::default() };
+        open_in(&mut s, path);
+        assert!(volumes(&s).contains(&("Read".to_string(), 1200.0)), "{path:?}: {:?}", volumes(&s));
+    }
+}
+
+/// A round the earlier version could not make: 10 long, 2 in radius, it takes (4 - pi) x 10 off the block.
+#[test]
+fn a_kept_shape_comes_back_where_the_step_that_made_it_failed_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut whole = two_blocks(10);
+    whole.execute("solid.fillet", &json!({"edges": [[5, 0, 10]], "radius": 2})).unwrap();
+    let mut doc = (*whole.doc).clone();
+    if let solidcraft_doc::FeatureKind::Fillet { radius, .. } = &mut doc.features[2].kind {
+        *radius = "50".into();
+    }
+    let own = dir.path().join("fails.sc");
+    std::fs::write(&own, solidcraft_io::write_design_container(&doc).unwrap()).unwrap();
+    let (later, _) = saved_with(&whole, &["Read"], dir.path().join("later.sc"), in_a_later_format);
+    let (_, bytes) = saved_with(&whole, &["Read"], dir.path().join("whole.sc"), |_| ());
+    let (mut s, said) = open(&with_cache_of(&own, &later, dir.path().join("unread.sc")));
+    assert!(said.iter().any(|w| w.starts_with("Read: its shape was saved")), "{said:?}");
+    let kept = dir.path().join("kept.sc");
+    s.execute("file.save_as", &json!({"path": kept})).unwrap();
+    let (s, said) = open(&read_by_a_later_version(&kept, &bytes[0], dir.path().join("read.sc"), |_| ()));
+    let volume = volumes(&s).into_iter().find(|(name, _)| name == "Read").unwrap().1;
+    assert_eq!(volume, (1000.0 - (4.0 - std::f64::consts::PI) * 10.0).round(), "{said:?}");
+}
+
+/// Steps changed after the open leave the kept shape out of the file: it is another design's. A change
+/// that was undone does not.
+#[test]
+fn a_kept_shape_stays_in_the_file_only_as_long_as_the_steps_are_its_own() {
+    let taller = |s: &mut Session| {
+        let mut doc = (*s.doc).clone();
+        if let solidcraft_doc::FeatureKind::Box { height, .. } = &mut doc.features[0].kind {
+            *height = "15".into();
+        }
+        s.set_doc(doc);
+        s.refresh();
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (changed, _) = saved_without_reading(dir.path(), &two_blocks(10), &two_blocks(12), taller);
+    assert_eq!(kept_in(&changed), []);
+    let (back, _) = saved_without_reading(dir.path(), &two_blocks(10), &two_blocks(12), |s| {
+        let before = s.doc.clone();
+        taller(s);
+        s.set_doc((*before).clone());
+        s.refresh();
+    });
+    let kept = kept_in(&back);
+    assert!(kept.len() == 1 && kept[0].goes_back(), "{kept:?}");
+}
+
+/// A file of a version that did not say whether the steps are unchanged: what the steps build is shown,
+/// and the open says once that there is another shape.
+#[test]
+fn a_kept_shape_of_unknown_steps_is_said_where_it_differs() {
+    let dir = tempfile::tempdir().unwrap();
+    let unsaid: fn(&mut Value) = |v| {
+        let v = v.as_object_mut().unwrap();
+        assert!(v.remove("steps").is_some() && v.remove("record").is_some());
+    };
+    for (saved, told) in [(12, 1), (10, 0)] {
+        let (kept, bytes) = saved_without_reading(dir.path(), &two_blocks(10), &two_blocks(saved), |_| ());
+        let (mut s, said) = open(&read_by_a_later_version(&kept, &bytes, dir.path().join("read.sc"), unsaid));
+        assert_eq!(said.len(), told, "{said:?}");
+        assert!(said.iter().all(|w| w.starts_with("Read: the file also holds another shape of it")), "{said:?}");
+        assert!(volumes(&s).contains(&("Read".to_string(), 1000.0)));
+        assert!(!s.is_dirty());
+        let to = dir.path().join("again.sc");
+        s.execute("file.save_as", &json!({"path": to})).unwrap();
+        assert_eq!(kept_in(&to), []);
+    }
+}
+
 /// Where rebuilding fails on such a body, the open says that its shape was saved and that the file
 /// still holds it: a feature that changed it when it was saved fails now, or the body is not built.
 #[test]
@@ -296,8 +547,15 @@ fn a_body_that_cannot_be_rebuilt_either_is_said_to_be_still_in_the_file() {
     }
     let s = Session::new(doc);
     assert!(s.model.result(round).unwrap().error.is_some());
-    let body =
-        |name: &str, features: Vec<u64>| UnreadBody { name: name.into(), features, app: "0.1.0".into(), kernel: "x".into(), bytes: b"x".into() };
+    let body = |name: &str, features: Vec<u64>| UnreadBody {
+        name: name.into(),
+        features,
+        app: "0.1.0".into(),
+        kernel: "x".into(),
+        bytes: b"x".into(),
+        record: None,
+        opened: None,
+    };
     let made = s.doc.features[0].id;
     let said = super::unread_saved::notices(&s, &[body("Block", vec![made, round]), body("Gone", vec![made]), body("Block", vec![made])]);
     let still = "The file still holds the saved shape, and saving the design keeps it there";

@@ -103,17 +103,19 @@ fn v3(p: Point3) -> Vec3 {
 }
 
 /// Whether a style changes something at `end`: at an end without a choice every rule gives the same, but where the
-/// opening widens behind the wall and scx can't follow it with this blend ([`NoChoice::NotFollowed`]), or what is
-/// behind it could not be read. The rule from before the choice may have gone on there, and Stop does not.
+/// opening widens behind the wall and scx can't follow it with this blend ([`NoChoice::NotFollowed`]), a top rises
+/// beside it that scx can't follow ([`NoChoice::RiseNotFollowed`]), or what is behind it could not be read. The rule from before the choice may have gone on there, and Stop does not.
 fn chooses(choice: &EndChoice) -> bool {
     !matches!(choice, EndChoice::None(NoChoice::EndsOnFace | NoChoice::SheetEdge | NoChoice::EndsOnWall))
 }
 
 /// Whether [`EndStyle::StopAtWall`] stops the blend at `end` (behaviour decision 216): a wall ends the edge, and a
-/// blend could go on past it all the same. Where the part goes on smoothly, where nothing goes on, and where what is
+/// blend could go on past it all the same, or the edge ends on a level top that rises beside it (scx D209), whether or
+/// not scx can follow the rise with this blend. Where the part goes on smoothly, where nothing goes on, and where what is
 /// there can't be read, the end is as before the choice.
 fn stops_at_wall(end: &BlendEnd) -> bool {
-    matches!(end.default, EndsNow::OnFace { .. }) && matches!(end.choice, EndChoice::Offered | EndChoice::None(NoChoice::NotFollowed))
+    matches!(end.default, EndsNow::OnFace { .. })
+        && matches!(end.choice, EndChoice::Offered | EndChoice::None(NoChoice::NotFollowed | NoChoice::RiseNotFollowed))
 }
 
 /// Something the feature says of an end that was not built by the rule kept for it.
@@ -129,6 +131,8 @@ enum Note {
     AtWall,
     /// The end's own rule is to run on, and scx can't build this blend over the opening there.
     NotFollowed,
+    /// The end's own rule is to run on, and scx can't build this blend up to the top that rises beside it.
+    RiseNotFollowed,
     /// An end's rule is to run on, and what is past it could not be read.
     Unread,
 }
@@ -212,6 +216,7 @@ fn style_at(end: &BlendEnd, rule: Option<(EndStyle, bool)>, all: EndStyle) -> (E
     match (rule, &end.choice) {
         // The feature is built without it, and says so. (scx refuses a request that names it.)
         (Some((EndStyle::RunOn, _)), EndChoice::None(NoChoice::NotFollowed)) => (EndStyle::Square, Some(Note::NotFollowed)),
+        (Some((EndStyle::RunOn, _)), EndChoice::None(NoChoice::RiseNotFollowed)) => (EndStyle::Square, Some(Note::RiseNotFollowed)),
         (Some((EndStyle::RunOn, _)), EndChoice::None(NoChoice::BehindUnread)) => (EndStyle::Square, Some(Note::Unread)),
         (Some((EndStyle::RunOn, _)), EndChoice::None(NoChoice::EndsOnWall)) => (EndStyle::Square, Some(Note::AtWall)),
         (Some((EndStyle::RunOn, _)), EndChoice::None(_)) => (EndStyle::Square, Some(Note::NoChoice)),
@@ -383,6 +388,10 @@ impl Asked<'_> {
                         "the {what}: {whose} at {at} is set to {}, but this blend can't follow the opening behind the wall there, so it stops there",
                         style_words(EndStyle::RunOn)
                     ),
+                    Note::RiseNotFollowed => format!(
+                        "the {what}: {whose} at {at} is set to {}, but this blend can't follow the top that rises beside it, so it stops there",
+                        style_words(EndStyle::RunOn)
+                    ),
                     Note::Unread => format!(
                         "the {what}: {whose} at {at} is set to {}, but what is past it could not be read, so it stops there",
                         style_words(EndStyle::RunOn)
@@ -424,7 +433,7 @@ impl Asked<'_> {
             } else if planned.is_some_and(|e| e.by_wall) && !matches!(note, Some(Note::Nearest { .. })) {
                 // The feature's own rule settles it again at each build, by what is there then.
                 continue;
-            } else if let (Some(Note::Unread | Note::NotFollowed), Some(rule)) = (note, rule) {
+            } else if let (Some(Note::Unread | Note::NotFollowed | Note::RiseNotFollowed), Some(rule)) = (note, rule) {
                 // The next build may read it again, or follow it.
                 now.style = rule.style;
             }
@@ -601,10 +610,16 @@ mod tests {
         let cause = scx_blend::PlanError::Read { edge, cause: scx_blend::TraceError::NoEdge { edge } };
         let mut unread = end.clone();
         unread.choice = EndChoice::Unread(Box::new(cause));
+        // A level end beside which the top rises, with a blend that can't follow it (scx D209): a new blend stops there.
+        let mut risen = end.clone();
+        (risen.default, risen.choice) = (EndsNow::OnFace { plane: None }, EndChoice::None(NoChoice::RiseNotFollowed));
+        assert!(chooses(&risen.choice) && stops_at_wall(&risen));
         let (at, along) = (v3(end.point), Vec3::new(end.direction.x, end.direction.y, end.direction.z));
         for (end, picked, says, kept) in [
             (&unread, false, Note::Unread, Some(EndStyle::RunOn)),
             (&unread, true, Note::Unread, Some(EndStyle::RunOn)),
+            (&risen, false, Note::RiseNotFollowed, Some(EndStyle::RunOn)),
+            (&risen, true, Note::RiseNotFollowed, Some(EndStyle::RunOn)),
             (end, false, Note::NoChoice, None),
             (end, true, Note::NoChoice, Some(EndStyle::RunOn)),
         ] {

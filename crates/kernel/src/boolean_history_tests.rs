@@ -125,6 +125,14 @@ pub(crate) fn checked<'a>(r: &'a Body, operands: &[&Body], tol: f64, at: Reach, 
                     pts.iter().any(|p| along(o, p)) || ms[*operand].edges[*edge].iter().any(|q| to_edge(&rm, j, *q) < near.max(at.moved)),
                     "edge {j}: {o:?} is not along it"
                 ),
+                // An edge that goes straight on where two faces newly meet is one with that new stretch,
+                // which comes from no edge: the old edge lies along it whole, and what is past the old
+                // one's end lies on both faces' origins.
+                EdgeOrigin::Edge { operand, edge } if !pts.iter().all(|p| along(o, p)) => {
+                    let whole = ms[*operand].edges[*edge].iter().all(|q| to_edge(&rm, j, *q) < near.max(at.moved));
+                    let meets = |p: &Vec3| e.faces.len() == 2 && e.faces.iter().all(|f| h.faces[*f].origins.iter().any(|o| on(o, *p)));
+                    assert!(whole && pts.iter().all(|p| along(o, p) || meets(p)), "edge {j} ({e:?}) does not lie along {o:?}");
+                }
                 _ => assert!(pts.iter().all(|p| along(o, p)), "edge {j} ({e:?}) does not lie along {o:?}"),
             }
         }
@@ -283,6 +291,29 @@ fn slot_splits_a_face() {
     // Three of the tool's faces bound the slot.
     let tool: BTreeSet<_> = h.faces.iter().flat_map(|f| &f.origins).filter(|o| matches!(o, FaceOrigin::Face { operand: 1, .. })).collect();
     assert_eq!(tool.len(), 3, "{}", show(h));
+}
+
+/// A wall across a bar, with a shelf beside the bar on one side of the wall, level with its top.
+/// The bar's top is left in two pieces: one becomes one face with the shelf's top (Merged), and
+/// the other, alone, is still a piece of it (Split), whichever body is first.
+#[test]
+fn a_piece_beside_one_that_took_in_more_is_split() {
+    let bar = boxed(0.0, 0.0, 0.0, 30.0, 10.0, 10.0);
+    let shelf = boxed(0.0, 10.0, 0.0, 10.0, 20.0, 10.0);
+    let walled = boolean(&shelf, &boxed(10.0, -5.0, 0.0, 20.0, 20.0, 15.0), BoolOp::Union).unwrap().unwrap();
+    let top = (0..bar.face_count()).find(|i| bar.planar_face(*i).is_some_and(|p| p.origin.z > 9.0 && p.normal().z > 0.9)).unwrap();
+    for (what, a, b, operand) in [("bar first", &bar, &walled, 0), ("bar second", &walled, &bar, 1)] {
+        let r = boolean(a, b, BoolOp::Union).unwrap().unwrap();
+        let h = verified(&r, &[a, b], 0.02);
+        let mut pieces: Vec<(usize, Change)> = from(h, face(operand, top)).iter().map(|i| (h.faces[*i].origins.len(), h.faces[*i].change)).collect();
+        pieces.sort_by_key(|(origins, _)| *origins);
+        assert_eq!(pieces, [(1, Change::Split), (2, Change::Merged)], "{what}: {}", show(h));
+        // The same of every other face: one origin that another face has too is a piece of it.
+        for (i, f) in h.faces.iter().enumerate() {
+            let [origin] = f.origins[..] else { continue };
+            assert_eq!(f.change == Change::Split, from(h, origin).len() > 1, "{what}: face {i}: {}", show(h));
+        }
+    }
 }
 
 /// Bodies clear of each other: a union keeps both whole, a cut keeps the target.

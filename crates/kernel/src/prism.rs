@@ -249,12 +249,16 @@ fn region_op(op: BoolOp) -> scx_planar::RegionOp {
     }
 }
 
+/// What [`planar_error`] says of regions that touch at a boundary, which no region holds.
+const PINCHED: &str = "planar boolean: a loop touches itself at a point, which no region holds";
+
 fn planar_error(e: scx_planar::RegionBooleanError) -> KernelError {
     use scx_planar::RegionBooleanError as E;
     match e {
         E::Stopped => KernelError::Stopped("planar regions: stopped".into()),
         E::Defect => KernelError::Internal(format!("planar regions: {e}")),
-        E::Pinched | E::Undecided | E::TouchAtResolution | E::GeneralCurve => KernelError::Invalid(format!("planar boolean: {e}")),
+        E::Pinched => KernelError::Invalid(PINCHED.into()),
+        E::Undecided | E::TouchAtResolution | E::GeneralCurve => KernelError::Invalid(format!("planar boolean: {e}")),
         e => KernelError::Failed(format!("planar regions: {e}")),
     }
 }
@@ -816,7 +820,7 @@ pub fn extrude_planar_regions(plane: &Plane, regions: &[Region2], start: f64, en
         }
         let united = match planar_regions_boolean(regions, &[], BoolOp::Union, 1e-7) {
             Ok(u) => u,
-            Err(KernelError::Invalid(m)) if m.contains("touches itself") => {
+            Err(KernelError::Invalid(m)) if m.contains(PINCHED) => {
                 return Err(KernelError::Invalid("planar material pieces touch at a boundary".into()));
             }
             Err(e) => return Err(e),

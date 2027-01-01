@@ -27,3 +27,45 @@ fn a_boundary_network_on_a_box_s_top_saved_by_0_74_0_keeps_its_names() {
     let rebuilt = slab(&mut s);
     assert!(rel(rebuilt, want) < 1e-9, "rebuilt: {rebuilt} vs {want}");
 }
+
+/// A Boundary Surface saved before its face had a history (`Feature::network_face_history`) is
+/// named from exact points inside it: naming it makes no mesh. Two flat sheets, at z = 0
+/// and z = 300, end on one curve with a tight bend (a cubic with control points (0, -80), (80, -1),
+/// (80, 1), (0, 80)), and the surface runs tangent from one to the other. Its proved mesh takes
+/// minutes, and opening such a design waited for it. The surface lies on neither sheet, so its one
+/// face has the name of its place.
+#[test]
+fn an_older_boundary_surface_is_named_without_its_proved_mesh() {
+    let mut s = Session::default();
+    let mut add = |feature: serde_json::Value| run(&mut s, "timeline.add", json!({"feature": feature}));
+    let spline = |id: u64, plane: Value, control: bool, points: [[f64; 2]; 4]| {
+        let mut all = vec![json!({"id": "origin", "pos": [0.0, 0.0], "fixed": true})];
+        all.extend(points.iter().enumerate().map(|(k, p)| json!({"id": format!("p{}", k + 1), "pos": p, "fixed": false})));
+        json!({"type": "sketch", "id": id, "name": format!("Sketch{id}"), "plane": plane, "suppressed": false, "sketch": {
+            "points": all, "constraints": [], "counters": {"p": 4, "s": 1},
+            "curves": [{"type": "spline", "id": "s1", "degree": 3, "control": control, "construction": false, "pts": [1, 2, 3, 4]}],
+        }})
+    };
+    let cut = |id: u64, body: &str, keep: [f64; 3]| {
+        json!({"type": "surface_trim", "id": id, "name": format!("Trim{id}"), "body": body, "suppressed": false,
+            "plane": {"type": "origin", "name": "XY"}, "curves": {"sketch": 7, "curves": ["s1"]}, "keep": keep})
+    };
+    for (first, body, z) in [(1, "Low", 0.0), (4, "High", 300.0)] {
+        for (id, y) in [(first, "-60"), (first + 1, "60")] {
+            let plane = json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": y});
+            add(spline(id, plane, false, [[-200.0, -z], [-50.0, -z], [80.0, -z], [200.0, -z]]));
+        }
+        add(json!({"type": "surface_loft", "id": first + 2, "name": format!("Loft{body}"), "body_names": [body], "suppressed": false,
+            "sections": [{"sketch": first, "curves": ["s1"]}, {"sketch": first + 1, "curves": ["s1"]}]}));
+    }
+    add(spline(7, json!({"type": "origin", "name": "XY"}), true, [[0.0, -80.0], [80.0, -1.0], [80.0, 1.0], [0.0, 80.0]]));
+    add(cut(8, "Low", [-100.0, 0.0, 0.0]));
+    add(cut(9, "High", [150.0, 0.0, 300.0]));
+    add(json!({"type": "surface_network", "id": 10, "name": "Boundary", "body_names": ["Mid"], "operation": "new_body", "suppressed": false,
+        "u": [{"body": "Low", "continuity": "g1", "edges": [[60.0, 0.0, 0.0]]}, {"body": "High", "continuity": "g1", "edges": [[60.0, 0.0, 300.0]]}]}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let state = s.model.state();
+    let made = state.body("Mid").unwrap();
+    assert_eq!(*crate::doc::naming::face_names(made), ["F10:face:0"]);
+    assert_eq!(made.body.display_plans_made(), (0, 0), "no mesh is made for the name");
+}
