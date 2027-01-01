@@ -12,12 +12,13 @@
 use scx_brep::{Brep, EdgeShape, FaceSide, ShellId, VertexId};
 use scx_check::Finding;
 use scx_curve::{Curve, EndSupport, ShapeCheck, ShapeTest, unsmooth_corners};
+use scx_num::line::line_point_distance;
 use scx_num::vector2d::Point2;
 use scx_surface::{Flaw, Surface, flat_corners, partials_flat};
-use solidcraft_math::det::DetMath;
 use solidcraft_math::vec_geom::Vec3Geom;
 use solidcraft_values::Vec3;
 
+use crate::loft_shape::{xp, xv};
 use crate::scx::ScxBody;
 
 /// How near (mm) a corner of the body lies to the input's for the two to be one. A face is fitted to
@@ -153,8 +154,7 @@ fn inner(curve: &Curve, [from, to]: [f64; 2]) -> Vec<Vec3> {
 
 /// The angle (degrees) between two directions; `None` where one has no length.
 fn turn(a: Vec3, b: Vec3) -> Option<f64> {
-    let (la, lb) = (a.len(), b.len());
-    (la > 0.0 && lb > 0.0).then(|| a.cross(b).len().det_atan2(a.dot(b)).to_degrees())
+    xv(a).angle_between(xv(b)).ok().map(f64::to_degrees)
 }
 
 fn xyz(p: scx_num::vector3d::Point3) -> Vec3 {
@@ -228,9 +228,10 @@ fn two_sheets(body: &Brep, a: VertexId, b: VertexId) -> bool {
 
 /// How far `p` lies from `q`, or from the line through `q` along `along`.
 fn apart(p: Vec3, q: Vec3, along: Option<Vec3>) -> f64 {
-    let d = p - q;
-    let off = along.map_or(d, |n| d - n * (d.dot(n) / n.dot(n)));
-    off.len()
+    match along {
+        Some(along) => line_point_distance(xp(q), xv(along), xp(p)).map_or(f64::INFINITY, |(off, _)| off),
+        None => p.dist(q),
+    }
 }
 
 /// Whether the line `at` over `[low, high]` is the corner `q` carried on: through `q`, and where the

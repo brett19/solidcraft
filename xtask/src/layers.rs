@@ -941,8 +941,10 @@ pub const SCX_BASE_LIST: &str = "xtask/scx-base.txt";
 /// anything that touches a body goes through the kernel. scx's own list holds both since scx
 /// 38785afab (c11), in its order here; its field crates joined it by scx 822abaf35b (c23), and
 /// scx-base, what scx-num's memory and error types stand on, by scx 893e3fc449 (c38).
+/// scx-fmath, scx-num's elementary functions in a crate of their own, is in it since scx 0.11.0.
 pub const SCX_BASE: &[&str] = &[
     "scx-base",
+    "scx-fmath",
     "scx-num",
     "scx-field",
     "scx-field-eval",
