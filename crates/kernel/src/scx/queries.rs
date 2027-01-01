@@ -581,16 +581,18 @@ pub(crate) fn check_edit(b: &ScxBody, base: &ScxBody) -> Result<(Validity, Optio
 }
 
 /// [`check_edit`] of `b` from `base` ([`check`] with none) without the findings that are corners
-/// `input` has too ([`crate::scx::bends::is_the_inputs`]).
+/// `input` has too ([`crate::scx::bends::is_the_inputs`]). Inside `with_full_check` it is a full check of
+/// its own, as [`check_edit`]'s is, so that nothing the full check found is lost.
 pub(crate) fn check_without(
     b: &ScxBody,
     base: Option<&ScxBody>,
     input: &crate::scx::bends::InputCorners,
 ) -> Result<(Validity, Option<crate::failure::location::Site>), BackendError> {
-    let scope = scx_check::Scope::Feature;
+    let full = crate::validation::full_check();
     let found = with_cx(|cx| match base {
-        Some(base) => scx_check::check_edit(&b.body, &base.body, cx, scope),
-        None => scx_check::check(&b.body, cx, scope),
+        _ if full => scx_check::check(&b.body, cx, scx_check::Scope::Full),
+        Some(base) => scx_check::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature),
+        None => scx_check::check(&b.body, cx, scx_check::Scope::Feature),
     });
     let mut found = match found {
         Ok(found) => found,
