@@ -1620,6 +1620,8 @@ fn pick_on_the_cut() -> KernelError {
 
 /// What [`mutual_trim_extending_first_telling`] made of the two surfaces.
 #[derive(Clone, Debug)]
+// One of these is made for a whole trim: the size of the rare short one costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum SecondTrim {
     /// Both, trimmed, what came of the first one's further sides, and the gap (mm) the second was
     /// extended over, where it was.
