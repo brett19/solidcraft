@@ -408,9 +408,12 @@ fn bars_whose_open_ends_part_inside_the_wall_are_shelled() {
 
 /// The parts main refuses, or leaves to its general shell: each builds with the volume by hand, or is
 /// refused, and none comes out wrong. A wall of 1, where the hollow's ends reach the shared edge; a side in
-/// two halves; and one bar with a slanted flat that leaves the rim 1 inside it, whose hollow of radius 8 it
-/// doesn't reach.
-// Test change: main asks that its own way of shelling declines them.
+/// two halves; and one bar with a slanted flat that leaves the rim 1 inside it, asked open, which the hollow
+/// of radius 8 doesn't reach.
+// Test change: main asks that its own way of shelling declines them. And the flat the hollow doesn't reach
+// stays closed and gets the wall asked for, as if it hadn't been picked (decision 149, the shell says so):
+// the hollow ends 2 inside it. Main's test takes no more from the hollow for it, 3790.957318 mm³; its
+// kernel refuses the shell with the flat open, and gives 3798.078088 with the top alone open.
 #[test]
 fn other_bars_with_open_ends_are_shelled_right_or_refused() {
     use solidcraft_kernel::{SplitTool, split_faces};
@@ -434,17 +437,22 @@ fn other_bars_with_open_ends_are_shelled_right_or_refused() {
     let (sin, cos) = 30.0_f64.to_radians().det_sin_cos();
     let past = cylinder(v(9.0, 0.0, 30.0), v(cos, 0.0, sin), 200.0, 200.0).unwrap();
     let cut = boolean(&bar, &past, BoolOp::Cut).unwrap().unwrap();
-    // What the slant takes: over x = 9..10 a strip 2 sqrt(100 - x^2) wide, (x - 9) cot 30 deep.
-    let taken = simpson(
-        |t| {
-            let (s, c) = t.det_sin_cos();
-            2.0 * 10.0 * s * (10.0 * c - 9.0) * cos / sin * 10.0 * s
-        },
-        0.0,
-        0.9_f64.det_acos(),
-        400,
-    );
-    let want = PI * 100.0 * 30.0 - taken - PI * 64.0 * 28.0;
+    // What a plane leaning like the slant, past `x0` at the top, takes of a bar of radius `r`: over x = x0..r a
+    // strip 2 sqrt(r^2 - x^2) wide, (x - x0) cot 30 deep.
+    let beyond = |r: f64, x0: f64| {
+        simpson(
+            |t| {
+                let (s, c) = t.det_sin_cos();
+                2.0 * r * s * (r * c - x0) * cos / sin * r * s
+            },
+            0.0,
+            (x0 / r).det_acos(),
+            400,
+        )
+    };
+    // The hollow ends 2 inside the slant, which is 2 / cos 30 along x.
+    let hollow = PI * 64.0 * 28.0 - beyond(8.0, 9.0 - 2.0 / cos);
+    let want = PI * 100.0 * 30.0 - beyond(10.0, 9.0) - hollow;
     right_or_refused("a slanted flat", &cut, &[v(-5.0, 0.0, 30.0), v(9.6, 0.0, 30.0 - 0.6 * cos / sin)], 2.0, want);
 }
 
