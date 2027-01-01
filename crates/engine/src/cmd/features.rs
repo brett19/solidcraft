@@ -11391,6 +11391,7 @@ pub(super) fn loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKind> {
         rails_leaning: false,
         measured_spacing: true,
         angle_along_end: loft_angle_along_end(p, cmd)?,
+        angle_by_normals: false,
         measured_ends: true,
     })
 }

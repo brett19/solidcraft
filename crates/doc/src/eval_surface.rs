@@ -1451,6 +1451,7 @@ pub(super) fn eval(
             rails_leaning,
             measured_spacing,
             angle_along_end,
+            angle_by_normals,
             omit_construction,
             measured_ends,
             steady_halves,
@@ -1719,7 +1720,12 @@ pub(super) fn eval(
                 let shape = kernel::LoftShape {
                     homogeneous_spacing,
                     steady_halves: *steady_halves,
-                    ..super::loft_shape::kernel_shape(connectors, leave, *angle_along_end, &shaped)?
+                    ..super::loft_shape::kernel_shape(
+                        connectors,
+                        leave,
+                        super::loft_shape::angle_rule(*angle_along_end, *angle_by_normals, leave),
+                        &shaped,
+                    )?
                 };
                 // The pieces of one drawn curve are one curve for the loft (#17014); with `faced`
                 // off, each wall along its skinned surface's normal, as designs saved before it.

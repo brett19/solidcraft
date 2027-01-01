@@ -152,6 +152,9 @@ pub enum LoftAngleRule {
     /// At the section's control points only, the walls drifting off the angle between them without
     /// a word: lofts saved before that rule, which keep the shape they were made with.
     ControlPoints,
+    /// At the control points too, those off a weighted curve turned by the control vector of its
+    /// normal: solidcore's rule since 0.72.0, for a loft with an end angle that it saved.
+    ControlNormals,
 }
 
 impl LoftAngleRule {
@@ -160,6 +163,7 @@ impl LoftAngleRule {
         match self {
             Self::AlongEnd => LeaveRule::AlongEnd,
             Self::ControlPoints => LeaveRule::ControlPoints,
+            Self::ControlNormals => LeaveRule::ControlNormals,
         }
     }
 }
@@ -176,7 +180,7 @@ pub(crate) fn loft_by(rule: LoftAngleRule) -> scx_make::loft::Loft {
 pub(crate) fn rules_by(rule: LoftAngleRule) -> scx_make::loft::LoftRules {
     match rule {
         LoftAngleRule::AlongEnd => scx_make::loft::LoftRules::for_new_loft(),
-        LoftAngleRule::ControlPoints => scx_make::loft::LoftRules::as_saved(),
+        LoftAngleRule::ControlPoints | LoftAngleRule::ControlNormals => scx_make::loft::LoftRules::as_saved(),
     }
 }
 

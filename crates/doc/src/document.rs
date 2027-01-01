@@ -2492,6 +2492,12 @@ pub enum FeatureKind {
         /// loft without an angle its first one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         angle_along_end: bool,
+        /// The angle of an end is held at the section's control points, each off the curve turned by
+        /// the control vector of the normal, as solidcore holds it since 0.72.0: a loft with an end
+        /// angle that it saved keeps its shape by it (`format/pending/loft-angle-by-normals.rs`).
+        /// `angle_along_end` goes before it; a loft made here never has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        angle_by_normals: bool,
         /// An end above g0 between two circles leaves at speeds measured between points on them
         /// (#38055), as in every loft made since, so about one axis the loft is round. Off in a
         /// loft saved before: its speeds are its control points', which crease it at the quarters,
@@ -4655,6 +4661,12 @@ pub enum FeatureKind {
         /// loft without an angle its first one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         angle_along_end: bool,
+        /// The angle of an end is held at the section's control points, each off the curve turned by
+        /// the control vector of the normal, as solidcore holds it since 0.72.0: a loft with an end
+        /// angle that it saved keeps its shape by it (`format/pending/loft-angle-by-normals.rs`).
+        /// `angle_along_end` goes before it; a loft made here never has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        angle_by_normals: bool,
         /// Leave construction curves out of every planar section. A body's edges and a 3D wire
         /// are not construction. New features save it. Designs saved before have none, and still
         /// loft a construction curve that was picked in a section.

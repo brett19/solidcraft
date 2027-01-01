@@ -747,6 +747,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             rails_leaning: _,
             measured_spacing: _,
             angle_along_end: _,
+            angle_by_normals: _,
             measured_ends: _,
         } => {
             no_attachments(f)

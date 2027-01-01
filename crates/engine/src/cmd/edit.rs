@@ -6120,18 +6120,20 @@ pub(super) fn keep_loft_marks(before: &FeatureKind, after: &mut FeatureKind, par
     let named = params.get("angle_along_end").is_some_and(|v| !v.is_null());
     match (before, &mut *after) {
         (
-            FeatureKind::Loft { measured_spacing: spaced, measured_ends: ends, angle_along_end: held, .. },
-            FeatureKind::Loft { measured_spacing, measured_ends, angle_along_end, .. },
+            FeatureKind::Loft { measured_spacing: spaced, measured_ends: ends, angle_along_end: held, angle_by_normals: normals, .. },
+            FeatureKind::Loft { measured_spacing, measured_ends, angle_along_end, angle_by_normals, .. },
         )
         | (
-            FeatureKind::SurfaceLoft { measured_spacing: spaced, measured_ends: ends, angle_along_end: held, .. },
-            FeatureKind::SurfaceLoft { measured_spacing, measured_ends, angle_along_end, .. },
+            FeatureKind::SurfaceLoft { measured_spacing: spaced, measured_ends: ends, angle_along_end: held, angle_by_normals: normals, .. },
+            FeatureKind::SurfaceLoft { measured_spacing, measured_ends, angle_along_end, angle_by_normals, .. },
         ) => {
             *measured_spacing = *spaced;
             *measured_ends = *ends;
             if !named {
                 *angle_along_end = *held;
             }
+            // (held all along the end, it says nothing)
+            *angle_by_normals = *normals && !*angle_along_end;
         }
         _ => {}
     }
@@ -6256,11 +6258,12 @@ fn drop_stale_end_records(before: &Feature, after: &mut Feature) {
 fn hold_first_loft_angle(before: &FeatureKind, after: &mut FeatureKind) {
     use solidcraft_doc::LoftEndLeave;
     match (before, after) {
-        (FeatureKind::Loft { leave: was, .. }, FeatureKind::Loft { leave: is, angle_along_end, .. })
-        | (FeatureKind::SurfaceLoft { leave: was, .. }, FeatureKind::SurfaceLoft { leave: is, angle_along_end, .. })
+        (FeatureKind::Loft { leave: was, .. }, FeatureKind::Loft { leave: is, angle_along_end, angle_by_normals, .. })
+        | (FeatureKind::SurfaceLoft { leave: was, .. }, FeatureKind::SurfaceLoft { leave: is, angle_along_end, angle_by_normals, .. })
             if !LoftEndLeave::any_angle(was) && LoftEndLeave::any_angle(is) =>
         {
             *angle_along_end = true;
+            *angle_by_normals = false;
         }
         _ => {}
     }

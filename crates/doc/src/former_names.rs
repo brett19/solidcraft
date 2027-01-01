@@ -132,6 +132,11 @@ pub(crate) fn saved_in(version: u32, applied: Option<&[String]>) {
 /// tapered side): main asks for their edges to be picked again.
 const LAST_BEFORE_WHOLE_TAPERS: u32 = 19;
 
+/// The format number the design being read was saved with (0 where none was told).
+pub(crate) fn saved_format() -> u32 {
+    READING.with(|r| r.borrow().version)
+}
+
 /// Whether the design of this text was last saved by a build on scx: its kernel stamp names scx.
 pub(crate) fn saved_on_scx(text: &str) -> bool {
     #[derive(serde::Deserialize)]

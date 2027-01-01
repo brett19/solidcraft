@@ -29004,6 +29004,7 @@ fn feature_tools_with_constructor(
             rails_leaning,
             measured_spacing,
             angle_along_end,
+            angle_by_normals,
             measured_ends,
             ..
         } => {
@@ -29165,7 +29166,7 @@ fn feature_tools_with_constructor(
                     // No effect on scx (behaviour decision 115): it has the newer spacing only.
                     homogeneous_spacing: !*measured_spacing,
                     control_point_ends: !*measured_ends,
-                    ..loft_shape::kernel_shape(connectors, leave, *angle_along_end, &shaped)?
+                    ..loft_shape::kernel_shape(connectors, leave, loft_shape::angle_rule(*angle_along_end, *angle_by_normals, leave), &shaped)?
                 };
                 if rails.is_empty() {
                     // The connector is the choice's, not one the user can find and take out.
@@ -52383,6 +52384,7 @@ mod blend_failing_edge_diagnostic_tests {
                     rails_leaning: false,
                     measured_spacing: true,
                     angle_along_end: true,
+                    angle_by_normals: false,
                     measured_ends: true,
                 },
                 Some("LoftTest"),

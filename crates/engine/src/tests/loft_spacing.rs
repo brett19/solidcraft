@@ -287,3 +287,69 @@ fn a_quarter_turn_loft_saved_by_0_75_0_is_said_and_made_again() {
     let rebuilt = volume(&mut opened);
     assert!((rebuilt - expected).abs() < 1e-4, "{rebuilt} against {expected}");
 }
+
+/// Lofts with end angles of 15 and 30 degrees (the first 0 in `circles` and `square`), each written by
+/// the release CLI of the version in its name: a square of 20 with its sides bowed in by arcs of radius
+/// 26 and a circle of radius 5 at 20 above it (`bowed-square`), with a third section, a circle of radius
+/// 8 at 35 (`three`), a circle of radius 10 or a plain square in the first one's place.
+fn angled_loft_saved_by(version: &str, name: &str) -> Session {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/tests/fixtures/loft-angle-{name}-{version}.sc"));
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    s
+}
+
+/// How the loft of `s` is marked: held all along its ends, and by solidcore's rule since 0.72.0.
+fn angle_marks(s: &Session) -> [bool; 2] {
+    let solidcraft_doc::FeatureKind::Loft { angle_along_end, angle_by_normals, .. } = s.doc.find_feature("Loft").unwrap().kind else {
+        panic!("a loft")
+    };
+    [angle_along_end, angle_by_normals]
+}
+
+/// A loft with an end angle that solidcore saved is rebuilt in the shape it was saved with, by the
+/// rule of its release: 0.72.0 and later turn the control points off an arc by the normal's control
+/// vector, 0.70.0 by the unit normal, which is up to 6.9 % of the volume apart. Saved again here it
+/// keeps its rule.
+#[test]
+fn a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was() {
+    for (version, name, by_normals) in [
+        ("0.72.1", "bowed-square", true),
+        ("0.72.1", "circles", true),
+        ("0.72.1", "square", true),
+        ("0.72.1", "three", true),
+        ("0.70.0", "three", false),
+    ] {
+        let what = format!("{name}, {version}");
+        let mut opened = angled_loft_saved_by(version, name);
+        let saved = volume(&mut opened);
+        assert_eq!(angle_marks(&opened), [false, by_normals], "{what}");
+        let said = opened.settle_recheck(true).join(" ");
+        assert!(!said.contains("came out differently"), "{what}: {said}");
+        assert!(opened.kept_as_saved().is_empty(), "{what}: no saved body is kept in its place");
+        let mut again = Session::new(solidcraft_doc::Document::from_json(&opened.doc.to_json()).unwrap());
+        assert_eq!(angle_marks(&again), [false, by_normals], "{what}");
+        let rebuilt = volume(&mut again);
+        assert!(rel(rebuilt, saved) < 1e-9, "{what}: rebuilt {rebuilt}, saved {saved}");
+    }
+}
+
+/// An edit keeps solidcore's rule, until it asks for the angle to be held all along the end.
+#[test]
+fn an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved() {
+    let mut s = angled_loft_saved_by("0.72.1", "bowed-square");
+    let saved = volume(&mut s);
+    let sections = json!([{"sketch": "A"}, {"sketch": "B"}]);
+    let redefine = |s: &mut Session, angle: f64, along: Value| {
+        let params = json!({"sections": sections, "leave": [{"angle": angle}, {"angle": 30}], "operation": "new", "body_name": "P", "name": "Loft",
+            "angle_along_end": along});
+        run(s, "timeline.redefine", json!({"feature": "Loft", "command": "solid.loft", "params": params}));
+    };
+    for angle in [16.0, 15.0] {
+        redefine(&mut s, angle, Value::Null);
+        assert_eq!(angle_marks(&s), [false, true], "{angle}");
+    }
+    assert!(rel(volume(&mut s), saved) < 1e-9, "{} for {saved}", volume(&mut s));
+    redefine(&mut s, 15.0, json!(true));
+    assert_eq!(angle_marks(&s), [true, false]);
+}

@@ -1311,17 +1311,21 @@ const SIDES_NAMED_BY_LINES: &str = "merged-side-names-by-their-lines";
 /// profiles were listed in another order. Until then the design builds another region.
 const PICKS_FOLLOWED: [&str; 2] = ["tied-profile-order", "tied-profiles-largest-first"];
 
+/// The change that marks the lofts whose end angles solidcore held by its newer rule: without the
+/// mark the design builds them in another shape.
+const LOFT_ANGLES_TOLD: &str = "loft-angle-by-normals";
+
 /// The document of a design's text a step is about to evaluate, as the design will be once read:
 /// a design of format `version` with the changes `applied`, marked as reading marks it, with the
-/// later steps that change what is built done: the one that names bodies ([`PATTERN_COPIES_NAMED`])
-/// and those that follow a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
+/// later steps that change what is built done: the one that names bodies ([`PATTERN_COPIES_NAMED`]),
+/// the one that tells a loft's rule ([`LOFT_ANGLES_TOLD`]) and those that follow a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
 /// none was told, marks nothing.
 pub(crate) fn typed_for_upgrade(text: &str, version: u32, applied: Option<&[String]>) -> Result<Document> {
     if version == 0 {
         return typed(text);
     }
     let mut text = std::borrow::Cow::Borrowed(text);
-    for change in std::iter::once(PATTERN_COPIES_NAMED).chain(PICKS_FOLLOWED) {
+    for change in [PATTERN_COPIES_NAMED, LOFT_ANGLES_TOLD].into_iter().chain(PICKS_FOLLOWED) {
         if !DESIGN.predates_change(version, applied, change) {
             continue;
         }
