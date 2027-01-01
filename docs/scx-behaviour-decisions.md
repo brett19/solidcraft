@@ -2310,6 +2310,7 @@ Each entry says:
   - A fault found is a warning on the feature and the body is kept: "The kernel's check finds that a face of Net runs through itself, so later features may fail on it", or "The kernel's check finds a fault in Net, so later features may fail on it: ...". Refusing would stop features that build today.
   - Left out: Move, Align, Pattern, Mirror, Remove, Capture Position and bodies moved between components, which make no new shape, and imports, which have their own check.
   - With validation off nothing is checked, as before.
+  - The check does not find every such surface: on 26 of 72 folding networks tried at scx even the full check finds nothing. No warning is no proof. The cure is in the surface step itself: scx is to refuse a sheet that turns back on itself. The check here stays for what other steps leave.
 - **Solidcore:** 0.79.0 builds the same surface as scx 0.11.0 for the network tried (area 461.508 mm²), running through itself too, and says nothing.
 - **Decided:** the port coordinator, 2027-01-01.
 - **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`; the short check's `sheet_uneven_network_across_...` parts.
