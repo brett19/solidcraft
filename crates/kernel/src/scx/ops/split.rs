@@ -264,10 +264,19 @@ fn by_sheet_face(b: &ScxBody, t: &ScxBody, face: u64, tool: &HeldSplitTool<'_>) 
     }
 }
 
+/// `scx_boolean::split` where every solid part of `body` ends on a side of `tool`. A sheet that
+/// passes one of several parts by leaves that part on neither side (`Sides::clear`, since scx
+/// 0.11.0): it is refused as `DoesNotDivide`, as before, so that no part is ever lost.
+fn every_part_split(body: &Brep, tool: &Tool<'_>, cx: &mut scx_brep::op::Cx<'_>) -> Result<scx_boolean::Sides, BooleanError> {
+    let sides = scx_boolean::split(body, tool, cx)?;
+    sides.all_on_a_side()?;
+    Ok(sides)
+}
+
 /// `b` split by `tool` where that cuts it through (both sides some solid), `None` where it
 /// does not (it misses the body or ends inside it).
 fn through(b: &ScxBody, tool: &Tool<'_>) -> Result<Option<scx_boolean::Sides>, BooleanError> {
-    match with_cx(|cx| scx_boolean::split(&b.body, tool, cx)) {
+    match with_cx(|cx| every_part_split(&b.body, tool, cx)) {
         Ok(s) if !s.front.is_empty() && !s.back.is_empty() => Ok(Some(s)),
         Ok(_) | Err(BooleanError::Refused(scx_boolean::BooleanRefusal::Split(SplitRefusal::DoesNotDivide))) => Ok(None),
         Err(e) => Err(e),
@@ -421,7 +430,7 @@ pub(crate) fn split_body_by_sheet_where_it_cuts(
         if is_solid(&s.body) {
             return Err(BackendError::Invalid("a solid cannot split as a whole surface body".into()));
         }
-        match with_cx(|cx| scx_boolean::split(&b.body, &Tool::Sheet { sheet: &s.body, facing }, cx)) {
+        match with_cx(|cx| every_part_split(&b.body, &Tool::Sheet { sheet: &s.body, facing }, cx)) {
             Err(BooleanError::Refused(scx_boolean::BooleanRefusal::Split(SplitRefusal::DoesNotDivide))) => Ok(None),
             Err(e) => Err(scx_error("split by sheet", &e)),
             Ok(sides) => parts(b, sides, false).map(Some),
@@ -447,7 +456,8 @@ pub(crate) fn trim_keep(
 /// first, then the front's, each a body of its own. A tool that leaves one side empty leaves the
 /// body whole (with `whole_when_missed`), or is refused.
 fn parts(b: &ScxBody, sides: scx_boolean::Sides, whole_when_missed: bool) -> Result<Vec<Arc<dyn HeldBody>>, BackendError> {
-    let scx_boolean::Sides { done, front, back } = sides;
+    sides.all_on_a_side().map_err(|e| scx_error("split", &e))?;
+    let scx_boolean::Sides { done, front, back, .. } = sides;
     // The two sides are one body here, so a point at which only they touch is none of either part.
     crate::scx::warned::say("split", Some(&b.as_body()), &done.report.warnings, |k| matches!(k, scx_brep::op::WarningKind::Pinched { .. }));
     if front.is_empty() || back.is_empty() {
