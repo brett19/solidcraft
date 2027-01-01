@@ -1702,9 +1702,13 @@ mod byte_regressions {
             } else {
                 let areas = reimported_areas(&dxf);
                 let plate = s.model.state().surface_sheets[0].shown().regions.iter().map(|r| r.area()).fold(0.0, f64::max);
-                // The marks on a plate without cut-outs part it: the plate round them, the pocket and
-                // the letters, each a profile of its own, are the plate together.
-                let read = if name == "pocket-and-engraved-text" { areas.iter().sum() } else { areas.first().copied().unwrap_or(0.0) };
+                // What is drawn on a plate without cut-outs parts it: the plate round it and the pocket,
+                // the letters or the holes of a perforation, each a profile of its own, are the plate together.
+                let read = if matches!(name, "pocket-and-engraved-text" | "perforation") {
+                    areas.iter().sum()
+                } else {
+                    areas.first().copied().unwrap_or(0.0)
+                };
                 assert!((read - plate).abs() < 1e-3, "{name}: read back {areas:?}, the flat {plate}");
             }
             capture.dxf(&format!("{name}-{curves}"), &dxf);
