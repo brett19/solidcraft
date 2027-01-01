@@ -24,7 +24,7 @@ a copy of a design before you save it with one: main can't be relied on to open 
   `Proofs::Sample`: some bounds and decisions are sampled, and those faces count as unchecked until
   a check of the body proves them. Tests prove, unless they ask to follow the design.
 - **Nothing falls back to solidcore.** What scx refuses is the step's error, with scx's reason. What isn't
-  connected yet fails as `unported`, from `crates/kernel/src/scx/gaps.rs`.
+  connected yet stops with "not supported yet: …" (decision 303).
 
 ## Building and testing it
 

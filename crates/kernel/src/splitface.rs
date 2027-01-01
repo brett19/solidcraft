@@ -177,7 +177,7 @@ const MAX_SPAN_SAMPLES: usize = 128;
 /// nothing, `tool` as it was is the one to split with.
 ///
 /// # Errors
-/// Stopped work; unported where a curve needs a span its sheet can't be ended at
+/// Stopped work; not supported yet where a curve needs a span its sheet can't be ended at
 /// ([`spanned_patches`]).
 pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>) -> Result<Option<SplitTool<'static>>> {
     let SplitTool::Curves3d { wires } = tool else { return Ok(None) };
@@ -606,12 +606,7 @@ pub(crate) fn seg_piece(plane: &Plane, s: &Seg2) -> Result<Piece> {
 
 /// A split by a helix: scx's curve sweep takes curves, and scx has no exact helix curve.
 fn helix_split(n: usize) -> KernelError {
-    crate::route::unported(
-        crate::scx::gaps::Gap::Helper,
-        format!(
-            "3D curve {n} holds a helix: scx's curve sweep splits along curves, and scx has no exact helix curve (its helix maker fits a B-spline)"
-        ),
-    )
+    crate::route::not_yet(format!("splitting along a helix (3D curve {n}): a helix has no exact spline form"))
 }
 
 /// A path segment as an scx piece.
@@ -625,6 +620,19 @@ fn path_piece(s: &PathSeg) -> Result<Piece> {
     }
 }
 
+/// What a split curve's sweep doesn't do yet, in the user's words.
+fn unswept(u: &cs::SweepUnsupported) -> String {
+    use cs::SweepUnsupported::{FlatForm, Folds, Generator};
+    match u {
+        Generator(i) => format!("splitting along a parabola or a hyperbola (piece {} of the curve)", i + 1),
+        Folds(i) => format!("splitting along a curve that lies in a plane with the split direction and turns back along it (piece {})", i + 1),
+        FlatForm(i) => {
+            format!("splitting along a rational curve, or one of a high degree, that lies in a plane with the split direction (piece {})", i + 1)
+        }
+        _ => "splitting along this curve".to_owned(),
+    }
+}
+
 /// A chain of pieces swept along `dir` across `reach`, as patches whose fronts are its left, at
 /// the split body's resolution `res` (no strip thinner than it, scx FDF1).
 fn swept_patches(pieces: &[Piece], dir: Vec3, reach: &Extent3d, res: Resolution) -> Result<Vec<Patch>> {
@@ -633,9 +641,7 @@ fn swept_patches(pieces: &[Piece], dir: Vec3, reach: &Extent3d, res: Resolution)
         SweepError::Refused(SweepRefusal::AlongSweep(_)) => invalid("a piece of the split curve runs along the split direction"),
         SweepError::Refused(SweepRefusal::EndAlongSweep(_)) => invalid("an end of the split curve runs along the split direction"),
         SweepError::Refused(r) => invalid(format!("the split curve cannot be swept ({r:?})")),
-        SweepError::Unsupported(u) => {
-            crate::scx::gaps::unported(crate::scx::gaps::Gap::CurveSheetTools, format!("a split curve's sweep ({u:?})")).into()
-        }
+        SweepError::Unsupported(u) => crate::scx::told::not_yet(unswept(&u)).into(),
     })?;
     Ok(strips.into_iter().map(|swept| Patch { swept, flip: false }).collect())
 }
@@ -660,7 +666,7 @@ fn wire_patches(w: &SweptCurve, reach: &Extent3d, res: Resolution) -> Result<Vec
 /// square to the sweep, else as the ruled patch between the line at the two heights.
 ///
 /// # Errors
-/// Unported for a curved piece in a plane along the sweep, whose strips are planes of the parts
+/// Not supported yet for a curved piece in a plane along the sweep, whose strips are planes of the parts
 /// between its folds and hold no height over the curve.
 fn spanned_patches(patches: Vec<Patch>, segs: &[PathSeg], along: Vec3, span: [f64; 2], reach: &Extent3d) -> Result<Vec<Patch>> {
     let bad = || invalid("the span of a 3D split curve's sheet leaves no height");
@@ -675,8 +681,7 @@ fn spanned_patches(patches: Vec<Patch>, segs: &[PathSeg], along: Vec3, span: [f6
         _ => None,
     });
     let folded = || -> KernelError {
-        crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::CurveSheetTools,
+        crate::scx::told::not_yet(
             "Split Face along a closed 3D curve on one side of the face only, where a curved piece of it lies in a plane along the split direction: \
              give a direction, or sweep it through",
         )
@@ -860,11 +865,11 @@ fn resolution_of(body: &Body) -> Result<Resolution> {
 /// asked only when the split left the body whole). A plane, cylinder or cone runs on by itself,
 /// as the port's tool is the face's whole surface: `None`. A bounded surface (a spline's) is the
 /// tool as far as its box reaches, and the port does not continue it straight past that box yet:
-/// where one of the face's edges ends inside `body`, the typed unported error; else `None` (the
+/// where one of the face's edges ends inside `body`, the not-supported error; else `None` (the
 /// surface misses the body or reaches across it).
 ///
 /// # Errors
-/// A mesh body or sheet; the face's edges or the body can't be read; unported as above.
+/// A mesh body or sheet; the face's edges or the body can't be read; not supported yet as above.
 pub fn split_body_not_continued(body: &Body, sheet: &Body, face: usize) -> Result<Option<String>> {
     body.require_brep("split body")?;
     sheet.require_brep("a split tool")?;
@@ -876,8 +881,7 @@ pub fn split_body_not_continued(body: &Body, sheet: &Body, face: usize) -> Resul
     for e in crate::face_edge_indices(sheet, face) {
         let Some(at) = crate::edge_middle(sheet, e)? else { continue };
         if body.classify_point(at)? == crate::PointClass::Inside {
-            return Err(crate::scx::gaps::unported(
-                crate::scx::gaps::Gap::Offsets,
+            return Err(crate::scx::told::not_yet(
                 "Split Body by a bounded (spline) face that ends inside the body: its surface continued straight past its edge",
             )
             .into());
@@ -890,11 +894,11 @@ pub fn split_body_not_continued(body: &Body, sheet: &Body, face: usize) -> Resul
 /// no gap) there, which main names in the refusal of a Split Body (#37661).
 ///
 /// # Errors
-/// A mesh body; else unported: scx has no such search, so the refusal keeps its own words.
+/// A mesh body; else not supported yet: scx has no such search.
 pub fn touch_on_plane(body: &Body, plane: &Plane) -> Result<Option<Vec3>> {
     let _ = plane;
     body.require_brep("split body")?;
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "where a plane crosses a place at which a body touches itself").into())
+    Err(crate::scx::told::not_yet("where a plane crosses a place at which a body touches itself").into())
 }
 
 /// The surface of face `face` of `body`, whole, facing out of the body.
@@ -2159,7 +2163,7 @@ fn cutter(p: &Patch, reach: &Extent3d) -> Result<Option<Cutter>> {
     }
     let bound = Extent2d::from_bounds(u0, v0, u1, v1).ok_or_else(|| invalid("a split tool's strip"))?;
     let sheet = crate::scx::with_cx(|cx| scx_make::face(surface, &scx_make::Bound::Box(bound), cx))
-        .map_err(|e| crate::scx::gaps::unported(crate::scx::gaps::Gap::CurveSheetTools, format!("a split tool's strip as a sheet: {e}")))?;
+        .map_err(|e| crate::scx::told::told("a split tool's strip as a sheet", e.kind(), &e))?;
     Ok(Some(Cutter::Sheet(sheet.body, sheet.faces)))
 }
 

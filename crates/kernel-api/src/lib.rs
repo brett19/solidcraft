@@ -269,21 +269,13 @@ pub enum BackendError {
     /// index past its list.
     #[error("invalid input: {0}")]
     Invalid(String),
-    /// This kernel doesn't build this (yet).
+    /// What this kernel doesn't do (yet), in the user's words. Never a fault of the kernel's: that
+    /// is [`Self::Failed`].
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to this kernel: `gap` names the missing piece in plain words, `why` what this
-    /// operation needed of it. Unlike [`Self::Unsupported`], it names what is missing.
-    #[error("unported ({gap}): {why}")]
-    Unported {
-        /// The missing piece, as the adapter tags it.
-        gap: String,
-        /// What the operation needed.
-        why: String,
-    },
     /// The input's geometry refuses the operation, for the reason the kernel gives in its own
     /// words (a knife edge, faces that fold, a rail that grazes an edge). Unlike
-    /// [`Self::Unsupported`] and [`Self::Unported`], nothing is missing from the kernel.
+    /// [`Self::Unsupported`], nothing is missing from the kernel.
     #[error("refused: {0}")]
     Refused(String),
     /// A size too large for the geometry around it, with the largest size that builds where the

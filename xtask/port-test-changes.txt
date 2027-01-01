@@ -559,6 +559,8 @@ crates/kernel/src/display_plan_tests.rs::a_plan_with_a_face_left_out_is_noted_as
 crates/kernel/src/display_plan_tests.rs::the_sampled_display_draws_the_body_as_the_proved_one_does D20+PF4407 this read "analytic faces are proved", deferred_faces() == 0
 crates/kernel/src/distance_tests.rs::blocks_that_touch_are_settled_by_the_first_look unknown main counts the polls of solidcore's work; here the answer comes within scx's budget for a first look
 crates/kernel/src/distance_tests.rs::solids_whose_round_walls_all_but_touch_are_compared_with_little_work unknown main counts the polls of solidcore's work; here the answer comes within scx's budget for a first look
+crates/kernel/src/fill_general_tests.rs::a_corner_of_three_rounds_patched_g2_meets_the_rounds D303 G3 and G4 are passed on to scx now, before they were refused
+crates/kernel/src/fill_general_tests.rs::a_crown_fills_the_patch_out_or_draws_it_in D303 a crown is passed on to scx now, before it was refused
 crates/kernel/src/fill_general_tests.rs::a_patch_through_a_point_that_folds_at_the_rims_corners_says_so D175 scx 0.4.0 refuses the patch over the raised rim, as it would fold over itself; before it was built with a notice
 crates/kernel/src/fill_general_tests.rs::a_saddle_hole_of_fewer_than_three_corners_is_patched_on_any_count_of_edges unknown scx's patch comes stitched to the part, so the closed body is what is checked
 crates/kernel/src/fillet_setback_tests.rs::a_setback_off_the_rounded_corner_is_refused_or_noted D29+PF3114 that corner's setback was refused
@@ -609,7 +611,7 @@ crates/kernel/src/repair.rs::repair_heals_2d_uv_trim_cusp_and_3d_bspline_cusp_wi
 crates/kernel/src/same_solid.rs::two_faces_whose_gap_runs_out_three_times_end_undecided D234 the pair is proved the same now with the usual work, so the test gives a face less work to reach the undecided way out
 crates/kernel/src/scx/ops/blend/refusal.rs::a_kept_edge_that_does_not_finish_is_a_refusal D48+D56+PF3892 scx writes this refusal's row "(row PF3892)" into its message
 crates/kernel/src/scx/ops/blend/tests.rs::a_chamfer_wider_than_the_rounded_corners_builds_a_cone_to_the_setback_corner D50+PF3899 this asserted a 3 mm chamfer is refused naming a fit of at most 2.5 (the rounds' radius)
-crates/kernel/src/scx/ops/blend/tests.rs::a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported D38+D39 the bar's four uprights at 3.5 used to be refused naming 3
+crates/kernel/src/scx/ops/blend/tests.rs::a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_as_unsupported D38+D39 the bar's four uprights at 3.5 used to be refused naming 3
 crates/kernel/src/scx/ops/blend/tests.rs::a_round_beside_a_face_that_narrows_to_a_point_is_cut_off_by_the_base_s_wall PF5476+PF5488 the round builds at every radius here
 crates/kernel/src/splitface.rs::a_boundary_surface_over_a_pocket_s_edge_splits_the_plate unknown the wedge under the Boundary Surface is the plain Coons patch's closed form, not the volume of the pin's fit
 crates/kernel/src/splitface.rs::offset_face_keeps_split_pocket_regardless_of_spline_outline_direction unknown the volume is now the closed form within a derived band, not 1_477_519.984 within 0.05, and the two...; the healed tube is held to its volume, not to its face count

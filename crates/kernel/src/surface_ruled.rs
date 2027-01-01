@@ -17,7 +17,7 @@ use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::scx::ScxBody;
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::{KernelError, Result};
 
 /// The direction a ruled strip leaves its edge.
@@ -253,7 +253,7 @@ fn refusal(e: StripError) -> KernelError {
             "ruled surface: the strip's far edge can't be made to follow its rulings within {tol} mm: use a shorter distance or a smaller angle"
         )),
         StripError::Refused(r) => KernelError::Invalid(format!("ruled surface: {r}")),
-        StripError::Unsupported(u) => KernelError::from(unported(Gap::ScxRefuses, format!("ruled surface: {u}"))),
+        StripError::Unsupported(u) => KernelError::from(not_yet(format!("ruled surface: {u}"))),
         other => KernelError::Failed(other.to_string()),
     }
 }

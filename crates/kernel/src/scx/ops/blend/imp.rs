@@ -186,7 +186,7 @@ pub(super) fn refusal(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e:
         Refusal::TooLarge { why, .. } => KernelError::TooLarge(why.into()).at(super::refusal::edge_place(brep, e)),
         Refusal::TooSmall(why) => KernelError::Invalid(why),
         Refusal::Refused(why) => KernelError::Refused(why),
-        Refusal::Unported(why) => KernelError::from(unported(Gap::ScxRefuses, why)),
+        Refusal::Unsupported(why) => KernelError::Unsupported(why),
         Refusal::Cancelled => crate::watch::cancelled_error(what),
         Refusal::Exhausted(why) | Refusal::Failed(why) => KernelError::Failed(why),
     }

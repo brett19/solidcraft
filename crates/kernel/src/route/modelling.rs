@@ -402,8 +402,8 @@ fn run_on<T>(bodies: &[&Body], op: OpKind, ask: impl Fn(&dyn solidcraft_kernel_a
     let forms = bodies.iter().map(|b| take_over_or_unsupported(b, what)).collect::<Result<Vec<_>>>()?;
     let ons: Vec<On<'_>> = forms.iter().zip(bodies).map(|(f, b)| On { h: f.held(), body: b, taken: f.taken() }).collect();
     super::held_kernel::run_with(&crate::scx::ScxKernel, what, |k| ask(k, &ons)).unwrap_or_else(|| {
-        super::held_kernel::unported(&format!("{what}: scx does not take it"));
-        Err(crate::KernelError::Failed(format!("unported (scx): {what}: scx does not take it")))
+        super::held_kernel::not_made(&format!("{what}: scx does not take it"));
+        Err(super::not_yet(what))
     })
 }
 
@@ -711,12 +711,12 @@ pub fn draft_from(b: &Body, faces: &[Vec3], neutral: &Plane, pull: Vec3, angle: 
 ///
 /// # Errors
 /// A face number past the body's faces; the kernel's refusal (a face it cannot tilt); a body
-/// another kernel holds (unported).
+/// another kernel holds (not supported yet).
 pub fn draft_faces(b: &Body, faces: &[usize], neutral: &Plane, pull: Vec3, angle: f64) -> Result<Body> {
     if held_by_scx(b) {
         return checked("draft", crate::polyhedron::draft_faces(b, faces, neutral, pull, angle));
     }
-    Err(super::unported(crate::scx::gaps::Gap::Offsets, "a draft of faces by number on a body another kernel holds"))
+    Err(super::not_yet("a draft of faces by number on a body another kernel holds"))
 }
 
 /// Split the given faces (indices in `body`'s face order) where the tool meets them, with the
@@ -792,7 +792,7 @@ pub fn sweep(plane: &Plane, region: &Region2, path: &[PathSeg]) -> Result<Body> 
 /// curve into one wall ([`crate::build::sweep_whole_sides`]).
 ///
 /// # Errors
-/// As [`sweep`]; unported for a run of one free-form curve.
+/// As [`sweep`]; not supported yet for a run of one free-form curve.
 pub fn sweep_whole_sides(
     plane: &Plane,
     region: &Region2,

@@ -15,7 +15,6 @@ use solidcraft_values::Seg2;
 pub use solidcraft_kernel_api::profiles::{ProfileCurve, ProfileRefused};
 
 use crate::body::Body;
-use crate::scx::gaps::Gap;
 
 /// The largest coordinate a profile's body may reach (mm).
 pub const MAX_COORD: f64 = 1e9;
@@ -29,7 +28,7 @@ fn refused(e: impl std::fmt::Display) -> ProfileRefused {
 
 /// The error for a profile sweep this router does not make yet.
 fn not_made(what: &str, why: &str) -> ProfileRefused {
-    refused(super::unported(Gap::Helper, format!("{what}: {why}")))
+    refused(super::not_yet(format!("{what}: {why}")))
 }
 
 fn coord_ok(p: &[f64]) -> bool {

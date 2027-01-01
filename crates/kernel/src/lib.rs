@@ -240,7 +240,7 @@ mod ray_pick;
 pub mod record;
 mod repair;
 pub mod result_versions;
-/// Revolve-to-plane: the sweep angle's values, and its decision (unported).
+/// Revolve-to-plane: the sweep angle's values, and its decision (not supported yet).
 pub mod revolve_plane;
 pub mod route;
 pub mod same_solid;
@@ -990,7 +990,7 @@ pub fn kernel_case<T, E: std::fmt::Display>(
     run: impl FnOnce() -> std::result::Result<T, E>,
 ) -> std::result::Result<KernelCase, String> {
     let _ = (command, commit, run);
-    Err(scx::gaps::unported(scx::gaps::Gap::Helper, "a kernel case: the operation traced into a scx rig entry").to_string())
+    Err(scx::told::not_yet("a kernel case: the operation traced into a scx rig entry").to_string())
 }
 /// How the rounds made while the scope is held end on a curved face that stops at the wall under
 /// them, as scx's `BlendOptions` takes it (scx PF6136, behaviour decision 182).
@@ -1463,10 +1463,6 @@ pub enum KernelError {
     /// What the kernel does not build yet.
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to scx: `gap` names the missing piece (`crate::scx::gaps::Gap`), `why` what the
-    /// operation needed of it.
-    #[error("unported ({gap}): {why}")]
-    Unported { gap: String, why: String },
     /// The kernel panicked; the model is unchanged.
     #[error("kernel internal error: {0}")]
     Internal(String),
@@ -1564,8 +1560,7 @@ pub type Result<T> = std::result::Result<T, KernelError>;
 /// The words each kind of the kernel's refusal or failure begins with ([`KernelError`]'s
 /// `Display`), other than a refusal of the input's values ("invalid input: "): for a caller that
 /// holds only an error's words, as a dialog does, to tell the kernel's answer by its kind.
-pub const KERNEL_ERROR_PREFIXES: [&str; 6] =
-    ["too large: ", "refused: ", "not supported yet: ", "unported (", "the operation failed", "kernel internal error"];
+pub const KERNEL_ERROR_PREFIXES: [&str; 5] = ["too large: ", "refused: ", "not supported yet: ", "the operation failed", "kernel internal error"];
 
 const BREP_COORDINATE_CEILING: &str = "non-finite or excessive coordinate";
 
@@ -1695,20 +1690,19 @@ impl KernelError {
             KernelError::Stopped(m) => KernelError::Stopped(m + words),
             KernelError::Refused(m) => KernelError::Refused(m + words),
             KernelError::Unsupported(m) => KernelError::Unsupported(m + words),
-            KernelError::Unported { gap, why } => KernelError::Unported { gap, why: why + words },
             e => e,
         }
     }
 
     /// Whether this is the operation's failure ([`KernelError::Failed`],
-    /// [`KernelError::Unsupported`], [`KernelError::Unported`]) or the geometry's refusal
+    /// [`KernelError::Unsupported`]) or the geometry's refusal
     /// ([`KernelError::Refused`]): not a refusal of the input's values or of its size, nor a
-    /// panic. All four were [`KernelError::Failed`] before decision 38 gave each its own kind, so
+    /// panic. All three were [`KernelError::Failed`] before decision 38 gave each its own kind, so
     /// a caller that tries another way to build where the operation failed (a face carried on,
-    /// a smaller size) reads all four alike.
+    /// a smaller size) reads all three alike.
     #[must_use]
     pub fn failed_or_refused(&self) -> bool {
-        matches!(self.peeled(), KernelError::Failed(_) | KernelError::Refused(_) | KernelError::Unsupported(_) | KernelError::Unported { .. })
+        matches!(self.peeled(), KernelError::Failed(_) | KernelError::Refused(_) | KernelError::Unsupported(_))
     }
 
     /// A kernel step's failure, `context` before its cause: a caught panic stays an internal

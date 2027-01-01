@@ -3906,7 +3906,7 @@ impl Body {
     /// `query::offset_wall`). scx has no reading of an offset wall between freeform faces yet.
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_walls(
         &self,
         faces: &[usize],
@@ -3914,7 +3914,7 @@ impl Body {
         limits: &solidcraft_kernel_api::WallLimits,
     ) -> Result<Vec<solidcraft_kernel_api::OffsetWall>> {
         let _ = (faces, any_of, limits);
-        Err(KernelError::from(crate::scx::gaps::unported(crate::scx::gaps::Gap::Queries, "the offset walls between freeform faces (Midsurface)")))
+        Err(KernelError::from(crate::scx::told::not_yet("the offset walls between freeform faces (Midsurface)")))
     }
 
     /// Whether `points` lie in the wall between faces `faces` of `thickness`, within `slack`
@@ -3922,26 +3922,20 @@ impl Body {
     /// (`scx_bodyq::wall_holds`), not between freeform faces.
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_wall_holds(&self, faces: [usize; 2], thickness: f64, points: &[[f64; 3]], slack: f64) -> Result<bool> {
         let _ = (faces, thickness, points, slack);
-        Err(KernelError::from(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Queries,
-            "whether points lie in the wall between two freeform faces",
-        )))
+        Err(KernelError::from(crate::scx::told::not_yet("whether points lie in the wall between two freeform faces")))
     }
 
     /// A proved bound on how far face `sheet_face` of `sheet` lies from face `face`'s exact offset
     /// by `depth`, `None` where not proved within `budget` (main's Midsurface check).
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_sheet_bound(&self, face: usize, sheet: &Body, sheet_face: usize, depth: f64, budget: f64) -> Result<Option<f64>> {
         let _ = (face, sheet, sheet_face, depth, budget);
-        Err(KernelError::from(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Queries,
-            "a proved bound of a sheet face from a face's exact offset",
-        )))
+        Err(KernelError::from(crate::scx::told::not_yet("a proved bound of a sheet face from a face's exact offset")))
     }
 
     /// The whole analytic surface halfway through a sphere, cone or torus wall of `thickness`
@@ -3949,10 +3943,10 @@ impl Body {
     /// walls); `None` for other faces.
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_mid_surface(&self, face: usize, span: &[usize], inside: [f64; 3], thickness: f64) -> Result<Option<(Body, [f64; 3])>> {
         let _ = (face, span, inside, thickness);
-        Err(KernelError::from(crate::scx::gaps::unported(crate::scx::gaps::Gap::Queries, "the halfway surface of a sphere, cone or torus wall")))
+        Err(KernelError::from(crate::scx::told::not_yet("the halfway surface of a sphere, cone or torus wall")))
     }
 
     /// [`Body::face_normal_angle_interval`], for a caller that needs a face on a round that runs

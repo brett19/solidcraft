@@ -57,13 +57,13 @@ fn compare_split(make: impl Fn() -> Body, tool: impl Fn(&Body) -> SplitTool<'sta
     let (ours, fb) = scx(|| {
         let b = make();
         assert!(on_scx(&b));
-        let before = held_kernel::unported_counts();
+        let before = held_kernel::not_made_counts();
         let parts = solidcraft_kernel::split_body(&b, &tool(&b)).unwrap();
         assert!(parts.iter().all(on_scx), "scx holds every part");
         history_over_body(&parts);
-        (summary(&parts), before == held_kernel::unported_counts())
+        (summary(&parts), before == held_kernel::not_made_counts())
     });
-    assert!(fb, "the split ran on scx: {:?}", held_kernel::unported_counts());
+    assert!(fb, "the split ran on scx: {:?}", held_kernel::not_made_counts());
     ours
 }
 
@@ -177,10 +177,10 @@ fn compare_split_faces(make: impl Fn() -> Body, faces: impl Fn(&Body) -> Vec<usi
     scx(|| {
         let b = make();
         let listed = faces(&b);
-        let before = held_kernel::unported_counts();
+        let before = held_kernel::not_made_counts();
         let (s, map) = solidcraft_kernel::split_faces_with_map(&b, &listed, tool).unwrap();
         assert!(on_scx(&s));
-        assert_eq!(before, held_kernel::unported_counts(), "the split ran on scx");
+        assert_eq!(before, held_kernel::not_made_counts(), "the split ran on scx");
         assert!(close(s.volume_at(1e-9).unwrap(), b.volume_at(1e-9).unwrap()), "a face split keeps the volume");
         assert_eq!(map.len(), s.face_count());
         for f in 0..b.face_count() {

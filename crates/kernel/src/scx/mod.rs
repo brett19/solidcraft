@@ -13,7 +13,6 @@
 
 use solidcraft_math::det::DetMath as _;
 pub(crate) mod findings;
-pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
 pub(crate) mod many_faces;
@@ -22,6 +21,7 @@ pub(crate) mod picks;
 pub(crate) mod pipe;
 pub(crate) mod queries;
 mod saved_trims;
+pub(crate) mod told;
 pub(crate) mod warned;
 
 use std::sync::Arc;

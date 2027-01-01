@@ -3,7 +3,6 @@
 //! Each function answers the `HeldKernel`/`HeldBody` method of its name. Ids are SolidCraft's
 //! indices: a face's (edge's, vertex's) position in the body's live ids ([`ScxBody::ids`]).
 
-use crate::scx::gaps::{Gap, unported};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -80,7 +79,7 @@ fn face_of<'a>(b: &'a ScxBody, f: FaceId) -> Result<Face<'a>, BackendError> {
 /// The outward unit normal of face `f` at its point nearest `p`.
 fn normal_near(body: &Brep, f: FaceId, p: Point3) -> Result<Option<[f64; 3]>, BackendError> {
     let face = body.face(f).ok_or_else(|| invalid("a face scx's body does not have"))?;
-    let sign = outward(face).ok_or_else(|| unported(Gap::Queries, "a face with no outward side"))?;
+    let sign = outward(face).ok_or_else(|| BackendError::Failed("the face has no outward side".into()))?;
     let s = scx_bodyq::face_surface(body, f).map_err(|e| failed("face surface", e))?;
     let (mut budget, stop) = work();
     let near = s.closest_point(p, None, &mut budget, &stop).map_err(|e| failed("closest point", e))?;
@@ -88,7 +87,7 @@ fn normal_near(body: &Brep, f: FaceId, p: Point3) -> Result<Option<[f64; 3]>, Ba
     let n = n * sign;
     let len = n.length();
     if !(len.is_finite() && len > 0.0) {
-        return Err(unported(Gap::Queries, "no normal there"));
+        return Err(BackendError::Failed("the face has no normal there".into()));
     }
     Ok(Some(arr(n / len)))
 }
@@ -516,7 +515,7 @@ pub(crate) fn moved(b: &ScxBody, matrix: [[f64; 4]; 4]) -> Option<Result<Arc<dyn
         keep_folds(b, &mut moved, &a);
         // Numbered as before, or the move's history would not be the identity.
         if moved.ids().faces != b.ids().faces || moved.ids().edges != b.ids().edges || moved.ids().vertices != b.ids().vertices {
-            return Err(unported(Gap::Queries, "the moved body's ids are not the body's"));
+            return Err(BackendError::Failed("the moved body's faces are numbered another way".into()));
         }
         Ok(moved)
     })();
@@ -531,7 +530,8 @@ pub(crate) fn mass(b: &ScxBody) -> Option<Result<HeldMass, BackendError>> {
         let mut scratch = scx_brep::op::Scratch::new();
         let m = scx_mass::mass(&b.body, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed("mass", e))?;
         let solid = m.volume.abs() > 0.0;
-        let centroid = if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| unported(Gap::Queries, "a body with no volume or area"))?;
+        let centroid =
+            if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| BackendError::Failed("the body has no volume or area".into()))?;
         Ok(HeldMass { volume: m.volume, area: m.area, centroid: pt(centroid) })
     })())
 }

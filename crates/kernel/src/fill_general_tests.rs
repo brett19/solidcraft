@@ -182,8 +182,8 @@ fn report(name: &str, r: &PatchReport) {
 }
 
 /// Whether `r` is a refusal naming what scx does not build.
-fn unported<T: std::fmt::Debug>(r: &crate::Result<T>) -> bool {
-    matches!(r, Err(e) if e.to_string().contains("unported"))
+fn unsupported<T: std::fmt::Debug>(r: &crate::Result<T>) -> bool {
+    matches!(r, Err(e) if e.to_string().contains("not supported yet"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -477,17 +477,35 @@ fn open_partial_or_hostile_picks_are_refused() {
     assert!(patch_edges(&open, &[Vec3::new(500.0, 500.0, 500.0)]).is_err());
 }
 
-/// Crown 0 is the plain patch. scx's patch has no crown, so any other crown is refused by name
-/// (it filled the middle out before); a hostile crown is refused before anything is built.
+/// Crown 0 is the plain patch. A crown moves the middle off the plain patch along the normal of the
+/// loop's plane, by the crown times the diagonal of the patch's box there, and no edge: one below 0 as
+/// far the other way. The cup's corners are 20 from its middle, so that diagonal is between 20 and the
+/// 20·√8 of a square round them all. A hostile crown is refused before anything is built.
+///
+/// Test change: a crown other than 0 was refused as not passed on to scx; it is now (decision 303).
 #[test]
-fn crowns_are_the_plain_patch_or_refused() {
+fn a_crown_fills_the_patch_out_or_draws_it_in() {
     let (_, open, rim) = cup(&regular(5, 0.3), Vec2::ZERO);
     let plain = patch_edges(&open, &rim).unwrap();
     let same = patch_edges_crowned(&open, &rim, 0.0).unwrap();
-    assert_eq!(measure(&plain).unwrap().volume, measure(&same).unwrap().volume, "crown 0 is patch_edges");
-    for crown in [0.25, -0.25] {
-        assert!(unported(&patch_edges_crowned(&open, &rim, crown)), "crown {crown}");
-    }
+    assert_eq!(measure(&plain).unwrap().area, measure(&same).unwrap().area, "crown 0 is patch_edges");
+    let face = |body: &Body| {
+        let mut all = Patch::all(body);
+        assert_eq!(all.len(), 1, "one face");
+        all.remove(0)
+    };
+    // The same place of the patch's box, its middle, on each.
+    let flat = face(&plain);
+    let middle = [0, 1].map(|k| 0.5 * (flat.lo[k] + flat.hi[k]));
+    let [out, back] = [0.25, -0.25].map(|crown| {
+        let crowned = patch_edges_crowned(&open, &rim, crown).unwrap();
+        for (a, b) in free_edge_points(&plain).into_iter().zip(free_edge_points(&crowned)) {
+            assert!(a.dist(b) < 1e-9, "crown {crown}: an edge moved from {a:?} to {b:?}");
+        }
+        face(&crowned).point(middle) - flat.point(middle)
+    });
+    assert!((out + back).len() < 1e-9, "{out:?} and {back:?}");
+    assert!((0.25 * 20.0..0.25 * 20.0 * 8f64.sqrt()).contains(&out.len()), "the middle moves {out:?}");
     for crown in [f64::NAN, f64::INFINITY, 3.01, -0.91, 1e300] {
         let e = patch_edges_crowned(&open, &rim, crown).unwrap_err();
         assert!(e.to_string().contains("crown must be between -0.9 and 3"), "crown {crown}: {e}");
@@ -666,7 +684,7 @@ fn a_hexagonal_rim_fills_g1_to_walls_meeting_at_angles() {
         }
         Err(e) => {
             eprintln!("hexagon g1: {e}");
-            assert!(e.to_string().contains("unported") || e.to_string().contains("cannot patch"), "{e}");
+            assert!(e.to_string().contains("not supported yet") || e.to_string().contains("cannot patch"), "{e}");
         }
     }
 }
@@ -793,7 +811,7 @@ fn a_patch_through_a_point_that_folds_at_the_rims_corners_says_so() {
 fn per_edge_continuity_and_hostile_specs() {
     let (open, rim) = pentagon_window();
     let mixed = PatchSpec { edges: vec![(rim[0], Continuity::G1), (rim[2], Continuity::G2)], ..PatchSpec::default() };
-    assert!(unported(&patch_edges_report(&open, &rim, &mixed)), "mixed orders");
+    assert!(unsupported(&patch_edges_report(&open, &rim, &mixed)), "mixed orders");
     // Every edge asking G1 by name is the G1 patch.
     let all: Vec<(Vec3, Continuity)> = rim.iter().map(|p| (*p, Continuity::G1)).collect();
     let (closed, _) = patch_edges_report(&open, &rim, &PatchSpec { continuity: Continuity::G1, edges: all, ..PatchSpec::default() }).unwrap();
@@ -807,7 +825,6 @@ fn per_edge_continuity_and_hostile_specs() {
     for crown in [f64::NAN, 3.5, -1.0] {
         assert!(bad(PatchSpec { crown, ..g1.clone() }), "crown {crown}");
     }
-    assert!(unported(&patch_edges_report(&open, &rim, &PatchSpec { crown: 0.1, ..g1.clone() })), "a crown");
     // The edges of a closed solid lie between two faces: G1 has no one face to meet.
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
@@ -827,8 +844,10 @@ fn continuity_analysis(closed: &Body, hole: &[Vec3]) -> Vec<Option<Continuity>> 
 /// A box's corner where a round of 8 up the vertical edge meets the rounds of 4 along the top;
 /// the blend face at the corner taken off and the hole patched G2. scx makes the patch tangent
 /// and bounds the curvature jump across each side (its report), so the Continuity Analysis reads
-/// each seam G1 at least. G3 and G4 are refused by name (scx's patch builds G0 to G2);
-/// so is G3 on a closed box's edges.
+/// each seam G1 at least. G3 and G4 hold the tangent planes too, and say how far the third
+/// derivative jumps. G3 on a closed box's edges is refused.
+///
+/// Test change: G3 and G4 were refused as not passed on to scx; they are now (decision 303).
 #[test]
 fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
     let solid = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 30.0)).unwrap();
@@ -849,7 +868,13 @@ fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
         assert!(order.is_some_and(|g| g >= Continuity::G1), "the tangent planes meet along each seam: {analysed:?}");
     }
     for g in [Continuity::G3, Continuity::G4] {
-        assert!(unported(&patch_edges_report(&open, &hole, &spec(g))), "{g:?}");
+        let (closed, r) = patch_edges_report(&open, &hole, &spec(g)).unwrap();
+        report("three-round corner g3 or g4", &r);
+        check_closed("three-round corner g3 or g4", &open, &closed);
+        for order in &continuity_analysis(&closed, &hole) {
+            assert!(order.is_some_and(|o| o >= Continuity::G1), "{g:?}: the tangent planes meet along each seam");
+        }
+        assert!(r.jumps[3].is_some(), "{g:?}: the third order's jump is told: {:?}", r.jumps);
     }
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
