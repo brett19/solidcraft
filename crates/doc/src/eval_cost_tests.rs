@@ -14476,6 +14476,7 @@ fn planar_sweep_path_sketch_in_moved_component_recomputes_and_matches_fresh() {
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 whole_curves: false,
+                starts_at_crossing: false,
             },
             None,
         )
@@ -14520,6 +14521,7 @@ fn planar_sweep_of_sketch_path_entry_in_moved_component_recomputes_and_matches_f
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 whole_curves: false,
+                starts_at_crossing: false,
             },
             None,
         )
@@ -14564,6 +14566,7 @@ fn planar_sweep_rail_in_moved_component_recomputes_and_matches_fresh() {
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 whole_curves: false,
+                starts_at_crossing: false,
             },
             None,
         )
@@ -14666,6 +14669,7 @@ fn names_of_a_stretched_circles_half_walls_find_the_whole_wall() {
                 rails: vec![SweepRail { sketch: SketchId(rail), curves: vec!["in".into()] }],
                 rail_fit: RailFit::Stretch,
                 whole_curves: true,
+                starts_at_crossing: false,
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 target_features: Vec::new(),
@@ -14888,6 +14892,7 @@ fn moving_unrelated_component_preserves_planar_sweep_cache() {
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 whole_curves: false,
+                starts_at_crossing: false,
             },
             None,
         )
@@ -14931,6 +14936,7 @@ fn moving_parent_assembly_containing_both_components_preserves_cache() {
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 whole_curves: false,
+                starts_at_crossing: false,
             },
             None,
         )
@@ -14970,6 +14976,7 @@ fn same_component_planar_path_sketch_has_zero_placement_digest_and_preserves_cac
                 operation: Operation::NewBody,
                 targets: Vec::new(),
                 whole_curves: false,
+                starts_at_crossing: false,
             },
             None,
         )
