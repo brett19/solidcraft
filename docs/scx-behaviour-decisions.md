@@ -2354,7 +2354,7 @@ Each entry says:
 - **Never both spacings:** scx refuses the two together (`loft_two_spacings`).
 - **Decided:** Brett, 2026-12-31 (D213). The cases behind it are in scx's `docs/17-loft-decisions.md`.
 - **Tests:** format `a_loft_saved_before_the_rules_keeps_those_its_kernel_made_it_by`; engine `a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape`, and `loft_spacing_tests` for the lofts saved by 0.69.0.
-- **Status:** needs the first scx release after 0.10.0. Not built or run yet.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332). The two tests by name pass. Of the `loft_spacing_tests` for the lofts saved by 0.69.0 those that failed in round 59 still fail; two others it had as failing pass now. Open is the spacing with an angle or strength at an end (scx #4009, above).
 
 ### 306. A loft with an end angle that solidcore 0.72.0 or later saved keeps its shape (APP-280)
 - **The case:** solidcore has turned the control points of an end of arcs by another rule since 0.72.0. A loft it saved with an end angle came out up to 6.9 % smaller here when its steps were rebuilt, and the design said that it came out differently.
@@ -2364,7 +2364,7 @@ Each entry says:
 - **Not covered:** a design in a format this build doesn't know yet (109 of SolidCraft 0.79.0, until the next merge of SolidCraft's main) is read without the format steps, so its loft gets no mark. It keeps its saved body and says that it came out differently.
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** doc `a_loft_solidcore_saved_with_an_end_angle_is_told_by_its_format`; engine `a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was`, `an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved`.
-- **Status:** not built or run yet.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332). The doc test and `an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved` pass. `a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was` fails at the loft of three sections, which gives 5513.317887 for the saved 5513.323552 mm³: scx doesn't space its sections by their curves where an end has an angle (scx #4009, decision 299).
 
 ### 307. A new loft takes a side drawn in several lines as the whole side
 - **The case:** a section's side is drawn as two lines, or a circle in arcs, and the loft has three sections or more.
@@ -2373,7 +2373,7 @@ Each entry says:
 - **Saved lofts:** keep how they were made, those of our test builds and those saved on solidcore alike: none has the rule, and an edit gives them none.
 - **Decided:** scx for new lofts; Brett's D213 for saved ones (the port coordinator, 2026-12-31).
 - **Tests:** engine `a_new_loft_takes_a_side_in_parts_as_whole_and_a_saved_one_as_it_was`; the short check's `loft_sides_in_parts_...` parts.
-- **Status:** not built or run yet.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332): the test passes, and the short check's parts give 42954.449367 mm³ for three sections, with any side cut, and 28000 for two.
 
 ### 308. A round whose ball is stuck beside a rounded corner is refused, and told both sizes that build
 - **The case (scx issue 4170):** a round on the rim of a hole runs between its wall and a side whose edge is already rounded, and is smaller than that round. Its ball gets stuck before the end face.
@@ -2381,7 +2381,7 @@ Each entry says:
 - **Now (scx main 2eb10ac9e2):** refused. The message names the smaller size that builds, which the dialog offers, and after it the radius of the rounded corner, from which on the two rounds trim each other: "it builds at a radius of 2.411184 mm; at 3 mm, as large as the rounded corner beside it, it builds too". Both are built by scx before they are named. The larger size is told rounded up, the smaller one down.
 - **Saved designs:** one with such a round stops at it when its steps are rebuilt, and keeps its saved body.
 - **Tests:** kernel `a_round_stuck_beside_a_rounded_corner_is_told_both_sizes`; scx's own `round_room` tests for the bodies.
-- **Status:** not built or run yet.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332): the test passes.
 
 ### 309. A new loft whose guide rails lie on its own walls stays as it is without them
 - **The case (scx PF13067, #3786):** two or more guide rails run along the walls the loft has without them, but round it: up a tube by a quarter turn, for example.
@@ -2390,7 +2390,7 @@ Each entry says:
 - **Saved lofts:** keep how they were made; none has the rule, and an edit gives them none.
 - **Decided:** scx for new lofts; Brett's D213 for saved ones.
 - **Tests:** kernel `a_new_loft_stores_the_rules_scx_has_for_one`; the shapes are scx's own tests.
-- **Status:** not built or run yet.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332): the test passes.
 
 ### 310. A face split along its own seam is split there too
 - **The case (tangency-labs/solidcraft#45901):** a face closed on itself (a ring, a whole cylinder's side) is split by a tool that runs along its seam. The seam is an edge already, so the split made none there and kept no split line.
@@ -2418,7 +2418,7 @@ Each entry says:
 - **Solidcore:** 0.79.0 builds the same surface as scx 0.11.0 for the network tried (area 461.508 mm²), running through itself too, and says nothing.
 - **Decided:** the port coordinator, 2027-01-01.
 - **Tests:** engine `a_boundary_surface_that_would_run_through_itself_is_refused`, `a_crease_the_input_does_not_have_is_said`, `a_corner_the_sections_have_is_no_fault_of_the_loft`; doc `what_a_later_check_could_not_decide_is_said_on_its_feature`; kernel `scx::bends`; the short check's `sheet_uneven_network_across_...` parts.
-- **Status:** the faults were built and counted on 79b6702bc8; the corners of the input and the undecided checks are not built or run yet.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332): the engine and kernel tests pass, and three of the four `sheet_uneven_network_across_...` parts are refused in the words above; the one without curves across builds (289.992342 mm²). The doc test runs for the first time with round 60's full suite. Cost and count are those of 79b6702bc8.
 
 ### 313. A round or chamfer beside a post that widens upwards ends on the post, or is refused in plain words
 - **The case (scx issue 3967):** a plate's top edge runs into a post whose wall is a cone that widens upwards. Under scx's `WallFoot::Stop`, which SolidCraft always asks for, scx kept a fin beside the post without a message, or refused the blend.
@@ -2428,7 +2428,12 @@ Each entry says:
 - **Also refused since that commit:** a round that folds over itself past its edge's end (`trace_ball_folds`; a star twisted by 270 or 360 degrees with all its edges rounded). It had words already.
 - **Solidcore:** 0.79.0 builds none of the four parts tried: three are refused as failures of its blend, the chamfer of 4 as too large.
 - **Tests:** kernel `rounds_that_use_up_an_edge_or_touch_are_refused_in_plain_words`; the short check's `wide_post_...` and `twisted_star_...` parts, by hand.
-- **Status:** the words are not built or run yet; the parts are waiting for the release commit.
+- **Status:** built and run on scx 0.11.0 (51e1cc2332). The words' test passes. Of the short check's parts the chamfer of 4 gives 8183.489176 mm³ and the rounds of 1 and 4 give 8194.856385 and 8189.356457, each as by hand; the steep round of 2 is refused in the words above, where 7358.340620 would be right. The stars twisted by 270 and 360 degrees are refused (`trace_ball_folds`) after 46 and 38 s.
+
+### 314. A closed rim that runs into another, and near corners an import leaves two, are said in plain words
+- **A closed rim (`ReplaceUnsupported::ClosedTraced`):** Offset Face, Shell or Transform Face would leave a closed edge that no longer closes, or that becomes one with another edge. The refusal names the edge by the faces beside it and marks it: "the edge between faces 1 and 3, a closed rim, would no longer close, or would run into another rim and become one with it: try a smaller change". Before, scx's own sentence spoke of a traced section and named nothing.
+- **Near corners (`Note::EndsKeptApart`, new in scx 0.11.0):** where a STEP file's closed edge has two corners nearer each other than the gaps the import closes, and it isn't proved which piece between them is no edge, scx keeps both corners and closes only gaps up to half their distance. The import says so with their number and that width. Before, on scx 0.10.0, a disc was lost there and a ring lost its hole without a word.
+- **Tests:** kernel `a_closed_rim_that_would_not_close_is_named`, `near_corners_left_two_are_said_with_the_gap_that_stays`; the shapes are scx's own tests.
 
 ### 268. Shapes a newer version saved in a form this one can't read are said, and stay in the file
 - **The case:** a design file keeps the shapes of its bodies beside its steps, in a form with a name (`solidcraft-model-cache/10`). A later version writes another (`/12` from [#41127](https://github.com/tangency-labs/solidcraft/pull/41127) on).

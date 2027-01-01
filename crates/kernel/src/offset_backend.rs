@@ -145,6 +145,10 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         OffsetError::Local(e @ scx_local::LocalError::Refused(scx_local::LocalRefusal::Move(_))) => {
             leaves_no_solid(op, &e).unwrap_or_else(|| KernelError::Failed(format!("{op}: {e}")))
         }
+        // A rim whose new curve doesn't close, or runs into another rim's.
+        OffsetError::Local(scx_local::LocalError::Unsupported(scx_local::LocalCause::Replace(scx_local::ReplaceUnsupported::ClosedTraced {
+            edge,
+        }))) => closed_rim_refused(b, op, edge),
         // What the moved faces do there, where scx says it (PF7212).
         OffsetError::Unsupported(OffsetUnsupported::TopologyChanges { cause: Some(cause), .. }) => {
             let (said, at) = topology_words(b, cause);
@@ -958,6 +962,9 @@ fn transform_numbered(b: &Body, chosen: usize, by: FaceTurn) -> Result<Body> {
     let brep = b.scx()?;
     let refused = |e: scx_local::LocalError| {
         use scx_local::{LocalError, MoveUnsupported};
+        if let LocalError::Unsupported(scx_local::LocalCause::Replace(scx_local::ReplaceUnsupported::ClosedTraced { edge })) = e {
+            return closed_rim_refused(Some(b), NAME, edge);
+        }
         if let LocalError::Unsupported(scx_local::LocalCause::Move(MoveUnsupported::StopAtPlate { .. })) = &e {
             return KernelError::Invalid(format!(
                 "{NAME}: not supported yet: stopping this tilt at the plate the block stands on. Choose Cut In instead"
@@ -1413,6 +1420,18 @@ fn topology_words(b: Option<&Body>, cause: scx_offset::TopologyCause) -> (String
         _ => None,
     };
     said.unwrap_or_else(|| ("the moved faces no longer meet as they did".into(), Placed::default()))
+}
+
+/// The refusal of `op` where the closed edge `edge` of `b` would no longer close on itself after the
+/// change, or would become one loop with another edge (`ReplaceUnsupported::ClosedTraced`), with its place.
+fn closed_rim_refused(b: Option<&Body>, op: &str, edge: scx_brep::EdgeId) -> KernelError {
+    let point = b.and_then(|b| scx_bodyq::edge_middle(b.scx().ok()?, edge)).map(|p| Vec3::new(p.x, p.y, p.z));
+    let site = Site { point, edge: b.and_then(|b| b.edge_index(edge)), body: b.cloned(), ..Default::default() };
+    KernelError::Failed(format!(
+        "not supported yet: {op}: {}, a closed rim, would no longer close, or would run into another rim and become one with it: try a smaller change",
+        edge_between(b, edge)
+    ))
+    .at(site)
 }
 
 /// The place of the face `face` of `b`; none where `b` has no such face.
