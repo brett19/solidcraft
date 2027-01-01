@@ -470,6 +470,16 @@ pub(crate) fn vector(v: [f64; 3]) -> XVec3 {
 }
 
 /// A frame at `origin` with z along `z` and any x.
+/// scx's error of a primitive `what`: sizes that make no solid are wrong input, and anything else is
+/// told by its kind ([`told::told`]).
+fn not_made(what: &str, e: scx_make::MakeError) -> BackendError {
+    use scx_num::error::ErrorKind;
+    match e.kind() {
+        ErrorKind::Refused => BackendError::Invalid(format!("{what}: {e}")),
+        kind => told::told(what, kind, e),
+    }
+}
+
 pub(crate) fn frame_along(origin: [f64; 3], z: [f64; 3]) -> Result<Frame, BackendError> {
     let hint = if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
     Frame::new(point(origin), vector(z), vector(hint)).ok_or_else(|| BackendError::Invalid("a zero or non-finite axis".into()))
@@ -545,7 +555,7 @@ impl HeldKernel for ScxKernel {
                             roles.push((m.faces.top, FaceOrigin::Cap { end: true }));
                             (m.body, roles)
                         })
-                        .map_err(|e| failed("block", e))
+                        .map_err(|e| not_made("the box", e))
                 }
                 Primitive::Cylinder { base, axis, radius, height } => {
                     // SolidCraft's frame for the axis, its x turned to where SolidCraft starts its
@@ -572,19 +582,19 @@ impl HeldKernel for ScxKernel {
                             ];
                             (m.body, roles)
                         })
-                        .map_err(|e| failed("cylinder", e))
+                        .map_err(|e| not_made("the cylinder", e))
                 }
                 Primitive::Sphere { center, radius } => {
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
                     scx_make::sphere(&f, Length::from_mm(radius), cx)
                         .map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })]))
-                        .map_err(|e| failed("sphere", e))
+                        .map_err(|e| not_made("the sphere", e))
                 }
                 Primitive::Torus { center, major, minor } => {
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
                     scx_make::torus(&f, Length::from_mm(major), Length::from_mm(minor), cx)
                         .map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })]))
-                        .map_err(|e| failed("torus", e))
+                        .map_err(|e| not_made("the torus", e))
                 }
             }
         });

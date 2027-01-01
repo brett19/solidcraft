@@ -1617,12 +1617,12 @@ impl Body {
     /// or a face of another kind scx finds flat (`scx_bodyq::face_sketch_plane`, #14346).
     ///
     /// A body another kernel holds is asked itself ([`HeldBody::face_plane`]) when it answers, as
-    /// main asks it; scx reads it otherwise.
+    /// main asks it, by its own id of the face that became `index` in scx's form; scx reads it
+    /// otherwise. One scx can't take has no such form: `index` is then a place in its own order.
     pub fn planar_face(&self, index: usize) -> Option<solidcraft_values::Plane> {
         if self.held_elsewhere()
             && let Some(held) = self.held_body()
-            && let Some(Ok(topology)) = held.topology()
-            && let Some(given) = topology.faces.get(index).and_then(|f| held.face_plane(f.id))
+            && let Some(given) = self.given_face_id(held, index).and_then(|id| held.face_plane(id))
         {
             let p = given.ok().flatten()?;
             return solidcraft_values::Plane::new(p.origin.into(), p.x.into(), p.y.into());
@@ -1640,6 +1640,15 @@ impl Body {
             SketchPlane::Flat(p) => Some(p),
             SketchPlane::NotFlat | SketchPlane::Undecided => None,
         }
+    }
+
+    /// The id the kernel holding this body (`held`) gives the face that is `index` here.
+    fn given_face_id(&self, held: &dyn HeldBody, index: usize) -> Option<u64> {
+        let Ok(taken) = self.handed_over(held) else {
+            return held.topology()?.ok()?.faces.get(index).map(|f| f.id);
+        };
+        let face = taken.body.ids().faces.get(index)?;
+        taken.faces.iter().find(|(_, to)| to == face).map(|(id, _)| *id)
     }
 
     /// The plane a sketch on face `index` lies in, for New Sketch's picker: the face's plane,
