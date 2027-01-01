@@ -1951,19 +1951,42 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
 fn edges_along(split: &Body, faces: &[usize], fields: &[ToolSide], tol: f64) -> Result<Vec<usize>> {
     let asked: std::collections::BTreeSet<usize> = faces.iter().copied().collect();
     let b = split.scx()?;
-    let along = |e: scx_brep::Edge<'_>| {
-        let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() else { return false };
-        let (t0, t1) = (interval.min(), interval.max());
-        let points: Vec<Vec3> = (0..=4).map(|k| v3(curve.point(t0 + (t1 - t0) * f64::from(k) / 4.0))).collect();
-        fields.iter().any(|field| points.iter().all(|p| field.holds(*p, tol)))
-    };
     Ok(crate::history::edge_faces(b)
         .into_iter()
         .zip(crate::scx::edges_of(b))
         .enumerate()
-        .filter(|(_, (between, e))| matches!(between.as_slice(), [f, g] if asked.contains(f) != asked.contains(g)) && along(*e))
+        .filter(|(_, (between, e))| matches!(between.as_slice(), [f, g] if asked.contains(f) != asked.contains(g)) && runs_along(*e, fields, tol))
         .map(|(k, _)| k)
         .collect())
+}
+
+/// Whether `e` lies along one of the tool's `fields`, within `tol` at its ends and three points inside.
+fn runs_along(e: scx_brep::Edge<'_>, fields: &[ToolSide], tol: f64) -> bool {
+    let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() else { return false };
+    let (t0, t1) = (interval.min(), interval.max());
+    let points: Vec<Vec3> = (0..=4).map(|k| v3(curve.point(t0 + (t1 - t0) * f64::from(k) / 4.0))).collect();
+    fields.iter().any(|field| points.iter().all(|p| field.holds(*p, tol)))
+}
+
+/// The seams beside the pieces of `faces` that the tool runs along, `split` being the split of
+/// those faces and `map` the face each of its faces came from. A face closed on itself (a whole
+/// cylinder's side, a torus) meets itself at its seam, so a tool through the seam cuts nothing
+/// there, yet it parts the pieces there as it does along the edges it makes (#45901). Where the
+/// tool's fields can't be made, no seam is named.
+///
+/// # Errors
+/// The work was stopped.
+fn seams_on_tool(split: &Body, map: &[usize], faces: &[usize], tool: &SplitTool) -> Result<BTreeSet<usize>> {
+    let seams = crate::topo::seams_beside(split, |f| map.get(f).is_some_and(|from| faces.contains(from)));
+    if seams.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let groups = unless_stopped(reach_of(split).and_then(|reach| cutters(tool, &reach, resolution_of(split)?)))?;
+    let Some(groups) = groups else { return Ok(BTreeSet::new()) };
+    let fields: Vec<ToolSide> = groups.iter().map(|g| ToolSide::of_group(g)).collect();
+    let tol = (split.size() * 1e-6).max(1e-9);
+    let edges: Vec<scx_brep::Edge<'_>> = crate::scx::edges_of(split.scx()?).into_iter().collect();
+    Ok(seams.into_iter().filter(|&e| edges.get(e).is_some_and(|edge| runs_along(*edge, &fields, tol))).collect())
 }
 
 /// A point inside each face of `body` (in its face order), on its surface away from its
@@ -2273,15 +2296,18 @@ fn split_as_given(
         .collect::<Option<Vec<usize>>>()
         .ok_or_else(|| KernelError::Failed("scx split face: a face of the result comes from no face of the body".into()))?;
     let made = faces.iter().map(|f| map.iter().filter(|m| *m == f).count().saturating_sub(1)).collect();
-    // The new edges, remembered so that export keeps the pieces apart.
+    let out = Body::held(crate::scx::made(done.body, &done.changes, &[held]).map_err(KernelError::from)?).with_color(body.color());
+    // The new edges, and the seams the tool runs along, remembered so that export and later
+    // features keep the pieces apart.
     let mut lines: Vec<Vec<Vec3>> = body.split_lines().map(|l| l.to_vec()).unwrap_or_default();
+    let seams = seams_on_tool(&out, &map, faces, tool)?;
     let old_edges: BTreeSet<_> = ids.edges.iter().copied().collect();
-    for e in done.body.edges() {
-        if old_edges.contains(&e.id()) {
-            continue;
-        }
-        let Some(o) = done.changes.edges.origins(e.id()) else { continue };
-        if o.iter().any(|o| matches!(o, Origin::Edge(_) | Origin::Operand(_, Entity::Edge(_)))) {
+    let was_an_edge = |e: scx_brep::EdgeId| {
+        old_edges.contains(&e)
+            || done.changes.edges.origins(e).is_none_or(|o| o.iter().any(|o| matches!(o, Origin::Edge(_) | Origin::Operand(_, Entity::Edge(_)))))
+    };
+    for (k, e) in crate::scx::edges_of(out.scx()?).enumerate() {
+        if !seams.contains(&k) && was_an_edge(e.id()) {
             continue;
         }
         if let scx_brep::EdgeShape::Curve { curve, interval } = e.shape() {
@@ -2293,9 +2319,7 @@ fn split_as_given(
             }
         }
     }
-    let out = Body::held(crate::scx::made(done.body, &done.changes, &[held]).map_err(KernelError::from)?)
-        .with_color(body.color())
-        .with_split_lines(Some(std::sync::Arc::new(lines)));
+    let out = out.with_split_lines(Some(std::sync::Arc::new(lines)));
     Ok(Some((out, map, made)))
 }
 
@@ -3473,27 +3497,24 @@ mod tests {
     /// curves does (#41734): its side is fitted to the edge and swings to both sides of it, and it
     /// leaves the plate's side wall tangentially at the pocket's end (P1, P3), passing it a hair
     /// there. The wedge by a straight loft is an exact volume (Simpson over the height, where the
-    /// section is quadratic). The Boundary Surface is the plain Coons patch of its four curves.
-    /// Along all of them y runs evenly from -30 to -12 with u and z from 34 to 40 with v (the bent
-    /// end's heights 34, 36, 38, 40 are even too), so the wedge up to x = 9 is 18 * 6 = 108 times
-    /// the mean of 9 - x = (1 - v) g(u) + (1 - u) h(v) - 6.75 (1 - u)(1 - v), g and h being 9 - x on
-    /// the pocket's edge and on the open end: 108 (mean g / 2 + mean h / 2 - 6.75 / 4). A cubic's
-    /// mean is that of its four points: g 11.25 / 4 (P1), 14.25 / 4 (P2), 13.5 / 4 (P3) and
-    /// 15.75 / 4 (P4), h 13.5 / 4 for the straight end and 15.5 / 4 for the bent one. With the
-    /// straight end that is the loft's volume.
+    /// section is quadratic). The Boundary Surface is the plain Coons patch of its four curves,
+    /// each run evenly by its length (scx #2841), as solidcore runs them. Its wedge up to x = 9 is
+    /// the integral of 9 - x over y and z, (9 - x)(y_u z_v - y_v z_u) over u and v, worked out apart
+    /// from the kernel (Gauss, 60 by 60 points, each curve's length by 20,000 steps). For P3 the pocket's edge
+    /// is the same from both ends, and the wedge is the loft's.
     ///
-    /// Test change: the volumes were those of the pin's fitted surface, with 1 % allowed. They are
-    /// the plain Coons patch's, worked out above, within 0.01 mm³.
+    /// Test change: the volumes were those of the pin's fitted surface, with 1 % allowed for two of
+    /// them. They are the plain Coons patch's, worked out as above, within 0.01 mm³; the pin's three
+    /// volumes for the bent end, 174.6971, 215.1593 and 235.9701, are within that of them too.
     #[test]
     fn a_boundary_surface_over_a_pocket_s_edge_splits_the_plate() {
-        let exact = [151.875, 192.375, 182.25, 212.625];
         let cases: [(usize, bool, bool, f64, f64); 6] = [
-            (0, false, true, exact[0], 0.01),
-            (0, false, false, exact[0], 0.01),
-            (0, true, false, 178.875, 0.01),
-            (1, true, false, 219.375, 0.01),
-            (2, false, false, exact[2], 0.01),
-            (3, true, false, 239.625, 0.01),
+            (0, false, true, 151.875, 0.01),
+            (0, false, false, 152.893561, 0.01),
+            (0, true, false, 174.697240, 0.01),
+            (1, true, false, 215.159354, 0.01),
+            (2, false, false, 182.25, 0.01),
+            (3, true, false, 235.969828, 0.01),
         ];
         for (pocket, bent, loft, wedge, within) in cases {
             let (plate, skin) = skin_over_a_pocket(POCKETS[pocket], bent, loft, 0.0);
@@ -3511,7 +3532,7 @@ mod tests {
         let (plate, skin) = skin_over_a_pocket(POCKETS[0], false, false, 0.0);
         if let Ok(parts) = split_body_by_faces(&plate, &skin, 0, &[0]) {
             let least = parts.iter().map(|p| measure(p).unwrap().volume).fold(f64::INFINITY, f64::min);
-            assert!(parts.len() == 2 && (least - exact[0]).abs() < 0.01, "{} parts, {least}", parts.len());
+            assert!(parts.len() == 2 && (least - 152.893561).abs() < 0.01, "{} parts, {least}", parts.len());
         }
     }
 

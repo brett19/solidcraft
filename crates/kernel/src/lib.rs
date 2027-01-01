@@ -98,6 +98,8 @@ pub use scx_forms::curves as form_curves;
 mod edge_of_three_tests;
 mod flat_region;
 mod flat_subdivide;
+#[cfg(test)]
+mod flush_solids_tests;
 pub mod form_queries;
 mod freeform;
 pub mod fuzz;
@@ -155,7 +157,6 @@ mod loft_centerline;
 #[cfg(test)]
 mod loft_centerline_tests;
 mod loft_rails;
-mod loft_rails_pass;
 #[cfg(test)]
 mod loft_rails_tests;
 #[cfg(test)]
@@ -171,6 +172,8 @@ mod meshbody;
 pub mod midsurface_ops;
 #[cfg(test)]
 mod modify_history_tests;
+#[cfg(test)]
+mod moved_faces_tests;
 pub mod native;
 pub mod nets;
 pub mod numbered;
@@ -323,7 +326,6 @@ pub use blend::ChamferSide;
 pub use blend::FilletTurn;
 pub use blend::FitSearch;
 pub use blend::MAX_BLEND_EDGES;
-pub use blend::NO_ROOM_REASONS;
 pub use blend::SETBACK_AT_LEAST;
 pub use blend::blend_edge_groups;
 pub use blend::blend_edge_middles;
@@ -365,6 +367,7 @@ pub use blend::tangent_chains;
 pub use blend::with_fit_note;
 pub use blend::without_fit_note;
 pub use blend::{EdgeBeside, EdgeSought};
+pub use blend::{NO_ROOM_REASONS, WALL_BESIDE_EDGE};
 pub use blend_corner::fillet_radii;
 pub use blend_variable::RadiusSpline;
 pub use blend_variable::Taper;
@@ -599,7 +602,7 @@ pub use loft_centerline::loft_rail_runs_through_middles;
 pub use loft_centerline::loft_sheet_along_centerline;
 pub use loft_rails::loft_rails_meet;
 pub use loft_shape::{
-    LoftAngleRule, LoftArrowsGiven, LoftEndFrame, LoftLeave, LoftPoint, LoftShape, LoftShown, loft_arrow_angle, loft_end_arrows,
+    LoftAngleRule, LoftArrowsGiven, LoftEndFrame, LoftLeave, LoftPoint, LoftShape, LoftShown, LoftSkinRules, loft_arrow_angle, loft_end_arrows,
     loft_outline_lengths, loft_outline_place, loft_paired_points, loft_rail_chord, loft_section_point, profile_curve_fraction, profile_curve_point,
     space_loft_rail_chord,
 };
@@ -992,6 +995,7 @@ pub fn kernel_case<T, E: std::fmt::Display>(
     let _ = (command, commit, run);
     Err(scx::gaps::unported(scx::gaps::Gap::Helper, "a kernel case: the operation traced into a scx rig entry").to_string())
 }
+pub use scx::bends::InputCorners;
 /// How the rounds made while the scope is held end on a curved face that stops at the wall under
 /// them, as scx's `BlendOptions` takes it (scx PF6136, behaviour decision 182).
 pub use scx::ops::blend::ends::{EndRulesScope, end_rules_not_used, end_rules_scope, offered_ends};
@@ -1382,19 +1386,21 @@ pub use tspline::tspline_sheet;
 pub use validation::CheckFailure;
 pub use validation::FailedTest;
 pub use validation::KeptCheck;
+pub use validation::KeptFound;
 pub use validation::NotedFolds;
 pub use validation::Recorded;
 pub use validation::Validation;
 pub use validation::check_kept;
+pub use validation::check_kept_decided;
 pub use validation::check_kept_since;
 pub use validation::detach_kept;
 pub use validation::detach_kept_since;
 pub use validation::failing_check;
+pub use validation::fault_found;
 pub use validation::is_result_only_check_refusal;
 pub use validation::kept_check_intact;
 pub use validation::largest_gap;
 pub use validation::not_recordable;
-pub use validation::note_export_provenance;
 pub use validation::noted_folds;
 pub use validation::signed_degrees;
 pub use validation::take_check_warnings;
@@ -1410,6 +1416,7 @@ pub use validation::{Checked, NotChecked};
 pub use validation::{EndedWhat, FeatureNote, with_feature_notes};
 pub use validation::{FeatureNotes, noted, renote};
 pub use validation::{FullCheckReport, full_check_findings, full_check_report, with_full_check};
+pub use validation::{note_export_provenance, note_undecided};
 pub use validity::Validity;
 pub use validity::validity;
 pub use validity::{Crossing, crossing};

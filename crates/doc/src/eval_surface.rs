@@ -1466,14 +1466,15 @@ pub(super) fn eval(
             rails_leaning,
             measured_spacing,
             angle_along_end,
+            angle_by_normals,
             omit_construction,
             measured_ends,
+            skin_rules,
             steady_halves,
         } => {
             // How its sections are spaced (#33625): a loft saved before keeps the spacing it had.
-            // Whether the loft asks for the spacing of before #33625. It has no effect on scx, which has
-            // the newer spacing only and by ruling gets no second one (behaviour decision 115): an old
-            // loft built again takes the new shape, and only its saved body keeps the old one.
+            // Closed flat sections with free ends are built by `skin_rules`, which says it to scx; the other
+            // surface lofts are spaced as every one since (behaviour decision 115).
             let homogeneous_spacing = !*measured_spacing;
             use kernel::Continuity::{G0, G1};
             let keep_between = loft_keep_between(*keep_between, sections.len())?;
@@ -1733,8 +1734,14 @@ pub(super) fn eval(
                     sketches.iter().zip(&secs).map(|(ss, (_, chain))| super::loft_shape::ShapeSection { ss, segs: chain.as_slice() }).collect();
                 let shape = kernel::LoftShape {
                     homogeneous_spacing,
+                    skin_rules: *skin_rules,
                     steady_halves: *steady_halves,
-                    ..super::loft_shape::kernel_shape(connectors, leave, *angle_along_end, &shaped)?
+                    ..super::loft_shape::kernel_shape(
+                        connectors,
+                        leave,
+                        super::loft_shape::angle_rule(*angle_along_end, *angle_by_normals, leave),
+                        &shaped,
+                    )?
                 };
                 // The pieces of one drawn curve are one curve for the loft (#17014); with `faced`
                 // off, each wall along its skinned surface's normal, as designs saved before it.

@@ -694,6 +694,11 @@ fn different_piece_counts_and_arc_weights_with_three_rails() {
 ///
 /// Test change (r45): the refusal says how far off (#36713), here too. The rail ends at (0, 8) and the
 /// nearest outline is the side from (0, 12) to (-12, 0), 4 / sqrt(2) = 2.828 mm away.
+///
+/// Test change (scx 0.11.0): 1,500 units of work for 1,000. A new loft first asks whether its rails run
+/// on the walls it has without them (behaviour decision 309), so scx matches the sections twice and
+/// meets them with the rails three times before it refuses: 1,062 units. A loft of this kind along
+/// three rails that is built takes 1,668, so the limit still tells the two apart.
 #[test]
 fn an_internal_divider_rail_is_refused_before_covering_within_budget() {
     let mut s = Session::default();
@@ -713,7 +718,7 @@ fn an_internal_divider_rail_is_refused_before_covering_within_budget() {
     run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 24]], "ids": ["inside"]}));
     run(&mut s, "sketch.finish", json!({}));
     // A deterministic poll budget, independent of machine load and build profile.
-    let (answer, spent) = solidcraft_kernel::within_polls(1_000, || {
+    let (answer, spent) = solidcraft_kernel::within_polls(1_500, || {
         s.execute("solid.loft", &json!({
         "sections": [{"sketch": "Foot"}, {"sketch": "Head"}], "operation": "new",
         "rails": [{"sketch": "Paths", "curves": ["right"]}, {"sketch": "Paths", "curves": [left]}, {"sketch": "InnerPath", "curves": ["inside"]}]
@@ -1238,6 +1243,32 @@ fn lofts_saved_by_0_69_0_with_a_section_between_a_rail_s_samples_keep_their_shap
             assert!((made - saved).abs() < 1e-8 * saved, "{file}, {what}: {made}, saved {saved}");
         }
     }
+}
+
+/// A surface loft along rails through sections of two lines each, which meet at an angle: its one
+/// face has a crease and its rims a kink exactly where the sections have their corner. That is what
+/// was drawn, so the check after the feature says nothing of it (behaviour decision 311).
+#[test]
+fn a_corner_the_sections_have_is_no_fault_of_the_loft() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-rails-taper-0.69.0.sc");
+    let mut s = crate::session();
+    run(&mut s, "doc.open", json!({"path": path}));
+    s.settle_recheck(true);
+    let section = |a: &str, b: &str| json!({"sketch": "Secs", "curves": [a, b]});
+    let rail = |c: &str| json!({"sketch": "Rails", "curves": [c]});
+    let made = run(
+        &mut s,
+        "surface.loft",
+        json!({
+            "sections": [section("w1", "w2"), section("w3", "w4"), section("w5", "w6")],
+            "rails": [rail("w1"), rail("w2"), rail("w3")],
+            "body_name": "Fresh"
+        }),
+    );
+    let state = s.model.state();
+    let found = solidcraft_kernel::full_check_findings(&state.body("Fresh").unwrap().body).unwrap().unwrap_or_default();
+    assert!(found.contains("Crease") && found.contains("Kink"), "the corner is there: {found}");
+    assert!(!made["warning"].as_str().unwrap_or_default().contains("kernel"), "{made}");
 }
 
 /// `loft-rails-taper-0.69.0.sc` was saved by the SolidCraft 0.69.0 release CLI: a surface loft

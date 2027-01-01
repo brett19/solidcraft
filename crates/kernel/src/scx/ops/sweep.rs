@@ -698,13 +698,12 @@ pub(crate) fn loft(
         };
         // Free ends: no angle for the rule to hold.
         let rules = crate::loft_shape::rules_along(crate::loft_shape::rules_of(false, false), fit);
-        let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd).with_rules(rules);
+        let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd, rules);
         let size = crate::loft_shape::sections_size(sections.iter().map(|(p, l)| (p, l.segs.as_slice())));
-        crate::loft_rails_pass::refuse(&made_sections, &how, &rails, fit, crate::loft_shape::rails_together(size))?;
         let made = if rails.is_empty() {
             // The sections carry no joins here: each matched piece skinned at its own
             // parameter, as solidcore's plain skin (`smlib_sweeps::loft`) builds it.
-            with_cx(|cx| scx_make::loft::loft_piecewise(&made_sections, cx))
+            with_cx(|cx| scx_make::loft::loft_piecewise(&made_sections, rules, cx))
                 .map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
         } else {
             crate::loft_shape::along_rails(size, |tolerance, cx| {

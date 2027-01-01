@@ -225,6 +225,18 @@ pub fn seam_flags(b: &Body, _mesh: &Mesh) -> Vec<bool> {
     (0..faces.edge_count()).map(|e| is_seam(&faces, e, &faces.edge_faces(e))).collect()
 }
 
+/// The seams of curved surfaces ([`seam_flags`]) between two faces of `b` of which `one` holds for
+/// at least one, a Split Face line on one or not.
+pub(crate) fn seams_beside(b: &Body, one: impl Fn(usize) -> bool) -> Vec<usize> {
+    let faces = Faces::of(b, surface_tol(b));
+    (0..faces.edge_count())
+        .filter(|&e| {
+            let between = faces.edge_faces(e);
+            matches!(between.as_slice(), &[x, y] if x != y && (one(x) || one(y))) && is_seam(&faces, e, &between)
+        })
+        .collect()
+}
+
 /// Pairs of distinct faces `(x, y)` that meet along a seam of one curved surface and not along an
 /// authored Split Face line ([`Body::split_keep`]): e.g. the two pieces of a split cylinder half
 /// that crosses the cylinder's own periodic seam. Reads exact geometry only.

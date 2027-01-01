@@ -141,6 +141,7 @@ impl Walk for Option<solidcraft_kernel::SharedRecords> {}
 impl Walk for crate::document::Operation {}
 impl Walk for crate::hardware_catalog::HardwareKind {}
 impl Walk for solidcraft_kernel::Continuity {}
+impl Walk for solidcraft_kernel::LoftSkinRules {}
 impl Walk for solidcraft_kernel::DraftCorner {}
 impl Walk for solidcraft_kernel::OffsetCorners {}
 impl Walk for crate::MorphMapMode {}

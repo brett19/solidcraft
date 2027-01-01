@@ -136,6 +136,12 @@ fn readable(limit: f64) -> f64 {
     if down.is_finite() && down > 0.0 { down } else { limit }
 }
 
+/// A size (mm) from which on a blend builds, as it is told: up to the six decimals shown, never down.
+fn readable_up(least: f64) -> f64 {
+    let up = (least * 1e6 * (1.0 - 1e-12)).ceil() / 1e6;
+    if up.is_finite() { up } else { least }
+}
+
 /// Which edge of `brep` is meant, in the words the application reads its place from:
 /// ", at the edge at (x, y, z)", its middle, and that place. Empty where that is not known.
 fn at_edge(brep: Option<&scx_brep::Brep>, edge: scx_brep::EdgeId) -> (String, Placed) {
@@ -184,13 +190,21 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
     let fit = |fits: f64| (!scale).then_some(fits);
     let too_large = |why: String, largest: Option<f64>| Refusal::TooLarge { why, largest };
     match e {
-        InsertError::TooLarge { edge, fits, .. } => {
+        InsertError::TooLarge { edge, fits, site } => {
             // scx names 0 where it knows no size that builds: then none is offered.
             let builds = (*fits > 0.0).then_some(*fits);
             let note = match builds {
                 Some(size) if scale => format!("; {} on the larger side", crate::blend::built_fit_note("size", size)),
                 Some(size) => format!("; {}", crate::blend::built_fit_note(word, readable(size))),
                 None => String::new(),
+            };
+            // A ball stuck in a rounded corner: from the corner's own radius up it builds again.
+            let again = site.and_then(|s| s.from).filter(|from| !scale && *from > 0.0);
+            let note = match again {
+                Some(from) => {
+                    format!("{note}; at {} mm, as large as the rounded corner beside it, it builds too", crate::blend::trimmed_mm(readable_up(from)))
+                }
+                None => note,
             };
             let (at, _) = at_edge(brep, *edge);
             too_large(format!("the {what} is larger than the faces beside its edges allow{at}{note}"), builds)
@@ -282,6 +296,32 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             at.z,
             e.name()
         )),
+        // By less than the coordinates tell: two blends side by side, or one across the flat (scx PF13149).
+        InsertError::FlatTouch { edges, .. } => {
+            let [(a, _), (b, _)] = edges.map(|edge| at_edge(brep, edge));
+            Refusal::Refused(format!(
+                "the {what}s of two edges just touch on the narrow flat face between them, too closely to tell whether they are two or one{a}{b}; make the {word} a little smaller or larger ({})",
+                e.name()
+            ))
+        }
+        // Past a wall or post that stands beside the edge, where scx knows no size that stays clear of it:
+        // one that widens upwards, mostly (scx #3967). Where it knows one, the refusal is `TooLarge`.
+        InsertError::IntoMaterial { edge, .. } => {
+            let (at, _) = at_edge(brep, *edge);
+            Refusal::Refused(format!(
+                "the {what} {}, and can't end there{at}; try a smaller {word}, or make the {what} before that wall or post is joined ({})",
+                crate::blend::WALL_BESIDE_EDGE,
+                e.name()
+            ))
+        }
+        // Where the blend ends, more is in the way than the one face: another blend, a notch, a post or a web.
+        InsertError::EndFaceCrossed { edge, .. } => {
+            let (at, _) = at_edge(brep, *edge);
+            Refusal::Refused(format!(
+                "the {what} ends on a face where something else is in the way, such as another round or chamfer, a second notch or the foot of a post, and can't be built there{at}; try a smaller {word}, or make the {what} before the other feature ({})",
+                e.name()
+            ))
+        }
         // What a chamfer leaves of the part would hold together at points alone.
         InsertError::RimPinch { at, .. } => Refusal::Refused(format!(
             "the {what} is too large here: {shown}, or what it leaves would hold together only at points, as at ({:.3}, {:.3}, {:.3}); use a smaller {word} ({})",
@@ -639,12 +679,16 @@ mod tests {
     fn rounds_that_use_up_an_edge_or_touch_are_refused_in_plain_words() {
         let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
         let vertex = cube.scx().unwrap().vertices().next().unwrap().id();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
         let edge = an_edge();
         let at = scx_num::vector3d::Point3::new(1.0, 2.0, 3.5);
         for (what, e, says) in [
             ("fillet", InsertError::EdgeUsedUp { edge, cause: scx_blend::CreaseError::NoRound }, "leave that edge out"),
             ("fillet", InsertError::TouchLine { vertex, at }, "(1.000, 2.000, 3.500)"),
             ("chamfer", InsertError::RimPinch { edge, at }, "(1.000, 2.000, 3.500)"),
+            ("fillet", InsertError::FlatTouch { face, edges: [edge, edge] }, "just touch on the narrow flat face"),
+            ("fillet", InsertError::EndFaceCrossed { edge, wall: face }, "make the fillet before the other feature"),
+            ("chamfer", InsertError::IntoMaterial { edge, across: edge, face }, "make the chamfer before that wall or post is joined"),
         ] {
             let Refusal::Refused(words) = sort(what, false, &e) else { panic!("{:?}", sort(what, false, &e)) };
             assert!(words.contains(says) && words.contains(e.name()), "{words}");
@@ -656,9 +700,10 @@ mod tests {
 
     /// scx's refusals that stand for one of main's reasons of too little room give that reason, by their
     /// type; a blend scx only calls too large gives none, and neither does one whose rail leaves its face.
+    /// A blend that runs into a wall or post beside its edge says that instead (decision 312).
     #[test]
     fn a_blend_that_takes_too_much_of_the_part_says_so_by_its_type() {
-        use crate::blend::{AS_WIDE_AS_A_FACE, CUTS_THE_PART, INTO_MATERIAL, NO_ROOM_REASONS};
+        use crate::blend::{AS_WIDE_AS_A_FACE, CUTS_THE_PART, INTO_MATERIAL, NO_ROOM_REASONS, WALL_BESIDE_EDGE};
         let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
         let face = cube.scx().unwrap().faces().next().unwrap().id();
         let (edge, at) = (an_edge(), Point3::new(1.0, 2.0, 3.5));
@@ -669,7 +714,7 @@ mod tests {
         let cone = InsertError::RimCone { edge, cause: scx_blend::RimConeError::RunsIntoMaterial { at } };
         for (e, reason) in [
             (InsertError::RimPinch { edge, at }, CUTS_THE_PART),
-            (InsertError::IntoMaterial { edge, across: edge, face }, INTO_MATERIAL),
+            (InsertError::IntoMaterial { edge, across: edge, face }, WALL_BESIDE_EDGE),
             (cone, INTO_MATERIAL),
             (traced(TraceError::OffsetCollapses { edge, face, fits: 0.0 }), AS_WIDE_AS_A_FACE),
             (traced(TraceError::OffsetCollapses { edge, face, fits: 2.0 }), AS_WIDE_AS_A_FACE),
@@ -733,6 +778,22 @@ mod tests {
             assert!(why.ends_with(&format!("it builds at a radius of {told} mm")), "{limit}: {why}");
             assert_eq!(largest, Some(limit));
         }
+    }
+
+    /// A round whose ball is stuck beside a rounded corner is told both sizes that build: the smaller one,
+    /// which stays the one offered, and the corner's own radius.
+    #[test]
+    fn a_round_stuck_beside_a_rounded_corner_is_told_both_sizes() {
+        let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(2.0, 2.0, 2.0)).unwrap();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
+        let too_large =
+            |fits: f64| InsertError::TooLarge { edge: an_edge(), fits, site: Some(scx_blend::FitSite { face, at: None, from: Some(3.0) }) };
+        let Refusal::TooLarge { why, largest } = sort("fillet", false, &too_large(45.8125 / 19.0)) else { panic!() };
+        assert!(why.ends_with("it builds at a radius of 2.411184 mm; at 3 mm, as large as the rounded corner beside it, it builds too"), "{why}");
+        assert_eq!((largest, crate::named_fit(&why)), (Some(45.8125 / 19.0), Some(2.411184)), "{why}");
+        let Refusal::TooLarge { why, largest } = sort("fillet", false, &too_large(0.0)) else { panic!() };
+        assert!(why.ends_with("; at 3 mm, as large as the rounded corner beside it, it builds too"), "{why}");
+        assert_eq!((largest, crate::named_fit(&why)), (None, None), "{why}");
     }
 
     /// scx's plan row is kept out of the words a timeline shows for a failed blend (the feature's

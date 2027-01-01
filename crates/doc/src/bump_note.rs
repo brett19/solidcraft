@@ -20,7 +20,8 @@ const FLAT: f64 = 1e-6;
 /// its cavity, a face moved in past what is behind it. Main leaves the note out for the same ones, and also
 /// for a round or chamfer that takes a face or its corners whole: scx's refusal of that says only that the
 /// blend is too large, as for one a bump is the cause of, so there the note stands.
-const TOO_LARGE_FOR_THE_BODY: [&[&str]; 2] = [&kernel::NO_ROOM_REASONS, &[kernel::NO_ROOM_INSIDE, kernel::INNER_SIDE_CLOSES]];
+const TOO_LARGE_FOR_THE_BODY: [&[&str]; 2] =
+    [&kernel::NO_ROOM_REASONS, &[kernel::WALL_BESIDE_EDGE, kernel::NO_ROOM_INSIDE, kernel::INNER_SIDE_CLOSES]];
 
 /// `error`, the refusal of `f` on the bodies of `st`, with the note where a face it works on is
 /// flat but for a narrow bump. Work that was stopped, a refusal of a size too large for the body,

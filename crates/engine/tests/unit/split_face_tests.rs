@@ -424,6 +424,112 @@ fn split_pieces_count_and_move_apart() {
     assert!((v - 25200.0).abs() < 1e-6 * 25200.0, "{v}");
 }
 
+/// Body B: a round part whose side is split into halves by the plane through the origin square to
+/// `normal`, picked at `at` before the split.
+fn halved(make: &[(&str, Value)], at: [f64; 3], normal: [f64; 3]) -> Session {
+    let mut s = crate::session();
+    for (id, params) in make {
+        run(&mut s, id, params.clone());
+    }
+    run(&mut s, "solid.split_face", json!({"body": "B", "faces": [at], "plane": {"origin": [0, 0, 0], "normal": normal}}));
+    s
+}
+
+/// A circle of radius 10 extruded 20 high, its seam in the plane y = 0.
+fn round_bar() -> Vec<(&'static str, Value)> {
+    vec![
+        ("sketch.create", json!({"plane": "XY", "name": "S"})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "S", "distance": 20, "operation": "new", "body_name": "B"})),
+    ]
+}
+
+/// A split that runs along the seam a round face closes on parts its halves there too: Offset
+/// Face on one half moves that half alone, wherever the seam is (#45901). Half of the face moved
+/// adds half of what the whole face moved adds.
+#[test]
+fn half_a_round_face_split_along_its_seam_moves_alone() {
+    use std::f64::consts::PI;
+    let halfway = |volume: &dyn Fn(f64) -> f64, r: f64, d: f64| (volume(r) + volume(r + d)) / 2.0;
+    let bar = |r: f64| PI * r * r * 20.0;
+    let ball = |r: f64| 4.0 / 3.0 * PI * r * r * r;
+    let ring = |r: f64| 2.0 * PI * PI * 10.0 * r * r;
+    let bore = |r: f64| 60.0 * 60.0 * 20.0 - PI * r * r * 20.0;
+    let a_bar = round_bar();
+    let mut bored = vec![("solid.box", json!({"corner": [-30, -30, 0], "length": 60, "width": 60, "height": 20, "body_name": "B"}))];
+    bored.extend(round_bar());
+    bored.last_mut().unwrap().1 = json!({"sketch": "S", "distance": 20, "operation": "cut", "targets": ["B"]});
+    let a_ball = vec![("solid.sphere", json!({"center": [0, 0, 0], "radius": 10, "body_name": "B"}))];
+    let a_ring = vec![("solid.torus", json!({"center": [0, 0, 0], "major": 10, "minor": 3, "body_name": "B"}))];
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let side = [0.0, -10.0, 5.0];
+    // A bore's radius shrinks as its wall moves out of the material.
+    let cases: [(&str, &[(&str, Value)], [f64; 3], [f64; 3], [f64; 3], f64); 9] = [
+        ("bar, y < 0", &a_bar, side, y, [0.0, -10.0, 10.0], halfway(&bar, 10.0, 0.5)),
+        ("bar, y > 0", &a_bar, side, y, [0.0, 10.0, 10.0], halfway(&bar, 10.0, 0.5)),
+        ("bar, x < 0", &a_bar, side, x, [-10.0, 0.0, 10.0], halfway(&bar, 10.0, 0.5)),
+        ("bore, y < 0", &bored, side, y, [0.0, -10.0, 10.0], halfway(&bore, 10.0, -0.5)),
+        ("ball, y < 0", &a_ball, [0.0, -10.0, 0.0], y, [0.0, -10.0, 0.0], halfway(&ball, 10.0, 0.5)),
+        ("ball, z > 0", &a_ball, [0.0, 0.0, 10.0], z, [0.0, 0.0, 10.0], halfway(&ball, 10.0, 0.5)),
+        ("ring, z > 0", &a_ring, [0.0, -10.0, 3.0], z, [0.0, -10.0, 3.0], halfway(&ring, 3.0, 0.5)),
+        ("ring, z < 0", &a_ring, [0.0, -10.0, 3.0], z, [0.0, -10.0, -3.0], halfway(&ring, 3.0, 0.5)),
+        ("ring, y < 0", &a_ring, [0.0, -10.0, 3.0], y, [0.0, -10.0, 3.0], halfway(&ring, 3.0, 0.5)),
+    ];
+    let mut wrong = Vec::new();
+    for (what, make, at, normal, pick, want) in cases {
+        let mut s = halved(make, at, normal);
+        match s.execute("solid.offset_face", &json!({"body": "B", "faces": [pick], "distance": 0.5})) {
+            Ok(_) => {
+                let (_, v) = faces_volume(&mut s, "B");
+                if (v - want).abs() > 1e-6 * want {
+                    wrong.push(format!("{what}: {v}, not {want}"));
+                }
+            }
+            Err(e) => wrong.push(format!("{what}: {e}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Shell opens the picked half of a round side split along its seam, not the whole side (#45901):
+/// a wall 1 thick stays behind the other half and at both ends.
+#[test]
+fn a_shell_opens_only_the_picked_half_of_a_side_split_along_its_seam() {
+    use std::f64::consts::PI;
+    // The cavity is 18 high: half a disc of radius 10 at the open half, of radius 9 at the other.
+    let want = PI * 100.0 * 20.0 - PI / 2.0 * (100.0 + 81.0) * 18.0;
+    for (normal, pick) in [([0.0, 1.0, 0.0], [0.0, -10.0, 10.0]), ([1.0, 0.0, 0.0], [-10.0, 0.0, 10.0])] {
+        let mut s = halved(&round_bar(), [0.0, -10.0, 5.0], normal);
+        run(&mut s, "solid.shell", json!({"body": "B", "faces": [pick], "thickness": 1, "direction": "inside"}));
+        let (_, v) = faces_volume(&mut s, "B");
+        assert!((v - want).abs() < 1e-6 * want, "split square to {normal:?}: {v}, not {want}");
+    }
+}
+
+/// A ring cut into four pieces through its seam: each moves alone, the two beside the seam too, and
+/// adds a quarter of what the whole ring moved adds (#45901).
+#[test]
+fn a_quarter_of_a_ring_cut_through_its_seam_moves_alone() {
+    let ring = |r: f64| 2.0 * std::f64::consts::PI.powi(2) * 10.0 * r * r;
+    let at = |degrees: f64| [10.0 * f64::to_radians(degrees).cos(), 10.0 * f64::to_radians(degrees).sin(), 3.0];
+    let a_ring = [("solid.torus", json!({"center": [0, 0, 0], "major": 10, "minor": 3, "body_name": "B"}))];
+    for by in [0.5, -0.5] {
+        let want = (3.0 * ring(3.0) + ring(3.0 + by)) / 4.0;
+        for quarter in [45.0, 135.0, 225.0, 315.0] {
+            let mut s = halved(&a_ring, at(10.0), [0.0, 1.0, 0.0]);
+            run(
+                &mut s,
+                "solid.split_face",
+                json!({"body": "B", "faces": [at(45.0), at(225.0)], "plane": {"origin": [0, 0, 0], "normal": [1, 0, 0]}}),
+            );
+            run(&mut s, "solid.offset_face", json!({"body": "B", "faces": [at(quarter)], "distance": by}));
+            let (_, v) = faces_volume(&mut s, "B");
+            assert!((v - want).abs() < 1e-6 * want, "the quarter at {quarter} degrees by {by}: {v}, not {want}");
+        }
+    }
+}
+
 /// The face of body `b` at `p`, its index and its name.
 fn face_at(s: &Session, b: &str, p: [f64; 3]) -> (usize, String) {
     let st = s.model.state();

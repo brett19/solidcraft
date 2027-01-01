@@ -155,6 +155,9 @@ pub enum LoftAngleRule {
     /// At the section's control points only, the walls drifting off the angle between them without
     /// a word: lofts saved before that rule, which keep the shape they were made with.
     ControlPoints,
+    /// At the control points too, those off a weighted curve turned by the control vector of its
+    /// normal: solidcore's rule since 0.72.0, for a loft with an end angle that it saved.
+    ControlNormals,
 }
 
 impl LoftAngleRule {
@@ -163,15 +166,72 @@ impl LoftAngleRule {
         match self {
             Self::AlongEnd => LeaveRule::AlongEnd,
             Self::ControlPoints => LeaveRule::ControlPoints,
+            Self::ControlNormals => LeaveRule::ControlNormals,
         }
     }
 }
 
-/// An scx loft whose end angles are held by `rule`, free at both ends. Every loft of this crate
-/// starts here: scx's own `new` holds them along the end without asking, so a call that forgot a
-/// saved loft's rule would change its shape in silence (the test `every_loft_names_its_angle_rule`).
-pub(crate) fn loft_by(rule: LoftAngleRule) -> scx_make::loft::Loft {
-    scx_make::loft::Loft::new().with_leave_rule(rule.ops())
+/// The rules a loft's walls are curved by, each stored with the loft by itself. None set, the
+/// default, is a loft made by a build on scx before there was a choice: a loft keeps the way it was
+/// made, and only its caller can say that it is a new one ([`Self::NEW`]). scx's own page
+/// `docs/17-loft-decisions.md` has the cases behind each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LoftSkinRules {
+    /// Three or more curved sections are spaced by the distances between points on their curves, as
+    /// solidcore spaces them since #33625. Never together with [`Self::weighted_spacing`]: scx
+    /// refuses the two (`loft_two_spacings`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub curve_spacing: bool,
+    /// Spaced by the distances between their weighted control points, as solidcore did before #33625.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weighted_spacing: bool,
+    /// A free end whose wall would else dip behind it leaves by a cubic, as on solidcore, also
+    /// through three sections given curve by curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cubic_ends: bool,
+    /// A side drawn in several lines, or a circle in arcs, is read as the one curve it lies on. No
+    /// kernel made a loft so before, solidcore neither: only a new loft has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_curves: bool,
+    /// Two rails or more that lie on the walls the loft has without them leave it as it is, also where
+    /// they go round it. Without the rule such rails can pull it off those walls. Only a new loft has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_walls: bool,
+}
+
+impl LoftSkinRules {
+    /// A loft made for the first time.
+    pub const NEW: Self = Self { curve_spacing: true, weighted_spacing: false, cubic_ends: true, whole_curves: true, own_walls: true };
+
+    /// A loft solidcore made: `measured` as its mark `measured_spacing` says.
+    #[must_use]
+    pub const fn of_solidcore(measured: bool) -> Self {
+        Self { curve_spacing: measured, weighted_spacing: !measured, cubic_ends: true, whole_curves: false, own_walls: false }
+    }
+
+    /// Whether none is set, so that nothing is stored.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// As scx takes them.
+    pub(crate) const fn ops(self) -> scx_make::loft::LoftRules {
+        scx_make::loft::LoftRules::as_saved()
+            .with_curve_spacing(self.curve_spacing)
+            .with_weighted_spacing(self.weighted_spacing)
+            .with_cubic_ends(self.cubic_ends)
+            .with_whole_curves(self.whole_curves)
+            .with_own_walls(self.own_walls)
+    }
+}
+
+/// An scx loft whose end angles are held by `rule` and whose walls are curved by `rules`, free at
+/// both ends. Every loft of this crate starts here: scx's own `new` holds the angles along the end
+/// without asking, so a call that forgot a saved loft's rule would change its shape in silence (the
+/// test `every_loft_names_its_angle_rule`).
+pub(crate) fn loft_by(rule: LoftAngleRule, rules: LoftRules) -> scx_make::loft::Loft {
+    scx_make::loft::Loft::new(rules).with_leave_rule(rule.ops())
 }
 
 /// The older ways to build a loft that `fit` asks for, over `rules`: the lofts saved before #36339
@@ -183,7 +243,7 @@ pub(crate) const fn rules_along(rules: LoftRules, fit: crate::RailFit) -> LoftRu
 /// The rules of a loft that takes no [`LoftShape`]: its sections' spacing of before #33625, and the
 /// cut of the last of two equal halves (#38790).
 pub(crate) const fn rules_of(homogeneous_spacing: bool, steady_halves: bool) -> LoftRules {
-    LoftRules::new().with_weighted_spacing(homogeneous_spacing).with_steady_halves(steady_halves)
+    LoftRules::as_saved().with_weighted_spacing(homogeneous_spacing).with_steady_halves(steady_halves)
 }
 
 /// Whether the curves `segs` all run on one circle, within the zone.
@@ -232,6 +292,8 @@ pub struct LoftShape {
     pub leave: [LoftLeave; 2],
     /// Where along each end the angle of its `leave` is held.
     pub angle_rule: LoftAngleRule,
+    /// How its walls curve between its sections.
+    pub skin_rules: LoftSkinRules,
     pub continuity: [crate::Continuity; 2],
     /// The draft (radians) each end above `g0` leaves along: 0 square to the section's plane,
     /// otherwise along the section's extrusion drafted by it, outward from its inside when
@@ -260,6 +322,7 @@ impl Default for LoftShape {
             connectors: Vec::new(),
             leave: [LoftLeave::default(); 2],
             angle_rule: LoftAngleRule::default(),
+            skin_rules: LoftSkinRules::default(),
             continuity: [crate::Continuity::G0; 2],
             draft: [0.0; 2],
             homogeneous_spacing: false,
@@ -277,10 +340,12 @@ impl LoftShape {
         self.connectors.is_empty() && self.leaves_default() && self.free_ends() && !self.homogeneous_spacing
     }
 
-    /// The older ways to build it that a saved loft asks for, as scx takes them. Its ends above
+    /// The ways to build it that it was saved with ([`Self::skin_rules`] and the older ones), as scx takes them. Its ends above
     /// `g0` take [`Self::rules_through`].
     pub(crate) const fn rules(&self) -> LoftRules {
-        rules_of(self.homogeneous_spacing, self.steady_halves).with_own_end_speeds(self.control_point_ends)
+        // `curve_spacing` is stored only with a loft that was made by it, and scx refuses the two together.
+        let weighted = self.skin_rules.weighted_spacing || (self.homogeneous_spacing && !self.skin_rules.curve_spacing);
+        self.skin_rules.ops().with_weighted_spacing(weighted).with_steady_halves(self.steady_halves).with_own_end_speeds(self.control_point_ends)
     }
 
     /// [`Self::rules`] of the loft through `sections`, in the order given, whose ends above `g0`
@@ -533,12 +598,15 @@ pub(crate) fn rail_refusal(e: &scx_make::MakeError, count: usize, reversed: bool
 /// them, matched `reversed`), connectors and rails by their place in the lists, from 1.
 pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelError {
     let section = |s: usize| if reversed { count.saturating_sub(s) } else { s + 1 };
+    let between = |span: usize| {
+        let (a, b) = (section(span), section(span + 1));
+        format!("between sections {} and {}", a.min(b), a.max(b))
+    };
     let message = match *r {
         // Refused with its place (scx PF11666): the rail sizes the loft by how far it is from the middle.
         LoftRefusal::RailMeetsMiddle { span, place } => {
             let between = if span + 1 < count {
-                let (a, b) = (section(span), section(span + 1));
-                format!("between sections {} and {}", a.min(b), a.max(b))
+                between(span)
             } else {
                 format!("after section {}", section(span))
             };
@@ -606,6 +674,23 @@ pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelEr
         LoftRefusal::RailsCross { first, second, section: s } => {
             format!("guide rails {} and {} come round section {} in another order than round the first section", first + 1, second + 1, section(s))
         }
+        LoftRefusal::TurnUndecided { span } => format!(
+            "the guide rails don't tell which way round the loft turns {}: add a guide rail, or a section between them",
+            between(span)
+        ),
+        // Two rails that ask the same place of the loft for two points (scx PF12938).
+        LoftRefusal::RailsMeetApart { span, rails: [first, second], .. } => format!(
+            "guide rails {} and {} pass each other {}, and no section there can lie on both: move one of them, or add a section where they pass",
+            first + 1,
+            second + 1,
+            between(span)
+        ),
+        LoftRefusal::CrossingUnsized { span, rails: [first, second], .. } => format!(
+            "guide rails {} and {} cross {}, and don't tell how large the loft is there: move one of them, or add a section where they cross",
+            first + 1,
+            second + 1,
+            between(span)
+        ),
         LoftRefusal::ConnectorAtEnd { connector, section: s } => {
             format!("loft connector {} lies at the end of an open section {}: move the connector", connector + 1, section(s))
         }
@@ -630,7 +715,6 @@ pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelEr
         LoftRefusal::WallsCross { .. } => {
             "the loft walls cross between its sections: turn or move a section, or add a guide rail or a connector".into()
         }
-        LoftRefusal::RailsMeetApart { span, .. } => return crate::loft_rails_pass::passing(section(span).min(section(span + 1))),
         // scx PF4923: the rails bring the loft's sides together.
         LoftRefusal::WidthLost { span, .. } => {
             let (a, b) = (section(span), section(span + 1));
@@ -861,12 +945,6 @@ pub(crate) fn along_rails<T: AlongRails>(
     }
 }
 
-/// How near (mm) two guide rails of a loft of `size` are at one point: [`rail_reach`]'s share of
-/// it, and main's least.
-pub(crate) fn rails_together(size: f64) -> f64 {
-    (size * 1e-4).max(1e-6)
-}
-
 /// How far (mm) a guide rail handed over as points may lie off its curve in a loft of `size`: a
 /// quarter of [`rail_tolerance`], which scx tells a rail's corners by, so that the points' own bends
 /// aren't corners to it (scx row PF11294).
@@ -987,7 +1065,7 @@ pub fn loft_paired_points(
         .collect::<Result<Vec<_>>>()?;
     let rails = rails.iter().map(|r| rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     // The pairing, which no end angle changes.
-    let how = loft_by(shape.angle_rule).with_connectors(connectors);
+    let how = loft_by(shape.angle_rule, shape.rules()).with_connectors(connectors);
     let asked = LoftSectionPoint { segment: point.piece, fraction: point.fraction };
     let paired = crate::scx::with_cx(|cx| scx_make::loft::loft_paired_points(&given, &how, &rails, section, asked, cx))
         .map_err(|e| make_error("loft pairing", e))?;
@@ -1110,6 +1188,31 @@ mod tests {
         // and holds nothing without asking (decision 276), so `loft_by` is the one place left.
         assert_eq!(calls.len(), 1, "only `loft_by` calls these: {calls:#?}");
         assert!(calls.iter().all(|c| c.starts_with("loft_shape.rs: ") && c.contains("rule.ops()")), "{calls:#?}");
+    }
+
+    /// A new loft stores every rule scx has for one but `steady_halves`, which it doesn't take yet: a
+    /// rule scx adds later shows here. A loft without stored rules asks for none.
+    #[test]
+    fn a_new_loft_stores_the_rules_scx_has_for_one() {
+        use scx_make::loft::LoftRules;
+        assert_eq!(LoftSkinRules::NEW.ops(), LoftRules::for_new_loft().with_steady_halves(false));
+        assert_eq!(LoftSkinRules::default().ops(), LoftRules::as_saved());
+    }
+
+    /// Rails that pass or cross between two sections are named as the app numbers them, with the two
+    /// sections, also in a loft built from its last section.
+    #[test]
+    fn rails_that_pass_or_cross_are_named_with_their_sections() {
+        let passing = LoftRefusal::RailsMeetApart { span: 0, at: 0.5, rails: [0, 2] };
+        let crossing = LoftRefusal::CrossingUnsized { span: 0, at: 0.5, rails: [0, 2] };
+        for (reversed, sections) in [(false, "between sections 1 and 2"), (true, "between sections 2 and 3")] {
+            for (r, what) in [(&passing, "pass each other"), (&crossing, "cross")] {
+                let words = refusal(r, 3, reversed).to_string();
+                assert!(words.contains("guide rails 1 and 3") && words.contains(what) && words.contains(sections), "{words}");
+            }
+            let words = refusal(&LoftRefusal::TurnUndecided { span: 0 }, 3, reversed).to_string();
+            assert!(words.contains("which way round") && words.contains(sections), "{words}");
+        }
     }
 
     /// The square of half side 10 with its sides bowed in by `bow`, in z = 0, and a circle of radius

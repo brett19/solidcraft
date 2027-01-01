@@ -1728,7 +1728,7 @@ fn net_spacing(direction: usize, knots: &[f64], degree: usize, domain: [f64; 2])
 }
 
 /// `net` as scx's surface, on clamped knots, once it is one a face is made on ([`sheet_from_net`]).
-fn net_surface(net: &NetInput) -> Result<scx_nurbs_surface::NurbsSurface<3>, NetSheetRefused> {
+pub(crate) fn net_surface(net: &NetInput) -> Result<scx_nurbs_surface::NurbsSurface<3>, NetSheetRefused> {
     let nu = net.points.len();
     let total = net.points.iter().fold(0usize, |n, r| n.saturating_add(r.len()));
     let longest = net.points.iter().map(Vec::len).max().unwrap_or(0);

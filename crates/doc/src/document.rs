@@ -2513,6 +2513,12 @@ pub enum FeatureKind {
         /// loft without an angle its first one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         angle_along_end: bool,
+        /// The angle of an end is held at the section's control points, each off the curve turned by
+        /// the control vector of the normal, as solidcore holds it since 0.72.0: a loft with an end
+        /// angle that it saved keeps its shape by it (`format/pending/loft-angle-by-normals.rs`).
+        /// `angle_along_end` goes before it; a loft made here never has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        angle_by_normals: bool,
         /// An end above g0 between two circles leaves at speeds measured between points on them
         /// (#38055), as in every loft made since, so about one axis the loft is round. Off in a
         /// loft saved before: its speeds are its control points', which crease it at the quarters,
@@ -2520,6 +2526,12 @@ pub enum FeatureKind {
         /// changes: only a loft made anew has it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         measured_ends: bool,
+        /// How its walls curve between its sections (scx `LoftRules`): a loft made anew gets
+        /// solidcore's rules, one solidcore saved gets those it was made by as its design opens, and
+        /// one saved by an earlier build on scx has none (`format/pending/loft-skin-rules.rs`).
+        /// Kept whatever an edit changes.
+        #[serde(default, skip_serializing_if = "solidcraft_kernel::LoftSkinRules::is_none")]
+        skin_rules: solidcraft_kernel::LoftSkinRules,
     },
     /// Sweep profiles along a chain of sketch curves, or along a chain of a body's edges.
     Sweep {
@@ -4704,6 +4716,12 @@ pub enum FeatureKind {
         /// loft without an angle its first one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         angle_along_end: bool,
+        /// The angle of an end is held at the section's control points, each off the curve turned by
+        /// the control vector of the normal, as solidcore holds it since 0.72.0: a loft with an end
+        /// angle that it saved keeps its shape by it (`format/pending/loft-angle-by-normals.rs`).
+        /// `angle_along_end` goes before it; a loft made here never has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        angle_by_normals: bool,
         /// Leave construction curves out of every planar section. A body's edges and a 3D wire
         /// are not construction. New features save it. Designs saved before have none, and still
         /// loft a construction curve that was picked in a section.
@@ -4716,6 +4734,12 @@ pub enum FeatureKind {
         /// changes: only a loft made anew has it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         measured_ends: bool,
+        /// How its walls curve between its sections (scx `LoftRules`): a loft made anew gets
+        /// solidcore's rules, one solidcore saved gets those it was made by as its design opens, and
+        /// one saved by an earlier build on scx has none (`format/pending/loft-skin-rules.rs`).
+        /// Kept whatever an edit changes.
+        #[serde(default, skip_serializing_if = "solidcraft_kernel::LoftSkinRules::is_none")]
+        skin_rules: solidcraft_kernel::LoftSkinRules,
         /// Where an open section has fewer curves than another, its longest is cut in half, and of
         /// two equally long ones always the last (#38790, #39427), as in every surface loft made
         /// since. Off in a loft saved before: the rounding of their lengths says which, as it did

@@ -164,7 +164,7 @@ Each entry says:
 - **Rule:**
   - "Certify geometry" off runs each scx call under `Proofs::Sample`, not `Proofs::Defer`: the refinement-only proofs are deferred, and at scx's named sites a decision is taken on a sample, as the pin took it (research 104, PF3301), recorded `Basis::Decided`. Certified stays `Proofs::Prove`.
   - A face with a Decided record on it, or on one of its edges or vertices, is unchecked like a Sampled or Deferred one (`Body::unchecked_faces`): a check on request, or a save or export with the setting on, proves it (decision 8).
-  - With the setting off, a save writes the model cache as built, still in fast mode, its unchecked faces marked, and runs no full check: the per-feature check already ran on each feature. This amends decision 7 for fast mode only. An export with the setting off still gives the kernel's warning, names the faces it wrote unproved in its reply and marks the file; only whether the app shows that to the user is the app's choice (decision 8).
+  - With the setting off, a save writes the model cache as built, still in fast mode, its unchecked faces marked, and runs no full check: the per-feature check already ran on each feature (true only since decision 311: before it, the features listed there were not checked at all). This amends decision 7 for fast mode only. An export with the setting off still lists the faces it wrote unproved.
 - **Open:** decision 16 (a fast failure is not run again certified) rests on fast mode deciding every branch as Prove does. Under Sample a decision taken on a sample can differ from the proved one, so a refusal in fast mode may not be the certified run's. Until scx's sites sample (PF3301), Sample is Defer and nothing changes; when they do, decision 16 needs revisiting.
 - **Decided:** Brett, 2026-12-12 (via the coordinator); the export's warning, 2026-12-30.
 - **Status:** done on scx-prototype (round 8).
@@ -2344,6 +2344,92 @@ Each entry says:
 - **Decided:** Brett (scx D165); the port coordinator for these two bodies, 2026-12-30.
 - **Tests:** engine `both_edges_of_a_low_step_are_rounded_where_the_rounds_meet`, `low_steps_saved_with_the_foot_s_round_cut_off_are_kept_and_said`; the short check's `low_step_...` parts.
 
+### 299. A new loft through three or more curved sections curves as on solidcore; a saved one keeps the way it was made (scx D213)
+- **Before (the port):** scx spaced the sections by their control points, which lie off an arc. Circles of 20, 12 and 20 mm at heights 0, 16 and 160 were pinched to a neck 0.52 mm wide where 24 is drawn.
+- **Now:** a Loft or Surface Loft made from now on is spaced by points on its sections, and its free ends leave as on solidcore. It is saved with `skin_rules`, each rule named by itself.
+- **Saved lofts:** one saved on solidcore gets the rules solidcore made it by when its design opens: `curve_spacing` with the mark `measured_spacing`, `weighted_spacing` without it, and `cubic_ends` always. One saved by an earlier build on scx gets none and keeps its shape. The kernel the design was last saved with decides, not `measured_spacing`: builds on scx wrote that mark too.
+- **Not yet (scx #4009):** a loft with an angle or strength at an end is still spaced by its control points, a new one and one saved on solidcore alike. Three circles of radius 20, 10 and 20 at 0, 5 and 40, leaving the first with strength 1.2: 19031.916 mm³, solidcore 17998.965. A saved one so says when it opens that the body came out differently.
+- **Edits:** an edit keeps the rules. A loft made again gets the new ones.
+- **Replaces** in decision 115 the part on section spacing (scx had one spacing only then), for closed flat sections with free ends or along rails. Open surface lofts, lofts to a point and along a centerline are as before.
+- **Never both spacings:** scx refuses the two together (`loft_two_spacings`).
+- **Decided:** Brett, 2026-12-31 (D213). The cases behind it are in scx's `docs/17-loft-decisions.md`.
+- **Tests:** format `a_loft_saved_before_the_rules_keeps_those_its_kernel_made_it_by`; engine `a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape`, and `loft_spacing_tests` for the lofts saved by 0.69.0.
+- **Status:** needs the first scx release after 0.10.0. Not built or run yet.
+
+### 306. A loft with an end angle that solidcore 0.72.0 or later saved keeps its shape (APP-280)
+- **The case:** solidcore has turned the control points of an end of arcs by another rule since 0.72.0. A loft it saved with an end angle came out up to 6.9 % smaller here when its steps were rebuilt, and the design said that it came out differently.
+- **Now (scx main 3fccda988d, `LeaveRule::ControlNormals`):** such a loft is rebuilt by solidcore's rule, in the shape it was saved with: 5602.154, 4503.365 and 5705.748 mm³ for two sections, 5513.324 for three.
+- **Which rule a loft has:** a loft made here holds the angle all along the end (decision 159). One without that mark has solidcore's newer rule if solidcore saved its design last, in format 101 or above, and the older rule otherwise. The design saves which it was (`angle_by_normals`), so that saving it here doesn't change it. A loft without an end angle gets no mark: the rules make the same loft there.
+- **Edits:** keep the rule, as in decision 159, until one asks for the angle to be held all along the end.
+- **Not covered:** a design in a format this build doesn't know yet (109 of SolidCraft 0.79.0, until the next merge of SolidCraft's main) is read without the format steps, so its loft gets no mark. It keeps its saved body and says that it came out differently.
+- **Decided:** the port coordinator, 2026-12-31.
+- **Tests:** doc `a_loft_solidcore_saved_with_an_end_angle_is_told_by_its_format`; engine `a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was`, `an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved`.
+- **Status:** not built or run yet.
+
+### 307. A new loft takes a side drawn in several lines as the whole side
+- **The case:** a section's side is drawn as two lines, or a circle in arcs, and the loft has three sections or more.
+- **On solidcore (0.79.0), and before on scx (up to 0.10.0):** the points where the side is cut counted when the sections were spaced, so the same outline gave another body: 1.2 mm³ of 42,954 more on three squares with one side of the first cut in half, 3.8 with all sides cut.
+- **Now (scx main 493fba0be0, scx issue 1497):** a Loft or Surface Loft made from now on gives the body of the whole side, 42954.449 mm³ by hand. Each part still has a face of its own. It is saved with `whole_curves` among its `skin_rules` (decision 299). Where a loft narrows sharply the difference can be much larger, and by scx's note some lofts in parts are refused, as the whole ones are.
+- **Saved lofts:** keep how they were made, those of our test builds and those saved on solidcore alike: none has the rule, and an edit gives them none.
+- **Decided:** scx for new lofts; Brett's D213 for saved ones (the port coordinator, 2026-12-31).
+- **Tests:** engine `a_new_loft_takes_a_side_in_parts_as_whole_and_a_saved_one_as_it_was`; the short check's `loft_sides_in_parts_...` parts.
+- **Status:** not built or run yet.
+
+### 308. A round whose ball is stuck beside a rounded corner is refused, and told both sizes that build
+- **The case (scx issue 4170):** a round on the rim of a hole runs between its wall and a side whose edge is already rounded, and is smaller than that round. Its ball gets stuck before the end face.
+- **Before (scx 0.10.0):** a body the ball can't reach, without a word.
+- **Now (scx main 2eb10ac9e2):** refused. The message names the smaller size that builds, which the dialog offers, and after it the radius of the rounded corner, from which on the two rounds trim each other: "it builds at a radius of 2.411184 mm; at 3 mm, as large as the rounded corner beside it, it builds too". Both are built by scx before they are named. The larger size is told rounded up, the smaller one down.
+- **Saved designs:** one with such a round stops at it when its steps are rebuilt, and keeps its saved body.
+- **Tests:** kernel `a_round_stuck_beside_a_rounded_corner_is_told_both_sizes`; scx's own `round_room` tests for the bodies.
+- **Status:** not built or run yet.
+
+### 309. A new loft whose guide rails lie on its own walls stays as it is without them
+- **The case (scx PF13067, #3786):** two or more guide rails run along the walls the loft has without them, but round it: up a tube by a quarter turn, for example.
+- **Before (scx up to 0.10.0):** each rail guided one point of the sections the short way, which could pull the loft off those walls without a word: a tube of radius 8 came out up to 2.3 mm too narrow half way up.
+- **Now (scx 0.11.0):** a Loft made from now on keeps its walls. It is saved with `own_walls` among its `skin_rules` (decision 299). Where the rails don't tell which way round they go, the loft is refused and says so.
+- **Saved lofts:** keep how they were made; none has the rule, and an edit gives them none.
+- **Decided:** scx for new lofts; Brett's D213 for saved ones.
+- **Tests:** kernel `a_new_loft_stores_the_rules_scx_has_for_one`; the shapes are scx's own tests.
+- **Status:** not built or run yet.
+
+### 310. A face split along its own seam is split there too
+- **The case (tangency-labs/solidcraft#45901):** a face closed on itself (a ring, a whole cylinder's side) is split by a tool that runs along its seam. The seam is an edge already, so the split made none there and kept no split line.
+- **Before, on both kernels:** Offset Face, Press Pull, Shell and Draft on one piece took the piece across the seam with it, without a word. On scx 0.11.0, which moves pieces of a ring, a quarter beside the seam moved two quarters.
+- **Now:** Split Face keeps the seam as a split line where the tool runs along it, and each piece moves alone.
+- **Saved designs:** the split is made again with its line when its steps are rebuilt. A feature that took both halves takes the picked one then, and the design says that it came out differently.
+- **Tests:** engine `half_a_round_face_split_along_its_seam_moves_alone`, `a_quarter_of_a_ring_cut_through_its_seam_moves_alone`, `a_shell_opens_only_the_picked_half_of_a_side_split_along_its_seam`.
+
+### 311. A feature whose steps ask for no check is checked too, and a fault found is said
+- **The case (scx issue 4531):** on scx 0.11.0 a Boundary Surface through a few very uneven curves can run through itself (10 of 2,352 networks tried at scx). It was built without a word, while Check Body finds the fault.
+- **Before:** the check after a feature (decision 7) ran only where a step of the feature left its check to the feature's end. Which did, counted over 1,176 parts and 1,048 saved designs: primitives, Chamfer, Sweep, Coil, Revolve, Hole, Thicken, Offset Faces, Draft, Transform Face and Thread always. Shell ran unchecked in 106 of 114, Loft in 73 of 80, Extrude in 493 of 867, Fillet in 69 of 691. All new surfaces, Split Face, Stitch, Unstitch, Trim, Extend, Patch, Offset Surface, the sheet metal features, Scale, Mesh Convert, Form, Edit and Delete Face, Dome, Perforate and a few Combines, Split Bodies and patterns never were. Nobody decided that; it came with the move to scx, where the check became a step the routes ask for.
+- **Now:** where no step asks, the evaluation itself checks each body the feature made or changed, in one place (`faults_found` in `crates/doc/src/eval.rs`), at the same scope as every other feature (`Scope::Feature`; a changed body against the one before, decision 22).
+  - A fault found is a warning on the feature and the body is kept: "The kernel's check finds that a face of Net runs through itself, so later features may fail on it", or "The kernel's check finds a fault in Net, so later features may fail on it: ...". Refusing would stop features that build today.
+  - What the input has already is not said, as the body is what was asked (scx's answer, 2027-01-01). Where the input has none of it, or nothing tells, it is said. Everything else is always said. In detail:
+    - a kink in an edge (`ShapeTest::Kink`) or a crease across a face (`Flaw::Crease`), where a sketch curve has a corner in it, two sketch curves meet at an angle, or a body's edge has a kink, at the same place (within 1e-4 mm; for an extrusion, anywhere along its direction);
+    - a bend tighter than the check's tolerance (`ShapeTest::Radius`), where the sketch's own curve bends that tightly at the same place;
+    - a face without a normal at a corner (`Flaw::FlatCorner`), where a body before the feature has such a corner at the same place, or where one drawn curve leaves its end straight towards the end of another, as the two arcs of an oloid do;
+    - two corners on each other (`VerticesWithinCoincidence`), where they belong to two shells of a body without material: two whole sheets offset onto each other.
+  - A flat corner that a body had before the feature refuses nothing either, also in the check that a feature's own steps ask for. An oloid's wall can be split again, as on solidcore (996.561 and 1748.501 mm²); before, the split was refused for a corner the loft had already.
+  - Where the check finds nothing wrong but can't decide everything, the feature says so once, with its bodies: "The kernel couldn't check everything on Body1, so a fault there may go unnoticed". It never says that the body is wrong. This holds for every feature, also for those whose steps ask for the check, whose check runs beside the features after it. Before, it went to the log only. A vertex that is not manifold alone stays without a word (decision 12).
+  - Left out: Move, Align, Pattern, Mirror, Remove, Capture Position and bodies moved between components, which make no new shape, and imports, which have their own check.
+  - With validation off nothing is checked, as before.
+  - The check does not find every such surface: on 26 of 72 folding networks tried at scx even the full check finds nothing. No warning is no proof. The cure is in the surface step itself: scx 0.11.0 refuses a sheet that turns back on itself (scx #4574), and the feature says "the surface through these curves would fold back on itself between them". The check here stays for what other steps leave.
+- **Cost and count (scx 79b6702bc8):** 1,910 more checks take 9.1 s of 1,210 s over those parts and designs (0.75 %), at most 1.5 s in a part of 20.7 s. 34 designs and no part get "couldn't check everything"; nine items get a fault.
+- **Solidcore:** 0.79.0 builds the same surface as scx 0.11.0 for the network tried (area 461.508 mm²), running through itself too, and says nothing.
+- **Decided:** the port coordinator, 2027-01-01.
+- **Tests:** engine `a_boundary_surface_that_would_run_through_itself_is_refused`, `a_crease_the_input_does_not_have_is_said`, `a_corner_the_sections_have_is_no_fault_of_the_loft`; doc `what_a_later_check_could_not_decide_is_said_on_its_feature`; kernel `scx::bends`; the short check's `sheet_uneven_network_across_...` parts.
+- **Status:** the faults were built and counted on 79b6702bc8; the corners of the input and the undecided checks are not built or run yet.
+
+### 313. A round or chamfer beside a post that widens upwards ends on the post, or is refused in plain words
+- **The case (scx issue 3967):** a plate's top edge runs into a post whose wall is a cone that widens upwards. Under scx's `WallFoot::Stop`, which SolidCraft always asks for, scx kept a fin beside the post without a message, or refused the blend.
+- **Now (scx main 9dea5b59fa, in the release after 79b6702bc8):** the blend ends on the cone, which goes on down inside the plate. With Certify Geometry on, with a cone stored as a spline, and with one that widens by 0.25 for each mm, scx refuses it (`blend_into_material`).
+- **Saved designs:** one that kept a fin gets another volume when it is rebuilt, and says that it came out differently. Some that were built wrong are refused at that step, and keep their saved body.
+- **The words:** "the fillet runs into a wall or post that stands beside its edge, and can't end there, at the edge at (...); try a smaller radius, or make the fillet before that wall or post is joined (blend_into_material)". Before, scx's own sentence was shown.
+- **Also refused since that commit:** a round that folds over itself past its edge's end (`trace_ball_folds`; a star twisted by 270 or 360 degrees with all its edges rounded). It had words already.
+- **Solidcore:** 0.79.0 builds none of the four parts tried: three are refused as failures of its blend, the chamfer of 4 as too large.
+- **Tests:** kernel `rounds_that_use_up_an_edge_or_touch_are_refused_in_plain_words`; the short check's `wide_post_...` and `twisted_star_...` parts, by hand.
+- **Status:** the words are not built or run yet; the parts are waiting for the release commit.
+
 ### 268. Shapes a newer version saved in a form this one can't read are said, and stay in the file
 - **The case:** a design file keeps the shapes of its bodies beside its steps, in a form with a name (`solidcraft-model-cache/10`). A later version writes another (`/12` from [#41127](https://github.com/tangency-labs/solidcraft/pull/41127) on).
 - **Before, and in SolidCraft 0.77.0:** a name the build doesn't know counted as "no saved shapes". The design was rebuilt from its steps without a word, and the next save put this build's shapes in place of the newer ones. A body that came out differently or failed was then lost, and a fillet that had been reduced to fit could get another radius.
@@ -2490,7 +2576,7 @@ Each entry says:
 - **An edit upstream** keeps the side. **An edit of the step's own curves** keeps it while the same curves are there: crossing curves only listed in another order keep the sheet as it faces. With other curves, or curves of one direction in another order, the side is worked out anew, as for a new step. Another continuity or tangent strength is no other curve.
 - **Designs saved before:** opening one takes the side from the saved model, as that step left its sheet. Where the file shows only how the design ends, it counts only if no later step changed the sheet: one reversed or moved since says nothing of how it was made. It acts only where the two sheets lie within 0.01 mm of each other and face one way against each other at up to 64 places all over. 0.01 mm is how far solidcore lets the curves of a network miss each other where they cross (`CROSS_TOLERANCE`). If the sheet came out turned over, it is built again facing as saved, before the design is compared with the saved model, so nothing is said to have come out differently. An edit or undo made before the rebuild ends gets the side as well. The side is stored without an undo step, a message or an unsaved change.
 - **No saved model, or sheets too far apart:** the side is the one this version builds. The open says that it may be the other one when a later step goes by it (an offset, a thicken to one side).
-- **Steep crossing networks** lie farther apart than that between the two kernels (0.03 to 0.28 mm measured between 0.78.0 and scx 0.7.1 on a 20 x 20 mm patch with waves of 6 mm), so they get the message although they have a saved model. scx goes by each curve's own parameter where solidcore goes by its length ([scx #2841](https://github.com/tangency-labs/scx/issues/2841)). When scx cures that, more designs of solidcore's fit, while sheets our rounds 55 and 56 saved without a side may no longer.
+- **Steep crossing networks** lie farther apart than that between the two kernels (0.03 to 0.28 mm measured between 0.78.0 and scx 0.7.1 on a 20 x 20 mm patch with waves of 6 mm), so they get the message although they have a saved model. Up to 0.10.0 scx went by each curve's own parameter where solidcore goes by its length ([scx #2841](https://github.com/tangency-labs/scx/issues/2841)); since 0.11.0 it goes by length too. So more designs of solidcore's fit, while sheets our rounds 55 and 56 saved without a side may no longer.
 - **A side the file has unreadable** stays, with a warning at the step, until the step is edited: then its side is saved anew.
 - **A surface joined to a body** saves none: it faces as that body does.
 - **Known limits:** a first curve that is an edge and turns by more than 90 degrees in one edit takes the other side. A step that joins, later changed to make a new body, takes its side anew.

@@ -51,6 +51,9 @@ pub(crate) const BREAKS_THROUGH: &str = "the blend would break through a wall in
 pub(crate) const INTO_MATERIAL: &str = "the blend runs off a face into the material";
 /// The ball, or a chamfer's offset, stands still on a face of its own size ([`NO_ROOM_REASONS`]).
 pub(crate) const AS_WIDE_AS_A_FACE: &str = "is as wide as a face";
+/// The blend meets a wall or post beside its edge and can't end there (scx's `InsertError::IntoMaterial`,
+/// scx #3967): a smaller size may stay clear of it.
+pub const WALL_BESIDE_EDGE: &str = "runs into a wall or post that stands beside its edge";
 
 /// The note naming the largest `size` that fits where that is a limit of the shape itself, as a weld
 /// bead's leg on a face too narrow for it: "the largest leg that fits is 3 mm". A blend's refusal said

@@ -389,7 +389,7 @@ fn public_scale_lofts_name_rails_passing_round_sections() {
     let sheet: Vec<_> = sections.iter().map(|(plane, shape)| (*plane, shape.segs.clone())).collect();
     for made in [loft_with_rails(&sections, &rails, RailFit::Scale), loft_sheet_with_rails(&sheet, &rails, RailFit::Scale)] {
         match made {
-            Err(KernelError::Invalid(m)) => assert!(m.contains("guide rails pass each other round the sections"), "{m}"),
+            Err(KernelError::Invalid(m)) => assert!(m.contains("guide rails 1 and 2 pass each other between sections 1 and 2"), "{m}"),
             other => panic!("{other:?}"),
         }
     }
@@ -415,7 +415,7 @@ fn scale_rails_that_cross_at_one_point_keep_the_prism() {
 
     let bent = (0..=40).map(|i| f64::from(i) / 40.0).map(|f| Vec3::new(-5.0 * f, -10.0 - 4.0 * f * (1.0 - f), 40.0 * f)).collect();
     match loft_with_rails(&sections, &[along, bent], RailFit::Scale) {
-        Err(KernelError::Invalid(m)) => assert!(m.contains("guide rails pass each other round the sections"), "{m}"),
+        Err(KernelError::Invalid(m)) => assert!(m.contains("guide rails 1 and 2 pass each other between sections 1 and 2"), "{m}"),
         other => panic!("{other:?}"),
     }
 }
@@ -430,7 +430,7 @@ fn rails_that_pass_name_the_sections_as_given() {
         vec![Vec3::new(10.0, -10.0, 0.0), Vec3::new(10.0, -10.0, -40.0), Vec3::new(10.0, -10.0, -80.0)],
     ];
     match loft_with_rails(&sections, &rails, RailFit::Scale) {
-        Err(KernelError::Invalid(m)) => assert!(m.contains("between sections 1 and 2:"), "{m}"),
+        Err(KernelError::Invalid(m)) => assert!(m.contains("pass each other between sections 1 and 2,"), "{m}"),
         other => panic!("{other:?}"),
     }
 }

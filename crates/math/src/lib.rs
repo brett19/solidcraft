@@ -63,7 +63,6 @@ pub mod plane_geom;
 pub mod plate_samples;
 pub mod polyline;
 mod profile;
-pub mod rails_pass;
 #[cfg(test)]
 mod random_shapes;
 pub mod rigid;

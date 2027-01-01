@@ -1399,17 +1399,21 @@ const SIDES_NAMED_BY_LINES: &str = "merged-side-names-by-their-lines";
 /// profiles were listed in another order. Until then the design builds another region.
 const PICKS_FOLLOWED: [&str; 2] = ["tied-profile-order", "tied-profiles-largest-first"];
 
+/// The changes that say of a loft by which rules it was made: until then the design builds it in
+/// another shape.
+const LOFT_RULES_TOLD: [&str; 2] = ["loft-angle-by-normals", "loft-skin-rules"];
+
 /// The document of a design's text a step is about to evaluate, as the design will be once read:
 /// a design of format `version` with the changes `applied`, marked as reading marks it, with the
-/// later steps that change what is built done: the one that names bodies ([`PATTERN_COPIES_NAMED`])
-/// and those that follow a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
+/// later steps that change what is built done: the one that names bodies ([`PATTERN_COPIES_NAMED`]),
+/// those that tell a loft's rules ([`LOFT_RULES_TOLD`]) and those that follow a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
 /// none was told, marks nothing.
 pub(crate) fn typed_for_upgrade(text: &str, version: u32, applied: Option<&[String]>) -> Result<Document> {
     if version == 0 {
         return typed(text);
     }
     let mut text = std::borrow::Cow::Borrowed(text);
-    for change in std::iter::once(PATTERN_COPIES_NAMED).chain(PICKS_FOLLOWED) {
+    for change in std::iter::once(PATTERN_COPIES_NAMED).chain(LOFT_RULES_TOLD).chain(PICKS_FOLLOWED) {
         if !DESIGN.predates_change(version, applied, change) {
             continue;
         }
@@ -5101,7 +5105,7 @@ mod tests {
         // `a_large_design_with_a_patterned_combine_saved_by_0_69_0_opens`).
         let on_text: Vec<&str> =
             FOLDED.iter().flat_map(|(_, parts)| *parts).chain(PENDING).filter(|p| p.text_step.is_some()).map(|p| p.name).collect();
-        // Test change: the port has nine of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
+        // Test change: the port has eleven of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
         // feature by feature; it opens such a design in `former_names::tests::a_large_design_has_its_net_edits_on_a_loft_told`.
         // `chamfer-one-plane` opens one in
         // `former_names::tests::a_large_design_has_its_chamfers_marked_by_who_saved_it`, and `draft-from-pull` in
@@ -5113,6 +5117,8 @@ mod tests {
         // `former_names::tests::a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it`.
         // The ninth, `offset-side-by-face-front`, opens one in
         // `former_names::tests::a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it`.
+        // The last two, `loft-angle-by-normals` and `loft-skin-rules`, open one in
+        // `former_names::tests::a_large_design_has_its_lofts_told_their_rules`.
         // They are pending here, so they come after all of main's: since 0.74.0 `pattern-combine-names` is in format 103.
         assert_eq!(
             on_text,
@@ -5124,6 +5130,8 @@ mod tests {
                 "draft-from-pull",
                 "edit-and-rebuild-loft-net",
                 "exact-piece-numbers",
+                "loft-angle-by-normals",
+                "loft-skin-rules",
                 "offset-side-by-face-front",
                 "pole-edge-numbers",
                 "tied-profile-order",

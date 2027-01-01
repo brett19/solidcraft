@@ -192,6 +192,7 @@ crates/engine/src/cmd/sheet_recognize_tests.rs::a_rim_a_slightly_tilted_plane_cu
 crates/engine/src/cmd/sketch_canvas.rs::a_canvas_on_a_piece_a_join_splits_off_stays_on_it_through_a_rename_of_the_body PF2957 the piece was split off by shrinking the cylinder to d = 40, where it touched the slab along a line alone...
 crates/engine/src/cmd/sketch_canvas.rs::canvases_on_a_primitive_face_stay_when_the_body_changes_beside_it unknown 6, not solidcore's 7
 crates/engine/src/cmd/sketch_import.rs::arcs_land_on_their_centre_radius_and_plane D113 an ARC from an angle to itself has no length and is left out by name, where main read a circle
+crates/engine/src/cmd/sketch_modify_tests.rs::a_loft_follows_its_regions_merged_when_the_offset_cutting_them_turns_construction D307 a new loft takes a side in parts as the whole side, so the split section's loft is the same body already
 crates/engine/src/cmd/sketch_modify_tests.rs::an_outline_turning_sharply_beside_its_end_saved_built_keeps_its_body unknown the outline builds, with the volume of the closed form
 crates/engine/src/cmd/sketch_project_tests.rs::a_design_saved_with_two_projected_coil_rims_keeps_its_picked_profiles D39+D65+PF4809 the rims kept their ids by keeping the knots they were saved with, which the pin's kernel read on its coil...
 crates/engine/src/cmd/sketch_project_tests.rs::a_face_whose_hole_touches_its_outer_edge_projects_with_a_current_link unknown the side is parted where the hole touches it
@@ -446,7 +447,7 @@ crates/engine/tests/unit/cmd/lineage_face_tests.rs::a_chamfers_piece_keeps_its_n
 crates/engine/tests/unit/cmd/lineage_face_tests.rs::a_chamfers_piece_picked_in_0_70_0_stays_it_when_the_top_comes_to_its_point D144 a seam cuts no face, so the piece is the whole side of the slot
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::a_loft_along_three_rails_saved_by_0_69_0_keeps_its_shape_until_it_is_edited D115 scx has the rule that follows the rails only, so the saved body is kept in front of the loft and the edited...
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::a_small_loft_along_an_arc_every_section_touches_builds D223 the loft bends with its sections: a quarter ring by hand, where main's is up to 1.6 times that
-crates/engine/tests/unit/cmd/loft_rails_tests.rs::an_internal_divider_rail_is_refused_before_covering_within_budget unknown the refusal says how far off the rail is (main #36713), 4/sqrt(2) mm
+crates/engine/tests/unit/cmd/loft_rails_tests.rs::an_internal_divider_rail_is_refused_before_covering_within_budget D309 1,500 units of work for 1,000: scx asks first whether the rails run on the own walls; the refusal says how far off the rail is (main #36713), 4/sqrt(2) mm
 crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_passes_through_itself_is_not_taken_instead D304 scx makes the wall again between the sizes of the sections, and the solid is sound; main refuses it
 crates/engine/tests/unit/cmd/sketch_flip_tests.rs::a_flipped_sketch_extrudes_the_other_way_and_offsets_along_the_planes_own_normal D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
 crates/engine/tests/unit/cmd/sketch_flip_tests.rs::older_designs_open_rebuild_and_save_unchanged D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
@@ -602,6 +603,7 @@ crates/kernel/src/modify_history_tests.rs::transform_face_past_the_far_side_says
 crates/kernel/src/native/saved_before_scx_tests.rs::a_body_that_opens_with_another_edge_keeps_its_shape_without_its_history unknown our own test: a marked point's edge of no length is no longer counted, so a real edge more, of two sheets sewn anew, stands for it
 crates/kernel/src/nets.rs::edit_refusals_and_edge_kinds_have_their_own_codes D98 a refusal named face index 4 as "face 4"
 crates/kernel/src/placement_tests.rs::a_placed_copy_measures_where_it_is unknown main's test also holds that its copy's record stays unmoved; scx has no such record.
+crates/kernel/src/prism.rs::compound_planar_extrusion_normalizes_overlap_and_retains_islands unknown scx 0.11.0 builds two circles that touch as two cylinders, as it does two squares; main refuses them (scx issue 1239)
 crates/kernel/src/record_tests.rs::clockwise_loops_and_a_circle_of_arcs_keep_their_numbers unknown back to the pin's expectation
 crates/kernel/src/repair.rs::partial_repair_populates_remaining_check_failures_on_report D11 main's part was a STEP block with two gaps, which scx proves as it reads it; an open box with a cusp in an edge here
 crates/kernel/src/repair.rs::patching_a_loose_lid_cannot_hide_behind_the_volume_of_the_box unknown the port's errors of an operation begin with "the operation failed"
@@ -611,7 +613,7 @@ crates/kernel/src/scx/ops/blend/refusal.rs::a_kept_edge_that_does_not_finish_is_
 crates/kernel/src/scx/ops/blend/tests.rs::a_chamfer_wider_than_the_rounded_corners_builds_a_cone_to_the_setback_corner D50+PF3899 this asserted a 3 mm chamfer is refused naming a fit of at most 2.5 (the rounds' radius)
 crates/kernel/src/scx/ops/blend/tests.rs::a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported D38+D39 the bar's four uprights at 3.5 used to be refused naming 3
 crates/kernel/src/scx/ops/blend/tests.rs::a_round_beside_a_face_that_narrows_to_a_point_is_cut_off_by_the_base_s_wall PF5476+PF5488 the round builds at every radius here
-crates/kernel/src/splitface.rs::a_boundary_surface_over_a_pocket_s_edge_splits_the_plate unknown the wedge under the Boundary Surface is the plain Coons patch's closed form, not the volume of the pin's fit
+crates/kernel/src/splitface.rs::a_boundary_surface_over_a_pocket_s_edge_splits_the_plate unknown the wedge under the Boundary Surface is that of the plain Coons patch with its curves run by length, worked out apart, not the volume of the pin's fit
 crates/kernel/src/splitface.rs::offset_face_keeps_split_pocket_regardless_of_spline_outline_direction unknown the volume is now the closed form within a derived band, not 1_477_519.984 within 0.05, and the two...; the healed tube is held to its volume, not to its face count
 crates/kernel/src/step_in/tests.rs::a_blend_on_a_loose_imported_edge_is_built_or_names_the_edge_at_every_gap_and_size D204 in place of an_edge_is_loose_for_a_blend_by_the_files_accuracy_or_by_the_blends_size, whose thresholds were measured with main's kernel
 crates/kernel/src/step_in/tests.rs::a_blend_that_fails_beside_a_loose_imported_edge_names_that_edge D204 scx makes the round and the check refuses it: the refusal names the edge, or the round has the right volume

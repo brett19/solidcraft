@@ -150,9 +150,15 @@ fn describe(e: BridgeError, u: &[BoundaryCurve], v: &[BoundaryCurve]) -> KernelE
             label(curve),
             at_most_in_tenths(largest)
         )),
+        // scx #4531: every curve is met, and the sheet between them folds.
+        BridgeError::Patch(scx_make::PatchError::Refused(scx_make::PatchRefusal::SurfaceTurnsBack { .. })) => invalid(TURNS_BACK.into()),
         other => invalid(format!("boundary surface: {other}")),
     }
 }
+
+/// What a network says whose surface would fold between its curves.
+const TURNS_BACK: &str = "the surface through these curves would fold back on itself between them, as they change direction too unevenly \
+     for one smooth surface: make the curves more alike or smoother, or move them further apart";
 
 /// The largest number of tenths below `bound`: a strength that fits where `bound` folds.
 fn below_in_tenths(bound: f64) -> f64 {

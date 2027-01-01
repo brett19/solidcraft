@@ -3338,7 +3338,7 @@ fn loft_rules(shape: &LoftShape, sections: &[(Plane, Vec<Seg2>)]) -> scx_make::l
 /// The ends of the loft through `sections` as scx takes them.
 fn loft_how(shape: &LoftShape, sections: &[(Plane, Vec<Seg2>)]) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-    let mut how = loft_shape::loft_by(shape.angle_rule).with_rules(loft_rules(shape, sections)).with_connectors(connectors);
+    let mut how = loft_shape::loft_by(shape.angle_rule, loft_rules(shape, sections)).with_connectors(connectors);
     if let Some([a, b]) = shape.ends(false)? {
         how = how.with_ends(a, b);
     } else if !shape.leaves_default() {
@@ -3611,7 +3611,6 @@ fn lofted_sheet(
     let drawn = rails;
     let rails = drawn.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
     let size = loft_shape::sections_size(sections.iter().map(|(p, segs)| (p, segs.as_slice())));
-    crate::loft_rails_pass::refuse(&given, &how, &rails, fit, loft_shape::rails_together(size))?;
     let made = if rails.is_empty() {
         with_cx(|cx| scx_make::loft::loft(&given, &how, cx))
     } else {
@@ -3737,8 +3736,8 @@ pub fn loft_sheet_square_ends(
     if all_closed {
         let given = scx_sections(sections, Some(joins).filter(|j| !j.is_empty()), true)?;
         let [a, b] = ends;
-        // Square ends ask no angle for the rule to hold.
-        let how = loft_shape::loft_by(crate::LoftAngleRule::AlongEnd).with_rules(rules).with_ends(a, b);
+        // Square ends ask no angle for the rule to hold, and scx's newer spacing rules are for free ends.
+        let how = loft_shape::loft_by(crate::LoftAngleRule::AlongEnd, rules).with_ends(a, b);
         let made = with_cx(|cx| scx_make::loft::loft(&given, &how, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return capless_sheet(made, &bases, &counts, sides.as_deref());
     }
@@ -3997,7 +3996,7 @@ pub(crate) fn loft_shown(
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
     if closed {
         let rails = rails.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
-        let how = loft_shape::loft_by(shape.angle_rule).with_rules(shape.rules()).with_connectors(connectors);
+        let how = loft_shape::loft_by(shape.angle_rule, shape.rules()).with_connectors(connectors);
         let list = with_cx(|cx| scx_make::loft::loft_connectors(&given, &how, &rails, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return Ok(loft_shape::shown(list, false));
     }

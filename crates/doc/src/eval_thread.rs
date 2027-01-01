@@ -1689,17 +1689,20 @@ fn cut_grouped(st: &ModelState, selected: &[ThreadOn], continuous_flanks: bool) 
         super::cost_tests::count(|c| c.thread_cuts += 1);
         let body = kernel::boolean(&input.body, &tool, BoolOp::Cut)?.ok_or_else(|| DocError::Invalid("the threads removed everything".into()))?;
         // The check also keeps a bad shoulder trim on the established per-face fallback path.
-        super::check_feature_body(&body, Some(&input.body))?;
+        let decided = super::check_feature_body(&body, Some(&input.body), &[&input.body])?;
         let faces = crate::lineage::Lineage::groove(&tool);
         let lineage = input.lineage.and_then(|lineage| crate::lineage::Lineage::step(&body, &[&lineage, &faces]));
-        checked.push((original.name.clone(), body.clone()));
+        checked.push((original.name.clone(), body.clone(), decided));
         if let Some(slot) = next.bodies.get_mut(index) {
             *slot = original.remade(Traced { body, lineage, recipe: None });
         }
     }
     // Nothing enters the live state or its validation scope until every target succeeded.
-    for (name, body) in checked {
+    for (name, body, decided) in checked {
         super::remember_checked_thread_output(&name, &body);
+        if !decided {
+            kernel::note_undecided(&name);
+        }
     }
     Ok(Some(next))
 }
@@ -1793,19 +1796,22 @@ pub(super) fn cut_apart_taps(st: &ModelState, ons: &[ThreadOn], continuous_flank
             Ok(None) => return Err(DocError::Invalid("the threads removed everything".into())),
             Err(_) => return Ok(None),
         };
-        if super::check_feature_body(&body, Some(&input.body)).is_err() {
+        let Ok(decided) = super::check_feature_body(&body, Some(&input.body), &[&input.body]) else {
             return Ok(None);
-        }
+        };
         let faces = crate::lineage::Lineage::groove(&tool);
         let lineage = input.lineage.and_then(|lineage| crate::lineage::Lineage::step(&body, &[&lineage, &faces]));
-        checked.push((original.name.clone(), body.clone()));
+        checked.push((original.name.clone(), body.clone(), decided));
         if let Some(slot) = next.bodies.get_mut(index) {
             *slot = original.remade(Traced { body, lineage, recipe: None });
         }
     }
     // Nothing enters the live state or its validation scope until every body succeeded.
-    for (name, body) in &checked {
+    for (name, body, decided) in &checked {
         super::remember_checked_thread_output(name, body);
+        if !decided {
+            kernel::note_undecided(name);
+        }
     }
     Ok(Some(next))
 }
@@ -2055,7 +2061,7 @@ pub(super) fn cut_with_flanks(
         input =
             if cone_tip { chamfer_ends(input, &t, radius, true, &tips, &mut kept)? } else { legacy_chamfer_ends(input, &t, &groove, radius, &tips)? };
     }
-    let cut_grooves = |ends: [End; 2]| -> Result<(Option<Body>, Body, Option<Body>)> {
+    let cut_grooves = |ends: [End; 2]| -> Result<(Option<Body>, Body, Option<(Body, bool)>)> {
         let tool = groove_tool(&t, &groove, drill, cyl, ends, steep, ease, radius, taper, continuous_flanks, start)?;
         #[cfg(test)]
         super::cost_tests::count(|c| c.thread_cuts += 1);
@@ -2063,8 +2069,8 @@ pub(super) fn cut_with_flanks(
         // Now rather than at the feature's end, where it could only fail the feature.
         let checked = if ends.contains(&End::Shoulder) {
             if let Some(body) = &cut {
-                super::check_feature_body(body, Some(&input.body))?;
-                Some(body.clone())
+                let decided = super::check_feature_body(body, Some(&input.body), &[&input.body])?;
+                Some((body.clone(), decided))
             } else {
                 None
             }
@@ -2103,8 +2109,11 @@ pub(super) fn cut_with_flanks(
     };
     if let Some(slot) = st.bodies.get_mut(i) {
         // A later tip boolean needs its own check; the unmodified shoulder cut already passed.
-        if checked.as_ref().is_some_and(|body| body.same_shape(&nb.body)) {
+        if let Some((_, decided)) = checked.as_ref().filter(|(body, _)| body.same_shape(&nb.body)) {
             super::remember_checked_thread_output(&mb.name, &nb.body);
+            if !decided {
+                kernel::note_undecided(&mb.name);
+            }
         }
         *slot = mb.remade(nb);
     }

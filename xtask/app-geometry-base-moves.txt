@@ -48,8 +48,6 @@ crates/math/src/heavier_glyph.rs:crossing c42 main's cad-geom heavier_glyph.rs: 
 crates/math/src/heavier_glyph.rs:move_sides c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
 crates/math/src/heavier_glyph.rs:trimmed c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
 crates/math/src/heavier_glyph.rs:without_tight_turn c42 main's cad-geom heavier_glyph.rs: heavier drawing text; scx has none by name yet (PF11642)
-crates/math/src/rails_pass.rs:crossing_near c42 main's check for guide rails that pass each other (#42736); goes when scx refuses them (PF12938)
-crates/math/src/rails_pass.rs:segments_apart c42 main's check for guide rails that pass each other (#42736); goes when scx refuses them (PF12938)
 crates/math/src/shadow_strips.rs:View::across c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
 crates/math/src/shadow_strips.rs:View::along c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)
 crates/math/src/shadow_strips.rs:faces_away c42 main's cad-geom shadow_strips: what covers a face along a pull direction, for undercuts; scx has none by name yet (PF11642)

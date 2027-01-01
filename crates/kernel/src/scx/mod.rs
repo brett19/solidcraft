@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 use solidcraft_math::det::DetMath as _;
+pub(crate) mod bends;
 pub(crate) mod findings;
 pub(crate) mod gaps;
 pub mod handover;

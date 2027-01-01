@@ -343,7 +343,7 @@ impl SampledCheck {
             | Owed::OtherWallGap => Self::EdgeOnFace,
             Owed::SurfaceHealth | Owed::SurfaceClosure | Owed::SizeSamples | Owed::PoleNormalMean | Owed::SampledCurveMinimum => Self::SurfaceQuality,
             Owed::ShapeSamples | Owed::SurfaceShapeSamples | Owed::SingularPiece | Owed::UnreadSpan | Owed::RoundedPole => Self::KnownShape,
-            Owed::WallsFold | Owed::FlatWallFold | Owed::HeightSlices | Owed::ApexCrossing | Owed::KeptSpan | Owed::LoftNeck | Owed::StationAxis => {
+            Owed::WallsFold | Owed::FlatWallFold | Owed::HeightSlices | Owed::ApexCrossing | Owed::KeptSpan | Owed::LoftNeck | Owed::StationAxis | Owed::RailWayRound => {
                 Self::LoftWalls
             }
             Owed::BoundaryContinuity | Owed::MatchSeam => Self::LoftJoin,
