@@ -281,7 +281,8 @@ fn mitre_sections(
         // a ring (a mitred box section): the edges of it picked, on either part's side of the gap
         Err(MitreRefusal::SeamClosed) => {
             let on = |e: &CutEdge, q: [f64; 3]| a.closest_to_point(&[], &[e.edge], q).ok().flatten().is_some_and(|c| c.distance <= gap + TOUCH);
-            let named = edges.iter().filter(|e| e.pts.len() > 1 && picked.iter().any(|&q| on(e, q))).map(|e| Run::of(a, e)).collect::<Result<Vec<Run>>>()?;
+            let named =
+                edges.iter().filter(|e| e.pts.len() > 1 && picked.iter().any(|&q| on(e, q))).map(|e| Run::of(a, e)).collect::<Result<Vec<Run>>>()?;
             if named.len() < 2 {
                 return Err(MitreRefusal::SeamClosed);
             }

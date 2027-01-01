@@ -238,7 +238,8 @@ fn from_round(a: &Shape, b: &Shape, line_is_axis: bool) -> Option<Centre> {
                 };
                 Centre { distance: ca.dist(to), from: ca, to, min, max }
             } else {
-                let (p, q) = if line_is_axis { line_line(ca, na, la, dir) } else { solidcraft_math::axis_geom::closest_axis_segment(ca, na, la, lb)? };
+                let (p, q) =
+                    if line_is_axis { line_line(ca, na, la, dir) } else { solidcraft_math::axis_geom::closest_axis_segment(ca, na, la, lb)? };
                 let d = p.dist(q);
                 // The edge ends: only a point of it counts.
                 let on_edge = q.dist_to_segment(la, lb) <= 1e-9;

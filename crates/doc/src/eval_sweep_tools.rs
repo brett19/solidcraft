@@ -93,11 +93,7 @@ pub(super) fn tools(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature,
         Some(_) => Vec::new(),
         None => path_segments_at(&curves, start, Some(&ss.plane))?,
     };
-    let path_start = points
-        .as_ref()
-        .and_then(|p| p.points().first().copied())
-        .or_else(|| segs.first().map(kernel::PathSeg::start))
-        .unwrap_or(start);
+    let path_start = points.as_ref().and_then(|p| p.points().first().copied()).or_else(|| segs.first().map(kernel::PathSeg::start)).unwrap_or(start);
     let Some(rails) = rails_for(path_start, &segs)? else { return Ok(None) };
     let on = points.as_ref().map_or(PathOn::Segs(&segs), PathOn::Points);
     let turn = sweep_faces::turn(doc, st, vals, f.component, orientation, twist.as_ref(), on)?;

@@ -15,10 +15,10 @@
 //! closed course is told ([`WeldNotice::PathCourse`], in the bodies' order), and a weld that has
 //! them is built whole and says so.
 
-use solidcraft_math::ring_section::{Bend, Corner, Section, Shape, Side, between, curves, one_sided, placed, section};
 use solidcraft_kernel::api::Vec3;
 use solidcraft_kernel::bead::End;
 use solidcraft_kernel::{Body, BoolOp, EdgeSpec, FaceSpec, FaceSurface, PointClass, SurfSpec, sew_touching_traced};
+use solidcraft_math::ring_section::{Bend, Corner, Section, Shape, Side, between, curves, one_sided, placed, section};
 use solidcraft_weld_curved::slack;
 
 use super::clear::Under;

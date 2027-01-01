@@ -245,14 +245,7 @@ pub fn distance_carried_on(point: Vec3, at: Vec3, along: [Vec3; 2], uv: [f64; 2]
 /// `|w + s·a - t·d|²` is least where `s = (c·(d·w) - a·w) / (1 - c²)`; `s` is held to
 /// `[-reach, reach]`.
 #[must_use]
-pub fn axis_line_nearest_ray(
-    through: Vec3,
-    axis: Vec3,
-    origin: Vec3,
-    direction: Vec3,
-    end_on: f64,
-    reach: f64,
-) -> Option<Vec3> {
+pub fn axis_line_nearest_ray(through: Vec3, axis: Vec3, origin: Vec3, direction: Vec3, end_on: f64, reach: f64) -> Option<Vec3> {
     let a = axis.normalized()?;
     let d = direction.normalized()?;
     let c = a.dot(d);
@@ -727,14 +720,8 @@ mod tests {
         let v = Vec3::new;
         let (through, z) = (v(1., 2., 3.), v(0., 0., 2.));
         let near = |o, d, reach| axis_line_nearest_ray(through, z, o, d, 0.999, reach);
-        assert_eq!(
-            near(v(5., 10., 7.), v(0., -3., 0.), 1e6),
-            Some(v(1., 2., 7.))
-        );
-        assert_eq!(
-            near(v(5., 10., 7.), v(0., -3., 0.), 2.),
-            Some(v(1., 2., 5.))
-        );
+        assert_eq!(near(v(5., 10., 7.), v(0., -3., 0.), 1e6), Some(v(1., 2., 7.)));
+        assert_eq!(near(v(5., 10., 7.), v(0., -3., 0.), 2.), Some(v(1., 2., 5.)));
         assert_eq!(near(v(5., 10., 7.), v(0., 0., -1.), 1e6), None);
         assert_eq!(near(v(5., 10., 7.), v(0.01, 0., 1.), 1e6), None);
         assert_eq!(near(v(5., 10., 7.), v(0., 0., 0.), 1e6), None);

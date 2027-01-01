@@ -878,7 +878,8 @@ fn native_records_from_bodies_preserve_body_issues_across_json_reload_without_fl
 fn a_body_in_its_kernels_own_form_is_read_where_it_is_scxs_and_else_kept() {
     use solidcraft_values::Vec3;
     let block = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
-    let (records, _) = super::records_from_bodies("Part", &[super::NativeRecordBody { name: "Block".into(), body: &block, issues: Vec::new() }]).unwrap();
+    let (records, _) =
+        super::records_from_bodies("Part", &[super::NativeRecordBody { name: "Block".into(), body: &block, issues: Vec::new() }]).unwrap();
     assert!(records.bodies[0].own_form.is_none() && records.bodies[0].scx.is_some(), "ours is kept as its record");
     let formed = |kernel: &str, edit: &dyn Fn(String) -> String| {
         let mut r: ImportRecords = (*records).clone();

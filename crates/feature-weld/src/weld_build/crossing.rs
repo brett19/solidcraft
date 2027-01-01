@@ -9,9 +9,9 @@
 
 use std::f64::consts::{PI, SQRT_2, TAU};
 
-use solidcraft_math::det::DetMath;
 use solidcraft_kernel::api::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_kernel::{Body, BoolOp, EdgeSpec, FaceSpec, FaceSurface, SurfSpec, extrude_planar_regions, sew_touching_traced};
+use solidcraft_math::det::DetMath;
 
 use super::{
     BuiltWeld, Picked, ROOT_GAP, Result, TOUCH, WeldBuildRefusal, WeldNotice, arr, cross, dot, face_surface, fillet_face, fillet_size, picked,

@@ -15251,9 +15251,8 @@ fn conical_pin(r: f64, degrees: f64, h: f64, accuracy: f64) -> (String, f64) {
 /// the pin lost 3.6 % of its volume, and its export stated five times the accuracy.
 #[test]
 fn a_shallow_cone_stays_a_cone_whatever_accuracy_its_file_states() {
-    let cones = |body: &Body| {
-        (0..body.face_count()).filter(|&f| matches!(crate::face_surface(body, f), Some(crate::FaceSurface::Cone { .. }))).count()
-    };
+    let cones =
+        |body: &Body| (0..body.face_count()).filter(|&f| matches!(crate::face_surface(body, f), Some(crate::FaceSurface::Cone { .. }))).count();
     for (r, degrees, h) in [(1.0, 0.107, 5.0), (1.0, 0.107, 20.0), (1.0, 0.107, 50.0), (1.0, 1.0, 1.0)] {
         for accuracy in [1e-3, 0.01, 0.045] {
             let (mut text, volume) = conical_pin(r, degrees, h, accuracy);

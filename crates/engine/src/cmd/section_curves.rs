@@ -2,11 +2,11 @@
 //! plane's own coordinates. Read only: the section view, the document and the undo stack are not
 //! touched. The cut is the kernel's B-rep one (`plane_section_regions`), not the display mesh's.
 
+use serde_json::Value;
+use solidcraft_kernel::plane_section_regions;
 use solidcraft_math::plane_geom::PlaneGeom;
 use solidcraft_math::profile::{Loop2Geom, Region2Geom, Seg2Geom};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2};
-use serde_json::Value;
-use solidcraft_kernel::plane_section_regions;
 
 use super::CommandSpec;
 use super::section::{cancelled, construction_plane, length, moved_plane};

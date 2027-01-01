@@ -3,11 +3,11 @@
 //! separate members and an edge flange or hem stay on the piece that keeps the line's id, and are
 //! shorter then.
 
-use solidcraft_values::Seg2;
 use solidcraft_doc::{Document, FeatureKind, LeftOn, frame};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::modelling::trimmed_mm;
 use solidcraft_sketch::Sketch;
+use solidcraft_values::Seg2;
 
 /// The sketch as it is before a cut, where the design has a feature that a cut can leave on one
 /// piece.

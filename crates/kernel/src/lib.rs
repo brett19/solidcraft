@@ -225,6 +225,7 @@ pub mod junction;
 pub mod mesh_radius;
 /// main's cad-geom `passing` (#41817: a member's section passing beside or across another), app maths.
 pub mod passing;
+pub mod path_beside;
 #[cfg(test)]
 mod pinch_tests;
 mod placement;
@@ -232,7 +233,6 @@ mod placement;
 mod planar_faces_tests;
 mod planar_openings;
 mod plane_fit;
-pub mod path_beside;
 mod point_path;
 mod polybool;
 mod polyhedron;
@@ -281,24 +281,24 @@ mod stitch_split;
 pub mod stop;
 mod support;
 mod surface_bounds;
-mod surface_extend;
-mod surface_extend_past;
-mod surface_extend_beside;
 #[cfg(test)]
 mod surface_bounds_sewn_tests;
 #[cfg(test)]
 mod surface_calls_tests;
+mod surface_extend;
+mod surface_extend_beside;
 #[cfg(test)]
 mod surface_extend_ends_tests;
 #[cfg(test)]
 mod surface_extend_first_crossing_tests;
-#[cfg(test)]
-mod surface_trim_beside_tests;
+mod surface_extend_past;
 mod surface_kind;
 mod surface_offset;
 mod surface_replace;
 mod surface_ruled;
 mod surface_trim;
+#[cfg(test)]
+mod surface_trim_beside_tests;
 mod surface_untrim;
 pub mod surfaces;
 mod sweep_api;
@@ -525,8 +525,6 @@ pub use curvature_comb::iso_comb;
 pub use delete_face::{Grown, Growth, delete_faces, delete_faces_closed_in, delete_faces_grown, knowing_earlier_bodies};
 pub use distance::BodyDistance;
 pub use distance::DistanceShape;
-pub use distance::{Gap, Interiors, boundary_gap, faces_contact};
-pub use distance::{path_closest, path_point_closest, paths_closest};
 pub use distance::Members;
 pub use distance::WHOLE_BODY_PROBE_FACES;
 pub use distance::bodies_touch;
@@ -550,6 +548,8 @@ pub use distance::recentred_pair;
 pub use distance::segment_closest;
 pub use distance::solid_gap_at;
 pub use distance::whole_body_overlap_contradicted;
+pub use distance::{Gap, Interiors, boundary_gap, faces_contact};
+pub use distance::{path_closest, path_point_closest, paths_closest};
 pub use dome::dome;
 pub use draft_corners::CornerFill;
 pub use draft_corners::CornerOption;
@@ -590,10 +590,10 @@ pub use fill::PatchSpec;
 pub use fill::crown_loop_sheet;
 pub use fill::patch_alone;
 pub use fill::patch_edges_across;
-pub use fill::patch_loops_across;
 pub use fill::patch_edges_crowned;
 pub use fill::patch_edges_report;
 pub use fill::patch_edges_with;
+pub use fill::patch_loops_across;
 pub use fill::{PastHeights, PastLoop, patch_path};
 pub use flat_region::flat_space_region;
 pub use helix::HELIX_CURVE_MAX_TURNS;
@@ -700,6 +700,7 @@ pub use ops::transform;
 pub use ops::transform_matrix;
 pub use ops::union_all;
 pub use ops::union_apart;
+pub use path_beside::runs_beside;
 pub use placement::COORDINATE_CEILING;
 pub use planar_openings::{buffer_planar_path, offset_planar_regions, subtract_planar_openings};
 pub use point_path::EdgeLine;
@@ -709,7 +710,6 @@ pub use point_path::PointPath;
 pub use point_path::SpaceBezier;
 pub use point_path::SpaceLoftPoint;
 pub use point_path::along_path;
-pub use path_beside::runs_beside;
 pub use point_path::curve_path;
 pub use point_path::directions_parallel;
 pub use point_path::edge_line;
@@ -719,13 +719,13 @@ pub use point_path::path_segs;
 pub use point_path::point_path_outline;
 pub use point_path::polyline_fraction_at;
 pub use point_path::polyline_point_at;
-pub use point_path::{drop_path_onto_face, project_onto_face, project_path_onto_face};
 pub use point_path::projection_folds;
 pub use point_path::sketch_record_curve;
 pub use point_path::sketch_record_ellipse;
 pub use point_path::sketch_record_spline;
 pub use point_path::space_loft_curve_point;
 pub use point_path::{PastFace, Turning, project_onto_face_with_turns, project_past_face, projection_hidden};
+pub use point_path::{drop_path_onto_face, project_onto_face, project_path_onto_face};
 pub use polybool::faceted_boolean;
 pub use polyhedron::HalfSpace;
 pub use polyhedron::convex_polyhedron;
@@ -961,8 +961,6 @@ pub mod api {
 }
 /// Which of an edge's two faces a chamfer measures from ([`chamfer_sides`]): kernel-api's.
 pub use solidcraft_kernel_api::FirstFace;
-/// A wall Shell left thicker than asked ([`shell_with_walls`]): kernel-api's.
-pub use solidcraft_kernel_api::{ShellNotes, ThickWall};
 /// The facts about a body's faces against a pull: kernel-api's types.
 pub use solidcraft_kernel_api::pull_side;
 /// Points of a body's faces with the area each stands for ([`Body::area_samples`]), part by part.
@@ -973,6 +971,8 @@ pub use solidcraft_kernel_api::{AxialExtent, OffsetWall, WallLimits, WallRelatio
 pub use solidcraft_kernel_api::{OffsetCorners, OffsetKeptApart, OffsetsCross};
 /// A body's planar faces parallel to a plane ([`parallel_faces`]).
 pub use solidcraft_kernel_api::{ParallelFace, ParallelFaces};
+/// A wall Shell left thicker than asked ([`shell_with_walls`]): kernel-api's.
+pub use solidcraft_kernel_api::{ShellNotes, ThickWall};
 /// The inner loops Untrim takes away: kernel-api's.
 pub use solidcraft_kernel_api::{UntrimHoles, UntrimOuter};
 /// A wall scan's question and answers (the probe's `wall_scan`, end-plate mating).
@@ -1131,6 +1131,8 @@ pub use route::split_faces;
 pub use route::split_faces_where_crossed;
 pub use route::split_faces_with_map;
 pub use route::trim_keep;
+pub use solidcraft_kernel_api::KernelForm;
+pub use solidcraft_kernel_api::{SweepOptions, SweepStation};
 pub use splitface::face_split_extended;
 pub use splitface::face_split_if_on_face;
 pub use splitface::has_cap_at;
@@ -1141,7 +1143,6 @@ pub use splitface::{FieldKind, PieceSides, split_piece_sides};
 pub use splitface::{SplitTool, SweptCurve, curves3d_on_faces, curves3d_tool, touch_on_plane};
 pub use step::step_export;
 pub use step::step_export_with_face_ids;
-pub use solidcraft_kernel_api::KernelForm;
 pub use step_in::FileMaterial;
 pub use step_in::HealedBody;
 pub use step_in::ImportCheckProgress;
@@ -1170,6 +1171,7 @@ pub use step_in::forget_recent_step_imports;
 pub use step_in::frozen::records_frozen;
 /// The memory a STEP file may need, checked before it is opened to warn about it (#15588).
 pub use step_in::p21::check_memory as step_check_memory;
+pub use step_in::p21::check_uncertainty as step_check_uncertainty;
 /// The largest STEP text the importer parses; `solidcraft_io::limits` keeps it at the limit in force (#13329).
 pub use step_in::p21::max_bytes as step_max_bytes;
 pub use step_in::p21::memory_to_spare as step_memory_to_spare;
@@ -1207,15 +1209,14 @@ pub use step_in::step_orientation_errors;
 pub use step_in::step_validate;
 pub use step_in::wait_for_kept_imports;
 pub use step_in::with_import_store;
-pub use step_in::p21::check_uncertainty as step_check_uncertainty;
 pub use step_in::{CalloutEvidence, CalloutText, StepTaskRecord, step_read_callout_text};
 pub use step_in::{StepReadAs, names_alternatives as step_names_alternatives};
 pub use step_out::Ap242Edition;
 pub use step_out::CurveSet;
 pub use step_out::ExportBody;
 pub use step_out::ExportProduct;
-pub use step_out::SetCurve;
 pub use step_out::LengthUnit;
+pub use step_out::SetCurve;
 pub use step_out::StepExport;
 pub use step_out::StepHeader;
 pub use step_out::step_export_bodies;
@@ -1243,12 +1244,12 @@ pub use step_pmi::PmiVertex;
 pub use step_pmi::PmiZone;
 pub use step_pmi::ReadPmi;
 pub use step_pmi::StepPmi;
-pub use step_pmi::{TableLink, TableMeasure, TableSource};
 pub use step_pmi::step_read_pmi;
+pub use step_pmi::{TableLink, TableMeasure, TableSource};
 pub use stitch_split::stitch_split;
+pub use surface_bounds::BoundsApart;
 pub use surface_extend::ExtendLimit;
 pub use surface_extend::ExtendMode;
-pub use surface_bounds::BoundsApart;
 pub use surface_extend::ExtendNote;
 pub use surface_extend::ExtendOptions;
 pub use surface_extend::LAW_ANGLE_LIMIT;
@@ -1306,15 +1307,15 @@ pub use surface_ruled::ruled_chain_ways;
 pub use surface_ruled::ruled_far_handles;
 pub use surface_ruled::ruled_surface;
 pub use surface_ruled::ruled_surface_noted;
-pub use surface_ruled::ruled_way_at;
 pub use surface_ruled::ruled_surface_with;
+pub use surface_ruled::ruled_way_at;
+pub use surface_trim::SecondTrim;
 pub use surface_trim::ToNextEnd;
 pub use surface_trim::TrimKeep;
 pub use surface_trim::UnprovedSide;
 pub use surface_trim::extended_to_meet;
 pub use surface_trim::further_ends;
 pub use surface_trim::kept_ends_to_meet;
-pub use surface_trim::SecondTrim;
 pub use surface_trim::mutual_trim;
 pub use surface_trim::mutual_trim_extending_first_telling;
 pub use surface_trim::mutual_trim_noted;
@@ -1386,12 +1387,11 @@ pub use surfaces::{check_round_picks, face_pieces, faces_crossed_from, rounded_p
 pub use surfaces::{loft_sheet_relimited, stitch_as_surface, stitch_order, stitch_ranked, unstitch_edges};
 pub use surfaces::{sewn_along_whole_edges, sewn_meet, sewn_seams};
 pub use sweep_path::RailFit;
-pub use solidcraft_kernel_api::{SweepOptions, SweepStation};
 pub use sweep_path::SweepControl;
-pub use sweep_path::{sweep_over_faces, sweep_over_faces_point_path};
 pub use sweep_path::SweepOrientation;
 pub use sweep_path::sweep_path;
 pub use sweep_path::sweep_path_with;
+pub use sweep_path::{sweep_over_faces, sweep_over_faces_point_path};
 pub use thicken_taper::{thicken_tapered, thicken_tapered_to};
 pub use tolerance_heal::CurveCuspHeal;
 pub use tolerance_heal::GapRepair;
@@ -1438,10 +1438,10 @@ pub use validation::Recorded;
 pub use validation::Validation;
 pub use validation::check_kept;
 pub use validation::check_kept_decided;
-pub use validation::edges_wide;
 pub use validation::check_kept_since;
 pub use validation::detach_kept;
 pub use validation::detach_kept_since;
+pub use validation::edges_wide;
 pub use validation::failing_check;
 pub use validation::fault_found;
 pub use validation::is_result_only_check_refusal;

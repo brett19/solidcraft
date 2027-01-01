@@ -2097,7 +2097,10 @@ fn a_sweep_wholly_inside_a_consumed_run_joins_its_surviving_neighbours() {
                 for (x, y) in footprint {
                     for z in [0.0, 10.0] {
                         let expected = Vec3::new(x, mirror * y, z);
-                        assert!((0..b.vertex_count()).any(|k| b.vertex_point(k).is_some_and(|p| p.dist(expected) < 1e-8)), "{label}: missing {expected:?}");
+                        assert!(
+                            (0..b.vertex_count()).any(|k| b.vertex_point(k).is_some_and(|p| p.dist(expected) < 1e-8)),
+                            "{label}: missing {expected:?}"
+                        );
                     }
                 }
             }

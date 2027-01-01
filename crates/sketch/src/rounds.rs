@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use solidcraft_math::lead_in::{LEAD_IN, LeadIn};
 use solidcraft_geom::prelude::*;
+use solidcraft_math::lead_in::{LEAD_IN, LeadIn};
 use solidcraft_values::Vec2;
 
 use crate::shape::intersect_infinite_lines;

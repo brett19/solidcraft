@@ -4,12 +4,12 @@
 //! extrude's end, a projection into a sketch, a drawing's dimension) takes the new name, so it finds
 //! the face where it was.
 
-use solidcraft_math::Aabb3;
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_kernel::FaceSurface;
-use solidcraft_kernel::topology::TopoLoop;
 use solidcraft_kernel::query::Query;
+use solidcraft_kernel::topology::TopoLoop;
+use solidcraft_math::Aabb3;
+use solidcraft_values::Vec3;
 
 use crate::{Document, FaceMap, Feature, FeatureKind, ModelBody, ModelState};
 

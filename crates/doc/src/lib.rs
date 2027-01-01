@@ -460,8 +460,8 @@ pub use eval::{HOLE_ALLOWANCE_MODELLED, HoleDrilled, hole_bolt_follows, hole_rec
 pub use eval::{KeptEvaluation, STEP_EVALUATION_BYTES, StepEvaluationLedger, UpgradeEvaluation, features_built_here, step_evaluation_bytes};
 pub use eval::{LooseLettersText, loose_letters_parts};
 pub use eval::{NoRoom, no_room_for_tests};
-pub use eval::{ReadBody, SavedModel, UnreadName};
 pub use eval::{PatternArc, PatternGuide, PatternRun, PatternTurn, pattern_guide_within};
+pub use eval::{ReadBody, SavedModel, UnreadName};
 #[doc(hidden)]
 pub use eval::{SpoiledImports, with_spoiled_imports};
 pub use eval::{ThreadStartAsk, thread_start_in};

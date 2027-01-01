@@ -4,10 +4,10 @@
 //! edge, each leg on the seat as long as the beads' own. It is sewn from its faces like the beads:
 //! its two flat ends are theirs, its seat face lies on the seat's own surface.
 
-use solidcraft_math::about_line::{Swing, normal_towards, passing, slope, stepped};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_kernel::{Body, EdgeSpec, FaceSpec};
+use solidcraft_math::about_line::{Swing, normal_towards, passing, slope, stepped};
 
 use crate::fit::{MOST_PIECES, fair, leg_edge, off_surface};
 use crate::section::{Section, THIN, halves, profile};
@@ -223,9 +223,9 @@ pub fn corner(seat: &Body, seat_face: usize, [a, b]: [&Sewn; 2], at: Vec3, way: 
 mod tests {
     use super::*;
     use crate::{Ends, Joint, fillet_sewn_ended};
-    use solidcraft_math::det::DetMath;
     use solidcraft_kernel::bead::End;
     use solidcraft_kernel::{BoolOp, PointClass};
+    use solidcraft_math::det::DetMath;
 
     /// The two parts, the four beads round the foot, and its four corners with where they are.
     struct Foot {

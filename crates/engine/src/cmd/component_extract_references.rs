@@ -4,11 +4,11 @@
 //! link or out of one each face is where it was ([`InPlace`], #42756), and a part built again in another size
 //! has the same features under other ids (`parts::follow_rebuilt_faces`, #42641).
 
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::annotations::{ModelControls, PlaneSource, annotated_face};
 use solidcraft_doc::{Document, Mat, ModelBody, ModelState};
 use solidcraft_sketch::{Link, LinkSource};
+use solidcraft_values::Vec3;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

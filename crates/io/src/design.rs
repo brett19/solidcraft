@@ -8947,8 +8947,8 @@ mod tests {
 
     #[test]
     fn a_branched_route_round_trips_through_json_and_container() {
-        use solidcraft_values::Vec3;
         use solidcraft_doc::routes::{CableRoute, RouteAnchor, RouteBranch};
+        use solidcraft_values::Vec3;
 
         let mut doc = Document::new("Y-Harness");
         let trunk_id = doc.allocate_id().unwrap();

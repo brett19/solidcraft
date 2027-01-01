@@ -64,7 +64,8 @@ pub(super) fn around(s: &WeldSettings, parts: &[(&str, &Body)], curved: bool) ->
         .collect();
     let _asking = Asking::start(&now);
     let (mut built, _) = build_as_is(&closed.asked, &now, None, curved).ok()?;
-    let share = built.notices.iter().filter_map(|n| if let WeldNotice::SizeReduced { share, .. } = n { Some(*share) } else { None }).fold(1.0, f64::min);
+    let share =
+        built.notices.iter().filter_map(|n| if let WeldNotice::SizeReduced { share, .. } = n { Some(*share) } else { None }).fold(1.0, f64::min);
     let leg = match fillet_size(s).ok()? {
         FilletSize::Legs([z1, z2]) => z1.min(z2),
         FilletSize::Throat(a) => a * std::f64::consts::SQRT_2,

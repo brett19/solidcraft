@@ -13061,10 +13061,8 @@ mod tests {
             run(&mut s, "surface.offset", json!({"body": "Strip", "faces": [[20, 10, 25]], "distance": 2, "body_name": "Grown"}));
             // Which way the body's x = 20 edge runs, by its own ends.
             let ends = s.model.state().body("Block").unwrap().body.edge_ends(1e-6).unwrap();
-            let [from, to] = *ends
-                .iter()
-                .find(|e| e.iter().all(|p| (p.x - 20.0).abs() < 1e-9 && (p.z - 20.0).abs() < 1e-9))
-                .expect("the top edge at x = 20");
+            let [from, to] =
+                *ends.iter().find(|e| e.iter().all(|p| (p.x - 20.0).abs() < 1e-9 && (p.z - 20.0).abs() < 1e-9)).expect("the top edge at x = 20");
             let out = (to.y > from.y) == along;
             let x = if out { 22.0 } else { 18.0 };
             let mut doc = (*s.doc).clone();

@@ -9,11 +9,11 @@
 //! shortcut: no blended toes (a run-out would graze the rounding) and no opening in the joint; upgrade
 //! when one is asked for by a rounded edge.
 
-use solidcraft_math::det::DetMath;
-use solidcraft_math::rounded_line::{Reached, RoundedLine, both_ends, halfway};
 use solidcraft_kernel::api::{Loop2, Region2, Vec2, Vec3};
 use solidcraft_kernel::bead::End;
 use solidcraft_kernel::{Body, FaceSurface, face_surface};
+use solidcraft_math::det::DetMath;
+use solidcraft_math::rounded_line::{Reached, RoundedLine, both_ends, halfway};
 
 use super::{
     BuiltWeld, Result, StraightCorner, TOUCH, WeldBuildRefusal, WeldNotice, all_touch, arr, direct, dot, faced_section, foot, joint_faces, root_arc,

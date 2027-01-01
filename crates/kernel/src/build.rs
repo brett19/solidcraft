@@ -2111,7 +2111,9 @@ fn swept_with(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &crate::Sw
         _ if ctl.varies() => return crate::sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
         crate::SweepOrientation::Perpendicular => false,
         crate::SweepOrientation::Parallel => true,
-        crate::SweepOrientation::Direction(_) | crate::SweepOrientation::Stations(_) => return crate::sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl),
+        crate::SweepOrientation::Direction(_) | crate::SweepOrientation::Stations(_) => {
+            return crate::sweeps::sweep_controlled(plane, &oriented(region)?, path, ctl);
+        }
     };
     crate::sweeps::sweep(plane, &crate::sweeps::pieces(oriented(region)?.loops()), path, translate)
 }
@@ -2142,7 +2144,9 @@ pub fn sweep_whole_sides(
         _ if ctl.varies() => crate::sweeps::sweep_pieces_controlled(plane, &pieces, path, ctl),
         crate::SweepOrientation::Perpendicular => crate::sweeps::sweep(plane, &pieces, path, false),
         crate::SweepOrientation::Parallel => crate::sweeps::sweep(plane, &pieces, path, true),
-        crate::SweepOrientation::Direction(_) | crate::SweepOrientation::Stations(_) => crate::sweeps::sweep_pieces_controlled(plane, &pieces, path, ctl),
+        crate::SweepOrientation::Direction(_) | crate::SweepOrientation::Stations(_) => {
+            crate::sweeps::sweep_pieces_controlled(plane, &pieces, path, ctl)
+        }
     }
 }
 

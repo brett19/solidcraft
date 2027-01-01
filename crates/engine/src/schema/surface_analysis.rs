@@ -3,10 +3,10 @@
 use super::check::whole;
 use super::types::LengthExpr;
 use super::{AxisDir, Point3, present};
-use solidcraft_values::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use solidcraft_values::Vec3;
 
 /// `true`, `false` or null, with the handler's message for anything else.
 fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {

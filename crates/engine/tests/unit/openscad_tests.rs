@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use solidcraft_math::det::DetMath;
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
+use solidcraft_math::det::DetMath;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 

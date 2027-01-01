@@ -10,10 +10,10 @@
 //! other; loops that meet (a hole grown into the outline, two regions grown together) are laid out
 //! as a sketch, whose profiles are kept where the material is, and merged.
 
-use solidcraft_math::moved_profile::{DrawnPieces, apart_inside, most_shrink};
-use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::regions_apart;
+use solidcraft_math::moved_profile::{DrawnPieces, apart_inside, most_shrink};
+use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 
 use crate::model::{Result, SketchError};
 use crate::profiles::{find_profiles, merge_regions};

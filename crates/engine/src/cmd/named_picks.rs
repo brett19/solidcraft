@@ -4,10 +4,10 @@
 //! the part under it. The name finds what was picked, and the place goes with it, before the
 //! command reads its picks: from there on it is a point like any other.
 
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::{ModelBody, ModelState, naming};
 use solidcraft_kernel::{Members, point_closest};
+use solidcraft_values::Vec3;
 
 use crate::params::{bad, vec3};
 use crate::{Result, Session, frames};

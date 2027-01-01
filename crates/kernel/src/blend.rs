@@ -9267,7 +9267,7 @@ mod tests {
             for (what, rim) in [("first", first), ("second", second)] {
                 let picks = [rim, upright];
                 let at = fillet_removing(&body, &picks, depth, FilletTurn::Mitre).map(|_| ()).map_err(|e| e.to_string());
-                    let under = fillet_removing(&body, &picks, depth - 1e-3, FilletTurn::Mitre).map(|_| ());
+                let under = fillet_removing(&body, &picks, depth - 1e-3, FilletTurn::Mitre).map(|_| ());
                 if at.is_ok() || under.is_err() {
                     wrong.push(format!("{degrees} degrees, {what} rim: {at:?}, just under {under:?}"));
                 }

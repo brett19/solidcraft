@@ -29,11 +29,7 @@ fn attributes<'a>(e: &'a Instance, kind: &str, parent: &str) -> Option<&'a [Para
     if records.next().is_some() {
         return None;
     }
-    if e.is_complex() {
-        e.has(parent).then_some(params)
-    } else {
-        params.get(2..)
-    }
+    if e.is_complex() { e.has(parent).then_some(params) } else { params.get(2..) }
 }
 
 fn name(e: &Instance) -> Option<&str> {
@@ -60,23 +56,14 @@ pub(super) struct Finding {
 #[must_use]
 pub(super) fn check(ex: &Exchange, duplicates: &[u64]) -> Vec<Finding> {
     let schema = of_exchange(ex);
-    if !matches!(schema.protocol, Protocol::Ap242(Some(_)))
-        || schema.doubt.is_some()
-        || ex.header.schemas().len() != 1
-    {
-        return vec![Finding {
-            context: None,
-            detail: format!("{RULE} not checked: expected one known AP242 edition"),
-        }];
+    if !matches!(schema.protocol, Protocol::Ap242(Some(_))) || schema.doubt.is_some() || ex.header.schemas().len() != 1 {
+        return vec![Finding { context: None, detail: format!("{RULE} not checked: expected one known AP242 edition") }];
     }
     let label = format!("{} {RULE}", schema.protocol);
     let mut notes = Vec::new();
     let mut bytes = MAX_NAME_BYTES;
     if duplicates.len() > MAX_MEMBERS {
-        return vec![Finding {
-            context: None,
-            detail: format!("{label} not checked: too many duplicate entity ids"),
-        }];
+        return vec![Finding { context: None, detail: format!("{label} not checked: too many duplicate entity ids") }];
     }
     let duplicates: BTreeSet<_> = duplicates.iter().copied().collect();
     for (id, entity) in ex.in_id_order().iter() {
@@ -86,30 +73,20 @@ pub(super) fn check(ex: &Exchange, duplicates: &[u64]) -> Vec<Finding> {
         // Part 21 keeps only the first definition. Even a retained non-context
         // can hide a context, so neither order identifies a reliable owner.
         if duplicates.contains(&id) {
-            notes.push(Finding {
-                context: None,
-                detail: format!("{label} indeterminate: duplicate entity id #{id} may hide an uncertainty context"),
-            });
+            notes
+                .push(Finding { context: None, detail: format!("{label} indeterminate: duplicate entity id #{id} may hide an uncertainty context") });
             continue;
         }
         if !entity.has(CONTEXT) {
             continue;
         }
-        let here = |detail| Finding {
-            context: Some(id),
-            detail,
-        };
-        let Some([Param::List(members)]) = attributes(entity, CONTEXT, "REPRESENTATION_CONTEXT")
-        else {
-            notes.push(here(format!(
-                "{label} indeterminate: context #{id} has no readable uncertainty set"
-            )));
+        let here = |detail| Finding { context: Some(id), detail };
+        let Some([Param::List(members)]) = attributes(entity, CONTEXT, "REPRESENTATION_CONTEXT") else {
+            notes.push(here(format!("{label} indeterminate: context #{id} has no readable uncertainty set")));
             continue;
         };
         if members.is_empty() || members.len() > MAX_MEMBERS {
-            notes.push(here(format!(
-                "{label} indeterminate: context #{id} has an empty or oversized uncertainty set"
-            )));
+            notes.push(here(format!("{label} indeterminate: context #{id} has an empty or oversized uncertainty set")));
             continue;
         }
         let mut names = BTreeMap::new();
@@ -131,9 +108,7 @@ pub(super) fn check(ex: &Exchange, duplicates: &[u64]) -> Vec<Finding> {
                 continue;
             };
             let Some(left) = bytes.checked_sub(key.len()) else {
-                notes.push(here(format!(
-                    "{label} incomplete: name comparison limit reached in context #{id} at #{uid}"
-                )));
+                notes.push(here(format!("{label} incomplete: name comparison limit reached in context #{id} at #{uid}")));
                 return notes;
             };
             bytes = left;
@@ -144,10 +119,7 @@ pub(super) fn check(ex: &Exchange, duplicates: &[u64]) -> Vec<Finding> {
         }
     }
     if notes.len() >= MAX_NOTES {
-        notes.push(Finding {
-            context: None,
-            detail: format!("{label} stopped after {MAX_NOTES} findings"),
-        });
+        notes.push(Finding { context: None, detail: format!("{label} stopped after {MAX_NOTES} findings") });
     }
     notes
 }

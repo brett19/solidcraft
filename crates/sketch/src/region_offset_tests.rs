@@ -2,9 +2,9 @@
 
 use std::f64::consts::PI;
 
+use solidcraft_geom::prelude::*;
 use solidcraft_math::det::DetMath;
 use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
-use solidcraft_geom::prelude::*;
 
 use super::{OffsetRegions, offset_regions};
 

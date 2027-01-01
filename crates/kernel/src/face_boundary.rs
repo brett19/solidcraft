@@ -423,7 +423,10 @@ mod tests {
         let rod = |r: f64| crate::cylinder(Vec3::ZERO, Vec3::Z, r, 20.0).unwrap();
         let tube = crate::boolean(&rod(5.0), &rod(4.0), crate::BoolOp::Cut).unwrap().unwrap();
         let slope = Plane::from_normal(Vec3::new(0.0, 0.0, 10.0), Vec3::new(1.0, 0.0, 1.0)).unwrap();
-        let sheet = Region2 { outer: Loop2::polygon(&[(-40.0, -40.0), (40.0, -40.0), (40.0, 40.0), (-40.0, 40.0)].map(|(x, y)| Vec2::new(x, y))), holes: Vec::new() };
+        let sheet = Region2 {
+            outer: Loop2::polygon(&[(-40.0, -40.0), (40.0, -40.0), (40.0, 40.0), (-40.0, 40.0)].map(|(x, y)| Vec2::new(x, y))),
+            holes: Vec::new(),
+        };
         let above = crate::extrude(&slope, &[sheet], 0.0, 60.0).unwrap().pop().unwrap();
         let cut = crate::boolean(&tube, &above, crate::BoolOp::Cut).unwrap().unwrap();
         let rim = cut.face_within(Vec3::new(4.5, 0.0, 5.5), 1e-6).unwrap().unwrap();

@@ -8,12 +8,12 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-use solidcraft_math::cable_split::{departure, junction_box, ribbon_radius};
-use solidcraft_feature_route::{GuideProfile, LeanWall, normal_share};
 use serde_json::{Value, json};
 use solidcraft_doc::routes::{AcceptedInstallation, AcceptedSpan, BranchStart, CableRoute, RouteAnchor, RouteBranch, RouteSection, RouteSupport};
+use solidcraft_feature_route::{GuideProfile, LeanWall, normal_share};
 use solidcraft_geom::{Aabb3, Vec3Geom};
 use solidcraft_kernel::{self as kernel, BodyDistance, EdgeCurveKind, FaceSurface};
+use solidcraft_math::cable_split::{departure, junction_box, ribbon_radius};
 
 use crate::params::{bad, unique_reference, vec3};
 use crate::schema::route_check::RouteAnchorParam;

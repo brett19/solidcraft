@@ -24,6 +24,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_4;
 
+use scx_surface::Surface;
 use solidcraft_doc::drawing::hatch::{LineFamily, Mark, Pattern};
 use solidcraft_doc::drawing::view::Cut;
 use solidcraft_feature_drawing::ops::section_reach::{self as section, JogEdge as Drawn};
@@ -31,7 +32,6 @@ use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::paper::line::{LineGroup, LineKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb2, ArcMap, EPS, Similarity2};
-use scx_surface::Surface;
 use solidcraft_kernel::history::{EdgeOrigin, EdgeProv, FaceOrigin, History};
 use solidcraft_kernel::hlr::SilhouetteClip;
 use solidcraft_kernel::{Body, PlanarPiece, edge_circle, face_edge_indices};

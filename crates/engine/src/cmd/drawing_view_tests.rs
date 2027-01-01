@@ -6568,7 +6568,8 @@ fn flat_lines(s: &Session, id: u64) -> Vec<(Vec<solidcraft_values::Seg2>, bool, 
 
 /// That `path` is lines through `corners` in order, either way round, within 1e-6 mm.
 fn runs_through(path: &[solidcraft_values::Seg2], corners: &[Vec2]) -> bool {
-    let ends = |seg: &solidcraft_values::Seg2| if let solidcraft_values::Seg2::Line { a, b } = seg { [*a, *b] } else { panic!("not a line: {seg:?}") };
+    let ends =
+        |seg: &solidcraft_values::Seg2| if let solidcraft_values::Seg2::Line { a, b } = seg { [*a, *b] } else { panic!("not a line: {seg:?}") };
     let drawn: Vec<Vec2> = path.first().map(|seg| ends(seg)[0]).into_iter().chain(path.iter().map(|seg| ends(seg)[1])).collect();
     let back: Vec<Vec2> = drawn.iter().rev().copied().collect();
     let same = |points: &[Vec2]| points.len() == corners.len() && points.iter().zip(corners).all(|(p, q)| p.dist(*q) < 1e-6);

@@ -77,7 +77,12 @@ pub(crate) fn surf_from(surface: &XSurface, out: bool) -> Option<Surf> {
         XSurface::Cone(c) => {
             // One that does not open has no apex: the cylinder of its radius, as a heal can leave it.
             if c.half_angle().abs() <= NO_SLOPE {
-                return Some(Surf::Cylinder { o: p3(c.frame().origin()), a: v3(*c.frame().z()).normalized()?, r: c.radius().mm(), convex: convex(c.sense()) });
+                return Some(Surf::Cylinder {
+                    o: p3(c.frame().origin()),
+                    a: v3(*c.frame().z()).normalized()?,
+                    r: c.radius().mm(),
+                    convex: convex(c.sense()),
+                });
             }
             // Along the frame's z: a mirrored cone's own angle is counted the other way.
             let k = c.slope_along_z();

@@ -65,8 +65,8 @@ pub(crate) fn cap(edges: Vec<EdgeSpec>, outward: Vec3) -> Option<FaceSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_math::det::DetMath;
     use solidcraft_geom::prelude::*;
+    use solidcraft_math::det::DetMath;
 
     #[test]
     fn a_loop_is_turned_to_run_counter_clockwise_about_the_way_out() {

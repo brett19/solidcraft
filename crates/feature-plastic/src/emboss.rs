@@ -1049,7 +1049,9 @@ fn wrap_holds(
 
 /// Whether faces `a` and `b` of `rec` share a straight edge.
 fn meet_along_a_line(rec: &Assembly, a: usize, b: usize) -> bool {
-    let edges = |f: usize| -> Vec<u32> { rec.faces.get(f).and_then(Option::as_ref).into_iter().flat_map(|f| f.loops.iter().flatten()).map(|u| u.edge).collect() };
+    let edges = |f: usize| -> Vec<u32> {
+        rec.faces.get(f).and_then(Option::as_ref).into_iter().flat_map(|f| f.loops.iter().flatten()).map(|u| u.edge).collect()
+    };
     let other = edges(b);
     edges(a).iter().any(|e| other.contains(e) && rec.edges.get(*e as usize).is_some_and(|e| matches!(e.curve, Curve::Line(_))))
 }

@@ -140,8 +140,8 @@ fn an_angles_label_stays_in_place_while_its_lines_crossing_runs_away() {
 /// lines as they are stored, so it stays beside them though the solve moves nothing (#44833).
 #[test]
 fn an_angles_label_stays_when_a_linked_line_moved_before_the_solve() {
-    use solidcraft_values::Vec2;
     use solidcraft_sketch::ConstraintKind;
+    use solidcraft_values::Vec2;
     let mut stored = Sketch::new();
     let a = stored.add_line(Vec2::ZERO, Vec2::new(10.0, 0.0), None, None, None).unwrap();
     let b = stored.add_line(Vec2::new(0.0, 10.0), Vec2::new(10.0, 11.0), None, None, None).unwrap();
