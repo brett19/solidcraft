@@ -1055,6 +1055,47 @@ pub fn rounded_parts(body: &Body, a: Vec3, b: Vec3) -> Result<(Body, Vec<Body>)>
     Ok((face, groups))
 }
 
+/// Whether every edge between the rounds of `rounded` ([`rounds_of`]) and the piece at `b` lies on
+/// `real`, the faces as they were, where `extended`, the same faces extended, was rounded: `false`
+/// where a round ends on the added part, and where none touches that piece. Each such edge is
+/// measured at nine places, its ends among them.
+///
+/// # Errors
+/// A mesh body, and points [`rounded_parts`] refuses.
+pub fn rounded_parts_land_on_faces(rounded: &Body, a: Vec3, b: Vec3, extended: &Body, real: &Body) -> Result<bool> {
+    rounded.require_brep("rounded parts")?;
+    extended.require_brep("extended faces")?;
+    real.require_brep("real faces")?;
+    let rounds = rounds_of(rounded)?;
+    let pieces = Pieces::of(rounded, &rounds);
+    let (_, fb) = picks_off_the_rounds(rounded, a, b, &rounds, &pieces)?;
+    let Some(piece) = pieces.piece_of(fb) else { return Ok(false) };
+    let all = |x: &Body| (0..x.face_count()).collect::<Vec<usize>>();
+    let (on_extended, on_real) = (all(extended), all(real));
+    let gap = |p: Vec3, x: &Body, faces: &[usize]| {
+        let near = crate::distance::point_closest(p, x, crate::distance::Members::Faces(faces))?;
+        near.map(|c| c.distance).ok_or_else(|| KernelError::Failed("a round's edge can't be measured against the faces it ends on".into()))
+    };
+    let touch = real.size() * 1e-6 + 1e-9;
+    let mut met = false;
+    for e in 0..rounded.edge_count() {
+        let faces = use_faces(rounded, e);
+        if !(faces.iter().any(|&f| pieces.piece_of(f).is_none()) && faces.iter().any(|&f| pieces.piece_of(f) == Some(piece))) {
+            continue;
+        }
+        met = true;
+        let (curve, [t0, t1]) = crate::bridge::edge_curve(rounded, e)?;
+        for step in 0..=8 {
+            let Some(p) = crate::bridge::curve_point(&curve, t0 + (t1 - t0) * (f64::from(step) / 8.0)) else { return Ok(false) };
+            let (of_extended, of_real) = (gap(p, extended, &on_extended)?, gap(p, real, &on_real)?);
+            if !(of_real <= of_extended + touch) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(met)
+}
+
 /// How many separate pieces the faces of `body` make: faces that share an edge are in one piece.
 ///
 /// # Errors
@@ -2023,18 +2064,26 @@ fn growth(body: &Body, side: ThickenSide) -> Result<Vec<f64>> {
 /// refused the other may build. Any other refusal is left as it is, one that says what to change
 /// among them, and so is a stop.
 fn with_ways_out(body: &Body, symmetric: bool, refused: KernelError) -> KernelError {
-    const ONE_BY_ONE: &str = "; Unstitch the surface, thicken its faces one by one, half to each side (Symmetric), and join the walls with Combine";
     let kernels = matches!(refused.peeled(), KernelError::Failed(_) | KernelError::Refused(_)) && !crate::watch::stopped();
     let already = ["thicken its faces one by one", "take it apart there with Unstitch"].iter().any(|said| refused.to_string().contains(said));
-    let faces = body.face_count();
+    match thicken_one_by_one(body, symmetric) {
+        Some(way) if kernels && !already => crate::failure::and_said(refused, &format!("; {way}")),
+        _ => refused,
+    }
+}
+
+/// What else to try where the sheet `body` doesn't thicken, in words: its faces one by one. `None` but for
+/// a sheet of two faces or more, each flat or a cylinder's, where that gives one solid ([`thicken`]).
+#[must_use]
+pub fn thicken_one_by_one(body: &Body, symmetric: bool) -> Option<String> {
     let plain = |face: usize| {
         matches!(crate::surface_kind::face_surface(body, face), Some(crate::FaceSurface::Plane { .. } | crate::FaceSurface::Cylinder { .. }))
     };
-    if !kernels || !body.is_surface() || faces < 2 || already || !(0..faces).all(plain) {
-        return refused;
-    }
+    let faces = body.face_count();
     let other_side = if symmetric { "" } else { ", or try the other side" };
-    crate::failure::and_said(refused, &format!("{ONE_BY_ONE}{other_side}"))
+    (body.is_surface() && faces > 1 && (0..faces).all(plain)).then(|| {
+        format!("Unstitch the surface, thicken its faces one by one, half to each side (Symmetric), and join the walls with Combine{other_side}")
+    })
 }
 
 /// `wall`, thickened from `sheet` by `thickness` at each face and point of it (half each way where `symmetric`), or its refusal
@@ -2895,7 +2944,9 @@ fn swept_sheet(
     if path.is_empty() || path.len() > 1000 {
         return Err(invalid("the path needs 1…1000 segments"));
     }
-    let how = crate::scx::ops::sweep::path_frame(&crate::sweep_api::options(ctl)).map_err(KernelError::from)?;
+    let (plane, options) = crate::sweep_api::leaned(plane, path, ctl)?;
+    let plane = &plane;
+    let how = crate::scx::ops::sweep::path_frame(&options).map_err(KernelError::from)?;
     let spans = crate::sweep_api::spans(path);
     let segs = spans.iter().map(crate::scx::ops::sweep::space_seg).collect::<std::result::Result<Vec<_>, _>>().map_err(KernelError::from)?;
     let exact = crate::scx::ops::sweep::exact_pieces(&spans).map_err(KernelError::from)?;

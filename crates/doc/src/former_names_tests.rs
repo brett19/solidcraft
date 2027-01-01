@@ -455,7 +455,7 @@ fn measured(doc: &Document, edges: &[&str]) -> crate::drawing::Drawing {
         d.add_dimensions([Arc::new(Dimension {
             id,
             view,
-            kind: DimensionKind::Radial { edge, diameter: false },
+            kind: DimensionKind::Radial { edge, diameter: false, linear: None },
             offset_mm: -10.0,
             text: TextPlace::Centred,
             decimals: 2,
@@ -470,6 +470,8 @@ fn measured(doc: &Document, edges: &[&str]) -> crate::drawing::Drawing {
             second_end: None,
             extension_from_point: false,
             alternate_unit: None,
+            text_direction: None,
+            tolerance_from: None,
         })]);
     }
     d

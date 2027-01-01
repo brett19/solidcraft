@@ -215,6 +215,24 @@ pub fn hypot(x: f64, y: f64) -> f64 {
     if as_main::on() { as_main::hypot(x, y) } else { fmath::hypot(x, y) }
 }
 
+/// The complementary error function `1 - erf x`, which keeps its relative accuracy far out where
+/// `1 - erf x` itself would round to zero (`scx_num::fmath::erfc`).
+#[inline]
+#[must_use]
+pub fn erfc(x: f64) -> f64 {
+    fmath::erfc(x)
+}
+
+/// The logarithm of the gamma function's magnitude, `ln |Gamma(x)|`: `ln (n!)` at `x = n + 1`
+/// (`scx_num::fmath::ln_gamma`).
+#[inline]
+#[must_use]
+pub fn ln_gamma(x: f64) -> f64 {
+    fmath::ln_gamma(x)
+}
+
+pub(crate) use scx_num::eft::two_sum;
+
 /// `det`'s functions as methods of `f64` and `f32`, so `a.det_atan2(b)` reads as `a.atan2(b)` did.
 pub trait DetMath: Copy {
     /// [`sin`].

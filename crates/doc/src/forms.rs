@@ -49,10 +49,29 @@ fn passes_check(body: &crate::kernel::Body) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Imported {
+    /// The name of the file, without its folders: a design that is passed on tells nobody where
+    /// its author keeps their files. Designs saved before that hold the whole path, and lose it
+    /// when they are read.
+    #[serde(deserialize_with = "name_of_file")]
     pub file: String,
     pub object: String,
 }
+
+/// The last part of `path`, whichever system wrote it.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path)
+}
+
+fn name_of_file<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<String, D::Error> {
+    String::deserialize(from).map(|path| file_name(&path).to_owned())
+}
+
 impl Imported {
+    /// The record of an import of `object` from the file at `path`.
+    pub fn new(path: &str, object: &str) -> Self {
+        Self { file: file_name(path).into(), object: object.into() }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.file.is_empty()
             || self.file.len() > 4096
@@ -134,6 +153,13 @@ pub struct ConversionReport {
     pub solid: bool,
 }
 impl Definition {
+    /// The opening that the Form's match holds at its support, as its points in order along the
+    /// rim. None without a match. For a base cage: on a refined Form the match names an opening of
+    /// what the refinement shows, which its cage alone does not tell.
+    pub fn matched_opening(&self) -> Result<Option<Vec<usize>>> {
+        let opening = |matching: &Matching| solidcraft_feature_forms::matching::opening(&self.cage, matching.config.edge);
+        self.matching.as_deref().map(opening).transpose().map_err(|e| DocError::Invalid(e.to_string()))
+    }
     /// Turns off a saved circular symmetry that is not the cage's own: partners that are not each
     /// other's turned copies, or faces or creases that do not follow them. Says what was turned
     /// off, for the design's load warnings. A record no command writes. A mirror record is left
@@ -1714,7 +1740,7 @@ mod tests {
             let fit = profile.fit(&state, &edited, &Placement::default(), 0.01).unwrap();
             assert!(fit.patch.face_count() > 1, "the actual circular fill must exercise multiple native charts");
             assert!(!fit.solid.is_surface() && fit.solid.shell_count() == 1 && fit.solid.validity().is_empty());
-            assert!(fit.report.gap <= 0.01 && fit.report.point_gap <= 0.01);
+            assert!(fit.farthest <= 0.01);
             let faces: Vec<_> = (0..fit.patch.face_count()).map(|face| crate::kernel::face_geometry(&fit.patch, face).unwrap()).collect();
             for &i in &interior {
                 assert!(
@@ -2289,7 +2315,7 @@ mod tests {
             [(0.01, None), (2e-6, Some("The surface meets its rim to within 0.00001 mm, not the 0.000002 mm asked for".to_string()))]
         {
             let fit = profile.fit(&state, &cage, &Placement::default(), tolerance).unwrap_or_else(|e| panic!("{tolerance}: {e}"));
-            assert!(fit.report.gap > 0.0 && !fit.solid.is_surface());
+            assert!(fit.report.gap.is_some_and(|gap| gap > 0.0) && !fit.solid.is_surface());
             assert_eq!(fit.note, note);
         }
     }
@@ -2317,7 +2343,7 @@ mod tests {
         let refused = fit(0.01).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(refused.contains("not the 0.01 mm asked for. Ask for a tolerance of 0.0"), "{refused}");
         let held = fit(0.05).unwrap_or_else(|e| panic!("{e}"));
-        assert!(held.note.is_none() && held.report.gap > 0.01 && held.report.gap <= 0.05, "{:?}", held.report);
+        assert!(held.note.is_none() && held.report.gap.is_some_and(|gap| gap > 0.01 && gap <= 0.05), "{:?}", held.report);
     }
     #[test]
     fn face_profile_keeps_the_cad_rim_and_rebases_interior_offsets_on_source_changes() {

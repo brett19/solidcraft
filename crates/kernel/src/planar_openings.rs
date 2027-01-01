@@ -116,7 +116,7 @@ fn subtract_from(base: &Region2, openings: Vec<Region2>) -> Result<(Vec<Region2>
         })
         .collect();
     let mut groups = BTreeMap::<usize, Vec<usize>>::new();
-    for (i, label) in groups_of_meeting(&boxes).into_iter().enumerate() {
+    for (i, label) in groups_of_meeting(&boxes, |_, _| true).into_iter().enumerate() {
         groups.entry(label).or_default().push(i);
     }
     let mut deferred = Vec::new();

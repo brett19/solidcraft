@@ -202,6 +202,55 @@ fn edge_chain(body: &Body, at: &[Vec3]) -> Result<(crate::surfaces::Chain, bool)
     }
 }
 
+/// How the surface `made` (a boundary surface through `curve`, or the body it was joined into)
+/// meets the faces beside `curve`'s edges, between the surface's corners, which the edges may run
+/// past: each seam measured as `inspect.continuity` measures one (main's #40199), its edge a number
+/// of the two sewn together. `None` for a curve that is no chain of edges, which has no face beside
+/// it; an edge the surface isn't on is counted as skipped.
+///
+/// # Errors
+/// A mesh body, picks on no chain, and the continuity measurement's own.
+pub fn boundary_side_seams(
+    made: &Body,
+    curve: &BoundaryCurve,
+    samples: usize,
+    tolerances: crate::ContinuityTolerances,
+) -> Result<Option<crate::ContinuityReport>> {
+    use crate::distance::{Members, point_closest};
+    let CurveSource::Edges { body, at } = &curve.source else { return Ok(None) };
+    body.require_brep("continuity")?;
+    made.require_brep("continuity")?;
+    let chain: Vec<usize> = edge_chain(body, at)?.0.into_iter().map(|(edge, _)| edge).collect();
+    // As far as curves of the network may miss each other.
+    let near = 1e-3_f64.max(1e-7 * body.size());
+    // The seams of `sheet` along the chain: shared edges whose ends and middle lie on it.
+    let along = |sheet: &Body| -> Result<Vec<usize>> {
+        let mut found = Vec::new();
+        for e in (0..sheet.edge_count()).filter(|&e| crate::surfaces::use_faces(sheet, e).len() == 2) {
+            let Ok((c, [t0, t1])) = crate::bridge::edge_curve(sheet, e) else { continue };
+            let mut on = true;
+            for p in [t0, f64::midpoint(t0, t1), t1].into_iter().filter_map(|t| crate::bridge::curve_point(&c, t)) {
+                on = on && point_closest(p, body, Members::Edges(&chain))?.is_some_and(|c| c.distance <= near);
+            }
+            if on {
+                found.push(e);
+            }
+        }
+        Ok(found)
+    };
+    // Joined, the chain's edges are seams of the body the surface went into.
+    let joined = along(made)?;
+    if !joined.is_empty() {
+        return crate::seam_diagnostics(made, &joined, samples, tolerances).map(Some);
+    }
+    let sewn = crate::surfaces::stitch_at_requested_tolerance(&[body, made], near)?;
+    let seams = along(&sewn)?;
+    if seams.is_empty() {
+        return Ok(Some(crate::ContinuityReport { seams: Vec::new(), skipped: chain.len(), unmeasured: 0 }));
+    }
+    crate::seam_diagnostics(&sewn, &seams, samples, tolerances).map(Some)
+}
+
 /// The furthest a surface may stray from a straight line drawn in one of its curves, mm (main's
 /// limit: half the largest edge tolerance a body takes).
 const MAX_STRAY: f64 = 0.5;

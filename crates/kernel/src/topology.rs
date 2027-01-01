@@ -19,12 +19,39 @@ pub struct Topology {
     /// How many bounded material regions (lumps) the body has: regions past the infinite one
     /// that are not voids.
     pub material_regions: usize,
-    /// How many shells the body has, of every kind, in every region.
+    /// How many shells the body has, of every kind, in every region: each once, whichever regions it
+    /// bounds.
     pub shells: usize,
     /// How many of them are shells of faces (not a wire or a lone vertex).
     pub face_shells: usize,
     /// Per bounded region that is empty space, the faces of the shell round it.
     pub voids: Vec<Vec<u32>>,
+    /// What each shell holds, each shell once, in scx's id order ([`BodyTopology::shells`]).
+    pub shell_members: Vec<TopoShell>,
+    /// Each region, the infinite one first ([`BodyTopology::regions`]).
+    pub regions: Vec<TopoRegion>,
+}
+
+/// A region of a body ([`Topology::regions`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TopoRegion {
+    /// Its shells, positions in [`Topology::shell_members`]: of a region past the infinite one the
+    /// shell round it first, then those of what lies inside it.
+    pub shells: Vec<u32>,
+    /// Whether it is a void (no material).
+    pub void: bool,
+}
+
+/// What one shell holds ([`BodyTopology::shells`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TopoShell {
+    /// Faces, each with whether its surface's natural normal points out of the material the shell
+    /// bounds (of a sheet, out of its inner side), and the loose edges it holds.
+    Faces { faces: Vec<(u32, bool)>, wires: Vec<u32> },
+    /// Edges alone.
+    Wire { edges: Vec<u32> },
+    /// One vertex alone.
+    Vertex { vertex: u32 },
 }
 
 /// A face's loop in scx's id order.
@@ -124,42 +151,59 @@ pub fn of_scx(b: &scx_brep::Brep, ids: &crate::scx::Ids) -> Topology {
         faces.push(loops);
     }
     let shells: Vec<_> = b.shells().collect();
+    let (shell_members, regions, voids) = regions_of(b, ids, &shells);
     Topology {
         faces,
         edges,
         vertices: b.vertices().len(),
         material_regions: b.lumps().count(),
-        shells: shells.len(),
-        // A void shell whose every face has material behind it is the far side of a solid's
-        // shell (the outside region's, or a cavity's): only the material side counts. An open
-        // sheet has one shell on both sides. A closed sheet (no material on either side) has a
-        // void shell on each side of its one set of faces and counts once, by its inner side, as
-        // main's record holds it (#31037): the side not in the outside region or, inside another
-        // closed sheet, the later of the two.
-        face_shells: shells
-            .iter()
-            .filter(|s| {
-                s.faces().next().is_some()
-                    && (s.region().is_solid()
-                        || s.faces().any(|(f, side)| {
-                            let far = f.shell(side.other());
-                            let inner = || !s.region().is_outside() && (far.region().is_outside() || far.id() < s.id());
-                            !far.region().is_solid() && (far.id() == s.id() || inner())
-                        }))
-            })
-            .count(),
-        voids: void_faces_of(b, ids),
+        shells: shell_members.len(),
+        face_shells: shell_members.iter().filter(|s| matches!(s, TopoShell::Faces { .. })).count(),
+        voids,
+        shell_members,
+        regions,
     }
 }
 
-/// The faces round each bounded void region of `b`, in region order: those of its outer shell, not
-/// of a piece inside the void. The regions are walked from the outside in, across faces: every way
-/// in from outside crosses a region's outer shell, so the shell a region is first reached by is it.
-fn void_faces_of(b: &scx_brep::Brep, ids: &crate::scx::Ids) -> Vec<Vec<u32>> {
-    if !b.regions().any(|r| !r.is_outside() && !r.is_solid()) {
-        return Vec::new();
+/// Whether `s` is the one of a boundary's two scx shells that is listed. scx gives each side of a face
+/// a shell of its own. A void shell whose every face has material behind it is the far side of a
+/// solid's shell (the outside region's, or a cavity's): only the material side is listed. An open
+/// sheet has one shell on both sides. A closed sheet (no material on either side) has a void shell on
+/// each side of its one set of faces and is listed once, by its inner side, as main's record holds it
+/// (#31037): the side not in the outside region or, inside another closed sheet, the later of the
+/// two. A shell of no faces is always listed.
+fn listed(s: &scx_brep::Shell<'_>) -> bool {
+    s.faces().next().is_none()
+        || s.region().is_solid()
+        || s.faces().any(|(f, side)| {
+            let far = f.shell(side.other());
+            let inner = || !s.region().is_outside() && (far.region().is_outside() || far.id() < s.id());
+            !far.region().is_solid() && (far.id() == s.id() || inner())
+        })
+}
+
+/// What each of `shells` holds, a boundary's two sides once ([`listed`]), each region of `b`, the
+/// infinite one first, and the faces round each bounded void region: those of its outer shell, not of
+/// a piece inside the void. A region's outer shell comes first: the regions are walked from the
+/// outside in, across faces, and every way in from outside crosses a region's outer shell, so the
+/// shell a region is first reached by is it.
+fn regions_of(b: &scx_brep::Brep, ids: &crate::scx::Ids, shells: &[scx_brep::Shell<'_>]) -> (Vec<TopoShell>, Vec<TopoRegion>, Vec<Vec<u32>>) {
+    use std::collections::BTreeMap;
+    let index = |i: Option<usize>| i.and_then(|i| u32::try_from(i).ok());
+    let mut place: BTreeMap<scx_brep::ShellId, u32> = BTreeMap::new();
+    let mut members = Vec::new();
+    for s in shells.iter().filter(|s| listed(s)) {
+        place.extend(index(Some(members.len())).map(|i| (s.id(), i)));
+        let faces: Vec<(u32, bool)> =
+            s.faces().filter_map(|(f, side)| Some((index(ids.face_index(f.id()))?, side == scx_brep::FaceSide::Back))).collect();
+        let edges: Vec<u32> = s.record().wires.iter().filter_map(|e| index(ids.edge_index(*e))).collect();
+        members.push(match s.record().lone_vertices.first() {
+            Some(v) if faces.is_empty() && edges.is_empty() => TopoShell::Vertex { vertex: index(ids.vertex_index(*v)).unwrap_or(u32::MAX) },
+            _ if faces.is_empty() => TopoShell::Wire { edges },
+            _ => TopoShell::Faces { faces, wires: edges },
+        });
     }
-    let mut entered: std::collections::BTreeMap<scx_brep::RegionId, Option<scx_brep::ShellId>> = std::collections::BTreeMap::new();
+    let mut entered: BTreeMap<scx_brep::RegionId, Option<scx_brep::ShellId>> = BTreeMap::new();
     let mut next: Vec<_> = b.regions().filter(|r| r.is_outside()).collect();
     entered.extend(next.iter().map(|r| (r.id(), None)));
     while let Some(region) = next.pop() {
@@ -171,14 +215,37 @@ fn void_faces_of(b: &scx_brep::Brep, ids: &crate::scx::Ids) -> Vec<Vec<u32>> {
             }
         }
     }
-    b.regions()
-        .filter(|r| !r.is_outside() && !r.is_solid())
+    let outer = |r: scx_brep::Region<'_>| entered.get(&r.id()).copied().flatten();
+    let region = |r: scx_brep::Region<'_>| {
+        let mut own: Vec<scx_brep::Shell<'_>> = r.shells().collect();
+        // (a stable sort: the others keep their order)
+        own.sort_by_key(|s| Some(s.id()) != outer(r));
+        let mut listed: Vec<u32> = Vec::with_capacity(own.len());
+        for s in own {
+            // One that isn't listed is the far side of those across its faces.
+            let found: Vec<u32> = match place.get(&s.id()) {
+                Some(i) => vec![*i],
+                None => s.faces().filter_map(|(f, side)| place.get(&f.shell(side.other()).id()).copied()).collect(),
+            };
+            for i in found {
+                if !listed.contains(&i) {
+                    listed.push(i);
+                }
+            }
+        }
+        // The space round the body holds no material, yet is no void of it.
+        TopoRegion { shells: listed, void: !r.is_outside() && !r.is_solid() }
+    };
+    let (outside, inside): (Vec<_>, Vec<_>) = b.regions().partition(|r| r.is_outside());
+    let voids = inside
+        .iter()
+        .filter(|r| !r.is_solid())
         .filter_map(|r| {
-            let outer = entered.get(&r.id()).copied().flatten()?;
-            let shell = r.shells().find(|s| s.id() == outer)?;
-            Some(shell.faces().filter_map(|(f, _)| ids.face_index(f.id()).and_then(|i| u32::try_from(i).ok())).collect())
+            let round = r.shells().find(|s| Some(s.id()) == outer(*r))?;
+            Some(round.faces().filter_map(|(f, _)| index(ids.face_index(f.id()))).collect())
         })
-        .collect()
+        .collect();
+    (members, outside.into_iter().chain(inside).map(region).collect(), voids)
 }
 
 /// A body's topology in indices ([`Topology`]).
@@ -233,6 +300,13 @@ impl<'a> BodyTopology<'a> {
         }
     }
 
+    /// All regions in the topology, including the infinite region and any bounded voids.
+    pub fn region_count(self) -> usize {
+        match self {
+            BodyTopology::Held(t) => t.regions.len(),
+        }
+    }
+
     /// How many bounded material regions (lumps): regions past the infinite one that are not
     /// voids.
     pub fn material_region_count(self) -> usize {
@@ -261,6 +335,38 @@ impl<'a> BodyTopology<'a> {
         match self {
             BodyTopology::Held(t) => t.voids.clone(),
         }
+    }
+
+    /// What each shell holds, each shell once: its faces and its loose edges, or its edges, or its
+    /// vertex. A solid's is one shell, of the solid and of the space round it: scx has one for each side.
+    pub fn shells(self) -> Vec<TopoShell> {
+        match self {
+            BodyTopology::Held(t) => t.shell_members.clone(),
+        }
+    }
+
+    /// Each region, the infinite one first: its shells (positions as in [`BodyTopology::shells`]), the
+    /// shell round it first, and whether it is a void.
+    pub fn regions(self) -> Vec<TopoRegion> {
+        match self {
+            BodyTopology::Held(t) => t.regions.clone(),
+        }
+    }
+
+    /// Faces of each bounded material region: every shell of the region in its order, including those
+    /// around its voids. A region with no faces still has a place in the result.
+    pub fn material_region_faces(self) -> Vec<Vec<u32>> {
+        let BodyTopology::Held(t) = self;
+        let faces_of = |region: &TopoRegion| {
+            let mut out = Vec::new();
+            for shell in &region.shells {
+                if let Some(TopoShell::Faces { faces, .. }) = t.shell_members.get(*shell as usize) {
+                    out.extend(faces.iter().map(|&(face, _)| face));
+                }
+            }
+            out
+        };
+        t.regions.iter().skip(1).filter(|region| !region.void).map(faces_of).collect()
     }
 
     /// How many places round the faces' loops there are, over every face: each edge of an edge
@@ -311,6 +417,21 @@ impl<'a> BodyTopology<'a> {
                     .collect(),
             ),
         }
+    }
+
+    /// As [`Self::face_loops`], but check both limits before copying any part of the face.
+    /// The use limit is shared by all edge loops. A vertex loop only counts towards the loop limit.
+    pub fn face_loops_bounded(self, f: usize, max_loops: usize, max_uses: usize) -> Option<Vec<TopoLoop>> {
+        let BodyTopology::Held(t) = self;
+        let loops = t.faces.get(f)?;
+        if loops.len() > max_loops {
+            return None;
+        }
+        loops.iter().try_fold(max_uses, |left, wire| match wire {
+            TopoLoop::Edges(edges) => left.checked_sub(edges.len()),
+            TopoLoop::Vertex(_) => Some(left),
+        })?;
+        Some(loops.clone())
     }
 
     /// Face `f`'s loops in stored order, a loop of one vertex included. `None` past the faces.
@@ -372,6 +493,114 @@ pub fn history_of_held(h: &HeldHistory, topology: BodyTopology<'_>) -> Result<Hi
 #[cfg(test)]
 mod tests {
     use solidcraft_values::Vec3;
+
+    use super::{BodyTopology, TopoLoop, TopoRegion, TopoShell, Topology};
+
+    /// A solid (outer shell of face 0) with a closed void (shell of faces 1 and 2) and a second
+    /// solid inside that void (face 3): the first solid's faces are those of both its shells.
+    #[test]
+    fn a_solids_faces_are_those_of_all_its_shells() {
+        let shell = |faces: &[u32]| TopoShell::Faces { faces: faces.iter().map(|&f| (f, true)).collect(), wires: Vec::new() };
+        let region = |shells: &[u32], void| TopoRegion { shells: shells.to_vec(), void };
+        let t = Topology {
+            shell_members: vec![shell(&[0]), shell(&[1, 2]), shell(&[3])],
+            regions: vec![region(&[0], false), region(&[0, 1], false), region(&[1, 2], true), region(&[2], false)],
+            ..Topology::default()
+        };
+        assert_eq!(BodyTopology::Held(&t).material_region_faces(), vec![vec![0, 1, 2], vec![3]]);
+    }
+
+    #[test]
+    fn a_region_without_faces_keeps_its_place_among_the_material_regions() {
+        let t = Topology {
+            shell_members: vec![
+                TopoShell::Vertex { vertex: 0 },
+                TopoShell::Wire { edges: vec![0] },
+                TopoShell::Faces { faces: vec![(3, false), (1, true)], wires: vec![] },
+            ],
+            regions: vec![TopoRegion::default(), TopoRegion { shells: vec![0, 1], void: false }, TopoRegion { shells: vec![2], void: false }],
+            ..Topology::default()
+        };
+        assert_eq!(BodyTopology::Held(&t).material_region_faces(), vec![vec![], vec![3, 1]]);
+    }
+
+    /// A 40 mm cube with a closed 20 mm void and a 5 mm ball loose in it: the space round it, the
+    /// hollow solid with its outside first, the void with the cube's inside first, the ball. Each
+    /// face's normal leaves the material.
+    #[test]
+    fn regions_list_the_shell_round_them_first() {
+        let cube = |half: f64| crate::box_solid(Vec3::new(-half, -half, -half), Vec3::new(half, half, half)).unwrap();
+        let hollow = crate::boolean(&cube(20.0), &cube(10.0), crate::BoolOp::Cut).unwrap().unwrap();
+        let body = crate::boolean(&hollow, &crate::sphere(Vec3::ZERO, 5.0).unwrap(), crate::BoolOp::Union).unwrap().unwrap();
+        let boxes = body.face_boxes().unwrap();
+        let topology = body.topology();
+        let (shells, regions) = (topology.shells(), topology.regions());
+        let reach = |shell: u32| match &shells[shell as usize] {
+            TopoShell::Faces { faces, .. } => faces.iter().map(|(f, _)| boxes[*f as usize].max.x).fold(0.0, f64::max).round(),
+            other => panic!("{other:?}"),
+        };
+        let mut found: Vec<(bool, Vec<f64>)> = regions.iter().skip(1).map(|r| (r.void, r.shells.iter().map(|s| reach(*s)).collect())).collect();
+        found.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]).then(a.0.cmp(&b.0)));
+        assert_eq!(found, [(false, vec![20.0, 10.0]), (true, vec![10.0, 5.0]), (false, vec![5.0])]);
+        assert_eq!((topology.region_count(), topology.material_region_count(), shells.len()), (4, 2, topology.shell_count()));
+        let mut solids: Vec<usize> = topology.material_region_faces().iter().map(Vec::len).collect();
+        solids.sort_unstable();
+        assert_eq!(solids, [1, 12]);
+        for region in regions.iter().skip(1).filter(|r| !r.void) {
+            for shell in &region.shells {
+                let TopoShell::Faces { faces, .. } = &shells[*shell as usize] else { panic!("a shell of faces") };
+                for &(f, outward) in faces {
+                    assert_eq!(body.face_sense(f as usize), Some(outward), "face {f}");
+                }
+            }
+        }
+    }
+
+    /// Each shell once, whichever regions it bounds: one of a block, two of a block with a closed void
+    /// and of two blocks apart, and one of a sheet.
+    #[test]
+    fn a_shell_is_listed_once() {
+        let block = |at: f64, half: f64| crate::box_solid(Vec3::new(at - half, -half, -half), Vec3::new(at + half, half, half)).unwrap();
+        let one = block(0.0, 20.0);
+        let hollow = crate::boolean(&one, &block(0.0, 10.0), crate::BoolOp::Cut).unwrap().unwrap();
+        let apart = crate::join_apart(&[one.clone(), block(100.0, 20.0)]).unwrap().unwrap();
+        let square =
+            solidcraft_values::Loop2::polygon(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]].map(|[x, y]| solidcraft_values::Vec2::new(x, y)));
+        let sheet = crate::patch_region(&solidcraft_values::Plane::XY, &solidcraft_values::Region2 { outer: square, holes: vec![] }).unwrap();
+        for (what, body, shells, regions) in [
+            ("block", one, vec![6], vec![vec![0], vec![0]]),
+            ("hollow block", hollow, vec![6, 6], vec![vec![0], vec![0, 1], vec![1]]),
+            ("two blocks", apart, vec![6, 6], vec![vec![0, 1], vec![0], vec![1]]),
+            ("sheet", sheet, vec![1], vec![vec![0]]),
+        ] {
+            let t = body.topology();
+            let faces: Vec<usize> = t.shells().iter().map(|s| if let TopoShell::Faces { faces, .. } = s { faces.len() } else { 0 }).collect();
+            assert_eq!((t.shell_count(), t.face_shell_count(), body.shell_count()), (shells.len(), shells.len(), shells.len()), "{what}");
+            assert_eq!(faces, shells, "{what}");
+            // By the faces they hold, whatever order scx numbers them in.
+            let mut found: Vec<usize> = t.regions().iter().map(|r| r.shells.len()).collect();
+            let mut want: Vec<usize> = regions.iter().map(Vec::len).collect();
+            (found[1..].sort_unstable(), want[1..].sort_unstable());
+            assert_eq!(found, want, "{what}");
+        }
+    }
+
+    /// The limits count before anything is copied: a drilled plate's top has two loops, of four edges
+    /// and of one.
+    #[test]
+    fn bounded_face_loops_preserve_order_and_count_uses_across_holes() {
+        let plate = crate::box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
+        let drill = crate::cylinder(Vec3::new(20.0, 15.0, -5.0), Vec3::Z, 5.0, 30.0).unwrap();
+        let body = crate::boolean(&plate, &drill, crate::BoolOp::Cut).unwrap().unwrap();
+        let topology = body.topology();
+        let top = (0..topology.face_count()).find(|f| topology.face_loops(*f).unwrap().len() == 2).unwrap();
+        let all = topology.face_loops(top).unwrap();
+        assert_eq!(topology.region_count(), 2);
+        let uses: usize = all.iter().map(|l| if let TopoLoop::Edges(e) = l { e.len() } else { 0 }).sum();
+        assert_eq!(topology.face_loops_bounded(top, 2, uses), Some(all));
+        assert!(topology.face_loops_bounded(top, 1, uses).is_none() && topology.face_loops_bounded(top, 2, uses - 1).is_none());
+        assert!(topology.face_loops_bounded(topology.face_count(), 9, 99).is_none());
+    }
 
     /// A 40 mm cube with a closed 20 mm void, and a 5 mm ball loose inside the void: the void's
     /// faces are the six round it, not the cube's outside or the ball's. A solid cube has none.

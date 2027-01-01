@@ -249,6 +249,7 @@ pub fn thin_mesh_to_fit(
             seams: mesh.seams.clone(),
             smooth_edges: mesh.smooth_edges.clone(),
             sharp_edges: mesh.sharp_edges.clone(),
+            tangent_edges: mesh.tangent_edges.clone(),
             edge_faces: mesh.edge_faces.clone(),
         };
         if accept(&candidate) {

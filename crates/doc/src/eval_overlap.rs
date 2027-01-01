@@ -49,6 +49,7 @@ pub(super) struct Saved {
     pub failed: HashMap<u64, (String, String, crate::FailureCause)>,
     pub rolled_results: HashMap<u64, (u64, Option<u64>, FeatureResult)>,
     pub occurrence_transforms: Option<Vec<crate::Mat>>,
+    pub stood: Option<std::collections::BTreeMap<u64, crate::Mat>>,
     pub joint_states: Option<Vec<(Vec<f64>, Vec<Option<String>>)>>,
     pub joints_dirty: bool,
     pub all_joints_resolved: bool,
@@ -459,7 +460,7 @@ impl Checks {
         // The worker does not inherit this thread's rigor, and a kernel outside `with_rigor`
         // certifies. A fast feature's deferred check has to stay fast.
         let rigor = kernel::rigor::rigor();
-        let started = kernel::kernel_thread("feature-check").spawn(move || {
+        let started = kernel::kernel_thread("feature-check").spawn(kernel::held_kernel::carrying(move || {
             let _hold = hold;
             kernel::with_rigor(rigor, || {
                 stop.within(|| {
@@ -472,7 +473,7 @@ impl Checks {
                     })
                 })
             })
-        });
+        }));
         match started {
             Ok(done) => {
                 self.running.push_back(Running { index, id, key, saved, failure, done });
@@ -721,7 +722,7 @@ impl Pending {
         });
         let ended = pending.clone();
         kernel::kernel_thread("feature-retry")
-            .spawn(move || {
+            .spawn(kernel::held_kernel::carrying(move || {
                 let made = kernel::guard("the second try", || Ok(cancel.stop.within(made)));
                 cancel.finished();
                 let outcome = match made {
@@ -730,7 +731,7 @@ impl Pending {
                 };
                 *ended.state.lock().unwrap_or_else(|e| e.into_inner()) = PendingState::Ended(outcome);
                 ended.settled.notify_all();
-            })
+            }))
             .ok()?;
         Some(pending)
     }
@@ -837,6 +838,7 @@ mod tests {
             failed: HashMap::new(),
             rolled_results: HashMap::new(),
             occurrence_transforms: None,
+            stood: None,
             joint_states: None,
             joints_dirty: false,
             all_joints_resolved: true,
@@ -860,6 +862,7 @@ mod tests {
             lost_projections: None,
             typed_notes: None,
             refused_faces: None,
+            tries_cut: false,
             ms: 0.0,
             state: Arc::new(ModelState::default()),
             unchecked: None,
@@ -1167,15 +1170,17 @@ mod tests {
         assert!(cut(Rigor::Fast, Validation::Off).0.same_shape(&off));
     }
 
-    /// A window's evaluation never builds a refused cut a second time itself: the second try runs
-    /// beside it and counts as a running check, and the evaluation that takes its outcome builds
-    /// nothing. It ends as the evaluation that waited. An edit made meanwhile stops the second try.
+    /// A window's evaluation never builds a refused cut a second time: it is not tried again beside
+    /// the window either, and the evaluation that takes the refusal builds only what comes after the
+    /// cut. It ends as the evaluation that waited.
     ///
+    /// Test change (behaviour decision 315): main tries the cut again certified beside the window.
+    /// On scx that gave the same refusal again, so there is no second try, and no edit to stop it.
     /// Test change (r45, scx PF4969): the cut is a 2 mm chamfer of the upright edge at (10, 10) of the
     /// 10 mm slit block (`refused_join`). It leaves the slit, which the check refuses. A box cut
     /// does not: scx's Boolean leaves the slit out, and the result is sound.
     #[test]
-    fn a_windows_second_try_of_a_refused_cut_is_made_beside_it() {
+    fn a_windows_refused_cut_is_not_tried_again_beside_it() {
         use super::super::Model;
         kernel::rigor::following_designs(|| {
             let mut doc = refused_join();
@@ -1211,35 +1216,25 @@ mod tests {
             }
             assert_eq!(built(&shown), 3, "each feature once");
             settled(&mut shown);
-            let mut edited = shown.clone();
-            assert!(shown.retry_beside(&doc) && shown.checking_features());
-            assert!(shown.saved(&doc).is_none(), "no model is kept while the second try runs");
-            settled(&mut shown);
-            assert!(!shown.retry_beside(&doc), "it was made: the evaluation is owed");
+            assert!(!shown.retry_beside(&doc), "the check's refusal is the answer");
             let before = built(&shown);
             shown.evaluate(&doc);
-            assert_eq!(built(&shown), before, "the evaluation only takes what was made beside it");
-            assert!(!shown.checking_features() && !shown.settle_feature_checks(false));
+            assert_eq!(built(&shown), before + 1, "the refusal is taken, and only the box after the cut built, from the block without it");
+            // The box is new, so its own check may still be running: it passes, and no refusal is owed.
+            assert!(!shown.settle_feature_checks(true) && !shown.checking_features());
             assert_eq!(outcome_of(&shown), outcome_of(&waited));
-
-            assert!(edited.retry_beside(&doc));
-            let retry = edited.feature_checks.clone().unwrap();
-            let mut shorter = (*doc).clone();
-            shorter.features.truncate(1);
-            edited.evaluate(&shorter);
-            assert!(retry.cancelled() || !retry.retrying(), "the edit stops it, or it had ended");
-            assert!(edited.results.len() == 1 && !edited.is_stale());
         });
     }
 
-    /// A fast refusal must rebuild the cut exactly once at certified rigor. The
-    /// rejected boolean must not satisfy that retry from the target's recipe cache.
+    /// A cut the check refuses is built once, at either rigor, and fails with what the check found.
     ///
+    /// Test change (behaviour decision 315): main builds it once more certified with "Certify
+    /// geometry" off.
     /// Test change (r45, scx PF4969): the cut is a 2 mm chamfer of the upright edge at (10, 10) of the
     /// 10 mm slit block (`refused_join`). It leaves the slit, which the check refuses. A box cut
     /// does not: scx's Boolean leaves the slit out, and the result is sound.
     #[test]
-    fn a_refused_cut_retries_once_and_still_refuses_the_bad_block() {
+    fn a_refused_cut_is_built_once_and_refuses_the_bad_block() {
         use super::super::Model;
         kernel::rigor::following_designs(|| {
             let mut doc = refused_join();
@@ -1259,7 +1254,7 @@ mod tests {
                 let message = m.result(cut).unwrap().error.as_deref().expect("bad cut accepted");
                 assert!(message.contains("check refuses the result"), "{message}");
                 let built = m.cache.lock().unwrap().built;
-                assert_eq!(built, if certified { 2 } else { 3 }, "one import, one cut, and only fast retries");
+                assert_eq!(built, 2, "one import and one cut");
                 let outcome = outcome_of(&m);
                 assert_eq!(&outcome, reference.get_or_insert_with(|| outcome.clone()));
             }

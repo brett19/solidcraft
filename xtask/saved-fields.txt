@@ -1,4 +1,5 @@
 # The saved fields of a design and the format change that brought each (`cargo xtask saved-fields`).
+# The names of a file's colours and its work instructions (`Kept.step_tasks`, `KeptColourNames`, `StepTaskRecord`) are in the cache of read imports, which only the program that wrote it reads: no change is named for them.
 Aabb2.max before
 Aabb2.min before
 AcceptedInstallation.anchors before
@@ -155,6 +156,8 @@ Attachment.order before
 Attachment.pins before
 Attachment.side before
 Attachment.to before
+AttachmentDirection.Along plane-attachment
+AttachmentDirection.Toward plane-attachment
 AutoCentres.kinds before
 AutoCentres.new_views before
 AutoKinds.axes before
@@ -296,6 +299,10 @@ BodyPoint.origin_feature before
 BodyPoint.path before
 BodyTarget.body_index before
 BodyTarget.body_name before
+BodyVisualStyle.Shaded body-visual-styles
+BodyVisualStyle.ShadedWithEdges body-visual-styles
+BodyVisualStyle.ShadedWithHiddenEdges body-visual-styles
+BodyVisualStyle.Wireframe body-visual-styles
 BomType.Inseparable before
 BomType.Normal before
 BomType.Phantom before
@@ -339,11 +346,13 @@ BuiltinSurfaceSource.roughness_sha256 before
 BuiltinSurfaceSource.version before
 CableRoute.accepted before
 CableRoute.anchors before
+CableRoute.from route-branches
 CableRoute.id before
 CableRoute.lengths before
 CableRoute.name before
 CableRoute.od before
 CableRoute.section before
+CableRoute.support route-support-guide
 Cage.edge_creases before
 Cage.faces before
 Cage.points before
@@ -435,6 +444,7 @@ CellShape.Triangle before
 CellShape.Voronoi before
 CentreBreaks.Text before
 CentreBreaks.TextAndLines before
+CentreCircle.from_centre centre-circle-lines-out
 CentreCircle.holes before
 CentreCircle.id before
 CentreCircle.overshoot_mm before
@@ -710,6 +720,9 @@ ConstraintKind.DistanceY.value before
 ConstraintKind.Equal before
 ConstraintKind.Equal.a before
 ConstraintKind.Equal.b before
+ConstraintKind.EqualLineArc sketch-equal-line-arc
+ConstraintKind.EqualLineArc.a sketch-equal-line-arc
+ConstraintKind.EqualLineArc.b sketch-equal-line-arc
 ConstraintKind.Fix before
 ConstraintKind.Fix.p before
 ConstraintKind.Horizontal before
@@ -842,6 +855,9 @@ Controls.Face.end before
 Controls.Face.face before
 ConvertedEdge.edge before
 ConvertedEdge.faces before
+Coordinates.Cartesian equation-curve-coordinates
+Coordinates.Cylindrical equation-curve-coordinates
+Coordinates.Spherical equation-curve-coordinates
 Corner.BottomLeft before
 Corner.BottomRight before
 Corner.TopLeft before
@@ -1095,8 +1111,10 @@ Dimension.override_text before
 Dimension.role before
 Dimension.second_end before
 Dimension.text before
+Dimension.text_direction dimension-text-direction
 Dimension.text_height before
 Dimension.tolerance before
+Dimension.tolerance_from dimension-tolerance-from-sketch
 Dimension.view before
 DimensionKind.Angle before
 DimensionKind.Angle.a before
@@ -1160,6 +1178,7 @@ DimensionKind.Pitch.diameter before
 DimensionKind.Radial before
 DimensionKind.Radial.diameter before
 DimensionKind.Radial.edge before
+DimensionKind.Radial.linear linear-diameter
 DimensionKind.Silhouettes before
 DimensionKind.Silhouettes.a before
 DimensionKind.Silhouettes.b before
@@ -1216,6 +1235,7 @@ Document.bend_notes before
 Document.body_components before
 Document.body_masses before
 Document.body_offsets before
+Document.body_visual_styles body-visual-styles
 Document.browser_groups before
 Document.browser_order before
 Document.cable_routes before
@@ -1240,6 +1260,8 @@ Document.home_view before
 Document.identification before
 Document.joins_saved_as_one before
 Document.kept_faces before
+Document.kept_on_solidcore kept-on-solidcore
+Document.kept_pieces kept-body-pieces
 Document.kernel before
 Document.linked_bodies_left_out before
 Document.links before
@@ -1247,6 +1269,7 @@ Document.marker before
 Document.massless_bodies before
 Document.material_contacts before
 Document.materials before
+Document.measurements kept-measurements
 Document.metadata before
 Document.name before
 Document.named_selections before
@@ -1259,6 +1282,7 @@ Document.param_comments before
 Document.params before
 Document.parts before
 Document.pieces_named_before before
+Document.placement_orders browser-placement-order
 Document.plane_extents before
 Document.plastic before
 Document.plugin_data_omissions before
@@ -1274,6 +1298,7 @@ Document.text_params before
 Document.timeline_groups before
 Document.triangle_edge_bodies before
 Document.units before
+Document.unstitch_names_unsettled unstitch-piece-order
 Document.user_materials before
 Document.user_parameter_groups before
 Document.view_frame before
@@ -1332,6 +1357,7 @@ Drawing.images before
 Drawing.language before
 Drawing.length_format before
 Drawing.line_group before
+Drawing.line_weights line-weights
 Drawing.name before
 Drawing.notes before
 Drawing.patterns before
@@ -1343,6 +1369,7 @@ Drawing.properties before
 Drawing.revisions before
 Drawing.sheet_images before
 Drawing.sheets before
+Drawing.show_units dimension-units
 Drawing.sketches before
 Drawing.sources before
 Drawing.symbols before
@@ -1442,6 +1469,8 @@ EmbossFace.at before
 EmbossFace.author_path before
 EmbossFace.body before
 EmbossFace.path before
+Emissive.color look-emissive
+Emissive.strength look-emissive
 End.End before
 End.Nearer before
 End.Start before
@@ -1457,6 +1486,7 @@ End.plane before
 End.rim before
 End.step before
 End.through before
+End.turn end-plate-turns
 EndShape.Flat before
 EndShape.Open before
 EndShape.Point before
@@ -1469,6 +1499,7 @@ EndStyle.None before
 EndStyle.Oblique before
 EndStyle.OpenArrow before
 EndStyle.OpenCircle before
+EquationCurve.coordinates equation-curve-coordinates
 EquationCurve.curve before
 EquationCurve.end before
 EquationCurve.radians_trig before
@@ -1569,6 +1600,7 @@ Extent.low before
 Extent.one_sided_direction before
 Extent.pick_clamped before
 Extent.picked_placements before
+Extent.profile_offset extrude-profile-offset
 Extent.second_follows_first before
 Extent.start_offset before
 Extent.symmetric_offset before
@@ -1582,6 +1614,7 @@ Extent.to before
 Extent.to2 before
 Extent.to2_ref before
 Extent.to_body_apart before
+Extent.to_guessed_end to-object-end-name
 Extent.to_next before
 Extent.to_offset before
 Extent.to_offset2 before
@@ -1642,6 +1675,8 @@ FaceLook.look before
 FaceLook.name before
 FaceLook.point before
 FaceLook.strict_name before
+FaceNumbers.faces linked-face-numbers
+FaceNumbers.next linked-face-numbers
 FaceOffsetSide.Left before
 FaceOffsetSide.Right before
 FaceOrigin.Cap before
@@ -1759,9 +1794,11 @@ Feature.continuous_pipe_seat before
 Feature.copy_places before
 Feature.edge_names before
 Feature.edge_refs before
+Feature.equal_piece_by_place frame-equal-piece-by-place
 Feature.exact_box_pick before
 Feature.face_names before
 Feature.first_sides chamfer-first-sides
+Feature.geometry_face_names stitch-geometry-face-names
 Feature.guessed_side_names before
 Feature.id before
 Feature.inactive_pattern_pieces before
@@ -1770,6 +1807,7 @@ Feature.kept_names before
 Feature.kernel_piece_order before
 Feature.kind before
 Feature.least_face_piece_order before
+Feature.link_face_numbers linked-face-numbers
 Feature.link_faces before
 Feature.link_threads before
 Feature.made_component before
@@ -1784,6 +1822,7 @@ Feature.participant_features before
 Feature.participants before
 Feature.pattern_names_by_place before
 Feature.pattern_names_in_order before
+Feature.piece_axes face-piece-axes
 Feature.piece_face_names before
 Feature.plain_face_names before
 Feature.plate_face_history before
@@ -1807,6 +1846,7 @@ FeatureFrame.characteristic before
 FeatureFrame.controls before
 FeatureFrame.datums before
 FeatureFrame.id before
+FeatureFrame.tolerance_text tolerance-text
 FeatureFrame.view before
 FeatureFrame.zone before
 FeatureKind.Align before
@@ -1857,6 +1897,7 @@ FeatureKind.BoundingSolid.body_features before
 FeatureKind.BoundingSolid.contents before
 FeatureKind.BoundingSolid.margin before
 FeatureKind.BoundingSolid.margins before
+FeatureKind.BoundingSolid.placed bounding-solid-placed
 FeatureKind.Box before
 FeatureKind.Box.centred before
 FeatureKind.Box.corner before
@@ -2368,6 +2409,7 @@ FeatureKind.Rib.start_mode before
 FeatureKind.Rib.start_offset before
 FeatureKind.Rib.symmetric before
 FeatureKind.Rib.thickness before
+FeatureKind.Rib.thickness_side rib-thickness-side
 FeatureKind.Rib.web before
 FeatureKind.Rib.whole_curves before
 FeatureKind.Scale before
@@ -2457,6 +2499,7 @@ FeatureKind.SheetConvert.engrave before
 FeatureKind.SheetConvert.face before
 FeatureKind.SheetConvert.faces before
 FeatureKind.SheetConvert.keep_body before
+FeatureKind.SheetConvert.panel_clearance convert-panel-clearance
 FeatureKind.SheetConvert.rule before
 FeatureKind.SheetCornerJoin before
 FeatureKind.SheetCornerJoin.body before
@@ -2544,6 +2587,7 @@ FeatureKind.SheetSurfaceConvert.body before
 FeatureKind.SheetSurfaceConvert.direction before
 FeatureKind.SheetSurfaceConvert.engrave before
 FeatureKind.SheetSurfaceConvert.keep_body before
+FeatureKind.SheetSurfaceConvert.panel_clearance convert-panel-clearance
 FeatureKind.SheetSurfaceConvert.rule before
 FeatureKind.SheetSurfaceConvert.skip before
 FeatureKind.SheetTab before
@@ -2598,6 +2642,7 @@ FeatureKind.Split.curves before
 FeatureKind.Split.extend before
 FeatureKind.Split.keep_name_at before
 FeatureKind.Split.line before
+FeatureKind.Split.passed_by_once split-part-passed-by-once
 FeatureKind.Split.plane before
 FeatureKind.Split.plane_trim before
 FeatureKind.Split.sketch before
@@ -2667,6 +2712,7 @@ FeatureKind.SurfaceExtend.edges before
 FeatureKind.SurfaceExtend.extend_target before
 FeatureKind.SurfaceExtend.mode before
 FeatureKind.SurfaceExtend.neighbours before
+FeatureKind.SurfaceExtend.numbered_edges sheet-rim-edge-names
 FeatureKind.SurfaceExtend.picks_on_bodies before
 FeatureKind.SurfaceExtend.stays_surface before
 FeatureKind.SurfaceExtend.up_to before
@@ -2732,6 +2778,7 @@ FeatureKind.SurfaceMatch.target before
 FeatureKind.SurfaceMatch.turned_side before
 FeatureKind.SurfaceMidsurface before
 FeatureKind.SurfaceMidsurface.body before
+FeatureKind.SurfaceMidsurface.bridge_root_fillets midsurface-bridges-root-fillets
 FeatureKind.SurfaceMidsurface.carry_holes before
 FeatureKind.SurfaceMidsurface.faces before
 FeatureKind.SurfaceMidsurface.faces_one_way before
@@ -2797,6 +2844,7 @@ FeatureKind.SurfaceRevolve.whole_curves before
 FeatureKind.SurfaceRuled before
 FeatureKind.SurfaceRuled.angle before
 FeatureKind.SurfaceRuled.body before
+FeatureKind.SurfaceRuled.chain_side ruled-surface-keeps-side
 FeatureKind.SurfaceRuled.corners before
 FeatureKind.SurfaceRuled.direction before
 FeatureKind.SurfaceRuled.distance before
@@ -2883,8 +2931,10 @@ FeatureKind.TabSlot.relief_side before
 FeatureKind.TabSlot.relief_tab_roots before
 FeatureKind.TabSlot.seed before
 FeatureKind.TabSlot.sheet_picks before
+FeatureKind.TabSlot.slot_plate_features tab-slot-plate-features
 FeatureKind.TabSlot.slot_plates before
 FeatureKind.TabSlot.spacing before
+FeatureKind.TabSlot.tab_plate_features tab-slot-plate-features
 FeatureKind.TabSlot.tab_plates before
 FeatureKind.TabSlot.tab_width before
 FeatureKind.TabSlot.thickness_clearance before
@@ -3012,6 +3062,11 @@ Filter.keep before
 Filter.only before
 Filter.property before
 Filter.text before
+FilterOwner.Feature flatness-checks
+FilterOwner.Tolerance flatness-checks
+FilterParameter.Count flatness-checks
+FilterParameter.Mm flatness-checks
+FilterParameter.Um flatness-checks
 Finishing.bloom before
 Finishing.contrast before
 Finishing.looks before
@@ -3065,6 +3120,17 @@ FlatRef.Hole before
 FlatRef.Hole.apart before
 FlatRef.Hole.at before
 FlatRef.Hole.made before
+FlatnessCheck.face flatness-checks
+FlatnessCheck.filters flatness-checks
+FlatnessCheck.fits flatness-checks
+FlatnessCheck.point_uncertainty_mm flatness-checks
+FlatnessCheck.points flatness-checks
+FlatnessCheck.standard flatness-checks
+FlatnessCheck.tolerance_mm flatness-checks
+FlatnessCheck.width_mm flatness-checks
+FlatnessFilter.Gaussian flatness-checks
+FlatnessFilter.Gaussian.owner flatness-checks
+FlatnessFilter.Gaussian.parameters flatness-checks
 FoldSide.Left before
 FoldSide.Right before
 Follower.Flat before
@@ -3446,6 +3512,7 @@ Joint.name before
 Joint.offset before
 Joint.offset_xy before
 Joint.plane before
+Joint.reverse revolute-joint-reverse
 Joint.starts_at before
 Joint.suppressed before
 Joint.values before
@@ -3507,6 +3574,7 @@ Kept.report before
 Kept.representations before
 Kept.schema before
 Kept.shares before
+Kept.step_tasks before
 Kept.system before
 Kept.time_stamp before
 Kept.tree before
@@ -3514,9 +3582,11 @@ Kept.warnings before
 KeptBody.bytes before
 KeptBody.closed before
 KeptBody.color before
+KeptBody.colour_names before
 KeptBody.common_face_name before
 KeptBody.face_numbers before
 KeptBody.face_origin before
+KeptBody.feature kept-on-solidcore
 KeptBody.file_faces before
 KeptBody.hidden before
 KeptBody.instance before
@@ -3530,9 +3600,12 @@ KeptBody.share before
 KeptBody.source_item before
 KeptCheck.healed before
 KeptCheck.issues before
+KeptColourNames.body before
+KeptColourNames.faces before
 KeptFace.frame before
 KeptFace.name before
 KeptHeal.bytes before
+KeptHeal.colour_names before
 KeptHeal.face_origin before
 KeptHeal.face_source before
 KeptHeal.index before
@@ -3546,6 +3619,20 @@ KeptJson.Object before
 KeptJson.Text before
 KeptMeasure.bounds_bits before
 KeptMeasure.mass_bits before
+KeptMeasurement.id kept-measurements
+KeptMeasurement.items kept-measurements
+KeptMeasurement.name kept-measurements
+KeptMeasurement.value kept-measurements
+KeptOnSolidcore.app_version kept-on-solidcore
+KeptOnSolidcore.bodies kept-on-solidcore
+KeptOnSolidcore.kernel kept-on-solidcore
+KeptOnSolidcore.kernel_version kept-on-solidcore
+KeptOnSolidcore.steps kept-on-solidcore
+KeptPieces.hidden kept-body-pieces
+KeptPieces.own kept-body-pieces
+KernelForm.kernel bodies-in-their-kernels-form
+KernelForm.text bodies-in-their-kernels-form
+KernelForm.version bodies-in-their-kernels-form
 Keys.body before
 Keys.curves before
 Keys.edge_names before
@@ -3625,6 +3712,8 @@ LightingPreset.Neutral before
 LightingPreset.WarmCool before
 LimitsWire.lower before
 LimitsWire.upper before
+LineChoice.Pen line-weights
+LineChoice.Width line-weights
 LineFamily.angle before
 LineFamily.dashes before
 LineFamily.delta_x before
@@ -3643,6 +3732,15 @@ LineKind.Centre before
 LineKind.Hidden before
 LineKind.Thin before
 LineKind.Visible before
+LineWeights.centre line-weights
+LineWeights.dimension line-weights
+LineWeights.hatching line-weights
+LineWeights.hidden line-weights
+LineWeights.section_line line-weights
+LineWeights.section_outline line-weights
+LineWeights.sketch line-weights
+LineWeights.tangent line-weights
+LineWeights.visible line-weights
 LinearAxis.Aligned before
 LinearAxis.Horizontal before
 LinearAxis.Vertical before
@@ -3711,6 +3809,8 @@ LinkSource.FaceOffset.flip before
 LinkSource.FaceOffset.from before
 LinkSource.FaceOffset.side before
 LinkSource.FaceOffset.tolerance before
+LinkSource.FeatureBodies sketch-link-feature-bodies
+LinkSource.FeatureBodies.feature sketch-link-feature-bodies
 LinkSource.Helix before
 LinkSource.Helix.at before
 LinkSource.Helix.body before
@@ -3777,6 +3877,8 @@ LinkedBodyProperties.mass_set_here before
 LinkedBodyProperties.massless before
 LinkedBodyProperties.material before
 LinkedBodyProperties.material_fingerprint before
+LinkedFaceNumbers.bodies linked-face-numbers
+LinkedFaceNumbers.file linked-face-numbers
 LinkedMass.kg before
 LoftConnector.nearest before
 LoftConnector.points before
@@ -3798,6 +3900,7 @@ LoftTip.Pointed before
 LoftTip.Tangent before
 Look.color before
 Look.colour before
+Look.emissive look-emissive
 Look.font before
 Look.font_size before
 Look.line_width before
@@ -3886,6 +3989,16 @@ Measured.width before
 MeasuredBox.error frozen-record-writer
 MeasuredBox.max frozen-record-writer
 MeasuredBox.min frozen-record-writer
+MeasuredItem.at kept-measurements
+MeasuredItem.body kept-measurements
+MeasuredItem.component kept-measurements
+MeasuredItem.config kept-measurements
+MeasuredItem.gone kept-measurements
+MeasuredItem.kind kept-measurements
+MeasuredItem.maker kept-measurements
+MeasuredItem.name kept-measurements
+MeasuredItem.path kept-measurements
+MeasuredItem.placed kept-measurements
 Member.bom_type before
 Member.component before
 Member.feature before
@@ -3955,8 +4068,10 @@ ModelFace.origin_feature before
 ModelFace.path before
 ModelFrame.at before
 ModelFrame.characteristic before
+ModelFrame.checks flatness-checks
 ModelFrame.controls before
 ModelFrame.datums before
+ModelFrame.filters flatness-checks
 ModelFrame.id before
 ModelFrame.zone before
 ModelLine.Axis before
@@ -4070,6 +4185,8 @@ Note.hardware before
 Note.hidden before
 Note.id before
 Note.plane before
+Note.requirement note-requirement
+Note.rotation note-rotation
 Note.text before
 Note.wrap_mm before
 NoteColor.Blue before
@@ -4168,6 +4285,11 @@ OpticalMaterial.model before
 OpticalMaterial.shadow_transmission before
 OpticalMaterial.subsurface before
 OpticalMaterial.thickness_mm before
+Order.Ascending browser-placement-order
+Order.Descending browser-placement-order
+Order.Manual browser-placement-order
+Orders.revisions browser-placement-order
+Orders.values browser-placement-order
 Orientation.Landscape before
 Orientation.Portrait before
 OriginPlane.Xy before
@@ -4268,6 +4390,7 @@ ParamChange.from_unit before
 ParamChange.name before
 ParamChange.to before
 ParamChange.to_unit before
+Parameters.color look-emissive
 Parameters.dielectric_ior before
 Parameters.dimensions before
 Parameters.kind before
@@ -4276,6 +4399,7 @@ Parameters.path before
 Parameters.radii before
 Parameters.roughness before
 Parameters.segments before
+Parameters.strength look-emissive
 Part.Field before
 Part.Field.format before
 Part.Field.key before
@@ -4399,6 +4523,15 @@ PatternSnapshot.pattern before
 PbrParameters.dielectric_ior before
 PbrParameters.metallic before
 PbrParameters.roughness before
+Pen.Centre line-weights
+Pen.Dimension line-weights
+Pen.Hatching line-weights
+Pen.Hidden line-weights
+Pen.SectionLine line-weights
+Pen.SectionOutline line-weights
+Pen.Sketch line-weights
+Pen.Tangent line-weights
+Pen.Visible line-weights
 Photographic.chromatic_pixels before
 Photographic.flare before
 Photographic.grain before
@@ -4431,6 +4564,9 @@ Piece.Text.align before
 Piece.Text.at before
 Piece.Text.cap_mm before
 Piece.Text.content before
+PieceAxis.along face-piece-axes
+PieceAxis.faces face-piece-axes
+PieceAxis.pieces face-piece-axes
 Pipe.follow_path before
 Pipe.generator before
 Pipe.settings before
@@ -4542,6 +4678,11 @@ PlanarFrame.v before
 Plane.origin before
 Plane.x_axis before
 Plane.y_axis before
+PlaneAttachment.align_y plane-attachment
+PlaneAttachment.direction plane-attachment
+PlaneAttachment.offset plane-attachment
+PlaneAttachment.origin plane-attachment
+PlaneAttachment.rotation plane-attachment
 PlaneOf.Model before
 PlaneOf.Origin before
 PlaneRef.AlongPath before
@@ -4560,6 +4701,9 @@ PlaneRef.AtAngle.direction_only before
 PlaneRef.AtAngle.line before
 PlaneRef.AtAngle.pivot before
 PlaneRef.AtAngle.through_axis before
+PlaneRef.Attached plane-attachment
+PlaneRef.Attached.attachment plane-attachment
+PlaneRef.Attached.base plane-attachment
 PlaneRef.AxisPoint before
 PlaneRef.AxisPoint.axis before
 PlaneRef.AxisPoint.point before
@@ -4917,6 +5061,7 @@ RecordBody.hidden before
 RecordBody.instance before
 RecordBody.mesh before
 RecordBody.name before
+RecordBody.own_form bodies-in-their-kernels-form
 RecordBody.paint before
 RecordBody.path before
 RecordBody.placement before
@@ -5029,6 +5174,9 @@ RibGrowth.Reference before
 RibGrowth.Reference.line before
 RibGrowth.Vector before
 RibGrowth.Vector.dir before
+RibThicknessSide.Center rib-thickness-side
+RibThicknessSide.Side1 rib-thickness-side
+RibThicknessSide.Side2 rib-thickness-side
 RigidGroup.component before
 RigidGroup.id before
 RigidGroup.members before
@@ -5071,6 +5219,8 @@ RouteAnchor.radius before
 RouteAnchor.round before
 RouteAnchor.slides before
 RouteAnchor.sources before
+RouteBranch.anchor route-branches
+RouteBranch.route route-branches
 RouteSection.Ribbon before
 RouteSection.Ribbon.thickness before
 RouteSection.Ribbon.width before
@@ -5080,6 +5230,13 @@ RouteSource.fingerprint before
 RouteSource.link before
 RouteSource.payload_is_file before
 RouteSource.records_sha256 before
+RouteSupport.along route-support-guide
+RouteSupport.component route-support-guide
+RouteSupport.normal route-support-guide
+RouteSupport.occurrence route-support-guide
+RouteSupport.point route-support-guide
+RouteSupport.radius route-support-guide
+RouteSupport.sources route-support-guide
 RowKey.member before
 RowKey.parents before
 RuleCondition.All before
@@ -5115,6 +5272,8 @@ RuleOperator.Gt before
 RuleOperator.Le before
 RuleOperator.Lt before
 RuleOperator.Ne before
+RuledChainSide.point ruled-surface-keeps-side
+RuledChainSide.tangent ruled-surface-keeps-side
 RuledCorners.Mitre before
 RuledCorners.Round before
 RuledMode.Angle before
@@ -5137,6 +5296,8 @@ Saved.Degrees before
 Saved.Degrees.degrees before
 Saved.End before
 Saved.Other before
+Saved.Polar equation-curve-coordinates
+Saved.Polar.polar equation-curve-coordinates
 Saved.Radians before
 Saved.Runs before
 Saved.Word before
@@ -5153,6 +5314,7 @@ SavedFinding.b before
 SavedFinding.clearance before
 SavedFinding.cleared before
 SavedFinding.configuration before
+SavedFinding.elsewhere clash-review-gap-beside-split
 SavedFinding.min_volume before
 SavedFinding.value before
 SavedInputs.names before
@@ -5293,6 +5455,7 @@ Sheet.id before
 Sheet.joints before
 Sheet.k_factor before
 Sheet.line_group before
+Sheet.line_weights line-weights
 Sheet.name before
 Sheet.orientation before
 Sheet.panels before
@@ -5374,6 +5537,7 @@ SheetSketch.id before
 SheetSketch.name before
 SheetSketch.owner before
 SheetSketch.sketch before
+SheetSketch.weights line-weights
 SheetTable.id before
 SheetTable.kind before
 SheetTable.place before
@@ -5434,6 +5598,7 @@ Sketch.constraints before
 Sketch.counters before
 Sketch.curves before
 Sketch.diametral_tapers before
+Sketch.earlier_curves projected-edge-earlier-curves
 Sketch.equations before
 Sketch.freeform_chain_offsets before
 Sketch.freeform_offsets before
@@ -5441,6 +5606,7 @@ Sketch.groups before
 Sketch.links before
 Sketch.offsets before
 Sketch.patterns before
+Sketch.plane_placement annotation-plane-placement
 Sketch.plane_translation before
 Sketch.points before
 Sketch.view before
@@ -5504,6 +5670,7 @@ SketchPlacement.sketch before
 SketchPoints.flip before
 SketchPoints.ids before
 SketchPoints.legacy_face_roles before
+SketchPoints.onto_face hole-single-point-onto-face
 SketchPoints.single before
 SketchPoints.sketch before
 SketchView.color before
@@ -5519,6 +5686,8 @@ SketchView.no_plane_chosen before
 SketchView.no_snap before
 SketchView.slice before
 SketchView.three_d before
+SketchWeights.curves line-weights
+SketchWeights.line line-weights
 SkyEnvironment.Sky before
 SkyEnvironment.Sky.gradient before
 SkyEnvironment.Sky.intensity before
@@ -5561,6 +5730,7 @@ Snap.Plane.plane before
 Snap.Plane.x before
 Snap.Point before
 Snap.Point.point before
+Snap.Point.slot_faces joint-slot-rim
 Snap.Point.x before
 Snap.Point.z before
 Snap.SketchPoint before
@@ -5568,6 +5738,7 @@ Snap.SketchPoint.point before
 Snap.SketchPoint.sketch before
 Snap.SketchPoint.x before
 SnapAt.Centre before
+SnapAt.FaceCentre axis-through-face-middle
 SnapAt.Middle before
 SolidSweepMotion.Path before
 SolidSweepMotion.Screw before
@@ -5744,6 +5915,12 @@ StepNode.metadata before
 StepNode.name before
 StepNode.occurrence before
 StepNode.transform before
+StepTaskRecord.cycle before
+StepTaskRecord.id before
+StepTaskRecord.issues before
+StepTaskRecord.kind before
+StepTaskRecord.references before
+StepTaskRecord.text before
 StudioLighting.area_lights before
 StudioLighting.directional_lights before
 StudioLighting.environment before
@@ -5792,13 +5969,18 @@ SurfaceClass.AnyOpaque before
 SurfaceClass.Dielectric before
 SurfaceClass.Metal before
 SurfaceDirection.Curve before
+SurfaceDirection.FaceNormal project-to-surface-face-normal
 SurfaceDirection.Sketch before
 SurfaceFilletType.Chord before
 SurfaceFilletType.Constant before
 SurfaceFilletType.Curvature before
 SurfaceSource.Builtin before
 SurfaceSource.Embedded before
+SweepFaces.angle sweep-square-to-faces
+SweepFaces.body sweep-square-to-faces
+SweepFaces.faces sweep-square-to-faces
 SweepOrientation.Direction before
+SweepOrientation.Faces sweep-square-to-faces
 SweepOrientation.Parallel before
 SweepOrientation.Perpendicular before
 SweepRail.curves before
@@ -5820,6 +6002,8 @@ Table.filter before
 Table.heading before
 Table.outline_line_mm before
 Table.overrides before
+Table.padding_horizontal_mm table-cell-padding
+Table.padding_vertical_mm table-cell-padding
 Table.row_height_mm before
 Tag.at before
 Tag.id before
@@ -5842,6 +6026,8 @@ TextCell.date_format before
 TextCell.fit before
 TextCell.image before
 TextCell.mass_unit before
+TextDirection.Aligned dimension-text-direction
+TextDirection.Unidirectional dimension-text-direction
 TextExprs.angle before
 TextExprs.font before
 TextExprs.height before
@@ -5886,6 +6072,10 @@ TextureResource.bytes before
 TextureResource.dimensions before
 TextureResource.id before
 TextureResource.provenance before
+ThinEnds.Both thin-extrude-closed-ends
+ThinEnds.End thin-extrude-closed-ends
+ThinEnds.None thin-extrude-closed-ends
+ThinEnds.Start thin-extrude-closed-ends
 ThinFilm.ior before
 ThinFilm.thickness_nm before
 ThinLens.aperture_radius_mm before
@@ -5894,6 +6084,7 @@ ThinSide.Center before
 ThinSide.Inside before
 ThinSide.Outside before
 ThinSide.TwoSides before
+ThinWall.close_ends thin-extrude-closed-ends
 ThinWall.curves before
 ThinWall.outline before
 ThinWall.side before
@@ -6195,6 +6386,7 @@ ViewLabel.letter before
 ViewLabel.name before
 ViewLabel.offset before
 ViewLabel.scale_words before
+ViewLabel.show_cutting_line section-cutting-line-shown
 ViewLabel.show_letter before
 ViewLabel.show_scale before
 ViewLabel.shown before
@@ -6214,6 +6406,7 @@ ViewOverrides.reference_style before
 ViewOverrides.scale before
 ViewOverrides.shows before
 ViewOverrides.tangent_edges before
+ViewOverrides.thread_symbols view-thread-symbols
 ViewOverrides.visual_style before
 ViewPlace.Aligned before
 ViewPlace.At before
@@ -6440,6 +6633,10 @@ WireConstraintKind.Fix before
 WireConstraintKind.Fix.at before
 WireConstraintKind.Fix.exprs before
 WireConstraintKind.Fix.p before
+WireConstraintKind.LineDistance spatial-line-distance
+WireConstraintKind.LineDistance.line spatial-line-distance
+WireConstraintKind.LineDistance.p spatial-line-distance
+WireConstraintKind.LineDistance.value spatial-line-distance
 WireConstraintKind.Midpoint before
 WireConstraintKind.Midpoint.line before
 WireConstraintKind.Midpoint.p before

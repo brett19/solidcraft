@@ -1,9 +1,9 @@
 //! Sewing a solid from face descriptions: each face is its boundary loops (lines, circular
-//! arcs and Bézier chains, counter-clockwise about the outward normal; holes clockwise)
-//! and its surface (planar, revolved from a line, extruded from an arc, or ruled between two
-//! Bézier chains). Vertices and edges at the same places are shared, so the faces close into
-//! one shell without booleans — for solids whose faces are known exactly, such as folded
-//! sheet metal.
+//! arcs, Bézier chains and rational Bézier pieces, counter-clockwise about the outward normal;
+//! holes clockwise) and its surface (planar, revolved from a line, extruded from an arc, ruled
+//! between two Bézier chains, or a rational Bézier patch). Vertices and edges at the same places
+//! are shared, so the faces close into one shell without booleans — for solids whose faces are
+//! known exactly, such as folded sheet metal.
 //!
 //! The faces are assembled by scx's shared finishing step ([`scx_step::assemble::Assembler`],
 //! through [`assemble`]) with exactly the topology the descriptions give: shared edges, shells,
@@ -29,9 +29,11 @@ use scx_step::assemble::{Assembler, BoundSpec, EdgeSpec as AsmEdge, FaceSpec as 
 use scx_step::{Note, ShellRole, SolidOrSheet, Uncertainty};
 use scx_surface::{Cone, Cylinder, Plane, Surface};
 use solidcraft_geom::Ring;
+use solidcraft_geom::bspline::HPoint;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
+use crate::point_path::SpaceBezier;
 use crate::{KernelError, Result, guard};
 
 /// Most control points of one Bézier chain edge.
@@ -60,6 +62,9 @@ pub enum EdgeSpec {
         degree: usize,
         ctrl: Arc<[Vec3]>,
     },
+    /// One rational Bézier piece, exactly: an edge that is a conic, or a side of a
+    /// [`SurfSpec::Patch`].
+    Rational(Box<SpaceBezier>),
 }
 
 impl EdgeSpec {
@@ -67,6 +72,7 @@ impl EdgeSpec {
         match self {
             EdgeSpec::Line { a, b } | EdgeSpec::Arc { a, b, .. } => (*a, *b),
             EdgeSpec::Chain { ctrl, .. } => (ctrl.first().copied().unwrap_or(Vec3::ZERO), ctrl.last().copied().unwrap_or(Vec3::ZERO)),
+            EdgeSpec::Rational(s) => (s.start(), s.end()),
         }
     }
 
@@ -84,6 +90,7 @@ impl EdgeSpec {
                 let first = *ctrl.first()?;
                 ctrl.iter().skip(1).map(|p| *p - first).find(|d| d.len() > 1e-12)?
             }
+            EdgeSpec::Rational(s) => s.ctrl().iter().skip(1).filter_map(|q| q.project()).map(|p| p - s.start()).find(|d| d.len() > 1e-12)?,
         };
         d.normalized()
     }
@@ -94,6 +101,7 @@ impl EdgeSpec {
             EdgeSpec::Line { a, b } => EdgeSpec::Line { a: *b, b: *a },
             EdgeSpec::Arc { a, b, mid } => EdgeSpec::Arc { a: *b, b: *a, mid: *mid },
             EdgeSpec::Chain { degree, ctrl } => EdgeSpec::Chain { degree: *degree, ctrl: ctrl.iter().rev().copied().collect() },
+            EdgeSpec::Rational(s) => EdgeSpec::Rational(Box::new(s.reversed())),
         }
     }
 
@@ -115,6 +123,9 @@ impl EdgeSpec {
                 });
                 Some(key(sum * (1.0 / n.max(1) as f64)))
             }
+            // Its middle: halving adds each pair either way round to the same bits, so the piece
+            // run either way gives the very same point, as a chain's sum in pairs does.
+            EdgeSpec::Rational(s) => s.point(0.5).map(key),
         }
     }
 
@@ -129,6 +140,8 @@ impl EdgeSpec {
                     && (ctrl.len() - 1) % degree == 0
                     && ctrl.iter().all(|p| p.is_finite())
             }
+            // (its degree, and that its weights are positive, `SpaceBezier::new` saw to)
+            EdgeSpec::Rational(s) => s.ctrl().iter().all(|q| q.project().is_some_and(|p| p.is_finite())),
         }
     }
 }
@@ -146,6 +159,9 @@ pub enum SurfSpec {
     /// same number of pieces, `a` and `b` running the same way; both chains lie on it as
     /// boundary edges.
     Ruled { a: EdgeSpec, b: EdgeSpec },
+    /// A rational Bézier patch: its control rows, 2 to 10 of them, all of one degree. The face's
+    /// loop is the patch's own four sides, one that is a single point left out.
+    Patch { rows: Vec<SpaceBezier> },
 }
 
 /// A face: boundary loops, surface, and a point on it with its outward normal (curved faces).
@@ -221,6 +237,9 @@ fn welded(faces: &[FaceSpec]) -> Option<Vec<FaceSpec>> {
                 }
             }
             EdgeSpec::Chain { degree: *degree, ctrl: ctrl.into() }
+        }
+        EdgeSpec::Rational(s) => {
+            SpaceBezier::new(&between(s, weld(s.start()), weld(s.end()))).map_or_else(|| e.clone(), |s| EdgeSpec::Rational(Box::new(s)))
         }
     };
     Some(
@@ -327,6 +346,7 @@ impl Builder {
                 let (degree, knots, points) = chain(e, pa, pb)?;
                 nurbs_curve(degree, knots, points)?
             }
+            EdgeSpec::Rational(s) => rational_curve(&between(s, pa, pb))?,
         };
         let id = u32::try_from(self.edges.len()).map_err(|_| KernelError::Invalid("sew: edge budget exceeded".into()))?;
         self.edges.push(PartEdge { curve, vertices: [va, vb] });
@@ -372,8 +392,141 @@ impl Builder {
                 let out = outward(&s, f.probe);
                 Ok((s, out))
             }
+            SurfSpec::Patch { rows } => self.patch(rows, &f.loops).map_err(|m| fail(&m)),
         }
     }
+
+    /// The rational Bézier patch of the control rows `rows`, and whether its natural normal points
+    /// outward: it does where the loop runs counter-clockwise round the patch in (u, v). The loop is
+    /// the patch's own sides, one that is a single point left out.
+    fn patch(&self, rows: &[SpaceBezier], loops: &[Vec<EdgeSpec>]) -> std::result::Result<(Surface, bool), String> {
+        let one_point = |side: &[HPoint]| {
+            let points: Vec<Vec3> = side.iter().filter_map(|q| q.project()).collect();
+            points.first().is_some_and(|p| points.iter().all(|q| p.dist(*q) <= WELD))
+        };
+        let across = |net: &[Vec<HPoint>], j: usize| -> Vec<HPoint> { net.iter().filter_map(|r| r.get(j).copied()).collect() };
+        let mut net: Vec<Vec<HPoint>> = rows.iter().map(|r| r.ctrl().to_vec()).collect();
+        let wide = net.first().map_or(0, Vec::len);
+        if !(2..=MAX_CHAIN_DEGREE + 1).contains(&net.len()) || net.iter().any(|r| r.len() != wide) {
+            return Err("a patch needs 2 to 10 control rows, all of one degree".into());
+        }
+        if net.iter().flatten().any(|q| !q.project().is_some_and(|p| p.is_finite())) {
+            return Err("a patch's control point is not finite".into());
+        }
+        // Its corners, and a side that is one point whole, on the vertices there.
+        let last = net.len() - 1;
+        let sides = [across(&net, 0), across(&net, wide - 1), net.first().cloned().unwrap_or_default(), net.last().cloned().unwrap_or_default()];
+        let points = sides.map(|side| one_point(&side));
+        let [left, right, low, high] = points;
+        for (i, row) in net.iter_mut().enumerate() {
+            let first = row.first().and_then(|q| q.project());
+            for (j, q) in row.iter_mut().enumerate() {
+                let corner = (i == 0 || i == last) && (j == 0 || j + 1 == wide);
+                let on_point = (left && j == 0) || (right && j + 1 == wide);
+                let whole = (low && i == 0) || (high && i == last);
+                let p = if whole { first } else { q.project().filter(|_| corner || on_point) };
+                if let Some(p) = p {
+                    *q = HPoint::weighted(self.at(p), q.w);
+                }
+            }
+        }
+        // The sides counter-clockwise.
+        let backwards = |mut side: Vec<HPoint>| {
+            side.reverse();
+            side
+        };
+        let row = |i: usize| net.get(i).cloned().unwrap_or_default();
+        let mut sides = [across(&net, 0), row(last), backwards(across(&net, wide - 1)), backwards(row(0))].map(|side| (!one_point(&side)).then_some(side));
+        if sides.iter().filter(|s| s.is_none()).count() > 1 {
+            return Err("not supported yet: a patch with more than one side that is a single point".into());
+        }
+        let mut turns: Option<bool> = None;
+        for e in loops.iter().flatten() {
+            let (a, b) = e.ends();
+            let ctrl = match e {
+                EdgeSpec::Rational(s) => between(s, self.at(a), self.at(b)),
+                EdgeSpec::Line { .. } => vec![HPoint::weighted(self.at(a), 1.0), HPoint::weighted(self.at(b), 1.0)],
+                _ => Vec::new(),
+            };
+            let ahead = sides
+                .iter_mut()
+                .find_map(|side| {
+                    let ahead = runs_along(&ctrl, side.as_deref()?)?;
+                    *side = None;
+                    Some(ahead)
+                })
+                .ok_or("not supported yet: an edge that is not one of the patch's own sides")?;
+            if *turns.get_or_insert(ahead) != ahead {
+                return Err("the loop does not run round the patch".into());
+            }
+        }
+        let (Some(forward), true) = (turns, sides.iter().all(Option::is_none)) else {
+            return Err("a side of the patch has no edge".into());
+        };
+        let words = |e: &dyn std::fmt::Display| e.to_string();
+        let (points, weights): (Vec<[f64; 3]>, Vec<f64>) = net.iter().flatten().map(|q| (q.project().map_or([0.0; 3], arr), q.w)).unzip();
+        let of = |n: usize| KnotVector::new(n - 1, one_piece(n)).map_err(|e| words(&e));
+        let (u, v) = (of(net.len())?, of(wide)?);
+        let largest = weights.iter().copied().fold(0.0, f64::max);
+        let weights = weights.iter().map(|w| w / largest).collect();
+        let weights = Net::new(net.len(), wide, weights).map_err(|e| words(&e))?;
+        let net = Net::new(net.len(), wide, points).map_err(|e| words(&e))?;
+        let surface = NurbsSurface::new(u, v, net, Some(weights)).map_err(|e| words(&e))?;
+        Ok((Surface::Nurbs(Arc::new(surface)), forward))
+    }
+}
+
+/// Two weights this near (a share of them) are one weight, but for the rounding of a few products.
+const SAME_WEIGHT: f64 = 1e-12;
+
+/// Whether the edge of control points `ctrl` runs along the patch side of control points `side` from
+/// its start (or, `false`, from its end), at the side's own pace: the same control points, and the
+/// same weights to a common factor. `None` for any other edge.
+fn runs_along(ctrl: &[HPoint], side: &[HPoint]) -> Option<bool> {
+    let same = |side: Vec<HPoint>| {
+        let (Some(s), Some(c)) = (side.first(), ctrl.first()) else { return false };
+        let share = s.w / c.w;
+        side.len() == ctrl.len()
+            && side.iter().zip(ctrl).all(|(s, c)| {
+                (s.w - share * c.w).abs() <= SAME_WEIGHT * s.w && matches!((s.project(), c.project()), (Some(p), Some(q)) if p.dist(q) <= WELD)
+            })
+    };
+    if same(side.to_vec()) { Some(true) } else { same(side.iter().rev().copied().collect()).then_some(false) }
+}
+
+/// The control points of the piece `s` run from `a` to `b`, the vertices its ends are at.
+fn between(s: &SpaceBezier, a: Vec3, b: Vec3) -> Vec<HPoint> {
+    let mut ctrl = s.ctrl().to_vec();
+    if let Some(q) = ctrl.first_mut() {
+        *q = HPoint::weighted(a, q.w);
+    }
+    if let Some(q) = ctrl.last_mut() {
+        *q = HPoint::weighted(b, q.w);
+    }
+    ctrl
+}
+
+/// Points along the piece `s`, its ends included: they tell which way a boundary turns. Its control
+/// points do not: those of an arc into a corner can all lie on the corner's own two lines.
+fn along(s: &SpaceBezier) -> Vec<Vec3> {
+    let n = s.degree() + 1;
+    (0..=n).filter_map(|k| s.point(k as f64 / n as f64)).collect()
+}
+
+/// The knots of one Bézier piece of `n` control points.
+fn one_piece(n: usize) -> Vec<f64> {
+    (0..2 * n).map(|i| if i < n { 0.0 } else { 1.0 }).collect()
+}
+
+/// The rational Bézier curve of the control points `ctrl`.
+fn rational_curve(ctrl: &[HPoint]) -> Result<Curve> {
+    let fail = || KernelError::Invalid("sew: a rational piece's control point is not finite".into());
+    let points = ctrl.iter().map(|q| q.project().filter(|p| p.is_finite()).map(arr)).collect::<Option<Vec<_>>>().ok_or_else(fail)?;
+    let largest = ctrl.iter().map(|q| q.w).fold(0.0, f64::max);
+    let weights = ctrl.iter().map(|q| q.w / largest).collect();
+    let degree = ctrl.len().checked_sub(1).ok_or_else(fail)?;
+    let knots = KnotVector::new(degree, one_piece(ctrl.len())).map_err(refused)?;
+    Ok(Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Some(weights)).map_err(refused)?)))
 }
 
 /// A Bézier chain as a B-spline of its degree (inner knots as many times as the degree) ending on
@@ -402,7 +555,7 @@ fn chain(e: &EdgeSpec, a: Vec3, b: Vec3) -> Result<(usize, Vec<f64>, Vec<[f64; 3
 
 /// The plane of a face's boundary: through the mean of its control points (arcs' midpoints and
 /// chains' control points included), its normal the one the outer loop runs counter-clockwise
-/// about, summed about that mean (about a far origin the rounding of the sum grows with the
+/// about (a rational piece read at points [`along`] it), summed about that mean (about a far origin the rounding of the sum grows with the
 /// square of the distance, and turns a thin face's short normal). None when the boundary has no
 /// area or leaves the plane by more than 10⁻⁶ mm.
 fn plane_of(f: &FaceSpec) -> Option<Surface> {
@@ -411,9 +564,16 @@ fn plane_of(f: &FaceSpec) -> Option<Surface> {
             EdgeSpec::Line { a, b } => vec![*a, *b],
             EdgeSpec::Arc { a, b, mid } => vec![*a, *mid, *b],
             EdgeSpec::Chain { ctrl, .. } => ctrl.to_vec(),
+            EdgeSpec::Rational(s) => along(s),
         }
     };
-    let all: Vec<Vec3> = f.loops.iter().flatten().flat_map(points).collect();
+    let held = |e: &EdgeSpec| -> Vec<Vec3> {
+        match e {
+            EdgeSpec::Rational(s) => s.ctrl().iter().filter_map(|q| q.project()).collect(),
+            _ => points(e),
+        }
+    };
+    let all: Vec<Vec3> = f.loops.iter().flatten().flat_map(held).collect();
     let mean = all.iter().fold(Vec3::ZERO, |s, p| s + *p) * (1.0 / all.len().max(1) as f64);
     let n = f.loops.first()?.iter().fold(Vec3::ZERO, |n, e| {
         let p = points(e);
@@ -698,10 +858,12 @@ fn leaving(face: &FaceSpec, u: EdgeUse, a: Vec3, b: Vec3, t: Vec3) -> Option<(Ve
 /// The unit normal a planar face's outer loop runs counter-clockwise about (through its arcs'
 /// midpoints and chains' control points, so that a loop of one line and one arc has one).
 fn plane_normal(face: &FaceSpec) -> Option<Vec3> {
+    let through = |n: Vec3, points: &[Vec3]| points.iter().zip(points.iter().skip(1)).fold(n, |n, (p, q)| n + p.cross(*q));
     let n = face.loops.first()?.iter().fold(Vec3::ZERO, |n, e| match e {
         EdgeSpec::Line { a, b } => n + a.cross(*b),
         EdgeSpec::Arc { a, b, mid } => n + a.cross(*mid) + mid.cross(*b),
-        EdgeSpec::Chain { ctrl, .. } => ctrl.iter().zip(ctrl.iter().skip(1)).fold(n, |n, (p, q)| n + p.cross(*q)),
+        EdgeSpec::Chain { ctrl, .. } => through(n, ctrl),
+        EdgeSpec::Rational(s) => through(n, &along(s)),
     });
     n.normalized()
 }
@@ -897,7 +1059,7 @@ fn sew_impl(faces: &[FaceSpec], touching: bool, sources: Option<&[Option<crate::
                 let length = match e {
                     EdgeSpec::Line { .. } => a.dist(b),
                     EdgeSpec::Arc { mid, .. } => a.dist(*mid) + mid.dist(b),
-                    EdgeSpec::Chain { .. } => f64::INFINITY,
+                    EdgeSpec::Chain { .. } | EdgeSpec::Rational(_) => f64::INFINITY,
                 };
                 shortest = shortest.min(length);
             }
@@ -1865,6 +2027,119 @@ mod tests {
                 let said = touching_sheets(&faces).unwrap_err().to_string();
                 assert!(said.contains(want), "call {call}: {said}, not {want}");
             }
+        }
+    }
+
+    /// A quarter turn about the z axis of the section under the arc of radius 2 about (`off` + 2, 2)
+    /// that comes down tangent to the floor at `off` + 2 out and ends 2 up, `off` out; every point
+    /// (x, y, z) then taken to (1.5 x + z / 2, y, z): the arc's face turns about no axis and its
+    /// edges are conics. `off` 0: the face narrows to a point there. The patch's rows run round the
+    /// turn, or (`up`) along the arc. The floor, the two flat sides, the lid where there is one, and
+    /// the patch last.
+    fn turned_quarter(off: f64, up: bool) -> Vec<FaceSpec> {
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let at = |x: f64, y: f64, z: f64| Vec3::new(1.5 * x + 0.5 * z, y, z);
+        let (section, turn) = ([(off + 2.0, 0.0, 1.0), (off, 0.0, h), (off, 2.0, 1.0)], [(1.0, 0.0, 1.0), (1.0, 1.0, h), (0.0, 1.0, 1.0)]);
+        let net = section.map(|(r, z, w)| turn.map(|(x, y, v)| HPoint::weighted(at(r * x, r * y, z), w * v)));
+        let across = [0, 1, 2].map(|j| net.map(|row| row[j]));
+        let span = |ctrl: [HPoint; 3]| SpaceBezier::new(&ctrl).unwrap();
+        let edge = |ctrl: [HPoint; 3]| EdgeSpec::Rational(Box::new(span(ctrl)));
+        let line = |a: Vec3, b: Vec3| EdgeSpec::Line { a, b };
+        let flat = |edges: Vec<EdgeSpec>| FaceSpec { loops: vec![edges], surface: SurfSpec::Plane, probe: None };
+        let (o, t) = (at(0.0, 0.0, 0.0), at(0.0, 0.0, 2.0));
+        let (a, b) = (at(off + 2.0, 0.0, 0.0), at(0.0, off + 2.0, 0.0));
+        let (c, d) = (at(off, 0.0, 2.0), at(0.0, off, 2.0));
+        let mut faces = vec![
+            flat(vec![line(o, b), edge(net[0]).reversed(), line(a, o)]),
+            flat(vec![line(o, a), edge(across[0]), line(c, t), line(t, o)]),
+            flat(vec![line(o, t), line(t, d), edge(across[2]).reversed(), line(b, o)]),
+        ];
+        let mut round = vec![edge(net[0]), edge(across[2]), edge(net[2]).reversed(), edge(across[0]).reversed()];
+        if off > 0.0 {
+            faces.push(flat(vec![line(t, c), edge(net[2]), line(d, t)]));
+        } else {
+            faces[1].loops[0].remove(2);
+            faces[2].loops[0].remove(1);
+            round.remove(2);
+        }
+        let rows = if up { across } else { net };
+        faces.push(FaceSpec { loops: vec![round], surface: SurfSpec::Patch { rows: rows.map(span).to_vec() }, probe: None });
+        faces
+    }
+
+    /// By Pappus, a quarter turn is π/2 times the section's moment about the axis. The section is the
+    /// rectangle `off` + 2 by 2 less the quarter disc of area π whose centre of mass lies 8 / 3π in from
+    /// its centre, `off` + 2 out. `off` 1: 9 − π (3 − 8 / 3π) = 35/3 − 3π, so 3.521551; `off` 0:
+    /// 4 − π (2 − 8 / 3π) = 20/3 − 2π, so 0.602371. The map then makes each 1.5 times as large.
+    #[test]
+    fn a_patch_bounded_by_its_own_sides_closes_a_solid() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        for (off, moment, counts) in [(1.0, 35.0 / 3.0 - 3.0 * PI, (5, 9)), (0.0, 20.0 / 3.0 - 2.0 * PI, (4, 6))] {
+            for up in [false, true] {
+                let tag = format!("off {off}, rows up the section {up}");
+                let body = sew(&turned_quarter(off, up)).unwrap_or_else(|e| panic!("{tag}: {e}"));
+                assert_eq!((body.face_count(), body.edge_count()), counts, "{tag}");
+                assert!(body.validity().is_empty(), "{tag}: {:?}", body.validity());
+                let (got, want) = (crate::measure(&body).unwrap().volume, 1.5 * FRAC_PI_2 * moment);
+                assert!((got - want).abs() < 1e-6 * want, "{tag}: {got} vs {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn patches_that_are_not_bounded_by_their_sides_are_refused() {
+        let refused = |what: &str, says: &str, change: &dyn Fn(&mut Vec<FaceSpec>)| {
+            let mut faces = turned_quarter(1.0, false);
+            change(&mut faces);
+            let e = sew(&faces).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains(says), "{what}: {e:?}");
+        };
+        let rows = |faces: &mut Vec<FaceSpec>, change: &dyn Fn(&mut Vec<SpaceBezier>)| {
+            if let Some(SurfSpec::Patch { rows }) = faces.last_mut().map(|f| &mut f.surface) {
+                change(rows);
+            }
+        };
+        refused("no rows", "2 to 10 control rows", &|f| rows(f, &Vec::clear));
+        refused("one row", "2 to 10 control rows", &|f| rows(f, &|r| r.truncate(1)));
+        refused("eleven rows", "2 to 10 control rows", &|f| rows(f, &|r| r.resize(11, r[0])));
+        refused("rows of two degrees", "2 to 10 control rows", &|f| rows(f, &|r| r[1] = SpaceBezier::new(&r[1].ctrl()[..2]).unwrap()));
+        refused("two sides that are points", "more than one side", &|f| {
+            rows(f, &|r| {
+                for i in [0, 2] {
+                    let p = r[i].start();
+                    r[i] = r[i].mapped(|_| p).unwrap();
+                }
+            });
+        });
+        refused("a side no edge runs along", "own sides", &|f| rows(f, &|r| r[0] = r[0].mapped(|p| p * 1.01).unwrap()));
+        // the same curve at another pace: weights 1, 2h, 4 for 1, h, 1
+        refused("a side at another pace", "own sides", &|f| {
+            rows(f, &|r| {
+                let ctrl: Vec<HPoint> = r[0].ctrl().iter().zip([1.0, 2.0, 4.0]).map(|(q, k)| *q * k).collect();
+                r[0] = SpaceBezier::new(&ctrl).unwrap();
+            });
+        });
+        refused("a side with no edge", "no edge", &|f| {
+            if let Some(f) = f.last_mut() {
+                f.loops[0].pop();
+            }
+        });
+        refused("an edge the other way", "run round", &|f| {
+            if let Some(f) = f.last_mut() {
+                f.loops[0][1] = f.loops[0][1].reversed();
+            }
+        });
+        // Control points and weights that are not finite, or no weight, never make a piece.
+        let q = HPoint::weighted(Vec3::X, 1.0);
+        for bad in [HPoint { w: 0.0, ..q }, HPoint { w: -1.0, ..q }, HPoint { w: f64::NAN, ..q }, HPoint { x: f64::INFINITY, ..q }] {
+            assert!(SpaceBezier::new(&[q, bad, q]).is_none(), "{bad:?}");
+        }
+        // Nor is a piece an edge that runs from a point to itself, or whose end has too small a weight
+        // to tell its point.
+        for ctrl in [[q, q * 2.0, q], [HPoint { w: 1e-310, ..q }, q, HPoint::weighted(Vec3::Y, 1.0)]] {
+            refused("an edge of no length", "degenerate edge", &|f| {
+                f[0].loops[0][1] = EdgeSpec::Rational(Box::new(SpaceBezier::new(&ctrl).unwrap()));
+            });
         }
     }
 }

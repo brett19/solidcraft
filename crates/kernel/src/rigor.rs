@@ -144,6 +144,15 @@ pub fn certified_retry_follows() -> bool {
     rigor() == Rigor::Fast && RETRY_FOLLOWS.with(std::cell::Cell::get)
 }
 
+/// Whether this thread's certified work stands in for the fast work of a design whose "Certify
+/// geometry" is off ([`CertifiedRetry`]). A size such work names has to build as that design
+/// builds it: a fast refusal as too large is final, so a size that builds only with the proofs is
+/// refused when it is asked for (#42547).
+#[must_use]
+pub fn certified_for_fast() -> bool {
+    rigor() == Rigor::Certified && RETRY_FOLLOWS.with(std::cell::Cell::get)
+}
+
 /// Whether this thread is inside a [`CertifiedRetry`] scope whose failures are run again
 /// certified, for the work it hands to other threads ([`within_retry`]).
 #[must_use]

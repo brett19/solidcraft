@@ -191,7 +191,10 @@ fn a_chamfer_beside_a_bite_out_of_a_bar_is_built_at_the_size_asked() {
 fn a_chamfer_cut_to_its_size_leaves_a_pin_or_hole_in_its_way_alone() {
     let pin = json!({"base": [3.22, 0, 4], "axis": [0, 1, 0], "radius": 0.725, "height": 8.244, "operation": "join"});
     let hole = json!({"base": [4.94, -0.631, -1], "axis": [0, 0, 1], "radius": 0.295, "height": 12, "operation": "cut"});
-    for (r, c, first, second, flip, in_the_way) in [(4.176f64, 0.867f64, 6.516, 0.796, false, pin), (6.406, -3.301, 6.836, 8.101, true, hole)] {
+    // the size named: beside the pin the kernel's own, beside the hole one found by building it
+    for (r, c, first, second, flip, in_the_way, named) in
+        [(4.176f64, 0.867f64, 6.516, 0.796, false, pin, "the largest that fits is "), (6.406, -3.301, 6.836, 8.101, true, hole, "it builds at ")]
+    {
         let x = (r * r - c * c).sqrt();
         let mut without = f64::NAN;
         for blocked in [false, true] {
@@ -516,14 +519,15 @@ fn a_chamfer_longer_than_the_round_face_beside_it_is_refused() {
 /// #41301: a chamfer as wide as the whole round face, its size typed to two decimals, so that it ends
 /// 0.0035 mm past that face on the flat the face runs into, is built, within a thousandth of the
 /// volume asked: 0.73.0 built it so. On a second block of that kind 0.73.0 took off 6.7 times the
-/// chamfer asked, 0.0037 mm past the face; main refuses that one.
+/// chamfer asked, 0.0037 mm past the face, and later it was refused; it is built like the first since
+/// #45289.
 ///
 /// Test change (decision 99): the distance along the round face is measured round it, and round it both
 /// faces are longer than the size typed (10.953 mm for 10.54, 11.876 for 11.54), so both chamfers end on
 /// the face and are built. The volume asked is the triangle between the edge and the chamfer's ends, on the
 /// bottom and on the round face, and that face's bulge past the line between the edge and its end.
 #[test]
-fn a_chamfer_a_hair_wider_than_a_round_face_is_built_where_it_was_right() {
+fn a_chamfer_a_hair_wider_than_a_round_face_is_built_at_the_size_asked() {
     // the edge, the side the round face runs into, where, the block's height and length, a point on the
     // round face, and the chamfer's distances along that face and along the bottom
     for (edge, side, end, top, long, through, sizes) in [
@@ -678,4 +682,80 @@ fn opens_as_saved_and_rebuilds_at_its_size(file: &str, saved: f64, long: f64) {
 #[test]
 fn a_chamfer_past_its_round_face_saved_too_large_opens_as_saved_and_says_so() {
     opens_as_saved_and_rebuilds_at_its_size("chamfer-past-a-round-face-0.76.0-scx.sc", 3272.627194, 11.5);
+}
+
+/// #42189: a floor 20 x 22 x 8 with a wall 8 thick and 16 high on it, and a hole through the floor
+/// that just touches the foot of the wall (radius 5, its axis 5 from the wall). The chamfer in that
+/// corner, 10 up the wall and 8 along the floor, was refused. The filling is a triangle, 10 x 8 / 2,
+/// along the picked length. At `y` from the wall it is `10 (1 - y / 8)` high, and the hole runs up
+/// through it: with `t = y - 5` that takes `20 (3/8 - t/8) sqrt(25 - t^2)`, added up from -5 to 3.
+/// The touching point parts the edge into two, so one of them alone takes half of all this.
+#[test]
+fn a_chamfer_fills_a_corner_beside_a_hole_that_touches_the_wall() {
+    let area = |t: f64| (t * (25.0 - t * t).sqrt() + 25.0 * (t / 5.0).det_asin()) / 2.0;
+    let moment = |t: f64| -(25.0 - t * t) * (25.0 - t * t).sqrt() / 3.0;
+    let part = |t: f64| 20.0 * (0.375 * area(t) - moment(t) / 8.0);
+    let whole = 10.0 * 8.0 / 2.0 * 20.0 - (part(3.0) - part(-5.0));
+    for (edges, want) in [(json!([[-5, 0, 8], [5, 0, 8]]), whole), (json!([[-5, 0, 8]]), whole / 2.0)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [-10, -8, 0], "length": 20, "width": 22, "height": 8, "operation": "new"}));
+        run(&mut s, "solid.box", json!({"corner": [-10, -8, 8], "length": 20, "width": 8, "height": 16, "operation": "join"}));
+        run(&mut s, "solid.cylinder", json!({"base": [0, 5, 0], "axis": [0, 0, 1], "radius": 5, "height": 8, "operation": "cut"}));
+        let before = volume(&mut s);
+        run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": 10, "distance2": 8, "flip": true, "tangent_chain": false}));
+        let added = volume(&mut s) - before;
+        assert!((added - want).abs() < 1e-4, "{edges}: {added} against {want}");
+    }
+}
+
+/// #42189's two sketched rectangles extrude to 20*22*8 + 20*8*16 = 6080 mm³.
+/// A radius-r bore removes 8*pi*r². The filling adds 20*10*8/2 = 800 mm³, less
+/// integral(2*10*(1-y/8)*sqrt(r²-(y-5)²), y=max(0,5-r)..8).
+/// With t=y-5, primitives A=(t*sqrt(r²-t²)+r²*asin(t/r))/2 and
+/// B=-(r²-t²)^(3/2)/3 give the removed filling as 20*[(3/8)*A-B/8].
+/// Thus the final volumes are 5945.757751... for r=5 and 5983.760599... for r=4.9.
+/// The sketch and primitive bores must agree: changing the circle's seam cannot choose
+/// another floor. Without the fix the primitive's touching bore has two candidate plans
+/// and is refused; the sketched touching bore and the smaller bore keep their results.
+#[test]
+fn a_chamfer_fill_is_the_same_for_sketched_and_primitive_bores() {
+    for radius in [5.0_f64, 4.9] {
+        for sketched in [true, false] {
+            let mut s = Session::default();
+            for (name, z, front, height, operation) in [("A", 0, 14, 8, "new"), ("B", 8, 0, 16, "join")] {
+                run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+                for points in [
+                    json!([[-10, -8], [10, -8]]),
+                    json!([[10, -8], [10, front]]),
+                    json!([[10, front], [-10, front]]),
+                    json!([[-10, front], [-10, -8]]),
+                ] {
+                    run(&mut s, "sketch.line", json!({"points": points}));
+                }
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch": name, "distance": height, "operation": operation}));
+            }
+            if sketched {
+                run(&mut s, "sketch.create", json!({"name": "H", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+                run(&mut s, "sketch.circle.center", json!({"center": [0, 5], "radius": radius}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch": "H", "distance": 8, "operation": "cut"}));
+            } else {
+                run(&mut s, "solid.cylinder", json!({"base": [0, 5, 0], "axis": [0, 0, 1], "radius": radius, "height": 8, "operation": "cut"}));
+            }
+            let before = 6080.0 - 8.0 * std::f64::consts::PI * radius * radius;
+            assert!((volume(&mut s) - before).abs() < 1e-4);
+            let edges = if radius == 5.0 { json!([[-5, 0, 8], [5, 0, 8]]) } else { json!([[-5, 0, 8]]) };
+            run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": 10, "distance2": 8, "flip": true, "tangent_chain": false}));
+            let primitive = |t: f64| {
+                let root = (radius * radius - t * t).max(0.0).sqrt();
+                let a = (t * root + radius * radius * (t / radius).det_asin()) / 2.0;
+                let b = -root * root * root / 3.0;
+                20.0 * (0.375 * a - b / 8.0)
+            };
+            let want = before + 800.0 - (primitive(3.0) - primitive(-radius));
+            let got = volume(&mut s);
+            assert!((got - want).abs() < 1e-4, "r={radius}, sketched={sketched}: {got} against {want}");
+        }
+    }
 }

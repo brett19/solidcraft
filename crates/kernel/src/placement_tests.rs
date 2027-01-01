@@ -167,6 +167,24 @@ fn a_translation_past_the_coordinate_ceiling_is_refused() {
     assert!(transform_matrix(&body, far).is_err());
 }
 
+/// A part near the origin, turned and moved by up to 9.9e9, stays within the largest coordinate, and one
+/// moved past it doesn't.
+// Test change: main's ceiling is 1e12, and it also tells parts near the origin and short motions apart.
+#[test]
+fn a_part_near_the_origin_fits_the_ceiling_after_a_motion_short_of_it() {
+    use crate::placement::{COORDINATE_CEILING, within_coordinate_ceiling};
+    let (sin, cos) = 0.7_f64.det_sin_cos();
+    let turned = |x: f64| [[cos, sin, 0., 0.], [-sin, cos, 0., 0.], [0., 0., 1., 0.], [x, -x, x, 1.]];
+    let mut bodies = rounded_bodies();
+    bodies.push(("ball", crate::sphere(Vec3::ZERO, 4.0).unwrap()));
+    for (name, body) in &bodies {
+        for (share, fits) in [(0.01, true), (0.99, true), (1.01, false), (200.0, false)] {
+            let fitted = within_coordinate_ceiling(body.scx().unwrap(), &turned(share * COORDINATE_CEILING));
+            assert_eq!(fitted, fits, "{name}: {share} of the ceiling");
+        }
+    }
+}
+
 #[test]
 fn rigid_reads_rotations_only() {
     let turn = [[0., 1., 0., 0.], [-1., 0., 0., 0.], [0., 0., 1., 0.], [1., 2., 3., 1.]];

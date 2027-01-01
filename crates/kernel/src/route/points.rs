@@ -165,12 +165,16 @@ pub fn stored_edge(body: &Body, edge: usize, point_at: [f64; 3]) -> Result<bool,
 /// What `point`, picked for the end of an extrusion along `direction`, stands for when it lies
 /// within `tolerance` of an edge of `body`: the one face at the edge that can end the
 /// extrusion (by its index in `body`'s id order), both of two flat faces at an angle (a ridge
-/// or a valley), or no edge pick.
+/// or a valley), or no edge pick. A mesh body has no exact edge: no edge pick.
 ///
 /// # Errors
 /// The kernel's refusal, in its words: a coordinate not finite, a direction of no length, a
 /// tolerance not positive.
-pub fn edge_end(body: &Brep, point_at: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<EdgeEnd, PointsRefused> {
+pub fn edge_end(body: &Body, point_at: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<EdgeEnd, PointsRefused> {
+    if body.is_mesh() {
+        return Ok(EdgeEnd::NotEdge);
+    }
+    let body = body.scx().map_err(|e| PointsRefused(e.to_string()))?;
     let stop = crate::scx::call_stop();
     let [x, y, z] = direction;
     let end = scx_bodyq::edge_end(body, point(point_at), XVec3::new(x, y, z), Length::from_mm(tolerance), &mut budget(), &stop)
@@ -255,6 +259,33 @@ mod tests {
         assert!(!same_direction([0.0, 0.0, 1.0], [0.3, 0.0, 1.0]));
         assert!(!same_direction([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]));
         assert!(!same_direction([0.0; 3], [0.0; 3]));
+    }
+
+    /// A point on a block's edge ends an extrusion at the one face there that isn't run along, by its
+    /// number in the body; at both where the travel meets both; at no edge in the middle of a face.
+    /// (Main's test asks a kernel's own answer, renumbered: `HeldBody::edge_end`.)
+    #[test]
+    fn a_point_on_an_edge_names_the_face_that_ends_there() {
+        use solidcraft_geom::Vec3Geom as _;
+        use solidcraft_values::Vec3;
+        let block = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let probe = crate::Body::held(std::sync::Arc::new(solidcraft_kernel_probe::ProbeBox::new([0.0; 3], [10.0; 3]).unwrap()));
+        for body in [&block, &probe] {
+            let facing = |n: Vec3| (0..6).find(|&f| body.planar_face(f).is_some_and(|p| p.x.cross(p.y).dot(n) > 0.999)).unwrap();
+            let (top, front) = (facing(Vec3::Z), facing(-Vec3::Y));
+            let ask = |at: [f64; 3], along: [f64; 3]| edge_end(body, at, along, 0.001);
+            let edge = [5.0, 0.0, 10.0];
+            for along in [[0.0, 0.0, 2.0], [0.0, 0.0, -2.0]] {
+                assert_eq!(ask(edge, along).unwrap(), EdgeEnd::Face(top), "{along:?}");
+            }
+            assert_eq!(ask(edge, [0.0, 2.0, 0.0]).unwrap(), EdgeEnd::Face(front));
+            assert_eq!(ask(edge, [0.0, 1.0, 1.0]).unwrap(), EdgeEnd::Both);
+            // Run along by both faces, and nowhere near an edge.
+            assert_eq!(ask(edge, [1.0, 0.0, 0.0]).unwrap(), EdgeEnd::NotEdge);
+            assert_eq!(ask([5.0, 5.0, 10.0], [0.0, 0.0, 2.0]).unwrap(), EdgeEnd::NotEdge);
+            assert!(ask(edge, [0.0; 3]).is_err() && ask([f64::NAN, 0.0, 0.0], [0.0, 0.0, 1.0]).is_err());
+            assert!([0.0, -1.0, f64::NAN].iter().all(|&t| edge_end(body, edge, [0.0, 0.0, 1.0], t).is_err()));
+        }
     }
 
     #[test]

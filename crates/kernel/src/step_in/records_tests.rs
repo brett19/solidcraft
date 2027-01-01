@@ -28,6 +28,7 @@ fn kept(text: &str) -> ImportRecords {
             sheet: !b.closed,
             copy_of: None,
             mesh: None,
+            own_form: None,
         })
         .collect();
     let tree = vec![StepNode {
@@ -443,6 +444,7 @@ fn shared_records_wire_compatible_and_ptr_eq_short_circuit() {
         mesh: Some(RecordMesh { positions: vec![[f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], triangles: vec![[0, 1, 2]] }),
         copy_of: None,
         sheet: false,
+        own_form: None,
     };
     let nan_raw = ImportRecords::new(vec![nan_body], Vec::new(), Vec::new(), String::new());
     let nan_a = SharedRecords::new(nan_raw.clone());
@@ -492,6 +494,7 @@ fn streaming_digest_matches_serialized_text_key_and_sha256_bit_for_bit() {
         mesh: Some(RecordMesh { positions: vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [0.0, 5.0, 0.0]], triangles: vec![[0, 1, 2]] }),
         copy_of: None,
         sheet: false,
+        own_form: None,
     };
     records.bodies.push(copy);
     records.bodies.push(mesh);
@@ -738,6 +741,7 @@ fn parallel_records_import_matches_serial_and_respects_cancellation() {
             sheet: false,
             copy_of: Some(orig_index),
             mesh: None,
+            own_form: None,
         });
         indices.push(copy_index);
     }
@@ -784,4 +788,116 @@ fn parallel_records_import_matches_serial_and_respects_cancellation() {
     let watch = Arc::new(CancelWatch(AtomicBool::new(true)));
     let err = crate::watch::watching(watch, || super::records_import_with_workers(&combined, 4)).unwrap_err();
     assert!(err.to_string().contains("cancel"), "{err}");
+}
+
+#[test]
+fn native_records_from_bodies_preserve_body_issues_across_json_reload_without_flagging_healthy_bodies() {
+    use solidcraft_values::Vec3;
+    let healthy = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+    let needs_repair = crate::box_solid(Vec3::new(20.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0)).unwrap();
+    let open_shell = crate::box_solid(Vec3::new(40.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0)).unwrap();
+
+    let needs_detail = "solid 'Bracket': needs repair before it can be modelled: SMLib's check fails it: SmBSplineCurve::Test #13";
+    let open_detail = "solid 'Shell': imported as an open body (the shell is not closed)";
+    let left_detail = "solid 'Shell': left out: face #2: degenerate";
+
+    let inputs = [
+        super::NativeRecordBody { name: "Healthy".into(), body: &healthy, issues: Vec::new() },
+        super::NativeRecordBody {
+            name: "BracketRenamed".into(),
+            body: &needs_repair,
+            issues: vec![super::ImportIssue {
+                kind: super::IssueKind::NeedsRepair,
+                item: Some(99),
+                part: "Bracket".into(),
+                paths: Vec::new(),
+                faces: 0,
+                times: 1,
+                detail: needs_detail.into(),
+            }],
+        },
+        super::NativeRecordBody {
+            name: "Shell".into(),
+            body: &open_shell,
+            issues: vec![
+                super::ImportIssue {
+                    kind: super::IssueKind::OpenBody,
+                    item: Some(100),
+                    part: "Shell".into(),
+                    paths: Vec::new(),
+                    faces: 0,
+                    times: 1,
+                    detail: open_detail.into(),
+                },
+                super::ImportIssue {
+                    kind: super::IssueKind::FaceLeftOut,
+                    item: Some(100),
+                    part: "Shell".into(),
+                    paths: Vec::new(),
+                    faces: 1,
+                    times: 1,
+                    detail: left_detail.into(),
+                },
+            ],
+        },
+    ];
+
+    let (records, imp) = super::records_from_bodies("Subasm", &inputs).unwrap();
+    assert_eq!(imp.warnings, vec![needs_detail, open_detail, left_detail]);
+    assert_eq!(imp.report.issues.len(), 3);
+    assert_eq!(imp.report.issues[0].item, Some(2));
+    assert_eq!(imp.report.issues[0].kind, super::IssueKind::NeedsRepair);
+    assert_eq!(imp.report.issues[1].item, Some(3));
+    assert_eq!(imp.report.issues[1].kind, super::IssueKind::OpenBody);
+    assert_eq!(imp.report.issues[2].item, Some(3));
+    assert_eq!((imp.report.issues[2].kind, imp.report.issues[2].faces), (super::IssueKind::FaceLeftOut, 1));
+
+    // JSON round-trip and cold records_import_shared preserve identical issues and clean warnings.
+    let decoded: ImportRecords = serde_json::from_str(&records_text(&records).unwrap()).unwrap();
+    let cold = super::records_import_shared(&decoded).unwrap();
+    assert_eq!(cold.warnings, imp.warnings);
+    assert_eq!(cold.report, imp.report);
+    // Healthy body (item 1) has no issues attached.
+    assert!(!cold.report.issues.iter().any(|i| i.item == Some(1)));
+
+    // `records_noted` keeps decoded body issues and appends file notes cleanly.
+    let file_note = "declared volume differs by 1%".to_string();
+    let (noted_records, noted_imp) = records_noted(decoded, &cold, vec![file_note.clone()]).unwrap();
+    let reloaded_noted = records_import(&noted_records).unwrap();
+    assert_eq!(reloaded_noted.warnings, noted_imp.warnings);
+    assert_eq!(reloaded_noted.report, noted_imp.report);
+    assert_eq!(reloaded_noted.report.issues.len(), 4);
+    assert_eq!(reloaded_noted.report.issues[3].kind, super::IssueKind::File);
+    assert_eq!(reloaded_noted.report.issues[3].detail, file_note);
+}
+
+/// A body kept in its kernel's own form (main's #45266) instead of a record: scx's is the body its
+/// record is. Any other kernel's, and one of scx's that can't be read, is left out with the kernel
+/// and its version named, and is written back as it came.
+#[test]
+fn a_body_in_its_kernels_own_form_is_read_where_it_is_scxs_and_else_kept() {
+    use solidcraft_values::Vec3;
+    let block = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+    let (records, _) = super::records_from_bodies("Part", &[super::NativeRecordBody { name: "Block".into(), body: &block, issues: Vec::new() }]).unwrap();
+    assert!(records.bodies[0].own_form.is_none() && records.bodies[0].scx.is_some(), "ours is kept as its record");
+    let formed = |kernel: &str, edit: &dyn Fn(String) -> String| {
+        let mut r: ImportRecords = (*records).clone();
+        let text = edit(r.bodies[0].scx.take().unwrap());
+        r.bodies[0].own_form = Some(super::KernelForm { kernel: kernel.into(), version: "9.9".into(), text });
+        r
+    };
+    let ours = formed("scx", &|text| text);
+    let imp = records_import(&ours).unwrap();
+    assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+    assert!(imp.bodies[0].closed && imp.bodies[0].body.face_count() == 6);
+    assert!((measure(&imp.bodies[0].body).unwrap().volume - 6000.0).abs() < 1e-6);
+    for (what, r) in [("another kernel's", formed("other", &|text| text)), ("broken", formed("scx", &|_| "not a record".into()))] {
+        let imp = records_import(&r).unwrap();
+        assert!(imp.bodies.is_empty(), "{what}");
+        let kernel = &r.bodies[0].own_form.as_ref().unwrap().kernel;
+        let said = format!("the form of the kernel {kernel} (9.9)");
+        assert!(imp.warnings.iter().any(|w| w.contains("Block") && w.contains(&said)), "{what}: {:?}", imp.warnings);
+        let again: ImportRecords = serde_json::from_str(&records_text(&r).unwrap()).unwrap();
+        assert_eq!(again, r, "{what}: kept as it came");
+    }
 }

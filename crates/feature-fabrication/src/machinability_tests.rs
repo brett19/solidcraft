@@ -776,3 +776,25 @@ mod slabs {
     #[test]
     fn a_face_no_ray_can_test_leaves_the_gaps_unproven_as_before() {}
 }
+
+/// A body of a kernel that gives neither its topology nor its faces is refused, not reported clean.
+///
+/// Test change: no kernel gives a record here, so `Mute` has none to fail at, and the refusal is the
+/// hand-over's own, in place of `Failed` for the record.
+#[test]
+fn a_held_body_that_answers_nothing_is_refused() {
+    use solidcraft_kernel::api::{BackendId, HeldBody};
+    #[derive(Debug)]
+    struct Mute;
+    impl HeldBody for Mute {
+        fn backend(&self) -> BackendId {
+            BackendId("mute")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    let body = solidcraft_kernel::Body::held(std::sync::Arc::new(Mute));
+    let answer = crate::machinability_body::analyse(&body, &[[0.0, 0.0, 1.0]], 1.0, 1.0);
+    assert!(answer.is_err(), "{answer:?}");
+}

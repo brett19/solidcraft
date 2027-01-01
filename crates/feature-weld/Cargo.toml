@@ -17,11 +17,15 @@ scx-curve = { workspace = true }
 # scx base crates: units and points of the run and joint values, the surface of a stud's face
 # (moved from crates/doc with the weld modules).
 scx-num = { workspace = true }
+# scx base crate: the net of a bead's convex or concave face, read along its two directions.
+scx-nurbs-surface = { workspace = true }
 scx-surface = { workspace = true }
 thiserror = { workspace = true }
 solidcraft-math = { workspace = true }
 solidcraft-values = { workspace = true }
 serde = { workspace = true }
+# symbol_drawing: the commands that take a symbol publish its schema from the type they parse
+schemars = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-profile = { workspace = true }
 # weld_stake: a stake path's crossings, as sheet metal routes them

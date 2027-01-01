@@ -72,7 +72,8 @@ pub(crate) struct Bodies {
 
 /// Every region of every solid, sheet or general body of `ir`, read by scx.
 pub(crate) fn read_bodies(ir: &CadIr) -> Bodies {
-    let (model, unstated) = model_of(ir);
+    let ir = crate::ellipses::restated(ir);
+    let (model, unstated) = model_of(&ir);
     let mut out = Bodies { read: Vec::new(), failures: unstated };
     let read = match solidcraft_kernel::cadir::read(&model) {
         Ok(read) => read,

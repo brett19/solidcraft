@@ -56,7 +56,8 @@ pub struct PatchReport {
     pub general: bool,
     /// How far (mm) the patch may lie from the loop: the largest accuracy recorded on its rim
     /// ([`rim_gap`]), at least the body's resolution (an edge that records none is known to that, and no finer).
-    pub gap: f64,
+    /// `None` where nothing was measured.
+    pub gap: Option<f64>,
     /// The largest angle (degrees) between the patch's normal and a neighbour's it is asked to be smooth with, at the
     /// fill's stations away from corners where the neighbours themselves disagree, and at all of them.
     pub normal_deviation_deg: Option<f64>,
@@ -68,10 +69,36 @@ pub struct PatchReport {
     /// k-th derivative across the seam; scx reports the curvature jump (k = 2) of a G2 patch, for a
     /// matched or general fill clear of the loop's corners.
     pub jumps: [Option<f64>; solidcraft_geom::linkage::MAX_CONTINUITY + 1],
-    /// The farthest point to pass through from the surface (0 with none).
-    pub point_gap: f64,
-    /// How far a plain patch leaves the heights of its loop, where that is worth telling.
-    pub past: Option<PastLoop>,
+    /// The farthest point to pass through from the surface (0 with none); `None` where nothing was
+    /// measured.
+    pub point_gap: Option<f64>,
+    /// The corners near which the patch is only tangent (G1) where curvature (G2) or more was asked,
+    /// because an edge beside it asked only for position. None here: scx takes one continuity for
+    /// the whole loop.
+    pub tangent_corners: usize,
+    /// How far a plain patch leaves the heights of its loop.
+    pub past: PastHeights,
+}
+
+impl PatchReport {
+    /// The farthest the patch is from its loop and from the points it passes through: `None` where
+    /// one of the two isn't known.
+    #[must_use]
+    pub fn farthest(&self) -> Option<f64> {
+        Some(self.gap?.max(self.point_gap?))
+    }
+}
+
+/// How far a patch leaves the heights of its loop.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PastHeights {
+    /// It was not looked at: a neighbour's tangent plane or a point may ask for it.
+    #[default]
+    NotMeasured,
+    /// By nothing worth telling.
+    Within,
+    /// By this much.
+    Past(PastLoop),
 }
 
 /// A surface that leaves the heights of its loop (over the loop's mean plane).
@@ -110,13 +137,80 @@ pub fn patch_edges_across(bodies: &[&Body], at: &[Vec3], spec: &PatchSpec) -> Re
     patch_told(first, at, spec)
 }
 
+/// [`patch_edges_across`] on picks that may lie on several closed loops apart from each other: a
+/// patch for each loop, in the order of the loops' first picks (main's #15922). `spec`'s edges with
+/// a continuity of their own go to the loop they are on, and its crown is each loop's own.
+///
+/// # Errors
+/// Those of [`patch_edges_across`], and points to pass through with several loops: they name none.
+pub fn patch_loops_across(bodies: &[&Body], at: &[Vec3], spec: &PatchSpec) -> Result<Vec<(Body, PatchReport)>> {
+    // One loop first, so what is one loop to the fill stays one.
+    let refused = match patch_edges_across(bodies, at, spec) {
+        Ok(made) => return Ok(vec![made]),
+        Err(refused) => refused,
+    };
+    let Some(loops) = separate_loops(bodies, at, &spec.edges)? else { return Err(refused) };
+    if !spec.points.is_empty() {
+        return Err(KernelError::Invalid("points to pass through need a patch on one loop of edges: patch the other loops on their own".into()));
+    }
+    loops.into_iter().map(|(at, edges)| patch_edges_across(bodies, &at, &PatchSpec { edges, ..spec.clone() })).collect()
+}
+
+/// The picks of one loop, and its edges with a continuity of their own.
+type LoopPicks = (Vec<Vec3>, Vec<(Vec3, Continuity)>);
+
+/// The picks `at` and the edges `own`, parted where their edges have no vertex in common, in the
+/// order of `at`; `None` where they are all of one piece, or a pick is on no edge (the fill then
+/// says so). An edge of `own` that no part holds goes to the first, where the fill refuses it.
+fn separate_loops(bodies: &[&Body], at: &[Vec3], own: &[(Vec3, Continuity)]) -> Result<Option<Vec<LoopPicks>>> {
+    let most = scx_surfacing::fill::MAX_PICKS;
+    let Some(&first) = bodies.first().filter(|_| (2..=most).contains(&at.len()) && own.len() <= most) else { return Ok(None) };
+    let sewn = match loop_owners(bodies, at) {
+        Some(owners) => {
+            let parts: Vec<&Body> = owners.iter().filter_map(|k| bodies.get(*k).copied()).collect();
+            Some(crate::surfaces::stitch(&parts, 0.0)?)
+        }
+        None => None,
+    };
+    let body = sewn.as_ref().unwrap_or(first);
+    body.require_brep("patch")?;
+    let ends = |p: Vec3| picked_edge(body, p).ok().and_then(|e| body.topology().edge_vertices(e));
+    // Each part's vertices beside its picks; a pick that touches several parts makes them one.
+    let mut parts: Vec<(Vec<u32>, LoopPicks)> = Vec::new();
+    for p in at {
+        let Some(vertices) = ends(*p) else { return Ok(None) };
+        let (touching, mut apart): (Vec<_>, Vec<_>) = parts.into_iter().enumerate().partition(|(_, (v, _))| vertices.iter().any(|x| v.contains(x)));
+        let place = touching.first().map_or(apart.len(), |(k, _)| *k);
+        let mut held = (Vec::new(), (Vec::new(), Vec::new()));
+        for (_, (v, (picks, _))) in touching {
+            held.0.extend(v);
+            held.1.0.extend(picks);
+        }
+        held.0.extend(vertices);
+        held.1.0.push(*p);
+        apart.insert(place.min(apart.len()), (place, held));
+        parts = apart.into_iter().map(|(_, part)| part).collect();
+    }
+    if parts.len() < 2 {
+        return Ok(None);
+    }
+    for (p, g) in own {
+        let holds = |(v, _): &(Vec<u32>, LoopPicks)| ends(*p).is_some_and(|ends| ends.iter().all(|x| v.contains(x)));
+        let k = parts.iter().position(holds).unwrap_or(0);
+        if let Some((_, (_, edges))) = parts.get_mut(k) {
+            edges.push((*p, *g));
+        }
+    }
+    Ok(Some(parts.into_iter().map(|(_, picks)| picks).collect()))
+}
+
 /// [`patch_edges_with`], with what the fill achieved and how far a plain patch leaves its loop.
 fn patch_told(body: &Body, at: &[Vec3], spec: &PatchSpec) -> Result<(Body, PatchReport)> {
     let (closed, mut report) = patch_edges_report(body, at, spec)?;
     let patch = patch_alone(body, &closed)?;
     // A neighbour's tangent plane or a point may ask the fill to leave the loop's heights.
     if spec.is_plain() {
-        report.past = past_loop(&patch)?;
+        report.past = past_loop(&patch)?.map_or(PastHeights::Within, PastHeights::Past);
     }
     Ok((patch, report))
 }
@@ -303,16 +397,16 @@ fn patched(
         ),
     );
     let done = done.map_err(|e| refused("cannot patch the loop", &e))?;
-    let mut report = PatchReport::default();
+    let mut report = PatchReport { point_gap: Some(0.0), ..PatchReport::default() };
     let asked = continuity.order();
     for hole in &done.holes {
-        report.gap = report.gap.max(rim_gap(&done.done.body, &hole.faces)?);
+        report.gap = larger(report.gap, rim_gap(&done.done.body, &hole.faces)?);
         if !points.is_empty() && hole.matched.is_none() && hole.iso.is_none() {
             return Err(KernelError::Failed("the patch does not say how near its points it passes".into()));
         }
         report.general |= !matches!(hole.fill, scx_repair::Fill::Plane);
         if let Some(m) = &hole.matched {
-            report.point_gap = report.point_gap.max(m.points);
+            report.point_gap = larger(report.point_gap, m.points);
             // A matched fill gives its curvature miss here and leaves `Hole::jumps` empty. Where no
             // curvature was asked its tolerance is infinite, and the miss says nothing.
             if m.curvature_tol.is_finite()
@@ -326,7 +420,7 @@ fn patched(
             }
         }
         if let Some(iso) = &hole.iso {
-            report.point_gap = report.point_gap.max(iso.point_deviation);
+            report.point_gap = larger(report.point_gap, iso.point_deviation);
             if asked >= 1 {
                 report.normal_deviation_deg = larger(report.normal_deviation_deg, iso.normal_deviation.to_degrees());
                 report.normal_deviation_all_deg = larger(report.normal_deviation_all_deg, iso.normal_deviation_all.to_degrees());

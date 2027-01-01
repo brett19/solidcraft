@@ -4,6 +4,7 @@ use crate::hole_stacks::Bore;
 use crate::hole_stacks_api::HoleStacksRefused;
 use crate::hole_stacks_data::{Options, Stacks};
 use solidcraft_kernel::Body;
+use solidcraft_kernel::view::View;
 
 /// The hole stacks among `bodies` (B-rep bodies; a caller lists mesh bodies as unchecked): every
 /// set of coaxial holes through two or more touching bodies, and the holes in no stack, shaped
@@ -12,8 +13,7 @@ use solidcraft_kernel::Body;
 /// # Errors
 /// The refusal, in its words, as [`hole_bores`]: a body with no B-rep to read, too many bores.
 pub fn hole_stacks(bodies: &[&Body], o: &Options) -> Result<Stacks, HoleStacksRefused> {
-    let views = bodies.iter().map(|b| b.view().map_err(|e| HoleStacksRefused(e.to_string()))).collect::<Result<Vec<_>, _>>()?;
-    crate::ops::hole_stacks::hole_stacks(&views, o)
+    crate::ops::hole_stacks::hole_stacks(&views(bodies)?, o)
 }
 
 /// [`hole_stacks`] with the bores the caller knows whole: `whole[i]` stands in for the pieces
@@ -22,8 +22,7 @@ pub fn hole_stacks(bodies: &[&Body], o: &Options) -> Result<Stacks, HoleStacksRe
 /// # Errors
 /// As [`hole_stacks`].
 pub fn hole_stacks_with(bodies: &[&Body], whole: &[Vec<Bore>], o: &Options) -> Result<Stacks, HoleStacksRefused> {
-    let views = bodies.iter().map(|b| b.view().map_err(|e| HoleStacksRefused(e.to_string()))).collect::<Result<Vec<_>, _>>()?;
-    crate::ops::hole_stacks::hole_stacks_with(&views, whole, o)
+    crate::ops::hole_stacks::hole_stacks_with(&views(bodies)?, whole, o)
 }
 
 /// The bores of one `body`: every round hole (a wall a keyway interrupts too) and every
@@ -31,10 +30,25 @@ pub fn hole_stacks_with(bodies: &[&Body], whole: &[Vec<Bore>], o: &Options) -> R
 /// make it.
 ///
 /// # Errors
-/// The refusal, in its words: a body of more than 20000 faces, or one with no B-rep to read.
+/// The refusal, in its words: a body of more than 20000 faces, or one that cannot be read. A mesh
+/// body has no faces to read: it is one without holes.
 pub fn hole_bores(body: &Body) -> Result<Vec<Bore>, HoleStacksRefused> {
-    let view = body.view().map_err(|e| HoleStacksRefused(e.to_string()))?;
+    let Some(view) = view(body)? else { return Ok(Vec::new()) };
     crate::hole_stacks::bores(&view).map_err(|e| HoleStacksRefused(e.to_string()))
+}
+
+/// `body` by index, `None` for a mesh body; refused where it has no B-rep to read, which would
+/// answer as a body without holes.
+fn view(body: &Body) -> Result<Option<View<'_>>, HoleStacksRefused> {
+    if body.is_mesh() {
+        return Ok(None);
+    }
+    body.view().map(Some).map_err(|e| HoleStacksRefused(e.to_string()))
+}
+
+/// Each of `bodies` as [`view`] reads it.
+fn views<'a>(bodies: &[&'a Body]) -> Result<Vec<Option<View<'a>>>, HoleStacksRefused> {
+    bodies.iter().map(|b| view(b)).collect()
 }
 
 #[cfg(test)]
@@ -46,7 +60,7 @@ mod tests {
     fn routed_hole_stacks_are_the_ops() {
         let a = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 2.0)).unwrap();
         let b = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, 2.0), Vec3::new(10.0, 10.0, 4.0)).unwrap();
-        let views = [a.view().unwrap(), b.view().unwrap()];
+        let views = [Some(a.view().unwrap()), Some(b.view().unwrap())];
         let o = Options { touching: 0.1, axis_tolerance: 0.01, slots: true, diameters: Vec::new() };
         let routed = hole_stacks(&[&a, &b], &o).unwrap();
         assert_eq!(routed, crate::ops::hole_stacks::hole_stacks(&views, &o).unwrap());

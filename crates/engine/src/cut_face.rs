@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use solidcraft_doc::{ModelBody, ModelState};
+use solidcraft_doc::{ModelBody, ModelState, kernel_stamp::RunsOn};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{self as kernel, Body};
 use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
@@ -24,6 +24,8 @@ use crate::{SectionPlane, SectionState, Sel, Session, section_cuts};
 pub(crate) const SECTION_JOIN: f64 = 1e-6;
 /// How far off the section's plane a picked point may be (mm).
 const ON_PLANE: f64 = 0.01;
+/// Why a design keeps no cut face.
+pub(crate) const NOT_KEPT: &str = "a cut face goes with the section on show, which is not saved with the design";
 /// How many bodies' cuts are kept, besides those of the picked cut faces.
 const KEPT: usize = 24;
 
@@ -199,12 +201,18 @@ pub struct CutFaceWork {
     point: Vec3,
     part: Part,
     cache: Cache,
+    /// The design's kernel, for the sheet: the window runs this on a thread of its own.
+    runs_on: RunsOn,
 }
 
 impl CutFaceWork {
     /// Cut the body, unless that is done, and give the face under the picked point with its
     /// sheet made. An error says why there is none, as a sentence.
     pub fn run(&self) -> Result<Arc<CutFace>, String> {
+        self.runs_on.run(|| self.find())
+    }
+
+    fn find(&self) -> Result<Arc<CutFace>, String> {
         let slot = self.cache.slot(&self.cut, true);
         let faces = match &slot {
             // Kept for every later ask, so a stop of this one does not end it.
@@ -311,7 +319,7 @@ impl Session {
             return Err(format!("`{body}` is an open body: its cut encloses no area"));
         }
         let cut = Cut { name: body.to_string(), body: b.body.clone(), feature: b.feature, at, others };
-        Ok(CutFaceWork { cut, point, part, cache: self.cut_faces.clone() })
+        Ok(CutFaceWork { cut, point, part, cache: self.cut_faces.clone(), runs_on: self.doc.runs_on.clone() })
     }
 
     /// A picked cut face, cutting its body when that isn't done yet.

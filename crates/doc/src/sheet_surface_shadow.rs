@@ -592,7 +592,7 @@ impl Reader<'_> {
     }
 
     /// Whether `p`, a step `step` on from a point of wall `f`, is still on it: on it as the
-    /// record tells, or else too far from all its edges to have crossed one (a seam, which the
+    /// body tells, or else too far from all its edges to have crossed one (a seam, which the
     /// wall has on both sides, it crosses staying on it).
     fn inside(&self, f: usize, p: Vec3, step: f64) -> bool {
         let seam = |e: usize| self.q.edge_faces(e).iter().all(|g| *g == f);
@@ -648,24 +648,48 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// How wall `f` leans along `edge` past its corner at `t`, away from the end of the edge the
+    /// corner is nearer to: halfway to the wall's next of `corners` there, or to the other end.
+    fn beyond(&self, edge: &Edge, corners: &[(f64, usize)], t: f64, f: usize) -> Option<f64> {
+        let [a, b] = edge.span;
+        let others = corners.iter().filter(|c| c.1 == f).map(|c| c.0);
+        let next =
+            if (t - a).abs() <= (b - t).abs() { others.filter(|u| *u > t).fold(b, f64::min) } else { others.filter(|u| *u < t).fold(a, f64::max) };
+        self.lean(f, edge.curve.point(0.5 * (t + next))?)
+    }
+
     /// Takes out, in pairs, the corners of one wall that the outline would join into one point:
     /// there a fold only touches the wall's edge, its leaning dipping past edge-on and back. The
     /// two may lie on one edge, at the two ends of a closed edge, or on the two edges that meet at
     /// a vertex where the fold touches.
+    ///
+    /// Two edges that meet where the leaning changes for good can both show that one corner: the
+    /// wall is edge-on at their vertex, and each reads its leaning there to a rounding (a hole's
+    /// rim that runs from a bend onto the flat). Their wall then leans one way along the one edge
+    /// and the other way along the other, and the corner stays, once (#41632).
     fn touches(&self, edges: &mut [Edge]) {
-        let mut kept: Vec<(usize, Vec3, usize, f64)> = Vec::new();
+        // Each corner's wall, point, edge and parameter, and how the wall leans past it.
+        let mut kept: Vec<(usize, Vec3, usize, f64, Option<f64>)> = Vec::new();
         for (i, edge) in edges.iter_mut().enumerate() {
-            for (t, f) in std::mem::take(&mut edge.corners) {
+            let corners = std::mem::take(&mut edge.corners);
+            for &(t, f) in &corners {
                 let Some(p) = edge.curve.point(t) else { continue };
-                match kept.iter().rposition(|k| k.0 == f && k.1.dist(p) <= self.join()) {
-                    Some(k) => {
-                        kept.remove(k);
-                    }
-                    None => kept.push((f, p, i, t)),
+                let here = (f, p, i, t, self.beyond(edge, &corners, t, f));
+                let Some(k) = kept.iter().rposition(|k| k.0 == f && k.1.dist(p) <= self.join()) else {
+                    kept.push(here);
+                    continue;
+                };
+                let there = kept.remove(k);
+                if there.2 != i
+                    && let (Some(a), Some(b)) = (there.4, here.4)
+                    && (a > 0.0) != (b > 0.0)
+                {
+                    // The one on the edge that leaves the vertex leaning more clearly.
+                    kept.push(if b.abs() > a.abs() { here } else { there });
                 }
             }
         }
-        for (f, _, i, t) in kept {
+        for (f, _, i, t, _) in kept {
             if let Some(edge) = edges.get_mut(i) {
                 edge.corners.push((t, f));
             }
@@ -1805,5 +1829,50 @@ mod tests {
         let groups = components(&q, &all).expect("faces of the record");
         assert_eq!(groups.len(), 1, "a box's faces all meet: {groups:?}");
         assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), all.len());
+    }
+    /// The shadow of a hole at a slant through a 2 mm plate, a round one, whose wall folds, and a
+    /// square one: its area is the one worked out by hand. A step that lands just off a wall is
+    /// still on it when the wall's edges are far for the step, and not when it may have crossed one.
+    /// A body another kernel holds (#42580) gives the same.
+    ///
+    /// Test change: main counts besides that solidcore's record of the body isn't read; there is none here.
+    #[test]
+    fn a_held_bodys_shadow_is_read_without_its_record() {
+        use solidcraft_geom::prelude::*;
+        use solidcraft_kernel::{BoolOp, boolean, box_solid, cylinder, extrude};
+        use solidcraft_values::Plane;
+        // 3 across to 4 down: over the thickness the hole moves 1.5 mm.
+        let way = Vec3::new(0.6, 0.0, 0.8);
+        let across = Plane { origin: Vec3::ZERO, x: Vec3::new(0.8, 0.0, -0.6), y: Vec3::Y };
+        let side = Region2 {
+            outer: Loop2::polygon(&[Vec2::new(-2.0, -2.0), Vec2::new(2.0, -2.0), Vec2::new(2.0, 2.0), Vec2::new(-2.0, 2.0)]),
+            holes: Vec::new(),
+        };
+        let round = cylinder(way * -10.0, way, 2.0, 25.0).expect("a round tool");
+        let square = extrude(&across, &[side], -10.0, 15.0).expect("a square tool").remove(0);
+        // An ellipse of radii 2.5 and 2, or a rectangle of 5 by 4, drawn 1.5 mm along x.
+        // Each with a point of its wall between the plate's faces, and the way off the wall there.
+        let round = (round, 5.0 * std::f64::consts::PI + 6.0, Vec3::new(1.198, 1.92, 0.664), Vec3::new(0.224, 0.96, -0.168));
+        let square = (square, 26.0, Vec3::new(0.75, 2.0, 1.0), Vec3::Y);
+        for (what, (tool, area, on, off)) in [("round", round), ("square", square)] {
+            let was = box_solid(Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 2.0)).expect("plate");
+            let own = boolean(&was, &tool, BoolOp::Cut).expect("the cut").expect("a plate is left");
+            for now in [own.clone(), crate::handed_over_tests::handed_over(&own)] {
+                let cut = super::walls(&was, &now, 1e-6);
+                let (q, surface) = (Query::of(&now), Surface::Plane);
+                let slab = Slab::new(&surface, Rigid3::IDENTITY, 2.0);
+                let shape = shadow(&now, &q, &slab, &cut, "the panel", 0.0, 1e-6, 1e-3).unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert_eq!(shape.len(), 1, "{what}");
+                assert!((shape[0].area() - area).abs() < 1e-2, "{what}: {} mm², not {area}", shape[0].area());
+
+                let wall = cut.iter().copied().find(|f| q.face_contains(*f, on, 1e-5)).expect("the point's wall");
+                let p = on + off * 0.01;
+                assert!(!q.face_contains(wall, p, 1e-5), "{what}: off the wall");
+                let stays = |step: f64| {
+                    Reader { q: &q, slab: &slab, surfaces: Vec::new(), tol: 1e-6, sag: 1e-3, step, name: "the panel" }.inside(wall, p, step)
+                };
+                assert_eq!((stays(0.1), stays(1.0)), (true, false), "{what}");
+            }
+        }
     }
 }

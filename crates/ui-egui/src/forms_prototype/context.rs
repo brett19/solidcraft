@@ -93,7 +93,7 @@ fn browser_simple_body(body: &doc::kernel::Body) -> bool {
 
     let Ok(view) = body.view() else { return false };
     !body.is_mesh()
-        && view.face_count() <= 12
+        && (1..=12).contains(&view.face_count())
         && view.edge_count() <= 32
         && view.vertex_count() <= 32
         && view.shell_count() <= 2
@@ -369,8 +369,11 @@ pub(super) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         let wake = ctx.clone();
         match solidcraft_engine::kernel::kernel_thread("form-context-preview").spawn(move || {
             // A ghost that can't be built is left out: the context still shows.
-            let _ = ghost_tx.send(ghosts(&session).unwrap_or_default());
-            let _ = tx.send(build(session, other, tolerance, matching));
+            let runs_on = session.doc.runs_on.clone();
+            runs_on.run(|| {
+                let _ = ghost_tx.send(ghosts(&session).unwrap_or_default());
+                let _ = tx.send(build(session, other, tolerance, matching));
+            });
             wake.request_repaint();
         }) {
             Ok(_) => state.pending = Some(Pending { key: requested, done: rx }),
@@ -380,7 +383,8 @@ pub(super) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = ctx;
-        match build(session, other, tolerance, matching) {
+        let runs_on = session.doc.runs_on.clone();
+        match runs_on.run(|| build(session, other, tolerance, matching)) {
             Ok(entries) => {
                 state.entries = entries;
                 state.ready = Some(requested);
@@ -472,6 +476,19 @@ mod tests {
         assert!(browser_mesh_fits(&mesh, 0, 0));
         assert!(!browser_mesh_fits(&mesh, 16_384, 0));
         assert!(!browser_mesh_fits(&mesh, 0, 32_768));
+    }
+
+    #[test]
+    fn browser_context_counts_a_closed_void_as_a_third_region() {
+        use solidcraft_kernel::{BoolOp, boolean, box_solid};
+
+        let outer = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let inner = box_solid(Vec3::new(3.0, 3.0, 3.0), Vec3::new(7.0, 7.0, 7.0)).unwrap();
+        let hollow = boolean(&outer, &inner, BoolOp::Cut).unwrap().unwrap();
+        let t = hollow.topology();
+        assert_eq!((t.face_count(), t.edge_count(), t.vertex_count(), t.shell_count()), (12, 24, 16, 2));
+        assert_eq!((t.material_region_count(), t.void_faces().len()), (1, 1));
+        assert!(!browser_simple_body(&hollow));
     }
 
     #[test]

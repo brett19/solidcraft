@@ -73,7 +73,7 @@ fn refusal(on: &scx_brep::Brep, what: What, e: &InsertError) -> BackendError {
         Refusal::Refused(why) => BackendError::Refused(why),
         Refusal::Unsupported(why) => BackendError::Unsupported(why),
         Refusal::Cancelled => BackendError::Cancelled(what.word().into()),
-        Refusal::Exhausted(why) => BackendError::Numerical(why),
+        Refusal::Exhausted(why) => BackendError::TooMuchWork(why),
         Refusal::Failed(why) => BackendError::Failed(why),
     }
 }

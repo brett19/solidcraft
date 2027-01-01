@@ -51,6 +51,7 @@ use crate::body::Body;
 use crate::history::{EdgeOrigin, FaceOrigin};
 use crate::scx::{made, point, vector, with_cx};
 use crate::splitface::CutFailed;
+use crate::surface_bounds::BoundsApart;
 use crate::surface_trim::{TrimKeep, never_meets};
 use crate::{KernelError, Result, SplitTool};
 
@@ -146,6 +147,33 @@ pub enum ExtendNote {
     /// A tangent extension of an edge trimmed within a curved surface could not run off flat, so
     /// the trim grew along the surface and the extension bends with it (main #31971).
     TangentFollowsSurface,
+    /// An extension up to a whole body ends past that body, wholly or in part: there it stops on
+    /// the surfaces of the body's faces, extended, and its end stays free.
+    EndsPastBody {
+        /// A point of the free end, off the body.
+        at: Vec3,
+        /// How far from the body the farthest of the places measured along the free end lies: the
+        /// end runs at least this far from it, and may run farther between two of those places.
+        farthest: f64,
+        /// How many edges of the extension were seen to end off the body.
+        edges: usize,
+        /// Why the rest of the end could not be measured, in the kernel's words: more of it may end
+        /// off the body, and farther. `None` where all of it was measured.
+        unchecked: Option<String>,
+    },
+    /// The end of an extension up to a whole body, which stops on the surfaces of the body's faces,
+    /// extended, could not be measured against the body everywhere, and nowhere it could be was it
+    /// off it: it may end past the body ([`ExtendNote::EndsPastBody`]) unseen.
+    EndUnchecked {
+        /// Why the end could not be measured, in the kernel's words.
+        why: String,
+    },
+    /// A face of a sheet of several went back to its surface's bounds but was not sewn back to the
+    /// faces it shared edges with, so it is left apart from them, its edges there open (#34039).
+    BoundsLeftApart {
+        /// Why it was not sewn back.
+        why: BoundsApart,
+    },
 }
 
 /// What is said of [`ExtendNote::TangentFollowsSurface`]: a tangent extension that could not run
@@ -154,13 +182,17 @@ pub const TANGENT_FOLLOWS_THE_SURFACE: &str =
     "Tangent could not run off flat from these edges (flat strips off them would not meet), so the extension follows the surface and bends with it";
 
 /// [`extend_surface`], with what the caller may want to say about the extension: a distance met at
-/// the side's middle only, where it could not be met all along the edge ([`all_along`]).
+/// the side's middle only, where it could not be met all along the edge ([`all_along`]), a face
+/// left apart on its bounds, and an end past the body it was to reach ([`ExtendNote`]).
 ///
 /// # Errors
 /// Those of [`extend_surface`].
 pub fn extend_surface_noted(body: &Body, at: &[Vec3], opts: &ExtendOptions) -> Result<(Body, Vec<ExtendNote>)> {
     let mut notes = Vec::new();
-    let (out, _) = extend_meeting(body, at, opts, &mut notes)?;
+    let (out, faces) = extend_meeting(body, at, opts, &mut notes)?;
+    if let ExtendLimit::UpToBody(target) = opts.limit {
+        notes.extend(crate::surface_extend_past::said_of_the_end(body, &out, &faces, target)?);
+    }
     Ok((out, notes))
 }
 
@@ -222,7 +254,7 @@ fn extend_meeting(body: &Body, at: &[Vec3], opts: &ExtendOptions, notes: &mut Ve
     let out = match opts.limit {
         ExtendLimit::Bounds => {
             let faces: BTreeSet<usize> = picked.iter().map(|(_, f)| *f).collect();
-            back_to_bounds(body, &faces.into_iter().collect::<Vec<_>>()).map(alone)
+            crate::surface_bounds::back_to_bounds(body, &faces.into_iter().collect::<Vec<_>>(), notes).map(alone)
         }
         ExtendLimit::Distance(d) => {
             let (at, picked) = picked_once(at, &picked);
@@ -1205,21 +1237,6 @@ fn one_way(body: &Body, picked: &[(usize, usize)]) -> Result<Option<Vec3>> {
     Ok(way)
 }
 
-/// The faces of the picked edges back on their surfaces' bounds: each untrimmed in place, its
-/// holes kept. One already there is refused.
-fn back_to_bounds(body: &Body, faces: &[usize]) -> Result<Body> {
-    let [face] = faces else {
-        return Err(KernelError::Invalid("not supported yet: going back to the bounds of more than one face at a time".into()));
-    };
-    let before = crate::measure(body)?.area;
-    let back = crate::untrim(body, *face, crate::UntrimHoles::At(&[]), true, true)?;
-    let after = crate::measure(&back)?.area;
-    if (after - before).abs() <= 1e-9 * before.abs().max(1e-12) {
-        return Err(KernelError::Invalid("the edge already lies on its surface's bounds".into()));
-    }
-    Ok(back)
-}
-
 // ---- Law extension -------------------------------------------------------------------------
 //
 // The strip is built from the picked edges' own curves, never from the source surface's
@@ -1238,7 +1255,7 @@ fn law_rulings(angle: f64, distance: f64) -> Result<crate::surface_ruled::Ruled>
     use crate::surface_ruled::{Ruled, RuledCorners, RuledMode};
     let angle = ruling_angle(angle).map_err(|_| KernelError::Invalid("the law extension's angle must lie between -90° and 90°".into()))?;
     let mode = RuledMode::Angle { angle, reference: None };
-    Ok(Ruled { distance, mode, flip: false, corners: RuledCorners::Mitre, face: None })
+    Ok(Ruled { distance, mode, flip: false, corners: RuledCorners::Mitre, face: None, chain_side: None })
 }
 
 /// The law strip alone on the edges `at` pick (one chain), as its own surface body whose history
