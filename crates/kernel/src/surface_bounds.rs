@@ -138,9 +138,17 @@ fn shared_edges(body: &Body) -> usize {
 /// is sewn as far as both faces reach, the longer side running on free past it, and is one edge
 /// again where both do. Or why they are not sewn as they were; nothing is left apart here.
 fn sewn_back(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<std::result::Result<Body, BoundsApart>> {
+    if parted(body, alone)? {
+        return Ok(Err(BoundsApart::Parted));
+    }
     let rest = the_rest(body, alone)?;
     let parts: Vec<&Body> = alone.values().chain(&rest).collect();
-    let sewn = crate::surfaces::stitch(&parts, 0.0)?;
+    let sewn = match crate::surfaces::stitch(&parts, 0.0) {
+        Ok(sewn) => sewn,
+        // scx may not sew faces that lie over each other: the reason is then asked of the faces themselves.
+        Err(e) if !halts(&e) && comes_along(body, alone)? => return Ok(Err(BoundsApart::LiesAlong)),
+        Err(e) => return Err(e),
+    };
     if sewn.face_count() != body.face_count() {
         return Err(KernelError::Failed("bounds: a face was lost sewing the faces back".into()));
     }
@@ -155,6 +163,44 @@ fn sewn_back(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<std::result::
         None if held_by_a_corner(body, alone) => Err(BoundsApart::HeldByACorner),
         None => Ok(sewn),
     })
+}
+
+/// Whether an edge that a face of `alone` shared with another in `body` lies on no edge of it any more.
+fn parted(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<bool> {
+    let tol = on_tolerance(body, body);
+    for ((f, g), edges) in seams(body, Some) {
+        for back in [f, g].iter().filter_map(|f| alone.get(f)) {
+            let sides: Vec<usize> = (0..back.edge_count()).collect();
+            for &e in &edges {
+                if !lie_on(&along(body, e)?, back, &sides, tol)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a face of `alone`, back as it is there, has a side along an edge of another face of `body`
+/// that it shared no edge with.
+fn comes_along(body: &Body, alone: &BTreeMap<usize, Body>) -> Result<bool> {
+    let tol = on_tolerance(body, body);
+    let shared = seams(body, Some);
+    for (f, back) in alone {
+        for e in 0..body.edge_count() {
+            let strange = |g: &usize| g != f && !shared.contains_key(&((*f).min(*g), (*f).max(*g)));
+            if !use_faces(body, e).iter().any(strange) {
+                continue;
+            }
+            let edge = along(body, e)?;
+            for side in 0..back.edge_count() {
+                if lie_on(&edge, back, &[side], tol)? || lie_on(&along(back, side)?, body, &[e], tol)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The one face of the operand each face of `sewn` is.
@@ -212,7 +258,10 @@ fn whole_seams(body: &Body, sewn: Body, alone: &BTreeMap<usize, Body>) -> Result
     for v in new {
         let v = sewn.vertex_id(v as usize)?;
         // Two edges that run against each other, or on curves of their own, are joined by the second.
-        joined |= draft.join_edges_at(v, &BTreeSet::new(), &doc).is_ok() || draft.join_curves_at(v, &doc).is_ok();
+        // The third writes a curve on a face that needs a fit, where the fit is proved.
+        joined |= draft.join_edges_at(v, &BTreeSet::new(), &doc).is_ok()
+            || draft.join_curves_at(v, &doc).is_ok()
+            || draft.join_curves_at_fitting(v, &doc, scx_brep::op::Proofs::Prove, &mut crate::scx::budget(), &crate::scx::call_stop()).is_ok();
     }
     if !joined {
         return Ok(sewn);
