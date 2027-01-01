@@ -8612,6 +8612,12 @@ pub struct Feature {
     /// hand since is not scaled twice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complex_unit_factors: bool,
+    /// An `Import` feature takes the bodies of its STEP text by their places in the file
+    /// (`format/pending/import-file-numbers.rs`, behaviour decision 317). Set on new imports; absent
+    /// (`false`) in designs saved before it, which keep the order scx 0.8.0 gave them, after Update
+    /// Links too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file_numbers: bool,
     /// This body Pattern reads its stored `body_names` in the order it makes its copies, as builds
     /// before #12114 read them, instead of by source and copy number. Set on the Patterns of
     /// several bodies in designs saved before then, whose stored names mean that order. The
@@ -8752,6 +8758,7 @@ impl Feature {
             // The port to scx read every unit as the file states it before main did, and marked those
             // imports with `main_shapes_only`, which main's never have.
             complex_unit_factors: self.complex_unit_factors || self.main_shapes_only,
+            file_numbers: self.file_numbers,
         }
     }
 
@@ -8761,6 +8768,7 @@ impl Feature {
         self.main_shapes_only = read_as.main_shapes_only;
         self.construction_left_out = read_as.construction_left_out;
         self.complex_unit_factors = read_as.complex_unit_factors;
+        self.file_numbers = read_as.file_numbers;
     }
 
     /// Whether this feature dynamically resolves any body, tool, or target inputs from upstream
@@ -12508,6 +12516,7 @@ impl Document {
             main_shapes_only: reads_step,
             construction_left_out: reads_step,
             complex_unit_factors: reads_step,
+            file_numbers: reads_step,
             pattern_names_in_order: false,
             pattern_names_by_place: false,
             copy_places: Vec::new(),

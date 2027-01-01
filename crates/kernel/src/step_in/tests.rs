@@ -8973,6 +8973,24 @@ fn an_elliptic_ring_whose_seam_is_opposite_its_splines_start_keeps_its_volume() 
     ] {
         let imp = step_import(text).unwrap();
         assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+/// Behaviour decision 317: a new import takes the bodies by their places in the file, and one of a
+/// design saved before asks for the order of scx 0.8.0. Both give the same whole can and the same
+/// surfaces of the can whose lid lies off its rim, face for face.
+#[test]
+fn a_new_import_and_a_saved_one_read_the_same_bodies_by_their_own_numbers() {
+    let saved = StepReadAs { file_numbers: false, ..StepReadAs::NEW };
+    assert_eq!(Reading::options(false, true).numbering, scx_step::Numbering::File);
+    assert_eq!(Reading::options(false, false).numbering, scx_step::Numbering::V0_8);
+    for (lid, faces, origin) in [(10.0, 3, vec![15, 20, 45]), (11.5, 2, vec![15, 20])] {
+        for read_as in [StepReadAs::NEW, saved] {
+            let imp = step_import_selection_shared_mode(&can_with_its_lid_at(lid), None, read_as).unwrap();
+            assert_eq!(imp.bodies.len(), 1, "{lid} {read_as:?}: {:?}", imp.warnings);
+            let can = &imp.bodies[0];
+            assert_eq!((can.body.face_count(), can.face_origin.clone()), (faces, origin.clone()), "{lid} {read_as:?}");
+        }
+    }
+}
+
         let m = measure(&imp.bodies[0].body).unwrap();
         assert!(rel(m.volume, want) < 1e-6, "volume {} vs {want}: {:?}", m.volume, imp.warnings);
     }

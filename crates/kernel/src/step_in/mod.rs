@@ -912,15 +912,15 @@ impl Reading {
     /// uncertainty already covers is not searched tighter, as solidcore read a file to its
     /// uncertainty), a solid no B-rep can be made of kept as surfaces of the faces that can (as
     /// solidcore imported it), and the import's check healing a part it faults when `heal`. Bodies
-    /// and faces are numbered as scx 0.8.0 did, by which designs hold their picks of an import; scx's
-    /// rule since 0.10.0 (`Numbering::File`) gives other numbers.
-    fn options(heal: bool) -> scx_step::ReadOptions {
+    /// and faces are numbered by their places in the file when `file_numbers`, else as scx 0.8.0 did,
+    /// by which older designs hold their picks of an import ([`StepReadAs::file_numbers`]).
+    fn options(heal: bool, file_numbers: bool) -> scx_step::ReadOptions {
         let opts = scx_step::ReadOptions::default()
             .assuming_units(scx_p21::units::Units::default())
             .closing_gaps()
             .keeping_refused_as_surfaces()
             .proving_to(scx_step::ProvedTo::Source)
-            .numbering_by(scx_step::Numbering::V0_8);
+            .numbering_by(if file_numbers { scx_step::Numbering::File } else { scx_step::Numbering::V0_8 });
         if heal { opts.healing() } else { opts }
     }
 
@@ -928,7 +928,7 @@ impl Reading {
     /// tessellated items.
     fn build(&mut self, heal: bool, workers: usize) -> Result<()> {
         let _span = solidcraft_profile::span("import", "step.convert");
-        let mut opts = Self::options(heal);
+        let mut opts = Self::options(heal, self.read_as.file_numbers);
         // scx reads a surface model of closed shells as the solid it encloses unless told that
         // the file's writer means the surface (PF7473): a solid of ours is written as one.
         if self.read_as.closed_surface_models && own_file(&self.ex) {
@@ -1137,12 +1137,13 @@ impl Reading {
         let of_alternative = |shape: usize| products.shapes.get(shape).is_some_and(|s| s.alternative);
         let main_meshes: HashSet<u64> = products.meshes.iter().filter(|m| !of_alternative(m.shape)).map(|m| m.mesh).collect();
         alternatives.extend(products.meshes.iter().filter(|m| of_alternative(m.shape) && !main_meshes.contains(&m.mesh)).map(|m| m.mesh));
-        let mut tess_reps: Vec<(u64, u64)> = scx_step::tessellated::tessellated(&self.ex, &Self::options(false), &scx_brep::Document::default())
-            .iter()
-            // Nor is the mesh of a composite part's layer a body.
-            .filter(|t| t.of.is_none())
-            .map(|t| (t.entity, t.representation))
-            .collect();
+        let mut tess_reps: Vec<(u64, u64)> =
+            scx_step::tessellated::tessellated(&self.ex, &Self::options(false, self.read_as.file_numbers), &scx_brep::Document::default())
+                .iter()
+                // Nor is the mesh of a composite part's layer a body.
+                .filter(|t| t.of.is_none())
+                .map(|t| (t.entity, t.representation))
+                .collect();
         let own_meshes: HashSet<u64> = tess_reps.iter().map(|(item, _)| *item).collect();
         tess_reps.retain(|(item, _)| !alternatives.contains(item));
         // A tessellated representation no placed body shares is a part's shape of its own: it

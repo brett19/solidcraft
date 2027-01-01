@@ -7807,6 +7807,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         main_shapes_only,
         construction_left_out,
         complex_unit_factors,
+        file_numbers,
         copy_places,
         kind,
     } = a;
@@ -7868,6 +7869,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
         && *complex_unit_factors == b.complex_unit_factors
+        && *file_numbers == b.file_numbers
         && *copy_places == b.copy_places
         && file == file_b
         && components == components_b
