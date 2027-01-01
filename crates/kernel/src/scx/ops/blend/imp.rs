@@ -268,7 +268,7 @@ fn refusal_on(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e: &Insert
 pub(super) fn held_result(body: &Body, brep: scx_brep::Brep, changes: &scx_brep::Changes) -> Result<Body> {
     let before = body.scx_held()?;
     let mut out = ScxBody::hold_with(brep, None);
-    out.history = Some(crate::scx::history::of(&out, changes, &[before]));
+    out.history = Some(crate::scx::history::of(&out, changes, &[before])?);
     Ok(Body::of_scx(out))
 }
 

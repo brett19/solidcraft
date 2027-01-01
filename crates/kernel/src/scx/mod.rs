@@ -459,7 +459,7 @@ pub(crate) fn held(body: ScxBody) -> Arc<dyn HeldBody> {
 /// the operation edited) from scx's `changes`: what every operation returns.
 pub(crate) fn made(body: scx_brep::Brep, changes: &scx_brep::Changes, operands: &[&ScxBody]) -> Result<Arc<dyn HeldBody>, BackendError> {
     let mut b = ScxBody::hold(body);
-    b.history = Some(history::of(&b, changes, operands));
+    b.history = Some(history::of(&b, changes, operands)?);
     Ok(held(b))
 }
 
@@ -597,7 +597,7 @@ impl HeldKernel for ScxKernel {
                 }
                 let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, a.creases_read.then_some(&a.body));
                 let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
-                made.history = Some(history::of(&made, &changes, &[a, b]));
+                made.history = Some(history::of(&made, &changes, &[a, b])?);
                 return Ok(Some(held(made)));
             }
             let (done, whole) = with_cx(|cx| {
@@ -620,7 +620,7 @@ impl HeldKernel for ScxKernel {
             }
             let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, (whole && a.creases_read).then_some(&a.body));
             let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
-            made.history = Some(history::of(&made, &changes, &[a, b]));
+            made.history = Some(history::of(&made, &changes, &[a, b])?);
             Ok(Some(held(made)))
         })())
     }
