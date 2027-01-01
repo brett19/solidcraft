@@ -1601,6 +1601,34 @@ fn continues_side(body: &Body, was: usize, long: &Body, edge: usize, on: f64) ->
     Ok(false)
 }
 
+/// Whether edge `e` of `long`, `body` extended, is one of `body`'s edges moved so far round a closed
+/// surface that it lies on the sheet again (`middle`, its own): up to a target that the surface
+/// crosses only in part, the search for a length goes on to just short of the whole turn (main's #41326).
+fn came_round(body: &Body, long: &Body, e: usize, middle: Vec3, tol: f64) -> Result<bool> {
+    let was = long.history().and_then(|h| h.edges.get(e)).and_then(|e| {
+        e.origins.iter().find_map(|o| match o {
+            EdgeOrigin::Edge { operand: 0, edge } => Some(*edge),
+            _ => None,
+        })
+    });
+    let Some(was) = was else { return Ok(false) };
+    if body.faces_within(middle, tol)?.is_empty() {
+        return Ok(false);
+    }
+    Ok(body.closest_to_point(&[], &[was], [middle.x, middle.y, middle.z])?.is_some_and(|c| c.distance > tol))
+}
+
+/// Whether edge `e` of `cut` lies on `edges` of `long` within `on`, by its ends and its middle.
+fn lies_on(long: &Body, cut: &Body, e: usize, edges: &[usize], on: f64) -> Result<bool> {
+    let Some((ends, middle)) = edge_marks(cut, e)? else { return Ok(false) };
+    for p in [ends[0], ends[1], middle] {
+        if long.closest_to_point(&[], edges, [p.x, p.y, p.z])?.is_none_or(|c| c.distance > on) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Whether `cut`, the law strip (`strip`) or the extension `long` of `body` cut at a target (its history over
 /// `[long]`), still holds part of the far edge: the target missed it there. A wave can cut away both
 /// ends and the middle of a far edge and leave short pieces between them, so every boundary edge
@@ -1608,7 +1636,8 @@ fn continues_side(body: &Body, was: usize, long: &Body, edge: usize, on: f64) ->
 ///
 /// A far edge is a boundary edge of `long` with neither end on the face it was extended from (a law
 /// strip's, on none of `body`'s: another face near its end says nothing), but for a side
-/// between two extended edges ([`continues_side`]).
+/// between two extended edges ([`continues_side`]), or a moved edge that came round to the sheet
+/// ([`came_round`]).
 fn keeps_far_edge(body: &Body, long: &Body, strip: bool, cut: &Body, tol: f64) -> Result<bool> {
     let face_was = |f: usize| {
         if strip {
@@ -1621,7 +1650,11 @@ fn keeps_far_edge(body: &Body, long: &Body, strip: bool, cut: &Body, tol: f64) -
     };
     let mut far: BTreeSet<usize> = BTreeSet::new();
     for e in open_edges(long)? {
-        let Some((ends, _)) = edge_marks(long, e)? else { continue };
+        let Some((ends, middle)) = edge_marks(long, e)? else { continue };
+        if !strip && came_round(body, long, e, middle, tol)? {
+            far.insert(e);
+            continue;
+        }
         let was = long.topology().edge_faces(e).first().and_then(|f| face_was(*f));
         let on_sheet = |p: Vec3| -> Result<bool> { Ok(body.faces_within(p, tol)?.iter().any(|(f, _)| was.is_none_or(|face| face == *f))) };
         if on_sheet(ends[0])? || on_sheet(ends[1])? {
@@ -1644,15 +1677,13 @@ fn keeps_far_edge(body: &Body, long: &Body, strip: bool, cut: &Body, tol: f64) -
             Some(Some(source)) if far.contains(&source) => return Ok(true),
             // Made by the cut: one just inside the far edge is the target's, not a piece of it.
             Some(None) => continue,
+            // Another edge, lying where it was: one that came round stops only just short of the sheet's
+            // own start, which is no piece of it.
+            Some(Some(source)) if lies_on(long, cut, e, &[source], on)? => continue,
             // A piece may be laid to another edge, or to none: asked by where it lies.
             _ => {}
         }
-        let Some((ends, middle)) = edge_marks(cut, e)? else { continue };
-        let mut all = true;
-        for p in [ends[0], ends[1], middle] {
-            all = all && long.closest_to_point(&[], &edges, [p.x, p.y, p.z])?.is_some_and(|c| c.distance <= on);
-        }
-        if all {
+        if lies_on(long, cut, e, &edges, on)? {
             return Ok(true);
         }
     }
