@@ -2066,7 +2066,10 @@ fn a_sweep_meets_beside_an_arc_that_bends_away_and_between_two_arcs() {
 /// The path's second run disappears within the profile's width, 29.7315 inward, after the two beside
 /// it did before the profile starts. By hand the sweep has 21,797.295 mm^3. One path past the lost
 /// runs gave 22,688.884, so main refuses the sweep.
-/// Test change: scx builds it, with the volume worked out by hand, so that is asked instead.
+/// Test change: scx builds it, so the body is asked for, one closed solid with a clean full check and
+/// the volume by hand: the height times the area the profile's width covers. Moved `u` inward the path
+/// is the lines of its first, second and last runs, cut where they cross, and past the second run's end
+/// those of the first and last alone. Its length falls in a straight line with `u` in each of the two.
 #[test]
 fn a_sweep_past_consumed_runs_stays_refused_where_another_is_consumed_within_the_profile() {
     let points = [(0.0, 0.0), (86.173, 0.0), (109.5397, -7.6815), (115.7723, -13.8328), (116.0042, -35.7935), (62.5072, -95.0043)];
@@ -2078,7 +2081,30 @@ fn a_sweep_past_consumed_runs_stays_refused_where_another_is_consumed_within_the
         let bar = region(Loop2::polygon(&[Vec2::new(far, 0.0), Vec2::new(near, 0.0), Vec2::new(near, height), Vec2::new(far, height)]));
         let made = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).unwrap_or_else(|e| panic!("mirror {mirror}: {e}"));
         assert_eq!((made.shell_count(), made.validity()), (1, Vec::<String>::new()), "mirror {mirror}");
-        close(volume(&made), 21_797.295, 1e-7, &format!("mirror {mirror}"));
+        let full = crate::validity(&made);
+        assert!(full.ok(), "mirror {mirror}: {full:?}");
+        // The line of run `i` moved `u` inward (a point, its direction), and how far along line `a` line `b` crosses it.
+        let line = |i: usize, u: f64| {
+            let (a, b) = (Vec2::new(points[i].0, points[i].1), Vec2::new(points[i + 1].0, points[i + 1].1));
+            let t = (b - a) * (1.0 / (b - a).len());
+            (a + Vec2::new(t.y, -t.x) * u, t, (b - a).len())
+        };
+        let crossing = |a: (Vec2, Vec2, f64), b: (Vec2, Vec2, f64)| (b.0 - a.0).cross(b.1) / a.1.cross(b.1);
+        let lengths = |runs: &[usize], u: f64| -> Vec<f64> {
+            let lines: Vec<_> = runs.iter().map(|&i| line(i, u)).collect();
+            let from = |k: usize| if k == 0 { 0.0 } else { crossing(lines[k], lines[k - 1]) };
+            let to = |k: usize| if k + 1 == lines.len() { lines[k].2 } else { crossing(lines[k], lines[k + 1]) };
+            (0..lines.len()).map(|k| to(k) - from(k)).collect()
+        };
+        let second = |u: f64| lengths(&[0, 1, 4], u)[1];
+        let lost = -near + second(-near) / (second(-near) - second(1.0 - near));
+        assert!((lost - 29.7315).abs() < 1e-3, "{lost}");
+        let area = |runs: &[usize], from: f64, to: f64| {
+            (lengths(runs, from).iter().sum::<f64>() + lengths(runs, to).iter().sum::<f64>()) / 2.0 * (to - from)
+        };
+        let want = height * (area(&[0, 1, 4], -near, lost) + area(&[0, 4], lost, -far));
+        let made = crate::measure(&made).unwrap();
+        assert!((made.volume - want).abs() <= solidcraft_geom::LINEAR_TOL * made.area, "mirror {mirror}: {} for {want}", made.volume);
     }
 }
 
