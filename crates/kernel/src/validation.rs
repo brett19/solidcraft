@@ -1523,6 +1523,35 @@ mod tests {
         assert!(r.as_ref().is_err_and(|e| e.to_string().contains("ancel")), "{r:?}");
     }
 
+    /// The sheet over a net of two by two points: a flat one with its corner at the first point in the
+    /// middle of a straight side, so that it has no normal there, as its input has; and with a second
+    /// sheet through its middle. The corner is the input's, so both pass the check of a feature. That
+    /// the two cross only the full check sees: it has to say so, corner or no corner.
+    #[test]
+    fn a_full_check_beside_a_corner_of_the_input_still_finds_a_crossing() {
+        let sheet = |points: [[[f64; 3]; 2]; 2]| {
+            let net = crate::nets::NetInput { degree: [1, 1], knots: None, points: points.map(Vec::from).into(), weights: None };
+            let surface = crate::nets::net_surface(&net).unwrap();
+            crate::scx::ScxBody::hold(crate::scx::with_cx(|cx| scx_make::nurbs_sheet(surface, None, cx)).unwrap().body).as_body()
+        };
+        let input = sheet([[[0.0, 0.0, 0.0], [-10.0, 0.0, 0.0]], [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]]);
+        let through = sheet([[[0.0, 2.0, -5.0], [0.0, 2.0, 5.0]], [[0.0, 6.0, -5.0], [0.0, 6.0, 5.0]]]);
+        let (both, _) = scx_brep::compound(&[input.scx().unwrap(), through.scx().unwrap()], &scx_brep::Document::default()).unwrap();
+        let both = crate::scx::ScxBody::hold(both).as_body();
+        let alone = check_kept_decided(&input, None, &[]).unwrap_err().to_string();
+        assert!(alone.contains("a crease, a point or a cusp"), "the corner is found where no input has it: {alone}");
+        for body in [&input, &both] {
+            check_kept_decided(body, None, &[&input]).unwrap_or_else(|e| panic!("the corner is the input's: {e}"));
+        }
+        with_full_check(|| {
+            check_kept_decided(&input, None, &[&input]).unwrap_or_else(|e| panic!("nothing else is wrong with the input: {e}"));
+            for base in [None, Some(&input)] {
+                let said = check_kept_decided(&both, base, &[&input]).unwrap_err().to_string();
+                assert!(said.contains("two faces cross") && !said.contains("a cusp"), "{said}");
+            }
+        });
+    }
+
     /// What a writer says is kept for the export that runs it and for no other: not from before it,
     /// not from an export inside it, and nothing is left after it, or after one that panics.
     #[test]
