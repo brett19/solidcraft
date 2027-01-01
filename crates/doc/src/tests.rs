@@ -11198,6 +11198,104 @@ pub(crate) mod copy_lineage {
     }
 }
 
+/// #42154: a Both shell opens the face that was picked, wherever on it the pick lies, on a drawn
+/// block and on an imported one. The inside half's face ends half a wall short of the body's
+/// edges, so a pick nearer an edge found no face there, or the wall beside it, which was then left
+/// out without a message.
+#[test]
+fn a_both_shell_opens_the_face_picked_near_its_edge() {
+    let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(112.0, 85.6, 34.0)).unwrap();
+    let step = solidcraft_kernel::step_export(&[&block], "block").unwrap();
+    let drawn = FeatureKind::Box {
+        corner: crate::point_expr(Vec3::ZERO),
+        length: "112 mm".into(),
+        width: "85.6 mm".into(),
+        height: "34 mm".into(),
+        operation: Operation::NewBody,
+        centred: false,
+        turn: None,
+    };
+    let imported =
+        FeatureKind::Import { file: "p.step".into(), step: step.into(), components: Vec::new(), skip: Vec::new(), records: None, body_index: None };
+    // the block 2 mm larger but at its open front, less its space 2 mm inside the other faces
+    let want = 116.0 * 87.6 * 38.0 - 108.0 * 83.6 * 30.0;
+    for kind in [drawn, imported] {
+        for pick in
+            [[43.07, 0.0, 0.01], [43.07, 0.0, 1.6], [43.07, 0.0, 1.9], [43.07, 0.0, 32.1], [1.9, 0.0, 17.0], [111.9, 0.0, 33.9], [56.0, 0.0, 17.0]]
+        {
+            let mut doc = Document::new("both");
+            let part = doc.add_feature(kind.clone(), Some("P")).unwrap();
+            doc.feature_mut(part).unwrap().body_names = vec!["P".into()];
+            let shell = FeatureKind::Shell {
+                faces: vec![crate::FacePick(Vec3::from(pick))],
+                thickness: "4 mm".into(),
+                body: Some("P".into()),
+                direction: "both".into(),
+                tangent_chain: false,
+            };
+            doc.add_feature(shell, Some("Walls")).unwrap();
+            let mut m = Model::new();
+            m.evaluate(&doc);
+            no_errors(&m);
+            let volume = solidcraft_kernel::measure(&m.state().bodies[0].body).unwrap().volume;
+            assert!((volume - want).abs() < want * 1e-9, "picked at {pick:?}: {volume}, want {want}");
+        }
+    }
+}
+
+/// The same on round parts, whose bottom has one round edge: a cylinder and a cone, opened at the bottom
+/// with walls 1.4 mm thick, by picks from the middle to a tenth of a millimetre from the edge. The cavity's
+/// bottom ends 0.7 mm inside that edge: of picks at 0.65 and 0.7 mm the cavity's wall was taken for the
+/// bottom and pushed out, and most of the part was gone with no word.
+#[test]
+fn a_both_shell_of_a_round_part_opens_the_bottom_picked_near_its_edge() {
+    let (height, half) = (36.0, 0.7);
+    for (radius, top) in [(13.0, 13.0), (20.0, 10.0)] {
+        // Grown or shrunk by `by`, the wall goes out by that square to itself and the top up by it. The open
+        // bottom stays where it is, so this is one frustum.
+        let slope: f64 = (radius - top) / height;
+        let frustum = |by: f64| {
+            let (high, out) = (height + by, by * (1.0 + slope * slope).sqrt());
+            let (low, up) = (radius + out, radius + out - slope * high);
+            std::f64::consts::PI * high / 3.0 * (low * low + low * up + up * up)
+        };
+        let want = frustum(half) - frustum(-half);
+        for beside in [0.1, 0.4, 0.65, 0.7, 0.75, 2.0, radius] {
+            let (base, axis) = (crate::point_expr(Vec3::ZERO), crate::point_expr(Vec3::Z));
+            let (wide, high, operation) = (format!("{radius} mm"), format!("{height} mm"), Operation::NewBody);
+            let part = if radius == top {
+                FeatureKind::Cylinder { base, axis, radius: wide.into(), height: high.into(), operation, references: Vec::new() }
+            } else {
+                FeatureKind::Cone {
+                    base,
+                    axis,
+                    radius: wide.into(),
+                    top_radius: format!("{top} mm").into(),
+                    height: high.into(),
+                    operation,
+                    references: Vec::new(),
+                }
+            };
+            let mut doc = Document::new("both");
+            let id = doc.add_feature(part, Some("P")).unwrap();
+            doc.feature_mut(id).unwrap().body_names = vec!["P".into()];
+            let shell = FeatureKind::Shell {
+                faces: vec![crate::FacePick(Vec3::new(0.0, radius - beside, 0.0))],
+                thickness: "1.4 mm".into(),
+                body: Some("P".into()),
+                direction: "both".into(),
+                tangent_chain: false,
+            };
+            doc.add_feature(shell, Some("Walls")).unwrap();
+            let mut m = Model::new();
+            m.evaluate(&doc);
+            no_errors(&m);
+            let volume = solidcraft_kernel::measure(&m.state().bodies[0].body).unwrap().volume;
+            assert!((volume - want).abs() < want * 1e-9, "radius {radius} to {top}, {beside} from the edge: {volume}, want {want}");
+        }
+    }
+}
+
 /// A normal-direction rib with default ("to the next face") depth on a shelled, rounded tub
 /// stops cleanly at the inner cavity surface instead of poking through the outer rounded walls
 /// (#29467), while an explicit depth keeps its requested depth.
