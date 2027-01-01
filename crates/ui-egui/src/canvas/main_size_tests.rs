@@ -1,11 +1,11 @@
 //! The size arrow of Shell, Dome and Bounding Solid (#41260): where it stands, which way it
 //! points, and what a pull of it makes, for a new feature and in Edit Feature.
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::FeatureKind;
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use super::anchor;
 use crate::dialogs::Kind;

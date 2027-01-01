@@ -5,8 +5,8 @@ use super::*;
 use crate::extrude_face_snap::Stop;
 use crate::selection::SelectionExt;
 use crate::tool_form::Element;
-use solidcraft_math::extrude::WallFrame;
 use solidcraft_engine::doc::ModelState;
+use solidcraft_math::extrude::WallFrame;
 use std::sync::{Arc, Weak};
 
 struct Placement {

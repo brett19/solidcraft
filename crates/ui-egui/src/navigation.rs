@@ -5642,8 +5642,8 @@ mod tests {
     /// in every orbit style; the key is the drag's own, so its shortcut doesn't run.
     #[test]
     fn x_y_or_z_pressed_during_an_orbit_drag_turns_about_that_axis_only() {
-        use solidcraft_values::Vec3;
         use egui::{Event, Key, Modifiers, PointerButton, vec2};
+        use solidcraft_values::Vec3;
         let start = solidcraft_viewport::Camera { yaw: 0.5, pitch: 0.6, ..Default::default() };
         let on_screen = |cam: &solidcraft_viewport::Camera, v: Vec3| {
             let (r, u, b) = cam.basis();
@@ -5703,8 +5703,8 @@ mod tests {
     /// and nothing stays held when the window loses the focus.
     #[test]
     fn the_axis_key_pressed_last_counts_and_older_presses_are_left_alone() {
-        use solidcraft_values::Vec3;
         use egui::{Event, Key, Modifiers, PointerButton, vec2};
+        use solidcraft_values::Vec3;
         let mut h = crate::scenario::Harness::new();
         h.app.preferences.navigation.nav = "fusion".into();
         h.app.preferences.axis_orbit_keys = true;
@@ -5748,8 +5748,8 @@ mod tests {
     /// neither there nor as a shortcut, and pressed as the drag's button comes up it is the shortcut's.
     #[test]
     fn an_axis_key_counts_only_for_the_drag_it_was_pressed_in() {
-        use solidcraft_values::Vec3;
         use egui::{Event, Key, Modifiers, PointerButton::Secondary, vec2};
+        use solidcraft_values::Vec3;
         let (mut h, at) = axis_key_window();
         h.app.keymap.custom.insert("view.fit".into(), vec!["Z".into()]);
         let held = |h: &crate::scenario::Harness| crate::prefs::axis_orbit::held(&h.app);
@@ -5796,8 +5796,8 @@ mod tests {
     /// again for every repeat, so a held X must not count as a new press.
     #[test]
     fn x_holds_a_ctrl_left_orbit_and_a_held_x_is_not_a_new_press() {
-        use solidcraft_values::Vec3;
         use egui::{Event, Key, Modifiers, PointerButton::Primary, vec2};
+        use solidcraft_values::Vec3;
         let (mut h, centre) = axis_key_window();
         // Off the origin's own planes and axes: empty space.
         h.app.set_origin_shown(false);

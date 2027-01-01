@@ -25,9 +25,9 @@
 //! drawn triangles (#1064). Display only: the reference mesh the model reads, exports and the
 //! B-rep never change.
 
-use solidcraft_math::view_part::{GridBox, ViewVolume, surface_share};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_math::det::DetMath;
+use solidcraft_math::view_part::{GridBox, ViewVolume, surface_share};
 use std::collections::HashMap;
 use std::sync::Arc;
 

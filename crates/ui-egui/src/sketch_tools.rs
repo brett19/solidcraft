@@ -4911,9 +4911,9 @@ mod glyph_zoom_tests {
     /// and gets both constraints. Well away from the right angle it only ends on the line.
     #[test]
     fn a_line_that_ends_square_on_a_line_is_perpendicular_to_it() {
-        use solidcraft_values::Vec2;
         use serde_json::json;
         use solidcraft_engine::sketch::ConstraintKind;
+        use solidcraft_values::Vec2;
         // The slanted line runs through (0, 0) and (40, 30); from (6, 42) the foot is (24, 18).
         for (to, labels, square) in [([24.2, 18.3], vec!["\u{22a5}", "On"], true), ([32.0, 24.1], vec!["On"], false)] {
             let mut h = crate::scenario::Harness::new();

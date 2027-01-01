@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use solidcraft_values::Vec3;
 use solidcraft_engine::doc::{apply_point, drawing::dimension::faces_named};
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::schema::annotation_zone::{ZoneDescription, ZoneFreedom, ZoneParams, ZoneShapeWord};
 use solidcraft_theme::Tokens;
+use solidcraft_values::Vec3;
 
 use super::{Field, Proj, SolveApp, ToolBody};
 use crate::gpu::GpuScene;

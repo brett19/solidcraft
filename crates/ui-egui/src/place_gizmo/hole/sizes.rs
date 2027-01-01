@@ -6,12 +6,12 @@
 //! The limits are the command's own (`solid.hole`): a counterbore is wider than its hole and ends
 //! above its bottom, a countersink is at least as wide.
 
-use solidcraft_math::size_walls::{Bore, Cone, SizeWall};
-use solidcraft_math::symmetry::MirrorPlane;
-use solidcraft_values::Vec3;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::doc::{ModelBody, Operation};
 use solidcraft_engine::{Sel, Session};
+use solidcraft_math::size_walls::{Bore, Cone, SizeWall};
+use solidcraft_math::symmetry::MirrorPlane;
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::targets::TARGETS;

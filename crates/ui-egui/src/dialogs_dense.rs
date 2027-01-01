@@ -1983,8 +1983,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
                 // the edge for equal distances on one edge only (#7272).
                 // (not an option `fillet_option_applies` drops: a fillet's saved `overflow` is
                 // always sent, so editing it never changes its choice)
-                let applies =
-                    if *chamfer { *ctype == 0 && selection::items(&d.inputs, 0).len() <= 1 } else { keep_edges_applies(&d.extra) };
+                let applies = if *chamfer { *ctype == 0 && selection::items(&d.inputs, 0).len() <= 1 } else { keep_edges_applies(&d.extra) };
                 let as_saved = !d.extra.contains_key("overflow")
                     && d.editing.and_then(|(id, _)| app.session.doc.feature(id)).is_some_and(|f| keeps_alone(&f.kind));
                 let help = match (*chamfer, applies, as_saved) {

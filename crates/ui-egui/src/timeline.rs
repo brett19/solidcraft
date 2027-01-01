@@ -4254,8 +4254,8 @@ mod tests {
     #[test]
     fn an_edge_picked_in_the_view_marks_the_step_that_made_it_and_its_folder() {
         use crate::viewport::Hit;
-        use solidcraft_values::Vec3;
         use solidcraft_engine::Sel;
+        use solidcraft_values::Vec3;
         for left in [false, true] {
             let mut h = Harness::new();
             h.app.home.open = false;

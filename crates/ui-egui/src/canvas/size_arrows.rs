@@ -12,9 +12,9 @@
 //!
 //! The Hole window's sizes are pulled with the same arrows ([`hole`]).
 
-use solidcraft_values::Vec3;
 use egui::{Id, Pos2};
 use solidcraft_theme::Tokens;
+use solidcraft_values::Vec3;
 
 use super::{ArrowLine, ArrowLook, BoxPlace, Wall};
 use crate::SolveApp;

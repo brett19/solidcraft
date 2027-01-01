@@ -9,7 +9,6 @@
 //! line saying why nothing was sent. Esc, an undo, another selection or the pan and zoom tools drop
 //! the drag with nothing sent. The workspace's table of kinds says which record shows which grips
 //! ([`kinds::grips`]).
-use solidcraft_values::Vec2;
 use egui::{CursorIcon, Modifiers, PointerButton, Pos2, Rect, Stroke, StrokeKind, vec2};
 use serde_json::Value;
 use solidcraft_engine::{
@@ -18,6 +17,7 @@ use solidcraft_engine::{
     drawing_scene::{self, CentreState, CutState, SheetObject},
 };
 use solidcraft_theme::Tokens;
+use solidcraft_values::Vec2;
 
 use super::{OnScreen, centre_ends, cut_line, detail_region, symbol_grips, view_tools};
 use crate::{SolveApp, drawing_workspace::kinds};

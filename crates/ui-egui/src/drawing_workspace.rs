@@ -6415,11 +6415,11 @@ mod tests {
     /// Orientation button takes over from it again, before the view is placed and after.
     #[test]
     fn base_view_placement_offers_the_designs_named_views() {
-        use solidcraft_math::det::DetMath;
         use serde_json::json;
         use solidcraft_engine::doc::drawing::view::ViewKind;
         use solidcraft_engine::doc::drawing_view::ViewDirection;
         use solidcraft_engine::geom::drawing_view::NamedView;
+        use solidcraft_math::det::DetMath;
 
         let mut h = Harness::new();
         h.app.home.open = false;

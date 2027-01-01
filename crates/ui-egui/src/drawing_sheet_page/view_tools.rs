@@ -3,7 +3,6 @@
 //! so Delete, Escape and Select All work on it through the shared paths.
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcraft_values::Vec2;
 use egui::{Align2, PointerButton, Pos2, Rect, Stroke, pos2};
 use serde_json::json;
 use solidcraft_engine::{
@@ -14,6 +13,7 @@ use solidcraft_engine::{
     geom::{Aabb2, paper::ObjectKind, prelude::*},
 };
 use solidcraft_theme::Tokens;
+use solidcraft_values::Vec2;
 
 use super::grips::{self, Sheet};
 use super::{HOVER_BAND, Marks, OnScreen, text_snap::TextSnap};

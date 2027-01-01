@@ -5,8 +5,6 @@
 //! `drawing.center_line.edit` with that `end`, so a drag is one undo step. With Shift every end takes
 //! the dragged end's length. Lengths are paper millimetres past the rim or the joined point, as the
 //! record keeps them; where the ends are drawn is the engine's ([`CentreState`]).
-use solidcraft_math::circle_points::{along, moved_along};
-use solidcraft_values::Vec2;
 use egui::{Color32, CursorIcon, Modifiers, Pos2, Stroke};
 use serde_json::{Value, json};
 use solidcraft_engine::{
@@ -14,6 +12,8 @@ use solidcraft_engine::{
     drawing_scene::CentreEnd,
     geom::paper::{MAX_SIDE_MM, ObjectKind},
 };
+use solidcraft_math::circle_points::{along, moved_along};
+use solidcraft_values::Vec2;
 
 use super::OnScreen;
 use super::grips::{GripSet, Handle, Look, Sheet};

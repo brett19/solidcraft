@@ -7,7 +7,6 @@
 //! **Cost:** the table's size and the lines are worked out once, when the tool starts on a sheet, and
 //! again only when the design changes ([`prepare`]), never per pointer move; each move is then
 //! [`solidcraft_math::EdgeSnap::snap`]'s four comparisons per target box.
-use solidcraft_math::EdgeSnap;
 use serde_json::json;
 use solidcraft_engine::{
     doc::{
@@ -21,6 +20,7 @@ use solidcraft_engine::{
     geom::Aabb2,
 };
 use solidcraft_kernel::api::Vec2;
+use solidcraft_math::EdgeSnap;
 use solidcraft_theme::Tokens;
 
 use super::close_panel;
