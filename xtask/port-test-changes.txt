@@ -350,7 +350,7 @@ crates/engine/src/tests/join_copies_saved.rs::a_pattern_0_71_0_split_two_bodies_
 crates/engine/src/tests/join_touching_cylinders_saved.rs::a_join_that_lost_a_cylinder_in_0_70_0_holds_both_once_rechecked D208 the second whole body is made again by scx, and is left out until Undo
 crates/engine/src/tests/leaning_round_walls_saved.rs::a_plug_a_hair_thinner_than_its_hole_is_refused_for_its_walls unknown main can't hold the body and refuses; built with the gap kept, volume by hand
 crates/engine/src/tests/lid_block_cavity_saved.rs::an_inside_out_cavity_saved_by_0_69_0_is_taken_away_when_opened unknown scx takes a shell inside another for a cavity however its faces were written, so the volume is right from the start
-crates/engine/src/tests/loft_between_sizes_saved.rs::a_loft_whose_walls_cross_however_they_are_made_is_refused unknown scx's words for the same refusal
+crates/engine/src/tests/loft_between_sizes_saved.rs::a_loft_whose_walls_cross_however_they_are_made_is_refused D304 scx's words for the same refusal
 crates/engine/src/tests/nudge_slivers.rs::rounds_that_overlap_are_still_refused D39 the rounds were the slab's two long top edges at 2, over half its 3.5 mm thickness, which rule B now...
 crates/engine/src/tests/offset_blunt_rounds_saved.rs::a_shell_beside_a_short_flat_saved_by_0_70_0_is_kept_and_refused_on_undo unknown the refusal names the wall at which the flat closes, 0.963
 crates/engine/src/tests/offset_crease_at_a_corner_saved.rs::a_wall_beside_a_fold_that_is_all_but_flat_is_refused_or_right PF10432 main took the file out with #41177; scx refuses this move or builds it right
@@ -368,6 +368,8 @@ crates/engine/src/tests/offset_over_features.rs::a_round_refused_for_a_hole_is_n
 crates/engine/src/tests/offset_over_features.rs::a_round_that_ends_part_way_along_a_sharp_edge_is_refused unknown refused in scx's own words
 crates/engine/src/tests/offset_over_features.rs::a_square_boss_keeps_its_rounded_edge_past_the_moved_face D172 a round whose corner is gone after the move is used up, and said
 crates/engine/src/tests/offset_part_turn_twice.rs::a_spline_wall_the_end_meets_twice_keeps_its_lip D255 a spline wall goes on past its end by its own curve, not straight, and an end moved in cuts a crest of the wall off
+crates/engine/src/tests/offset_side_beside_foot_round.rs::a_leaning_side_that_would_leave_its_corner_behind_is_refused D169 the corner round follows the side, so the move is made with its foot round or chamfer cut; volumes derived from the plate
+crates/engine/src/tests/offset_side_beside_foot_round.rs::a_side_between_a_foot_round_and_a_chamfered_bore_is_refused D169 the corner round follows the side, so the move is made at the volume the issue names
 crates/engine/src/tests/offset_two_bosses_saved.rs::a_shell_saved_by_0_69_0_with_a_thin_wall_past_a_hole_is_kept_and_then_refused unknown scx builds the shell main refuses; the volume integrated from the sizes
 crates/engine/src/tests/old_body_picks_saved.rs::a_pick_made_now_takes_its_own_body_and_so_does_a_saved_step_picked_again D97 the pick lies on T's own face, so scx takes T; the saved body is kept and that is said
 crates/engine/src/tests/old_body_picks_saved.rs::a_saved_pick_with_no_body_keeps_its_body_after_an_edit_elsewhere_and_a_save D97 the pick lies on T's own face, so scx takes T; the saved bodies are kept and that is said
@@ -445,8 +447,7 @@ crates/engine/tests/unit/cmd/lineage_face_tests.rs::a_chamfers_piece_picked_in_0
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::a_loft_along_three_rails_saved_by_0_69_0_keeps_its_shape_until_it_is_edited D115 scx has the rule that follows the rails only, so the saved body is kept in front of the loft and the edited...
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::a_small_loft_along_an_arc_every_section_touches_builds D223 the loft bends with its sections: a quarter ring by hand, where main's is up to 1.6 times that
 crates/engine/tests/unit/cmd/loft_rails_tests.rs::an_internal_divider_rail_is_refused_before_covering_within_budget unknown the refusal says how far off the rail is (main #36713), 4/sqrt(2) mm
-crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_misses_its_sections_is_not_taken_instead D131 the loft is refused by name instead of kept with no volume: its wall crosses itself (natural splines through the half axes)
-crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_passes_through_itself_is_not_taken_instead D131 still refused, in decision 131's words
+crates/engine/tests/unit/cmd/loft_spacing_tests.rs::a_solid_that_passes_through_itself_is_not_taken_instead D304 scx makes the wall again between the sizes of the sections, and the solid is sound; main refuses it
 crates/engine/tests/unit/cmd/sketch_flip_tests.rs::a_flipped_sketch_extrudes_the_other_way_and_offsets_along_the_planes_own_normal D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
 crates/engine/tests/unit/cmd/sketch_flip_tests.rs::older_designs_open_rebuild_and_save_unchanged D10 a save here stamps the design with scx's route (owner ruling 2026-12-09
 crates/engine/tests/unit/cmd/sketch_helix_tests.rs::helix_points unknown main evaluates the piece through solidcore's record curve (record_curve, CurveEval::point)
@@ -701,6 +702,7 @@ crates/ui-egui/src/context_menu.rs::body_menu_keeps_repair_part_after_partial_re
 crates/ui-egui/src/context_menu.rs::body_menu_offers_repair_part_for_a_step_part_whose_shell_is_open D13 the writer declares the unstitched box a surface (an open shell), which is open by definition and gets no...
 crates/ui-egui/src/context_menu.rs::body_menu_shows_no_repair_part_for_a_step_block_read_valid D11 on solidcore the block failed the check, so the import flagged it as needing repair and its menus offered...
 crates/ui-egui/src/control.rs::the_edit_window_of_a_kept_bodys_feature_leaves_one_body_and_says_so D59 the plate's 1 x 0.8 chamfer is measured along its faces, derived
+crates/ui-egui/src/dialogs_all_tests.rs::dome_body_drives_a_command_without_desktop_widgets D302 a dome with Reverse is cut into the cylinder, 58.5 pi; main refuses it
 crates/ui-egui/src/dialogs_all_tests.rs::editing_a_coil_in_a_moved_component_uses_the_picked_world_plane unknown the coil's extent is read from its exact geometry (Body::exact_bounds, the decision-47 direction), not...
 crates/ui-egui/src/dialogs_all_tests.rs::inclined_rib_dialog_keeps_the_direction_and_releases_a_hidden_pick PF11633 with a depth, as to the next face waits for scx
 crates/ui-egui/src/dialogs_dense.rs::a_too_large_fillet_names_the_fit_size_and_asks_whether_to_use_it D39 the oversized fillet was the 14 x 6 x 10 bar's four uprights at 3.5 (fit 3)
