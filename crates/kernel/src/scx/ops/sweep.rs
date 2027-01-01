@@ -274,9 +274,9 @@ fn rail(points: &[solidcraft_kernel_api::Vec3]) -> Result<scx_make::Rail, Backen
             let mut knots = vec![0.0];
             knots.extend(at.iter().map(|t| t / total));
             knots.push(1.0);
-            let knots = scx_nurbs::KnotVector::new(1, knots).map_err(|e| told("the sweep's rail", e.kind(), &e))?;
+            let knots = scx_nurbs::KnotVector::new(1, knots).map_err(|e| told("the sweep's rail", e.kind(), e))?;
             let curve = scx_nurbs::NurbsCurve::new(knots, points.iter().map(|p| [p.x, p.y, p.z]).collect(), None)
-                .map_err(|e| told("the sweep's rail", e.kind(), &e))?;
+                .map_err(|e| told("the sweep's rail", e.kind(), e))?;
             Ok(scx_make::Rail::Nurbs(Arc::new(curve)))
         }
         _ => Err(BackendError::Invalid("scx: a rail needs two points at least".into())),

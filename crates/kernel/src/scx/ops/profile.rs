@@ -324,7 +324,7 @@ fn plan_drawn(loops: &[&NumberedLoop], map: &Map2) -> Result<PlannedDrawn, Backe
     }
     let mut it = segs.into_iter();
     let outer = it.next().ok_or_else(|| invalid("a profile with no loop"))?;
-    let drawn = Region::drawn(outer, it.collect(), scx_num::units::Resolution::default()).map_err(|e| told("the profile", e.kind(), &e))?;
+    let drawn = Region::drawn(outer, it.collect(), scx_num::units::Resolution::default()).map_err(|e| told("the profile", e.kind(), e))?;
     Ok(PlannedDrawn { drawn, numbers })
 }
 

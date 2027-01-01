@@ -128,7 +128,7 @@ impl Into2 {
             PlanarError::Crossing { a, b } | PlanarError::Touching { a, b } if a == b => {
                 BackendError::Invalid("the profile curve crosses itself".into())
             }
-            e => told("the profile", e.kind(), &e),
+            e => told("the profile", e.kind(), e),
         })?;
         match drawn.lobes() {
             [] => Ok(PlannedDrawn { drawn, numbers }),

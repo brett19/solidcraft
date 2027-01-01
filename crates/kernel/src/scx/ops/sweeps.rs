@@ -96,7 +96,7 @@ fn scx_region(pieces: &[Piece], res: scx_num::units::Resolution) -> Result<scx_p
     let mut loops = crate::sweeps::loops_of(pieces)?.into_iter().map(|l| l.segs.iter().map(segment).collect::<Result<Vec<_>>>());
     let outer = loops.next().ok_or_else(|| KernelError::Invalid("the profile has no loop".into()))??;
     let holes = loops.collect::<Result<Vec<_>>>()?;
-    scx_planar::Region::new(outer, holes, res).map_err(|e| told("the profile", e.kind(), &e).into())
+    scx_planar::Region::new(outer, holes, res).map_err(|e| told("the profile", e.kind(), e).into())
 }
 
 /// The segment as a curve in space on `plane`, on its interval.
