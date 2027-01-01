@@ -19,8 +19,8 @@
 //! - A round's or chamfer's edge that solidcore cut in pieces at a wall's seam, and scx has whole,
 //!   is that whole edge ([`whole_now`]): the blend ran on along its tangent chain, over all of it.
 //!   Only where the model the release saved with the design had that piece ([`crate::saved_pieces`]).
-//!   One whose radius varies along the edge is so only where its picks are all of the edge's pieces
-//!   ([`whole_law`]).
+//!   One whose radius varies along the edge is so only where the law starts at an end of that edge
+//!   and nothing continues it ([`whole_law`]).
 //! - When what a name is on cannot be read (a feature before it fails, its body is not there, a
 //!   distance cannot be measured) and nothing else decides, it is marked [`Marked::Waiting`] with
 //!   the numberings it may have: it finds nothing until then, and every time the design opens it
@@ -829,6 +829,8 @@ struct Seams<'a> {
     before: u64,
     /// The edges, without their pieces, that a pick was found to be a seam's piece of.
     found: RefCell<BTreeSet<String>>,
+    /// Where the one pick of a round whose radius varies is ([`whole_law`]).
+    alone: Option<Vec3>,
 }
 
 /// What the name of `r` is today.
@@ -1189,7 +1191,7 @@ fn whole_now(states: &States<'_>, r: &Follow<'_>) -> Option<String> {
         for (i, faces) in b.edge_view().edge_faces.iter().enumerate() {
             let between = matches!(faces.as_slice(), &[a, c] if (a as usize, c as usize) == (f.min(g), f.max(g)));
             if between && pick_on_edge(b, i, p)? {
-                if !seams.saved.has_piece(seams.blend, seams.before, &b.name, &read.faces) {
+                if !seams.saved.has_piece(seams.blend, seams.before, &b.name, &read.faces, seams.alone) {
                     return None;
                 }
                 on.push(names.get(i)?.clone());
@@ -1199,18 +1201,22 @@ fn whole_now(states: &States<'_>, r: &Follow<'_>) -> Option<String> {
     <[String; 1]>::try_from(on).ok().map(|[name]| name)
 }
 
-/// The one edge, by its name today, that the picks of the fillet `slot` are together, where its
-/// radius varies along it and solidcore had it in pieces at a wall's seam (the exception of decision
-/// 151). The release laid the law once along the pieces, joined as one tangent chain, from the end
-/// nearest its start. Along the whole edge it is laid the same where:
+/// The one edge, by its name today, that the picks of the fillet `slot` are on, where its radius
+/// varies along it and solidcore had it in pieces at a wall's seam (the exception of decision 151).
+/// With the chain switch on, the law is laid once along the pieces joined as one tangent chain, from
+/// the end nearest its start, whichever of them are picked. Along the whole edge it is laid the same
+/// where:
 /// - the chain switch is on (off, the release laid the law along each piece by itself);
-/// - each pick is a seam's piece of the same edge ([`whole_now`]), and they are every piece the
-///   release had of it, only one of its two walls being in pieces;
+/// - each pick is a seam's piece of the same edge ([`whole_now`]), only one of whose two walls was
+///   in pieces;
 /// - that edge has two ends, the law's start is at one of them, and no other edge continues it, so
 ///   the run is that edge and its direction is told.
 ///
-/// `None` for everything else, which asks for its edges again: a piece missing, a start between the
-/// ends, a closed rim, several edges under one law.
+/// A release could fail along the chain, round the one piece picked alone, and say so. That round is on
+/// the whole edge as well, as its setting asks: the part changes, and the design says so as it opens.
+///
+/// `None` for everything else, which asks for its edges again: a start between the ends, a closed
+/// rim, several edges under one law.
 fn whole_law(slot: &Value, states: &States<'_>, seams: &Seams<'_>, gone_since: &dyn Fn(u64) -> bool) -> Option<String> {
     let text = |key: &str| slot.pointer(key).and_then(Value::as_str);
     let list = |key: &str| slot.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -1224,15 +1230,17 @@ fn whole_law(slot: &Value, states: &States<'_>, seams: &Seams<'_>, gone_since: &
     if names.len() != picks.len() {
         return None;
     }
+    let alone = match picks.as_slice() {
+        [pick] => Some(*pick),
+        _ => None,
+    };
+    let seams = &Seams { saved: seams.saved, blend: seams.blend, before: seams.before, found: RefCell::default(), alone };
     let owner = |b: &ModelBody| text("/body").is_none_or(|o| b.name == o);
     let mut whole: BTreeSet<String> = BTreeSet::new();
-    let (mut pieces, mut faces) = (BTreeSet::new(), BTreeSet::new());
     for (&name, &at) in names.iter().zip(&picks) {
         let r = Follow { owner: &owner, name, at: Some(at), frame: &|_, p| Some(p), own_rules: false, seams: Some(seams), gone_since };
         whole.insert(whole_now(states, &r)?);
-        let read = EdgeName::parse(name).ok().filter(|read| read.tie.is_none())?;
-        faces.extend(read.faces.iter().map(ToString::to_string));
-        pieces.insert(name);
+        EdgeName::parse(name).ok().filter(|read| read.tie.is_none())?;
     }
     let [whole] = <[String; 1]>::try_from(whole.into_iter().collect::<Vec<_>>()).ok()?;
     let mut edges = states.own.bodies.iter().filter(|b| owner(b) && !b.body.is_mesh()).flat_map(|b| {
@@ -1240,11 +1248,11 @@ fn whole_law(slot: &Value, states: &States<'_>, seams: &Seams<'_>, gone_since: &
         (0..named.len()).filter(|i| named.get(*i) == Some(&whole)).map(|i| (b, i)).collect::<Vec<_>>()
     });
     let (Some((b, edge)), None) = (edges.next(), edges.next()) else { return None };
-    // One wall whole and the other in as many pieces as were picked: the pieces are the whole edge.
+    // One wall whole and the other in pieces: the run along the pieces is the whole edge.
     let read = EdgeName::parse(names.first()?).ok()?;
-    let had = seams.saved.pieces_of(seams.blend, seams.before, &b.name, &read.faces);
+    let had = seams.saved.pieces_of(seams.blend, seams.before, &b.name, &read.faces, seams.alone);
     let one_wall = read.faces.iter().any(|f| had.iter().filter(|h| strip_piece(h) == strip_piece(&f.to_string())).count() == 1);
-    if !one_wall || had.len() != pieces.len() + 1 || had.iter().map(ToString::to_string).collect::<BTreeSet<_>>() != faces {
+    if !one_wall {
         return None;
     }
     let at_start = |v: u32| b.body.vertex_point(v as usize).map(|p| p.dist(start) <= pick_reach(b));
@@ -1635,7 +1643,9 @@ fn rewrite(
         let doc = &own.doc;
         let ids = (doc.features.get(index), index.checked_sub(1).and_then(|i| doc.features.get(i)));
         let seams = match (saved.as_deref(), ids) {
-            (Some(saved), (Some(blend), Some(before))) => Some(Seams { saved, blend: blend.id, before: before.id, found: RefCell::default() }),
+            (Some(saved), (Some(blend), Some(before))) => {
+                Some(Seams { saved, blend: blend.id, before: before.id, found: RefCell::default(), alone: None })
+            }
             _ => None,
         };
         // What a design holds is numbered in the order it is made, and a number is not used again.
