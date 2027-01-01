@@ -397,9 +397,13 @@ pub fn route_for_a_cache() -> Option<String> {
 pub fn one_kernel(bodies: &[&crate::Body], what: &str) -> crate::Result<()> {
     let Some(work) = held_to() else { return Ok(()) };
     let holder = |b: &crate::Body| b.held_body().map_or(crate::scx::NAME, |h| h.backend().0);
+    // Bodies all scx's, as the ones kept in an older design, are asked as they are: scx answers for them.
+    if bodies.iter().all(|b| holder(b) == crate::scx::NAME) {
+        return Ok(());
+    }
     match bodies.iter().map(|b| holder(b)).find(|h| *h != work.name()) {
         None => Ok(()),
-        Some(other) => Err(crate::KernelError::Invalid(format!("{what}: the kernel {} does not hold this body (it is {other}'s)", work.name()))),
+        Some(other) => Err(crate::KernelError::Refused(format!("{what}: the kernel {} does not hold this body (it is {other}'s)", work.name()))),
     }
 }
 

@@ -13452,6 +13452,9 @@ pub(crate) mod tests {
     /// outline, a joint that cannot be sewn: its sheets are built as without bridging, the plate's less
     /// the hole and the `7 x 40` under the rib and its fillets and the rib's `18 x 40` above them, and the
     /// build says so. Stopped work is an error, never the second build.
+    ///
+    /// Test change: main's counts the plate's sheet and the rib's on it as one shell. They share one corner
+    /// and no edge, which the note says, so they are two here; the faces and the area are main's.
     #[test]
     fn a_rib_whose_joint_cannot_be_sewn_is_built_without_bridging_its_root_fillets() {
         let plate = cuboid([0.0, 0.0, 0.0], [100.0, 60.0, 4.0]);
@@ -13480,7 +13483,7 @@ pub(crate) mod tests {
         for (rounded, part) in plate_with_a_rib(&plate, [0.0, 40.0]).iter().enumerate() {
             let Built { bodies, notes, .. } = make(part).1.unwrap();
             let shape = solidcraft_kernel::measure(&bodies[0]).unwrap();
-            assert!(bodies.len() == 1 && (shape.faces, shape.shells) == (2, 1), "{shape:?} {notes:?}");
+            assert!(bodies.len() == 1 && (shape.faces, shape.shells) == (2, 2), "{shape:?} {notes:?}");
             assert!((shape.area - (6000.0 + 22.0 * 40.0)).abs() < 1e-6, "{shape:?} {notes:?}");
             assert_eq!(notes.iter().any(|n| n.starts_with("2 root fillet faces") && n.contains("were bridged")), rounded == 1, "{notes:?}");
             assert!(notes.iter().any(|n| n.contains("runs on under a wall") && n.contains("are not sewn")), "{notes:?}");
