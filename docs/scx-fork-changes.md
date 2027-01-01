@@ -498,6 +498,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Dome | A dome with Reverse is cut into the body as a hollow; solidcore says "not supported yet". | C | 302 |
 | Loft | A loft whose walls would cross is made again between its sections' sizes, also for an arc closed by its chord, which solidcore refuses. | C | 304 |
 | Chamfers | A chamfer wider than the floor it is on ends at the wall's foot, as a round does; solidcore cuts on under the wall. The feature is to say so; that note isn't built yet. | C | 312 |
+| Kernel layer | Left out of the fork: main's crate `crates/kernel-scx` and the `kernel-scx` feature of its command line (from main `b30d8bc706` on). The fork's scx kernel is `crates/kernel`, which does far more and uses a newer scx; main's crate is tied to scx 0.5.0, and one build shouldn't hold two versions of scx. | N | – |
 | Extend | Extend up to a whole body stops the extended face alone: the sheet's other faces stay whole, and a body narrower than the edge stops it with its side carried on. | C | 298 |
 | Chamfers | At an upright edge the first distance is on the face it is on in SolidCraft 0.77.0, and the chamfer keeps it there; a few edges where a tool lay flush differ. | C | 288 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
