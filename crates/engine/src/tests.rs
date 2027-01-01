@@ -4125,7 +4125,7 @@ mod pointed_pin_saved;
 mod post_foot_round_saved;
 mod primitive_points;
 mod reduced_rim_round_saved;
-mod released_format_108;
+mod released_formats;
 mod renamed_join_pieces;
 mod repair_flat_face_with_a_hole_saved;
 mod rib_roots_saved;

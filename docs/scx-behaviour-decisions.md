@@ -2612,10 +2612,11 @@ Each entry says:
 - **Now:** a file of format 108 without a list is read as what 0.78.0 fixed. The port says that a newer SolidCraft saved it, names what it can't read, keeps that when it saves, and brings the rest up to its own changes. Files of the port's own builds carry their list and are read by it, as before.
 - **Reason:** nothing in a file may be lost without being said.
 - **Not cured:** a 0.78.0 design that an earlier round has already saved carries that round's list, and what it lost is gone.
-- **Until:** the merge that brings the released format 108 in; the port's own changes are pending for 109 from then on.
+- **Since round 61 (corrected 2027-01-01):** format 108 is a finished one here, and the same holds for 110, which 0.80.0 fixed with 81 changes while the port has 13 of them pending beside 33 of its own. In round 60 the files of 0.79.0 (109) and 0.80.0 (110) were past the port's number: it said that a newer SolidCraft saved them, but left out its own changes, so older features came out by the port's new rules. A loft through circles of radius 20, 10 and 20 at 0, 5 and 40 came out at 17876.63 instead of 16624.37 mm³, with the notice that it came out differently. Designs of both keep their shape now.
+- **Until:** the merge that brings the released format 110 in. A design of a release after 0.80.0 has the same gap as in round 60 until then; a rule for every number is to follow.
 - **On main:** the same happens in nightly builds from before a release ([#45122](https://github.com/tangency-labs/solidcraft/issues/45122)).
 - **Decided:** the port coordinator, 2026-12-30.
-- **Tests:** engine `released_format_108`, format `a_release_s_file_of_a_format_pending_here_is_told_from_this_build_s`.
+- **Tests:** engine `released_formats`, format `a_release_s_file_of_a_format_pending_here_is_told_from_this_build_s`.
 
 ### 291. An older Boundary Surface is named from exact points inside it, not from its mesh (APP-232)
 

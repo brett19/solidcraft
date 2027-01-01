@@ -485,7 +485,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Saving, links | A body the kernel can't write is named and costs no other body its saved shape; links and copies take the bodies as STEP text. | C | 285 |
 | Delete Face | An older design's step that took the faces its pick closed in is marked as it opens and still takes them after edits. | C | 286 |
 | Weld | A shaped end that comes out shorter than asked is said. | C | 289 |
-| Opening | A design saved by SolidCraft 0.78.0 opens with the notice of a newer version, and what this build can't read is kept. | C | 290 |
+| Opening | A design saved by SolidCraft 0.78.0 to 0.80.0 keeps the shape that release gave it where the port's own rules differ; of 0.80.0's, what this build can't read is named and kept. | C | 290 |
 | Design files | Shapes a newer version saved in a form this one can't read are said once and stay in the file until the design's steps are changed. | C | 268 |
 | Forms | A Form Surface says how near its rim it is known to be, and is refused where that is really looser than the tolerance asked. | C | 269 |
 | Names | A Boundary Surface saved before its face had a history is named from exact points inside it, with no mesh. | C | 291 |
