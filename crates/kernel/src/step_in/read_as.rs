@@ -25,12 +25,21 @@ pub struct StepReadAs {
     /// it; where that record is empty, as in the alphabetical order of ISO 10303-21, the unit is
     /// 1 mm or 1 radian).
     pub complex_unit_factors: bool,
+    /// Bodies go by their places in the file (`false`: as scx 0.8.0 numbered them, for designs saved
+    /// before behaviour decision 317; scx then builds a body read as surfaces a second time, by
+    /// 0.8.0's rules, to see which faces that had).
+    pub file_numbers: bool,
 }
 
 impl StepReadAs {
     /// As a new import reads.
-    pub const NEW: StepReadAs =
-        StepReadAs { closed_surface_models: true, main_shapes_only: true, construction_left_out: true, complex_unit_factors: true };
+    pub const NEW: StepReadAs = StepReadAs {
+        closed_surface_models: true,
+        main_shapes_only: true,
+        construction_left_out: true,
+        complex_unit_factors: true,
+        file_numbers: true,
+    };
 }
 
 impl StepReadAs {

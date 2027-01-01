@@ -3231,6 +3231,7 @@ pub fn loft_sheet_space_connected(
     homogeneous_spacing: bool,
     steady: bool,
 ) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     if connectors.is_empty() {
         return lofted_sheet_space(sections, Some(joins), &[], crate::RailFit::default(), faced, loft_shape::rules_of(homogeneous_spacing, steady));
     }
@@ -3285,6 +3286,7 @@ pub fn loft_section_closed(chain: &[Seg2]) -> bool {
 /// (-0.9 to 3) shapes that end, and `faced` sets the side of the sheet as in
 /// [`loft_sheet_with_rails`].
 pub fn loft_sheet_planar_g1(sections: &[(Plane, Vec<Seg2>); 2], tangent_at: usize, crown: f64, faced: bool) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     let at = match tangent_at {
         0 => scx_make::loft::End::Start,
         1 => scx_make::loft::End::End,
@@ -3609,6 +3611,7 @@ fn lofted_sheet(
     face: bool,
     shape: &LoftShape,
 ) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     let all_closed = sheet_sections_closed(sections)?;
     let sides = match sections.first() {
         Some((plane, segs)) if face => Some(first_section_sides(plane, segs, all_closed)),
@@ -3757,6 +3760,7 @@ pub fn loft_sheet_square_ends(
     control_point_ends: bool,
     steady: bool,
 ) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     use scx_make::loft::LoftEnd;
     if continuity == [crate::Continuity::G0; 2] {
         return Err(invalid("a surface loft with square ends needs an end above g0"));
@@ -3879,6 +3883,7 @@ fn lofted_sheet_space(
     face: bool,
     rules: scx_make::loft::LoftRules,
 ) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     if sections.len() < 2 || sections.len() > 50 {
         return Err(invalid("a loft needs 2…50 sections"));
     }

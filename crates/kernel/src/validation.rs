@@ -382,6 +382,14 @@ pub enum FeatureNote {
         /// The bodies' names in the model.
         bodies: Vec<String>,
     },
+    /// Edges or corners of these bodies are held more widely than the check allows a result of the
+    /// kernel's own, as an imported part the feature took has such edges (behaviour decision 321).
+    EdgesWide {
+        /// The bodies' names in the model.
+        bodies: Vec<String>,
+        /// The widest (mm): how far the edges may lie off their faces.
+        gap: f64,
+    },
     /// A face a draft of 0° stood upright (scx PF5888).
     DraftStraightened {
         /// The face, by its index (from 0; the words count from 1, decision 98) in the drafted
@@ -536,6 +544,7 @@ impl FeatureNote {
             Self::DraftEndedShort { face, .. } | Self::FaceUsedUp { face, .. } => vec![*face],
             Self::CheckFound { .. }
             | Self::CheckUndecided { .. }
+            | Self::EdgesWide { .. }
             | Self::TrimSideUnproved { .. }
             | Self::EndedShort { .. }
             | Self::LoftAngleOff { .. }
@@ -550,6 +559,7 @@ impl FeatureNote {
             Self::CheckFound { folds: true, .. } => "diagnostic.check_found_fold",
             Self::CheckFound { .. } => "diagnostic.check_found",
             Self::CheckUndecided { .. } => "diagnostic.check_undecided",
+            Self::EdgesWide { .. } => "diagnostic.edges_wide",
             Self::DraftStraightened { named: true, face: Some(_), .. } => "diagnostic.draft_straightened_face",
             Self::DraftStraightened { .. } => "diagnostic.draft_straightened",
             Self::ShellWallsMeet { unnumbered: true, .. } => "diagnostic.shell_walls_meet_open_unnumbered",
@@ -601,6 +611,7 @@ impl FeatureNote {
                 out
             }
             Self::CheckUndecided { bodies } => vec![("bodies", bodies.join(", "))],
+            Self::EdgesWide { bodies, gap } => vec![("bodies", bodies.join(", ")), ("gap", format!("{gap:.3}"))],
             &Self::DraftStraightened { face, tilt, named } => {
                 let mut out = vec![("tilt", signed_degrees(tilt * (180.0 / std::f64::consts::PI)))];
                 if let (true, Some(face)) = (named, face) {
@@ -680,6 +691,11 @@ impl FeatureNote {
             "diagnostic.check_undecided" => {
                 format!("The kernel couldn't check everything on {}, so a fault there may go unnoticed", arg("bodies"))
             }
+            "diagnostic.edges_wide" => format!(
+                "Edges of {} lie up to {} mm off their faces, as those of the imported part do, so later features may fail there",
+                arg("bodies"),
+                arg("gap")
+            ),
             "diagnostic.draft_straightened_face" => {
                 format!("Face {} was drafted to 0°, so it now stands upright (it was {}°)", arg("face"), arg("tilt"))
             }
@@ -1098,7 +1114,9 @@ pub fn check_kept_since(body: &Body, base: Option<&Body>) -> Result<()> {
 /// found nothing wrong but left a question open (behaviour decision 311).
 ///
 /// `inputs` are the bodies the feature took: a corner at which a face of one of them has no normal
-/// already refuses nothing, as the feature didn't make it (a split of an oloid's wall).
+/// already refuses nothing, as the feature didn't make it (a split of an oloid's wall). Nor does an
+/// edge or corner held too widely where an input brought one at least half as wide, as an imported part
+/// whose edges lie off its faces does (#38224).
 ///
 /// # Errors
 ///
@@ -1110,7 +1128,7 @@ pub fn check_kept_decided(body: &Body, base: Option<&Body>, inputs: &[&Body]) ->
     let base = base.filter(|b| !b.is_mesh());
     let mut checked = held_check_since(body, base);
     if let Ok(Verdict::Refused(detail, _)) = &checked
-        && detail.lines().any(|l| l.contains("FlatCorner"))
+        && detail.lines().any(|l| ["FlatCorner", "WideEdge", "WideVertex"].iter().any(|kind| l.contains(kind)))
         && !inputs.is_empty()
     {
         let flat = InputCorners { at: Vec::new(), ..InputCorners::of_bodies(inputs.iter().copied()) };
@@ -1152,6 +1170,8 @@ fn fault_since(body: &Body, base: Option<&Body>, input: &dyn Fn() -> InputCorner
         l.starts_with("CurveShape") && (l.contains("Kink") || l.contains("Radius"))
             || l.starts_with("SurfaceFlaw") && (l.contains("Crease") || l.contains("FlatCorner"))
             || l.starts_with("VerticesWithinCoincidence")
+            || l.starts_with("WideEdge")
+            || l.starts_with("WideVertex")
     };
     if !detail.lines().any(drawn) {
         return Ok(found);
@@ -1189,6 +1209,18 @@ pub fn fault_found(name: &str, body: &Body, base: Option<&Body>, input: &dyn Fn(
             Ok(KeptFound::Undecided)
         }
     }
+}
+
+/// How widely (mm) the widest edge or corner of `body` is held, where that is more than the check
+/// allows a result of the kernel's own: how far an imported part's edges lie off its faces. `None`
+/// within that, and for a mesh body.
+#[must_use]
+pub fn edges_wide(body: &Body) -> Option<f64> {
+    if body.is_mesh() {
+        return None;
+    }
+    let widest = crate::scx::bends::widest(body);
+    (widest >= scx_num::consts::MAX_ACCURACY_RATIO * body.tolerance()).then_some(widest)
 }
 
 /// The check a feature runs at its end ([`check_kept_since`]), of `made`, which step `what` made from

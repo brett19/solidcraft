@@ -13104,8 +13104,9 @@ mod tests {
                 *ends.iter().find(|e| e.iter().all(|p| (p.x - 20.0).abs() < 1e-9 && (p.z - 20.0).abs() < 1e-9)).expect("the top edge at x = 20");
             let out = (to.y > from.y) == along;
             let x = if out { 22.0 } else { 18.0 };
-            let mut doc = s.doc.clone();
-            let strip = doc.features.iter_mut().find(|f| f.name == "Strip").unwrap();
+            let mut doc = (*s.doc).clone();
+            let id = doc.features.iter().find(|f| f.name == "Strip").unwrap().id;
+            let strip = doc.feature_mut(id).unwrap();
             let FeatureKind::SurfaceRuled { side, .. } = &mut strip.kind else { panic!("{:?}", strip.kind) };
             *side = Some(solidcraft_doc::RuledSide { edge: 1, along });
             let text = doc.to_json();

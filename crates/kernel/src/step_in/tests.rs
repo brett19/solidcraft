@@ -5728,9 +5728,10 @@ fn arcs_as_chords(text: &str) -> String {
         out.replace_range(written..stop, &format!("{line}{swapped}"));
         next += 3;
     }
-    // The rods below have four arcs each: the seam cuts the round wall, and so both its rims, in two.
+    // The rods below have two arcs each, a quarter of each rim. Test change: main's have four, as its
+    // seam cuts the round wall in two; scx's wall is whole.
     let lines = |s: &str| s.matches("VECTOR(").count();
-    assert_eq!(lines(&out), lines(text) + 4 * text.matches("MANIFOLD_SOLID_BREP(").count(), "{text}");
+    assert_eq!(lines(&out), lines(text) + 2 * text.matches("MANIFOLD_SOLID_BREP(").count(), "{text}");
     out
 }
 
@@ -8502,6 +8503,9 @@ fn edges_written_far_off_their_spline_face_are_refused() {
 ///
 /// Test change (r45, D11): scx raises the edges' accuracy to the proved gap, 0.0067 as 0.0055, so that
 /// part passes the check too, needs no repair, and is joined.
+///
+/// Test change (#38224): the checks are told what the operation was built from, as the app's are; the
+/// part 0.02 off is as wide as it was read, and its join is within twice that.
 #[test]
 fn a_box_with_its_top_face_above_its_edges_joins() {
     let text = include_str!("../../../../tests/step-regressions/box_top_face_above_its_edges.step");
@@ -8516,10 +8520,10 @@ fn a_box_with_its_top_face_above_its_edges_joins() {
         let says = |words: &str| imp.warnings.iter().any(|w| w.contains(words));
         assert_eq!(says("edges lie off their faces' surfaces"), gap > 0.0, "{height}: {:?}", imp.warnings);
         assert!(!says("needs repair"), "{height}: {:?}", imp.warnings);
-        crate::validation::check_kept(part).unwrap_or_else(|e| panic!("{height}: the part's own check: {e}"));
+        crate::check_kept_decided(part, None, &[part]).unwrap_or_else(|e| panic!("{height}: the part's own check: {e}"));
         let joined = boolean(part, &post, BoolOp::Union).and_then(|made| {
             let made = made.expect("two solids that overlap");
-            crate::validation::check_kept(&made).map(|()| made)
+            crate::check_kept_decided(&made, None, &[part, &post]).map(|_| made)
         });
         // 0.02 off is past what the check of main's kernel takes of an edge: joined right, or refused.
         if joined.is_err() && !sure {
@@ -8795,6 +8799,8 @@ fn a_face_no_shell_lists_is_a_one_face_sheet() {
 /// shorter than the 0.1 mm its file states. A 10 mm cube whose top steps up by 0.002 mm along
 /// y = 5: 1000.1 mm³. It came in as an open surface without the riser and the two walls beside it.
 /// A step of 5e-13 mm, shorter than any edge the kernel keeps, is none: the cube, its top in two.
+///
+/// On scx 0.11.0 the 0.002 mm step's faces are left out (scx #4849): see KNOWN_FAILING_TESTS.
 #[test]
 fn a_faceted_solid_in_short_names_with_a_step_under_its_tolerance_is_closed() {
     for (step, faces, edges, vertices, volume) in [(0.002, 8, 18, 12, 1000.1), (5e-13, 7, 15, 10, 1000.0)] {
@@ -8806,6 +8812,79 @@ fn a_faceted_solid_in_short_names_with_a_step_under_its_tolerance_is_closed() {
         let measured = measure(&b.body).unwrap().volume;
         assert!((measured - volume).abs() < 1e-6, "step {step}: {measured}");
     }
+}
+
+/// The same cube with its sides written as EDGE_CURVEs on lines, in a file stating 0.1 mm too: the
+/// 0.002 mm step keeps its three faces, 1000.1 mm³ in all. It tells the reader's limit for the sides of
+/// a POLY_LOOP (scx #4849) from the one for an EDGE_CURVE.
+#[test]
+fn a_step_under_the_files_accuracy_keeps_its_faces_where_its_edges_are_written_out() {
+    let imp = step_import(&stepped_cube_with_edges(0.002)).unwrap();
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    let b = &imp.bodies[0];
+    assert!(b.closed && b.refused.is_none(), "{:?}", imp.warnings);
+    assert_eq!((b.body.face_count(), b.body.edge_count(), b.body.vertex_count()), (8, 18, 12), "{:?}", imp.warnings);
+    let measured = measure(&b.body).unwrap().volume;
+    assert!((measured - 1000.1).abs() < 1e-6, "{measured}");
+}
+
+/// The cube of [`stepped_cube_in_short_names`] as an ADVANCED_BREP: each side one EDGE_CURVE, which its
+/// two faces share.
+fn stepped_cube_with_edges(step: f64) -> String {
+    let h = 10.0 + step;
+    let points = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [0.0, 0.0, 10.0],
+        [10.0, 0.0, 10.0],
+        [10.0, 5.0, 10.0],
+        [0.0, 5.0, 10.0],
+        [0.0, 5.0, h],
+        [10.0, 5.0, h],
+        [10.0, 10.0, h],
+        [0.0, 10.0, h],
+    ];
+    // Each face's corners counter-clockwise seen from outside, its outward normal and a direction in it.
+    let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let faces: [(&[usize], [f64; 3], [f64; 3]); 8] = [
+        (&[0, 3, 2, 1], [0.0, 0.0, -1.0], x),
+        (&[4, 5, 6, 7], [0.0, 0.0, 1.0], x),
+        (&[7, 6, 9, 8], [0.0, -1.0, 0.0], x),
+        (&[8, 9, 10, 11], [0.0, 0.0, 1.0], x),
+        (&[0, 1, 5, 4], [0.0, -1.0, 0.0], x),
+        (&[2, 3, 11, 10], [0.0, 1.0, 0.0], x),
+        (&[1, 2, 10, 9, 6, 5], [1.0, 0.0, 0.0], y),
+        (&[0, 4, 7, 8, 11, 3], [-1.0, 0.0, 0.0], y),
+    ];
+    let mut w = Entities::default();
+    let vertices: Vec<usize> = points.iter().map(|&p| w.vertex(p)).collect();
+    let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut made = Vec::new();
+    for (corners, normal, along) in faces {
+        let uses: Vec<(usize, bool)> = (0..corners.len())
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+                if let Some(&e) = edges.get(&(b, a)) {
+                    return (e, false);
+                }
+                let d = [0, 1, 2].map(|k| points[b][k] - points[a][k]);
+                let long = d.iter().map(|x| x.abs()).fold(0.0, f64::max);
+                let o = w.add(format!("CARTESIAN_POINT('',({:?},{:?},{:?}))", points[a][0], points[a][1], points[a][2]));
+                let d = w.add(format!("DIRECTION('',({:?},{:?},{:?}))", d[0] / long, d[1] / long, d[2] / long));
+                let v = w.add(format!("VECTOR('',#{d},1.)"));
+                let line = w.add(format!("LINE('',#{o},#{v})"));
+                let e = w.add(format!("EDGE_CURVE('',#{},#{},#{line},.T.)", vertices[a], vertices[b]));
+                edges.insert((a, b), e);
+                (e, true)
+            })
+            .collect();
+        let at = w.axis(points[corners[0]], normal, along);
+        let plane = w.add(format!("PLANE('',#{at})"));
+        made.push(w.face(&uses, plane));
+    }
+    w.solid(&made).replace("LENGTH_MEASURE(1.E-3)", "LENGTH_MEASURE(0.1)")
 }
 
 /// A FACETED_BREP in the Part 21 short names, in a file stating 0.1 mm: a 10 mm cube whose top
@@ -8892,6 +8971,24 @@ fn a_refused_solid_comes_in_as_a_surface_body_of_the_faces_that_read() {
     let back = crate::stitch(&[&can.body, &lid], 0.0).unwrap();
     assert!(!back.is_surface(), "closed");
     assert!(rel(measure(&back).unwrap().volume, 250.0 * pi) < 1e-6, "{}", measure(&back).unwrap().volume);
+}
+
+/// Behaviour decision 317: a new import takes the bodies by their places in the file, and one of a
+/// design saved before asks for the order of scx 0.8.0. Both give the same whole can and the same
+/// surfaces of the can whose lid lies off its rim, face for face.
+#[test]
+fn a_new_import_and_a_saved_one_read_the_same_bodies_by_their_own_numbers() {
+    let saved = StepReadAs { file_numbers: false, ..StepReadAs::NEW };
+    assert_eq!(Reading::options(false, true).numbering, scx_step::Numbering::File);
+    assert_eq!(Reading::options(false, false).numbering, scx_step::Numbering::V0_8);
+    for (lid, faces, origin) in [(10.0, 3, vec![15, 20, 45]), (11.5, 2, vec![15, 20])] {
+        for read_as in [StepReadAs::NEW, saved] {
+            let imp = step_import_selection_shared_mode(&can_with_its_lid_at(lid), None, read_as).unwrap();
+            assert_eq!(imp.bodies.len(), 1, "{lid} {read_as:?}: {:?}", imp.warnings);
+            let can = &imp.bodies[0];
+            assert_eq!((can.body.face_count(), can.face_origin.clone()), (faces, origin.clone()), "{lid} {read_as:?}");
+        }
+    }
 }
 
 /// The can of [`can_with_its_lid_at`] with a cavity, a 1 mm ball at its middle, written as a
@@ -14777,7 +14874,6 @@ fn a_part_with_a_narrow_side_off_its_top_comes_in_healed() {
 // heals is its own, so each answer is right here that leaves the block as it was.
 #[test]
 fn a_heal_beside_a_narrow_side_held_loosely_keeps_the_block() {
-    use solidcraft_kernel_api::HeldBody as _;
     let (bodies, _) = healed_import(&block_with_narrow_sides(&[(1, 3e-3, 1e-2), (3, 3e-3, 0.0)], false, None, 1e-3));
     for held in [1e-3, 1e-2] {
         let mut n = bodies[0].body.held_body().unwrap().to_neutral().unwrap().unwrap();
@@ -15229,7 +15325,7 @@ fn a_block_with_edges_bowed_off_its_faces_is_cut_joined_and_intersected() {
         let v = measure(&made).unwrap().volume;
         assert!((v - volume).abs() < within, "{what}: {v} against {volume}");
         assert!(widest_edge(&made) <= 2.0 * read, "{what}: {} against {read}", widest_edge(&made));
-        assert_kept(what, &made);
+        assert_kept(what, &made, &[part, &block]);
     }
 }
 
@@ -15238,10 +15334,10 @@ fn widest_edge(body: &Body) -> f64 {
     (0..body.edge_count()).map(|e| body.edge_tolerance(e).unwrap()).fold(0.0, f64::max)
 }
 
-/// The full check of `made` accepts it, as the app asks after a Boolean (a kernel test runs without
-/// that step).
-fn assert_kept(what: &str, made: &Body) {
-    crate::validation::check_kept(made).unwrap_or_else(|e| panic!("{what}: {e}"));
+/// The check of `made`, built from `inputs`, accepts it, as the app asks after a Boolean (a kernel test
+/// runs without that step).
+fn assert_kept(what: &str, made: &Body, inputs: &[&Body]) {
+    crate::check_kept_decided(made, None, inputs).unwrap_or_else(|e| panic!("{what}: {e}"));
 }
 
 /// `issue_38224.step` with the block `sides` instead, in a file of 0.00002 mm accuracy, its edges
@@ -15303,7 +15399,7 @@ fn a_cut_whose_bowed_edges_the_result_allows_is_made_as_before() {
     let part = &imp.bodies[0].body;
     let rod = cylinder(Vec3::new(3.4206, 27.0605, -2.3721), Vec3::Z, 11.2688, 69.1667).unwrap();
     let made = boolean(&rod, part, BoolOp::Cut).unwrap().unwrap();
-    assert_kept("rod - block", &made);
+    assert_kept("rod - block", &made, &[&rod, part]);
     let v = measure(&made).unwrap().volume;
     assert!((v - 21236.306566).abs() < 28.0, "{v}");
     let widest = widest_edge(&made);

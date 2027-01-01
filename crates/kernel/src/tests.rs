@@ -7883,10 +7883,15 @@ fn boxes_whose_edges_cross_by_a_hair_combine_in_every_turn() {
     }
 }
 
-/// The two upright edges of an end 15 wide, asked 10, take 7.5, the full round. A cancel is the
-/// search's error. A post's four edges 6 apart, asked 3.5, take 3 while a corner of the block it
-/// stands on keeps 3.5. (Main also counts the rounds a kernel other than solidcore makes for the
+/// The two edges of a slot's floor 6 wide ([`slotted_block`]), asked 3.5, take 3, the full round. A
+/// cancel is the search's error. With an upright corner of the block, far from the slot, picked too,
+/// the floor takes 3 and the corner keeps 3.5. (Main also counts the rounds a kernel other than solidcore makes for the
 /// search, `fillet_max_each_by`; every round here is scx's.)
+///
+/// Test change (behaviour decision 39, rule B): main asks for 7.5 on the two uprights of an end 15
+/// wide and for 3 on a post's four uprights 6 apart. Larger rounds build there, as a pointed arch
+/// ([`fillet_consuming_a_side_face_makes_a_full_round`]), so nothing is reduced. The slot's floor
+/// still limits its two edges.
 #[test]
 fn a_reduced_fillet_keeps_to_what_fits_each_group_and_to_its_cancel() {
     struct Cancelled;
@@ -7896,19 +7901,17 @@ fn a_reduced_fillet_keeps_to_what_fits_each_group_and_to_its_cancel() {
         }
         fn progress(&self, _: &'static str, _: usize, _: usize) {}
     }
-    let end = box_solid(Vec3::ZERO, Vec3::new(80.0, 15.0, 20.0)).unwrap();
-    let uprights = [Vec3::new(80.0, 0.0, 10.0), Vec3::new(80.0, 15.0, 10.0)];
-    let search = || fillet_max_each(&end, &uprights, 10.0, FilletTurn::Mitre, None);
-    assert_eq!(search().unwrap().map(|(radii, _)| radii), Some(vec![7.5; 2]));
+    let (slot, floor) = slotted_block();
+    let search = || fillet_max_each(&slot, &floor, 3.5, FilletTurn::Mitre, None);
+    assert_eq!(search().unwrap().map(|(radii, _)| radii), Some(vec![3.0; 2]));
     let stopped = crate::watch::watching(std::sync::Arc::new(Cancelled), search);
     assert!(matches!(&stopped, Err(e) if e.to_string().contains("cancelled")), "a cancelled search ends in its stop");
 
-    let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0)).unwrap();
-    let post = box_solid(Vec3::new(2.0, 2.0, 20.0), Vec3::new(16.0, 8.0, 30.0)).unwrap();
-    let body = boolean(&block, &post, BoolOp::Union).unwrap().unwrap();
-    let edges = [[2.0, 2.0, 25.0], [16.0, 2.0, 25.0], [2.0, 8.0, 25.0], [16.0, 8.0, 25.0], [40.0, 0.0, 10.0]].map(Vec3::from);
-    let (used, _) = fillet_max_each(&body, &edges, 3.5, FilletTurn::Mitre, None).unwrap().unwrap();
-    assert_eq!(used, vec![3.0, 3.0, 3.0, 3.0, 3.5]);
+    let edges = [floor[0], floor[1], Vec3::new(0.0, 0.0, 5.0)];
+    let (used, body) = fillet_max_each(&slot, &edges, 3.5, FilletTurn::Mitre, None).unwrap().unwrap();
+    assert_eq!(used, vec![3.0, 3.0, 3.5]);
+    let want = SLOT_FULL_ROUND - (1.0 - PI / 4.0) * 3.5 * 3.5 * 10.0;
+    assert!(rel(measure(&body).unwrap().volume, want) < 1e-9, "{} vs {want}", measure(&body).unwrap().volume);
 }
 
 /// #38842: triangular blocks grown by a hair with rounded edges, as Combine grows a cut's tool

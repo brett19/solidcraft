@@ -1683,6 +1683,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         main_shapes_only,
         construction_left_out,
         complex_unit_factors,
+        file_numbers,
         pattern_names_in_order,
         pattern_names_by_place,
         copy_places,
@@ -1741,6 +1742,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
         && *complex_unit_factors == b.complex_unit_factors
+        && *file_numbers == b.file_numbers
         && *pattern_names_in_order == b.pattern_names_in_order
         && *pattern_names_by_place == b.pattern_names_by_place
         && *copy_places == b.copy_places

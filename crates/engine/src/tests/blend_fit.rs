@@ -6160,7 +6160,7 @@ fn a_proud_bar_on_a_plate_distance_angle_chamfer_refusal_names_a_distance_that_b
     for distance in [3.9, named] {
         run(&mut s, "solid.chamfer", params(distance));
         assert!(volume(&mut s) > before);
-        assert!(s.model.state().body("A").unwrap().body.is_manifold_solid());
+        assert!(s.model.state().body("A").unwrap().body.view().unwrap().is_manifold_solid());
         run(&mut s, "edit.undo", json!({}));
     }
 }
@@ -6217,7 +6217,7 @@ fn check_chamfer_cut_fit(s: &mut Session, params: impl Fn(f64) -> serde_json::Va
         let reply = run(s, "solid.chamfer", params(distance));
         assert!(reply["warning"].is_null(), "{reply}");
         assert_eq!(chamfer_error(s), None);
-        assert!(s.model.state().body("A").unwrap().body.is_manifold_solid());
+        assert!(s.model.state().body("A").unwrap().body.view().unwrap().is_manifold_solid());
         assert!(volume(s) < before);
         run(s, "edit.undo", json!({}));
     }

@@ -7807,6 +7807,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         main_shapes_only,
         construction_left_out,
         complex_unit_factors,
+        file_numbers,
         copy_places,
         kind,
     } = a;
@@ -7868,6 +7869,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
         && *complex_unit_factors == b.complex_unit_factors
+        && *file_numbers == b.file_numbers
         && *copy_places == b.copy_places
         && file == file_b
         && components == components_b
@@ -9120,6 +9122,42 @@ fn undecided_note(undecided: Vec<String>) -> Option<kernel::FeatureNote> {
     (!undecided.is_empty()).then_some(kernel::FeatureNote::CheckUndecided { bodies: undecided })
 }
 
+/// Whether feature `f` only places, copies, drops or reads in bodies, whose shapes were checked where
+/// they were made, or by the import itself.
+fn only_places(f: &Feature) -> bool {
+    matches!(
+        f.kind,
+        FeatureKind::Move { .. }
+            | FeatureKind::Align { .. }
+            | FeatureKind::CapturePosition { .. }
+            | FeatureKind::BodyTransfer { .. }
+            | FeatureKind::Pattern { .. }
+            | FeatureKind::Mirror { .. }
+            | FeatureKind::Remove { .. }
+            | FeatureKind::Import { .. }
+            | FeatureKind::MeshImport { .. }
+    )
+}
+
+/// The note on the bodies of feature `f` whose edges are held more widely than the check allows a
+/// result of the kernel's own (behaviour decision 321), where the feature gave them such edges or
+/// made them wider: an imported part says so of its own. `None` where there are none.
+fn edges_wide_note(before: &ModelState, after: &ModelState, f: &Feature) -> Option<kernel::FeatureNote> {
+    if only_places(f) {
+        return None;
+    }
+    let (mut bodies, mut gap) = (Vec::new(), 0.0_f64);
+    for b in &after.bodies {
+        let Some(wide) = kernel::edges_wide(&b.body) else { continue };
+        let had = before.body(&b.name).and_then(|was| kernel::edges_wide(&was.body)).unwrap_or(0.0);
+        if wide > had * (1.0 + 1e-9) {
+            bodies.push(b.name.clone());
+            gap = gap.max(wide);
+        }
+    }
+    (!bodies.is_empty()).then_some(kernel::FeatureNote::EdgesWide { bodies, gap })
+}
+
 /// Adds `found`, what a feature's check has to say of its bodies, to the feature's warning in
 /// plain English and to its typed notes.
 fn say_found(found: Vec<kernel::FeatureNote>, warning: &mut Option<String>, typed: &mut Option<Arc<Vec<kernel::FeatureNote>>>) {
@@ -9163,18 +9201,7 @@ fn input_corners(before: &ModelState, f: &Feature) -> kernel::InputCorners {
 ///
 /// The work was stopped.
 fn faults_found(before: &ModelState, after: &ModelState, f: &Feature) -> kernel::Result<Vec<kernel::FeatureNote>> {
-    if matches!(
-        f.kind,
-        FeatureKind::Move { .. }
-            | FeatureKind::Align { .. }
-            | FeatureKind::CapturePosition { .. }
-            | FeatureKind::BodyTransfer { .. }
-            | FeatureKind::Pattern { .. }
-            | FeatureKind::Mirror { .. }
-            | FeatureKind::Remove { .. }
-            | FeatureKind::Import { .. }
-            | FeatureKind::MeshImport { .. }
-    ) {
+    if only_places(f) {
         return Ok(Vec::new());
     }
     let prior = ShapeIndex::new(&before.bodies);
@@ -16176,6 +16203,7 @@ impl Model {
                                             }
                                         })?;
                                         made = true;
+                                        say_found(edges_wide_note(&state, &next, f).into_iter().collect(), &mut warning, &mut typed_notes);
                                         // The checks the feature's steps left to its end: the bodies it keeps.
                                         if !deferred {
                                             // None did: a fault found is said, and the body kept

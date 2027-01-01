@@ -6,7 +6,7 @@
 #
 # An attribute the schema derives counts, and is written `*`. The numbers were counted in the four
 # published schemas of AP242 (Editions 1 to 4), which agree on every record here; no text of the
-# standard is here. xtask/step-records.txt says which edition has which record.
+# standard is here. step_record_editions.txt says which edition has which record.
 #
 # `a_step_export_writes_only_records_its_edition_has_with_all_their_attributes` (file.rs) fails on a
 # record the export writes that has no line here, and on a line whose record its samples no longer write.

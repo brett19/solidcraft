@@ -62,6 +62,7 @@ type Along = fn(
 
 /// `sections` lofted along `centerline` by `along`.
 fn lofted(sections: &[(Plane, Loop2)], centerline: &[PathSeg], homogeneous_spacing: bool, along: Along) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     if centerline.is_empty() || centerline.len() > 1000 {
         return Err(KernelError::Invalid("a loft's centerline needs 1…1000 curves".into()));
     }

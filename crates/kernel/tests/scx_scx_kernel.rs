@@ -521,7 +521,8 @@ fn crossed_as(what: &str, solid: &Body, scale: f64, change: fn(u32, solidcraft_k
         taken.faces.iter().map(|&(id, f)| (id, body.face_index(f).unwrap())).collect(),
         taken.edges.iter().map(|&(id, e)| (id, body.edge_index(e).unwrap())).collect(),
     );
-    for (kind, pairs, was, is) in [("faces", &faces, solid.face_count(), body.face_count()), ("edges", &edges, solid.edge_count(), body.edge_count())] {
+    for (kind, pairs, was, is) in [("faces", &faces, solid.face_count(), body.face_count()), ("edges", &edges, solid.edge_count(), body.edge_count())]
+    {
         let (mut from, mut to): (Vec<u64>, Vec<usize>) = pairs.iter().copied().unzip();
         from.sort_unstable();
         to.sort_unstable();
@@ -532,9 +533,10 @@ fn crossed_as(what: &str, solid: &Body, scale: f64, change: fn(u32, solidcraft_k
         let (was, is) = (solid.face_area(from as usize).unwrap().unwrap() * scale * scale, body.face_area(to).unwrap().unwrap());
         near(&format!("{what}: face {from}'s area"), is, was, 1.0 + was);
     }
+    // (an edge with no tolerance of its own reads as held to its body's, which is no part of the size)
     for (from, to) in edges {
         let (was, is) = (solid.edge_tolerance(from as usize).unwrap(), body.edge_tolerance(to).unwrap());
-        assert!(is >= was * scale * (1.0 - 1e-12), "{what}: edge {from} held to {was} came back held to {is}");
+        assert!(was <= solid.tolerance() || is >= was * scale * (1.0 - 1e-12), "{what}: edge {from} held to {was} came back held to {is}");
     }
     body
 }
@@ -703,8 +705,12 @@ fn rounds_cross_where_their_balls_put_them() {
         let s = -half / square;
         (rest - half * half / square) / (2.0 * (1.0 + k * s))
     };
-    let inward = 1.5 * (1.0 - middle);
-    lies_on("a varying round", &back, v(10.0 - inward, 5.0, 4.0 - inward), off_balls);
+    // The ball at s = 5 touches the envelope where its normal n, alike along x and z, meets the
+    // centre's way c' = (-k, 1, -k) at n·c' = -k.
+    let k: f64 = 0.1;
+    let square = 2.0 + 4.0 * k * k;
+    let m = (2.0 * k * k + (4.0 * k.powi(4) + square * (1.0 - k * k)).sqrt()) / square;
+    lies_on("a varying round", &back, v(8.5, 5.0, 2.5) + v(m, k * (2.0 * m - 1.0), m) * 1.5, off_balls);
     // At a square corner each section of a smooth round takes the area the ball's circle would.
     let smooth = fillet_g2(&slab(), &[v(10.0, 5.0, 4.0)], 1.0).unwrap();
     crossed("a G2 round", &smooth, Some(400.0 - 10.0 * (1.0 - PI / 4.0)), None);
@@ -983,7 +989,8 @@ fn an_edge_that_winds_many_times_round_its_face_is_read_in_one_piece() {
         let (low, high) = (helix(8, 0.0), helix(8, 0.5));
         let run = [0.0, *low.knots.last().unwrap()];
         let corners = [[5.0, 0.0, 0.0], [5.0, 0.0, 12.0], [5.0, 0.0, 12.5], [5.0, 0.0, 0.5]];
-        m.surfaces[0].carrier = SurfaceCarrier::Cylinder { frame: Frame { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }, radius: 5.0 };
+        m.surfaces[0].carrier =
+            SurfaceCarrier::Cylinder { frame: Frame { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }, radius: 5.0 };
         m.faces[0].sense = Sense::Forward;
         let Boundary::Ring(ring) = m.loops[0].boundary.clone() else { panic!("four edges") };
         assert_eq!((m.faces.len(), ring.len(), m.edges.len()), (1, 4, 4));
@@ -1051,9 +1058,8 @@ fn a_face_left_out_within_the_tolerance_is_named_as_not_kept() {
     let count = n.faces.len();
     if let Ok(read) = handover::from_neutral(&n) {
         let back = handover::handed_over(read);
-        let named = |id: u64| {
-            back.faces.iter().any(|(from, _)| *from == id) || back.not_kept.iter().any(|n| n.item == solidcraft_kernel_api::Item::Face(id))
-        };
+        let named =
+            |id: u64| back.faces.iter().any(|(from, _)| *from == id) || back.not_kept.iter().any(|n| n.item == solidcraft_kernel_api::Item::Face(id));
         let lost: Vec<u64> = (0..count as u64).filter(|&id| !named(id)).collect();
         assert!(lost.is_empty(), "faces left out without a word: {lost:?}");
     }
@@ -1217,7 +1223,8 @@ fn a_held_body_whose_kernel_gives_no_triangles_is_meshed_from_its_model() {
     let (body, _) = given(&block().0, |_, n| Ok(n));
     let mesh = body.mesh(&fine).unwrap();
     assert_eq!((mesh.triangles.len(), mesh.edges.len(), body.unmeshed_faces()), (12, 12, 0));
-    assert!((mesh.measure().volume - 6000.0).abs() < 1e-9, "{}", mesh.measure().volume);
+    let volume = solidcraft_geom::MeshGeom::measure(&mesh).volume;
+    assert!((volume - 6000.0).abs() < 1e-9, "{volume}");
     let (nothing, _) = given(&block().0, |_, _| Err(solidcraft_kernel_api::BackendError::Failed("no model".into())));
     let refused = nothing.mesh(&fine).map(|m| m.triangles.len());
     assert!(refused.as_ref().is_err_and(|e| e.to_string().contains("no model")), "{refused:?}");

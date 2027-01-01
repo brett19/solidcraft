@@ -3910,6 +3910,8 @@ impl Body {
         }
         let id = self.face_id(face)?;
         let f = self.scx()?.face(id).ok_or_else(|| KernelError::Invalid("a point inside a face: no such face".into()))?;
+        // scx's own look takes no stop, so it is asked here.
+        crate::scx::call_stop().check().map_err(|_| KernelError::Stopped("a point inside a face: cancelled".into()))?;
         f.inner_point().map(sp).ok_or_else(|| KernelError::Failed("a point inside a face: scx places no point inside it".into()))
     }
 

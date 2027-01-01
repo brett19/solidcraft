@@ -1439,6 +1439,7 @@ pub use validation::Recorded;
 pub use validation::Validation;
 pub use validation::check_kept;
 pub use validation::check_kept_decided;
+pub use validation::edges_wide;
 pub use validation::check_kept_since;
 pub use validation::detach_kept;
 pub use validation::detach_kept_since;

@@ -617,6 +617,12 @@ fn scx_runs() -> bool {
     super::held_kernel::active_backend().0 == crate::scx::NAME
 }
 
+/// What only scx is asked to make (`op` names it): refused in work on another kernel, where scx does
+/// not make it in that kernel's place.
+pub(crate) fn scx_makes(op: OpKind) -> Result<()> {
+    if scx_runs() { Ok(()) } else { super::held_kernel::run(op.name(), |_| None) }
+}
+
 /// The body hollowed to `thickness`, open at the faces nearest `open`.
 pub fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     if held_by_scx(b) {
@@ -888,12 +894,14 @@ pub fn loft_regions(sections: &[(Plane, Region2)]) -> Result<Body> {
 /// [`loft_regions`] where the pieces of one drawn curve are one curve for the loft (#17014),
 /// `joins` as [`crate::build::LoftJoins`] says (scx's `Section::with_joins`).
 pub fn loft_regions_joined(sections: &[(Plane, Region2)], joins: &[bool]) -> Result<Body> {
+    scx_makes(OpKind::Loft)?;
     crate::build::loft_regions_joined(sections, joins)
 }
 
 /// [`loft_with_rails`] where the pieces of one drawn curve are one curve for the loft (#17014), as
 /// [`loft_regions_joined`].
 pub fn loft_with_rails_joined(sections: &[(Plane, Loop2)], joins: &[bool], rails: &[Vec<Vec3>], fit: RailFit) -> Result<Body> {
+    scx_makes(OpKind::Loft)?;
     crate::build::loft_with_rails_joined(sections, joins, rails, fit)
 }
 
@@ -901,6 +909,7 @@ pub fn loft_with_rails_joined(sections: &[(Plane, Loop2)], joins: &[bool], rails
 /// on sections with holes) and how it leaves its first section and arrives at its last. A plain
 /// [`crate::LoftShape`] is [`loft_regions_joined`].
 pub fn loft_regions_shaped(sections: &[(Plane, Region2)], joins: &[bool], shape: &crate::LoftShape) -> Result<Body> {
+    scx_makes(OpKind::Loft)?;
     crate::build::loft_regions_shaped(sections, joins, shape)
 }
 
@@ -914,6 +923,7 @@ pub fn loft_with_rails_shaped(
     fit: RailFit,
     shape: &crate::LoftShape,
 ) -> Result<Body> {
+    scx_makes(OpKind::Loft)?;
     crate::build::loft_with_rails_shaped(sections, joins, rails, fit, shape)
 }
 

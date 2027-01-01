@@ -218,7 +218,7 @@ fn rim(body: &ModelBody, face: usize, at: Vec3, normal: Vec3, opened: &[usize]) 
     let query = solidcraft_kernel::query::Query::of(&body.body);
     let sag = (body.body.size() * 1e-3).max(1e-4);
     let mut nearest: Option<(f64, Stand)> = None;
-    for round in query.face_loops(face)? {
+    for round in body.body.topology().face_loops(face)? {
         let TopoLoop::Edges(edges) = round else { continue };
         for (edge, _) in edges {
             let edge = edge as usize;

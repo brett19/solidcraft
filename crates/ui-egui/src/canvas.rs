@@ -17,7 +17,7 @@ use solidcraft_engine::doc::{ObjectEnd, PatternDistance};
 use solidcraft_engine::geom::Mesh;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_math::det::DetMath;
-use solidcraft_values::{Vec2, Vec3};
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind, Shown};

@@ -7,7 +7,10 @@
 //! whether what the user drew had that. Where it had, the body is what was asked and there is nothing to
 //! warn of. Where the input has none of it, or nothing tells, the kernel made it and the finding
 //! stands. Two whole sheets that lie on each other in one body (`VerticesWithinCoincidence` between two
-//! shells of a body without material) are what was asked too. Every other finding always stands.
+//! shells of a body without material) are what was asked too. An edge or corner wider than the check
+//! allows a result (`WideEdge`, `WideVertex`) is the input's where an input brought one as wide: an
+//! operation widens it to twice that at most, where it meets the other body's. Every other finding
+//! always stands.
 
 use scx_brep::{Brep, EdgeShape, FaceSide, ShellId, VertexId};
 use scx_check::Finding;
@@ -28,6 +31,10 @@ const SAME: f64 = 1e-4;
 /// How near (mm) two curves' ends are to meet.
 const MEET: f64 = 1e-6;
 
+/// How many times as wide as the input's widest an edge or corner of a result may be and still be the
+/// input's: where two edges meet, the distances add (main's rule too, #38224).
+const WIDER: f64 = 2.0;
+
 /// The turn (degrees) from which scx calls a joint a kink.
 const TURN: f64 = 1.0;
 
@@ -42,6 +49,9 @@ pub struct InputCorners {
     pub ends: Vec<(Vec3, Vec3)>,
     /// The corners of the input bodies' faces at which a face has no normal.
     pub flat: Vec<Vec3>,
+    /// The widest accuracy (mm) an edge or a corner of the input bodies is held to: an imported part's
+    /// whose edges lie off its faces is wide.
+    pub wide: f64,
     /// The direction the feature carries its curves along, as an extrusion does.
     pub along: Option<Vec3>,
 }
@@ -58,14 +68,15 @@ impl InputCorners {
         }
     }
 
-    /// Those of `bodies`, what the feature was built from: the corners inside their edges and the
-    /// flat corners of their faces.
+    /// Those of `bodies`, what the feature was built from: the corners inside their edges, the flat
+    /// corners of their faces, and how widely their edges and corners are held.
     #[must_use]
     pub fn of_bodies<'a>(bodies: impl IntoIterator<Item = &'a crate::Body>) -> Self {
         let mut all = Self::default();
         for body in bodies {
             all.at.extend(edge_corners(body));
             all.flat.extend(body_flat_corners(body));
+            all.wide = all.wide.max(widest(body));
         }
         all
     }
@@ -77,6 +88,7 @@ impl InputCorners {
         self.tight.extend(other.tight);
         self.ends.extend(other.ends);
         self.flat.extend(other.flat);
+        self.wide = self.wide.max(other.wide);
         self.along = self.along.or(other.along);
         self
     }
@@ -111,6 +123,14 @@ fn scx_of(body: &crate::Body) -> Option<&ScxBody> {
 /// The corners of `body`'s faces at which the face has no normal; none for a mesh body.
 fn body_flat_corners(body: &crate::Body) -> Vec<Vec3> {
     scx_of(body).map_or_else(Vec::new, |b| b.body.faces().flat_map(|f| flat_corners(f.surface())).map(xyz).collect())
+}
+
+/// The widest accuracy (mm) an edge or a corner of `body` is held to; 0 for a mesh body.
+pub(crate) fn widest(body: &crate::Body) -> f64 {
+    scx_of(body).map_or(0.0, |b| {
+        let (edges, vertices) = (b.body.edges().filter_map(|e| e.accuracy()), b.body.vertices().filter_map(|v| v.accuracy()));
+        edges.chain(vertices).map(|r| r.acc.length().mm()).fold(0.0, f64::max)
+    })
 }
 
 /// The points at which `curves`, each with the interval it runs over, turn a corner: inside one of
@@ -198,6 +218,8 @@ pub(crate) fn is_the_inputs(b: &ScxBody, f: &Finding, input: &InputCorners) -> b
             }
             _ => false,
         },
+        // Whether it runs into something within that width is another finding (`TubeNotClear`).
+        Finding::WideEdge { accuracy, .. } | Finding::WideVertex { accuracy, .. } => accuracy.mm() <= WIDER * input.wide,
         Finding::VerticesWithinCoincidence { a, b: other, .. } => two_sheets(&b.body, *a, *other),
         _ => false,
     }

@@ -106,7 +106,7 @@ fn describe(e: BridgeError, u: &[BoundaryCurve], v: &[BoundaryCurve]) -> KernelE
         )),
         // PF4615: the pin's `NotFitted` naming the curve's sharpest joint
         BridgeError::Corner { curve, at, turn } => invalid(format!(
-                "not supported yet: {} can't be fitted closely enough; its curves meet at {} turning by {:.1}°: a curve with a sharp corner, or one that turns very sharply, can't be part of a boundary surface",
+                "not supported yet: {} can't be fitted closely enough; its curves meet at {} turning by {:.1}°: a curve with a sharp corner, or one that turns very sharply, can't be part of a boundary surface. To make it a corner of the surface, give the curves on either side of it as separate curves",
                 label(curve),
                 crate::text::point_text(Vec3::new(at.x, at.y, at.z)),
                 turn.to_degrees()
@@ -392,6 +392,7 @@ pub fn boundary_surface(u: &[BoundaryCurve], v: &[BoundaryCurve]) -> Result<Body
 /// edge.
 pub fn boundary_join(target: &Body, made: &Body) -> Result<Body> {
     target.require_brep("join")?;
+    made.require_brep("join")?;
     let (t, m) = (target.scx_held()?, made.scx_held()?);
     let joined = crate::scx::with_cx(|cx| scx_surfacing::bridge::boundary_join(t.brep(), m.brep(), cx)).map_err(|e| describe(e, &[], &[]))?;
     Ok(Body::of_scx(ScxBody::hold(joined)))

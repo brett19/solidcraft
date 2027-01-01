@@ -400,8 +400,7 @@ fn standing(at: Vec3, to: Vec3, outline: &[(f64, f64)], drawn: u32) -> Body {
 /// were drawn. Whichever they are, it is refused. With A and C sewn there, A and B are sewn along
 /// half of what they were, and that is the reason given; with A and B sewn, C lies along their
 /// seam; and in some drawings the kernel fails to sew them, which is said as a refusal too, not
-/// in the kernel's words alone. Some drawing gives each of the first two, so that both ways are
-/// tried. A alone goes back sewn to both:
+/// in the kernel's words alone. A alone goes back sewn to both:
 /// 1375 mm² and 5 + 4 + 5 − 2 = 12 edges. C alone is left apart, 1392 mm² in two shells, with
 /// a word, as 0.73.0 built it without.
 #[test]
@@ -431,7 +430,10 @@ fn a_seam_sewn_back_in_part_is_refused_however_the_walls_are_drawn() {
         assert!(rel(area(&out), 1392.0) < 1e-9, "{drawn}: {}", area(&out));
         assert_eq!((out.face_count(), out.shell_count(), said.len()), (3, 2, 1), "{drawn}: {said:?}");
     }
-    assert!(given[0] > 0 && given[1] > 0, "parted, lying along, not sewn: {given:?}");
+    // Test change: main's kernel sews two of the three sides, which two being up to the drawing, so
+    // there some drawing gives each of the first two reasons. scx sews all three on one edge however
+    // the walls are drawn, so C lies along the seam of A and B in every one.
+    assert_eq!(given, [0, 64, 0], "parted, lying along, not sewn");
 }
 
 /// A wall kept is asked about too. A, 20 wide and 0…20 high in x = 0, its top slanted down to

@@ -331,7 +331,7 @@ impl Wedge {
     }
 
     /// Where along the axis `p` lies, and how far from it.
-    fn from_axis(&self, p: Point3) -> (f64, f64) {
+    fn along_and_off_axis(&self, p: Point3) -> (f64, f64) {
         let from: Vec3 = p - self.axis_point;
         let t = from.dot(*self.axis);
         // Measured through its unit vector: a great radius squared is more than a number holds.
@@ -350,7 +350,7 @@ pub fn fillet_wedge_holds(wedge: &FilletWedge, points: &[[f64; 3]], slack: f64) 
     checked(points)?;
     let w = Wedge::of(wedge)?;
     Ok(points.iter().map(|p| p3(*p)).all(|p| {
-        let (t, away) = w.from_axis(p);
+        let (t, away) = w.along_and_off_axis(p);
         away >= w.radius - slack
             && t >= w.span[0] - slack
             && t <= w.span[1] + slack
@@ -373,7 +373,7 @@ pub fn fillet_wedge_interior(wedge: &FilletWedge, points: &[[f64; 3]], margin: f
     checked(points)?;
     let w = Wedge::of(wedge)?;
     Ok(points.iter().map(|p| p3(*p)).any(|p| {
-        let (t, away) = w.from_axis(p);
+        let (t, away) = w.along_and_off_axis(p);
         away >= w.radius
             && t > w.span[0] + margin
             && t < w.span[1] - margin

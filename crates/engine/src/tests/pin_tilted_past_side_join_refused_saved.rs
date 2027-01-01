@@ -201,3 +201,24 @@ fn a_cut_by_a_block_with_bowed_edges_refused_by_0_69_0_builds_when_its_design_is
     let cut = volume(&mut s);
     assert!((cut - (whole - corner)).abs() < 329.0, "rebuilt: {cut} against {}", whole - corner);
 }
+
+/// Behaviour decision 321: the same box cut by the same block, inserted from its STEP file: the feature
+/// says how far its body's edges lie off their faces, 0.0363 as the file has them to twice that. A
+/// chamfer of the box's far corner afterwards builds and doesn't say it again.
+#[test]
+fn a_cut_by_an_imported_block_with_bowed_edges_says_how_far_they_lie_off() {
+    let mut s = Session::default();
+    let step = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/step-regressions/issue_38224.step");
+    run(&mut s, "file.insert_step", json!({"path": step}));
+    let part = s.model.state().bodies[0].name.clone();
+    let corner = json!([29.204, 19.425, 20.171]);
+    run(&mut s, "solid.box", json!({"corner": corner, "length": 35.603, "width": 39.547, "height": 38.625, "operation": "new", "body_name": "Box"}));
+    run(&mut s, "solid.combine", json!({"target": "Box", "tools": [part], "operation": "cut"}));
+    let said = s.model.results.last().unwrap().warning.clone().unwrap_or_default();
+    let gap: f64 = said.split("Edges of Box lie up to ").nth(1).and_then(|t| t.split(" mm").next()).and_then(|n| n.parse().ok()).expect(&said);
+    assert!((0.036..=0.0727).contains(&gap), "{said}");
+    let far = [29.204 + 35.603, 19.425 + 39.547, 20.171 + 38.625 / 2.0];
+    run(&mut s, "solid.chamfer", json!({"edges": [far], "distance": 1, "body": "Box"}));
+    let last = s.model.results.last().unwrap();
+    assert!(last.error.is_none() && !last.warning.as_deref().unwrap_or_default().contains("off their faces"), "{:?} {:?}", last.error, last.warning);
+}

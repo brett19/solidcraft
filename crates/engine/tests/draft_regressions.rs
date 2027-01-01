@@ -483,7 +483,7 @@ fn check_step_draft(s: &Session, name: &str, origin: [f64; 3], normal: [i32; 3],
     run(&mut t, "solid.draft", json!({"angle": "2 deg", "neutral": {"origin": origin, "normal": normal}, "faces": faces}));
     let state = t.model.state();
     let [part] = state.bodies.as_slice() else { panic!("{name} should give one body") };
-    assert!(part.body.is_manifold_solid(), "{name}");
+    assert!(part.body.view().unwrap().is_manifold_solid(), "{name}");
     let checks = solidcraft_kernel::validity(&part.body);
     assert!(checks.ok(), "{name} {checks:?}");
     let got = volume(&t);
@@ -572,7 +572,7 @@ fn draft_refuses_a_rib_whose_window_loop_crosses_itself() {
 fn check_touching_draft(s: &Session, want: f64) {
     let state = s.model.state();
     let [part] = state.bodies.as_slice() else { panic!("expected one drafted solid") };
-    assert!(part.body.is_manifold_solid());
+    assert!(part.body.view().unwrap().is_manifold_solid());
     let checks = solidcraft_kernel::validity(&part.body);
     assert!(checks.ok(), "{checks:?}");
     let got = volume(s);
