@@ -937,8 +937,11 @@ impl Measured {
     }
 
     /// The nearest point of the patch to `p` (its parameters kept in the patch's ranges, a
-    /// periodic one taken round to it), and `p`'s offset along the patch's side there.
-    fn near(&self, p: Vec3, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<Foot> {
+    /// periodic one taken round to it), and `p`'s offset along the patch's side there. At a cone's
+    /// tip, the nearest point to all that lies past it, the surface has no normal: with `at_tip`
+    /// the side there is the one of the ruling on `p`'s own side of the axis, without it there is
+    /// none, or what rounding leaves.
+    fn near(&self, p: Vec3, at_tip: bool, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<Foot> {
         let s = &self.swept.surface;
         let q = xp(p);
         let uv = s.invert(q, None, None, budget, stop).ok()?.into_foot().at;
@@ -958,7 +961,8 @@ impl Measured {
         };
         let at = Point2::new(fit(uv.x, self.swept.u, domain.u.period()), fit(uv.y, self.swept.v, domain.v.period()));
         let foot = s.point(at);
-        let n = s.normal(at, [Approach::Above; 2])?;
+        let beside_tip = if at_tip { beside_tip(s, foot, q, budget, stop) } else { None };
+        let n = s.normal(beside_tip.map_or(at, |u| Point2::new(fit(u.x, self.swept.u, domain.u.period()), u.y)), [Approach::Above; 2])?;
         let off = q - foot;
         let ends = |x: f64, d: &ParamDomain| match d {
             ParamDomain::Periodic { .. } => false,
@@ -970,6 +974,25 @@ impl Measured {
         let at_end = ends(at.x, &domain.u) || ends(at.y, &domain.v);
         Some(Foot { point: foot, distance: off.length(), side: off.dot(n.as_vec()) * self.sign, normal: n.as_vec(), at_end, at })
     }
+}
+
+/// Where `foot`, the point of `s` nearest `q`, is the tip of a cone: a place on the cone on `q`'s side
+/// of its axis, to read the normal at, which is one all along a ruling. `None` elsewhere, and on any
+/// other surface.
+fn beside_tip(s: &Surface, foot: Point3, q: Point3, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<Point2> {
+    // How near the tip (mm) a place has no normal to speak of.
+    const AT_TIP: f64 = 1e-9;
+    let Surface::Cone(c) = s else { return None };
+    let tip = c.pole().point;
+    if !foot.closer_than(AT_TIP, tip) {
+        return None;
+    }
+    // The way from the tip into the cone.
+    let z = *c.frame().z();
+    let inward = if c.slope_along_z() > 0.0 { z } else { -z };
+    let off = q - tip;
+    let level = tip + (off - z * off.dot(z)) + inward;
+    Some(s.invert(level, None, None, budget, stop).ok()?.into_foot().at)
 }
 
 /// The nearest point of a patch to a point ([`Measured::near`]).
@@ -1103,7 +1126,8 @@ impl ToolSide {
     }
 
     /// The side of `p`: its sign says which, zero on the tool (NaN where it can't be told): the
-    /// offset from the nearest patch along its side.
+    /// offset from the nearest patch along its side. A cone ends at its tip, as it cuts, so a point
+    /// past the tip is outside it.
     ///
     /// Past a corner of a curve the walls meeting there are equally near, and their offsets can
     /// have opposite signs: the largest one is right. All walls run along one sweep, so seen along
@@ -1121,7 +1145,7 @@ impl ToolSide {
         // A curve's wall is measured square to its sweep: on a wall leaning to the sweep, the point
         // kept in its ranges is on the right end line but not at the height nearest `p`.
         let far = |f: &Foot| self.sweep.map_or(f.distance, |s| distance_to_line([f.point.x, f.point.y, f.point.z], [s.x, s.y, s.z], [p.x, p.y, p.z]));
-        let near: Vec<(f64, f64)> = self.patches.iter().filter_map(|m| m.near(p, &mut budget, &stop)).map(|f| (far(&f), f.side)).collect();
+        let near: Vec<(f64, f64)> = self.patches.iter().filter_map(|m| m.near(p, true, &mut budget, &stop)).map(|f| (far(&f), f.side)).collect();
         let least = near.iter().fold(f64::INFINITY, |d, (far, _)| d.min(*far));
         // The joint's gap, and rounding.
         let tied = least + JOINT_GAP + least * 1e-12;
@@ -1131,13 +1155,14 @@ impl ToolSide {
     /// The side of `p` that names a piece of Split Face: the offset from the first of the patches
     /// nearest `p`, a corner's walls not weighed against each other as [`ToolSide::at`] does. A
     /// saved design finds a split's pieces again by these names, so they stay what they were made
-    /// with: past a sharp corner the name can be the other side's, but always the same one.
+    /// with: past a sharp corner the name can be the other side's, but always the same one. For the
+    /// same reason a piece judged at a point past a cone's tip gets no new name here.
     fn naming(&self, p: Vec3) -> f64 {
         let mut budget = crate::scx::budget();
         let stop = crate::scx::call_stop();
         self.patches
             .iter()
-            .filter_map(|m| m.near(p, &mut budget, &stop))
+            .filter_map(|m| m.near(p, false, &mut budget, &stop))
             .min_by(|a, b| a.distance.total_cmp(&b.distance))
             .map_or(f64::NAN, |f| f.side)
     }
@@ -1146,7 +1171,7 @@ impl ToolSide {
     fn holds(&self, p: Vec3, tol: f64) -> bool {
         let mut budget = crate::scx::budget();
         let stop = crate::scx::call_stop();
-        self.patches.iter().filter_map(|m| m.near(p, &mut budget, &stop)).any(|f| f.distance <= tol)
+        self.patches.iter().filter_map(|m| m.near(p, true, &mut budget, &stop)).any(|f| f.distance <= tol)
     }
 
     /// [`ToolSide::at`] for a tool of one whole surface, where it means a side of it: `None` past
@@ -1159,7 +1184,7 @@ impl ToolSide {
     /// [`ToolSide::beside`]'s nearest point.
     fn foot_beside(&self, p: Vec3) -> Option<Foot> {
         let [m] = self.patches.as_slice() else { return None };
-        let f = m.near(p, &mut crate::scx::budget(), &crate::scx::call_stop())?;
+        let f = m.near(p, true, &mut crate::scx::budget(), &crate::scx::call_stop())?;
         let along = (f.distance * f.distance - f.side * f.side).max(0.0).sqrt();
         (f.side.is_finite() && !(f.at_end && along > 1e-3 * f.distance + 1e-9)).then_some(f)
     }
