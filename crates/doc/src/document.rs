@@ -2576,6 +2576,11 @@ pub enum FeatureKind {
         /// their stored face names resolve.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         whole_curves: bool,
+        /// A closed path is begun where it crosses the profile's plane nearest the profile, and
+        /// leaves that plane, whichever curve it is listed from. A sweep saved before keeps its
+        /// shape (`format/pending/sweep-starts-at-crossing.rs`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        starts_at_crossing: bool,
     },
     /// Hollow a body leaving walls of `thickness`, removing the faces at the given points.
     Shell {

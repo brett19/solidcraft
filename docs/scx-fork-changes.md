@@ -421,6 +421,7 @@ These need no new decision, but the connecting code has to keep them.
 - `pole-edge-numbers` (topic 180)
 - `ruled-surface-side` (topic 181)
 - `split-face-attachment` (topic 182)
+- `sweep-starts-at-crossing` (behaviour decision 316)
 - `tied-profile-order` (topic 183)
 - `tied-profiles-largest-first` (topic 183)
 - `torus-side-face-name` (topic 184)

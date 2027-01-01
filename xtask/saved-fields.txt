@@ -2866,6 +2866,7 @@ FeatureKind.Sweep.rail_fit before
 FeatureKind.Sweep.rails before
 FeatureKind.Sweep.scale before
 FeatureKind.Sweep.sketch before
+FeatureKind.Sweep.starts_at_crossing sweep-starts-at-crossing
 FeatureKind.Sweep.target_features before
 FeatureKind.Sweep.targets before
 FeatureKind.Sweep.twist before

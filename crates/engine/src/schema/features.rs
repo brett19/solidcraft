@@ -895,6 +895,12 @@ pub struct SweepParams {
     /// saved before it keep.
     #[serde(default)]
     pub whole_curves: Option<bool>,
+    /// Default true: a closed path is begun where it crosses the profile's plane nearest the
+    /// profile and leaves that plane, whichever curve it is listed from, and an open path with both
+    /// ends in that plane at the end nearer the profile. False: from the curve listed first unless
+    /// that gives no body, as sweeps saved before it keep.
+    #[serde(default)]
+    pub starts_at_crossing: Option<bool>,
     #[serde(flatten, deserialize_with = "feature_common")]
     pub common: FeatureCommon,
 }

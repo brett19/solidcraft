@@ -6737,11 +6737,12 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     {
         parameters.entry("whole_curves").or_insert_with(|| json!(thin.whole_curves));
     }
-    if let FeatureKind::Sweep { whole_curves, .. } = &old.kind
+    if let FeatureKind::Sweep { whole_curves, starts_at_crossing, .. } = &old.kind
         && cid == "solid.sweep"
         && let Some(parameters) = params.as_object_mut()
     {
         parameters.entry("whole_curves").or_insert_with(|| json!(whole_curves));
+        parameters.entry("starts_at_crossing").or_insert_with(|| json!(starts_at_crossing));
     }
     if let FeatureKind::Rib { whole_curves, copies_keep_side, .. } = &old.kind
         && (cid == "solid.rib" || cid == "solid.web")
