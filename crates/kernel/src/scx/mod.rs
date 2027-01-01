@@ -469,7 +469,6 @@ pub(crate) fn vector(v: [f64; 3]) -> XVec3 {
     XVec3::new(v[0], v[1], v[2])
 }
 
-/// A frame at `origin` with z along `z` and any x.
 /// scx's error of a primitive `what`: sizes that make no solid are wrong input, and anything else is
 /// told by its kind ([`told::told`]).
 fn not_made(what: &str, e: scx_make::MakeError) -> BackendError {
@@ -480,6 +479,7 @@ fn not_made(what: &str, e: scx_make::MakeError) -> BackendError {
     }
 }
 
+/// A frame at `origin` with z along `z` and any x.
 pub(crate) fn frame_along(origin: [f64; 3], z: [f64; 3]) -> Result<Frame, BackendError> {
     let hint = if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
     Frame::new(point(origin), vector(z), vector(hint)).ok_or_else(|| BackendError::Invalid("a zero or non-finite axis".into()))
