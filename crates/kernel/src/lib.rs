@@ -60,8 +60,8 @@ mod chamfer_first_tests;
 #[cfg(test)]
 mod chamfer_sides_curved_tests;
 mod checks;
-#[cfg(test)]
 mod closed_path;
+#[cfg(test)]
 mod contact_meshes_tests;
 mod continuity;
 mod continuity_order;
