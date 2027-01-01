@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use solidcraft_math::det::DetMath;
+use solidcraft_math::{PlaneGeom as _, Vec3Geom as _};
 use solidcraft_values::Vec3;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 

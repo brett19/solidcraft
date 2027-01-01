@@ -316,16 +316,38 @@ fn version_compare_only_edge_loops_trim_a_closed_surface() {
     assert_eq!(comparison_surface(plane, &trimmed), Some((plane, false)));
 }
 
+/// A 10 mm box whose last vertex and last edge state their own tolerances (mm), handed over in the
+/// neutral model as another kernel gives it (main edits them into solidcore's record).
+fn cube_with_tolerances(vertex: f64, edge: f64) -> solidcraft_kernel::Body {
+    use solidcraft_kernel::api::{BackendError, BackendId, HeldBody, NeutralBody};
+
+    #[derive(Debug)]
+    struct Given(NeutralBody);
+    impl HeldBody for Given {
+        fn backend(&self) -> BackendId {
+            BackendId("given")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn to_neutral(&self) -> Option<std::result::Result<NeutralBody, BackendError>> {
+            Some(Ok(self.0.clone()))
+        }
+    }
+
+    let good = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+    let mut given = good.held_body().unwrap().to_neutral().unwrap().unwrap();
+    given.model.vertices.last_mut().unwrap().tolerance = Some(vertex);
+    given.model.edges.last_mut().unwrap().tolerance = Some(edge);
+    solidcraft_kernel::Body::held(std::sync::Arc::new(Given(given)))
+}
+
 /// Exercise the face cache directly, past the shortcut for identical bodies.
 #[test]
 fn version_compare_keeps_face_order_and_all_local_tolerances() {
     let tol = 0.01;
     for (vertex, edge) in [(0.04, 0.02), (0.02, 0.04)] {
-        let model = broken(|b| {
-            b.vertices.last_mut().unwrap().tolerance = vertex;
-            b.edges.last_mut().unwrap().tolerance = edge;
-        });
-        let body = &model.body;
+        let body = &cube_with_tolerances(vertex, edge);
         let faces = Faces::of(body, tol);
         let boxes = body.face_boxes().unwrap();
         assert_eq!(faces.surfaces.len(), 6);

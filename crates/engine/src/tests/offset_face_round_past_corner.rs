@@ -36,7 +36,7 @@ fn moving_the_back_wall_keeps_the_variable_rounds_sphere_and_both_arcs() {
     use solidcraft_kernel::FaceSurface;
 
     let corner = |body: &solidcraft_kernel::Body| {
-        assert!(body.is_manifold_solid());
+        assert!(body.view().unwrap().is_manifold_solid());
         let topology = body.topology();
         // Six planes, two spans of the round and their ball. The split rails add two
         // vertices and two edges to an ordinary round (7/15/10), the arcs two more edges.

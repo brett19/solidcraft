@@ -5873,8 +5873,8 @@ fn model_with_dimensioned_bore() -> (Session, u64) {
 /// #41641: the diameter and its two limits still refer to the bore after an Edition 2 export.
 #[test]
 fn step_edition_two_keeps_the_bore_diameter_and_limits_on_its_cylinder() {
-    use scx_p21::protocol;
-    use solidcraft_kernel::{Ap242Edition, PmiItem, PmiMeasured, PmiSize};
+    use scx_p21::protocol::{self, Ap242Edition};
+    use solidcraft_kernel::{PmiItem, PmiMeasured, PmiSize};
 
     let (mut s, _) = model_with_dimensioned_bore();
     let dir = tempfile::tempdir().unwrap();
