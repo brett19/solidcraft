@@ -477,9 +477,10 @@ fn open_partial_or_hostile_picks_are_refused() {
     assert!(patch_edges(&open, &[Vec3::new(500.0, 500.0, 500.0)]).is_err());
 }
 
-/// Crown 0 is the plain patch; a crown above 0 fills the middle out and one below draws it in, so
-/// the closed cup holds more or less than the plain one. A hostile crown is refused before
-/// anything is built.
+/// Crown 0 is the plain patch. A crown moves the middle off the plain patch along the normal of the
+/// loop's plane, by the crown times the diagonal of the patch's box there, and no edge: one below 0 as
+/// far the other way. The cup's corners are 20 from its middle, so that diagonal is between 20 and the
+/// 20·√8 of a square round them all. A hostile crown is refused before anything is built.
 ///
 /// Test change: a crown other than 0 was refused as not passed on to scx; it is now (decision 303).
 #[test]
@@ -487,15 +488,24 @@ fn a_crown_fills_the_patch_out_or_draws_it_in() {
     let (_, open, rim) = cup(&regular(5, 0.3), Vec2::ZERO);
     let plain = patch_edges(&open, &rim).unwrap();
     let same = patch_edges_crowned(&open, &rim, 0.0).unwrap();
-    assert_eq!(measure(&plain).unwrap().volume, measure(&same).unwrap().volume, "crown 0 is patch_edges");
-    let flat = measure(&plain).unwrap().volume;
-    for crown in [0.25, -0.25] {
-        let closed = patch_edges_crowned(&open, &rim, crown).unwrap();
-        check_closed("crowned pentagon", &open, &closed);
-        let volume = measure(&closed).unwrap().volume;
-        eprintln!("crown {crown}: volume {volume:.3} against {flat:.3} plain");
-        assert!((volume - flat) * crown > 0.0, "crown {crown}: {volume} against {flat}");
-    }
+    assert_eq!(measure(&plain).unwrap().area, measure(&same).unwrap().area, "crown 0 is patch_edges");
+    let face = |body: &Body| {
+        let mut all = Patch::all(body);
+        assert_eq!(all.len(), 1, "one face");
+        all.remove(0)
+    };
+    // The same place of the patch's box, its middle, on each.
+    let flat = face(&plain);
+    let middle = [0, 1].map(|k| 0.5 * (flat.lo[k] + flat.hi[k]));
+    let [out, back] = [0.25, -0.25].map(|crown| {
+        let crowned = patch_edges_crowned(&open, &rim, crown).unwrap();
+        for (a, b) in free_edge_points(&plain).into_iter().zip(free_edge_points(&crowned)) {
+            assert!(a.dist(b) < 1e-9, "crown {crown}: an edge moved from {a:?} to {b:?}");
+        }
+        face(&crowned).point(middle) - flat.point(middle)
+    });
+    assert!((out + back).len() < 1e-9, "{out:?} and {back:?}");
+    assert!((0.25 * 20.0..0.25 * 20.0 * 8f64.sqrt()).contains(&out.len()), "the middle moves {out:?}");
     for crown in [f64::NAN, f64::INFINITY, 3.01, -0.91, 1e300] {
         let e = patch_edges_crowned(&open, &rim, crown).unwrap_err();
         assert!(e.to_string().contains("crown must be between -0.9 and 3"), "crown {crown}: {e}");
