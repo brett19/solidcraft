@@ -3579,7 +3579,7 @@ mod tests {
             let stop = crate::stop::Stop::new();
             stop.stop();
             let err = stop.within(|| delete_faces(&shaft, pick)).unwrap_err();
-            assert!(matches!(&err, crate::KernelError::Stopped(_)), "{err:?}");
+            assert!(matches!(&err, crate::KernelError::Failed(why) if why.contains("cancelled")), "{err}");
         }
     }
 
@@ -4187,7 +4187,7 @@ mod tests {
             match crate::stop::within_polls(polls, || delete_faces(&chamfered, &end)) {
                 (Ok(_), false) => break,
                 (Ok(_), true) => {}
-                (Err(crate::KernelError::Stopped(_)), true) => stopped_in_the_heal += 1,
+                (Err(crate::KernelError::Failed(why)), true) if why.contains("cancelled") => stopped_in_the_heal += 1,
                 (Err(e), spent) => panic!("stopped {spent} at check {polls}: {e:?}"),
             }
             polls *= 2;

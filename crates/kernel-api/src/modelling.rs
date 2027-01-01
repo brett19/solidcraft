@@ -595,7 +595,7 @@ impl ShellNotes {
         );
         let faces: std::collections::BTreeSet<usize> = self.sharp_inside.iter().filter_map(|c| c.face).collect();
         if !faces.is_empty() {
-            let listed = faces.iter().take(Self::LISTED).map(ToString::to_string).collect::<Vec<_>>().join(", ");
+            let listed = faces.iter().take(Self::LISTED).map(|&i| solidcraft_values::numbering::shown(i).to_string()).collect::<Vec<_>>().join(", ");
             let more = match faces.len().saturating_sub(Self::LISTED) {
                 0 => String::new(),
                 n => format!(" and {n} more"),
@@ -944,6 +944,10 @@ mod tests {
     /// to nothing, with the digits that tell it from both, gives several radii as a range, and lists
     /// each round once, twelve at most, by its face before the shell. Without a face it names none, and without a corner it is
     /// not said.
+    ///
+    /// Test change (port, behaviour decision 98, APP-1): main's words named the faces by their
+    /// indices from 0. Messages name them by their numbers counted from 1, so the same faces read one
+    /// higher; the note's data keeps the indices.
     #[test]
     fn the_note_of_sharp_inside_corners_tells_the_radius_from_the_limit() {
         let under = |least: f64, corners: &[(f64, Option<usize>)]| {
@@ -960,28 +964,32 @@ mod tests {
         let note = |radius: &str, faces: &str| note_under("0.00008", radius, faces);
         assert_eq!(said(&[]), Vec::<String>::new());
         assert_eq!(said(&[(0.00002, None)]), note("0.00002", ""));
-        assert_eq!(said(&[(0.0000799, Some(4))]), note("0.0000799", " Outer rounds: face 4 of the body before the shell."));
-        assert_eq!(said(&[(0.0000000004, Some(4))]), note("0.0000000004", " Outer rounds: face 4 of the body before the shell."));
+        assert_eq!(said(&[(0.0000799, Some(4))]), note("0.0000799", " Outer rounds: face 5 of the body before the shell."));
+        assert_eq!(said(&[(0.0000000004, Some(4))]), note("0.0000000004", " Outer rounds: face 5 of the body before the shell."));
         assert_eq!(
             said(&[(0.00005, Some(9)), (0.00001, Some(4)), (0.00001, Some(4))]),
-            note("0.00001 to 0.00005", " Outer rounds: faces 4, 9 of the body before the shell.")
+            note("0.00001 to 0.00005", " Outer rounds: faces 5, 10 of the body before the shell.")
         );
         // a limit of more digits is not said rounded down
         assert_eq!(under(0.0000104, &[(0.000005, None)]), note_under("0.0000104", "0.000005", ""));
         let many: Vec<_> = (0..14).map(|face| (0.00002, Some(face))).collect();
         assert_eq!(
             said(&many),
-            note("0.00002", " Outer rounds: faces 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 2 more of the body before the shell.")
+            note("0.00002", " Outer rounds: faces 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 2 more of the body before the shell.")
         );
     }
 
     /// A shell of 6 to both sides is 3 each way: a wall one half left 5.5 thick is 8.5 with the other
     /// half, not 6, and its face had to move by 3.
+    ///
+    /// Test change (port, behaviour decision 98, APP-1): main's words named the face by its
+    /// index from 0. Messages name it by its number counted from 1, so face 4 reads "face 5";
+    /// the note's data keeps the index.
     #[test]
     fn a_thick_wall_of_a_shell_to_both_sides_counts_both_halves() {
         let half = ThickWall { face: Some(4), at: Vec3::new(0.0, 1.0, -3.0), thickness: 5.5, asked: 3.0, moved: 3.0 };
         let said = half.grown_by(3.0).to_string();
-        assert!(said.starts_with("the wall under face 4 is 8.50 mm thick at (0, 1, -3), not 6 mm: that face cannot be moved in by 3 mm"), "{said}");
+        assert!(said.starts_with("the wall under face 5 is 8.50 mm thick at (0, 1, -3), not 6 mm: that face cannot be moved in by 3 mm"), "{said}");
     }
 
     /// The notes for faces the joined offset cannot take as they are (#32959: kept apart, never

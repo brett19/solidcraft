@@ -1459,6 +1459,7 @@ pub fn loft_sections_to_point(
     fit: RailFit,
     point_first: bool,
 ) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     let _span = solidcraft_profile::span("kernel", "loft_sections_to_point");
     let (plane, base) = match sections {
         [] => return Err(KernelError::Invalid("loft to a point: no section".into())),

@@ -497,15 +497,25 @@ fn cans() -> [Body; 2] {
 /// The closed loft between two rims is the round wall between them, 400 pi mm2
 /// (through 41 stations of each rim, so not to the last digit), without a corner; a square
 /// has corners.
+///
+/// Test change (behaviour decision 217): main samples points of both sections and says that the
+/// square's corners may be rounded. scx lofts flat sections held by position through their own
+/// curves, so each corner of the square is a corner of the sheet, and there is nothing to say.
 #[test]
 fn closed_lofts_give_solidcores_shapes() {
     // (once more between two bodies another kernel gives)
     for cans in [cans(), cans().map(in_the_model)] {
-        let [ClosedLoft { body: wall, corners: round, .. }, ClosedLoft { corners: square, .. }] = closed_lofts(&cans).expect("closed lofts");
+        let [ClosedLoft { body: wall, corners: round, .. }, ClosedLoft { body: to_square, corners: square, .. }] =
+            closed_lofts(&cans).expect("closed lofts");
         let want = 400.0 * std::f64::consts::PI;
         let area = crate::measure_mass(&wall).expect("measured").area;
         assert!((area - want).abs() < 1e-4 * want, "{area}, by hand {want}");
-        assert_eq!((wall.face_count(), round, square), (1, false, true));
+        assert_eq!((wall.face_count(), round, square), (1, false, false));
+        let vertices = to_square.scx().expect("scx's").vertices().map(|v| crate::body::sp(v.point())).collect::<Vec<_>>();
+        for (x, y) in [(20.0, 20.0), (-20.0, 20.0), (-20.0, -20.0), (20.0, -20.0)] {
+            let corner = Vec3::new(x, y, 30.0);
+            assert!(vertices.iter().any(|v| v.dist(corner) <= 1e-6), "the corner at ({x}, {y}) is kept: {vertices:?}");
+        }
     }
 }
 
