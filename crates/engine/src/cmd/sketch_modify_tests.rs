@@ -14511,8 +14511,9 @@ fn a_loft_follows_its_regions_merged_when_the_offset_cutting_them_turns_construc
     let got = body_volumes(&mut s);
     assert_eq!(got.len(), 1);
     assert!((got[0] - want[0]).abs() <= 1e-9 * want[0], "{} vs the whole section's {}", got[0], want[0]);
-    // The split section lofts otherwise (eight walls, not four: PF6127), so the loft did change.
-    assert!((split[0] - want[0]).abs() > 1.0, "{split:?} vs {want:?}");
+    // Test change: a new loft takes a side in parts as the whole side (behaviour decision 307), so the split
+    // section's loft is the same body already. Before, it was another one (eight walls, not four: PF6127).
+    assert!((split[0] - want[0]).abs() <= 1e-9 * want[0], "{split:?} vs {want:?}");
 }
 
 /// An outline of more than 500 curves is offset when all of them are picked, as it is from one
