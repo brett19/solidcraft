@@ -192,6 +192,7 @@ crates/engine/src/cmd/sheet_recognize_tests.rs::a_rim_a_slightly_tilted_plane_cu
 crates/engine/src/cmd/sketch_canvas.rs::a_canvas_on_a_piece_a_join_splits_off_stays_on_it_through_a_rename_of_the_body PF2957 the piece was split off by shrinking the cylinder to d = 40, where it touched the slab along a line alone...
 crates/engine/src/cmd/sketch_canvas.rs::canvases_on_a_primitive_face_stay_when_the_body_changes_beside_it unknown 6, not solidcore's 7
 crates/engine/src/cmd/sketch_import.rs::arcs_land_on_their_centre_radius_and_plane D113 an ARC from an angle to itself has no length and is left out by name, where main read a circle
+crates/engine/src/cmd/sketch_modify_tests.rs::a_loft_follows_its_regions_merged_when_the_offset_cutting_them_turns_construction D307 a new loft takes a side in parts as the whole side, so the split section's loft is the same body already
 crates/engine/src/cmd/sketch_modify_tests.rs::an_outline_turning_sharply_beside_its_end_saved_built_keeps_its_body unknown the outline builds, with the volume of the closed form
 crates/engine/src/cmd/sketch_project_tests.rs::a_design_saved_with_two_projected_coil_rims_keeps_its_picked_profiles D39+D65+PF4809 the rims kept their ids by keeping the knots they were saved with, which the pin's kernel read on its coil...
 crates/engine/src/cmd/sketch_project_tests.rs::a_face_whose_hole_touches_its_outer_edge_projects_with_a_current_link unknown the side is parted where the hole touches it
