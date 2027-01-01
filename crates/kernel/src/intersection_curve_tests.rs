@@ -246,8 +246,9 @@ fn length(e: &crate::MeetingEdge) -> f64 {
 /// and the two upright lines at x = 30.
 ///
 /// Test change: an upright line may run up or down. Main's test looks for both of them running up; with scx
-/// one runs down. scx's ruling: no shape depends on a meeting edge's direction. Both lines are asked for
-/// at x = 30 from z = 0 to z = 10, one on each side of the tube's axis.
+/// one runs down. The port coordinator's decision: no shape depends on a meeting edge's direction, so the
+/// test takes either. Both lines are asked for at x = 30 from z = 0 to z = 10, one on each side of the
+/// tube's axis.
 #[test]
 fn a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order() {
     use solidcraft_math::det::DetMath;

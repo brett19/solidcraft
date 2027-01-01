@@ -607,7 +607,7 @@ crates/kernel/src/fillet_setback_tests.rs::a_setback_off_the_rounded_corner_is_r
 crates/kernel/src/helix.rs::a_lead_screw_coil_of_281_turns_builds unknown main has a wall each half turn; scx has three whole walls, the same volume
 crates/kernel/src/inset_tests.rs::a_curved_or_bent_surface_is_refused_by_name PF9935 the refusal is in the port's words
 crates/kernel/src/inset_tests.rs::an_inset_that_would_reach_the_edges_and_bad_inputs_are_refused PF9935 the refusal is in the port's words
-crates/kernel/src/intersection_curve_tests.rs::a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order unknown scx's ruling: no shape depends on a meeting edge's direction, so an upright line may run up or down
+crates/kernel/src/intersection_curve_tests.rs::a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order unknown the port coordinator's decision: no shape depends on a meeting edge's direction, so an upright line may run up or down
 crates/kernel/src/issue_1080_tests.rs::a_chamfer_past_a_ball_pocket_s_opening_leaves_no_wall_in_it D99+PF5783 the foot on the ball was the chord d, not d along its meridian
 crates/kernel/src/issue_1080_tests.rs::a_chamfer_short_of_a_ring_s_top_builds_to_its_feet_and_past_it_names_the_one_that_fits D99+PF4599+PF4822+PF5476+PF5488+PF5783 4 mm builds to its feet
 crates/kernel/src/issue_1080_tests.rs::a_round_that_would_open_a_cavity_kept_closed_names_the_radius_that_stays_clear unknown the refusal is the TooLarge kind, read from the typed error
