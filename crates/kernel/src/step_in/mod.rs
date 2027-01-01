@@ -1833,6 +1833,23 @@ fn may_be_hollows(notes: &[scx_step::Note]) -> usize {
     shells.len()
 }
 
+/// What is said of the near corners of a closed edge that were left two ([`scx_step::Note::EndsKeptApart`]),
+/// with their number: the faces are then sewn at no more than half the least distance between two.
+fn ends_kept_apart(notes: &[scx_step::Note]) -> Option<String> {
+    let found: Vec<([u64; 2], f64)> = notes
+        .iter()
+        .filter_map(|n| if let scx_step::Note::EndsKeptApart { vertices, apart, .. } = n { Some((*vertices, *apart)) } else { None })
+        .collect();
+    let pairs: HashSet<[u64; 2]> = found.iter().map(|(v, _)| *v).collect();
+    let least = found.iter().map(|(_, apart)| *apart).min_by(f64::total_cmp)?;
+    Some(format!(
+        "{} pairs of corners on closed edges left as two, though they lie as near each other as the gaps being closed: \
+         a gap wider than {:.1e} mm elsewhere in this body may have stayed open",
+        pairs.len(),
+        0.5 * least
+    ))
+}
+
 /// What the build of `b` changed in the file's data, in words, each kind once with its count.
 /// Left unsaid: what reads the file as written (a surface recognized as the quadric it is, a
 /// spline patch continued to its edges, a pcurve fitted within the edge's accuracy, a shell
@@ -1905,6 +1922,7 @@ fn notes_said(b: &scx_step::Built) -> Vec<String> {
             "faces on a locally refined spline read as an ordinary one of the same shape, within {rounded:.1e} mm: the local refinement was given up"
         ),
     );
+    out.extend(ends_kept_apart(&b.notes));
     if let Some(by) = swept {
         out.push(format!("the pipe swept along its path lies within {by:.1e} mm of the one the file describes"));
     }

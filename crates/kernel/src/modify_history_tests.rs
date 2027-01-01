@@ -2530,6 +2530,21 @@ mod scx_offset_ops {
         }
     }
 
+    /// A closed edge that would no longer close after an offset, or would become one with another, is
+    /// refused in plain words that name the edge.
+    #[test]
+    fn a_closed_rim_that_would_not_close_is_named() {
+        let b = box_solid(Vec3::ZERO, Vec3::new(20.0, 30.0, 40.0)).unwrap();
+        let edge = b.edge_id(0).unwrap();
+        let why = scx_local::LocalCause::Replace(scx_local::ReplaceUnsupported::ClosedTraced { edge });
+        let refused = scx_offset::OffsetError::Local(scx_local::LocalError::Unsupported(why));
+        let e = crate::offset_backend::refused_on(Some(&b), "offset faces", None, refused);
+        let said = e.to_string();
+        assert!(said.contains("not supported yet: offset faces: the edge between faces "), "{said}");
+        assert!(said.contains(", a closed rim, would no longer close, or would run into another rim"), "{said}");
+        assert_eq!(e.location().and_then(|at| at.edge).and_then(|e| e.index), Some(0), "{said}");
+    }
+
     /// An offset scx makes by moving the faces is refused in the move's own words, not only as "the
     /// faces could not be put on their offsets".
     #[test]

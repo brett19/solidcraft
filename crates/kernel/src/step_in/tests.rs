@@ -14008,3 +14008,14 @@ fn a_pipe_along_an_ellipse_says_how_near_it_is() {
     let said: Vec<_> = imp.warnings.iter().filter(|w| w.contains("the pipe swept along its path lies within")).collect();
     assert_eq!(said.len(), 1, "{:?}", imp.warnings);
 }
+
+/// Near corners of a closed edge that scx left two are said once for each pair, with the widest gap sure
+/// to be closed: half the least distance between two.
+#[test]
+fn near_corners_left_two_are_said_with_the_gap_that_stays() {
+    let note = |vertices, apart| scx_step::Note::EndsKeptApart { edge: 7, vertices, apart };
+    assert_eq!(ends_kept_apart(&[]), None);
+    let said = ends_kept_apart(&[note([1, 2], 0.008), note([1, 2], 0.008), note([3, 4], 0.006)]).unwrap();
+    assert!(said.starts_with("2 pairs of corners on closed edges left as two"), "{said}");
+    assert!(said.contains("a gap wider than 3.0e-3 mm elsewhere in this body"), "{said}");
+}
