@@ -170,6 +170,8 @@ mod meshbody;
 pub mod midsurface_ops;
 #[cfg(test)]
 mod modify_history_tests;
+#[cfg(test)]
+mod moved_faces_tests;
 pub mod native;
 pub mod nets;
 pub mod numbered;
