@@ -2316,7 +2316,7 @@ Each entry says:
 - **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`; the short check's `sheet_uneven_network_across_...` parts.
 - **Status:** not built or run yet.
 
-### 312. A round or chamfer beside a post that widens upwards ends on the post, or is refused in plain words
+### 313. A round or chamfer beside a post that widens upwards ends on the post, or is refused in plain words
 - **The case (scx issue 3967):** a plate's top edge runs into a post whose wall is a cone that widens upwards. Under scx's `WallFoot::Stop`, which SolidCraft always asks for, scx kept a fin beside the post without a message, or refused the blend.
 - **Now (scx main 9dea5b59fa, in the release after 79b6702bc8):** the blend ends on the cone, which goes on down inside the plate. With Certify Geometry on, with a cone stored as a spline, and with one that widens by 0.25 for each mm, scx refuses it (`blend_into_material`).
 - **Saved designs:** one that kept a fin gets another volume when it is rebuilt, and says that it came out differently. Some that were built wrong are refused at that step, and keep their saved body.
