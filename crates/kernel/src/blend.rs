@@ -8938,7 +8938,7 @@ mod tests {
     #[test]
     fn two_low_ribs_in_one_fillet_are_rounded_past_their_far_edges() {
         let _overflow = crate::fillet_overflow_scope(crate::FilletOverflow::KeepEdges);
-        let (r, w, h) = (3.0, 2.5, 3.0);
+        let (r, w, h) = (3.0_f64, 2.5, 3.0);
         // the integral: a quarter disc less the piece of it from `w` to `r`
         let past = r - w;
         let s = (r * r - past * past).sqrt();

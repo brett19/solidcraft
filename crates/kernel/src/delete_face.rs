@@ -585,8 +585,8 @@ fn heal_selection(body: &Body, faces: &[usize]) -> std::result::Result<Body, Ref
     let ids: Vec<FaceId> = del.iter().map(|&f| body.face_id(f)).collect::<Result<_>>()?;
     let done = with_cx(|cx| {
         scx_blend::delete_faces_past_later_round(body.scx()?, &ids, cx).map_err(|e| {
-            // A stop is a stop; any refusal of a selection that strands a face is that face's.
-            let stranded = if matches!(e, LocalError::Stopped) { Vec::new() } else { left_with_no_edges(body, &del) };
+            // A stop or spent work is that; any refusal of a selection that strands a face is that face's.
+            let stranded = if e.spent() { Vec::new() } else { left_with_no_edges(body, &del) };
             let undersides = match &e {
                 LocalError::Refused(LocalRefusal::Delete(DeleteRefusal::LeavesUnderside { faces })) if stranded.is_empty() => {
                     faces.iter().filter_map(|f| body.face_index(*f)).collect()
@@ -605,6 +605,17 @@ fn heal_selection(body: &Body, faces: &[usize]) -> std::result::Result<Body, Ref
 /// scx's refusal of a delete of `body`'s faces in Delete Face's words, naming the faces whose
 /// gap does not close by their numbers, counted from 1 (behaviour decision 98).
 fn refused(body: &Body, e: LocalError) -> KernelError {
+    if e.spent() {
+        // Under a limit of its work ([`crate::stop::within_polls`]) spent work is a stop.
+        let limited = crate::stop::current().filter(|stop| stop.work_limit().is_some());
+        if e.kind() == scx_num::error::ErrorKind::Cancelled || limited.is_some() {
+            if let Some(stop) = limited {
+                stop.work_spent();
+            }
+            return KernelError::Failed("Delete Face: cancelled".into());
+        }
+        return KernelError::TooMuchWork(crate::scx::told::too_much_work("Delete Face"));
+    }
     match e {
         LocalError::Refused(LocalRefusal::Delete(DeleteRefusal::GapDoesNotClose { why, faces })) => {
             let named: Vec<String> =
@@ -629,7 +640,6 @@ fn refused(body: &Body, e: LocalError) -> KernelError {
         }
         LocalError::Refused(LocalRefusal::Delete(DeleteRefusal::LaterRoundCorner { face, by })) => corner_patch_refusal(body, by, face),
         LocalError::Refused(why) => fail(format!("{why:?}")),
-        LocalError::Stopped => KernelError::Failed("Delete Face: cancelled".into()),
         // scx PF9761: a chamfer across a round's end takes its flat end with it only where both faces
         // beside the flat cover it.
         LocalError::Unsupported(scx_local::LocalCause::Delete(scx_local::DeleteUnsupported::BevelEndStays { face, by })) => {

@@ -296,11 +296,14 @@ fn a_hooked_sheet_run_back_through_itself_is_refused_at_the_distances_it_was_onl
 /// #38598: a flat middle 20 wide between two bends of radius 5, 20 long, both bends cut at
 /// 45° by one plane (y = 5√½ − 5), so each end edge is trimmed within its cylinder, as every
 /// face of a STEP import is. The two ends share no vertex: two chains. Tangent, both picked
-/// together, each runs off flat at 45° as it does alone: two strips sewn on, five faces, the
-/// 10 edges and 3 more a strip, nothing said. The sheet's section is 20 + 2 · 5π/4 long, so
+/// together, each runs off flat at 45° as it does alone, nothing said. The sheet's section is 20 + 2 · 5π/4 long, so
 /// d on each end makes the area (20 + 5π/2 + 2d) · 20, the ends at x = ±(10 + (5 + d)√½) and
 /// y = 5√½ − 5 − d√½. 10 is past the 5π/4 of cylinder left, which used to be refused; 3 is
-/// short of it, which used to bend on. Up to the plane y = −5 a strip is 5√½ / √½ = 5 long.
+/// short of it, which used to bend on. Up to the plane y = −5 the flat is 5√½ / √½ = 5 long.
+///
+/// Test change (scx's ruling): main sews a flat strip on each end, five faces and 10 + 2 · 3 = 16
+/// edges. scx grows the end face itself, with no seam at the old edge: the sheet keeps its three
+/// faces of four edges each, 3 · 4 − 2 = 10 edges, and each end's flat is on the face of its bend.
 #[test]
 fn a_tangent_extension_of_two_trimmed_ends_runs_each_off_flat() {
     let half = 0.5f64.sqrt();
@@ -320,7 +323,17 @@ fn a_tangent_extension_of_two_trimmed_ends_runs_each_off_flat() {
     for (limit, d) in [(ExtendLimit::Distance(10.0), 10.0), (ExtendLimit::Distance(3.0), 3.0), (ExtendLimit::UpTo(&floor), 5.0)] {
         let (out, notes) = extend_surface_noted(&s, &ends, &with(ExtendMode::Tangent, limit, true)).unwrap_or_else(|e| panic!("{d}: {e}"));
         assert!(notes.is_empty(), "{d}: {notes:?}");
-        assert_eq!((out.face_count(), edges(&out)), (5, 16), "{d}");
+        assert_eq!((out.face_count(), edges(&out)), (3, 10), "{d}");
+        let side = (22.5f64).to_radians();
+        let ends_on = [1.0, -1.0].map(|way: f64| {
+            // Halfway round the bend that was there, at the old edge, and a little before the new one.
+            let at = [(10.0 + 5.0 * side.det_sin(), 5.0 * side.det_cos() - 5.0), (x, y), (x + 0.9 * d * half, y - 0.9 * d * half)];
+            at.map(|(x, y)| out.face_at(Vec3::new(way * x, y, 10.0), 1e-6).unwrap_or_else(|| panic!("{d}: no face at ({}, {y})", way * x)))
+        });
+        for on in ends_on {
+            assert!(on.iter().all(|f| *f == on[0]), "{d}: one end on several faces: {on:?}");
+        }
+        assert_ne!(ends_on[0][0], ends_on[1][0], "{d}: both ends on one face");
         let m = measure(&out).unwrap();
         let want = (20.0 + 2.5 * PI + 2.0 * d) * 20.0;
         assert!(rel(m.area, want) < 1e-6, "{d}: {} vs {want}", m.area);

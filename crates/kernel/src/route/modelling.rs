@@ -303,6 +303,14 @@ fn scx_face_ids(scx: &crate::scx::ScxBody, faces: &[usize]) -> Option<Vec<u64>> 
 }
 type Asked<T> = Option<std::result::Result<T, solidcraft_kernel_api::BackendError>>;
 
+/// What `ask` is answered of a tool the kernel has, or why it can't have the tool.
+fn with_tool<U, T>(tool: Asked<U>, ask: impl FnOnce(U) -> Asked<T>) -> Asked<T> {
+    match tool? {
+        Ok(tool) => ask(tool),
+        Err(e) => Some(Err(e)),
+    }
+}
+
 /// A body the active kernel ([`super::held_kernel`]) makes from profiles alone (a sweep, a
 /// loft), held, with its history renumbered and checked over no operands.
 fn held_make(op: OpKind, ask: impl FnOnce(&dyn solidcraft_kernel_api::HeldKernel) -> Asked<Held>) -> Result<Body> {
@@ -446,23 +454,42 @@ fn held_parts(body: &Body, op: OpKind, ask: impl Fn(&dyn solidcraft_kernel_api::
 }
 
 /// `tool` as the kernel holding `held` names it ([`solidcraft_kernel_api::HeldSplitTool`]):
-/// `None` when it is a face of a body that kernel does not hold (the kernel cannot take it).
-fn held_tool<'a>(tool: &'a SplitTool, held: &dyn solidcraft_kernel_api::HeldBody) -> Option<solidcraft_kernel_api::HeldSplitTool<'a>> {
+/// `None` when it is a face of a body that kernel does not hold and can't take over ([`held_sheet`]).
+fn held_tool<'a>(tool: &'a SplitTool, held: &dyn solidcraft_kernel_api::HeldBody) -> Asked<solidcraft_kernel_api::HeldSplitTool<'a>> {
     use solidcraft_kernel_api::HeldSplitTool;
-    Some(match tool {
+    Some(Ok(match tool {
         SplitTool::Plane(p) => HeldSplitTool::Plane(*p),
         SplitTool::Face { body, face } => {
-            let sheet = held_sheet(body, held)?;
-            HeldSplitTool::Face { body: sheet, face: held_face_ids(body, &[*face])?.first().copied()? }
+            let (sheet, ids) = match held_sheet(body, &[*face], held)? {
+                Ok(sheet) => sheet,
+                Err(e) => return Some(Err(e)),
+            };
+            HeldSplitTool::Face { body: sheet, face: ids.first().copied()? }
         }
         SplitTool::Curves { plane, curves, along, one_curve } => HeldSplitTool::Curves { plane: *plane, curves, along: *along, one_curve },
         SplitTool::Curves3d { wires } => HeldSplitTool::Curves3d { wires },
-    })
+    }))
 }
 
-/// `sheet` as the kernel holding `held` holds it; `None` when another kernel holds it.
-fn held_sheet<'a>(sheet: &'a Body, held: &dyn solidcraft_kernel_api::HeldBody) -> Option<&'a dyn solidcraft_kernel_api::HeldBody> {
-    sheet.held_body().filter(|s| s.backend() == held.backend())
+/// A body beside the one operated on as a kernel holds it, with that kernel's ids of some of its faces.
+type Beside<'a> = (&'a dyn solidcraft_kernel_api::HeldBody, Vec<u64>);
+
+/// `sheet` and its faces `faces` as the kernel holding `held` has them: where that is scx, a sheet
+/// another kernel holds is taken over, as [`run_on`] takes the operands. `None` for a mesh body, for
+/// a sheet another kernel than scx doesn't hold, and for a face the sheet doesn't have.
+fn held_sheet<'a>(sheet: &'a Body, faces: &[usize], held: &dyn solidcraft_kernel_api::HeldBody) -> Asked<Beside<'a>> {
+    let own = sheet.held_body()?;
+    if held.as_any().downcast_ref::<crate::scx::ScxBody>().is_none() {
+        return (own.backend() == held.backend()).then(|| held_face_ids(sheet, faces)).flatten().map(|ids| Ok((own, ids)));
+    }
+    let form = match own.as_any().downcast_ref::<crate::scx::ScxBody>() {
+        Some(own) => own,
+        None => match sheet.handed_over(own) {
+            Ok(taken) => &taken.body,
+            Err(e) => return Some(Err(e)),
+        },
+    };
+    Some(Ok((form, scx_face_ids(form, faces)?)))
 }
 
 /// Which face of `body` each face of `split` (a split of its faces) came from, read from the
@@ -732,7 +759,7 @@ pub fn split_faces_with_map(body: &Body, faces: &[usize], tool: &SplitTool) -> R
     if held_by_scx(body) {
         return crate::splitface::split_faces_with_map(body, faces, tool);
     }
-    let made = held_one(body, OpKind::Split, |k, o| k.split_faces(o.h, &o.ids(faces)?, &held_tool(tool, o.h)?));
+    let made = held_one(body, OpKind::Split, |k, o| with_tool(held_tool(tool, o.h), |tool| k.split_faces(o.h, &o.ids(faces)?, &tool)));
     made.and_then(|b| split_map(&b).map(|map| (b, map)))
 }
 
@@ -743,7 +770,7 @@ pub fn split_faces_where_crossed(body: &Body, faces: &[usize], tool: &SplitTool)
     if held_by_scx(body) {
         return crate::splitface::split_faces_where_crossed(body, faces, tool);
     }
-    let made = held_one(body, OpKind::Split, |k, o| k.split_faces(o.h, &o.ids(faces)?, &held_tool(tool, o.h)?));
+    let made = held_one(body, OpKind::Split, |k, o| with_tool(held_tool(tool, o.h), |tool| k.split_faces(o.h, &o.ids(faces)?, &tool)));
     made.and_then(|b| split_map(&b).map(|map| (b, map, Vec::new())))
 }
 
@@ -755,16 +782,19 @@ pub fn split_faces(body: &Body, faces: &[usize], tool: &SplitTool) -> Result<Bod
 /// Split a body into the closed parts on either side of a tool, those on its back first; a body
 /// the tool misses or only nicks comes back whole. Each part's history is over `[body]`.
 pub fn split_body(body: &Body, tool: &SplitTool) -> Result<Vec<Body>> {
-    held_parts(body, OpKind::Split, |k, o| k.split_body(o.h, &held_tool(tool, o.h)?))
+    held_parts(body, OpKind::Split, |k, o| with_tool(held_tool(tool, o.h), |tool| k.split_body(o.h, &tool)))
 }
 
 /// Split a body with faces of another body exactly as they are, never extended: `faces` (in
 /// `sheet`'s face order) and `face` are the tool, `face` gives the sides. Refused unless they cut
 /// it into closed solids.
 pub fn split_body_by_faces(body: &Body, sheet: &Body, face: usize, faces: &[usize]) -> Result<Vec<Body>> {
+    let asked: Vec<usize> = std::iter::once(face).chain(faces.iter().copied()).collect();
     held_parts(body, OpKind::Split, |k, o| {
-        let ids = held_face_ids(sheet, faces)?;
-        k.split_body_by_faces(o.h, held_sheet(sheet, o.h)?, held_face_ids(sheet, &[face])?.first().copied()?, &ids)
+        with_tool(held_sheet(sheet, &asked, o.h), |(sheet, ids)| {
+            let (face, faces) = ids.split_first()?;
+            k.split_body_by_faces(o.h, sheet, *face, faces)
+        })
     })
 }
 
@@ -772,7 +802,7 @@ pub fn split_body_by_faces(body: &Body, sheet: &Body, face: usize, faces: &[usiz
 /// closed solids (`None` where it doesn't); `face` gives the sides.
 pub fn split_body_by_sheet_where_it_cuts(body: &Body, sheet: &Body, face: usize) -> Result<Option<Vec<Body>>> {
     let made = run_on(&[body], OpKind::Split, |k, on| match on {
-        [o] => k.split_body_by_sheet_where_it_cuts(o.h, held_sheet(sheet, o.h)?, held_face_ids(sheet, &[face])?.first().copied()?),
+        [o] => with_tool(held_sheet(sheet, &[face], o.h), |(sheet, ids)| k.split_body_by_sheet_where_it_cuts(o.h, sheet, ids.first().copied()?)),
         _ => None,
     })?;
     made.map(|parts| parts.into_iter().map(|m| made_from(m, body)).collect()).transpose()
@@ -784,7 +814,7 @@ pub fn trim_keep(body: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> 
     if held_by_scx(body) {
         return crate::surface_trim::trim_keep(body, tool, keep);
     }
-    held_one(body, OpKind::Split, |k, o| k.trim_keep(o.h, &held_tool(tool, o.h)?, keep))
+    held_one(body, OpKind::Split, |k, o| with_tool(held_tool(tool, o.h), |tool| k.trim_keep(o.h, &tool, keep)))
 }
 
 /// Sweep a planar region along a chain of path segments, keeping the profile perpendicular to

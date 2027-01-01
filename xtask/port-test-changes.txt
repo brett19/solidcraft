@@ -695,6 +695,7 @@ crates/kernel/src/step_in/tests.rs::the_next_shape_of_a_mapped_part_comes_in_whe
 crates/kernel/src/step_out.rs::whole_spheres_are_written_bounded_by_a_pole_and_read_back PF9170 a ball with a hole across its seam is written with its rims and one pole, not the seam's pieces; it reads back the same
 crates/kernel/src/surface_bounds_sewn_tests.rs::a_seam_sewn_back_in_part_is_refused_however_the_walls_are_drawn unknown main's kernel sews two of three sides on one line, which two being up to the drawing; scx sews all three, so one reason is given in all 64 drawings, and every area and refusal is as main's
 crates/kernel/src/surface_calls_tests.rs::patches unknown main's call gives the patch alone; ours gives the sheet with its hole closed and the feature takes the patch out of it, as the test does now
+crates/kernel/src/surface_extend_first_crossing_tests.rs::a_tangent_extension_of_two_trimmed_ends_runs_each_off_flat unknown scx's ruling: the end face itself grows, with no seam at the old edge; main sews a flat strip on
 crates/kernel/src/surface_offset.rs::a_sheet_kinked_a_hair_offsets_face_by_face D7 main's last assertion here, that the stitch's own pass is not taken as the record's check...
 crates/kernel/src/surface_offset.rs::a_smooth_sheet_whose_offset_meets_itself_is_not_welded D139+PF7474 main leaves all five faces apart where one weld fails (5 shells, 20 edges); the 4 smooth seams stay now: 1 shell, 16 edges, 12 free
 crates/kernel/src/surface_offset.rs::apart_faces_are_never_sewn_where_one_lands_on_another unknown main compares two records' text; the port compares the topology and every vertex
@@ -747,6 +748,7 @@ crates/kernel/src/thread_tests.rs::a_ring_past_the_sweeps_limits_is_refused_past
 crates/kernel/src/thread_tests.rs::material_past_the_ends_of_a_shaft_face unknown main also reads solidcore's call trace for whether a probe solid was made; only the answers are read here
 crates/kernel/src/tspline.rs::sculpted_open_subdivision_charts_sew_into_one_sheet D57+PF5388 a pole is not an edge: it counted eight of them
 crates/kernel/src/unrouted_tests.rs::closed_lofts_give_solidcores_shapes D217 main samples the sections and may round the square's corners; here each corner is kept and nothing is said
+crates/kernel/src/unrouted_tests.rs::operations_made_of_routed_ones_refuse_the_same_on_another_kernels_bodies unknown scx gives a block's top and bottom, offset onto the plane half way between them, a sheet each, where main's kernel refuses
 crates/kernel/src/validation.rs::a_detached_check_keeps_the_stitchs_verdict_on_a_flat_gap unknown scx's ruling: a stitch joins edges, not lone corners, so two squares meeting at a corner are two shells
 crates/kernel/tests/boolean_after_measuring.rs::a_part_with_bowed_edges_combines_whether_or_not_it_was_measured_before unknown main also let the part's kernel form go first; a body here holds its scx B-rep as long as it lives
 crates/kernel/tests/boolean_after_measuring.rs::cutting_away_a_lids_local_edge_gap_remeasures_both_surviving_pieces unknown main also widens an edge in the record; the port has none to edit, the mirror image is cut as read

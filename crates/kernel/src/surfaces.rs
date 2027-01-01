@@ -30,9 +30,12 @@ use crate::surface_trim::{FurtherSide, OtherThere, ShortSides};
 use crate::{KernelError, Result};
 
 impl Body {
-    /// A surface body: some shell does not close (an edge bounds a face on one side only).
+    /// A surface body: some shell does not close (an edge bounds a face on one side only). Where
+    /// another kernel that holds the body doesn't say, scx's form of it does.
     pub fn is_surface(&self) -> bool {
-        self.held_body().and_then(|h| h.is_sheet()).unwrap_or(false)
+        use solidcraft_kernel_api::HeldBody as _;
+        let Some(held) = self.held_body() else { return false };
+        held.is_sheet().or_else(|| self.scx_held().ok()?.is_sheet()).unwrap_or(false)
     }
 
     /// A copy of the body whose material regions are empty space, so STEP and IGES export its
