@@ -344,6 +344,12 @@ impl<'a> Query<'a> {
         self.ids().faces.len()
     }
 
+    /// How many edges it has.
+    #[must_use]
+    pub fn edge_count(&self) -> usize {
+        self.ids().edges.len()
+    }
+
     /// The exact point on face `f`'s surface at its parameters `uv`; `None` past the body's faces
     /// or where the point is not finite.
     #[must_use]

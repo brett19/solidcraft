@@ -276,6 +276,12 @@ impl Body {
     /// origins are not checked against the operands here (only the operation knows them):
     /// [`Body::with_kernel_history`] and [`Body::with_history`] check them.
     pub fn held(body: std::sync::Arc<dyn HeldBody>) -> Body {
+        // What another kernel has to say of the body it made; scx's own warnings are noted where the
+        // operation is run (`crate::scx::warned`).
+        for note in body.notes() {
+            let sites = note.at.iter().filter_map(|at| at.point).map(crate::failure::location::Site::point).collect();
+            crate::validation::notice_once(note.text, sites);
+        }
         let mut b = Body::bare(Some(body), None);
         match b.kernel_history(None) {
             Some(Ok(h)) => b.history = Some(std::sync::Arc::new(h)),
@@ -337,9 +343,26 @@ impl Body {
     }
 
     /// `held` (this body's, another kernel's) taken over by scx through the neutral model or
-    /// STEP, once, shared by clones.
+    /// STEP, once, shared by clones. A hand-over that was stopped is not kept: the next work asks again.
     pub(crate) fn handed_over(&self, held: &dyn HeldBody) -> std::result::Result<&Taken, solidcraft_kernel_api::BackendError> {
-        self.taken.get_or_init(|| crate::scx::handover::take(held)).as_ref().map_err(Clone::clone)
+        if self.taken.get().is_none() {
+            let made = crate::scx::handover::take(held);
+            if let Err(e) = &made {
+                if matches!(e.kind(), solidcraft_kernel_api::BackendError::Cancelled(_)) {
+                    return Err(e.clone());
+                }
+                // (a stopped read is named by the stage it was stopped in)
+                if crate::stop::current().is_some_and(|stop| stop.is_stopped()) {
+                    return Err(solidcraft_kernel_api::BackendError::Cancelled("the body was being handed over".into()));
+                }
+            }
+            // (another thread's, where it was quicker)
+            let _ = self.taken.set(made);
+        }
+        match self.taken.get() {
+            Some(made) => made.as_ref().map_err(Clone::clone),
+            None => Err(solidcraft_kernel_api::BackendError::Internal("a body handed over was not kept".into())),
+        }
     }
 
     /// The scx body another kernel's body handed over, with its kernel's ids of the faces and
@@ -1369,6 +1392,28 @@ impl Body {
         Ok(self)
     }
 
+    /// This body with each origin of its history renamed by `face` and `edge`, over `operands`.
+    pub(crate) fn with_history_mapped(
+        self,
+        operands: &[&Body],
+        face: impl Fn(crate::history::FaceOrigin) -> crate::history::FaceOrigin,
+        edge: impl Fn(&crate::history::EdgeOrigin) -> crate::history::EdgeOrigin,
+    ) -> Result<Self> {
+        let Some(mut history) = self.history().cloned() else { return Ok(self) };
+        history.operands = operands.len();
+        for f in &mut history.faces {
+            for o in &mut f.origins {
+                *o = face(*o);
+            }
+        }
+        for e in &mut history.edges {
+            for o in &mut e.origins {
+                *o = edge(o);
+            }
+        }
+        self.with_history(history, operands)
+    }
+
     /// [`Body::with_history`], given the operands' face and edge counts.
     pub(crate) fn with_history_counts(mut self, history: crate::history::History, operands: &[(usize, usize)]) -> Result<Self> {
         history.check_counts((self.face_count(), self.edge_count()), operands)?;
@@ -1643,14 +1688,14 @@ impl Body {
     /// of them: it builds each NURBS face's grid once, where [`Body::edge_points`] builds the
     /// grids of an edge's faces again for every edge, and gives the same samples. `None` where
     /// the spec or the sampler cannot be made: each edge then answers alone.
-    fn edge_sampler(&self, chord: f64) -> Option<scx_tess::EdgeSampler<'_>> {
+    pub(crate) fn edge_sampler(&self, chord: f64) -> Option<scx_tess::EdgeSampler<'_>> {
         let b = self.scx().ok()?;
         scx_tess::EdgeSampler::new(b, &edge_spec(b, chord).ok()?).ok()
     }
 
     /// [`Body::edge_points`], sampled by `sampler` when given: one [`Body::edge_sampler`] of
     /// `self` at this `chord`.
-    fn edge_points_by(&self, e: EdgeId, chord: f64, sampler: Option<&scx_tess::EdgeSampler<'_>>) -> Result<Vec<Vec3>> {
+    pub(crate) fn edge_points_by(&self, e: EdgeId, chord: f64, sampler: Option<&scx_tess::EdgeSampler<'_>>) -> Result<Vec<Vec3>> {
         let b = self.scx()?;
         let edge = b.edge(e).ok_or_else(|| KernelError::Invalid("edge reference".into()))?;
         let (start, end) = (sp(edge.start().point()), sp(edge.end().point()));
@@ -1670,10 +1715,15 @@ impl Body {
         Ok(points)
     }
 
+    /// The chord [`Body::edge_faces_and_points`] samples each edge to.
+    pub(crate) fn edge_faces_chord(&self) -> f64 {
+        (self.size() * 1e-3).max(1e-4)
+    }
+
     /// For each edge of `self`, the faces it bounds (each once) and its exact polyline points.
     pub fn edge_faces_and_points(&self) -> Vec<(Vec<u32>, Vec<Vec3>)> {
         let Some(ids) = self.ids() else { return Vec::new() };
-        let chord = (self.size() * 1e-3).max(1e-4);
+        let chord = self.edge_faces_chord();
         let topology = self.topology();
         let sampler = self.edge_sampler(chord);
         ids.edges
@@ -3092,11 +3142,11 @@ impl Body {
         Ok(m)
     }
 
-    /// Sets a mesh's seam, smooth and sharp edge flags from this body.
+    /// Sets a mesh's seam, smooth, sharp and tangent edge flags from this body.
     pub fn flag_mesh_edges(&self, mesh: &mut Mesh) {
         if !self.is_mesh() {
             mesh.seams = crate::topo::seam_flags(self, mesh);
-            (mesh.smooth_edges, mesh.sharp_edges) = crate::smooth_edges::flags(self, mesh);
+            (mesh.smooth_edges, mesh.sharp_edges, mesh.tangent_edges) = crate::smooth_edges::flags(self, mesh);
         }
     }
 
@@ -4819,7 +4869,7 @@ fn contact_keys(bodies: &[&Body], i: usize, j: usize) -> Option<[(usize, u64); 2
     Some([(i, chord), (j, chord)])
 }
 
-fn exact_boxes_separate(a: &Body, b: &Body, gap: f64, tol: f64) -> bool {
+pub(crate) fn exact_boxes_separate(a: &Body, b: &Body, gap: f64, tol: f64) -> bool {
     let margin = gap + 2.0 * tol + a.tolerance() + b.tolerance();
     if !margin.is_finite() {
         return false;

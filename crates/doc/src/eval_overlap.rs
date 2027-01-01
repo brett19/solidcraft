@@ -49,6 +49,7 @@ pub(super) struct Saved {
     pub failed: HashMap<u64, (String, String, crate::FailureCause)>,
     pub rolled_results: HashMap<u64, (u64, Option<u64>, FeatureResult)>,
     pub occurrence_transforms: Option<Vec<crate::Mat>>,
+    pub stood: Option<std::collections::BTreeMap<u64, crate::Mat>>,
     pub joint_states: Option<Vec<(Vec<f64>, Vec<Option<String>>)>>,
     pub joints_dirty: bool,
     pub all_joints_resolved: bool,
@@ -459,7 +460,7 @@ impl Checks {
         // The worker does not inherit this thread's rigor, and a kernel outside `with_rigor`
         // certifies. A fast feature's deferred check has to stay fast.
         let rigor = kernel::rigor::rigor();
-        let started = kernel::kernel_thread("feature-check").spawn(move || {
+        let started = kernel::kernel_thread("feature-check").spawn(kernel::held_kernel::carrying(move || {
             let _hold = hold;
             kernel::with_rigor(rigor, || {
                 stop.within(|| {
@@ -472,7 +473,7 @@ impl Checks {
                     })
                 })
             })
-        });
+        }));
         match started {
             Ok(done) => {
                 self.running.push_back(Running { index, id, key, saved, failure, done });
@@ -721,7 +722,7 @@ impl Pending {
         });
         let ended = pending.clone();
         kernel::kernel_thread("feature-retry")
-            .spawn(move || {
+            .spawn(kernel::held_kernel::carrying(move || {
                 let made = kernel::guard("the second try", || Ok(cancel.stop.within(made)));
                 cancel.finished();
                 let outcome = match made {
@@ -730,7 +731,7 @@ impl Pending {
                 };
                 *ended.state.lock().unwrap_or_else(|e| e.into_inner()) = PendingState::Ended(outcome);
                 ended.settled.notify_all();
-            })
+            }))
             .ok()?;
         Some(pending)
     }
@@ -837,6 +838,7 @@ mod tests {
             failed: HashMap::new(),
             rolled_results: HashMap::new(),
             occurrence_transforms: None,
+            stood: None,
             joint_states: None,
             joints_dirty: false,
             all_joints_resolved: true,
@@ -860,6 +862,7 @@ mod tests {
             lost_projections: None,
             typed_notes: None,
             refused_faces: None,
+            tries_cut: false,
             ms: 0.0,
             state: Arc::new(ModelState::default()),
             unchecked: None,

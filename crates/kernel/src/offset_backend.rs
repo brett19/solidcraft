@@ -619,6 +619,35 @@ fn shell_error_name(e: &OffsetError) -> &'static str {
     }
 }
 
+/// [`crate::shell_outward`] on scx: walls of `thickness` grown out of the faces not picked. scx's
+/// history has one operand, the body; here the body's own faces that line the hollow come from a
+/// second one, and the grown faces are faces of the first.
+pub(crate) fn shell_outward(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
+    use solidcraft_kernel_api::history::{EdgeOrigin, FaceOrigin};
+    if !(thickness.is_finite() && thickness > 1e-6) {
+        return Err(KernelError::Invalid("shell thickness must be positive".into()));
+    }
+    b.require_brep("shell")?;
+    let opened = crate::offset::with_same_surface(b, &picked(b, open)?);
+    let open = ids(b, &opened)?;
+    let brep = b.scx()?;
+    let done = with_cx(|cx| scx_offset::shell(brep, &open, Length::from_mm(thickness), Join::Extend, cx))
+        .map_err(|e| shell_said(refused_on(Some(b), "shell", Some(thickness), e)))?;
+    let origin = |o: FaceOrigin| match o {
+        FaceOrigin::Offset { face, .. } => FaceOrigin::Face { operand: 0, face },
+        FaceOrigin::Face { face, .. } => FaceOrigin::Face { operand: usize::from(!opened.contains(&face)), face },
+        other => other,
+    };
+    result("shell", b, done, |_| false)?.with_history_mapped(&[b, b], origin, |o| match o {
+        EdgeOrigin::Edge { edge, .. } => EdgeOrigin::Edge { operand: 1, edge: *edge },
+        EdgeOrigin::Meet { a, b } => {
+            let side = |s: &solidcraft_kernel_api::history::Side| s.try_map(|o| Ok::<_, std::convert::Infallible>(origin(o)));
+            let (Ok(a), Ok(b)) = (side(a), side(b));
+            EdgeOrigin::meet(a, b)
+        }
+    })
+}
+
 /// Why a shell of `thickness` that left no solid was refused, in the user's words, and the
 /// largest wall that leaves one where scx measures it (the wall less its overshoot).
 pub(crate) fn shell_cause(e: &OffsetError, thickness: f64) -> (&'static str, Option<f64>) {

@@ -27,3 +27,72 @@ fn a_plates_underside_moves_out_below_a_round_that_runs_past_its_corner() {
     let want = (length * width - (4.0 - PI) * corner * corner) * out;
     assert!(rel(added, want) < 1e-7, "{added} against {want}");
 }
+
+/// The dip in the front round splits both rails and puts a spherical patch between two
+/// spline arcs sharing their ends. On the app's box the offset lost that patch while
+/// lifting its UV loop, before either arc could be paired with its copy (#40434).
+#[test]
+fn moving_the_back_wall_keeps_the_variable_rounds_sphere_and_both_arcs() {
+    use solidcraft_kernel::FaceSurface;
+
+    let corner = |body: &solidcraft_kernel::Body| {
+        assert!(body.is_manifold_solid());
+        let topology = body.topology();
+        // Six planes, two spans of the round and their ball. The split rails add two
+        // vertices and two edges to an ordinary round (7/15/10), the arcs two more edges.
+        assert_eq!((topology.face_count(), topology.edge_count(), topology.vertex_count()), (9, 19, 12));
+        let mut balls = (0..topology.face_count()).filter_map(|f| match solidcraft_kernel::face_surface(body, f) {
+            Some(FaceSurface::Sphere { center, radius }) => Some((f, center, radius)),
+            _ => None,
+        });
+        let (ball, at, r) = balls.next().expect("the ball at the middle radius");
+        assert!(balls.next().is_none());
+        assert!((r - 4.641).abs() < 1e-6 && (at.x - 13.935).abs() < 1e-6);
+        assert!((at.y - r).abs() < 1e-6 && (at.z - (21.36 - r)).abs() < 1e-6);
+        let loops = topology.face_edge_loops(ball).unwrap();
+        let [edges] = loops.as_slice() else { panic!("one loop on the ball") };
+        let [a, b] = edges.as_slice() else { panic!("two arcs on the ball") };
+        let [v, w] = topology.edge_vertices(a.0 as usize).unwrap();
+        assert_ne!(v, w);
+        let ends = topology.edge_vertices(b.0 as usize).unwrap();
+        assert!(ends == [v, w] || ends == [w, v]);
+        let arcs = [a, b].map(|&(edge, forward)| {
+            let (curve, interval) = body.edge_exact(edge as usize).unwrap();
+            assert!(matches!(curve, scx_curve::Curve::Nurbs(_)));
+            (curve, interval, forward)
+        });
+        assert_ne!(arcs[0].0, arcs[1].0);
+        (body.face_exact(ball).unwrap(), arcs)
+    };
+
+    // Follow the design's setting as the CLI does, through the extruded box and the
+    // ordered copy the adapter gives Offset Face.
+    solidcraft_kernel::rigor::following_designs(|| {
+        let mut s = Session { param_check: crate::schema::ParamCheck::Strict, ..Default::default() };
+        run(
+            &mut s,
+            "solid.box",
+            json!({"corner": [0, 0, 0], "length": 27.87, "width": 29.02, "height": 21.36, "operation": "new", "body_name": "P"}),
+        );
+        run(
+            &mut s,
+            "solid.fillet",
+            json!({
+                "edges": [[13.935, 0, 21.36]], "type": "variable", "radius": 3.78, "radius2": 5.55,
+                "start": [0.1, 0, 21.36], "body": "P", "tangent_chain": false, "mid": [[0.5, 4.641]]
+            }),
+        );
+        let input = s.model.state();
+        run(&mut s, "solid.offset_face", json!({"faces": [[16.722, 29.02, 8.544]], "distance": 0.2, "body": "P"}));
+        let got = volume(&mut s);
+        let before = &input.body("P").unwrap().body;
+        // A loop can start on either arc. Each must keep its own curve and interval.
+        let (sphere, arcs) = corner(before);
+        let (kept_sphere, kept_arcs) = corner(&s.model.state().body("P").unwrap().body);
+        assert_eq!(kept_sphere, sphere);
+        assert!(arcs.iter().all(|arc| kept_arcs.contains(arc)));
+        // The front cut is stationary. Only the full rectangular slab at the back is added.
+        let want = solidcraft_kernel::measure(before).unwrap().volume + 27.87 * 21.36 * 0.2;
+        assert!(rel(got, want) <= 1e-8, "volume {got}, want {want}");
+    });
+}

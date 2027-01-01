@@ -26,6 +26,7 @@ use solidcraft_geom::compare::TriangleTree;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb3, Mesh};
 use solidcraft_kernel::FaceSurface;
+use solidcraft_kernel::topology::TopoLoop;
 use solidcraft_values::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,25 +206,28 @@ struct Faces<'a> {
     boxes: Option<Vec<Aabb3>>,
 }
 
-/// The widest of `least` and the tolerances `own`; `None` where one of them is not known.
-fn widest(least: f64, mut own: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-    own.try_fold(least, |widest, one| Some(widest.max(one?)))
+/// A loop consisting of a single vertex (a pole) does not trim the surface.
+fn comparison_surface(surface: FaceSurface, loops: &[TopoLoop]) -> Option<(FaceSurface, bool)> {
+    let whole = !loops.iter().any(|l| matches!(l, TopoLoop::Edges(_)));
+    (!whole || matches!(surface, FaceSurface::Sphere { .. } | FaceSurface::Torus { .. })).then_some((surface, whole))
+}
+
+/// A point can lie outside the box by a vertex's or edge's own tolerance and still
+/// be on the face. Without any one of those bounds we cannot rule out a face by its box.
+fn search_band(tolerance: f64, mut local: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+    local.try_fold(tolerance, |band, t| Some(band.max(t?)))
 }
 
 impl<'a> Faces<'a> {
     fn of(body: &'a solidcraft_kernel::Body, tol: f64) -> Faces<'a> {
         let query = solidcraft_kernel::query::Query::of(body);
         let topology = body.topology();
-        let surface = |f: usize| {
-            let surface = solidcraft_kernel::face_surface(body, f)?;
-            let whole = topology.face_edge_loops(f)?.is_empty();
-            (!whole || matches!(surface, FaceSurface::Sphere { .. } | FaceSurface::Torus { .. })).then_some((surface, whole))
-        };
+        let surface = |f| comparison_surface(solidcraft_kernel::face_surface(body, f)?, &topology.face_loops(f)?);
         let surfaces = (0..query.face_count()).map(surface).collect();
-        // A face takes a point within its vertices' and edges' own tolerances too, which may lie
-        // that far outside its box.
-        let own = (0..topology.vertex_count()).map(|v| body.vertex_tolerance(v)).chain((0..topology.edge_count()).map(|e| body.edge_tolerance(e)));
-        let boxes = widest(query.tolerance(), own).and_then(|band| Some(body.face_boxes()?.into_iter().map(|b| b.inflated(tol + band)).collect()));
+        let vertices = (0..body.vertex_count()).map(|v| body.vertex_tolerance(v));
+        let edges = (0..body.edge_count()).map(|e| body.edge_tolerance(e));
+        let band = search_band(query.tolerance(), vertices.chain(edges));
+        let boxes = band.and_then(|band| body.face_boxes().map(|b| b.into_iter().map(|b| b.inflated(tol + band)).collect()));
         Faces { body, query, surfaces, boxes }
     }
 
@@ -652,6 +656,22 @@ pub fn compare_versions(a: &[ModelBody], b: &[ModelBody], tolerance: Option<f64>
 /// that side. In a browser (wasm32) there is no thread to time the work with, so `time_limit` does
 /// nothing there and the comparison runs to its end.
 pub fn compare_design_bytes(a: &[u8], b: &[u8], tolerance: Option<f64>, time_limit: Duration) -> Result<VersionCompare, String> {
+    compare_designs((a, None), (b, None), tolerance, time_limit)
+}
+
+/// [`compare_design_bytes`] for designs read from files, each given as its bytes and its path. A
+/// design saved without its linked bodies takes them from the linked files, as opening it does. They
+/// are the bodies those files hold now, so `warnings` names a link that changed since the save.
+pub fn compare_design_files(a: (&[u8], &str), b: (&[u8], &str), tolerance: Option<f64>, time_limit: Duration) -> Result<VersionCompare, String> {
+    compare_designs((a.0, Some(a.1)), (b.0, Some(b.1)), tolerance, time_limit)
+}
+
+fn compare_designs(
+    a: (&[u8], Option<&str>),
+    b: (&[u8], Option<&str>),
+    tolerance: Option<f64>,
+    time_limit: Duration,
+) -> Result<VersionCompare, String> {
     let (result, late) = crate::cmd::within_time(time_limit, || {
         let (state_a, mut warnings) = design_state(a, "A")?;
         let (state_b, more) = design_state(b, "B")?;
@@ -669,19 +689,22 @@ pub fn compare_design_bytes(a: &[u8], b: &[u8], tolerance: Option<f64>, time_lim
 }
 
 /// One design evaluated, and what to warn about it. `label` names the side in messages.
-fn design_state(bytes: &[u8], label: &str) -> Result<(Arc<ModelState>, Vec<String>), String> {
+fn design_state((bytes, path): (&[u8], Option<&str>), label: &str) -> Result<(Arc<ModelState>, Vec<String>), String> {
     let read = if crate::io::is_design_container(bytes) {
         crate::io::read_design_with_model(bytes)
     } else {
         crate::io::read_design(bytes).map(|doc| (doc, None))
     };
     let (doc, saved) = read.map_err(|e| format!("version {label}: {e}"))?;
-    let s = crate::Session::opened(doc, saved.as_ref());
+    let (s, linked) = match path {
+        Some(_) => crate::Session::opened_at_reading(doc, saved.as_ref(), path, Default::default(), crate::cmd::LinkedRead::All),
+        None => (crate::Session::opened(doc, saved.as_ref()), Vec::new()),
+    };
     if crate::cmd::caller_cancelled() {
         return Err(STOPPED.into());
     }
     let failed: Vec<&str> = s.model.results.iter().filter(|r| r.error.is_some()).map(|r| r.name.as_str()).collect();
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<String> = linked.iter().map(|w| format!("version {label}: {w}")).collect();
     if !failed.is_empty() {
         warnings.push(format!("version {label}: features that don't rebuild here, so their bodies are left out: {}", failed.join(", ")));
     }

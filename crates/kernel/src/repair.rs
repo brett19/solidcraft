@@ -750,6 +750,36 @@ mod tests {
         }
     }
 
+    fn cut(a: &Body, b: &Body) -> Body {
+        crate::boolean(a, b, crate::BoolOp::Cut).unwrap().unwrap()
+    }
+
+    /// Converting the loose sheet to a spline keeps its two trims. Their common patch
+    /// duplicates 10 × 10 − 4 × 4 mm² without enclosing any volume, even beside a real box.
+    #[test]
+    fn a_loose_spline_sheet_with_a_hole_is_not_its_own_lid() {
+        let block = box_solid(Vec3::new(5.0, 5.0, 0.0), Vec3::new(15.0, 15.0, 10.5)).unwrap();
+        let plate = cut(&block, &box_solid(Vec3::new(8.0, 8.0, -1.0), Vec3::new(12.0, 12.0, 11.0)).unwrap());
+        let sheet = copy_faces(&plate, &[Vec3::new(6.0, 6.0, 10.5)]).unwrap();
+        let solid = box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0)).unwrap();
+        let top = solid.face_at(Vec3::new(10.0, 10.0, 10.0), 1e-6).unwrap();
+        let open = crate::surfaces::remove_faces(&solid, &[top]).unwrap();
+        let part = stitch(&[&open, &sheet], 0.001).unwrap();
+        let opts = RepairOptions { gap: 0.2, patch_holes: true, heal_first: true };
+        for input in [&sheet, &part] {
+            let loose = input.face_at(Vec3::new(6.0, 6.0, 10.5), 1e-6).unwrap();
+            let (converted, _) = crate::nets::convert_to_nurbs(input, &[loose]).unwrap();
+            let loose = converted.face_at(Vec3::new(6.0, 6.0, 10.5), 1e-6).unwrap();
+            assert!(matches!(converted.face_exact(loose), Some(scx_surface::Surface::Nurbs(_))));
+            assert_eq!(converted.topology().face_loops(loose).unwrap().len(), 2);
+            let before = (converted.face_count(), converted.edge_count(), crate::measure_mass(&converted).unwrap());
+            let err = repair(&converted, &opts).unwrap_err();
+            assert!(matches!(&err, KernelError::Repair(RepairRefusal::LooseFaces { faces }) if *faces == [loose]), "{err}");
+            let after = crate::measure_mass(&converted).unwrap();
+            assert_eq!((converted.face_count(), converted.edge_count(), after.area), (before.0, before.1, before.2.area));
+        }
+    }
+
     #[test]
     fn a_refusal_after_patching_says_why_each_patch_failed_not_to_patch() {
         let hole = |why: Option<&str>| Hole {

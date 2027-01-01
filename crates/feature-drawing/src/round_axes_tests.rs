@@ -5,6 +5,7 @@
 //! is held on a NURBS form, that form's control points. The bodies and expectations are main's.
 use super::*;
 use solidcraft_math::det::DetMath;
+use std::cell::RefCell;
 
 const L: f64 = 80.0;
 const R: f64 = 10.0;
@@ -25,6 +26,8 @@ fn frame(origin: [f64; 3]) -> Frame {
 enum Curve {
     Circle { frame: Frame, radius: f64 },
     Line,
+    /// Within `tolerance` of the hull of `points`.
+    Hull { points: Vec<[f64; 3]>, tolerance: f64 },
 }
 
 #[derive(Clone)]
@@ -57,23 +60,20 @@ impl RoundBody for Brep {
     fn tolerance(&self) -> f64 {
         self.tolerance
     }
-    fn round_axis(&self, face: usize) -> Option<(Vec3, Vec3)> {
-        let f = self.faces.get(face)?;
-        (f.radius.is_finite() && f.radius > 0.0).then(|| (Vec3::from(f.frame.origin), Vec3::from(f.frame.x_axis).cross(Vec3::from(f.frame.y_axis))))
+    fn axis(&self, face: usize) -> Result<Option<(Vec3, Vec3)>, NotGiven> {
+        let f = self.faces.get(face).ok_or(NotGiven)?;
+        let axis = (Vec3::from(f.frame.origin), Vec3::from(f.frame.x_axis).cross(Vec3::from(f.frame.y_axis)));
+        Ok((f.radius.is_finite() && f.radius > 0.0).then_some(axis))
     }
-    fn edge_uses(&self, face: usize) -> Vec<(usize, usize)> {
-        let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
-        for e in self.faces.get(face).map(|f| f.loop_edges.as_slice()).unwrap_or_default() {
-            *uses.entry(*e as usize).or_insert(0) += 1;
-        }
-        uses.into_iter().collect()
+    fn face_edges(&self, face: usize) -> Result<Vec<u32>, NotGiven> {
+        Ok(self.faces.get(face).ok_or(NotGiven)?.loop_edges.clone())
     }
-    fn edge(&self, edge: usize) -> Option<RoundEdge> {
-        let e = self.edges.get(edge)?;
-        let ends = e.vertices.iter().filter_map(|v| self.vertices.get(*v as usize)).map(|p| Vec3::from(*p)).collect();
-        let curve = match e.curve {
+    fn edge(&self, edge: u32) -> Result<RoundEdge, NotGiven> {
+        let e = self.edges.get(edge as usize).ok_or(NotGiven)?;
+        let point = |v: u32| self.vertices.get(v as usize).map(|p| Vec3::from(*p)).ok_or(NotGiven);
+        let shape = match &e.curve {
             Curve::Circle { frame, radius } => {
-                let (c, x, y) = (Vec3::from(frame.origin), Vec3::from(frame.x_axis) * radius, Vec3::from(frame.y_axis) * radius);
+                let (c, x, y) = (Vec3::from(frame.origin), Vec3::from(frame.x_axis) * *radius, Vec3::from(frame.y_axis) * *radius);
                 let [t0, t1] = e.interval;
                 let inside = match &e.nurbs {
                     Some(points) => points.iter().map(|p| Vec3::from(*p)).collect(),
@@ -82,11 +82,12 @@ impl RoundBody for Brep {
                     }
                     None => Vec::new(),
                 };
-                RimCurve::Conic { centre: c, semi: [x, y], circle: true, inside }
+                EdgeShape::Conic { centre: c, semi: [x, y], circle: x.cross(y).normalized(), inside }
             }
-            Curve::Line => RimCurve::Line,
+            Curve::Line => EdgeShape::Line,
+            Curve::Hull { points, tolerance } => EdgeShape::Hull { points: points.iter().map(|p| Vec3::from(*p)).collect(), pad: *tolerance },
         };
-        Some(RoundEdge { ends, curve })
+        Ok(RoundEdge { ends: [point(e.vertices[0])?, point(e.vertices[1])?], shape })
     }
 }
 
@@ -223,4 +224,83 @@ fn hostile_records_never_panic() {
     many.faces.truncate(1);
     many.tolerance = f64::NAN;
     assert_eq!(side_on_axes(&many, FRONT).unwrap().len(), 1);
+}
+
+/// An end on a traced intersection curve reaches as far as its leader's points and the curve's own
+/// tolerance past them: here a rim whose leader goes to x = 82, traced to within 0.25.
+#[test]
+fn an_end_on_an_intersection_curve_reaches_past_it_by_its_tolerance() {
+    let mut b = round(TAU);
+    let points: Vec<[f64; 3]> = (0..=8).map(|k| f64::from(k) * 0.25 * PI).map(|t| [L + 2.0 * t.det_sin().abs(), R * t.det_cos(), R * t.det_sin()]).collect();
+    for (tolerance, reach) in [(0.25, 82.25), (0.0, 82.0), (-1.0, 82.0), (f64::NAN, 82.0)] {
+        b.edges[1].curve = Curve::Hull { points: points.clone(), tolerance };
+        let found = side_on_axes(&b, FRONT).unwrap();
+        assert_eq!((found.len(), found[0].rims.as_slice()), (1, &[0][..]), "{tolerance}");
+        let mut ends = found[0].ends.map(|p| p.x);
+        ends.sort_by(f64::total_cmp);
+        // The pad widens both ends: the scan doesn't ask which one the curve is at.
+        let low = if tolerance > 0.0 { -tolerance } else { 0.0 };
+        assert!((ends[0] - low).abs() < 1e-9 && (ends[1] - reach).abs() < 1e-9, "{tolerance}: {ends:?}");
+    }
+}
+
+/// A body that counts the edges it is asked for, and doesn't give the edge `without` or the surface of
+/// the face `blank`.
+struct Counted {
+    body: Brep,
+    without: Option<u32>,
+    blank: Option<usize>,
+    asked: RefCell<Vec<u32>>,
+}
+
+impl RoundBody for Counted {
+    fn face_count(&self) -> usize {
+        self.body.face_count()
+    }
+    fn tolerance(&self) -> f64 {
+        self.body.tolerance
+    }
+    fn axis(&self, face: usize) -> Result<Option<(Vec3, Vec3)>, NotGiven> {
+        if Some(face) == self.blank { Err(NotGiven) } else { self.body.axis(face) }
+    }
+    fn face_edges(&self, face: usize) -> Result<Vec<u32>, NotGiven> {
+        self.body.face_edges(face)
+    }
+    fn edge(&self, edge: u32) -> Result<RoundEdge, NotGiven> {
+        self.asked.borrow_mut().push(edge);
+        if Some(edge) == self.without { Err(NotGiven) } else { self.body.edge(edge) }
+    }
+}
+
+/// A body is asked for an edge once, also when two faces of a feature share it, and only for the edges
+/// of a feature the view sees from the side. Where it doesn't give an edge or a face's surface, there is
+/// no line that might end short.
+#[test]
+fn an_edge_is_asked_for_once_and_a_missing_answer_shortens_no_line() {
+    let mut body = round(TAU);
+    add_round(&mut body, L, L + 30.0, R, TAU);
+    // The second face's near rim (edge 3) is the first one's far rim (edge 1).
+    body.faces[1].loop_edges = vec![1, 5, 4, 5];
+    let ask = |without: Option<u32>, blank: Option<usize>, view: Vec3| {
+        let counted = Counted { body: body.clone(), without, blank, asked: RefCell::new(Vec::new()) };
+        let found = side_on_axes(&counted, view).unwrap();
+        let mut asked = counted.asked.into_inner();
+        asked.sort_unstable();
+        (found.len(), asked)
+    };
+    assert_eq!(ask(None, None, FRONT), (1, vec![0, 1, 2, 4, 5]));
+    assert_eq!(ask(None, None, Vec3::X), (0, vec![]));
+    assert_eq!(ask(Some(4), None, FRONT).0, 0);
+    assert_eq!(ask(None, Some(1), FRONT).0, 0);
+}
+
+/// More curve points than a scan reads are refused, a shared edge's counted for each face.
+#[test]
+fn a_body_of_too_many_curve_points_is_refused() {
+    let mut b = round(TAU);
+    b.edges[1].curve = Curve::Hull { points: vec![[L, R, 0.0]; MAX_POINTS / 2], tolerance: 0.0 };
+    assert_eq!(side_on_axes(&b, FRONT).unwrap().len(), 1);
+    let again = b.faces[0].clone();
+    b.faces.push(again);
+    assert_eq!(side_on_axes(&b, FRONT).unwrap_err().to_string(), "automatic centre lines: a body with more curve points than a scan reads");
 }

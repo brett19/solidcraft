@@ -342,6 +342,50 @@ fn world_cache_requires_exact_design_model_pending_and_author_context() {
     );
 }
 
+/// A drawing places nothing, so the bodies placed for a design stand for it with its drawings edited
+/// (#32755): through two edits before a command ends, and when the command is taken back, none is placed
+/// again. What keeps them lets go of the edited design before it changes, so the next edit of the design
+/// is made in place (#7502), and its bodies are then placed where it puts them.
+#[test]
+fn an_edited_drawing_keeps_the_placed_bodies_and_the_next_edit_in_place() {
+    use crate::tests::{WORLDS_PLACED, doc_copies};
+    let mut session = Session::default();
+    let part = run(&mut session, "component.create", json!({"name":"Part","grounded":false}))["occurrence"].as_u64().unwrap();
+    run(&mut session, "solid.box", json!({"length":2,"width":3,"height":4,"body_name":"Block"}));
+    run(&mut session, "component.activate", json!({"component":"root"}));
+    run(&mut session, "occurrence.move", json!({"occurrence":part,"translate":[10,0,0],"capture":true}));
+    run(&mut session, "drawing.create", json!({}));
+    let rename = |session: &mut Session, name: &str| {
+        let renamed = session.edit_drawing("test", |drawing| {
+            drawing.name = name.into();
+            Ok(())
+        });
+        renamed.unwrap();
+    };
+    let (before, world) = (session.doc.clone(), session.world_state().unwrap());
+    WORLDS_PLACED.take();
+    for name in ["First", "Second"] {
+        rename(&mut session, name);
+        assert!(Arc::ptr_eq(&world, &session.world_state().unwrap()), "{name}: the bodies were placed again");
+    }
+    session.doc = before;
+    assert!(Arc::ptr_eq(&world, &session.world_state().unwrap()), "taken back: the bodies were placed again");
+    assert_eq!(WORLDS_PLACED.take(), 0);
+
+    rename(&mut session, "Third");
+    doc_copies::take();
+    let at = Arc::as_ptr(&session.doc);
+    let moved = session.doc_mut().occurrences.iter_mut().find(|occurrence| occurrence.id == part).unwrap();
+    moved.transform[3][0] = 25.0;
+    assert_eq!((doc_copies::take(), Arc::as_ptr(&session.doc)), (0, at), "the next edit of the design is made in place");
+    let block = session.world_state().unwrap().bodies.iter().find(|b| b.source_name.as_deref() == Some("Block")).unwrap().clone();
+    let corner = block.mesh().bounds().min;
+    let off = [corner.x - 25.0, corner.y, corner.z];
+    assert!(off.iter().all(|d| d.abs() < 1e-9), "{corner:?}");
+    assert_fresh_world(&session);
+    assert_eq!(WORLDS_PLACED.take(), 1);
+}
+
 #[test]
 fn adopted_scratch_keeps_its_warm_geometry_and_history_stages_invalidate_it() {
     let mut session = Session::default();
@@ -604,8 +648,10 @@ fn in_place_features_referencing_moving_part_faces_recompute_zero_features_on_jo
     }
 }
 
+/// Test change: main's test also counts which placed copies still hold solidcore's kernel form. An scx
+/// body's form is the body itself, so nothing is released; what stays is that the cached world and the
+/// measures of its bodies hold through each release.
 #[test]
-#[ignore = "scx gap: an scx body's kernel form is its B-rep, held as long as the body is; nothing releases it apart from the body"]
 fn world_cache_releases_superseded_placed_kernel_forms_and_preserves_active_bodies() {
     let mut session = Session::default();
     let comp_a = run(&mut session, "component.create", json!({"name":"CompA","grounded":false}));
@@ -623,40 +669,55 @@ fn world_cache_releases_superseded_placed_kernel_forms_and_preserves_active_bodi
     let placed_a1 = world1.bodies.iter().find(|b| b.source_name.as_deref() == Some("BoxA")).unwrap().clone();
     let placed_b1 = world1.bodies.iter().find(|b| b.source_name.as_deref() == Some("BoxB")).unwrap().clone();
 
-    // Materialize the kernel forms (scx B-reps) of the active placed copies.
-    assert!(placed_a1.body.scx().is_ok());
+    let volume = |body: &solidcraft_doc::ModelBody| body.body.volume_at(1e-9).unwrap();
     assert!(placed_a1.body.nearest_face(Vec3::new(25.0, 5.0, 15.0)).is_some());
-    assert!(placed_b1.body.scx().is_ok());
     assert!(placed_b1.body.nearest_face(Vec3::new(65.0, 5.0, 15.0)).is_some());
-    assert!(placed_a1.body.holds_kernel_form());
-    assert!(placed_b1.body.holds_kernel_form());
 
-    // Calling `release_left` while `world1` is active must keep active placed kernel forms intact.
+    // Calling `release_left` while `world1` is active leaves it as it is.
     session.release_left();
-    assert!(placed_a1.body.holds_kernel_form(), "active placed BoxA must keep kernel forms");
-    assert!(placed_b1.body.holds_kernel_form(), "active placed BoxB must keep kernel forms");
+    assert!(Arc::ptr_eq(&world1, &session.world_state().unwrap()), "release_left must preserve the cached world state");
+    assert!((volume(&placed_a1) - 1000.0).abs() < 1e-6 && (volume(&placed_b1) - 1000.0).abs() < 1e-6);
 
-    // Moving CompA supersedes placed_a1 while reusing placed_b1 in the new world state.
+    // Moving CompA supersedes placed_a1 while the new world state has BoxB as it was.
     run(&mut session, "occurrence.move", json!({"occurrence":occ_a,"translate":[40,0,0],"capture":true}));
     let world2 = session.world_state().unwrap();
     session.release_left();
-    assert!(!placed_a1.body.holds_kernel_form(), "superseded placed BoxA must release kernel forms");
-    assert!(placed_b1.body.holds_kernel_form(), "active reused placed BoxB must keep kernel forms");
+    assert!((volume(&placed_a1) - 1000.0).abs() < 1e-6, "a superseded copy someone still holds can be measured");
     let placed_b2 = world2.bodies.iter().find(|b| b.source_name.as_deref() == Some("BoxB")).unwrap();
-    assert!(placed_b2.body.holds_kernel_form());
+    assert!(placed_b2.body.same_shape(&placed_b1.body), "BoxB did not move");
 
     // Invalidating the model supersedes the cached world before the next `world_state()` call.
     run(&mut session, "solid.box", json!({"corner":[0,0,10],"length":4,"width":4,"height":4,"operation":"join"}));
     session.release_left();
-    assert!(!placed_b1.body.holds_kernel_form(), "stale WorldCache placed BoxB must release kernel forms on release_left");
 
-    // Background tab release drops active model and WorldCache kernel forms while keeping the cached world intact.
+    // Background tab release keeps the cached world intact.
     let world3 = session.world_state().unwrap();
     let active_b = world3.bodies.iter().find(|b| b.source_name.as_deref() == Some("BoxB")).unwrap().clone();
-    assert!(active_b.body.scx().is_ok());
-    assert!(active_b.body.holds_kernel_form());
+    let before = volume(&active_b);
     session.release_background_forms();
-    assert!(!active_b.body.holds_kernel_form(), "background release must drop active WorldCache kernel forms");
     assert!(Arc::ptr_eq(&world3, &session.world_state().unwrap()), "background release must preserve the cached world state");
-    assert!(active_b.measure().unwrap().volume > 0.0, "kernel forms must rebuild transparently on next use");
+    assert!((volume(&active_b) - before).abs() < 1e-9 * before && (active_b.measure().unwrap().volume - before).abs() < 1e-6);
+}
+
+#[test]
+fn joined_forty_mm_extrude_cap_takes_a_following_sketch_in_a_part() {
+    let mut session = Session::default();
+    run(&mut session, "component.create", json!({"name":"Part"}));
+    run(&mut session, "solid.box", json!({"length":20,"width":10,"height":5,"body_name":"Body1"}));
+    run(&mut session, "sketch.create", json!({"plane":"XY","name":"Sketch1"}));
+    run(&mut session, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[20,10]}));
+    run(&mut session, "sketch.finish", json!({}));
+    run(&mut session, "solid.extrude", json!({"distance":40,"operation":"join","targets":["Body1"]}));
+    // Untapered positive 40 mm join, as in #9050. Its cap is z=40,
+    // normal +Z, regardless of how the join labels its provenance.
+    // The sole body's cap contains this interior point. A point-only pick avoids assuming
+    // a face index after the join; an explicit body pick would require that index too.
+    let created = run(&mut session, "sketch.create", json!({"plane":{"face":[10,5,40]},"name":"Sketch3"}));
+    assert_eq!(created["attachment"], "exact_face");
+    run(&mut session, "sketch.finish", json!({}));
+    let id = created["sketch"].as_u64().unwrap();
+    let state = session.model.state();
+    let plane = &state.sketch(id).unwrap().plane;
+    assert!((plane.origin.z - 40.).abs() < 1e-7);
+    assert!(plane.normal().dot(Vec3::new(0., 0., 1.)) > 1. - 1e-9);
 }

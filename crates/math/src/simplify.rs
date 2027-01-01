@@ -5,6 +5,8 @@ use solidcraft_values::Vec3;
 
 use crate::vec::Vec3Geom;
 
+pub mod preview;
+
 /// The point of triangle `abc` nearest `p` (Ericson, Real-Time Collision Detection, 5.1.5).
 /// Two corners at one point leave a segment, and the answer is the nearest point of that segment.
 ///

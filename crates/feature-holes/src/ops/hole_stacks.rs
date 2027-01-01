@@ -20,13 +20,14 @@ pub use crate::hole_stacks_data::{Layer, Lone, Options, Slot, Stack, Stacks};
 /// touching bodies, and the holes in no stack. Each record's bores (its round holes and
 /// obround slots) are read from the exact faces of the record, with the wall extents a
 /// countersink or chamfer extends; a bore outside every range in `diameters`, or a slot with
-/// `slots: false`, counts as not there.
+/// `slots: false`, counts as not there. `None` stands for a mesh body, which has no faces to read: it
+/// is one without holes.
 ///
 /// # Errors
 /// The refusal, in its words: the records hold more than [`MAX_HOLES`] holes between them, a
 /// body has too many faces to read, or there are too many nearly-coaxial holes to compare.
 /// Narrow the call with fewer bodies or diameter ranges.
-pub fn hole_stacks(records: &[View<'_>], o: &Options) -> Result<Stacks, HoleStacksRefused> {
+pub fn hole_stacks(records: &[Option<View<'_>>], o: &Options) -> Result<Stacks, HoleStacksRefused> {
     hole_stacks_with(records, &[], o)
 }
 
@@ -35,13 +36,14 @@ pub fn hole_stacks(records: &[View<'_>], o: &Options) -> Result<Stacks, HoleStac
 ///
 /// # Errors
 /// As [`hole_stacks`].
-pub fn hole_stacks_with(records: &[View<'_>], whole: &[Vec<k::Bore>], o: &Options) -> Result<Stacks, HoleStacksRefused> {
+pub fn hole_stacks_with(records: &[Option<View<'_>>], whole: &[Vec<k::Bore>], o: &Options) -> Result<Stacks, HoleStacksRefused> {
     let refused = |e: Refused| HoleStacksRefused(e.to_string());
     let mut bodies: Vec<Vec<k::Bore>> = Vec::new();
     let mut count = 0usize;
     for (i, r) in records.iter().enumerate() {
         let mut bores = Vec::new();
-        for b in k::with_whole(k::bores(r).map_err(refused)?, whole.get(i).map_or(&[][..], Vec::as_slice)) {
+        let read = r.as_ref().map_or_else(|| Ok(Vec::new()), k::bores).map_err(refused)?;
+        for b in k::with_whole(read, whole.get(i).map_or(&[][..], Vec::as_slice)) {
             if !o.slots && b.slot.is_some() {
                 continue;
             }

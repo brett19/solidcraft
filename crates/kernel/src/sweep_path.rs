@@ -27,70 +27,9 @@ pub use solidcraft_kernel_api::{RailFit, SweepOrientation};
 /// the start. With two rails, the profile's points where the rails start stay on both: it moves
 /// with the first rail, turns with the line between them and scales (stretches) with their
 /// distance apart. Rails decide the profile's turn and size, so they take the default
-/// orientation, no twist and scale 1, and a path without sharp corners.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SweepControl {
-    pub orientation: SweepOrientation,
-    pub twist: f64,
-    pub scale: f64,
-    pub rails: Vec<Vec<Vec3>>,
-    pub rail_fit: RailFit,
-}
-
-impl Default for SweepControl {
-    fn default() -> Self {
-        SweepControl { orientation: SweepOrientation::Perpendicular, twist: 0.0, scale: 1.0, rails: Vec::new(), rail_fit: RailFit::Scale }
-    }
-}
-
-impl SweepControl {
-    /// The most twist accepted: four turns (radians).
-    pub const MAX_TWIST: f64 = 4.0 * std::f64::consts::TAU;
-    /// The smallest end scale accepted.
-    pub const MIN_SCALE: f64 = 0.01;
-    /// The largest end scale accepted.
-    pub const MAX_SCALE: f64 = 100.0;
-
-    /// A plain sweep: the options change nothing.
-    pub fn is_default(&self) -> bool {
-        *self == SweepControl::default()
-    }
-
-    /// Whether the profile changes along the path (it twists, scales or follows rails).
-    pub(crate) fn varies(&self) -> bool {
-        self.twist != 0.0 || self.scale != 1.0 || !self.rails.is_empty()
-    }
-
-    /// Refuses options out of range: a twist beyond [`Self::MAX_TWIST`], a scale outside
-    /// [`Self::MIN_SCALE`]…[`Self::MAX_SCALE`], a direction that is not finite or has no length,
-    /// more than two rails, a rail that is not 2…100000 finite points, and rails with any other
-    /// orientation, a twist or an end scale.
-    pub fn check(&self) -> Result<()> {
-        if !(self.twist.is_finite() && self.twist.abs() <= Self::MAX_TWIST) {
-            return Err(KernelError::Invalid("the sweep twist must be within four turns (1440 deg)".into()));
-        }
-        if !(self.scale.is_finite() && (Self::MIN_SCALE..=Self::MAX_SCALE).contains(&self.scale)) {
-            return Err(KernelError::Invalid("the sweep end scale must be between 0.01 and 100".into()));
-        }
-        if let SweepOrientation::Direction(d) = self.orientation
-            && !(d.is_finite() && d.len() > 1e-9 && d.len() < 1e9)
-        {
-            return Err(KernelError::Invalid("the sweep orientation direction must be a finite, non-zero vector".into()));
-        }
-        if self.rails.len() > 2 {
-            return Err(KernelError::Invalid("a sweep takes one or two guide rails".into()));
-        }
-        for rail in &self.rails {
-            clean(rail).map_err(|_| KernelError::Invalid("a guide rail needs 2…100000 finite points along its length".into()))?;
-        }
-        if !self.rails.is_empty() && (self.orientation != SweepOrientation::Perpendicular || self.twist != 0.0 || self.scale != 1.0) {
-            return Err(KernelError::Invalid(
-                "guide rails set the profile's turn and size along the path: leave the orientation, twist and end scale at their defaults".into(),
-            ));
-        }
-        Ok(())
-    }
-}
+/// orientation, no twist and scale 1, and a path without sharp corners. `lean` turns the profile
+/// about the path's start first, where its orientation is a direction.
+pub use solidcraft_kernel_api::SweepOptions as SweepControl;
 
 pub(crate) fn clean(path: &[Vec3]) -> Result<Vec<Vec3>> {
     if path.len() < 2 || path.len() > MAX_PATH_POINTS {
@@ -109,6 +48,23 @@ pub(crate) fn clean(path: &[Vec3]) -> Result<Vec<Vec3>> {
         return Err(KernelError::Invalid("the sweep path has no length".into()));
     }
     Ok(out)
+}
+
+/// The orientation of a sweep along `path` at a fixed angle to the `faces` of `body` it lies on,
+/// turned by `twist` over its length.
+///
+/// # Errors
+/// [`KernelError::Unsupported`]: scx has no sweep over faces yet.
+pub fn sweep_over_faces(_body: &Body, _faces: &[usize], _path: &[crate::PathSeg], _twist: f64) -> Result<SweepOrientation> {
+    Err(KernelError::Unsupported(crate::scx::ops::sweep::OVER_FACES.into()))
+}
+
+/// [`sweep_over_faces`] along a path through 3D sketch curves.
+///
+/// # Errors
+/// As [`sweep_over_faces`].
+pub fn sweep_over_faces_point_path(_body: &Body, _faces: &[usize], _path: &crate::PointPath, _twist: f64) -> Result<SweepOrientation> {
+    Err(KernelError::Unsupported(crate::scx::ops::sweep::OVER_FACES.into()))
 }
 
 /// Sweep a planar region along a 3D polyline path. The profile keeps its relation to the path
@@ -399,5 +355,31 @@ mod tests {
         let max = SweepControl { twist: SweepControl::MAX_TWIST, scale: 0.5, ..SweepControl::default() };
         assert!(crate::sweep_with(&Plane::XY, &holed, &up(10.0), &max).is_ok());
         assert!(SweepControl::default().is_default());
+    }
+
+    /// #16145: a custom thread, cut by a tooth swept up a rod's axis through ten turns and through
+    /// 50, the most there is. The tooth's section turns about the axis, so at every height the cut
+    /// takes away the part of it inside the rod: 1.2 mm wide where it starts, 0.6 deep, its
+    /// flanks leaning out by a third.
+    #[test]
+    fn a_thread_of_many_turns_is_cut_by_a_twisted_sweep() {
+        let at = |x: f64, y: f64| Vec2::new(x, y);
+        let tooth = Region2 { outer: Loop2::polygon(&[at(4.4, -0.6), at(5.6, -1.0), at(5.6, 1.0), at(4.4, 0.6)]), holes: Vec::new() };
+        // Inside the radius 5, twice the area under the flank y = 0.6 + (x - 4.4) / 3 up to the
+        // circle, met at the angle `a`, and under the circle from there on.
+        let (r, y0) = (5.0f64, 0.6 - 4.4 / 3.0);
+        let x = (-y0 / 3.0 + ((y0 / 3.0).det_powi(2) - 10.0 / 9.0 * (y0 * y0 - r * r)).sqrt()) / (10.0 / 9.0);
+        let y = y0 + x / 3.0;
+        let area = (0.6 + y) * (x - 4.4) + r * r * y.det_atan2(x) - x * y;
+        for turns in [10.0, 50.0] {
+            let length = 2.0 * turns;
+            let ctl = SweepControl { twist: turns * std::f64::consts::TAU, ..SweepControl::default() };
+            let cutter = crate::sweep_with(&Plane::XY, &tooth, &up(length), &ctl).unwrap();
+            let rod = crate::cylinder(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, r, length - 2.0).unwrap();
+            let thread = crate::boolean(&rod, &cutter, crate::BoolOp::Cut).unwrap().unwrap();
+            let want = (PI * r * r - area) * (length - 2.0);
+            let v = crate::measure(&thread).unwrap().volume;
+            assert!((v - want).abs() < 1e-6 * want, "{turns} turns: {v} vs {want}");
+        }
     }
 }

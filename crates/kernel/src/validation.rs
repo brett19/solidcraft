@@ -940,6 +940,70 @@ pub fn take_warning_places() -> Vec<crate::failure::location::FailureLocation> {
     WARNING_PLACES.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
+/// Everything this thread has noted for the feature running on it, in all its queues
+/// ([`set_aside`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Queues {
+    plain: FeatureNotes,
+    typed: Vec<FeatureNote>,
+    checks: Vec<String>,
+}
+
+impl Queues {
+    /// This thread's, taken.
+    fn take() -> Queues {
+        Queues {
+            plain: FeatureNotes { notices: take_feature_notices(), places: take_warning_places() },
+            typed: take_feature_notes(),
+            checks: take_check_warnings(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.plain.notices.is_empty() && self.plain.places.is_empty() && self.typed.is_empty() && self.checks.is_empty()
+    }
+
+    /// Made this thread's own, in place of what it has.
+    fn put(self) {
+        NOTICES.with(|q| *q.borrow_mut() = self.plain.notices);
+        WARNING_PLACES.with(|q| *q.borrow_mut() = self.plain.places);
+        FEATURE_NOTES.with(|q| *q.borrow_mut() = self.typed);
+        WARNINGS.with(|q| *q.borrow_mut() = self.checks);
+    }
+
+    /// Noted again on this thread, each but once.
+    pub(crate) fn give_back(self) {
+        fn add<T: PartialEq>(queue: &RefCell<Vec<T>>, new: Vec<T>) {
+            let mut queue = queue.borrow_mut();
+            for n in new {
+                if !queue.contains(&n) {
+                    queue.push(n);
+                }
+            }
+        }
+        NOTICES.with(|q| add(q, self.plain.notices));
+        WARNING_PLACES.with(|q| q.borrow_mut().extend(self.plain.places));
+        FEATURE_NOTES.with(|q| add(q, self.typed));
+        WARNINGS.with(|q| add(q, self.checks));
+    }
+}
+
+/// `f` run with this thread's queues set aside, and what it noted, taken from them. What was noted
+/// before is back after, as it was, also when `f` panics.
+pub(crate) fn set_aside<R>(f: impl FnOnce() -> R) -> (R, Queues) {
+    struct Before(Option<Queues>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            if let Some(before) = self.0.take() {
+                before.put();
+            }
+        }
+    }
+    let _before = Before(Some(Queues::take()));
+    let made = f();
+    (made, Queues::take())
+}
+
 /// What `f` notes on this thread ([`notice`], [`warning_at`]), taken from it and returned with
 /// its result; what was noted before stays noted. For a feature that runs part of its work on
 /// another thread ([`crate::map_on_threads`]): a notice there is noted on that thread, which the
@@ -1596,5 +1660,32 @@ mod tests {
         let refusal = verdict("boolean", Ok(Verdict::Refused("FacesCross: a".into(), None))).unwrap_err();
         assert!(is_result_only_check_refusal(&refusal), "{refusal}");
         assert!(!is_result_only_check_refusal(&KernelError::Failed("boolean: operation failed".into())));
+    }
+
+    /// Two flat rectangles 60 mm high share one side when the stitch spans their gap, and two squares
+    /// that meet at a corner alone are one shell. The feature's check gives the same verdict inline and
+    /// detached (#38599), and a detached check heard a stop. (Main also edits solidcore's record and has
+    /// it checked; a body of scx's is checked as it was built.)
+    #[test]
+    fn a_detached_check_keeps_the_stitchs_verdict_on_a_flat_gap() {
+        use crate::surfaces::{patch_region, stitch_at_requested_tolerance};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
+        let flat = |x0, y0, x1, y1| {
+            let outer = Loop2::polygon(&[Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]);
+            patch_region(&Plane::XY, &Region2 { outer, holes: vec![] }).unwrap()
+        };
+        let sewn = |a: &Body, b: &Body, tol: f64| {
+            let sewn = validating(Validation::EachFeature, || stitch_at_requested_tolerance(&[a, b], tol)).0.unwrap();
+            check_kept(&sewn).unwrap();
+            detach_kept(&sewn).run().unwrap();
+            (sewn.face_count(), sewn.shell_count(), sewn.edge_count(), sewn.open_edge_count().unwrap())
+        };
+        for (gap, tol, joined) in [(0.02, 0.005, false), (0.0001, 0.0, true), (0.02, 0.05, true), (0.02, 0.1, true), (0.001, 0.0, false)] {
+            let counts = sewn(&flat(0.0, 0.0, 100.0, 60.0), &flat(100.0 + gap, 0.0, 200.0, 60.0), tol);
+            assert_eq!(counts, if joined { (2, 1, 7, 6) } else { (2, 2, 8, 8) }, "gap {gap}, tolerance {tol}");
+        }
+        for tol in [0.001, 0.05] {
+            assert_eq!(sewn(&flat(0.0, 0.0, 20.0, 20.0), &flat(-20.0, -20.0, -4e-5, 0.0), tol), (2, 1, 8, 8), "corners, tolerance {tol}");
+        }
     }
 }

@@ -443,7 +443,10 @@ pub(crate) fn face_regions_on(body: &Body, plane: &Plane) -> Result<Vec<Region2>
 /// a body without edges are [`KernelError::Invalid`]. A NURBS or procedural extrusion along the
 /// normal counts as another face here, not a wall (solidcore read those as walls too).
 pub fn parallel_faces(body: &Body, plane: &Plane) -> Result<solidcraft_kernel_api::ParallelFaces> {
-    let brep = body.scx().map_err(|_| KernelError::Invalid("parallel faces need an exact body".into()))?;
+    let brep = body.scx().map_err(|e| match e {
+        KernelError::Stopped(_) => e,
+        _ => KernelError::Invalid("parallel faces need an exact body".into()),
+    })?;
     if brep.edges().next().is_none() {
         return Err(KernelError::Invalid("parallel faces: a body without edges".into()));
     }
@@ -625,6 +628,7 @@ fn region_measured(plane: &Plane, region: &Region2) -> Result<solidcraft_kernel_
     let arm = (c - mass.about).length();
     let centroid_bound = (mass.error.area_first.length() + arm * mass.error.area) / mass.area;
     Ok(solidcraft_kernel_api::SectionRegion {
+        region: region.clone(),
         area: mass.area,
         area_bound: mass.error.area,
         perimeter,

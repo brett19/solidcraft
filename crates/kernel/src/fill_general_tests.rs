@@ -705,11 +705,11 @@ fn a_hexagonal_cup_patched_through_a_point_passes_through_it() {
     let off = on.dist(point);
     eprintln!(
         "hexagon through a point: {off:e} off; point gap {:e}; {:.3} against {:.3} plain",
-        r.point_gap,
+        r.point_gap.unwrap(),
         measure(&lifted).unwrap().volume,
         measure(&plain).unwrap().volume
     );
-    assert!(off < 1e-3 && r.point_gap < 1e-3, "{off} {}", r.point_gap);
+    assert!(off < 1e-3 && r.point_gap.unwrap() < 1e-3, "{off} {}", r.point_gap.unwrap());
     assert!(measure(&lifted).unwrap().volume > measure(&plain).unwrap().volume);
 }
 
@@ -731,7 +731,7 @@ fn a_box_top_patched_through_a_point_stitches_to_the_open_box() {
     let made = patch_edges_report(&open, &rim, &spec);
     crate::test_repro::note(case, &format!("patch: {:?}", made.as_ref().map(|(p, r)| (p.face_count(), r.point_gap))));
     let (patch, r) = made.unwrap();
-    assert!(r.point_gap < 0.01, "{}", r.point_gap);
+    assert!(r.point_gap.unwrap() < 0.01, "{}", r.point_gap.unwrap());
     assert!(!patch.is_surface() && patch.shell_count() == 1, "the patch closes the box");
     // The patch's own faces sewn back to the open box, as Profile::fit sews them: the same solid.
     let made = patch_faces(&patch);
@@ -968,11 +968,16 @@ fn a_patch_says_how_far_its_points_are_from_it_whichever_fill_made_it() {
             let (closed, r) = patch_edges_report(&open, &rim, &PatchSpec { points: points.clone(), ..spec(g) }).unwrap();
             let faces = Patch::all(&closed);
             let off = points.iter().map(|p| nearest(&faces, *p).0.dist(*p)).fold(0.0, f64::max);
-            eprintln!("{name} {g:?}: points {off:e} off, said {:e}; gap {:e}; normal {:?}", r.point_gap, r.gap, r.normal_deviation_deg);
+            eprintln!(
+                "{name} {g:?}: points {off:e} off, said {:e}; gap {:e}; normal {:?}",
+                r.point_gap.unwrap(),
+                r.gap.unwrap(),
+                r.normal_deviation_deg
+            );
             // The measure is a search from outside: rounding may leave it a hair long.
-            assert!(off <= r.point_gap + 1e-9, "{name} {g:?}: {off:e} against {:e}", r.point_gap);
-            assert!(r.point_gap <= 1e-4, "{name} {g:?}: {:e}", r.point_gap);
-            most = most.max(r.point_gap);
+            assert!(off <= r.point_gap.unwrap() + 1e-9, "{name} {g:?}: {off:e} against {:e}", r.point_gap.unwrap());
+            assert!(r.point_gap.unwrap() <= 1e-4, "{name} {g:?}: {:e}", r.point_gap.unwrap());
+            most = most.max(r.point_gap.unwrap());
             assert_eq!(r.normal_deviation_deg.is_some(), g == Continuity::G1, "{name}: an angle only where one is asked");
             // Only the general fill says how far past the edge's own lean its normal misses.
             if g == Continuity::G1 {
@@ -993,9 +998,9 @@ fn a_patch_says_how_far_it_may_lie_from_its_loop() {
             let (closed, r) = patch_edges_report(&open, &rim, &PatchSpec { points, ..PatchSpec::default() }).unwrap();
             let faces = Patch::all(&closed);
             let off = rim_points(&open, 9).into_iter().map(|p| nearest(&faces, p).0.dist(p)).fold(0.0, f64::max);
-            eprintln!("{name}: loop {off:e} off, said {:e}", r.gap);
-            assert!(r.gap >= open.tolerance() && r.gap <= 1e-4, "{name}: {:e}", r.gap);
-            assert!(off <= r.gap, "{name}: {off:e} against {:e}", r.gap);
+            eprintln!("{name}: loop {off:e} off, said {:e}", r.gap.unwrap());
+            assert!(r.gap.unwrap() >= open.tolerance() && r.gap.unwrap() <= 1e-4, "{name}: {:e}", r.gap.unwrap());
+            assert!(off <= r.gap.unwrap(), "{name}: {off:e} against {:e}", r.gap.unwrap());
         }
     }
 }

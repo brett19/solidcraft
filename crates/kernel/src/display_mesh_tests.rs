@@ -42,6 +42,32 @@ fn bent_sheet(length: f64) -> Body {
     extrude(&Plane::XY, &[Region2 { outer: outline, holes: vec![] }], 0.0, length).unwrap().pop().unwrap()
 }
 
+/// Test change: the counter of sampled points and the samples a body keeps are solidcore's. Here the
+/// stop is counted by how often it is asked, once an edge, and the samples are made anew each time.
+#[test]
+fn bounded_outlines_stop_during_sampling_and_never_cache_a_partial_body() {
+    let body = bent_sheet(50.0);
+    let edges = body.edge_count();
+    // The edge count fits, but even a straight edge needs two points.
+    assert!(body.bounded_edge_faces_and_points(edges, || false).is_none());
+    let asked = std::cell::Cell::new(0);
+    let late = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert!(body.bounded_edge_faces_and_points(100_000, late).is_none());
+    assert_eq!(asked.get(), 4, "a stop is heard at the next edge");
+
+    let all = body.bounded_edge_faces_and_points(100_000, || false).unwrap();
+    let count = all.iter().map(|(_, p)| p.len()).sum::<usize>();
+    assert_eq!(all.len(), edges);
+    assert!(count > 2 * edges);
+    assert_eq!(*all, body.edge_faces_and_points());
+    assert!(body.bounded_edge_faces_and_points(count - 1, || false).is_none());
+    assert!(body.bounded_edge_faces_and_points(count, || true).is_none());
+    assert_eq!(all, body.bounded_edge_faces_and_points(count, || false).unwrap());
+}
+
 /// One edge asked for alone has the points the mesh draws it by, each round of the bend as an arc
 /// from vertex to vertex; a straight edge is its two ends. An edge past the body's gives none.
 #[test]

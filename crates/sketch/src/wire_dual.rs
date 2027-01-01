@@ -16,7 +16,7 @@ pub fn plane_reversed(start: V<f64>, end: V<f64>, normal: V<f64>) -> bool {
     run.dot(normal) < -1e-9 * run.len().max(1.0)
 }
 
-// Main's 3D sketch residuals (`cad_geom::constraint`, #32195 and the 3D sketch fillet) that the
+// Main's 3D sketch residuals (`solidcraft_math::constraint`, #32195 and the 3D sketch fillet) that the
 // kernel's dual numbers (scx's `wire::num`) do not have yet, on the same numbers, operation for
 // operation. Candidates for scx_sketch::wire::num.
 use solidcraft_kernel::services::constraint::{circumcenter, plane_distance, point_on_circle, point_on_line, unit, weight};
@@ -250,7 +250,7 @@ pub mod values {
     }
 }
 
-// Main's tests of the 3D sketch residuals above (cad_geom::constraint).
+// Main's tests of the 3D sketch residuals above (solidcraft_math::constraint).
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,9 @@ use super::{ImportIssue, ImportReport, ImportedBody, IssueKind, LeftOut, M4, Ste
 use crate::{Body, KernelError, Result};
 use serde::{Deserialize, Serialize};
 
+/// A body in the words of the kernel that wrote it ([`RecordBody::own_form`]), as kernel-api has it.
+pub use solidcraft_kernel_api::KernelForm;
+
 /// Cached hash, serialised byte length and SHA-256 digest of [`ImportRecords`], computed once by
 /// streaming JSON through a zero-allocation `std::io::Write` hasher.
 #[derive(Clone, Debug)]
@@ -215,6 +218,12 @@ pub struct RecordBody {
     /// No closed shell: a surface body.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sheet: bool,
+    /// The body in the words of the kernel that wrote it, in place of a record; its `face_origin`
+    /// then counts that kernel's faces. Read where it is scx's ([`own_part`]) and never written
+    /// here: a body of ours is kept in [`RecordBody::scx`]. Any other is left out by name, and
+    /// stays in the design as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_form: Option<KernelForm>,
 }
 
 impl RecordBody {
@@ -222,7 +231,7 @@ impl RecordBody {
     /// then a surface body, with no volume. A copy ([`RecordBody::copy_of`]) or a mesh has no
     /// record to ask.
     pub fn is_open(&self) -> bool {
-        self.sheet && (self.scx.is_some() || self.brep.is_some())
+        self.sheet && (self.scx.is_some() || self.brep.is_some() || self.own_form.is_some())
     }
 }
 
@@ -521,6 +530,7 @@ pub(crate) fn records_import_with_workers(records: &ImportRecords, workers: usiz
         bodies,
         warnings,
         report,
+        step_tasks: Vec::new(),
         representations: Vec::new(),
         schema: String::new(),
         system: records.system.clone(),
@@ -675,6 +685,7 @@ pub fn records_from_bodies(root_name: &str, bodies: &[NativeRecordBody<'_>]) -> 
             mesh: None,
             copy_of: None,
             sheet,
+            own_form: None,
         });
         imported_bodies.push(ImportedBody {
             source_item: k as u64,
@@ -720,6 +731,7 @@ pub fn records_from_bodies(root_name: &str, bodies: &[NativeRecordBody<'_>]) -> 
         bodies: imported_bodies,
         warnings: imp_warnings,
         report,
+        step_tasks: Vec::new(),
         representations: Vec::new(),
         schema: String::new(),
         system: String::new(),
@@ -934,8 +946,26 @@ fn part_of(r: &RecordBody) -> std::result::Result<Part, String> {
         }),
         (None, Some(record), _) => legacy_part(record, &r.face_origin, r.sheet),
         (None, None, Some(mesh)) => mesh_part(mesh),
-        (None, None, None) => Err("no record".into()),
+        (None, None, None) => match &r.own_form {
+            Some(form) => own_part(form, &r.face_origin, r.sheet),
+            None => Err("no record".into()),
+        },
     }
+}
+
+/// The name a [`KernelForm`] of scx's gives its kernel; its text is [`RecordBody::scx`]'s.
+const OWN_KERNEL: &str = "scx";
+
+/// The part of a body kept in its kernel's own form. Only scx's is read: any other, and one of scx's
+/// that can't be read, is an error naming the kernel, and the body stays in the design as it is.
+fn own_part(form: &KernelForm, face_origin: &[u64], sheet: bool) -> std::result::Result<Part, String> {
+    // Both are from a file, which may name anything.
+    let short = |name: &str| name.chars().take(40).collect::<String>();
+    let kept = format!("it is kept in the form of the kernel {} ({})", short(&form.kernel), short(&form.version));
+    if form.kernel != OWN_KERNEL {
+        return Err(format!("{kept}, which this design does not run on"));
+    }
+    scx_part(&form.text, face_origin, sheet).map_err(|why| format!("{kept}, which can't be read: {why}"))
 }
 
 /// The mesh body of a body kept as triangles, checked first: no more vertices and triangles than

@@ -284,6 +284,14 @@ impl HeldBody for ScxBody {
     fn face_sense(&self, face: u64) -> Option<Result<bool, BackendError>> {
         queries::face_sense(self, face)
     }
+    fn use_curve_info(&self, face: u64, loop_index: usize, use_index: usize) -> Option<solidcraft_kernel_api::UseCurveInfo> {
+        let face = *self.ids().faces.get(usize::try_from(face).ok()?)?;
+        crate::body_questions::use_curve_info(self.brep(), face, loop_index, use_index)
+    }
+    fn use_curve_uv(&self, face: u64, loop_index: usize, use_index: usize, parameter: f64) -> Option<[f64; 2]> {
+        let face = *self.ids().faces.get(usize::try_from(face).ok()?)?;
+        crate::body_questions::use_curve_uv(self.brep(), face, loop_index, use_index, parameter)
+    }
     fn edge_tolerance(&self, edge: u64) -> Option<Result<f64, BackendError>> {
         queries::edge_tolerance(self, edge)
     }

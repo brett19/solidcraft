@@ -2,9 +2,12 @@
 //! neutral model first (`scx_cadir::write` / `read`, each entity named both ways by its key),
 //! STEP text when that is not given or not read.
 
+use std::collections::{BTreeSet, HashMap};
+
 use scx_brep::{EdgeId, Entity, FaceId};
 use solidcraft_kernel_api::handover::{DefinitionKind, HandedOver, Item, NeutralBody, NotKept, NotKeptReason, StepBody};
-use solidcraft_kernel_api::{BackendError, HeldBody};
+use solidcraft_kernel_api::neutral::Boundary;
+use solidcraft_kernel_api::{BackendError, HeldBody, HeldLoop};
 
 use super::{ScxBody, failed, with_cx};
 
@@ -22,7 +25,55 @@ pub struct Received {
 /// `held` (a body another kernel holds) taken over by scx: through the neutral model, else as
 /// STEP, else refused as unsupported.
 pub fn take(held: &dyn HeldBody) -> Result<Received, BackendError> {
-    solidcraft_kernel_api::hand_over(held, |n| Some(from_neutral(n)), |s| Some(from_step(s))).map(|(r, _)| r)
+    let neutral = |n: &NeutralBody| named_as_held(held, n).and_then(|()| from_neutral(n));
+    solidcraft_kernel_api::hand_over(held, |n| Some(neutral(n)), |s| Some(from_step(s))).map(|(r, _)| r)
+}
+
+/// Refuses a model whose names put two faces or edges of the body on one of its own, or one on two,
+/// or name one it doesn't have: a pick by such a name would find another face.
+fn one_to_one<'m>(what: &str, named: &[(u64, String)], model: impl Iterator<Item = &'m str>) -> Result<(), BackendError> {
+    let known: BTreeSet<&str> = model.collect();
+    let (mut ids, mut names) = (BTreeSet::new(), BTreeSet::new());
+    for (id, name) in named {
+        let why = if !known.contains(name.as_str()) {
+            "is none of the model's"
+        } else if !ids.insert(*id) {
+            "is given twice"
+        } else if !names.insert(name.as_str()) {
+            "is given the name of another"
+        } else {
+            continue;
+        };
+        return Err(BackendError::Invalid(format!("neutral model names: {what} {id} {why}")));
+    }
+    Ok(())
+}
+
+/// Refuses a model that gives a face of `held` other edges than `held` itself says it has, among the
+/// edges the model names. A kernel that doesn't tell its topology is not asked.
+fn named_as_held(held: &dyn HeldBody, n: &NeutralBody) -> Result<(), BackendError> {
+    let Some(topology) = held.topology() else { return Ok(()) };
+    let topology = topology?;
+    let model = &n.model;
+    let edge_of: HashMap<&str, u64> = n.edges.iter().map(|(id, name)| (name.as_str(), *id)).collect();
+    let uses: HashMap<&str, &str> = model.coedges.iter().map(|c| (c.id.as_str(), c.edge.as_str())).collect();
+    let mut given: HashMap<&str, BTreeSet<u64>> = HashMap::new();
+    for l in &model.loops {
+        let Boundary::Ring(ring) = &l.boundary else { continue };
+        let edges = ring.iter().filter_map(|c| edge_of.get(uses.get(c.as_str())?).copied());
+        given.entry(l.face.as_str()).or_default().extend(edges);
+    }
+    let named: BTreeSet<u64> = n.edges.iter().map(|(id, _)| *id).collect();
+    let face_of: HashMap<u64, &str> = n.faces.iter().map(|(id, name)| (*id, name.as_str())).collect();
+    for face in &topology.faces {
+        let Some(name) = face_of.get(&face.id) else { continue };
+        let edges = face.loops.iter().flat_map(|l| if let HeldLoop::Edges(edges) = l { edges.as_slice() } else { &[] });
+        let has: BTreeSet<u64> = edges.map(|(e, _)| *e).filter(|e| named.contains(e)).collect();
+        if given.remove(name).unwrap_or_default() != has {
+            return Err(BackendError::Invalid(format!("neutral model names: face {} is given other edges than the body has there", face.id)));
+        }
+    }
+    Ok(())
 }
 
 /// Each `(giver id, model id)` pair as `(giver id, entity)`, through `of` (the entities standing
@@ -42,6 +93,8 @@ fn one<T>(mut items: Vec<T>, what: &str) -> Result<T, BackendError> {
 
 /// A body given in the neutral model, read by scx.
 pub fn from_neutral(n: &NeutralBody) -> Result<Received, BackendError> {
+    one_to_one("face", &n.faces, n.model.faces.iter().map(|f| f.id.as_str()))?;
+    one_to_one("edge", &n.edges, n.model.edges.iter().map(|e| e.id.as_str()))?;
     let read = with_cx(|cx| scx_cadir::read(&n.model, scx_cadir::Gaps::AsWritten, cx)).map_err(|e| failed("neutral model read", e.name()))?;
     let body = one(read.bodies, "neutral model bodies")?;
     let body = body.outcome.map_err(|c| failed("neutral model read", format!("body {}: {}", body.id, c.name())))?;

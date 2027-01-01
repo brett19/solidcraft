@@ -47,6 +47,42 @@ pub fn parse(text: &str) -> Result<scx_p21::Parsed, String> {
     Ok(parsed)
 }
 
+/// The entity numbers the file gives more than once, one for each repeat.
+pub(super) fn duplicates(warnings: &[scx_p21::Warning]) -> Vec<u64> {
+    warnings.iter().filter_map(|w| if let scx_p21::Warning::DuplicateId { id } = w { Some(*id) } else { None }).collect()
+}
+
+/// Check AP242 uncertainty names on the final export, under the same memory,
+/// size and cancellation limits as an import. No topology needs rebuilding.
+///
+/// # Errors
+/// The exchange cannot be checked, declares another edition or fails WR1.
+pub fn check_uncertainty(text: &str, expected: crate::Ap242Edition) -> crate::Result<()> {
+    use crate::KernelError;
+    use scx_p21::protocol::{Protocol, of_exchange};
+
+    let watch = Watched(crate::watch::current());
+    let limits = scx_p21::Limits::for_bytes(max_bytes()).with_memory(memory_to_spare());
+    let parsed = match scx_p21::parse_with(text, limits, &watch) {
+        Ok(parsed) => parsed,
+        Err(_) if scx_p21::Progress::stop(&watch) => return Err(crate::watch::cancelled_error("STEP uncertainty check")),
+        Err(e) => return Err(KernelError::Failed(format!("STEP uncertainty check: {e}"))),
+    };
+    let actual = of_exchange(&parsed.exchange).protocol;
+    if actual != Protocol::Ap242(Some(expected.scx())) {
+        return Err(KernelError::Failed(format!("STEP uncertainty check expected AP242 edition {}, found {actual}", expected.number())));
+    }
+    let notes = super::uncertainty::check(&parsed.exchange, &duplicates(&parsed.warnings));
+    if !notes.is_empty() {
+        return Err(KernelError::Failed(notes.into_iter().map(|note| note.detail).collect::<Vec<_>>().join("\n")));
+    }
+    // The last reading callback can cancel after the parser's last poll.
+    if scx_p21::Progress::stop(&watch) {
+        return Err(crate::watch::cancelled_error("STEP uncertainty check"));
+    }
+    Ok(())
+}
+
 /// Whether reading a STEP text of `len` bytes fits in [`memory_to_spare`]: the memory it would
 /// need and what there is when it doesn't (#15588).
 pub fn check_memory(len: usize) -> Result<(), scx_p21::P21Error> {

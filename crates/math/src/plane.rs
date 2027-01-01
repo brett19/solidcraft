@@ -33,6 +33,14 @@ pub trait PlaneGeom {
     fn turned(&self, angle: f64) -> Plane;
     /// Intersection of the ray `o + t·dir` with the plane (t may be negative).
     fn intersect_ray(&self, o: Vec3, dir: Vec3) -> Option<Vec3>;
+    /// Whether `now`, parallel to this plane, shows it turned round: from behind, or turned about
+    /// its normal. Two directions count as one when their cosine is within `near` of 1. A plane
+    /// that looks another way shows other things, and one that only moved is as it was: false.
+    fn shown_turned_round(&self, now: &Plane, near: f64) -> bool;
+    /// Whether `now` shows this plane from the same side, turned about its normal by another angle
+    /// than half round: what is upright on the one is neither upright nor upside down on the other.
+    /// Directions count as one as in [`PlaneGeom::shown_turned_round`].
+    fn shown_turned_part_way(&self, now: &Plane, near: f64) -> bool;
 }
 
 impl PlaneGeom for Plane {
@@ -88,5 +96,12 @@ impl PlaneGeom for Plane {
         }
         let t = (self.origin - o).dot(n) / den;
         t.is_finite().then(|| o + dir * t)
+    }
+    fn shown_turned_round(&self, now: &Plane, near: f64) -> bool {
+        let along = 1.0 - near;
+        self.normal().dot(now.normal()).abs() >= along && (self.x.dot(now.x) < along || self.y.dot(now.y) < along)
+    }
+    fn shown_turned_part_way(&self, now: &Plane, near: f64) -> bool {
+        self.shown_turned_round(now, near) && self.normal().dot(now.normal()) > 0.0 && self.x.dot(now.x) > near - 1.0
     }
 }

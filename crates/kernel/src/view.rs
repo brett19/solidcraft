@@ -119,6 +119,12 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Edge `e`'s curve by the parameter its interval is on, to read without copying it: scx holds one
+    /// curve for both, so always borrowed. `None` for a collapsed edge.
+    pub fn edge_parameters(&self, e: usize) -> Option<std::borrow::Cow<'a, Curve>> {
+        self.edge_curve(e).map(|(curve, _)| std::borrow::Cow::Borrowed(curve))
+    }
+
     /// Whether edge `e`'s curve is a straight line.
     pub fn is_line(&self, e: usize) -> bool {
         matches!(self.edge_curve(e), Some((Curve::Line(_), _)))

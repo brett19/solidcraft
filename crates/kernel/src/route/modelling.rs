@@ -809,8 +809,9 @@ pub fn sweep_with(plane: &Plane, region: &Region2, path: &[PathSeg], ctl: &Sweep
     if scx_runs() {
         return crate::build::sweep_with(plane, region, path, ctl);
     }
-    let (path, options) = (crate::sweep_api::spans(path), crate::sweep_api::options(ctl));
-    held_make(OpKind::Sweep, |k| k.sweep(plane, region, &path, &options))
+    let (plane, options) = crate::sweep_api::leaned(plane, path, ctl)?;
+    let path = crate::sweep_api::spans(path);
+    held_make(OpKind::Sweep, |k| k.sweep(&plane, region, &path, &options))
 }
 
 /// Sweep a planar region along a path through 3D sketch curves: its splines exactly, its
@@ -819,8 +820,9 @@ pub fn sweep_point_path_with(plane: &Plane, region: &Region2, path: &PointPath, 
     if scx_runs() {
         return crate::point_path::sweep_point_path_with(plane, region, path, ctl);
     }
-    let (path, options) = (crate::sweep_api::point_path(path), crate::sweep_api::options(ctl));
-    super::held_kernel::run(OpKind::Sweep.name(), |_| Some(crate::scx::ops::sweep::sweep_points(plane, region, &path, &options)))
+    let (plane, options) = if ctl.lean == 0.0 { (*plane, ctl.clone()) } else { crate::sweep_api::leaned(plane, &path.segs()?, ctl)? };
+    let path = crate::sweep_api::point_path(path);
+    super::held_kernel::run(OpKind::Sweep.name(), |_| Some(crate::scx::ops::sweep::sweep_points(&plane, region, &path, &options)))
         .and_then(made_from_nothing)
 }
 

@@ -1796,10 +1796,10 @@ mod scx_offset_ops {
         // same want of room, in its words.
         let no_room = |e: &str| e.contains("no room") || e.contains("do not close into a solid");
         for t in [8.8, 9.5, 12.0] {
-            let e = offset_backend::shell(&b, &[], t).unwrap_err().to_string();
+            let e = crate::shell(&b, &[], t).unwrap_err().to_string();
             assert!(no_room(&e), "{t}: {e}");
         }
-        let e = offset_backend::shell(&b, &[Vec3::new(5.0, 5.0, 20.0)], 8.8).unwrap_err().to_string();
+        let e = crate::shell(&b, &[Vec3::new(5.0, 5.0, 20.0)], 8.8).unwrap_err().to_string();
         assert!(no_room(&e), "{e}");
     }
 
@@ -1824,7 +1824,7 @@ mod scx_offset_ops {
                 };
                 assert!((asked.mm() - t).abs() < 1e-12 && (room.mm() - want).abs() < 1e-9, "{t}, {} open: {room:?} against {want}", ids.len());
                 let _ = (crate::take_feature_notices(), crate::take_feature_notes());
-                let e = offset_backend::shell(&b, &open, t).unwrap_err();
+                let e = crate::shell(&b, &open, t).unwrap_err();
                 assert!(crate::take_feature_notes().is_empty(), "{t}");
                 assert_eq!(crate::failure::code_for(&e).map(|c| c.operation), Some("scx_offset::shell::WallTooThin".to_owned()), "{t}: {e}");
                 let crate::KernelError::Invalid(words) = &e else { panic!("{t}: {e:?}") };
@@ -1833,7 +1833,7 @@ mod scx_offset_ops {
                 assert!(words.starts_with(&start), "{words}");
                 let w = named_wall(words).unwrap_or_else(|| panic!("{words}"));
                 assert!((w - 0.95 * want).abs() < 1e-5, "{w} against 0.95 of {want}");
-                let s = offset_backend::shell(&b, &open, w).unwrap_or_else(|e| panic!("{w}: {e}"));
+                let s = crate::shell(&b, &open, w).unwrap_or_else(|e| panic!("{w}: {e}"));
                 assert!(volume(&s) < 16500.0 - 1.0, "the {w} mm wall offered keeps its cavity: {}", volume(&s));
             }
         }
@@ -1861,7 +1861,7 @@ mod scx_offset_ops {
     fn shell_open_at_a_hole_wall_opens_the_whole_wall() {
         let hole = Loop2::circle(Vec2::new(20.0, 15.0), 5.0);
         let plate = extrude(&Plane::XY, &[Region2 { outer: square(0.0, 0.0, 40.0, 30.0), holes: vec![hole] }], 0.0, 12.5).unwrap().pop().unwrap();
-        let r = offset_backend::shell(&plate, &[Vec3::new(25.0, 15.0, 6.25)], 2.5).unwrap();
+        let r = crate::shell(&plate, &[Vec3::new(25.0, 15.0, 6.25)], 2.5).unwrap();
         let pi = std::f64::consts::PI;
         let want = (15000.0 - pi * 25.0 * 12.5) - (35.0 * 25.0 * 7.5 - pi * 25.0 * 7.5);
         // The measure is a mesh volume (within 1e-5 of the true one on this round hole).
@@ -1891,7 +1891,7 @@ mod scx_offset_ops {
     fn a_shell_whose_walls_would_meet_is_refused_saying_so() {
         let hole = Loop2::circle(Vec2::new(5.0, 20.0), 2.0);
         let plate = extrude(&Plane::XY, &[Region2 { outer: square(0.0, 0.0, 40.0, 40.0), holes: vec![hole] }], 0.0, 10.0).unwrap().pop().unwrap();
-        let e = offset_backend::shell(&plate, &[Vec3::new(35.0, 20.0, 10.0)], 1.5).unwrap_err().to_string();
+        let e = crate::shell(&plate, &[Vec3::new(35.0, 20.0, 10.0)], 1.5).unwrap_err().to_string();
         assert!(e.contains("the 1.5 mm walls would meet along a line"), "{e}");
     }
 
@@ -2133,7 +2133,7 @@ mod scx_offset_ops {
         // that is not a solid. Main named 0.5 at 1 and 2, its first try at half the wall; the port
         // tries under the limit the kernel names, so the wall named is any under 1 mm that builds.
         for t in [1.0, 2.0, 4.0, 5.0] {
-            let e = offset_backend::shell(&b, &[], t).unwrap_err().to_string();
+            let e = crate::shell(&b, &[], t).unwrap_err().to_string();
             assert!(e.contains("thinner than 1"), "{t}: the limit is named: {e}");
             if t < 3.0 {
                 let wall = crate::blend::trimmed_mm(t);
@@ -2141,7 +2141,7 @@ mod scx_offset_ops {
                 assert!(e.contains(&cause), "{t}: {e}");
                 let w = named_wall(&e).unwrap_or_else(|| panic!("{t}: names a wall that builds: {e}"));
                 assert!(w > 0.0 && w < 1.0, "{t}: the wall named keeps the insets crossing: {w}");
-                assert!(offset_backend::shell(&b, &[], w).is_ok(), "{t}: the wall named builds: {w}");
+                assert!(crate::shell(&b, &[], w).is_ok(), "{t}: the wall named builds: {w}");
             }
             assert!(!e.contains("largest wall that fits"), "{t}: {e}");
             assert!(!e.contains("curves") && !e.contains("not a manifold solid") && !e.contains("do not close into a solid"), "{t}: {e}");
@@ -2169,7 +2169,7 @@ mod scx_offset_ops {
             ],
         };
         let b = extrude(&Plane::XY, &[Region2 { outer: section, holes: vec![] }], 0.0, 30.0).unwrap().pop().unwrap();
-        let r = offset_backend::shell(&b, &[], 3.0).unwrap();
+        let r = crate::shell(&b, &[], 3.0).unwrap();
         let s181 = 181f64.sqrt();
         let apex = (100.0 - 3.0 * s181) / 9.0;
         let half_floor = (100.0 - 3.0 * s181 - 27.0) / 10.0;
@@ -2212,9 +2212,9 @@ mod scx_offset_ops {
         let block = crate::box_solid(Vec3::ZERO, Vec3::new(23.0, 35.0, 32.0)).unwrap();
         let ball = crate::sphere(Vec3::new(23.425, 34.634, 30.327), 6.612).unwrap();
         let part = crate::boolean(&block, &ball, crate::BoolOp::Union).unwrap().unwrap();
-        let half = offset_backend::shell(&part, &[], 1.3675).unwrap();
+        let half = crate::shell(&part, &[], 1.3675).unwrap();
         let mut made = vec![half];
-        match offset_backend::shell(&part, &[], 2.735) {
+        match crate::shell(&part, &[], 2.735) {
             Ok(whole) => made.push(whole),
             Err(e) => assert!(e.to_string().contains("a wall of 1.3675 mm builds"), "{e}"),
         }
@@ -2244,16 +2244,16 @@ mod scx_offset_ops {
             ],
         };
         let b = extrude(&Plane::XY, &[Region2 { outer: section, holes: vec![] }], 0.0, 30.0).unwrap().pop().unwrap();
-        let hinted = offset_backend::shell(&b, &[], 5.0).unwrap_err();
+        let hinted = crate::shell(&b, &[], 5.0).unwrap_err();
         let hinted_code = crate::failure::code_for(&hinted);
-        let bare = with_rigor(Rigor::Fast, || with_certified_retry(|| offset_backend::shell(&b, &[], 5.0))).unwrap_err();
+        let bare = with_rigor(Rigor::Fast, || with_certified_retry(|| crate::shell(&b, &[], 5.0))).unwrap_err();
         let e = bare.to_string();
         assert!(!e.contains("builds") && !e.contains("does not fit"), "{e}");
         assert!(hinted_code.is_some(), "{hinted}");
         assert_eq!(crate::failure::code_for(&bare), hinted_code, "{e}");
         for e in [
-            with_rigor(Rigor::Certified, || with_certified_retry(|| offset_backend::shell(&b, &[], 5.0))).unwrap_err().to_string(),
-            with_rigor(Rigor::Fast, || offset_backend::shell(&b, &[], 5.0)).unwrap_err().to_string(),
+            with_rigor(Rigor::Certified, || with_certified_retry(|| crate::shell(&b, &[], 5.0))).unwrap_err().to_string(),
+            with_rigor(Rigor::Fast, || crate::shell(&b, &[], 5.0)).unwrap_err().to_string(),
         ] {
             assert!(e.contains("shell: the kernel refused a wall of 5 mm"), "{e}");
             assert!(named_wall(&e).is_some(), "{e}");
@@ -2266,13 +2266,13 @@ mod scx_offset_ops {
     fn a_shell_hint_on_a_thin_rod_builds_when_used() {
         let rod = cylinder(Vec3::ZERO, Vec3::Z, 1.0, 10.0).unwrap();
         let top = Vec3::new(0.2, 0.2, 10.0);
-        match offset_backend::shell(&rod, &[top], 2.0) {
+        match crate::shell(&rod, &[top], 2.0) {
             Ok(_) => {}
             Err(e) => {
                 let e = e.to_string();
                 if let Some(at) = e.rfind("a wall of ").and_then(|i| e[i + 10..].find(" mm builds").map(|j| (i + 10, i + 10 + j))) {
                     let w: f64 = e[at.0..at.1].parse().unwrap();
-                    assert!(offset_backend::shell(&rod, &[top], w).is_ok(), "{e}");
+                    assert!(crate::shell(&rod, &[top], w).is_ok(), "{e}");
                 } else {
                     assert!(!e.contains("shell_brep") && !e.contains("status 1001"), "{e}");
                 }
@@ -2299,14 +2299,14 @@ mod scx_offset_ops {
         let body = boolean(&plate, &post, BoolOp::Union).unwrap().unwrap();
         let top = Vec3::new(0.1, 0.1, 16.0);
         // The wall that is the radius itself collapses: it is never a wall to name.
-        assert!(offset_backend::shell(&body, &[top], R).is_err(), "a wall of the post's own radius builds");
-        let e = offset_backend::shell(&body, &[top], 2.0).unwrap_err().to_string();
+        assert!(crate::shell(&body, &[top], R).is_err(), "a wall of the post's own radius builds");
+        let e = crate::shell(&body, &[top], 2.0).unwrap_err().to_string();
         let named = e.rfind("a wall of ").and_then(|i| e[i + 10..].find(" mm builds").map(|j| e[i + 10..i + 10 + j].to_string()));
         match named {
             Some(w) => {
                 let w: f64 = w.parse().unwrap();
                 assert!(w > 0.0 && w < R, "the wall named is not under the radius: {e}");
-                assert!(offset_backend::shell(&body, &[top], w).is_ok(), "the wall named does not build: {e}");
+                assert!(crate::shell(&body, &[top], w).is_ok(), "the wall named does not build: {e}");
             }
             None => {
                 assert!(e.contains("no thinner wall builds either"), "{e}");
@@ -2617,4 +2617,137 @@ fn a_top_that_leaves_a_strip_too_narrow_says_how_wide_and_what_to_do() {
     let built = crate::measure(&turned(-0.001).unwrap()).unwrap().volume;
     let want = 28.0 * 10.0 * 4.0 + 10.0 * (100.0 - 500.0 / 10.001);
     assert!((built - want).abs() < 1e-6, "{built} for {want}");
+}
+
+/// Bosses that touch along a line, shelled closed with a wall of 3, are hollowed to the volume
+/// by hand or refused by name, never made a body that is not valid. By hand: a Ø100 × 50
+/// cylinder, less its hollow (r 47, 44 high), with each boss's area and that of its inset over
+/// its height: a pair r 10 that only touches. A third boss
+/// that touches one of two whose insets part leaves these refused.
+#[test]
+fn a_closed_shell_of_touching_bosses_is_right_or_refused() {
+    let on = |bosses: &[(f64, f64, f64, f64)]| {
+        let mut b = cylinder(Vec3::ZERO, Vec3::Z, 50.0, 50.0).unwrap();
+        for &(x, y, r, h) in bosses {
+            let boss = cylinder(Vec3::new(x, y, 50.0), Vec3::Z, r, h).unwrap();
+            b = boolean(&b, &boss, BoolOp::Union).unwrap().unwrap();
+        }
+        b
+    };
+    let made = crate::shell(&on(&[(-10.0, 0.0, 10.0, 20.0), (10.0, 0.0, 10.0, 20.0)]), &[], 3.0).unwrap();
+    assert!(made.validity().is_empty(), "{:?}", made.validity());
+    let want = std::f64::consts::PI * (50.0 * 50.0 * 50.0 - 47.0 * 47.0 * 44.0 + 2.0 * (10.0 * 10.0 - 7.0 * 7.0) * 20.0);
+    let got = made.measured_volume().unwrap();
+    assert!((got - want).abs() < 1e-6 * want, "{got} for {want}");
+    for h in [20.0, 12.0] {
+        let b = on(&[(10.0, 0.0, 8.0, 20.0), (-5.0, 0.0, 8.0, h), (-18.0, 0.0, 5.0, 20.0)]);
+        let e = crate::shell(&b, &[], 3.0).unwrap_err().to_string();
+        assert!(e.contains("the wall parts the insets of two bosses whose sides cross"), "{e}");
+    }
+}
+
+/// Two bars of radius `r` and length `h` from one point, the second leaning by `deg`, and a
+/// pick on the outer part of each far end.
+fn merging_bars(deg: f64, r: f64, h: f64) -> (Body, [Vec3; 2]) {
+    let (s, c) = f64::to_radians(deg).det_sin_cos();
+    let axis = Vec3::new(s, 0.0, c);
+    let bar = |axis: Vec3| cylinder(Vec3::ZERO, axis, r, h).unwrap();
+    let body = boolean(&bar(Vec3::Z), &bar(axis), BoolOp::Union).unwrap().unwrap();
+    (body, [Vec3::new(-5.0 / 13.0 * r, 0.0, h), axis * h + Vec3::new(c, 0.0, -s) * (5.0 / 13.0 * r)])
+}
+
+/// The points a refusal names, in the form `solid.shell` takes them.
+fn points_named(said: &str) -> Vec<Vec3> {
+    said.split('[')
+        .skip(1)
+        .map(|rest| {
+            let xyz: Vec<f64> = rest[..rest.find(']').unwrap()].split(", ").map(|v| v.parse().unwrap()).collect();
+            Vec3::new(xyz[0], xyz[1], xyz[2])
+        })
+        .collect()
+}
+
+/// #40915: two bars that merge so narrowly that each passes through the other's far end, so
+/// each end is two flat faces that meet at corners only. A shell opened at the two large faces
+/// is refused with a point on each small one, and builds with those points added: the body less
+/// the bars of the inner radius from the wall up.
+#[test]
+fn a_shell_open_at_part_of_a_flat_end_names_the_rest_of_it_which_builds() {
+    use crate::rigor::{Rigor, with_rigor};
+    for deg in [12.0, 12.7, 15.0] {
+        let (body, open) = merging_bars(deg, 13.0, 80.0);
+        for wall in [0.5, 1.0, 2.0] {
+            let shell = |open: &[Vec3]| with_rigor(Rigor::Fast, || crate::shell(&body, open, wall));
+            let e = shell(&open).unwrap_err();
+            assert!(matches!(e, crate::KernelError::Invalid(_)), "{e}");
+            let e = e.to_string();
+            assert!(e.contains(&format!("at corners only, and the kernel cannot close the end there with a wall of {wall} mm; open them")), "{e}");
+            let named = points_named(&e);
+            assert_eq!(named.len(), 2, "{e}");
+            let made = shell(&[&open[..], &named].concat()).unwrap();
+            assert!(made.validity().is_empty(), "{deg} {wall}: {:?}", made.validity());
+            let (s, c) = f64::to_radians(deg).det_sin_cos();
+            let bore = |axis: Vec3| cylinder(axis * wall, axis, 13.0 - wall, 80.0 - wall).unwrap();
+            let inside = boolean(&bore(Vec3::Z), &bore(Vec3::new(s, 0.0, c)), BoolOp::Union).unwrap().unwrap();
+            let volume = |b: &Body| crate::measure_mass(b).unwrap().volume;
+            let (is, want) = (volume(&made), volume(&body) - volume(&inside));
+            assert!((is - want).abs() < 1e-7 * volume(&body), "{deg} {wall}: {is} for {want}");
+        }
+    }
+}
+
+/// The same bars where the evaluation would run a refused shell again certified (#40915): from
+/// the wall that can close no small face on, the fast answer is final. A thinner wall is left to
+/// the certified run, since a proof may close it: 0.05 mm at 18 degrees builds there.
+#[test]
+fn a_fast_shell_names_the_rest_of_a_flat_end_at_once_only_where_no_wall_could_close_it() {
+    use crate::rigor::{CertifiedRetry, Rigor, with_rigor};
+    let (body, open) = merging_bars(12.7, 13.0, 80.0);
+    for (wall, last) in [(0.9, false), (0.95, true), (2.0, true)] {
+        let retry = CertifiedRetry::follows(true);
+        let e = with_rigor(Rigor::Fast, || crate::shell(&body, &open, wall)).unwrap_err();
+        assert_eq!(retry.worded_by_rigor(), !last, "{wall}: {e}");
+        assert_eq!(points_named(&e.to_string()).len(), if last { 2 } else { 0 }, "{wall}: {e}");
+    }
+    let (body, open) = merging_bars(18.0, 13.0, 80.0);
+    // the lids stay: both small faces and the strips beside them are walls, with an inside, so
+    // it has more faces and holds more than the shell with those faces open
+    let lidded = crate::shell(&body, &open, 0.05).unwrap();
+    assert!(lidded.validity().is_empty(), "{:?}", lidded.validity());
+    let small = Vec3::new(12.9, 0.0, 80.0);
+    let (s, c) = 18f64.to_radians().det_sin_cos();
+    let other = Vec3::new(80.0 * s - 12.9 * c, 0.0, 80.0 * c + 12.9 * s);
+    let opened = crate::shell(&body, &[open[0], open[1], small, other], 0.05).unwrap();
+    let volume = |b: &Body| crate::measure_mass(b).unwrap().volume;
+    assert_eq!((lidded.face_count(), opened.face_count()), (28, 22));
+    assert!((volume(&lidded) - volume(&opened) - 0.101934).abs() < 1e-5, "{} {}", volume(&lidded), volume(&opened));
+    for p in [small, other] {
+        assert!(lidded.nearest_face(p).unwrap().0 < 1e-6 && opened.nearest_face(p).unwrap().0 > 1e-3, "{p}");
+    }
+}
+
+/// A stop during the extra try, or anywhere before it, comes back as the stop, never as a
+/// refusal: both where the fast answer is final (2 mm) and where no wall was left out (0.5 mm).
+#[test]
+fn a_shell_stopped_while_the_rest_of_a_flat_end_is_tried_is_a_stop() {
+    use crate::rigor::{Rigor, with_rigor};
+    use crate::stop::within_polls;
+    let (body, open) = merging_bars(12.7, 13.0, 80.0);
+    for wall in [2.0, 0.5] {
+        let shell = |polls| within_polls(polls, || with_rigor(Rigor::Fast, || crate::shell(&body, &open, wall)).unwrap_err());
+        // how many times a whole run checks for a stop, to a twenty-fifth
+        let (mut runs, mut whole) = (0u64, 1u64);
+        while shell(whole).1 {
+            (runs, whole) = (whole, whole * 2);
+        }
+        while whole - runs > whole / 25 + 1 {
+            let mid = runs + (whole - runs) / 2;
+            if shell(mid).1 { runs = mid } else { whole = mid }
+        }
+        for hundredths in [5, 10, 15] {
+            let polls = whole - whole * hundredths / 100;
+            let (e, stopped) = shell(polls);
+            assert!(stopped && matches!(e, crate::KernelError::Stopped(_)), "{wall} mm, stopped at check {polls} of {whole}: {e}");
+        }
+    }
 }

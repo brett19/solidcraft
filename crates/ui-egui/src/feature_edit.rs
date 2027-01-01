@@ -113,7 +113,7 @@ impl SolveApp {
         if let Err(error) = solidcraft_engine::kernel::kernel_thread("feature edit").spawn(move || {
             let _ = tx.send(compute());
         }) {
-            self.set_status(format!("could not prepare feature editor: {error}"), true);
+            self.set_localized_status(tr!(self, "feature_edit.failed", error = &error.to_string()), true);
             return;
         }
         #[cfg(target_arch = "wasm32")]
