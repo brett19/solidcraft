@@ -2339,6 +2339,7 @@ Each entry says:
 - **Before (the port):** scx spaced the sections by their control points, which lie off an arc. Circles of 20, 12 and 20 mm at heights 0, 16 and 160 were pinched to a neck 0.52 mm wide where 24 is drawn.
 - **Now:** a Loft or Surface Loft made from now on is spaced by points on its sections, and its free ends leave as on solidcore. It is saved with `skin_rules`, each rule named by itself.
 - **Saved lofts:** one saved on solidcore gets the rules solidcore made it by when its design opens: `curve_spacing` with the mark `measured_spacing`, `weighted_spacing` without it, and `cubic_ends` always. One saved by an earlier build on scx gets none and keeps its shape. The kernel the design was last saved with decides, not `measured_spacing`: builds on scx wrote that mark too.
+- **Not yet (scx #4009):** a loft with an angle or strength at an end is still spaced by its control points, a new one and one saved on solidcore alike. Three circles of radius 20, 10 and 20 at 0, 5 and 40, leaving the first with strength 1.2: 19031.916 mm³, solidcore 17998.965. A saved one so says when it opens that the body came out differently.
 - **Edits:** an edit keeps the rules. A loft made again gets the new ones.
 - **Replaces** in decision 115 the part on section spacing (scx had one spacing only then), for closed flat sections with free ends or along rails. Open surface lofts, lofts to a point and along a centerline are as before.
 - **Never both spacings:** scx refuses the two together (`loft_two_spacings`).

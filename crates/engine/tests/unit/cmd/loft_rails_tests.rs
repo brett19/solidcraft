@@ -694,6 +694,11 @@ fn different_piece_counts_and_arc_weights_with_three_rails() {
 ///
 /// Test change (r45): the refusal says how far off (#36713), here too. The rail ends at (0, 8) and the
 /// nearest outline is the side from (0, 12) to (-12, 0), 4 / sqrt(2) = 2.828 mm away.
+///
+/// Test change (scx 0.11.0): 1,500 units of work for 1,000. A new loft first asks whether its rails run
+/// on the walls it has without them (behaviour decision 309), so scx matches the sections twice and
+/// meets them with the rails three times before it refuses: 1,062 units. A loft of this kind along
+/// three rails that is built takes 1,668, so the limit still tells the two apart.
 #[test]
 fn an_internal_divider_rail_is_refused_before_covering_within_budget() {
     let mut s = Session::default();
@@ -713,7 +718,7 @@ fn an_internal_divider_rail_is_refused_before_covering_within_budget() {
     run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 24]], "ids": ["inside"]}));
     run(&mut s, "sketch.finish", json!({}));
     // A deterministic poll budget, independent of machine load and build profile.
-    let (answer, spent) = solidcraft_kernel::within_polls(1_000, || {
+    let (answer, spent) = solidcraft_kernel::within_polls(1_500, || {
         s.execute("solid.loft", &json!({
         "sections": [{"sketch": "Foot"}, {"sketch": "Head"}], "operation": "new",
         "rails": [{"sketch": "Paths", "curves": ["right"]}, {"sketch": "Paths", "curves": [left]}, {"sketch": "InnerPath", "curves": ["inside"]}]

@@ -311,6 +311,10 @@ fn angle_marks(s: &Session) -> [bool; 2] {
 /// rule of its release: 0.72.0 and later turn the control points off an arc by the normal's control
 /// vector, 0.70.0 by the unit normal, which is up to 6.9 % of the volume apart. Saved again here it
 /// keeps its rule.
+///
+/// "three" of 0.72.1 fails until scx spaces a loft with an end angle by its curves (scx #4009): it holds the
+/// angles by the same rule, but places the middle section by the control points, at 0.577618784 and not at
+/// 0.577617825. By hand that is 5513.317887 and 5513.323552 mm³, as scx and solidcore build it.
 #[test]
 fn a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was() {
     for (version, name, by_normals) in [
