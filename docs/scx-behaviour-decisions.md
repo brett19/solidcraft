@@ -2278,3 +2278,11 @@ Each entry says:
 - **Decided:** scx for new lofts; Brett's D213 for saved ones (the port coordinator, 2026-12-31).
 - **Tests:** engine `a_new_loft_takes_a_side_in_parts_as_whole_and_a_saved_one_as_it_was`; the short check's `loft_sides_in_parts_...` parts.
 - **Status:** not built or run yet.
+
+### 308. A round whose ball is stuck beside a rounded corner is refused, and told both sizes that build
+- **The case (scx issue 4170):** a round on the rim of a hole runs between its wall and a side whose edge is already rounded, and is smaller than that round. Its ball gets stuck before the end face.
+- **Before (scx 0.10.0):** a body the ball can't reach, without a word.
+- **Now (scx main 2eb10ac9e2):** refused. The message names the smaller size that builds, which the dialog offers, and after it the radius of the rounded corner, from which on the two rounds trim each other: "it builds at a radius of 2.411184 mm; at 3 mm, as large as the rounded corner beside it, it builds too". Both are built by scx before they are named. The larger size is told rounded up, the smaller one down.
+- **Saved designs:** one with such a round stops at it when its steps are rebuilt, and keeps its saved body.
+- **Tests:** kernel `a_round_stuck_beside_a_rounded_corner_is_told_both_sizes`; scx's own `round_room` tests for the bodies.
+- **Status:** not built or run yet.
