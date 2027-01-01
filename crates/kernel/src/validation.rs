@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::body::Body;
+use crate::scx::bends::InputCorners;
 use crate::{KernelError, Result};
 
 /// When the kernel's full check of a result runs during a model evaluation.
@@ -227,7 +228,7 @@ pub fn full_check_findings(body: &Body) -> Result<Option<String>> {
     }
     with_full_check(|| {
         Ok(match held_check(body)? {
-            Verdict::Valid => None,
+            Verdict::Valid | Verdict::Undecided => None,
             Verdict::Refused(detail, _) => Some(detail),
         })
     })
@@ -278,6 +279,8 @@ pub fn full_check_report(body: &Body) -> Result<FullCheckReport> {
 enum Verdict {
     /// The check accepted the body.
     Valid,
+    /// Nothing found wrong, but the check couldn't decide everything it asked (decision 311).
+    Undecided,
     /// The check refused the body: each finding, one per `Kind: detail` line, and where the
     /// first is, where the check names it (decision 86).
     Refused(String, Option<Box<crate::failure::location::Site>>),
@@ -308,17 +311,28 @@ fn held_check_since(body: &Body, base: Option<&Body>) -> Result<Verdict> {
         (None, Some(b)) => crate::guard("body check", || crate::scx::queries::check_located(b, None, rigor).transpose().map_err(KernelError::from))?,
         (None, None) => crate::guard("body check", || held.check(None, rigor).transpose().map_err(KernelError::from))?.map(|v| (v, None)),
     };
-    Ok(match given {
-        None | Some((solidcraft_kernel_api::Validity::Valid, _)) => Verdict::Valid,
-        Some((solidcraft_kernel_api::Validity::Invalid(why), site)) => {
+    Ok(given.map_or(Verdict::Valid, |(validity, site)| read(body, validity, site)))
+}
+
+/// The verdict on `body` a kernel's check gives, a warning it passes with kept for
+/// [`take_check_warnings`].
+fn read(body: &Body, validity: solidcraft_kernel_api::Validity, site: Option<crate::failure::location::Site>) -> Verdict {
+    match validity {
+        solidcraft_kernel_api::Validity::Valid => Verdict::Valid,
+        solidcraft_kernel_api::Validity::Invalid(why) => {
             Verdict::Refused(why, site.map(|site| Box::new(crate::failure::location::Site { body: Some(body.clone()), ..site })))
         }
-        Some((solidcraft_kernel_api::Validity::Warned(why), _)) => {
+        solidcraft_kernel_api::Validity::Warned(why) => {
+            let undecided = why.contains(UNDECIDED);
             warn(why);
-            Verdict::Valid
+            if undecided { Verdict::Undecided } else { Verdict::Valid }
         }
-    })
+    }
 }
+
+/// The word a kernel's check warns with when it couldn't decide a question, which no other warning
+/// of it has (a vertex that is not manifold alone: decision 12).
+pub(crate) const UNDECIDED: &str = "undecided";
 
 thread_local! {
     /// The warnings of the checks that passed with one on this thread ([`take_check_warnings`]).
@@ -361,6 +375,12 @@ pub enum FeatureNote {
         folds: bool,
         /// What was found, in words; no "; " in them, which parts a feature's warnings.
         found: String,
+    },
+    /// The kernel's check found nothing wrong with these bodies of the feature, but couldn't decide
+    /// everything it asked of them (behaviour decision 311): one note for the feature.
+    CheckUndecided {
+        /// The bodies' names in the model.
+        bodies: Vec<String>,
     },
     /// A face a draft of 0° stood upright (scx PF5888).
     DraftStraightened {
@@ -495,7 +515,11 @@ impl FeatureNote {
             Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } => face.iter().copied().collect(),
             Self::ShellWallsMeet { openings, .. } | Self::ShellCavityGone { openings, .. } => openings.clone(),
             Self::DraftEndedShort { face, .. } | Self::FaceUsedUp { face, .. } => vec![*face],
-            Self::CheckFound { .. } | Self::TrimSideUnproved { .. } | Self::EndedShort { .. } | Self::LoftAngleOff { .. } => Vec::new(),
+            Self::CheckFound { .. }
+            | Self::CheckUndecided { .. }
+            | Self::TrimSideUnproved { .. }
+            | Self::EndedShort { .. }
+            | Self::LoftAngleOff { .. } => Vec::new(),
         }
     }
 
@@ -505,6 +529,7 @@ impl FeatureNote {
         match self {
             Self::CheckFound { folds: true, .. } => "diagnostic.check_found_fold",
             Self::CheckFound { .. } => "diagnostic.check_found",
+            Self::CheckUndecided { .. } => "diagnostic.check_undecided",
             Self::DraftStraightened { named: true, face: Some(_), .. } => "diagnostic.draft_straightened_face",
             Self::DraftStraightened { .. } => "diagnostic.draft_straightened",
             Self::ShellWallsMeet { unnumbered: true, .. } => "diagnostic.shell_walls_meet_open_unnumbered",
@@ -550,6 +575,7 @@ impl FeatureNote {
                 }
                 out
             }
+            Self::CheckUndecided { bodies } => vec![("bodies", bodies.join(", "))],
             &Self::DraftStraightened { face, tilt, named } => {
                 let mut out = vec![("tilt", signed_degrees(tilt * (180.0 / std::f64::consts::PI)))];
                 if let (true, Some(face)) = (named, face) {
@@ -616,6 +642,9 @@ impl FeatureNote {
             }
             "diagnostic.check_found" => {
                 format!("The kernel's check finds a fault in {}, so later features may fail on it: {}", arg("body"), arg("found"))
+            }
+            "diagnostic.check_undecided" => {
+                format!("The kernel couldn't check everything on {}, so a fault there may go unnoticed", arg("bodies"))
             }
             "diagnostic.draft_straightened_face" => {
                 format!("Face {} was drafted to 0°, so it now stands upright (it was {}°)", arg("face"), arg("tilt"))
@@ -736,6 +765,12 @@ thread_local! {
 /// result is made.
 pub(crate) fn feature_note(n: FeatureNote) {
     FEATURE_NOTES.with(|v| v.borrow_mut().push(n));
+}
+
+/// A note that the check of body `name`, which the feature made itself, couldn't decide everything
+/// ([`FeatureNote::CheckUndecided`]).
+pub fn note_undecided(name: &str) {
+    feature_note(FeatureNote::CheckUndecided { bodies: vec![name.to_owned()] });
 }
 
 /// [`feature_note`] of a note on `b`, the body the operation took, with the place of each face
@@ -916,38 +951,83 @@ pub fn check_kept(body: &Body) -> Result<()> {
 /// the feature): the edge gaps are asked only of the edges the feature changed
 /// ([`held_check_since`]). With no `base` (a body the feature made new) it is [`check_kept`].
 pub fn check_kept_since(body: &Body, base: Option<&Body>) -> Result<()> {
+    check_kept_decided(body, base).map(|_| ())
+}
+
+/// [`check_kept_since`], saying whether the check decided everything it asked: `false` where it
+/// found nothing wrong but left a question open (behaviour decision 311).
+///
+/// # Errors
+///
+/// As [`check_kept_since`]'s.
+pub fn check_kept_decided(body: &Body, base: Option<&Body>) -> Result<bool> {
     if body.is_mesh() {
-        return Ok(());
+        return Ok(true);
     }
-    verdict("check", held_check_since(body, base.filter(|b| !b.is_mesh())))
+    let checked = held_check_since(body, base.filter(|b| !b.is_mesh()));
+    let decided = !matches!(checked, Ok(Verdict::Undecided));
+    verdict("check", checked).map(|()| decided)
+}
+
+/// What [`fault_found`] finds of a body.
+#[derive(Debug)]
+pub enum KeptFound {
+    /// Nothing wrong, or nothing to check.
+    Passed,
+    /// Nothing wrong, but the check couldn't decide everything.
+    Undecided,
+    /// A fault, as the feature's note.
+    Fault(FeatureNote),
+}
+
+/// The check [`fault_found`] runs: [`held_check_since`], and where it finds a corner of a curve or
+/// across a face, what is left of its findings without the corners of the feature's input.
+fn fault_since(body: &Body, base: Option<&Body>, input: &dyn Fn() -> InputCorners) -> Result<Verdict> {
+    fn scx_of(b: &Body) -> Option<&crate::scx::ScxBody> {
+        b.held_body()?.as_any().downcast_ref()
+    }
+    let found = held_check_since(body, base)?;
+    let Verdict::Refused(detail, _) = &found else { return Ok(found) };
+    let corner = |l: &str| l.starts_with("CurveShape") && l.contains("Kink") || l.starts_with("SurfaceFlaw") && l.contains("Crease");
+    let Some(held) = scx_of(body).filter(|_| detail.lines().any(corner)) else { return Ok(found) };
+    let input = input();
+    if input.at.is_empty() {
+        return Ok(found);
+    }
+    let (left, site) =
+        crate::guard("body check", || crate::scx::queries::check_without(held, base.and_then(scx_of), &input).map_err(KernelError::from))?;
+    Ok(read(body, left, site))
 }
 
 /// The check [`check_kept_since`] runs, of body `name` of a feature whose steps left it none (most
 /// surface steps, a split, an extrusion on its own): what it finds is a note, never a refusal
 /// (behaviour decision 311). Where the fault is, is kept as the warning's place
-/// ([`warning_at`]). A check that can't run says nothing and is logged.
+/// ([`warning_at`]). A check that can't run leaves the body undecided. A corner that what the feature
+/// was built from has too is no fault (`input` gives those corners; it is asked only where the check
+/// finds one).
 ///
 /// # Errors
 ///
 /// The work was stopped.
-pub fn fault_found(name: &str, body: &Body, base: Option<&Body>) -> Result<Option<FeatureNote>> {
+pub fn fault_found(name: &str, body: &Body, base: Option<&Body>, input: &dyn Fn() -> InputCorners) -> Result<KeptFound> {
     if body.is_mesh() {
-        return Ok(None);
+        return Ok(KeptFound::Passed);
     }
-    match held_check_since(body, base.filter(|b| !b.is_mesh())) {
-        Ok(Verdict::Valid) => Ok(None),
+    match fault_since(body, base.filter(|b| !b.is_mesh()), input) {
+        Ok(Verdict::Valid) => Ok(KeptFound::Passed),
+        Ok(Verdict::Undecided) => Ok(KeptFound::Undecided),
         Ok(Verdict::Refused(detail, site)) => {
             log::warn!("check of {name}, kept with a warning: {detail}");
             if let Some(site) = site {
                 warning_at(*site);
             }
             let folds = detail.lines().all(|l| l.starts_with("FaceFolds"));
-            Ok(Some(FeatureNote::CheckFound { body: name.to_owned(), folds, found: in_words(&detail).replace("; ", ", ") }))
+            Ok(KeptFound::Fault(FeatureNote::CheckFound { body: name.to_owned(), folds, found: in_words(&detail).replace("; ", ", ") }))
         }
         Err(stopped @ KernelError::Stopped(_)) => Err(stopped),
         Err(why) => {
             log::warn!("the check of {name} could not run: {why}");
-            Ok(None)
+            Ok(KeptFound::Undecided)
         }
     }
 }
@@ -961,7 +1041,7 @@ pub(crate) fn check_made(what: &str, made: &Body, body: &Body) -> Result<()> {
 /// What [`check_kept`] makes of the check of what step `what` made.
 fn verdict(what: &str, check: Result<Verdict>) -> Result<()> {
     match check? {
-        Verdict::Valid => Ok(()),
+        Verdict::Valid | Verdict::Undecided => Ok(()),
         // Where the check failed the body, as the refusal's place (decision 86).
         Verdict::Refused(detail, site) => {
             log::warn!("{what}: {REFUSES_RESULT} {detail}");
@@ -1143,7 +1223,7 @@ pub fn failing_check(body: &Body) -> Result<Checked> {
         return Ok(Checked::NotChecked(NotChecked::Mesh));
     }
     Ok(match held_check(body)? {
-        Verdict::Valid => Checked::Passed,
+        Verdict::Valid | Verdict::Undecided => Checked::Passed,
         Verdict::Refused(detail, _) => CheckFailure::of(&detail).map_or(Checked::Passed, Checked::Failed),
     })
 }
@@ -1226,8 +1306,18 @@ pub fn detach_kept_since(body: &Body, base: Option<&Body>) -> KeptCheck {
 impl KeptCheck {
     /// The check: [`check_kept`]'s result for the body it was detached from.
     pub fn run(self) -> Result<()> {
+        self.run_decided().map(|_| ())
+    }
+
+    /// [`KeptCheck::run`], saying whether the check decided everything it asked
+    /// ([`check_kept_decided`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`KeptCheck::run`]'s.
+    pub fn run_decided(self) -> Result<bool> {
         let KeptCheck(kept, base, stop) = self;
-        crate::stop::scoped(stop, || kept.map_or(Ok(()), |body| check_kept_since(&body, base.as_deref())))
+        crate::stop::scoped(stop, || kept.map_or(Ok(true), |body| check_kept_decided(&body, base.as_deref())))
     }
 }
 

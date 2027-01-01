@@ -1878,10 +1878,13 @@ fn checked_thread_output(body: &Body) -> bool {
 /// Run a full check, counting the calls separately from reused successful thread checks. `base`:
 /// the body of the same name the feature started from, whose edges the feature left alone are
 /// taken as its check passed them ([`kernel::check_kept_since`]).
-fn check_feature_body(body: &Body, base: Option<&Body>) -> kernel::Result<()> {
+///
+/// `false` where it passes with something the check couldn't decide
+/// ([`kernel::check_kept_decided`]).
+fn check_feature_body(body: &Body, base: Option<&Body>) -> kernel::Result<bool> {
     #[cfg(test)]
     cost_tests::count(|c| c.kept_checks += 1);
-    kernel::check_kept_since(body, base)
+    kernel::check_kept_decided(body, base)
 }
 
 thread_local! {
@@ -5021,6 +5024,14 @@ fn pinned_ancestor_bytes(state: &ModelState) -> usize {
 }
 
 impl CacheEntry {
+    /// Adds what the feature's check said after the entry was made.
+    fn say(&mut self, note: &kernel::FeatureNote) {
+        say_found(vec![note.clone()], &mut self.whole.warning, &mut self.whole.typed_notes);
+        if let Some((_, change)) = &mut self.change {
+            say_found(vec![note.clone()], &mut change.warning, &mut change.typed_notes);
+        }
+    }
+
     /// Stores the entry in `cache`, and its whole result in `kept`.
     fn put(self, cache: &std::sync::Mutex<EvalCache>, kept: &KeptSlot) {
         if let Some(k) = &kept.0 {
@@ -8735,8 +8746,12 @@ impl<'a> ShapeIndex<'a> {
 /// The kernel's check of every body a feature made or changed (in `after`, not in `before`, the
 /// state it started from), once its steps left their checks to its end: the first that fails is
 /// the feature's error, naming the body.
-fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<()> {
+///
+/// Gives the names of the bodies that passed with something the check couldn't decide
+/// ([`kernel::check_kept_decided`]).
+fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<Vec<String>> {
     let prior = ShapeIndex::new(&before.bodies);
+    let mut undecided = Vec::new();
     for b in &after.bodies {
         if prior.contains(&b.body) {
             continue;
@@ -8748,14 +8763,55 @@ fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<()> {
             continue;
         }
         let base = before.body(&b.name).map(|m| &m.body);
-        check_feature_body(&b.body, base).map_err(|e| kept_refused_with_faces(&b.name, e, &replaced(before, after)))?;
+        if !check_feature_body(&b.body, base).map_err(|e| kept_refused_with_faces(&b.name, e, &replaced(before, after)))? {
+            undecided.push(b.name.clone());
+        }
     }
-    Ok(())
+    Ok(undecided)
+}
+
+/// The one note of a feature on its bodies `undecided`, which its check passed without deciding
+/// everything (behaviour decision 311); `None` where there is none.
+fn undecided_note(undecided: Vec<String>) -> Option<kernel::FeatureNote> {
+    (!undecided.is_empty()).then_some(kernel::FeatureNote::CheckUndecided { bodies: undecided })
+}
+
+/// Adds `found`, what a feature's check has to say of its bodies, to the feature's warning in
+/// plain English and to its typed notes.
+fn say_found(found: Vec<kernel::FeatureNote>, warning: &mut Option<String>, typed: &mut Option<Arc<Vec<kernel::FeatureNote>>>) {
+    if found.is_empty() {
+        return;
+    }
+    for n in &found {
+        append_warning(warning, n.words());
+    }
+    let said = typed.take().map_or_else(Vec::new, |n| (*n).clone());
+    *typed = Some(Arc::new(said.into_iter().chain(found).collect()));
+}
+
+/// The corners of what feature `f` was built from ([`kernel::InputCorners`]): those of its sketches'
+/// curves, and those inside an edge of the bodies before it. An extrusion carries its sketch's along
+/// the sketch's normal. What can't be read has none.
+fn input_corners(before: &ModelState, f: &Feature) -> kernel::InputCorners {
+    let sketches: Vec<&SolvedSketch> = f.kind.input_sketches().into_iter().filter_map(|id| before.sketch(id)).collect();
+    let mut at: Vec<Vec3> = Vec::new();
+    for ss in &sketches {
+        match crate::export_curves::sketch_curve_set(ss) {
+            Ok(drawn) => at.extend(kernel::curve_corners(&drawn.set.curves.into_iter().map(|c| (c.curve, c.interval)).collect::<Vec<_>>())),
+            Err(why) => log::info!("the corners of sketch {} are not read: {why}", ss.name),
+        }
+    }
+    at.extend(before.bodies.iter().flat_map(|b| kernel::edge_corners(&b.body)));
+    let along = match (&f.kind, sketches.as_slice()) {
+        (FeatureKind::Extrude { .. } | FeatureKind::SurfaceExtrude { .. }, [one]) => Some(one.plane.normal()),
+        _ => None,
+    };
+    kernel::InputCorners { at, along }
 }
 
 /// What the kernel's check finds wrong with the bodies feature `f` made or changed, where no step
-/// of it left a check to its end ([`check_kept`]) or made one: a note for each such body, and the
-/// body is kept (behaviour decision 311). This is the one place for every such feature, so a new
+/// of it left a check to its end ([`check_kept`]) or made one: a note for each such body, one more
+/// for those it couldn't decide, and the body is kept (behaviour decision 311). This is the one place for every such feature, so a new
 /// step is checked without having to ask. Left out: features that only place, copy or drop
 /// bodies, whose shapes were checked where they were made, and an import, which has its own check.
 ///
@@ -8778,10 +8834,15 @@ fn faults_found(before: &ModelState, after: &ModelState, f: &Feature) -> kernel:
         return Ok(Vec::new());
     }
     let prior = ShapeIndex::new(&before.bodies);
-    let mut found = Vec::new();
+    let (mut found, mut undecided) = (Vec::new(), Vec::new());
     for b in after.bodies.iter().filter(|b| !prior.contains(&b.body)) {
-        found.extend(kernel::fault_found(&b.name, &b.body, before.body(&b.name).map(|m| &m.body))?);
+        match kernel::fault_found(&b.name, &b.body, before.body(&b.name).map(|m| &m.body), &|| input_corners(before, f))? {
+            kernel::KeptFound::Passed => {}
+            kernel::KeptFound::Undecided => undecided.push(b.name.clone()),
+            kernel::KeptFound::Fault(note) => found.push(note),
+        }
     }
+    found.extend(undecided_note(undecided));
     Ok(found)
 }
 
@@ -8802,7 +8863,12 @@ fn check_every_side(before: &ModelState, after: &ModelState) -> Result<()> {
     let prior = ShapeIndex::new(&before.bodies);
     for b in after.bodies.iter().filter(|b| !prior.contains(&b.body)) {
         match check_feature_body(&b.body, before.body(&b.name).map(|m| &m.body)) {
-            Ok(()) => remember_checked_thread_output(&b.name, &b.body),
+            Ok(decided) => {
+                remember_checked_thread_output(&b.name, &b.body);
+                if !decided {
+                    kernel::note_undecided(&b.name);
+                }
+            }
             Err(e @ kernel::KernelError::Stopped(_)) => return Err(e.into()),
             Err(e) => return Err(kept_refused_with_faces(&b.name, e, &replaced(before, after)).into()),
         }
@@ -8819,8 +8885,9 @@ fn check_every_side(before: &ModelState, after: &ModelState) -> Result<()> {
 /// ([`kernel::map_on_threads`]), and their verdicts are read in order: the error is still the
 /// first failing body's, a panic is the first panicking check's (resumed here, for the caller's
 /// guard), and no check after the first that failed or panicked is started, as the loop in order
-/// never reached it. With none free they run in order here.
-fn run_kept(checks: Vec<(String, kernel::KeptCheck)>, inputs: Vec<(ModelBody, bool)>, pool: &overlap::Threads) -> kernel::Result<()> {
+/// never reached it. With none free they run in order here. Gives the names of the bodies that
+/// passed with something the check couldn't decide, in order.
+fn run_kept_noting(checks: Vec<(String, kernel::KeptCheck)>, inputs: Vec<(ModelBody, bool)>, pool: &overlap::Threads) -> kernel::Result<Vec<String>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     type Slot = std::sync::Mutex<Option<kernel::KeptCheck>>;
     // The threads beside this one, held until the checks end (given back on a panic too).
@@ -8829,10 +8896,13 @@ fn run_kept(checks: Vec<(String, kernel::KeptCheck)>, inputs: Vec<(ModelBody, bo
     #[cfg(test)]
     KEPT_THREADS.with(|c| c.set(threads));
     if threads <= 1 {
+        let mut undecided = Vec::new();
         for (name, check) in checks {
-            check.run().map_err(|e| kept_refused_with_faces(&name, e, &inputs))?;
+            if !check.run_decided().map_err(|e| kept_refused_with_faces(&name, e, &inputs))? {
+                undecided.push(name);
+            }
         }
-        return Ok(());
+        return Ok(undecided);
     }
     // Each check is taken by the thread that runs it.
     let take = |slot: &Slot| slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
@@ -8845,30 +8915,38 @@ fn run_kept(checks: Vec<(String, kernel::KeptCheck)>, inputs: Vec<(ModelBody, bo
             return None;
         }
         let check = take(slot)?;
-        let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check.run()));
-        if !matches!(verdict, Ok(Ok(()))) {
+        let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check.run_decided()));
+        if !matches!(verdict, Ok(Ok(_))) {
             first_bad.fetch_min(*i, Ordering::Relaxed);
         }
         Some(verdict)
     });
     // The threads are done with: the batch's other checks may take them.
     drop(more);
+    let mut undecided = Vec::new();
     for ((name, (_, slot)), verdict) in names.iter().zip(&slots).zip(verdicts) {
         let verdict = match verdict.flatten() {
             Some(verdict) => verdict,
             // Not started (only a check after one that failed is not): it runs here, as in the loop.
             None => Ok(match take(slot) {
-                Some(check) => check.run(),
+                Some(check) => check.run_decided(),
                 None => Err(kernel::KernelError::Internal(format!("body `{name}`: its check did not end"))),
             }),
         };
         match verdict {
-            Ok(Ok(())) => {}
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => undecided.push(name.clone()),
             Ok(Err(e)) => return Err(kept_refused_with_faces(name, e, &inputs)),
             Err(panic) => std::panic::resume_unwind(panic),
         }
     }
-    Ok(())
+    Ok(undecided)
+}
+
+/// [`run_kept_noting`] without the bodies it couldn't decide.
+#[cfg(test)]
+fn run_kept(checks: Vec<(String, kernel::KeptCheck)>, inputs: Vec<(ModelBody, bool)>, pool: &overlap::Threads) -> kernel::Result<()> {
+    run_kept_noting(checks, inputs, pool).map(drop)
 }
 
 #[cfg(test)]
@@ -13469,6 +13547,7 @@ impl Model {
             && let Some(outcome) = pending.outcome(wait, &self.cache, &self.kept)
         {
             self.feature_checks = None;
+            overlap::say_late(&mut self.results, &pending.late());
             match outcome {
                 overlap::Outcome::Refused(refused) => {
                     let refused = *refused;
@@ -14661,7 +14740,9 @@ impl Model {
                 }
             }
             for (i, f) in doc.features.iter().enumerate().skip(start) {
-                if let Some(outcome) = checks.settle(false, hold_refusal, &self.cache, &self.kept) {
+                let settled = checks.settle(false, hold_refusal, &self.cache, &self.kept);
+                overlap::say_late(&mut out, &checks.late());
+                if let Some(outcome) = settled {
                     match outcome {
                         overlap::Settlement::Refused(refused) => {
                             back = Some(*refused);
@@ -15115,7 +15196,12 @@ impl Model {
                             let pool = checks.threads();
                             // (a check that could not start beside the evaluation ran here: the
                             // feature is built and checked as usual instead)
-                            checks.start(i, f.id, key.whole, saved, failure, move || kernel::guard(&name, || run_kept(after, inputs, &pool))).is_ok()
+                            let found = checks.found(i, f.id);
+                            let started = checks.start(i, f.id, key.whole, saved, failure, move || {
+                                kernel::guard(&name, || run_kept_noting(after, inputs, &pool).map(|undecided| found.put(undecided)))
+                            });
+                            // (what such a check found goes with it)
+                            started.is_ok() && checks.found_here(i).is_empty()
                         }
                         // No step left a check: taken where there is no fault to say
                         // ([`faults_found`]), else built here, which says it.
@@ -15528,13 +15614,7 @@ impl Model {
                                             // (behaviour decision 311).
                                             if validation != kernel::Validation::Off {
                                                 let found = kernel::with_rigor(feature_rigor(doc, f), || faults_found(&state, &next, f))?;
-                                                for n in &found {
-                                                    append_warning(&mut warning, n.words());
-                                                }
-                                                if !found.is_empty() {
-                                                    let said = typed_notes.take().map_or_else(Vec::new, |n| (*n).clone());
-                                                    typed_notes = Some(Arc::new(said.into_iter().chain(found).collect()));
-                                                }
+                                                say_found(found, &mut warning, &mut typed_notes);
                                             }
                                             Ok(())
                                         } else if !retry_refused
@@ -15551,7 +15631,9 @@ impl Model {
                                             // geometry" off, a certified retry may keep faces that fast features
                                             // before it built, whose stated bounds nothing proved. Checked
                                             // certified, reading those back would refuse a sound result.
-                                            kernel::with_rigor(feature_rigor(doc, f), || check_kept(&state, &next))
+                                            let undecided = kernel::with_rigor(feature_rigor(doc, f), || check_kept(&state, &next))?;
+                                            say_found(undecided_note(undecided).into_iter().collect(), &mut warning, &mut typed_notes);
+                                            Ok(())
                                         }
                                     })
                                 })
@@ -15593,7 +15675,12 @@ impl Model {
                                 let name = f.name.clone();
                                 let pool = checks.threads();
                                 let (after, inputs) = after;
-                                r = checks.start(i, f.id, key.whole, saved, failure, move || kernel::guard(&name, || run_kept(after, inputs, &pool)));
+                                let found = checks.found(i, f.id);
+                                r = checks.start(i, f.id, key.whole, saved, failure, move || {
+                                    kernel::guard(&name, || run_kept_noting(after, inputs, &pool).map(|undecided| found.put(undecided)))
+                                });
+                                // A check that ran here has what it found already.
+                                say_found(checks.found_here(i), &mut warning, &mut typed_notes);
                             }
                             drop(retried);
                             let again = r.is_err()
@@ -15921,7 +16008,9 @@ impl Model {
             }
             // Every check still running ends before the results stand, unless they are left to end
             // beside the caller ([`Model::set_background_checks`]): those that ended are settled.
-            if let Some(outcome) = checks.settle(!self.background_checks, hold_refusal, &self.cache, &self.kept) {
+            let settled = checks.settle(!self.background_checks, hold_refusal, &self.cache, &self.kept);
+            overlap::say_late(&mut out, &checks.late());
+            if let Some(outcome) = settled {
                 match outcome {
                     overlap::Settlement::Refused(refused) => {
                         back = Some(*refused);
@@ -43289,6 +43378,21 @@ impl FeatureResult {
         self.unsettled_warning = unsettled;
         self.sampled_notes = now;
     }
+
+    /// Adds `found`, which the feature's check said after the result was made
+    /// ([`overlap::Checks`]), before the sampled-not-proved notes that end the warning.
+    pub(crate) fn say_late(&mut self, found: &kernel::FeatureNote) {
+        let sampled = self.sampled_notes.clone();
+        let again = |warning: Option<String>| {
+            let mut ordinary = without_sampled_notes(warning, sampled.as_deref());
+            append_warning(&mut ordinary, found.words());
+            with_sampled_notes(ordinary, sampled.as_deref())
+        };
+        self.unsettled_warning = self.unsettled_warning.take().and_then(|whole| again(Some(whole)));
+        self.warning = again(self.warning.take());
+        let said = self.typed_notes.take().map_or_else(Vec::new, |n| (*n).clone());
+        self.typed_notes = Some(Arc::new(said.into_iter().chain([found.clone()]).collect()));
+    }
 }
 
 /// `warning` with missing-glyph warnings for any active text links in a sketch feature `f`
@@ -43590,7 +43694,8 @@ fn eval_feature_kind(
                 Ok(first) if first.refused => {
                     let (mut trial, mut noted) = (st.clone(), warning.clone());
                     match place_form(doc, f, &mut trial, first, &mut noted).and_then(|()| Ok(check_kept(st, &trial)?)) {
-                        Ok(()) => {
+                        Ok(undecided) => {
+                            undecided.iter().for_each(|name| kernel::note_undecided(name));
                             // Checked just now: the feature's own check takes these as they are.
                             let prior = ShapeIndex::new(&st.bodies);
                             trial.bodies.iter().filter(|b| !prior.contains(&b.body)).for_each(|b| remember_checked_thread_output(&b.name, &b.body));

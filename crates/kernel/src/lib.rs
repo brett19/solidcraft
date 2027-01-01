@@ -966,6 +966,7 @@ pub fn kernel_case<T, E: std::fmt::Display>(
     let _ = (command, commit, run);
     Err(scx::gaps::unported(scx::gaps::Gap::Helper, "a kernel case: the operation traced into a scx rig entry").to_string())
 }
+pub use scx::bends::{InputCorners, curve_corners, edge_corners};
 /// How the rounds made while the scope is held end on a curved face that stops at the wall under
 /// them, as scx's `BlendOptions` takes it (scx PF6136, behaviour decision 182).
 pub use scx::ops::blend::ends::{EndRulesScope, end_rules_not_used, end_rules_scope, offered_ends};
@@ -1354,10 +1355,12 @@ pub use tspline::tspline_sheet;
 pub use validation::CheckFailure;
 pub use validation::FailedTest;
 pub use validation::KeptCheck;
+pub use validation::KeptFound;
 pub use validation::NotedFolds;
 pub use validation::Recorded;
 pub use validation::Validation;
 pub use validation::check_kept;
+pub use validation::check_kept_decided;
 pub use validation::check_kept_since;
 pub use validation::detach_kept;
 pub use validation::detach_kept_since;
@@ -1367,6 +1370,7 @@ pub use validation::is_result_only_check_refusal;
 pub use validation::kept_check_intact;
 pub use validation::largest_gap;
 pub use validation::not_recordable;
+pub use validation::note_undecided;
 pub use validation::noted_folds;
 pub use validation::signed_degrees;
 pub use validation::take_check_warnings;

@@ -549,7 +549,7 @@ pub(crate) fn check_located(
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Some(Err(BackendError::Cancelled("scx check".into()))),
         // Out of budget: undecided, which passes with a warning.
-        Err(e) => return Some(Ok((Validity::Warned(format!("scx check undecided: {e:?}")), None))),
+        Err(e) => return Some(Ok((Validity::Warned(format!("scx check {}: {e:?}", crate::validation::UNDECIDED)), None))),
     };
     Some(Ok(validity(b, &found)))
 }
@@ -567,8 +567,29 @@ pub(crate) fn check_edit(b: &ScxBody, base: &ScxBody) -> Result<(Validity, Optio
     let found = match with_cx(|cx| scx_check::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature)) {
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Err(BackendError::Cancelled("scx check".into())),
-        Err(e) => return Ok((Validity::Warned(format!("scx check undecided: {e:?}")), None)),
+        Err(e) => return Ok((Validity::Warned(format!("scx check {}: {e:?}", crate::validation::UNDECIDED)), None)),
     };
+    Ok(validity(b, &found))
+}
+
+/// [`check_edit`] of `b` from `base` ([`check`] with none) without the findings that are corners
+/// `input` has too ([`crate::scx::bends::is_the_inputs`]).
+pub(crate) fn check_without(
+    b: &ScxBody,
+    base: Option<&ScxBody>,
+    input: &crate::scx::bends::InputCorners,
+) -> Result<(Validity, Option<crate::failure::location::Site>), BackendError> {
+    let scope = scx_check::Scope::Feature;
+    let found = with_cx(|cx| match base {
+        Some(base) => scx_check::check_edit(&b.body, &base.body, cx, scope),
+        None => scx_check::check(&b.body, cx, scope),
+    });
+    let mut found = match found {
+        Ok(found) => found,
+        Err(scx_check::CheckError::Cancelled) => return Err(BackendError::Cancelled("scx check".into())),
+        Err(e) => return Ok((Validity::Warned(format!("scx check {}: {e:?}", crate::validation::UNDECIDED)), None)),
+    };
+    found.list.retain(|f| !crate::scx::bends::is_the_inputs(b, f, input));
     Ok(validity(b, &found))
 }
 
@@ -609,7 +630,7 @@ fn validity(b: &ScxBody, found: &scx_check::Findings) -> (Validity, Option<crate
         warn.push(format!("passes with a vertex that is not manifold:\n{}", lines(&definite)));
     }
     if !undecided.is_empty() {
-        warn.push(format!("{} undecided:\n{}", undecided.len(), lines(&undecided)));
+        warn.push(format!("{} {}:\n{}", undecided.len(), crate::validation::UNDECIDED, lines(&undecided)));
     }
     (Validity::Warned(format!("scx check {}", warn.join("\n"))), None)
 }

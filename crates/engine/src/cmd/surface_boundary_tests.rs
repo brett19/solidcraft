@@ -847,6 +847,20 @@ fn a_folded_boundary_surface_saved_by_0_71_0_opens_as_saved_and_rebuilds_without
     run(&mut s, "surface.stitch", json!({"bodies": ["Left", "Right", "Mid"]}));
 }
 
+/// Mid of `boundary-beside-a-bend-0.71.0.sc` has a crease across it, while the spline both sheets are
+/// cut by is smooth: the crease is the surface's own, so the feature says so (behaviour decision 311).
+#[test]
+fn a_crease_the_input_does_not_have_is_said() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/boundary-beside-a-bend-0.71.0.sc");
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": path}));
+    s.settle_recheck(true);
+    run(&mut s, "edit.undo", json!({}));
+    let made = s.model.results.iter().find(|r| r.name == "Boundary1").unwrap();
+    let said = made.warning.as_deref().unwrap_or_default();
+    assert!(said.contains("finds a fault in Mid") && said.contains("a face has a crease"), "{said}");
+}
+
 /// #37172: two lofted sheets through the same splines, each cut by its own slanted plane, joined
 /// with G1 on both cut edges. A surface here either measures, or is refused because an edge
 /// would need a tolerance past the kernel's limit; it is never made and then unusable.

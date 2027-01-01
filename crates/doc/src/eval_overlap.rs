@@ -193,7 +193,40 @@ impl Drop for Finished {
     }
 }
 
+/// What the checks of features found that is said and not refused, by the feature's index and id.
+type Said = Vec<(usize, u64, kernel::FeatureNote)>;
+
+/// Where a feature's check, on whichever thread it runs, puts the bodies it couldn't decide
+/// (behaviour decision 311): taken when the check is settled ([`Checks::settle`]), or by the feature
+/// itself where the check ran in line ([`Checks::found_here`]).
+pub(super) struct Found {
+    index: usize,
+    id: u64,
+    said: Arc<Mutex<Said>>,
+}
+
+impl Found {
+    pub fn put(&self, undecided: Vec<String>) {
+        if let Some(note) = super::undecided_note(undecided) {
+            self.said.lock().unwrap_or_else(|e| e.into_inner()).push((self.index, self.id, note));
+        }
+    }
+}
+
+/// Adds what the checks of `results`' features found after the results were made.
+pub(super) fn say_late(results: &mut [FeatureResult], late: &[(u64, kernel::FeatureNote)]) {
+    for (id, note) in late {
+        if let Some(r) = results.iter_mut().find(|r| r.id == *id && r.error.is_none()) {
+            r.say_late(note);
+        }
+    }
+}
+
 pub(super) struct Checks {
+    /// What the checks that ended said, not settled yet ([`Found`]).
+    said: Arc<Mutex<Said>>,
+    /// What the settled checks said, by feature id, until it is taken ([`Checks::late`]).
+    late: Vec<(u64, kernel::FeatureNote)>,
     on: bool,
     /// Most checks running at once: the cores beside the evaluation's own.
     most: usize,
@@ -300,6 +333,8 @@ impl Checks {
         let cores = FORCED_CORES.get().unwrap_or(cores);
         let most = cores.saturating_sub(1).clamp(1, MAX_OVERLAP_CHECKS);
         Checks {
+            said: Arc::default(),
+            late: Vec::new(),
             on: validation == kernel::Validation::EachFeature && cores > 1,
             most,
             running: VecDeque::new(),
@@ -351,6 +386,30 @@ impl Checks {
                     .collect()
             })
         })
+    }
+
+    /// Where the check of feature `index` puts what it couldn't decide.
+    pub fn found(&self, index: usize, id: u64) -> Found {
+        Found { index, id, said: self.said.clone() }
+    }
+
+    /// What feature `index`'s check said, where it ran in line: nothing while it runs beside the
+    /// evaluation, or is not settled yet.
+    pub fn found_here(&self, index: usize) -> Vec<kernel::FeatureNote> {
+        if self.running.iter().any(|r| r.index == index) { Vec::new() } else { self.take_said(index) }
+    }
+
+    fn take_said(&self, index: usize) -> Vec<kernel::FeatureNote> {
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        let (here, rest) = std::mem::take(&mut *said).into_iter().partition(|(i, ..)| *i == index);
+        *said = rest;
+        here.into_iter().map(|(_, _, note)| note).collect()
+    }
+
+    /// What the checks settled since the last call said, by feature id, taken: for the results made
+    /// before those checks ended ([`say_late`]). Their cache entries have it already.
+    pub fn late(&mut self) -> Vec<(u64, kernel::FeatureNote)> {
+        std::mem::take(&mut self.late)
     }
 
     /// The failure feature `index` ends with, when its check refused it before.
@@ -459,6 +518,7 @@ impl Checks {
                 let _ = r.done.join();
             }
             self.held.clear();
+            self.said = Arc::default();
             return Some(Settlement::Cancelled { from });
         }
         if self.waiting.is_some() {
@@ -485,6 +545,8 @@ impl Checks {
                 // stopped; the checks started from here on take a new token.
                 self.cancel.refused();
                 self.running.clear();
+                // What the dropped checks still say goes with them.
+                self.said = Arc::default();
                 self.held.retain(|(i, _)| *i < r.index);
                 let refused = Box::new(Refused { index: r.index, id: r.id, key: r.key, saved: r.saved, failure: Failure { error, ..r.failure } });
                 if hold {
@@ -492,6 +554,12 @@ impl Checks {
                     return None;
                 }
                 return Some(Settlement::Refused(refused));
+            }
+            for note in self.take_said(r.index) {
+                if let Some((_, entry)) = self.held.iter_mut().find(|(i, _)| *i == r.index) {
+                    entry.say(&note);
+                }
+                self.late.push((r.id, note));
             }
             let upto = self.running.front().map_or(usize::MAX, |next| next.index);
             for (i, entry) in std::mem::take(&mut self.held) {
@@ -608,6 +676,8 @@ pub(super) struct Pending {
     retry: bool,
     /// The batch's stop and progress, reachable while `Checks` is being settled outside the lock.
     cancel: Arc<CheckCancel>,
+    /// What its checks said, once it ended ([`Checks::late`]).
+    late: Mutex<Vec<(u64, kernel::FeatureNote)>>,
 }
 
 enum PendingState {
@@ -627,7 +697,13 @@ impl std::fmt::Debug for Pending {
 impl Pending {
     pub fn new(checks: Checks) -> Arc<Pending> {
         let cancel = checks.cancel.clone();
-        Arc::new(Pending { state: Mutex::new(PendingState::Running(checks)), settled: std::sync::Condvar::new(), retry: false, cancel })
+        Arc::new(Pending {
+            state: Mutex::new(PendingState::Running(checks)),
+            settled: std::sync::Condvar::new(),
+            retry: false,
+            cancel,
+            late: Mutex::default(),
+        })
     }
 
     /// The second try of a feature its check refused, `made` on a thread of its own: it runs, is
@@ -636,8 +712,13 @@ impl Pending {
     pub fn retry(from: usize, made: impl FnOnce() -> super::Primed + Send + 'static) -> Option<Arc<Pending>> {
         let cancel = Arc::new(CheckCancel::new());
         cancel.check_started();
-        let pending =
-            Arc::new(Pending { state: Mutex::new(PendingState::Settling), settled: std::sync::Condvar::new(), retry: true, cancel: cancel.clone() });
+        let pending = Arc::new(Pending {
+            state: Mutex::new(PendingState::Settling),
+            settled: std::sync::Condvar::new(),
+            retry: true,
+            cancel: cancel.clone(),
+            late: Mutex::default(),
+        });
         let ended = pending.clone();
         kernel::kernel_thread("feature-retry")
             .spawn(move || {
@@ -652,6 +733,12 @@ impl Pending {
             })
             .ok()?;
         Some(pending)
+    }
+
+    /// What the checks of an ended batch said of the features whose results were already made, by
+    /// feature id ([`say_late`]): the same for every copy of the model that takes the outcome.
+    pub fn late(&self) -> Vec<(u64, kernel::FeatureNote)> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// This is a second try ([`Pending::retry`]) that has not ended.
@@ -720,6 +807,7 @@ impl Pending {
                 Some(Settlement::Cancelled { from }) => Outcome::Cancelled { from },
                 None => Outcome::Passed,
             };
+            *self.late.lock().unwrap_or_else(|e| e.into_inner()) = checks.late();
             let mut done = self.state.lock().unwrap_or_else(|e| e.into_inner());
             *done = PendingState::Ended(outcome.clone());
             self.settled.notify_all();
@@ -782,6 +870,8 @@ mod tests {
 
     fn checks() -> Checks {
         Checks {
+            said: Arc::default(),
+            late: Vec::new(),
             on: true,
             most: 4,
             running: VecDeque::new(),
@@ -868,6 +958,43 @@ mod tests {
         c.refuse(1, refused.failure);
         assert!(c.refused(1).is_some() && c.refused(1).is_none());
         assert!(c.settle(true, false, &cache, &kept).is_none());
+    }
+
+    /// A check that passes without deciding everything about a body says so once: on the feature's
+    /// result made before it ended, and in its cache entry, not in those after it. What a check
+    /// dropped by a refusal before it says is said nowhere.
+    #[test]
+    fn what_a_later_check_could_not_decide_is_said_on_its_feature() {
+        let (cache, kept) = (Mutex::new(EvalCache::default()), KeptSlot(None));
+        let mut c = checks();
+        let undecided = |c: &Checks, index: usize, id: u64, r: kernel::Result<()>| {
+            let found = c.found(index, id);
+            move || {
+                later(Ok(()))()?;
+                found.put(vec!["Part".into(), "Lid".into()]);
+                r
+            }
+        };
+        let check = undecided(&c, 0, 100, Ok(()));
+        assert!(c.start(0, 100, 10, saved(), failure(), check).is_ok());
+        assert!(c.found_here(0).is_empty(), "its check runs beside the evaluation");
+        c.store(0, entry(10), &cache, &kept);
+        c.store(1, entry(11), &cache, &kept);
+        assert!(c.settle(true, false, &cache, &kept).is_none());
+        let note = kernel::FeatureNote::CheckUndecided { bodies: vec!["Part".into(), "Lid".into()] };
+        let words = "The kernel couldn't check everything on Part, Lid, so a fault there may go unnoticed";
+        assert_eq!(note.words(), words);
+        assert_eq!(c.late(), vec![(100, note)]);
+        assert!(c.late().is_empty(), "said once");
+        let warned = |key: u64| cache.lock().unwrap().state(key).unwrap().warning;
+        assert_eq!((warned(10).as_deref(), warned(11)), (Some(words), None));
+
+        let refused = undecided(&c, 2, 102, Err(KernelError::Failed("refused".into())));
+        assert!(c.start(2, 102, 12, saved(), failure(), refused).is_ok());
+        let after = undecided(&c, 3, 103, Ok(()));
+        assert!(c.start(3, 103, 13, saved(), failure(), after).is_ok());
+        assert!(matches!(c.settle(true, false, &cache, &kept), Some(Settlement::Refused(_))));
+        assert!(c.late().is_empty() && c.found_here(2).is_empty() && c.found_here(3).is_empty());
     }
 
     /// The batch counts the checks started and ended, for the operations panel's row.

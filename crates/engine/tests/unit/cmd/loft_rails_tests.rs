@@ -1240,6 +1240,32 @@ fn lofts_saved_by_0_69_0_with_a_section_between_a_rail_s_samples_keep_their_shap
     }
 }
 
+/// A surface loft along rails through sections of two lines each, which meet at an angle: its one
+/// face has a crease and its rims a kink exactly where the sections have their corner. That is what
+/// was drawn, so the check after the feature says nothing of it (behaviour decision 311).
+#[test]
+fn a_corner_the_sections_have_is_no_fault_of_the_loft() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-rails-taper-0.69.0.sc");
+    let mut s = crate::session();
+    run(&mut s, "doc.open", json!({"path": path}));
+    s.settle_recheck(true);
+    let section = |a: &str, b: &str| json!({"sketch": "Secs", "curves": [a, b]});
+    let rail = |c: &str| json!({"sketch": "Rails", "curves": [c]});
+    let made = run(
+        &mut s,
+        "surface.loft",
+        json!({
+            "sections": [section("w1", "w2"), section("w3", "w4"), section("w5", "w6")],
+            "rails": [rail("w1"), rail("w2"), rail("w3")],
+            "body_name": "Fresh"
+        }),
+    );
+    let state = s.model.final_state().unwrap();
+    let found = solidcraft_kernel::full_check_findings(&state.body("Fresh").unwrap().body).unwrap().unwrap_or_default();
+    assert!(found.contains("Crease") && found.contains("Kink"), "the corner is there: {found}");
+    assert!(!made["warning"].as_str().unwrap_or_default().contains("kernel"), "{made}");
+}
+
 /// `loft-rails-taper-0.69.0.sc` was saved by the SolidCraft 0.69.0 release CLI: a surface loft
 /// ("Loft", body "Skin") through three sections drawn in a 3D sketch, each two lines through three
 /// points, and along three straight rails through those points. The sections are the first one,
