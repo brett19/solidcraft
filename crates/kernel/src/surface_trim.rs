@@ -30,6 +30,10 @@ const MAX_PICKS: usize = 10_000;
 
 pub use solidcraft_kernel_api::{FurtherSide, OtherThere, ShortSides, TrimKeep};
 
+#[path = "surface_trim_slots.rs"]
+mod slots;
+use slots::Crossed;
+
 /// `keep` picks something, with finite points, and not too many.
 fn check_keep(keep: &TrimKeep<'_>) -> Result<()> {
     let at = keep.points();
@@ -2176,13 +2180,41 @@ fn trimmed(
     // does not move, so it stands. One on several surfaces cut the other only where it reaches,
     // and was grown at every end already ([`reach`]).
     let (sheet_a, sheet_b) = if a_first { (b, ea.as_ref().map_or(a, |g| &g.body)) } else { (eb.as_ref().map_or(b, |g| &g.body), a) };
-    let (to_b, to_a) = (SplitTool::Face { body: b, face: 0 }, SplitTool::Face { body: a, face: 0 });
-    let (ta, tb, further_a) = match &ea {
-        Some(g) if one_a => every_short_side(a, g, &Target { one: one_b, tool: &to_b, sheet: sheet_a }, b, tb, None, sides, "first", read)?,
-        _ => (ta, tb, None),
+    let to_b = SplitTool::Face { body: b, face: 0 };
+    let again = |x: &Body, other: &Body, one: bool, keep: TrimKeep, name: &'static str, read: &mut Vec<UnprovedSide>| match meet(
+        x, other, one, keep, name, read,
+    )? {
+        Meet::Cut(cut) => Ok(*cut),
+        Meet::Ends => Ok(whole(x)),
+        Meet::Reaches | Meet::Short => Err(short_of(name)),
     };
+    // One that crossed the other as it is can still stop short of it between two of its ends.
+    let target = Target { one: one_b, tool: &to_b, sheet: sheet_a };
+    let (ta, tb, further_a, grown_a) = match &ea {
+        Some(g) if one_a => {
+            let (ta, tb, further) = every_short_side(a, g, &target, b, tb, None, sides, "first", read)?;
+            (ta, tb, further, None)
+        }
+        None if one_a => {
+            let trim = |grown: &Body, read: &mut Vec<UnprovedSide>| again(grown, b, one_b, keep_a, "first", read);
+            let crossed = Crossed { x: a, name: "first", trimmed: ta, cut: tb, other: b, target, trim: &trim, recut: None };
+            let done = crossed.close_slots(extend, sides, read)?;
+            (done.trimmed, done.cut, done.told, done.grown)
+        }
+        _ => (ta, tb, None, None),
+    };
+    // The second is trimmed against the first as that was grown.
+    let (a, sheet_b) = grown_a.as_ref().map_or((a, sheet_b), |g| (g, g));
+    let to_a = SplitTool::Face { body: a, face: 0 };
+    let target = Target { one: one_a, tool: &to_a, sheet: sheet_b };
     let (tb, ta, further_b) = match &eb {
-        Some(g) if one_b => every_short_side(b, g, &Target { one: one_a, tool: &to_a, sheet: sheet_b }, a, ta, None, sides, "second", read)?,
+        Some(g) if one_b => every_short_side(b, g, &target, a, ta, None, sides, "second", read)?,
+        None if one_b => {
+            let trim = |grown: &Body, read: &mut Vec<UnprovedSide>| again(grown, a, one_a, keep_b, "second", read);
+            let crossed = Crossed { x: b, name: "second", trimmed: tb, cut: ta, other: a, target, trim: &trim, recut: None };
+            let done = crossed.close_slots(extend, sides, read)?;
+            (done.trimmed, done.cut, done.told)
+        }
         _ => (tb, ta, None),
     };
     told.extend(further_a.into_iter().chain(further_b));
@@ -2226,7 +2258,28 @@ fn mutual_trim_faces(
     }
     let ta = acted(a, &on_a, ra, keep_a, extend, "first", unproved)?;
     let tb = acted(b, &on_b, rb, keep_b, extend, "second", unproved)?;
-    Ok((ta, tb, Vec::new()))
+    // Two that cross as they are: either can still stop short of the other between two of its ends.
+    let mut further = Vec::new();
+    let trim = |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(grown, &on_a, keep_a, false, "first", unproved);
+    let recut =
+        |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(b, &SplitTool::Face { body: grown, face: 0 }, keep_b, false, "second", unproved);
+    let target = Target { one: true, tool: &on_a, sheet: b };
+    let first = Crossed { x: a, name: "first", trimmed: ta, cut: tb, other: b, target, trim: &trim, recut: Some(&recut) };
+    let first = first.close_slots(extend, sides, unproved)?;
+    further.extend(first.told);
+    let was = a;
+    let a = first.grown.as_ref().unwrap_or(was);
+    let on_b = SplitTool::Face { body: a, face: 0 };
+    let trim = |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(grown, &on_b, keep_b, false, "second", unproved);
+    let recut = |grown: &Body, unproved: &mut Vec<UnprovedSide>| {
+        let cut = cut_by(a, &SplitTool::Face { body: grown, face: 0 }, keep_a, false, "first", unproved)?;
+        Ok(if std::ptr::eq(a, was) { cut } else { crate::record::after(cut, a, &crate::record::counts(&[was])) })
+    };
+    let target = Target { one: true, tool: &on_b, sheet: a };
+    let second = Crossed { x: b, name: "second", trimmed: first.cut, cut: first.trimmed, other: a, target, trim: &trim, recut: Some(&recut) };
+    let second = second.close_slots(extend, sides, unproved)?;
+    further.extend(second.told);
+    Ok((second.cut, second.trimmed, further))
 }
 
 /// Tells the feature running on this thread that what was kept of `body` hangs on `sides`, each
@@ -4283,59 +4336,6 @@ mod tests {
         assert!((shared - 120.0).abs() < 1e-5, "{shared}");
     }
 
-    /// Mutual Trim says why when the surface that ends inside can't be continued: the cone of
-    /// matrix 9b against the wall, refused as stopping short (as before continuing was asked),
-    /// with the reason it wasn't continued.
-    #[test]
-    fn mutual_trim_says_why_the_surface_that_ends_inside_cant_be_continued() {
-        let bottom = [(-10.0, 0.0), (-10.0 / 3.0, 2.0), (10.0 / 3.0, 2.0), (10.0, 0.0)];
-        let points: Vec<Vec3> =
-            bottom.iter().map(|(x, y)| Vec3::new(*x, *y, 0.0)).chain(bottom.iter().map(|(x, y)| Vec3::new(0.5 * x, 0.5 * y, 10.0))).collect();
-        let knots = [vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]];
-        let cone = crate::nurbs_sheet(&solidcraft_geom::bspline::NurbsSurface::new([3, 1], knots, &points, &[1.0; 8]).unwrap()).unwrap();
-        let wall = wall_at(0.0, -10.0, 10.0, -5.0, 40.0);
-        let e = mutual_trim(&wall, &cone, TrimKeep::Side(Vec3::new(0.0, 5.0, 30.0)), TrimKeep::Side(Vec3::new(5.0, 1.0, 5.0)), false)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("can't be continued past that edge: continued straight on"), "{e}");
-    }
-
-    /// Matrix 17: a tool whose cut ends inside at a point where its surface closes is refused
-    /// saying so: a flat triangle net in y = 0, its top row collapsed to the apex (5, 0, 10),
-    /// which lies inside the wall x = 5 (y −10…10, z −5…40). Its cut there, x = 5 from z = 0 up,
-    /// ends at the apex, and past a point there is no edge to continue.
-    #[test]
-    fn a_tool_that_closes_to_a_point_is_refused_saying_so() {
-        let triangle = bilinear([[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 0.0, 10.0], [5.0, 0.0, 10.0]]);
-        let wall = wall_at(5.0, -10.0, 10.0, -5.0, 40.0);
-        let e = trim(&wall, &SplitTool::Face { body: &triangle, face: 0 }, Vec3::new(5.0, 5.0, 30.0)).unwrap_err().to_string();
-        assert!(e.contains("can't be continued past that edge: the edge closes to a point there"), "{e}");
-    }
-
-    /// The strip x² + y² = 5², from -1/2 to 1/2 rad, 10 high: 5 × 1 × 10 = 50 in area. The plane
-    /// x = 5 only touches it, along the line (5, 0, z) down its middle.
-    fn strip() -> Body {
-        extrude_sheet(&Plane::XY, &[vec![Seg2::Arc { center: Vec2::ZERO, radius: 5.0, start: -0.5, sweep: 1.0 }]], 0.0, 10.0).unwrap()
-    }
-
-    /// The plane x = `x` as a sheet over y -4…4, z 0…10: 80 in area.
-    fn upright(x: f64) -> Body {
-        wall_at(x, -4.0, 4.0, 0.0, 10.0)
-    }
-
-    #[test]
-    fn a_surface_ending_on_a_tool_uses_its_exact_boundary() {
-        // The arc spans -1/2 to 1/2 radians, so its exact middle is (5, 0).
-        // Sweeping along z leaves a cylindrical sheet tangent to x = 5 at that
-        // boundary middle. An odd number of display facets misses angle zero;
-        // an even number includes it. Contact must keep the same single face.
-        let sheet = extrude_sheet(&Plane::XY, &[vec![Seg2::Arc { center: Vec2::ZERO, radius: 5.0, start: -0.5, sweep: 1.0 }]], 0.0, 10.0).unwrap();
-        let tool = SplitTool::Plane(Plane::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Y, Vec3::Z).unwrap());
-        let kept = cut_by(&sheet, &tool, TrimKeep::Side(Vec3::new(5.0, 0.0, 5.0)), false, "first", &mut Vec::new()).unwrap();
-        assert_eq!(kept.face_count(), 1);
-        assert!(kept.same(&sheet));
-    }
-
     /// The open cone about the z axis from radius `r0` at z = 0 to `r1` at z = `h` (down for a
     /// negative one).
     fn cone(r0: f64, r1: f64, h: f64) -> Body {
@@ -4467,6 +4467,59 @@ mod tests {
             let sides = crate::split_piece_sides(&split, &[at(0.0), at(50.0)], &tool).unwrap().sides;
             assert_eq!((sides[0][0], sides[1][0]), (Some(false), Some(true)), "down {down}");
         }
+    }
+
+    /// Mutual Trim says why when the surface that ends inside can't be continued: the cone of
+    /// matrix 9b against the wall, refused as stopping short (as before continuing was asked),
+    /// with the reason it wasn't continued.
+    #[test]
+    fn mutual_trim_says_why_the_surface_that_ends_inside_cant_be_continued() {
+        let bottom = [(-10.0, 0.0), (-10.0 / 3.0, 2.0), (10.0 / 3.0, 2.0), (10.0, 0.0)];
+        let points: Vec<Vec3> =
+            bottom.iter().map(|(x, y)| Vec3::new(*x, *y, 0.0)).chain(bottom.iter().map(|(x, y)| Vec3::new(0.5 * x, 0.5 * y, 10.0))).collect();
+        let knots = [vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]];
+        let cone = crate::nurbs_sheet(&solidcraft_geom::bspline::NurbsSurface::new([3, 1], knots, &points, &[1.0; 8]).unwrap()).unwrap();
+        let wall = wall_at(0.0, -10.0, 10.0, -5.0, 40.0);
+        let e = mutual_trim(&wall, &cone, TrimKeep::Side(Vec3::new(0.0, 5.0, 30.0)), TrimKeep::Side(Vec3::new(5.0, 1.0, 5.0)), false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("can't be continued past that edge: continued straight on"), "{e}");
+    }
+
+    /// Matrix 17: a tool whose cut ends inside at a point where its surface closes is refused
+    /// saying so: a flat triangle net in y = 0, its top row collapsed to the apex (5, 0, 10),
+    /// which lies inside the wall x = 5 (y −10…10, z −5…40). Its cut there, x = 5 from z = 0 up,
+    /// ends at the apex, and past a point there is no edge to continue.
+    #[test]
+    fn a_tool_that_closes_to_a_point_is_refused_saying_so() {
+        let triangle = bilinear([[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 0.0, 10.0], [5.0, 0.0, 10.0]]);
+        let wall = wall_at(5.0, -10.0, 10.0, -5.0, 40.0);
+        let e = trim(&wall, &SplitTool::Face { body: &triangle, face: 0 }, Vec3::new(5.0, 5.0, 30.0)).unwrap_err().to_string();
+        assert!(e.contains("can't be continued past that edge: the edge closes to a point there"), "{e}");
+    }
+
+    /// The strip x² + y² = 5², from -1/2 to 1/2 rad, 10 high: 5 × 1 × 10 = 50 in area. The plane
+    /// x = 5 only touches it, along the line (5, 0, z) down its middle.
+    fn strip() -> Body {
+        extrude_sheet(&Plane::XY, &[vec![Seg2::Arc { center: Vec2::ZERO, radius: 5.0, start: -0.5, sweep: 1.0 }]], 0.0, 10.0).unwrap()
+    }
+
+    /// The plane x = `x` as a sheet over y -4…4, z 0…10: 80 in area.
+    fn upright(x: f64) -> Body {
+        wall_at(x, -4.0, 4.0, 0.0, 10.0)
+    }
+
+    #[test]
+    fn a_surface_ending_on_a_tool_uses_its_exact_boundary() {
+        // The arc spans -1/2 to 1/2 radians, so its exact middle is (5, 0).
+        // Sweeping along z leaves a cylindrical sheet tangent to x = 5 at that
+        // boundary middle. An odd number of display facets misses angle zero;
+        // an even number includes it. Contact must keep the same single face.
+        let sheet = extrude_sheet(&Plane::XY, &[vec![Seg2::Arc { center: Vec2::ZERO, radius: 5.0, start: -0.5, sweep: 1.0 }]], 0.0, 10.0).unwrap();
+        let tool = SplitTool::Plane(Plane::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Y, Vec3::Z).unwrap());
+        let kept = cut_by(&sheet, &tool, TrimKeep::Side(Vec3::new(5.0, 0.0, 5.0)), false, "first", &mut Vec::new()).unwrap();
+        assert_eq!(kept.face_count(), 1);
+        assert!(kept.same(&sheet));
     }
 
     /// A strip and its tangent plane only touch, so a mutual trim cuts neither, whichever side or
@@ -6175,5 +6228,123 @@ mod tests {
         let far = Vec3::new(-f64::MAX, -f64::MAX, 0.0);
         let error = trim_keep(&sheet, &cut, TrimKeep::Regions(&[near, far])).unwrap_err();
         assert!(matches!(&error, KernelError::Invalid(why) if why.contains("no face there")), "{error:?}");
+    }
+
+    /// #44302: a flat floor that crosses a half-cylinder wall at its two sides while stopping
+    /// short of the wall in the middle is extended at its far edge when `extend` and
+    /// `ShortSides::Every` are on, closing the open slot in either argument order, while
+    /// `extend = false`, `ShortSides::Nearest`, and a narrow wall on a wide floor stay unchanged.
+    #[test]
+    fn mutual_trim_extends_crossing_floor_to_close_curved_wall_slot() {
+        let half_wall = || {
+            let arc = vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: 0.0, sweep: std::f64::consts::PI }];
+            extrude_sheet(&Plane::XY, &[arc], -10.0, 20.0).unwrap()
+        };
+        let floor = rect(&Plane::XY, -20.0, 0.0, 20.0, 10.0);
+        let wall = half_wall();
+        let kf = TrimKeep::Side(Vec3::new(0.0, 5.0, 0.0));
+        let kw = TrimKeep::Side(Vec3::new(0.0, 20.0, 10.0));
+        let half_disc = 0.5 * std::f64::consts::PI * 20.0 * 20.0;
+        let upper_wall = 20.0 * std::f64::consts::PI * 20.0;
+
+        // Both argument orders close the slot cleanly into the exact half-disc + upper wall.
+        let (tf, tw, notes) = mutual_trim_noted(&floor, &wall, kf, kw, true, ShortSides::Every).unwrap();
+        assert!(notes.iter().all(|n| n.note().is_none()), "{notes:?}");
+        assert!(rel(area(&tf), half_disc) < 1e-5, "floor area {}", area(&tf));
+        assert!(rel(area(&tw), upper_wall) < 1e-5, "wall area {}", area(&tw));
+        let sewn = stitch(&[&tf, &tw], 0.0).unwrap();
+        assert_eq!(boundary(&sewn).unwrap().ids.len(), 4, "only outer perimeter stays open");
+
+        let (tw2, tf2, notes2) = mutual_trim_noted(&wall, &floor, kw, kf, true, ShortSides::Every).unwrap();
+        assert!(notes2.iter().all(|n| n.note().is_none()), "{notes2:?}");
+        assert!(rel(area(&tf2), half_disc) < 1e-5, "reversed floor area {}", area(&tf2));
+        assert!(rel(area(&tw2), upper_wall) < 1e-5, "reversed wall area {}", area(&tw2));
+
+        // Asymmetric floor still maps its clipped far edge back to the original edge.
+        let asym = rect(&Plane::XY, -20.0, 0.0, 25.0, 10.0);
+        let (tfa, _, notes_a) = mutual_trim_noted(&asym, &wall, kf, kw, true, ShortSides::Every).unwrap();
+        assert!(notes_a.iter().all(|n| n.note().is_none()), "{notes_a:?}");
+        assert!(rel(area(&tfa), half_disc) < 1e-5, "asymmetric floor area {}", area(&tfa));
+
+        // Three-face stitched coplanar floor extends all three pieces across the middle slot.
+        let three_floor = stitch(
+            &[&rect(&Plane::XY, -20.0, 0.0, -5.0, 10.0), &rect(&Plane::XY, -5.0, 0.0, 5.0, 10.0), &rect(&Plane::XY, 5.0, 0.0, 20.0, 10.0)],
+            0.0,
+        )
+        .unwrap();
+        let (tf3, _, notes3) = mutual_trim_noted(&three_floor, &wall, kf, kw, true, ShortSides::Every).unwrap();
+        assert!(notes3.iter().all(|n| n.note().is_none()), "{notes3:?}");
+        assert!(rel(area(&tf3), half_disc) < 1e-5, "3-face stitched floor area {}", area(&tf3));
+
+        // Floor stopping short on both +y and -y inside a full cylinder closes into the full disc.
+        let full_cyl = {
+            let a1 = vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: 0.0, sweep: std::f64::consts::PI }];
+            let a2 = vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: std::f64::consts::PI, sweep: std::f64::consts::PI }];
+            stitch(&[&extrude_sheet(&Plane::XY, &[a1], -10.0, 20.0).unwrap(), &extrude_sheet(&Plane::XY, &[a2], -10.0, 20.0).unwrap()], 0.0).unwrap()
+        };
+        let strip = rect(&Plane::XY, -20.0, -10.0, 20.0, 10.0);
+        let (t_disc, _, notes_full) = mutual_trim_noted(&strip, &full_cyl, TrimKeep::Side(Vec3::ZERO), kw, true, ShortSides::Every).unwrap();
+        assert!(notes_full.iter().all(|n| n.note().is_none()), "{notes_full:?}");
+        assert!(rel(area(&t_disc), 2.0 * half_disc) < 1e-5, "full disc area {}", area(&t_disc));
+
+        // With extend = false or ShortSides::Nearest, the floor is left unextended (~382.64 mm^2).
+        let (tf_no, _, _) = mutual_trim_noted(&floor, &wall, kf, kw, false, ShortSides::Every).unwrap();
+        assert!(area(&tf_no) < 390.0 && area(&tf_no) > 375.0, "extend=false area {}", area(&tf_no));
+        let (tf_near, _, _) = mutual_trim_noted(&floor, &wall, kf, kw, true, ShortSides::Nearest).unwrap();
+        assert!(area(&tf_near) < 390.0 && area(&tf_near) > 375.0, "Nearest area {}", area(&tf_near));
+
+        // Narrow wall crossing a wider floor is NOT widened sideways.
+        let wide_floor = rect(&Plane::XY, -20.0, -10.0, 20.0, 10.0);
+        let narrow_wall = wall_at(0.0, -10.0, 10.0, -5.0, 10.0);
+        let (tw_f, tw_w, _) = mutual_trim_noted(
+            &wide_floor,
+            &narrow_wall,
+            TrimKeep::Side(Vec3::new(0.0, 5.0, 0.0)),
+            TrimKeep::Side(Vec3::new(0.0, 0.0, 5.0)),
+            true,
+            ShortSides::Every,
+        )
+        .unwrap();
+        assert!(rel(area(&tw_f), 400.0) < 1e-6, "wide floor {}", area(&tw_f));
+        assert!(rel(area(&tw_w), 200.0) < 1e-6, "narrow wall must not widen: {}", area(&tw_w));
+
+        // Slanted narrow trapezoid wall (wider at top than bottom) crossing a wider floor is also
+        // NOT widened sideways because its slanted sides' top endpoints do not lie on the cut line.
+        let xz = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+        let trap_pts = [Vec2::new(-8.0, -5.0), Vec2::new(8.0, -5.0), Vec2::new(12.0, 10.0), Vec2::new(-12.0, 10.0)];
+        let trap_wall = patch_region(&xz, &Region2 { outer: Loop2::polygon(&trap_pts), holes: vec![] }).unwrap();
+        let (_, tw_trap, _) = mutual_trim_noted(
+            &wide_floor,
+            &trap_wall,
+            TrimKeep::Side(Vec3::new(0.0, 5.0, 0.0)),
+            TrimKeep::Side(Vec3::new(0.0, 0.0, 5.0)),
+            true,
+            ShortSides::Every,
+        )
+        .unwrap();
+        let want_trap = 640.0 / 3.0;
+        assert!(rel(area(&tw_trap), want_trap) < 1e-5, "slanted narrow wall must not widen: {} vs {want_trap}", area(&tw_trap));
+
+        // Two half cylinders, each short of the other in the middle: x² + y² = 20² for y ≥ 0, z from
+        // −20 to 10, and x² + z² = 20² for z ≥ 0, y from −20 to 10. Both extensions stay in the result.
+        let cyl_y =
+            extrude_sheet(&Plane::XY, &[vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: 0.0, sweep: std::f64::consts::PI }]], -20.0, 10.0)
+                .unwrap();
+        let cyl_z = extrude_sheet(&xz, &[vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: 0.0, sweep: std::f64::consts::PI }]], -10.0, 20.0)
+            .unwrap();
+        let (tc1, tc2, notes_both) = mutual_trim_noted(
+            &cyl_y,
+            &cyl_z,
+            TrimKeep::Side(Vec3::new(0.0, 20.0, -5.0)),
+            TrimKeep::Side(Vec3::new(0.0, -5.0, 20.0)),
+            true,
+            ShortSides::Every,
+        )
+        .unwrap();
+        assert!(notes_both.iter().all(|n| n.note().is_none()), "both-short notes: {notes_both:?}");
+        let sewn_both = stitch(&[&tc1, &tc2], 0.0).unwrap();
+        // Both cylinders meet all along their intersection curve (z = y for x in [-20, 20]):
+        // only the 6 outer perimeter edges (3 on each cylinder: two straight ends + one back arc) stay open.
+        assert_eq!(boundary(&sewn_both).unwrap().ids.len(), 6, "both extensions must stay closed along the seam");
     }
 }
