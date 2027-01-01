@@ -247,7 +247,7 @@ fn fail_on_import_warnings_stops_on_a_part_the_import_check_fails() {
         let control = cli().arg(mode).arg(&part).env("SOLIDCRAFT_IMPORT_CACHE_DIR", &kept).output().unwrap();
         let stderr = String::from_utf8_lossy(&control.stderr);
         assert!(control.status.success(), "{mode}: {stderr}");
-        assert_eq!(stderr.matches(needs_repair).count(), 1, "{mode}: {stderr}");
+        assert_eq!(stderr.matches(&warned).count(), 1, "{mode}: {stderr}");
         assert_eq!(kept_imports(&kept), 1, "{mode}: the import is kept for the reused case");
     }
 
