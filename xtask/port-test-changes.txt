@@ -716,8 +716,10 @@ crates/kernel/src/surface_offset.rs::joined_on_the_z_axis unknown main joins the
 crates/kernel/src/surface_offset.rs::same unknown main compares the joined and apart offsets' solidcore records; the port compares faces, edges, shells, area and box
 crates/kernel/src/surface_offset.rs::the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again unknown the second offset lies within the kernel's tolerance, 0.00001 mm, of its distance, not within 0.000001
 crates/kernel/src/surface_offset.rs::walls_that_lean_together_cross_once_moved_past_the_middle unknown scx's check compares the faces themselves, so it finds the two faces main's finds no edge through
+crates/kernel/src/surface_trim.rs::a_side_on_a_cones_axis_past_its_tip_is_the_outside unknown a point past a cone's tip is outside the cone (main's #38803), so the part is kept, 100 - 4 pi, and no longer refused
 crates/kernel/src/surface_trim.rs::an_unmeasurable_keep_pick_refuses_the_trim unknown scx's distance gives no reason of its own, so the port says there is no face there
 crates/kernel/src/surface_trim.rs::many_picks_take_the_faces_they_lie_on unknown a pick that is no number refuses the call, where main leaves that one pick without a face
+crates/kernel/src/surface_trim.rs::split_pieces_past_a_cones_tip_keep_the_sides_designs_name_them_by unknown solidcore named the outer piece as inside when drawn from the top; scx has always named it as outside, which it is
 crates/kernel/src/surfaces.rs::a_closed_sheet_that_records_its_inside_grows_outward D249 such faces can be turned over since scx 0.8.0
 crates/kernel/src/surfaces.rs::a_stitch_across_too_wide_a_gap_says_so_and_what_helps unknown scx draws the upright sheet to the seam, so the strip across the gap belongs to it
 crates/kernel/src/surfaces.rs::a_tube_with_a_lid_too_far_below_it_is_refused_without_a_wrong_size unknown main refuses from 0.3 mm on (four times the gap round a closed seam); here the gap itself is judged, so 0.45 mm is sewn

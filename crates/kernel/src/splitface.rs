@@ -11,7 +11,8 @@
 //! ([`crate::split_body`], `scx_boolean::split`). The history is scx's changes.
 //!
 //! Which side of a tool a point is on is its offset along the normal of the nearest patch
-//! ([`ToolSide`]). Every patch's normal points to the tool's positive side: a plane's normal, a
+//! ([`ToolSide`]; at a corner of a sketch curve, where two are as near, of the one that offset is
+//! largest from). Every patch's normal points to the tool's positive side: a plane's normal, a
 //! face's outward side, the left of a sketch curve (inside a closed one, counter-clockwise).
 
 use solidcraft_math::det::DetMath as _;
@@ -33,6 +34,7 @@ use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, Vec3 as XVec3};
 use scx_nurbs::{Approach, KnotVector, NurbsCurve};
 use scx_surface::Surface;
+use solidcraft_geom::measure::distance_to_line;
 use solidcraft_geom::prelude::*;
 use solidcraft_values::{Plane, Seg2, Vec2, Vec3};
 
@@ -935,8 +937,11 @@ impl Measured {
     }
 
     /// The nearest point of the patch to `p` (its parameters kept in the patch's ranges, a
-    /// periodic one taken round to it), and `p`'s offset along the patch's side there.
-    fn near(&self, p: Vec3, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<Foot> {
+    /// periodic one taken round to it), and `p`'s offset along the patch's side there. At a cone's
+    /// tip, the nearest point to all that lies past it, the surface has no normal: with `at_tip`
+    /// the side there is the one of the ruling on `p`'s own side of the axis, without it there is
+    /// none, or what rounding leaves.
+    fn near(&self, p: Vec3, at_tip: bool, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<Foot> {
         let s = &self.swept.surface;
         let q = xp(p);
         let uv = s.invert(q, None, None, budget, stop).ok()?.into_foot().at;
@@ -956,7 +961,8 @@ impl Measured {
         };
         let at = Point2::new(fit(uv.x, self.swept.u, domain.u.period()), fit(uv.y, self.swept.v, domain.v.period()));
         let foot = s.point(at);
-        let n = s.normal(at, [Approach::Above; 2])?;
+        let beside_tip = if at_tip { beside_tip(s, foot, q, budget, stop) } else { None };
+        let n = s.normal(beside_tip.map_or(at, |u| Point2::new(fit(u.x, self.swept.u, domain.u.period()), u.y)), [Approach::Above; 2])?;
         let off = q - foot;
         let ends = |x: f64, d: &ParamDomain| match d {
             ParamDomain::Periodic { .. } => false,
@@ -966,12 +972,32 @@ impl Measured {
             }
         };
         let at_end = ends(at.x, &domain.u) || ends(at.y, &domain.v);
-        Some(Foot { distance: off.length(), side: off.dot(n.as_vec()) * self.sign, normal: n.as_vec(), at_end, at })
+        Some(Foot { point: foot, distance: off.length(), side: off.dot(n.as_vec()) * self.sign, normal: n.as_vec(), at_end, at })
     }
+}
+
+/// Where `foot`, the point of `s` nearest `q`, is the tip of a cone: a place on the cone on `q`'s side
+/// of its axis, to read the normal at, which is one all along a ruling. `None` elsewhere, and on any
+/// other surface.
+fn beside_tip(s: &Surface, foot: Point3, q: Point3, budget: &mut Budget, stop: &scx_num::budget::Stop) -> Option<Point2> {
+    // How near the tip (mm) a place has no normal to speak of.
+    const AT_TIP: f64 = 1e-9;
+    let Surface::Cone(c) = s else { return None };
+    let tip = c.pole().point;
+    if !foot.closer_than(AT_TIP, tip) {
+        return None;
+    }
+    // The way from the tip into the cone.
+    let z = *c.frame().z();
+    let inward = if c.slope_along_z() > 0.0 { z } else { -z };
+    let off = q - tip;
+    let level = tip + (off - z * off.dot(z)) + inward;
+    Some(s.invert(level, None, None, budget, stop).ok()?.into_foot().at)
 }
 
 /// The nearest point of a patch to a point ([`Measured::near`]).
 struct Foot {
+    point: Point3,
     distance: f64,
     /// The offset along the patch's side there.
     side: f64,
@@ -1061,37 +1087,91 @@ fn all_inside(cells: &mut scx_brep::CellSides<'_>, a: Point2, b: Point2, halving
 /// The most work (cells and corners measured) to prove how far one piece goes from a tool.
 const GAP_WORK: u64 = 400_000;
 
+/// The most two pieces of a curve may be apart where they join (sketch curves are chained within
+/// it): walls whose distances from a point differ by no more can be one corner's.
+const JOINT_GAP: f64 = 1e-6;
+
 /// Which side of a tool a point is on, the tool's surfaces prepared once for many points.
-pub(crate) struct ToolSide(Vec<Measured>);
+pub(crate) struct ToolSide {
+    patches: Vec<Measured>,
+    /// The direction a curve's walls are swept along; `None` for a plane or a face.
+    sweep: Option<Vec3>,
+}
 
 impl ToolSide {
-    fn of_group(g: &[Patch]) -> ToolSide {
-        ToolSide(g.iter().map(Measured::new).collect())
+    /// The side field of each of `groups`, the patches of `tool` ([`cutters`]).
+    fn fields(tool: &SplitTool, groups: &[Vec<Patch>]) -> Result<Vec<ToolSide>> {
+        groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let sweep = match tool {
+                    SplitTool::Plane(_) | SplitTool::Face { .. } => None,
+                    SplitTool::Curves { plane, along, .. } => Some(sweep_of(plane, *along)?),
+                    SplitTool::Curves3d { wires } => wires.get(i).map(|w| w.along),
+                };
+                Ok(ToolSide { patches: g.iter().map(Measured::new).collect(), sweep })
+            })
+            .collect()
     }
 
     /// The side field of `tool` (one field: a sketch tool with one curve), its patches reaching
     /// past `near`.
     pub(crate) fn of(tool: &SplitTool, near: &Body) -> Result<ToolSide> {
-        let mut groups = cutters(tool, &reach_of(near)?, resolution_of(near)?)?;
-        match (groups.pop(), groups.is_empty()) {
-            (Some(g), true) => Ok(ToolSide::of_group(&g)),
+        let mut fields = ToolSide::fields(tool, &cutters(tool, &reach_of(near)?, resolution_of(near)?)?)?;
+        match (fields.pop(), fields.is_empty()) {
+            (Some(field), true) => Ok(field),
             _ => Err(invalid("one tool at a time")),
         }
     }
 
     /// The side of `p`: its sign says which, zero on the tool (NaN where it can't be told): the
-    /// offset from the nearest patch along its side.
+    /// offset from the nearest patch along its side. A cone ends at its tip, as it cuts, so a point
+    /// past the tip is outside it.
+    ///
+    /// Past a corner of a curve the walls meeting there are equally near, and their offsets can
+    /// have opposite signs: the largest one is right. All walls run along one sweep, so seen along
+    /// it they leave the corner as rays, and a point nearest the corner is 90° to 180° from each.
+    /// Its offset from a ray is its distance times the sine of that angle, so the largest is from
+    /// the ray it is turned least from. No other ray lies between them, so the point is on the side
+    /// of that ray it seems to be on; from a ray turned further, another ray can lie between. That
+    /// holds for convex and reflex corners, for any number of walls and, by the tangents there, for
+    /// curved ones (but not at a cusp, where two walls leave along one ray and their offsets are
+    /// opposite and equal, which tells nothing). It would not for faces meeting at a corner in
+    /// space, which no tool has.
     pub(crate) fn at(&self, p: Vec3) -> f64 {
         let mut budget = crate::scx::budget();
         let stop = crate::scx::call_stop();
-        self.0.iter().filter_map(|m| m.near(p, &mut budget, &stop)).min_by(|a, b| a.distance.total_cmp(&b.distance)).map_or(f64::NAN, |f| f.side)
+        // A curve's wall is measured square to its sweep: on a wall leaning to the sweep, the point
+        // kept in its ranges is on the right end line but not at the height nearest `p`.
+        let far = |f: &Foot| self.sweep.map_or(f.distance, |s| distance_to_line([f.point.x, f.point.y, f.point.z], [s.x, s.y, s.z], [p.x, p.y, p.z]));
+        let near: Vec<(f64, f64)> = self.patches.iter().filter_map(|m| m.near(p, true, &mut budget, &stop)).map(|f| (far(&f), f.side)).collect();
+        let least = near.iter().fold(f64::INFINITY, |d, (far, _)| d.min(*far));
+        // The joint's gap, and rounding.
+        let tied = least + JOINT_GAP + least * 1e-12;
+        near.iter().filter(|(far, _)| *far <= tied).map(|(_, side)| *side).reduce(|a, b| if b.abs() > a.abs() { b } else { a }).unwrap_or(f64::NAN)
+    }
+
+    /// The side of `p` that names a piece of Split Face: the offset from the first of the patches
+    /// nearest `p`, a corner's walls not weighed against each other as [`ToolSide::at`] does. A
+    /// saved design finds a split's pieces again by these names, so they stay what they were made
+    /// with: past a sharp corner the name can be the other side's, but always the same one. For the
+    /// same reason a piece judged at a point past a cone's tip gets no new name here.
+    fn naming(&self, p: Vec3) -> f64 {
+        let mut budget = crate::scx::budget();
+        let stop = crate::scx::call_stop();
+        self.patches
+            .iter()
+            .filter_map(|m| m.near(p, false, &mut budget, &stop))
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+            .map_or(f64::NAN, |f| f.side)
     }
 
     /// Whether `p` lies on one of the tool's patches, within `tol` (not where it can't be told).
     pub(crate) fn holds(&self, p: Vec3, tol: f64) -> bool {
         let mut budget = crate::scx::budget();
         let stop = crate::scx::call_stop();
-        self.0.iter().filter_map(|m| m.near(p, &mut budget, &stop)).any(|f| f.distance <= tol)
+        self.patches.iter().filter_map(|m| m.near(p, true, &mut budget, &stop)).any(|f| f.distance <= tol)
     }
 
     /// [`ToolSide::at`] for a tool of one whole surface, where it means a side of it: `None` past
@@ -1103,8 +1183,8 @@ impl ToolSide {
 
     /// [`ToolSide::beside`]'s nearest point.
     fn foot_beside(&self, p: Vec3) -> Option<Foot> {
-        let [m] = self.0.as_slice() else { return None };
-        let f = m.near(p, &mut crate::scx::budget(), &crate::scx::call_stop())?;
+        let [m] = self.patches.as_slice() else { return None };
+        let f = m.near(p, true, &mut crate::scx::budget(), &crate::scx::call_stop())?;
         let along = (f.distance * f.distance - f.side * f.side).max(0.0).sqrt();
         (f.side.is_finite() && !(f.at_end && along > 1e-3 * f.distance + 1e-9)).then_some(f)
     }
@@ -1471,7 +1551,7 @@ impl ToolSide {
 
     /// The tool's surface, where it is one whole surface: a plane's or a face's.
     fn whole_surface(&self) -> Result<&Surface> {
-        match self.0.as_slice() {
+        match self.patches.as_slice() {
             [Measured { swept: Swept { surface, u: None, v: None }, .. }] => Ok(surface),
             _ => Err(KernelError::Internal("trim: a tool of one whole surface is needed here".into())),
         }
@@ -1874,15 +1954,15 @@ impl Span {
 }
 
 /// Which side of each field of `tool` each of the faces `faces` of `split` (a body `tool` split
-/// with [`split_faces`](crate::split_faces)) lies on: the tool's field at a point inside the
-/// face (`scx_brep::Face::inner_point`). Each piece of a split face lies wholly on one side of
+/// with [`split_faces`](crate::split_faces)) lies on: the tool's field ([`ToolSide::naming`]) at a
+/// point inside the face (`scx_brep::Face::inner_point`). Each piece of a split face lies wholly on one side of
 /// every field, so one point says which; a face that lies on a field says nothing, and nor does
 /// any piece about a closed 3D curve that turns no one way about its sweep.
 ///
 /// With them the edges between those faces and the others that lie along the tool
 /// ([`edges_along`]).
 pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Result<PieceSides> {
-    let fields: Vec<ToolSide> = cutters(tool, &reach_of(split)?, resolution_of(split)?)?.iter().map(|g| ToolSide::of_group(g)).collect();
+    let fields = ToolSide::fields(tool, &cutters(tool, &reach_of(split)?, resolution_of(split)?)?)?;
     // Each patch's positive side is a sketch curve's left: inside a counter-clockwise loop,
     // outside a clockwise one. `None`: which side is which cannot be told for any piece.
     let kinds: Vec<(FieldKind, Option<bool>)> = match tool {
@@ -1939,7 +2019,7 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
                     if spans.get(k).is_some_and(|s| s.as_ref().zip(p).is_some_and(|(s, p)| s.passed_by(p))) {
                         return Some(false);
                     }
-                    let side = field.at(p?);
+                    let side = field.naming(p?);
                     (side.is_finite() && side.abs() > tol).then_some((side > 0.0) == ahead)
                 })
                 .collect()
@@ -1987,7 +2067,7 @@ fn seams_on_tool(split: &Body, map: &[usize], faces: &[usize], tool: &SplitTool)
     }
     let groups = unless_stopped(reach_of(split).and_then(|reach| cutters(tool, &reach, resolution_of(split)?)))?;
     let Some(groups) = groups else { return Ok(BTreeSet::new()) };
-    let fields: Vec<ToolSide> = groups.iter().map(|g| ToolSide::of_group(g)).collect();
+    let fields = ToolSide::fields(tool, &groups)?;
     let tol = (split.size() * 1e-6).max(1e-9);
     let edges: Vec<scx_brep::Edge<'_>> = crate::scx::edges_of(split.scx()?).collect();
     Ok(seams.into_iter().filter(|&e| edges.get(e).is_some_and(|edge| runs_along(*edge, &fields, tol))).collect())
@@ -2017,7 +2097,7 @@ pub(crate) fn field_count(tool: &SplitTool) -> Result<usize> {
 /// a short join beside the cut, or ending on it, is near the tool on a large body without being cut
 /// (main #37428).
 pub(crate) fn regions(split: &Body, tool: &SplitTool) -> Result<(Vec<usize>, usize)> {
-    let fields: Vec<ToolSide> = cutters(tool, &reach_of(split)?, resolution_of(split)?)?.iter().map(|g| ToolSide::of_group(g)).collect();
+    let fields = ToolSide::fields(tool, &cutters(tool, &reach_of(split)?, resolution_of(split)?)?)?;
     let near = (split.size() * 2e-3).max(1e-4);
     let touch = crate::surface_trim::touch_of(split);
     // Without a history no edge can be told from the cut's.
