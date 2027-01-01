@@ -47,6 +47,7 @@ mod python;
 mod raw_files;
 mod render_assets;
 mod rustfmt;
+mod saved_fields;
 mod scx_crates;
 mod shared;
 mod skills;
@@ -272,6 +273,10 @@ commands:
                   calling scx: fails on one xtask/maths-signatures.txt does not list (or
                   xtask/maths-not-copies.txt excuses), and on a listed one that is gone. --print
                   writes today's copies
+  saved-fields [--print]
+                  check that every field a design saves names the format change that brought it
+                  (xtask/saved-fields.txt), so that an older program keeps what it can't read;
+                  --print writes the list, with `?` for a new field
   port-tests [--print | --since <old-main> <new-main>]
                   check that every test carrying a `Test change` note is listed in
                   xtask/port-test-changes.txt (the port changed it, with the decision or scx row
@@ -330,7 +335,7 @@ commands:
   ci [--all] [--base REF] [--status-file PATH]
                   the check before a push: runs what the change needs. Always fmt --check,
                   assets, icons, licences --check, lists, skills, layers, shared, ui-containers, ui-modules,
-                  mesh-decisions, app-geometry, math-api, maths-copies, raw-files, maths-signatures, drawn-samplers, port-tests, ui-text-ids, clippy -D warnings, then the tests with the wasm
+                  mesh-decisions, app-geometry, math-api, maths-copies, raw-files, maths-signatures, drawn-samplers, port-tests, saved-fields, ui-text-ids, clippy -D warnings, then the tests with the wasm
                   check alongside, then web-offline-test when Chrome is installed; and, when the
                   branch (against the merge-base with REF, default origin/main) changes their
                   paths, i18n --check, kernel-cases --coverage, plugin-examples, the
@@ -388,6 +393,7 @@ fn main() -> ExitCode {
         Some("drawn-samplers") => drawn_samplers::run(&root(), &rest),
         Some("maths-copies") => maths_copies::run(&root(), &rest),
         Some("maths-signatures") => maths_signatures::run(&root(), &rest),
+        Some("saved-fields") => saved_fields::run(&root(), &rest),
         Some("port-tests") => port_tests::run(&root(), &rest),
         Some("raw-files") => raw_files::run(&root(), &rest),
         Some("ui-text-ids") => ui_text_ids::run(&root(), &rest),
