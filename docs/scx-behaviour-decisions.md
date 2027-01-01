@@ -164,7 +164,7 @@ Each entry says:
 - **Rule:**
   - "Certify geometry" off runs each scx call under `Proofs::Sample`, not `Proofs::Defer`: the refinement-only proofs are deferred, and at scx's named sites a decision is taken on a sample, as the pin took it (research 104, PF3301), recorded `Basis::Decided`. Certified stays `Proofs::Prove`.
   - A face with a Decided record on it, or on one of its edges or vertices, is unchecked like a Sampled or Deferred one (`Body::unchecked_faces`): a check on request, or a save or export with the setting on, proves it (decision 8).
-  - With the setting off, a save writes the model cache as built, still in fast mode, its unchecked faces marked, and runs no full check: the per-feature check already ran on each feature. This amends decision 7 for fast mode only. An export with the setting off still lists the faces it wrote unproved.
+  - With the setting off, a save writes the model cache as built, still in fast mode, its unchecked faces marked, and runs no full check: the per-feature check already ran on each feature (true only since decision 311: before it, the features listed there were not checked at all). This amends decision 7 for fast mode only. An export with the setting off still lists the faces it wrote unproved.
 - **Open:** decision 16 (a fast failure is not run again certified) rests on fast mode deciding every branch as Prove does. Under Sample a decision taken on a sample can differ from the proved one, so a refusal in fast mode may not be the certified run's. Until scx's sites sample (PF3301), Sample is Defer and nothing changes; when they do, decision 16 needs revisiting.
 - **Decided:** Brett, 2026-12-12 (via the coordinator).
 - **Status:** done on scx-prototype (round 8).
@@ -2310,6 +2310,7 @@ Each entry says:
   - A fault found is a warning on the feature and the body is kept: "The kernel's check finds that a face of Net runs through itself, so later features may fail on it", or "The kernel's check finds a fault in Net, so later features may fail on it: ...". Refusing would stop features that build today.
   - Left out: Move, Align, Pattern, Mirror, Remove, Capture Position and bodies moved between components, which make no new shape, and imports, which have their own check.
   - With validation off nothing is checked, as before.
+- **Solidcore:** 0.79.0 builds the same surface as scx 0.11.0 for the network tried (area 461.508 mm²), running through itself too, and says nothing.
 - **Decided:** the port coordinator, 2027-01-01.
-- **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`; the short check's `boundary_uneven_network` parts.
+- **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`; the short check's `sheet_uneven_network_across_...` parts.
 - **Status:** not built or run yet.
