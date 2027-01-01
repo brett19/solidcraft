@@ -1273,7 +1273,11 @@ fn moved_place(b: &Body, moved: &[FaceId], e: &scx_local::LocalError) -> crate::
 fn narrow_strip(b: &Body, e: &scx_local::LocalError, onto: impl FnOnce() -> Option<Vec<(FaceId, scx_surface::Surface)>>) -> Option<(String, Placed)> {
     use scx_local::{LocalCause, LocalError, LocalRefusal};
     use scx_surface::Surface;
-    if !matches!(e, LocalError::Refused(LocalRefusal::Replace(_)) | LocalError::Unsupported(LocalCause::Replace(_) | LocalCause::Move(_))) {
+    if !matches!(
+        e,
+        LocalError::Refused(LocalRefusal::Replace(_) | LocalRefusal::Move(scx_local::MoveRefusal::PassesEnd { .. }))
+            | LocalError::Unsupported(LocalCause::Replace(_) | LocalCause::Move(_))
+    ) {
         return None;
     }
     let brep = b.scx().ok()?;

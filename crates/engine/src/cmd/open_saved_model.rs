@@ -3384,7 +3384,8 @@ impl Session {
     /// ([`LeftOut`]), and whether the design still builds what it shows.
     pub(super) fn saved_as_it_is(&self) -> SavedAsItIs {
         let own = || {
-            let path = self.path.as_deref()?;
+            // A save runs on a copy of the session, whose file is the design's.
+            let path = self.design_path()?;
             if solidcraft_io::design_lock::changed_since(path, self.disk.as_ref()?) {
                 return None;
             }
@@ -5849,7 +5850,7 @@ mod d100_tests {
         assert!(
             said.contains("not in the saved file")
                 && said.contains("the design was changed since")
-                && said.contains("old.sc.bak` still has them and keeps them until the design is closed"),
+                && said.contains("old.sc.bak`, still has them and keeps them until the design is closed"),
             "{said}"
         );
         assert!(model_in(&path).is_none(), "no model");
