@@ -1042,9 +1042,17 @@ pub struct FeatureNotes {
     pub places: Vec<crate::failure::location::FailureLocation>,
 }
 
-/// `notes` noted again on this thread, as said there.
+/// `notes` noted again on this thread, as said there, but words this thread has already only once
+/// ([`notice_once`]): the bodies of one feature, each built on its own thread, can meet one warning.
 pub fn renote(notes: FeatureNotes) {
-    NOTICES.with(|n| n.borrow_mut().extend(notes.notices));
+    NOTICES.with(|n| {
+        let mut said = n.borrow_mut();
+        for why in notes.notices {
+            if !said.contains(&why) {
+                said.push(why);
+            }
+        }
+    });
     WARNING_PLACES.with(|p| p.borrow_mut().extend(notes.places));
 }
 
@@ -1541,6 +1549,18 @@ mod tests {
         let free = crate::stop::Stop::new();
         let detached = free.within(|| detach_kept(&body));
         assert!(detached.run().is_ok(), "a token never stopped changes nothing");
+    }
+
+    /// Two bodies of one feature, each built on its own, meet one warning: it is said once, and what
+    /// only one of them said stays.
+    #[test]
+    fn a_warning_two_bodies_of_a_feature_meet_is_said_once() {
+        let _ = take_feature_notices();
+        let of = |own: &str| noted(|| ["both", own].into_iter().for_each(|why| notice_once(why.to_string(), Vec::new()))).1;
+        let (first, second) = (of("first"), of("second"));
+        renote(first);
+        renote(second);
+        assert_eq!(take_feature_notices(), ["both", "first", "second"]);
     }
 
     #[test]
