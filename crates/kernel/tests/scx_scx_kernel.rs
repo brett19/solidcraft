@@ -1310,3 +1310,68 @@ fn primitives_name_their_faces_and_refuse_sizes_without_a_solid() {
         assert!(matches!(refused, Err(BackendError::Invalid(_))), "{p:?}: {refused:?}");
     }
 }
+
+/// The seams start where main's kernel starts them, so a pick or a name that stands by one finds it: a
+/// cylinder's 0.6131 from its frame's x axis, a ball's and a ring's on the world's x axis.
+// Test change: main asks this of its own adapter to scx (kernel-scx), which isn't here.
+#[test]
+fn seams_are_where_mains_kernel_has_them() {
+    use solidcraft_kernel_api::{HeldKernel as _, Primitive};
+    let corners = |p: Primitive| -> Vec<[f64; 3]> {
+        let body = ScxKernel.primitive(&p).unwrap().unwrap();
+        let mut all: Vec<[f64; 3]> = body.to_neutral().unwrap().unwrap().model.vertices.iter().map(|v| v.point).collect();
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        all
+    };
+    let is = |what: &str, got: &[[f64; 3]], want: &[[f64; 3]]| {
+        assert_eq!(got.len(), want.len(), "{what}: {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(g.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-12), "{what}: {got:?}, not {want:?}");
+        }
+    };
+    let at = v(1.0, 2.0, 3.0);
+    let cylinder = |base, axis, height| Primitive::Cylinder { base, axis, radius: 4.0, height };
+    let (s, c) = solidcraft_math::det::DetMath::det_sin_cos(0.6131_f64);
+    let (x, y) = (1.0 + 4.0 * c, 2.0 + 4.0 * s);
+    is("an upright cylinder", &corners(cylinder(at, Vec3::Z, 5.0)), &[[x, y, 3.0], [x, y, 8.0]]);
+    is("one built downwards", &corners(cylinder(at, Vec3::Z, -5.0)), &[[x, y, -2.0], [x, y, 3.0]]);
+    // Along the world's x axis the frame's x is Z × X = Y, and its y X × Y = Z.
+    is("one lying down", &corners(cylinder(Vec3::ZERO, Vec3::X, 5.0)), &[[0.0, 4.0 * c, 4.0 * s], [5.0, 4.0 * c, 4.0 * s]]);
+    is("a ring", &corners(Primitive::Torus { center: at, major: 5.0, minor: 2.0 }), &[[8.0, 2.0, 3.0]]);
+    is("a ball's poles", &corners(Primitive::Sphere { center: at, radius: 4.0 }), &[[1.0, 2.0, -1.0], [1.0, 2.0, 7.0]]);
+    let ball = Body::held(ScxKernel.primitive(&Primitive::Sphere { center: at, radius: 4.0 }).unwrap().unwrap());
+    let (seam, [from, to]) = (0..ball.edge_count()).find_map(|e| ball.edge_exact(e)).unwrap();
+    let middle = seam.point(f64::midpoint(from, to));
+    is("the middle of a ball's seam", &[[middle.x, middle.y, middle.z]], &[[5.0, 2.0, 3.0]]);
+}
+
+/// A kernel moves its body by turns and shifts alone, and the body keeps its numbers: by a quarter turn
+/// about z and a shift, (x, y, z) goes to (100 - y, x, z + 7). A mirror image, a scaling, a shear and
+/// what is no placement at all are no moves, which it says by declining.
+// Test change: main asks this of its own adapter to scx (kernel-scx), which isn't here.
+#[test]
+fn only_a_rigid_motion_moves_a_held_body() {
+    use solidcraft_kernel_api::{HeldKernel as _, Primitive};
+    let body = ScxKernel.primitive(&Primitive::Box { a: v(1.0, 2.0, 3.0), b: v(11.0, 22.0, 33.0) }).unwrap().unwrap();
+    let quarter = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [100.0, 0.0, 7.0, 1.0]];
+    let moved = body.moved(quarter).unwrap().unwrap();
+    assert_eq!(moved.topology().unwrap().unwrap(), body.topology().unwrap().unwrap());
+    let points = |b: &dyn solidcraft_kernel_api::HeldBody| -> Vec<[f64; 3]> {
+        b.to_neutral().unwrap().unwrap().model.vertices.iter().map(|v| v.point).collect()
+    };
+    for ([x, y, z], is) in points(&*body).into_iter().zip(points(&*moved)) {
+        let want = [100.0 - y, x, z + 7.0];
+        assert!(is.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-12), "{is:?}, not {want:?}");
+    }
+    let of = |x: [f64; 4], y: [f64; 4]| [x, y, [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let (x, y) = ([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]);
+    for (what, matrix) in [
+        ("a mirror image", of([-1.0, 0.0, 0.0, 0.0], y)),
+        ("a scaling", of([2.0, 0.0, 0.0, 0.0], y)),
+        ("a shear", of(x, [0.5, 1.0, 0.0, 0.0])),
+        ("a perspective", of([1.0, 0.0, 0.0, 0.5], y)),
+        ("no number", of([f64::NAN, 0.0, 0.0, 0.0], y)),
+    ] {
+        assert!(body.moved(matrix).is_none(), "{what}");
+    }
+}

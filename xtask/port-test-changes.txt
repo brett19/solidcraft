@@ -649,12 +649,15 @@ crates/kernel/src/modify_history_tests.rs::transform_face_past_the_far_side_says
 crates/kernel/src/native/saved_before_scx_tests.rs::a_body_that_opens_with_another_edge_keeps_its_shape_without_its_history unknown our own test: a marked point's edge of no length is no longer counted, so a real edge more, of two sheets sewn anew, stands for it
 crates/kernel/src/nets.rs::edit_refusals_and_edge_kinds_have_their_own_codes D98 a refusal named face index 4 as "face 4"
 crates/kernel/src/offset.rs::a_cone_that_does_not_open_is_a_cylinder unknown scx holds no cone of half angle 0, which is asserted in place of main's `Surf::cone` with it
+crates/kernel/src/placement_tests.rs::a_part_near_the_origin_fits_the_ceiling_after_a_motion_short_of_it unknown main's ceiling is 1e12, and it also tells parts near the origin and short motions apart
 crates/kernel/src/placement_tests.rs::a_placed_copy_measures_where_it_is unknown main's test also holds that its copy's record stays unmoved; scx has no such record.
 crates/kernel/src/prism.rs::compound_planar_extrusion_normalizes_overlap_and_retains_islands unknown scx 0.11.0 builds two circles that touch as two cylinders, as it does two squares; main refuses them (scx issue 1239)
 crates/kernel/src/record_tests.rs::clockwise_loops_and_a_circle_of_arcs_keep_their_numbers unknown back to the pin's expectation
 crates/kernel/src/repair.rs::partial_repair_populates_remaining_check_failures_on_report D11 main's part was a STEP block with two gaps, which scx proves as it reads it; an open box with a cusp in an edge here
 crates/kernel/src/repair.rs::patching_a_loose_lid_cannot_hide_behind_the_volume_of_the_box unknown the port's errors of an operation begin with "the operation failed"
 crates/kernel/src/repair.rs::repair_heals_2d_uv_trim_cusp_and_3d_bspline_cusp_without_raising_tolerances D119 main wrote the two parts as solidcore records; the same box and cusps are made as scx bodies
+crates/kernel/src/route/held_kernel.rs::notes_reach_the_work_that_asked_for_them unknown what another thread notes stays there, where main gives it to the caller
+crates/kernel/src/route/held_kernel.rs::two_pieces_of_work_run_side_by_side_each_on_its_own_kernel unknown main's second kernel is solidcore; here it is scx, which makes every work's balls, so the probe has none to refuse
 crates/kernel/src/same_solid.rs::two_faces_whose_gap_runs_out_three_times_end_undecided D234 the pair is proved the same now with the usual work, so the test gives a face less work to reach the undecided way out
 crates/kernel/src/scx/ops/blend/refusal.rs::a_kept_edge_that_does_not_finish_is_a_refusal D48+D56+PF3892 scx writes this refusal's row "(row PF3892)" into its message
 crates/kernel/src/scx/ops/blend/tests.rs::a_chamfer_wider_than_the_rounded_corners_builds_a_cone_to_the_setback_corner D50+PF3899 this asserted a 3 mm chamfer is refused naming a fit of at most 2.5 (the rounds' radius)
@@ -674,6 +677,7 @@ crates/kernel/src/step_in/tests.rs::a_cut_ball_whose_sphere_face_has_a_slit_impo
 crates/kernel/src/step_in/tests.rs::a_cut_whose_bowed_edges_the_result_allows_is_made_as_before unknown main pins its record's width, twice its kernel's own; here it is the bound
 crates/kernel/src/step_in/tests.rs::a_face_winding_two_turns_round_its_cylinder_imports_whole unknown this matched the bound to four digits (4.165e-5), a recorded value that moved to 4.164e-5 when scx's gap...
 crates/kernel/src/step_in/tests.rs::a_flat_that_contradicts_its_loop_is_turned_and_a_loop_run_like_the_flats_leaves_the_patch PF9330 the flat clockwise is the ball less the cap, 500pi/3 - 52pi/3, with the note of a turned face: both loops agree against the flat's normal; was a_plane_that_does_not_confirm_a_sphere_faces_loop_leaves_it_the_patch, which expected the cap
+crates/kernel/src/step_in/tests.rs::a_heal_beside_a_narrow_side_held_loosely_keeps_the_block unknown what scx heals is its own, so each answer is right that leaves the block as it was
 crates/kernel/src/step_in/tests.rs::a_lone_sliver_planar_face_is_kept_whole D17 its two edges are within the document's coincidence of each other all along, so the face is thinner than...
 crates/kernel/src/step_in/tests.rs::a_loose_part_reads_the_same_with_certify_geometry_off unknown main reads the file's seven faces as five; the stored body is held to what was read
 crates/kernel/src/step_in/tests.rs::a_mapped_item_placed_by_an_operator_with_axis1_along_y_and_no_axis2_takes_z_cross_x PF3206 scx left the cube unplaced, and the import warned that its placement was not known
@@ -697,6 +701,7 @@ crates/kernel/src/step_in/tests.rs::text_past_the_limit_of_an_import_is_left_out
 crates/kernel/src/step_in/tests.rs::the_next_shape_of_a_mapped_part_comes_in_where_it_is_mapped unknown scx lists a part's exact bodies before its meshes
 crates/kernel/src/step_out.rs::whole_spheres_are_written_bounded_by_a_pole_and_read_back PF9170 a ball with a hole across its seam is written with its rims and one pole, not the seam's pieces; it reads back the same
 crates/kernel/src/surface_bounds_sewn_tests.rs::a_seam_sewn_back_in_part_is_refused_however_the_walls_are_drawn unknown main's kernel sews two of three sides on one line, which two being up to the drawing; scx sews all three, so one reason is given in all 64 drawings, and every area and refusal is as main's
+crates/kernel/src/surface_calls_tests.rs::a_patch_on_edges_is_refused_for_bad_values unknown main also asks a kernel that has no patch with choices; there is no such call here
 crates/kernel/src/surface_calls_tests.rs::patches unknown main's call gives the patch alone; ours gives the sheet with its hole closed and the feature takes the patch out of it, as the test does now
 crates/kernel/src/surface_extend_first_crossing_tests.rs::a_tangent_extension_of_two_trimmed_ends_runs_each_off_flat unknown scx's ruling: the end face itself grows, with no seam at the old edge; main sews a flat strip on
 crates/kernel/src/surface_offset.rs::a_sheet_kinked_a_hair_offsets_face_by_face D7 main's last assertion here, that the stitch's own pass is not taken as the record's check...
@@ -712,6 +717,7 @@ crates/kernel/src/surface_offset.rs::same unknown main compares the joined and a
 crates/kernel/src/surface_offset.rs::the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again unknown the second offset lies within the kernel's tolerance, 0.00001 mm, of its distance, not within 0.000001
 crates/kernel/src/surface_offset.rs::walls_that_lean_together_cross_once_moved_past_the_middle unknown scx's check compares the faces themselves, so it finds the two faces main's finds no edge through
 crates/kernel/src/surface_trim.rs::an_unmeasurable_keep_pick_refuses_the_trim unknown scx's distance gives no reason of its own, so the port says there is no face there
+crates/kernel/src/surface_trim.rs::many_picks_take_the_faces_they_lie_on unknown a pick that is no number refuses the call, where main leaves that one pick without a face
 crates/kernel/src/surfaces.rs::a_closed_sheet_that_records_its_inside_grows_outward D249 such faces can be turned over since scx 0.8.0
 crates/kernel/src/surfaces.rs::a_stitch_across_too_wide_a_gap_says_so_and_what_helps unknown scx draws the upright sheet to the seam, so the strip across the gap belongs to it
 crates/kernel/src/surfaces.rs::a_tube_with_a_lid_too_far_below_it_is_refused_without_a_wrong_size unknown main refuses from 0.3 mm on (four times the gap round a closed seam); here the gap itself is judged, so 0.45 mm is sewn
@@ -754,9 +760,15 @@ crates/kernel/src/validation.rs::a_detached_check_keeps_the_stitchs_verdict_on_a
 crates/kernel/tests/boolean_after_measuring.rs::a_part_with_bowed_edges_combines_whether_or_not_it_was_measured_before unknown main also let the part's kernel form go first; a body here holds its scx B-rep as long as it lives
 crates/kernel/tests/boolean_after_measuring.rs::cutting_away_a_lids_local_edge_gap_remeasures_both_surviving_pieces unknown main also widens an edge in the record; the port has none to edit, the mirror image is cut as read
 crates/kernel/tests/chamfer_curved_holder.rs::expected_removed PF2094 the feet were the contacts of a rolling ball (solidcore's wedge offsets)
+crates/kernel/tests/main_outcomes.rs::other_bars_with_open_ends_are_shelled_right_or_refused D149 a flat the hollow doesn't reach stays closed and gets the wall asked for; main asks that its own way of shelling declines these
+crates/kernel/tests/scx_scx_kernel.rs::a_body_handed_over_under_wrong_names_is_refused unknown main reads such a body from its record; there is none here
+crates/kernel/tests/scx_scx_kernel.rs::a_face_gives_the_box_of_its_parameters unknown main compares the box with its record's
 crates/kernel/tests/scx_scx_kernel.rs::a_face_left_out_within_the_tolerance_is_named_as_not_kept unknown main's reader leaves it out and names it; each of the three is right here
 crates/kernel/tests/scx_scx_kernel.rs::a_line_is_read_at_the_speed_its_direction_gives unknown main also asks speeds of 1e200 and 1e-200; they are asked here on their own, as a body read right or a refusal
 crates/kernel/tests/scx_scx_kernel.rs::a_loop_or_a_face_listed_many_times_is_refused unknown main also counts how often its reader walks them
+crates/kernel/tests/scx_scx_kernel.rs::only_a_rigid_motion_moves_a_held_body unknown main asks this of its own adapter to scx (kernel-scx), which isn't here
+crates/kernel/tests/scx_scx_kernel.rs::primitives_name_their_faces_and_refuse_sizes_without_a_solid unknown main asks this of its own adapter to scx (kernel-scx), which isn't here
+crates/kernel/tests/scx_scx_kernel.rs::seams_are_where_mains_kernel_has_them unknown main asks this of its own adapter to scx (kernel-scx), which isn't here
 crates/kernel/tests/shell_barrel.rs::barrel_shell_opens_either_or_both_caps_keeps_a_lemon_void_at_11_and_refuses_a_vanished_cavity D52+D149 this asserted a shell of 11 opening the bottom cap is refused, as the pin refuses it (LoopGapUncertified,...
 crates/kernel/tests/vertex_chamfer.rs::what_is_not_a_plain_corner_is_refused unknown a distance as long as its edge cuts through the far vertex, and two corners whose distances sum to their...
 crates/mcp/src/tests.rs::check_parameters_prompt_calls_find_a_broken_value_and_leave_the_design_alone PF3326 two rounds wider than their face build and meet in a ridge (rule B), so the broken value is a radius of 0

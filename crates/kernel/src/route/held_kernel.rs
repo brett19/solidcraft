@@ -679,6 +679,41 @@ mod tests {
         .unwrap();
     }
 
+    /// Two pieces of work at once, each held to a kernel of its own, on threads of their own: every body is
+    /// made by the kernel of its work, and outside both the program's kernel makes it.
+    // Test change: main's second kernel is solidcore; here it is scx, which makes the balls of every work, so
+    // that the probe has none to refuse.
+    #[test]
+    fn two_pieces_of_work_run_side_by_side_each_on_its_own_kernel() {
+        use solidcraft_kernel_probe::{NAME, ProbeKernel};
+        use solidcraft_values::Vec3;
+        let sizes: Vec<f64> = (1..=24).map(f64::from).collect();
+        let boxes = || -> Vec<crate::Body> {
+            let one = |s: &f64| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                crate::box_solid(Vec3::ZERO, Vec3::new(*s, 2.0, 3.0)).unwrap()
+            };
+            let mut made = vec![one(&1.0)];
+            made.extend(crate::map_on_threads(&sizes, 4, one).into_iter().map(Option::unwrap));
+            made
+        };
+        let holders = |made: &[crate::Body]| made.iter().map(|b| b.held_body().map(|h| h.backend().0)).collect::<Vec<_>>();
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                WorkKernel::only(Arc::new(ProbeKernel)).run(|| {
+                    assert_eq!(holders(&boxes()), vec![Some(NAME); 25]);
+                });
+            });
+            threads.spawn(|| {
+                WorkKernel::scx().run(|| {
+                    assert_eq!(holders(&boxes()), vec![Some(crate::scx::NAME); 25]);
+                });
+            });
+        });
+        let outside = crate::box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        assert_eq!(holders(&[outside]), [Some(active_backend().0)], "outside both, the program's kernel");
+    }
+
     /// In work that runs on one kernel a report names that kernel, with its version, and so does the
     /// route a design built there records; the program's kernel is back after. (Main's test of the
     /// same name, its solidcore being scx here.)

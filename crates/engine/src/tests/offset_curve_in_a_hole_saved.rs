@@ -51,18 +51,23 @@ fn offset_curves_in_a_hole_keep_their_side_whoever_saved_them() {
 ///   the circle went up to 0.6 rad, past the point, so only the saved side says up: 0.6 + 2/10 rad on
 ///   the balls, 0.6 + 2/6 on the ring. 0.78.0 gives the same.
 /// - the surface of a ball turned over, its circle at the middle: 2/10 rad.
+///
+/// The hollow ball is there as 0.79.0 and 0.80.0 saved it too: a file without a list of changes, of a
+/// number past 108, got none of this build's own, and its curve went to sin 0.4 without a word.
 #[test]
 fn an_offset_curve_saved_by_solidcore_on_a_whole_ball_or_ring_keeps_its_side() {
     use solidcraft_math::det::DetMath;
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures");
     for (what, z) in [
-        ("hollow-ball", 10.0 * 0.8f64.det_sin()),
-        ("mirrored-ball", 10.0 * 0.8f64.det_sin()),
-        ("hollow-torus", 6.0 * (0.6f64 + 1.0 / 3.0).det_sin()),
-        ("turned-ball-sheet", 10.0 * 0.2f64.det_sin()),
+        ("hollow-ball-0.78.0", 10.0 * 0.8f64.det_sin()),
+        ("hollow-ball-0.79.0", 10.0 * 0.8f64.det_sin()),
+        ("hollow-ball-0.80.0", 10.0 * 0.8f64.det_sin()),
+        ("mirrored-ball-0.78.0", 10.0 * 0.8f64.det_sin()),
+        ("hollow-torus-0.78.0", 6.0 * (0.6f64 + 1.0 / 3.0).det_sin()),
+        ("turned-ball-sheet-0.78.0", 10.0 * 0.2f64.det_sin()),
     ] {
         let mut s = Session::default();
-        run(&mut s, "doc.open", json!({"path": fixtures.join(format!("offset-curve-on-a-{what}-0.78.0.sc"))}));
+        run(&mut s, "doc.open", json!({"path": fixtures.join(format!("offset-curve-on-a-{what}.sc"))}));
         run(&mut s, "timeline.compute_all", json!({}));
         let sketch = s.doc.features.iter().find(|f| f.name == "O").unwrap().id;
         let st = s.model.state();
