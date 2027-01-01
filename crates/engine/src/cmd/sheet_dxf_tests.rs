@@ -1702,7 +1702,14 @@ mod byte_regressions {
             } else {
                 let areas = reimported_areas(&dxf);
                 let plate = s.model.state().surface_sheets[0].shown().regions.iter().map(|r| r.area()).fold(0.0, f64::max);
-                assert!(areas.first().is_some_and(|a| (a - plate).abs() < 1e-3), "{name}: read back {areas:?}, the flat {plate}");
+                // What is drawn on a plate without cut-outs parts it: the plate round it and the pocket,
+                // the letters or the holes of a perforation, each a profile of its own, are the plate together.
+                let read = if matches!(name, "pocket-and-engraved-text" | "perforation") {
+                    areas.iter().sum()
+                } else {
+                    areas.first().copied().unwrap_or(0.0)
+                };
+                assert!((read - plate).abs() < 1e-3, "{name}: read back {areas:?}, the flat {plate}");
             }
             capture.dxf(&format!("{name}-{curves}"), &dxf);
         }
@@ -1779,7 +1786,6 @@ mod byte_regressions {
     }
 
     #[test]
-    #[ignore = "scx gap (K, kept after its round-26 conversion to outcome checks): scx_planar::Region::new refuses the cut-out of three sides of a 20 x 20 square closed by a G4 sketch.blend_curve (one Bezier of degree 9 from (40, 20) to (40, 40), its end tangents opposite): 'segment 0 of the outer loop is not proved to turn less than a half turn' (scx 235922e35; repro region_bezier_half_turn)"]
     fn flat_export_preserves_original_bytes() {
         let mut capture = BytePins::new(&EXPECTED_CASES);
 

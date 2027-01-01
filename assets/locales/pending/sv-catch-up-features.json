@@ -1830,7 +1830,7 @@
     "prefs.keep_unsaved_in_browser_tip": "Varje öppen konstruktions osparade ändringar hålls uppdaterade i den här webbläsarens privata lagring. Nästa besök erbjuder att återställa dem.",
     "prefs.kernel": "Kärna",
     "prefs.kernel_build_on": "Bygg konstruktioner med",
-    "prefs.kernel_note": "Om du väljer en annan kärna byggs de öppna konstruktionerna om med den. Det den inte skapar körs fortfarande på solidcore.",
+    "prefs.kernel_note": "Om du väljer en annan kärna byggs de öppna konstruktionerna om med den.",
     "prefs.keyboard_profile": "Tangentbordsprofil",
     "prefs.keyboard_profile_default": "SolidCraft (standard)",
     "prefs.keyboard_profile_reserved": "{key} för {command} används inte: SolidCraft reserverar den här tangenten för eget bruk.",

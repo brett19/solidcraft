@@ -7980,6 +7980,8 @@ fn a_box_cut_cuts_the_bodies_in_its_target_bodies() {
     assert_eq!(shown(&h), Some(vec!["A".to_string()]), "the edit shows the stored body");
 }
 
+/// Test change (decision 302): the inward dome, which main refuses, is cut into the cylinder: a cap of base
+/// radius 6 and height 3 out of it, pi 3 (3 6^2 + 3^2) / 6 = 58.5 pi of 432 pi.
 #[test]
 fn dome_body_drives_a_command_without_desktop_widgets() {
     use super::tool_body::{Picks, ToolBody, describe};
@@ -8028,7 +8030,11 @@ fn dome_body_drives_a_command_without_desktop_widgets() {
     assert_eq!(parameters["height"], "3 mm");
     assert_eq!(parameters["shape"], "spherical");
     assert_eq!(parameters["reverse"], true);
-    assert!(app.run(&command, parameters).is_err(), "the engine rejects an inward dome");
+    app.run(&command, parameters).unwrap();
+    assert!(matches!(app.session.doc.features.last().map(|f| &f.kind), Some(FeatureKind::Dome { shape: DomeShape::Spherical, reverse: true, .. })));
+    let hollowed = solidcraft_engine::doc::kernel::measure(&crate::open_meshing::session_world(&app.session).body("Cylinder").unwrap().body).unwrap();
+    assert!((hollowed.volume - 373.5 * std::f64::consts::PI).abs() < 1e-3, "{}", hollowed.volume);
+    app.run("edit.undo", json!({})).unwrap();
     host.reverse = false;
     describe(&mut app, &mut dialog, &mut host);
     let [(command, parameters)]: [(String, Value); 1] = apply_commands(&app, &dialog).unwrap().try_into().unwrap();

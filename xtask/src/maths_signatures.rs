@@ -7,7 +7,7 @@
 //!
 //! The index: every non-test function and method (inherent or trait impl, any visibility: scx's
 //! own private copy of the maths is still the maths scx has) in the module trees of scx's base
-//! crates under [`crate::maths_copies::SCX_CRATES`], keyed by its [`Sig`]: the name, the receiver
+//! crates this workspace builds on ([`crate::scx_crates::folders`]), keyed by its [`Sig`]: the name, the receiver
 //! (`self` whatever its type), and the argument and return types normalised by [`norm`]
 //! (`Vec3`, `Point3`, `[f64; 3]` and the like are `V3`; `Option` and `Result` are `Opt`; references
 //! and lifetimes go). Only keys with a point or vector in them count ([`geometric`]), and not the
@@ -27,12 +27,12 @@
 //! both checks read.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use syn::visit::{self, Visit};
 
 use crate::app_geometry::{AppCrate, app_crates};
-use crate::maths_copies::{SCX_CRATES, calls_scx, not_copies, scx_uses};
+use crate::maths_copies::{calls_scx, not_copies, scx_uses};
 use crate::mesh_decisions::{module_files, relative, test_only};
 
 pub const ALLOW: &str = "xtask/maths-signatures.txt";
@@ -259,20 +259,20 @@ fn items(source: &str) -> Result<Vec<Item>, String> {
     Ok(v.out)
 }
 
-/// The index of scx's base crates under `scx`: each key with its homes, `<crate>/src/<file>:<scope>`.
-fn index(scx: &Path) -> Result<BTreeMap<Sig, Vec<String>>, String> {
+/// The index of scx's base crates in `folders`: each key with its homes, `<crate>/src/<file>:<scope>`.
+fn index(folders: &BTreeMap<String, PathBuf>) -> Result<BTreeMap<Sig, Vec<String>>, String> {
     let mut out: BTreeMap<Sig, Vec<String>> = BTreeMap::new();
-    for krate in crate::layers::SCX_BASE {
-        let lib = scx.join(krate).join("src/lib.rs");
+    for (krate, folder) in folders.iter().filter(|(krate, _)| crate::layers::SCX_BASE.contains(&krate.as_str())) {
+        let lib = folder.join("src/lib.rs");
         if !lib.exists() {
-            return Err(format!("{}: missing (scx's base crate {krate}; is ../scx checked out?)", lib.display()));
+            return Err(format!("{}: missing (scx's base crate {krate})", lib.display()));
         }
         let mut files = Vec::new();
         module_files(&lib, true, &mut files)?;
         files.sort();
         files.dedup();
         for path in files {
-            let rel = relative(scx, &path);
+            let rel = format!("{krate}/{}", relative(folder, &path));
             let source = std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}"))?;
             for it in items(&source).map_err(|e| format!("{rel}: {e}"))? {
                 let name = it.sig.split('(').next().unwrap_or_default();
@@ -348,7 +348,12 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
         ["--print"] => true,
         _ => return Err("usage: cargo xtask maths-signatures [--print]".into()),
     };
-    let index = index(&root.join(SCX_CRATES))?;
+    let folders = crate::scx_crates::folders(root)?;
+    let absent: Vec<&str> = crate::layers::SCX_BASE.iter().copied().filter(|c| !folders.contains_key(*c)).collect();
+    if !absent.is_empty() {
+        println!("NOT CHECKED against {}: SolidCraft doesn't build on them, so their source isn't here.", absent.join(", "));
+    }
+    let index = index(&folders)?;
     let crates: Vec<AppCrate> = app_crates(root)?.into_iter().filter(|c| !crate::layers::SCX_ADAPTER_PACKAGES.contains(&c.dir.as_str())).collect();
     let found = copies(root, &crates, &index)?;
     let not = std::fs::read_to_string(root.join(crate::maths_copies::NOT_COPIES)).map_err(|e| format!("{}: {e}", crate::maths_copies::NOT_COPIES))?;
@@ -446,7 +451,7 @@ mod tests {
         assert!(grade("", "crates/math/src/symmetry.rs:Cam::height\n", &found).is_err(), "a line needs its reason");
     }
 
-    /// Today's app crates have no copy by signature beyond those listed (needs `../scx`).
+    /// Today's app crates have no copy by signature beyond those listed (needs scx's packages, which cargo fetches).
     #[test]
     fn the_workspace_has_no_new_signature_copies() {
         run(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), &[]).unwrap();

@@ -606,7 +606,7 @@ fn to_next(prism: &Body, bodies: &[&Body], along: Vec3, mixed: scx_prismatic::Mi
     // The history over `[prism, bodies…]`: scx names `bodies[given[k]]` as operand k + 1.
     let mut kept = crate::scx::ScxBody::hold(next.kept.body.into_body());
     let ops: Vec<&crate::scx::ScxBody> = std::iter::once(from).chain(held.iter().copied()).collect();
-    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops);
+    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops)?;
     let renumber = |operand: &mut usize| {
         if let Some(&j) = operand.checked_sub(1).and_then(|k| given.get(k)) {
             *operand = j + 1;

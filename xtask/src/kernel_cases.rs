@@ -815,8 +815,7 @@ fn run_coverage(o: &Options, dir: &Path) -> Result<String, String> {
 pub const CASES_LIST: &str = "tests/kernel-cases/CASES";
 
 /// Where a new kernel case goes instead, for the check's failure message.
-const NEW_CASES_GO: &str = "tests/kernel-cases/ takes no new cases. A kernel case goes to scx (brett19/scx, \
-checked out beside this repository as ../scx), as a test of the scx crate it exercises with its own right answer: \
+const NEW_CASES_GO: &str = "tests/kernel-cases/ takes no new cases. A kernel case goes to scx (https://github.com/tangency-labs/scx), as a test of the scx crate it exercises with its own right answer: \
 draft it here as a recipe if that helps, export its kernel operations with \
 `cargo xtask kernel-cases --area <area> --export DIR` to hand them over, then delete the draft. A case about a command, the UI or a product rule is a test in its area's existing test file \
 here (CONTRIBUTING.md, \"Tests\").";
@@ -1011,7 +1010,7 @@ mod tests {
         assert!(cases_listed(list, &found(&["ladder/01-tier/001-box", "booleans/1-a"])).is_ok());
         let new = cases_listed(list, &found(&["booleans/1-a", "booleans/2-b", "ladder/01-tier/001-box"])).unwrap_err();
         assert!(new.contains("NEW CASE: booleans/2-b"), "{new}");
-        assert!(new.contains("brett19/scx"), "{new}");
+        assert!(new.contains("tangency-labs/scx"), "{new}");
         let gone = cases_listed(list, &found(&["booleans/1-a"])).unwrap_err();
         assert!(gone.contains("remove its line): ladder/01-tier/001-box"), "{gone}");
         assert!(cases_listed("b\na\n", &found(&["a", "b"])).unwrap_err().contains("out of order"));

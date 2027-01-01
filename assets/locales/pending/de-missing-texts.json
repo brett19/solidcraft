@@ -46,7 +46,7 @@
     "prefs.browser_hide_features_folder": "Ordner „Merkmale“ ausblenden",
     "prefs.kernel": "Kernel",
     "prefs.kernel_build_on": "Designs aufbauen mit",
-    "prefs.kernel_note": "Wenn Sie einen anderen Kernel wählen, werden die geöffneten Designs damit neu aufgebaut. Was er nicht erzeugen kann, läuft weiterhin über solidcore.",
+    "prefs.kernel_note": "Wenn Sie einen anderen Kernel wählen, werden die geöffneten Designs damit neu aufgebaut.",
     "prefs.sketch_state_marks": "(-) und (+) vor Skizzennamen",
     "prefs.sketch_state_marks_note": "Im Verlauf und im Browser steht (-) vor dem Namen einer unterbestimmten Skizze und (+) vor dem Namen einer widersprüchlichen Skizze. Bei einer vollständig bestimmten Skizze steht nur der Name.",
     "sdf_export.gravity": "Schwerkraft auf die Glieder",

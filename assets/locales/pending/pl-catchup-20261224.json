@@ -427,7 +427,7 @@
     "prefs.grid_unit_hint": "Odstęp na poziomie siatki 0 w tej jednostce (jedna jednostka na linię pomocniczą na poziomie 0). Przybliżanie dzieli przez krok siatki; oddalanie mnoży.",
     "prefs.kernel": "Jądro",
     "prefs.kernel_build_on": "Buduj projekty na",
-    "prefs.kernel_note": "Wybranie innego jądra przebudowuje na nim otwarte projekty. To, czego ono nie wykonuje, nadal działa na solidcore.",
+    "prefs.kernel_note": "Wybranie innego jądra przebudowuje na nim otwarte projekty.",
     "prefs.mouse_gestures_tip": "Przytrzymanie prawego przycisku i ruch wskaźnika otwiera pierścień narzędzi; najedź na narzędzie, aby je uruchomić. Kliknięcie prawym przyciskiem bez ruchu nadal otwiera zwykłe menu.",
     "prefs.plugin_effect": "{kind}: {name} ({plugin})",
     "prefs.plugin_effect_tip": "Ten efekt wtyczki jest włączony. Wyłączone: efekt przestaje działać; wtyczka pozostaje zainstalowana, a jej karta w sekcji Wtyczki włącza efekt ponownie.",

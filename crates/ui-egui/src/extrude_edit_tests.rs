@@ -345,6 +345,8 @@ fn the_rebuild_of_a_design_another_build_saved_is_stopped_and_started_again() {
     h.frames(240);
     assert!(h.app.session.recheck_stopped(), "an idle window doesn't start it again");
 
+    // The status bar is off by default, and only one that is shown takes clicks.
+    h.app.preferences.status_bar = true;
     let mut rt = std::mem::take(&mut h.app.ui_runtime);
     rt.visible.insert(ModuleId::new("status").unwrap());
     let mut host = TestHost::default();

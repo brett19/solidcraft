@@ -1497,7 +1497,7 @@ Each entry says:
 - **Bodies without history (Remove History):** their shape is the design's own record and opened before too. Only the needless message is gone.
 - **Linked components:** a rebuild that came out differently was said on the first open and not on the next, because the first open kept its rebuild for a quicker second open. A rebuild of which the open said something is no longer kept.
 - **Decided:** the coordinator, 2026-12-25.
-- **Tests:** engine `saved_on_another_scx` (files of rounds 41 and 42), kernel `a_history_saved_while_poles_were_edges_keeps_each_edges_own_entry`, `a_linked_body_that_came_out_differently_is_said_on_every_open`, kernel `a_body_another_scx_stored_is_read_as_a_designs_own_and_never_as_a_caches`, io `the_scx_epoch_keys_the_cache`.
+- **Tests:** engine `saved_on_another_scx` (files of rounds 41 and 42), kernel `a_history_saved_while_poles_were_edges_keeps_each_edges_own_entry`, `a_linked_body_that_came_out_differently_is_said_on_every_open`, kernel `a_body_another_scx_stored_is_read_as_a_designs_own_and_never_as_a_caches`, io `the_scx_key_keys_the_cache`.
 - **Status:** in the port.
 
 ### 175. Every warning the kernel gives of a result is said on the feature
@@ -1919,10 +1919,11 @@ Each entry says:
 - **Existing designs:** the same holds for saved lofts. One that comes out differently opens as saved, with the message that it came out differently, and Undo shows the rebuilt one.
 - **Refused by name (scx PF11666):** one rail that crosses that middle, with the place. The rail sizes the loft by how far it is from the middle, so the loft would shrink to nothing there. Between circles of radius 5 at the ends of a quarter bend of radius 20, the straight rail on the outside does so twice; bowed outwards it builds. Solidcore builds that loft.
 - **Refused by name (PF11335):** a section that stands on a short step the rail cuts a corner by, where no section stands at the step's ends.
-- **Warned (PF11526):** a section that may stand across a corner of the rail. The loft runs smoothly through it, and its size beside that section may be wrong; a section at the start and one at the end of the turn settle it.
+- **Along the rail's turns (scx 0.10.0):** between two sections the loft goes round a corner or a bend where the rail does, and tapers evenly along it. With a section on a chord across a corner, the bar is exact now. Before, it ran smoothly through that section and its size beside it could be wrong.
+- **Warned (PF11526):** a section that may stand across a corner of the rail, where the loft still runs smoothly through it; a section at the start and one at the end of the turn settle it.
 - **Known:** where a section only just leans, the volume steps by up to about 12 % from the parallel case (PF11445).
 - **Decided:** Brett (dashboard D191).
-- **Tests:** engine `a_loft_between_two_circles_bends_with_them_along_one_rail`; kernel `a_rail_that_crosses_the_lofts_middle_is_refused_at_its_place`, `a_section_across_a_corner_of_the_rail_is_said`.
+- **Tests:** engine `a_loft_between_two_circles_bends_with_them_along_one_rail`; kernel `a_rail_that_crosses_the_lofts_middle_is_refused_at_its_place`, `a_section_across_a_corner_of_the_rail_is_followed`.
 
 ### 224. A shell grown outward stops at the old face where a smooth round face is opened (D195, #42475)
 - **SolidCraft on solidcore:** the opened round face grows with the walls beside it, and the hollow is cut through it. A block with a rounded end (36 + 10.8 x 21.6 x 12 mm), 2 mm outward with that end open, is 7486.5666 mm³.
@@ -2093,6 +2094,15 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-29.
 - **Tests:** doc `an_edge_a_feature_moved_by_less_than_a_picks_reach_is_told_from_the_edge_before`; engine `a_loop_along_a_circle_twice_is_found_with_another_number_of_spline_pieces`, `a_section_of_lines_this_build_does_not_draw_is_kept_while_it_is_the_section`.
 
+### 244. What was computed on another scx is told by the scx crates' checksums (APP-133)
+- **Before (the port):** scx came from a checkout beside SolidCraft, and stored results were keyed by a digest scx kept of its own source (`scx-epoch`). That crate is not published.
+- **Now:** scx comes from crates.io. Stored results are keyed by the version and checksum of every scx crate in `Cargo.lock`; for a crate patched in from a checkout, by the content of its folder; for one from git, by its commit. The reader of bodies saved before scx is keyed beside it, by its own source, as before.
+- **Not known:** where any of that can't be read, the build says so and writes the word `unknown` for the key, so a design still saves the same every time. It takes no stored result by that word: every design is evaluated.
+- **Once, after the change:** a design's saved model and the kept imports were keyed the old way, so each design is evaluated again on its next open and then held against its saved shapes as decision 174 says.
+- **Only caches:** a body without its history (Remove History) opens whichever scx it was frozen on, and its bytes are kept on every save. The name of the scx beside it only explains a refusal (decision 123).
+- **Decided:** Brett, 2026-12-28 (scx-epoch is not published; the key comes from `Cargo.lock`).
+- **Tests:** `scx_key` in `apps/solidcraft-cli/src/evaluation_source_tests.rs`; kernel `another_scx_gives_other_numbers_and_an_unknown_one_holds_nothing`, `a_body_another_run_stored_on_an_unknown_scx_is_no_caches`; engine `a_body_without_history_opens_and_keeps_its_bytes_whichever_scx_key_it_was_frozen_under`, `a_design_saved_under_another_scx_key_is_rebuilt_and_agrees`, `a_program_that_does_not_know_its_scx_saves_a_design_the_same_every_time`; xtask `scx_crates`.
+
 ### 245. Delete Face never takes a chamfer, round or wall that keeps a closed rim (APP-172)
 - **SolidCraft's main:** where the picked faces alone can't go, Delete Face may take more faces along. One rule adds each face that borders the pick and meets at most one other face. It was made for the last side of a wall whose top, ends and other side are picked (#23699). For a chamfered hole main seldom gets there, as it carries the chamfer's cone on to its point.
 - **Before (the port, up to scx 0.4.0):** scx didn't carry that cone on to its point, so this rule took the chamfer, the countersink or the hole's rounded mouth along and filled the whole hole, unasked. The same with a pin: with only its top picked, the whole pin went.
@@ -2176,9 +2186,10 @@ Each entry says:
 - **Now** (scx 0.4.0, PF11450, scx's D196): on a closed surface that knows which space it encloses, a positive thickness goes outward and a negative one inward. A solid's faces sewn into a surface know it.
 - **A surface swept or revolved into itself** doesn't record an inside. There Thicken follows its faces, as on an open surface and as in SolidCraft's main, also after Reverse Normal (Brett, 2026-12-30, scx D204). So a positive thickness can go inward; the arrow on each face in the Thicken window shows the side before OK. Saved designs need no rule for it.
 - **Not yet** (scx PF11954): such a surface looks inward as made on scx, and outward in main.
-- **Reverse Normal** is refused on a closed surface taken from a solid, in every scx version so far (0.1.0, 0.3.0 and the 0.4.0 candidate were tried). Regular SolidCraft turns it. scx will allow it, with the inside kept (PF12274): a positive thickness still goes outside then (Brett, 2026-12-30, scx D207), and Reverse Normal will say so and name the negative thickness for the other side.
+- **Reverse Normal** was refused on a closed surface taken from a solid up to scx 0.7.1. Since 0.8.0 it turns the surface, as in regular SolidCraft, with the inside kept (Brett, 2026-12-30, scx D207): a new Thicken with a positive thickness still goes outside then. Reverse Normal says so and names the negative thickness for the other side.
 - **For users:** on such a surface the sign of the thickness chooses the side: negative goes inward.
-- **For later:** a surface of this kind with faces turned over also thickens to its outside. No command makes one yet, as Reverse Normal is refused.
+- **Some faces turned over:** such a surface also thickens to its outside.
+- **A Thicken saved before the rule** follows the turn, as it did when it was saved: the cube below, turned and thickened by 2, stays 784 mm³ inside it.
 - **Example:** the six faces of a 10 mm cube as one surface, thickened by 2: 1744 mm³ outside it; thickened by -2: 784 mm³ inside it.
 - **Existing designs:** a saved Thicken keeps the side it had, through edits too. A new one is saved with the new rule only where every closed surface it thickens knows its inside.
 - **Known, a design saved by SolidCraft with a swept closed tube:** its faces look outward there and inward in scx, so the wall is rebuilt on the inside, with the message that it came out differently (2 mm on a tube of radius 5 round a circle of radius 40: 18949.64 mm³ saved, 12633.09 mm³ rebuilt). So since scx 0.1.0; belongs to PF11954.
@@ -2444,8 +2455,9 @@ Each entry says:
 - **Now:** where the design's steps, parameters and placements are those the shape was saved with, the newer version takes it for the body's saved shape. If its own rebuild differs, the body is kept as it was saved, with the usual message that it came out differently. It doesn't matter what the older version had built, or whether it built the body at all. The kept bytes aren't written again.
 - **Steps changed in the older version:** its save leaves the bytes out where it builds the body, since the shape is of another design by then. Where the body is missing, they stay. A change that was undone counts as none.
 - **Files of the versions before this one** don't say whether the steps were changed. What the steps build is shown, and where the kept shape differs, the open says so once.
+- **A body without history that the older version could not show** is in the design again when a version that reads it opens the file. The message says that it is back. Before, it was called new, with the advice to remove it if it should not be there, though the file may hold the only copy.
 - **Why:** the shape is what the user made, and passing through an older version must not change it without a word.
-- **Tests:** engine `cmd::unread_saved_tests` (`a_kept_shape_...`).
+- **Tests:** engine `cmd::unread_saved_tests` (`a_kept_shape_...`, `a_body_without_history_an_older_version_could_not_show_is_back`).
 
 ### 285. A body its kernel can't write costs no other body its saved shape, and doesn't stop a link (APP-220)
 - **The case:** a box 40 x 30 x 20 with a curvature fillet of 4 on one edge, scaled by 0.75. scx builds it (10067.0575 mm³) but can't write it as a record: the scaled face has numbers its record form doesn't take.
@@ -2594,7 +2606,7 @@ Each entry says:
 - **Now:** the faces of the sheet that aren't extended don't decide. The extended face does what it does as a sheet of its own, and the others stay whole: the lip alone comes to 500 mm², the channel to 2500 mm² with its four faces, for a wide box and a narrow one.
 - **A box narrower than the lip:** its near side, carried on past the box, is what stops the extension. A slanted side is carried on in its own plane: from (25, 5) to (28, 15) the lip alone comes to 530 mm², the channel to 2530 mm². The same faces are told as grown as for the lip alone.
 - **Still refused, in the same words as for the lip alone:** a body beside the lip's way, which the extension never meets, and a narrow round post, since no face it meets, carried on, stops the whole width.
-- **A body that also cuts a face that isn't extended:** built where that face lies under the extension, as a box down through the channel's floor (2500 mm², as on 0.79.0; APP-267). Refused in plain words where the body also passes through the channel's far upright side, which 0.79.0 refuses too. The message says to extend up to one face of the body instead, and that builds.
+- **A body that also cuts a face that isn't extended:** refused in plain words, as 0.79.0 refuses it too: a box down through the channel's floor, or one that also passes through its far upright side. The message says to extend up to one face of the body instead, and that builds. (This entry said for a day that the box through the floor builds. That was measured on a channel drawn the other way up, whose floor the box never reached; corrected 2026-12-31, APP-267.)
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** kernel `an_extension_up_to_a_body_leaves_the_other_faces_whole`, `an_extension_up_to_a_body_starts_at_the_extended_face`, `a_target_grows_for_a_face_of_a_sheet_as_for_the_face_alone`, `an_extension_up_to_an_awkward_post_is_as_of_the_face_alone`, `an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it`.
 
@@ -2618,7 +2630,7 @@ Each entry says:
 - **Now (scx 0.10.0, scx issue 3411):** built. The hollow is the outward dome mirrored in the face, so it takes 2/3 of the face's area times the depth: a box 10 a side with a dome 5 deep keeps 2000/3 mm³.
 - **Refused:** where the hollow would reach another face (named by its number) or leave the body, and an elliptical one under a wall that leans in below the face.
 - **Decided:** scx (0.10.0 builds it), 2026-12-31.
-- **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`.
+- **Tests:** engine `a_reversed_dome_is_cut_into_the_box`, `every_dome_refusal_is_a_command_error_and_changes_nothing`; window `dome_body_drives_a_command_without_desktop_widgets`.
 
 ### 303. "Not supported yet" is said only of what the kernel doesn't do; nothing says "unported"
 - **The case:** a feature stopped with "unported (refused by scx): …" or "unported (missing helper): …". Behind these words stood four different things: something the kernel doesn't do, an input it can't take, a fault of the kernel, and something the kernel does but SolidCraft didn't ask for.
@@ -2631,3 +2643,24 @@ Each entry says:
 - **Why:** a person can act on a refusal, wait for a missing feature, and report a fault; "unported" said none of the three.
 - **Decided:** Brett, 2026-12-31 (#42580).
 - **Tests:** kernel `scxs_kind_says_what_the_error_is`, `a_held_set_back_corner_is_the_kernels_own`, `the_timeline_error_of_a_refused_blend_has_no_row_code`, `nothing_of_ours_calls_a_missing_feature_a_matter_of_the_port`, `a_crown_fills_the_patch_out_or_draws_it_in`, `a_corner_of_three_rounds_patched_g2_meets_the_rounds`, `equal_circles_along_a_spline_like_a_quarter_circle_make_a_quarter_torus`.
+
+### 304. A loft whose walls would cross is made again between its sections' sizes, also where solidcore refuses it
+- **The case:** a loft whose wall, spaced the usual way, passes through itself between two sections.
+- **On solidcore (0.79.0):** the wall is made again so that every slice lies between the sizes of the sections below and above it, for circles, ellipses and slots. For sections of an arc and its chord it is refused: "loft walls cross between sections".
+- **Before, on scx (up to 0.9):** refused by name (decision 131).
+- **Now (scx 0.10.0):** made again as on solidcore, with the same volume where both build it (36303.326 mm³ for five circles and ellipses), and for an arc and its chord too (964.209 mm³). A loft for which no such wall is sound is still refused, with where the last one tried crosses itself.
+- **Why:** the solid is sound: no two walls cross in 59 slices of its mesh, and its parts add up to it wherever it is cut.
+- **Decided:** scx, 2026-12-31 (0.10.0).
+- **Tests:** engine `a_solid_that_misses_its_sections_is_not_taken_instead` (main's own again), `a_solid_that_passes_through_itself_is_not_taken_instead`, `a_loft_whose_walls_cross_however_they_are_made_is_refused`.
+
+### 312. A chamfer wider than its floor ends at the wall's foot, and the feature says so
+- **The case:** a chamfer, or a round, on the edge of a step's floor or beside a boss, wider than the floor between the edge and the wall. Decision 179 covers the same case with "keep edges"; this one is for the usual setting and for "roll past".
+- **On solidcore (0.79.0):** a chamfer is cut on under the wall, so the wall above it overhangs. A round stops at the wall.
+- **On scx:** both stop on the wall, carried straight down through the floor. What stands above the wall's foot keeps the material under it.
+- **By hand, a step:** a block 10 x 20 x 30 with its upper corner cut away, which leaves a floor 4 wide and 20 long at height 20 (5200 mm³). A chamfer of 7 on the floor's outer edge takes 7²/2 x 20 = 490 mm³ less the 3²/2 x 20 = 90 mm³ under the wall: 4800 mm³ stays. solidcore gives 4710 mm³. A chamfer of 5 gives 4960 mm³ against 4950 mm³.
+- **By hand, a boss:** a cube of 20 with a boss 10 high on its top, 4 from the chamfered edge, 12 long away from the edge and 4 wide along it (8480 mm³). A chamfer of 7 takes 490 mm³ less the 3²/2 x 4 = 18 mm³ under the boss: 8008 mm³ stays. With the boss turned, 4 long away from the edge and 12 wide along it, 3²/2 x 12 = 54 mm³ stays under it: 8044 mm³. solidcore gives 7990 mm³ both ways.
+- **Saved designs:** the same rule holds when a design is opened again and rebuilt, so one saved by solidcore with such a chamfer keeps the material under the wall from then on.
+- **The note:** the feature is to say that the chamfer or round ended at the foot of a wall, since its size there isn't the one asked for. Today it says nothing, on either kernel.
+- **Why:** a wall isn't left standing over a hollow nobody asked for, and rounds and chamfers go by one rule.
+- **Decided:** Brett, 2026-12-18 (ruling D69), for rounds and chamfers and for saved designs too; the note by the port coordinator, 2026-12-31.
+- **Status:** the shape is built. The note, its words and the tests for both parts above are still to be written. The note waits for scx: with this setting it gives no warning that a wall stopped the chamfer or round (asked for, tangency-labs/scx#4567).

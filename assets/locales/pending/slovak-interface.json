@@ -1007,7 +1007,7 @@
     "prefs.hover_feature_outline_help": "Ak nie je spustený žiadny príkaz, všetky steny prvku, ktorý vytvoril stenu pod ukazovateľom, dostanú tenký obrys v samostatnej farbe spoločnej pre všetky prvky. Pri vypnutí sa ako predtým zvýrazní iba stena pod ukazovateľom.",
     "prefs.kernel": "Geometrické jadro",
     "prefs.kernel_build_on": "Jadro na spracovanie návrhov",
-    "prefs.kernel_note": "Keď vyberiete iné jadro, otvorené návrhy sa v ňom prepočítajú. Operácie, ktoré nepodporuje, naďalej vykonáva solidcore.",
+    "prefs.kernel_note": "Keď vyberiete iné jadro, otvorené návrhy sa v ňom prepočítajú.",
     "prefs.layout_page.timeline": "Časová os histórie",
     "prefs.layout_page.timeline_note": "Zobraziť časovú os histórie s prvkami návrhu.",
     "prefs.mouse_gestures_tip": "Podržaním pravého tlačidla a pohybom ukazovateľa otvoríte kruhovú ponuku nástrojov. Nástroj spustíte presunutím ukazovateľa naň. Kliknutím pravým tlačidlom bez pohybu sa naďalej otvorí bežná ponuka.",

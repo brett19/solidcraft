@@ -6064,6 +6064,8 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "scx-algo"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68f548d6e9a3f4c0d7e041d94427bb24135a044d89d2ec47f492be67de61daad"
 dependencies = [
  "scx-base",
  "scx-num",
@@ -6072,10 +6074,14 @@ dependencies = [
 [[package]]
 name = "scx-base"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb2188005a1dc0c31c8960a1f2500773c6f9ed5b15701b99f31d6deacac86e35"
 
 [[package]]
 name = "scx-blend"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e73fc1336b8bb3d52831f2531f2a5e414ff1967c403ba90f7284c4e47369832b"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6100,6 +6106,8 @@ dependencies = [
 [[package]]
 name = "scx-bodyq"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "359b184ff5b4598f6f5041518b53c312e850a0c7ac7b6c7a0a1f8b786c975f9e"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6117,6 +6125,8 @@ dependencies = [
 [[package]]
 name = "scx-boolean"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02cefbfdc0c98d5439efd447e47a656d393d9889d316cf0d6c5cf5f42909a572"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6136,6 +6146,8 @@ dependencies = [
 [[package]]
 name = "scx-brep"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7cccff53eb4a5716cc1b80ee2540a92874d9f3b3bf8320c28d2da4f9baac456"
 dependencies = [
  "scx-base",
  "scx-curve",
@@ -6148,6 +6160,8 @@ dependencies = [
 [[package]]
 name = "scx-cadir"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef8d8ec67d47ae614e086b24f72575f40881bf2445cbabfb8fce3b268c28f210"
 dependencies = [
  "scx-base",
  "scx-brep",
@@ -6166,10 +6180,14 @@ dependencies = [
 [[package]]
 name = "scx-cadir-model"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3d91dd57160f74b0e074672de0c590a8b2dc98cff7d77ad3dd2176720d82647"
 
 [[package]]
 name = "scx-check"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22d28dfbf3b4b19dae6798dfa5cf90ddf408faac5b0c33904f1e1bdd9e1bfebf"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6188,6 +6206,8 @@ dependencies = [
 [[package]]
 name = "scx-curve"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e162b2d300125b0518c40708d286e6cf471247f3d0d5dbbb1d6e9894b2aab8b"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6198,6 +6218,8 @@ dependencies = [
 [[package]]
 name = "scx-deform"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a23e0c99993ede6556408518b79c43ae581ecf326834e77a7c2951d0c483fb7c"
 dependencies = [
  "scx-algo",
  "scx-brep",
@@ -6211,6 +6233,8 @@ dependencies = [
 [[package]]
 name = "scx-drawing"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ec9664d3357342b3e6c094d1f97082601d26c5517ccda20964b315ec6c514d6"
 dependencies = [
  "scx-num",
  "scx-planar",
@@ -6220,6 +6244,8 @@ dependencies = [
 [[package]]
 name = "scx-dxf"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6b9716844d24da6fe61333a808f70354974a633ec2c34b2cabceef1c02dd66b"
 dependencies = [
  "scx-num",
  "scx-nurbs",
@@ -6227,16 +6253,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "scx-epoch"
-version = "0.10.0"
-dependencies = [
- "scx-base",
- "scx-record",
-]
-
-[[package]]
 name = "scx-forms"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91190b1493c1bedee8270573d7583dbc806802f269d50303be3c3b44ab49bf7b"
 dependencies = [
  "scx-curve",
  "scx-forms-model",
@@ -6249,6 +6269,8 @@ dependencies = [
 [[package]]
 name = "scx-forms-clearance"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "652d1a8d16412a26f169b44d092adeff4252f7fe0825d5ff4bcc6b0926b98d03"
 dependencies = [
  "scx-bodyq",
  "scx-brep",
@@ -6262,6 +6284,8 @@ dependencies = [
 [[package]]
 name = "scx-forms-model"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "226a8cd0f82ae5577ef86c781e313beb47e86c9b345d999264d0f6b1ccda531a"
 dependencies = [
  "scx-num",
 ]
@@ -6269,6 +6293,8 @@ dependencies = [
 [[package]]
 name = "scx-frames"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45f6682e70a2b086a239375c751eb35dc31b6d3ca2912118a2f3e9626a760eb6"
 dependencies = [
  "scx-boolean",
  "scx-brep",
@@ -6281,6 +6307,8 @@ dependencies = [
 [[package]]
 name = "scx-hlr"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a888c33630b0943a261e4a806665a3328139a03008c91dce9d0d3b5f28c01e96"
 dependencies = [
  "scx-algo",
  "scx-bodyq",
@@ -6297,6 +6325,8 @@ dependencies = [
 [[package]]
 name = "scx-iges"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e0294ea18029ac4c4f96a7b0ffab58a1c9d2d4acd1c5516e8ed9c00a8c43132"
 dependencies = [
  "scx-base",
  "scx-brep",
@@ -6309,6 +6339,8 @@ dependencies = [
 [[package]]
 name = "scx-interchange"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5492f6955a57579bcce5e046627fb270a3740dfb38ac43c59864dec45fa4e640"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6318,6 +6350,8 @@ dependencies = [
 [[package]]
 name = "scx-local"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e735f1086451b5b072c453c7cccd641280161ad1d674d3a550a89d0c803912f5"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6339,6 +6373,8 @@ dependencies = [
 [[package]]
 name = "scx-make"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0832cefdd9e21c6f0d9b475376aaf08f32d4a1dd191e2be2b2432b17d84dd71e"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6360,6 +6396,8 @@ dependencies = [
 [[package]]
 name = "scx-mass"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b76200d462cc64a0a5b8f394f3bb64660a96bf392795b720fb9fcd0737a531f9"
 dependencies = [
  "scx-brep",
  "scx-curve",
@@ -6373,6 +6411,8 @@ dependencies = [
 [[package]]
 name = "scx-mesh"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a103002b64fc06ea06c3220f420115853a6cc4dd89c531e9f05f7d69f882f6c"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6389,6 +6429,8 @@ dependencies = [
 [[package]]
 name = "scx-num"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0afe7a21438f5375b07a87b10f623eff1e882441f51ac34ecf0d0d8700905303"
 dependencies = [
  "scx-base",
 ]
@@ -6396,6 +6438,8 @@ dependencies = [
 [[package]]
 name = "scx-nurbs"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ec54921ede24f471f83a1ca1a67e94a1ec400eb46c281745578c84e56d99c7d"
 dependencies = [
  "scx-base",
  "scx-num",
@@ -6404,6 +6448,8 @@ dependencies = [
 [[package]]
 name = "scx-nurbs-surface"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88e709c250184746dd82161aa383cebd798386f8878867e2e555c2f2c4c92e97"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6414,6 +6460,8 @@ dependencies = [
 [[package]]
 name = "scx-offset"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe6ae02f2dcb950d1714e76804d40e93c0d04d1c74441cc945242b1382e700e5"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6439,6 +6487,8 @@ dependencies = [
 [[package]]
 name = "scx-p21"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "895b0b5988c78b9c69797574e470a1b6c3ffd8eb36176c7809de836d03037377"
 dependencies = [
  "scx-base",
  "scx-num",
@@ -6447,6 +6497,8 @@ dependencies = [
 [[package]]
 name = "scx-paths"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e50fe29b2866ccc1234536b1ee005a1f459acbe572f5eff77344e87a555dfa17"
 dependencies = [
  "scx-bodyq",
  "scx-boolean",
@@ -6467,6 +6519,8 @@ dependencies = [
 [[package]]
 name = "scx-planar"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7c44855f899718e0f411879dd1391fc2dcbe858590978a4f077536a6b623eae"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6479,6 +6533,8 @@ dependencies = [
 [[package]]
 name = "scx-prismatic"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a066c21f99992f20e7b749991dc1cdc66d0f548eec501fa538525e34b4713f9"
 dependencies = [
  "scx-bodyq",
  "scx-boolean",
@@ -6496,6 +6552,8 @@ dependencies = [
 [[package]]
 name = "scx-profile"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fb79d11c9f42a4a7d8273070a48befa4f2fd3fc0fc6d0ad335b4db0c9e62e10"
 dependencies = [
  "scx-num",
 ]
@@ -6503,6 +6561,8 @@ dependencies = [
 [[package]]
 name = "scx-record"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aafde491703abb81a28c040d79eb49ef4946c880f77d439d54c631fdf00709b4"
 dependencies = [
  "scx-brep",
  "scx-curve",
@@ -6515,6 +6575,8 @@ dependencies = [
 [[package]]
 name = "scx-repair"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1778d5e857bfe818e66cb70ba388c7b1c2256182a75d28dd966e5ca9ff8cc233"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6533,6 +6595,8 @@ dependencies = [
 [[package]]
 name = "scx-sheetmetal"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb023da7bc78c662eb04e34f77ba8f246fcc6cbd8529ba188752ebd672d8ef3"
 dependencies = [
  "scx-algo",
  "scx-brep",
@@ -6550,6 +6614,8 @@ dependencies = [
 [[package]]
 name = "scx-sketch"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d71e0033c65eb6b94c0a9fe46e6203df44703a35b107ea44ac7a7d0b41a679b"
 dependencies = [
  "scx-base",
  "scx-num",
@@ -6559,6 +6625,8 @@ dependencies = [
 [[package]]
 name = "scx-ssi"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d78deeb89568b101c671815a4fa68daf89691f6640d82640e832ed12860918fb"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6572,6 +6640,8 @@ dependencies = [
 [[package]]
 name = "scx-step"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9810cc888f31d4733d710696f11565ed57e630ac9a38287c4a1d51bce2c97b1c"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6597,6 +6667,8 @@ dependencies = [
 [[package]]
 name = "scx-stitch"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49b45cbd3fd9e73a746cf91ec71e5ff2eccf0eab898a201bba3629a6bf367ac4"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6613,6 +6685,8 @@ dependencies = [
 [[package]]
 name = "scx-surface"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6910c5464ba715ba56b61a6cf6d7cb5c5efe9b6e16ea426ba4735152a02cff91"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6625,6 +6699,8 @@ dependencies = [
 [[package]]
 name = "scx-surfacing"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63ac878a666c0f120ed3768de390c1fdfb6b1c45240035791d0e41564041d3b0"
 dependencies = [
  "scx-bodyq",
  "scx-boolean",
@@ -6645,6 +6721,8 @@ dependencies = [
 [[package]]
 name = "scx-taper"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1606eb83ff3878620e1252dd8be3bed85a4b4e341d2310042339fc6f456209e"
 dependencies = [
  "scx-base",
  "scx-boolean",
@@ -6662,6 +6740,8 @@ dependencies = [
 [[package]]
 name = "scx-tess"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d11eb9876313819305df7b0fe8b5b7dec0a592a003f2dd0f2ad48858294391b"
 dependencies = [
  "scx-algo",
  "scx-base",
@@ -6677,6 +6757,8 @@ dependencies = [
 [[package]]
 name = "scx-tess-model"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc43a68e72409d787c7de6a72d6f4f5de706fe333dd219ec7a06fbe33822866c"
 dependencies = [
  "scx-interchange",
  "scx-num",
@@ -6688,6 +6770,8 @@ dependencies = [
 [[package]]
 name = "scx-threads"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ef30918b02c21eecab8080d2f7d27796659bbd4759976095160c961051ab9b4"
 dependencies = [
  "scx-num",
 ]
@@ -6695,6 +6779,8 @@ dependencies = [
 [[package]]
 name = "scx-weld"
 version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91fe70b1d1273f7857648ba8f23fbb9f6c46ebf93f309caee10fc0d0e860683b"
 dependencies = [
  "scx-algo",
  "scx-bodyq",
@@ -7928,7 +8014,6 @@ dependencies = [
  "scx-deform",
  "scx-drawing",
  "scx-dxf",
- "scx-epoch",
  "scx-forms",
  "scx-forms-clearance",
  "scx-frames",

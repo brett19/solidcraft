@@ -118,7 +118,7 @@ scx's side of these rules is in its
   crates, and test it. Get the scx part into scx's main. Once it is published, move the pull request to
   that version and take the patch out.
 
-`scx-prototype` still builds against a checkout of scx beside it. The move to the pins is being prepared.
+`scx-prototype` takes scx from these pins too ([scx-prototype.md](scx-prototype.md), "Building on another scx").
 
 ## Saved bodies
 
@@ -130,8 +130,7 @@ scx's side of these rules is in its
   may hold bodies that an older one has to rebuild from the steps.
 - **Which scx made a stored result:** `scx-epoch` isn't published. SolidCraft makes its own key, from the
   exact version and checksum of each scx crate, or from the commit and the changed files with a local scx.
-  If it can't read them, it reuses no stored result. This comes with the move to the pins; until then the
-  branch uses the `scx-epoch` of its checkout.
+  If it can't read them, it reuses no stored result.
 - **Bodies saved by solidcore** are opened as scx bodies by a package in SolidCraft,
   `solidcraft-solidcore-compat` (`crates/solidcore-compat`), which was scx's reader before. It only reads,
   and new files never hold such records. A body it can't take is named, and its bytes are kept.

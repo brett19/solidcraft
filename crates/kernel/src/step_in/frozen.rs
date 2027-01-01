@@ -10,8 +10,8 @@ use crate::{Body, scx};
 /// by any of it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FrozenBody {
-    /// The scx that wrote the record ([`crate::scx_epoch`]: its record format and the digest of its
-    /// kernel source).
+    /// The scx that wrote the record ([`crate::scx_key`]: its version and the digest of its code, or
+    /// `unknown`).
     pub scx: String,
     /// The accuracy the volume and area were integrated to, as a share of their size.
     pub accuracy: f64,
@@ -46,7 +46,7 @@ impl FrozenBody {
     /// `body` measured, its record written by this build's scx.
     fn of(body: &Body) -> Self {
         let (volume, area) = sizes(body);
-        Self { scx: crate::scx_epoch(), accuracy: MASS_ACCURACY, volume, area, bounds: bounds(body) }
+        Self { scx: crate::scx_key().to_string(), accuracy: MASS_ACCURACY, volume, area, bounds: bounds(body) }
     }
 
     /// The scx that wrote the record, as a message shows it: short printable text only, as the

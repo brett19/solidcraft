@@ -11,7 +11,7 @@
 //! audit c13, 7.4). Methods and copies under other names: `cargo xtask maths-signatures`.
 //!
 //! [`NAMES`] lines are `<name> <scx home>`: the name a copy goes by and the scx item it copies, as
-//! `<path under ../scx/crates>:<item>`. Each home must be in a base crate and define that item, so
+//! `<crate>/<path in it>:<item>`. Each home must be in a base crate and define that item, so
 //! the list can't name maths scx's base crates don't have. A copy under another name (`det3` for
 //! `triple_product`) gets its own line. It is by name: a copy renamed past the list is not caught,
 //! and `cargo xtask app-geometry` still counts its maths.
@@ -26,8 +26,9 @@ use crate::mesh_decisions::{module_files, relative, test_only};
 
 pub const NAMES: &str = "xtask/maths-names.txt";
 pub const ALLOW: &str = "xtask/maths-copies.txt";
-/// Where the homes in [`NAMES`] are, relative to the workspace root: scx's crates.
-pub const SCX_CRATES: &str = "../scx/crates";
+/// What the homes in [`NAMES`] are under, as messages show it: scx's crates, each read from where
+/// cargo has it ([`crate::scx_crates::folders`]).
+const SCX_CRATES: &str = "<scx crates>";
 /// Definitions named or shaped like scx maths that are other maths (a same-name collision, a
 /// command), one a line: `<path>:<scope> <reason>`. Both this check and `cargo xtask
 /// maths-signatures` pass what it lists (architecture audit c13, 7.4).
@@ -302,7 +303,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     let allow = std::fs::read_to_string(root.join(ALLOW)).map_err(|e| format!("{ALLOW}: {e}"))?;
-    let home = |file: &str| std::fs::read_to_string(root.join(SCX_CRATES).join(file)).ok();
+    let scx = crate::scx_crates::folders(root)?;
+    let home = |file: &str| {
+        let (krate, rest) = file.split_once('/')?;
+        std::fs::read_to_string(scx.get(krate)?.join(rest)).ok()
+    };
     println!("{}", grade(&names_text, &allow, &found, home)?);
     Ok(())
 }

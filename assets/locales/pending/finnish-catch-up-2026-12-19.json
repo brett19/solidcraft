@@ -1590,7 +1590,7 @@
     "prefs.hover_feature_outline_help": "Kun mikään komento ei ole käynnissä, osoittimen alla olevan pinnan luoneen piirteen pinnat saavat ohuen ääriviivan erillisellä korostusvärillä, joka on sama kaikille piirteille. Pois päältä ollessa vain osoittimen alla oleva pinta korostuu, kuten ennenkin.",
     "prefs.kernel": "Ydin",
     "prefs.kernel_build_on": "Rakenna mallit ytimellä",
-    "prefs.kernel_note": "Toisen ytimen valitseminen rakentaa avoimet mallit uudelleen sillä. Mitä se ei tee, suoritetaan edelleen solidcorella.",
+    "prefs.kernel_note": "Toisen ytimen valitseminen rakentaa avoimet mallit uudelleen sillä.",
     "prefs.keyboard_profile": "Näppäimistöprofiili",
     "prefs.keyboard_profile_default": "SolidCraft (oletus)",
     "prefs.keyboard_profile_reserved": "{key} komennolle {command} ei ole käytössä: SolidCraft varaa tämän näppäimen itselleen.",

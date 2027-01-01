@@ -1,7 +1,8 @@
 //! Designs saved by builds on an earlier scx (behaviour decision 174, APP-99): their saved bodies are read,
 //! whatever record format of scx's they are in, and held against the rebuild as those a release saved are.
 //! `scx-record-37` files were saved by the CLI of round 54, the last on scx 0.4.0, `scx-record-31` ones by
-//! round 42's, `scx-record-27` ones by round 41's.
+//! round 42's, `scx-record-27` ones by round 41's, `round-51.1` ones by that round's (keyed by scx's own
+//! digest), `solidcore` ones by the release they name.
 
 use super::*;
 
@@ -126,4 +127,99 @@ fn a_step_that_builds_again_does_not_double_the_body_kept_for_it() {
         run(&mut s, "timeline.use_rebuilt", json!({"bodies": [name]}));
         one(&s, rebuilt, "the rebuilt body used");
     }
+}
+
+/// The `.records` files of the design at `path`: the shapes of its bodies without history, by name.
+fn records(path: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let names: Vec<String> = archive.file_names().map(|n| n.unwrap().into_owned()).filter(|n| n.ends_with(".records")).collect();
+    let mut read = |name: &str| {
+        let mut bytes = Vec::new();
+        archive.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    names.iter().map(|n| (n.clone(), read(n))).collect()
+}
+
+/// The key of a build's scx decides about caches alone (behaviour decision 244): a body without
+/// history is the design's only record of its shape, so it opens whatever key the build that froze it
+/// had, here with no key known, and saving the design again keeps its bytes. The same block with the
+/// hole, 6000 - 120 pi, frozen by round 51.1 (keyed by scx's own digest) and by SolidCraft 0.76.0 on
+/// solidcore (no scx at all).
+#[test]
+fn a_body_without_history_opens_and_keeps_its_bytes_whichever_scx_key_it_was_frozen_under() {
+    let want = 6000.0 - 120.0 * PI;
+    assert_eq!(solidcraft_kernel::scx_key(), "unknown", "no program recorded a key here");
+    for file in ["block-without-history-round-51.1.sc", "block-without-history-0.76.0-solidcore.sc"] {
+        let kept = records(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(file));
+        assert_eq!(kept.len(), 1, "{file}");
+        let (mut s, _) = opened(file);
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{file}");
+        assert!((volume(&mut s) - want).abs() < 1e-6, "{file}: {}", volume(&mut s));
+        run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [120, 0, 0], "body_name": "Late"}));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("again.sc");
+        run(&mut s, "file.save_as", json!({"path": path}));
+        assert_eq!(records(&path), kept, "{file}: the shape's bytes are kept");
+    }
+}
+
+/// The same block with its history: the model saved beside it is another build's, so it is never taken
+/// as this build's own, and what the design is rebuilt to is the shape it was saved with.
+#[test]
+fn a_design_saved_under_another_scx_key_is_rebuilt_and_agrees() {
+    let want = 6000.0 - 120.0 * PI;
+    for file in ["block-bored-round-51.1.sc", "block-bored-0.76.0-solidcore.sc"] {
+        let saved = saved_volumes(file);
+        assert!(saved.len() == 1 && (saved[0] - want).abs() < 1e-6, "{file}: {saved:?}");
+        let (mut s, said) = opened(file);
+        // A design from solidcore says that it is rebuilt on another kernel, and nothing else.
+        let others: Vec<&str> = said.lines().filter(|l| !l.starts_with("This design was built on the kernel route \"all solidcore\"")).collect();
+        assert!(others.is_empty() && said.is_empty() != file.contains("solidcore"), "{file}: {said}");
+        assert!(s.doc.features.len() == 2 && (volume(&mut s) - want).abs() < 1e-6, "{file}: {}", volume(&mut s));
+    }
+}
+
+/// Run by [`a_program_that_does_not_know_its_scx_saves_a_design_the_same_every_time`] in a process of its
+/// own: saves the bored block, one copy with its history and one without, in the folder it is given.
+#[test]
+fn save_as_a_program_that_does_not_know_its_scx() {
+    let Some(dir) = std::env::var_os("SOLIDCRAFT_UNKNOWN_SCX_DIR") else { return };
+    // As a program built without git records its commit; it records no scx key at all.
+    solidcraft_io::set_source_commit("unknown");
+    let dir = std::path::PathBuf::from(dir);
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 20, "height": 30, "body_name": "Block"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 2, "height": 32, "base": [5, 10, -1], "operation": "cut"}));
+    run(&mut s, "file.save_as", json!({"path": dir.join("bored.sc")}));
+    run(&mut s, "body.remove_history", json!({"body": "Block"}));
+    run(&mut s, "file.save_as", json!({"path": dir.join("without-history.sc")}));
+}
+
+/// A program that does not know its scx writes the word `unknown`, nothing of its own run: two runs of it
+/// save the same design as the same bytes, the saved model and the frozen body included.
+#[test]
+fn a_program_that_does_not_know_its_scx_saves_a_design_the_same_every_time() {
+    let saved = || {
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::saved_on_another_scx::save_as_a_program_that_does_not_know_its_scx", "--test-threads=1"])
+            .env("SOLIDCRAFT_UNKNOWN_SCX_DIR", dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        ["bored.sc", "without-history.sc"].map(|f| {
+            use std::io::Read as _;
+            let path = dir.path().join(f);
+            let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut model = String::new();
+            archive.by_name("cache/model.json").unwrap().read_to_string(&mut model).unwrap();
+            assert!(model.contains("+unknown-reader-"), "{f}: {model}");
+            std::fs::read(&path).unwrap()
+        })
+    };
+    let (one, two) = (saved(), saved());
+    assert!(one[0] == two[0], "a design with its history");
+    assert!(one[1] == two[1], "a body without its history");
 }

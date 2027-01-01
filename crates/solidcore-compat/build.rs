@@ -1,5 +1,5 @@
 //! Stamps `SOLIDCORE_COMPAT_SOURCE`, the digest of this crate's own source ([`main`]): what the
-//! kernel adapter keys stored results by beside scx's results epoch, since another reader can make
+//! kernel adapter keys stored results by beside the key of the scx it is built with, since another reader can make
 //! another body of the same record while scx stays the same.
 
 use std::error::Error;

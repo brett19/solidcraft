@@ -423,7 +423,7 @@
     "prefs.hover_feature_outline_help": "Když neběží žádný příkaz, plochy prvku, který vytvořil plochu pod ukazatelem, dostanou tenký obrys v samostatné barvě zvýraznění, stejné pro všechny prvky. Vypnuto: rozsvítí se jen plocha pod ukazatelem, jako dřív.",
     "prefs.kernel": "Jádro",
     "prefs.kernel_build_on": "Stavět návrhy na",
-    "prefs.kernel_note": "Volba jiného jádra na něm přestaví otevřené návrhy. Co neumí, poběží dál na solidcore.",
+    "prefs.kernel_note": "Volba jiného jádra na něm přestaví otevřené návrhy.",
     "prefs.pen.buttons_empty": "Pero zatím nenahlásilo žádná tlačítka.",
     "prefs.pen.input_readings": "Načtené vstupy",
     "prefs.pen.reports": "Co vaše pero hlásí",
