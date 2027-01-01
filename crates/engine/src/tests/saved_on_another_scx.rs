@@ -174,7 +174,9 @@ fn a_design_saved_under_another_scx_key_is_rebuilt_and_agrees() {
         let saved = saved_volumes(file);
         assert!(saved.len() == 1 && (saved[0] - want).abs() < 1e-6, "{file}: {saved:?}");
         let (mut s, said) = opened(file);
-        assert_eq!(said, "", "{file}");
+        // A design from solidcore says that it is rebuilt on another kernel, and nothing else.
+        let others: Vec<&str> = said.lines().filter(|l| !l.starts_with("This design was built on the kernel route \"all solidcore\"")).collect();
+        assert!(others.is_empty() && said.is_empty() != file.contains("solidcore"), "{file}: {said}");
         assert!(s.doc.features.len() == 2 && (volume(&mut s) - want).abs() < 1e-6, "{file}: {}", volume(&mut s));
     }
 }

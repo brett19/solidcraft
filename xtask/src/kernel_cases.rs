@@ -1010,7 +1010,7 @@ mod tests {
         assert!(cases_listed(list, &found(&["ladder/01-tier/001-box", "booleans/1-a"])).is_ok());
         let new = cases_listed(list, &found(&["booleans/1-a", "booleans/2-b", "ladder/01-tier/001-box"])).unwrap_err();
         assert!(new.contains("NEW CASE: booleans/2-b"), "{new}");
-        assert!(new.contains("brett19/scx"), "{new}");
+        assert!(new.contains("tangency-labs/scx"), "{new}");
         let gone = cases_listed(list, &found(&["booleans/1-a"])).unwrap_err();
         assert!(gone.contains("remove its line): ladder/01-tier/001-box"), "{gone}");
         assert!(cases_listed("b\na\n", &found(&["a", "b"])).unwrap_err().contains("out of order"));
