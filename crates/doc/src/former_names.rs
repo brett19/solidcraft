@@ -905,6 +905,15 @@ fn under_point(states: &States<'_>, r: &Follow<'_>, places: &Places, along_piece
         return Now::Kept;
     }
     let Some(mut on) = names_at(&owners, r, at, edge, piece_of_a_blend(r.name)).filter(|_| !states.spoilt(r)) else { return Now::Wait };
+    // A body that later features made altogether has no face of an earlier one: a peg that stands on
+    // the picked point, where the pick names no body, is not what was picked.
+    if on.len() > 1 {
+        let earlier: Vec<&ModelBody> = owners.iter().copied().filter(|b| !made_after(b, places, &wanted)).collect();
+        if earlier.len() < owners.len() {
+            let Some(there) = names_at(&earlier, r, at, edge, piece_of_a_blend(r.name)) else { return Now::Wait };
+            on = there;
+        }
+    }
     if edge && on.len() > 1 {
         without_seams(&mut on, r.name);
     }
@@ -917,6 +926,15 @@ fn under_point(states: &States<'_>, r: &Follow<'_>, places: &Places, along_piece
         return Now::PickAgain;
     }
     if now == r.name { Now::Kept } else { Now::Named(now) }
+}
+
+/// Whether features after the last of `wanted` made every face of `b`.
+fn made_after(b: &ModelBody, places: &Places, wanted: &BTreeSet<u64>) -> bool {
+    let place = |f: &u64| places.order.get(f).copied();
+    let Some(last) = wanted.iter().filter_map(place).max() else { return false };
+    let names = face_names(b);
+    let later = |name: &String| makers_of(name).is_some_and(|of| !of.is_empty() && of.iter().all(|f| place(f).is_some_and(|at| at > last)));
+    !names.is_empty() && names.iter().all(later)
 }
 
 /// Today's name of the face `r`, which a build marked to be picked again after looking for it on
