@@ -4,11 +4,11 @@
 
 use std::ops::Range;
 
-use solidcraft_math::Aabb3;
-use solidcraft_math::about_line::{lean, off_line, same_line};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_kernel::{Body, PointClass};
+use solidcraft_math::Aabb3;
+use solidcraft_math::about_line::{lean, off_line, same_line};
 
 use crate::section::{Section, Tracer};
 use crate::surf::Surf;

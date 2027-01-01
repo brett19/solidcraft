@@ -1,8 +1,8 @@
 //! A bounded renderer for library pictures. Work on definitions in their placement
 //! frames: an assembly thumbnail does not need thousands of transformed B-reps.
 use super::*;
-use solidcraft_math::simplify::preview::{Facets, reduced};
 use solidcraft_doc::{WorldNames, apply_point, apply_vector};
+use solidcraft_math::simplify::preview::{Facets, reduced};
 use std::collections::HashMap;
 
 const SHOWN_BODIES: usize = 96;

@@ -1,9 +1,9 @@
 //! The bead's curves as the sewing takes them: cubic Bezier chains through points with the
 //! rates they are passed at, and the piece of a section a leg runs along on one face.
 
-use solidcraft_math::fair_chain::fair_chain;
 use solidcraft_kernel::EdgeSpec;
 use solidcraft_kernel::api::Vec3;
+use solidcraft_math::fair_chain::fair_chain;
 
 use crate::surf::{Cut, Surf};
 
@@ -130,8 +130,8 @@ pub(crate) fn leg_edge(surf: &Surf, on: Vec3, tan: Vec3, from: Vec3, to: Vec3, t
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcraft_math::det::DetMath;
     use solidcraft_geom::prelude::*;
+    use solidcraft_math::det::DetMath;
 
     /// A quarter of a circle of radius 19 in 24 pieces stays within a micrometre of its cylinder.
     #[test]

@@ -4,9 +4,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_geom::prelude::*;
+use solidcraft_values::Vec3;
 
 use crate::motion::ContactSide;
 use crate::{DocError, Document, FeatureKind, Mat, ModelBody, Result};

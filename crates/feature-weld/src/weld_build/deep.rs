@@ -2,11 +2,11 @@
 //! 12 mm thick holds no root 14 mm deep (B10-8). A size bigger than the parts allow gets the size that
 //! fits, and the user is told (#24180, Fit).
 
+use solidcraft_kernel::api::Vec2;
+use solidcraft_kernel::{Body, FaceSurface, face_surface};
 use solidcraft_math::circle_points;
 use solidcraft_math::det::DetMath as _;
 use solidcraft_math::profile::Seg2Geom as _;
-use solidcraft_kernel::api::Vec2;
-use solidcraft_kernel::{Body, FaceSurface, face_surface};
 
 use super::{
     WeldNotice, around_picks, arr, comes_out, dot, fillet_face, fillet_joints, fillet_size, joint_faces, picked, root_arc, thick_behind, vadd,

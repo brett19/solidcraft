@@ -333,8 +333,8 @@ fn body_section(body: &crate::ModelBody, plane: &Plane) -> Option<Vec<LinkGeom>>
 mod tests {
     use super::*;
     use solidcraft_math::det::DetMath;
-    use solidcraft_values::Vec2;
     use solidcraft_sketch::{SolveStatus, find_profiles, solve};
+    use solidcraft_values::Vec2;
 
     fn at(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)

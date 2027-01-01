@@ -1,8 +1,8 @@
 //! The annotations, notes and named selections of a component in the file Extract to File writes (#42842).
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 

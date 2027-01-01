@@ -2,11 +2,11 @@
 //! is, as prisms ([`super::quick_fillet`]), for [`crate::weld_fillet`], which lays the lengths and
 //! tells their notices whichever way they are made (W202).
 
-use solidcraft_math::det::DetMath;
-use solidcraft_math::track::{self, Track};
 use solidcraft_kernel::api::{Plane, Region2, Vec2, Vec3};
 use solidcraft_kernel::bead::End;
 use solidcraft_kernel::{Body, EdgeCurveKind, FaceSurface, PointClass, extrude_planar_regions, face_surface, revolve, transform};
+use solidcraft_math::det::DetMath;
+use solidcraft_math::track::{self, Track};
 
 use super::{Ring, StraightCorner, TOUCH, arr, corner_with_openings, cross, dot, joint_faces, ring_foot, vadd, vscale, vsub, vunit};
 use crate::weld::WeldSettings;

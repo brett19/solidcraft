@@ -8,13 +8,13 @@
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{BOX_SPACE_MM, box_around, box_holds_a_part, saved_section_box};
 use solidcraft_engine::doc::SavedSectionPlane;
 use solidcraft_engine::doc::expr::Kind as ValueKind;
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::{SLICE_MIN_MM, SectionPlane, Session};
+use solidcraft_values::Vec3;
 
 use super::tool_body::{ToolBody, render};
 use super::{Dialog, Kind, Sel, SolveApp, sels};

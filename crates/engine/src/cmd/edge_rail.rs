@@ -4,8 +4,8 @@
 
 use std::borrow::Cow;
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
+use solidcraft_values::Vec3;
 
 use crate::params::{bad, str_, vec3};
 use crate::{EngineError, Result, Session};

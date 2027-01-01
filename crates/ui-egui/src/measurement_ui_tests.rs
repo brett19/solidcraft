@@ -825,7 +825,10 @@ fn only_a_single_whole_circle_can_show_its_size_in_the_view() {
     assert!(crate::scenario::handle_at("dialog:list:radius").is_none(), "an arc has no row to choose");
     measure_only(&mut h, curve(&circle));
     let (d, a, b) = circle_ends(&h).expect("the radius is still chosen");
-    assert!((d - 3.0).abs() < 1e-12 && a.dist(solidcraft_values::Vec3::new(40.0, 0.0, 0.0)) < 1e-12 && (a.dist(b) - 3.0).abs() < 1e-12, "{a:?} {b:?}");
+    assert!(
+        (d - 3.0).abs() < 1e-12 && a.dist(solidcraft_values::Vec3::new(40.0, 0.0, 0.0)) < 1e-12 && (a.dist(b) - 3.0).abs() < 1e-12,
+        "{a:?} {b:?}"
+    );
 }
 
 #[test]

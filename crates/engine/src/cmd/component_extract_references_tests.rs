@@ -1,11 +1,11 @@
 //! Named selections and annotations on the faces of a part, through Extract to File and Break Link (#42756), and
 //! through Change Part Size and Edit Gear (#42641).
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_doc::ModelBody;
 use solidcraft_doc::naming::{edge_names, edge_names_at, face_names, vertex_index_at, vertex_names};
 use solidcraft_geom::Vec3Geom as _;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 

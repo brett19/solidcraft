@@ -2902,8 +2902,9 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag, grid_ctx: solidcraft_engine
     let Kind::Move { x, y, z, rx, ry, rz, .. } = &mut d.kind else { return };
     match (g.change, &move_constraint) {
         (Change::Translate(t), MoveConstraint::Free) if along_direction.is_some() => {
-            let delta =
-                along_direction.flatten().map_or(0.0, |direction| solidcraft_math::affine::distance_along(Vec3::ZERO.into(), direction.into(), t.into()));
+            let delta = along_direction
+                .flatten()
+                .map_or(0.0, |direction| solidcraft_math::affine::distance_along(Vec3::ZERO.into(), direction.into(), t.into()));
             if delta != 0.0 {
                 *x = fmt_drag(v0[0] + delta);
             } else if let Some([typed, ..]) = &f0 {

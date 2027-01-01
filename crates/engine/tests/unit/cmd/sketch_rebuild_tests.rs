@@ -1,11 +1,11 @@
 //! `sketch.spline.rebuild`: a sketch spline replaced in place by a control spline with fewer
 //! control points, within a tolerance, the bound certified and reported (#34065).
 
-use solidcraft_math::det::DetMath;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_geom::MeshGeom;
 use solidcraft_kernel::curves::{Spline, spline_point};
+use solidcraft_math::det::DetMath;
 use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch};
 
 use crate::Session;

@@ -18,8 +18,8 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use solidcraft_values::Seg2;
 use solidcraft_sketch::Profile;
+use solidcraft_values::Seg2;
 
 use crate::ProfileSel;
 

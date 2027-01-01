@@ -8883,7 +8883,8 @@ mod tests {
                 bend_relief: crate::sheet::BendReliefShape::Rectangular,
             };
             let outer = Loop2::polygon(&[v(0.0, 0.0), v(100.0, 0.0), v(100.0, 60.0 - chamfer), v(100.0 - chamfer, 60.0), v(0.0, 60.0)]).ccw();
-            let (mut s, _) = crate::SurfaceSheet::base("S", "B", &rule, solidcraft_values::Plane::XY, Region2 { outer, holes: vec![] }, &[], 1).unwrap();
+            let (mut s, _) =
+                crate::SurfaceSheet::base("S", "B", &rule, solidcraft_values::Plane::XY, Region2 { outer, holes: vec![] }, &[], 1).unwrap();
             s.add_flange(Vec3::new(40.0, 60.0, thickness), 15.0, std::f64::consts::FRAC_PI_2, thickness, position, HeightFrom::Outer, false).unwrap();
             let body = s.build().unwrap();
             let mass = solidcraft_kernel::measure_mass(&body).unwrap();

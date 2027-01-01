@@ -953,7 +953,14 @@ fn add_step_bytes(
         // The file's sketches come in instead, from the history already read.
         sketches = Some(history.into_sketches());
     }
-    let read = solidcraft_io::step_import_feature_selection(bytes, path, options.names, options.reader, options.body_index, solidcraft_kernel::StepReadAs::NEW);
+    let read = solidcraft_io::step_import_feature_selection(
+        bytes,
+        path,
+        options.names,
+        options.reader,
+        options.body_index,
+        solidcraft_kernel::StepReadAs::NEW,
+    );
     let mut sf = match read {
         Ok(sf) => sf,
         // A FreeCAD file with no solid or surface to import, only sketches (#26882).
@@ -3154,9 +3161,7 @@ fn place_design(s: &mut Session, mut opened: Session, file: ReadDesign, path: &s
     // The pieces a join of an older design split a body into, named as that design has them, and the
     // faces of its rounds, named as today. One taken as saved is looked at when its rebuild ends.
     let sides = super::open_network_sides::unsettled(&opened.doc);
-    if !rebuild
-        && (opened.doc.pieces_named_before || opened.doc.rounds_named_before || opened.doc.has_active_unsettled_unstitch() || sides)
-    {
+    if !rebuild && (opened.doc.pieces_named_before || opened.doc.rounds_named_before || opened.doc.has_active_unsettled_unstitch() || sides) {
         read_stale(&mut stale, &mut unread, &mut lost);
         linked.extend(super::piece_names::settle_pieces(&mut opened, stale.as_ref()));
     }

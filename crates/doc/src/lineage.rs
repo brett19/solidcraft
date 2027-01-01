@@ -15,8 +15,8 @@ use std::sync::{Arc, OnceLock};
 
 use solidcraft_feature_mesh_fit::ops::mesh::{FACE_ORDER_VERSION, ReconstructionKind};
 use solidcraft_kernel::Body;
-use solidcraft_kernel::topology::TopoShell;
 use solidcraft_kernel::history::{BodyHistory, Change, EdgeProv, FaceOrigin, FaceProv, History};
+use solidcraft_kernel::topology::TopoShell;
 use solidcraft_values::{Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::SolvedSketch;
@@ -808,7 +808,10 @@ pub(crate) struct ThinWallRoles {
 
 /// The drawn pieces `segment`, a piece of a moved profile run either way, was moved from: `moved`
 /// lists them in pairs ([`solidcraft_sketch::OffsetRegions::drawn`]).
-pub(crate) fn drawn_pieces(moved: &[(solidcraft_values::Seg2, solidcraft_values::Seg2)], segment: &solidcraft_values::Seg2) -> impl Iterator<Item = solidcraft_values::Seg2> {
+pub(crate) fn drawn_pieces(
+    moved: &[(solidcraft_values::Seg2, solidcraft_values::Seg2)],
+    segment: &solidcraft_values::Seg2,
+) -> impl Iterator<Item = solidcraft_values::Seg2> {
     let (one, back) = (*segment, segment.reversed());
     moved.iter().filter(move |(s, _)| *s == one || *s == back).map(|(_, drawn)| *drawn)
 }

@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::sync::Arc;
 
-use solidcraft_values::Vec3;
 use image::{ImageFormat, ImageReader, Limits};
 use solidcraft_doc::{WorldNames, apply_point, apply_vector, canvas::Canvas, ids::ObjectId, is_identity};
 use solidcraft_geom::prelude::*;
@@ -25,6 +24,7 @@ use solidcraft_render::{
     screen_sheet::decal_sheet,
     texture_input::MapRole,
 };
+use solidcraft_values::Vec3;
 
 use crate::{Result, Session, params::bad};
 

@@ -2943,7 +2943,8 @@ fn a_section_box_is_set_saved_and_opened_again_in_the_window() {
     ok(&mut h);
     let b = h.app.session.section_box().expect("the section is a box");
     assert!(
-        (b.min - solidcraft_values::Vec3::new(20.0, 15.0, 10.0)).len() < 1e-9 && (b.max - solidcraft_values::Vec3::new(40.0, 25.0, 20.0)).len() < 1e-9,
+        (b.min - solidcraft_values::Vec3::new(20.0, 15.0, 10.0)).len() < 1e-9
+            && (b.max - solidcraft_values::Vec3::new(40.0, 25.0, 20.0)).len() < 1e-9,
         "{b:?}"
     );
     assert_eq!(h.app.session.doc.saved_sections.len(), 1);

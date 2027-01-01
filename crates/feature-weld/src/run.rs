@@ -250,8 +250,7 @@ mod tests {
         let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let base = [x, y];
         let run = [[0.0, 0.0, -2.0], [10.0, 0.0, -2.0]];
-        let moved =
-            |air, side, inside| past_face(run, [-2.0; 2], air, base, [x, side], 0.2, inside);
+        let moved = |air, side, inside| past_face(run, [-2.0; 2], air, base, [x, side], 0.2, inside);
         let half = 0.5_f64.sqrt();
         let square = [0.0, -half, half];
         let [p, q] = moved(square, [0.0, 0.0, 1.0], 0.1).unwrap();

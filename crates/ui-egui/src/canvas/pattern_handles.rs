@@ -20,13 +20,13 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-use solidcraft_math::axis_geom::{Orbit, nearest_turn};
-use solidcraft_values::Vec3;
 use egui::{Id, Pos2, Stroke};
 use serde_json::{Value, json};
 use solidcraft_engine::doc::expr::{Kind as ValueKind, definition, is_literal};
 use solidcraft_engine::doc::{Document, PatternGuide, PatternRun, PatternTurn};
+use solidcraft_math::axis_geom::{Orbit, nearest_turn};
 use solidcraft_theme::Tokens;
+use solidcraft_values::Vec3;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};

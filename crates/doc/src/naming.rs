@@ -1311,7 +1311,8 @@ fn boundary_surface_names(b: &ModelBody, o: &NamingOrigin, nf: usize, named: &dy
     let by_place = |fi: usize| format!("F{}:face:{fi}", o.feature.id);
     let size = b.body.size().max(1e-6);
     let tol = (size * 1e-4).max(1e-6);
-    let (Ok(found), Ok(bounds)) = (b.body.area_samples(size / ALONG, MOST * nf.max(1), solidcraft_kernel::api::AreaPart::ALL), b.body.exact_bounds()) else {
+    let (Ok(found), Ok(bounds)) = (b.body.area_samples(size / ALONG, MOST * nf.max(1), solidcraft_kernel::api::AreaPart::ALL), b.body.exact_bounds())
+    else {
         return (0..nf).map(by_place).collect();
     };
     let inputs: Vec<(&ModelBody, Vec<Aabb3>, Arc<Vec<String>>)> = o
@@ -1945,11 +1946,9 @@ impl Former {
             }
             Operand::Historical(body) => self.as_today(body),
             Operand::Stage(stage) => stage.body.body.poles().is_empty() && self.made_as_today(o, &stage.lineage),
-            Operand::Halves { .. }
-            | Operand::Made(_)
-            | Operand::CopiedTool { .. }
-            | Operand::Rebuilt { .. }
-            | Operand::Grown { body: None, .. } => true,
+            Operand::Halves { .. } | Operand::Made(_) | Operand::CopiedTool { .. } | Operand::Rebuilt { .. } | Operand::Grown { body: None, .. } => {
+                true
+            }
         })
     }
 

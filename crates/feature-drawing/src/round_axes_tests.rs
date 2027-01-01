@@ -24,10 +24,16 @@ fn frame(origin: [f64; 3]) -> Frame {
 
 #[derive(Clone)]
 enum Curve {
-    Circle { frame: Frame, radius: f64 },
+    Circle {
+        frame: Frame,
+        radius: f64,
+    },
     Line,
     /// Within `tolerance` of the hull of `points`.
-    Hull { points: Vec<[f64; 3]>, tolerance: f64 },
+    Hull {
+        points: Vec<[f64; 3]>,
+        tolerance: f64,
+    },
 }
 
 #[derive(Clone)]
@@ -231,7 +237,8 @@ fn hostile_records_never_panic() {
 #[test]
 fn an_end_on_an_intersection_curve_reaches_past_it_by_its_tolerance() {
     let mut b = round(TAU);
-    let points: Vec<[f64; 3]> = (0..=8).map(|k| f64::from(k) * 0.25 * PI).map(|t| [L + 2.0 * t.det_sin().abs(), R * t.det_cos(), R * t.det_sin()]).collect();
+    let points: Vec<[f64; 3]> =
+        (0..=8).map(|k| f64::from(k) * 0.25 * PI).map(|t| [L + 2.0 * t.det_sin().abs(), R * t.det_cos(), R * t.det_sin()]).collect();
     for (tolerance, reach) in [(0.25, 82.25), (0.0, 82.0), (-1.0, 82.0), (f64::NAN, 82.0)] {
         b.edges[1].curve = Curve::Hull { points: points.clone(), tolerance };
         let found = side_on_axes(&b, FRONT).unwrap();

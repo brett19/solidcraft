@@ -12882,7 +12882,8 @@ fn section_save_name(s: &Session, d: &Dialog) -> String {
 
 /// Whether a plane of the section is a saved one: the same cut, and the same slice if any.
 pub(crate) fn same_plane(app: &SolveApp, c: &solidcraft_engine::SectionPlane, p: &solidcraft_engine::doc::SavedSectionPlane) -> bool {
-    solidcraft_math::plane_geom::same_half_space((c.origin, c.normal), (p.origin, p.normal)) && app.session.section_slices.get(&c.id).copied() == p.slice
+    solidcraft_math::plane_geom::same_half_space((c.origin, c.normal), (p.origin, p.normal))
+        && app.session.section_slices.get(&c.id).copied() == p.slice
 }
 
 /// The plane of the saved section `name` that the section's plane `id` is, when it has others:

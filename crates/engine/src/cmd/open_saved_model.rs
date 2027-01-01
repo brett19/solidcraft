@@ -2733,13 +2733,14 @@ fn keep_bodies(
     let of_its_step = |name: &String| to_keep.iter().any(|body| more_bodies(saved_state, &rebuilt, body, &spent, unread).contains(name));
     let of_another_name = |name: &String| renamed.values().flatten().any(|other| other == name);
     let left_out_new = |b: &ModelBody| of_its_step(&b.name) || b.split_from.is_none() && of_saved.contains_key(&b.name) && held(b) == Held::Nothing;
-    let mut with_new: BTreeSet<String> =
-        rebuilt.bodies.iter().filter(|b| new_here(&b.name) && left_out_new(b)).map(|b| b.name.clone()).collect();
+    let mut with_new: BTreeSet<String> = rebuilt.bodies.iter().filter(|b| new_here(&b.name) && left_out_new(b)).map(|b| b.name.clone()).collect();
     add_split_pieces(&mut with_new, saved_state, &rebuilt, unread);
     let new_pieces: BTreeSet<String> = rebuilt
         .bodies
         .iter()
-        .filter(|b| b.split_from.is_some() && new_here(&b.name) && !apart.contains(&b.name) && !of_another_name(&b.name) && !with_new.contains(&b.name))
+        .filter(|b| {
+            b.split_from.is_some() && new_here(&b.name) && !apart.contains(&b.name) && !of_another_name(&b.name) && !with_new.contains(&b.name)
+        })
         .filter(|b| !b.body.is_mesh() && !b.sheet && !b.body.is_surface() && held(b) == Held::Nothing)
         .map(|b| b.name.clone())
         .collect();
@@ -4194,8 +4195,7 @@ impl Session {
         self.forget_step_evaluations();
         let clean = !self.document_differs();
         if let Some(KeptDesign { mut doc, model, undo, settled, steps, said, first, as_saved, .. }) = kept {
-            self.issued_ids =
-                [&undo, &settled, &as_saved].into_iter().flatten().map(|d| d.next_id).fold(self.issued_ids.max(doc.next_id), u64::max);
+            self.issued_ids = [&undo, &settled, &as_saved].into_iter().flatten().map(|d| d.next_id).fold(self.issued_ids.max(doc.next_id), u64::max);
             // The user's own steps (an edit, a Hide) come before a step of the open's: with one of those
             // to undo or redo, the kept bodies are part of opening the design, and only Use Rebuilt Body
             // shows the rebuilt ones.
@@ -5732,10 +5732,10 @@ mod tests {
     /// G1 at both ends, and the least radial deviation on the old 7 x 7 grid of the 25 crowns.
     /// This is test data construction, never another implementation used to rebuild a design.
     fn saved_round_match(turned: bool) -> Session {
-        use solidcraft_math::det::DetMath;
-        use solidcraft_values::Vec3;
         use solidcraft_geom::Vec3Geom as _;
         use solidcraft_kernel::{Continuity, bridge, chain, frames, sample_grid};
+        use solidcraft_math::det::DetMath;
+        use solidcraft_values::Vec3;
 
         let sign = if turned { -1.0 } else { 1.0 };
         let (x, y) = (-0.34202014332566855, -0.9396926207859084);

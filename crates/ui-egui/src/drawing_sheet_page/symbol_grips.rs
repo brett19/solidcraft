@@ -5,12 +5,12 @@
 //! with the rule's words while the drawing would refuse it (a scale outside 0.01 to 100,
 //! [`check_scale_and_angle`]). Release sends one `drawing.symbol.placed.edit` of the angle or the
 //! scale (one undo step); the symbol's place and its answers stay.
-use solidcraft_values::Vec2;
 use egui::{Color32, CursorIcon, Modifiers, Pos2, Stroke};
 use serde_json::{Value, json};
 use solidcraft_engine::doc::{drawing::symbol::check_scale_and_angle, ids::encode};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::geom::{Aabb2, Similarity2};
+use solidcraft_values::Vec2;
 
 use super::OnScreen;
 use super::grips::{GRAB_PX, GripSet, Handle, Look, Sheet};

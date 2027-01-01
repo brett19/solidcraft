@@ -115,11 +115,11 @@ fn from_edge(face: &[usize], edge: [usize; 2]) -> Option<[usize; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mirror_plane::{CircularAxis, SymmetryMap};
     use crate::symmetry::canonical_cycle;
     use crate::{EdgeCrease, VertexCrease, primitives::Parameters};
-    use crate::mirror_plane::{CircularAxis, SymmetryMap};
-    use solidcraft_values::Vec3;
     use solidcraft_geom::prelude::*;
+    use solidcraft_values::Vec3;
 
     /// A flat sheet of `nx` by `ny` faces of 10 mm about the origin, looking up.
     fn sheet(nx: usize, ny: usize) -> Cage {

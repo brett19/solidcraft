@@ -204,9 +204,9 @@ impl Sketch {
 mod tests {
     use super::*;
     use crate::{ConstraintKind, RoundRefusal, RoundShape, solve};
-    use solidcraft_math::det::DetMath;
     use lead_in::{LEAD_IN, reach_of};
     use solidcraft_geom::prelude::*;
+    use solidcraft_math::det::DetMath;
 
     /// Two lines from a corner at the origin, one along +x and one turned by `degrees`, 40 long,
     /// rounded at `radius`: the sketch, the round, its lines and its radius dimension.

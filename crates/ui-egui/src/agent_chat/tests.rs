@@ -9978,8 +9978,8 @@ fn a_chip_lights_its_face_by_name_after_the_faces_are_renumbered() {
 /// #43290: a cut keeps the body and one corner, but removes the other.
 #[test]
 fn vertex_pills_follow_the_cut_in_the_box_queue_and_transcript() {
-    use solidcraft_values::Vec3;
     use solidcraft_engine::{Sel, Session};
+    use solidcraft_values::Vec3;
     let (mut app, script, ctx) = app_with_script();
     app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
     *app.agent_chat.attach_selection = false;
@@ -10066,8 +10066,8 @@ fn vertex_pills_follow_the_cut_in_the_box_queue_and_transcript() {
 /// A shared transcript keeps the original picks while the active design changes.
 #[test]
 fn vertex_pills_in_shared_chat_only_light_in_their_original_document() {
-    use solidcraft_values::Vec3;
     use solidcraft_engine::{Sel, doc::naming};
+    use solidcraft_values::Vec3;
     let (mut app, script, ctx) = app_with_script();
     app.preferences.agent_shared_session = true;
     *app.agent_chat.attach_selection = false;
@@ -10208,8 +10208,8 @@ fn vertex_pills_resolve_at_dispatch_after_startup_or_sign_in() {
 
 #[test]
 fn vertex_pills_reject_coincident_replacements_and_legacy_points() {
-    use solidcraft_values::Vec3;
     use solidcraft_engine::Sel;
+    use solidcraft_values::Vec3;
     let (mut app, _script, _ctx) = app_with_script();
     app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
     let pick = Sel::Vertex { body: "Body1".into(), point: Vec3::new(40.0, 30.0, 20.0) };

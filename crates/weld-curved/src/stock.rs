@@ -5,12 +5,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use solidcraft_math::about_line::{lean, off_line};
-use solidcraft_math::round_form::RoundForm;
-use solidcraft_math::stock_surf::runs_near;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_kernel::{Body, EdgeCurve, FaceSurface};
+use solidcraft_math::about_line::{lean, off_line};
+use solidcraft_math::round_form::RoundForm;
+use solidcraft_math::stock_surf::runs_near;
 
 use crate::room::alike;
 use crate::surf::Surf;

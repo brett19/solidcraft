@@ -257,8 +257,13 @@ mod tests {
 
     #[test]
     fn a_face_under_an_offset_plane_and_a_construction_pick_is_read() {
-        let on =
-            |name: &str| crate::PlaneRef::Face { plane: solidcraft_values::Plane::XY, at: Vec3::ZERO, name: Some(name.into()), anchor: None, centred: true };
+        let on = |name: &str| crate::PlaneRef::Face {
+            plane: solidcraft_values::Plane::XY,
+            at: Vec3::ZERO,
+            name: Some(name.into()),
+            anchor: None,
+            centred: true,
+        };
         let deep = crate::PlaneRef::Midplane {
             a: Box::new(crate::construct::GeoRef::Plane { plane: on("F2:top#1") }),
             b: Box::new(crate::construct::GeoRef::Edge { at: Vec3::ZERO, name: Some("F2:side:l1|F4:end#2".into()) }),

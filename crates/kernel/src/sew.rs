@@ -436,7 +436,8 @@ impl Builder {
             side
         };
         let row = |i: usize| net.get(i).cloned().unwrap_or_default();
-        let mut sides = [across(&net, 0), row(last), backwards(across(&net, wide - 1)), backwards(row(0))].map(|side| (!one_point(&side)).then_some(side));
+        let mut sides =
+            [across(&net, 0), row(last), backwards(across(&net, wide - 1)), backwards(row(0))].map(|side| (!one_point(&side)).then_some(side));
         if sides.iter().filter(|s| s.is_none()).count() > 1 {
             return Err("not supported yet: a patch with more than one side that is a single point".into());
         }

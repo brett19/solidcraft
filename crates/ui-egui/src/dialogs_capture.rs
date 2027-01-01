@@ -7,7 +7,6 @@ use crate::{
     gizmo::{self, Change, Drag, Triad},
     selection::SelInput,
 };
-use solidcraft_values::Vec3;
 use serde_json::{Map, Value, json};
 use solidcraft_engine::doc::{
     CapturedJoint, CapturedOccurrenceMove, Document, Expr, Mat, MoveSpace, apply_point, apply_vector, expr::Kind as ValueKind, joints::JointKind,
@@ -17,6 +16,7 @@ use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_ui_intent::form::Quantity;
 use solidcraft_ui_text::tr_by_id;
+use solidcraft_values::Vec3;
 use std::collections::BTreeMap;
 
 /// Editable draft for one [`CapturedOccurrenceMove`] inside a `CapturePosition` timeline feature.
@@ -546,8 +546,8 @@ pub fn commands(app: &SolveApp, c: &CapturePosition) -> Result<Vec<(String, Valu
 mod tests {
     use super::*;
     use crate::scenario::Harness;
-    use solidcraft_math::det::DetMath;
     use solidcraft_engine::doc::FeatureKind;
+    use solidcraft_math::det::DetMath;
 
     fn two_part_harness() -> (Harness, u64, u64) {
         let mut h = Harness::new();

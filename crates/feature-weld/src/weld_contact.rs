@@ -11,9 +11,6 @@
 //!
 //! Along a root, stations are laid from the edge's exact curve where it turns.
 
-use solidcraft_math::about_line::{lean, off_line, same_line};
-use solidcraft_math::corner_section::mean_way;
-use solidcraft_math::det::DetMath;
 use solidcraft_geom::Vec3Geom;
 use solidcraft_kernel::api::Vec3;
 #[cfg(test)]
@@ -21,6 +18,9 @@ use solidcraft_kernel::api::{Plane, Region2, Seg2};
 use solidcraft_kernel::{Body, EdgeCurve, EdgeCurveKind};
 #[cfg(test)]
 use solidcraft_kernel::{LoftPoint, LoftShape, loft_regions, loft_regions_shaped};
+use solidcraft_math::about_line::{lean, off_line, same_line};
+use solidcraft_math::corner_section::mean_way;
+use solidcraft_math::det::DetMath;
 
 use crate::weld_fillet::{FilletFace, FilletSize};
 

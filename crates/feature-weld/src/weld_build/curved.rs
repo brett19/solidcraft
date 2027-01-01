@@ -7,11 +7,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError};
 
-use solidcraft_math::about_line::{lean, leaving, off_line, square_share, turned_to};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_kernel::bead::End;
 use solidcraft_kernel::{Body, EdgeCurveKind, FaceSurface, KernelError, face_surface, map_on_threads};
+use solidcraft_math::about_line::{lean, leaving, off_line, square_share, turned_to};
 use solidcraft_weld_curved::{Corner, Cover, Ends, Finish, HOLLOW_LEFT, Joint, Refusal, Sewn, Size, corner, fillet_sewn_ended, slack};
 
 use super::clear::Under;

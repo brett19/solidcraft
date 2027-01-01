@@ -16,12 +16,12 @@
 
 use std::sync::{Arc, Weak};
 
-use solidcraft_values::Vec3;
 use egui::Pos2;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::{ModelBody, ModelState, apply_point, apply_vector};
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_kernel::topology::TopoLoop;
+use solidcraft_values::Vec3;
 
 use super::Wall;
 use crate::SolveApp;

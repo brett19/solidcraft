@@ -11,7 +11,6 @@
 //! undo step); the section keeps its letter and its place. A note, a dimension's text or anything else
 //! with text that lies over the line or an arrow is on top there: a click, a drag and a double-click on
 //! it are its own ([`CutState::covered_at`]). A handle keeps its press, as it is drawn over them all.
-use solidcraft_values::Vec2;
 use egui::{Color32, CursorIcon, Modifiers, Pos2};
 use serde_json::Value;
 use solidcraft_engine::doc::drawing::cutting_line::{ArrowSide, CuttingLine, SectionKind};
@@ -19,6 +18,7 @@ use solidcraft_engine::doc::drawing::view::ViewKind;
 use solidcraft_engine::drawing_scene::CutState;
 use solidcraft_engine::drawing_view::not_cut_yet_kind;
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_values::Vec2;
 
 use super::grips::{GRAB_PX, GripSet, Handle, Look, Sheet};
 use super::{HOVER_BAND, OnScreen};

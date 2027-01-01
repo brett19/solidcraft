@@ -18,13 +18,13 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::thread::LocalKey;
 
-use solidcraft_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::doc::thread_forms::{self as threads, ClassLimitsMm, ScrewThread, SteepFlank, ThreadHand, ThreadItem, ThreadTip};
 use solidcraft_engine::doc::{Document, Expr, Feature, FeatureKind, ThreadLimit, ThreadRunout};
 use solidcraft_engine::{Sel, Session};
 use solidcraft_kernel::threads as kernel_threads;
 use solidcraft_kernel::threads::{CustomProfile, ThreadGroup, ThreadProfile, ThreadSide, ThreadUnit, TipStandard};
+use solidcraft_values::Vec3;
 
 use crate::dialogs::{Dialog, HoleOpts, Kind, edge_sel, face_sel, object_point, plane_sel, put};
 use crate::selection::{Accept, EDGES, FACES, PLANES, SelInput};

@@ -4,12 +4,12 @@
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
-use solidcraft_math::det::DetMath;
-use solidcraft_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::{Document, FeatureKind};
 use solidcraft_geom::{MeshGeom, Region2Geom as _, Vec3Geom};
+use solidcraft_math::det::DetMath;
+use solidcraft_values::Vec3;
 
 use crate::Session;
 

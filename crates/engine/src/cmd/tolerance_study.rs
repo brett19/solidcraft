@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 
-use solidcraft_math::process_spread::ProcessKind;
 use serde_json::Value;
 use solidcraft_doc::DocError;
 use solidcraft_doc::expr::{self, Kind, Value as ParameterValue};
@@ -23,6 +22,7 @@ use solidcraft_feature_tolerance::study::{
     MAX_CLOSING_DIMENSIONS, MAX_NAME, MAX_SHARED_EFFECTS, MAX_VARIABLES, NormalWidth, Process, RANGE_SIGMAS, Requirement, Shape, SharedEffect,
     Status, Study, StudyRefusal, Term, Variable, Violation, equation::MAX_TERMS,
 };
+use solidcraft_math::process_spread::ProcessKind;
 
 use super::CommandSpec;
 use crate::params::bad;

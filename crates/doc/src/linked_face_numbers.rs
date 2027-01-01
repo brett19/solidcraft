@@ -11,10 +11,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use solidcraft_math::prelude::*;
-use solidcraft_values::Vec3;
 use serde::{Deserialize, Serialize};
 use solidcraft_kernel::{Body, FaceSurface};
+use solidcraft_math::prelude::*;
+use solidcraft_values::Vec3;
 
 /// How far (mm) a face of the new version may lie from one of the old and still be the same: more
 /// than the digits a STEP file leaves off its numbers, less than any change someone makes.
