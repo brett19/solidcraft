@@ -427,6 +427,7 @@ fn other_bars_with_open_ends_are_shelled_right_or_refused() {
     let sizes = [(13.0, 80.0), (13.0, 80.0)];
     let (b, open) = (bars(17.0, sizes, UPRIGHT), flats(17.0, sizes, UPRIGHT));
     right_or_refused("a wall of 1", &b, &open, 1.0, 8880.1352);
+    assert!(shell(&b, &open, 13.5).is_err(), "a wall of 13.5 in bars of radius 13 leaves no room");
     let middle = Plane { origin: Vec3::ZERO, x: v(0.8, 0.6, 0.0), y: v(0.0, 0.0, 1.0) };
     let side = b.face_at_point(v(-13.0, 0.0, 40.0)).unwrap().unwrap();
     let halves = split_faces(&b, &[side], &SplitTool::Plane(middle)).unwrap();
