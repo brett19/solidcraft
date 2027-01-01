@@ -2403,11 +2403,11 @@ Each entry says:
   - Where the check finds nothing wrong but can't decide everything, the feature says so once, with its bodies: "The kernel couldn't check everything on Body1, so a fault there may go unnoticed". It never says that the body is wrong. This holds for every feature, also for those whose steps ask for the check, whose check runs beside the features after it. Before, it went to the log only. A vertex that is not manifold alone stays without a word (decision 12).
   - Left out: Move, Align, Pattern, Mirror, Remove, Capture Position and bodies moved between components, which make no new shape, and imports, which have their own check.
   - With validation off nothing is checked, as before.
-  - The check does not find every such surface: on 26 of 72 folding networks tried at scx even the full check finds nothing. No warning is no proof. The cure is in the surface step itself: scx is to refuse a sheet that turns back on itself. The check here stays for what other steps leave.
+  - The check does not find every such surface: on 26 of 72 folding networks tried at scx even the full check finds nothing. No warning is no proof. The cure is in the surface step itself: scx 0.11.0 refuses a sheet that turns back on itself (scx #4574), and the feature says "the surface through these curves would fold back on itself between them". The check here stays for what other steps leave.
 - **Cost and count (scx 79b6702bc8):** 1,910 more checks take 9.1 s of 1,210 s over those parts and designs (0.75 %), at most 1.5 s in a part of 20.7 s. 34 designs and no part get "couldn't check everything"; nine items get a fault.
 - **Solidcore:** 0.79.0 builds the same surface as scx 0.11.0 for the network tried (area 461.508 mm²), running through itself too, and says nothing.
 - **Decided:** the port coordinator, 2027-01-01.
-- **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`, `a_crease_the_input_does_not_have_is_said`, `a_corner_the_sections_have_is_no_fault_of_the_loft`; doc `what_a_later_check_could_not_decide_is_said_on_its_feature`; kernel `scx::bends`; the short check's `sheet_uneven_network_across_...` parts.
+- **Tests:** engine `a_boundary_surface_that_would_run_through_itself_is_refused`, `a_crease_the_input_does_not_have_is_said`, `a_corner_the_sections_have_is_no_fault_of_the_loft`; doc `what_a_later_check_could_not_decide_is_said_on_its_feature`; kernel `scx::bends`; the short check's `sheet_uneven_network_across_...` parts.
 - **Status:** the faults were built and counted on 79b6702bc8; the corners of the input and the undecided checks are not built or run yet.
 
 ### 313. A round or chamfer beside a post that widens upwards ends on the post, or is refused in plain words

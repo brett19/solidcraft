@@ -771,11 +771,11 @@ fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
 
 /// scx #4531: a network through four very uneven curves (two splines and two arcs about the z
 /// axis, at z = 0, 2, 15 and 16) and one curve across each pair of their ends, which stay more
-/// than 11 mm apart. scx 0.11.0 builds a surface that runs through itself. Whatever the kernel
-/// builds, the feature says so exactly where the full check finds the fold (behaviour decision
-/// 311); a flat wall between two lines has no warning.
+/// than 11 mm apart. The surface through them runs through itself: scx refuses it from 0.11.0 on,
+/// and the feature says so in plain words. A flat wall between two lines is built without a
+/// warning, and the full check finds nothing on it.
 #[test]
-fn a_boundary_surface_that_runs_through_itself_says_so() {
+fn a_boundary_surface_that_would_run_through_itself_is_refused() {
     let mut s = Session::default();
     let mut drawn = |name: &str, plane: Value, command: &str, params: Value| {
         run(&mut s, "sketch.create", json!({"plane": plane, "name": name}));
@@ -817,17 +817,15 @@ fn a_boundary_surface_that_runs_through_itself_says_so() {
     let wall: Vec<Value> =
         [0.0, 10.0].into_iter().map(|z| drawn(&format!("L{z}"), level(z), "sketch.line", json!({"points": [[0, 0], [10, 0]]}))).collect();
 
-    for (params, network) in [(json!({"u": along, "v": across}), true), (json!({"u": wall}), false)] {
-        let made = run(&mut s, "surface.boundary", params);
-        let name = first(&made["created_bodies"]);
-        let state = s.model.state();
-        let body = state.body(&name).unwrap_or_else(|| panic!("{made}"));
-        let found = crate::kernel::full_check_findings(&body.body).unwrap().unwrap_or_default();
-        let folds = found.contains("FaceFolds");
-        let warned = made["warning"].as_str().is_some_and(|w| w.contains("runs through itself"));
-        assert_eq!(warned, folds, "{made}; the full check: {found}");
-        assert!(network || (found.is_empty() && made["warning"].is_null()), "the wall: {made}; {found}");
-    }
+    let refused = s.execute("surface.boundary", &json!({"u": along, "v": across})).unwrap_err().to_string();
+    assert!(refused.contains("would fold back on itself"), "{refused}");
+
+    let made = run(&mut s, "surface.boundary", json!({"u": wall}));
+    let name = first(&made["created_bodies"]);
+    let state = s.model.state();
+    let body = state.body(&name).unwrap_or_else(|| panic!("{made}"));
+    let found = crate::kernel::full_check_findings(&body.body).unwrap().unwrap_or_default();
+    assert!(found.is_empty() && made["warning"].is_null(), "the wall: {made}; {found}");
 }
 
 /// The G1 surface of [`a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets`] at its full
