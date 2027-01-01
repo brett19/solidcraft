@@ -288,16 +288,17 @@ mod tests {
         assert!(!follows(&bent, [0.0, 7.0], Vec3::new(3.0, 4.0, 0.0), Some(Vec3::Z)), "it leaves the line over the corner");
     }
 
-    /// A cubic that turns within a few thousandths of a millimetre on a way of 20 mm is found bent too
-    /// tightly, at its turn; an even one is not.
+    /// A cubic that turns round almost on the spot, half way, is found bent too tightly, at its turn; an
+    /// even one is not.
     #[test]
     fn a_curve_s_own_tight_bend_is_read() {
         let cubic = |poles: [[f64; 3]; 4]| {
             let p = poles.map(|q| Vec3::new(q[0], q[1], q[2]));
-            crate::datum::record_curves(&[crate::PathSeg::Bezier { p }]).unwrap().remove(0)
+            let span = crate::point_path::SpaceBezier::cubic(p).unwrap();
+            crate::datum::record_curves(&[crate::PathSeg::Bezier(span)]).unwrap().remove(0)
         };
-        // Its handles cross so nearly that the speed almost vanishes half way.
-        let tight = InputCorners::of_curves(&[cubic([[0.0, 0.0, 0.0], [10.0, 10.001, 0.0], [0.0, 10.001, 0.0], [10.0, 0.0, 0.0]])]);
+        // x' is 0.0015 half way, where y' is zero and y'' is -60: a radius of 0.0015^2 / 60, 4e-8 mm.
+        let tight = InputCorners::of_curves(&[cubic([[0.0, 0.0, 0.0], [9.999, 10.0, 0.0], [0.001, 10.0, 0.0], [10.0, 0.0, 0.0]])]);
         let even = InputCorners::of_curves(&[cubic([[0.0, 0.0, 0.0], [3.0, 5.0, 0.0], [7.0, 5.0, 0.0], [10.0, 0.0, 0.0]])]);
         assert!(even.tight.is_empty() && even.ends.len() == 2, "{even:?}");
         assert!(tight.tight.iter().any(|p| (p.x - 5.0).abs() < 0.01), "{tight:?}");

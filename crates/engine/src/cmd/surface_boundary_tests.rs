@@ -820,7 +820,7 @@ fn a_boundary_surface_that_runs_through_itself_says_so() {
     for (params, network) in [(json!({"u": along, "v": across}), true), (json!({"u": wall}), false)] {
         let made = run(&mut s, "surface.boundary", params);
         let name = first(&made["created_bodies"]);
-        let state = s.model.final_state().unwrap();
+        let state = s.model.state();
         let body = state.body(&name).unwrap_or_else(|| panic!("{made}"));
         let found = crate::kernel::full_check_findings(&body.body).unwrap().unwrap_or_default();
         let folds = found.contains("FaceFolds");
