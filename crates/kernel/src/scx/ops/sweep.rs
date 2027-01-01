@@ -698,7 +698,8 @@ pub(crate) fn loft(
             let made = if rails.is_empty() {
                 // The sections carry no joins here: each matched piece skinned at its own
                 // parameter, as solidcore's plain skin (`smlib_sweeps::loft`) builds it.
-                scx_make::loft::loft_piecewise(&made_sections, cx).map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
+                scx_make::loft::loft_piecewise(&made_sections, crate::loft_shape::rules_by(crate::LoftAngleRule::AlongEnd), cx)
+                    .map_err(|e| loft_refused("scx_make::loft::loft_piecewise", e, sections.len()))?
             } else {
                 // Free ends: no angle for the rule to hold.
                 let how = crate::loft_shape::loft_by(crate::LoftAngleRule::AlongEnd);

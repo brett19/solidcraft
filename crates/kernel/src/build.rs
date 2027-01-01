@@ -1419,7 +1419,7 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
             // Every segment a curve of its own (no joins, so no shape control either): each
             // matched piece skinned at its own parameter, as solidcore's plain skin
             // (`smlib_sweeps::loft`) builds it.
-            scx_make::loft::loft_piecewise(&given, cx)
+            scx_make::loft::loft_piecewise(&given, loft_shape::rules_by(shape.angle_rule), cx)
         } else if rails.is_empty() {
             scx_make::loft::loft(&given, &how, cx)
         } else {
@@ -1602,7 +1602,8 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
         }
     }
     let degree = (sections.len() - 1).min(3);
-    let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops(&loops, degree, cx)).map_err(|e| loft_error(e, sections.len()))?;
+    let made = crate::scx::with_cx(|cx| scx_make::loft::loft_capped_loops(&loops, degree, loft_shape::rules_by(shape.angle_rule), cx))
+        .map_err(|e| loft_error(e, sections.len()))?;
     crate::validation::loft_warnings(&made.warnings());
     // Each wall from the profile segments of the matched segments it covers.
     let mut roles: crate::surfaces::Roles = std::collections::HashMap::new();

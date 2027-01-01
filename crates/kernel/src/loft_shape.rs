@@ -168,7 +168,16 @@ impl LoftAngleRule {
 /// starts here: scx's own `new` holds them along the end without asking, so a call that forgot a
 /// saved loft's rule would change its shape in silence (the test `every_loft_names_its_angle_rule`).
 pub(crate) fn loft_by(rule: LoftAngleRule) -> scx_make::loft::Loft {
-    scx_make::loft::Loft::new().with_leave_rule(rule.ops())
+    scx_make::loft::Loft::new(rules_by(rule)).with_leave_rule(rule.ops())
+}
+
+/// scx's rules for a loft whose end angles are held by `rule`. A loft saved before that rule keeps
+/// its walls too; every other one is made as a new loft is.
+pub(crate) fn rules_by(rule: LoftAngleRule) -> scx_make::loft::LoftRules {
+    match rule {
+        LoftAngleRule::AlongEnd => scx_make::loft::LoftRules::for_new_loft(),
+        LoftAngleRule::ControlPoints => scx_make::loft::LoftRules::as_saved(),
+    }
 }
 
 /// A surface loft through curve sections (`scx_make::loft::loft_sheet`) whose end angles are held
