@@ -44708,7 +44708,7 @@ fn merged_pieces_resolved(doc: &Document, st: &ModelState, f: &Feature) -> Optio
 }
 
 /// Refuses a body with nothing in it ([`Body::holds_nothing`]): no feature ends without a body and
-/// without a message (behaviour decision 317). Asked at the two places every feature passes,
+/// without a message (behaviour decision 320). Asked at the two places every feature passes,
 /// whatever it makes and with the checks on or off: of the tools it joins, cuts or intersects with
 /// ([`apply_traced`]), where an empty one would leave the bodies as they were without a word, and of
 /// the bodies it leaves, at its end ([`eval_feature`]).

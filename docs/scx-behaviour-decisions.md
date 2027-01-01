@@ -2445,7 +2445,7 @@ Each entry says:
 - **Not covered:** Surface Sweep and Pipe start a closed path as before. A profile that lies past the middle of a bend is refused, wherever the path starts (scx #4829).
 - **Tests:** kernel `closed_path::tests`; engine `a_sweep_round_a_closed_path_is_one_body_from_any_corner_and_either_way_round` (24 cases, volumes by hand), `a_sweep_saved_before_keeps_where_it_starts`, `a_sweep_saved_before_without_a_body_takes_the_new_start`, `a_sweep_along_a_u_starts_at_the_leg_the_profile_is_on`.
 
-### 317. No feature ends with an empty body and no message
+### 320. No feature ends with an empty body and no message
 - **Before:** a body with no faces passed the checks, since there was nothing in it to find fault with. As a new body it was listed and could not be seen; as the tool of a join or a cut it left the bodies as they were.
 - **Now:** the feature is refused: "the kernel gave a body with nothing in it, which is a fault of the kernel". `something_made` (`crates/doc/src/eval.rs`) asks it, with the checks on or off, at the two places every feature passes: of its tools before they are joined, cut or intersected (`apply_traced_with`), and of the bodies it leaves (the end of `eval_feature`). A body that was empty before the feature is not held against it.
 - **Tests:** doc `a_body_with_nothing_in_it_is_refused_whatever_takes_it`.

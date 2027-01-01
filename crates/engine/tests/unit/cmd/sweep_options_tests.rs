@@ -411,6 +411,42 @@ fn a_sweep_round_a_closed_path_is_one_body_from_any_corner_and_either_way_round(
     }
 }
 
+/// Behaviour decision 316, for a sweep held square to a face and leaning from it by 30 degrees: the lean is
+/// about the path's direction where it starts, at the profile and not at the corner listed first. The
+/// path of the test above lies on a plate, the profile 4 x 4 beside it. A ring d outside the path is
+/// 140 + 8d long, and the profile's middle stands 2 cos 30 + 2 sin 30 outside, so the body holds
+/// 16 (140 + 16 (cos 30 + sin 30)) mm3. scx has no sweep over faces yet: until then every corner is refused
+/// in the same words.
+#[test]
+fn a_leaning_sweep_round_a_closed_path_is_the_same_from_any_corner() {
+    let want = 16.0 * (140.0 + 8.0 * (3_f64.sqrt() + 1.0));
+    let mut said = std::collections::BTreeSet::new();
+    for first in 0..4 {
+        for back in [false, true] {
+            let case = format!("from corner {first}, back {back}");
+            let mut s = closed_rectangle(first, back, [-4.0, 0.0]);
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [-10, -10, -5], "length": 60, "width": 50, "height": 5, "operation": "new", "body_name": "Plate"}),
+            );
+            let on = json!({"faces": [[20, 15, 0]], "body": "Plate", "angle": "30 deg"});
+            match sweep_rectangle(&mut s, json!({"orientation": on})) {
+                Ok(_) => {
+                    let volume = measure(&s, "Ring").volume;
+                    assert!((volume - want).abs() < 1e-6 * want, "{case}: {volume} for {want}");
+                    said.insert("built".to_string());
+                }
+                Err(e) => {
+                    assert!(e.contains("not supported yet"), "{case}: {e}");
+                    said.insert(e);
+                }
+            }
+        }
+    }
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
 /// Behaviour decision 316: a sweep saved before keeps the start it had. Round a circle of radius 20
 /// listed from (20, 0), a profile 4 x 3 at (-20, 0) was swept from (20, 0), on its plane too. A new
 /// sweep starts at the profile: Pappus, 12 x 40 pi, and it stays on the path. A redefine keeps the
