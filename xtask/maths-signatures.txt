@@ -38,7 +38,6 @@ crates/doc/src/sheet_surface_shadow.rs:CurveEval::point signature of scx-curve/s
 crates/doc/src/sheet_surface_shadow.rs:Run::end signature of scx-profile/src/seg.rs:Seg2::end
 crates/doc/src/sheet_surface_shadow.rs:Run::start signature of scx-profile/src/seg.rs:Seg2::start
 crates/dynamics/src/system.rs:v3 signature of scx-surface/src/recognize.rs:v3
-crates/engine/src/cmd/assembly_stability.rs:hull signature of scx-planar/src/cell_grid.rs:hull
 crates/engine/src/cmd/board_import.rs:Outline::inside signature of scx-surface/src/fit_pcurve.rs:InverseSource::inside
 crates/engine/src/cmd/board_layers.rs:mix signature of scx-forms-model/src/cage/mod.rs:mix
 crates/engine/src/cmd/holes.rs:off_line signature of scx-surface/src/about_axis.rs:off_line
@@ -102,7 +101,6 @@ crates/feature-route/src/lib.rs:ArcAt::point signature of scx-surface/src/nurbs_
 crates/feature-route/src/ribbon.rs:transport signature of scx-forms-model/src/cage/mod.rs:transport; main #34088's cad-geom ribbon frame transport, until scx moves it into scx-curve: PF5787 (c17)
 crates/feature-route/src/shape.rs:Shape::points signature of scx-algo/src/point_set.rs:PointSet::points
 crates/feature-shaft-spline/src/seat.rs:finite signature of scx-algo/src/geom/align_321.rs:finite
-crates/feature-sheet-metal/src/blank.rs:convex_hull signature of scx-algo/src/point_set.rs:convex_hull
 crates/feature-sheet-metal/src/ops.rs:Rigid2::point signature of scx-num/src/motion2.rs:Rigid2::point
 crates/feature-sheet-metal/src/ops.rs:Rigid2::vector signature of scx-num/src/motion2.rs:Rigid2::vector
 crates/feature-sheet-metal/src/ops.rs:Rigid3::point signature of scx-interchange/src/decode.rs:Frame::point
@@ -155,7 +153,6 @@ crates/io/src/dxf3d.rs:finite signature of scx-algo/src/geom/align_321.rs:finite
 crates/io/src/dxf_out/file_model/geometry.rs:finite_point signature of scx-planar/src/bounds.rs:finite_point
 crates/io/src/excellon.rs:finite signature of scx-planar/src/arc_conversion.rs:finite
 crates/io/src/gerber.rs:dist signature of scx-planar/src/boolean.rs:dist
-crates/io/src/gerber_area.rs:hull signature of scx-planar/src/cell_grid.rs:hull
 crates/io/src/svg.rs:Tf::apply signature of scx-surface/src/edit.rs:UvMap::apply
 crates/kernel-api/src/modelling.rs:TrimKeep::points signature of scx-algo/src/point_set.rs:PointSet::points
 crates/kernel-probe/src/lib.rs:ProbeLine::point signature of scx-curve/src/projected.rs:ProjectedCurve::point

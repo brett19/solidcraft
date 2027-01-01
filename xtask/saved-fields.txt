@@ -2208,6 +2208,7 @@ FeatureKind.LivingHinge.target_features before
 FeatureKind.LivingHinge.targets before
 FeatureKind.Loft before
 FeatureKind.Loft.angle_along_end loft-angle-along-end
+FeatureKind.Loft.angle_by_normals loft-angle-by-normals
 FeatureKind.Loft.centerline before
 FeatureKind.Loft.connectors before
 FeatureKind.Loft.continuity before
@@ -2220,6 +2221,7 @@ FeatureKind.Loft.rail_fit before
 FeatureKind.Loft.rails before
 FeatureKind.Loft.rails_leaning before
 FeatureKind.Loft.sections before
+FeatureKind.Loft.skin_rules loft-skin-rules
 FeatureKind.Loft.target_features before
 FeatureKind.Loft.targets before
 FeatureKind.MeshConvert before
@@ -2700,6 +2702,7 @@ FeatureKind.SurfaceInset.distance before
 FeatureKind.SurfaceInset.keep before
 FeatureKind.SurfaceLoft before
 FeatureKind.SurfaceLoft.angle_along_end loft-angle-along-end
+FeatureKind.SurfaceLoft.angle_by_normals loft-angle-by-normals
 FeatureKind.SurfaceLoft.centerline before
 FeatureKind.SurfaceLoft.connectors before
 FeatureKind.SurfaceLoft.continuity before
@@ -2716,6 +2719,7 @@ FeatureKind.SurfaceLoft.rails_leaning before
 FeatureKind.SurfaceLoft.sampled_ends before
 FeatureKind.SurfaceLoft.sampled_sections before
 FeatureKind.SurfaceLoft.sections before
+FeatureKind.SurfaceLoft.skin_rules loft-skin-rules
 FeatureKind.SurfaceLoft.stays_surface before
 FeatureKind.SurfaceLoft.steady_halves before
 FeatureKind.SurfaceMatch before
@@ -3784,6 +3788,11 @@ LoftSection.point before
 LoftSection.profiles before
 LoftSection.sketch before
 LoftSection.tip before
+LoftSkinRules.cubic_ends loft-skin-rules
+LoftSkinRules.curve_spacing loft-skin-rules
+LoftSkinRules.own_walls loft-skin-rules
+LoftSkinRules.weighted_spacing loft-skin-rules
+LoftSkinRules.whole_curves loft-skin-rules
 LoftTip.Pointed before
 LoftTip.Tangent before
 Look.color before
