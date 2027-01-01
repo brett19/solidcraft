@@ -13,6 +13,7 @@ use crate::KernelError;
 
 pub mod affine;
 pub mod axes;
+mod axial_turn;
 pub mod curves;
 pub mod developables;
 pub mod dxf;
@@ -74,6 +75,7 @@ impl From<KernelError> for BackendError {
             KernelError::Failed(m) => BackendError::Failed(m),
             KernelError::Refused(m) => BackendError::Refused(m),
             KernelError::Unsupported(m) => BackendError::Unsupported(m),
+            KernelError::TooMuchWork(m) => BackendError::TooMuchWork(m),
             e @ KernelError::HalfSpaceOutOfRange => BackendError::Invalid(e.to_string()),
             // The interface's `Cancelled` names an operation, not these words: a stop crossing
             // back keeps its words as a failure (main's).
@@ -109,6 +111,7 @@ impl From<BackendError> for KernelError {
             // Each its own kind, so its words carry one prefix (decision 38).
             BackendError::Refused(m) => KernelError::Refused(m),
             BackendError::Unsupported(m) => KernelError::Unsupported(m),
+            BackendError::TooMuchWork(m) => KernelError::TooMuchWork(m),
             BackendError::ContactUndecided(m) => KernelError::ContactUndecided(m),
             e @ BackendError::Cancelled(_) => KernelError::Failed(e.to_string()),
             BackendError::NoRoom { why: m, .. }
@@ -150,6 +153,7 @@ mod tests {
             KernelError::Internal("caught a panic".into()),
             KernelError::Refused("the edge is a knife edge".into()),
             KernelError::Unsupported("swept corners".into()),
+            KernelError::TooMuchWork("the fillet".into()),
         ] {
             assert_eq!(KernelError::from(BackendError::from(e.clone())), e);
         }

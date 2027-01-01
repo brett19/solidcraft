@@ -343,6 +343,15 @@ pub(crate) fn thin_beside(b: &Body, made: &Body, open: &[usize], out: f64, inn: 
     Ok(bare(b, made, &points, &joints, (out, inn))?.map(|(_, p)| p))
 }
 
+/// Whether a closed face joins one of the faces `open` smoothly: only then can its wall run out thin
+/// toward the opening ([`thin_beside`]).
+///
+/// # Errors
+/// The kernel's, asked about a face.
+pub(crate) fn joins_smoothly(b: &Body, open: &[usize]) -> crate::Result<bool> {
+    Ok(!b.is_mesh() && !open.is_empty() && !joints(b, open, true)?.is_empty())
+}
+
 /// Where the wall of a face that joins one of the faces `open` smoothly runs on over that opening in
 /// `made`, `b` shelled with walls `out` outward: a place with material just outside the opened face, beside the
 /// joint. `None` if there is none.
@@ -372,6 +381,22 @@ pub(crate) fn runs_over(b: &Body, made: &Body, open: &[usize], out: f64) -> crat
     let there = made.classify_points(&over)?;
     let over = over.into_iter().zip(ours.into_iter().zip(there));
     Ok(over.filter(|(_, both)| *both == (PointClass::Outside, PointClass::Inside)).map(|(p, _)| p).next())
+}
+
+/// Whether `made`, `b` shelled with walls `out` outward and `inn` inward, is closed solids with the
+/// whole wall at every point tried of every face but those opened, `open`.
+///
+/// # Errors
+/// The kernel's, asked about a face or a point.
+pub(crate) fn whole_walls(b: &Body, made: &Body, open: &[usize], (out, inn): (f64, f64)) -> crate::Result<bool> {
+    let samples = b.area_samples(out + inn, 1500, solidcraft_kernel::AreaPart::ALL)?;
+    if samples.unsampled.iter().any(|f| !open.contains(f)) {
+        return Ok(false);
+    }
+    let joints = joints(b, open, false)?;
+    let mut points = along(b, joints.iter(), out + inn)?;
+    points.extend(samples.points.iter().filter(|s| s.area > 0.0 && !open.contains(&s.face)).map(|s| (s.face, Vec3::from(s.point))));
+    Ok(bare(b, made, &points, &joints, (out, inn))?.is_none())
 }
 
 /// What a Shell says of a wall that runs out thin at `p` ([`thin_beside`]).
@@ -420,7 +445,7 @@ pub(crate) fn stands_open(
         return Ok(false);
     }
     let joints = joints(b, open, false)?;
-    let samples = b.area_samples(out + inn, 1500)?;
+    let samples = b.area_samples(out + inn, 1500, solidcraft_kernel::api::AreaPart::ALL)?;
     if samples.unsampled.iter().any(|f| !open.contains(f)) {
         return Ok(false);
     }

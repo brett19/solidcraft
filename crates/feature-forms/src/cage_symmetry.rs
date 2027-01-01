@@ -9,6 +9,7 @@ use crate::mirror_plane::{CircularAxis, MAX_SECTORS, MirrorPlane, SymmetryMap};
 use pairing::{ON_FIXED, Pairing, Unpaired, Work, pair};
 use settling::{Unsettled, folded, group, groups, settled};
 use solidcraft_math::Vec3Geom;
+pub use solidcraft_math::cage_merge::Cage;
 use solidcraft_values::Vec3;
 
 mod pairing;
@@ -17,16 +18,6 @@ mod settling;
 /// Each item with the next, the last with the first: the edges of a face's corners.
 fn around<T>(items: &[T]) -> impl Iterator<Item = (&T, &T)> + Clone {
     items.iter().zip(items.iter().cycle().skip(1))
-}
-
-/// Controls and the faces they span. A face lists its corners in order; two faces that share an edge
-/// run along it in opposite directions.
-#[derive(Clone, Copy, Debug)]
-pub struct Cage<'a> {
-    /// The controls.
-    pub points: &'a [Vec3],
-    /// The corners of each face, as indices of `points`.
-    pub faces: &'a [Vec<usize>],
 }
 
 /// Which half of a cage a mirror keeps.

@@ -532,7 +532,7 @@ pub(crate) fn revolve(plane: &Plane, pieces: &[Piece], origin: Vec3, axis: Vec3,
 }
 
 fn plain_options(orientation: crate::SweepOrientation) -> SweepOptions {
-    SweepOptions { orientation, twist: 0.0, scale: 1.0, rails: Vec::new(), rail_fit: crate::RailFit::Scale }
+    SweepOptions { orientation, ..SweepOptions::default() }
 }
 
 /// The profile `pieces` on `plane` swept along `path`, turning with it, or only moving along it
@@ -545,17 +545,18 @@ pub(crate) fn sweep(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], tr
 /// The profile `region` on `plane` swept along `path` by the sweep options `ctl` (orientation,
 /// twist, end scale, guide rails).
 pub(crate) fn sweep_controlled(plane: &Plane, region: &NumberedRegion, path: &[crate::PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
-    swept(plane, &pieces(region.loops()), path, &crate::sweep_api::options(ctl))
+    swept(plane, &pieces(region.loops()), path, ctl)
 }
 
 /// The profile `pieces` on `plane` swept along `path` by the sweep options `ctl`.
 pub(crate) fn sweep_pieces_controlled(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
-    swept(plane, pieces, path, &crate::sweep_api::options(ctl))
+    swept(plane, pieces, path, ctl)
 }
 
 fn swept(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], options: &SweepOptions) -> Result<Body> {
     let region = region_of(pieces)?;
-    let made = xsweeps::sweep(plane, &region, &joins_of(pieces)?, &crate::sweep_api::spans(path), options)?;
+    let (plane, options) = crate::sweep_api::leaned(plane, path, options)?;
+    let made = xsweeps::sweep(&plane, &region, &joins_of(pieces)?, &crate::sweep_api::spans(path), &options)?;
     renamed("a sweep", made, Some(&numbers_of(pieces)), false)
 }
 

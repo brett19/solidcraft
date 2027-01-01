@@ -62,6 +62,16 @@ pub fn farthest_apart(was: &Rigid3, is: &Rigid3, lo: Vec3, hi: Vec3) -> f64 {
 mod tests {
     use super::*;
 
+    /// (3, 0) + (0, 4) = (3, 4), 5 long: (0.6, 0.8).
+    // Test change: main's gives the two in a plane, and no number where they cancel out; ours in
+    // space, and nothing there.
+    #[test]
+    fn two_ways_together_are_their_sum_s_way() {
+        let way = halfway(Vec3::new(3.0, 0.0, 0.0), Vec3::new(0.0, 4.0, 0.0)).unwrap();
+        assert!(way.dist(Vec3::new(0.6, 0.8, 0.0)) < 1e-12);
+        assert!(halfway(Vec3::X, -Vec3::X).is_none());
+    }
+
     #[test]
     fn an_edge_runs_along_an_axis_either_way() {
         let along = |end: Vec3| runs_along(Vec3::ZERO, end, Vec3::Z, 1e-6);

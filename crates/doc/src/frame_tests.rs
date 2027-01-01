@@ -364,7 +364,7 @@ fn anchors_of_an_off_centre_region() {
 /// `s = sinh φ`, under `x = 20 + 20 v / s`, `y = k (c - u)`, `k = 18 c / s²` (the hyperbola's ends
 /// `(c, ∓s)` go to the chord's, and `(1/c, 0)`, where its tangents meet, to the control point). The
 /// segment has area `sc - φ`, `∫u = 2s³/3`, `∫u² = (2sc³ - (sc(2s² + 5) + 3φ)/4)/3` and
-/// `∫v² = 2cs³/3 - (sc(2s² + 1) - φ)/4` (`cad_geom::conic_segment`'s tests derive them), so the region
+/// `∫v² = 2cs³/3 - (sc(2s² + 1) - φ)/4` (`solidcraft_math::conic_segment`'s tests derive them), so the region
 /// has area `(20k/s)(sc - φ)`, centroid y `k (c - ū)`, `Ixx = (20/s) k³ (∫u² - A ū²)` and
 /// `Iyy = (20/s)³ k ∫v²`.
 fn heavy_conic_segment(w: f64) -> (f64, f64, f64, f64) {

@@ -180,6 +180,15 @@ impl Rigid3 {
         (origin.is_finite() && unit(x) && unit(y) && x.dot(y).abs() <= FRAME_TOL).then(|| Rigid3 { x, y, z: x.cross(y), shift: origin })
     }
 
+    /// The motion a matrix is, given by its columns (the images of the axes, then the shift). `None`
+    /// where it is none: `x` and `y` as for [`Rigid3::frame`], and `z` within `tol` of `x × y`, which
+    /// a mirror's is not.
+    #[must_use]
+    pub fn from_columns(m: &[[f64; 4]; 4], tol: f64) -> Option<Rigid3> {
+        let [x, y, z, shift] = m.map(|[x, y, z, _]| Vec3::new(x, y, z));
+        Rigid3::frame(shift, x, y).filter(|f| f.z.dist(z) <= tol)
+    }
+
     /// How far, at most, this motion puts a point within `reach` of the origin from where `other`
     /// puts it.
     #[must_use]

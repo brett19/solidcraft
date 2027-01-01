@@ -32,6 +32,7 @@ mod linalg;
 pub mod loads;
 pub mod math;
 mod model;
+pub mod motor;
 mod system;
 
 use serde::{Deserialize, Serialize};
@@ -231,5 +232,7 @@ pub struct Trajectory {
 mod endstop_tests;
 #[cfg(test)]
 mod loads_tests;
+#[cfg(test)]
+mod motor_tests;
 #[cfg(test)]
 mod tests;

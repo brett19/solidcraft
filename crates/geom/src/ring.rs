@@ -43,6 +43,39 @@ impl RingEdge<'_> {
     pub fn domain(&self) -> [f64; 2] {
         [self.knots.get(self.degree).copied().unwrap_or(0.0), self.knots.get(self.points.len()).copied().unwrap_or(0.0)]
     }
+
+    /// The edge at its parameter `t` against a surface there with the unit normal `normal` and the
+    /// forms `jet` in the directions `normal × leave` and `leave`: how far its tangent leaves the
+    /// tangent plane, and how far its normal curvature is from the surface's along the tangent's part
+    /// in that plane (Meusnier). `None` where the edge has no tangent or is square to the plane.
+    #[must_use]
+    pub fn curvature_beside(&self, t: f64, jet: &crate::linkage::Jet, normal: Vec3, leave: Vec3) -> Option<CurvatureBeside> {
+        let space = Space::new(self.degree, self.knots.to_vec()).ok()?;
+        let points: Vec<HPoint> = self.points.iter().map(|&[x, y, z, w]| HPoint { x, y, z, w }).collect();
+        let [p, d1, d2] = [space.eval(&points, t, 0).ok()?, space.eval(&points, t, 1).ok()?, space.eval(&points, t, 2).ok()?];
+        let at = p.project()?;
+        let along = (d1.xyz() - at * d1.w) * (1.0 / p.w);
+        let bend = (d2.xyz() - along * (2.0 * d1.w) - at * d2.w) * (1.0 / p.w);
+        let speed = along.len();
+        let tangent = along.normalized()?;
+        let out_of_plane = normal.dot(tangent);
+        let way = (tangent - normal * out_of_plane).normalized()?;
+        let (x, y) = (normal.cross(leave).dot(way), leave.dot(way));
+        let [xx, xy, yy, ..] = *jet.forms.first()?;
+        let surface = xx * x * x + xy * x * y + yy * y * y;
+        let edge = normal.dot(bend) / (speed * speed);
+        let excess = (edge - surface).abs();
+        excess.is_finite().then_some(CurvatureBeside { out_of_plane: out_of_plane.abs(), excess })
+    }
+}
+
+/// How an edge curves against a surface beside its end ([`RingEdge::curvature_beside`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvatureBeside {
+    /// The sine of the angle between the edge's tangent and the surface's tangent plane.
+    pub out_of_plane: f64,
+    /// By how much the edge's normal curvature differs from the surface's along it (1/mm).
+    pub excess: f64,
 }
 
 /// A stretch of a loop edge on one side of the ring: edge `edge` over its parameters `range`

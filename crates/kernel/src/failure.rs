@@ -174,6 +174,12 @@ pub(crate) fn remember(error: crate::KernelError, code: Option<ErrorCode>) -> cr
     error
 }
 
+/// A result refused because it is not a closed solid, told by its code's name.
+#[must_use]
+pub fn not_a_closed_solid(code: &ErrorCode) -> bool {
+    matches!(code.operation.as_str(), "NotClosed" | "NotSolid" | "not_closed" | "not_solid")
+}
+
 /// `error` kept with `code` ([`code_for`] gives it for `error`), a code read before the error was
 /// reworded and before other kernel calls failed after it: the code of the failure `error` tells
 /// of, in the application's words. With no code, no error keeps one by association (its text may

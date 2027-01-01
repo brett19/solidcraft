@@ -283,6 +283,9 @@ fn rail(points: &[solidcraft_kernel_api::Vec3]) -> Result<scx_make::Rail, Backen
     }
 }
 
+/// What scx's sweep has no frame for yet.
+pub(crate) const OVER_FACES: &str = "a sweep at a fixed angle to the faces its path lies on is not supported yet";
+
 /// How the sweep places its profile, as scx's frame.
 pub(crate) fn path_frame(options: &solidcraft_kernel_api::SweepOptions) -> Result<scx_make::PathFrame, BackendError> {
     if !options.rails.is_empty() {
@@ -300,7 +303,11 @@ pub(crate) fn path_frame(options: &solidcraft_kernel_api::SweepOptions) -> Resul
         };
         return Ok(scx_make::PathFrame::Railed { rails, fit });
     }
+    if options.lean != 0.0 {
+        return Err(not_yet("a profile turned at the start of its path"));
+    }
     let orientation = match options.orientation {
+        SweepOrientation::Stations(_) => return Err(not_yet(OVER_FACES)),
         SweepOrientation::Perpendicular => scx_make::Orientation::Perpendicular,
         SweepOrientation::Parallel => scx_make::Orientation::Parallel { least_crossing: LEAST_CROSSING },
         SweepOrientation::Direction(d) => scx_make::Orientation::Direction {

@@ -121,6 +121,32 @@ pub fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Result<(Body
     Ok((made.inherit_split_lines(&[b]).with_shell_planar_sources(b, thickness, open)?, Vec::new()))
 }
 
+/// [`shell`], with what it made otherwise than asked. scx refuses a feature it cannot offset rather
+/// than leave it solid, and has no warning for an inside round too small to keep (#37987), so both
+/// lists are empty.
+///
+/// # Errors
+/// Those of [`shell`].
+pub fn shell_noted(b: &Body, open: &[Vec3], thickness: f64) -> Result<(Body, solidcraft_kernel_api::ShellNotes)> {
+    shell_with_walls(b, open, thickness).map(|(made, walls)| (made, solidcraft_kernel_api::ShellNotes { walls, sharp_inside: Vec::new() }))
+}
+
+/// `b` hollowed with walls of `thickness` grown out of its faces, open at the faces under `open`.
+/// Its history is over `b` twice: the walls' outside and what is left of the opened faces come from
+/// the first, the walls' inside from the second. Always `Some` of a shell with no wall thicker than
+/// asked, as scx refuses a feature it cannot grow.
+///
+/// # Errors
+/// scx's refusal (walls that cannot be offset that far).
+pub fn shell_outward(b: &Body, open: &[Vec3], thickness: f64) -> Result<Option<(Body, Vec<solidcraft_kernel_api::ThickWall>)>> {
+    let _span = solidcraft_profile::span("kernel", "shell_outward");
+    if thickness.is_finite() && thickness > 1e6 {
+        return Err(KernelError::Invalid("shell: the thickness must be at most 1000000 mm".into()));
+    }
+    let made = crate::offset_backend::shell_outward(b, open, thickness)?;
+    Ok(Some((made.inherit_split_lines(&[b]), Vec::new())))
+}
+
 /// Grow the closed solid `b` by `distance` along its faces' outward normals (negative: shrink it),
 /// scx's offset of the whole body: the convex edges are extended until the moved faces meet, or
 /// with `round` rounded with `distance` as the radius, so every point of the result's surface is

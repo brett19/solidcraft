@@ -7,8 +7,8 @@
 //!
 //! The first two are scx's ports of the same solidcore reads ([`scx_bodyq::face_boundary_ends`],
 //! [`scx_bodyq::cylinder_generator_meets_faces`]), exact on an edge of any curve. A planar face's
-//! loops are read from scx's edge curves, lines and circles exactly; a loop with any other curve
-//! is refused, as main's router does.
+//! loops are read from scx's edge curves: lines and circles here, any other curve by scx's own area
+//! of it ([`scx_curve::Curve::area_part`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,8 +27,8 @@ enum Piece {
     /// An arc of the circle `centre + radius (cos t x + sin t y)` from `from` to `to` (either
     /// way round).
     Arc { centre: Vec3, x: Vec3, y: Vec3, radius: f64, from: f64, to: f64 },
-    /// Any other curve (an ellipse, a spline): a planar face's loop reads only lines and arcs.
-    Other,
+    /// Any other curve (an ellipse, a spline), from parameter `from` to `to` (either way round).
+    Other { curve: scx_curve::Curve, from: f64, to: f64 },
 }
 
 fn v3(p: scx_num::vector3d::Point3) -> Vec3 {
@@ -52,7 +52,7 @@ impl Body {
                 let (from, to) = if forward { (t0, t1) } else { (t1, t0) };
                 let point =
                     |t: f64| crate::route::curves::curve_point(&curve, t).ok_or_else(|| KernelError::Invalid(format!("edge {e} does not evaluate")));
-                pieces.push(match &curve {
+                pieces.push(match curve {
                     scx_curve::Curve::Line(_) => Piece::Line(point(from)?, point(to)?),
                     scx_curve::Curve::Circle(c) => {
                         let f = c.frame();
@@ -65,7 +65,7 @@ impl Body {
                             to,
                         }
                     }
-                    _ => Piece::Other,
+                    _ => Piece::Other { curve, from, to },
                 });
             }
             out.push(pieces);
@@ -130,11 +130,11 @@ impl Body {
 
     /// The loops of planar face `face` (on `plane`): each loop's area (mm²) and whether it bounds
     /// an opening, a point just inside it and `eps` above the face being outside the body. The
-    /// largest loop first. Lines and arcs of circles are read exactly; a rim of any other curve is
-    /// refused ([`crate::LipRefusal::RimCurve`]), as main's router does.
+    /// largest loop first. An ellipse's or a spline's piece counts what it encloses with the plane's
+    /// origin ([`scx_curve::Curve::area_part`]), so a rim of any curves is read (main's #11436).
     ///
     /// # Errors
-    /// A face the body does not have, a rim curve that is not a line or an arc, or a point the
+    /// A face the body does not have, a rim curve whose area scx does not bound, or a point the
     /// kernel cannot classify.
     pub fn planar_boundary_openings(&self, face: usize, plane: &Plane, eps: f64) -> Result<Vec<(f64, bool)>> {
         let n = plane.x.cross(plane.y).normalized().ok_or_else(|| KernelError::Invalid("rim plane".into()))?;
@@ -164,7 +164,17 @@ impl Body {
                         twice += cross(at(from), at(to)) + radius * radius * (sweep - det::sin(sweep)) * x.cross(y).dot(n);
                         mids.push((at(t), (y * det::cos(t) - x * det::sin(t)) * sweep));
                     }
-                    Piece::Other => return Err(crate::LipRefusal::RimCurve("a curve that is not a line or an arc").into()),
+                    Piece::Other { curve, from, to } => {
+                        let unread = |what: &str| KernelError::Failed(format!("rim edge: {what}"));
+                        let over = scx_num::extent1d::Extent1d::new(from.min(to), from.max(to)).ok_or_else(|| unread("its ends are not finite"))?;
+                        let about = scx_num::vector3d::Point3::new(plane.origin.x, plane.origin.y, plane.origin.z);
+                        let part = curve.area_part(about, over).ok_or_else(|| unread("the area inside it could not be worked out"))?;
+                        // Run the other way, a curve encloses the same the other way round.
+                        let way = if from <= to { 1.0 } else { -1.0 };
+                        twice += xv(part.twice_area).dot(n) * way;
+                        let (mid, along) = crate::bridge::curve_derivs(&curve, (from + to) * 0.5).ok_or_else(|| unread("it does not evaluate"))?;
+                        mids.push((mid, along * way));
+                    }
                 }
             }
             let sign: f64 = if twice < 0.0 { -1.0 } else { 1.0 };
@@ -186,20 +196,66 @@ impl Body {
     /// Whether blends made in one call on `before`, giving this body, kept to their copies
     /// (#6478): every group of faces they added or changed lies near the picks of exactly one
     /// copy (`copies`, each copy's pick points), judged from both bodies' face boxes within the
-    /// larger tolerance. `false` when either body gives no face boxes.
+    /// larger tolerance. Where the loose boxes of [`Body::face_boxes`] do not show the copies apart and
+    /// the blend's size is given (`reach`), this body's faces that meet by them are judged again by
+    /// their tight boxes, each widened by `reach`: the faces must stay well clear of each other, not
+    /// merely miss. Without `reach` the loose boxes decide. `false` when either body gives no face boxes.
     #[must_use]
-    pub fn blends_kept_apart_from(&self, before: &Body, copies: &[Vec<Vec3>]) -> bool {
+    pub fn blends_kept_apart_from(&self, before: &Body, copies: &[Vec<Vec3>], reach: Option<f64>) -> bool {
         let (Some(old), Some(new)) = (before.face_boxes(), self.face_boxes()) else { return false };
-        blends_kept_apart(&old, &new, copies, self.tolerance().max(before.tolerance()))
+        blends_kept_apart(&old, &new, copies, self.tolerance().max(before.tolerance()), |f| {
+            let (reach, id) = (reach?, self.face_id(f).ok()?);
+            let found = crate::scx::with_cx(|cx| scx_bodyq::tight_boxes(self.scx().ok()?, scx_brep::Entity::Face(id), cx).ok())?;
+            let (lo, hi) = (found.outer.min(), found.outer.max());
+            Some(Aabb3 { min: v3(lo), max: v3(hi) }.inflated(reach))
+        })
     }
 }
 
-/// Whether the faces blends changed (boxes of `new` with no match in `old` within `tol`), grouped
-/// where their widened boxes meet, each lie near the picks of exactly one copy. `true` also when
-/// nothing changed (main's `blend_groups::blends_kept_apart`).
-fn blends_kept_apart(old: &[Aabb3], new: &[Aabb3], copies: &[Vec<Vec3>], tol: f64) -> bool {
-    let changed = changed_boxes(old, new, tol);
-    let groups = groups_of_meeting(&changed);
+/// Whether the faces a set of blends added or changed fall in groups that each lie near the picks
+/// of exactly one copy.
+///
+/// `old` and `new` are the boxes of every face of the body before and after the blends, and
+/// `copies` holds each copy's pick points, which lie on the edges it blends. A face of `new` whose
+/// box matches an unused box of `old` within `tol` (a box worked out again from a rebuilt body may
+/// differ in its last bits) is one the blends left alone. The others, each widened by `tol`, are
+/// grouped with every one whose widened box meets theirs. A blend changes only the faces about its
+/// edges, so two copies whose blends met would share a face, an edge or a vertex in `new`, and
+/// their faces would fall in one group: the boxes hold their faces, so groups apart hold blends
+/// apart.
+///
+/// `old` and `new` may be loose boxes: a turned circle boxed by its control points reaches up
+/// to √2 times its radius, so two blends that stay apart can have boxes that meet. Where the
+/// loose boxes do not show the copies apart, the faces are grouped once more, and two whose
+/// boxes meet are joined only if their tight boxes meet too. `tight` gives the tight box of the
+/// face at a place in `new`, or `None` where it has none (the pair then stays joined). Faces
+/// that share an edge or a vertex have tight boxes that meet, so blends that meet stay in one
+/// group. Which copies a face lies near is judged from the boxes of `new` both times.
+///
+/// `false` when a group lies within `tol` of two copies' picks, or of none (a change no copy
+/// explains); `true` otherwise, also when nothing changed. Both the matching and the grouping sort
+/// the boxes along x and sweep them, so the cost is about `n log n` for `n` faces when the boxes
+/// do not pile up along x. (main's `cad_geom::blend_groups::blends_kept_apart`)
+fn blends_kept_apart(old: &[Aabb3], new: &[Aabb3], copies: &[Vec<Vec3>], tol: f64, mut tight: impl FnMut(usize) -> Option<Aabb3>) -> bool {
+    let (places, changed): (Vec<usize>, Vec<Aabb3>) = changed_boxes(old, new, tol).into_iter().unzip();
+    let loose = groups_of_meeting(&changed, |_, _| true);
+    if one_copy_each(&changed, &loose, copies, tol) {
+        return true;
+    }
+    // Each changed face's tight box, widened as the loose one is; asked for once, when needed.
+    let mut known: BTreeMap<usize, Option<Aabb3>> = BTreeMap::new();
+    let mut tight_of = |i: usize| *known.entry(i).or_insert_with(|| places.get(i).and_then(|&f| tight(f)).map(|b| b.inflated(tol)));
+    let groups = groups_of_meeting(&changed, |i, j| match (tight_of(i), tight_of(j)) {
+        (Some(a), Some(b)) => a.meets(&b),
+        _ => true,
+    });
+    one_copy_each(&changed, &groups, copies, tol)
+}
+
+/// Whether every group of `changed` faces, `groups` naming the group of each, lies within `tol`
+/// of the picks of one copy of `copies`, and of no other's.
+fn one_copy_each(changed: &[Aabb3], groups: &[usize], copies: &[Vec<Vec3>], tol: f64) -> bool {
+    // The copy each group lies near: one at most, and at least one.
     let mut owner: BTreeMap<usize, Option<usize>> = BTreeMap::new();
     for (b, group) in changed.iter().zip(groups.iter()) {
         let near: BTreeSet<usize> =
@@ -216,9 +272,9 @@ fn blends_kept_apart(old: &[Aabb3], new: &[Aabb3], copies: &[Vec<Vec3>], tol: f6
     owner.values().all(Option::is_some)
 }
 
-/// The boxes of `new` with no match in `old` within `tol`, each widened by `tol`; each box of
-/// `old` matches one box of `new` at most.
-fn changed_boxes(old: &[Aabb3], new: &[Aabb3], tol: f64) -> Vec<Aabb3> {
+/// The boxes of `new` with no match in `old` within `tol`, each with its place in `new` and
+/// widened by `tol`. Each box of `old` matches one box of `new` at most.
+fn changed_boxes(old: &[Aabb3], new: &[Aabb3], tol: f64) -> Vec<(usize, Aabb3)> {
     let mut old: Vec<Aabb3> = old.to_vec();
     old.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
     let mut used = vec![false; old.len()];
@@ -227,7 +283,8 @@ fn changed_boxes(old: &[Aabb3], new: &[Aabb3], tol: f64) -> Vec<Aabb3> {
         ga.contains(b.min) && ga.contains(b.max) && gb.contains(a.min) && gb.contains(a.max)
     };
     let mut changed = Vec::new();
-    for b in new {
+    for (place, b) in new.iter().enumerate() {
+        // The old boxes that can match start within `grown` along x, and stop past it.
         let grown = b.inflated(tol);
         let from = old.partition_point(|o| o.min.x < grown.min.x);
         let found = old
@@ -240,14 +297,16 @@ fn changed_boxes(old: &[Aabb3], new: &[Aabb3], tol: f64) -> Vec<Aabb3> {
             .map(|(i, _)| i);
         match found.and_then(|i| used.get_mut(i)) {
             Some(u) => *u = true,
-            None => changed.push(grown),
+            None => changed.push((place, grown)),
         }
     }
     changed
 }
 
-/// For each of `boxes`, its group: boxes that meet, directly or through others, share one.
-pub(crate) fn groups_of_meeting(boxes: &[Aabb3]) -> Vec<usize> {
+/// For each box of `boxes`, the group it falls in: boxes that meet and that `joins` (asked with
+/// their places) joins, directly or through others, share one group (a union-find over a sweep
+/// along x). A group is named by one of its boxes' places.
+pub(crate) fn groups_of_meeting(boxes: &[Aabb3], mut joins: impl FnMut(usize, usize) -> bool) -> Vec<usize> {
     let mut order: Vec<usize> = (0..boxes.len()).collect();
     order.sort_by(|&a, &b| {
         let x = |i: usize| boxes.get(i).map_or(f64::INFINITY, |b| b.min.x);
@@ -263,6 +322,9 @@ pub(crate) fn groups_of_meeting(boxes: &[Aabb3]) -> Vec<usize> {
             }
             if a.meets(b) {
                 let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+                if ri == rj || !joins(i, j) {
+                    continue;
+                }
                 if let Some(slot) = parent.get_mut(ri) {
                     *slot = rj;
                 }
@@ -290,21 +352,138 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solidcraft_values::{Loop2, Region2, Seg2, Vec2};
 
     fn cube(x: f64, y: f64, z: f64, size: f64) -> Aabb3 {
         Aabb3 { min: Vec3::new(x, y, z), max: Vec3::new(x + size, y + size, z + size) }
     }
 
-    /// Two copies' rounds each about its own pick are apart; grown into each other they are not.
+    /// The loops of the top and of the bottom of a plate 10 high with the outline `segs`, each face's
+    /// plane facing out of the plate.
+    fn outlines(segs: Vec<Seg2>) -> [Vec<(f64, bool)>; 2] {
+        let outline = Region2 { outer: Loop2 { segs }, holes: Vec::new() };
+        let plate = crate::extrude(&Plane::XY, &[outline], 0.0, 10.0).unwrap().pop().unwrap();
+        [(10.0, Vec3::Y), (0.0, -Vec3::Y)].map(|(z, y)| {
+            let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::X, y };
+            let face = (0..plate.face_count())
+                .find(|&f| plate.planar_face(f).is_some_and(|p| p.x.cross(p.y).z.abs() > 0.5 && (p.origin.z - z).abs() < 1e-9))
+                .unwrap();
+            plate.planar_boundary_openings(face, &plane, 0.01).unwrap()
+        })
+    }
+
+    /// The loop of an ellipse with half axes 5 and 3, in four pieces, encloses 15π either way round
+    /// and wherever it is in the plane; a point just inside it and above the plane is outside the
+    /// plate.
+    // Test change: main asks `cad_geom::profile::boundary_area_and_probes` of the drawn pieces; here
+    // the loop is the one of a plate's top and, the other way round, of its bottom.
+    #[test]
+    fn a_boundary_of_ellipse_pieces_has_its_exact_area() {
+        let quarter = |a: [f64; 2], apex: [f64; 2], b: [f64; 2]| Seg2::Conic {
+            a: Vec2::new(40.0 + a[0], a[1] - 7.0),
+            apex: Vec2::new(40.0 + apex[0], apex[1] - 7.0),
+            b: Vec2::new(40.0 + b[0], b[1] - 7.0),
+            w: std::f64::consts::FRAC_1_SQRT_2,
+        };
+        let round = vec![
+            quarter([5.0, 0.0], [5.0, 3.0], [0.0, 3.0]),
+            quarter([0.0, 3.0], [-5.0, 3.0], [-5.0, 0.0]),
+            quarter([-5.0, 0.0], [-5.0, -3.0], [0.0, -3.0]),
+            quarter([0.0, -3.0], [5.0, -3.0], [5.0, 0.0]),
+        ];
+        for loops in outlines(round) {
+            let [(area, open)] = loops[..] else { panic!("one loop: {loops:?}") };
+            assert!((area - 15.0 * std::f64::consts::PI).abs() < 1e-11, "{area}");
+            assert!(open);
+        }
+    }
+
+    /// A conic from (0, 0) to (10, 10) with its control point at (0, 10), closed by its chord. At
+    /// weight 1 it is a parabola's segment, two thirds of the triangle of its controls (100/3).
+    /// At weight `w` it is, with `k = sqrt(w² - 1)`, `50 (w² - w acosh(w) / k) / k²`: 49.99967 at
+    /// 1000, where the arc hugs the triangle's legs.
+    // Test change: asked of a plate's faces, as the test above.
+    #[test]
+    fn a_boundary_with_a_heavy_conic_has_its_exact_area() {
+        let (a, apex, b) = (Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0), Vec2::new(10.0, 10.0));
+        for w in [1.0f64, 20.0, 1000.0] {
+            let k = w * w - 1.0;
+            let want = if k == 0.0 { 100.0 / 3.0 } else { 50.0 * (w * w - w * det::acosh(w) / k.sqrt()) / k };
+            for loops in outlines(vec![Seg2::Conic { a, apex, b, w }, Seg2::Line { a: b, b: a }]) {
+                let [(area, _)] = loops[..] else { panic!("one loop: {loops:?}") };
+                assert!((area - want).abs() < 1e-11, "{w}: {area} for {want}");
+            }
+        }
+    }
+
+    /// A tube of radii 5 and 4 cut at 45 degrees: its rim's loops are ellipses, `√2` times the
+    /// circles' areas, and the inner one is an opening.
+    #[test]
+    fn a_sloped_rim_of_a_tube_has_one_opening() {
+        let rod = |r: f64| crate::cylinder(Vec3::ZERO, Vec3::Z, r, 20.0).unwrap();
+        let tube = crate::boolean(&rod(5.0), &rod(4.0), crate::BoolOp::Cut).unwrap().unwrap();
+        let slope = Plane::from_normal(Vec3::new(0.0, 0.0, 10.0), Vec3::new(1.0, 0.0, 1.0)).unwrap();
+        let sheet = Region2 { outer: Loop2::polygon(&[(-40.0, -40.0), (40.0, -40.0), (40.0, 40.0), (-40.0, 40.0)].map(|(x, y)| Vec2::new(x, y))), holes: Vec::new() };
+        let above = crate::extrude(&slope, &[sheet], 0.0, 60.0).unwrap().pop().unwrap();
+        let cut = crate::boolean(&tube, &above, crate::BoolOp::Cut).unwrap().unwrap();
+        let rim = cut.face_within(Vec3::new(4.5, 0.0, 5.5), 1e-6).unwrap().unwrap();
+        let loops = cut.planar_boundary_openings(rim, &slope, 0.01).unwrap();
+        let [(outer, _), (inner, open)] = loops[..] else { panic!("two loops: {loops:?}") };
+        let of = |r: f64| std::f64::consts::PI * r * r * 2f64.sqrt();
+        assert!((outer - of(5.0)).abs() < 1e-6 && (inner - of(4.0)).abs() < 1e-6, "{outer} {inner}");
+        assert!(open);
+    }
+
+    /// The plate's top, unchanged, and two copies' rounds (two faces each), each about its own
+    /// pick: kept apart. The same two copies' faces meeting (the second copy's round grown into
+    /// the first's): not kept.
     #[test]
     fn blends_about_their_own_picks_are_apart_and_meeting_ones_are_not() {
-        let top = cube(0.0, 0.0, 0.0, 100.0);
+        let tol = 1e-6;
+        let top = Aabb3 { min: Vec3::new(0.0, 0.0, 10.0), max: Vec3::new(60.0, 20.0, 10.0) };
         let old = [top];
-        let apart = [top, cube(10.0, 10.0, 10.0, 2.0), cube(50.0, 50.0, 50.0, 2.0)];
-        let copies = vec![vec![Vec3::new(11.0, 11.0, 11.0)], vec![Vec3::new(51.0, 51.0, 51.0)]];
-        assert!(blends_kept_apart(&old, &apart, &copies, 1e-6));
-        let meeting = [top, cube(10.0, 10.0, 10.0, 2.0), cube(11.5, 11.5, 11.5, 40.0)];
-        assert!(!blends_kept_apart(&old, &meeting, &copies, 1e-6));
+        let copies = vec![vec![Vec3::new(11.0, 10.0, 10.0)], vec![Vec3::new(23.0, 10.0, 10.0)]];
+        let apart = [top, cube(10.0, 9.0, 9.0, 2.0), cube(10.5, 9.5, 9.0, 1.0), cube(22.0, 9.0, 9.0, 2.0)];
+        assert!(blends_kept_apart(&old, &apart, &copies, tol, |_| None));
+        let meeting = [top, cube(10.0, 9.0, 9.0, 2.0), cube(11.5, 9.0, 9.0, 11.0), cube(22.0, 9.0, 9.0, 2.0)];
+        assert!(!blends_kept_apart(&old, &meeting, &copies, tol, |_| None));
+    }
+
+    /// A face whose box moved by less than the tolerance is one the blends left alone; moved by
+    /// more, it is a change, and one near no copy's picks keeps the one-by-one path.
+    #[test]
+    fn a_box_within_the_tolerance_is_unchanged_and_an_unexplained_change_is_not_kept() {
+        let tol = 1e-6;
+        let wall = cube(100.0, 0.0, 0.0, 5.0);
+        let copies = vec![vec![Vec3::new(1.0, 1.0, 1.0)]];
+        let round = cube(0.0, 0.0, 0.0, 2.0);
+        let nudged = cube(100.0 + 0.5e-6, 0.0, 0.0, 5.0);
+        assert!(blends_kept_apart(&[wall], &[nudged, round], &copies, tol, |_| None));
+        let moved = cube(100.1, 0.0, 0.0, 5.0);
+        assert!(!blends_kept_apart(&[wall], &[moved, round], &copies, tol, |_| None));
+    }
+
+    /// No face changed (nothing to judge) is kept; a change with no copies is not.
+    #[test]
+    fn nothing_changed_is_kept() {
+        let wall = cube(0.0, 0.0, 0.0, 5.0);
+        assert!(blends_kept_apart(&[wall], &[wall], &[], 1e-6, |_| None));
+        assert!(!blends_kept_apart(&[], &[wall], &[], 1e-6, |_| None));
+    }
+
+    /// Two copies' faces whose loose boxes meet are kept apart when their tight boxes do not,
+    /// and not when the tight boxes meet too or one of the faces has none.
+    #[test]
+    fn loose_boxes_that_meet_are_judged_again_by_tight_ones() {
+        let tol = 1e-6;
+        let copies = vec![vec![Vec3::new(0.5, 0.5, 0.5)], vec![Vec3::new(5.5, 0.5, 0.5)]];
+        let loose = [cube(0.0, 0.0, 0.0, 4.0), cube(3.0, 0.0, 0.0, 4.0)];
+        let apart = [cube(0.0, 0.0, 0.0, 2.0), cube(5.0, 0.0, 0.0, 2.0)];
+        let meeting = [cube(0.0, 0.0, 0.0, 4.0), cube(3.0, 0.0, 0.0, 4.0)];
+        let judged = |tight: &[Aabb3]| blends_kept_apart(&[], &loose, &copies, tol, |f| tight.get(f).copied());
+        assert!(judged(&apart));
+        assert!(!judged(&meeting));
+        assert!(!judged(&apart[..1]));
     }
 
     /// A shaft drilled through at 30° (the drawing tests' `inclined_hole`, #33916): the hole's

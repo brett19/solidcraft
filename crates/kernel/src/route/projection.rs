@@ -25,6 +25,16 @@ use crate::Body;
 /// The work a caller starts a body's shared budget for big nets at ([`project_curve_within`]).
 pub const NET_WORK: usize = 42_301_504;
 
+/// The most control points of a spline that is no big net ([`is_big_net`]).
+const BIG_NET: usize = 4_096;
+
+/// Whether `curve` is a big net: a spline of more than 4096 controls, whose reads and the merges
+/// of what is read from it are paid from the body's budget ([`NET_WORK`]).
+#[must_use]
+pub fn is_big_net(curve: &Curve) -> bool {
+    matches!(curve, Curve::Nurbs(net) if net.points().len() > BIG_NET)
+}
+
 /// A planar spline, as projection reads and writes it.
 pub type PlanarSpline = NurbsCurve<2>;
 

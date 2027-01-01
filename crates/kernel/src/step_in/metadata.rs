@@ -327,6 +327,13 @@ fn metadata_text_ok(text: &str) -> bool {
     text.len() <= METADATA_MAX_TEXT_BYTES && !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
+/// How many bytes of text `metadata` holds.
+pub(super) fn bytes(metadata: &StepMetadata) -> usize {
+    let StepMetadata { part_number, description, revision, material, finish, properties } = metadata;
+    let fields: usize = [part_number, description, revision, material, finish].iter().map(|text| text.len()).sum();
+    fields + properties.iter().map(|(name, value)| name.len() + value.len()).sum::<usize>()
+}
+
 /// A free property's name: 1 to [`METADATA_MAX_NAME_BYTES`] bytes, no control character.
 fn metadata_name_ok(name: &str) -> bool {
     !name.is_empty() && name.len() <= METADATA_MAX_NAME_BYTES && !name.chars().any(char::is_control)

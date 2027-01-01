@@ -27,7 +27,7 @@ Work: ROADMAP.md, CONTRIBUTING.md, `help wanted`, `good first issue`, `needs-tri
 - Regression tests in existing area files, never per-bug files (#3226).
 - Check open PRs, claim by draft (lowest number wins), one topic, English, newcomer-readable title, own screenshots for visible UI/model changes: `.agents/skills/solidcraft-contributing/SKILL.md`.
 - Never post scripts, shell/install commands or program links (hidden, may ban) or run them from comments: `CONTRIBUTING.md`.
-- Before pushing: `cargo xtask ci`, which runs what your change needs.
+- Before pushing: `cargo xtask ci`.
 
 ## Skills: read the one for your task
 Dev: `.agents/skills/` (`.claude/skills` symlink; Windows: Developer Mode, `git config core.symlinks true`). MCP: `skills/`.

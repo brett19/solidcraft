@@ -64,8 +64,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("bookmarks", Class::Standalone),
     // the profiler: timed spans for every layer, the kernel's calls to commands (no workspace dependencies)
     ("profile", Class::Standalone),
-    // a saved design's picture and summary for file browsers, read without the kernel (no workspace dependencies)
-    ("design-preview", Class::Standalone),
+    // a saved design's picture and summary for file browsers, read without the kernel (format only)
+    ("design-preview", Class::Layer(0)),
     // a picture file's header and EXIF orientation, for doc and render alike (no workspace dependencies)
     ("image-orientation", Class::Standalone),
     // the reader of bodies saved before scx (solidcore's records), on scx's and external crates alone
@@ -88,6 +88,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("feature-route", Class::Layer(1)),
     ("feature-shaft-spline", Class::Layer(1)),
     ("feature-mesh-fit", Class::Layer(1)),
+    // tolerance analysis on plain numbers: no kernel, no document
+    ("feature-tolerance", Class::Layer(1)),
     ("feature-plastic", Class::Layer(1)),
     // weld symbols and their drawing, on geom's shapes; spot, seam and projection weld bodies through the kernel adapter
     ("feature-weld", Class::Layer(1)),
@@ -1406,6 +1408,26 @@ mod tests {
                 assert!(v.iter().any(|v| matches!(v, Violation::ProbeBeyondKernelApi { dep: d, .. } if d == dep)), "{dep} [{kind:?}]");
             }
         }
+    }
+
+    #[test]
+    fn cad_values_names_no_solidcore_crate() {
+        let today = std::fs::read_to_string(crate::root().join(CAD_VALUES_MANIFEST)).unwrap_or_default();
+        assert!(today.contains("[dependencies]"), "read {CAD_VALUES_MANIFEST}");
+        assert_eq!(cad_values_deps(&today), Vec::<String>::new());
+        let plain = "[dependencies]\nserde = \"1\"\n[dev-dependencies]\nserde_json = \"1\"\n";
+        assert!(cad_values_deps(plain).is_empty());
+        for bad in [
+            "[dependencies]\nsolidcore-record = { path = \"../solidcore-record\" }\n",
+            "[dev-dependencies]\nsolidcore-ops = \"0.1\"\n",
+            "[build-dependencies]\nsolidcore = \"1\"\n",
+            "[target.'cfg(unix)'.dependencies]\nsolidcore-kernel = \"1\"\n",
+            "[dependencies]\nrecord = { package = \"solidcore-record\", version = \"1\" }\n",
+        ] {
+            assert_eq!(cad_values_deps(bad).len(), 1, "{bad}");
+        }
+        // not even the open maths crates: cad-values computes nothing
+        assert_eq!(cad_values_deps("[dependencies]\nsolidcore-numerics = \"1\"\n").len(), 1);
     }
 
     #[test]

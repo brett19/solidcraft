@@ -381,6 +381,43 @@ pub enum HeldCurveKind {
     Other,
 }
 
+/// How the kernel stores one edge use's UV curve. A straight spline is still a spline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseCurveKind {
+    Line,
+    /// Counts include repeated knots and all control points.
+    Spline {
+        knots: usize,
+        controls: usize,
+        rational: bool,
+    },
+    /// A known curve of another kind. A missing curve gives no answer.
+    Other,
+}
+
+/// One edge use's UV curve, described without fetching its coefficients.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UseCurveInfo {
+    pub kind: UseCurveKind,
+    /// Start and end parameters of the edge, independent of the direction of this use. The
+    /// `parameter` of [`HeldBody::use_curve_uv`](crate::HeldBody::use_curve_uv) always lies in it.
+    pub edge_interval: [f64; 2],
+    /// The curve's own active interval, when available. It is in the same parameter as the edge's
+    /// but can differ from it by rounding, and the curve may give no point outside its own. So
+    /// clamp an edge parameter to this interval before evaluating; never rescale it.
+    pub interval: Option<[f64; 2]>,
+}
+
+/// A body as its kernel writes it to be kept in a design ([`crate::HeldBody::write_form`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelForm {
+    /// The kernel's name.
+    pub kernel: String,
+    /// The version of the kernel that wrote it.
+    pub version: String,
+    pub text: String,
+}
+
 /// A body a kernel holds in its own form, object-safe so the router can keep any kernel's body
 /// behind one handle.
 pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
@@ -389,6 +426,15 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
 
     /// The body's own form, for the kernel's adapter to find its own type again.
     fn as_any(&self) -> &dyn std::any::Any;
+
+    /// What the kernel has to say about the operation that made this body, for the user to read:
+    /// none by default. The router reads it once, when it takes the body over from that operation,
+    /// and the feature keeps it with its own warnings. The built-in kernel gives none here: what it
+    /// says goes to the notes of the thread, so nothing is said twice. A body only moved, copied or read back from a
+    /// file has none of its own.
+    fn notes(&self) -> Vec<crate::Note> {
+        Vec::new()
+    }
 
     /// The body in scx's neutral model, for another kernel to take over
     /// ([`HeldKernel::from_neutral`]): faces and edges by this body's ids
@@ -494,6 +540,38 @@ pub trait HeldBody: Send + Sync + std::fmt::Debug + 'static {
     /// of the kernel reads back as this body exactly, its faces, edges and vertices numbered as
     /// they are. `None`: not stored.
     fn store(&self) -> Option<Result<StoredBody, BackendError>> {
+        None
+    }
+
+    /// The body as a design keeps it where no step can build it again: a linked design's body, or
+    /// one after Remove History. Unlike what [`HeldBody::store`] gives, every later version of the
+    /// kernel reads it ([`HeldKernel::read_form`]) as this body, with its faces numbered as they are, or
+    /// refuses it by name with the reason: it never gives another body for it. `None`: the kernel has
+    /// no such form, and the body's record is kept.
+    fn write_form(&self) -> Option<Result<KernelForm, BackendError>> {
+        None
+    }
+
+    /// A box `[[u0, u1], [v0, v1]]` on the parameters of face `face` (its id in
+    /// [`HeldBody::topology`]) that holds the whole face, each side in ascending order. The box may
+    /// be larger than the face, or fit it tightly: a caller that needs the tight size works it out
+    /// from the face's edges. `None`: the kernel gives no such box.
+    fn face_domain(&self, _face: u64) -> Option<Result<[[f64; 2]; 2], BackendError>> {
+        None
+    }
+
+    /// The UV curve of one edge use, by face id and zero-based loop and use positions in
+    /// [`HeldBody::topology`] order. `None` if unavailable, without exporting the body.
+    fn use_curve_info(&self, _face: u64, _loop_index: usize, _use_index: usize) -> Option<UseCurveInfo> {
+        None
+    }
+
+    /// The same use as [`HeldBody::use_curve_info`], evaluated at the edge's parameter
+    /// regardless of loop direction. `None` if unavailable, without exporting the body.
+    ///
+    /// The answer is in the (u, v) the face's surface is parameterised on. It stays on this use's own branch, so the two uses
+    /// of a seam lie a period apart; it is not folded back into one period.
+    fn use_curve_uv(&self, _face: u64, _loop_index: usize, _use_index: usize, _parameter: f64) -> Option<[f64; 2]> {
         None
     }
 
@@ -1455,6 +1533,14 @@ pub trait HeldKernel: Send + Sync + std::fmt::Debug + 'static {
     /// from its model cache reads. An error (another version of the kernel wrote it, say) is a
     /// cache miss: the design replays. `None`: the kernel reads no stored bodies back.
     fn restore(&self, _stored: &StoredBody) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
+        None
+    }
+
+    /// A body this kernel, in this version or an earlier one, wrote to be kept in a design
+    /// ([`HeldBody::write_form`]), held by it again. It comes from a file, so it is checked as
+    /// anything from outside is. An error names what is wrong: the body is left out with it.
+    /// `None`: the kernel reads no such form.
+    fn read_form(&self, _form: &KernelForm) -> Option<Result<std::sync::Arc<dyn HeldBody>, BackendError>> {
         None
     }
 
