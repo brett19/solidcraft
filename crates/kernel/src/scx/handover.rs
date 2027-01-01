@@ -25,7 +25,11 @@ pub struct Received {
 /// `held` (a body another kernel holds) taken over by scx: through the neutral model, else as
 /// STEP, else refused as unsupported.
 pub fn take(held: &dyn HeldBody) -> Result<Received, BackendError> {
-    let neutral = |n: &NeutralBody| named_as_held(held, n).and_then(|()| from_neutral(n));
+    let neutral = |n: &NeutralBody| {
+        named_once(n)?;
+        named_as_held(held, n)?;
+        from_neutral(n)
+    };
     solidcraft_kernel_api::hand_over(held, |n| Some(neutral(n)), |s| Some(from_step(s))).map(|(r, _)| r)
 }
 
@@ -47,6 +51,12 @@ fn one_to_one<'m>(what: &str, named: &[(u64, String)], model: impl Iterator<Item
         return Err(BackendError::Invalid(format!("neutral model names: {what} {id} {why}")));
     }
     Ok(())
+}
+
+/// Refuses a model that doesn't name each face and edge of its own once ([`one_to_one`]).
+fn named_once(n: &NeutralBody) -> Result<(), BackendError> {
+    one_to_one("face", &n.faces, n.model.faces.iter().map(|f| f.id.as_str()))?;
+    one_to_one("edge", &n.edges, n.model.edges.iter().map(|e| e.id.as_str()))
 }
 
 /// Refuses a model that gives a face of `held` other edges than `held` itself says it has, among the
@@ -93,8 +103,7 @@ fn one<T>(mut items: Vec<T>, what: &str) -> Result<T, BackendError> {
 
 /// A body given in the neutral model, read by scx.
 pub fn from_neutral(n: &NeutralBody) -> Result<Received, BackendError> {
-    one_to_one("face", &n.faces, n.model.faces.iter().map(|f| f.id.as_str()))?;
-    one_to_one("edge", &n.edges, n.model.edges.iter().map(|e| e.id.as_str()))?;
+    named_once(n)?;
     let read = with_cx(|cx| scx_cadir::read(&n.model, scx_cadir::Gaps::AsWritten, cx)).map_err(|e| failed("neutral model read", e.name()))?;
     let body = one(read.bodies, "neutral model bodies")?;
     let body = body.outcome.map_err(|c| failed("neutral model read", format!("body {}: {}", body.id, c.name())))?;
