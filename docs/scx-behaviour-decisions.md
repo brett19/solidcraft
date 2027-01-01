@@ -2646,9 +2646,9 @@ Each entry says:
 - **On solidcore (0.79.0):** a chamfer is cut on under the wall, so the wall above it overhangs. A round stops at the wall.
 - **On scx:** both stop on the wall, carried straight down through the floor. What stands above the wall's foot keeps the material under it.
 - **By hand, a step:** a block 10 x 20 x 30 with its upper corner cut away, which leaves a floor 4 wide and 20 long at height 20 (5200 mm³). A chamfer of 7 on the floor's outer edge takes 7²/2 x 20 = 490 mm³ less the 3²/2 x 20 = 90 mm³ under the wall: 4800 mm³ stays. solidcore gives 4710 mm³. A chamfer of 5 gives 4960 mm³ against 4950 mm³.
-- **By hand, a boss:** a cube of 20 with a boss 12 x 4 x 10 on it, 4 from the edge (8480 mm³). A chamfer of 7 takes 490 mm³ less the 3²/2 x 4 = 18 mm³ under the boss: 8008 mm³ stays. solidcore gives 7990 mm³.
+- **By hand, a boss:** a cube of 20 with a boss 10 high on its top, 4 from the chamfered edge, 12 long away from the edge and 4 wide along it (8480 mm³). A chamfer of 7 takes 490 mm³ less the 3²/2 x 4 = 18 mm³ under the boss: 8008 mm³ stays. With the boss turned, 4 long away from the edge and 12 wide along it, 3²/2 x 12 = 54 mm³ stays under it: 8044 mm³. solidcore gives 7990 mm³ both ways.
 - **Saved designs:** the same rule holds when a design is opened again and rebuilt, so one saved by solidcore with such a chamfer keeps the material under the wall from then on.
 - **The note:** the feature is to say that the chamfer or round ended at the foot of a wall, since its size there isn't the one asked for. Today it says nothing, on either kernel.
 - **Why:** a wall isn't left standing over a hollow nobody asked for, and rounds and chamfers go by one rule.
 - **Decided:** Brett, 2026-12-18 (ruling D69), for rounds and chamfers and for saved designs too; the note by the port coordinator, 2026-12-31.
-- **Status:** the shape is built. The note, its words and the tests for both parts above are still to be written, and it is open how SolidCraft learns that a wall stopped the chamfer.
+- **Status:** the shape is built. The note, its words and the tests for both parts above are still to be written. The note waits for scx: with this setting it gives no warning that a wall stopped the chamfer or round (asked for, tangency-labs/scx#4567).
