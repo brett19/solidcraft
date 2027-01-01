@@ -9,8 +9,8 @@
 
 use super::{
     CacheKind, CacheLookup, CacheQueryRef, LinkGeom, LinkKind, LinkSource, ModelState, Plane, Resolved, SectionFaces, Sketch,
-    axial_pieces_to_link_geom, axial_section, cache_get, cache_insert, intersect_face_names, merge_split_circles, outline_drawn_once,
-    plane_bits, revolved_section, section_with_faces,
+    axial_pieces_to_link_geom, axial_section, cache_get, cache_insert, intersect_face_names, merge_split_circles, outline_drawn_once, plane_bits,
+    revolved_section, section_with_faces,
 };
 use solidcraft_sketch::{Link, SectionReading};
 

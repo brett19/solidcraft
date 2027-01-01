@@ -256,8 +256,7 @@ pub fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result
         faces.to_vec()
     } else {
         let Some(made) = healed.history() else { return Ok(None) };
-        let wanted =
-            |origins: &[FaceOrigin]| origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, face } if faces.contains(face)));
+        let wanted = |origins: &[FaceOrigin]| origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, face } if faces.contains(face)));
         made.faces.iter().enumerate().filter(|(_, f)| wanted(&f.origins)).map(|(i, _)| i).collect()
     };
     let chosen = crate::offset::with_same_surface(&healed, &numbers);

@@ -27,12 +27,7 @@ pub enum LayRefusal {
 /// side of it the centre is on now. One line moves the section square to it, none not at all.
 /// `reach` is the greatest `e · p` over the section's points as drawn, before the turn, `None`
 /// where that can't be worked out.
-pub fn laid_against(
-    centre: Vec2,
-    turn: f64,
-    lines: &[(Vec2, Vec2)],
-    mut reach: impl FnMut(Vec2) -> Option<f64>,
-) -> Result<Vec2, LayRefusal> {
+pub fn laid_against(centre: Vec2, turn: f64, lines: &[(Vec2, Vec2)], mut reach: impl FnMut(Vec2) -> Option<f64>) -> Result<Vec2, LayRefusal> {
     let (c, s) = (turn.det_cos(), turn.det_sin());
     let mut sides = Vec::with_capacity(2);
     for (p, q) in lines {
@@ -68,10 +63,7 @@ pub fn laid_against(
             if det.abs() < DEGENERATE {
                 return Err(LayRefusal::Parallel);
             }
-            Ok(Vec2::new(
-                (a * m.y - b * n.y) / det,
-                (n.x * b - m.x * a) / det,
-            ))
+            Ok(Vec2::new((a * m.y - b * n.y) / det, (n.x * b - m.x * a) / det))
         }
     }
 }
@@ -96,42 +88,20 @@ mod tests {
     fn a_disc_is_laid_against_one_and_two_lines_at_any_turn() {
         for turn in [0.0, 0.3, 2.5] {
             let one = laid(turn, &[RIGHT]).unwrap();
-            assert!(
-                (one - Vec2::new(15.0, 0.0)).dot(one - Vec2::new(15.0, 0.0)) < 1e-18,
-                "{one:?}"
-            );
+            assert!((one - Vec2::new(15.0, 0.0)).dot(one - Vec2::new(15.0, 0.0)) < 1e-18, "{one:?}");
             let two = laid(turn, &[RIGHT, SLOPE]).unwrap();
             // The slope is y = x - 10, whose distance from (x, y) is (y - x + 10) / √2.
-            assert!(
-                (two.x - 15.0).abs() < 1e-9
-                    && ((two.y - two.x + 10.0) / 2f64.sqrt() - 5.0).abs() < 1e-9,
-                "{two:?}"
-            );
+            assert!((two.x - 15.0).abs() < 1e-9 && ((two.y - two.x + 10.0) / 2f64.sqrt() - 5.0).abs() < 1e-9, "{two:?}");
         }
     }
 
     #[test]
     fn lines_a_section_cannot_touch_are_refused() {
         let v = Vec2::new;
-        assert_eq!(
-            laid(0.0, &[(v(1.0, 1.0), v(1.0, 1.0))]),
-            Err(LayRefusal::NoDirection)
-        );
-        assert_eq!(
-            laid(0.0, &[(v(-1.0, 0.0), v(1.0, 0.0))]),
-            Err(LayRefusal::ThroughCentre)
-        );
-        assert_eq!(
-            laid(0.0, &[RIGHT, (v(-20.0, 0.0), v(-20.0, 1.0))]),
-            Err(LayRefusal::Parallel)
-        );
-        assert_eq!(
-            laid(0.0, &[(v(f64::NAN, 0.0), v(1.0, 0.0))]),
-            Err(LayRefusal::NotFinite)
-        );
-        assert_eq!(
-            laid_against(Vec2::ZERO, 0.0, &[RIGHT], |_| None),
-            Err(LayRefusal::NotFinite)
-        );
+        assert_eq!(laid(0.0, &[(v(1.0, 1.0), v(1.0, 1.0))]), Err(LayRefusal::NoDirection));
+        assert_eq!(laid(0.0, &[(v(-1.0, 0.0), v(1.0, 0.0))]), Err(LayRefusal::ThroughCentre));
+        assert_eq!(laid(0.0, &[RIGHT, (v(-20.0, 0.0), v(-20.0, 1.0))]), Err(LayRefusal::Parallel));
+        assert_eq!(laid(0.0, &[(v(f64::NAN, 0.0), v(1.0, 0.0))]), Err(LayRefusal::NotFinite));
+        assert_eq!(laid_against(Vec2::ZERO, 0.0, &[RIGHT], |_| None), Err(LayRefusal::NotFinite));
     }
 }

@@ -41,9 +41,7 @@ fn off_box(p: Vec2, bounds: &Aabb2) -> f64 {
 }
 
 fn near(p: Vec2, others: &[(Aabb2, &Seg2)], tol: f64) -> bool {
-    others
-        .iter()
-        .any(|(b, o)| off_box(p, b) <= tol && o.distance_to(p) <= tol)
+    others.iter().any(|(b, o)| off_box(p, b) <= tol && o.distance_to(p) <= tol)
 }
 
 /// The point of `others` nearest to `p`.
@@ -66,19 +64,11 @@ fn nearest(p: Vec2, others: &[(Aabb2, &Seg2)]) -> Option<Vec2> {
 /// (the number with each box), found by sweeping along the longer side of them all. `None` where
 /// it takes more than `looks` pairs to look at or more than `most` meet.
 #[must_use]
-pub fn boxes_that_meet(
-    boxes: &[(usize, Aabb2)],
-    looks: usize,
-    most: usize,
-) -> Option<Vec<(usize, usize)>> {
+pub fn boxes_that_meet(boxes: &[(usize, Aabb2)], looks: usize, most: usize) -> Option<Vec<(usize, usize)>> {
     let all = boxes.iter().fold(Aabb2::EMPTY, |all, (_, b)| all.union(b));
     let across = all.max.x - all.min.x >= all.max.y - all.min.y;
     let along = |p: Vec2| if across { p.x } else { p.y };
-    let mut order: Vec<(usize, usize, &Aabb2)> = boxes
-        .iter()
-        .enumerate()
-        .map(|(i, (owner, b))| (i, *owner, b))
-        .collect();
+    let mut order: Vec<(usize, usize, &Aabb2)> = boxes.iter().enumerate().map(|(i, (owner, b))| (i, *owner, b)).collect();
     order.sort_by(|a, b| along(a.2.min).total_cmp(&along(b.2.min)));
     let mut open: Vec<(usize, usize, &Aabb2)> = Vec::new();
     let mut looked = 0;
@@ -89,11 +79,7 @@ pub fn boxes_that_meet(
         if looked > looks {
             return None;
         }
-        met.extend(
-            open.iter()
-                .filter(|(_, other, o)| *other != owner && o.meets(b))
-                .map(|(j, _, _)| (i, *j)),
-        );
+        met.extend(open.iter().filter(|(_, other, o)| *other != owner && o.meets(b)).map(|(j, _, _)| (i, *j)));
         if met.len() > most {
             return None;
         }
@@ -115,8 +101,7 @@ pub fn runs_along(curve: &Seg2, others: &[Seg2], tol: f64) -> bool {
 #[must_use]
 pub fn stays_near(curve: &Seg2, others: &[Seg2], tol: f64) -> bool {
     let others = boxed(others);
-    near(curve.mid(), &others, tol)
-        && samples(curve, tol, POINTS).all(|t| near(curve.point_at(t), &others, tol))
+    near(curve.mid(), &others, tol) && samples(curve, tol, POINTS).all(|t| near(curve.point_at(t), &others, tol))
 }
 
 /// Whether `a` and `b` lie within `tol` of each other over a stretch longer than ten times `tol`,
@@ -165,20 +150,12 @@ mod tests {
     use super::*;
 
     fn line(ax: f64, ay: f64, bx: f64, by: f64) -> Seg2 {
-        Seg2::Line {
-            a: Vec2::new(ax, ay),
-            b: Vec2::new(bx, by),
-        }
+        Seg2::Line { a: Vec2::new(ax, ay), b: Vec2::new(bx, by) }
     }
 
     #[test]
     fn a_curve_runs_along_the_two_parts_it_was_split_into_and_not_along_one() {
-        let whole = Seg2::Cubic {
-            p0: Vec2::new(0.0, 0.0),
-            p1: Vec2::new(1.0, 4.0),
-            p2: Vec2::new(6.0, 5.0),
-            p3: Vec2::new(9.0, 0.0),
-        };
+        let whole = Seg2::Cubic { p0: Vec2::new(0.0, 0.0), p1: Vec2::new(1.0, 4.0), p2: Vec2::new(6.0, 5.0), p3: Vec2::new(9.0, 0.0) };
         let (a, b) = whole.split_at(0.37);
         assert!(runs_along(&whole, &[a, b], 1e-3));
         assert!(runs_along(&a, &[whole], 1e-3));
@@ -189,12 +166,8 @@ mod tests {
     /// The whole tolerance is there for the gap, however far apart the points looked at are.
     #[test]
     fn a_curve_moved_by_nearly_the_tolerance_still_runs_along() {
-        let curve = |dy: f64| Seg2::Cubic {
-            p0: Vec2::new(0.0, dy),
-            p1: Vec2::new(10.0, 40.0 + dy),
-            p2: Vec2::new(60.0, 50.0 + dy),
-            p3: Vec2::new(90.0, dy),
-        };
+        let curve =
+            |dy: f64| Seg2::Cubic { p0: Vec2::new(0.0, dy), p1: Vec2::new(10.0, 40.0 + dy), p2: Vec2::new(60.0, 50.0 + dy), p3: Vec2::new(90.0, dy) };
         assert!(runs_along(&curve(0.0049), &[curve(0.0)], 0.005));
         assert!(!runs_along(&curve(0.02), &[curve(0.0)], 0.005));
     }
@@ -232,23 +205,11 @@ mod tests {
 
     #[test]
     fn boxes_of_different_owners_that_meet_are_paired_within_the_budgets() {
-        let bounds = |x: f64, y: f64| Aabb2 {
-            min: Vec2::new(x, y),
-            max: Vec2::new(x + 1.0, y + 1.0),
-        };
-        let boxes = [
-            (0, bounds(0.0, 0.0)),
-            (0, bounds(0.5, 0.0)),
-            (1, bounds(1.2, 0.5)),
-            (2, bounds(1.2, 5.0)),
-            (3, bounds(9.0, 0.0)),
-        ];
+        let bounds = |x: f64, y: f64| Aabb2 { min: Vec2::new(x, y), max: Vec2::new(x + 1.0, y + 1.0) };
+        let boxes = [(0, bounds(0.0, 0.0)), (0, bounds(0.5, 0.0)), (1, bounds(1.2, 0.5)), (2, bounds(1.2, 5.0)), (3, bounds(9.0, 0.0))];
         let sorted = |looks, most| {
             boxes_that_meet(&boxes, looks, most).map(|found| {
-                let mut found: Vec<(usize, usize)> = found
-                    .into_iter()
-                    .map(|(a, b)| (a.min(b), a.max(b)))
-                    .collect();
+                let mut found: Vec<(usize, usize)> = found.into_iter().map(|(a, b)| (a.min(b), a.max(b))).collect();
                 found.sort_unstable();
                 found
             })

@@ -614,9 +614,8 @@ fn a_cancel_during_the_setback_attempt_is_passed_on() {
         }
         fn progress(&self, _: &'static str, _: usize, _: usize) {}
     }
-    let watched = crate::watch::watching(std::sync::Arc::new(Cancelled), || {
-        with_the_attempt_refused(|| fillet_g2_with_g2_corners(&body, &edges, 5.0, &[]))
-    });
+    let watched =
+        crate::watch::watching(std::sync::Arc::new(Cancelled), || with_the_attempt_refused(|| fillet_g2_with_g2_corners(&body, &edges, 5.0, &[])));
     assert!(watched.as_ref().is_err_and(|e| e.to_string().contains("fillet cancelled")), "{watched:?}");
 }
 
