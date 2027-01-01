@@ -1506,9 +1506,10 @@ const PATTERN_COPIES_NAMED: &str = "pattern-combine-names";
 /// [`crate::Feature::guessed_side_names`].
 const SIDES_NAMED_BY_LINES: &str = "merged-side-names-by-their-lines";
 
-/// The changes that rewrite a pick of a sketch's profile by its place, for a design saved while the
-/// profiles were listed in another order. Until then the design builds another region.
-const PICKS_FOLLOWED: [&str; 2] = ["tied-profile-order", "tied-profiles-largest-first"];
+/// The change that rewrites a pick of a sketch's profile by its place, for a design saved while the
+/// profiles were listed in another order. Until then the design builds another region. Of designs
+/// up to format 88, [`renumber_profiles`] does it.
+const PICKS_FOLLOWED: &str = "tied-profiles-largest-first";
 
 /// The changes that say of a loft by which rules it was made: until then the design builds it in
 /// another shape.
@@ -1517,14 +1518,14 @@ const LOFT_RULES_TOLD: [&str; 2] = ["loft-angle-by-normals", "loft-skin-rules"];
 /// The document of a design's text a step is about to evaluate, as the design will be once read:
 /// a design of format `version` with the changes `applied`, marked as reading marks it, with the
 /// later steps that change what is built done: the one that names bodies ([`PATTERN_COPIES_NAMED`]),
-/// those that tell a loft's rules ([`LOFT_RULES_TOLD`]) and those that follow a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
+/// those that tell a loft's rules ([`LOFT_RULES_TOLD`]) and the one that follows a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
 /// none was told, marks nothing.
 pub(crate) fn typed_for_upgrade(text: &str, version: u32, applied: Option<&[String]>) -> Result<Document> {
     if version == 0 {
         return typed(text);
     }
     let mut text = std::borrow::Cow::Borrowed(text);
-    for change in std::iter::once(PATTERN_COPIES_NAMED).chain(LOFT_RULES_TOLD).chain(PICKS_FOLLOWED) {
+    for change in std::iter::once(PATTERN_COPIES_NAMED).chain(LOFT_RULES_TOLD).chain(std::iter::once(PICKS_FOLLOWED)) {
         if !DESIGN.predates_change(version, applied, change) {
             continue;
         }
@@ -5423,7 +5424,6 @@ mod tests {
                 "loft-skin-rules",
                 "offset-side-by-face-front",
                 "pole-edge-numbers",
-                "tied-profile-order",
                 "tied-profiles-largest-first"
             ],
             "rewrite features one by one instead, or open a large design in a test and name it here"
