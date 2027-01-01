@@ -138,3 +138,124 @@ fn a_script_step_of_a_release_gets_this_build_s_steps() {
         assert_eq!(keeps_alone(&s.doc), marked, "{said}");
     }
 }
+
+/// The design in `file`, read with the model saved beside it, and built from its features alone.
+fn opened(file: &str) -> Session {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(file);
+    let read = solidcraft_io::read_design_file_once(&path.to_string_lossy(), None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+    Session::new(read.doc)
+}
+
+/// The fields `field` of the design's features of type `kind`.
+fn saved_field(s: &Session, kind: &str, field: &str) -> Vec<Value> {
+    let doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    doc["features"].as_array().unwrap().iter().filter(|f| f["type"] == kind).map(|f| f[field].clone()).collect()
+}
+
+/// `shaft-flat-chamfered-*.sc`: a shaft of radius 5.25 and length 6.254 with a flat 3.177 beyond its middle,
+/// both long edges of the flat chamfered by 0.5. The releases have the shaft's wall in two pieces at its
+/// seam and save the edges by them (`F1:side#2|F2:-y`); here the wall is whole. Only the model saved in the
+/// file tells that the pieces are a seam's. Read without it, as a newer version's file was, both edges
+/// had to be picked again and the chamfers were gone: 465.846850.
+///
+/// By hand: each chamfer takes the triangle between the 0.5 on the flat, the chord of the 0.5 round
+/// the shaft (behaviour decision 99) and the chamfer, and the sliver between that chord and the shaft.
+/// The releases took 0.5 as the chord, which makes 464.533645.
+#[test]
+fn chamfers_on_a_wall_the_releases_have_in_pieces_stay() {
+    use solidcraft_math::det::DetMath;
+    let (r, c, h, d) = (5.25f64, -3.177f64, 6.254f64, 0.5f64);
+    let round = (c / r).det_acos();
+    let shaft = h * (r * r * round - c * (r * r - c * c).sqrt());
+    let chord = 2.0 * r * (d / (2.0 * r)).det_sin();
+    let sliver = r * r * (d / r - (d / r).det_sin()) / 2.0;
+    let want = shaft - 2.0 * h * (d * chord * (round - d / (2.0 * r)).det_sin() / 2.0 + sliver);
+    assert!((want - 464.534_176).abs() < 1e-6, "{want}");
+    for version in ["0.78.0", "0.79.0", "0.80.0"] {
+        let mut s = opened(&format!("shaft-flat-chamfered-{version}.sc"));
+        let names = saved_field(&s, "chamfer", "edge_names");
+        assert!(!names[0].to_string().contains("??"), "{version}: {names:?}");
+        let got = volume(&mut s);
+        assert!((got - want).abs() < 1e-5, "{version}: {got}, not {want}");
+    }
+}
+
+/// `delete-face-blind-hole-wall-chamfered-*.sc`: a plate 40 x 30 x 5 with a blind hole of radius 10, its floor
+/// 1 above the underside, its rim chamfered by 1, and the hole's wall deleted. The releases took the floor
+/// along (behaviour decision 286), which only the model saved in the file tells: the 45 degree cone runs on
+/// through the plate, radius 11 at the top and 6 at the underside. With the floor left it is 4965.368819.
+#[test]
+fn a_blind_holes_floor_the_releases_took_along_goes() {
+    let want = 6000.0 - 5.0 * std::f64::consts::PI * (121.0 + 66.0 + 36.0) / 3.0;
+    for version in ["0.79.0", "0.80.0"] {
+        let mut s = opened(&format!("delete-face-blind-hole-wall-chamfered-{version}.sc"));
+        assert_eq!(saved_field(&s, "delete_face", "closed_in"), [json!(true)], "{version}");
+        let got = volume(&mut s);
+        assert!((got - want).abs() < 1e-5, "{version}: {got}, not {want}");
+    }
+}
+
+/// `bar-rounds-keep-edges-*.sc`: a bar 3 x 20 x 40, two opposite long edges rounded by 5, wider than its 3 mm
+/// faces, set to keep edges. With several edges picked the releases roll past the face, so each round takes
+/// `40·(15 − ∫₀³ √(25 − (5 − x)²) dx)`. Kept at the far edges it is 2092.855258.
+#[test]
+fn rounds_of_several_edges_roll_past_as_the_releases_built_them() {
+    use solidcraft_math::det::DetMath;
+    // ∫ √(25 − u²) du from 2 to 5.
+    let under = 25.0 * std::f64::consts::FRAC_PI_4 - (21f64.sqrt() + 12.5 * 0.4f64.det_asin());
+    let want = 2400.0 - 80.0 * (15.0 - under);
+    for version in ["0.79.0", "0.80.0"] {
+        let mut s = opened(&format!("bar-rounds-keep-edges-{version}.sc"));
+        assert_eq!(saved_field(&s, "fillet", "keeps_alone"), [json!(true)], "{version}");
+        let got = volume(&mut s);
+        assert!((got - want).abs() < 1e-5, "{version}: {got}, not {want}");
+    }
+}
+
+/// `sheet-loft-net-edited-*.sc`: a sheet lofted between two equal cubic splines with the control points
+/// (0, 0), (10, 2), (20, 0), (30, 2), (40, 0), at y 0 and 20, and the middle control point at y 0 moved up by
+/// 10. Halfway along the splines their weights are 1/4, 1/2, 1/4, so the sheet is 1 high there and the edit
+/// lifts it by 5. Its net runs the other way here than on solidcore (behaviour decision 210): read by this
+/// build's directions the edit fails, and the sheet is as lofted.
+#[test]
+fn an_edit_of_a_sheet_lofts_net_moves_the_point_it_was_made_on() {
+    for version in ["0.79.0", "0.80.0"] {
+        let s = opened(&format!("sheet-loft-net-edited-{version}.sc"));
+        assert_eq!(saved_field(&s, "edit_face", "loft_net"), [json!("as_lofted")], "{version}");
+        let sheet = s.world_state().unwrap().body("Skin").unwrap().body.exact_bounds().unwrap();
+        assert!((sheet.max.z - 6.0).abs() < 1e-4, "{version}: {sheet:?}");
+    }
+}
+
+/// `loft-start-angle-*.sc`: a loft from a circle of radius 10 to one of radius 5, 20 above it, leaving the first
+/// at 20 degrees. The volume is the one that 0.78.0, 0.79.0 and 0.80.0 give, not one worked out by
+/// hand. By this build's older rule for the angle it is 4242.120090, in six faces.
+#[test]
+fn a_loft_leaving_at_an_angle_keeps_the_releases_rule() {
+    for version in ["0.79.0", "0.80.0"] {
+        let mut s = opened(&format!("loft-start-angle-{version}.sc"));
+        assert_eq!(saved_field(&s, "loft", "angle_by_normals"), [json!(true)], "{version}");
+        let got = volume(&mut s);
+        assert!((got - 4_305.129_084).abs() < 1e-5, "{version}: {got}");
+    }
+}
+
+/// Files that 0.80.0 saved and round 60 opened and saved again (`*-0.80.0-saved-again-by-scx-round-60.sc`): they
+/// have 0.80.0's format, no list of changes, and a kernel stamp that names scx. Each stays as round 60
+/// showed it, as nothing in it tells what was made where:
+///
+/// - the bar's two rounds kept at the far edges: 153.572371 off for each, where 0.80.0's own file,
+///   above, has them roll past;
+/// - the shaft's chamfers, whose edges still have 0.80.0's names, with no model of a release beside them;
+/// - a box of 20 with one wall drafted by 5 degrees and then by 3 more with the pull (0.2, 0, 1): the 3 are
+///   added to the wall's lean, `8000 − 4000·tan 8°`. Measured from the pull it is 8584.245085.
+#[test]
+fn a_release_s_design_saved_again_by_round_60_stays_as_shown_there() {
+    use solidcraft_math::det::DetMath;
+    let draft = 8000.0 - 4000.0 * 8f64.to_radians().det_tan();
+    for (file, want) in [("bar-rounds-keep-edges", 2_092.855_258), ("shaft-flat-chamfered", 464.534_176), ("leaning-draft-from-a-pull", draft)] {
+        let mut s = opened(&format!("{file}-0.80.0-saved-again-by-scx-round-60.sc"));
+        let got = volume(&mut s);
+        assert!((got - want).abs() < 1e-5, "{file}: {got}, not {want}");
+    }
+}
