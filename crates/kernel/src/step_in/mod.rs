@@ -2119,7 +2119,7 @@ fn prune(n: &mut StepNode) -> bool {
 pub fn step_orientation_errors(text: &str) -> std::result::Result<Vec<String>, String> {
     let parsed = p21::parse(text)?;
     // As the file wrote them: a solid no B-rep can be made of is not read as surfaces here.
-    let mut opts = Reading::options(false);
+    let mut opts = Reading::options(false, true);
     opts.surfaces_of_refused = false;
     let imp = crate::scx::with_cx(|cx| scx_step::import(&parsed.exchange, &opts, cx)).map_err(|e| e.one_line().to_string())?;
     if imp.built.is_empty() {

@@ -2166,7 +2166,7 @@ Each entry says:
 
 ### 248. A tilted face that goes below its plate cuts in or stops there, as the step says
 - **What it is about:** Transform Face (Move Face) turns the top of a block that stands on a plate, so far that part of the top would lie below the plate.
-- **SolidCraft's main:** the slope cuts into the plate.
+- **SolidCraft's main:** refuses the turn. Seven versions from 0.60.2 to 0.80.0 were run and none builds it; only the port cuts in.
 - **Before (the port, up to scx 0.3.0):** scx chose by itself. Tilted about its own edge the top cut into the plate; tilted about a line askew to its sides it stopped at the plate. Nothing said which.
 - **Now** (scx 0.4.0, PF11756, scx's D199): the step has a choice, At the Plate, shown when the face turns.
 
@@ -2756,6 +2756,25 @@ Each entry says:
 - **Why:** a wall isn't left standing over a hollow nobody asked for, and rounds and chamfers go by one rule.
 - **Decided:** Brett, 2026-12-18 (ruling D69), for rounds and chamfers and for saved designs too; the note by the port coordinator, 2026-12-31.
 - **Status:** the shape is built. The note, its words and the tests for both parts above are still to be written. The note waits for scx: with this setting it gives no warning that a wall stopped the chamfer or round (asked for, tangency-labs/scx#4567).
+
+### 321. An imported part whose edges lie off its faces can be cut, joined and intersected
+- **The case:** a STEP part whose edges lie off its faces by more than 0.01 mm is read with that as its edges' tolerance. The check after each feature refuses an edge held that widely, as a result of the kernel's own would be at fault.
+- **Before, on scx:** the import passed, and each Combine, cut or round that touched such an edge was refused ("an edge or corner doesn't fit closely enough").
+- **Now:** such an edge, or corner, of a result passes where a body the feature took has one at least half as wide, since two distances add where edges meet. SolidCraft does so too (#38224). Whether anything else lies within that width is still asked, and still refuses.
+- **Said:** the feature that gives a body such edges, or widens them, says how far they lie off their faces ("Edges of Cut lie up to 0.073 mm off their faces, as those of the imported part do, so later features may fail there"). Later features on that body don't repeat it. The full check at save and export goes on naming such an edge.
+- **By hand:** a 45 x 58.504805 x 41.5471 mm block with its edges 0.0363 mm off a face, and a box over one corner of it, share 13195.565 mm³.
+- **Decided:** main's rule (#38224), taken over with the merge of main `b30d8bc706`, 2027-01-01.
+- **Tests:** kernel `a_block_with_edges_bowed_off_its_faces_is_cut_joined_and_intersected`, `a_box_with_its_top_face_above_its_edges_joins`; engine `a_cut_by_an_imported_block_with_bowed_edges_says_how_far_they_lie_off`.
+- **Status:** written, not run yet.
+
+### 317. A new STEP import takes its bodies by their places in the file
+- **Before:** every import asked scx for the numbers its version 0.8.0 gave, so that saved designs keep the order of their bodies. For that, scx builds a body it can only read as surfaces a second time, by the older rules.
+- **Now:** only designs saved before this ask for the older numbers. A new import doesn't, and is saved with a mark that says so (`file_numbers`).
+- **What can differ:** the order of the bodies of a new import, in a file with a body that scx 0.8.0 skipped or read by another rule. Each body's faces and shape are the same.
+- **Update Links** keeps the rule the import was made with, since the picks on it go by that.
+- **Decided:** the coordinator, 2027-01-01.
+- **Tests:** kernel `a_new_import_and_a_saved_one_read_the_same_bodies_by_their_own_numbers`; doc `file_numbers_are_saved_only_on_imports_that_have_it`; engine `an_import_keeps_the_numbers_it_was_made_with`.
+- **Status:** built; the time it saves is still to be measured.
 
 ### 315. A body the kernel's check refuses is a fault at once, without a second, certified run
 - **Before:** with "Certify geometry" off, a feature whose bodies the per-feature check refused, or in which the kernel panicked, ran once more certified (main's #34565 and #38767, decision 16). A window made that second run beside itself, and the feature stayed unsettled until it ended.
