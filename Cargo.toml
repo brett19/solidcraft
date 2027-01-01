@@ -613,56 +613,6 @@ opt-level = 3
 
 # Vendored crates with SolidCraft fixes (see vendor/README.md and ATTRIBUTION.md).
 [patch.crates-io]
-# scx from a checkout (`cargo xtask scx-patch --off` takes this out; never merge it). Before: =0.10.0
-scx-algo = { path = "../scx/crates/scx-algo" }
-scx-base = { path = "../scx/crates/scx-base" }
-scx-blend = { path = "../scx/crates/scx-blend" }
-scx-bodyq = { path = "../scx/crates/scx-bodyq" }
-scx-boolean = { path = "../scx/crates/scx-boolean" }
-scx-brep = { path = "../scx/crates/scx-brep" }
-scx-cadir = { path = "../scx/crates/scx-cadir" }
-scx-cadir-model = { path = "../scx/crates/scx-cadir-model" }
-scx-check = { path = "../scx/crates/scx-check" }
-scx-curve = { path = "../scx/crates/scx-curve" }
-scx-deform = { path = "../scx/crates/scx-deform" }
-scx-drawing = { path = "../scx/crates/scx-drawing" }
-scx-dxf = { path = "../scx/crates/scx-dxf" }
-scx-fmath = { path = "../scx/crates/scx-fmath" }
-scx-forms = { path = "../scx/crates/scx-forms" }
-scx-forms-clearance = { path = "../scx/crates/scx-forms-clearance" }
-scx-forms-model = { path = "../scx/crates/scx-forms-model" }
-scx-frames = { path = "../scx/crates/scx-frames" }
-scx-hlr = { path = "../scx/crates/scx-hlr" }
-scx-iges = { path = "../scx/crates/scx-iges" }
-scx-interchange = { path = "../scx/crates/scx-interchange" }
-scx-local = { path = "../scx/crates/scx-local" }
-scx-make = { path = "../scx/crates/scx-make" }
-scx-mass = { path = "../scx/crates/scx-mass" }
-scx-mesh = { path = "../scx/crates/scx-mesh" }
-scx-num = { path = "../scx/crates/scx-num" }
-scx-nurbs = { path = "../scx/crates/scx-nurbs" }
-scx-nurbs-surface = { path = "../scx/crates/scx-nurbs-surface" }
-scx-offset = { path = "../scx/crates/scx-offset" }
-scx-p21 = { path = "../scx/crates/scx-p21" }
-scx-paths = { path = "../scx/crates/scx-paths" }
-scx-planar = { path = "../scx/crates/scx-planar" }
-scx-prismatic = { path = "../scx/crates/scx-prismatic" }
-scx-profile = { path = "../scx/crates/scx-profile" }
-scx-record = { path = "../scx/crates/scx-record" }
-scx-repair = { path = "../scx/crates/scx-repair" }
-scx-sheetmetal = { path = "../scx/crates/scx-sheetmetal" }
-scx-sketch = { path = "../scx/crates/scx-sketch" }
-scx-ssi = { path = "../scx/crates/scx-ssi" }
-scx-step = { path = "../scx/crates/scx-step" }
-scx-stitch = { path = "../scx/crates/scx-stitch" }
-scx-surface = { path = "../scx/crates/scx-surface" }
-scx-surfacing = { path = "../scx/crates/scx-surfacing" }
-scx-taper = { path = "../scx/crates/scx-taper" }
-scx-tess = { path = "../scx/crates/scx-tess" }
-scx-tess-model = { path = "../scx/crates/scx-tess-model" }
-scx-threads = { path = "../scx/crates/scx-threads" }
-scx-weld = { path = "../scx/crates/scx-weld" }
-# scx-patch ends.
 # wgpu 30.0.2 opens an empty Vulkan descriptor pool, which crashes older Intel drivers
 # (#10670). Use wgpu's v30 backport (gfx-rs/wgpu#10985) until the next 30.x release.
 # Keep direct users of naga on the same source as wgpu.
