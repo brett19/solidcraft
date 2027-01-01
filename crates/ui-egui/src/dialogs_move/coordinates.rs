@@ -107,7 +107,7 @@ pub(super) fn picked_frame(app: &SolveApp, d: &Dialog, pick: &Sel) -> Option<Mat
             if let Some(circle) = solidcraft_engine::kernel::edge_circle(edge, *index) {
                 joints::frame_of(circle.center, circle.axis.vec(), Some(Vec3::X))?
             } else {
-                let line = edge.edge_line(*index)?;
+                let line = solidcraft_engine::kernel::edge_line(edge, *index)?;
                 // from_shown has removed the active move. Undo earlier steps
                 // only for the endpoint comparison against the exact edge.
                 let hit = match carried {
