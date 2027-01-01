@@ -238,13 +238,19 @@ fn two_walls() -> ([Body; 2], [Vec3; 4]) {
 fn patches(sheet: &Body, round: &Body, walls: &[Body; 2]) -> Vec<(&'static str, Option<f64>, crate::Result<(Body, PatchReport)>)> {
     let ((_, rim), (_, saddle), (_, tops)) = (holed_sheet(), holed_cylinder(), two_walls());
     let g1 = PatchSpec { continuity: Continuity::G1, ..Default::default() };
-    let hole = |spec: &PatchSpec| patch_edges_report(sheet, &rim, spec);
+    // Test change: main's call gives the patch alone; ours gives the sheet with its hole closed, and
+    // the feature takes the patch out of it, as here.
+    let alone = |body: &Body, rim: &[Vec3], spec: &PatchSpec| {
+        let (closed, report) = patch_edges_report(body, rim, spec)?;
+        Ok((crate::patch_alone(body, &closed)?, report))
+    };
+    let hole = |spec: &PatchSpec| alone(sheet, &rim, spec);
     vec![
         ("plain", Some(100.0), hole(&PatchSpec::default())),
         ("tangent", Some(100.0), hole(&g1)),
         ("tangent but for one edge", Some(100.0), hole(&PatchSpec { edges: vec![(rim[0], Continuity::G0)], ..g1.clone() })),
         ("through a point 1 above", None, hole(&PatchSpec { points: vec![Vec3::new(0.0, 0.0, 1.0)], ..g1.clone() })),
-        ("crowned", None, patch_edges_report(round, &saddle, &PatchSpec { crown: 0.2, ..Default::default() })),
+        ("crowned", None, alone(round, &saddle, &PatchSpec { crown: 0.2, ..Default::default() })),
         ("across two walls", Some(100.0), patch_edges_across(&[&walls[0], &walls[1]], &tops, &PatchSpec::default())),
         ("the hole, beside a wall", Some(100.0), patch_edges_across(&[sheet, &walls[0]], &rim, &PatchSpec::default())),
     ]
@@ -303,11 +309,7 @@ fn a_patch_on_edges_is_refused_for_bad_values() {
         ("no edge", &rim[..0], PatchSpec::default()),
         ("a crown that is no number", &rim[..], PatchSpec { crown: f64::NAN, ..Default::default() }),
         ("a crown of 3.5", &rim[..], PatchSpec { crown: 3.5, ..Default::default() }),
-        (
-            "an edge picked at no number",
-            &rim[..],
-            PatchSpec { edges: vec![(Vec3::new(f64::NAN, 0.0, 0.0), Continuity::G1)], ..Default::default() },
-        ),
+        ("an edge picked at no number", &rim[..], PatchSpec { edges: vec![(Vec3::new(f64::NAN, 0.0, 0.0), Continuity::G1)], ..Default::default() }),
         ("a point at infinity", &rim[..], PatchSpec { points: vec![Vec3::new(0.0, f64::INFINITY, 0.0)], ..Default::default() }),
     ] {
         let refused = patch_edges_report(&sheet, at, &spec).map(drop);
