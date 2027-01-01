@@ -646,6 +646,32 @@ fn a_groove_weld_past_a_part_s_end_stops_there_with_a_note() {
     }
 }
 
+/// A part whose kernel does not give where its vertices lie has no known end: only the other part's
+/// reach is read.
+///
+/// Test change: a body on scx gives every vertex it has, so the part is one of a kernel that gives nothing.
+#[test]
+fn a_part_with_an_unread_vertex_has_no_known_end() {
+    use solidcraft_kernel::api::{BackendId, HeldBody};
+    #[derive(Debug)]
+    struct Unread;
+    impl HeldBody for Unread {
+        fn backend(&self) -> BackendId {
+            BackendId("unread")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    let (parts, faces) = y_groove_of(100.0);
+    let (l, r) = (pick(&parts[0], &faces[0]), pick(&parts[1], &faces[1]));
+    let joint = cut([&l, &r], [JointPart::Left, JointPart::Right], false, 1e-3).unwrap();
+    assert_eq!(joint.reach([&l, &r]).len(), 2);
+    let unread = Body::held(std::sync::Arc::new(Unread));
+    let r = GroovePick { part: &unread, ..r };
+    assert_eq!(joint.reach([&l, &r]).len(), 1);
+}
+
 /// An I groove whose left plate's wall steps back 1 at z = 60 (a gap of 1, then 2) on 8 mm
 /// plates, swept down from y = 0: the plates, and each one's wall faces (the left one's two).
 fn stepped_gap() -> ([Body; 2], [Vec<usize>; 2]) {
