@@ -1,7 +1,8 @@
 //! A Loft or Surface Loft saves `skin_rules`: the rules its walls curve by between its sections
 //! (scx D213, behaviour decision 299), each named by itself and left out where it is off. A loft
 //! made from now on has solidcore's two (`curve_spacing`, `cubic_ends`) and `whole_curves`, which reads a
-//! side drawn in parts as the whole one (behaviour decision 307). An older design has none,
+//! side drawn in parts as the whole one (behaviour decision 307), and `own_walls`, which leaves a loft whose
+//! rails lie on its own walls as it is without them (behaviour decision 309). An older design has none,
 //! and each kernel built its lofts its own way, so a loft without them keeps the shape it had: in a
 //! design last saved on solidcore it gets those solidcore made it by as the design opens
 //! (`curve_spacing` with the mark `measured_spacing`, `weighted_spacing` without it, and

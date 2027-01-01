@@ -548,6 +548,7 @@ crates/kernel/src/modify_history_tests.rs::transform_face_past_the_far_side_says
 crates/kernel/src/native/saved_before_scx_tests.rs::a_body_that_opens_with_another_edge_keeps_its_shape_without_its_history unknown our own test: a marked point's edge of no length is no longer counted, so a real edge more, of two sheets sewn anew, stands for it
 crates/kernel/src/nets.rs::edit_refusals_and_edge_kinds_have_their_own_codes D98 a refusal named face index 4 as "face 4"
 crates/kernel/src/placement_tests.rs::a_placed_copy_measures_where_it_is unknown main's test also holds that its copy's record stays unmoved; scx has no such record.
+crates/kernel/src/prism.rs::compound_planar_extrusion_normalizes_overlap_and_retains_islands unknown scx 0.11.0 builds two circles that touch as two cylinders, as it does two squares; main refuses them (scx issue 1239)
 crates/kernel/src/record_tests.rs::clockwise_loops_and_a_circle_of_arcs_keep_their_numbers unknown back to the pin's expectation
 crates/kernel/src/repair.rs::partial_repair_populates_remaining_check_failures_on_report D11 main's part was a STEP block with two gaps, which scx proves as it reads it; an open box with a cusp in an edge here
 crates/kernel/src/repair.rs::patching_a_loose_lid_cannot_hide_behind_the_volume_of_the_box unknown the port's errors of an operation begin with "the operation failed"

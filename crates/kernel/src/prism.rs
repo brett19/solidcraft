@@ -942,7 +942,10 @@ mod planar_tests {
         assert!(touching.validity().is_empty() && touching.shell_count() == 2, "{:?}", touching.validity());
         assert!((crate::measure(&touching).unwrap().volume - 400.0).abs() < 1e-6);
         let circles = [Vec2::ZERO, Vec2::new(10.0, 0.0)].map(|center| Region2 { outer: Loop2::circle(center, 5.0), holes: vec![] });
-        assert!(extrude_planar_regions(&plane, &circles, 0.0, 2.0).is_err());
+        // Test change: two circles that touch are the two cylinders, as the squares are (scx #1239); it was refused.
+        let touching = extrude_planar_regions(&plane, &circles, 0.0, 2.0).unwrap();
+        assert!(touching.validity().is_empty() && touching.shell_count() == 2, "{:?}", touching.validity());
+        assert!((crate::measure(&touching).unwrap().volume - 100.0 * std::f64::consts::PI).abs() < 1e-6);
     }
     /// An ellipse about `c` with semi-axes `a` (along x) and `b`, as four exact conics.
     fn ellipse(c: Vec2, a: f64, b: f64) -> Loop2 {

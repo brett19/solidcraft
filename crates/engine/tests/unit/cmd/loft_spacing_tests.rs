@@ -716,7 +716,7 @@ fn a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape() {
 
     let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
     let loft = file["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "loft").unwrap();
-    assert_eq!(loft.as_object_mut().unwrap().remove("skin_rules"), Some(json!({"curve_spacing": true, "cubic_ends": true, "whole_curves": true})));
+    assert_eq!(loft.as_object_mut().unwrap().remove("skin_rules"), Some(json!({"curve_spacing": true, "cubic_ends": true, "whole_curves": true, "own_walls": true})));
     file["kernel"]["route"] = json!({"*": "scx"});
     let pending = file["format_pending"].as_array_mut().unwrap();
     pending.retain(|n| n != "loft-skin-rules");

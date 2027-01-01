@@ -2286,3 +2286,19 @@ Each entry says:
 - **Saved designs:** one with such a round stops at it when its steps are rebuilt, and keeps its saved body.
 - **Tests:** kernel `a_round_stuck_beside_a_rounded_corner_is_told_both_sizes`; scx's own `round_room` tests for the bodies.
 - **Status:** not built or run yet.
+
+### 309. A new loft whose guide rails lie on its own walls stays as it is without them
+- **The case (scx PF13067, #3786):** two or more guide rails run along the walls the loft has without them, but round it: up a tube by a quarter turn, for example.
+- **Before (scx up to 0.10.0):** each rail guided one point of the sections the short way, which could pull the loft off those walls without a word: a tube of radius 8 came out up to 2.3 mm too narrow half way up.
+- **Now (scx 0.11.0):** a Loft made from now on keeps its walls. It is saved with `own_walls` among its `skin_rules` (decision 299). Where the rails don't tell which way round they go, the loft is refused and says so.
+- **Saved lofts:** keep how they were made; none has the rule, and an edit gives them none.
+- **Decided:** scx for new lofts; Brett's D213 for saved ones.
+- **Tests:** kernel `a_new_loft_stores_the_rules_scx_has_for_one`; the shapes are scx's own tests.
+- **Status:** not built or run yet.
+
+### 310. A face split along its own seam is split there too
+- **The case (tangency-labs/solidcraft#45901):** a face closed on itself (a ring, a whole cylinder's side) is split by a tool that runs along its seam. The seam is an edge already, so the split made none there and kept no split line.
+- **Before, on both kernels:** Offset Face, Press Pull, Shell and Draft on one piece took the piece across the seam with it, without a word. On scx 0.11.0, which moves pieces of a ring, a quarter beside the seam moved two quarters.
+- **Now:** Split Face keeps the seam as a split line where the tool runs along it, and each piece moves alone.
+- **Saved designs:** the split is made again with its line when its steps are rebuilt. A feature that took both halves takes the picked one then, and the design says that it came out differently.
+- **Tests:** engine `half_a_round_face_split_along_its_seam_moves_alone`, `a_quarter_of_a_ring_cut_through_its_seam_moves_alone`, `a_shell_opens_only_the_picked_half_of_a_side_split_along_its_seam`.

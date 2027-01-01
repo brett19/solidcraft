@@ -190,16 +190,20 @@ pub struct LoftSkinRules {
     /// kernel made a loft so before, solidcore neither: only a new loft has it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole_curves: bool,
+    /// Two rails or more that lie on the walls the loft has without them leave it as it is, also where
+    /// they go round it. Without the rule such rails can pull it off those walls. Only a new loft has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_walls: bool,
 }
 
 impl LoftSkinRules {
     /// A loft made for the first time.
-    pub const NEW: Self = Self { curve_spacing: true, weighted_spacing: false, cubic_ends: true, whole_curves: true };
+    pub const NEW: Self = Self { curve_spacing: true, weighted_spacing: false, cubic_ends: true, whole_curves: true, own_walls: true };
 
     /// A loft solidcore made: `measured` as its mark `measured_spacing` says.
     #[must_use]
     pub const fn of_solidcore(measured: bool) -> Self {
-        Self { curve_spacing: measured, weighted_spacing: !measured, cubic_ends: true, whole_curves: false }
+        Self { curve_spacing: measured, weighted_spacing: !measured, cubic_ends: true, whole_curves: false, own_walls: false }
     }
 
     /// Whether none is set, so that nothing is stored.
@@ -215,6 +219,7 @@ impl LoftSkinRules {
             .with_weighted_spacing(self.weighted_spacing)
             .with_cubic_ends(self.cubic_ends)
             .with_whole_curves(self.whole_curves)
+            .with_own_walls(self.own_walls)
     }
 }
 
@@ -541,12 +546,15 @@ pub(crate) fn rail_refusal(e: &scx_make::MakeError, count: usize, reversed: bool
 /// them, matched `reversed`), connectors and rails by their place in the lists, from 1.
 pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelError {
     let section = |s: usize| if reversed { count.saturating_sub(s) } else { s + 1 };
+    let between = |span: usize| {
+        let (a, b) = (section(span), section(span + 1));
+        format!("between sections {} and {}", a.min(b), a.max(b))
+    };
     let message = match *r {
         // Refused with its place (scx PF11666): the rail sizes the loft by how far it is from the middle.
         LoftRefusal::RailMeetsMiddle { span, place } => {
             let between = if span + 1 < count {
-                let (a, b) = (section(span), section(span + 1));
-                format!("between sections {} and {}", a.min(b), a.max(b))
+                between(span)
             } else {
                 format!("after section {}", section(span))
             };
@@ -614,6 +622,23 @@ pub(crate) fn refusal(r: &LoftRefusal, count: usize, reversed: bool) -> KernelEr
         LoftRefusal::RailsCross { first, second, section: s } => {
             format!("guide rails {} and {} come round section {} in another order than round the first section", first + 1, second + 1, section(s))
         }
+        LoftRefusal::TurnUndecided { span } => format!(
+            "the guide rails don't tell which way round the loft turns {}: add a guide rail, or a section between them",
+            between(span)
+        ),
+        // Two rails that ask the same place of the loft for two points (scx PF12938).
+        LoftRefusal::RailsMeetApart { span, rails: [first, second], .. } => format!(
+            "guide rails {} and {} pass each other {}, and no section there can lie on both: move one of them, or add a section where they pass",
+            first + 1,
+            second + 1,
+            between(span)
+        ),
+        LoftRefusal::CrossingUnsized { span, rails: [first, second], .. } => format!(
+            "guide rails {} and {} cross {}, and don't tell how large the loft is there: move one of them, or add a section where they cross",
+            first + 1,
+            second + 1,
+            between(span)
+        ),
         LoftRefusal::ConnectorAtEnd { connector, section: s } => {
             format!("loft connector {} lies at the end of an open section {}: move the connector", connector + 1, section(s))
         }
@@ -989,6 +1014,31 @@ mod tests {
         calls.sort();
         assert_eq!(calls.len(), 2, "only `loft_by` and `sheet_by` call these: {calls:#?}");
         assert!(calls.iter().all(|c| c.starts_with("loft_shape.rs: ") && c.contains("rule.ops()")), "{calls:#?}");
+    }
+
+    /// A new loft stores every rule scx has for one but `steady_halves`, which it doesn't take yet: a
+    /// rule scx adds later shows here. A loft without stored rules asks for none.
+    #[test]
+    fn a_new_loft_stores_the_rules_scx_has_for_one() {
+        use scx_make::loft::LoftRules;
+        assert_eq!(LoftSkinRules::NEW.ops(), LoftRules::for_new_loft().with_steady_halves(false));
+        assert_eq!(LoftSkinRules::default().ops(), LoftRules::as_saved());
+    }
+
+    /// Rails that pass or cross between two sections are named as the app numbers them, with the two
+    /// sections, also in a loft built from its last section.
+    #[test]
+    fn rails_that_pass_or_cross_are_named_with_their_sections() {
+        let passing = LoftRefusal::RailsMeetApart { span: 0, at: 0.5, rails: [0, 2] };
+        let crossing = LoftRefusal::CrossingUnsized { span: 0, at: 0.5, rails: [0, 2] };
+        for (reversed, sections) in [(false, "between sections 1 and 2"), (true, "between sections 2 and 3")] {
+            for (r, what) in [(&passing, "pass each other"), (&crossing, "cross")] {
+                let words = refusal(r, 3, reversed).to_string();
+                assert!(words.contains("guide rails 1 and 3") && words.contains(what) && words.contains(sections), "{words}");
+            }
+            let words = refusal(&LoftRefusal::TurnUndecided { span: 0 }, 3, reversed).to_string();
+            assert!(words.contains("which way round") && words.contains(sections), "{words}");
+        }
     }
 
     /// The square of half side 10 with its sides bowed in by `bow`, in z = 0, and a circle of radius

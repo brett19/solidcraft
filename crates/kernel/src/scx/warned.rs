@@ -178,6 +178,12 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
                 numbered(on, f, sites)
             )
         }
+        // An edge of the new body alone, so it was not there to pick (scx PF13019).
+        WarningKind::BlendLeftLand { length, .. } => format!(
+            "the {what} of {} cuts off the corner where two other picked edges met, and leaves a sharp edge {} mm long between their ends. To blend it too, pick it in a feature after this one",
+            edge_place(on, w.entity, sites),
+            trimmed_mm(length.mm())
+        ),
         WarningKind::RailEndMoved { on: p, .. } => {
             format!("the {what}: a tip thinner than the model's resolution was left out at {}", at(p, sites))
         }
@@ -465,6 +471,20 @@ mod tests {
             assert!(words.starts_with("the fillet stops level at the end of its edge at ("), "{words}");
             assert!(sites.first().is_some_and(|s| s.edge.is_some()), "shown on the edge");
         }
+    }
+
+    /// The short edge a chamfer leaves sharp between two others (scx PF13019) is said with its length, on
+    /// the edge that was picked.
+    #[test]
+    fn a_sharp_edge_left_between_two_chamfers_is_said() {
+        use scx_brep::op::{Mm, Warning, WarningKind};
+        let body = block([0.0; 3], [10.0; 3]);
+        let edges: Vec<_> = body.scx().unwrap().edges().map(|e| e.id()).take(3).collect();
+        let kind = WarningKind::BlendLeftLand { between: [edges[1], edges[2]], square: [true, false], length: Mm::new(1.25) };
+        let mut sites = Vec::new();
+        let words = super::words("chamfer", Some(&body), &Warning { kind, entity: scx_brep::Entity::Edge(edges[0]) }, &mut sites);
+        assert!(words.starts_with("the chamfer of the edge at (") && words.contains("a sharp edge 1.25 mm long"), "{words}");
+        assert!(sites.first().is_some_and(|s| s.edge.is_some()), "shown on the edge");
     }
 
     /// Two blocks that overlap are joined without a word.

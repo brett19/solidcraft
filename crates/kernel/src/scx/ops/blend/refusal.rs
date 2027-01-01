@@ -272,6 +272,14 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             at.z,
             e.name()
         )),
+        // By less than the coordinates tell: two blends side by side, or one across the flat (scx PF13149).
+        InsertError::FlatTouch { edges, .. } => {
+            let [(a, _), (b, _)] = edges.map(|edge| at_edge(brep, edge));
+            Refusal::Refused(format!(
+                "the {what}s of two edges just touch on the narrow flat face between them, too closely to tell whether they are two or one{a}{b}; make the {word} a little smaller or larger ({})",
+                e.name()
+            ))
+        }
         // What a chamfer leaves of the part would hold together at points alone.
         InsertError::RimPinch { at, .. } => Refusal::Refused(format!(
             "the {what} is too large here: what it leaves of the part would hold together only at points, as at ({:.3}, {:.3}, {:.3}); use a smaller {word} ({})",
@@ -592,12 +600,14 @@ mod tests {
     fn rounds_that_use_up_an_edge_or_touch_are_refused_in_plain_words() {
         let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
         let vertex = cube.scx().unwrap().vertices().next().unwrap().id();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
         let edge = an_edge();
         let at = scx_num::vector3d::Point3::new(1.0, 2.0, 3.5);
         for (what, e, says) in [
             ("fillet", InsertError::EdgeUsedUp { edge, cause: scx_blend::CreaseError::NoRound }, "leave that edge out"),
             ("fillet", InsertError::TouchLine { vertex, at }, "(1.000, 2.000, 3.500)"),
             ("chamfer", InsertError::RimPinch { edge, at }, "(1.000, 2.000, 3.500)"),
+            ("fillet", InsertError::FlatTouch { face, edges: [edge, edge] }, "just touch on the narrow flat face"),
         ] {
             let Refusal::Refused(words) = sort(what, false, &e) else { panic!("{:?}", sort(what, false, &e)) };
             assert!(words.contains(says) && words.contains(e.name()), "{words}");
