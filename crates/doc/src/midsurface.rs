@@ -1076,7 +1076,7 @@ fn polygon_region(q: &Q, f: usize, frame: &Frame, sag: f64) -> Option<(Region2, 
     for edges in &face_loops {
         let points = std::iter::successors(Some(sag), |s| Some(s * 0.25))
             .take(12)
-            .map(|s| read_loop(&edges, s))
+            .map(|s| read_loop(edges, s))
             .find(|p| p.as_ref().is_none_or(|p| p.len() >= 3 && polygon(p).signed_area().abs() > sag * sag * 1e-6))??;
         rims.extend(points.iter().zip(points.iter().cycle().skip(1)).map(|((p, e), (next, _))| (*e, [p.x, p.y], [next.x, next.y])));
         loops.push(polygon(&points));
