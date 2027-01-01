@@ -2065,7 +2065,8 @@ fn a_sweep_meets_beside_an_arc_that_bends_away_and_between_two_arcs() {
 
 /// The path's second run disappears within the profile's width, 29.7315 inward, after the two beside
 /// it did before the profile starts. By hand the sweep has 21,797.295 mm^3. One path past the lost
-/// runs gave 22,688.884, so the sweep stays refused.
+/// runs gave 22,688.884, so main refuses the sweep.
+/// Test change: scx builds it, with the volume worked out by hand, so that is asked instead.
 #[test]
 fn a_sweep_past_consumed_runs_stays_refused_where_another_is_consumed_within_the_profile() {
     let points = [(0.0, 0.0), (86.173, 0.0), (109.5397, -7.6815), (115.7723, -13.8328), (116.0042, -35.7935), (62.5072, -95.0043)];
@@ -2075,8 +2076,9 @@ fn a_sweep_past_consumed_runs_stays_refused_where_another_is_consumed_within_the
         let plane = Plane { origin: Vec3::ZERO, x: Vec3::Y * mirror, y: Vec3::Z };
         let (far, near, height) = (-44.3573, -29.1717, 12.95);
         let bar = region(Loop2::polygon(&[Vec2::new(far, 0.0), Vec2::new(near, 0.0), Vec2::new(near, height), Vec2::new(far, height)]));
-        let made = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).map(|b| volume(&b));
-        assert!(made.is_err(), "mirror {mirror}: {made:?}");
+        let made = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).unwrap_or_else(|e| panic!("mirror {mirror}: {e}"));
+        assert_eq!((made.shell_count(), made.validity()), (1, Vec::<String>::new()), "mirror {mirror}");
+        close(volume(&made), 21_797.295, 1e-7, &format!("mirror {mirror}"));
     }
 }
 
