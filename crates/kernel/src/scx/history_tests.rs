@@ -9,7 +9,7 @@ use solidcraft_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use super::of;
 use crate::scx::ScxBody;
-use crate::{Body, BoolOp, boolean, box_solid, extrude};
+use crate::{Body, BoolOp, boolean, box_solid, chamfer, extrude};
 
 fn history(made: &ScxBody, changes: &Changes, ops: &[&ScxBody]) -> HeldHistory {
     of(made, changes, ops).unwrap()
@@ -103,6 +103,30 @@ fn an_edge_of_the_second_operand_is_not_known_by_its_id_alone() {
     let mut changes = Changes::default();
     changes.faces.created = vec![(cap, Origins::new(vec![Origin::Operand(Operand::from_raw(1), Entity::Face(cap))]))];
     assert_eq!(change_of(cap, &history(made, &changes, &[made, second]), made), Change::Modified);
+}
+
+/// A block 200 x 100 x 20 whose lower edge at y = 100 is beveled by 1 mm gets the same bevel along its
+/// lower edge at x = 200, as a chamfer and as a cut with a wedge. The two bevels meet at the corner
+/// (200, 100, 1) of the face y = 100. The chamfer makes that corner anew at its place: the face bounds the
+/// region it did.
+#[test]
+fn a_face_beside_a_corner_made_anew_at_its_place_is_kept() {
+    let block = box_solid(Vec3::ZERO, Vec3::new(200.0, 100.0, 20.0)).unwrap();
+    let block = chamfer(&block, &[Vec3::new(100.0, 100.0, 0.0)], 1.0).unwrap();
+    let side = (0..).zip(block.faces(1e-3).unwrap()).find(|(_, f)| (f.centroid.y - 100.0).abs() < 1e-6).unwrap().0;
+    let across = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+    let corners = [(199.0, 0.0), (199.0, -1.0), (202.0, -1.0), (202.0, 3.0)].map(|(x, z)| Vec2::new(x, z));
+    let wedge = extrude(&across, &[Region2 { outer: Loop2 { segs: sides(&corners) }, holes: Vec::new() }], -101.0, 1.0).unwrap().remove(0);
+    let chamfered = chamfer(&block, &[Vec3::new(200.0, 50.0, 0.0)], 1.0).unwrap();
+    let cut = boolean(&block, &wedge, BoolOp::Cut).unwrap().unwrap();
+    for (made, how) in [(chamfered, "chamfer"), (cut, "cut")] {
+        // It takes 100 x 1/2 away, less what the first bevel took of that: the integral of (1 - z)², 1/3.
+        let taken = block.volume_at(0.0).unwrap() - made.volume_at(0.0).unwrap();
+        assert!((taken - (50.0 - 1.0 / 3.0)).abs() < 1e-6, "{how}: {taken}");
+        let from = [FaceOrigin::Face { operand: 0, face: side }];
+        let changes: Vec<Change> = made.history().unwrap().faces.iter().filter(|f| f.origins == from).map(|f| f.change).collect();
+        assert_eq!(changes, [Change::Kept], "{how}");
+    }
 }
 
 // NEW: what follows asks for the stop, which the code before the repair swallowed.
