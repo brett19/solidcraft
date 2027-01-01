@@ -35,6 +35,9 @@ pub(crate) fn refused_on(b: Option<&Body>, op: &str, wall: Option<f64>, e: Offse
         limited.work_spent();
         return KernelError::Stopped(format!("{op} cancelled"));
     }
+    if e.kind() == ErrorKind::Exhausted {
+        return KernelError::TooMuchWork(crate::scx::told::too_much_work(op));
+    }
     match e {
         // The walls just meet: thinner they stay apart, thicker they cross and merge.
         OffsetError::WallsTouch { .. } => {
@@ -347,6 +350,11 @@ fn result(what: &str, input: &Body, done: scx_brep::op::Done<impl Sized>, own: i
     Ok(out)
 }
 
+/// The most work the search for a thinner wall takes after a shell was refused ([`hinted_refusal_on`]),
+/// for all the walls it tries together: a second or two. A casting with 240 holes takes 0.9 million;
+/// threads take 12 to 65 million, up to 70 s, so their refusal names no wall (behaviour decision 305).
+const THINNER_WALL_WORK: u64 = 1 << 20;
+
 /// [`crate::shell`] on scx: walls of `thickness` inside, open at the selected faces (each
 /// widened to the faces on its surface joined to it, a round wall stored in pieces).
 pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
@@ -357,7 +365,9 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     let opened = crate::offset::with_same_surface(b, &picked(b, open)?);
     let open = ids(b, &opened)?;
     let brep = b.scx()?;
-    let attempt = |t: f64| with_cx(|cx| scx_offset::shell(brep, &open, Length::from_mm(-t), Join::Extend, cx));
+    // The wall asked for and the thinner ones tried after its refusal share the work of one step.
+    let left = std::cell::Cell::new(crate::scx::work_budget());
+    let attempt = |t: f64| crate::scx::with_cx_sharing(&left, |cx| scx_offset::shell(brep, &open, Length::from_mm(-t), Join::Extend, cx));
     let first = attempt(thickness);
     // The refusal is this call's failure, its code kept with the error whatever its words.
     if let Err(e) = &first {
@@ -414,6 +424,8 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
             if crate::rigor::certified_retry_follows() {
                 return Err(shell_said(refused_on(Some(b), "shell", Some(thickness), e)));
             }
+            // The search for it has a limit of its own, so that a refusal comes soon.
+            left.set(left.get().min(THINNER_WALL_WORK));
             // A thinner wall is offered only where it builds and keeps a cavity: a trial whose
             // walls meet, or whose cavity is under the resolution, is the body as it was with a
             // gone-cavity warning, not a shell (t2 zzLG (b)).

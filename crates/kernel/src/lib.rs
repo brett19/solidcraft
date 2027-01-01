@@ -1470,6 +1470,11 @@ pub enum KernelError {
     /// What the kernel does not build yet.
     #[error("not supported yet: {0}")]
     Unsupported(String),
+    /// The step needed more work than the kernel lets one step take, and was stopped
+    /// (behaviour decision 305). It says nothing of the input: the same step in smaller parts may
+    /// build. Not [`KernelError::Stopped`], which nobody is shown as an answer.
+    #[error("too much work: {0}")]
+    TooMuchWork(String),
     /// The kernel panicked; the model is unchanged.
     #[error("kernel internal error: {0}")]
     Internal(String),
@@ -1697,19 +1702,20 @@ impl KernelError {
             KernelError::Stopped(m) => KernelError::Stopped(m + words),
             KernelError::Refused(m) => KernelError::Refused(m + words),
             KernelError::Unsupported(m) => KernelError::Unsupported(m + words),
+            KernelError::TooMuchWork(m) => KernelError::TooMuchWork(m + words),
             e => e,
         }
     }
 
     /// Whether this is the operation's failure ([`KernelError::Failed`],
-    /// [`KernelError::Unsupported`]) or the geometry's refusal
+    /// [`KernelError::Unsupported`], [`KernelError::TooMuchWork`]) or the geometry's refusal
     /// ([`KernelError::Refused`]): not a refusal of the input's values or of its size, nor a
     /// panic. All three were [`KernelError::Failed`] before decision 38 gave each its own kind, so
     /// a caller that tries another way to build where the operation failed (a face carried on,
     /// a smaller size) reads all three alike.
     #[must_use]
     pub fn failed_or_refused(&self) -> bool {
-        matches!(self.peeled(), KernelError::Failed(_) | KernelError::Refused(_) | KernelError::Unsupported(_))
+        matches!(self.peeled(), KernelError::Failed(_) | KernelError::Refused(_) | KernelError::Unsupported(_) | KernelError::TooMuchWork(_))
     }
 
     /// A kernel step's failure, `context` before its cause: a caught panic stays an internal

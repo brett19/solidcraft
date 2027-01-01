@@ -5637,16 +5637,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A window's cut that the check refuses is tried again beside the window, not by the frame
-    /// that settles the check: that frame evaluates nothing, and a later one takes what was made.
+    /// A window's cut that the check refuses is refused by the frame that settles the check, and is
+    /// not tried again.
     ///
-    /// Test change (r45, scx PF4969, PF5405): the part is the block `[0, 10]^3` with a slit in its top,
+    /// Test change (behaviour decision 315): main tries it again certified beside the window, and a
+    /// later frame takes what was made. On scx that gave the same refusal again.
+    /// Test change (r45, scx PF4969): the part is the block `[0, 10]^3` with a slit in its top,
     /// and the cut a 2 mm chamfer of its edge farthest from the slit, which stays: the check refuses
-    /// that. Main's block reads valid here, and scx's Boolean leaves the slit out of a box cut. With
-    /// "Certify geometry" off a refusal by the check is run once more certified (PF5405); decision 16
-    /// is about a feature the kernel refuses.
+    /// that. Main's block reads valid here, and scx's Boolean leaves the slit out of a box cut.
     #[test]
-    fn a_windows_refused_cut_is_tried_again_beside_the_session() {
+    fn a_windows_refused_cut_is_not_tried_again_beside_the_session() {
         let dir = std::env::temp_dir().join(format!("solidcraft-retry-beside-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("block.step");
@@ -5669,18 +5669,9 @@ mod tests {
             assert!(s.model.checking_features(), "the cut's check runs beside the window");
             assert!(s.model.settle_feature_checks(true), "it refuses the cut");
             let before = s.evaluations;
-            assert!(!s.settle_feature_checks(false), "this frame only starts the second try");
-            let began = std::time::Instant::now();
-            loop {
-                assert!(s.evaluations == before && s.model.checking_features(), "nothing is evaluated here while it runs");
-                if s.settle_feature_checks(false) {
-                    break;
-                }
-                assert!(began.elapsed().as_secs() < 300);
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            assert!(!s.model.checking_features() && !s.settle_feature_checks(false), "it is not tried without end");
-            let error = s.model.results.last().and_then(|r| r.error.clone()).expect("the certified try is refused too");
+            assert!(s.settle_feature_checks(false) && s.evaluations == before + 1, "this frame takes the refusal");
+            assert!(!s.model.checking_features() && !s.settle_feature_checks(false), "it is not tried again");
+            let error = s.model.results.last().and_then(|r| r.error.clone()).expect("the cut is refused");
             assert!(error.contains("check refuses the result"), "{error}");
         });
         let _ = std::fs::remove_dir_all(&dir);

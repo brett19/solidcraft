@@ -217,8 +217,8 @@ Each entry says:
 - **Now:** the fast run's failure is final. Under scx's `Proofs::Defer` only proofs whose answer is a recorded number are skipped. Every proof that picks a branch (split, cross, inside, refuse) runs in both modes, on the same input bodies, and the per-feature check ignores the rigor. So the certified run can only repeat the failure.
 - **Decided:** the coordinator, on the scx proofs contract, 2026-12-10.
 - **Why:** each refusal took twice as long. The sliver-rim round's two fillets refused after 39 s and 66 s, then again, the same way.
-- **Only the kernel's refusal (scx PF5405, 2026-12):** where the feature builds and the per-feature check then refuses its bodies, it is run once more certified, whether the check runs in line, beside the evaluation or beside the window: a decision taken on a sample (decision 35) can leave a body the certified run builds soundly. Tests: `a_fast_round_its_check_refuses_beside_the_evaluation_is_run_again_certified`, `a_refused_cut_retries_once_and_still_refuses_the_bad_block`.
-- **Tracking:** `proofs_cannot_change` in `crates/doc/src/eval.rs`.
+- **Only the kernel's refusal (scx PF5405, 2026-12):** until scx 0.11.0 a feature that built and whose bodies the per-feature check then refused was run once more certified. Decision 315 ends that.
+- **Tracking:** `proofs_cannot_change` and `RUNS_AGAIN_CERTIFIED` in `crates/doc/src/eval.rs`.
 - **Unchecked faces (2026-12-12):** a feature built off whose faces stay Unchecked is not run again certified either: `Body::prove` checks the body under `Proofs::Prove` and reports what held; the feature's result stands as built (decision 8).
 - **Status:** done (the numbers are in the order decided, not by section).
 
@@ -2755,3 +2755,22 @@ Each entry says:
 - **Why:** a wall isn't left standing over a hollow nobody asked for, and rounds and chamfers go by one rule.
 - **Decided:** Brett, 2026-12-18 (ruling D69), for rounds and chamfers and for saved designs too; the note by the port coordinator, 2026-12-31.
 - **Status:** the shape is built. The note, its words and the tests for both parts above are still to be written. The note waits for scx: with this setting it gives no warning that a wall stopped the chamfer or round (asked for, tangency-labs/scx#4567).
+
+### 315. A body the kernel's check refuses is a fault at once, without a second, certified run
+- **Before:** with "Certify geometry" off, a feature whose bodies the per-feature check refused, or in which the kernel panicked, ran once more certified (main's #34565 and #38767, decision 16). A window made that second run beside itself, and the feature stayed unsettled until it ended.
+- **Now:** the first run is the answer. The feature fails with what the check found, as a fault of the kernel ("the operation failed: check: ..."), or with the panic. A live preview's refusal is final too.
+- **Measured (2027-01-01, scx 0.11.0):** over 2053 saved designs, 2019 of them with "Certify geometry" off, nine features had a second run and all nine failed again. Those runs took 139 ms of the features' 240 ms. In 3749 tests (all of `solidcraft-doc`, a hundred of `solidcraft-engine`) the only second runs that succeeded were staged by a test. None followed a panic. The round of scx PF5402, for which decision 16 kept the second run, builds in the first.
+- **What else changes:** a shell or round refused with "Certify geometry" off now names a wall or size that builds where the kernel finds one. Before, that was left to a certified run, which for a refused operation never came. Finding a wall that builds takes some tries, so such a refusal can take longer; for a Shell, by a second or two (decision 305).
+- **Decided:** the coordinator, 2026-12-31, on that count.
+- **Tests:** `a_build_its_check_refuses_fails_after_one_run_wherever_the_check_runs`, `a_refused_cut_is_built_once_and_refuses_the_bad_block`, `a_windows_refused_cut_is_not_tried_again_beside_it`, `a_windows_refused_cut_is_not_tried_again_beside_the_session`.
+- **Tracking:** `RUNS_AGAIN_CERTIFIED` in `crates/doc/src/eval.rs` switches main's code for it off.
+- **Status:** done. The same bodies and messages over 2053 saved designs, built before and after.
+
+### 305. A step that needs more work than one step may take says so
+- **Before:** where scx stopped a call because its work limit was spent, the feature said "the operation failed", as for a fault, with scx's count of its work units.
+- **Now:** it says "too much work: the fillet: stopped, as it needs more work than one step may take; try it in smaller parts, such as fewer edges or faces at a time". It is an error kind of its own (`KernelError::TooMuchWork`, `BackendError::TooMuchWork`): neither a refusal of the geometry nor a fault. Where a caller tried another way after a failure, it still does.
+- **A refused Shell:** the wall asked for and the thinner ones tried after its refusal share the work of one step. The search for a thinner wall has a limit of its own besides (`THINNER_WALL_WORK`, `1 << 20`), so that the refusal comes soon; where it runs out, the refusal names no wall. Measured on scx 0.11.0 (2027-01-01): a block with modelled threads was refused after 1.8 to 82.8 s, and the search without that limit took up to 69 s more. With it, it takes 0.6 to 1.3 s, and 2.6 s beside a refusal that itself takes over 70 s. A casting with up to 240 holes still names the wall that builds.
+- **Open:** the limit itself (`WORK_BUDGET`) stays as it is. It is measured and set on the scx release that charges its work the new way.
+- **Decided:** the coordinator, 2026-12-31.
+- **Tests:** `scxs_kind_says_what_the_error_is`, `errors_keep_their_words_both_ways`, `a_refused_shells_thinner_walls_share_the_work_of_one_step`.
+- **Status:** the words and the kind are done; the limit waits for that scx release.

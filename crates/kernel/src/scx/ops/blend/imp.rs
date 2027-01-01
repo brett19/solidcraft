@@ -188,7 +188,8 @@ pub(super) fn refusal(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e:
         Refusal::Refused(why) => KernelError::Refused(why),
         Refusal::Unsupported(why) => KernelError::Unsupported(why),
         Refusal::Cancelled => crate::watch::cancelled_error(what),
-        Refusal::Exhausted(why) | Refusal::Failed(why) => KernelError::Failed(why),
+        Refusal::Exhausted(why) => KernelError::TooMuchWork(why),
+        Refusal::Failed(why) => KernelError::Failed(why),
     }
 }
 

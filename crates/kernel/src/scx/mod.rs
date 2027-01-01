@@ -333,6 +333,15 @@ pub fn with_cx_within<T>(most: u64, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) ->
     with_cx_limit(work_budget().min(most), f)
 }
 
+/// [`with_cx`] with at most `left` units of work, less what it took afterwards: for one step that
+/// calls scx several times, such as a refused shell that looks for a thinner wall. All its calls
+/// together then take what one call may (behaviour decision 305).
+pub fn with_cx_sharing<T>(left: &std::cell::Cell<u64>, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
+    let (out, used) = with_cx_counted(work_budget().min(left.get()), f);
+    left.set(left.get().saturating_sub(used));
+    out
+}
+
 /// `f` run with a context for one scx call: a fresh document, [`work_budget`], and the stop of
 /// the SolidCraft work over this thread ([`call_stop`]). Running out of the token's work limit
 /// stops the token.
@@ -341,14 +350,20 @@ pub fn with_cx<T>(f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
 }
 
 fn with_cx_limit<T>(limit: u64, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
+    with_cx_counted(limit, f).0
+}
+
+/// What `f` gives with at most `limit` units of work, and the units it took: `limit` where it ran out.
+fn with_cx_counted<T>(limit: u64, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> (T, u64) {
     let doc = Document::default();
     let stop = call_stop();
     let settings = scx_brep::op::Settings::new().with_budget(limit).with_proofs(proofs());
     let mut scratch = scx_brep::op::Scratch::new();
     let out = f(&mut scx_brep::op::Cx::new(&doc, &settings, &mut scratch, &stop, &scx_brep::op::NoTrace));
     // A step that ran out of the work and failed charges nothing: the scratch counts it.
-    account(if scratch.overruns() > 0 { limit } else { scratch.charged() }, limit);
-    out
+    let used = if scratch.overruns() > 0 { limit } else { scratch.charged() };
+    account(used, limit);
+    (out, used)
 }
 
 /// scx's proofs for this thread's rigor: "Certify geometry" off ([`crate::rigor::Rigor::Fast`])

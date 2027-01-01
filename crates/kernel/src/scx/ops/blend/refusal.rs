@@ -319,14 +319,14 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
         // cause as; a stop or a spent budget stays what it is.
         InsertError::KeptEdge { .. } => match e.kind() {
             ErrorKind::Cancelled => Refusal::Cancelled,
-            ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, e.name())),
+            ErrorKind::Exhausted => Refusal::Exhausted(crate::scx::told::too_much_work(&format!("the {what}"))),
             ErrorKind::Refused | ErrorKind::Unsupported | ErrorKind::Defect => Refusal::Refused(refused_words(what, e, e.name())),
         },
         // A smaller round whose edge the larger rounds beside it take whole runs on along their
         // mitre (scx PF10876): where that does not finish, the part's shape there refuses it.
         InsertError::EdgeUsedUp { .. } => match e.kind() {
             ErrorKind::Cancelled => Refusal::Cancelled,
-            ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, e.name())),
+            ErrorKind::Exhausted => Refusal::Exhausted(crate::scx::told::too_much_work(&format!("the {what}"))),
             ErrorKind::Refused | ErrorKind::Unsupported | ErrorKind::Defect => Refusal::Refused(format!(
                 "the larger blends beside one of the {what}'s edges take that edge whole, and the {what} could not be carried on past it: leave that edge out, or use a smaller {word} on the edges beside it ({shown}, {})",
                 e.name()
@@ -452,7 +452,7 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
                 ErrorKind::Unsupported if not_worked_out(e) => Refusal::Failed(open_words(what, e, name)),
                 ErrorKind::Unsupported => Refusal::Unsupported(missing_words(what, e, name)),
                 ErrorKind::Cancelled => Refusal::Cancelled,
-                ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, name)),
+                ErrorKind::Exhausted => Refusal::Exhausted(crate::scx::told::too_much_work(&format!("the {what}"))),
                 ErrorKind::Defect => Refusal::Failed(failed_words(what, e, name)),
             }
         }

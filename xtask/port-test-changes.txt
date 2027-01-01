@@ -26,6 +26,7 @@ crates/doc/src/eval.rs::a_blend_without_tangent_propagation_says_which_smooth_co
 crates/doc/src/eval.rs::a_propagated_chain_past_a_smaller_round_builds_its_tight_corner D138+PF7558 the corner is a rolled ball's, 7909.053555 by the test's own integral, where main's patch leaves 7909.022098
 crates/doc/src/eval.rs::a_refusal_names_only_the_results_own_inputs_that_failed_the_check D11 the lifted-edge block failed solidcore's check (its edge 2 µm off its face, the file stating 1e-6 mm), and...
 crates/doc/src/eval.rs::a_two_distance_chamfer_whose_line_meets_the_boss_before_its_foot_builds D39+D99+PF4599+PF5783 it failed inside the blend (status 1001) before the port to scx and was then refused naming the scale of...
+crates/doc/src/eval_cost_tests.rs::a_build_its_check_refuses_fails_after_one_run_wherever_the_check_runs D315 no second run: the check's refusal of the first is the answer, after one blend
 crates/doc/src/eval_cost_tests.rs::a_failing_import_is_refused_once_with_certify_geometry_off D16 it was retried certified (2 reads)
 crates/doc/src/eval_cost_tests.rs::a_grouped_modelled_thread_cuts_and_checks_each_target_once D25 main cuts an older design's flanks in half turns; scx's are whole
 crates/doc/src/eval_cost_tests.rs::a_hole_classifies_the_faces_it_reads_not_every_face_of_the_design unknown the port asks the kernel for the exact faces at the point, of the one body whose box holds it, and measures none one by one
@@ -42,8 +43,8 @@ crates/doc/src/eval_cost_tests.rs::ok_takes_its_previews_round_and_only_checks_i
 crates/doc/src/eval_cost_tests.rs::plan_meshes_are_the_old_ones_whichever_mesh_comes_first D42 this read "the reference mesh is taken at Normal only"
 crates/doc/src/eval_cost_tests.rs::running_on_caches_deterministic_refusal_and_retries_cancellation unknown main also damages the body's record (an edge's tolerance of 2) so its kernel refuses to convert it, and...
 crates/doc/src/eval_cost_tests.rs::tools_in_any_kind_of_contact_leave_what_cuts_one_by_one_leave D175+D32 a plate left touching itself at a point, and a wall opened where a cylinder touches a box, are said
-crates/doc/src/eval_overlap.rs::a_refused_cut_retries_once_and_still_refuses_the_bad_block PF4969 the cut is a chamfer, which leaves the block's slit for the check to refuse; scx's Boolean leaves the slit out
-crates/doc/src/eval_overlap.rs::a_windows_second_try_of_a_refused_cut_is_made_beside_it PF4969 the cut is a chamfer, which leaves the block's slit for the check to refuse; scx's Boolean leaves the slit out
+crates/doc/src/eval_overlap.rs::a_refused_cut_is_built_once_and_refuses_the_bad_block D315+PF4969 no second run; the cut is a chamfer, which leaves the block's slit for the check to refuse; scx's Boolean leaves the slit out
+crates/doc/src/eval_overlap.rs::a_windows_refused_cut_is_not_tried_again_beside_it D315+PF4969 no second run; the cut is a chamfer, which leaves the block's slit for the check to refuse; scx's Boolean leaves the slit out
 crates/doc/src/eval_overlap.rs::bad PF4877 was the imported STEP_BLOCK_EDGE_OFF_ITS_FACE, whose 2 um gap scx's import takes up by raising the edge's...
 crates/doc/src/eval_overlap.rs::checks_left_running_end_as_the_evaluation_that_waited PF4969 the box was at (15, 25, 5) over the 20 x 30 x 10 edge-off-face block's corner)
 crates/doc/src/eval_overlap.rs::refused_join PF4969 the block is STEP_BLOCK_WITH_A_SLIT, which import keeps faulty
@@ -80,7 +81,7 @@ crates/engine/src/cmd/browser.rs::a_step_file_opens_at_once_when_the_session_doe
 crates/engine/src/cmd/browser.rs::a_step_insert_names_a_part_the_check_fails_in_its_reply D11 on solidcore the check failed the block and the reply named it once as needing repair
 crates/engine/src/cmd/browser.rs::a_step_insert_returns_when_stopped_during_a_held_check D11 on solidcore the released check failed the block, so both sessions' imports then said it needed repair
 crates/engine/src/cmd/browser.rs::a_step_part_the_check_fails_is_named_at_import_at_the_join_and_by_repair D11 on solidcore the part failed the check
-crates/engine/src/cmd/browser.rs::a_windows_refused_cut_is_tried_again_beside_the_session PF4969+PF5405 the part is the slit block and the cut a chamfer, which leaves the slit for the check to refuse
+crates/engine/src/cmd/browser.rs::a_windows_refused_cut_is_not_tried_again_beside_the_session D315+PF4969 no second run; the part is the slit block and the cut a chamfer, which leaves the slit for the check to refuse
 crates/engine/src/cmd/browser.rs::body_repair_covers_bad_gap_and_unlocks_boolean_join D11 on solidcore the part failed the check (the import said it needed repair) until Repair's bad-gap step...
 crates/engine/src/cmd/browser.rs::body_repair_partial_keeps_warning_and_needs_repair_until_resolved D11 on solidcore the part failed the check
 crates/engine/src/cmd/browser.rs::repair_part_patches_a_six_sided_hole_of_spline_edges unknown scx fills the hole with one patch where main puts one to each corner; closed, and the volume held as before
