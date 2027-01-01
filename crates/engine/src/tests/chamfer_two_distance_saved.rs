@@ -146,7 +146,10 @@ fn arc_rim_variable_round(s: &mut Session) {
 /// (the blend family's pending result version, `blend-variable-round-arc-length.txt`), so the
 /// saved round is not this build's result: opened, it is shown as saved, the rebuild says the
 /// part came out differently and keeps it, and Undo shows it rebuilt, as the design built fresh
-/// here.
+/// here. 0.67.1 had rounded only the piece of the rim picked, and said so.
+///
+/// Test change (scx port): the saved body is read into scx's form, so its volume agrees to 1e-4 mm3,
+/// not 1e-9.
 #[test]
 fn a_variable_round_on_an_arc_saved_by_0_67_1_says_it_came_out_differently() {
     let saved_volume = 91.38762101234768;
@@ -158,10 +161,10 @@ fn a_variable_round_on_an_arc_saved_by_0_67_1_says_it_came_out_differently() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/variable-round-on-an-arc-0.67.1.sc");
     let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
     run(&mut opened, "doc.open", json!({"path": path}));
-    assert!((volume(&mut opened) - saved_volume).abs() < 1e-9, "shown as 0.67.1 saved it at first");
+    assert!((volume(&mut opened) - saved_volume).abs() < 1e-4, "shown as 0.67.1 saved it at first");
     let said = opened.settle_recheck(true).join(" ");
     assert!(said.contains("came out differently"), "{said}");
-    assert!((volume(&mut opened) - saved_volume).abs() < 1e-9, "kept as saved");
+    assert!((volume(&mut opened) - saved_volume).abs() < 1e-4, "kept as saved");
     run(&mut opened, "edit.undo", json!({}));
     assert!((volume(&mut opened) - now).abs() < 1e-9, "rebuilt as built here: {} vs {now}", volume(&mut opened));
 }
