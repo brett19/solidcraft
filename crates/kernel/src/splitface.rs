@@ -1989,7 +1989,7 @@ fn seams_on_tool(split: &Body, map: &[usize], faces: &[usize], tool: &SplitTool)
     let Some(groups) = groups else { return Ok(BTreeSet::new()) };
     let fields: Vec<ToolSide> = groups.iter().map(|g| ToolSide::of_group(g)).collect();
     let tol = (split.size() * 1e-6).max(1e-9);
-    let edges: Vec<scx_brep::Edge<'_>> = crate::scx::edges_of(split.scx()?).into_iter().collect();
+    let edges: Vec<scx_brep::Edge<'_>> = crate::scx::edges_of(split.scx()?).collect();
     Ok(seams.into_iter().filter(|&e| edges.get(e).is_some_and(|edge| runs_along(*edge, &fields, tol))).collect())
 }
 

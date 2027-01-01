@@ -511,8 +511,8 @@ fn a_shell_opens_only_the_picked_half_of_a_side_split_along_its_seam() {
 /// adds a quarter of what the whole ring moved adds (#45901).
 #[test]
 fn a_quarter_of_a_ring_cut_through_its_seam_moves_alone() {
-    let ring = |r: f64| 2.0 * std::f64::consts::PI.powi(2) * 10.0 * r * r;
-    let at = |degrees: f64| [10.0 * f64::to_radians(degrees).cos(), 10.0 * f64::to_radians(degrees).sin(), 3.0];
+    let ring = |r: f64| 2.0 * std::f64::consts::PI.det_powi(2) * 10.0 * r * r;
+    let at = |degrees: f64| [10.0 * f64::to_radians(degrees).det_cos(), 10.0 * f64::to_radians(degrees).det_sin(), 3.0];
     let a_ring = [("solid.torus", json!({"center": [0, 0, 0], "major": 10, "minor": 3, "body_name": "B"}))];
     for by in [0.5, -0.5] {
         let want = (3.0 * ring(3.0) + ring(3.0 + by)) / 4.0;

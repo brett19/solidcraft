@@ -834,6 +834,10 @@ fn a_boundary_surface_that_would_run_through_itself_is_refused() {
 /// mm to the centre of the bend, so no level of the surface turns back, and the levels rise with `v`.
 /// Its area is 50408.12 mm², the integral over that formula. scx's Stitch takes it, so nothing is
 /// shortened and nothing is said; a strength of 0.999999 gives the same.
+///
+/// Known to fail with scx 0.11.0, at the warning alone: the shape is right, but the two edges' joints differ
+/// by rounding and scx stores nearly every one twice, with a span of no length between that has no tangent.
+/// The kernel's check is right about what is stored, so the warning stays until scx makes such joints one.
 #[test]
 fn a_g1_boundary_surface_beside_a_tight_bend_keeps_its_full_tangent() {
     for strength in [Value::Null, json!(0.999999)] {
