@@ -3497,27 +3497,24 @@ mod tests {
     /// curves does (#41734): its side is fitted to the edge and swings to both sides of it, and it
     /// leaves the plate's side wall tangentially at the pocket's end (P1, P3), passing it a hair
     /// there. The wedge by a straight loft is an exact volume (Simpson over the height, where the
-    /// section is quadratic). The Boundary Surface is the plain Coons patch of its four curves.
-    /// Along all of them y runs evenly from -30 to -12 with u and z from 34 to 40 with v (the bent
-    /// end's heights 34, 36, 38, 40 are even too), so the wedge up to x = 9 is 18 * 6 = 108 times
-    /// the mean of 9 - x = (1 - v) g(u) + (1 - u) h(v) - 6.75 (1 - u)(1 - v), g and h being 9 - x on
-    /// the pocket's edge and on the open end: 108 (mean g / 2 + mean h / 2 - 6.75 / 4). A cubic's
-    /// mean is that of its four points: g 11.25 / 4 (P1), 14.25 / 4 (P2), 13.5 / 4 (P3) and
-    /// 15.75 / 4 (P4), h 13.5 / 4 for the straight end and 15.5 / 4 for the bent one. With the
-    /// straight end that is the loft's volume.
+    /// section is quadratic). The Boundary Surface is the plain Coons patch of its four curves,
+    /// each run evenly by its length (scx #2841), as solidcore runs them. Its wedge up to x = 9 is
+    /// the integral of 9 - x over y and z, (9 - x)(y_u z_v - y_v z_u) over u and v, worked out apart
+    /// from the kernel (Gauss, 60 by 60 points, each curve's length by 20,000 steps). For P3 the pocket's edge
+    /// is the same from both ends, and the wedge is the loft's.
     ///
-    /// Test change: the volumes were those of the pin's fitted surface, with 1 % allowed. They are
-    /// the plain Coons patch's, worked out above, within 0.01 mm³.
+    /// Test change: the volumes were those of the pin's fitted surface, with 1 % allowed for two of
+    /// them. They are the plain Coons patch's, worked out as above, within 0.01 mm³; the pin's three
+    /// volumes for the bent end, 174.6971, 215.1593 and 235.9701, are within that of them too.
     #[test]
     fn a_boundary_surface_over_a_pocket_s_edge_splits_the_plate() {
-        let exact = [151.875, 192.375, 182.25, 212.625];
         let cases: [(usize, bool, bool, f64, f64); 6] = [
-            (0, false, true, exact[0], 0.01),
-            (0, false, false, exact[0], 0.01),
-            (0, true, false, 178.875, 0.01),
-            (1, true, false, 219.375, 0.01),
-            (2, false, false, exact[2], 0.01),
-            (3, true, false, 239.625, 0.01),
+            (0, false, true, 151.875, 0.01),
+            (0, false, false, 152.893561, 0.01),
+            (0, true, false, 174.697240, 0.01),
+            (1, true, false, 215.159354, 0.01),
+            (2, false, false, 182.25, 0.01),
+            (3, true, false, 235.969828, 0.01),
         ];
         for (pocket, bent, loft, wedge, within) in cases {
             let (plate, skin) = skin_over_a_pocket(POCKETS[pocket], bent, loft, 0.0);
@@ -3535,7 +3532,7 @@ mod tests {
         let (plate, skin) = skin_over_a_pocket(POCKETS[0], false, false, 0.0);
         if let Ok(parts) = split_body_by_faces(&plate, &skin, 0, &[0]) {
             let least = parts.iter().map(|p| measure(p).unwrap().volume).fold(f64::INFINITY, f64::min);
-            assert!(parts.len() == 2 && (least - exact[0]).abs() < 0.01, "{} parts, {least}", parts.len());
+            assert!(parts.len() == 2 && (least - 152.893561).abs() < 0.01, "{} parts, {least}", parts.len());
         }
     }
 

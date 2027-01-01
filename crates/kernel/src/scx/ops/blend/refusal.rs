@@ -691,9 +691,10 @@ mod tests {
 
     /// scx's refusals that stand for one of main's reasons of too little room give that reason, by their
     /// type; a blend scx only calls too large gives none, and neither does one whose rail leaves its face.
+    /// A blend that runs into a wall or post beside its edge says that instead (decision 312).
     #[test]
     fn a_blend_that_takes_too_much_of_the_part_says_so_by_its_type() {
-        use crate::blend::{AS_WIDE_AS_A_FACE, CUTS_THE_PART, INTO_MATERIAL, NO_ROOM_REASONS};
+        use crate::blend::{AS_WIDE_AS_A_FACE, CUTS_THE_PART, INTO_MATERIAL, NO_ROOM_REASONS, WALL_BESIDE_EDGE};
         let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
         let face = cube.scx().unwrap().faces().next().unwrap().id();
         let (edge, at) = (an_edge(), Point3::new(1.0, 2.0, 3.5));
@@ -704,7 +705,7 @@ mod tests {
         let cone = InsertError::RimCone { edge, cause: scx_blend::RimConeError::RunsIntoMaterial { at } };
         for (e, reason) in [
             (InsertError::RimPinch { edge, at }, CUTS_THE_PART),
-            (InsertError::IntoMaterial { edge, across: edge, face }, INTO_MATERIAL),
+            (InsertError::IntoMaterial { edge, across: edge, face }, WALL_BESIDE_EDGE),
             (cone, INTO_MATERIAL),
             (traced(TraceError::OffsetCollapses { edge, face, fits: 0.0 }), AS_WIDE_AS_A_FACE),
             (traced(TraceError::OffsetCollapses { edge, face, fits: 2.0 }), AS_WIDE_AS_A_FACE),

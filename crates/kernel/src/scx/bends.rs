@@ -310,9 +310,7 @@ mod tests {
     #[test]
     fn a_wall_between_two_curves_is_flat_where_one_leaves_towards_the_other() {
         let high = 675f64.sqrt();
-        let half = |a: Vec3, center: Vec3, axis: Vec3, angle: f64| {
-            crate::datum::record_curves(&[crate::PathSeg::Arc { a, center, axis, angle }]).unwrap().remove(0)
-        };
+        let half = |a: Vec3, center: Vec3, axis: Vec3, angle: f64| crate::datum::arc_curve(center, axis, 30.0, a, angle).unwrap();
         let (left, right) = (Vec3::new(-15.0, 0.0, 0.0), Vec3::new(15.0, 0.0, 0.0));
         let top = Vec3::new(0.0, 0.0, high);
         let oloid = InputCorners::of_curves(&[
