@@ -1060,7 +1060,7 @@ pub fn may_hold_closed_in(text: &str) -> bool {
     text.contains("delete_face")
         && serde_json::from_str::<Says>(text).is_ok_and(|says| {
             let version = says.format.as_deref().and_then(version_of);
-            version.is_some_and(|v| !DESIGN.written_with(v, says.format_pending.as_deref(), "delete-face-closed-in"))
+            version.is_some_and(|v| !DESIGN.written_with(v, DESIGN.listed(v, says.format_pending).as_deref(), "delete-face-closed-in"))
                 && says.features.iter().any(|f| f.grow && f.kind.as_deref() == Some("delete_face"))
         })
 }

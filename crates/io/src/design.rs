@@ -2973,6 +2973,11 @@ fn read_newer_document<R: Read + Seek>(
     {
         parts.imports = read_imports(&refs, reader, &mut RecordsParts::new(true, record_bodies));
     }
+    // A release's design runs this build's own steps too (behaviour decision 290), and they ask its model.
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        parts.saved_pieces = native_cache::release_pieces(reader, bytes, text);
+        parts.model_names = native_cache::model_names(reader, bytes, text);
+    }
     reader.hydrated = before;
     parts.defer_point_cloud_complex = true;
     let hydrated_text;
