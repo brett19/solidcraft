@@ -1260,7 +1260,7 @@ fn a_corner_the_sections_have_is_no_fault_of_the_loft() {
             "body_name": "Fresh"
         }),
     );
-    let state = s.model.final_state().unwrap();
+    let state = s.model.state();
     let found = solidcraft_kernel::full_check_findings(&state.body("Fresh").unwrap().body).unwrap().unwrap_or_default();
     assert!(found.contains("Crease") && found.contains("Kink"), "the corner is there: {found}");
     assert!(!made["warning"].as_str().unwrap_or_default().contains("kernel"), "{made}");
