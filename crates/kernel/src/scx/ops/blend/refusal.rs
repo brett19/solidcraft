@@ -314,6 +314,14 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
                 e.name()
             ))
         }
+        // Where the blend ends, more is in the way than the one face: another blend, a notch, a post or a web.
+        InsertError::EndFaceCrossed { edge, .. } => {
+            let (at, _) = at_edge(brep, *edge);
+            Refusal::Refused(format!(
+                "the {what} ends on a face where something else is in the way, such as another round or chamfer, a second notch or the foot of a post, and can't be built there{at}; try a smaller {word}, or make the {what} before the other feature ({})",
+                e.name()
+            ))
+        }
         // What a chamfer leaves of the part would hold together at points alone.
         InsertError::RimPinch { at, .. } => Refusal::Refused(format!(
             "the {what} is too large here: {shown}, or what it leaves would hold together only at points, as at ({:.3}, {:.3}, {:.3}); use a smaller {word} ({})",
@@ -679,6 +687,7 @@ mod tests {
             ("fillet", InsertError::TouchLine { vertex, at }, "(1.000, 2.000, 3.500)"),
             ("chamfer", InsertError::RimPinch { edge, at }, "(1.000, 2.000, 3.500)"),
             ("fillet", InsertError::FlatTouch { face, edges: [edge, edge] }, "just touch on the narrow flat face"),
+            ("fillet", InsertError::EndFaceCrossed { edge, wall: face }, "make the fillet before the other feature"),
             ("chamfer", InsertError::IntoMaterial { edge, across: edge, face }, "make the chamfer before that wall or post is joined"),
         ] {
             let Refusal::Refused(words) = sort(what, false, &e) else { panic!("{:?}", sort(what, false, &e)) };
