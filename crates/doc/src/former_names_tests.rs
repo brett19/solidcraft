@@ -2074,6 +2074,46 @@ fn an_extended_sheets_face_saved_by_its_place_is_the_wall_under_its_point() {
     assert!(other.starts_with(LEGACY_MARK), "another feature's face: {other}");
 }
 
+/// A wall saved by its place, `F2:face:0`, for a plane that touches it where a peg made later stands on
+/// it: the pick names no body, and its point is on the peg's end as well. The peg has no face that the
+/// wall's feature made, so the wall is meant. Another wall of an earlier feature at the point leaves it
+/// open, and so does a point on the peg alone.
+#[test]
+fn a_face_saved_by_its_place_is_not_taken_for_one_of_a_body_made_later() {
+    let line = |a: [f64; 2], b: [f64; 2]| {
+        json!({"type": "sketch", "plane": {"type": "origin", "name": "XY"}, "sketch": {"counters": {"l": 1}, "constraints": [],
+            "points": [{"id": "origin", "fixed": true, "pos": [0.0, 0.0]}, {"id": "l1.start", "fixed": false, "pos": a},
+                {"id": "l1.end", "fixed": false, "pos": b}],
+            "curves": [{"id": "l1", "type": "line", "construction": false, "a": 1, "b": 2}]}})
+    };
+    let wall = |sketch: u64, body: &str| {
+        json!({"type": "surface_extrude", "sketch": sketch, "curves": ["l1"], "whole_curves": true, "body_names": [body],
+            "extent": {"convention": "total_distance", "direction": "positive", "distance": "20"}})
+    };
+    let peg = json!({"type": "box", "corner": [8.0, 0.0, 8.0], "length": "4", "width": "4", "height": "4", "operation": "new_body"});
+    let picked = |features: &[Value], name: &str, at: [f64; 3]| {
+        let mut doc = design(features.to_vec());
+        let plane = json!({"type": "tangent", "at": at, "face": {"type": "face", "at": at, "name": "F2:side:l1"}});
+        doc.add_feature(kind(json!({"type": "construction_plane", "plane": plane})), None).unwrap();
+        let mut file = saved(&doc, By::Release);
+        file["features"][features.len()]["plane"]["face"]["name"] = json!(name);
+        let opened = serde_json::to_value(&open(&file).features.last().unwrap().kind).unwrap();
+        opened["plane"]["face"]["name"].as_str().unwrap().to_owned()
+    };
+    let (along, across) = (line([0.0, 0.0], [20.0, 0.0]), line([10.0, -10.0], [10.0, 10.0]));
+    let (on_both, on_peg) = ([10.0, 0.0, 10.0], [10.0, 4.0, 10.0]);
+    let one = [along.clone(), wall(1, "Wall"), peg.clone()];
+    assert_eq!(picked(&one, "F2:face:0", on_both), "F2:side:l1", "the wall the peg stands on");
+    for (what, at) in [("the peg alone", on_peg), ("nothing", [10.0, 30.0, 10.0])] {
+        let now = picked(&one, "F2:face:0", at);
+        assert!(now.starts_with(LEGACY_MARK), "on {what}: {now}");
+    }
+    // Two walls cross at the point, both made before the peg.
+    let two = [along, wall(1, "Wall"), across, wall(3, "Other"), peg];
+    let now = picked(&two, "F4:face:0", on_both);
+    assert!(now.starts_with(LEGACY_MARK), "two walls at the point: {now}");
+}
+
 /// The face a sheet is trimmed or a body is split with is on the tool's body, which the feature
 /// names beside the point: it is looked for there, though the point is on the sheet that is cut as
 /// well (`trim-spline-tool-on-rim-0.75.0.sc`). A place that tells of a feature which made no face
