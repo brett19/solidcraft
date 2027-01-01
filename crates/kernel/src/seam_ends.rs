@@ -62,7 +62,7 @@ pub(crate) fn lies_behind(point: Vec3, foot: Vec3, normal: Vec3) -> bool {
 
 /// The unit direction in which edge `e` leaves its vertex `v`; `None` where the edge has no
 /// curve to read or no length there.
-fn leaving(body: &Body, e: usize, v: u32) -> Option<Vec3> {
+pub(crate) fn leaving(body: &Body, e: usize, v: u32) -> Option<Vec3> {
     let curve = body.edge_curve(e)?;
     let [t0, t1] = curve.interval();
     let (t, sign) = if body.topology().edge_vertices(e)?[0] == v { (t0, 1.0) } else { (t1, -1.0) };

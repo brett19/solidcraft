@@ -278,6 +278,7 @@ pub mod stop;
 mod support;
 mod surface_extend;
 mod surface_extend_beside;
+mod surface_extend_cut;
 #[cfg(test)]
 mod surface_extend_ends_tests;
 mod surface_kind;
