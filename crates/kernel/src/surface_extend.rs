@@ -1642,6 +1642,17 @@ fn came_round(body: &Body, long: &Body, e: usize, middle: Vec3, tol: f64) -> Res
     Ok(body.closest_to_point(&[], &[was], [middle.x, middle.y, middle.z])?.is_some_and(|c| c.distance > tol))
 }
 
+/// Whether edge `e` of `cut` lies on `edges` of `long` within `on`, by its ends and its middle.
+fn lies_on(long: &Body, cut: &Body, e: usize, edges: &[usize], on: f64) -> Result<bool> {
+    let Some((ends, middle)) = edge_marks(cut, e)? else { return Ok(false) };
+    for p in [ends[0], ends[1], middle] {
+        if long.closest_to_point(&[], edges, [p.x, p.y, p.z])?.is_none_or(|c| c.distance > on) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Whether `cut`, the extension `long` of `body` past its edges `picked` (each with its face), or a law strip
 /// (none), cut at a target (its history over `[long]`), still holds part of the far edge: the target missed it there. A wave can cut away both
 /// ends and the middle of a far edge and leave short pieces between them, so every boundary edge
@@ -1700,15 +1711,13 @@ fn keeps_far_edge(body: &Body, long: &Body, picked: Option<&[(usize, usize)]>, c
             Some(Some(source)) if far.contains(&source) => return Ok(true),
             // Made by the cut: one just inside the far edge is the target's, not a piece of it.
             Some(None) => continue,
+            // Another edge, lying where it was: one that came round stops only just short of the sheet's
+            // own start, which is no piece of it.
+            Some(Some(source)) if lies_on(long, cut, e, &[source], on)? => continue,
             // A piece may be laid to another edge, or to none: asked by where it lies.
             _ => {}
         }
-        let Some((ends, middle)) = edge_marks(cut, e)? else { continue };
-        let mut all = true;
-        for p in [ends[0], ends[1], middle] {
-            all = all && long.closest_to_point(&[], &edges, [p.x, p.y, p.z])?.is_some_and(|c| c.distance <= on);
-        }
-        if all {
+        if lies_on(long, cut, e, &edges, on)? {
             return Ok(true);
         }
     }
