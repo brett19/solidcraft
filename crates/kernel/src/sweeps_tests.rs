@@ -372,6 +372,13 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
     assert!(o.iter().all(|x| x.contains("Profile")), "no caps round a closed path: {o:?}");
 }
 
+/// The closed `path` begun at the profile `pieces` on `plane`, as the Sweep feature begins it (behaviour
+/// decision 316): here the feature finds the corner, in main the kernel's sweep does.
+fn begun_at(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg]) -> Vec<crate::PathSeg> {
+    let middle = pieces.iter().fold(Vec3::ZERO, |s, p| s + plane.to_world(p.seg.point_at(0.5))) * (1.0 / pieces.len() as f64);
+    crate::path_at_profile(path, plane, middle).unwrap_or_else(|| path.to_vec())
+}
+
 /// #38472: a profile on a corner of a closed path gives one body, whichever side the path is given
 /// from. A regular octagon of side 40, its first corner at 0 degrees: the outline `d` outside it
 /// holds `320 d + S d^2` more than the octagon and the one `d` inside it `320 d - S d^2` less, with
@@ -399,7 +406,8 @@ fn a_profile_on_a_corner_of_a_closed_path_sweeps_one_body_from_any_first_side() 
     let side = |i: usize| (corner(i + 1) - corner(i)).normalized().unwrap();
     let at = |i: usize, x: Vec3| Plane { origin: corner(i), x, y: Vec3::Z };
     let swept = |plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], want: f64, what: &str| {
-        let b = sweeps::sweep(plane, pieces, path, false).unwrap_or_else(|e| panic!("{what}: {e}"));
+        // Test change: the path is begun at the profile first.
+        let b = sweeps::sweep(plane, pieces, &begun_at(plane, pieces, path), false).unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(b.validity(), Vec::<String>::new(), "{what}");
         close(volume(&b), want, 1e-6, what);
     };
@@ -469,6 +477,8 @@ fn a_profile_on_a_corner_between_a_line_and_an_arc_sweeps_one_body_from_any_firs
             ("square to the arc", &square, 0.0, 272.0 * root + 352.0 * PI),
             ("beside the chord", &beside, -4.0, 3.0 * (4.0 * PI / 3.0 * (8.0 + 40.0 * root) + 120.0 + 8.0 * root)),
         ] {
+            // Test change: the path is begun at the profile first.
+            let path = begun_at(plane, &wide(from), &path);
             let body = sweeps::sweep(plane, &wide(from), &path, false).unwrap_or_else(|e| panic!("{what}, from {k}: {e}"));
             assert_eq!(body.validity(), Vec::<String>::new(), "{what}, from {k}");
             close(volume(&body), want, 1e-6, &format!("{what}, from {k}"));
@@ -513,6 +523,8 @@ fn an_angle_to_the_faces_holds_from_a_corner_of_a_closed_path() {
     let ctl = crate::SweepOptions { orientation: crate::SweepOrientation::Direction(Vec3::Z), lean: PI / 2.0, ..Default::default() };
     for k in 0..8 {
         let path: Vec<crate::PathSeg> = (k..k + 8).map(|i| crate::PathSeg::Line { a: corner(i), b: corner(i + 1) }).collect();
+        // Test change: the path is begun at the profile first.
+        let path = begun_at(&plane, &sweeps::pieces(flat.loops()), &path);
         let b = sweeps::sweep_controlled(&plane, &flat, &path, &ctl).unwrap_or_else(|e| panic!("from {k}: {e}"));
         close(volume(&b), 2560.0, 1e-6, &format!("leaned, from {k}"));
         let bb = b.exact_bounds().unwrap();
